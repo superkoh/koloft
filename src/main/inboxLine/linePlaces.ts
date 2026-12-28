@@ -135,7 +135,7 @@ export function linePlaces({
     const account = theOneUsedIn(workspace, seen)
     if (!account) return taskFromTheCard(card, action, seen[0])
     if (accounts.usedIn(workspace).length === 1) return undefined
-    return `${action.run.task}\n\nThis card came in through the ${service} account ${account.label}. This workspace uses several.`
+    return `${action.run.task}\n\nThis card came in through the ${service} account ${account.label} (id: ${account.id}). This workspace uses several.`
   }
 
   const whereItsWorkIs = async (card: Readonly<InboxCard>, workspace: string): Promise<string> => {
@@ -180,7 +180,10 @@ export function linePlaces({
       const ticked = namedInTheTick.get(card.key) ?? seen[0]
       if (picked.ticked && !(await accounts.useIn(workspace, ticked.id)))
         return { ok: false, why: `Koloft could not assign ${ticked.label} to that workspace.` }
-      return startIn(card, action, picked.ticked ? [ticked, ...seen] : seen, workspace)
+      const tickedFirst = picked.ticked
+        ? [...seen.filter((a) => a.id === ticked.id), ...seen]
+        : seen
+      return startIn(card, action, tickedFirst, workspace)
     }
   }
 }
