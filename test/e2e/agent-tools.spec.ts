@@ -74,6 +74,7 @@ import {
   startSessionIn,
   switchToRow,
   termIds,
+  terminalText,
   toolFolderOfTheOneTab,
   transcriptFile,
   turnOffSessionsAskingWhatIsNext,
@@ -93,6 +94,7 @@ const HOLD_KID_BEFORE_IT_BINDS_MS = 5_000
 const ASSIST_TITLES_PAST_THE_SHIMS_TEN_SECONDS_MS = 15_000
 const ASSIST_GIVES_UP_WELL_AFTER_THE_SLOW_TITLE_MS = 40_000
 const FIRST_SIBLING_STILL_STARTING_MS = 30_000
+const STILL_OPENING_WHILE_TWO_MESSAGES_ARE_SENT_MS = 15_000
 const A_WORKTREE_REMOVAL_SLOWER_THAN_A_QUICK_GIT_CALL_MS = 7_000
 const A_REMOVAL_STILL_DELETING_WHEN_CLOSE_ASKS_MS = 3_000
 const MEMORY_READ_TWICE_PLUS_ROOM_MS = 40_000
@@ -736,6 +738,69 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
         await quitAndClose(app)
       }
     })
+
+  test('messages another session sends a closed Claude session with koloft session send while it still opens from the owner’s click on its row are answered that they go once it is ready, arrive once each in the order they were sent, and start no second Claude for it', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startAgentTab(page, env, 'claude')
+      const target = readCalls(env)[0]
+      const targetTab = (await wsRows(page, 'ws-a').getAttribute('data-tab-id'))!
+      await page.evaluate((tab) => window.api.terminal.kill(tab), targetTab)
+      const closedRow = wsRows(page, 'ws-a')
+      await expect(closedRow).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+      await expect.poll(() => processAlive(target.pid), { timeout: 30_000 }).toBe(false)
+
+      await startSessionIn(page, 'ws-b')
+      const senderRow = wsRows(page, 'ws-b')
+      await expect(senderRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+      const senderTab = (await senderRow.getAttribute('data-tab-id'))!
+      const startedAgain = (): number =>
+        readCalls(env).filter((c) => resumedId(c) === target.sessionId).length
+      expect(startedAgain()).toBe(0)
+
+      fs.writeFileSync(
+        path.join(env.home, 'fake-claude-delay'),
+        String(STILL_OPENING_WHILE_TWO_MESSAGES_ARE_SENT_MS)
+      )
+      await closedRow.click()
+      await expect.poll(startedAgain, { timeout: 30_000 }).toBe(1)
+
+      const sent = ['first message', 'second message']
+      const repliedLater = async (): Promise<number> =>
+        [
+          ...(await terminalText(page, senderTab))
+            .replace(/\s+/g, ' ')
+            .matchAll(/Will deliver when .+? is ready\./g)
+        ].length
+      for (const [i, words] of sent.entries()) {
+        await page.evaluate(
+          ([tab, line]) => window.api.terminal.write(tab, line + '\r'),
+          [senderTab, `/koloft session send ${target.sessionId} ${words}`]
+        )
+        await expect.poll(repliedLater, { timeout: 10_000 }).toBe(i + 1)
+      }
+      expect(reportReached(env, 'claude', target.sessionId)).toBe('')
+
+      const arrived = (): string[] =>
+        [
+          ...reportReached(env, 'claude', target.sessionId).matchAll(
+            /\(From the session \\".+?\\", id \S+:\) (first message|second message)/g
+          )
+        ].map((m) => m[1])
+      await expect.poll(arrived, { timeout: 60_000 }).toContain('second message')
+      await expect(closedRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+      expect(arrived()).toEqual(sent)
+      expect(startedAgain()).toBe(1)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
 
   // CODEX§34
   test('a codex child’s report whose turn has just begun in the reopened codex parent when that parent’s app-server dies is sent again, once, after Koloft starts a new app-server and the parent’s screen joins it, and the parent answers it', async ({
