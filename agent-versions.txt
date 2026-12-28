@@ -1,10 +1,16 @@
-xeL6X1w87xhpW2ygr8llmLUewumx9mYempBnmQ+7WwgvSxgFzj8A9PBQJ3aHBZkcGIR0ICeZ47WW/8y6/FyQAg==
+oDfXN8KbTxndHuMaO+lajR2mM5lQOP9Nd+bNwbHygmcSxs1BIkGM6p4K/elUKBIMnCfuw/7yhatf5amtIqU2DQ==
 {
-  "made": "2026-12-26T05:41:50Z",
+  "made": "2026-12-28T23:05:50Z",
   "claude": [
     {
       "version": "2.1.358",
       "koloft": "0.88.0"
+    }
+  ],
+  "agy": [
+    {
+      "version": "1.6.4",
+      "koloft": "0.89.0"
     }
   ],
   "bad": {}
