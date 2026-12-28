@@ -1544,22 +1544,25 @@ describe('WorkspaceManager: a session an agent started from inside another sessi
   })
 })
 
-describe('WorkspaceManager: /clear id change (T-LIFE-07)', () => {
+describe('WorkspaceManager: /clear and /branch id change (T-LIFE-07)', () => {
   const entry: SessionWorkbenchState = {
     open: true,
     tabs: [{ kind: 'web', title: 'app', url: 'http://localhost:5173/' }]
   }
 
-  it('persists the carried panel state, and writes nothing on a /resume switch', () => {
-    layout.panels = { old: entry }
+  it.each(['clear', 'fork'])(
+    'persists the carried panel state when the start hook says "%s", as /clear and /branch do, the conversation it left keeping its own, and writes nothing on a /resume switch',
+    (source) => {
+      layout.panels = { old: entry }
 
-    mgr.onSessionRebind('old', 'fresh', 'clear')
-    expect(layout.panels).toEqual({ old: entry, fresh: entry })
+      mgr.onSessionRebind('old', 'fresh', source)
+      expect(layout.panels).toEqual({ old: entry, fresh: entry })
 
-    const saved = layout
-    mgr.onSessionRebind('fresh', 'target', 'resume')
-    expect(layout).toBe(saved)
-  })
+      const saved = layout
+      mgr.onSessionRebind('fresh', 'target', 'resume')
+      expect(layout).toBe(saved)
+    }
+  )
 
   it('the bind that follows a /clear makes the new id a member and keeps the panel state it carried', () => {
     own('old')
@@ -1589,16 +1592,22 @@ describe('WorkspaceManager: Keep running marks', () => {
     expect(latest(repo).rows.find((r) => r.id === 'keep-1')?.resident).toBeFalsy()
   })
 
-  it('a /clear moves the mark to the new id, never leaving it on both; a /resume switch leaves it', () => {
-    own('old')
-    layout.resident = ['old']
+  it.each([
+    ['/clear', 'clear'],
+    ['/branch', 'fork']
+  ])(
+    'a %s moves the mark to the new id, never leaving it on both; a /resume switch leaves it',
+    (_, source) => {
+      own('old')
+      layout.resident = ['old']
 
-    mgr.onSessionRebind('old', 'fresh', 'clear')
-    expect(layout.resident).toEqual(['fresh'])
+      mgr.onSessionRebind('old', 'fresh', source)
+      expect(layout.resident).toEqual(['fresh'])
 
-    mgr.onSessionRebind('fresh', 'target', 'resume')
-    expect(layout.resident).toEqual(['fresh'])
-  })
+      mgr.onSessionRebind('fresh', 'target', 'resume')
+      expect(layout.resident).toEqual(['fresh'])
+    }
+  )
 
   it('a rescan drops the mark and the Workbench layout of a session its agent no longer keeps, and leaves those of a Codex member and of an agent that did not load', async () => {
     disposeRows()

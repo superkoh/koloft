@@ -2652,6 +2652,17 @@ the removal if Koloft quits first.
   - `/branch` stays in the window's process: SessionEnd `resume` for the old id, SessionStart
     `fork` with the new id and a `session_title` ending in "(Branch)"; the registry entry stays
     `interactive` with the new `sessionId`.
+  - Seen again the same day with the real API, in Koloft tabs on macOS (darwin-arm64) and over
+    SSH: the hooks of `/branch` had no `CLAUDE_JOB_DIR` (5 and 4 runs), the SessionStart `fork` of a
+    `/fork` copy had it, with `forkParentSessionId` in `state.json` (1 run on each). The
+    SessionStart `fork` that `/background` brings had `CLAUDE_JOB_DIR` too, but no
+    `forkParentSessionId`; on the Mac its `KOLOFT_TAB_ID` was another tab's (1 run on each).
+    So `CLAUDE_JOB_DIR` alone tells `/branch` from both.
+  - The new transcript was there, with the copied history, when the SessionStart of `/branch`
+    ran. The copied records carry `forkedFrom: {sessionId, messageUuid}`, and a `custom-title`
+    record holds the "(Branch)" title. The old transcript stays as it was.
+  - `/branch` typed in an attached copy keeps the `jobId`, gives the registry entry the new
+    `sessionId` and fires the same two hooks, with `CLAUDE_JOB_DIR` (1 run on each).
   - A copy runs the window's status line command too, with the same words, before anybody
     attached to it as well, with `CLAUDE_JOB_DIR` set and its own `session_id` on stdin.
   - Every prompt moved the copy's `promptedAt` in the registry, and every change of its status
@@ -2706,10 +2717,11 @@ background-move and background-job bullets and the `/fork` copy probe (2026-10-2
 above. Koloft dependents: the fork gate and session_id
 extraction in `src/plugins/sessions/main/hooks.ts`'s injected script (marked `CC§5`);
 `src/agents/claude/main/backgroundCopies.ts`, which lists the copies, `backgroundJobs.ts`
-beside it, which stops one, and `claudeHooks.ts`, whose script keeps a copy's and a
-spare's starts off the window's tab; `claudeSessionStore.ts` beside them, which lists neither a
-transcript with no conversation nor one that goes on in another; `src/main/hookRouting.ts`, where a tab follows `continued-in` or leaves a start that
-never wrote a transcript; `src/agents/claude/main/claudeLaunch.ts`, where a tab on
+beside it, which stops one, and `claudeHooks.ts`, whose script keeps a copy's hooks off the
+window's tab and drops the `fork` and `startup` starts of a background process;
+`claudeSessionStore.ts` beside them, which lists neither a transcript with no conversation nor
+one that goes on in another; `src/main/hookRouting.ts`, where
+a tab follows `/branch` and `continued-in`, or leaves a start that never wrote a transcript; `src/agents/claude/main/claudeLaunch.ts`, where a tab on
 another machine removes its owner text once read and leaves its settings file there;
 `removeUnusedPromptFiles` in `src/main/agentPlugin.ts`, which keeps a prompt file for a
 day after its last use; `tabFilesItsLaterProcessesRead` in
@@ -4149,8 +4161,20 @@ inferred, not checked.
   - The `tasks/` folder stays the one of the session the process started with: a command that
     an Agent started after a `/clear` still wrote to `<first session id>/tasks/<id>.output`
     (`lsof`, 1 run), while the Agent's transcript went on in the new session's `subagents/`.
-  - `/branch` keeps the command too, and fires no `SessionStart` that Koloft takes: the next
-    hooks carry the new id.
+  - `/branch` is a third such move: the command, the Agent and the Monitor went on, and their
+    end was written into the new conversation, which started a turn from it (2026-12-28, same
+    build, real API; one run each of the three on the Mac, of a command and an Agent on
+    Linux). The conversation it left never hears of the end: opened again with `--resume`, it
+    got a `stopped` notification ("didn't finish before the previous session ended") as a
+    `user` record with `queueTranscriptOnly: true`, and no turn started from it (3 on the Mac,
+    1 on Linux).
+  - That note says nothing about the work itself. Opened with `--resume` in a second Claude
+    after a `/branch` or a `/clear`, while the command still ran in the first, the left
+    conversation got the note at once and the command ran on to its end (1 run of each on the
+    Mac and on Linux). The same note, again with no turn, came for a command whose Claude was
+    ended with SIGKILL (1 on the Mac, 1 on Linux). It is a `queue-operation` `enqueue` without
+    the field, a `dequeue`, then the `user` record with `queueTranscriptOnly: true`, a
+    `promptId` of its own and no `UserPromptSubmit` (2026-12-28, same build, real API).
   - Not run: teammates (the Agent tool took a `name` but spawned a plain subagent).
 - **On 2.1.351 a line typed while a command with a long `sleep` runs moves the command to
   the background; other commands still make the line wait.** 2026-12-17, darwin-arm64,

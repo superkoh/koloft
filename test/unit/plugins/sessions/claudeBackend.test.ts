@@ -382,15 +382,17 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     expect((m.events as [string, unknown][]).filter(([id]) => id === 'pty-b')).toEqual([])
   })
 
-  it('says a /clear started the tab over, so a room follows it even when its first turn came in the same pull; a resume does not', async () => {
+  it('says a /clear started the tab over, so a room follows it even when its first turn came in the same pull, and that a /branch branched it; a resume says neither', async () => {
     const m = machineBackend()
     m.appendLog('pty-a.status.jsonl', [
       { tabId: 'pty-a', event: 'start', source: 'clear', sessionId: 'sid-new', tmux: 'k-sa' },
+      { tabId: 'pty-a', event: 'start', source: 'fork', sessionId: 'sid-branch', tmux: 'k-sa' },
       { tabId: 'pty-a', event: 'start', source: 'resume', sessionId: 'sid-old', tmux: 'k-sa' }
     ])
     await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-old'), { timeout: 5000 })
     expect(m.events).toEqual([
       ['pty-a', { type: 'bound', key: 'sid-new', startedOver: true }],
+      ['pty-a', { type: 'bound', key: 'sid-branch', branched: true }],
       ['pty-a', { type: 'bound', key: 'sid-old' }]
     ])
   })

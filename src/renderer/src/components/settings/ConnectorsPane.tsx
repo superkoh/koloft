@@ -25,11 +25,9 @@ function workspacesLabel(n: number): string {
 }
 
 function accountSummaryLine(account: ConnectorAccountView): string {
-  const usage =
-    account.usedBy.length > 0
-      ? `Used by ${workspacesLabel(account.usedBy.length)}`
-      : 'Not assigned to any workspace yet'
-  return account.isDefault ? `${usage} · Butler fallback only` : usage
+  return account.usedBy.length > 0
+    ? `Used by ${workspacesLabel(account.usedBy.length)}`
+    : 'Not assigned to any workspace yet'
 }
 
 function CodeHostingPluginSwitch({ plugin }: { plugin: PluginManifest }): JSX.Element {
@@ -109,8 +107,7 @@ function ConnectorAccountRow({
   onReconnect,
   onAskRemove,
   onCancelRemove,
-  onRemove,
-  onMakeDefault
+  onRemove
 }: {
   account: ConnectorAccountView
   canReconnect: boolean
@@ -121,7 +118,6 @@ function ConnectorAccountRow({
   onAskRemove(): void
   onCancelRemove(): void
   onRemove(): void
-  onMakeDefault(): void
 }): JSX.Element {
   const confirming = removal !== null
   const workspaceNames = account.usedBy.map((ws) => basename(ws)).join(', ')
@@ -129,14 +125,6 @@ function ConnectorAccountRow({
     <div className={'acct-row' + (confirming ? ' confirming' : '')}>
       <div className="acct-main">
         <span className="acct-name">{account.label}</span>
-        {account.isDefault && (
-          <span
-            className="acct-badge good"
-            title="Fallback account for the butler when no account is named"
-          >
-            DEFAULT
-          </span>
-        )}
         {account.status === 'ok' && !account.offline && <span className="acct-badge good">OK</span>}
         {account.status === 'expired' && <span className="acct-status expired">EXPIRED</span>}
         {account.status === 'unverified' && (
@@ -149,15 +137,6 @@ function ConnectorAccountRow({
           >
             OFFLINE
           </span>
-        )}
-        {!account.isDefault && (
-          <button
-            className="mini"
-            title="Use as the default fallback for the butler"
-            onClick={onMakeDefault}
-          >
-            Make default
-          </button>
         )}
         {canReconnect && (
           <button
@@ -385,9 +364,6 @@ export function ConnectorsPane(): JSX.Element {
                         }
                         onCancelRemove={() => setRemoval(null)}
                         onRemove={() => void remove(account.id)}
-                        onMakeDefault={() =>
-                          void window.api.connectors.makeDefault(service.id, account.id)
-                        }
                       />
                     )
                   })}
