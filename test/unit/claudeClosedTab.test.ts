@@ -3,6 +3,8 @@ import { execFileSync, spawn, type ChildProcess } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { app } from 'electron'
+import { folderGoneAfterTheFile } from './helpers/tempFolder'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -11,6 +13,8 @@ vi.mock('electron', async () => {
   const base = nfs.mkdtempSync(npath.join(nos.tmpdir(), 'koloft-closed-tab-'))
   return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
 })
+
+folderGoneAfterTheFile(app.getPath('userData'))
 
 const SID = '5d0e8f0c-0a51-4d1f-9a43-3a3c3f1f9b6e'
 const TAB = 'pty-closed-1'
