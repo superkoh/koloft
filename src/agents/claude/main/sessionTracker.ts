@@ -171,7 +171,7 @@ export function sessionEventFromHook(
 }
 
 // CC§8
-const THE_SAME_CLAUDE_GOES_ON = new Set(['clear', 'resume'])
+const THE_SAME_CLAUDE_GOES_ON = new Set(['clear', 'resume', 'fork'])
 // CC§8
 const AGENT_TYPES = new Set(['subagent', 'workflow', 'mcp-task', 'cloud-session'])
 // CC§8
@@ -191,6 +191,11 @@ function taskNotificationText(obj: TranscriptRecord): string | null {
     return messageText(obj.message?.content) ?? ''
   }
   return null
+}
+
+// CC§8
+function saysAnotherClaudeLostTrackOfTheTask(obj: TranscriptRecord): boolean {
+  return !!taskNotificationText(obj)?.includes("didn't finish before the previous session ended")
 }
 
 // CC§8
@@ -434,14 +439,20 @@ function claudeTurnPieces(obj: TranscriptRecord | null): TurnPiece[] {
   })
 }
 
-function aMainThreadUserRecordThatIsNoToolResult(obj: TranscriptRecord): boolean {
-  if (obj.type !== 'user' || obj.isSidechain === true) return false
+// CC§8
+function aNoteClaudeStartsNoTurnFrom(obj: TranscriptRecord): boolean {
+  return obj.queueTranscriptOnly === true
+}
+
+function aPromptOfTheMainThread(obj: TranscriptRecord): boolean {
+  if (obj.type !== 'user' || obj.isSidechain === true || aNoteClaudeStartsNoTurnFrom(obj))
+    return false
   const content = obj.message?.content
   return !(Array.isArray(content) && content.some((b) => b?.type === 'tool_result'))
 }
 
 function aPromptThatOpensNoLine(obj: TranscriptRecord, pieces: TurnPiece[]): boolean {
-  if (pieces.length || !aMainThreadUserRecordThatIsNoToolResult(obj)) return false
+  if (pieces.length || !aPromptOfTheMainThread(obj)) return false
   if (obj.isMeta || compactionSummary(obj)) return false
   const raw = messageText(obj.message?.content)
   return raw !== null && !INTERRUPT_TEXTS.has(raw)
@@ -452,7 +463,7 @@ const OF_A_BUILT_IN_COMMAND = /^<(command-name>(?!\/goal<)|local-command|bash-)/
 
 // CC§2 CC§8
 function aTaskNotificationOpensATurn(obj: TranscriptRecord): boolean {
-  return obj.type === 'user' && obj.isSidechain !== true && obj.origin?.kind === 'task-notification'
+  return aPromptOfTheMainThread(obj) && obj.origin?.kind === 'task-notification'
 }
 
 // CC§2
@@ -569,9 +580,7 @@ const aSkillNamesTheModelOfItsTurn = (obj: TranscriptRecord): boolean =>
 
 // CC§3 CC§13
 const opensATurn = (obj: TranscriptRecord): boolean =>
-  aMainThreadUserRecordThatIsNoToolResult(obj) &&
-  !compactionSummary(obj) &&
-  (!obj.isMeta || !!obj.turnOrigin)
+  aPromptOfTheMainThread(obj) && !compactionSummary(obj) && (!obj.isMeta || !!obj.turnOrigin)
 
 // CC§2
 function opensATurnClaudeAnswers(obj: TranscriptRecord): boolean {
@@ -1631,7 +1640,7 @@ export class SessionTracker extends EventEmitter<{
           t.leftSinceTheLastList.push({ file: helpers, offset, tail })
         t.sessionsThisClaudeLeft.push(itLeft)
       }
-      this.bind(t, file, source === 'startup' || source === 'clear')
+      this.bind(t, file, source === 'startup' || source === 'clear', source === 'fork')
       if (itsTasksGoOn) Object.assign(t, { lastBgActivityTs, lastMainActivityTs, teammateActiveMs })
     }
     if (source !== 'compact') {
@@ -1983,7 +1992,7 @@ export class SessionTracker extends EventEmitter<{
     this.recompute(t)
   }
 
-  private bind(t: Tracked, file: string, fresh = false): void {
+  private bind(t: Tracked, file: string, fresh = false, holdsACopiedHistory = false): void {
     this.watchTranscript(t, file)
     const sessionId = path.basename(file, '.jsonl')
     if (t.info.sessionId && t.info.sessionId !== sessionId) {
@@ -2006,7 +2015,7 @@ export class SessionTracker extends EventEmitter<{
       // PLATFORM§34
       t.inode = t.remote ? undefined : st.ino
     } catch {
-      t.caughtUp = true
+      t.caughtUp = !holdsACopiedHistory
       t.inode = undefined
     }
     if (t.subagentTimer) clearInterval(t.subagentTimer)
@@ -2174,7 +2183,7 @@ export class SessionTracker extends EventEmitter<{
           if (!obj) continue
           this.noteTaskLabels(t, obj)
           this.noteSpawn(t, obj)
-          this.ingestTaskEnd(t, obj)
+          if (!saysAnotherClaudeLostTrackOfTheTask(obj)) this.ingestTaskEnd(t, obj)
         }
       }
     }
@@ -2567,7 +2576,7 @@ export class SessionTracker extends EventEmitter<{
       }
     }
     const pieces = claudeTurnPieces(obj)
-    if (aMainThreadUserRecordThatIsNoToolResult(obj)) this.forgetTheTurnOpenAtTheCatchUp(t)
+    if (aPromptOfTheMainThread(obj)) this.forgetTheTurnOpenAtTheCatchUp(t)
     else if (theTurnEndsHere(obj)) this.theTurnOpenAtTheCatchUpEndedOnDisk(t)
     for (const piece of pieces) {
       this.linesAfterTheCatchUpGoOnWithItsOpenTurn(t, piece)
@@ -2665,7 +2674,8 @@ export class SessionTracker extends EventEmitter<{
       const cls = raw !== null ? classifyUserPrompt(raw) : null
       const named = raw !== null && whoTyped(obj, raw) ? cls : null
       if (named) t.titles.notePrompt(named)
-      if ((cls?.genuine || hasImage) && mainThread && !commandEcho(obj, raw)) {
+      const asksClaude = mainThread && !commandEcho(obj, raw) && !aNoteClaudeStartsNoTurnFrom(obj)
+      if ((cls?.genuine || hasImage) && asksClaude) {
         activity = 'user'
         if (
           (t.caughtUp || (isFinite(recTs) && recTs >= t.resetMs)) &&

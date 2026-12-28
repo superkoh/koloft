@@ -165,7 +165,13 @@ const MACHINE_LOOKED_AT_AGAIN_EVERY_MS = 500
 export interface SessionLifecycle {
   prompted(tabId: string, beganBeforeThisRun: boolean): void
   didSomething(tabId: string): void
-  bound(tabId: string, key: string, idleCompaction: boolean, startedOver: boolean): void
+  bound(
+    tabId: string,
+    key: string,
+    idleCompaction: boolean,
+    startedOver: boolean,
+    branched: boolean
+  ): void
   exited(tabId: string, subject: AttentionSubject): void
   clearAttention(tabId: string, boundTo?: string): void
   open(tabId: string, target: string): void
@@ -218,7 +224,13 @@ export class SessionBackends {
       case 'bound':
         this.cleanExitAt.delete(tabId)
         if (!event.idleCompaction) this.lifecycle.clearAttention(tabId, event.key)
-        return this.lifecycle.bound(tabId, event.key, !!event.idleCompaction, !!event.startedOver)
+        return this.lifecycle.bound(
+          tabId,
+          event.key,
+          !!event.idleCompaction,
+          !!event.startedOver,
+          !!event.branched
+        )
       case 'exited':
         return this.exited(tabId, event.clean, { title: event.title, sessionId: event.sessionId })
       case 'open':
