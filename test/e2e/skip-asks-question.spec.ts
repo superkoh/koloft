@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
@@ -40,6 +41,7 @@ import {
   killFakeRemote,
   launchWithRemote,
   machineHome,
+  REMOTE_HOST,
   REMOTE_WS_NAME,
   remoteDir,
   seedRemoteWorkspace
@@ -413,12 +415,17 @@ test('a session on a machine Koloft cannot reach, a new one or one closed before
   neverAnswered(env)
   installFakeRemote(env)
   seedRemoteWorkspace(env)
-  seedJsonl(env, remoteDir(env), {
-    root: path.join(machineHome(env), '.claude', 'projects'),
-    cwd: remoteDir(env),
-    summary: 'Closed on the build machine',
-    mtime: Date.now() - HOUR
-  })
+  const onTheMachine = path.join(machineHome(env), '.claude', 'projects')
+  const itsMirrorHere = path.join(env.userData, 'remote', REMOTE_HOST, 'projects')
+  const id = randomUUID()
+  for (const root of [onTheMachine, itsMirrorHere])
+    seedJsonl(env, remoteDir(env), {
+      id,
+      root,
+      cwd: remoteDir(env),
+      summary: 'Closed on the build machine',
+      mtime: Date.now() - HOUR
+    })
   const { app, page } = await launch(env)
   try {
     await waitBooted(page)
