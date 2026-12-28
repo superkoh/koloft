@@ -18,6 +18,7 @@ import type { ResumePlan } from '../../src/shared/types'
 import { shellOnThisMacAsTheMachine } from './helpers/agentTabs'
 import { SHARED_CONNECTION_IS_FULL } from './helpers/anotherMachine'
 import { agentsWithTheirCatalogs } from './helpers/agentCatalogs'
+import { stateAfterReadError } from '../../src/shared/preview'
 import { barePath } from '../../src/shared/remoteKey'
 import { removeTree } from '../../src/plugins/sessions/main/sessionClose'
 import { sectionsByPath, splitAggregateDiff } from '../../src/renderer/src/components/changesModel'
@@ -821,6 +822,33 @@ describe('a remote Workbench while the ssh link is down', () => {
     linkDown = true
 
     await expect(host.dirExistsOrThrow(keyed(repo))).rejects.toThrow('Operation timed out')
+  })
+
+  it('a text file is shown as gone only when the machine says it is not there or is no file; out of reach says so on the first read, a slow ssh, a sign-in, a full connection or a command that fails there is a failed first read, and each of these leaves text already read on screen', async () => {
+    const shownAfterReading = (host: SshHost, file: string): Promise<unknown> =>
+      host.readText(keyed(file)).then(
+        (text) => ({ text }),
+        ({ message }: Error) => ({
+          first: stateAfterReadError(message, true),
+          again: stateAfterReadError(message, false)
+        })
+      )
+    const file = path.join(repo, 'a.txt')
+    const gone = { first: 'missing', again: 'missing' }
+    expect(await shownAfterReading(machine(), path.join(repo, 'gone.txt'))).toEqual(gone)
+    expect(await shownAfterReading(machine(), path.join(repo, 'sub'))).toEqual(gone)
+    expect(await shownAfterReading(machine(unreachable), file)).toEqual({
+      first: 'unreachable',
+      again: null
+    })
+    const { code, stderr } = SHARED_CONNECTION_IS_FULL
+    for (const fails of [
+      sshFails(null, ''),
+      sshFails(255, 'puser@devbox: Permission denied (publickey,password).'),
+      sshFails(code, stderr),
+      sshFails(1, `cat: ${file}: Permission denied`)
+    ])
+      expect(await shownAfterReading(machine(fails), file)).toEqual({ first: 'error', again: null })
   })
 
   it('opening an ended session on a machine that wants a password, or whose key this Mac has not met, says to sign in first; one that is out of reach says so, one somebody is signed in to whose shared connection is full is not said to want a sign-in, and one that answers opens it', async () => {

@@ -11,7 +11,12 @@ import {
 import { IconClose } from '../icons'
 import type { ArtifactView } from '@shared/types'
 import { opensAsWebTab } from '@shared/browserRoute'
-import { basename, previewKindForPath, stateAfterReadError } from '@shared/preview'
+import {
+  basename,
+  previewKindForPath,
+  stateAfterReadError,
+  type ReadErrorState
+} from '@shared/preview'
 import { barePath, parseRemoteKey, resolveOnHost } from '@shared/remoteKey'
 import { openWebPage, previewLinkTarget } from '../store'
 import { fileExists } from '../fileExists'
@@ -88,7 +93,7 @@ const VIEW_SCROLLER = '.code-body, .md-body, .idiff'
 const GIVE_UP_RESTORE_MS = 4000
 const HEADING_AT_TOP_SLACK_PX = 8
 
-type TextState = 'loading' | 'ok' | 'binary' | 'tooLarge' | 'missing' | 'error' | 'unreachable'
+type TextState = 'loading' | 'ok' | ReadErrorState
 
 export interface ArtifactCaps {
   views: ArtifactView[]
