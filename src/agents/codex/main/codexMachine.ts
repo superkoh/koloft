@@ -380,6 +380,39 @@ for f in "${OWNERS_CODEX_HOME}/skills"/*; do
   [ -d "$f" ] && ! also_in_agents "$n" && [ ! -e "$H/skills/$n" ] && ln -sn "$f" "$H/skills/$n" 2>/dev/null
 done`
 
+// CODEX§17
+const LINK_THE_OWNERS_OWN_AGENT_ROLES = `owners_roles="${OWNERS_CODEX_HOME}/agents"
+if [ ! "$H/agents" -ef "$owners_roles" ]; then
+  find "$H/agents" -type l ! -exec test -e {} \\; -exec rm -f {} \\; 2>/dev/null
+  (cd "$owners_roles" && find -L . -type f) 2>/dev/null | while IFS= read -r f; do
+    own="$H/agents/\${f#./}"
+    [ -e "$own" ] || { mkdir -p "\${own%/*}" && ln -s "$owners_roles/\${f#./}" "$own"; } 2>/dev/null
+  done
+fi`
+
+const COPIED_FROM_THE_OWNER = 'owners-'
+
+// CODEX§17
+const COPY_THE_OWNERS_OWN_COMMAND_RULES = `codex_reads() { [ -f "$1" ] && [ ! -L "$1" ]; }
+stop_without_the_rules_in() {
+  echo "[Koloft] Codex was not started, as your command rules in $1 could not be copied and a command they forbid could run. Check that you may open it there (the line above says more), then start the session again."
+  exit 3
+}
+owners_rules="${OWNERS_CODEX_HOME}/rules"
+if [ ! "$H/rules" -ef "$owners_rules" ]; then
+  for d in "${OWNERS_CODEX_HOME}" "$owners_rules"; do
+    [ ! -d "$d" ] || (cd "$d" && ls) >/dev/null || stop_without_the_rules_in "$d"
+  done
+  for f in "$owners_rules"/*.rules "$owners_rules"/.[!.]*.rules; do
+    codex_reads "$f" || continue
+    own="$H/rules/${COPIED_FROM_THE_OWNER}\${f##*/}"
+    mkdir -p "$H/rules" && cp "$f" "$own.$$" && mv -f "$own.$$" "$own" || stop_without_the_rules_in "$f"
+  done
+  for f in "$H/rules/${COPIED_FROM_THE_OWNER}"*.rules; do
+    codex_reads "$owners_rules/\${f##*/${COPIED_FROM_THE_OWNER}}" || rm -f "$f"
+  done
+fi`
+
 export const NO_CODEX_CONFIG_THERE = 'no config there'
 
 // CODEX§16
@@ -551,6 +584,8 @@ ${READ_THE_OWNERS_OWN_CODEX_FILES}
 ${SHARE_THE_SESSIONS_WITH_THE_OWNERS_OWN_CODEX}
 ${browserRulesLine(s.browserControl)}
 ${skill}${LINK_THE_OWNERS_OWN_SKILLS}
+${LINK_THE_OWNERS_OWN_AGENT_ROLES}
+${COPY_THE_OWNERS_OWN_COMMAND_RULES}
 cd ${shq(s.cwd)} || exit 3
 ${trustLines(s.trust, s.hookTrust)}if [ "$2" = ${START_AGAIN} ]; then
   rm -f "$S.sock" "$S.pid" "$S.log" "$S.keeper" "$S.thread" "$S.started-by"
