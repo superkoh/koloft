@@ -1444,7 +1444,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await openRemoteSessionWorkbench(page, env)
       await openInBrowse(page, `${remoteKey(env)}/tiny.pdf`)
 
-      const viewer = await guestByUrl(app, /^koloft-file:\/\/m[0-9a-f]+\/.*\/tiny\.pdf$/, {
+      const viewer = await guestByUrl(app, /^koloft-file:\/\/m[0-9a-f]+\/.*\/tiny\.pdf(?:\?|$)/, {
         timeout: 30_000
       })
       expect(
@@ -1564,7 +1564,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       healConnection(env)
       await reload.click()
       await expect(pdfView).toHaveCount(1, { timeout: 30_000 })
-      const viewer = await guestByUrl(app, /^koloft-file:\/\/m[0-9a-f]+\/.*\/tiny\.pdf$/, {
+      const viewer = await guestByUrl(app, /^koloft-file:\/\/m[0-9a-f]+\/.*\/tiny\.pdf(?:\?|$)/, {
         timeout: 30_000
       })
       expect(

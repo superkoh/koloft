@@ -3122,7 +3122,8 @@ app.whenReady().then(() => {
     const file = previewFileOf(request.url)
     if (!file) return new Response('Not found', { status: 404 })
     try {
-      const data = await previewProblems.watch(file, () => bytesOfAFileHere(file))
+      const view = new URL(request.url).searchParams.get('view') ?? ''
+      const data = await previewProblems.watch(view, () => bytesOfAFileHere(file))
       return new Response(bodyOf(data), { headers: { 'content-type': mimeOf(file) } })
     } catch {
       return new Response('Not found', { status: 404 })
@@ -6510,7 +6511,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       readerDocs: workbenchReaderDocs,
       channels: {
         files: (p) => hosts.of(p),
-        previewProblem: (file) => previewProblems.of(file),
+        previewProblem: (view) => previewProblems.of(view),
         base: sanitizeBase,
         notesFile: notesFileOfScope,
         pickFile: async () => {

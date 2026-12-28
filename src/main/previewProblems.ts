@@ -4,14 +4,14 @@ export class PreviewProblems {
   private readsStarted = 0
   private latest = new Map<string, { read: number; problem: PreviewProblem | null }>()
 
-  of(file: string): PreviewProblem | null {
-    return this.latest.get(file)?.problem ?? null
+  of(view: string): PreviewProblem | null {
+    return this.latest.get(view)?.problem ?? null
   }
 
-  async watch<T>(file: string, read: () => Promise<T>): Promise<T> {
+  async watch<T>(view: string, read: () => Promise<T>): Promise<T> {
     const mine = ++this.readsStarted
     const settle = (problem: PreviewProblem | null): void => {
-      if (mine > (this.latest.get(file)?.read ?? 0)) this.latest.set(file, { read: mine, problem })
+      if (mine > (this.latest.get(view)?.read ?? 0)) this.latest.set(view, { read: mine, problem })
     }
     try {
       const data = await read()
