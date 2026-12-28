@@ -190,6 +190,22 @@ for f in "$HOME/.codex/skills"/*; do
   case "$n" in koloft | koloft-docs) continue ;; esac
   [ -d "$f" ] && ! also_in_agents "$n" && [ ! -e "$H/skills/$n" ] && ln -sn "$f" "$H/skills/$n" 2>/dev/null
 done
+for f in "$H/agents"/*; do [ -L "$f" ] && [ ! -e "$f" ] && rm -f "$f"; done
+for f in "$HOME/.codex/agents"/*; do
+  own="$H/agents/${f##*/}"
+  [ -e "$f" ] && [ ! -e "$own" ] && mkdir -p "$H/agents" && ln -sn "$f" "$own" 2>/dev/null
+done
+codex_reads() { [ -f "$1" ] && [ ! -L "$1" ]; }
+if [ ! "$H/rules" -ef "$HOME/.codex/rules" ]; then
+  for f in "$HOME/.codex/rules"/*.rules; do
+    codex_reads "$f" || continue
+    own="$H/rules/owners-${f##*/}"
+    mkdir -p "$H/rules" && cp "$f" "$own.$$" && mv -f "$own.$$" "$own" || exit 3
+  done
+  for f in "$H/rules/owners-"*.rules; do
+    codex_reads "$HOME/.codex/rules/${f##*/owners-}" || rm -f "$f"
+  done
+fi
 cd '/home/me/proj' || exit 3
 if [ "$2" = again ]; then
   rm -f "$S.sock" "$S.pid" "$S.log" "$S.keeper" "$S.thread" "$S.started-by"

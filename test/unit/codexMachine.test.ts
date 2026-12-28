@@ -409,9 +409,20 @@ const A_CODEX_WHOSE_TAB_SERVER_LISTENS = `#!/bin/sh\n[ "$2" = --listen ] || exit
 
 function ownerHas(m: Machine, files: Record<string, string>, mode = 0o600): void {
   fs.mkdirSync(m.owner, { recursive: true })
-  for (const [name, text] of Object.entries(files))
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(m.owner, name)), { recursive: true })
     fs.writeFileSync(path.join(m.owner, name), text, { mode })
+  }
 }
+
+const everythingButTheSharedSessionsUnder = (folder: string): string[] =>
+  (fs.readdirSync(folder, { recursive: true }) as string[])
+    .filter((name) => !SHARED_FOLDERS.includes(name))
+    .sort()
+    .map((name) => {
+      const at = path.join(folder, name)
+      return fs.lstatSync(at).isFile() ? `${name}: ${read(at)}` : name
+    })
 
 function anOlderKoloftLeft(m: Machine, config: string): void {
   fs.mkdirSync(m.koloft, { recursive: true })
@@ -679,14 +690,6 @@ describe('the skills the machine owner keeps in ~/.codex/skills, for a Codex tab
     Object.fromEntries(
       fs.readdirSync(skillsFolder).map((name) => [name, read(skillsFolder, name, 'SKILL.md')])
     )
-  const everythingButTheSharedSessionsUnder = (folder: string): string[] =>
-    (fs.readdirSync(folder, { recursive: true }) as string[])
-      .filter((name) => !SHARED_FOLDERS.includes(name))
-      .sort()
-      .map((name) => {
-        const at = path.join(folder, name)
-        return fs.lstatSync(at).isFile() ? `${name}: ${read(at)}` : name
-      })
 
   it("are there beside Koloft's own on a machine used for the first time, one the owner linked in from elsewhere too, and an owner's folder named like a skill of Koloft's does not take its place", async () => {
     const m = aMachineWithKoloftsSkills()
@@ -756,6 +759,100 @@ describe('the skills the machine owner keeps in ~/.codex/skills, for a Codex tab
     expect(everythingButTheSharedSessionsUnder(m.owner)).toEqual(codexBefore)
     expect(everythingButTheSharedSessionsUnder(agents)).toEqual(agentsBefore)
   })
+})
+
+// CODEX§17
+describe('the command rules and agent roles the machine owner keeps in ~/.codex, for a Codex tab on that machine', () => {
+  const rule = (command: string, decision: string): string =>
+    `prefix_rule(pattern=["${command}"], decision="${decision}")\n`
+  const KOLOFTS_BROWSER_RULE = rule('playwright-cli', 'allow')
+  const SAVED_IN_A_TAB = rule('npm', 'allow')
+  const startTab = (m: Machine): Promise<number | null> =>
+    start(m, 'a tab', 'T', undefined, { given: { browserControl: true } })
+  const rulesCodexReadsAsItSkipsLinks = (m: Machine): string[] =>
+    fs
+      .readdirSync(path.join(m.koloft, 'rules'), { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.rules'))
+      .map((entry) => read(m.koloft, 'rules', entry.name))
+      .sort()
+  const aMachineWhereATabSavedARule = (): Machine => {
+    const m = aMachine()
+    fs.mkdirSync(path.join(m.koloft, 'rules'), { recursive: true })
+    fs.writeFileSync(path.join(m.koloft, 'rules', 'default.rules'), SAVED_IN_A_TAB)
+    return m
+  }
+
+  it('the rules count beside Koloft\'s own and the ones "don\'t ask again" saved in a tab there, and stay as the owner left them; at the next start a changed one counts as it now is, and one the owner deleted, or made a link, which Codex skips, no longer counts', async () => {
+    const m = aMachineWhereATabSavedARule()
+    ownerHas(m, {
+      'rules/default.rules': rule('touch', 'forbidden'),
+      'rules/team.rules': rule('make', 'allow'),
+      'rules/dotfiles.rules': rule('cargo', 'allow')
+    })
+    const ownersBefore = everythingButTheSharedSessionsUnder(m.owner)
+    expect(await startTab(m)).toBe(0)
+    expect(rulesCodexReadsAsItSkipsLinks(m)).toEqual(
+      [
+        rule('touch', 'forbidden'),
+        rule('make', 'allow'),
+        rule('cargo', 'allow'),
+        KOLOFTS_BROWSER_RULE,
+        SAVED_IN_A_TAB
+      ].sort()
+    )
+    expect(everythingButTheSharedSessionsUnder(m.owner)).toEqual(ownersBefore)
+
+    const dotfiles = path.join(m.owner, 'rules', 'dotfiles.rules')
+    fs.renameSync(dotfiles, path.join(m.home, 'dotfiles.rules'))
+    fs.symlinkSync(path.join(m.home, 'dotfiles.rules'), dotfiles)
+    fs.rmSync(path.join(m.owner, 'rules', 'team.rules'))
+    ownerHas(m, { 'rules/default.rules': rule('rm', 'forbidden') })
+    expect(await startTab(m)).toBe(0)
+    expect(rulesCodexReadsAsItSkipsLinks(m)).toEqual(
+      [rule('rm', 'forbidden'), KOLOFTS_BROWSER_RULE, SAVED_IN_A_TAB].sort()
+    )
+
+    fs.rmSync(m.owner, { recursive: true })
+    expect(await startTab(m)).toBe(0)
+    expect(rulesCodexReadsAsItSkipsLinks(m)).toEqual([KOLOFTS_BROWSER_RULE, SAVED_IN_A_TAB].sort())
+    expect(fs.readdirSync(m.owner).sort()).toEqual(SHARED_FOLDERS)
+  })
+
+  it('the agent roles are there, one in a folder inside agents too, beside one made in a tab there, and stay as the owner left them; one the owner deleted is gone at the next start', async () => {
+    const m = aMachine()
+    ownerHas(m, { 'agents/ferret.toml': 'ferret', 'agents/team/stoat.toml': 'stoat' })
+    fs.mkdirSync(path.join(m.koloft, 'agents'), { recursive: true })
+    fs.writeFileSync(path.join(m.koloft, 'agents', 'made-in-a-tab.toml'), 'made in a tab')
+    const ownersBefore = everythingButTheSharedSessionsUnder(m.owner)
+    expect(await startTab(m)).toBe(0)
+    expect(read(m.koloft, 'agents', 'ferret.toml')).toBe('ferret')
+    expect(read(m.koloft, 'agents', 'team', 'stoat.toml')).toBe('stoat')
+    expect(everythingButTheSharedSessionsUnder(m.owner)).toEqual(ownersBefore)
+    fs.rmSync(path.join(m.owner, 'agents', 'ferret.toml'))
+    expect(await startTab(m)).toBe(0)
+    expect(fs.readdirSync(path.join(m.koloft, 'agents')).sort()).toEqual([
+      'made-in-a-tab.toml',
+      'team'
+    ])
+    expect(read(m.koloft, 'agents', 'made-in-a-tab.toml')).toBe('made in a tab')
+  })
+
+  it.each([
+    ["the owner's rules and agents are files", 'owner', ['rules', 'agents']],
+    ["agents in Koloft's Codex home there is a file", 'koloft', ['agents']]
+  ] as const)(
+    'a tab starts with the rules it has without them when %s',
+    async (_, whose, inTheWay) => {
+      const m = aMachineWhereATabSavedARule()
+      ownerHas(m, whose === 'owner' ? {} : { 'agents/ferret.toml': 'ferret' })
+      for (const name of inTheWay) fs.writeFileSync(path.join(m[whose], name), 'not a folder')
+      expect(await startTab(m)).toBe(0)
+      expect(rulesCodexReadsAsItSkipsLinks(m)).toEqual(
+        [KOLOFTS_BROWSER_RULE, SAVED_IN_A_TAB].sort()
+      )
+      for (const name of inTheWay) expect(read(m[whose], name)).toBe('not a folder')
+    }
+  )
 })
 
 // ADR-0039 CODEX§15 CODEX§47

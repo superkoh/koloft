@@ -4831,6 +4831,9 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   `$CODEX_HOME`, not from where the link leads: without `agents/` there, "Ignoring malformed
   agent role definition: agents.ferret.config_file must point to an existing file at
   <CODEX_HOME>/agents/ferret.toml"; with the folder linked, the role.
+  Those runs used `gpt-5`; with `gpt-5.5` the first request held no spawn tool and no role,
+  only a `tool_search` tool, until `features.multi_agent_v2 = true` put `spawn_agent` and the
+  role in it.
 - **A color theme is read from `$CODEX_HOME/themes/<name>.tmTheme` of the screen's own home,
   and one that is not there says nothing.** 2026-12-28, codex-cli 0.180.0 on macOS, the TUI in
   a python pty at 120×40, `[tui] theme = "mine"` in a linked `config.toml`, a theme whose

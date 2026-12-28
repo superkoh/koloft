@@ -591,17 +591,79 @@ describe('prepareCodexHome', () => {
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  // CODEX§12 CODEX§15
-  it("links a home's sessions, archived_sessions, skills, rules and generated_images to the default home's, so any account lists and resumes every session, sees the owner's own skills and command rules, and finds every image a thread made under any account", () => {
+  // CODEX§12 CODEX§15 CODEX§17
+  it("links a home's sessions, archived_sessions, skills, rules, generated_images, agents and themes to the default home's, so any account lists and resumes every session, sees the owner's own skills, command rules, agent roles and color themes, and finds every image a thread made under any account", () => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-')))
     const shared = path.join(dir, 'dot-codex', 'config.toml')
     const home = path.join(dir, 'homes', 'work')
     prepareCodexHome(home, shared)
-    for (const folder of ['sessions', 'archived_sessions', 'skills', 'rules', 'generated_images']) {
+    for (const folder of [
+      'sessions',
+      'archived_sessions',
+      'skills',
+      'rules',
+      'generated_images',
+      'agents',
+      'themes'
+    ]) {
       expect(fs.readlinkSync(path.join(home, folder))).toBe(path.join(dir, 'dot-codex', folder))
       expect(fs.statSync(path.join(dir, 'dot-codex', folder)).isDirectory()).toBe(true)
     }
     fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  // CODEX§17
+  it.each([
+    ['agent roles', 'agents'],
+    ['color themes', 'themes']
+  ])(
+    "a home that already holds %s of its own reads the owner's from then on, the owner's own where both have one of a name, and loses none: one only it had is there beside the owner's, and its old folder is kept whole",
+    (_, folder) => {
+      const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-')))
+      onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }))
+      const owners = path.join(dir, 'dot-codex', folder)
+      const home = path.join(dir, 'homes', 'work')
+      const has = (at: string, files: Record<string, string>): void => {
+        fs.mkdirSync(at, { recursive: true })
+        for (const [name, text] of Object.entries(files))
+          fs.writeFileSync(path.join(at, name), text)
+      }
+      const filesIn = (at: string): Record<string, string> =>
+        Object.fromEntries(
+          fs.readdirSync(at).map((name) => [name, fs.readFileSync(path.join(at, name), 'utf8')])
+        )
+      const ofTheHome = { both: "the home's", 'only-here': "the home's" }
+      has(owners, { both: "the owner's", 'only-there': "the owner's" })
+      has(path.join(home, folder), ofTheHome)
+      for (const start of ['first', 'later']) {
+        prepareCodexHome(home, path.join(dir, 'dot-codex', 'config.toml'))
+        expect(filesIn(path.join(home, folder)), start).toEqual({
+          both: "the owner's",
+          'only-there': "the owner's",
+          'only-here': "the home's"
+        })
+        expect(filesIn(path.join(home, `${folder}.before-shared`)), start).toEqual(ofTheHome)
+      }
+    }
+  )
+
+  // CODEX§17
+  it("sets a home up all the same when the owner's agents is a file and their themes a link that leads nowhere, with both left as they were and the home's own roles still there", () => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-')))
+    onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }))
+    const owners = path.join(dir, 'dot-codex')
+    const home = path.join(dir, 'homes', 'work')
+    const gone = path.join(dir, 'gone')
+    fs.mkdirSync(owners)
+    fs.writeFileSync(path.join(owners, 'agents'), 'not a folder')
+    fs.symlinkSync(gone, path.join(owners, 'themes'))
+    fs.mkdirSync(path.join(home, 'agents'), { recursive: true })
+    fs.writeFileSync(path.join(home, 'agents', 'ferret.toml'), "the home's")
+    prepareCodexHome(home, path.join(owners, 'config.toml'))
+    expect(fs.readlinkSync(path.join(home, 'config.toml'))).toBe(path.join(owners, 'config.toml'))
+    expect(fs.readFileSync(path.join(owners, 'agents'), 'utf8')).toBe('not a folder')
+    expect(fs.readlinkSync(path.join(owners, 'themes'))).toBe(gone)
+    expect(fs.readFileSync(path.join(home, 'agents', 'ferret.toml'), 'utf8')).toBe("the home's")
   })
 
   // CODEX§17

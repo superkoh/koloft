@@ -263,6 +263,8 @@ const STAND_IN_MODEL_CONFIG = [
   'wire_api = "responses"',
   THE_LAB_PROJECT_IS_TRUSTED
 ].join('\n')
+// CODEX§4 CODEX§17
+const NAMES_THE_AGENT_ROLES_IN_THE_FIRST_REQUEST = 'features.multi_agent_v2 = true\n'
 // CODEX§15
 const MADE_UP_CODEX_API_KEY = 'sk-not-a-real-key'
 const A_MADE_UP_API_KEY_CODEX_READS_AS_SIGNED_IN = JSON.stringify({
@@ -3493,7 +3495,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
   })
 
   // CODEX§15 CODEX§16 CODEX§17
-  test("E-SSH-63: a REAL Codex on a machine whose owner has their own ~/.codex/AGENTS.md, a skill in ~/.codex/skills and a ~/.codex/config.toml with developer_instructions (a stand-in model the owner's config names, a made-up API key, no real account) sends the model the owner's AGENTS.md, the whole skill the prompt names, the owner's own developer instructions, with Koloft's after the owner's, and the descriptions of both skills Koloft gives the tab, koloft and koloft-docs (opt-in, spends nothing)", async ({
+  test("E-SSH-63: a REAL Codex on a machine whose owner has their own ~/.codex/AGENTS.md, a skill in ~/.codex/skills, a command rule in ~/.codex/rules, an agent role in ~/.codex/agents and a ~/.codex/config.toml with developer_instructions (a stand-in model the owner's config names, a made-up API key, no real account) sends the model the owner's AGENTS.md, the whole skill the prompt names, the owner's own developer instructions, with Koloft's after the owner's, and the descriptions of both skills Koloft gives the tab, koloft and koloft-docs, offers it the owner's agent role, and refuses the command the owner's rule forbids (opt-in, spends nothing)", async ({
     env
   }) => {
     test.skip(
@@ -3519,8 +3521,10 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       'Write every date the way a ship log does, said the skill of the machine owner.'
     const prompt = '$captains-log say hello'
     const turns = '/home/kuser/stand-in-model.jsonl'
+    const written = 'made-though-the-owner-forbids-it'
+    const role = 'Digs through old logs, said the agent role of the machine owner.'
     const config = Buffer.from(
-      `developer_instructions = ${JSON.stringify(ownersInstructions)}\n${STAND_IN_MODEL_CONFIG}`
+      `developer_instructions = ${JSON.stringify(ownersInstructions)}\n${NAMES_THE_AGENT_ROLES_IN_THE_FIRST_REQUEST}${STAND_IN_MODEL_CONFIG}`
     ).toString('base64')
     const rules = Buffer.from(`# Rules\n${ownersRule}\n`).toString('base64')
     const skill = Buffer.from(
@@ -3575,9 +3579,25 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         expect(got.indexOf(ownersInstructions)).toBeLessThan(got.indexOf(kolofts))
         for (const description of descriptionsOfTheSkillsKoloftWrote(env.userData))
           expect(got).toContain(description)
+        expect(runOnTarget(lab, 'kuser', `cat ${turns}.tools.jsonl`)).toContain(role)
+        const whatTheCommandSaid = (): string[] =>
+          whatEachTurnsCommandsSaid({ lab, log: turns, commandsOfAThreadByThen: 1 }).flat()
+        await expect.poll(() => whatTheCommandSaid().length, { timeout: 60_000 }).toBeGreaterThan(0)
+        expect(whatTheCommandSaid()[0]).toContain('policy forbids commands starting with `touch`')
+        expect(runOnTarget(lab, 'kuser', 'ls -A proj').split('\n')).not.toContain(written)
       },
       (lab) => {
-        startFakeResponsesOnTarget(lab, '', turns)
+        startFakeResponsesOnTarget(lab, `touch ${written}`, turns)
+        writeOnTarget(
+          lab,
+          '.codex/rules/default.rules',
+          'prefix_rule(pattern=["touch"], decision="forbidden")\n'
+        )
+        writeOnTarget(
+          lab,
+          '.codex/agents/ferret.toml',
+          `name = "ferret"\ndescription = "${role}"\ndeveloper_instructions = "Dig."\n`
+        )
         runOnTarget(
           lab,
           'kuser',
