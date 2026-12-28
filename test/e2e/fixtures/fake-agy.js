@@ -633,6 +633,8 @@ function writeStep(c, record) {
     created_at: stepTime()
   }
   if (record.error) full.error = record.error
+  // AGY§22
+  if (record.errorCode) full.error_code = record.errorCode
   // AGY§21
   if (record.type === 'PLANNER_RESPONSE') full.model = model.id
   if (record.tokens) {
@@ -1086,6 +1088,21 @@ function beginUserTurn(turn, text) {
   scheduleTitle(c, text)
   setLastConversation(c.id)
 }
+// AGY§22
+async function waitForTheModel(turn) {
+  const { modelTurnsAwayTries = 0, modelAnswersAfterMs = turnDelayMs() } = turn
+  const betweenTries = modelAnswersAfterMs / (modelTurnsAwayTries + 1)
+  for (let attempt = 1; attempt <= modelTurnsAwayTries; attempt++) {
+    await pause(betweenTries)
+    writeStep(turn.conv, {
+      source: 'SYSTEM',
+      type: 'ERROR_MESSAGE',
+      error: `API error (attempt ${attempt}): Error 503, Message: The model is overloaded. Please try again later., Status: UNAVAILABLE, Details: []`,
+      errorCode: 503
+    })
+  }
+  await pause(betweenTries)
+}
 async function modelCall(turn, response = {}) {
   const c = turn.conv
   const meta = { initialNumSteps: c.nextStep, invocationNum: turn.invocation }
@@ -1098,7 +1115,7 @@ async function modelCall(turn, response = {}) {
     systemMessages: c.systemMessages,
     ephemeralMessages: injectedTexts(injected, 'ephemeral')
   })
-  if (!printMode) await pause(turn.modelAnswersAfterMs ?? turnDelayMs())
+  if (!printMode) await waitForTheModel(turn)
   fireHook('PostInvocation', c.id, meta)
   turn.invocation++
   return writeStep(c, {
@@ -2098,6 +2115,10 @@ async function busyScenario(turn) {
   turn.modelAnswersAfterMs = Number(readSentinel('fake-agy-busy-ms', '30000'))
   return finishTurn(turn, 'Done being busy')
 }
+async function modelBusyScenario(turn) {
+  turn.modelTurnsAwayTries = 3
+  await busyScenario(turn)
+}
 async function compactScenario(turn) {
   const c = turn.conv
   writeStep(c, { source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '/compact' })
@@ -2142,6 +2163,7 @@ const SCENARIOS = {
   '/subagent': subagentScenario,
   '/plan': planScenario,
   '/busy': busyScenario,
+  '/model-busy': modelBusyScenario,
   '/fail': (turn) => failTurn(turn, EXECUTOR_500),
   '/speak-then-fail': async (turn) => {
     await modelCall(turn, { content: 'Looking into it first.' })
