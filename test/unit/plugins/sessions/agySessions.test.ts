@@ -2157,14 +2157,7 @@ describe('messages an Esc leaves unread in a tab (AGY§16)', () => {
 
   async function tabWithAMessageWaiting(): Promise<string> {
     fake.apiAnswers = true
-    const koloftFoundAgysPort = new Promise<void>((found) => {
-      fake.streamHandler = (res) => {
-        res.end()
-        found()
-      }
-    })
     const id = await boundTab()
-    await koloftFoundAgysPort
     agySays(STOPPED_BY_ESC)
     leaveUnread(gemini, A, 'm1')
     return id
