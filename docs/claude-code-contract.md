@@ -9681,6 +9681,35 @@ normal streamed reply for the control. One run per line.
   2.1.293 wrote a `turn_duration` after it, 2.1.337 did not.
 - Not probed: a subscription account's usage limit (an OAuth login, not an API key), a
   claude behind tmux, and a subagent run in the foreground.
+- **While Claude retries, only its screen and its debug log say why.** 2026-12-28, CC
+  2.1.358, darwin-arm64, and linux-arm64 (`npm pack`, the e2e SSH lab image, `--network
+  none`, a non-root user), the TUI method of this section with a hook on ten events and a
+  `statusLine`, every file under the throwaway `HOME` watched every 0.05 s; a stand-in that
+  failed the first 3 to 5 requests with a 529 `overloaded_error`, a 500, a 429 or a closed
+  connection and then answered. One run per case.
+  - The screen, with a made-up `CLAUDE_CODE_OAUTH_TOKEN`: "API error · retrying in …s ·
+    attempt 1/10" for the first two tries, whatever failed, and from the third "529
+    Overloaded · retrying in …s · attempt 3/10" (or "429 …").
+  - Between `UserPromptSubmit` and the turn's end no hook fires, the status line is not
+    run, OSC 7501 stays `working` with no `msg`, and `sessions/<pid>.json` is not written.
+  - The transcript gets one `api-request` record per try, 0.1 to 0.2 s after it, with the same
+    keys for a 529, a 500, a 429 and a closed connection; it does not say that the try
+    before it failed, or why. No `system` record is written for a retry.
+  - With an `apiKeyHelper` key a third 529 in a row ends the turn within 2 s ("Repeated
+    529 Overloaded errors. The API is at capacity …"); with the OAuth token five were
+    waited out.
+  - A hooks module (`--plugin-dir`) gets one `turn.step` chunk per try, `{"kind":"engine",
+    "ref":N}`, with nothing to tell a 529 from another failure; `$.session.messages()`
+    holds only the prompt, and the `Spinner` props carry the word, not the retry line.
+  - Telemetry (`CLAUDE_CODE_ENABLE_TELEMETRY=1`, logs to a local OTLP endpoint) sent
+    nothing for the failed tries.
+  - `--debug-file <f>` writes `[ERROR] API error (attempt 1/11): 529 529
+    {"type":"error","error":{"type":"overloaded_error",…}}` at each failed try, and with
+    `CLAUDE_CODE_DEBUG_LOG_LEVEL=error` little else; but every such session then opens with
+    "Debug mode enabled · logging to <f>" on its screen.
+
+  Koloft dependent: none; a Claude row stays `working` until the turn answers or fails,
+  where a Codex or Antigravity row says that the model is at capacity.
 - **On 2.1.346 a 403 that is not about the login loses "Failed to authenticate." in
   `last_assistant_message`; `error` stays `authentication_failed`.** 2026-12-12, CC
   2.1.346 beside 2.1.345, darwin-arm64, `claude -p hello` with a `StopFailure` logging
