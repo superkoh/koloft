@@ -93,6 +93,7 @@ export const fake = { letTheTrajectoryGo: (): void => {} } as {
   letTheTrajectoryGo: () => void
   interactionHeldUntil: Promise<void> | undefined
   backgroundTasks: unknown
+  backgroundTasksHeldUntil: Promise<void> | undefined
   streamHandler: ((res: http.ServerResponse) => void) | undefined
 }
 export let machine: {
@@ -334,7 +335,9 @@ export function useAgySessions(): void {
           return fake.streamHandler ? fake.streamHandler(res) : res.end()
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
         apiCalls.push({ method, body })
+        const tasksWhenAsked = JSON.stringify(fake.backgroundTasks)
         if (method === 'GetCascadeTrajectory') await fake.trajectoryHeldUntil
+        if (method === 'ListBackgroundTasks') await fake.backgroundTasksHeldUntil
         if (method === 'HandleCascadeUserInteraction') {
           await fake.interactionHeldUntil
           const lostAs = fake.takesInteractionThenLosesItsReply?.()
@@ -351,7 +354,7 @@ export function useAgySessions(): void {
           method === 'GetCascadeTrajectory'
             ? JSON.stringify({ status: fake.cascadeStatus, trajectory })
             : method === 'ListBackgroundTasks'
-              ? JSON.stringify(fake.backgroundTasks)
+              ? tasksWhenAsked
               : '{}'
         )
       })
@@ -404,6 +407,7 @@ export function useAgySessions(): void {
     fake.screenOf = {}
     fake.cascadeStatus = undefined
     fake.backgroundTasks = {}
+    fake.backgroundTasksHeldUntil = undefined
     fake.streamHandler = undefined
     apiCalls = []
     machine = {
