@@ -104,3 +104,13 @@ export function claudeTranscript(env: E2EEnv, sessionId: string): string {
     .map((f) => fs.readFileSync(f, 'utf8'))
     .join('\n')
 }
+
+export function everyClaudeTranscript(env: E2EEnv): string {
+  const projects = path.join(env.home, '.claude', 'projects')
+  if (!fs.existsSync(projects)) return ''
+  return fs
+    .readdirSync(projects, { recursive: true, encoding: 'utf8' })
+    .filter((f) => f.endsWith('.jsonl'))
+    .map((f) => fs.readFileSync(path.join(projects, f), 'utf8'))
+    .join('\n')
+}
