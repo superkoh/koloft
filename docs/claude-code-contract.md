@@ -355,8 +355,25 @@ version Koloft supports (`MIN_CLAUDE_VERSION`) before it is called the new relea
     `2. Fix with Claude`, `3. Exit and fix manually`) at the start of an interactive
     session, and SessionStart does not fire until it is answered (1 run on 2.1.293, about
     15 on 2.1.334; without the key, none). Under `-p`, 2.1.334 prints the warning on
-    stderr and exits 0; 2.1.293 prints nothing. Koloft's settings do not name it (issue
-    #2847). A user or project `settings.json` naming it was not tried.
+    stderr and exits 0; 2.1.293 prints nothing. A user or project `settings.json` naming
+    it was not tried. So each launch asks the `claude` it is about to start for its
+    `--version` and hands it settings that name `Interrupt` only from 2.1.335 on
+    (`has_the_interrupt_hook` in `claudeHooks.ts`, run by the shim and by a remote tab's
+    run script); a version it cannot read counts as older.
+  - Run inside Koloft on 2026-12-26, CC 2.1.358, darwin-arm64 and linux-arm64 (the Docker
+    SSH lab), a stand-in Messages API, throwaway homes: one `Interrupt` per stopped turn
+    on both, `"source":"user","reason":"stop","via":"terminal"`, its `prompt_id` the
+    stopped turn's, also for a turn that a waiting line opened. Not fired: Esc in an idle
+    session, a background subagent stopped with `TaskStop` or ended by itself, an Esc
+    during a Bash call that moved the command to the background instead of stopping the
+    turn (that turn ended with a `Stop`). A foreground subagent's Interrupt was not seen,
+    so whether one ever carries `agent_id` is not known. With 2.1.334 the same launches
+    opened no "Settings Warning", local and remote.
+  - An Esc while a typed line waits: `Interrupt` can reach the hook log about 0.3 s before
+    the waiting line's record is in the transcript (local; up to 2.6 s after the Esc in a
+    remote tab, whose transcript is pulled), and the line's own turn fires no
+    UserPromptSubmit (§2). So Koloft waits 1 s before it takes the hook as the end, 5 s
+    when a line came during the turn.
 - **2.1.336 keeps 2.1.335's 35 hook events.** `strings` of the darwin-arm64 and
   linux-arm64 builds beside 2.1.335's (2026-12-04): the same 35 names in the same order,
   the same SessionEnd reasons `clear`, `resume`, `logout`, `prompt_input_exit`, `other`
@@ -1075,21 +1092,42 @@ Unless a bullet below says more, it is inferred, not checked.
     turns, each ending under its own line's id.
   - `/exit`, run by the TUI itself, wrote records with a new `promptId` and fired no
     UserPromptSubmit.
-  - A message from another session, written to the messaging socket (§13) 0 s and 0.2 s
-    after an Esc on an AskUserQuestion dialog, and 0.05 s after an Esc while text
-    streamed: its UserPromptSubmit and its record carried a new id, the interrupt record
-    the stopped turn's. The interrupt record is stamped about 0.05 s after the key, so
-    the 0 s message was enqueued before it. 2026-12-26, CC 2.1.358, darwin-arm64, the
-    same kind of setup, one run each.
 
-  Koloft dependents: the hook script writes `prompt_id` on its `prompt`, `stop` and
-  `notify` lines, and `escCutItsTurnShortAfter` in
-  `src/agents/claude/main/sessionTracker.ts` compares it with the interrupt record's
-  `promptId`, for a report read after the Esc. The Esc guard for a record read after a
-  later prompt (`interruptTurn`) still compares the record's time with the turn's time on
-  this Mac (issues #3342 and #3748). A remote machine runs the same hook script
+  - 2.1.358, darwin-arm64 and linux-arm64 (2026-12-26, inside Koloft, a stand-in Messages
+    API): an Esc during a Bash call while a typed line waited wrote the `tool_result` and
+    the interrupt record with the waiting line's new id, as 2.1.293 does, while the
+    `Interrupt` hook carried the stopped turn's id (one run each). While text streamed,
+    both carried the stopped turn's id.
+  - Same build and day, Esc before any text while something typed waited: with a prompt,
+    `/context` or `/compact` waiting the interrupt record was written after all (it is not
+    with nothing waiting). The two built-in commands then ran, with no UserPromptSubmit
+    and no Stop, and their records carried a new id of their own, so a new `promptId`
+    alone does not show that a turn began. With `/compact` waiting the interrupt record
+    itself carried the command's id in 3 of 12 runs on linux-arm64 and in none of 12 on
+    darwin-arm64, else the stopped turn's.
+  - How that `/compact` ends (same build and day, both systems, a stand-in model that held
+    the summary back for some seconds): done, a SessionStart with `source` `compact`.
+    Refused, only a `system` `local_command` record, "Not enough messages to compact."
+    Cancelled with a second Esc, nothing: no `Interrupt`, no record. In 2 of the 12 runs on
+    linux-arm64 the PreCompact hook's line came before the `Interrupt` hook's in Koloft's
+    hook log. So Koloft lets such a compaction hold the row for 180 s at most: of 491
+    compactions in one Mac's transcripts (25 days up to that day) 53 took over 60 s, the
+    longest 109 s.
+  - Koloft can read a prompt's own record before that prompt's UserPromptSubmit line in its
+    hook log (same build, 2026-12-27, a busy Mac; seen as a row that stayed "working" 5 s
+    after the Esc in 3 of 3 turns on darwin-arm64 with no other hook on the prompt). In 130
+    of 140 turns on both systems the record's `timestamp` was not older than the whole
+    second the hook wrote as `at`; in the other 10 the hook wrote the next second. So a
+    record that new is the prompt the hook tells of, not a line typed during the turn.
+
+  Koloft dependents: the Esc guard (`interruptTurn` in
+  `src/agents/claude/main/sessionTracker.ts`) compares the interrupt record's time with
+  the turn's time on this Mac (issues #3342 and #3748). From 2.1.335 on the `Interrupt`
+  hook's log line carries `prompt_id`, and a turn is matched by that id instead; the
+  prompt hook's line does not carry it. A remote machine runs the same hook script
   (`claudeMachinePackage.ts` ships `HOOK_SCRIPT`), and its hook log and transcript are
-  copied to the Mac by rsync (`src/main/remote/sync.ts`).
+  copied to the Mac by rsync (`src/main/remote/sync.ts`), so a field the script adds would
+  reach a remote tab the same way (read from the code, not run in a remote tab).
 - **A pasted image appears in the text as the TUI placeholder** `[Image #1]`,
   `[Image #2]` or a bare `[Image]`, also inside `<command-args>` (from a user bug
   report: `/goal <pasted image>`). **A paste that is only an image path still becomes
@@ -3999,6 +4037,35 @@ inferred, not checked.
   durable cron, and a live run of the Linux build (remote tabs), inferred, not checked,
   to behave the same from the string alone. A `/fork` or background copy (§5) is a
   different case this does not cover.
+- **Everything Claude left in the background lives on over `/clear` and over a `/resume`
+  typed in the TUI, and its end is written into the conversation on screen.** Measured
+  2026-12-27 on CC 2.1.358, the TUI in Koloft tabs with the real API, darwin-arm64 and the
+  linux-arm64 lab image. The tasks: a background Bash, one with `exec … > file 2>&1`, a
+  background Agent in a foreground Bash call, a Monitor. After `/clear`: 5 or more
+  runs of a command on each machine, 3 of an Agent and a Monitor on the Mac, 1 of each on
+  Linux. After `/resume <id>`: 4 runs of a command, 2 of an Agent and a Monitor on the Mac;
+  2, 1 and 1 on Linux. Each went on under its old task id, the next `Stop` listed it with
+  the new session id, and at its end the transcript of the conversation on screen got the
+  `queue-operation` `enqueue` with its `<task-notification>`, before any typed prompt; a
+  turn started from it. An `x` in `/tasks` after a `/clear` wrote the same line with no turn
+  after it (1 run).
+  - A task stopped a moment before the move is told only in the OLD transcript: `x` in
+    `/tasks` 0.25 s before `/clear` wrote `enqueue` there, then `remove` with the same text at
+    the `/clear`, and nothing in the new one.
+  - A `/clear` typed during a turn waits in the queue and runs about 0.1 s after the turn's
+    last line, so the `Stop` that lists the tasks and the `clear` SessionStart come within the
+    same second.
+  - Going back works too: `/clear`, then `/resume` of the conversation that started the
+    command, Agent or Monitor (5 runs, one on Linux): it goes on under the same id, nothing is
+    written about it while it runs, and its end goes into that conversation. When the command
+    had ended in another conversation, CC writes a `stopped` notification for it on the
+    `/resume` ("didn't finish before the …") and starts a turn from it.
+  - The `tasks/` folder stays the one of the session the process started with: a command that
+    an Agent started after a `/clear` still wrote to `<first session id>/tasks/<id>.output`
+    (`lsof`, 1 run), while the Agent's transcript went on in the new session's `subagents/`.
+  - `/branch` keeps the command too, and fires no `SessionStart` that Koloft takes: the next
+    hooks carry the new id.
+  - Not run: teammates (the Agent tool took a `name` but spawned a plain subagent).
 - **On 2.1.351 a line typed while a command with a long `sleep` runs moves the command to
   the background; other commands still make the line wait.** 2026-12-17, darwin-arm64,
   the TUI in a python pty, bypass mode, a throwaway `HOME`, a stand-in Messages API whose
@@ -4070,7 +4137,8 @@ the prompt must ride stdin or `--allowedTools` swallows it). Koloft dependents: 
 `HOOK_SCRIPT`, `src/agents/claude/main/taskProcs.ts`, and in
 `src/agents/claude/main/sessionTracker.ts` `judgeReported`, the server test
 (`IDLE_SERVER_CPU_MS_PER_MINUTE`, `SERVER_QUIET_WINDOW_MS`), `setSessionCrons` and the
-`wakeups` a `clear` SessionStart keeps.
+`wakeups` a `clear` SessionStart keeps, `THE_SAME_CLAUDE_GOES_ON` and
+`readTheRestOfWhatItLeft`.
 
 ## §9 Launch flags for a run nobody is watching
 
@@ -4680,7 +4748,24 @@ other bullets of §9 were not re-measured on this build.
   `NEW_JOB_PERMISSION`) now stops at a question for each `mv` (the TUI box is in §14).
   That a scheduled run held there keeps its later runs "skipped: the last run is still
   open" until someone answers is inferred from `openRunOf` / `holdsTheNextRun`
-  (`src/shared/cronHistory.ts`, called from `cronRunner.ts`), not run. Issue #3219 tracks whether Koloft adds the rule.
+  (`src/shared/cronHistory.ts`, called from `cronRunner.ts`), not run. Koloft does not
+  add the rule: its own `PermissionRequest` hook answers for a scheduled job (§14).
+  - **The rule alone reaches outside the project.** 2026-12-26, CC 2.1.358, linux-arm64
+    (the e2e sshd image, Docker `--network none`), `claude -p --permission-mode acceptEdits`,
+    a throwaway `HOME`, a stand-in Messages API, one run per case. `deep/l` is a link to a
+    folder outside the project.
+
+    | command | with `Bash(mv *)` |
+    | --- | --- |
+    | `mv a.txt b.txt`, a quoted name, a folder | runs |
+    | `mv a.txt ../out/x`, `mv a.txt deep/l/x`, `mv a.txt ~/x` | asks |
+    | `mv deep d2 && touch d2/l/x`, also with `rm`, `cp`, `echo … >`, or joined by `;` or a newline | runs, reaches outside |
+    | `mv deep t/deep/l/secret t/`, also behind `timeout 5` | runs, takes the outside file |
+    | `mv deep d2`, then `touch d2/l/x` as a second call of the same reply | the second asks |
+
+    Claude Code checks each path before anything has moved. A `PreToolUse` hook that says
+    `ask` for such lines closes this, but its `ask` goes before the person's own allow
+    rules: with their own `Bash(mv *)`, `mkdir d && mv a.txt d/` then stops too.
 - **Since 2.1.340 a `-p` run that cannot save its transcript says so on stderr only.**
   2026-12-09, CC 2.1.339 and 2.1.340 darwin-arm64, run directly in a throwaway `HOME` and
   `CLAUDE_CONFIG_DIR` (an `apiKeyHelper` key) against a stand-in Messages API, `claude -p`
@@ -6379,8 +6464,8 @@ sessions.
   standalone sleep" — and ends the turn at once, with a `Stop`.) So a typed turn's
   `<tab>.typed` mark outlives an Esc until the next typed turn's `Stop`. Still so on
   2.1.335 (2026-12-03, Esc 6 times, Ctrl+C 3 times and a stopped permission dialog 4
-  times, none fired `Stop`; a turn that ended by itself did); the new `Interrupt` hook
-  (§1) is not in Koloft's settings (issue #2847).
+  times, none fired `Stop`; a turn that ended by itself did); the `Interrupt` hook (§1)
+  fires instead.
 - **Only the last `--append-system-prompt-file` reaches the model.** 2026-10-11, CC
   2.1.296, `claude -p`, model haiku, two files each holding one made-up word: given two
   `--append-system-prompt-file` flags the model knew only the second file's word. Given
@@ -6574,6 +6659,75 @@ How established: 2026-10-03, CC 2.1.288, interactive claude in a pty with a scra
 ran a logging script, next to logging `PreToolUse` and `PostToolUse` hooks. Each line
 below was one run.
 
+- **Several asks waiting at once: the box shows one, 7501 names it, and the hooks do not
+  say which.** Measured 2026-12-25, 2.1.358 and 2.1.293, darwin-arm64, a python pty that
+  answers the 7501 query, a stand-in Messages API, a throwaway `HOME`, logging hooks; one
+  run per line unless it says more.
+  - Two background helpers each asking for a `Bash` command, two `Read`s or two `cat`s
+    outside the folder in one reply: both hooks fire within 1–100 ms, in an order that
+    changes from run to run; only a helper's carries `agent_id`; the box says "1 of 2".
+    `1` runs the ask in the box; within 5 ms 7501 says `blocked` for the next one and no
+    new hook fires. A main read's frame comes about 36 ms before its hook, a helper's
+    about 50 ms after. Two main `Bash` calls, two `Write`s, or a `Read` and a `Bash` ask
+    one after another.
+  - A question or plan of the main agent's with a helper's ask waiting: the first box
+    stays, then the next comes. Esc or Shift+Tab on the plan box also goes straight to the
+    helper's ask. Esc on a helper's ask or on a question refuses only that one; on one of
+    two main reads 7501 goes `idle` and both are gone.
+  - `2` (allow always) on one of two reads: the second box flashes for 15 ms and answers
+    itself. On a helper's ask: the other helper's box stays.
+  - A helper that ends fires `UserPromptSubmit` and `Stop` while the other's box waits. A
+    helper's `agent_id` is its `id` in the Stop's `background_tasks`, on both versions, and
+    the helper that ended is no longer in it.
+  - Two helpers asking for the very same command: one `blocked` frame for both boxes.
+  - Hooks held open: a helper's ask draws no box and sends no frame while its hook is held;
+    a main ask draws its box held or not. A held helper's hook let go with no answer gets
+    its box and frame about 4 ms later. An answer given by a held hook reaches exactly that
+    ask (5 of 5) and leaves the box on screen as it is.
+  - A key pressed in the first 150 ms of the next box is dropped, one after 200 ms or more is
+    taken (2.1.358, two helpers and two reads, five delays each).
+  - 2.1.293: the same hooks and boxes, no 7501 frame; a `Notification` 6 s after the first box
+    drew, none for the box after it.
+- **What a permission box draws (2.1.293 and 2.1.358, 2026-12-25, 70 to 100 columns).** Under
+  a `─` line and the title, between two lines of `╌`: for `Bash` the whole command, each
+  line behind `│`, wrapped but never cut (1,200 lines, tabs, emoji and a `│` in it came
+  back equal once spaces were taken out); for `Read` `Read(<path>)`, or
+  `Read(<path> · lines 2-6)` for a part; for an MCP tool its arguments as
+  `key: value`, a long text on lines of its own behind `│`, with no `╌` lines at all when
+  it has none. A box taller than the window shows its end, and `↑ N more lines` below the
+  choices. A helper's box is drawn the same.
+  Added 2026-12-26, the same versions and set-up: a file box is titled `Create file`,
+  `Overwrite file` or `Edit file` (`· from the … agent` for a helper's), has the path under
+  it as seen from the session's folder (`../outside/x`; a very long one is cut,
+  `[+649 chars] …`), and asks `Do you want to create|overwrite|make this edit to <bare
+  name>?`: two edits of one file draw the same words. A tall one loses its title and path
+  and keeps the question. `Edit notebook` draws the whole path. `Fetch` draws `url:` and
+  `prompt:` between the `╌` lines, `Web Search("…")` and `Use skill "…"?` name theirs. A
+  question has no `╌`: `Ask · <header>` (2.1.358) or `☐ <header>` (2.1.293), the question's
+  own text, the choices, and a line with `to navigate`. A plan box is `Ready to code?` …
+  `Would you like to proceed?`.
+- **A tool's saved call may write a file's path from the folder; the hook always has the
+  whole one.** 2.1.293, 2026-12-26: `Edit` with `file_path: "sub/a.txt"` is saved so in the
+  transcript, and `PermissionRequest` says `/…/sub/a.txt`.
+- **Over SSH the next box is up before its hook line is here.** 2026-12-26, two files to
+  write in one reply, in the ssh lab: the second box draws, and its line reaches this Mac
+  with the next copy of the hook folder. The 7501 frame comes at once, but only from
+  2.1.295 on and on a machine that has Python 3. On 2.1.293, and on 2.1.358 with no Python 3
+  there, the screen is all that tells the two boxes apart in between.
+- **What the words of a `blocked` frame say (2.1.358, 2026-12-25, the same set-up).**
+  `approve Bash: <the command>`, each run of white space, line breaks too, made one space;
+  a 749-character command came whole, an 800-character one gave only `permission prompt`.
+  `sed -i` is a `Bash` like any other here. A question or its labels that long give
+  `input needed`. `approve Read|Write: <path>`, `approve Update: <path>` for `Edit`, `approve Fetch: <url>`,
+  `approve Web Search`, `approve Skill`, `approve plan`, `approve shop - buy_it (MCP)` for
+  `mcp__shop__buy_it` (the server's name as written in the config, such as `my shop.ai`
+  for `mcp__my_shop_ai__…`, and the tool's `annotations.title` in place of its name when it
+  has one), `answer: <first question> (<labels joined by " · ">)`.
+  `NotebookEdit` says only `approve Edit Notebook`. The cut is by characters: 600 Chinese
+  ones came whole.
+  `Edit` that makes a new file says `approve Create: <path>`, `Write` over a file that
+  exists still `approve Write: <path>`. The path is the whole one, as in the hook's
+  `tool_input`, also when the model wrote `there.txt`, `../x` or `~/x`.
 - **It fires the moment claude draws a dialog that waits on the person.** Its input has
   `session_id`, `transcript_path`, `cwd`, `permission_mode`, `prompt_id`,
   `hook_event_name: "PermissionRequest"`, `tool_name` and `tool_input` — and no
@@ -7370,6 +7524,41 @@ below was one run.
   `PermissionRequest`. 2.1.339 ran it with no box. Koloft's local tabs hold such a dialog
   in the `ask` hook (up to an hour) and remote tabs record it (`dialogs: 'record-only'`),
   as for any other dialog (read from `hookSettings`, not run).
+- **What Claude Code offers in the question for an `mv` says whether the move stays inside
+  the project.** 2026-12-27, CC 2.1.358 linux-arm64 (the e2e sshd image, Docker `--network
+  none`), the TUI in a python pty that answers the OSC 7501 query, a throwaway `HOME`, a
+  stand-in Messages API, `permission_suggestions` as the `PermissionRequest` hook got it, one
+  run per line:
+
+  | mode | command | `permission_suggestions` |
+  | --- | --- | --- |
+  | `acceptEdits` | `mv a.txt b.txt`, `mv 'a.txt' "c d.txt"` | one `addRules`, `Bash` with the command itself, `localSettings` |
+  | `acceptEdits` | `mv deep d2` (a folder) | one `addRules`, `Bash` with `mv deep *` |
+  | `acceptEdits` | `mkdir d && mv a.txt d/` | one `addRules`, `Bash` with `mv a.txt d/` |
+  | `acceptEdits` | `mv a.txt b.txt` with `dangerouslyDisableSandbox: true` | the same as without it |
+  | `acceptEdits` | `mv a.txt ../out/x` | one `addDirectories`, the outside folder, `session` |
+  | `acceptEdits` | `mv 'p/[id].tsx' p/item.tsx`, a name with brackets in quotes, inside the project | one `addDirectories`, the folder `p`, `session` |
+  | `acceptEdits` | `mv a.txt ~+/x`, `~-/x`, `~root/x` | one `addDirectories`, `session` |
+  | `acceptEdits` | `mv a.txt .mcp.json` | one `addDirectories`, the project folder, `session` |
+  | `default` | `mv a.txt b.txt` | `addDirectories` and `setMode` `acceptEdits` |
+
+  `permission_suggestions` was the last key of the input each time, right after `tool_input`.
+  The day before, `claude -p` on the same build ran 96 commands against a hook that says yes
+  only to one plain `mv a b` whose whole offer is one `addRules`: nothing reached outside
+  the project, and paths outside it, through a link to outside, or onto a guarded file
+  (`.git`, `.claude`, `.mcp.json`, `.bashrc`, `.zshrc`, `.npmrc`, `.husky`) all still asked.
+  The person's own allow, ask and deny rules for `mv` kept working.
+  - **OSC 7501 says `blocked` even for a question a hook answers at once.** Same setup, the
+    hook of a scheduled job (`jobMoves.ts`): no box was drawn, and `blocked:kind=permission`
+    with `msg=approve Bash: mv …` was followed by `working` 3 to 6 ms later (3 runs), 8 to
+    11 ms with the container held to 0.3 of a processor (4 runs). So Koloft
+    waits a second before it shows such a job as asking for an `mv`
+    (`aMomentLaterForAMove`); every other question, and every other tab, shows at once.
+  - In `--permission-mode auto` that hook was not run for `mv a.txt b.txt`, `mv a.txt
+    ../out/x` or `mkdir d && mv a.txt d/`: the stand-in cannot answer auto mode's own check,
+    so Claude Code said so in a dialog (7501 `msg=dialog open`), and after Enter ("stay in
+    auto mode") drew its box for the command with no `PermissionRequest` in the 3 s
+    watched. With a working check, not run.
 - **Answering a question through the hook still works on 2.1.340 (issue #3160's
   repro).** 2026-12-09, CC 2.1.339 and 2.1.340 darwin-arm64, the TUI in a python pty with
   `pyte` at 120×40, a throwaway `HOME` and `CLAUDE_CONFIG_DIR` with an `apiKeyHelper`

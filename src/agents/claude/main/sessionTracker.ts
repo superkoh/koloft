@@ -14,6 +14,7 @@ import {
   type Turn as TalkTurn,
   type TurnInOrder
 } from '@shared/turns'
+import { sleep } from '@core/sleep'
 import { encodeCwd } from '@shared/cwdKey'
 import { isCronEffort } from '@shared/efforts'
 import { shortModelName } from '@shared/modelNames'
@@ -32,7 +33,7 @@ import {
   realFilesHere,
   type RealFilesOnMachine
 } from '../../../main/realFiles'
-import { ClaudeTouchedFiles, toolFilePath } from './claudeTouchedFiles'
+import { asInAToolName, ClaudeTouchedFiles, mcpServerOf, toolFilePath } from './claudeTouchedFiles'
 import { claudeToolDid } from './claudeToolDid'
 import { noteQuestions } from './claudeQuestions'
 import { PLACEHOLDER_SESSION_TITLE, TitleSources } from './titleSources'
@@ -92,6 +93,8 @@ const MACHINE_ANSWER_TRUSTED_FOR_MS = envMs('KOLOFT_MACHINE_ANSWER_TRUSTED_MS', 
 const RELOCATE_SETTLE_MS = envMs('KOLOFT_RELOCATE_SETTLE_MS', 1200)
 // CC§2
 const TURN_TEXT_WAIT_MS = envMs('KOLOFT_TURN_TEXT_WAIT_MS', 5000)
+const A_WAITING_LINE_STARTS_WITHIN_MS = envMs('KOLOFT_WAITING_LINE_STARTS_MS', 1000)
+const A_COMPACT_THAT_WAITED_IS_BELIEVED_FOR_MS = envMs('KOLOFT_COMPACT_THAT_WAITED_MS', 180_000)
 const A_STOP_WAITS_FOR_ITS_LINES_AT_MOST_MS = 60_000
 
 // PLATFORM§3
@@ -168,6 +171,8 @@ export function sessionEventFromHook(
 }
 
 // CC§8
+const THE_SAME_CLAUDE_GOES_ON = new Set(['clear', 'resume'])
+// CC§8
 const AGENT_TYPES = new Set(['subagent', 'workflow', 'mcp-task', 'cloud-session'])
 // CC§8
 const MONITOR_SCRIPT_ID_PREFIX = 'b'
@@ -231,15 +236,11 @@ const TASK_LABEL_FIELD: Record<string, string> = {
 }
 const UNACKED_TOOL_CAP = 64
 
-const asInAToolName = (text = ''): string => text.replace(/[^a-zA-Z0-9-]+/g, '_')
-
 // CC§8
 const callsTheServerToSignInTo =
   (question?: string) =>
   (call: { name: string }): boolean =>
-    asInAToolName(question).startsWith(
-      asInAToolName(`MCP server ${/^mcp__(.+?)__/.exec(call.name)?.[1]} needs`)
-    )
+    asInAToolName(question).startsWith(asInAToolName(`MCP server ${mcpServerOf(call.name)} needs`))
 
 // CC§2
 const NEVER_RAN = ["The user doesn't want to proceed with this tool use", '[Tool call skipped:']
@@ -286,6 +287,10 @@ export function scratchpadDirFor(
 ): string | null {
   const dir = sessionTmpDir(jsonlPath, launchCwd, machine)
   return dir && path.join(dir, 'scratchpad')
+}
+
+interface TranscriptLeft extends AppendCursor {
+  file: string
 }
 
 interface SubagentFile extends AppendCursor {
@@ -442,6 +447,9 @@ function aPromptThatOpensNoLine(obj: TranscriptRecord, pieces: TurnPiece[]): boo
   return raw !== null && !INTERRUPT_TEXTS.has(raw)
 }
 
+// CC§2
+const OF_A_BUILT_IN_COMMAND = /^<(command-name>(?!\/goal<)|local-command|bash-)/
+
 // CC§2 CC§8
 function aTaskNotificationOpensATurn(obj: TranscriptRecord): boolean {
   return obj.type === 'user' && obj.isSidechain !== true && obj.origin?.kind === 'task-notification'
@@ -565,6 +573,12 @@ const opensATurn = (obj: TranscriptRecord): boolean =>
   !compactionSummary(obj) &&
   (!obj.isMeta || !!obj.turnOrigin)
 
+// CC§2
+function opensATurnClaudeAnswers(obj: TranscriptRecord): boolean {
+  const text = messageText(obj.message?.content) ?? ''
+  return opensATurn(obj) && !INTERRUPT_TEXTS.has(text) && !OF_A_BUILT_IN_COMMAND.test(text)
+}
+
 // CC§3
 export function modelOutsideSkillTurns(file: string): Promise<string | undefined> {
   return readFromTheEnd(file, (lines, wholeFile) => {
@@ -650,7 +664,7 @@ interface KeptStop {
 
 interface Tracked {
   info: SessionInfo
-  compacting?: boolean
+  compacting?: false | 'auto' | 'manual'
   idleCompaction?: boolean
   launchCwd: string
   readOffset: number
@@ -674,12 +688,13 @@ interface Tracked {
   lastMainActivityTs: number
   lastTalkAt: number
   lastStopAt?: number
-  promptIdOfTheLastStop?: string
   bindMs: number
   historyBeforeMs: number
   resetMs: number
   reported: ReportedTask[]
   reportedAt: number
+  leftSinceTheLastList: TranscriptLeft[]
+  sessionsThisClaudeLeft: string[]
   wakeups: BackgroundItem[]
   openTools: Map<string, ToolCall & { main: boolean }>
   notedOnceItRan: Map<string, (result: ToolResultBlock, record: TranscriptRecord) => void>
@@ -692,6 +707,11 @@ interface Tracked {
   toolShellsOnMachine?: string[]
   machineAnsweredAt: number
   lastInterruptTs: number
+  promptIdsRead: string[]
+  aLineCameDuringTheTurn: boolean
+  itsMachineSaysItWasAskedAt?: number
+  lastPromptReadAt: number
+  stoppedByItsHook?: { promptId: string; statusSeq: number }
   levelsShown: LevelSet[]
   levelTyped?: LevelSet
   rootPinAwaitingCatchup: boolean
@@ -710,9 +730,6 @@ interface Tracked {
   promptSinceLastStop: boolean
   openWhenTheNextPromptCame?: TalkTurn
   turnStoppedWithEsc?: TalkTurn
-  itsMachineSaysEscAt?: number
-  promptIdStoppedWithEsc?: string
-  rowStoppedForTheEscAt?: number
   promptedSinceBind: boolean
   fresh: boolean
   historyTurnAwaitsItsStop: boolean
@@ -739,6 +756,7 @@ export class SessionTracker extends EventEmitter<{
   'tool-done': [ToolCall & { tabId: string }]
   did: [{ tabId: string; what: string }]
   'browser-ask': [{ tabId: string }]
+  'waits-no-more': [{ tabId: string }]
   'command-output': [CommandOutput & { tabId: string }]
   'command-ran-locally-or-unknown': [{ tabId: string }]
   'turn-ended': [
@@ -840,6 +858,8 @@ export class SessionTracker extends EventEmitter<{
       resetMs: Date.now(),
       reported: [],
       reportedAt: 0,
+      leftSinceTheLastList: [],
+      sessionsThisClaudeLeft: [],
       wakeups: [],
       openTools: new Map(),
       notedOnceItRan: new Map(),
@@ -850,6 +870,9 @@ export class SessionTracker extends EventEmitter<{
       restedWhileItCouldNotLook: false,
       machineAnsweredAt: 0,
       lastInterruptTs: 0,
+      promptIdsRead: [],
+      aLineCameDuringTheTurn: false,
+      lastPromptReadAt: 0,
       levelsShown: [],
       rootPinAwaitingCatchup: false,
       turns: new TurnLog(),
@@ -897,11 +920,14 @@ export class SessionTracker extends EventEmitter<{
     }
   }
 
-  noteWhenItStopped(tabId: string, atSeconds: unknown, promptId?: string): void {
+  noteWhenItStopped(tabId: string, atSeconds: unknown): void {
     const t = this.tracked.get(tabId)
-    if (!t) return
-    if (typeof atSeconds === 'number') t.lastStopAt = atSeconds * 1000
-    t.promptIdOfTheLastStop = promptId
+    if (t && typeof atSeconds === 'number') t.lastStopAt = atSeconds * 1000
+  }
+
+  noteWhenItWasAsked(tabId: string, atSeconds: unknown): void {
+    const t = this.tracked.get(tabId)
+    if (t) t.itsMachineSaysItWasAskedAt = Number(atSeconds) * 1000
   }
 
   receive(tabId: string, event: SessionEvent): void {
@@ -918,6 +944,9 @@ export class SessionTracker extends EventEmitter<{
       if (event.type === 'stop') this.asksInTheBrowser(tabId)
     }
     if (event.type === 'prompt' && t) {
+      // CC§2
+      const itsOwnRecordWasReadFirst = t.lastPromptReadAt >= (t.itsMachineSaysItWasAskedAt ?? NaN)
+      t.aLineCameDuringTheTurn = !this.runtime.turnOver(tabId) && !itsOwnRecordWasReadFirst
       if (!t.promptSinceLastStop) t.openWhenTheNextPromptCame = t.turns.open()
       t.promptSinceLastStop = true
       t.promptedSinceBind = true
@@ -941,16 +970,8 @@ export class SessionTracker extends EventEmitter<{
         hasAPromptOfItsOwn,
         openWhenItsPromptCame,
         t?.lastStopAt,
-        t?.promptIdOfTheLastStop,
         event.failed
       )
-    }
-    if (event.type === 'prompt' && event.cutShortBeforeItWasRead) {
-      if (!t) return
-      if (t.rowStoppedForTheEscAt === t.itsMachineSaysEscAt) return this.runtime.clearFailed(tabId)
-      this.applyStatus(t, 'working')
-      this.stopTheRowForTheEsc(t)
-      return
     }
     const turn = turnOf(event)
     if (turn === 'working' || turn === 'approval') this.recordHookTurn(tabId, turn)
@@ -977,7 +998,8 @@ export class SessionTracker extends EventEmitter<{
       if (t.idleCompaction) return
       t.lastTurnError = undefined
     } else if (!t.compacting) return
-    t.compacting = event.type === 'compacting'
+    t.compacting = event.type === 'compacting' && (event.trigger ?? 'auto')
+    if (t.stoppedByItsHook?.statusSeq === t.statusSeq) t.stoppedByItsHook.statusSeq++
     t.statusSeq++
     this.runtime.recordCompaction(tabId, event)
   }
@@ -1035,9 +1057,21 @@ export class SessionTracker extends EventEmitter<{
   private statusChanged(tabId: string, status: SessionStatus): void {
     const t = this.tracked.get(tabId)
     if (!t) return
+    const waitsNoMore = t.info.status === 'approval' && status !== 'approval'
     t.info.status = status
     t.info.updatedAt = Date.now()
     this.updateSoon()
+    if (waitsNoMore) this.emit('waits-no-more', { tabId })
+  }
+
+  // CC§8
+  private isTaskOutputOfItsClaude(t: Tracked): (output: string) => boolean {
+    const nowInAnotherTab = new Set(
+      [...this.tracked.values()].filter((o) => o !== t).map((o) => o.info.sessionId)
+    )
+    const left = t.sessionsThisClaudeLeft.filter((id) => !nowInAnotherTab.has(id))
+    const its = [t.info.sessionId, ...left].map((id) => isTaskOutputOf(id, t.reported))
+    return (output) => its.some((isOurs) => isOurs(output))
   }
 
   async workStillRunning(tabId: string): Promise<boolean> {
@@ -1048,7 +1082,7 @@ export class SessionTracker extends EventEmitter<{
     const root = this.pidOf?.(tabId)
     const sessionId = t.info.sessionId
     if (!root || !sessionId) return true
-    const procs = await this.inspect(root, isTaskOutputOf(sessionId, t.reported))
+    const procs = await this.inspect(root, this.isTaskOutputOfItsClaude(t))
     return !procs || procs.shells.size > 0
   }
 
@@ -1056,21 +1090,26 @@ export class SessionTracker extends EventEmitter<{
     const t = this.tracked.get(tabId)
     if (!t) return
     const seq = t.statusSeq
+    const takeTheList = (): void => {
+      if (list === undefined) return
+      t.reportedAt = Date.now()
+      t.reported = [...list]
+    }
+    takeTheList()
     try {
       await this.parse(t)
     } catch {}
     if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     if (list !== undefined) {
-      t.reportedAt = Date.now()
-      t.reported = list
+      takeTheList()
+      t.leftSinceTheLastList = []
       await this.refreshProcs(t, true)
       if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     }
     const open = t.turns.open()
     const parsedError = open?.cutShort === 'failed' ? open.error : undefined
-    const aLaterPromptCame = t.promptSinceLastStop
     const turnFailed =
-      failed !== undefined && !aLaterPromptCame
+      failed !== undefined
         ? parsedError || t.lastTurnError || failed
         : open?.cutShort === 'failed'
           ? (open.error ?? '')
@@ -1092,7 +1131,6 @@ export class SessionTracker extends EventEmitter<{
     hasAPromptOfItsOwn: boolean,
     openWhenItsPromptCame: TalkTurn | undefined,
     itsMachineSaysAt: number | undefined,
-    promptId: string | undefined,
     failed?: string
   ): Promise<void> {
     const t = this.tracked.get(tabId)
@@ -1114,12 +1152,6 @@ export class SessionTracker extends EventEmitter<{
       return this.emitTurnEnded(t, readAsHistory, false)
     }
     const turn = itsSessionIsStillBound ? this.turnItsStopEnds(t, openWhenItsPromptCame) : undefined
-    if (
-      turn &&
-      turn === t.turnStoppedWithEsc &&
-      this.stoppedBeforeTheTurnEscStopped(t, turn, itsMachineSaysAt, promptId)
-    )
-      return
     const itsTurnWasCaughtUpAsHistory = t.historyTurnAwaitsItsStop
     t.historyTurnAwaitsItsStop = false
     const itsOwnStopCameAlready = t.stopsBeforeTheirLines.some((s) => s.itsTurn === turn)
@@ -1168,6 +1200,16 @@ export class SessionTracker extends EventEmitter<{
     if (!t) return
     t.aStopIsComingForTheTurnOpenAtTheCatchUp = true
     if (t.caughtUp) this.reopenTheTurnAStopIsComingFor(t)
+  }
+
+  // CC§2
+  async anotherTurnIsOnDiskAfter(tabId: string, stoppedPromptId = ''): Promise<boolean> {
+    const t = this.tracked.get(tabId)
+    if (!t) return false
+    const seq = t.statusSeq
+    await this.parse(t).catch(() => {})
+    const nothingNewerSaidSo = this.tracked.get(tabId) === t && t.statusSeq === seq
+    return nothingNewerSaidSo && this.readLinesOfATurnAfter(t, stoppedPromptId)
   }
 
   private reopenTheTurnAStopIsComingFor(t: Tracked): void {
@@ -1472,7 +1514,7 @@ export class SessionTracker extends EventEmitter<{
     if (!root || !sessionId) return
     t.procsPromise = (async () => {
       try {
-        const isOurs = isTaskOutputOf(sessionId, t.reported)
+        const isOurs = this.isTaskOutputOfItsClaude(t)
         const procs = await this.inspect(root, isOurs, force ? undefined : PROCS_SCAN_MS)
         if (this.tracked.get(t.info.tabId) !== t) return
         t.procs = procs
@@ -1576,14 +1618,30 @@ export class SessionTracker extends EventEmitter<{
     } else if (!file && sessionId) {
       file = path.join(PROJECTS_ROOT, encodeCwd(t.info.cwd), sessionId + '.jsonl')
     }
-    if (file && file !== t.info.jsonlPath)
+    const itsTasksGoOn = THE_SAME_CLAUDE_GOES_ON.has(source)
+    if (file && file !== t.info.jsonlPath) {
+      const { lastBgActivityTs, lastMainActivityTs, teammateActiveMs } = t
+      const { jsonlPath: left, sessionId: itLeft } = t.info
+      if (itsTasksGoOn && left && itLeft) {
+        t.leftSinceTheLastList.push({ file: left, offset: t.readOffset, tail: t.tailBuf })
+        for (const [helpers, { offset, tail }] of t.subagentFiles)
+          t.leftSinceTheLastList.push({ file: helpers, offset, tail })
+        t.sessionsThisClaudeLeft.push(itLeft)
+      }
       this.bind(t, file, source === 'startup' || source === 'clear')
+      if (itsTasksGoOn) Object.assign(t, { lastBgActivityTs, lastMainActivityTs, teammateActiveMs })
+    }
     if (source !== 'compact') {
-      t.reported = []
+      if (!itsTasksGoOn) {
+        t.reported = []
+        t.leftSinceTheLastList = []
+        t.sessionsThisClaudeLeft = []
+      }
       t.lastTurnError = undefined
       this.runtime.clearFailed(tabId)
-      this.setBackgroundItems(t, t.wakeups)
-      this.setStatus(tabId, 'waiting')
+      t.statusSeq++
+      const wasAtRest = t.info.status === 'waiting' || t.info.status === 'idle'
+      this.applyStatus(t, 'ended', this.judgeReported(t, !wasAtRest) && !wasAtRest)
     }
   }
 
@@ -1671,7 +1729,7 @@ export class SessionTracker extends EventEmitter<{
     if (!said) return
     for (const t of this.tracked.values()) {
       if (t.remote?.host !== host) continue
-      const isOurs = isTaskOutputOf(t.info.sessionId, t.reported)
+      const isOurs = this.isTaskOutputOfItsClaude(t)
       const idIfMine = (output: string): string[] =>
         t.info.sessionId && isOurs(output) ? [path.posix.basename(output, '.output')] : []
       t.toolShellsOnMachine = said.outputs.flatMap(idIfMine)
@@ -1865,6 +1923,8 @@ export class SessionTracker extends EventEmitter<{
     t.lastBgActivityTs = 0
     t.lastMainActivityTs = 0
     t.lastInterruptTs = 0
+    t.promptIdsRead = []
+    t.stoppedByItsHook = undefined
     t.turns = new TurnLog()
     t.replyDone = false
     clearTimeout(t.endingTurn?.deadline)
@@ -2075,6 +2135,7 @@ export class SessionTracker extends EventEmitter<{
 
   private async parseOnce(t: Tracked): Promise<void> {
     if (!t.info.jsonlPath) return
+    await this.readTheRestOfWhatItLeft(t)
     let mainChanged = false
     const st = await this.followRelocation(t)
     const p = t.info.jsonlPath
@@ -2090,6 +2151,25 @@ export class SessionTracker extends EventEmitter<{
       await this.refreshProcs(t)
     if (mainChanged || subChanged) this.recompute(t)
     this.reconcileBackground(t)
+  }
+
+  // CC§8
+  private async readTheRestOfWhatItLeft(t: Tracked): Promise<void> {
+    for (const left of t.leftSinceTheLastList) {
+      const st = await this.statSafe(left.file)
+      while (st && left.offset < st.size) {
+        const from = left.offset
+        const lines = await readAppendedLines(left.file, st.size, left)
+        if (lines === null || left.offset === from) break
+        for (const line of lines) {
+          const obj = parseRecord(line)
+          if (!obj) continue
+          this.noteTaskLabels(t, obj)
+          this.noteSpawn(t, obj)
+          this.ingestTaskEnd(t, obj)
+        }
+      }
+    }
   }
 
   private reconcileBackground(t: Tracked): void {
@@ -2142,6 +2222,7 @@ export class SessionTracker extends EventEmitter<{
         const activity = this.ingestLine(t, line)
         if (activity === 'user') {
           lastPromptAt = t.lastTalkAt
+          t.lastPromptReadAt = t.lastTalkAt
           sawInterrupt = false
         } else if (activity === 'assistant') lastAnswerAt = t.lastTalkAt
         else if (activity === 'interrupt') sawInterrupt = true
@@ -2174,7 +2255,13 @@ export class SessionTracker extends EventEmitter<{
     }
     const linesOfATurnItsStopEnded =
       aStopHadComeBeforeTheseLines && (!t.turns.open() || this.aStopCameBeforeItsLines(t))
-    if (sawInterrupt) await this.interruptTurn(t)
+    if (sawInterrupt)
+      await this.interruptTurn(
+        t,
+        () =>
+          !this.aCompactThatWaitedRunsAfterTheStop(t) &&
+          this.runtime.turnSince(t.info.tabId) <= t.lastInterruptTs
+      )
     else if (caughtUpBeforeTheseLines && !linesOfATurnItsStopEnded)
       this.resumeWorkingIfStale(
         t,
@@ -2186,60 +2273,72 @@ export class SessionTracker extends EventEmitter<{
 
   // CC§2
   private askedBeforeItsLastStop(t: Tracked, at: number): boolean {
-    return cameBeforeTheStop(at, t.lastStopAt)
+    return cameBeforeTheStop(at, t.lastStopAt) || this.theLastLinesAreOfAStoppedTurn(t)
   }
 
   // CC§2
   private answeredBeforeItsLastStop(t: Tracked, at: number): boolean {
-    return t.lastStopAt !== undefined && at < t.lastStopAt + STOP_TIME_IS_IN_WHOLE_SECONDS_MS
+    return (
+      (t.lastStopAt !== undefined && at < t.lastStopAt + STOP_TIME_IS_IN_WHOLE_SECONDS_MS) ||
+      this.theLastLinesAreOfAStoppedTurn(t)
+    )
+  }
+
+  private theLastLinesAreOfAStoppedTurn(t: Tracked): boolean {
+    return !!t.stoppedByItsHook && t.promptIdsRead.at(-1) === t.stoppedByItsHook.promptId
   }
 
   private aStopCameBeforeItsLines(t: Tracked): boolean {
     return this.aStopAwaitsItsLines(t) || (!!t.remote && !!t.endingTurn)
   }
 
-  private async interruptTurn(t: Tracked): Promise<void> {
-    const s = t.info.status
-    if (s !== 'working' && s !== 'approval') return
-    const tabId = t.info.tabId
-    if (this.runtime.turnSince(tabId) > t.lastInterruptTs) return
-    await this.refreshProcs(t, true)
-    if (this.tracked.get(tabId) !== t || this.runtime.turnSince(tabId) > t.lastInterruptTs) return
-    this.stopTheRowForTheEsc(t)
+  private aCompactThatWaitedRunsAfterTheStop(t: Tracked): boolean {
+    return t.compacting === 'manual' && t.stoppedByItsHook?.statusSeq === t.statusSeq
   }
 
-  private stopTheRowForTheEsc(t: Tracked): void {
-    t.rowStoppedForTheEscAt = t.itsMachineSaysEscAt
+  private async interruptTurn(t: Tracked, isStillTheOpenTurn: () => boolean): Promise<void> {
+    const s = t.info.status
+    if ((s !== 'working' && s !== 'approval') || !isStillTheOpenTurn()) return
+    await this.refreshProcs(t, true)
+    if (this.tracked.get(t.info.tabId) !== t || !isStillTheOpenTurn()) return
     this.applyStatus(t, 'ended', this.judgeReported(t))
   }
 
-  private saysAnotherTurnThanEscStopped(t: Tracked, promptId: string | undefined): boolean {
-    return !!promptId && !!t.promptIdStoppedWithEsc && promptId !== t.promptIdStoppedWithEsc
-  }
-
-  // CC§2
-  private stoppedBeforeTheTurnEscStopped(
-    t: Tracked,
-    turnEscStopped: TalkTurn,
-    stoppedAt: number | undefined,
-    promptId: string | undefined
-  ): boolean {
-    if (cameAfterTheStop(turnEscStopped.at, stoppedAt)) return true
-    const inTheSameSecond = stoppedAt !== undefined && turnEscStopped.at >= stoppedAt
-    return inTheSameSecond && this.saysAnotherTurnThanEscStopped(t, promptId)
-  }
-
-  // CC§2
-  escCutItsTurnShortAfter(tabId: string, hookRanAtSeconds: number, promptId?: string): boolean {
+  // CC§1 CC§2
+  async turnWasStopped(tabId: string, promptId = ''): Promise<void> {
     const t = this.tracked.get(tabId)
-    if (t?.itsMachineSaysEscAt === undefined) return false
-    const open = t.turns.open()
-    if (open && open !== t.turnStoppedWithEsc) return false
-    if (promptId && promptId === t.promptIdStoppedWithEsc) return true
-    const hookRanAt = hookRanAtSeconds * 1000
-    return this.saysAnotherTurnThanEscStopped(t, promptId)
-      ? cameAfterTheStop(t.itsMachineSaysEscAt, hookRanAt)
-      : hookRanAt <= t.itsMachineSaysEscAt
+    if (!t) return
+    const stopped = { promptId, statusSeq: t.statusSeq }
+    t.stoppedByItsHook = stopped
+    const wait = t.aLineCameDuringTheTurn ? TURN_TEXT_WAIT_MS : A_WAITING_LINE_STARTS_WITHIN_MS
+    t.aLineCameDuringTheTurn = false
+    const aCancelledCompactIsOverBy = Date.now() + A_COMPACT_THAT_WAITED_IS_BELIEVED_FOR_MS
+    await sleep(wait)
+    while (
+      t.compacting === 'manual' &&
+      t.stoppedByItsHook === stopped &&
+      Date.now() < aCancelledCompactIsOverBy
+    )
+      await sleep(A_WAITING_LINE_STARTS_WITHIN_MS)
+    if (this.tracked.get(tabId) !== t) return
+    await this.parse(t).catch(() => {})
+    if (this.tracked.get(tabId) !== t) return
+    await this.interruptTurn(
+      t,
+      () =>
+        t.stoppedByItsHook === stopped &&
+        t.statusSeq === stopped.statusSeq &&
+        !this.readLinesOfATurnAfter(t, promptId)
+    )
+  }
+
+  private anotherTurnBeganSinceItsHook(t: Tracked, promptId: string | undefined): boolean {
+    const stopped = t.stoppedByItsHook
+    return !!promptId && stopped?.promptId === promptId && stopped.statusSeq !== t.statusSeq
+  }
+
+  private readLinesOfATurnAfter(t: Tracked, promptId: string): boolean {
+    return t.promptIdsRead.includes(promptId) && t.promptIdsRead.at(-1) !== promptId
   }
 
   private async tailSubagents(t: Tracked): Promise<boolean> {
@@ -2326,22 +2425,38 @@ export class SessionTracker extends EventEmitter<{
     }
   }
 
-  private ingestSpawnAck(t: Tracked, obj: TranscriptRecord): void {
+  private noteTaskLabels(t: Tracked, obj: TranscriptRecord): void {
+    const content = obj.message?.content
+    if (obj.type !== 'assistant' || !Array.isArray(content)) return
+    for (const b of content) {
+      if (b?.type !== 'tool_use') continue
+      const label = b.input?.[TASK_LABEL_FIELD[b.name]]
+      if (typeof label === 'string') t.ledger.noteToolLabel(b.id, label)
+    }
+  }
+
+  private noteSpawn(t: Tracked, obj: TranscriptRecord): ReportedTask | null {
     const tur = obj.toolUseResult
     const content = obj.message?.content
-    if (!isBackgroundSpawnAck(tur) || !Array.isArray(content)) return
+    if (!isBackgroundSpawnAck(tur) || !Array.isArray(content)) return null
+    const toolUseIds: string[] = []
+    for (const b of content) {
+      if (b?.type === 'tool_result' && typeof b.tool_use_id === 'string')
+        toolUseIds.push(b.tool_use_id)
+    }
+    return t.ledger.noteSpawnAck(tur, toolUseIds)
+  }
+
+  private ingestSpawnAck(t: Tracked, obj: TranscriptRecord): void {
+    const tur = obj.toolUseResult
+    if (!isBackgroundSpawnAck(tur) || !Array.isArray(obj.message?.content)) return
     const ts = Date.parse(obj.timestamp ?? '')
     const live =
       t.caughtUp ||
       (t.fresh && (!!t.remote || !t.startedBeforeThisRun)) ||
       (isFinite(ts) && ts >= t.bindMs && ts <= Date.now())
     if (!live) return
-    const toolUseIds: string[] = []
-    for (const b of content) {
-      if (b?.type === 'tool_result' && typeof b.tool_use_id === 'string')
-        toolUseIds.push(b.tool_use_id)
-    }
-    const task = t.ledger.noteSpawnAck(tur, toolUseIds)
+    const task = this.noteSpawn(t, obj)
     // CC§8
     if (tur.status === 'teammate_spawned') t.teammateActiveMs = Date.now()
     if (task && !t.reported.some((x) => x.id === task.id)) {
@@ -2383,7 +2498,12 @@ export class SessionTracker extends EventEmitter<{
     const stopped = obj.toolUseResult?.task_id
     if (stopped) gone.add(stopped)
     t.ledger.noteEnded(gone)
-    if (gone.size) t.reported = t.reported.filter((x) => !gone.has(x.id))
+    if (!gone.size) return
+    t.reported = t.reported.filter((x) => !gone.has(x.id))
+    this.setBackgroundItems(
+      t,
+      (t.info.background ?? []).filter((item) => !gone.has(item.id))
+    )
   }
 
   private ingestLine(t: Tracked, line: string): 'user' | 'assistant' | 'interrupt' | null {
@@ -2407,6 +2527,9 @@ export class SessionTracker extends EventEmitter<{
     // CC§2
     const recTs = Math.min(Date.parse(obj.timestamp ?? ''), Date.now())
     const mainThread = obj.isSidechain !== true
+    const { promptId } = obj
+    if (promptId && promptId !== t.promptIdsRead.at(-1) && opensATurnClaudeAnswers(obj))
+      t.promptIdsRead.push(promptId)
     if (isFinite(recTs)) {
       if (!mainThread) {
         if (recTs > t.lastBgActivityTs) t.lastBgActivityTs = recTs
@@ -2477,6 +2600,7 @@ export class SessionTracker extends EventEmitter<{
       t.turns.promptWithNoLine(recordTime(obj))
       if (t.turns.open() !== before) t.replyDone = false
     }
+    this.noteTaskLabels(t, obj)
     if (obj.type === 'user') {
       this.ingestSpawnAck(t, obj)
       this.ingestToolDone(t, obj)
@@ -2503,9 +2627,7 @@ export class SessionTracker extends EventEmitter<{
           const at = isFinite(recTs) ? recTs : Date.now()
           if (at > t.lastInterruptTs) t.lastInterruptTs = at
           t.turnStoppedWithEsc = t.turns.open()
-          t.itsMachineSaysEscAt = recordTime(obj)
-          t.promptIdStoppedWithEsc = obj.promptId
-          return 'interrupt'
+          return this.anotherTurnBeganSinceItsHook(t, obj.promptId) ? null : 'interrupt'
         }
         return null
       }
@@ -2537,11 +2659,9 @@ export class SessionTracker extends EventEmitter<{
             t.openTools.delete(t.openTools.keys().next().value as string)
           t.openTools.set(b.id, { name: b.name, input: b.input ?? {}, main: mainThread })
         }
-        const labelField = TASK_LABEL_FIELD[b.name]
-        const label = labelField ? b.input?.[labelField] : undefined
-        if (typeof label === 'string') t.ledger.noteToolLabel(b.id, label)
+        const command = b.input?.command
         const shellWrites =
-          b.name === 'Bash' && liveNow && typeof label === 'string' && BASH_WRITES.test(label)
+          b.name === 'Bash' && liveNow && typeof command === 'string' && BASH_WRITES.test(command)
         // CC§2
         const raw = toolFilePath(b.input)
         const fp = raw ? this.resolvePath(t, raw) : null

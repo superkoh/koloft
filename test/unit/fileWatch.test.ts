@@ -88,15 +88,11 @@ describe('fileWatch (preview auto-refresh watcher)', () => {
 
   it('hands the callback the fresh stats, so the editor gets a fingerprint with the news', async () => {
     const seen: Array<{ mtimeMs: number; size: number }> = []
-    watchFile(file, (p, curr) => {
-      calls.push(p)
-      seen.push({ mtimeMs: curr.mtimeMs, size: curr.size })
-    })
+    watchFile(file, (_, curr) => seen.push({ mtimeMs: curr.mtimeMs, size: curr.size }))
     await settlePastTheWatchersBaselinePoll()
     fs.writeFileSync(file, 'one\ntwo\n')
-    expect(await until(() => calls.length > 0)).toBe(true)
-    const st = fs.statSync(file)
-    expect(seen[0]).toEqual({ mtimeMs: st.mtimeMs, size: st.size })
+    const { mtimeMs, size } = fs.statSync(file)
+    await vi.waitFor(() => expect(seen).toContainEqual({ mtimeMs, size }), { timeout: 4000 })
   })
 
   it('unwatchFile removes only its own listener, so another fs.watchFile listener on the same path (the sessionTracker’s) keeps firing', async () => {

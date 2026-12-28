@@ -227,7 +227,14 @@ describe('isAttachmentResponse (G0-3: a download declared by its own headers)', 
 
 describe('guestMenuItems (§05D-10: the guest right-click menu)', () => {
   const click = (over: Partial<Parameters<typeof guestMenuItems>[0]>): GuestMenuEntry[] =>
-    guestMenuItems({ linkURL: '', srcURL: '', mediaType: 'none', ...over })
+    guestMenuItems({
+      linkURL: '',
+      srcURL: '',
+      mediaType: 'none',
+      suggestedFilename: '',
+      inTheOverlay: false,
+      ...over
+    })
   const actions = (items: GuestMenuEntry[]): string[] => items.map((i) => i.action)
 
   it('offers copy and open-in-new-tab on a link, both aimed at the link', () => {
@@ -272,6 +279,17 @@ describe('guestMenuItems (§05D-10: the guest right-click menu)', () => {
       'open-link'
     ])
     expect(actions(click({ linkURL: 'https://example.com/' }))).toEqual(['copy-link', 'open-link'])
+  })
+
+  it('offers open-in-new-tab on a link to a report the page made itself, but not on one that saves the report as a file, nor in the overlay, where an ordinary link still has it', () => {
+    const report = { linkURL: 'blob:https://example.com/0b1c' }
+    expect(actions(click(report))).toEqual(['copy-link', 'open-link'])
+    expect(actions(click({ ...report, suggestedFilename: 'report.csv' }))).toEqual(['copy-link'])
+    expect(actions(click({ ...report, inTheOverlay: true }))).toEqual(['copy-link'])
+    expect(actions(click({ linkURL: 'https://example.com/', inTheOverlay: true }))).toEqual([
+      'copy-link',
+      'open-link'
+    ])
   })
 
   it('is an IMAGE menu — other media, and an image with no source, offer nothing', () => {

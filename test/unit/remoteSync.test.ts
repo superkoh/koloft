@@ -916,30 +916,52 @@ it('copies no folder the machine says holds no files, so a machine that never ra
   expect(sync.problem('devbox')).toBeUndefined()
 })
 
-it('a quiet extra folder (usage history) that fails to copy, as a big first copy runs out of time, shows no sync problem; a plain one does', async () => {
+// PLATFORM§34
+it('usage history too big for one copy holds up no round: while it copies, each round still asks the machine, brings the session states over and hands them on, one usage folder copies at a time and none twice, and one cut off goes on with the next round and shows no sync problem', async () => {
   sync.stop()
-  const failing = new Set(['.koloft/codex-home/sessions'])
+  const usage = ['.koloft/codex-home/sessions', '.koloft/codex-home/archived_sessions']
+  let asked = 0
+  let handedOn = 0
+  const usageCopies: string[] = []
+  let endTheCopy = (_answer: RunResult): void => {}
+  const cutOff: RunResult = { code: null, stdout: '', stderr: 'timed out' }
   sync = new RemoteSync({
-    run: () => Promise.resolve(ok('transcripts 1 10\nhooks 7 70\nextra 5 50\nk-aaa\n')),
-    rsync: (_host, remoteDir) =>
-      Promise.resolve(
-        failing.has(remoteDir) ? { code: null, stdout: '', stderr: 'timed out' } : ok('')
-      ),
+    run: () => {
+      asked++
+      return Promise.resolve(
+        ok(`transcripts 1 10\nhooks ${asked} 70\nextra 5 50\nextra 6 60\nk-aaa\n`)
+      )
+    },
+    rsync: (_host, remoteDir) => {
+      if (!usage.includes(remoteDir)) return Promise.resolve(ok(''))
+      usageCopies.push(remoteDir)
+      return new Promise((done) => (endTheCopy = done))
+    },
     listen: () => () => {},
     targets: () => [target],
     heartbeatPieces: () => [],
-    onChange: (host) => changes.push(host)
+    onChange: () => {},
+    onHooksPulled: () => handedOn++
   })
-  target.extraPulls = [
-    { from: '.koloft/codex-home/sessions', to: '/ud/x', flags: [], failsQuietly: true }
-  ]
+  target.extraPulls = usage.map((from) => ({ from, to: '/ud/x', flags: [], holdsUpNoRound: true }))
   sync.start()
   await tick(1)
-  expect(sync.problem('devbox')).toBeUndefined()
+  expect([asked, handedOn]).toEqual([1, 1])
+  await tick(6000)
+  expect([asked, handedOn]).toEqual([4, 4])
+  expect(usageCopies).toEqual([usage[0]])
 
-  target.extraPulls = [{ from: '.koloft/codex-home/sessions', to: '/ud/x', flags: [] }]
+  endTheCopy(cutOff)
+  await tick(1)
+  expect(usageCopies).toEqual(usage)
+  endTheCopy(ok(''))
   await tick(2000)
-  expect(sync.problem('devbox')).toBeDefined()
+  expect(usageCopies).toEqual([...usage, usage[0]])
+  expect(sync.problem('devbox')).toBeUndefined()
+  endTheCopy(ok(''))
+  await tick(4000)
+  expect(usageCopies).toHaveLength(3)
+  expect(handedOn).toBe(asked)
 })
 
 it('pulls an extra folder (agy’s brain) only when its own stamp changed, with the flags it was given', async () => {
@@ -1023,65 +1045,99 @@ it('copies the extra folders two at a time beside the transcripts, the hooks onl
   expect(started.slice(before)).toEqual(['.extra/sessions'])
 })
 
-it('once a copy is refused by a full ssh master, that machine copies one folder at a time from the next round on: the transcripts, then the hooks, then each extra folder', async () => {
-  sync.stop()
-  const started: string[] = []
-  let inFlight = 0
-  let mostAtOnce = 0
-  let round = 0
-  let refused = false
-  sync = new RemoteSync({
-    run: () => {
-      round++
-      return Promise.resolve(
-        ok(
-          `transcripts ${round} 10\nhooks ${round} 70\nextra ${round} 50\nextra ${round} 60\nk-aaa\n`
-        )
-      )
-    },
-    rsync: (_host, remoteDir) => {
-      started.push(remoteDir)
-      mostAtOnce = Math.max(mostAtOnce, ++inFlight)
-      const answer: RunResult = refused
-        ? ok('')
-        : {
-            code: 255,
-            stdout: '',
-            stderr:
-              'mux_client_request_session: session request failed: Session open refused by peer\npuser@devbox: Permission denied (password).\n'
-          }
-      refused = true
-      return new Promise((done) =>
-        setTimeout(() => {
-          inFlight--
-          done(answer)
-        }, 50)
-      )
-    },
-    listen: () => () => {},
-    targets: () => [target],
-    heartbeatPieces: () => [],
-    onChange: () => {}
-  })
-  target.extraPulls = [
-    { from: '.gemini/brain', to: '/ud/remote/devbox/brain', flags: [] },
-    { from: '.codex/sessions', to: '/ud/remote/devbox/codex', flags: [] }
-  ]
-  sync.start()
-  await tick(500)
-  expect(mostAtOnce).toBe(3)
+// PLATFORM§34
+describe('once a copy is refused by a full ssh master', () => {
+  const LONGER_THAN_TWO_ROUNDS_MS = 5000
+  const USAGE = '.koloft/codex-home/sessions'
+  let started: string[]
+  let inFlight: number
+  let mostAtOnce: number
+  let usageTakesMs: number
 
-  started.length = 0
-  mostAtOnce = 0
-  await tick(2500)
-  expect(started).toEqual([
-    '.claude/projects',
-    '.koloft/hook-sessions',
-    '.gemini/brain',
-    '.codex/sessions'
-  ])
-  await tick(5000)
-  expect(mostAtOnce).toBe(1)
+  beforeEach(() => {
+    sync.stop()
+    started = []
+    inFlight = 0
+    mostAtOnce = 0
+    let round = 0
+    let refused = false
+    sync = new RemoteSync({
+      run: () => {
+        round++
+        return Promise.resolve(
+          ok(
+            `transcripts ${round} 10\nhooks ${round} 70\nextra ${round} 50\nextra ${round} 60\nextra ${round} 80\nk-aaa\n`
+          )
+        )
+      },
+      rsync: (_host, remoteDir) => {
+        started.push(remoteDir)
+        mostAtOnce = Math.max(mostAtOnce, ++inFlight)
+        const answer: RunResult = refused
+          ? ok('')
+          : {
+              code: 255,
+              stdout: '',
+              stderr:
+                'mux_client_request_session: session request failed: Session open refused by peer\npuser@devbox: Permission denied (password).\n'
+            }
+        refused = true
+        return new Promise((done) =>
+          setTimeout(
+            () => {
+              inFlight--
+              done(answer)
+            },
+            remoteDir === USAGE ? usageTakesMs : 50
+          )
+        )
+      },
+      listen: () => () => {},
+      targets: () => [target],
+      heartbeatPieces: () => [],
+      onChange: () => {},
+      onHooksPulled: () => started.push('states handed on')
+    })
+    target.extraPulls = [
+      { from: '.gemini/brain', to: '/ud/remote/devbox/brain', flags: [] },
+      { from: USAGE, to: '/ud/remote/devbox/usage', flags: [], holdsUpNoRound: true },
+      { from: '.codex/sessions', to: '/ud/remote/devbox/codex', flags: [] }
+    ]
+  })
+
+  it('that machine copies one folder at a time from the next round on: the transcripts, then the hooks, then each extra folder, and usage history only once the session states were handed on, with the next round waiting for it', async () => {
+    usageTakesMs = 50
+    sync.start()
+    await tick(500)
+    expect(mostAtOnce).toBe(4)
+
+    started.length = 0
+    mostAtOnce = 0
+    usageTakesMs = LONGER_THAN_TWO_ROUNDS_MS
+    await tick(2500)
+    const oneRound = [
+      '.claude/projects',
+      '.koloft/hook-sessions',
+      '.gemini/brain',
+      '.codex/sessions',
+      'states handed on',
+      USAGE
+    ]
+    expect(started).toEqual(oneRound)
+    await tick(LONGER_THAN_TWO_ROUNDS_MS + 2500)
+    expect(started).toEqual([...oneRound, ...oneRound])
+    expect(mostAtOnce).toBe(1)
+  })
+
+  it('nothing copies there beside usage history that was still copying when that happened', async () => {
+    usageTakesMs = LONGER_THAN_TWO_ROUNDS_MS
+    sync.start()
+    await tick(500)
+    expect(inFlight).toBe(1)
+    mostAtOnce = inFlight
+    await tick(LONGER_THAN_TWO_ROUNDS_MS + 2500)
+    expect(mostAtOnce).toBe(1)
+  })
 })
 
 it('pulls the transcripts again when the pinned path resolves to another folder, even if the stamp matches', async () => {
@@ -1136,6 +1192,79 @@ it('a wait for the next pull ends only after a round that started after it, sinc
   expect(done).toBe(false)
   await tick(2000)
   expect(done).toBe(true)
+})
+
+describe('asked to bring in what a machine’s hooks wrote up to now', () => {
+  const DOWN: RunResult = { code: 255, stdout: '', stderr: 'down' }
+  const asked = (): { said?: boolean } => {
+    const answer: { said?: boolean } = {}
+    void sync.hooksPulledFromNowOn('devbox').then((said) => (answer.said = said))
+    return answer
+  }
+
+  it('an idle machine is asked at once, and it says yes once the hook files are copied, or when they have not changed', async () => {
+    target = { ...target, busy: false, hasTabs: false }
+    let hooks = '7 70'
+    answerWhenQueueEmpty = () => Promise.resolve(ok(`transcripts 1 10\nhooks ${hooks}\nk-aaa\n`))
+    sync.start()
+    await tick(1)
+    const unchanged = asked()
+    await tick(1)
+    expect(unchanged.said).toBe(true)
+
+    hooks = '8 80'
+    let copied = (): void => {}
+    hookPullGate = new Promise((done) => (copied = done))
+    const changed = asked()
+    await tick(500)
+    expect(changed.said).toBeUndefined()
+    copied()
+    await tick(1)
+    expect(changed.said).toBe(true)
+  })
+
+  it.each([
+    ['yes when the round after it copies them', ok(''), true],
+    ['no when the round after it does not reach the machine', DOWN, false]
+  ])('a round already under way does not count: it says %s', async (_what, next, said) => {
+    sync.start()
+    await tick(1)
+    let underWayEnds = (): void => {}
+    let nextEnds = (): void => {}
+    answers.push(
+      () => new Promise<RunResult>((done) => (underWayEnds = () => done(ok('')))),
+      () => new Promise<RunResult>((done) => (nextEnds = () => done(next)))
+    )
+    await tick(2000)
+    const answer = asked()
+    await tick(100)
+    underWayEnds()
+    await tick(100)
+    expect(answer.said).toBeUndefined()
+    nextEnds()
+    await tick(1)
+    expect(answer.said).toBe(said)
+  })
+
+  it('it says no when the machine answers but its hook files cannot be copied', async () => {
+    sync.start()
+    await tick(1)
+    rsyncAnswer = { code: 12, stdout: '', stderr: 'rsync error' }
+    const answer = asked()
+    await tick(1)
+    expect(answer.said).toBe(false)
+  })
+
+  it('it says no after 10 seconds without the files', async () => {
+    sync.start()
+    await tick(1)
+    hookPullGate = new Promise(() => {})
+    const answer = asked()
+    await tick(9_900)
+    expect(answer.said).toBeUndefined()
+    await tick(200)
+    expect(answer.said).toBe(false)
+  })
 })
 
 it('a watched path is stamped on every heartbeat: the first stamp is only the baseline, a changed one fires once, and an unwatched path is no longer asked', async () => {

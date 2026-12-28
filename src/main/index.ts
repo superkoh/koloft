@@ -546,6 +546,7 @@ followTerminalHosts({
 })
 const ptyMgr = new PtyManager(terminalHost)
 ptyMgr.endsWithKoloft = (tabId) => !!connectorSetupHost?.isSetupTab(tabId)
+ptyMgr.screenOf = screenLines
 const terminalOutput = new TerminalOutput({
   pause: (id) => ptyMgr.pause(id),
   resume: (id) => ptyMgr.resume(id),
@@ -554,10 +555,11 @@ const terminalOutput = new TerminalOutput({
   now: () => performance.now()
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
-const { askingOf, questionInFullOf, planInFullOf, pendingAskOf, askOnScreenOf } = askWiring({
-  runtime: () => runtime,
-  agents: () => sessionBackends
-})
+const { askingOf, questionInFullOf, planInFullOf, pendingAskOf, waitingAskOf, askOnScreenOf } =
+  askWiring({
+    runtime: () => runtime,
+    agents: () => sessionBackends
+  })
 const startupErrors: Partial<Record<BackendId, string>> = {}
 const startedSessionsFile = (): string =>
   path.join(app.getPath('userData'), 'started-sessions.json')
@@ -1676,9 +1678,6 @@ let secretAsks: SecretAsks | null = null
 let instructionAsks: ReturnType<typeof buildInstructionAsks> | null = null
 let hookRegDir: string | undefined
 let guard: ResourceGuard | undefined
-const PLAIN_KOLOFT_SHIM = {
-  hookSettings: (tabId: string): string | undefined => agentsMain.hookSettingsInAnyTab(tabId)
-}
 let agentToolsPlugin: string | undefined
 let docsWritingPlugin: string | undefined
 const docsPluginWhileOn = (): string | undefined =>
@@ -1898,8 +1897,7 @@ const machineRemoteDeps = {
   mirrorDir: (host: string) => mirrorHookDir(app.getPath('userData'), host),
   alive: (host: string) => remoteSync?.alive(host) ?? new Set<string>(),
   connected: (host: string) => !!remoteSync?.connected(host),
-  setupLine: () => setupLine(playwrightCliBin),
-  hookSettings: PLAIN_KOLOFT_SHIM.hookSettings
+  setupLine: () => setupLine(playwrightCliBin)
 }
 
 function machineProbes(cwd: string): ResumeProbes {
@@ -2410,7 +2408,7 @@ const sessionDeps: SessionVerbDeps = {
       ? commandIntoButler(text)
       : typeCommandInto(target, text, toCaller(tellCaller)),
   screen: screenOf,
-  waitingAskId: async (tabId) => (await pendingAskOf(tabId))?.id,
+  waitingAsk: waitingAskOf,
   rowNote: (key) => roomNoteOfKey(key),
   announceStarting: (starting) => moments.announce(SESSION_STARTING, starting),
   announceStarted: (started) => moments.announce(SESSION_STARTED, started),
@@ -2707,13 +2705,14 @@ function markKeyAccountsSavedOnDisk(): void {
 
 function homeShellTab(launchCommand: string): { tabId: string; cwd: string } {
   const cwd = os.homedir()
+  const promptItMayLeaveRefusesAgents = ptyMgr.shimDir ? `; ${putFirstOnPath(ptyMgr.shimDir)}` : ''
   const handle = ptyMgr.create({
     kind: 'shell',
-    koloftShim: PLAIN_KOLOFT_SHIM,
+    koloftShim: true,
     cwd,
     cols: 100,
     rows: 30,
-    launchCommand
+    launchCommand: launchCommand + promptItMayLeaveRefusesAgents
   })
   return { tabId: handle.id, cwd }
 }
@@ -2940,6 +2939,25 @@ function liveTabOfSession(sessionId: string | undefined): string | undefined {
     ptyMgr.list().find((h) => h.alive && !h.util && h.resumeSessionId === sessionId)?.id ??
     sessionBackends.aliveTabFor(sessionId)
   )
+}
+
+function tabOpenOn(sessionId: string): string | undefined {
+  return ptyMgr
+    .list()
+    .find(
+      (h) =>
+        h.alive &&
+        !h.util &&
+        !closedTabs.has(h.id) &&
+        (sessionOfTab(h.id)?.sessionId || h.resumeSessionId) === sessionId
+    )?.id
+}
+
+async function tabOpenOrOpeningOn(sessionId: string): Promise<string | undefined> {
+  const open = tabOpenOn(sessionId)
+  if (open) return open
+  const opened = await sessionBackends.resumeUnderWay(sessionId)?.catch(() => undefined)
+  return opened?.ok ? opened.id : undefined
 }
 
 const tabStopsUnderWay = new Map<string, Promise<boolean>>()
@@ -3340,7 +3358,11 @@ app.whenReady().then(() => {
       !quitCommitted &&
       exitedAbnormally(e) &&
       !!backendIdOf(exited?.kind)
-    if (unexpected && exited) unexpectedExits.set(e.id, unexpectedExitHeading(exited, e))
+    if (unexpected && exited)
+      unexpectedExits.set(e.id, {
+        heading: unexpectedExitHeading(exited, e),
+        screenListsWhatWasTyped: ptyMgr.screenListsWhatWasTyped(e.id)
+      })
     const left = closedTabs.has(e.id) ? closedTabs.get(e.id) : leftTabOf(sessionOfTab(e.id))
     const restarting = closedTabs.get(e.id) === null
     closedTabs.delete(e.id)
@@ -3481,6 +3503,7 @@ app.whenReady().then(() => {
     machines: {
       ...machineRemoteDeps,
       nextPull: (host) => remoteSync?.nextPullDone(host) ?? Promise.resolve(),
+      hooksPulledFromNowOn: async (host) => !!(await remoteSync?.hooksPulledFromNowOn(host)),
       newInTheMirrorSince: (host) => remoteSync?.newInTheMirrorSince(host) ?? 0,
       sizeInTheMirrorBeforeThisRun: (file) => remoteSync?.sizeInTheMirrorBeforeThisRun(file) ?? 0,
       mirrorPulledThisRun: (host) => remoteSync?.mirrorPulledThisRun(host) ?? false,
@@ -3501,7 +3524,10 @@ app.whenReady().then(() => {
     builtInStatusLine: () => (loadSettings().statuslineBuiltin ? statusline : undefined),
     skipPermissions: () => loadSettings().skipPermissions,
     assistOf: (cwd, resumeKey) => butler?.identityOfLaunch(cwd, resumeKey),
-    browserEndpoint: relayEndpoint,
+    browserEndpoint: async (tabId) => {
+      await terminalHost.browserControlPortNamed()
+      return relayEndpoint(tabId)
+    },
     noteKoloftSent: messaging.noteKoloftSent,
     screenLines,
     notice: (text) => sendToRenderer(CH.toast.notice, { text }),
@@ -3531,8 +3557,7 @@ app.whenReady().then(() => {
       workspaceMgr?.onSessionRebind(prevId, nextId, source)
       if (carriesTheWorkOn(source)) sessionsOnThings?.carriedOn(prevId, nextId)
     },
-    messaged: (tabId, fromSessionId, itsTurnIsOver) =>
-      sessionCommand.messaged(tabId, fromSessionId, itsTurnIsOver),
+    messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     projectSettings: projectSettingsAsks,
     standingTextOf,
     sentItself: (toTabId, fromSessionId) => sessionCommand.sentItself(toTabId, fromSessionId),
@@ -4426,8 +4451,10 @@ app.on('quit', () =>
 function setupLine(playwrightBin?: string): string | undefined {
   if (!ptyMgr.shimDir) return undefined
   const dirs = playwrightBin ? `${ptyMgr.shimDir}:${playwrightBin}` : ptyMgr.shimDir
-  return `export PATH="${dirs}:$PATH"; hash -r 2>/dev/null; clear`
+  return `${putFirstOnPath(dirs)}; clear`
 }
+
+const putFirstOnPath = (dirs: string): string => `export PATH="${dirs}:$PATH"; hash -r 2>/dev/null`
 
 const processedOpenIds = new Set<string>()
 
@@ -4466,7 +4493,7 @@ function setupPermissionCleanup(): void {
 
 const boundSessions = new Map<string, string>()
 const screenAsks = new Map<string, (a: ScreenAnswer) => void>()
-const unexpectedExits = new Map<string, string>()
+const unexpectedExits = new Map<string, { heading: string; screenListsWhatWasTyped: boolean }>()
 let agentExitLog: ((line: string) => void) | undefined
 let windowOpenedAt = 0
 
@@ -4478,11 +4505,14 @@ function unexpectedExitHeading(h: PtyHandle, e: TerminalExit): string {
 }
 
 function logUnexpectedExit(screen: UnexpectedExitScreen): void {
-  const heading = unexpectedExits.get(screen.id)
-  if (!heading) return
+  const exited = unexpectedExits.get(screen.id)
+  if (!exited) return
   unexpectedExits.delete(screen.id)
   agentExitLog ??= signalLog(path.join(app.getPath('userData'), 'agent-exits.log'))
-  agentExitLog([heading, ...screen.lines.map((l) => `  | ${l}`)].join('\n'))
+  const lines = exited.screenListsWhatWasTyped
+    ? ['(not kept: it listed what was typed)']
+    : screen.lines
+  agentExitLog([exited.heading, ...lines.map((l) => `  | ${l}`)].join('\n'))
 }
 const SCREEN_ANSWER_BUDGET_MS = 3000
 
@@ -4509,6 +4539,7 @@ async function screenOf(tabId: string): Promise<SessionScreen> {
       resolve(a)
     })
     const request: ScreenRequest = { requestId, tabId }
+    ptyMgr.showWhatIsHeldBack(tabId)
     terminalOutput.flush(tabId)
     sendToRenderer(CH.terminal.screen, request)
   })
@@ -5345,7 +5376,11 @@ async function resumeRow(
   row: SessionRow,
   { rebuildGoneWorktree }: { rebuildGoneWorktree: boolean }
 ): Promise<{ ok: true; tabId: string } | { ok: false; error: string }> {
+  const openBefore = await tabOpenOrOpeningOn(row.id)
+  if (openBefore) return { ok: true, tabId: openBefore }
   const plan = await sessionBackends.resumePlan(row.id)
+  const openedMeanwhile = await tabOpenOrOpeningOn(row.id)
+  if (openedMeanwhile) return { ok: true, tabId: openedMeanwhile }
   if (plan.action === 'dialog' || (plan.action === 'rebuild' && !rebuildGoneWorktree)) {
     return {
       ok: false,
@@ -5784,7 +5819,7 @@ function registerIpc(): void {
       const launch = hosts.of(requested).shell(requested)
       const handle = ptyMgr.create({
         kind: 'shell',
-        koloftShim: PLAIN_KOLOFT_SHIM,
+        koloftShim: true,
         cwd: launch.spawnCwd,
         shownCwd: launch.cwd,
         cols: opts.cols,

@@ -146,12 +146,12 @@ export interface KoloftMachines {
   alive(host: string): ReadonlySet<string>
   connected(host: string): boolean
   nextPull(host: string): Promise<void>
+  hooksPulledFromNowOn(host: string): Promise<boolean>
   newInTheMirrorSince(host: string): number
   sizeInTheMirrorBeforeThisRun(file: string): number
   mirrorPulledThisRun(host: string): boolean
   pokeNow(host: string): void
   setupLine(): string | undefined
-  hookSettings(tabId: string): string | undefined
   saidWhenTheMachineWantsAPasswordFirst(refused: BackendId): string
   targets(): { host: string; paths: string[] }[]
   realPath(host: string, pathOnMachine: string): string
@@ -193,7 +193,7 @@ export interface KoloftSessions {
   builtInStatusLine(): StatuslinePaths | undefined
   skipPermissions(): boolean
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
-  browserEndpoint(tabId: string): string
+  browserEndpoint(tabId: string): Promise<string>
   noteKoloftSent(tabId: string, note: SentNote): Promise<void>
   screenLines(tabId: string): Promise<string[] | undefined>
   notice(text: string): void
@@ -217,7 +217,7 @@ export interface KoloftSessions {
   leftBehind(sessionId: string): boolean
   sessionOfTab(tabId: string): Pick<SessionInfo, 'sessionId'> | undefined
   sessionRebound(prevId: string, nextId: string, source: string): void
-  messaged(tabId: string, fromSessionId: string, itsTurnIsOver: boolean): void
+  messaged(tabId: string, fromSessionId: string): void
   projectSettings: ProjectSettingsQuestions
   standingTextOf(tabId: string): Promise<string | undefined>
   sentItself(toTabId: string, fromSessionId: string): void

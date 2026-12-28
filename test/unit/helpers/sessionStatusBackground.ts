@@ -18,6 +18,7 @@ export const TEAMMATE_QUIET_MS = 1000
 export const PROCS_SCAN_MS = 100
 export const ROOM_FOR_A_SCAN_LATE_UNDER_LOAD_MS = SCAN_MS * 2 + 500
 export const JOB_PAUSE_MS = 5000
+export const COMPACT_THAT_WAITED_MS = 5000
 export const ONLY_WAITS_MS = JOB_PAUSE_MS + SERVER_QUIET_MS * 2
 export const MACHINE_ANSWER_TRUSTED_MS = 3000
 export const IDLE_MS = 2000
@@ -229,11 +230,17 @@ export function taskStopRec(toolUseId: string, cwd: string, command: string): un
 }
 
 // CC§2
-export function interruptRec(cwd: string, atMs = Date.now(), forToolUse = false): unknown {
+export function interruptRec(
+  cwd: string,
+  atMs = Date.now(),
+  forToolUse = false,
+  promptId?: string
+): unknown {
   return {
     type: 'user',
     timestamp: new Date(atMs).toISOString(),
     isSidechain: false,
+    promptId,
     message: {
       role: 'user',
       content: [
@@ -245,6 +252,58 @@ export function interruptRec(cwd: string, atMs = Date.now(), forToolUse = false)
         }
       ]
     },
+    cwd
+  }
+}
+
+// CC§2
+export function toolResultRec(
+  cwd: string,
+  promptId: string,
+  atMs = Date.now(),
+  stopped = false
+): unknown {
+  return {
+    type: 'user',
+    timestamp: new Date(atMs).toISOString(),
+    isSidechain: false,
+    promptId,
+    message: {
+      role: 'user',
+      content: [
+        {
+          type: 'tool_result',
+          tool_use_id: 'toolu_a',
+          content: 'said by the tool',
+          is_error: stopped
+        }
+      ]
+    },
+    cwd
+  }
+}
+
+// CC§2
+export const recordsOfAStopDuringATool = (
+  cwd: string,
+  promptId: string,
+  atMs = Date.now()
+): unknown[] => [toolResultRec(cwd, promptId, atMs, true), interruptRec(cwd, atMs, true, promptId)]
+
+// CC§2 CC§3
+export function promptRec(
+  cwd: string,
+  content: string,
+  promptId: string,
+  turnOrigin?: 'peer' | 'scheduled'
+): unknown {
+  return {
+    type: 'user',
+    timestamp: new Date().toISOString(),
+    isSidechain: false,
+    promptId,
+    ...(turnOrigin && { isMeta: true, turnOrigin }),
+    message: { role: 'user', content },
     cwd
   }
 }
@@ -347,9 +406,14 @@ export async function bindCaughtUp(
   tracker: SessionTracker,
   tabId: string,
   cwd: string,
-  lines: unknown[]
+  lines: unknown[],
+  onAMachine = false
 ): Promise<string> {
-  tracker.track(tabId, cwd)
+  tracker.track(
+    tabId,
+    cwd,
+    onAMachine ? { host: 'devbox', projectsRoot, tmuxName: 'k-' + SID } : undefined
+  )
   const file = writeJsonl(cwd, SID, lines)
   tracker.bindSession(tabId, file, SID, cwd)
   await waitFor(tracker, (s) => s.tabId === tabId && s.title === 'do some work')
@@ -439,6 +503,87 @@ export function parked(tracker: SessionTracker, tabId: string): unknown {
   return tracker.list().find((s) => s.tabId === tabId)?.background
 }
 
+export async function remoteTabWithAShell(tabId: string, command: string): Promise<SessionTracker> {
+  const cwd = makeWorkspace()
+  const tracker = newTracker()
+  tracker.track(tabId, cwd, { host: 'devbox', projectsRoot, tmuxName: 'k-' + SID })
+  const file = writeJsonl(cwd, SID, initialLines(cwd))
+  tracker.bindSession(tabId, file, SID, cwd)
+  await waitFor(tracker, (s) => s.tabId === tabId && s.title === 'do some work')
+  appendJsonl(file, [commandUseRec('toolu_r', cwd, command), shellAckRec('toolu_r', cwd)])
+  return tracker
+}
+
+export function heartbeats(
+  tracker: SessionTracker,
+  says: () => ToolShellsOnMachine | null
+): () => void {
+  const beat = setInterval(
+    () => tracker.toolShellsOnMachineSaid('devbox', says(), Date.now()),
+    PROCS_SCAN_MS / 2
+  )
+  return () => clearInterval(beat)
+}
+
+export function claudeWrites(tracker: SessionTracker, tabId: string, line: unknown): void {
+  appendJsonl(tracker.infoOf(tabId)!.jsonlPath!, [line])
+}
+
+export const SECOND_SID = '33333333-3333-4333-8333-333333333333'
+export const THIRD_SID = '44444444-4444-4444-8444-444444444444'
+
+export function goesOnInAnotherConversation(
+  tracker: SessionTracker,
+  tabId: string,
+  source: 'clear' | 'resume',
+  sid = SECOND_SID,
+  lines = initialLines(tracker.infoOf(tabId)!.cwd)
+): void {
+  const { cwd } = tracker.infoOf(tabId)!
+  const transcript = writeJsonl(cwd, sid, lines)
+  tracker.bindSession(tabId, transcript, sid, cwd, '', source)
+}
+
+export function statusEdges(tracker: SessionTracker): string[] {
+  const edges: string[] = []
+  runtimeOf(tracker).on('status', (e: { next: string }) => edges.push(e.next))
+  return edges
+}
+
+export const BUILD_THEN_EXEC_TO_A_FILE = 'npm run build && exec node run.mjs > run.log 2>&1'
+export const LEFT_BY_THE_TURN = [{ id: 'btoolu_r', type: 'shell' }]
+
+export async function tabWithACommand(
+  tabId: string,
+  where: 'this Mac' | 'another machine',
+  shellsSeen: () => ToolShellOnMachine[] | null
+): Promise<{ tracker: SessionTracker; stop: () => void }> {
+  if (where === 'another machine') {
+    const tracker = await remoteTabWithAShell(tabId, BUILD_THEN_EXEC_TO_A_FILE)
+    const stop = heartbeats(tracker, () => {
+      const seen = shellsSeen()
+      return seen && machineSaid(seen)
+    })
+    await sleep(PROCS_SCAN_MS)
+    return { tracker, stop }
+  }
+  const cwd = makeWorkspace()
+  const tracker = newTracker()
+  const file = await bindCaughtUp(tracker, tabId, cwd, initialLines(cwd))
+  appendJsonl(file, [
+    commandUseRec('toolu_r', cwd, BUILD_THEN_EXEC_TO_A_FILE),
+    shellAckRec('toolu_r', cwd)
+  ])
+  tracker.pidOf = () => 4242
+  tracker.inspect = async (_, isOurs) => {
+    const seen = shellsSeen()?.filter(({ output }) => isOurs(output))
+    if (!seen) return null
+    const shells = seen.map(({ output, ...sh }) => [path.basename(output, '.output'), sh] as const)
+    return { at: Date.now(), shells: new Map(shells) }
+  }
+  return { tracker, stop: () => {} }
+}
+
 export function stageAllClear(tracker: SessionTracker): void {
   stageProcs(tracker, {})
   runtimeOf(tracker).activeTabId = () => null
@@ -487,6 +632,7 @@ export function useRunStateTrackers(): void {
     process.env.KOLOFT_PROCS_SCAN_MS = String(PROCS_SCAN_MS)
     process.env.KOLOFT_JOB_PAUSE_MS = String(JOB_PAUSE_MS)
     process.env.KOLOFT_ONLY_WAITS_MS = String(ONLY_WAITS_MS)
+    process.env.KOLOFT_COMPACT_THAT_WAITED_MS = String(COMPACT_THAT_WAITED_MS)
     process.env.KOLOFT_MACHINE_ANSWER_TRUSTED_MS = String(MACHINE_ANSWER_TRUSTED_MS)
     process.env.KOLOFT_IDLE_MS = String(IDLE_MS)
     process.env.KOLOFT_IDLE_CLOSE_MS = String(IDLE_CLOSE_MS)
@@ -506,6 +652,7 @@ export function useRunStateTrackers(): void {
     delete process.env.KOLOFT_PROCS_SCAN_MS
     delete process.env.KOLOFT_JOB_PAUSE_MS
     delete process.env.KOLOFT_ONLY_WAITS_MS
+    delete process.env.KOLOFT_COMPACT_THAT_WAITED_MS
     delete process.env.KOLOFT_MACHINE_ANSWER_TRUSTED_MS
     delete process.env.KOLOFT_IDLE_MS
     delete process.env.KOLOFT_IDLE_CLOSE_MS

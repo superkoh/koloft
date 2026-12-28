@@ -537,8 +537,8 @@ export class Koloft {
     return cards[0]
   }
 
-  lines(): InboxWords {
-    return Object.assign({}, ...this.inbox.snapshot().words)
+  lines(): InboxWords[] {
+    return this.inbox.snapshot().words.filter(({ above, below }) => above || below)
   }
 
   dismiss(id: string): void {
@@ -574,7 +574,9 @@ export function newMac(): Mac {
   onTestFinished(() => {
     vi.useRealTimers()
   })
-  return new Mac(tempFolderGoneAfterTheTest('koloft-inbox-line-'))
+  return new Mac(
+    tempFolderGoneAfterTheTest('koloft-inbox-line-', () => BackgroundFile.whenAllWritten())
+  )
 }
 
 export interface OneAccount {

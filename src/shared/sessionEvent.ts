@@ -12,12 +12,12 @@ export interface AskPayload {
   tool_name?: string
   tool_input?: Record<string, unknown>
   agent_id?: string
-  prompt_id?: string
+  cwd?: string
 }
 
 export type SessionEvent =
   | { type: 'asked'; ask: AskPayload }
-  | { type: 'prompt'; beganBeforeThisRun?: boolean; cutShortBeforeItWasRead?: true }
+  | { type: 'prompt'; beganBeforeThisRun?: boolean }
   | { type: 'compacting'; trigger?: 'auto' | 'manual' }
   | { type: 'compacted' }
   | { type: 'stop'; reported?: ReportedTask[]; failed?: string }

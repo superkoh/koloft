@@ -269,6 +269,7 @@ test.describe('starting a worktree session from a GitHub issue or pull request (
       await expect.poll(() => boundSessionId(page, tabId), within).toBe(picked)
       await typeIn(page, tabId, 'carry on\r')
       await expect.poll(() => saved(picked), within).toEqual({ branch: onIssueAndRoot.branch })
+      await expect(rowOf(tabId)).toContainText('carry on', within)
 
       await sendShortcut(again, 'shortcut:close-session')
       await page

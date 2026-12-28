@@ -11,7 +11,9 @@ const undecided = (name: string): boolean =>
 
 interface GuestClick {
   isTrusted: boolean
-  target: { closest?(selector: string): { href?: string } | null } | null
+  target: {
+    closest?(selector: string): { href?: string; getAttribute(name: string): string | null } | null
+  } | null
   preventDefault(): void
   button?: number
   metaKey?: boolean
@@ -20,6 +22,7 @@ interface GuestClick {
 
 const guest = globalThis as unknown as {
   addEventListener(type: 'click' | 'auxclick', fn: (e: GuestClick) => void, capture: boolean): void
+  open(url: string, target: string, features: string): void
   location: { protocol: string }
 }
 
@@ -42,10 +45,15 @@ const backgroundOpen = (e: GuestClick): void => {
   const middle = e.button === 1
   const commandClickNotCtrl = e.button === 0 && e.metaKey === true
   if (!middle && !commandClickNotCtrl) return
-  const href = e.target?.closest?.('a[href]')?.href ?? ''
+  const link = e.target?.closest?.('a[href]')
+  const href = link?.href ?? ''
   if (!href) return
+  const written = link?.getAttribute('href') ?? ''
+  const madeInsideThePage = written.startsWith('blob:')
+  if (madeInsideThePage && link?.getAttribute('download') !== null) return
   e.preventDefault()
-  ipcRenderer.send('browser:open-background', href)
+  if (madeInsideThePage) guest.open(written, '_blank', 'noopener')
+  else ipcRenderer.send('browser:open-background', href)
 }
 
 guest.addEventListener('click', backgroundOpen, true)

@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { PassThrough } from 'stream'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 
 const h = vi.hoisted(() => ({
   exe: '',
@@ -536,7 +537,7 @@ describe('BB-20: the dmg fallback when the bundle cannot be replaced in place', 
 
     const bundle = path.dirname(path.dirname(path.dirname(h.exe)))
     const parent = path.dirname(bundle)
-    const log = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-leave-')), 'external.txt')
+    const log = path.join(tempFolderGoneAfterTheTest('koloft-leave-'), 'external.txt')
     process.env.KOLOFT_EXTERNAL_OPENS_FILE = log
     process.env.KOLOFT_SUPPRESS_OS_OPEN = '1'
     fs.chmodSync(parent, 0o555)
@@ -545,6 +546,8 @@ describe('BB-20: the dmg fallback when the bundle cannot be replaced in place', 
       await vi.waitFor(() => {
         expect(fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '').toContain('Koloft-0.5.0.dmg')
       })
+      const installer = fs.readFileSync(log, 'utf8').trim()
+      fs.rmSync(path.dirname(installer), { recursive: true, force: true })
     } finally {
       fs.chmodSync(parent, 0o755)
       delete process.env.KOLOFT_EXTERNAL_OPENS_FILE

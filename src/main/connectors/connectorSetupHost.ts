@@ -275,7 +275,7 @@ export class ConnectorSetupHost {
       .setSecret(connectorId, accountId, payload)
       .catch(() => false)
     if (!savedSecret) {
-      return { ok: false, error: 'Koloft could not save the credential in the Keychain.' }
+      return { ok: false, error: 'Koloft could not save the credential on this Mac.' }
     }
     const updated = this.deps.reconnectAccount(accountId, { label })
     if (!updated) {
@@ -358,7 +358,7 @@ export class ConnectorSetupHost {
       .setSecret(def.id, accountId, payload)
       .catch(() => false)
     if (!savedSecret) {
-      return { ok: false, error: 'Koloft could not save the credential in the Keychain.' }
+      return { ok: false, error: 'Koloft could not save the credential on this Mac.' }
     }
     try {
       this.deps.accounts.addAccount({
@@ -441,7 +441,7 @@ export class ConnectorSetupHost {
       ),
       hint:
         spec?.hint ??
-        `Paste your ${def.name} credential or choose a .json file. Koloft stores it straight in your Keychain without showing it to the session.`,
+        `Paste your ${def.name} credential or choose a .json file. Koloft locks it and keeps it on this Mac without showing it to the session.`,
       placeholder: spec?.placeholder ?? 'Paste key or token…',
       acceptJsonFile: spec?.acceptJsonFile ?? true,
       submitLabel: spec?.submitLabel ?? 'Save credential'

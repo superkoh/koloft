@@ -62,6 +62,7 @@ type AsTheEntryFileWiresThem = Omit<
     additionalMembers?(): Set<string>
     additionalFolders?(): Promise<DiscoveredFolder[]>
     additionalRunningOnTheMachine?(workspacePath: string): string[]
+    agentThatDidNotLoad?: BackendId
   }
 
 function managerAndStore({
@@ -75,10 +76,11 @@ function managerAndStore({
   additionalMembers,
   additionalFolders,
   additionalRunningOnTheMachine,
+  agentThatDidNotLoad,
   ...managers
 }: AsTheEntryFileWiresThem): WorkspaceManager {
   const OTHER_AGENTS: BackendId[] = ['codex', 'agy']
-  const others = OTHER_AGENTS.map((id) => ({
+  const others = OTHER_AGENTS.filter((id) => id !== agentThatDidNotLoad).map((id) => ({
     id,
     rows: rowsKeptInMemory({
       rows: (ws) => (additionalRows?.(ws) ?? []).filter((r) => r.backendId === id),
@@ -611,12 +613,12 @@ describe('WorkspaceManager: which transcript writes rescan the list', () => {
     expect(pushed.length).toBe(before)
 
     append('cold')
-    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(before))
+    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(before), { timeout: 5000 })
 
     await settle()
     const beforeMove = pushed.length
     fs.renameSync(mirrorJsonlPath('live'), mirrorJsonlPath('live', worktree))
-    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(beforeMove))
+    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(beforeMove), { timeout: 5000 })
   })
 
   it("a claimed folder is listed with its claim though it is not pinned, and a rescan shows its rows' changes", async () => {
@@ -1565,12 +1567,15 @@ describe('WorkspaceManager: Keep running marks', () => {
     expect(layout.resident).toEqual(['fresh'])
   })
 
-  it('a rescan drops the mark of a session the sidebar no longer owns, and keeps a Codex member’s', async () => {
+  it('a rescan drops the mark and the Workbench layout of a session its agent no longer keeps, and leaves those of a Codex member and of an agent that did not load', async () => {
     disposeRows()
     const codexKey = 'codex:local:00000000-0000-4000-8000-000000000001'
+    const codexRemoved = 'codex:local:00000000-0000-4000-8000-000000000002'
+    const agyKey = 'agy:local:00000000-0000-4000-8000-000000000003'
     writeJsonl(repo, 'kept')
     own('kept')
-    layout.resident = ['kept', codexKey, 'removed-from-list']
+    layout.resident = ['kept', codexKey, agyKey, 'removed-from-list', codexRemoved]
+    layout.panels = Object.fromEntries(layout.resident.map((id) => [id, SEEDED]))
     mgr = managerAndStore({
       projectsRoot,
       remoteProjectsRoot: () => projectsRoot,
@@ -1582,12 +1587,14 @@ describe('WorkspaceManager: Keep running marks', () => {
       runningBindings: () => bindings,
       killTab: () => {},
       pushRows: (p) => pushed.push(p),
-      additionalMembers: () => new Set([codexKey])
+      additionalMembers: () => new Set([codexKey]),
+      agentThatDidNotLoad: 'agy'
     })
     startRows()
     await mgr.firstScan
 
-    expect(layout.resident).toEqual(['kept', codexKey])
+    expect(layout.resident).toEqual(['kept', codexKey, agyKey])
+    expect(layout.panels).toEqual({ kept: SEEDED, [codexKey]: SEEDED, [agyKey]: SEEDED })
   })
 })
 

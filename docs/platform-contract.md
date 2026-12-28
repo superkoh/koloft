@@ -927,6 +927,13 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
 - **⌘+click and middle-click are not turned into `window.open`**, so the window-open
   handler never hears of them and the page navigates in place. A middle click fires
   only `auxclick`.
+  A `window.open(url, '_blank', 'noopener')` called by the guest's preload inside that click
+  does reach the handler, with `disposition` `'background-tab'`; a click on a
+  `target=_blank` link that `executeJavaScript` makes in the link's frame, from a menu item,
+  arrives as `'foreground-tab'`. Both show a `blob:` address the page made, also one made in
+  an `<iframe>`. The first `did-start-navigation` of such a popup already names the opener's
+  frame as `initiator`. The `context-menu` event's `suggestedFilename` is the link's
+  `download` name. Measured 2026-12-27, Electron 43.9.1, in Koloft, in the test VM.
 - **`alert` / `confirm` / `prompt` become native OS dialogs** that name no origin, sit
   outside the app window, and may not appear in a headless run.
 - **`will-prevent-unload` is answered at once.** If main does not `preventDefault`, the
@@ -2872,6 +2879,22 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   Docker ssh lab image's `MaxSessions 2` user reached on a published port, the master
   opened with Koloft's own ssh options, a scratch node script; the `-W` rows ran once,
   with `LogLevel=ERROR` added, the SIGTERM rows twice without it.)
+- **On macOS a command of 8,085 to 8,134 bytes, or of a length just under 16,384, 24,576
+  or 32,768, cannot be handed to a ControlMaster**: `mm_send_fd: sendmsg(0): Message too
+  long`, `mux_client_request_session: send fds failed`, exit 255, 10 of 10 (at 8,085, the
+  edge, not every time). Without a ControlMaster no length fails. The client writes the
+  command into the master's socket, which holds 8,192 bytes
+  (`net.local.stream.sendspace`), and then sends its three file handles; two Python
+  processes that do the same get `EMSGSIZE` whenever what the reader has not yet taken
+  leaves a few dozen bytes free, so how fast the master reads decides too: 7 of 20 at
+  8,160 bytes with a quick reader, 20 of 20 with one 2 ms late, 0 at 8,140 and below. The
+  environment ssh sends along (`SendEnv`) counts as well. A command of 30 bytes that reads
+  the real one from the first line of its stdin (`IFS= read -r c && eval "$c"`) never
+  failed at 13 lengths up to 100,000 bytes, on a bash, a tcsh and a fish login, with and
+  without a ControlMaster; it takes no more time, and the rest of the stdin reaches the
+  real command byte for byte (also with bash 3.2, dash, ksh and zsh as `sh`).
+  (2026-12-26 and 27, OpenSSH_10.5p1 on macOS 27.2 to OpenSSH_9.2p1 on Debian bookworm,
+  the e2e Docker ssh lab image, a scratch script.)
 - **While an rsync fills a slow line, every new command on the same ControlMaster waits
   behind it, for each of its round trips; a command already open there does not wait for
   a new session, only for the bytes ahead of it.** With 200 ms added delay and 2 Mbit/s
@@ -3115,6 +3138,20 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   its jump host, Koloft built from #1868 and with `main`'s `sync.ts`; a scratch
   Playwright spec.)
 
+- **A first copy of a long history delays whatever waits for it, far more than the copy's
+  12 s limit, and one that nothing waits for costs little.** 4,000 made-up Codex rollouts,
+  2.60 GB, with a line written on the machine every second and timed until Koloft had it:
+
+  | Line | Rounds wait for the copy: whole copy, line late (median, most) | Copy beside the rounds | No history |
+  |---|---|---|---|
+  | no limit | 22 s, 10.1 s, 20.6 s | 16 s, 0.3 s, 0.5 s | 0.3 s, 0.4 s |
+  | 100 Mbit/s, 30 ms | 234 s, 17.4 s, 24.7 s | 228 s, 2.0 s, 3.4 s | 0.8 s, 1.1 s |
+
+  The copy took 2.4 GB on the Mac. Once whole, the same pull took 0.5 s after a new start.
+  (2026-12-27: the real `RemoteSync` and `rsyncPull` in a scratch script, one run a cell,
+  this Mac's openrsync to the e2e sshd image on a published port, the limit set with
+  `tc netem` in the container.)
+
 ## §35 tmux
 
 - **`tmux -f <conf>` counts only for the server that command starts**; a machine with a
@@ -3337,6 +3374,13 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   only questions the outer terminal got, both in Koloft's off-screen pass-through list
   (2026-11-12, the `agy-a-img` and `koloft-muse-probe-1411` Docker images, Debian's tmux
   3.3a, 1 run each).
+- **tmux 3.3a takes the terminal's late answer to its attach question for about 5 s; a
+  later one goes to the pane as keys.** `tmux new-session` whose pane ran `stty raw -echo;
+  cat -v > file`, in a python pty that answered `ESC[>c` with `ESC[>0;276;0c` after a
+  delay: at 1, 3, 4 and 4.7 s the pane got nothing, at 5.5 and 7 s it got the whole answer.
+  So output that holds the question may not be kept from the terminal for longer.
+  (2026-12-27, Debian's tmux 3.3a in the e2e Docker ssh lab image, `-f /dev/null`,
+  `TERM=xterm-256color`, 1 run each.)
 - **`tmux -L <socket> ls -F '#S'` tells "no session runs" from other failures only by
   its words; every failure exits 1.** With sessions it prints one name a line and exits
   0. With no socket folder yet (as after a reboot) it prints `error connecting to
@@ -4583,6 +4627,11 @@ server unless a line says so.
 - **`-a` works only at launch.** `taskpolicy -a -p <pid>` on a running `/bin/sleep`
   exited 0 and left it at 31. A program started with `-a` went 46 → 4 under `taskpolicy
   -b -p <pid>` and back to 46 under `-B -p`; nothing moved it to 31.
+- **Under `-c utility`, `-a` lifts nothing, but its mark can still be read.** `ps -o pri=`
+  of a program started with `taskpolicy -a` from inside a `-c utility` one read 20, the same
+  as the program it started. `getpriority(6, <pid>)` (6 is `PRIO_DARWIN_ROLE`) read 2 for a
+  program started with `-a` and 0 for what that one starts: at normal priority, under `-c
+  utility` and under `-b` alike. (2026-12-27, macOS 27.2.)
 - **A real agent started that way keeps the step, and what it starts does not get
   it.** Claude Code 2.1.322 started as `taskpolicy -a <claude>` in a python pty (a fake
   Messages API on localhost, a throwaway `CLAUDE_CONFIG_DIR`): its main thread read 46,
@@ -5531,9 +5580,52 @@ Koloft dependents: the script that stops a Claude Code background command
   `memory_pressure -Q`'s free percentage does. (2026-12-17, tart 2.43.0, guest macOS 27.2
   26B123, Electron 43.9.1, a VM cloned for the measurement and sized with `tart set`;
   `memory_pressure -Q`, `sysctl vm.swapusage` and `vm_stat` read in the guest every 10 s.)
+- **Once programs at normal priority fill the Mac's CPUs, a busy VM stops for up to half a
+  minute at a time; the same programs under `taskpolicy -c utility` cost it nothing.** The
+  VM's process runs at priority 31 like any other program (`ps -M`), a `-c utility` one at
+  20. With 8 e2e cases at a time in the VM, one kind of work at a time was switched on on
+  the Mac for 50 s, and a loop in the VM timed itself:
 
-Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), and
-the launch switches in `test/e2e/helpers/env.ts`.
+  | On the Mac | Mac's CPU idle | Longest stop in the VM |
+  | --- | --- | --- |
+  | nothing | 56-79 % | 1.6-1.9 s |
+  | 29 busy loops | 0 % | 8.1 s, 20.1 s |
+  | 29 busy loops, `-c utility` | 0 % | 1.8 s |
+  | 29 busy loops, `-b` | 37 % | 1.7 s |
+  | 14 busy loops | 12 % | 2.1 s |
+  | new scripts started without pause (`syspolicyd` at 61 %) | 62-66 % | 1.7-1.8 s |
+  | small files written and synced | 71 % | 2.0 s |
+  | all unit tests, 29 workers | 12-14 % | 5.1 s, 5.5 s |
+  | all unit tests, `-c utility` | 13 % | 2.1 s |
+
+  Under `-c utility` the whole unit suite took 165 s beside the VM, against 148 s and 192 s
+  without it, and passed; with 14 busy loops on the Mac as well it took 235 s and passed.
+  Beside 29 busy loops, which leave a lowered program next to nothing, tests with short
+  time limits went red (137 by the 13th minute, when it was stopped); the suite was not
+  tried there at normal priority.
+- **A VM that has just started is not slow by itself.** The 8 cases of
+  `account-per-tab.spec.ts`, started as soon as a VM that was off answers SSH, three times
+  each:
+
+  | On the Mac meanwhile | Red | Slowest case | Longest stop in the VM |
+  | --- | --- | --- | --- |
+  | nothing | 0 of 24 | 16-17 s | 2.2-3.8 s |
+  | all unit tests | 0 of 24 | 25-26 s | 2.9-3.7 s |
+  | all unit tests, `-c utility` | 0 of 24 | 20-21 s | 2.5-4.0 s |
+  | 14 busy loops and all unit tests | 6 of 16; the third run could not copy the checkout in, as SSH timed out | 66-96 s | 12-36 s |
+  | 14 busy loops and all unit tests, the tests `-c utility` | 0 of 24 | 22-33 s | 3.9-4.9 s |
+  | the same two again, started only once the VM had been idle for 5 readings: as they are | 18 of 24 | 114-198 s | 33-36 s |
+  | … and with the tests `-c utility` | 0 of 24 | 24-33 s | 2.9-5.9 s |
+
+  Two more runs of the last kind went red (6 and 8 of 8) while the unit tests of another
+  checkout, not lowered, ran on the Mac. macOS's own work after a boot was down to 20 % of
+  the VM's CPUs about 15 s after the boot. (Both measured 2026-12-27, a Mac with 30 cores,
+  macOS 27.2, the VM with 15 CPUs and 24 GB; `top` and `sysctl vm.loadavg` read in the
+  VM every 1-3 s.)
+
+Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), the
+unit test entry `scripts/unit-tests.mjs`, and the launch switches in
+`test/e2e/helpers/env.ts`.
 
 ## §86 tar 8, node-gyp 13 and the oldest Node that builds node-pty
 
@@ -5976,3 +6068,19 @@ average 18.
   the rule does not help.
 - A program under that rule cannot run `/bin/ps` ("Operation not permitted") nor
   `sandbox-exec` again (`sandbox_apply: Operation not permitted`); `open -Ra TextEdit` worked.
+
+## §106 Two bash scripts that append a long line to one file at the same moment can mix them
+
+Measured 2026-12-25, bash 3.2.57 on macOS 27 and bash 5.2.15 on Debian: two scripts started
+together, each one `printf '…%s\n' "$text" >> file`, 300 pairs per size, whole lines counted
+out of 600.
+
+| line | macOS, `printf` | Linux, `printf` | both, `dd` |
+| --- | --- | --- | --- |
+| 800 characters | 600 | 600 | 600 |
+| 1,200 characters | 592 | 600 | 600 |
+| 6,000 characters | 588 | 536 | 600 |
+| 100,000 characters | 484 | 428 | 600 |
+
+`dd` is the line written to a file of its own, then `dd if=<that file> bs=1048576 >> file`: one
+read, one write, so the lines never mix.

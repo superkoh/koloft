@@ -17,6 +17,7 @@ import type {
 } from '@shared/types'
 import { signInFirstNotice } from '@shared/sessionBackend'
 import type { SessionEvent } from '@shared/sessionEvent'
+import type { BoxWords } from './askBox'
 import {
   barePath,
   formatRemoteKey,
@@ -86,6 +87,7 @@ import { AGENT_DROP_NAME } from '../../../main/agentRequests'
 import { hookMirrorWatches } from '../../../main/remote/hookMirrorWatches'
 import { sizesOfTheFilesIn } from '../../../main/remote/mirrorSizes'
 import { errorText } from '@core/errorText'
+import { sleep } from '@core/sleep'
 import { within } from '@core/within'
 import { sessionIdOfTmux, tmuxSessionName } from '../../../main/remote/launch'
 import { attachedToAnAgentThatKeptRunning } from '../../../main/tabIds'
@@ -102,12 +104,12 @@ import {
   hookSettings,
   FROM_SESSION_FIELD,
   KOLOFT_ALLOW_RULE,
-  PROMPT_ID_FIELD,
   allowEveryToolOf,
   readAnythingIn,
   HANDOVER_CHARS_A_HOOK_PASSES_WHOLE,
   removeConductorMarker,
   SENT_TO_A_SESSION_EVENT,
+  TURN_STOPPED_EVENT,
   START_IN_STATUS_LOG,
   TO_SESSION_FIELD
 } from './claudeHooks'
@@ -122,6 +124,7 @@ import type { RestsWhen } from '../../../main/terminals/wire'
 import type { StatusLineSetting } from '../../../main/statuslineParts'
 import { listAccounts } from '../../../main/accounts'
 import { SESSION_ID_RE } from './claudeArgs'
+import { isAJobThatMayEditFiles } from './jobMoves'
 import {
   claudeTrustsFolderHere,
   claudeTrustsFolderOnMachine,
@@ -143,6 +146,7 @@ import {
   claudeShowsAPanelInTab,
   heldOnMachineOutsideKoloft,
   LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH,
+  REGISTRY_ON_A_MACHINE_IS_READ_AGAIN_AFTER_MS,
   runningClaudePidBesides
 } from './claudeSessionRegistry'
 import { rootsWithClaude } from './claudeLiveness'
@@ -225,6 +229,7 @@ export interface ClaudeBackendDeps {
     | 'connected'
     | 'alive'
     | 'pokeNow'
+    | 'hooksPulledFromNowOn'
     | 'newInTheMirrorSince'
     | 'sizeInTheMirrorBeforeThisRun'
     | 'mirrorPulledThisRun'
@@ -242,7 +247,7 @@ export interface ClaudeBackendDeps {
   resumeProbes: ResumeProbes
   worktreesBeingPrepared: WorktreesBeingPrepared
   events(tabId: string, event: SessionEvent): void
-  messaged(tabId: string, fromSessionId: string, itsTurnIsOver: boolean): void
+  messaged(tabId: string, fromSessionId: string): void
   sentItself(toTabId: string, fromSessionId: string): void
   error(message: string): void
   tellFromKoloft(tabId: string, text: string): Promise<boolean>
@@ -288,6 +293,7 @@ type StatusLine = HookReport & {
   tmux?: string
   crons?: unknown
   bgl?: string
+  promptId?: string
   fromBeforeThisRun?: boolean
 }
 type PartOfAStatusLine = 'all' | 'itsState' | 'itsEvent'
@@ -299,17 +305,22 @@ const endsATurn = (line: StatusLine): boolean =>
 function whereItsTurnsStand(linesOfItsSession: StatusLine[]): {
   openTurnFrom: number
   lastStop?: StatusLine
+  stoppedSince?: StatusLine
 } {
   let openTurnFrom = -1
+  let stoppedSince: StatusLine | undefined
   let lastStop: StatusLine | undefined
   linesOfItsSession.forEach((line, i) => {
-    if (line.event === 'prompt') openTurnFrom = i
+    if (line.event === 'prompt') {
+      openTurnFrom = i
+      stoppedSince = undefined
+    } else if (line.event === TURN_STOPPED_EVENT) stoppedSince = line
     else if (endsATurn(line)) {
       openTurnFrom = -1
       lastStop = line
     }
   })
-  return { openTurnFrom, lastStop }
+  return { openTurnFrom, lastStop, stoppedSince }
 }
 
 function theTurnOpenAtTheQuitThatEnded(
@@ -405,6 +416,7 @@ interface ClaudeTabFacts {
   ownPick?: OwnPick
   pickedSkipFlag: boolean
   launchedBypassing: boolean
+  mayMoveFiles?: boolean
   launchedIn?: LaunchedIn
 }
 
@@ -424,7 +436,7 @@ export class ClaudeBackend implements SessionBackend {
   private hookRegDir = ''
   private readsAgainWhatAskedBefore = false
   private statusLogCursors = new Map<string, AppendCursor>()
-  private statusLogDraining = new Map<string, boolean>()
+  private statusLogDraining = new Map<string, Promise<void>>()
   private statusLogsHeld = new Map<
     string,
     { upTo: number; beforeThisRun: number; reports: StatusLine[]; readBeforeThisRun: number }
@@ -440,12 +452,13 @@ export class ClaudeBackend implements SessionBackend {
     () => this.d.remoteTargets(),
     (dir, host) => this.watchHookRegistrations(dir, host)
   )
-  private drainMirroredStatusLogs = new Map<string, () => void>()
+  private drainMirroredStatusLogs = new Map<string, () => Promise<unknown>>()
   private remoteExitWaits = new Set<{ sid: string; settle: (hit: RemoteExitDrop) => void }>()
   private planning?: string
   private leavingTab?: string
   private pickedSkipFlag = new Set<string>()
   private launchedBypassing = new Set<string>()
+  private tabsWhoseHookMayAnswerAMove = new Set<string>()
   private beingResumed = new Set<string>()
   private takesMessagesOfAnyClass = new Set<string>()
   private launchedIn = new Map<string, LaunchedIn>()
@@ -517,7 +530,9 @@ export class ClaudeBackend implements SessionBackend {
       asksInTheBrowser: (tabId, question) => {
         if (!this.readsAgainWhatAskedBefore) d.tracker.asksInTheBrowser(tabId, question)
       },
+      waitsForApproval: (tabId) => d.events(tabId, { type: 'notify', need: 'approval' }),
       screen: (tabId) => d.screenLines(tabId),
+      hearsAllAskedSoFar: (tabId) => this.hearsAllAskedSoFar(tabId),
       couldNotBringTheDraftBack: (tabId) =>
         d.notice(
           `Your unsent message is put aside. Ctrl+S in the empty message box brings it back: ${this.titleOf(tabId) ?? 'a session'}`
@@ -529,6 +544,10 @@ export class ClaudeBackend implements SessionBackend {
     this.asks.heard(tabId, event)
     this.d.events(tabId, event)
     if (event.type === 'asked') this.asks.onAsk(tabId, event.ask)
+  }
+
+  tabWaitsNoMore(tabId: string): void {
+    this.asks.tabWaitsNoMore(tabId)
   }
 
   askNow(tabId: string): PendingAsk | undefined {
@@ -563,16 +582,12 @@ export class ClaudeBackend implements SessionBackend {
     this.asks.askGone(tabId, closed)
   }
 
-  dialogDrawn(tabId: string): void {
-    this.asks.dialogDrawn(tabId)
+  boxShows(tabId: string, words: BoxWords | undefined): void {
+    this.asks.boxShows(tabId, words)
   }
 
   asksChanged(tabId: string): void {
     this.asks.asksChanged(tabId)
-  }
-
-  dialogAnsweredOnScreen(tabId: string): void {
-    this.asks.answeredOnScreen(tabId)
   }
 
   toolRan(tabId: string, call: ToolCall): boolean {
@@ -765,7 +780,15 @@ export class ClaudeBackend implements SessionBackend {
     const mirror = mirrorHookDir(this.d.userData(), host)
     if (this.mirrorsAwaitingTheirFirstPull.delete(mirror))
       this.noteWhereTheStatusLogsStandAsATabAttaches(mirror)
-    this.drainMirroredStatusLogs.get(host)?.()
+    void this.drainMirroredStatusLogs.get(host)?.()
+  }
+
+  private async hearsAllAskedSoFar(tabId: string): Promise<boolean> {
+    const host = this.d.tracker.remoteOf(tabId)?.host
+    if (!host) return true
+    const pulled = await this.d.machines.hooksPulledFromNowOn(host)
+    await this.drainMirroredStatusLogs.get(host)?.()
+    return pulled
   }
 
   foldersToMirrorFrom(_host: string, landing: string): MirrorFolder[] {
@@ -803,6 +826,7 @@ export class ClaudeBackend implements SessionBackend {
     if (known.shimRegistration) this.shimRegistrationOf.set(tabId, known.shimRegistration)
     if (known.pickedSkipFlag) this.pickedSkipFlag.add(tabId)
     if (known.launchedBypassing) this.launchedBypassing.add(tabId)
+    if (known.mayMoveFiles) this.tabsWhoseHookMayAnswerAMove.add(tabId)
     if (known.workspace) this.launchedInWorkspace.set(tabId, known.workspace)
     if (known.account) tracker.setPickedAccount(tabId, known.account.name, known.account.kind)
     tracker.setOwnPick(tabId, known.ownPick ?? {})
@@ -843,8 +867,13 @@ export class ClaudeBackend implements SessionBackend {
       ownPick: info?.ownPick,
       pickedSkipFlag: this.pickedSkipFlag.has(tabId),
       launchedBypassing: this.launchedBypassing.has(tabId),
+      mayMoveFiles: this.tabsWhoseHookMayAnswerAMove.has(tabId),
       launchedIn: this.launchedIn.get(tabId)
     }
+  }
+
+  itsHookMayAnswerAMove(tabId: string): boolean {
+    return this.tabsWhoseHookMayAnswerAMove.has(tabId)
   }
 
   hasTab(tabId: string): boolean {
@@ -946,12 +975,19 @@ export class ClaudeBackend implements SessionBackend {
     const machine = this.d.hosts.machineOf(home)
     if (!machine || !this.d.machines.connected(machine.name)) return false
     if (!this.goneFromTheMachine(machine.name, sessionId)) return false
-    const listed = await machine.sh(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [], {
-      timeoutMs: A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS
-    })
-    return (
-      listed.code === 0 && heldOnMachineOutsideKoloft(listed.stdout.toString('utf8'), sessionId)
-    )
+    const until = this.closedClaudes.get(sessionId)?.until ?? 0
+    let held = false
+    for (;;) {
+      const listed = await machine.sh(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [], {
+        timeoutMs: A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS
+      })
+      if (held && this.aliveTabFor(sessionId)) return true
+      if (listed.code === 0)
+        held = heldOnMachineOutsideKoloft(listed.stdout.toString('utf8'), sessionId)
+      const left = until - Date.now()
+      if (!held || left <= 0) return held
+      await sleep(Math.min(REGISTRY_ON_A_MACHINE_IS_READ_AGAIN_AFTER_MS, left))
+    }
   }
 
   workStillRunning(tabId: string): Promise<boolean> {
@@ -1053,7 +1089,7 @@ export class ClaudeBackend implements SessionBackend {
   stop(tabId: string): void {
     const sessionId = this.sessionIdOf(tabId)
     const remote = this.d.tracker.remoteOf(tabId)
-    if (sessionId && !remote) this.rememberClosedClaude(sessionId)
+    if (sessionId) this.rememberClosedClaude(sessionId)
     if (remote) {
       void this.endRemoteTmux(remote.host, remote.tmuxName, tabId)
       fs.rmSync(tabPackageDir(this.d.userData(), tabId), { recursive: true, force: true })
@@ -1176,6 +1212,7 @@ export class ClaudeBackend implements SessionBackend {
     this.noLongerStarting(tabId)
     this.pickedSkipFlag.delete(tabId)
     this.launchedBypassing.delete(tabId)
+    this.tabsWhoseHookMayAnswerAMove.delete(tabId)
     this.takesMessagesOfAnyClass.delete(tabId)
     this.commandsNotTakenYet.delete(tabId)
     this.launchedIn.delete(tabId)
@@ -1294,18 +1331,18 @@ export class ClaudeBackend implements SessionBackend {
     dir: string,
     pollMs: number,
     before?: (statusLog: string) => void
-  ): { stop: () => void; drainFollowedThatGrew: () => void } {
-    const drain = (name: string): void => {
+  ): { stop: () => void; drainFollowedThatGrew: () => Promise<unknown> } {
+    const drain = (name: string): Promise<void> => {
       const full = path.join(dir, name)
       before?.(full)
-      void this.drainStatusLog(full)
+      return this.drainStatusLog(full)
     }
     let watcher: fs.FSWatcher | null = null
     try {
       watcher = fs.watch(dir, (_event, filename) => {
         const name = filename?.toString()
         if (!name || !name.endsWith(STATUS_LOG_SUFFIX)) return
-        drain(name)
+        void drain(name)
       })
     } catch {}
     const logsIn = (): Promise<string[]> =>
@@ -1314,22 +1351,22 @@ export class ClaudeBackend implements SessionBackend {
         () => []
       )
     const poll = setInterval(() => void logsIn().then((names) => names.forEach(drain)), pollMs)
-    const drainFollowedThatGrew = (): void => {
-      void logsIn().then((names) =>
+    const drainFollowedThatGrew = (): Promise<unknown> =>
+      logsIn().then((names) =>
         Promise.all(
           names.map(async (name) => {
             const full = path.join(dir, name)
+            await this.statusLogDraining.get(full)
             const followed = this.statusLogCursors.get(full)
             if (!followed) return
             const size = await fs.promises.stat(full).then(
               (s) => s.size,
               () => followed.offset
             )
-            if (size !== followed.offset) drain(name)
+            if (size !== followed.offset) await drain(name)
           })
         )
       )
-    }
     return {
       stop: () => {
         watcher?.close()
@@ -1357,80 +1394,84 @@ export class ClaudeBackend implements SessionBackend {
     return !this.d.pty.get(tabId) || !this.d.tracker.infoOf(tabId)
   }
 
-  private async drainStatusLog(full: string): Promise<void> {
+  private drainStatusLog(full: string): Promise<void> {
+    const draining = this.statusLogDraining.get(full)
+    if (draining) return draining
     if (
-      this.statusLogDraining.get(full) ||
       this.beforeItsShimRegistration(full) ||
       this.mirrorsAwaitingTheirFirstPull.has(path.dirname(full))
     )
-      return
-    this.statusLogDraining.set(full, true)
-    try {
-      let again = true
-      while (again) {
-        again = false
-        let size: number
-        try {
-          size = (await fs.promises.stat(full)).size
-        } catch {
-          return
-        }
-        let cur = this.statusLogCursors.get(full)
-        const readAgainFromItsStart = !cur || this.itsClaudeWasAttachedToSinceItsLastRead(full)
-        if (!cur) {
-          cur = { offset: 0, tail: [] }
-          this.statusLogCursors.set(full, cur)
-        }
-        if (size < cur.offset || readAgainFromItsStart) {
-          cur.offset = 0
-          cur.tail = []
-          if (readAgainFromItsStart || this.statusLogsHeld.has(full)) {
-            const whenItsTabAttached = this.statusLogSizeWhenItsTabAttached.get(full) ?? size
-            this.statusLogsHeld.set(full, {
-              upTo: Math.min(size, whenItsTabAttached),
-              beforeThisRun: this.sizeBeforeThisRunNotCaughtUpYet(full),
-              reports: [],
-              readBeforeThisRun: 0
-            })
-          }
-        }
-        if (size <= cur.offset) return
-        const held = this.statusLogsHeld.get(full)
-        const readsFromBeforeThisRun = !!held && cur.offset < held.beforeThisRun
-        const readTo = !held
-          ? size
-          : readsFromBeforeThisRun
-            ? Math.min(held.beforeThisRun, held.upTo)
-            : held.upTo
-        const lines = await readAppendedLines(full, readTo, cur)
-        if (!lines) return
-        const reports = lines.flatMap((line): StatusLine[] => {
-          try {
-            return line ? [JSON.parse(line)] : []
-          } catch {
-            return []
-          }
-        })
-        const last = reports.at(-1)
-        if (last) this.statusLogWriters.set(full, { tabId: last.tabId, tmux: last.tmux })
-        if (!held) this.handleStatusLines(reports)
-        else {
-          held.reports.push(...reports)
-          if (readsFromBeforeThisRun) held.readBeforeThisRun = held.reports.length
-          if (cur.offset >= held.upTo) {
-            this.statusLogsHeld.delete(full)
-            this.statusLogSizeWhenItsTabAttached.delete(full)
-            this.handleStatusLinesHeldUntilRead(
-              full,
-              held.reports,
-              new Set(held.reports.slice(0, held.readBeforeThisRun))
-            )
-          }
-        }
-        again = true
+      return Promise.resolve()
+    const drained = this.readWhatTheStatusLogGained(full).finally(() =>
+      this.statusLogDraining.delete(full)
+    )
+    this.statusLogDraining.set(full, drained)
+    return drained
+  }
+
+  private async readWhatTheStatusLogGained(full: string): Promise<void> {
+    let again = true
+    while (again) {
+      again = false
+      let size: number
+      try {
+        size = (await fs.promises.stat(full)).size
+      } catch {
+        return
       }
-    } finally {
-      this.statusLogDraining.set(full, false)
+      let cur = this.statusLogCursors.get(full)
+      const readAgainFromItsStart = !cur || this.itsClaudeWasAttachedToSinceItsLastRead(full)
+      if (!cur) {
+        cur = { offset: 0, tail: [] }
+        this.statusLogCursors.set(full, cur)
+      }
+      if (size < cur.offset || readAgainFromItsStart) {
+        cur.offset = 0
+        cur.tail = []
+        if (readAgainFromItsStart || this.statusLogsHeld.has(full)) {
+          const whenItsTabAttached = this.statusLogSizeWhenItsTabAttached.get(full) ?? size
+          this.statusLogsHeld.set(full, {
+            upTo: Math.min(size, whenItsTabAttached),
+            beforeThisRun: this.sizeBeforeThisRunNotCaughtUpYet(full),
+            reports: [],
+            readBeforeThisRun: 0
+          })
+        }
+      }
+      if (size <= cur.offset) return
+      const held = this.statusLogsHeld.get(full)
+      const readsFromBeforeThisRun = !!held && cur.offset < held.beforeThisRun
+      const readTo = !held
+        ? size
+        : readsFromBeforeThisRun
+          ? Math.min(held.beforeThisRun, held.upTo)
+          : held.upTo
+      const lines = await readAppendedLines(full, readTo, cur)
+      if (!lines) return
+      const reports = lines.flatMap((line): StatusLine[] => {
+        try {
+          return line ? [JSON.parse(line)] : []
+        } catch {
+          return []
+        }
+      })
+      const last = reports.at(-1)
+      if (last) this.statusLogWriters.set(full, { tabId: last.tabId, tmux: last.tmux })
+      if (!held) this.handleStatusLines(reports)
+      else {
+        held.reports.push(...reports)
+        if (readsFromBeforeThisRun) held.readBeforeThisRun = held.reports.length
+        if (cur.offset >= held.upTo) {
+          this.statusLogsHeld.delete(full)
+          this.statusLogSizeWhenItsTabAttached.delete(full)
+          this.handleStatusLinesHeldUntilRead(
+            full,
+            held.reports,
+            new Set(held.reports.slice(0, held.readBeforeThisRun))
+          )
+        }
+      }
+      again = true
     }
   }
 
@@ -1499,7 +1540,7 @@ export class ClaudeBackend implements SessionBackend {
     const sessionId = this.sessionIdOf(tabId)
     if (sessionId) void this.neverRead.tell(sessionId)
     const itsSession = lines.filter((l) => l.event !== 'start' && ownsHookReport(l, sessionId))
-    const { openTurnFrom, lastStop } = whereItsTurnsStand(itsSession)
+    const { openTurnFrom, lastStop, stoppedSince } = whereItsTurnsStand(itsSession)
     const endedWhileKoloftWasClosed = theTurnOpenAtTheQuitThatEnded(itsSession, fromBeforeThisRun)
     if (endedWhileKoloftWasClosed) {
       this.d.tracker.theNextStopEndsATurnReadAsHistory(
@@ -1510,7 +1551,7 @@ export class ClaudeBackend implements SessionBackend {
         this.handleStatusLine(line, 'itsEvent')
       this.d.tracker.theNextStopEndsATurnReadAsHistory(tabId, undefined)
     }
-    if (openTurnFrom >= 0) {
+    const readTheOpenTurnAgain = (): void => {
       this.d.tracker.theTurnOpenAtTheCatchUpGoesOn(tabId)
       this.readsAgainWhatAskedBefore = true
       for (const line of itsSession.slice(openTurnFrom))
@@ -1519,10 +1560,17 @@ export class ClaudeBackend implements SessionBackend {
           'itsEvent'
         )
       this.readsAgainWhatAskedBefore = false
-      return
     }
-    const tasksLeft = lastStop && parseReportedTasks(lastStop.bgl)
-    if (tasksLeft) void this.d.tracker.rememberTasksItsLastTurnLeft(tabId, tasksLeft)
+    const rememberTheTasksLeft = (): void => {
+      const tasksLeft = lastStop && parseReportedTasks(lastStop.bgl)
+      if (tasksLeft) void this.d.tracker.rememberTasksItsLastTurnLeft(tabId, tasksLeft)
+    }
+    if (openTurnFrom < 0) rememberTheTasksLeft()
+    else if (!stoppedSince) readTheOpenTurnAgain()
+    else
+      void this.d.tracker
+        .anotherTurnIsOnDiskAfter(tabId, stoppedSince.promptId)
+        .then((began) => (began ? readTheOpenTurnAgain() : rememberTheTasksLeft()))
   }
 
   private liveTabFor(report: { tabId?: string; tmux?: string }): string | undefined {
@@ -1553,7 +1601,6 @@ export class ClaudeBackend implements SessionBackend {
       wrote?: unknown
       level?: unknown
       at?: unknown
-      [PROMPT_ID_FIELD]?: string
     }
     obj.tabId = this.liveTabFor(obj)
     if (!obj.tabId || !this.d.pty.get(obj.tabId)?.alive) return
@@ -1573,7 +1620,8 @@ export class ClaudeBackend implements SessionBackend {
     if (part !== 'itsEvent') {
       this.noteSend(obj.tabId, obj)
       if (obj.event === 'stop' || obj.event === 'stop-failed')
-        this.d.tracker.noteWhenItStopped(obj.tabId, obj.at, obj[PROMPT_ID_FIELD])
+        this.d.tracker.noteWhenItStopped(obj.tabId, obj.at)
+      if (obj.event === 'prompt') this.d.tracker.noteWhenItWasAsked(obj.tabId, obj.at)
       // CC§8
       if (Array.isArray(obj.crons)) this.d.tracker.setSessionCrons(obj.tabId, obj.crons)
       if (obj.event === SHELL_WROTE_EVENT)
@@ -1581,26 +1629,15 @@ export class ClaudeBackend implements SessionBackend {
       if (obj.event === LEVEL_CHANGED_EVENT) return this.d.tracker.noteLevelChanged(obj.tabId, obj)
     }
     if (part === 'itsState' || obj.event === SHELL_WROTE_EVENT) return
+    if (obj.event === TURN_STOPPED_EVENT)
+      return void this.d.tracker.turnWasStopped(obj.tabId, obj.promptId)
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
     if (event?.type === 'prompt') {
       this.commandsNotTakenYet.delete(obj.tabId)
       if (obj.fromBeforeThisRun) event.beganBeforeThisRun = true
     }
-    const askedInItsTurn = event?.type === 'asked' ? event.ask : undefined
-    const cutShortSince =
-      typeof obj.at === 'number' &&
-      this.d.tracker.escCutItsTurnShortAfter(
-        obj.tabId,
-        obj.at,
-        askedInItsTurn?.prompt_id ?? obj[PROMPT_ID_FIELD]
-      )
-    const asksForTheStoppedTurn =
-      (askedInItsTurn && !askedInItsTurn.agent_id) ||
-      (event?.type === 'notify' && !this.asks.aSubagentAsks(obj.tabId))
-    if (cutShortSince && asksForTheStoppedTurn) return
-    if (cutShortSince && event?.type === 'prompt') event.cutShortBeforeItWasRead = true
     if (event) this.emit(obj.tabId, event)
-    this.noteSessionMessaged(obj.tabId, obj, cutShortSince)
+    this.noteSessionMessaged(obj.tabId, obj)
   }
 
   // CC§13
@@ -1621,12 +1658,10 @@ export class ClaudeBackend implements SessionBackend {
   // CC§13
   private noteSessionMessaged(
     tabId: string,
-    report: HookReport & { [FROM_SESSION_FIELD]?: unknown; [TO_SESSION_FIELD]?: unknown },
-    itsTurnIsOver: boolean
+    report: HookReport & { [FROM_SESSION_FIELD]?: unknown; [TO_SESSION_FIELD]?: unknown }
   ): void {
     const from = report[FROM_SESSION_FIELD]
-    if (report.event === 'prompt' && typeof from === 'string')
-      this.d.messaged(tabId, from, itsTurnIsOver)
+    if (report.event === 'prompt' && typeof from === 'string') this.d.messaged(tabId, from)
     const to = report[TO_SESSION_FIELD]
     if (report.event !== SENT_TO_A_SESSION_EVENT || !to || !report.sessionId) return
     const target = this.d.tracker.list().find((s) => s.alive && s.sessionId === to)
@@ -2143,6 +2178,9 @@ export class ClaudeBackend implements SessionBackend {
     // ADR-0028
     if (spec.permission === 'bypass' || machine?.skipsPermissionChecks)
       this.launchedBypassing.add(handle.id)
+    const mayAttachToAJob = !!machine?.attachTo
+    if (isAJobThatMayEditFiles(spec) || mayAttachToAJob)
+      this.tabsWhoseHookMayAnswerAMove.add(handle.id)
     if (plan.conductor) this.takesMessagesOfAnyClass.add(handle.id)
     if (machine) {
       this.forgetHookReports(machine.hookMirror, handle.id)
@@ -2213,7 +2251,8 @@ export function machineHookSettings(
   machineDir: string,
   statusline: boolean,
   allowKoloft: boolean,
-  playwrightServers: string[] = []
+  playwrightServers: string[] = [],
+  mayMoveFiles = false
 ): Record<string, unknown> {
   const remoteStatusLine: StatusLineSetting | undefined = statusline
     ? { type: 'command', command: dq(`${machineDir}/${CLAUDE_STATUS_LINE_FILE}`), padding: 0 }
@@ -2221,7 +2260,8 @@ export function machineHookSettings(
   const settings = hookSettings(`${machineDir}/${CLAUDE_HOOK_FILE}`, REMOTE_HOOK_DIR, tabId, {
     statusLine: remoteStatusLine,
     quote: dq,
-    dialogs: 'record-only'
+    dialogs: 'record-only',
+    mayMoveFiles
   })
   // CC§13 ADR-0048 CC§24 CC§33
   settings.permissions = {

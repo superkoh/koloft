@@ -177,7 +177,7 @@ import { UpdateModal } from './components/UpdateModal'
 import { useToolsChanged } from './useInstalledBackends'
 import { Welcome } from './components/Welcome'
 import { aDialogIsOpen } from './dialogOpen'
-import { BrowserOverlay } from './components/BrowserOverlay'
+import { BrowserOverlay, closeTopOverlay } from './components/BrowserOverlay'
 import { BrowserModal } from './components/BrowserModal'
 import { Hint } from './components/Hint'
 import { useHints } from './useHints'
@@ -571,6 +571,7 @@ export default function App(): JSX.Element {
 
   useEffect(() => {
     const closeActive = (close: (tabId: string | null) => void): void => {
+      if (closeTopOverlay()) return
       if (document.activeElement?.closest(NOTES_ISLAND)) return
       if (focusedWorkbench()) {
         dispatchPanel('browser-close-tab')
@@ -1815,7 +1816,7 @@ export default function App(): JSX.Element {
                           {activeTab?.title ?? activeConnectorSetup.connectorName}
                         </span>
                         <span className="acct-note">
-                          Guided setup · credentials go straight to Keychain
+                          Guided setup · Koloft locks the credential
                         </span>
                       </>
                     )}

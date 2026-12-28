@@ -58,7 +58,8 @@ import {
 } from './helpers/workbench'
 import { setupChangeFixture } from './helpers/filesFixture'
 import { expectBranchGone } from './helpers/gitFixture'
-import { koloftInSession } from './helpers/remoteTab'
+import { answerAsItsScreenSays } from './helpers/answerByCode'
+import { aYesForAnAskTheOwnerAnsweredRunsNothingOfTheNext } from './helpers/codexAsks'
 import {
   aNoIsNotAskedAgainAndTheWorkspaceMenuTakesItBack,
   aYesStartsItAgainWithTheProjectsSettings,
@@ -75,6 +76,7 @@ import {
   codexAnswers,
   codexCalls,
   codexRows,
+  eachAnswerReachesTheAskTheRowNames,
   backgroundTerminalsEnded,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
@@ -1783,6 +1785,25 @@ test.describe('Codex sessions through the real method chooser, process transport
       }
     })
 
+  // CODEX§3
+  test('a yes from another session with the code of a Codex approval the owner answered in the terminal meanwhile runs nothing of the next one, and the command the refusal shows runs that one; koloft session list says where to see how to answer, session screen and session read print the command, and a yes with no code is refused with it', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await aYesForAnAskTheOwnerAnsweredRunsNothingOfTheNext(
+        await aCodexTabBesideAClaudeOne(page, env),
+        env.workspaces.a
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   // CODEX§26
   test('a Codex MCP tool approval shows its question and tool parameters on the row; answering 3 (Always allow) with koloft session answer gives the app-server Codex’s always-allow answer, and the row goes back to waiting', async ({
     env
@@ -1805,7 +1826,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await runIn(page, centerTerm(page), ASKS_TO_RUN_AN_MCP_TOOL)
       await expect(row).toHaveClass(/st-approval/)
       await expect(row.locator('.ws-tab-act')).toHaveText(MCP_TOOL_APPROVAL_LINE)
-      expect(await koloftInSession(page, helperTab, `session answer ${codexId} 3`)).toBe('0')
+      expect(await answerAsItsScreenSays(page, helperTab, codexId, '3')).toBe('0')
       await expect
         .poll(
           () => toolApprovalAnswers(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')),
@@ -1813,6 +1834,33 @@ test.describe('Codex sessions through the real method chooser, process transport
         )
         .toEqual([{ action: 'accept', _meta: { persist: 'always' } }])
       await expect(row).toHaveClass(/st-waiting/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§49
+  test('two helpers and the main agent of a Codex session wait for a command each, another session says no to the first, and one more helper asks: each yes after that runs the command the row names and no other, and nothing is left in the message box', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const { codexId, senderTab } = await aCodexTabBesideAClaudeOne(page, env)
+      await eachAnswerReachesTheAskTheRowNames(
+        page,
+        {
+          row: codexRows(page),
+          id: codexId,
+          folder: env.workspaces.a,
+          home: env.home,
+          wire: () => fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+        },
+        (reply) => answerAsItsScreenSays(page, senderTab, codexId, reply)
+      )
     } finally {
       await quitAndClose(app)
     }

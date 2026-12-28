@@ -443,7 +443,7 @@ esac
   })
 
   // CC§2
-  it.each(['prompt', 'stop', 'stop-failed', 'notify', 'asked'])(
+  it.each(['prompt', 'stop', 'stop-failed', 'notify'])(
     'a %s report says when it was written, in whole seconds by the clock of the machine the hook ran on',
     (event) => {
       const before = Math.floor(Date.now() / 1000)
@@ -453,19 +453,6 @@ esac
       expect(at).toSatisfy(Number.isInteger)
       expect(at).toBeGreaterThanOrEqual(before)
       expect(at).toBeLessThanOrEqual(after)
-    }
-  )
-
-  // CC§2
-  it.each(['prompt', 'stop', 'stop-failed', 'notify'])(
-    'a %s report says which turn it is of when Claude names it, whatever id the owner’s own words hold, and nothing of it when Claude does not',
-    (event) => {
-      const itsTurn = '2f6d1c9e-7a35-4b0c-9d2e-3a5b7c9d1e2f'
-      const words = { session_id: 'sess-abc', message: 'x', prompt: 'say {"prompt_id":"not-this"}' }
-      fire('tabTurn', event, { prompt_id: itsTurn, ...words })
-      fire('tabTurn', event, words)
-      const reports = readStatusLog('tabTurn') as unknown as { promptId?: string }[]
-      expect(reports.map((r) => r.promptId)).toEqual([itsTurn, undefined])
     }
   )
 
@@ -613,6 +600,40 @@ esac
       message: 'rate_limit'
     })
   })
+
+  // CC§1
+  it.each([
+    { by: 'the person', source: 'user', reason: 'stop', via: 'terminal' },
+    { by: 'another session', source: 'session', reason: 'stop', via: 'session' },
+    { by: 'the system', source: 'system', reason: 'permission_denied' }
+  ])(
+    'a turn stopped by $by, which fires Interrupt and no Stop, is logged as stopped with its own id and no word of who stopped it; a subagent’s Interrupt logs nothing',
+    ({ by: _, ...how }) => {
+      const settings = hookSettings(hookScript, regDir, 'tabInt') as {
+        hooks: Record<string, { hooks: { command: string }[] }[]>
+      }
+      const event = settings.hooks.Interrupt[0].hooks[0].command.split(' ').pop()!
+      const stopped = {
+        session_id: 'sess-main',
+        transcript_path: '/home/u/.claude/projects/enc/sess-main.jsonl',
+        cwd: '/home/u/project',
+        prompt_id: '0d7e8a52-1f3c-4b7a-9f62-6a1f0f0c7e11',
+        permission_mode: 'default',
+        hook_event_name: 'Interrupt',
+        ...how
+      }
+
+      expect(
+        fire('tabInt', event, { ...stopped, agent_id: 'a655e7c8', agent_type: 'general-purpose' })
+      ).toBe('')
+      expect(fs.existsSync(path.join(regDir, 'tabInt.status.jsonl'))).toBe(false)
+
+      expect(fire('tabInt', event, stopped)).toBe('')
+      expect(readStatusLog('tabInt')).toEqual([
+        { tabId: 'tabInt', event, sessionId: 'sess-main', tmux: '', promptId: stopped.prompt_id }
+      ])
+    }
+  )
 
   // CC§5
   it.each(['prompt', 'stop', 'notify'])(
@@ -2032,7 +2053,7 @@ esac
       expect(child.exitCode).toBe(0)
       expect(hookFiles('tabA3')).toEqual([])
       expect(readStatusLog('tabA3')).toEqual([
-        { tabId: 'tabA3', event: 'ask', sessionId: 's1', tmux: '', at: expect.any(Number), ask }
+        { tabId: 'tabA3', event: 'ask', sessionId: 's1', tmux: '', ask }
       ])
     })
 
@@ -2124,14 +2145,7 @@ esac
       expect(res.stdout).toBe('')
       expect(fs.readdirSync(regDir).filter((f) => f.includes('.ask'))).toEqual([])
       expect(readStatusLog('tabNotLookedAfter')).toEqual([
-        {
-          tabId: 'tabNotLookedAfter',
-          event: 'ask',
-          sessionId: 's1',
-          tmux: '',
-          at: expect.any(Number),
-          ask
-        }
+        { tabId: 'tabNotLookedAfter', event: 'ask', sessionId: 's1', tmux: '', ask }
       ])
     })
 
@@ -2197,8 +2211,31 @@ esac
     it('on another machine it does not wait: it appends the whole question to the status log, which the mirror brings back', () => {
       fire('tabR1', 'asked', ask)
       expect(readStatusLog('tabR1')).toEqual([
-        { tabId: 'tabR1', event: 'ask', sessionId: 's1', tmux: '', at: expect.any(Number), ask }
+        { tabId: 'tabR1', event: 'ask', sessionId: 's1', tmux: '', ask }
       ])
+    })
+
+    // PLATFORM§106
+    it('asks that many hooks record in one tab’s status log at the same moment each arrive whole, however long they are', async () => {
+      const asks = Array.from({ length: 30 }, (_, n) => ({
+        ...ask,
+        tool_input: { command: `echo ${n} ${'x'.repeat(100_000)}` }
+      }))
+      await Promise.all(
+        asks.map((one) =>
+          feed(
+            spawn(hookScript, [regDir, 'tabMany', 'asked'], {
+              stdio: ['pipe', 'pipe', 'ignore'],
+              env: hookEnv()
+            }),
+            one
+          )
+        )
+      )
+      const logged = fs.readFileSync(path.join(regDir, 'tabMany.status.jsonl'), 'utf8').split('\n')
+      const whole = asks.filter((one) => logged.some((l) => l.endsWith(`${JSON.stringify(one)}}`)))
+      expect(whole).toHaveLength(asks.length)
+      expect(logged.filter(Boolean)).toHaveLength(asks.length)
     })
   })
 

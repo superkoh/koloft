@@ -70,6 +70,12 @@ function previewScrollTop(page: Page): Promise<number> {
   })
 }
 
+async function scrollPreviewToTop(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll('.wb-artifact, .wb-artifact *')) el.scrollTop = 0
+  })
+}
+
 async function scrollThroughPreview(page: Page): Promise<void> {
   let bottomHits = 0
   for (let i = 0; i < 80 && bottomHits < 3; i++) {
@@ -220,9 +226,17 @@ test.describe('rich Markdown preview, main flow — black-box: each assertion is
     writeFile(env, 'bbm02.md', doc)
 
     await openInPreview(page, env, 'bbm02.md')
-    await scrollThroughPreview(page)
-
-    await expect(renderedDiagrams(page)).toHaveCount(DIAGRAM_KINDS.length, { timeout: 120_000 })
+    await expect
+      .poll(
+        async () => {
+          await scrollThroughPreview(page)
+          const drawn = await renderedDiagrams(page).count()
+          if (drawn < DIAGRAM_KINDS.length) await scrollPreviewToTop(page)
+          return drawn
+        },
+        { timeout: 120_000 }
+      )
+      .toBe(DIAGRAM_KINDS.length)
     for (const kind of DIAGRAM_KINDS) {
       await expect(
         mdBody(page).locator('.mmd > svg', { hasText: kind.token }),

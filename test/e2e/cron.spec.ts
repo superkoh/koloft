@@ -55,11 +55,17 @@ import {
   startSessionIn,
   transcriptFile,
   waitBooted,
+  terminalText,
   waitForCalls,
   wsRows,
   type ClaudeCall
 } from './helpers/p1'
-import type { BackendId, CronFile, CronJob } from '../../src/shared/types'
+import {
+  ATTENTION_REASON,
+  type BackendId,
+  type CronFile,
+  type CronJob
+} from '../../src/shared/types'
 import { askOnlyWhatTheOwnerMustDecide } from '../../src/shared/cronHistory'
 import { agentManifest } from '../../src/core/agent/registry'
 import { nudgeWords } from '../../src/plugins/sessions/main/stoppedNudge'
@@ -1248,11 +1254,11 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     page: Page,
     wsName: string
   ): Promise<{ tabId: string; sessionId: string; cwd: string }> {
-    const tabId = (await cronRows(page, wsName).getAttribute('data-tab-id'))!
-    let found = { tabId, sessionId: '', cwd: '' }
+    let found = { tabId: '', sessionId: '', cwd: '' }
     await expect
       .poll(
         async () => {
+          const tabId = (await cronRows(page, wsName).getAttribute('data-tab-id')) ?? ''
           const s = (await page.evaluate(() => window.api.sessions.list())).find(
             (x) => x.tabId === tabId
           )
@@ -3491,6 +3497,96 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       killFakeRemote(env)
     }
   })
+
+  const A_WAITING_MARK_HELD_BACK_FOR_THE_ANSWER_WOULD_HAVE_SHOWN_BY_MS = 3_000
+  const A_QUESTION_SHOWS_BEFORE_ITS_LATE_NOTIFICATION_MS = 4_000
+  type NotingWindow = Window & { rowsThatNeededYou: string[] }
+  const noteEveryRowThatNeedsYou = (page: Page): Promise<void> =>
+    page.evaluate(() => {
+      const noted: string[] = []
+      ;(window as unknown as NotingWindow).rowsThatNeededYou = noted
+      new MutationObserver(() => {
+        for (const row of document.querySelectorAll('.ws-tab'))
+          if (
+            row.classList.contains('st-approval') ||
+            row.querySelector('.ws-tab-unread:not(.just-done)')
+          )
+            noted.push(row.textContent ?? '')
+      }).observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class']
+      })
+    })
+  const rowsThatNeededYou = (page: Page): Promise<string[]> =>
+    page.evaluate(() => (window as unknown as NotingWindow).rowsThatNeededYou)
+  const noticesThatItNeedsYou = async (app: ElectronApplication): Promise<string[]> =>
+    (await osOutlets(app)).notifications
+      .map((n) => n.body.split(' · ')[0])
+      .filter((reason) => reason === ATTENTION_REASON.approval)
+
+  for (const remote of [false, true]) {
+    // CC§14
+    test(`BB-M39${remote ? ' on a remote workspace' : ''}: a job set to "Let it edit files without asking" renames a file with one plain mv without asking, its row never showing that it needs you and no notification sent; a mv of another shape still asks you, on its row and with one notification, and is not run`, async ({
+      env
+    }) => {
+      test.setTimeout(remote ? 300_000 : 180_000)
+      env.launchEnv.KOLOFT_FAKE_PROGRAM_STATUS = '1'
+      if (remote) installFakeRemote(env)
+      const root = remote ? remoteDir(env) : env.workspaces.a
+      const wsName = remote ? REMOTE_WS_NAME : 'ws-a'
+      gitInit(root)
+      fs.writeFileSync(path.join(root, 'a.txt'), 'kept\n')
+      runGit(root, 'add', 'a.txt')
+      runGit(root, 'commit', '-qm', 'a file to move')
+      if (remote) trustClaudeOnTheMachine(env)
+      const { app, page } = await launchLocalOrRemote(env, remote)
+      try {
+        await waitBooted(page)
+        if (remote) await addRemoteWorkspace(page, env)
+        const dlg = await openCron(page, wsName)
+        await createJob(page, dlg, {
+          name: 'Tidy up',
+          task: '/daily-report',
+          permission: 'Let it edit files without asking'
+        })
+        await clickRunNow(page, 'Tidy up')
+        const call = await waitNewCall(env, 0, 120_000)
+        const row = cronRows(page, wsName)
+        await waitTurnDoneThenTheRowCatchesUpBeforeClosingIt(page, 'Tidy up', row)
+        const tabId = (await row.getAttribute('data-tab-id'))!
+        const lineToTheRun = (line: string): Promise<void> =>
+          page.evaluate(([id, keys]) => window.api.terminal.write(id, keys), [tabId, `${line}\r`])
+        const inTheRunFolder = (file: string): string =>
+          path.join(runTree(root, worktreeOf(call)), file)
+
+        await noteEveryRowThatNeedsYou(page)
+        await lineToTheRun('/bash mv a.txt b.txt')
+        await expect
+          .poll(() => terminalText(page, tabId), { timeout: 30_000 })
+          .toContain('Ran: mv a.txt b.txt')
+        expect(fs.readFileSync(inTheRunFolder('b.txt'), 'utf8')).toBe('kept\n')
+        expect(fs.existsSync(inTheRunFolder('a.txt'))).toBe(false)
+        await page.waitForTimeout(A_WAITING_MARK_HELD_BACK_FOR_THE_ANSWER_WOULD_HAVE_SHOWN_BY_MS)
+        await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+        expect(await rowsThatNeededYou(page)).toEqual([])
+        expect(await noticesThatItNeedsYou(app)).toEqual([])
+
+        await lineToTheRun('/bash mv -n b.txt c.txt')
+        await expect(row).toHaveClass(/\bst-approval\b/, {
+          timeout: A_QUESTION_SHOWS_BEFORE_ITS_LATE_NOTIFICATION_MS
+        })
+        await expect.poll(() => noticesThatItNeedsYou(app)).toHaveLength(1)
+        expect(await rowsThatNeededYou(page)).not.toEqual([])
+        expect(fs.existsSync(inTheRunFolder('b.txt'))).toBe(true)
+        expect(fs.existsSync(inTheRunFolder('c.txt'))).toBe(false)
+      } finally {
+        await quitAndClose(app)
+        if (remote) killFakeRemote(env)
+      }
+    })
+  }
 
   const REMOTE_TASK = `/daily-report please "quote" it's $HOME`
   const machineCodexConfig = (env: E2EEnv): string =>

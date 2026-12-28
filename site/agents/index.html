@@ -260,8 +260,10 @@
             another machine, open or ended (an open one is ended first). Your butler is refused, and
             so is a session on another machine that Koloft cannot reach right now. For a session on
             another machine, Koloft checks its worktree on that machine, and if its agent is still
-            running there once the session is ended, Koloft keeps the session and says so. Koloft
-            says no, and lists what is left, while:
+            running there once the session is ended, Koloft keeps the session and says so. When a
+            session closes another one, the command answers once that one is really closed, or says
+            why it is not. If that takes more than about 45 seconds, it says so, and a message
+            follows when the close ends. Koloft says no, and lists what is left, while:
             <ul class="dash">
               <li>its Workbench has unsaved edits</li>
               <li>a Codex session asked you a question nobody answered</li>
@@ -290,20 +292,27 @@
             <code>koloft session answer</code> — see what an open session's terminal shows, press
             keys in it as you would at the Mac, or answer the question it is showing: pick an option
             number, say yes or no, or type your own words if the question lets you. An answer of
-            only <code>no</code> or <code>deny</code> (big or small letters, a <code>.</code>,
-            <code>!</code>, <code>。</code> or <code>！</code> after it is fine) turns the question
-            down, unless it is one question on its own and it has an option by that name. To an ask
-            for an OK or a plan, words other than yes or no (only <code>yes</code>, <code>y</code>,
-            <code>ok</code>, <code>okay</code>, <code>approve</code>, <code>1</code>,
-            <code>sure</code>, <code>yes please</code>, <code>go ahead</code>, <code>好</code>,
-            <code>好的</code>, <code>可以</code>, <code>行</code> or <code>同意</code> mean yes,
-            with the same big or small letters and end marks, and a comma is fine in
-            <code>yes, please</code>) are a no too, and the session gets those words as what to do
-            instead. If Koloft could not pass them on, it says
-            <code>Koloft said no for you, but did not send your words: …</code>.
-            <code>koloft session answer</code> says the question is answered only once the session
-            took the answer; if not, it says
-            <code>Koloft sent your answer, but the session still waits for it.</code>
+            only <code>no</code>, <code>deny</code>, <code>不</code>, <code>不行</code>,
+            <code>不要</code>, <code>拒绝</code> or <code>否</code> turns the question down, unless
+            it is one question on its own and it has an option by that name. To an ask for an OK or
+            a plan, only a few set words mean yes, such as <code>yes</code>, <code>ok</code>,
+            <code>sure</code>, <code>go ahead</code>, <code>approved</code>, <code>lgtm</code>,
+            <code>好的</code> or <code>没问题</code>, or two of these together, like
+            <code>ok, go ahead</code>. A lone <code>1</code> means yes too. A yes with more after
+            it, like <code>yes, do it</code>, is a no. Capitals do not matter, nor does a
+            <code>.</code>, a comma, a <code>~</code> or some <code>!</code> at the end. Any other
+            words are a no too, and the session gets them as what to do instead. If Koloft could not
+            pass those words on, it says
+            <code>Koloft said no for you, but did not send your words: …</code>. A Codex ask to use
+            a tool can come as a question with numbered options instead: there, a number picks that
+            option. <code>koloft session answer</code> says the question is answered only once the
+            session took the answer; if not, it says so, like
+            <code>Koloft sent your answer, but the session still waits for it.</code> Each question
+            has a short code, which <code>koloft session screen</code> shows below the question, and
+            an answer must carry it, like
+            <code>koloft session answer fix-login --ask k7qd yes</code>. With no code, or when that
+            question is gone by then, nothing is answered, and the session that sent the answer is
+            shown what waits now, if Koloft can read it
           </li>
           <li>
             <code>koloft session command</code> — run one slash command (like <code>/compact</code>)
@@ -456,7 +465,7 @@
                 height="985"
               />
               <img
-                src="../img/i-settings-plugins2.webp"
+                src="../img/i-settings-plugins3.webp"
                 width="1322"
                 height="687"
                 loading="lazy"
@@ -492,10 +501,11 @@
           <li>
             GitHub off: the GitHub button leaves the Workbench, the open issue and pull request
             counts leave the sidebar and the <a href="../sessions/#git-panel">git panel</a>, the
-            <kbd>⇧⌘N</kbd> dialog lists no issues or pull requests, <code>koloft gh</code> is
-            refused, and Koloft no longer <a href="#gh-asks">asks you first</a> about a plain
-            <code>gh</code> command. The branch button, with <code>Commit…</code> and
-            <code>Push</code>, stays
+            <kbd>⇧⌘N</kbd> dialog lists no issues or pull requests,
+            <a href="../sessions/#github-cards">GitHub cards</a> leave the Inbox,
+            <code>koloft gh</code> is refused, and Koloft no longer
+            <a href="#gh-asks">asks you first</a> about a plain <code>gh</code> command. The branch
+            button, with <code>Commit…</code> and <code>Push</code>, stays
           </li>
           <li>
             Todo needs GitHub, so turning GitHub off turns Todo off too. Then the refusal reads

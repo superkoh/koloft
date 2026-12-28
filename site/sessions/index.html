@@ -374,6 +374,11 @@
                 <kbd>⌘W</kbd> only closes the tab.
               </li>
               <li>
+                When a web page covers the window, such as the Chrome Web Store opened from Settings
+                ▸ Extensions, <kbd>⌘W</kbd> and File ▸ Close Tab close that page, not the session
+                under it.
+              </li>
+              <li>
                 With the keyboard in the Workbench, <kbd>⌘W</kbd> and File ▸ Close Tab close the
                 Workbench tab you are on instead (the Files tab, which holds Changes and Browse,
                 cannot be closed). While you type in the folder's
@@ -527,7 +532,9 @@
           <li>
             while it waits for your OK: what it asks, like
             <code>Wants to run: rm -rf build</code> or <code>Asks: …</code> (if Koloft cannot tell,
-            <code>Last:</code> and its last step)
+            <code>Last:</code> and its last step). After Koloft restarts, a Codex helper's ask can
+            start with <code>Open with /subagents:</code>. Type <code>/subagents</code> in that
+            session and open the helper to see it
           </li>
           <li>once its turn is done: the last step, with <code>Last:</code> in front</li>
           <li>
@@ -773,6 +780,13 @@
                   removed the account.
                 </td>
               </tr>
+              <tr>
+                <td>GitHub</td>
+                <td>
+                  An issue or a pull request (a proposed code change) that waits for you, once you
+                  turn a GitHub account on for it (see <a href="#github-cards">below</a>).
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -814,6 +828,96 @@
           The Inbox works the same for Claude, Codex and Antigravity, on your Mac and on a
           <a href="../remote/">remote folder</a>. A card about a remote folder says which machine.
         </p>
+        <h3 id="github-cards">GitHub issues and pull requests</h3>
+        <p>
+          Koloft can bring in the GitHub issues and pull requests that
+          <mark class="hl">wait for you</mark>, the most important first. It is off until you turn
+          it on: Settings ▸ Inbox lists the GitHub and GitHub Enterprise
+          <a href="../accounts/#git-accounts">git accounts</a> you signed in to on this Mac, each
+          with a switch.
+        </p>
+        <figure class="shot" style="--ar: 1322 / 960; --ar-phone: 790 / 1248">
+          <div class="frame">
+            <picture>
+              <source
+                media="(max-width: 760px)"
+                srcset="../img/x-inbox-github-phone.webp"
+                width="790"
+                height="1248"
+              />
+              <img
+                src="../img/x-inbox-github.webp"
+                width="1322"
+                height="960"
+                loading="lazy"
+                alt="Three GitHub cards in the Inbox. The first, marked High and open: Tide times are wrong near midnight, Here because: two boat crews sail tonight with wrong tide times, what Dana Lee wrote, Open on GitHub and a Work on it button. Below it, Retry failed buoy reads with a Review it button, and Add a weekly summary email with a Finish it button."
+              />
+            </picture>
+          </div>
+          <figcaption>an issue, someone else's pull request and your own</figcaption>
+        </figure>
+        <ul class="dash">
+          <li>
+            What comes in at first: open issues assigned to you, open issues and pull requests other
+            people opened on repositories your account owns, pull requests that ask for your review
+            by name, and your own pull requests once they are 24 hours old. Settings ▸ Inbox turns
+            each kind on or off, and can add issues you opened. What a bot opened stays out until
+            you let it in there.
+          </li>
+          <li>
+            Koloft looks every 5 minutes. You can make that 1, 15 or 60. When it has not been able
+            to check GitHub for 10 minutes, the Inbox says so, like
+            <code>Could not check GitHub since 14:05, so new things may be missing</code>. The line
+            goes away once a check works.
+          </li>
+          <li>
+            <a href="../accounts/#assist">Assist</a>, Koloft's own AI, puts them in order. It goes
+            by common sense and by what you write under <code>What matters to you</code> in Settings
+            ▸ Inbox, and the card says why in a line that starts with <code>Here because:</code>.
+            For this, the AI tool Assist runs on gets their titles, the start of their texts and
+            their newest comments, and more of a text when that tells it too little.
+          </li>
+          <li>
+            Assist is told to mark a card High only when waiting until tomorrow would do real harm,
+            or when your own words say to tell you at once. Your own pull requests are never High.
+            What Koloft finds the first time it looks at an account sends no notification.
+          </li>
+          <li>
+            <code>Cards in the Inbox</code> in Settings ▸ Inbox says how many cards there may be, 50
+            at first. The rest wait their turn, and a line under the cards says so, like
+            <code>12 more things wait behind these 50</code>. High ones come in even when it is
+            full.
+          </li>
+          <li>
+            Each card has one button that starts a session: <code>Work on it</code> for an issue,
+            <code>Review it</code> for someone else's pull request, <code>Finish it</code> for your
+            own. It starts right away when just one folder of that repository is in your sidebar and
+            the folder uses that GitHub account. If not, the card first asks you which folder. When
+            the folder you pick does not use the account, the session only gets what is on the card,
+            unless you tick <code>Always use bob in tidewatch</code> (with your names), which picks
+            the account for that folder. There is no such box when the folder cannot use the
+            account. For a pull request, the session starts in the worktree that already has its
+            branch, if there is one.
+          </li>
+          <li>
+            While a session is on it, it has no card under <code>Needs you</code>: one you started
+            for it, or one whose folder is on the pull request's branch, open or asleep. Close that
+            session while the issue or pull request still waits for you, and the card can come back.
+            An issue also steps aside while a pull request that will close it waits for you too, is
+            your own and still too new to come in, or has a session on it.
+          </li>
+          <li>
+            Once it is merged or closed, the card goes to <code>Done</code>, usually with the
+            reason. It also goes there when you have reviewed it or it is no longer assigned to you,
+            unless it still waits for you for another reason, such as being on your own repository.
+            A card you dismiss comes back when someone else adds something, or after 7 days;
+            Settings ▸ Inbox can turn the 7 days off.
+          </li>
+          <li>
+            A GitHub account signed in only on another machine cannot do this. The buttons can start
+            a session in a remote folder all the same.
+          </li>
+        </ul>
 
         <h2 id="keep-running">Keep running</h2>
         <figure class="shot is-narrow" style="--ar: 558 / 668">
@@ -967,7 +1071,9 @@
           The tab is the terminal the agent runs in. The session is the chat inside it. Some things
           swap the chat but keep the tab: <code>/clear</code>, a resume, or a restart
           (<kbd>⇧⌘R</kbd>). The Workbench belongs to the tab, so your open files, web pages and
-          shell stay put.
+          shell stay put. In a Claude Code tab, background work that still runs keeps its
+          <a href="#background">mark</a> over a <code>/clear</code> or <code>/resume</code> you type
+          there, until it ends.
         </p>
 
         <pre

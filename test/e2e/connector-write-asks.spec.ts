@@ -262,10 +262,10 @@ test.describe('connector external-write confirmations (WriteAsks)', () => {
     const { app, page } = await launchWithRemote(env)
     try {
       for (const backend of ['codex', 'agy'] as const) {
-        await startIn(page, 'ws-a', backend)
-        await runIn(
+        const tab = await startIn(page, 'ws-a', backend)
+        await writeLineTo(
           page,
-          centerTerm(page),
+          tab,
           `/koloft test-connector send ${backend}@local.test -- From ${backend}`
         )
         const dlg = writeDialogs(page).first()
