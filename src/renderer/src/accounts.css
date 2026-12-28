@@ -217,7 +217,11 @@
   cursor: pointer;
   white-space: nowrap;
 }
-.acct-relogin:hover {
+.acct-relogin:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.acct-relogin:hover:not(:disabled) {
   background: var(--accent);
   color: var(--bg-0);
 }

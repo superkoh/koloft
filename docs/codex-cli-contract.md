@@ -3473,6 +3473,20 @@ and `account/rateLimits/read` the same `-32600`. So a key pasted into Koloft is 
 until a session sends its first turn, and Koloft reads such a home as signed in without
 asking for its rate limits.
 
+**A second key replaces the first whole or not at all, and a running app-server keeps the
+first.** Checked 2026-12-28 with codex-cli 0.180.0 for Linux in a Docker container with no
+network, a throwaway `HOME` and `CODEX_HOME`, made-up keys on stdin. `codex login
+--with-api-key` over a home that held a key put a new `auth.json` (another inode) in its
+place. In each of six failures it exited 1 and the old key was still there, byte for byte:
+an empty stdin, a read-only `auth.json`, a read-only home, a `config.toml` that does not
+parse, `forced_login_method = "chatgpt"`, and a full disk (`No space left on device … at
+path "<home>/.auth-<random>"`, so it writes a temporary file first). A kill in the middle
+of a login was not tried. An app-server started on the first key, against a stand-in
+provider that logs each request's `Authorization`: after the second login the same thread
+and a new thread on that server both still sent the first key; an app-server started after
+it sent the second. `model/list` sent no request and wrote no `models_cache.json` in an
+API-key home.
+
 **A shared config.toml.** Same day and version, no model: a home whose `config.toml` was
 a symbolic link to a file elsewhere answered `config/read` with the model set in that
 file. In the real TUI (Python PTY, section 11's setup) in a folder with no trust table,

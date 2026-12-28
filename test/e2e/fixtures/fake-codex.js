@@ -635,6 +635,10 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       const approverOfThisTurn = approverOf(thread.id)
       const turn = { id: crypto.randomUUID(), status: 'inProgress', items: [], error: null }
       activeTurn = turn
+      append('fake-codex-turn-keys.jsonl', {
+        threadId: thread.id,
+        key: signIn()?.OPENAI_API_KEY ?? null
+      })
       threadsWorkingHere.add(thread.id)
       live.set(thread.id, thread)
       started?.(turn)
