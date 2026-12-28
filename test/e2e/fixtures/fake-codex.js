@@ -405,6 +405,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
     let activeTurn
     let pendingApproval
     const spawnedChildren = new Map()
+    const helperThreads = new Map()
     const loadedHere = new Set()
     const live = new Map()
     const lettingGo = new Map()
@@ -786,8 +787,13 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
             agentPath: '/root/dev_server'
           }
         })
-        const childStatus = (value) =>
+        const childStatus = (value) => {
+          helper.status = value
           event('thread/status/changed', { threadId: childId, status: value })
+        }
+        const helper = { ...newThread(thread.cwd), id: childId, parentThreadId: thread.id }
+        helperThreads.set(childId, helper)
+        loadedHere.add(childId)
         event('item/started', activity('started'))
         event('item/completed', activity('started'))
         childStatus({ type: 'active', activeFlags: [] })
@@ -1129,9 +1135,15 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         return
       }
       if (method === 'thread/read') {
-        const thread = load(p.threadId)
+        const thread = helperThreads.get(p.threadId) ?? load(p.threadId)
         if (!thread) error(id, 'Thread not found')
         else result(id, { thread: { ...thread, turns: turnsSeenHere(thread) } })
+        return
+      }
+      if (method === 'thread/resume' && helperThreads.has(p.threadId)) {
+        clearTimeout(lettingGo.get(p.threadId))
+        const helper = helperThreads.get(p.threadId)
+        result(id, { thread: helper, model: helper.model, cwd: helper.cwd })
         return
       }
       if (['thread/start', 'thread/resume', 'thread/fork'].includes(method)) {
@@ -1204,6 +1216,14 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         const letGo = () => {
           if (threadsWorkingHere.has(p.threadId) || !loadedHere.delete(p.threadId)) return
           live.delete(p.threadId)
+          helperThreads.delete(p.threadId)
+          // CODEX§4
+          for (const [processId, { child, threadId }] of backgroundTerminals)
+            if (threadId === p.threadId) {
+              backgroundTerminals.delete(processId)
+              child.kill()
+            }
+          event('thread/status/changed', { threadId: p.threadId, status: { type: 'notLoaded' } })
           event('thread/closed', { threadId: p.threadId })
         }
         const heldMs = Number(read('fake-codex-holds-a-left-thread-ms', '60000'))
@@ -1873,10 +1893,13 @@ async function startTui() {
   }, ASK_LATER_CHECKED_EVERY_MS).unref()
   // CODEX§21
   const leftInThisTab = new Set()
+  const helpersOf = new Map()
   const putOnScreen = (next) => {
     if (thread && thread.id !== next.id) {
       leftInThisTab.add(thread.id)
-      if (!working) send('thread/unsubscribe', { threadId: thread.id }).catch(() => {})
+      if (!working)
+        for (const threadId of [thread.id, ...(helpersOf.get(thread.id) ?? [])])
+          send('thread/unsubscribe', { threadId }).catch(() => {})
       working = next.status?.type === 'active'
     }
     leftInThisTab.delete(next.id)
@@ -2009,6 +2032,12 @@ async function startTui() {
   }
   const hear = (bytes) => {
     const frame = JSON.parse(bytes.toString())
+    const { agentThreadId } = frame.params?.item ?? {}
+    if (agentThreadId)
+      helpersOf.set(
+        frame.params.threadId,
+        new Set(helpersOf.get(frame.params.threadId)).add(agentThreadId)
+      )
     if (leftInThisTab.has(frame.params?.threadId)) return
     const ofAHelper = !!frame.params?.threadId && frame.params.threadId !== thread?.id
     if (frame.method === 'item/commandExecution/requestApproval') {

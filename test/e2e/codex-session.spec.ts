@@ -75,15 +75,18 @@ import {
   claudeRows,
   codexAnswers,
   codexCalls,
+  CODEX_KEEPS_A_THREAD_NOBODY_FOLLOWS_MS,
   codexRows,
   eachAnswerReachesTheAskTheRowNames,
   eachNewGoesByTheSwitchOfThatMomentUntilThePersonPicks,
   backgroundTerminalsEnded,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
+  leavesTwoConversationsUntilCodexClosesTheSecond,
   modelPicks,
   seedAnOldCodexSessionWhereAModelApproves,
   startCodex,
+  stopsFromItsCard,
   threadsLetGo,
   toolApprovalAnswers,
   type CodexCall,
@@ -1469,15 +1472,19 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§4
-  test("a command Codex leaves running in the background, its own or a helper agent's, is stopped from its row's card: Koloft asks Codex to end it in the thread that ran it, Codex says it did, and the row's badge goes", async ({
+  test("a command Codex leaves running in the background, its own or a helper agent's, is stopped from its row's card, also once /new left its conversation behind for longer than Codex keeps one nobody follows: Koloft asks Codex to end it in the thread that ran it, Codex says it did, the row's badge goes, and only then does Codex close the thread", async ({
     env
   }) => {
     installCodex(env)
+    fs.writeFileSync(
+      path.join(env.home, 'fake-codex-holds-a-left-thread-ms'),
+      String(CODEX_KEEPS_A_THREAD_NOBODY_FOLLOWS_MS)
+    )
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
-      await startCodex(page, env)
+      const left = await startCodex(page, env)
       const badge = codexRows(page).locator('.ws-tab-parked')
       await runIn(page, centerTerm(page), '/bg sleep 600')
       await expect(badge).toBeVisible({ timeout: 15_000 })
@@ -1487,12 +1494,18 @@ test.describe('Codex sessions through the real method chooser, process transport
       await runIn(page, centerTerm(page), '/helper-bg sleep 700')
       await expect(badge).toBeVisible({ timeout: 15_000 })
       await expect(codexRows(page)).not.toHaveClass(/\bst-bg-run\b/, { timeout: 10_000 })
-      await badge.click()
-      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 700' }).click()
-      await expect(badge).toHaveCount(0, { timeout: 10_000 })
-      expect(
-        backgroundTerminalsEnded(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
-      ).toEqual([true, true])
+      await runIn(page, centerTerm(page), '/bg sleep 800')
+      const wire = (): CodexWireLine[] => fakeCodexLog(env, 'fake-codex-wire.jsonl')
+      await leavesTwoConversationsUntilCodexClosesTheSecond({
+        page,
+        row: codexRows(page),
+        screens: () => codexCalls(env),
+        wire
+      })
+      expect(threadsLetGo(wire())).not.toContain(left.sessionId)
+      await stopsFromItsCard(page, badge, ['sleep 700', 'sleep 800'])
+      expect(backgroundTerminalsEnded(wire())).toEqual([true, true, true])
+      await expect.poll(() => threadsLetGo(wire()), { timeout: 30_000 }).toContain(left.sessionId)
     } finally {
       await quitAndClose(app)
     }
