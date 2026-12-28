@@ -733,7 +733,7 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
             ? { quota, quotaAt: Date.now() }
             : { ...usageViews.get(key), probeError: quota }
         )
-      } else usageViews.set(key, {})
+      } else usageViews.set(key, agyApiKeyRoute(home) ? { apiKey: true } : {})
     } catch (err) {
       console.error(`[koloft] could not probe the Antigravity account ${name}:`, err)
       agyProbedAt.set(name, Date.now())

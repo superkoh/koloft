@@ -2657,12 +2657,14 @@ async function replaceAccountKey(
 ): Promise<AccountAddResult> {
   const trimmed = key.trim()
   if (!trimmed || !findAccount(name, kind)) return { ok: false, error: 'unknown' }
-  const replacing = agentsMain.addSecret(kind, name, trimmed, {})
-  keysBeingReplaced.set(viewKey(name, kind), replacing)
+  const account = viewKey(name, kind)
+  const store = (): Promise<AccountAddResult> => agentsMain.addSecret(kind, name, trimmed, {})
+  const replacing = (keysBeingReplaced.get(account) ?? Promise.resolve()).then(store, store)
+  keysBeingReplaced.set(account, replacing)
   try {
     return await replacing
   } finally {
-    keysBeingReplaced.delete(viewKey(name, kind))
+    if (keysBeingReplaced.get(account) === replacing) keysBeingReplaced.delete(account)
     modelsOfTheAccounts.forget(BACKEND_OF_SIGN_IN_FOLDER[kind], name)
   }
 }

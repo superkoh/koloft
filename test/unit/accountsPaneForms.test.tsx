@@ -25,6 +25,7 @@ const fake = {
   rows: [] as AccountView[],
   addReply: Promise.resolve<AccountAddResult>({ ok: true }),
   signInReply: Promise.resolve<SignInReply>('ok'),
+  removeWorks: true,
   held: null as HeldFailure | null,
   toolsChanged: new Set<() => void>()
 }
@@ -50,6 +51,7 @@ const accounts = {
     fake.log.push(`key replaced: ${kind} "${name}" with a key of ${key.length} characters`)
     return fake.addReply
   },
+  remove: async () => fake.removeWorks,
   beginSignIn: async (kind: AccountKind, name: string, again?: boolean) => {
     askedToSignIn(kind, name, again)
     const reply = await fake.signInReply
@@ -268,6 +270,38 @@ describe('Settings ▸ Accounts forms the screenshots cannot reach keep every wo
       await pinned(`replace-key-${kind}`)
     })
   }
+
+  it('a Replace key form closes once its own account is deleted, and stays open when that delete fails or another account goes, one of another agent with the same name too', async () => {
+    const [kind, otherKind] = SIGN_IN_FOLDER_KINDS
+    fake.rows = [
+      { ...accountOf(kind, 'work'), apiKey: true },
+      { ...accountOf(kind, 'home'), apiKey: true },
+      { ...accountOf(otherKind, 'work'), apiKey: true }
+    ]
+    render(<AccountsPane />)
+    await settle()
+    const rowOf = (of: AccountKind, name: string): HTMLElement =>
+      Array.from(sectionOf(agentOfFolder(of)).querySelectorAll<HTMLElement>('.acct-row')).find(
+        (row) => row.querySelector('.acct-name')?.textContent === name
+      )!
+    const remove = async (of: AccountKind, name: string, works: boolean): Promise<void> => {
+      fake.removeWorks = works
+      fireEvent.click(within(rowOf(of, name)).getByTitle('Delete account'))
+      fireEvent.click(within(rowOf(of, name)).getByRole('button', { name: 'Delete' }))
+      await settle()
+    }
+    const formsOpen = (): (string | null)[] =>
+      Array.from(document.querySelectorAll('.acct-add-title')).map((title) => title.textContent)
+
+    fireEvent.click(within(rowOf(kind, 'work')).getByRole('button', { name: 'Replace key' }))
+    await remove(kind, 'work', false)
+    expect(formsOpen()).toEqual(['Replace key work'])
+    await remove(kind, 'home', true)
+    await remove(otherKind, 'work', true)
+    expect(formsOpen()).toEqual(['Replace key work'])
+    await remove(kind, 'work', true)
+    expect(formsOpen()).toEqual([])
+  })
 
   for (const id of AGENT_IDS) {
     it(`the sign-in of ${id} opened from its section: the form, not installed yet, each refusal, a start, and a cancel`, async () => {

@@ -92,6 +92,8 @@ let behindTheTabs: Promise<void>[]
 let said: string[]
 let signInLines: string[]
 let envOfTheSignInTab: Record<string, string> | undefined
+let rowsPutBackByASignIn: string[]
+let usageViews: KoloftForAgents['homeAccounts']['usageViews']
 let sentToTheMachine: string[]
 let assist: { role: string } | undefined
 
@@ -179,13 +181,12 @@ const account = (): AccountView => ({
 })
 
 function homeAccounts(): KoloftForAgents['homeAccounts'] {
-  const usageViews = new Map()
   const viewKey = (name: string): string => name
   const { signInToHome } = terminalSignInsOf({
     usageViews,
     viewKey,
     forgetAccount: () => {},
-    noteHomeAccount: () => {},
+    noteHomeAccount: (name) => void rowsPutBackByASignIn.push(name),
     homeShellTab: (launchCommand, envSetForThisTab) => {
       signInLines.push(launchCommand)
       envOfTheSignInTab = envSetForThisTab
@@ -348,6 +349,8 @@ beforeEach(() => {
   assist = undefined
   signInLines = []
   envOfTheSignInTab = undefined
+  rowsPutBackByASignIn = []
+  usageViews = new Map()
   sentToTheMachine = []
   for (const tool of ['playwright-cli', 'gh']) writeIn(inHome(`tools/${tool}`), '')
   writeInstaller(
@@ -506,7 +509,7 @@ const runTheSignInTab = (typedAtThePromptItLeaves = ''): Promise<unknown> =>
   })
 
 // AGY§5 AGY§6
-describe('the sign-in tab of an account that runs on a pasted Gemini key', () => {
+describe('an account that runs on a pasted Gemini key, and its sign-in tab', () => {
   const OLD_KEY = 'AIza-made-up-old-key'
   const NEW_KEY = 'AIza-made-up-new-key'
   beforeEach(() => upsertAccountMeta(account()))
@@ -556,6 +559,24 @@ describe('the sign-in tab of an account that runs on a pasted Gemini key', () =>
       expect(linesOf(seen)).toContain(`HOME=${world.home}`)
       expect(linesOf(seen).filter((line) => line.includes(NEW_KEY))).toEqual([])
     }
+  })
+
+  it('opens no tab and puts no row back when the account is deleted while the sign-in reads its key', async () => {
+    thePersonHas(OLDER)
+    await agy.main.accounts.addSecret('agy-home', ACCOUNT, NEW_KEY, {})
+    const signingIn = agy.main.accounts.signIn('agy-home', ACCOUNT, true)
+    removeAccountMeta(ACCOUNT, 'agy-home')
+    expect(await signingIn).toMatchObject({ ok: false })
+    expect(signInLines).toEqual([])
+    expect(rowsPutBackByASignIn).toEqual([])
+  })
+
+  it('is still known to run on a key once that key is gone from the Keychain or cannot be read, so its row keeps the API KEY badge and Replace key', async () => {
+    await agy.main.accounts.addSecret('agy-home', ACCOUNT, NEW_KEY, {})
+    usageViews.clear()
+    fs.writeFileSync(inHome('keychain.json'), '{}')
+    await agy.main.accounts.probeAll()
+    expect(usageViews.get(ACCOUNT)).toEqual({ apiKey: true })
   })
 })
 

@@ -47,6 +47,7 @@ export interface TerminalSignInDeps {
 }
 
 const KEY_HANDED_TO_THE_TAB = 'KOLOFT_SIGN_IN_KEY'
+const FISH_UNSETS = 'set -e'
 
 export function terminalSignInsOf(deps: TerminalSignInDeps) {
   const {
@@ -105,6 +106,7 @@ export function terminalSignInsOf(deps: TerminalSignInDeps) {
       return { ok: false, error: 'keychain' }
     if (heldSignInFailure()) forgetHeldSignInFailure()
     const login = await own.homeLogin(name)
+    if (again && !findAccount(name, kind)) return { ok: false, error: 'invalid-name' }
     const installingSince = login.binary ? null : installTabOf(backend)
     if (installingSince) return runningInstallBroughtForward(installingSince)
     noteHomeAccount(name, kind)
@@ -130,7 +132,9 @@ export function terminalSignInsOf(deps: TerminalSignInDeps) {
         signIn,
         process.env.KOLOFT_TEST_TOOL_INSTALLER
       )
-      return key ? `env -u ${KEY_HANDED_TO_THE_TAB} ${line}; unset ${KEY_HANDED_TO_THE_TAB}` : line
+      return key
+        ? `env -u ${KEY_HANDED_TO_THE_TAB} ${line}; unset ${KEY_HANDED_TO_THE_TAB} 2>/dev/null || ${FISH_UNSETS} ${KEY_HANDED_TO_THE_TAB}`
+        : line
     }
     const tab = homeShellTab(
       `${MARK_OUTPUT_START}; ${login.binary ? signIn(shq(login.binary)) : installAndSignIn()}`,

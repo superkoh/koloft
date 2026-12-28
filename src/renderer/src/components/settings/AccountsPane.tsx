@@ -142,7 +142,14 @@ export function AccountsPane(): JSX.Element {
         onRemove={async () => {
           setConfirmDel(null)
           setRemoveFailed(null)
-          if (await window.api.accounts.remove(a.name, a.kind).catch(() => false)) return
+          if (await window.api.accounts.remove(a.name, a.kind).catch(() => false)) {
+            setForm((cur) =>
+              cur && 'paste' in cur && cur.paste === a.kind && cur.replacesKeyOf?.name === a.name
+                ? null
+                : cur
+            )
+            return
+          }
           setRemoveFailed(key)
           setConfirmDel(key)
         }}

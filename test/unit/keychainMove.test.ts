@@ -152,11 +152,14 @@ describe('a secret Koloft stores is sealed by Koloft itself, never written throu
     expect(await keychainRead('oauth', 'bravo')).toBe('sealed-one')
   })
 
-  it('a write whose older entry cannot be removed reports failure, as that entry would win the next read', async () => {
+  it('a write whose older entry cannot be removed reports failure, as that entry would win the next read, and the secret from before is the one read afterwards, be it in that entry or already sealed', async () => {
     store.legacy.set(`${OAUTH}|bravo`, 'old')
+    await keychainWrite('oauth', 'carol', 'old and sealed')
     store.lock.legacyDelete = true
     expect(await keychainWrite('oauth', 'bravo', 'new')).toBe(false)
     expect(await keychainRead('oauth', 'bravo')).toBe('old')
+    expect(await keychainWrite('oauth', 'carol', 'new')).toBe(false)
+    expect(await keychainRead('oauth', 'carol')).toBe('old and sealed')
     await everyMoveOfBravoDone()
   })
 
