@@ -2578,7 +2578,7 @@ the removal if Koloft quits first.
     Permissions question first and refused the same way after "Yes, I accept"; while that
     question was open a second registry entry (`kind: "interactive"`) held the id. In no
     case did two processes run the conversation. So a Koloft tab, which always passes
-    `--settings`, does not join a background copy: it ends with that line.
+    `--settings` to a resume, opens a running copy with `claude attach <jobId>`.
   - `claude attach <jobId>` and `claude --settings <file> attach <jobId>` both joined it, and
     a prompt typed there ran in the copy (UserPromptSubmit and Stop under the copy's id).
     Ctrl+C twice, or `/exit`, in the attached view led to the agents view, not out of the
@@ -2617,12 +2617,35 @@ the removal if Koloft quits first.
   - `claude stop <jobId>` with a `claude attach <jobId>` open in another pty ended both: the
     attached process printed "Session <jobId> has exited." and was gone within 4 s;
     `state.json` stayed, with `state: "stopped"`, and the registry file went.
+- **`CLAUDE_JOB_DIR` tells a copy's hooks from the window's; what else a copy does.**
+  2026-12-28, CC 2.1.358 linux-arm64, the e2e SSH lab image (Docker, `--network none`), a
+  stand-in Messages API, an `apiKeyHelper` key, one run each:
+  - A copy's hooks, SessionStart `fork` first, ran with
+    `CLAUDE_JOB_DIR=~/.claude/jobs/<jobId>`, and `state.json` there held
+    `forkParentSessionId` already. The hooks of the window, of a `/branch` and of a stopped
+    copy resumed with `--resume` had no such variable. With Koloft's own hook script on both,
+    a copy that ran a prompt and asked for a yes changed no file of the window's tab, and the
+    window's next question was handed out as before.
+  - `/clear` in an attached copy kept the `jobId` and `forkParentSessionId`, gave the registry
+    entry a new `sessionId` and fired SessionEnd, then SessionStart `clear`, through the
+    window's hook command.
+  - A plan waiting for a yes: registry `status: "waiting"`, `needs: "approve plan"`.
+  - The copy's title (`⑂ …`) and its tool calls are in its own transcript, so both are there
+    after a stop. A bare `/fork` had a transcript within 4 s and took the window's title.
+  - `claude attach <jobId>` of a stopped copy started it again ("Waking session…"). `claude
+    stop <jobId>` a second time exited 0. Neither needed a sign-in.
+  - `/branch` stays in the window's process: SessionEnd `resume` for the old id, SessionStart
+    `fork` with the new id and a `session_title` ending in "(Branch)"; the registry entry stays
+    `interactive` with the new `sessionId`.
+  - Not looked at: that a restart of the computer ends every copy.
 
 Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the
 background-move and background-job bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
 above. Koloft dependents: the fork gate and session_id
 extraction in `src/plugins/sessions/main/hooks.ts`'s injected script (marked `CC§5`);
-`src/main/hookRouting.ts`, where a tab follows `continued-in` or leaves a start that
+`src/agents/claude/main/backgroundCopies.ts`, which lists the copies, `backgroundJobs.ts`
+beside it, which stops one, and `claudeHooks.ts`, whose script keeps a copy's hooks off the
+window's tab; `src/main/hookRouting.ts`, where a tab follows `continued-in` or leaves a start that
 never wrote a transcript; `src/agents/claude/main/claudeLaunch.ts`, where a tab on
 another machine removes its owner text once read and leaves its settings file there;
 `removeUnusedPromptFiles` in `src/main/agentPlugin.ts`, which keeps a prompt file for a
