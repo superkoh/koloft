@@ -20,6 +20,7 @@ import { isCronEffort } from '@shared/efforts'
 import { shortModelName } from '@shared/modelNames'
 import { projectInfoFor, realpathSafe } from '../../../main/projectInfo'
 import { worktreeHomeRoot } from '../../../main/resumePlan'
+import type { ItemAtRest } from './workAtRest'
 import { inspectTaskProcs, isTaskOutputOf, type ShellProc, type TaskProcs } from './taskProcs'
 import type { ToolShellsOnMachine } from './machineToolShells'
 import { sharedProcessTable } from '../../../main/processTable'
@@ -171,7 +172,7 @@ export function sessionEventFromHook(
 }
 
 // CC§8
-const THE_SAME_CLAUDE_GOES_ON = new Set(['clear', 'resume'])
+export const THE_SAME_CLAUDE_GOES_ON = new Set(['clear', 'resume'])
 // CC§8
 const AGENT_TYPES = new Set(['subagent', 'workflow', 'mcp-task', 'cloud-session'])
 // CC§8
@@ -291,6 +292,12 @@ export function scratchpadDirFor(
 
 interface TranscriptLeft extends AppendCursor {
   file: string
+}
+
+export interface ConversationLeft {
+  sessionId: string
+  transcriptPath?: string
+  cwd?: string
 }
 
 interface SubagentFile extends AppendCursor {
@@ -647,6 +654,9 @@ const onlyWaits = (activity: ShellActivity | undefined): boolean =>
 const quietMsOf = (activity: ShellActivity | undefined): number | undefined =>
   activity?.quietSince === undefined ? undefined : wholeMinutes(quietFor(activity))
 
+const serverAtRestBeforeThisRun = (t: Tracked, taskId: string): boolean =>
+  t.atRestBeforeThisRun.some((item) => item.id === taskId && item.kind === 'server')
+
 // CC§2
 const cameBeforeTheStop = (at: number, stoppedAt: number | undefined): boolean =>
   stoppedAt !== undefined && at <= stoppedAt
@@ -695,6 +705,7 @@ interface Tracked {
   reportedAt: number
   leftSinceTheLastList: TranscriptLeft[]
   sessionsThisClaudeLeft: string[]
+  atRestBeforeThisRun: ItemAtRest[]
   wakeups: BackgroundItem[]
   openTools: Map<string, ToolCall & { main: boolean }>
   notedOnceItRan: Map<string, (result: ToolResultBlock, record: TranscriptRecord) => void>
@@ -791,6 +802,7 @@ export class SessionTracker extends EventEmitter<{
     )
   leftBehind?: (sessionId: string) => boolean
   dialogJustClosed?: (tabId: string) => boolean
+  atRestBeforeThisRun?: (sessionId: string) => ItemAtRest[] | undefined
   machineTmp?: (host: string) => MachineTmp | undefined
   realFilesOn?: RealFilesOnMachine
 
@@ -860,6 +872,7 @@ export class SessionTracker extends EventEmitter<{
       reportedAt: 0,
       leftSinceTheLastList: [],
       sessionsThisClaudeLeft: [],
+      atRestBeforeThisRun: [],
       wakeups: [],
       openTools: new Map(),
       notedOnceItRan: new Map(),
@@ -1380,6 +1393,15 @@ export class SessionTracker extends EventEmitter<{
         ...(stoppable && { stoppable })
       })
     }
+    const parkServer = (task: ReportedTask, label: string, sh?: ShellProc): void => {
+      parked.push({
+        id: task.id,
+        kind: 'server',
+        label,
+        state: 'waiting',
+        ...(sh && { ageMs: wholeMinutes(sh.ageMs), stoppable: true })
+      })
+    }
     let observed = false
     let trusted = false
     const reportedIds = new Set(t.reported.map((x) => x.id))
@@ -1402,7 +1424,8 @@ export class SessionTracker extends EventEmitter<{
         const activity = t.shellActivity.get(task.id)
         if (!sh) {
           if (t.ledger.hasEnded(task.id)) continue
-          if (kept && !activity?.worked && (procs || t.remote)) parkWaiter(task, label)
+          if (serverAtRestBeforeThisRun(t, task.id)) parkServer(task, label)
+          else if (kept && !activity?.worked && (procs || t.remote)) parkWaiter(task, label)
           else {
             if (procs) observed = true
             else trusted = true
@@ -1415,14 +1438,7 @@ export class SessionTracker extends EventEmitter<{
             (activity.quiet || activity.broughtBackByProgramStarts) &&
             !startsProgramsLikeAJob(activity)
           ) {
-            parked.push({
-              id: task.id,
-              kind: 'server',
-              label,
-              state: 'waiting',
-              ageMs: wholeMinutes(sh.ageMs),
-              stoppable: true
-            })
+            parkServer(task, label, sh)
           } else if (kept && !activity?.worked) {
             parkWaiter(task, label, quietMsOf(activity), true)
           } else {
@@ -1543,12 +1559,13 @@ export class SessionTracker extends EventEmitter<{
           outputBytes: sh.outputBytes,
           printed: false,
           at: now,
-          quiet: false,
+          quiet: serverAtRestBeforeThisRun(t, id),
           worked: false,
           listened: sh.listening,
           programStartsSeenAt: [],
           broughtBackByProgramStarts: false
         })
+        t.atRestBeforeThisRun = t.atRestBeforeThisRun.filter((item) => item.id !== id)
         continue
       }
       if (prev.listened && [...sh.cpuMsByPid.keys()].some((pid) => !prev.seen.has(pid)))
@@ -1583,6 +1600,18 @@ export class SessionTracker extends EventEmitter<{
     )
   }
 
+  private transcriptHere(t: Tracked, conversation: ConversationLeft): string {
+    const { transcriptPath, sessionId, cwd } = conversation
+    if (t.remote) {
+      const slug = transcriptPath
+        ? path.basename(path.dirname(transcriptPath))
+        : encodeCwd(cwd || t.info.cwd)
+      return sessionId ? path.join(t.remote.projectsRoot, slug, sessionId + '.jsonl') : ''
+    }
+    if (transcriptPath || !sessionId) return transcriptPath ?? ''
+    return path.join(PROJECTS_ROOT, encodeCwd(t.info.cwd), sessionId + '.jsonl')
+  }
+
   // CC§1
   bindSession(
     tabId: string,
@@ -1609,15 +1638,7 @@ export class SessionTracker extends EventEmitter<{
     } else if (source !== 'compact') {
       t.rootPinAwaitingCatchup = true
     }
-    let file = transcriptPath
-    if (t.remote) {
-      const slug = transcriptPath
-        ? path.basename(path.dirname(transcriptPath))
-        : encodeCwd(cwd || t.info.cwd)
-      file = sessionId ? path.join(t.remote.projectsRoot, slug, sessionId + '.jsonl') : ''
-    } else if (!file && sessionId) {
-      file = path.join(PROJECTS_ROOT, encodeCwd(t.info.cwd), sessionId + '.jsonl')
-    }
+    const file = this.transcriptHere(t, { transcriptPath, sessionId, cwd })
     const itsTasksGoOn = THE_SAME_CLAUDE_GOES_ON.has(source)
     if (file && file !== t.info.jsonlPath) {
       const { lastBgActivityTs, lastMainActivityTs, teammateActiveMs } = t
@@ -1767,16 +1788,32 @@ export class SessionTracker extends EventEmitter<{
   }
 
   // CC§8
-  async rememberTasksItsLastTurnLeft(tabId: string, list: ReportedTask[]): Promise<void> {
+  async rememberTasksItsLastTurnLeft(
+    tabId: string,
+    list: ReportedTask[],
+    leftSince: ConversationLeft[] = []
+  ): Promise<void> {
     const t = this.tracked.get(tabId)
     if (!t) return
     const seq = t.statusSeq
+    for (const conversation of leftSince) {
+      const file = this.transcriptHere(t, conversation)
+      const helpers = await listSubagentJsonls(path.join(file.replace(/\.jsonl$/, ''), 'subagents'))
+      for (const left of [file, ...helpers])
+        t.leftSinceTheLastList.push({ file: left, offset: 0, tail: [] })
+      t.sessionsThisClaudeLeft.push(conversation.sessionId)
+    }
     try {
       await this.parse(t)
     } catch {}
     if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
+    const checked = t.atRestBeforeThisRun.filter((item) => item.kind === 'waiter')
+    this.runtime.toldToCheck(
+      tabId,
+      checked.map((item) => item.id)
+    )
     t.reportedAt = Date.now()
-    t.reported = list
+    t.reported = list.filter((task) => !t.ledger.hasEnded(task.id))
     await this.refreshProcs(t, true)
     if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     this.applyStatus(t, 'ended', this.judgeReported(t))
@@ -1984,6 +2021,7 @@ export class SessionTracker extends EventEmitter<{
     }
     const firstSinceItsLaunch = !t.info.sessionId
     if (!firstSinceItsLaunch) t.historyBeforeMs = Date.now()
+    else t.atRestBeforeThisRun = this.atRestBeforeThisRun?.(sessionId) ?? []
     t.info.sessionId = sessionId
     if (t.landTimer) clearTimeout(t.landTimer)
     t.landTimer = undefined

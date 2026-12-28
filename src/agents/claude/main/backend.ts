@@ -154,6 +154,8 @@ import { sharedProcessTable } from '../../../main/processTable'
 import {
   findTranscript,
   parseReportedTasks,
+  THE_SAME_CLAUDE_GOES_ON,
+  type ConversationLeft,
   PROJECTS_ROOT,
   sessionEventFromHook,
   transcriptTurns,
@@ -290,6 +292,8 @@ const A_STARTING_SESSION = 'a starting Claude Code session'
 
 type StatusLine = HookReport & {
   tabId?: string
+  transcriptPath?: string
+  cwd?: string
   tmux?: string
   crons?: unknown
   bgl?: string
@@ -301,26 +305,43 @@ type PartOfAStatusLine = 'all' | 'itsState' | 'itsEvent'
 const endsATurn = (line: StatusLine): boolean =>
   line.event === 'stop' || line.event === 'stop-failed'
 
+const startsAConversation = (line: StatusLine): boolean =>
+  line.event === 'start' && line.source !== 'compact'
+
 // CC§2
 function whereItsTurnsStand(linesOfItsSession: StatusLine[]): {
   openTurnFrom: number
-  lastStop?: StatusLine
   stoppedSince?: StatusLine
 } {
   let openTurnFrom = -1
   let stoppedSince: StatusLine | undefined
-  let lastStop: StatusLine | undefined
   linesOfItsSession.forEach((line, i) => {
     if (line.event === 'prompt') {
       openTurnFrom = i
       stoppedSince = undefined
     } else if (line.event === TURN_STOPPED_EVENT) stoppedSince = line
-    else if (endsATurn(line)) {
-      openTurnFrom = -1
-      lastStop = line
-    }
+    else if (endsATurn(line)) openTurnFrom = -1
   })
-  return { openTurnFrom, lastStop, stoppedSince }
+  return { openTurnFrom, stoppedSince }
+}
+
+// CC§8
+function theLastListOfItsClaude(
+  lines: StatusLine[],
+  sessionId: string | undefined
+): { list?: StatusLine; leftSince: ConversationLeft[] } {
+  const leftSince: ConversationLeft[] = []
+  let conversation = sessionId
+  for (const [i, line] of [...lines.entries()].reverse()) {
+    if ((line.sessionId || conversation) !== conversation) continue
+    if (endsATurn(line) && line.bgl !== undefined) return { list: line, leftSince }
+    if (!startsAConversation(line)) continue
+    const left = lines.slice(0, i).findLast(startsAConversation)
+    if (!left?.sessionId || !THE_SAME_CLAUDE_GOES_ON.has(line.source ?? '')) break
+    leftSince.push({ ...left, sessionId: left.sessionId })
+    conversation = left.sessionId
+  }
+  return { leftSince }
 }
 
 function theTurnOpenAtTheQuitThatEnded(
@@ -1534,13 +1555,13 @@ export class ClaudeBackend implements SessionBackend {
     lines: StatusLine[],
     fromBeforeThisRun: ReadonlySet<StatusLine>
   ): void {
-    const lastStart = lines.findLast((l) => l.event === 'start' && l.source !== 'compact')
+    const lastStart = lines.findLast(startsAConversation)
     for (const line of lines) this.handleStatusLine(line, line === lastStart ? 'all' : 'itsState')
     if (lastStart) this.d.tracker.itsStartIsFromBeforeThisRun(tabId)
     const sessionId = this.sessionIdOf(tabId)
     if (sessionId) void this.neverRead.tell(sessionId)
     const itsSession = lines.filter((l) => l.event !== 'start' && ownsHookReport(l, sessionId))
-    const { openTurnFrom, lastStop, stoppedSince } = whereItsTurnsStand(itsSession)
+    const { openTurnFrom, stoppedSince } = whereItsTurnsStand(itsSession)
     const endedWhileKoloftWasClosed = theTurnOpenAtTheQuitThatEnded(itsSession, fromBeforeThisRun)
     if (endedWhileKoloftWasClosed) {
       this.d.tracker.theNextStopEndsATurnReadAsHistory(
@@ -1562,8 +1583,11 @@ export class ClaudeBackend implements SessionBackend {
       this.readsAgainWhatAskedBefore = false
     }
     const rememberTheTasksLeft = (): void => {
-      const tasksLeft = lastStop && parseReportedTasks(lastStop.bgl)
-      if (tasksLeft) void this.d.tracker.rememberTasksItsLastTurnLeft(tabId, tasksLeft)
+      const { list, leftSince } = theLastListOfItsClaude(lines, sessionId)
+      const tasksLeft = list && parseReportedTasks(list.bgl)
+      if (!tasksLeft) return
+      if (Array.isArray(list.crons)) this.d.tracker.setSessionCrons(tabId, list.crons)
+      void this.d.tracker.rememberTasksItsLastTurnLeft(tabId, tasksLeft, leftSince)
     }
     if (openTurnFrom < 0) rememberTheTasksLeft()
     else if (!stoppedSince) readTheOpenTurnAgain()
