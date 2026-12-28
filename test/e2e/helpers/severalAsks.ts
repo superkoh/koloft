@@ -187,6 +187,14 @@ async function everyAskWaits(s: RealSessionAsking, asks: string[], when: string)
     .toEqual([])
 }
 
+async function emptyItSoItsHistoryNeverFillsUp(page: Page, tabId: string): Promise<void> {
+  await page.evaluate((id) => {
+    const terms = (window as unknown as { __koloftTerms: Record<string, { clear(): void }> })
+      .__koloftTerms
+    terms[id].clear()
+  }, tabId)
+}
+
 export async function eachAnswerReachesTheAskTheRowNames(
   s: RealSessionAsking,
   { rounds }: WayToAskForSeveral
@@ -208,6 +216,7 @@ export async function eachAnswerReachesTheAskTheRowNames(
         call === 'look' ? '+look=README.md' : `+${call}=${name}`
       )
       let unanswered = calls.filter(({ call }) => call !== 'look').map(({ name }) => name)
+      await emptyItSoItsHistoryNeverFillsUp(s.page, s.answeringTab)
       const ofHelpers = calls.filter(({ call }) => call === 'helper').map(({ name }) => name)
       await typeIn(s.page, s.tabId, slowly + orders.join(' '))
       await s.page.waitForTimeout(A_PROMPT_TYPED_IS_IN_THE_BOX_MS)
