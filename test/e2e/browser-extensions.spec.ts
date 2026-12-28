@@ -4,7 +4,17 @@ import type { ElectronApplication, Frame, Locator, Page } from '@playwright/test
 import { test, expect } from './helpers/app'
 import type { E2EEnv } from './helpers/env'
 import { launchSettled } from './helpers/blackbox'
-import { gitInit, startSessionIn, wsRows } from './helpers/p1'
+import {
+  centerTerm,
+  gitInit,
+  processAlive,
+  sendShortcut,
+  startSessionIn,
+  waitBooted,
+  waitForCalls,
+  waitStartupTurnOver,
+  wsRows
+} from './helpers/p1'
 import {
   BROWSER,
   addressField,
@@ -357,10 +367,12 @@ test.describe('browser extensions (black-box cases; BB-M12 needs the real Web St
     }
   })
 
-  test('BB-M09: “Open Chrome Web Store” opens the session-independent, near-full-window store overlay', async ({
-    page
+  test('BB-M09: “Open Chrome Web Store” opens the session-independent, near-full-window store overlay; its Close button and ⌘W close only it, never Settings or the session tab under it', async ({
+    app,
+    page,
+    env
   }) => {
-    test.setTimeout(120_000)
+    test.setTimeout(240_000)
     await openExtensionsPane(page)
     await page.getByRole('button', { name: /Chrome Web Store/ }).click()
 
@@ -383,6 +395,31 @@ test.describe('browser extensions (black-box cases; BB-M12 needs the real Web St
     await page.locator(EXT.storeClose).click()
     await expect(page.locator(EXT.store)).toHaveCount(0)
     await expect(page.locator('.settings-modal')).toBeVisible()
+    await closeSettings(page)
+
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a')
+    const [session] = await waitForCalls(env, 1)
+    await waitStartupTurnOver(page, 'ws-a')
+    await expect(centerTerm(page)).toHaveCount(1)
+    await openExtensionsPane(page)
+    await page.getByRole('button', { name: /Chrome Web Store/ }).click()
+    await expect(page.locator(EXT.store)).toBeVisible({ timeout: 20_000 })
+
+    await sendShortcut(app, 'shortcut:close-tab')
+    await expect
+      .poll(
+        async () => ({
+          storePages: await page.locator(EXT.store).count(),
+          settings: await page.locator('.settings-modal').count(),
+          sessionTerminals: await centerTerm(page).count()
+        }),
+        { timeout: 15_000 }
+      )
+      .toEqual({ storePages: 0, settings: 1, sessionTerminals: 1 })
+    await closeSettings(page)
+    await expect(wsRows(page, 'ws-a')).toHaveClass(/\bactive\b/)
+    expect(processAlive(session.pid)).toBe(true)
   })
 
   test('BB-M10: a tab the extension opens lands active in the current session, with no unread dot', async ({
