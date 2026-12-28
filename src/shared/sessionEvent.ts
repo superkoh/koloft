@@ -12,6 +12,7 @@ export interface AskPayload {
   tool_name?: string
   tool_input?: Record<string, unknown>
   agent_id?: string
+  cwd?: string
 }
 
 export type SessionEvent =

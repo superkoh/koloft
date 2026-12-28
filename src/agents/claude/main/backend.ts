@@ -17,6 +17,7 @@ import type {
 } from '@shared/types'
 import { signInFirstNotice } from '@shared/sessionBackend'
 import type { SessionEvent } from '@shared/sessionEvent'
+import type { BoxWords } from './askBox'
 import {
   barePath,
   formatRemoteKey,
@@ -228,6 +229,7 @@ export interface ClaudeBackendDeps {
     | 'connected'
     | 'alive'
     | 'pokeNow'
+    | 'hooksPulledFromNowOn'
     | 'newInTheMirrorSince'
     | 'sizeInTheMirrorBeforeThisRun'
     | 'mirrorPulledThisRun'
@@ -434,7 +436,7 @@ export class ClaudeBackend implements SessionBackend {
   private hookRegDir = ''
   private readsAgainWhatAskedBefore = false
   private statusLogCursors = new Map<string, AppendCursor>()
-  private statusLogDraining = new Map<string, boolean>()
+  private statusLogDraining = new Map<string, Promise<void>>()
   private statusLogsHeld = new Map<
     string,
     { upTo: number; beforeThisRun: number; reports: StatusLine[]; readBeforeThisRun: number }
@@ -450,7 +452,7 @@ export class ClaudeBackend implements SessionBackend {
     () => this.d.remoteTargets(),
     (dir, host) => this.watchHookRegistrations(dir, host)
   )
-  private drainMirroredStatusLogs = new Map<string, () => void>()
+  private drainMirroredStatusLogs = new Map<string, () => Promise<unknown>>()
   private remoteExitWaits = new Set<{ sid: string; settle: (hit: RemoteExitDrop) => void }>()
   private planning?: string
   private leavingTab?: string
@@ -528,7 +530,9 @@ export class ClaudeBackend implements SessionBackend {
       asksInTheBrowser: (tabId, question) => {
         if (!this.readsAgainWhatAskedBefore) d.tracker.asksInTheBrowser(tabId, question)
       },
+      waitsForApproval: (tabId) => d.events(tabId, { type: 'notify', need: 'approval' }),
       screen: (tabId) => d.screenLines(tabId),
+      hearsAllAskedSoFar: (tabId) => this.hearsAllAskedSoFar(tabId),
       couldNotBringTheDraftBack: (tabId) =>
         d.notice(
           `Your unsent message is put aside. Ctrl+S in the empty message box brings it back: ${this.titleOf(tabId) ?? 'a session'}`
@@ -540,6 +544,10 @@ export class ClaudeBackend implements SessionBackend {
     this.asks.heard(tabId, event)
     this.d.events(tabId, event)
     if (event.type === 'asked') this.asks.onAsk(tabId, event.ask)
+  }
+
+  tabWaitsNoMore(tabId: string): void {
+    this.asks.tabWaitsNoMore(tabId)
   }
 
   askNow(tabId: string): PendingAsk | undefined {
@@ -574,16 +582,12 @@ export class ClaudeBackend implements SessionBackend {
     this.asks.askGone(tabId, closed)
   }
 
-  dialogDrawn(tabId: string): void {
-    this.asks.dialogDrawn(tabId)
+  boxShows(tabId: string, words: BoxWords | undefined): void {
+    this.asks.boxShows(tabId, words)
   }
 
   asksChanged(tabId: string): void {
     this.asks.asksChanged(tabId)
-  }
-
-  dialogAnsweredOnScreen(tabId: string): void {
-    this.asks.answeredOnScreen(tabId)
   }
 
   toolRan(tabId: string, call: ToolCall): boolean {
@@ -776,7 +780,15 @@ export class ClaudeBackend implements SessionBackend {
     const mirror = mirrorHookDir(this.d.userData(), host)
     if (this.mirrorsAwaitingTheirFirstPull.delete(mirror))
       this.noteWhereTheStatusLogsStandAsATabAttaches(mirror)
-    this.drainMirroredStatusLogs.get(host)?.()
+    void this.drainMirroredStatusLogs.get(host)?.()
+  }
+
+  private async hearsAllAskedSoFar(tabId: string): Promise<boolean> {
+    const host = this.d.tracker.remoteOf(tabId)?.host
+    if (!host) return true
+    const pulled = await this.d.machines.hooksPulledFromNowOn(host)
+    await this.drainMirroredStatusLogs.get(host)?.()
+    return pulled
   }
 
   foldersToMirrorFrom(_host: string, landing: string): MirrorFolder[] {
@@ -1319,18 +1331,18 @@ export class ClaudeBackend implements SessionBackend {
     dir: string,
     pollMs: number,
     before?: (statusLog: string) => void
-  ): { stop: () => void; drainFollowedThatGrew: () => void } {
-    const drain = (name: string): void => {
+  ): { stop: () => void; drainFollowedThatGrew: () => Promise<unknown> } {
+    const drain = (name: string): Promise<void> => {
       const full = path.join(dir, name)
       before?.(full)
-      void this.drainStatusLog(full)
+      return this.drainStatusLog(full)
     }
     let watcher: fs.FSWatcher | null = null
     try {
       watcher = fs.watch(dir, (_event, filename) => {
         const name = filename?.toString()
         if (!name || !name.endsWith(STATUS_LOG_SUFFIX)) return
-        drain(name)
+        void drain(name)
       })
     } catch {}
     const logsIn = (): Promise<string[]> =>
@@ -1339,22 +1351,22 @@ export class ClaudeBackend implements SessionBackend {
         () => []
       )
     const poll = setInterval(() => void logsIn().then((names) => names.forEach(drain)), pollMs)
-    const drainFollowedThatGrew = (): void => {
-      void logsIn().then((names) =>
+    const drainFollowedThatGrew = (): Promise<unknown> =>
+      logsIn().then((names) =>
         Promise.all(
           names.map(async (name) => {
             const full = path.join(dir, name)
+            await this.statusLogDraining.get(full)
             const followed = this.statusLogCursors.get(full)
             if (!followed) return
             const size = await fs.promises.stat(full).then(
               (s) => s.size,
               () => followed.offset
             )
-            if (size !== followed.offset) drain(name)
+            if (size !== followed.offset) await drain(name)
           })
         )
       )
-    }
     return {
       stop: () => {
         watcher?.close()
@@ -1382,80 +1394,84 @@ export class ClaudeBackend implements SessionBackend {
     return !this.d.pty.get(tabId) || !this.d.tracker.infoOf(tabId)
   }
 
-  private async drainStatusLog(full: string): Promise<void> {
+  private drainStatusLog(full: string): Promise<void> {
+    const draining = this.statusLogDraining.get(full)
+    if (draining) return draining
     if (
-      this.statusLogDraining.get(full) ||
       this.beforeItsShimRegistration(full) ||
       this.mirrorsAwaitingTheirFirstPull.has(path.dirname(full))
     )
-      return
-    this.statusLogDraining.set(full, true)
-    try {
-      let again = true
-      while (again) {
-        again = false
-        let size: number
-        try {
-          size = (await fs.promises.stat(full)).size
-        } catch {
-          return
-        }
-        let cur = this.statusLogCursors.get(full)
-        const readAgainFromItsStart = !cur || this.itsClaudeWasAttachedToSinceItsLastRead(full)
-        if (!cur) {
-          cur = { offset: 0, tail: [] }
-          this.statusLogCursors.set(full, cur)
-        }
-        if (size < cur.offset || readAgainFromItsStart) {
-          cur.offset = 0
-          cur.tail = []
-          if (readAgainFromItsStart || this.statusLogsHeld.has(full)) {
-            const whenItsTabAttached = this.statusLogSizeWhenItsTabAttached.get(full) ?? size
-            this.statusLogsHeld.set(full, {
-              upTo: Math.min(size, whenItsTabAttached),
-              beforeThisRun: this.sizeBeforeThisRunNotCaughtUpYet(full),
-              reports: [],
-              readBeforeThisRun: 0
-            })
-          }
-        }
-        if (size <= cur.offset) return
-        const held = this.statusLogsHeld.get(full)
-        const readsFromBeforeThisRun = !!held && cur.offset < held.beforeThisRun
-        const readTo = !held
-          ? size
-          : readsFromBeforeThisRun
-            ? Math.min(held.beforeThisRun, held.upTo)
-            : held.upTo
-        const lines = await readAppendedLines(full, readTo, cur)
-        if (!lines) return
-        const reports = lines.flatMap((line): StatusLine[] => {
-          try {
-            return line ? [JSON.parse(line)] : []
-          } catch {
-            return []
-          }
-        })
-        const last = reports.at(-1)
-        if (last) this.statusLogWriters.set(full, { tabId: last.tabId, tmux: last.tmux })
-        if (!held) this.handleStatusLines(reports)
-        else {
-          held.reports.push(...reports)
-          if (readsFromBeforeThisRun) held.readBeforeThisRun = held.reports.length
-          if (cur.offset >= held.upTo) {
-            this.statusLogsHeld.delete(full)
-            this.statusLogSizeWhenItsTabAttached.delete(full)
-            this.handleStatusLinesHeldUntilRead(
-              full,
-              held.reports,
-              new Set(held.reports.slice(0, held.readBeforeThisRun))
-            )
-          }
-        }
-        again = true
+      return Promise.resolve()
+    const drained = this.readWhatTheStatusLogGained(full).finally(() =>
+      this.statusLogDraining.delete(full)
+    )
+    this.statusLogDraining.set(full, drained)
+    return drained
+  }
+
+  private async readWhatTheStatusLogGained(full: string): Promise<void> {
+    let again = true
+    while (again) {
+      again = false
+      let size: number
+      try {
+        size = (await fs.promises.stat(full)).size
+      } catch {
+        return
       }
-    } finally {
-      this.statusLogDraining.set(full, false)
+      let cur = this.statusLogCursors.get(full)
+      const readAgainFromItsStart = !cur || this.itsClaudeWasAttachedToSinceItsLastRead(full)
+      if (!cur) {
+        cur = { offset: 0, tail: [] }
+        this.statusLogCursors.set(full, cur)
+      }
+      if (size < cur.offset || readAgainFromItsStart) {
+        cur.offset = 0
+        cur.tail = []
+        if (readAgainFromItsStart || this.statusLogsHeld.has(full)) {
+          const whenItsTabAttached = this.statusLogSizeWhenItsTabAttached.get(full) ?? size
+          this.statusLogsHeld.set(full, {
+            upTo: Math.min(size, whenItsTabAttached),
+            beforeThisRun: this.sizeBeforeThisRunNotCaughtUpYet(full),
+            reports: [],
+            readBeforeThisRun: 0
+          })
+        }
+      }
+      if (size <= cur.offset) return
+      const held = this.statusLogsHeld.get(full)
+      const readsFromBeforeThisRun = !!held && cur.offset < held.beforeThisRun
+      const readTo = !held
+        ? size
+        : readsFromBeforeThisRun
+          ? Math.min(held.beforeThisRun, held.upTo)
+          : held.upTo
+      const lines = await readAppendedLines(full, readTo, cur)
+      if (!lines) return
+      const reports = lines.flatMap((line): StatusLine[] => {
+        try {
+          return line ? [JSON.parse(line)] : []
+        } catch {
+          return []
+        }
+      })
+      const last = reports.at(-1)
+      if (last) this.statusLogWriters.set(full, { tabId: last.tabId, tmux: last.tmux })
+      if (!held) this.handleStatusLines(reports)
+      else {
+        held.reports.push(...reports)
+        if (readsFromBeforeThisRun) held.readBeforeThisRun = held.reports.length
+        if (cur.offset >= held.upTo) {
+          this.statusLogsHeld.delete(full)
+          this.statusLogSizeWhenItsTabAttached.delete(full)
+          this.handleStatusLinesHeldUntilRead(
+            full,
+            held.reports,
+            new Set(held.reports.slice(0, held.readBeforeThisRun))
+          )
+        }
+      }
+      again = true
     }
   }
 

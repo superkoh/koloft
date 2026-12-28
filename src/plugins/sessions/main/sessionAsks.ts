@@ -9,6 +9,7 @@ import {
   ANSWER_NOT_TAKEN,
   askHow,
   cannotAnswer,
+  dialogView,
   howToAnswer,
   NO_TAKEN_WORDS_NOT_SENT,
   noTakenWordsNotSent,
@@ -18,6 +19,9 @@ import { cannotHoldRefusal, textItCannotHold } from './messageText'
 
 export const SHOWS_NO_DIALOG = 'Koloft sees no question or approval in it right now.'
 export const NO_LONGER_OPEN = 'This question is no longer open.'
+export const BEHIND_ANOTHER_ASK =
+  'Another question is on the session’s screen, so nothing was answered.'
+const NAMED_UP_TO = 1_500
 export const ANSWER_ON_ITS_WAY =
   'Koloft sent it an answer a moment ago and is waiting to see the session take it. Try again in a few seconds.'
 const whoElseAnswers = (question: string, byASession: boolean): string =>
@@ -243,6 +247,13 @@ export class SessionAsks {
     return notSent === undefined ? undefined : noTakenWordsNotSent(notSent)
   }
 
+  private andNamesWhatWaits(tab: string, refusal: string): string {
+    const now = this.askNow(tab)
+    if (!now) return refusal
+    const asks = dialogView(now, this.whoAsks(tab)).text
+    return `${refusal} The session now waits on another one. ${asks.length > NAMED_UP_TO ? `${asks.slice(0, NAMED_UP_TO)}…` : asks}`
+  }
+
   whoAsks(tab: string): string {
     const agent = this.agentOf(tab)
     return agent ? BACKEND_LABEL[agent.id] : ''
@@ -289,7 +300,9 @@ export class SessionAsks {
       case 'unsent-words-in-the-way':
         return { error: UNSENT_WORDS_IN_THE_WAY }
       case 'not-this-ask':
-        return { error: NO_LONGER_OPEN }
+        return { error: this.andNamesWhatWaits(tab, NO_LONGER_OPEN) }
+      case 'behind-another-ask':
+        return { error: this.andNamesWhatWaits(tab, BEHIND_ANOTHER_ASK) }
       case 'only-in-the-terminal':
         return { error: ONLY_IN_THE_TERMINAL }
       case 'does-not-fit-the-questions':

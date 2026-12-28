@@ -44,7 +44,10 @@ export interface AgentSide {
   showsDialogsClosing(tabId: string): boolean
   screen(tabId: string): Promise<string[] | undefined>
   couldNotBringTheDraftBack(tabId: string): void
+  waitsForApproval(tabId: string): void
   queueDrained(tabId: string): boolean
+  onThisMac(tabId: string): boolean
+  hearsAllAskedSoFar(tabId: string): Promise<boolean>
 }
 
 const takenInPlace = (sent: SentInPlace): AnsweredInPlace => ({
@@ -59,6 +62,7 @@ export function agentsAsking(
   agents: AgentsWithAsks
   given(tabId: string, payload: AskPayload, hook?: string): void
   askMayHaveChanged(tabId: string): void
+  claude: ClaudeAsks
 } {
   const side: AgentSide = {
     pendingApproval: () => undefined,
@@ -67,16 +71,21 @@ export function agentsAsking(
     showsDialogsClosing: () => false,
     screen: async () => [],
     couldNotBringTheDraftBack: () => {},
+    waitsForApproval: () => {},
     queueDrained: () => true,
+    onThisMac: () => true,
+    hearsAllAskedSoFar: async () => true,
     ...more
   }
   const claude = new ClaudeAsks({
     regDir: () => regDir,
     permissionClass: () => 'prompting',
     showsDialogsClosing: (t) => side.showsDialogsClosing(t),
-    onThisMac: () => true,
+    onThisMac: (t) => side.onThisMac(t),
+    hearsAllAskedSoFar: (t) => side.hearsAllAskedSoFar(t),
     onScreenNoSoonerThan: () => Date.now(),
     asksInTheBrowser: () => {},
+    waitsForApproval: (t) => side.waitsForApproval(t),
     screen: (t) => side.screen(t),
     couldNotBringTheDraftBack: (t) => side.couldNotBringTheDraftBack(t)
   })
@@ -119,6 +128,7 @@ export function agentsAsking(
       queueDrained: (t) => side.queueDrained(t)
     },
     given: (tabId, payload, hook) => claude.onAsk(tabId, payload, hook),
-    askMayHaveChanged: (tabId) => watchers.forEach((watch) => watch(tabId))
+    askMayHaveChanged: (tabId) => watchers.forEach((watch) => watch(tabId)),
+    claude
   }
 }
