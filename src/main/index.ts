@@ -615,7 +615,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     else if (!idleCompaction && !startedOver) nudge.sessionBound(tabId, key)
     void askAgainIfKoloftClosedItsQuestion(tabId)
     announceNow(SESSION_BOUND, { tabId, key, idleCompaction, startedOver, branched })
-    startedSessions.bound(tabId, key)
+    startedSessions.bound(tabId, key, branched)
     ptyMgr.agentBound(tabId)
     ptyMgr.wakeReady(tabId)
   },
