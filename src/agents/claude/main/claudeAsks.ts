@@ -480,6 +480,10 @@ export class ClaudeAsks implements AgentAsks {
     return { id: ask.id, what: whatOf(ask.payload) }
   }
 
+  aHelperAsks(tab: string): boolean {
+    return this.waiting(tab).some(ofAHelper)
+  }
+
   askNow(tab: string): PendingAsk | undefined {
     const ask = this.named(tab)
     return ask && this.pending(ask)
