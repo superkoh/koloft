@@ -2,7 +2,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { render, cleanup, act, fireEvent, within } from '@testing-library/react'
 import type { AccountAddResult, AccountKind, AccountView } from '@shared/types'
-import { ACCOUNT_KINDS } from '@shared/types'
+import { ACCOUNT_KINDS, SIGN_IN_FOLDER_KINDS } from '@shared/types'
 import { AGENT_IDS, accountKindFacts, agentManifest, type AgentId } from '@core/agent/registry'
 
 vi.mock('../../src/renderer/src/components/settings/GitAccountsSection', () => ({
@@ -22,6 +22,7 @@ interface HeldFailure {
 const fake = {
   log: [] as string[],
   installed: [] as AgentId[],
+  rows: [] as AccountView[],
   addReply: Promise.resolve<AccountAddResult>({ ok: true }),
   signInReply: Promise.resolve<SignInReply>('ok'),
   held: null as HeldFailure | null,
@@ -35,7 +36,7 @@ const askedToSignIn = (kind: AccountKind, name: string, again?: boolean): void =
 }
 
 const accounts = {
-  list: () => Promise.resolve([]),
+  list: () => Promise.resolve(fake.rows),
   onUpdate: () => () => {},
   probe: () => Promise.resolve([]),
   add: (name: string, kind: AccountKind, secret: string, endpoint?: object) => {
@@ -43,6 +44,10 @@ const accounts = {
       `added: ${kind} "${name}" with a secret of ${secret.length} characters` +
         (endpoint ? ` at ${JSON.stringify(endpoint)}` : '')
     )
+    return fake.addReply
+  },
+  replaceKey: (name: string, kind: AccountKind, key: string) => {
+    fake.log.push(`key replaced: ${kind} "${name}" with a key of ${key.length} characters`)
     return fake.addReply
   },
   beginSignIn: async (kind: AccountKind, name: string, again?: boolean) => {
@@ -132,11 +137,15 @@ beforeEach(() => {
   shots = []
   fake.log = []
   fake.held = null
+  fake.rows = []
   fake.installed = [...AGENT_IDS]
   useStore.setState({ tabs: [], signIn: null, accountLogin: null })
 })
 
 afterEach(() => cleanup())
+
+const agentOfFolder = (kind: AccountKind): AgentId =>
+  AGENT_IDS.find((id) => agentManifest(id).accountKinds.some((own) => own.id === kind))!
 
 const accountOf = (kind: AccountKind, name: string): AccountView => ({
   name,
@@ -191,6 +200,60 @@ describe('Settings ▸ Accounts forms the screenshots cannot reach keep every wo
       shoot('saved but not signed in, and its sign-in started')
 
       await pinned(`paste-form-${kind}`)
+    })
+  }
+
+  for (const kind of SIGN_IN_FOLDER_KINDS) {
+    it(`Replace key is on every ${kind} row that runs on a pasted key, switched off or not set up yet too, and on no row signed in through a browser; its form names the account and takes only a key, a save that fails says so, and one that worked closes it`, async () => {
+      const onAKey = { apiKey: true, status: 'ok' } as const
+      fake.rows = [
+        { ...accountOf(kind, 'browser'), status: 'ok' },
+        accountOf(kind, 'browser-expired'),
+        { ...accountOf(kind, 'keyed'), ...onAKey },
+        { ...accountOf(kind, 'keyed-off'), ...onAKey, enabled: false },
+        { ...accountOf(kind, 'keyed-unverified'), apiKey: true, status: 'unverified' }
+      ]
+      render(<AccountsPane />)
+      await settle()
+      const rowOf = (name: string): HTMLElement =>
+        Array.from(document.querySelectorAll<HTMLElement>('.acct-row')).find(
+          (row) => row.querySelector('.acct-name')?.textContent === name
+        )!
+      const buttonsOf = (name: string): string[] =>
+        Array.from(rowOf(name).querySelectorAll('.acct-relogin')).map((b) => b.textContent!)
+      expect(fake.rows.map((row) => [row.name, ...buttonsOf(row.name)])).toEqual([
+        ['browser'],
+        ['browser-expired', 'Sign in again'],
+        ['keyed', 'Replace key'],
+        ['keyed-off', 'Replace key'],
+        ['keyed-unverified', 'Sign in again', 'Replace key']
+      ])
+
+      const replaceKeyOf = async (name: string): Promise<void> => {
+        fireEvent.click(within(rowOf(name)).getByRole('button', { name: 'Replace key' }))
+        await settle()
+        expect(document.querySelectorAll('.acct-add')).toHaveLength(1)
+      }
+      const saveANewKey = async (reply: AccountAddResult): Promise<void> => {
+        typeInto(document.querySelector('.acct-add input[type="password"]'), 'sekret-1234')
+        fake.addReply = Promise.resolve(reply)
+        fireEvent.click(formButton(/^Save$/))
+        await settle()
+      }
+      await replaceKeyOf('keyed-off')
+      expect(sectionOf(agentOfFolder(kind)).querySelector('.acct-add')).not.toBeNull()
+      shoot('opened')
+      await saveANewKey({ ok: false, error: 'unknown' })
+      shoot('not saved')
+      await saveANewKey({ ok: true, account: fake.rows[3] })
+      shoot('saved')
+
+      fake.signInReply = Promise.resolve('ok')
+      await replaceKeyOf('keyed-unverified')
+      shoot('opened on a row not set up yet')
+      await saveANewKey({ ok: false, account: fake.rows[4] })
+      shoot('saved on a row not set up yet')
+      await pinned(`replace-key-${kind}`)
     })
   }
 

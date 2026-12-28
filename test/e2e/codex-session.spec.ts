@@ -2457,6 +2457,115 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§15
+  test('Replace key on a Codex account that runs on a pasted key, switched off or not, opens the paste form titled with its name, which cannot be changed: a save that fails says Could not save and leaves the old key in its sign-in folder, one that works puts the new key there while the row keeps its place, its off switch and its added date, the next look at its models reads them again within the minute, and both the session that ran on it, opened again, and a new one then send the new key; an account signed in through a browser has no such button', async ({
+    env
+  }) => {
+    installCodex(env)
+    const OLD_KEY = 'sk-proj-e2e-made-up-old-key'
+    const NEW_KEY = 'sk-proj-e2e-made-up-new-key'
+    const home = path.join(env.userData, 'codex-homes', 'metered')
+    const login = path.join(home, 'auth.json')
+    fs.mkdirSync(home, { recursive: true })
+    fs.writeFileSync(login, JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: OLD_KEY }))
+    const others = (settingsOnDisk(env).accounts as { kind: string }[]).filter(
+      (a) => a.kind !== 'codex-home'
+    )
+    seedSettings(env, {
+      hintsOff: true,
+      accounts: [
+        ...others,
+        seededAccount('metered', 'codex-home'),
+        { ...seededAccount(E2E_CODEX_ACCOUNT, 'codex-home'), enabled: false }
+      ]
+    })
+    const keyOnDisk = (): string =>
+      (JSON.parse(fs.readFileSync(login, 'utf8')) as { OPENAI_API_KEY: string }).OPENAI_API_KEY
+    const keysSentBy = (threadId: string): string[] =>
+      fakeCodexLog<{ threadId: string; key: string }>(env, 'fake-codex-turn-keys.jsonl')
+        .filter((turn) => turn.threadId === threadId)
+        .map((turn) => turn.key)
+    const modelReads = (): number =>
+      ['fake-codex-wire.jsonl', 'fake-codex-reader-wire.jsonl']
+        .flatMap((log) => fakeCodexLog<CodexWireLine>(env, log))
+        .filter((line) => line.direction === 'client' && line.frame.method === 'model/list').length
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const readsOfALookAtTheModels = async (): Promise<number> => {
+        const before = modelReads()
+        expect(await page.evaluate(() => window.api.models.choices('codex', true))).toHaveProperty(
+          'models'
+        )
+        return modelReads() - before
+      }
+      const old = await startCodex(page, env)
+      expect(old.codexHome).toBe(home)
+      await expect.poll(() => keysSentBy(old.sessionId)).toEqual([OLD_KEY])
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect(codexRows(page)).toHaveClass(/cold/)
+
+      await sendShortcut(app, 'shortcut:open-settings')
+      await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
+      const codexSection = page
+        .locator('.set-grp', { hasText: /^Codex$/ })
+        .locator('xpath=following-sibling::div[1]')
+      const row = codexSection.locator('.acct-row', {
+        has: page.locator('.acct-name', { hasText: /^metered$/ })
+      })
+      const form = codexSection.locator('.acct-add')
+      const replaceKey = codexSection.getByRole('button', { name: 'Replace key', exact: true })
+      await expect(row.locator('.acct-badge')).toHaveText('API KEY')
+      await expect(replaceKey).toHaveCount(1)
+      await readsOfALookAtTheModels()
+      expect(await readsOfALookAtTheModels()).toBe(0)
+      await row.getByRole('switch').click()
+      await expect(row).toHaveClass(/\boff\b/)
+
+      await row.getByRole('button', { name: 'Replace key', exact: true }).click()
+      await expect(form.locator('.acct-add-title')).toHaveText('Replace key metered')
+      const name = form.locator('input[type="text"]')
+      await expect(name).toHaveValue('metered')
+      await expect(name).not.toBeEditable()
+      const loginFails = path.join(env.home, 'fake-codex-key-login-fails')
+      fs.writeFileSync(loginFails, '')
+      await form.locator('input[type="password"]').fill(NEW_KEY)
+      await form.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(form.locator('.acct-add-err')).toHaveText('Could not save', { timeout: 30_000 })
+      expect(keyOnDisk()).toBe(OLD_KEY)
+      fs.rmSync(loginFails)
+
+      await form.locator('input[type="password"]').fill(NEW_KEY)
+      await form.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(form).toHaveCount(0, { timeout: 30_000 })
+      expect(keyOnDisk()).toBe(NEW_KEY)
+      await expect(codexSection.locator('.acct-name')).toHaveText(['metered', E2E_CODEX_ACCOUNT])
+      await expect(row).toHaveClass(/\boff\b/)
+      await expect(row.locator('.acct-badge')).toHaveText('API KEY')
+      expect(
+        (await page.evaluate(() => window.api.accounts.list())).find((a) => a.name === 'metered')
+      ).toMatchObject({ enabled: false, status: 'ok', addedAt: 1 })
+      await row.getByRole('switch').click()
+      await expect(row).not.toHaveClass(/\boff\b/)
+      expect(await readsOfALookAtTheModels()).toBe(1)
+      await page.keyboard.press('Escape')
+
+      await codexRows(page).click()
+      await expect.poll(() => codexCalls(env).length).toBe(2)
+      await expect(codexRows(page)).toHaveClass(/st-waiting|st-idle/)
+      expect(codexCalls(env)[1]).toMatchObject({ sessionId: old.sessionId, codexHome: home })
+      await runIn(page, centerTerm(page), 'once more')
+      await expect.poll(() => keysSentBy(old.sessionId)).toEqual([OLD_KEY, NEW_KEY])
+
+      const fresh = await startCodex(page, env)
+      expect(fresh.codexHome).toBe(home)
+      await expect.poll(() => keysSentBy(fresh.sessionId)).toEqual([NEW_KEY])
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§15
   test('a Codex sign-in that worked but whose first check after it fails keeps the new account’s row and says nothing failed, and a later Refresh usage shows its weekly use', async ({
     env
   }) => {

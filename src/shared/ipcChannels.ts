@@ -97,6 +97,7 @@ export const CH = {
   accounts: {
     list: 'accounts:list',
     add: 'accounts:add',
+    replaceKey: 'accounts:replace-key',
     remove: 'accounts:remove',
     toggle: 'accounts:toggle',
     probe: 'accounts:probe',

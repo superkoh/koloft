@@ -791,7 +791,8 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     setAgyApiKeyRoute(home, !!apiKey)
     return {
       binary,
-      env: { ...agyAccountEnv(apiKey), ...deps.agySessions()?.envOfKoloftsCopy },
+      env: { ...agyAccountEnv(), ...deps.agySessions()?.envOfKoloftsCopy },
+      ...(apiKey && { key: { env: AGY_KEY_ENV, value: apiKey } }),
       envThatWouldSignItInAsAnotherAccount: AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
       args: [`--gemini_dir=${home}`]
     }

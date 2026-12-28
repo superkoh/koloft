@@ -217,6 +217,7 @@ const api: KoloftApi = {
     list: () => ipcRenderer.invoke(CH.accounts.list),
     add: (name, kind, secret, endpoint) =>
       ipcRenderer.invoke(CH.accounts.add, name, kind, secret, endpoint),
+    replaceKey: (name, kind, key) => ipcRenderer.invoke(CH.accounts.replaceKey, name, kind, key),
     remove: (name, kind) => ipcRenderer.invoke(CH.accounts.remove, name, kind),
     toggle: (name, kind, enabled) => ipcRenderer.invoke(CH.accounts.toggle, name, kind, enabled),
     probe: () => ipcRenderer.invoke(CH.accounts.probe),

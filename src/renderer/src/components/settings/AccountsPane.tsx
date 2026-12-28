@@ -34,7 +34,8 @@ import '../../accounts.css'
 const REFRESH_DONE_LABEL_BEAT_MS = 2500
 const INVALID_ACCOUNT_NAME = 'Invalid name: [A-Za-z0-9._-] only, 32 characters max'
 
-export type PaneForm = { signIn: AccountKind; again?: string } | { paste: AccountKind }
+export type PaneForm =
+  { signIn: AccountKind; again?: string } | { paste: AccountKind; replacesKeyOf?: AccountView }
 
 export const loginRunning = (progress: LoginProgress | null): boolean =>
   progress !== null && progress.phase !== 'failed'
@@ -90,7 +91,7 @@ export function AccountsPane(): JSX.Element {
     else openBackgroundSignIn(kind, again)
   }
   const signIn = form && 'signIn' in form ? form : null
-  const adding = form && 'paste' in form ? form.paste : null
+  const pasting = form && 'paste' in form ? form : null
 
   useEffect(() => {
     let alive = true
@@ -149,6 +150,7 @@ export function AccountsPane(): JSX.Element {
             ? () => openSignIn(a.kind, a.name)
             : undefined
         }
+        onReplaceKey={() => openForm({ paste: a.kind, replacesKeyOf: a })}
       />
     )
   }
@@ -195,8 +197,13 @@ export function AccountsPane(): JSX.Element {
         ) : (
           failed && agentOf(failed.kind) === agent && <SignInFailedCard failed={failed} />
         )}
-        {adding && kinds.includes(adding) && (
-          <AddAccountDialog key={adding} kind={adding} onClose={() => setForm(null)} />
+        {pasting && kinds.includes(pasting.paste) && (
+          <AddAccountDialog
+            key={`${pasting.paste}:${pasting.replacesKeyOf?.name ?? ''}`}
+            kind={pasting.paste}
+            replacesKeyOf={pasting.replacesKeyOf}
+            onClose={() => setForm(null)}
+          />
         )}
       </div>
     )
@@ -554,7 +561,8 @@ function AccountRow({
   onAskRemove,
   onCancelRemove,
   onRemove,
-  onRelogin
+  onRelogin,
+  onReplaceKey
 }: {
   account: AccountView
   confirming: boolean
@@ -564,6 +572,7 @@ function AccountRow({
   onCancelRemove(): void
   onRemove(): void
   onRelogin?: () => void
+  onReplaceKey(): void
 }): JSX.Element {
   const now = Date.now()
   const shape = usageOf(a, now)
@@ -591,6 +600,15 @@ function AccountRow({
             title="Run the browser sign-in again"
           >
             Sign in again
+          </button>
+        )}
+        {a.apiKey && (
+          <button
+            className="acct-relogin"
+            onClick={onReplaceKey}
+            title="Paste a new API key for this account"
+          >
+            Replace key
           </button>
         )}
         <button className="acct-x" title="Delete account" onClick={onAskRemove}>
@@ -632,12 +650,14 @@ function AccountRow({
 
 export function AddAccountDialog({
   kind,
+  replacesKeyOf,
   onClose
 }: {
   kind: AccountKind
+  replacesKeyOf?: AccountView
   onClose(): void
 }): JSX.Element {
-  const [name, setName] = useState('')
+  const [name, setName] = useState(replacesKeyOf?.name ?? '')
   const [secret, setSecret] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
   const [model, setModel] = useState('')
@@ -652,14 +672,16 @@ export function AddAccountDialog({
   const save = async (): Promise<void> => {
     setBusy(true)
     setError(null)
-    const r = await window.api.accounts.add(
-      name.trim(),
-      kind,
-      secret,
-      facts.takesAnEndpoint
-        ? { baseUrl: baseUrl.trim(), model: model.trim() || undefined }
-        : undefined
-    )
+    const r = replacesKeyOf
+      ? await window.api.accounts.replaceKey(replacesKeyOf.name, kind, secret)
+      : await window.api.accounts.add(
+          name.trim(),
+          kind,
+          secret,
+          facts.takesAnEndpoint
+            ? { baseUrl: baseUrl.trim(), model: model.trim() || undefined }
+            : undefined
+        )
     // ADR-0002
     setSecret('')
     if (facts.asksItsFirstRunQuestionsForEachAccount && r.account && r.account.status !== 'ok') {
@@ -691,14 +713,17 @@ export function AddAccountDialog({
 
   return (
     <div className="acct-add" ref={scrollIntoViewOnOpen}>
-      <div className="acct-add-title">{form.title}</div>
+      <div className="acct-add-title">
+        {replacesKeyOf ? `Replace key ${replacesKeyOf.name}` : form.title}
+      </div>
       <input
         type="text"
         placeholder="Account name (e.g. personal)"
         value={name}
         onChange={(e) => setName(e.target.value)}
         spellCheck={false}
-        autoFocus
+        autoFocus={!replacesKeyOf}
+        readOnly={!!replacesKeyOf}
       />
       {facts.takesAnEndpoint && (
         <>
@@ -723,6 +748,7 @@ export function AddAccountDialog({
         placeholder={form.placeholder}
         value={secret}
         onChange={(e) => setSecret(e.target.value)}
+        autoFocus={!!replacesKeyOf}
       />
       {error && <div className="acct-add-err">{error}</div>}
       <div className="acct-add-actions">
@@ -747,6 +773,11 @@ export function AddAccountDialog({
       </div>
       <span className="field-hint">
         {form.hint}
+        {replacesKeyOf?.status !== 'ok' && form.hintUntilSetUp}
+        {replacesKeyOf &&
+          ' The new key replaces the old one; this row keeps its place and its enabled state, and ' +
+            'the sessions that ran on it stay in your history. New sessions use the new key; one ' +
+            'already running may keep the old key until it restarts.'}
         {facts.takesAnEndpoint &&
           ' A custom endpoint exposes no quota to measure, so it is used only when every ' +
             'subscription is rate-limited — and it switches the session to that endpoint’s own model.'}

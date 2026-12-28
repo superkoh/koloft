@@ -2648,6 +2648,18 @@ async function addAccount(
   return agentsMain.addSecret(kind, name, trimmed, { baseUrl, model })
 }
 
+async function replaceAccountKey(
+  name: string,
+  kind: SignInFolderKind,
+  key: string
+): Promise<AccountAddResult> {
+  const trimmed = key.trim()
+  if (!trimmed || !findAccount(name, kind)) return { ok: false, error: 'unknown' }
+  const replaced = await agentsMain.addSecret(kind, name, trimmed, {})
+  modelsOfTheAccounts.forget(BACKEND_OF_SIGN_IN_FOLDER[kind], name)
+  return replaced
+}
+
 function foldHomeSignIn(name: string, kind: SignInFolderKind, signedIn: boolean): void {
   if (!signedIn) savedHomeUsage.delete(viewKey(name, kind))
   const acct = findAccount(name, kind)
@@ -2703,7 +2715,10 @@ function markKeyAccountsSavedOnDisk(): void {
       usageViews.set(viewKey(a.name, a.kind), { apiKey: true })
 }
 
-function homeShellTab(launchCommand: string): { tabId: string; cwd: string } {
+function homeShellTab(
+  launchCommand: string,
+  envSetForThisTab?: Record<string, string>
+): { tabId: string; cwd: string } {
   const cwd = os.homedir()
   const promptItMayLeaveRefusesAgents = ptyMgr.shimDir ? `; ${putFirstOnPath(ptyMgr.shimDir)}` : ''
   const handle = ptyMgr.create({
@@ -2712,6 +2727,7 @@ function homeShellTab(launchCommand: string): { tabId: string; cwd: string } {
     cwd,
     cols: 100,
     rows: 30,
+    envSetForThisTab,
     launchCommand: launchCommand + promptItMayLeaveRefusesAgents
   })
   return { tabId: handle.id, cwd }
@@ -5975,6 +5991,9 @@ function registerIpc(): void {
       secret: string,
       endpoint?: { baseUrl: string; model?: string }
     ) => addAccount(name, kind, secret, endpoint)
+  )
+  ipcMain.handle(CH.accounts.replaceKey, (_e, name: string, kind: SignInFolderKind, key: string) =>
+    replaceAccountKey(name, kind, key)
   )
   ipcMain.handle(CH.accounts.remove, async (_e, name: string, kind: AccountKind) => {
     if (keepsSecretInKeychain(kind) && !(await keychainDelete(kind, name))) return false

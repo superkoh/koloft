@@ -38,6 +38,12 @@ import { start as startAgy } from '../../src/agents/agy/main/start'
 import { AgentProgram } from '../../src/agents/kit/main/agentProgram'
 import { A_QUIT_ENDS_EVERYTHING, type SessionBackend } from '../../src/core/agent/sessionBackends'
 import { SessionRuntime } from '../../src/core/agent/sessionRuntime'
+import {
+  keychainRead,
+  keychainWrite,
+  removeAccountMeta,
+  upsertAccountMeta
+} from '../../src/main/accounts'
 import { keepSkillsIn } from '../../src/main/agentPlugin'
 import type { KoloftForAgents, KoloftSessions, StartedAgent } from '../../src/main/agentServices'
 import { signInThroughATabThatCanAskFirst } from '../../src/main/host/sshHost'
@@ -85,6 +91,7 @@ let terminals: ReturnType<typeof recordingPty>
 let behindTheTabs: Promise<void>[]
 let said: string[]
 let signInLines: string[]
+let envOfTheSignInTab: Record<string, string> | undefined
 let sentToTheMachine: string[]
 let assist: { role: string } | undefined
 
@@ -130,6 +137,8 @@ if [ -n "$log" ]; then
   exit 0
 fi
 echo "$0" >> "$home/ran"
+echo "$*" > "$home/words-of-the-last"
+env > "$home/env-of-the-last"
 echo "\${AGY_CLI_DISABLE_AUTO_UPDATE:-may update itself}" >> "$home/switch-of-the-last"
 agy --version > "$home/agy-typed-inside" 2>&1
 exit 0
@@ -177,8 +186,9 @@ function homeAccounts(): KoloftForAgents['homeAccounts'] {
     viewKey,
     forgetAccount: () => {},
     noteHomeAccount: () => {},
-    homeShellTab: (launchCommand) => {
+    homeShellTab: (launchCommand, envSetForThisTab) => {
       signInLines.push(launchCommand)
+      envOfTheSignInTab = envSetForThisTab
       return { tabId: 'sign-in', cwd: world.home }
     },
     installCommand: () => 'exit 1',
@@ -271,8 +281,8 @@ function koloftStarts(): void {
     testedVersions: list,
     isTurnedOn: () => true,
     homeAccounts: homeAccounts(),
-    keychainRead: async () => null,
-    keychainWrite: async () => true,
+    keychainRead,
+    keychainWrite,
     isGitCheckout: async () => false,
     keptPickOf: () => undefined,
     listedModels: async () => undefined,
@@ -337,6 +347,7 @@ beforeEach(() => {
   said = []
   assist = undefined
   signInLines = []
+  envOfTheSignInTab = undefined
   sentToTheMachine = []
   for (const tool of ['playwright-cli', 'gh']) writeIn(inHome(`tools/${tool}`), '')
   writeInstaller(
@@ -489,13 +500,55 @@ describe('once the list names a version', () => {
   })
 })
 
+const runTheSignInTab = (): Promise<unknown> =>
+  promisify(execFile)('/bin/zsh', ['-c', signInLines.at(-1)!], {
+    env: { HOME: world.home, PATH: '/usr/bin:/bin', ...envOfTheSignInTab }
+  })
+
+// AGY§5 AGY§6
+describe('the sign-in tab of an account that runs on a pasted Gemini key', () => {
+  const OLD_KEY = 'AIza-made-up-old-key'
+  const NEW_KEY = 'AIza-made-up-new-key'
+  beforeEach(() => upsertAccountMeta(account()))
+  afterEach(() => removeAccountMeta(ACCOUNT, 'agy-home'))
+
+  const theProfileExportsAKeyOfItsOwn = (): void =>
+    writeIn(inHome('.zshenv'), 'export GEMINI_API_KEY=AIza-from-the-profile\n')
+  const theInstallerPutsAgyInPlace = (): void =>
+    writeProgram(
+      inHome('installer'),
+      `#!/bin/sh\nmkdir -p "$HOME/.local/bin"\ncp "${inHome('agy-of-any-version')}" "$HOME/.local/bin/$1"\nchmod 755 "$HOME/.local/bin/$1"\n`
+    )
+
+  it.each([
+    { which: 'the agy on this Mac', given: () => thePersonHas(OLDER), runs: personsAgy },
+    {
+      which: 'the agy it installs first',
+      given: theInstallerPutsAgyInPlace,
+      runs: () => inHome('.local/bin/agy')
+    }
+  ])(
+    'hands the key saved last to $which without typing it or giving it as a word of a command, and it wins over a key the person’s own profile exports',
+    async ({ given, runs }) => {
+      given()
+      theProfileExportsAKeyOfItsOwn()
+      for (const key of [OLD_KEY, NEW_KEY])
+        await agy.main.accounts.addSecret('agy-home', ACCOUNT, key, {})
+      expect(await agy.main.accounts.signIn('agy-home', ACCOUNT, true)).toMatchObject({ ok: true })
+      expect(await whatRan(runTheSignInTab)).toBe(runs())
+      expect(signInLines.join('\n')).not.toMatch(/AIza/)
+      expect(linesOf('words-of-the-last')).toEqual([
+        `--gemini_dir=${agyHomeOf(world.userData, ACCOUNT)}`
+      ])
+      expect(linesOf('env-of-the-last').filter((line) => line.includes('AIza'))).toEqual([
+        `GEMINI_API_KEY=${NEW_KEY}`
+      ])
+    }
+  )
+})
+
 // AGY§3 AGY§43
 describe('whether agy may update itself', () => {
-  const runInAShell = (line: string): Promise<unknown> =>
-    promisify(execFile)('/bin/zsh', ['-f', '-c', line], {
-      env: { HOME: world.home, PATH: '/usr/bin:/bin' }
-    })
-
   it.each<{ what: string; runs: () => Promise<unknown> }>([
     { what: 'a tab', runs: () => startTab('tab') },
     {
@@ -522,7 +575,7 @@ describe('whether agy may update itself', () => {
       what: 'the sign-in tab',
       runs: async () => {
         await agy.main.accounts.signIn('agy-home', 'new', false)
-        await runInAShell(signInLines.at(-1)!)
+        await runTheSignInTab()
       }
     }
   ])(

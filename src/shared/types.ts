@@ -353,6 +353,7 @@ export interface SignInNews {
 export interface SignInCommand {
   binary?: string
   env: Record<string, string>
+  key?: { env: string; value: string }
   envThatWouldSignItInAsAnotherAccount: readonly string[]
   args?: string[]
 }
@@ -1353,6 +1354,7 @@ export interface CoreApi {
       secret: string,
       endpoint?: { baseUrl: string; model?: string }
     ): Promise<AccountAddResult>
+    replaceKey(name: string, kind: AccountKind, key: string): Promise<AccountAddResult>
     remove(name: string, kind: AccountKind): Promise<boolean>
     toggle(name: string, kind: AccountKind, enabled: boolean): Promise<void>
     probe(): Promise<AccountView[]>
