@@ -168,6 +168,25 @@ describe('OnlyWaiting — a session held only by commands that just wait is told
     expect(told[0][1]).not.toContain('CPU')
   })
 
+  it.each([
+    ['open long after the turn', { state: 'unknown', ageMs: 47 * 60_000 }],
+    ['quiet for long', { state: 'working', quietMs: 47 * 60_000 }]
+  ] as const)(
+    'a command %s that a conversation the tab left started is never named, as the one on screen knows nothing of it; one of its own beside it still is',
+    (_how, long) => {
+      const command = { kind: 'command', label: 'npm run dev', ...long } as const
+      const left = { ...command, id: 'left', ofALeftConversation: true }
+      const { state, told, onlyWaiting } = world([left])
+      onlyWaiting.check()
+      expect(told).toEqual([])
+      state.background = [left, { ...command, id: 'own' }]
+      onlyWaiting.check()
+      expect(told).toHaveLength(1)
+      expect(told[0][1]).toContain('- own ·')
+      expect(told[0][1]).not.toContain('- left ·')
+    }
+  )
+
   it('a command written over several lines is named on one line', async () => {
     const { told, onlyWaiting } = world([
       { ...waits('b1'), label: 'until grep -q done log; do\n  sleep 30\ndone' }

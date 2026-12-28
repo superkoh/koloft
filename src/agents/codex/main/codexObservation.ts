@@ -540,7 +540,7 @@ export class CodexObservation {
       })
       changed = true
     }
-    if (wasLeft) this.markBackgroundCommands(threadId)
+    if (wasLeft && !this.unseen.runs(threadId)) this.markBackgroundCommands(threadId)
     if (changed || wasLeft) this.publishActivity()
   }
 

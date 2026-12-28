@@ -1174,6 +1174,8 @@ describe('CodexObservation', () => {
       item: { type: 'commandExecution', id, command: id, processId: `p-${id}`, status }
     })
     const shown = (f: ReturnType<typeof fixture>) => f.background()?.map((item) => item.label)
+    const ofALeftConversation = (f: ReturnType<typeof fixture>) =>
+      f.background()?.flatMap((item) => (item.ofALeftConversation ? [item.label] : []))
     const followed = (f: ReturnType<typeof fixture>) =>
       f.events.flatMap((e) => (e.type === 'follow-left-thread' ? [[e.threadId, e.follow]] : []))
     const runsAndLeaves = (f: ReturnType<typeof fixture>, threadId: string, command: string) => {
@@ -1252,7 +1254,7 @@ describe('CodexObservation', () => {
     )
 
     it.each(OPENED_BY)(
-      'left by %s: only the last command to end lets the thread go, and a command of the conversation on screen does not hold it',
+      'left by %s: only its commands are marked as of a left conversation, the last of them to end lets the thread go, and a command of the conversation on screen does not hold it',
       (_by, method) => {
         const f = fixture()
         f.bind()
@@ -1262,6 +1264,7 @@ describe('CodexObservation', () => {
         screenLetsGoOf(f, A)
         runsAndLeaves(f, B, 'tail -f log')
         expect(shown(f)).toEqual(['npm run dev', 'npm test', 'tail -f log'])
+        expect(ofALeftConversation(f)).toEqual(['npm run dev', 'npm test'])
         f.server('item/completed', ran('npm test', 'completed'))
         expect(shown(f)).toEqual(['npm run dev', 'tail -f log'])
         expect(followed(f)).toEqual([[A, true]])
@@ -1274,7 +1277,7 @@ describe('CodexObservation', () => {
       }
     )
 
-    it('back on its conversation, its end never takes that thread from the screen, not even while the screen still opens it; left a second time, the thread is followed again', () => {
+    it('back on its conversation, it is no longer marked as left, and its end never takes that thread from the screen, not even while the screen still opens it; left a second time, the thread is followed again', () => {
       const f = fixture()
       f.bind()
       runsAndLeaves(f, A, 'npm run dev')
@@ -1283,6 +1286,7 @@ describe('CodexObservation', () => {
       screenLetsGoOf(f, A)
       f.bind(A, 3, 'thread/resume')
       expect(shown(f)).toEqual(['npm run dev', 'npm test'])
+      expect(ofALeftConversation(f)).toEqual([])
       f.server('item/completed', ran('npm test', 'completed'))
       f.bind(B, 4, 'thread/resume')
       screenLetsGoOf(f, A)
