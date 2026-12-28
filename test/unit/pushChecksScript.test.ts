@@ -3,9 +3,17 @@ import { spawnSync, execFileSync, type SpawnSyncReturns } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import {
+  copyWorktreeDepsScripts,
+  fakeNode,
+  fetchFromNowOn,
+  killLeftovers,
+  killMidway,
+  sessionStart,
+  sessionStartWhoseFetchHangs
+} from './helpers/vendorFetch'
 
 const script = path.resolve(__dirname, '../../scripts/push-checks.mjs')
-const depsStateScript = path.resolve(__dirname, '../../scripts/worktree-deps-state.mjs')
 const devChecksScript = path.resolve(__dirname, '../../scripts/dev-checks.mjs')
 const HOOK_SCRIPTS = [
   'merge-gate.mjs',
@@ -23,6 +31,7 @@ const GIT_ENV = {
 
 const createdDirs: string[] = []
 afterEach(() => {
+  killLeftovers()
   for (const d of createdDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
 })
 
@@ -37,7 +46,7 @@ function repo({ nodeModules = true } = {}): string {
   execFileSync('git', ['init', '-q', root])
   fs.mkdirSync(path.join(root, 'scripts'))
   fs.copyFileSync(script, path.join(root, 'scripts', 'push-checks.mjs'))
-  fs.copyFileSync(depsStateScript, path.join(root, 'scripts', 'worktree-deps-state.mjs'))
+  copyWorktreeDepsScripts(root)
   fs.copyFileSync(devChecksScript, path.join(root, 'scripts', 'dev-checks.mjs'))
   fs.mkdirSync(path.join(root, 'scripts', 'local-verify'))
   for (const rel of HOOK_SCRIPTS)
@@ -355,6 +364,23 @@ describe('push-checks PreToolUse hook', () => {
         expect(r.stderr).not.toContain('these checks fail')
         expect(callsIn(calls)).toEqual([])
       }
+    }
+  )
+
+  it.each(['was killed midway', 'failed'])(
+    'runs the checks for a push in a worktree whose vendor/ fetch %s, as that is no failed install',
+    async (how) => {
+      const { wt } = worktreeOf(repo())
+      const { bin, calls } = fakeNpm()
+      fakeNode(bin, `${calls}.node`)
+      if (how === 'failed') {
+        fetchFromNowOn(bin, 'fails')
+        sessionStart(wt, bin)
+      } else await killMidway(await sessionStartWhoseFetchHangs(wt, bin))
+      expect(callsIn(`${calls}.node`)).toEqual(['node scripts/fetch-vendor.cjs'])
+      const r = runHook(wt, 'git push', bin)
+      expect(r.status).toBe(0)
+      expect(callsIn(calls)).toEqual(ALL_CHECKS)
     }
   )
 

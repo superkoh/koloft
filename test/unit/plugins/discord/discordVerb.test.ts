@@ -40,6 +40,7 @@ function verb(butler: boolean, pageHeight = 900, pageWidth = 1280, quiet = false
         page: { width: pageWidth, height: pageHeight }
       }
     },
+    cardsWaitFor: () => undefined,
     status: () => 'Bot token: saved',
     tokenFromPage: async () => 'Saved the bot token.',
     reload: async () => 'Reloaded.',

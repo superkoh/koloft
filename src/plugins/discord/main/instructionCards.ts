@@ -1,16 +1,26 @@
 import { diffLines } from '@shared/editDiff'
 import { errorText } from '@core/errorText'
 import {
+  asksAboutProjectSettings,
+  bringsSettings,
   CHANGE_THEM,
   INSTRUCTIONS_CHANGED_MEANWHILE,
   KEEP_THEM,
+  projectSettingsTitle,
+  settingsByKind,
+  START_WITHOUT_THEM,
+  USE_THEM,
+  goesByYourOwnFromItsNextStart,
+  usesThemFromItsNextStart,
   nothingChangesUntilYouAgree,
   changeSummary,
   type InstructionAsk,
   type InstructionAskEnd,
-  type InstructionAskListener
+  type InstructionAskListener,
+  type InstructionsChange,
+  type ProjectSettingsAsk
 } from '@plugins/sessions/api'
-import { CONDUCTOR_ACCENT, type Card, type CardButton } from './cards'
+import { CONDUCTOR_ACCENT, TEXT_DISPLAY_LIMIT, type Card, type CardButton } from './cards'
 import { privately, type DiscordInteraction } from './link'
 import { ONLY_THE_OWNER_ANSWERS, SESSION_CLOSED, UPDATE_MESSAGE_LATER } from './buttons'
 import { NO_LONGER_WAITING, type PlacedCard } from './secretCards'
@@ -31,8 +41,25 @@ export const STOPPED_WAITING = '⌛ Koloft stopped waiting, so nothing changed.'
 export const SESSION_STOPPED_WAITING = '⏹ The session stopped waiting, so nothing changed.'
 export const CHANGED_MEANWHILE = `⏹ ${INSTRUCTIONS_CHANGED_MEANWHILE}`
 
+export const ANSWERED_ELSEWHERE = '⏹ Answered for this project already.'
+export const PROJECT_LEFT_OUT = "⏹ Started without the project's settings."
+export const TOO_LONG_TO_SHOW_HERE =
+  'The list is too long to show here in full, so only the computer can say yes to it.'
+const LENGTH_LEFT_FOR_THE_LIST = TEXT_DISPLAY_LIMIT - 1000
+
+function footerOfAProject(ask: ProjectSettingsAsk, end: InstructionAskEnd): string {
+  if (end.how === 'changed') return `✅ ${usesThemFromItsNextStart(ask.agent)}`
+  if (end.how === 'not-changed')
+    return ask.startsAgainAfterANoToo
+      ? `⏹ ${goesByYourOwnFromItsNextStart(ask.agent)}`
+      : PROJECT_LEFT_OUT
+  return footerWhenEnded(end)
+}
+
 function footerWhenEnded(end: InstructionAskEnd): string {
   switch (end.how) {
+    case 'answered-elsewhere':
+      return ANSWERED_ELSEWHERE
     case 'changed':
       return end.at === 'phone' ? CHANGED : CHANGED_ON_THE_COMPUTER
     case 'not-changed':
@@ -52,7 +79,34 @@ function footerWhenEnded(end: InstructionAskEnd): string {
 
 const withoutFences = (line: string): string => line.replaceAll(FENCE, FENCE_THAT_CANNOT_CLOSE)
 
-function changeShown(ask: InstructionAsk): string {
+function settingsListed({ settings }: ProjectSettingsAsk): string {
+  return settingsByKind(settings)
+    .map(({ kind, settings: ofIt }) =>
+      [
+        `**${kind}**`,
+        ...ofIt.flatMap(({ from, text }) => [
+          withoutFences(from),
+          FENCE,
+          withoutFences(text),
+          FENCE
+        ])
+      ].join('\n')
+    )
+    .join('\n')
+}
+
+const fitsOnACard = (ask: ProjectSettingsAsk): boolean =>
+  settingsListed(ask).length <= LENGTH_LEFT_FOR_THE_LIST
+
+function projectShown(ask: ProjectSettingsAsk): string {
+  return [
+    `**${projectSettingsTitle(ask)}**`,
+    `${ask.project} ${bringsSettings(ask)}`,
+    fitsOnACard(ask) ? settingsListed(ask) : TOO_LONG_TO_SHOW_HERE
+  ].join('\n')
+}
+
+function changeShown(ask: InstructionsChange): string {
   const mark = { ctx: '  ', add: '+ ', del: '- ' } as const
   const { rows } = diffLines(ask.before, ask.after)
   const shown = rows.map(
@@ -112,7 +166,9 @@ export class InstructionCards implements InstructionAskListener {
     const shown = this.shown.get(id)
     if (!shown) return
     this.shown.delete(id)
-    shown.footer = footerWhenEnded(end)
+    shown.footer = asksAboutProjectSettings(shown.ask)
+      ? footerOfAProject(shown.ask, end)
+      : footerWhenEnded(end)
     if (shown.placed) void this.editCard(shown)
   }
 
@@ -189,12 +245,25 @@ export class InstructionCards implements InstructionAskListener {
       style,
       id: `${INSTRUCTIONS_ID_PREFIX}${id}:${choice}`
     })
+    const { ask, footer } = shown
+    const card = { accent: CONDUCTOR_ACCENT, header: butlerAsks(name) }
+    if (asksAboutProjectSettings(ask))
+      return {
+        ...card,
+        body: projectShown(ask),
+        footer: `-# ${footer ?? ask.offWithoutThem}`,
+        buttons: footer
+          ? []
+          : [
+              button(START_WITHOUT_THEM, 'secondary', 'keep'),
+              ...(fitsOnACard(ask) ? [button(USE_THEM, 'success', AGREE)] : [])
+            ]
+      }
     return {
-      accent: CONDUCTOR_ACCENT,
-      header: butlerAsks(name),
-      body: changeShown(shown.ask),
-      footer: `-# ${shown.footer ?? nothingChangesUntilYouAgree(shown.ask)}`,
-      buttons: shown.footer
+      ...card,
+      body: changeShown(ask),
+      footer: `-# ${footer ?? nothingChangesUntilYouAgree(ask)}`,
+      buttons: footer
         ? []
         : [button(KEEP_THEM, 'secondary', 'keep'), button(CHANGE_THEM, 'success', AGREE)]
     }

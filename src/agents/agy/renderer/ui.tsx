@@ -32,7 +32,7 @@ const accounts = {
     'agy-home': {
       title: 'Add Gemini API key',
       placeholder: 'Gemini API key',
-      hint: `The key goes into your Keychain and is handed to ${agent.command} when a session starts. Saving opens ${agent.command} in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.`
+      hint: `Koloft locks the key, keeps it on this Mac and hands it to ${agent.command} when a session starts. Saving opens ${agent.command} in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.`
     }
   },
   baseUrlPlaceholders: {}

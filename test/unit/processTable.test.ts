@@ -24,6 +24,19 @@ function countingTables(): { tables: ProcessTables; runs: () => number } {
   }
 }
 
+function tablesWhosePsAnswersWhenTold(): {
+  tables: ProcessTables
+  answer: (run: number) => void
+  runs: () => number
+} {
+  const answers: ((stdout: string) => void)[] = []
+  return {
+    tables: processTables(() => new Promise((resolve) => answers.push(resolve))),
+    answer: (run) => answers[run](ROW),
+    runs: () => answers.length
+  }
+}
+
 describe('one process table shared by every reader', () => {
   it('a 2.5 s round and a 5 s round together start one ps per 2.5 s, and the 2.5 s round never reads the same table twice in a row', async () => {
     vi.useFakeTimers()
@@ -59,6 +72,45 @@ describe('one process table shared by every reader', () => {
     expect(next).not.toBe(running)
     expect(alsoNext).toBe(next)
     expect(runs()).toBe(2)
+  })
+
+  it('a reader that needs a table begun now gets one while an older ps still hangs; readers who ask at the same moment share that ps, and one who asks later gets its own', async () => {
+    const { tables, answer, runs } = tablesWhosePsAnswersWhenTold()
+    void tables.fresh()
+    const [first, second] = [tables.startedNow(), tables.startedNow()]
+    expect(runs()).toBe(2)
+    answer(1)
+    expect(await first).not.toBeNull()
+    expect(await second).toBe(await first)
+    await new Promise((nextMoment) => setImmediate(nextMoment))
+    void tables.startedNow()
+    expect(runs()).toBe(3)
+  })
+
+  it('a reader that needs a fresh table, and asked after a ps begun now had started, waits for one that begins after it asked, also when an earlier reader already waits for the older ps to answer', async () => {
+    const { tables, answer, runs } = tablesWhosePsAnswersWhenTold()
+    void tables.fresh()
+    void tables.fresh()
+    void tables.startedNow()
+    const askedLast = tables.fresh()
+    expect(runs()).toBe(2)
+    answer(0)
+    await vi.waitFor(() => expect(runs()).toBe(3))
+    answer(2)
+    expect(await askedLast).not.toBeNull()
+  })
+
+  it('a round never gets an older table in place of a newer one already read, when the older ps answers last', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { tables, answer } = tablesWhosePsAnswersWhenTold()
+    const older = tables.fresh()
+    vi.advanceTimersByTime(1)
+    const newer = tables.startedNow()
+    answer(1)
+    await newer
+    answer(0)
+    await older
+    expect(await tables.eachRound(LIVENESS_ROUND_MS)).toBe(await newer)
   })
 })
 

@@ -29,8 +29,9 @@ export const OWNER_AT_THE_MAC =
 export interface DiscordVerbDeps {
   channelOf(tabId: string): string | undefined
   quiet(tabId: string): boolean
-  send(channelId: string, files: DiscordFile[], text: string): Promise<void>
+  send(channelId: string, files: DiscordFile[], text: string, tabId: string): Promise<void>
   shoot(url: string): Promise<PagePictures>
+  cardsWaitFor(tabId: string, channelId: string, sent: Promise<unknown>): void
   status(): string
   tokenFromPage(tabId: string): Promise<string>
   reload(tabId: string): Promise<string>
@@ -76,7 +77,7 @@ async function send(
     if (size > BYTES_PER_FILE) return refused(`koloft: ${tooLarge(size)}`)
     files.push({ name: path.basename(full), data: fs.readFileSync(full) })
   }
-  await d.send(channelId, files, text)
+  await d.send(channelId, files, text, tabId)
   return answered('Sent to Discord.')
 }
 
@@ -102,9 +103,12 @@ async function shot(
   const url = pageUrl(before[0], cwd)
   if (!url) return refused(NOT_A_PAGE)
   if (d.quiet(tabId)) return refused(OWNER_AT_THE_MAC)
-  const pictures = await d.shoot(url)
-  await d.send(channelId, pictures.files, text)
-  return answered(picturesSent(pictures, 'Discord'))
+  const sent = d.shoot(url).then(async (pictures) => {
+    await d.send(channelId, pictures.files, text, tabId)
+    return picturesSent(pictures, 'Discord')
+  })
+  d.cardsWaitFor(tabId, channelId, sent)
+  return answered(await sent)
 }
 
 async function setup(

@@ -13,7 +13,11 @@ the raw ask:
     600 ms later:
     app-server frame: {"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"22222222-2222-4222-8222-222222222222","turnId":"t1","itemId":"call_2","command":"npm test","cwd":"/home/me/proj"}}
 the session row's small line: Wants to run: npm test
-Discord card: body: Codex asks to run: npm test
+Discord card: body:
+    Codex asks to run:
+    ```
+    npm test
+    ```
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 this ask's id: the app-server's request id: 7
@@ -38,7 +42,4 @@ what reached the agent: keys pressed: "\u001b"
 then sent to the session as the caller’s message: maybe
 
 ## Antigravity, read through its API (a tab on this Mac)
-never asks this: Antigravity has no request to trail its state: Koloft reads the ask when its 7501 status arrives (AGY§10); its later API read is pinned in the other files
-
-## Antigravity, read from its tool call and 7501 status only, its API not answering (a tab on another machine has no API client and reads this way: inferred, not checked): Koloft answers by keys
-never asks this: Antigravity has no request to trail its state: Koloft reads the ask when its 7501 status arrives (AGY§10); its later API read is pinned in the other files
+never asks this: Antigravity has no request to trail its state: Koloft reads the ask from its API once its 7501 status arrives (AGY§10)

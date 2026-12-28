@@ -64,7 +64,7 @@
         <div class="kicker">Features</div>
         <h1>Everything Koloft does, <em>and where it works.</em></h1>
         <p>
-          35 features, grouped by what you are doing. Where it matters, a card says whether it works
+          37 features, grouped by what you are doing. Where it matters, a card says whether it works
           with Claude Code and Codex on your Mac, and in a remote folder over SSH. Koloft also runs
           Google's Antigravity CLI; the
           <a href="../sessions/">docs pages</a> say what each does for it.
@@ -284,8 +284,11 @@
             </div>
             <p>
               The Inbox, at the top of the sidebar, holds what waits outside your sessions: a
-              scheduled job that could not start or was missed, or a card an agent put up, like a
-              pull request ready to merge. A button on a card starts a new session to deal with it.
+              scheduled job that could not start or was missed, a git account on this Mac that needs
+              signing in again, or a card an agent put up, like a pull request ready to merge. Turn
+              a GitHub account on for it, and the issues and pull requests that wait for you come in
+              too, most important first. A button on a job's, an agent's or a GitHub card starts a
+              new session to deal with it.
             </p>
             <ul class="kinds">
               <li class="yes">✓ Claude Code</li>
@@ -324,7 +327,7 @@
             <p>
               After about half an hour of quiet a session’s program goes to sleep; its row, tab,
               screen and Workbench stay. Click it, or send it a message, and it wakes in the same
-              tab. Quit and reopen Koloft: running ones run again, sleeping ones stay asleep.
+              tab. Quit and reopen Koloft: sleeping ones stay asleep.
             </p>
             <ul class="kinds">
               <li class="yes">✓ Claude Code</li>
@@ -333,6 +336,26 @@
             </ul>
 
             <a class="more" href="../sessions/"
+              >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
+            ></a>
+          </article>
+          <article class="fcard">
+            <div class="ftop">
+              <svg class="icon" aria-hidden="true"><use href="../icons.svg#start" /></svg>
+              <h3>Work goes on without Koloft</h3>
+            </div>
+            <p>
+              Koloft restarts for an update, or crashes: your sessions and the shells beside them
+              keep running, and you are back in the same tabs when it opens. Quit it while they
+              work, and it asks: keep them running, or stop them all.
+            </p>
+            <ul class="kinds">
+              <li class="yes">✓ Claude Code</li>
+              <li class="yes">✓ Codex</li>
+              <li class="part">◐ Remote</li>
+            </ul>
+            <p class="fnote">In a remote folder, the session goes on there; a shell there ends.</p>
+            <a class="more" href="../sessions/#quit-koloft"
               >Read more <svg class="icon" aria-hidden="true"><use href="../icons.svg#arrow" /></svg
             ></a>
           </article>
@@ -518,9 +541,9 @@
               <h3>Pull requests and checks</h3>
             </div>
             <p>
-              The GitHub button opens the branch’s pull request and shows a light for its checks;
-              the branch button just above it commits and pushes. One click opens GitHub's new-PR
-              page for the branch; when a check fails, one click sends its log to the session.
+              The GitHub button shows the branch’s pull request and a light for its checks; the
+              branch button beside it commits and pushes. One click opens GitHub's new-PR page for
+              the branch; when a check fails, one click sends its log to the session.
             </p>
             <ul class="kinds">
               <li class="yes">✓ Claude Code</li>
@@ -616,8 +639,8 @@
               <h3>It hands work to a sibling</h3>
             </div>
             <p>
-              koloft session new -w tests starts a sibling session in its own worktree, on the model
-              and effort the agent picks for that task; when it is done, its reply comes back to the
+              koloft session new -w tests starts a sibling session in its own worktree, on your
+              default model unless you named another; when it is done, its reply comes back to the
               session that asked.
             </p>
             <ul class="kinds">
@@ -639,8 +662,8 @@
               Write Instructions for a folder in its Session defaults…, or for every folder in
               Settings ▸ Sessions (a folder can leave those out), and each new session there gets
               them at the end of what Koloft tells its agent. Ask a session to remember a rule and
-              it can propose the line. Nothing changes until you agree; sessions you start after
-              that follow it. Your butler has Instructions of its own.
+              it can propose the line. Nothing changes until you agree; sessions you start or open
+              again after that follow it. Your butler has Instructions of its own.
             </p>
             <ul class="kinds">
               <li class="yes">✓ Claude Code</li>

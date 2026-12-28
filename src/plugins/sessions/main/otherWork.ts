@@ -11,14 +11,18 @@ export interface Helper {
   status?: string
 }
 
+export function waitsOnItsOwnBackground(me: Waiter): boolean {
+  // CODEX§4 AGY§13
+  return !!me.background?.some((b) => b.kind === 'monitor' || b.kind === 'waiter')
+}
+
 export function waitsOnOtherWork(
   me: Waiter,
   helpers: readonly Helper[],
   parentOf: (sessionId: string) => string | undefined,
   owedOrMessaged: (sessionId: string) => boolean
 ): boolean {
-  // CODEX§4 AGY§13
-  if (me.background?.some((b) => b.kind === 'monitor' || b.kind === 'waiter')) return true
+  if (waitsOnItsOwnBackground(me)) return true
   if (owedOrMessaged(me.sessionId)) return true
   return helpers.some(
     (h) =>

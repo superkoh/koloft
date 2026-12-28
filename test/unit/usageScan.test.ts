@@ -287,10 +287,14 @@ describe('scanCodexLines', () => {
   })
 })
 
-function agyLine(type: string, tokens: { in: number; out: number; cache: number }): string {
+function agyLine(
+  type: string,
+  tokens: { in: number; out: number; cache: number },
+  at = '2026-10-15T19:00:00Z'
+): string {
   return JSON.stringify({
     type,
-    created_at: '2026-10-15T19:00:00Z',
+    created_at: at,
     input_tokens: tokens.in,
     output_tokens: tokens.out,
     cache_read_tokens: tokens.cache
@@ -317,6 +321,22 @@ describe('scanAgyLines', () => {
     expect(records.map((r) => [r.model, r.inTok, r.outTok, r.cacheReadTok])).toEqual([
       ['gemini-3.1-pro', 200, 40, 600],
       ['gemini-3.6-flash', 100, 20, 300]
+    ])
+  })
+
+  it('books a call on its day on this Mac’s clock, not the UTC day, so the calls just before and at midnight are two records', () => {
+    const records = scanAgyLines(
+      lines(
+        agyLine('PLANNER_RESPONSE', call, '2027-01-01T07:59:59Z'),
+        agyLine('PLANNER_RESPONSE', call, '2027-01-01T08:00:00Z')
+      ),
+      'c1',
+      [],
+      'gemini-3.8-flash'
+    )
+    expect(records.map((r) => [r.day, r.inTok])).toEqual([
+      ['2026-12-31', 100],
+      ['2027-01-01', 100]
     ])
   })
 })

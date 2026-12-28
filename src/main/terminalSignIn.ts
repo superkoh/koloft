@@ -13,6 +13,7 @@ import {
 import { shq } from '@shared/shellQuote'
 import { MARK_OUTPUT_START, SignInOutput } from './signInOutput'
 import { findAccount, keychainDelete, validateNewAccount } from './accounts'
+import { A_PLAIN_SHELL_ENV } from './ptyManager'
 import { installThen, type InstallTab, type RunningInstall } from './toolInstall'
 
 interface OwnTerminalSignIn {
@@ -34,6 +35,7 @@ export interface TerminalSignInDeps {
   forgetAccount(name: string, kind: AccountKind): void
   noteHomeAccount(name: string, kind: SignInFolderKind): void
   homeShellTab(launchCommand: string): { tabId: string; cwd: string }
+  installCommand(backend: BackendId): string
   installStarted(backend: BackendId, install: RunningInstall): void
   installTabOf(backend: BackendId): InstallTab | null
   signInChanged(progress: SignInProgress): void
@@ -48,6 +50,7 @@ export function terminalSignInsOf(deps: TerminalSignInDeps) {
     forgetAccount,
     noteHomeAccount,
     homeShellTab,
+    installCommand,
     installStarted,
     installTabOf,
     signInChanged,
@@ -101,7 +104,7 @@ export function terminalSignInsOf(deps: TerminalSignInDeps) {
     if (installingSince) return runningInstallBroughtForward(installingSince)
     noteHomeAccount(name, kind)
     const envChanges = [
-      ...login.envThatWouldSignItInAsAnotherAccount.map((k) => `-u ${k}`),
+      ...[A_PLAIN_SHELL_ENV, ...login.envThatWouldSignItInAsAnotherAccount].map((k) => `-u ${k}`),
       ...Object.entries(login.env).map(([k, val]) => `${k}=${shq(val)}`)
     ]
     const args = (login.args ?? ['login']).map(shq).join(' ')
@@ -112,7 +115,12 @@ export function terminalSignInsOf(deps: TerminalSignInDeps) {
       `${MARK_OUTPUT_START}; ` +
         (login.binary
           ? signIn(shq(login.binary))
-          : installThen(backend, signIn, process.env.KOLOFT_TEST_TOOL_INSTALLER))
+          : installThen(
+              backend,
+              installCommand(backend),
+              signIn,
+              process.env.KOLOFT_TEST_TOOL_INSTALLER
+            ))
     )
     signInPtys.set(tab.tabId, {
       kind,

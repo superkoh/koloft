@@ -11,6 +11,8 @@ import type {
   ScreenSize,
   TerminalProcessTitle,
   SpawnedTab,
+  ShellTabBack,
+  QuitQuestion,
   UsageRead,
   MachineState,
   AccountView,
@@ -22,7 +24,13 @@ import type {
   UpdateCheckResult,
   WorkspaceRows
 } from '@shared/types'
-import type { ConnectorsSnapshot, WriteAskView } from '@core/connector'
+import type {
+  ConnectorPasteAskView,
+  ConnectorSetupMeta,
+  ConnectorsSnapshot,
+  WriteAskView
+} from '@core/connector'
+import type { Notice } from '@shared/pickAgain'
 import { CH } from '@shared/ipcChannels'
 import type { PreloadIpc } from '@core/ipc'
 import { pluginBridges, type KoloftApi } from '@plugins/bridges'
@@ -51,13 +59,14 @@ const api: KoloftApi = {
   home: ipcRenderer.sendSync(CH.app.home) as string,
   app: {
     onQuitRequested: (cb) => {
-      const handler = (): void => cb()
+      const handler = (_e: unknown, question?: QuitQuestion): void => cb(question)
       ipcRenderer.on(CH.app.quitRequested, handler)
       return () => ipcRenderer.removeListener(CH.app.quitRequested, handler)
     },
-    approveQuit: () => ipcRenderer.send(CH.app.quitApproved),
+    approveQuit: (sessionsRunOn) => ipcRenderer.send(CH.app.quitApproved, sessionsRunOn),
     holdQuit: () => ipcRenderer.send(CH.app.quitHeld),
-    declineQuit: () => ipcRenderer.send(CH.app.quitDeclined)
+    declineQuit: () => ipcRenderer.send(CH.app.quitDeclined),
+    openLoginItems: () => ipcRenderer.send(CH.app.openLoginItems)
   },
   terminal: {
     create: (opts: CreateTabOptions) => ipcRenderer.invoke(CH.terminal.create, opts),
@@ -92,6 +101,11 @@ const api: KoloftApi = {
       ipcRenderer.on(CH.terminal.spawned, handler)
       return () => ipcRenderer.removeListener(CH.terminal.spawned, handler)
     },
+    onShellBack: (cb) => {
+      const handler = (_e: unknown, shell: ShellTabBack): void => cb(shell)
+      ipcRenderer.on(CH.terminal.shellBack, handler)
+      return () => ipcRenderer.removeListener(CH.terminal.shellBack, handler)
+    },
     onScreenRequest: (cb) => {
       const handler = (_e: unknown, r: ScreenRequest): void => cb(r)
       ipcRenderer.on(CH.terminal.screen, handler)
@@ -112,6 +126,11 @@ const api: KoloftApi = {
       const handler = (_e: unknown, tabId: string): void => cb(tabId)
       ipcRenderer.on(CH.tab.slept, handler)
       return () => ipcRenderer.removeListener(CH.tab.slept, handler)
+    },
+    onPromptBeforeBind: (cb) => {
+      const handler = (_e: unknown, tabId: string, shown: boolean): void => cb(tabId, shown)
+      ipcRenderer.on(CH.tab.promptBeforeBind, handler)
+      return () => ipcRenderer.removeListener(CH.tab.promptBeforeBind, handler)
     }
   },
   toast: {
@@ -119,6 +138,11 @@ const api: KoloftApi = {
       const handler = (_e: unknown, text: string): void => cb(text)
       ipcRenderer.on(CH.toast.show, handler)
       return () => ipcRenderer.removeListener(CH.toast.show, handler)
+    },
+    onNotice: (cb) => {
+      const handler = (_e: unknown, notice: Notice): void => cb(notice)
+      ipcRenderer.on(CH.toast.notice, handler)
+      return () => ipcRenderer.removeListener(CH.toast.notice, handler)
     }
   },
   machine: {
@@ -219,8 +243,8 @@ const api: KoloftApi = {
       ipcRenderer.on(CH.gitAccounts.update, handler)
       return () => ipcRenderer.removeListener(CH.gitAccounts.update, handler)
     },
-    loginStart: (platform, url, machine) =>
-      ipcRenderer.invoke(CH.gitAccounts.loginStart, platform, url, machine),
+    loginStart: (platform, url, machine, again) =>
+      ipcRenderer.invoke(CH.gitAccounts.loginStart, platform, url, machine, again),
     loginCancel: () => ipcRenderer.send(CH.gitAccounts.loginCancel),
     loginBrowser: () => ipcRenderer.send(CH.gitAccounts.loginBrowser),
     onLoginProgress: (cb) => {
@@ -394,7 +418,25 @@ const api: KoloftApi = {
     check: () => ipcRenderer.invoke(CH.connectors.check),
     setBinding: (workspace, connectorId, accountId) =>
       ipcRenderer.invoke(CH.connectors.setBinding, workspace, connectorId, accountId),
-    workspaceBindings: (workspace) => ipcRenderer.invoke(CH.connectors.workspaceBindings, workspace)
+    workspaceBindings: (workspace) =>
+      ipcRenderer.invoke(CH.connectors.workspaceBindings, workspace),
+    startSetup: (input) => ipcRenderer.invoke(CH.connectors.startSetup, input),
+    submitSecret: (input) => ipcRenderer.invoke(CH.connectors.submitSecret, input),
+    listSetupSessions: () => ipcRenderer.invoke(CH.connectors.listSetupSessions),
+    onSetupSessions: (cb) => {
+      const handler = (_e: unknown, sessions: ConnectorSetupMeta[]): void => cb(sessions)
+      ipcRenderer.on(CH.connectors.setupSessions, handler)
+      return () => ipcRenderer.removeListener(CH.connectors.setupSessions, handler)
+    },
+    listPasteAsks: () => ipcRenderer.invoke(CH.connectors.listPasteAsks),
+    onPasteAsks: (cb) => {
+      const handler = (_e: unknown, asks: ConnectorPasteAskView[]): void => cb(asks)
+      ipcRenderer.on(CH.connectors.pasteAsks, handler)
+      return () => ipcRenderer.removeListener(CH.connectors.pasteAsks, handler)
+    },
+    submitPasteAsk: (askId, rawSecret) =>
+      ipcRenderer.invoke(CH.connectors.submitPasteAsk, askId, rawSecret),
+    cancelPasteAsk: (askId) => ipcRenderer.send(CH.connectors.cancelPasteAsk, askId)
   }
 }
 

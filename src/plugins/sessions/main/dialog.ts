@@ -1,6 +1,7 @@
 import type { AskWhat, PendingAsk, Question } from '@core/agent/ask'
 
 import {
+  AN_ASK_IS_READY_FOR_KEYS_WITHIN_MS,
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
   PLAN_IS_IN_ITS_SESSION,
   questionText
@@ -9,7 +10,9 @@ import {
 export { A_TAKEN_ANSWER_SHOWS_WITHIN_MS, PLAN_IS_IN_ITS_SESSION }
 export const THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS = A_TAKEN_ANSWER_SHOWS_WITHIN_MS
 export const A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS =
-  A_TAKEN_ANSWER_SHOWS_WITHIN_MS + THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS
+  AN_ASK_IS_READY_FOR_KEYS_WITHIN_MS +
+  A_TAKEN_ANSWER_SHOWS_WITHIN_MS +
+  THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS
 
 const REPLY_YES_OR_SAY_WHAT_TO_CHANGE = 'Reply yes to approve, or say what to change.'
 const REPLY_YES_OR_SAY_WHAT_INSTEAD = 'Reply yes or no, or say what to do instead.'
@@ -19,12 +22,37 @@ const asksTo = (who: string, verb: string, what: string): string =>
 
 type Approval = Extract<AskWhat, { kind: 'approval' }>
 
+const FENCE = '```'
+const UNSEEN_OR_STARTS_A_LINE_UNSEEN =
+  /\r(?!\n)|[\u0085\u200b-\u200f\u2028-\u202e\u2060\u2066-\u2069\ufeff]/g
+const MAY_START_ANY_LINE = /\r\n?|[\n\u0085\u2028\u2029]/g
+const A_BACKTICK_NEXT_TO_ANOTHER = /`(?=`)/g
+const KEPT_APART = '`\u200b'
+
+const named = (c: string): string =>
+  `<U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}>`
+
+function asCodeAsItIs(text: string): string {
+  const shown = text
+    .replace(UNSEEN_OR_STARTS_A_LINE_UNSEEN, named)
+    .replace(A_BACKTICK_NEXT_TO_ANOTHER, KEPT_APART)
+  return `${FENCE}\n${shown}\n${FENCE}`
+}
+
+function onOneLineNoCode(text: string): string {
+  return text.replace(MAY_START_ANY_LINE, ' ').replaceAll('`', '\\`')
+}
+
 function approvalText(a: Approval, who: string): string {
-  const why = a.reason ? ` (${a.reason})` : ''
-  const withInput = (head: string): string => (a.input === undefined ? head : `${head}\n${a.input}`)
-  if (a.file) return withInput(asksTo(who, a.file.reads ? 'read' : 'edit', a.file.path + why))
-  if (a.command) return asksTo(who, 'run', a.command + why)
-  if (a.tool) return withInput(`${who} asks to use ${a.tool.name}:`)
+  const why = a.reason ? ` (${onOneLineNoCode(a.reason)})` : ''
+  const withInput = (head: string): string =>
+    a.input === undefined ? head : `${head}\n${asCodeAsItIs(a.input)}`
+  if (a.file)
+    return withInput(
+      asksTo(who, a.file.reads ? 'read' : 'edit', onOneLineNoCode(a.file.path) + why)
+    )
+  if (a.command) return `${who} asks to run${why}:\n${asCodeAsItIs(a.command)}`
+  if (a.tool) return withInput(`${who} asks to use ${onOneLineNoCode(a.tool.name)}:`)
   return a.reason ? `${who} asks for your approval: ${a.reason}` : `${who} asks for your approval`
 }
 

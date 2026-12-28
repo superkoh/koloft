@@ -31,9 +31,10 @@ describe('remember', () => {
     expect(list.map((e) => e.url)).toEqual(['https://a.com/p'])
   })
 
-  it('records neither about:blank nor an address-bar search', () => {
+  it('records neither about:blank, an address-bar search, nor a blob: address, which is gone with the page that made it', () => {
     expect(remember([], 'about:blank')).toEqual([])
     expect(remember([], `${SEARCH_URL}zeb`)).toEqual([])
+    expect(remember([], 'blob:https://a.com/0b8a3c52-9d1f', 'Report')).toEqual([])
   })
 
   it('keeps the known title when a later visit brings none', () => {

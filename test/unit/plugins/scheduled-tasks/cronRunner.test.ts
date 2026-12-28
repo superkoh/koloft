@@ -16,19 +16,23 @@ import type { TidyResult } from '../../../../src/core/worktree'
 import {
   askOnlyWhatTheOwnerMustDecide,
   histText,
+  histWhen,
   lastRunOf
 } from '../../../../src/shared/cronHistory'
 import { slugOf } from '../../../../src/shared/cronNames'
 import { isValidWorktreeName } from '../../../../src/shared/worktreeName'
-import { turnedOffLine } from '../../../../src/shared/sessionBackend'
+import { SESSION_BACKENDS, turnedOffLine } from '../../../../src/shared/sessionBackend'
 import { Inbox } from '../../../../src/plugins/inbox/main/inbox'
 import type { HighCardNotice } from '../../../../src/plugins/inbox/api'
+import type { LaunchNotice } from '../../../../src/shared/pickAgain'
+import type { Turn } from '../../../../src/shared/turns'
 import type {
   BackendId,
   CronJob,
   CronSaveInput,
   CronState,
-  LiveRun
+  LiveRun,
+  SessionStatus
 } from '../../../../src/shared/types'
 
 const ACCOUNT_CHECK_REASON = 'the reason the account check gave'
@@ -78,12 +82,14 @@ function makeHarness(
     turnUnderWay: boolean
     left: string[]
     startedOpen: number
+    turnsEndWithTheirMoment: boolean
     quitting: boolean
     inUse: string[]
   }
   tidied: Map<string, TidyResult>
   tidyRun: ReturnType<typeof vi.fn>
   toasts: string[]
+  notices: LaunchNotice[]
   launches: LaunchRequest[]
   states: CronState[]
   killedTabs: string[]
@@ -91,6 +97,7 @@ function makeHarness(
   killTab: ReturnType<typeof vi.fn>
   closeForGood: ReturnType<typeof vi.fn>
   tellToCarryOn: ReturnType<typeof vi.fn>
+  tellItDidNothing: ReturnType<typeof vi.fn>
   notify: ReturnType<typeof vi.fn>
   inbox: Inbox
   highNotices: HighCardNotice[]
@@ -99,6 +106,7 @@ function makeHarness(
   setClock: (t: number) => void
   tick: (t?: number) => Promise<void>
   fireTimers: (t: number) => Promise<void>
+  turnEnded: (tabId: string, how?: Partial<Turn>, endedAfterTheNextBegan?: true) => void
 } {
   let clock = T0
   let nextId = 1
@@ -117,6 +125,7 @@ function makeHarness(
     turnUnderWay: false,
     left: [] as string[],
     startedOpen: 0,
+    turnsEndWithTheirMoment: true,
     quitting: false,
     inUse: [] as string[]
   }
@@ -126,6 +135,7 @@ function makeHarness(
       tidied.get(name) ?? { removed: false, kept: [] }
   )
   const toasts: string[] = []
+  const notices: LaunchNotice[] = []
   const launches: LaunchRequest[] = []
   const states: CronState[] = []
   const killedTabs: string[] = []
@@ -137,6 +147,7 @@ function makeHarness(
   const killTab = vi.fn()
   const closeForGood = vi.fn(async () => {})
   const tellToCarryOn = vi.fn(async (): Promise<CarryOn> => 'told')
+  const tellItDidNothing = vi.fn(async () => true)
   const notify = vi.fn()
   const highNotices: HighCardNotice[] = []
   const inbox = new Inbox({
@@ -174,9 +185,13 @@ function makeHarness(
     sessionsItStartedOpen: async () => flags.startedOpen,
     closeForGood,
     tellToCarryOn,
+    tellItDidNothing,
     turnUnderWay: () => flags.turnUnderWay,
     toast: (t: string) => {
       toasts.push(t)
+    },
+    notice: (n: LaunchNotice) => {
+      notices.push(n)
     },
     notify,
     inbox,
@@ -208,14 +223,29 @@ function makeHarness(
   }
 
   const runner = new CronRunner(deps)
+  const turnEnded = (tabId: string, how: Partial<Turn> = {}, endedAfterTheNextBegan?: true): void =>
+    runner.onTurnEnded({
+      tabId,
+      turn: { said: [], reply: 'Done.', at: clock, ...how },
+      onlyAnsweredANudge: false,
+      endedAfterTheNextBegan
+    })
+  const onStatus = runner.onStatus.bind(runner)
+  runner.onStatus = (tabId, prev, next) => {
+    onStatus(tabId, prev, next)
+    if (!flags.turnsEndWithTheirMoment || next !== 'waiting') return
+    if (prev === 'working' || prev === 'approval') turnEnded(tabId, { usedATool: true })
+  }
   return {
     runner,
+    turnEnded,
     deps,
     jobs,
     flags,
     tidied,
     tidyRun,
     toasts,
+    notices,
     launches,
     states,
     killedTabs,
@@ -223,6 +253,7 @@ function makeHarness(
     killTab,
     closeForGood,
     tellToCarryOn,
+    tellItDidNothing,
     notify,
     inbox,
     highNotices,
@@ -446,7 +477,7 @@ describe('CronRunner — reasons a run does not start', () => {
     expect(h.save).toHaveBeenCalled()
   })
 
-  it('passes the account check’s own reason to the history, the toast and the caller, and never launches', async () => {
+  it('passes the account check’s own reason to the history, a notice that opens the account settings, and the caller, and never launches', async () => {
     const h = makeHarness([makeJob()])
     h.flags.account = false
     expect(await h.runner.runNow('j1')).toEqual({
@@ -461,7 +492,13 @@ describe('CronRunner — reasons a run does not start', () => {
       note: ACCOUNT_CHECK_REASON,
       manual: true
     })
-    expect(h.toasts).toEqual([`⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`])
+    expect(h.notices).toEqual([
+      {
+        text: `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`,
+        opens: { at: 'accounts' }
+      }
+    ])
+    expect(h.toasts).toEqual([])
   })
 
   it('refuses a job whose agent is turned off in Settings ▸ Sessions, a job saved with no agent counting as Claude, and says so in the history, the toast and the reply', async () => {
@@ -497,6 +534,364 @@ describe('CronRunner — reasons a run does not start', () => {
     })
     expect(h.toasts).toEqual(['⏰ Nightly report could not start: Claude exited before it started'])
     expect(h.runner.state().live).toEqual([])
+  })
+})
+
+describe('CronRunner — #1357: a scheduled refusal that keeps holding folds into one History line', () => {
+  const HOURLY: Partial<CronJob> = { schedule: { kind: 'every', n: 1, unit: 'hours' } }
+  const couldNotStart = (toasts: string[]): string[] =>
+    toasts.filter((t) => t.includes('could not start'))
+
+  it('an hourly job whose agent is switched off writes one line that counts every due from the first to the latest, toasts once, and its Inbox card counts on — for every agent, in a local and an SSH workspace', async () => {
+    for (const backend of SESSION_BACKENDS) {
+      for (const workspacePath of ['/ws/a', 'ssh://devbox/home/me/app']) {
+        const why = turnedOffLine(backend)
+        const turnedOff = (b: BackendId): string | null => (b === backend ? why : null)
+        const h = makeHarness([makeJob({ ...HOURLY, backend, workspacePath })], {
+          bootTime: at(10, 30),
+          turnedOff
+        })
+        h.runner.start()
+        await h.tick(at(11, 0, 20))
+        await h.tick(at(12, 0, 20))
+        await h.tick(at(13, 0, 20))
+
+        const where = `${backend} in ${workspacePath}`
+        expect(h.launch, where).not.toHaveBeenCalled()
+        expect(h.jobs[0].history, where).toEqual([
+          { dueAt: at(11, 0), state: 'failed', note: why, count: 3, until: at(13, 0) }
+        ])
+        expect(histText(h.jobs[0].history[0]), where).toBe(`Could not start 3 times — ${why}`)
+        expect(histWhen(h.jobs[0].history[0], new Date(at(13, 30))), where).toBe(
+          'today 11:00 → today 13:00'
+        )
+        expect(h.toasts, where).toEqual([`⏰ Nightly report could not start: ${why}`])
+        const cards = h.inbox.all().filter((c) => c.state === 'needs-you')
+        expect(cards, where).toHaveLength(1)
+        expect(cards[0].title, where).toBe('Scheduled task “Nightly report” could not start')
+        expect(cards[0].blocks, where).toEqual([
+          { type: 'text', text: `Failed 3 times in a row: ${why}.` }
+        ])
+      }
+    }
+  })
+
+  it('folds each reason that keeps a job from starting: the folder is missing, the agent is no longer supported, no usable account', async () => {
+    const cases: {
+      name: string
+      job?: Partial<CronJob>
+      dir?: false
+      account?: false
+      why: string
+    }[] = [
+      { name: 'folder-missing', dir: false, why: 'the folder is missing' },
+      {
+        name: 'unsupported-agent',
+        job: { backend: 'retired-agent' as BackendId },
+        why: AGENT_NO_LONGER_SUPPORTED_NOTE
+      },
+      { name: 'no-account', account: false, why: ACCOUNT_CHECK_REASON }
+    ]
+    for (const c of cases) {
+      const h = makeHarness([makeJob({ ...HOURLY, ...c.job })], { bootTime: at(10, 30) })
+      if (c.dir === false) h.flags.dir = false
+      if (c.account === false) h.flags.account = false
+      h.runner.start()
+      await h.tick(at(11, 0, 20))
+      await h.tick(at(12, 0, 20))
+      expect(h.jobs[0].history, c.name).toEqual([
+        { dueAt: at(11, 0), state: 'failed', note: c.why, count: 2, until: at(12, 0) }
+      ])
+      expect(h.toasts, c.name).toEqual([`⏰ Nightly report could not start: ${c.why}`])
+    }
+  })
+
+  it('a refusal for a different reason starts a new line with its own toast, and so does going back to the first reason', async () => {
+    let off: string | null = turnedOffLine('claude')
+    const h = makeHarness([makeJob(HOURLY)], { bootTime: at(10, 30), turnedOff: () => off })
+    h.runner.start()
+    await h.tick(at(11, 0, 20))
+    await h.tick(at(12, 0, 20))
+    off = null
+    h.flags.account = false
+    await h.tick(at(13, 0, 20))
+    off = turnedOffLine('claude')
+    await h.tick(at(14, 0, 20))
+
+    expect(h.jobs[0].history).toEqual([
+      { dueAt: at(14, 0), state: 'failed', note: turnedOffLine('claude') },
+      { dueAt: at(13, 0), state: 'failed', note: ACCOUNT_CHECK_REASON },
+      {
+        dueAt: at(11, 0),
+        state: 'failed',
+        note: turnedOffLine('claude'),
+        count: 2,
+        until: at(12, 0)
+      }
+    ])
+    expect(h.toasts).toEqual([
+      `⏰ Nightly report could not start: ${turnedOffLine('claude')}`,
+      `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`,
+      `⏰ Nightly report could not start: ${turnedOffLine('claude')}`
+    ])
+  })
+
+  it('a refused Run now gets its own line and toast every time, never folds into a scheduled line, and no scheduled refusal folds into it', async () => {
+    const why = turnedOffLine('claude')
+    const h = makeHarness([makeJob(HOURLY)], { bootTime: at(9, 30), turnedOff: () => why })
+    h.runner.start()
+    await h.runner.runNow('j1')
+    h.setClock(at(10, 1))
+    await h.runner.runNow('j1')
+    expect(h.jobs[0].history).toEqual([
+      { dueAt: at(10, 1), state: 'failed', note: why, manual: true },
+      { dueAt: at(10, 0), state: 'failed', note: why, manual: true }
+    ])
+    expect(h.toasts).toHaveLength(2)
+
+    await h.tick(at(11, 0, 20))
+    await h.tick(at(12, 0, 20))
+    expect(h.jobs[0].history[0]).toEqual({
+      dueAt: at(11, 0),
+      state: 'failed',
+      note: why,
+      count: 2,
+      until: at(12, 0)
+    })
+    expect(h.toasts).toHaveLength(3)
+
+    h.setClock(at(12, 30))
+    await h.runner.runNow('j1')
+    await h.tick(at(13, 0, 20))
+    expect(h.jobs[0].history.slice(0, 3)).toEqual([
+      { dueAt: at(13, 0), state: 'failed', note: why },
+      { dueAt: at(12, 30), state: 'failed', note: why, manual: true },
+      { dueAt: at(11, 0), state: 'failed', note: why, count: 2, until: at(12, 0) }
+    ])
+    expect(h.toasts).toEqual(Array(5).fill(`⏰ Nightly report could not start: ${why}`))
+  })
+
+  it('a refusal after a run that started since the newest failed line, and is still open, starts a new line', async () => {
+    const h = makeHarness([makeJob({ ...HOURLY, autoClose: true })], { bootTime: at(10, 30) })
+    h.flags.account = false
+    h.runner.start()
+    await h.tick(at(11, 0, 20))
+
+    h.flags.account = true
+    h.flags.startedOpen = 1
+    await h.tick(at(12, 0, 20))
+    expect(h.launch).toHaveBeenCalledTimes(1)
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    await h.fireTimers(at(12, 2))
+    expect(h.runner.state().live.map((l) => l.tabId)).toEqual(['tab-1'])
+
+    h.flags.account = false
+    await h.tick(at(13, 0, 20))
+    expect(h.launch).toHaveBeenCalledTimes(1)
+    expect(h.jobs[0].history).toEqual([
+      { dueAt: at(13, 0), state: 'failed', note: ACCOUNT_CHECK_REASON },
+      { dueAt: at(11, 0), state: 'failed', note: ACCOUNT_CHECK_REASON }
+    ])
+    expect(couldNotStart(h.toasts)).toEqual([
+      `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`,
+      `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`
+    ])
+  })
+
+  it('a refusal while a launched run that never started still waits on its trust check to write its "did not start" line starts a new line and toast, and that line is still written once the check settles', async () => {
+    let resolveTrust!: (trusted: boolean) => void
+    const h = makeHarness([makeJob(HOURLY)], {
+      bootTime: at(10, 30),
+      bindDeadlineMs: 5 * SEC,
+      trusted: () => new Promise<boolean>((r) => (resolveTrust = r))
+    })
+    h.flags.account = false
+    h.runner.start()
+    await h.tick(at(11, 0, 20))
+
+    h.flags.account = true
+    await h.tick(at(12, 0, 20))
+    expect(h.launch).toHaveBeenCalledTimes(1)
+    await h.fireTimers(at(12, 0, 25))
+    expect(h.runner.state().live).toEqual([])
+
+    h.flags.account = false
+    await h.tick(at(13, 0, 20))
+    expect(h.launch).toHaveBeenCalledTimes(1)
+    expect(h.jobs[0].history).toEqual([
+      { dueAt: at(13, 0), state: 'failed', note: ACCOUNT_CHECK_REASON },
+      { dueAt: at(11, 0), state: 'failed', note: ACCOUNT_CHECK_REASON }
+    ])
+    expect(couldNotStart(h.toasts)).toEqual(
+      Array(2).fill(`⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`)
+    )
+
+    resolveTrust(true)
+    await flush()
+    expect(h.jobs[0].history.map((l) => [l.dueAt, l.state, l.note, l.count])).toEqual(
+      expect.arrayContaining([
+        [at(13, 0), 'failed', ACCOUNT_CHECK_REASON, undefined],
+        [at(12, 0), 'failed', 'Claude did not start', undefined],
+        [at(11, 0), 'failed', ACCOUNT_CHECK_REASON, undefined]
+      ])
+    )
+    expect(h.jobs[0].history).toHaveLength(3)
+    expect(couldNotStart(h.toasts)).toEqual([
+      `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`,
+      `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`,
+      '⏰ Nightly report could not start: Claude did not start'
+    ])
+  })
+
+  it.each<{ how: string; trusted: RunnerDeps['trusted'] }>([
+    {
+      how: 'rejects, as on a remote Antigravity machine whose link broke',
+      trusted: () => Promise.reject(new Error('ssh: connection to devbox closed'))
+    },
+    {
+      how: 'throws at once, as when the agent is no longer there to ask',
+      trusted: () => {
+        throw new Error('the agent is no longer available')
+      }
+    }
+  ])(
+    'a run that never started whose trust check $how gets the plain "did not start" line, toast and card, and later refusals still fold into one line',
+    async ({ trusted }) => {
+      const h = makeHarness(
+        [makeJob({ ...HOURLY, backend: 'agy', workspacePath: 'ssh://devbox/home/me/app' })],
+        { bootTime: at(10, 30), bindDeadlineMs: 5 * SEC, trusted }
+      )
+      h.runner.start()
+      await h.tick(at(11, 0, 20))
+      expect(h.launch).toHaveBeenCalledTimes(1)
+      await h.fireTimers(at(11, 0, 25))
+      await flush()
+
+      expect(h.runner.state().live).toEqual([])
+      expect(h.jobs[0].history).toEqual([
+        expect.objectContaining({
+          dueAt: at(11, 0),
+          state: 'failed',
+          note: 'Antigravity did not start'
+        })
+      ])
+      expect(couldNotStart(h.toasts)).toEqual([
+        '⏰ Nightly report could not start: Antigravity did not start'
+      ])
+      const open = (): ReturnType<Inbox['all']> =>
+        h.inbox.all().filter((c) => c.state === 'needs-you')
+      expect(open()).toHaveLength(1)
+      expect(open()[0].key).toBe(`failed:j1:${at(11, 0)}`)
+      expect(open()[0].blocks).toEqual([{ type: 'text', text: 'Antigravity did not start' }])
+
+      h.flags.account = false
+      await h.tick(at(12, 0, 20))
+      await h.tick(at(13, 0, 20))
+      expect(h.launch).toHaveBeenCalledTimes(1)
+      expect(h.jobs[0].history[0]).toEqual({
+        dueAt: at(12, 0),
+        state: 'failed',
+        note: ACCOUNT_CHECK_REASON,
+        count: 2,
+        until: at(13, 0)
+      })
+      expect(h.jobs[0].history).toHaveLength(2)
+      expect(couldNotStart(h.toasts)).toEqual([
+        '⏰ Nightly report could not start: Antigravity did not start',
+        `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`
+      ])
+    }
+  )
+
+  it('editing a task that stays on withdraws its open card as "Task changed", so the next refusal for the same reason starts a new line, toast and card, and later ones fold into that line', async () => {
+    const MISSING = 'the folder is missing'
+    const h = makeHarness([makeJob(HOURLY)], { bootTime: at(10, 30) })
+    h.flags.dir = false
+    h.runner.start()
+    await h.tick(at(11, 0, 20))
+    await h.tick(at(12, 0, 20))
+    const open = (): ReturnType<Inbox['all']> =>
+      h.inbox.all().filter((c) => c.state === 'needs-you')
+    expect(open()[0].blocks).toEqual([
+      { type: 'text', text: `Failed 2 times in a row: ${MISSING}.` }
+    ])
+
+    h.setClock(at(12, 30))
+    const saved = h.runner.save({
+      id: 'j1',
+      workspacePath: '/ws/b',
+      name: 'Nightly report',
+      task: '/koloft.release-dmg patch',
+      schedule: { kind: 'every', n: 1, unit: 'hours' },
+      permission: 'same',
+      enabled: true
+    })
+    expect(saved.ok).toBe(true)
+    expect(open()).toHaveLength(0)
+    expect(h.inbox.all()[0]).toMatchObject({
+      state: 'closed',
+      outcome: 'withdrawn',
+      status: 'Task changed'
+    })
+
+    await h.tick(at(12, 30, 10))
+    await h.tick(at(13, 0, 20))
+    expect(h.jobs[0].history.slice(0, 2)).toEqual([
+      { dueAt: at(13, 0), state: 'failed', note: MISSING },
+      { dueAt: at(11, 0), state: 'failed', note: MISSING, count: 2, until: at(12, 0) }
+    ])
+    expect(h.toasts).toEqual(Array(2).fill(`⏰ Nightly report could not start: ${MISSING}`))
+    expect(open()).toHaveLength(1)
+    expect(open()[0].key).toBe(`failed:j1:${at(13, 0)}`)
+    expect(open()[0].blocks).toEqual([{ type: 'text', text: MISSING }])
+
+    await h.tick(at(14, 0, 20))
+    expect(h.jobs[0].history).toEqual([
+      { dueAt: at(13, 0), state: 'failed', note: MISSING, count: 2, until: at(14, 0) },
+      { dueAt: at(11, 0), state: 'failed', note: MISSING, count: 2, until: at(12, 0) }
+    ])
+    expect(h.toasts).toHaveLength(2)
+    expect(open()).toHaveLength(1)
+    expect(open()[0].blocks).toEqual([
+      { type: 'text', text: `Failed 2 times in a row: ${MISSING}.` }
+    ])
+  })
+
+  it('a launch that fails once Koloft tries to start the agent never folds and is never folded into: a refused launch call and a tab whose agent exits before it starts each get their own line and toast, in a git folder or not', async () => {
+    const EXITED = 'Claude exited before it started'
+    for (const git of [true, false]) {
+      const where = git ? 'git folder' : 'plain folder'
+      const h = makeHarness([makeJob(HOURLY)], { bootTime: at(10, 30) })
+      h.flags.git = git
+      h.runner.start()
+      await h.tick(at(11, 0, 20))
+      h.runner.onPtyExit(`tab-${h.launches.length}`)
+      h.launch.mockImplementationOnce(() => ({ ok: false }))
+      await h.tick(at(12, 0, 20))
+      h.launch.mockImplementationOnce(() => ({ ok: false }))
+      await h.tick(at(13, 0, 20))
+      await h.tick(at(14, 0, 20))
+      h.runner.onPtyExit(`tab-${h.launches.length}`)
+
+      expect(
+        h.jobs[0].history.map((l) => [l.dueAt, l.state, l.note, l.count]),
+        where
+      ).toEqual([
+        [at(14, 0), 'failed', EXITED, undefined],
+        [at(13, 0), 'failed', EXITED, undefined],
+        [at(12, 0), 'failed', EXITED, undefined],
+        [at(11, 0), 'failed', EXITED, undefined]
+      ])
+      expect(
+        h.jobs[0].history.map((l) => l.worktree !== undefined),
+        where
+      ).toEqual([git, false, false, git])
+      expect(couldNotStart(h.toasts), where).toEqual(
+        Array(4).fill(`⏰ Nightly report could not start: ${EXITED}`)
+      )
+    }
   })
 })
 
@@ -921,6 +1316,71 @@ describe('CronRunner — a live run growing up', () => {
     }
   )
 
+  const ENDS_OF_A_LEFT_OPEN_RUN: {
+    how: string
+    statuses: SessionStatus[]
+    turnFails?: true
+    closedByTheOwner?: true
+    words: string
+  }[] = [
+    { how: 'finished', statuses: ['waiting'], words: 'Done — went to sleep' },
+    {
+      how: 'finished, was told to ask what comes next and sleeps with that question open',
+      statuses: ['waiting', 'working', 'approval'],
+      words: 'Done — went to sleep'
+    },
+    {
+      how: 'asked in the middle of its task, was answered and finished',
+      statuses: ['approval', 'working', 'waiting'],
+      words: 'Done — went to sleep'
+    },
+    {
+      how: 'asked in the middle of its task and got no answer',
+      statuses: ['approval'],
+      words: 'Went to sleep'
+    },
+    { how: 'never started its first turn', statuses: [], words: 'Went to sleep' },
+    {
+      how: 'had its turn fail',
+      statuses: ['waiting'],
+      turnFails: true,
+      words: 'Went to sleep'
+    },
+    {
+      how: 'finished and was closed by the owner while awake',
+      statuses: ['waiting'],
+      closedByTheOwner: true,
+      words: 'Closed by you'
+    }
+  ]
+  it.each(ENDS_OF_A_LEFT_OPEN_RUN)(
+    'a run left open that $how reads "$words" in History once its tab is asleep or closed, also after a restart, and the next due time starts a run instead of being skipped',
+    async ({ statuses, turnFails, closedByTheOwner, words }) => {
+      const hourly = makeJob({ schedule: { kind: 'every', n: 1, unit: 'hours' } })
+      const h = makeHarness([hourly], {
+        bootTime: at(10, 30),
+        failedTurn: () => (turnFails ? 'API Error: 429 rate limit' : undefined)
+      })
+      h.runner.start()
+      await h.tick(at(11, 0, 20))
+      h.runner.onBound('tab-1', 'sess-1')
+      let prev: SessionStatus = 'working'
+      for (const next of statuses) {
+        h.runner.onStatus('tab-1', prev, next)
+        prev = next
+      }
+      h.runner.onPtyExit('tab-1', undefined, { exitCode: 0, asleep: !closedByTheOwner })
+
+      const [afterRestart] = sanitizeCron({ version: 1, jobs: h.jobs }, ['/ws/a']).jobs
+      expect(h.jobs[0].history.map(histText)).toEqual([words])
+      expect(afterRestart.history.map(histText)).toEqual([words])
+
+      await h.tick(at(12, 0, 20))
+      expect(h.launches).toHaveLength(2)
+      expect(h.jobs[0].history.map(histText)).toEqual([words])
+    }
+  )
+
   it('a pty exit before it ever bound reads "Claude exited before it started"', async () => {
     const h = await started()
     h.runner.onPtyExit('tab-1')
@@ -959,6 +1419,116 @@ describe('CronRunner — a live run growing up', () => {
     expect(h.toasts.at(-1)).toBe('⏰ Nightly report finished and closed')
 
     expect(await h.runner.runNow('j1')).toEqual({ ok: true })
+  })
+
+  type Harness = ReturnType<typeof makeHarness>
+  const USED_NO_TOOL: Partial<Turn> = {}
+  async function inItsFirstTurn(
+    job: Partial<CronJob> = { autoClose: true },
+    over: Partial<RunnerDeps> = {}
+  ): Promise<Harness> {
+    const h = makeHarness([makeJob(job)], over)
+    h.flags.turnsEndWithTheirMoment = false
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    return h
+  }
+  async function itsTurnEnds(h: Harness, how: Partial<Turn>, before: SessionStatus = 'working') {
+    h.runner.onStatus('tab-1', before, 'waiting')
+    h.turnEnded('tab-1', how)
+    await flush()
+  }
+
+  it.each(['before', 'after'])(
+    'with "Close it" on, a run whose first turn used no tool is told so once and left open, and closes when its next turn ends, though that one used no tool either; its turn is heard to end %s its state changes',
+    async (heard) => {
+      const h = await inItsFirstTurn()
+      if (heard === 'before') h.turnEnded('tab-1', USED_NO_TOOL)
+      await flush()
+      expect(h.tellItDidNothing).not.toHaveBeenCalled()
+      h.runner.onStatus('tab-1', 'working', 'waiting')
+      await flush()
+      if (heard === 'after') h.turnEnded('tab-1', USED_NO_TOOL)
+      await flush()
+      expect(h.tellItDidNothing.mock.calls).toEqual([['tab-1']])
+      expect(h.closeForGood).not.toHaveBeenCalled()
+
+      h.runner.onStatus('tab-1', 'waiting', 'working')
+      await h.fireTimers(T0 + 1 * MIN)
+      expect(h.closeForGood).not.toHaveBeenCalled()
+
+      await itsTurnEnds(h, USED_NO_TOOL)
+      expect(h.closeForGood).toHaveBeenCalledTimes(1)
+      expect(h.tellItDidNothing).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('with "Close it" on, a run told that its first turn used no tool, or that Koloft could not tell, is looked at afresh at the next check: kept open by what is there by then, and closed once nothing is', async () => {
+    for (const over of [
+      {},
+      { tellItDidNothing: async () => false },
+      { tellItDidNothing: async () => Promise.reject(new Error('gone')) }
+    ]) {
+      const h = await inItsFirstTurn({ autoClose: true }, over)
+      await itsTurnEnds(h, USED_NO_TOOL)
+      expect(h.closeForGood).not.toHaveBeenCalled()
+
+      h.flags.left = ['Changes not committed:\n?? report.md']
+      await h.fireTimers(T0 + 1 * MIN)
+      expect(h.closeForGood).not.toHaveBeenCalled()
+      expect(h.toasts.at(-1)).toContain('Changes not committed')
+
+      h.flags.left = []
+      await h.fireTimers(T0 + 2 * MIN)
+      expect(h.closeForGood).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('with "Close it" on, a run whose first turn used a tool, was stopped by the owner or asked the owner something is told nothing and closes as soon as that turn ends', async () => {
+    const usedATool = await inItsFirstTurn()
+    await itsTurnEnds(usedATool, { usedATool: true })
+    const stopped = await inItsFirstTurn()
+    await itsTurnEnds(stopped, { cutShort: 'interrupted' })
+    const asked = await inItsFirstTurn()
+    asked.runner.onStatus('tab-1', 'working', 'approval')
+    await itsTurnEnds(asked, USED_NO_TOOL, 'approval')
+    for (const h of [usedATool, stopped, asked]) {
+      expect(h.tellItDidNothing).not.toHaveBeenCalled()
+      expect(h.closeForGood).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('with "Close it" on, a run whose first turn is never heard to end, as when the owner stops Claude with Esc, is told nothing and closes at the next check', async () => {
+    const h = await inItsFirstTurn()
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(h.closeForGood).not.toHaveBeenCalled()
+    await h.fireTimers(T0 + 1 * MIN)
+    expect(h.closeForGood).toHaveBeenCalledTimes(1)
+    expect(h.tellItDidNothing).not.toHaveBeenCalled()
+  })
+
+  it('with "Close it" on, a run whose second turn began before Koloft could tell it anything is told nothing, and closes when that turn ends', async () => {
+    const promptedAfterEsc = await inItsFirstTurn()
+    promptedAfterEsc.runner.onStatus('tab-1', 'working', 'waiting')
+    promptedAfterEsc.runner.onStatus('tab-1', 'waiting', 'working')
+    const heardLate = await inItsFirstTurn()
+    heardLate.turnEnded('tab-1', USED_NO_TOOL, true)
+    for (const h of [promptedAfterEsc, heardLate]) {
+      h.turnEnded('tab-1', USED_NO_TOOL)
+      h.runner.onStatus('tab-1', 'working', 'waiting')
+      await flush()
+      expect(h.tellItDidNothing).not.toHaveBeenCalled()
+      expect(h.closeForGood).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('a run not set to "Close it" whose first turn used no tool is told nothing and stays open', async () => {
+    const h = await inItsFirstTurn({})
+    await itsTurnEnds(h, USED_NO_TOOL)
+    await h.fireTimers(T0 + 1 * MIN)
+    expect(h.tellItDidNothing).not.toHaveBeenCalled()
+    expect(h.closeForGood).not.toHaveBeenCalled()
   })
 
   it('with "Close it" on, the update sent as the turn ends already says the run is closing, before Koloft has looked at its folder', async () => {
@@ -1048,6 +1618,126 @@ describe('CronRunner — a live run growing up', () => {
       await h.fireTimers(T0 + 2 * MIN)
       expect(h.closeForGood, failing).toHaveBeenCalledTimes(1)
       expect(h.jobs[0].history[0].state, failing).toBe('finished')
+    }
+  })
+
+  it('with "Close it" on, a finished run whose end-of-run check fails three times in a row says once that it was not closed and why, and still closes once the check works', async () => {
+    let fails = 0
+    const h = makeHarness([makeJob({ autoClose: true })], {
+      whatIsLeft: async () => {
+        if (fails) throw new Error(`index.lock exists (${fails++})\nfatal: more detail`)
+        return []
+      }
+    })
+    h.flags.busy = true
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words).toBe(
+      'done — still finishing'
+    )
+
+    h.flags.busy = false
+    fails = 1
+    await h.fireTimers(T0 + 1 * MIN)
+    await h.fireTimers(T0 + 2 * MIN)
+    expect(h.notify).not.toHaveBeenCalled()
+    expect(h.runner.whyNotClosed('tab-1')).toBeUndefined()
+
+    await h.fireTimers(T0 + 3 * MIN)
+    const why = 'could not check whether it can close — index.lock exists (3)'
+    expect(h.closeForGood).not.toHaveBeenCalled()
+    expect(h.notify.mock.calls).toEqual([['Nightly report', `Finished, but not closed — ${why}`]])
+    expect(h.toasts.at(-1)).toBe(`⏰ Nightly report finished but was not closed: ${why}`)
+    expect(h.runner.whyNotClosed('tab-1')).toBe(why)
+
+    await h.fireTimers(T0 + 4 * MIN)
+    await h.fireTimers(T0 + 5 * MIN)
+    expect(h.notify).toHaveBeenCalledTimes(1)
+
+    fails = 0
+    await h.fireTimers(T0 + 6 * MIN)
+    expect(h.closeForGood).toHaveBeenCalledTimes(1)
+    expect(h.jobs[0].history[0].state).toBe('finished')
+  })
+
+  it('with "Close it" on, a run held by sessions it started whose check fails three times in a row says why once, even across another turn, stays counted as held by them, and reads so again, without a new word, once the check works', async () => {
+    let fails = false
+    const h = makeHarness([makeJob({ autoClose: true })], {
+      sessionsItStartedOpen: async () => {
+        if (fails) throw new Error('could not reach the host')
+        return h.flags.startedOpen
+      }
+    })
+    h.flags.startedOpen = 2
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 'sess-1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(h.notify).toHaveBeenCalledTimes(1)
+
+    fails = true
+    for (const minute of [1, 2, 3]) await h.fireTimers(T0 + minute * MIN)
+    const why = 'could not check whether it can close — could not reach the host'
+    expect(h.notify).toHaveBeenCalledTimes(2)
+    expect(h.runner.whyNotClosed('tab-1')).toBe(why)
+    expect(h.runner.state().live[0]).toMatchObject({
+      closing: 'after-sessions-it-started',
+      sessionsItStartedOpen: 2,
+      letTheNextRunGo: true
+    })
+
+    h.runner.onStatus('tab-1', 'waiting', 'working')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    for (const minute of [4, 5]) await h.fireTimers(T0 + minute * MIN)
+    expect(h.runner.whyNotClosed('tab-1')).toBe(why)
+    expect(h.notify).toHaveBeenCalledTimes(2)
+
+    fails = false
+    await h.fireTimers(T0 + 6 * MIN)
+    expect(lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words).toBe(
+      'done — 2 sessions it started are still open'
+    )
+    expect(h.runner.whyNotClosed('tab-1')).toBe('2 sessions it started are still open')
+    expect(h.notify).toHaveBeenCalledTimes(2)
+  })
+
+  it('with "Close it" on, a failed end-of-run check counts from zero again after one that worked or after the run works again', async () => {
+    for (const between of ['a check that works', 'a new turn'] as const) {
+      let fails = true
+      const h = makeHarness([makeJob({ autoClose: true })], {
+        whatIsLeft: async () => {
+          if (fails) throw new Error('index.lock exists')
+          return h.flags.left
+        }
+      })
+      await h.runner.runNow('j1')
+      h.runner.onBound('tab-1', 'sess-1')
+      h.runner.onStatus('tab-1', 'working', 'waiting')
+      await flush()
+      await h.fireTimers(T0 + 1 * MIN)
+
+      let next = T0 + 2 * MIN
+      if (between === 'a check that works') {
+        fails = false
+        h.flags.left = ['Changes not committed:\n?? report.md']
+        await h.fireTimers(next)
+        next += MIN
+        fails = true
+        h.flags.left = []
+        h.notify.mockClear()
+        await h.fireTimers(next)
+      } else {
+        h.runner.onStatus('tab-1', 'waiting', 'working')
+        h.runner.onStatus('tab-1', 'working', 'waiting')
+        await flush()
+      }
+      await h.fireTimers(next + MIN)
+      expect(h.notify, between).not.toHaveBeenCalled()
+      await h.fireTimers(next + 2 * MIN)
+      expect(h.notify, between).toHaveBeenCalledTimes(1)
     }
   })
 
@@ -1149,6 +1839,95 @@ describe('CronRunner — a live run growing up', () => {
       ['finished', 'sess-1']
     ])
     expect(h.runner.state().live).toEqual([])
+  })
+
+  describe('with "Close it" on, a new turn that begins and ends while Koloft still looks at the folder after the turn before', () => {
+    async function runWithSlowLooksAtItsFolder(): Promise<{
+      h: Harness
+      looks: { slow: boolean }
+      turnEnds: () => Promise<void>
+      everyLookIsOver: () => Promise<void>
+      card: () => string | undefined
+    }> {
+      const looks = { slow: true }
+      const underWay: (() => void)[] = []
+      const h: Harness = makeHarness([makeJob({ autoClose: true })], {
+        whatIsLeft: async () => {
+          const asItWasWhenTheLookBegan = h.flags.left
+          if (looks.slow) await new Promise<void>((over) => underWay.push(over))
+          return asItWasWhenTheLookBegan
+        }
+      })
+      await h.runner.runNow('j1')
+      h.runner.onBound('tab-1', 'sess-1')
+      return {
+        h,
+        looks,
+        turnEnds: async () => {
+          h.runner.onStatus('tab-1', 'working', 'waiting')
+          await flush()
+        },
+        everyLookIsOver: async () => {
+          expect(underWay).not.toEqual([])
+          looks.slow = false
+          for (const over of underWay.splice(0)) {
+            over()
+            await flush()
+          }
+        },
+        card: () => lastRunOf(h.jobs[0], h.runner.state().live, new Date(T0))?.words
+      }
+    }
+
+    it('leaves the run open while the session it started is, and the run closes once that session is closed', async () => {
+      const { h, turnEnds, everyLookIsOver, card } = await runWithSlowLooksAtItsFolder()
+      h.flags.startedOpen = 1
+      await turnEnds()
+      h.runner.onStatus('tab-1', 'waiting', 'working')
+      await turnEnds()
+      await everyLookIsOver()
+      await h.fireTimers(T0 + 1 * MIN)
+
+      expect(card()).toBe('done — 1 session it started is still open')
+      expect(h.closeForGood).not.toHaveBeenCalled()
+
+      h.flags.startedOpen = 0
+      await h.fireTimers(T0 + 2 * MIN)
+      expect(h.closeForGood).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves the run open when that turn started a session, though the one it had started before was closed', async () => {
+      const { h, looks, turnEnds, everyLookIsOver, card } = await runWithSlowLooksAtItsFolder()
+      looks.slow = false
+      h.flags.startedOpen = 1
+      await turnEnds()
+      looks.slow = true
+      h.flags.startedOpen = 0
+      await h.fireTimers(T0 + 1 * MIN)
+
+      h.runner.onStatus('tab-1', 'waiting', 'working')
+      h.flags.startedOpen = 1
+      await turnEnds()
+      await everyLookIsOver()
+      await h.fireTimers(T0 + 2 * MIN)
+
+      expect(card()).toBe('done — 1 session it started is still open')
+      expect(h.closeForGood).not.toHaveBeenCalled()
+    })
+
+    it('leaves the run open when that turn left work not committed', async () => {
+      const { h, turnEnds, everyLookIsOver, card } = await runWithSlowLooksAtItsFolder()
+      await turnEnds()
+      h.runner.onStatus('tab-1', 'waiting', 'working')
+      h.flags.left = ['Changes not committed:\n?? report.md']
+      await turnEnds()
+      await everyLookIsOver()
+      await h.fireTimers(T0 + 1 * MIN)
+
+      expect(card()).toBe('done — waiting for you')
+      expect(h.runner.whyNotClosed('tab-1')).toBe('Changes not committed')
+      expect(h.closeForGood).not.toHaveBeenCalled()
+    })
   })
 
   it('with "Close it" on, a finished run whose background holds only work that waits stays open, says once what it waits on, lets the next run start, and closes for good once that work is gone', async () => {
@@ -1753,18 +2532,136 @@ describe('CronRunner — quitting', () => {
     expect(h.closeForGood).toHaveBeenCalledTimes(1)
   })
 
-  it('with "Close it" on, a run whose agent lived through the restart is left to end its turn on its own', async () => {
+  it('with "Close it" on, a run whose agent lived through the restart is left to end its turn on its own, and a first "waiting" with no turn before it is no end', async () => {
     const h = await relaunchedAfterQuittingOnARun(makeJob({ autoClose: true }))
     h.tellToCarryOn.mockImplementation(async (): Promise<CarryOn> => 'outlived')
     h.runner.expectReopened(['s1'])
     h.runner.reopenedIn('s1', 'tab-back')
+    h.runner.onStatus('tab-back', undefined, 'waiting')
     await flush()
     await h.fireTimers(T0 + 1 * MIN)
     expect(h.runner.state().live[0].state).toBe('running')
+    expect(h.closeForGood).not.toHaveBeenCalled()
 
     h.runner.onStatus('tab-back', 'working', 'waiting')
     await flush()
     expect(h.closeForGood).toHaveBeenCalledTimes(1)
+  })
+
+  it.each<{ seen: string; told: CarryOn; itsTurnIsSeenToEnd: boolean }>([
+    { seen: 'known the moment it is back', told: 'ran-on', itsTurnIsSeenToEnd: false },
+    {
+      seen: 'seen while Koloft still decides',
+      told: 'outlived',
+      itsTurnIsSeenToEnd: true
+    }
+  ])(
+    'with "Close it" on, a run whose session ran on while Koloft was gone and whose turn ended meanwhile, $seen, is done and closes at the next check, and with another turn under way goes on until that one ends',
+    async ({ told, itsTurnIsSeenToEnd }) => {
+      const reopened = async (
+        turnUnderWay: boolean
+      ): Promise<Awaited<ReturnType<typeof relaunchedAfterQuittingOnARun>>> => {
+        const h = await relaunchedAfterQuittingOnARun(makeJob({ autoClose: true }))
+        h.tellToCarryOn.mockImplementation(async () => told)
+        h.flags.turnUnderWay = turnUnderWay
+        h.runner.expectReopened(['s1'])
+        h.runner.reopenedIn('s1', 'tab-back')
+        if (itsTurnIsSeenToEnd) h.runner.onStatus('tab-back', 'working', 'waiting')
+        if (itsTurnIsSeenToEnd && turnUnderWay) h.runner.onStatus('tab-back', 'waiting', 'working')
+        await flush()
+        return h
+      }
+      const ended = await reopened(false)
+      expect(ended.runner.state().live[0].state).toBe('done')
+      expect(ended.closeForGood).not.toHaveBeenCalled()
+      await ended.fireTimers(T0 + 1 * MIN)
+      expect(ended.closeForGood).toHaveBeenCalledTimes(1)
+
+      const stillWorking = await reopened(true)
+      await stillWorking.fireTimers(T0 + 1 * MIN)
+      expect(stillWorking.runner.state().live[0].state).toBe('running')
+      expect(stillWorking.closeForGood).not.toHaveBeenCalled()
+      stillWorking.runner.onStatus('tab-back', 'working', 'waiting')
+      await flush()
+      expect(stillWorking.closeForGood).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('has each open run on disk, at work or done, as a quit would leave it, so the next Koloft takes it back after a crash too, while History here has no line of it yet', async () => {
+    const h = makeHarness([makeJob()])
+    const onDisk = (): CronJob[] => structuredClone(h.save.mock.lastCall![0])
+    await h.runner.runNow('j1')
+    h.runner.onBound('tab-1', 's1')
+    await flush()
+    expect(onDisk()[0].history).toMatchObject([{ sessionId: 's1', liveState: 'running' }])
+
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    const leftByACrash = onDisk()
+    expect(leftByACrash[0].history).toMatchObject([{ sessionId: 's1', liveState: 'done' }])
+    expect(h.runner.state().jobs[0].history).toEqual([])
+
+    h.runner.quitSweep()
+    expect(leftByACrash).toEqual(onDisk())
+  })
+
+  it('a run that had finished and sat asking what comes next when Koloft quit, its agent running on, still reads "Done — went to sleep" once it sleeps after the relaunch', async () => {
+    const before = makeHarness([makeJob()])
+    await before.runner.runNow('j1')
+    before.runner.onBound('tab-1', 's1')
+    before.runner.onStatus('tab-1', 'working', 'waiting')
+    before.runner.onStatus('tab-1', 'waiting', 'working')
+    before.runner.onStatus('tab-1', 'working', 'approval')
+    before.runner.quitSweep()
+    const onDisk = JSON.parse(JSON.stringify({ version: 1, jobs: before.jobs }))
+
+    const h = makeHarness(sanitizeCron(onDisk, ['/ws/a']).jobs)
+    h.tellToCarryOn.mockImplementation(async (): Promise<CarryOn> => 'outlived')
+    h.flags.turnUnderWay = true
+    h.runner.expectReopened(['s1'])
+    h.runner.reopenedIn('s1', 'tab-back')
+    await flush()
+    h.runner.onPtyExit('tab-back', undefined, { exitCode: 0, asleep: true })
+    expect(h.jobs[0].history.map(histText)).toEqual(['Done — went to sleep'])
+  })
+
+  // ADR-0062
+  it('a run Koloft left as it started, before its session was known, goes on in the tab that ran on: its session is taken for it, no other run starts meanwhile, and with "Close it" on it closes once done', async () => {
+    const before = makeHarness([makeJob({ autoClose: true })])
+    await before.runner.runNow('j1')
+    before.runner.quitSweep()
+    const onDisk = JSON.parse(JSON.stringify({ version: 1, jobs: before.jobs }))
+    const h = makeHarness(sanitizeCron(onDisk, ['/ws/a']).jobs)
+    h.runner.startingTabIsBack('tab-of-the-owner')
+    expect(h.runner.state().live).toEqual([])
+
+    h.runner.startingTabIsBack('tab-1')
+    expect(h.runner.state().live).toMatchObject([{ tabId: 'tab-1', state: 'launching' }])
+    expect(h.jobs[0].history).toEqual([])
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'skipped' })
+    expect(h.launch).not.toHaveBeenCalled()
+
+    h.runner.onBound('tab-1', 's1')
+    expect(h.runner.state().live).toMatchObject([{ sessionId: 's1', state: 'running' }])
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    await flush()
+    expect(h.closeForGood).toHaveBeenCalledTimes(1)
+  })
+
+  it('with "Close it" on, a run Koloft left as it started, whose first turn then ends without a tool, is told so and left open, as a run started now is', async () => {
+    const before = makeHarness([makeJob({ autoClose: true })])
+    await before.runner.runNow('j1')
+    before.runner.quitSweep()
+    const onDisk = JSON.parse(JSON.stringify({ version: 1, jobs: before.jobs }))
+    const h = makeHarness(sanitizeCron(onDisk, ['/ws/a']).jobs)
+    h.flags.turnsEndWithTheirMoment = false
+    h.runner.startingTabIsBack('tab-1')
+    h.runner.onBound('tab-1', 's1')
+    h.runner.onStatus('tab-1', 'working', 'waiting')
+    h.turnEnded('tab-1')
+    await flush()
+    expect(h.tellItDidNothing.mock.calls).toEqual([['tab-1']])
+    expect(h.closeForGood).not.toHaveBeenCalled()
   })
 
   it('never tells a run to carry on whose turn had ended before the quit', async () => {
@@ -1890,16 +2787,16 @@ describe('CronRunner — quitting', () => {
     h.runner.onBound('tab-1', 'sess-1')
     h.runner.onStatus('tab-1', 'working', 'waiting')
     await flush()
-    const newer = Array.from({ length: 20 }, (_, i) => ({
-      dueAt: T0 + (20 - i) * MIN,
+    const newer = Array.from({ length: 100 }, (_, i) => ({
+      dueAt: T0 + (100 - i) * MIN,
       state: 'missed' as const
     }))
     h.jobs[0].history.push(...newer)
 
     h.runner.quitSweep()
-    expect(h.jobs[0].history).toHaveLength(20)
+    expect(h.jobs[0].history).toHaveLength(100)
     expect(h.jobs[0].history[0]).toEqual(newer[0])
-    expect(h.jobs[0].history[19]).toMatchObject({ state: 'ended', sessionId: 'sess-1' })
+    expect(h.jobs[0].history[99]).toMatchObject({ state: 'ended', sessionId: 'sess-1' })
   })
 
   it('with "Close it" on, a reopened run the quit cut off mid-turn stays open while it is being told to carry on, and stays marked mid-turn through another quit meanwhile', async () => {
@@ -2317,16 +3214,16 @@ describe('CronRunner — #22: Koloft tidies a run’s folder once nothing uses i
 })
 
 describe('CronRunner — the history stays short', () => {
-  it('keeps the newest twenty lines and drops the rest', async () => {
+  it('keeps the newest hundred lines and drops the rest', async () => {
     const h = makeHarness([makeJob()])
     h.flags.dir = false
-    for (let i = 0; i < 25; i++) {
+    for (let i = 0; i < 105; i++) {
       h.setClock(T0 + i * MIN)
       await h.runner.runNow('j1')
     }
-    expect(h.jobs[0].history).toHaveLength(20)
-    expect(h.jobs[0].history[0].dueAt).toBe(T0 + 24 * MIN)
-    expect(h.jobs[0].history[19].dueAt).toBe(T0 + 5 * MIN)
+    expect(h.jobs[0].history).toHaveLength(100)
+    expect(h.jobs[0].history[0].dueAt).toBe(T0 + 104 * MIN)
+    expect(h.jobs[0].history[99].dueAt).toBe(T0 + 5 * MIN)
   })
 })
 
@@ -2470,10 +3367,10 @@ describe('CronRunner.save — the same rules the form uses', () => {
     expect(again.ok && 'autoClose' in again.job).toBe(false)
   })
 
-  it('saves an Antigravity job without a thinking level its model would exit on, and keeps one it takes', () => {
+  it('saves an Antigravity job with the thinking level it was given, never dropping one its model may not take', () => {
     const h = makeHarness([])
     const pro = h.runner.save({ ...BASE, backend: 'agy', effort: 'medium' })
-    expect(pro.ok && 'effort' in pro.job).toBe(false)
+    expect(pro.ok && pro.job.effort).toBe('medium')
     const flash = h.runner.save({
       ...BASE,
       backend: 'agy',
@@ -2490,11 +3387,11 @@ describe('CronRunner.save — the same rules the form uses', () => {
     expect(named.ok && named.job.effort).toBe('high')
   })
 
-  it('starts an Antigravity job saved before with a thinking level its model would exit on without that level', async () => {
+  it('asks to start an Antigravity job at the thinking level it was saved with, leaving the check against the accounts’ lists to the start', async () => {
     const h = makeHarness([makeJob({ backend: 'agy', effort: 'xhigh' })])
     await h.runner.runNow('j1')
     expect(h.launches).toHaveLength(1)
-    expect(h.launches[0].effort).toBeUndefined()
+    expect(h.launches[0].effort).toBe('xhigh')
   })
 
   it('trims the name and the task before it saves them', () => {
@@ -2708,6 +3605,178 @@ describe('CronRunner — a job that runs once', () => {
     expect(r.ok).toBe(true)
     expect(h.jobs[0]).toMatchObject({ name: 'Renamed', enabled: false })
   })
+
+  describe('leaves the job list once its run at its time has started a session', () => {
+    const isListed = (jobs: CronJob[]): boolean => !jobs[0].leftTheList
+    const listed = (h: ReturnType<typeof makeHarness>): boolean => isListed(h.runner.state().jobs)
+    const loadedAgain = (h: ReturnType<typeof makeHarness>): CronJob[] =>
+      sanitizeCron(JSON.parse(JSON.stringify({ version: 1, jobs: h.save.mock.lastCall![0] })), [
+        '/ws/a'
+      ]).jobs
+
+    async function dueRunStarted(
+      over: Partial<CronJob> = {}
+    ): Promise<ReturnType<typeof makeHarness>> {
+      const h = makeHarness([makeJob({ ...once('10:05'), ...over })])
+      h.runner.start()
+      await h.tick(at(10, 5, 10))
+      expect(h.launches).toHaveLength(1)
+      return h
+    }
+
+    it.each([
+      ['set to close itself', true],
+      ['set to stay open', false]
+    ])(
+      'a run %s: the job is on the list until the session starts and gone from then on, also once the run is over',
+      async (_what, autoClose) => {
+        const h = await dueRunStarted(autoClose ? { autoClose } : {})
+        expect(listed(h)).toBe(true)
+        h.runner.onBound('tab-1', 's1')
+        expect(listed(h)).toBe(false)
+        h.runner.onStatus('tab-1', 'working', 'waiting')
+        await flush()
+        expect(h.closeForGood).toHaveBeenCalledTimes(autoClose ? 1 : 0)
+        expect(listed(h)).toBe(false)
+        h.runner.onPtyExit('tab-1')
+        expect(h.runner.state().live).toEqual([])
+        expect(listed(h)).toBe(false)
+        expect(isListed(loadedAgain(h))).toBe(false)
+      }
+    )
+
+    it('a run whose turn then fails does not bring the job back', async () => {
+      const h = await dueRunStarted()
+      h.runner.onBound('tab-1', 's1')
+      h.runner.onTurnFailed('tab-1', 'API Error: 429 rate limit')
+      expect(h.runner.state().live[0].state).toBe('failed')
+      expect(listed(h)).toBe(false)
+    })
+
+    it('a Koloft killed in the middle of the run finds the job off the list and the run in its history when it starts again', async () => {
+      const h = await dueRunStarted()
+      h.runner.onBound('tab-1', 's1')
+      const [job] = loadedAgain(h)
+      expect(job.history).toMatchObject([{ dueAt: at(10, 5), sessionId: 's1' }])
+      expect(isListed([job])).toBe(false)
+    })
+
+    it('a Mac that moved to a time zone further west after the run does not bring the job back', async () => {
+      const zoneOfThisRun = process.env.TZ
+      const h = await dueRunStarted()
+      h.runner.onBound('tab-1', 's1')
+      h.runner.onPtyExit('tab-1')
+      try {
+        process.env.TZ = 'Pacific/Pago_Pago'
+        expect(listed(h)).toBe(false)
+        expect(isListed(loadedAgain(h))).toBe(false)
+      } finally {
+        if (zoneOfThisRun === undefined) delete process.env.TZ
+        else process.env.TZ = zoneOfThisRun
+      }
+    })
+
+    it('a time that was missed, that could not start, or that was skipped keeps the job on the list, and a Run now after it whose session starts takes it off', async () => {
+      const missed = makeHarness([makeJob(once('09:30'))])
+      missed.runner.start()
+      await missed.tick(at(10, 0, 20))
+
+      const refused = makeHarness([makeJob(once('10:05'))])
+      refused.flags.account = false
+      refused.runner.start()
+      await refused.tick(at(10, 5, 10))
+      refused.flags.account = true
+
+      const neverBound = await dueRunStarted()
+      await neverBound.fireTimers(at(10, 7))
+
+      const skipped = makeHarness([makeJob(once('10:05'))])
+      skipped.runner.start()
+      await skipped.runner.runNow('j1')
+      skipped.runner.onBound('tab-1', 's-early')
+      await skipped.tick(at(10, 5, 10))
+      skipped.runner.onPtyExit('tab-1')
+
+      for (const [state, h] of [
+        ['missed', missed],
+        ['failed', refused],
+        ['failed', neverBound],
+        ['skipped', skipped]
+      ] as const) {
+        expect(h.jobs[0].history.map((l) => l.state)).toContain(state)
+        expect(listed(h), state).toBe(true)
+        h.setClock(at(10, 20))
+        expect(await h.runner.runNow('j1'), state).toEqual({ ok: true })
+        expect(listed(h), state).toBe(true)
+        h.runner.onBound(`tab-${h.launches.length}`, 's-by-hand')
+        expect(listed(h), state).toBe(false)
+      }
+    })
+
+    it('a run that could not start keeps the job on the list even once the owner opened a session of their own in its folder and closed it, also after Koloft starts again', async () => {
+      const h = await dueRunStarted()
+      await h.fireTimers(at(10, 7))
+      const [failed] = h.jobs[0].history
+      expect(failed).toMatchObject({ state: 'failed', worktree: expect.any(String) })
+      h.runner.onPtyExit('tab-owner', {
+        treeRoot: `/ws/a/.claude/worktrees/${failed.worktree}`,
+        sessionId: 's-owner'
+      })
+      expect(h.jobs[0].history).toMatchObject([{ state: 'failed', sessionId: 's-owner' }])
+      expect(listed(h)).toBe(true)
+      expect(isListed(loadedAgain(h))).toBe(true)
+    })
+
+    it('Run now before its time leaves the job on the list, and it still runs at its time', async () => {
+      const h = makeHarness([makeJob(once('10:05'))])
+      h.runner.start()
+      await h.runner.runNow('j1')
+      h.runner.onBound('tab-1', 's-early')
+      expect(listed(h)).toBe(true)
+      h.runner.onPtyExit('tab-1')
+      expect(listed(h)).toBe(true)
+      await h.tick(at(10, 5, 10))
+      expect(h.launches).toHaveLength(2)
+      h.runner.onBound('tab-2', 's1')
+      expect(listed(h)).toBe(false)
+    })
+
+    it('a new time brings the job back, and it stays when that time is then missed', async () => {
+      const h = await dueRunStarted()
+      h.runner.onBound('tab-1', 's1')
+      h.runner.onPtyExit('tab-1')
+      const { id, workspacePath, name, task, permission } = h.jobs[0]
+      const saved = h.runner.save({
+        id,
+        workspacePath,
+        name,
+        task,
+        permission,
+        ...once('10:30'),
+        enabled: false
+      } as CronSaveInput)
+      expect(saved.ok).toBe(true)
+      expect(h.jobs[0].enabled).toBe(true)
+      expect(listed(h)).toBe(true)
+      await h.tick(at(11, 0))
+      expect(h.jobs[0].history[0]).toMatchObject({ dueAt: at(10, 30), state: 'missed' })
+      expect(listed(h)).toBe(true)
+    })
+
+    it('one-time jobs that ran before the upgrade are off the list as soon as they load, however many, and every one keeps its history', () => {
+      const ran = Array.from({ length: 120 }, (_, i) =>
+        makeJob({
+          id: `old-${i}`,
+          ...once('09:00'),
+          enabled: false,
+          history: [{ dueAt: at(9, 0), state: 'finished', sessionId: `s-${i}` }]
+        })
+      )
+      const { jobs } = sanitizeCron({ version: 1, jobs: ran }, ['/ws/a'])
+      expect(jobs.map((j) => j.history)).toEqual(ran.map((j) => j.history))
+      expect(jobs.filter((j) => isListed([j]))).toEqual([])
+    })
+  })
 })
 
 describe('CronRunner — a job that runs again a while after each run ends', () => {
@@ -2798,15 +3867,28 @@ describe('CronRunner — a job that runs again a while after each run ends', () 
     expect(h.launches).toHaveLength(RUNS_LEFT_WAITING_AT_MOST + 1)
   })
 
-  it('a run that could not start waits the whole time again before the next try', async () => {
+  it('a run that could not start waits the whole time again before the next try, and the next try for the same reason folds into its line', async () => {
     const h = makeHarness([makeJob(after(30))])
     h.flags.dir = false
     h.runner.start()
     await h.tick(at(10, 30))
     await h.tick(at(10, 31))
-    expect(h.jobs[0].history.map((l) => l.state)).toEqual(['failed'])
+    expect(h.jobs[0].history).toEqual([
+      { dueAt: at(10, 30), state: 'failed', note: 'the folder is missing' }
+    ])
+    await h.tick(at(10, 59))
+    expect(h.jobs[0].history[0].count).toBeUndefined()
     await h.tick(at(11, 0))
-    expect(h.jobs[0].history.map((l) => l.state)).toEqual(['failed', 'failed'])
+    expect(h.jobs[0].history).toEqual([
+      {
+        dueAt: at(10, 30),
+        state: 'failed',
+        note: 'the folder is missing',
+        count: 2,
+        until: at(11, 0)
+      }
+    ])
+    expect(h.toasts).toEqual(['⏰ Nightly report could not start: the folder is missing'])
   })
 
   it('a wait that ran out while Koloft was closed runs as soon as it is back, and is never missed', async () => {
@@ -2956,34 +4038,41 @@ describe('CronRunner — a run whose turn stops on an error', () => {
     })
   })
 
-  it('after a restart, a "Close it" carry-on turn that fails before tellToCarryOn resolves becomes failed instead of closing as finished', async () => {
-    let finishCarryOn!: (outcome: 'told' | 'undelivered' | 'outlived') => void
-    let failedReason: string | undefined
-    const h = makeHarness([makeJob({ autoClose: true })])
-    await h.runner.runNow('j1')
-    h.runner.onBound('tab-1', 's1')
-    h.runner.quitSweep()
-    const reloaded = sanitizeCron({ version: 1, jobs: h.jobs }, ['/ws/a'])
+  it.each<{ turn: string; outcome: CarryOn }>([
+    { turn: 'carry-on turn', outcome: 'told' },
+    { turn: 'turn that ran on in an agent the restart did not stop', outcome: 'outlived' }
+  ])(
+    'after a restart, a "Close it" $turn that fails before tellToCarryOn resolves becomes failed instead of closing as finished',
+    async ({ outcome }) => {
+      let finishCarryOn!: (outcome: CarryOn) => void
+      let failedReason: string | undefined
+      const h = makeHarness([makeJob({ autoClose: true })])
+      await h.runner.runNow('j1')
+      h.runner.onBound('tab-1', 's1')
+      h.runner.quitSweep()
+      const reloaded = sanitizeCron({ version: 1, jobs: h.jobs }, ['/ws/a'])
 
-    const h2 = makeHarness(reloaded.jobs, {
-      tellToCarryOn: () => new Promise((r) => (finishCarryOn = r)),
-      turnUnderWay: () => false,
-      failedTurn: () => failedReason
-    })
-    h2.runner.expectReopened(['s1'])
-    h2.runner.reopenedIn('s1', 'tab-2')
-    failedReason = 'API Error: 429 rate limit'
-    finishCarryOn('told')
-    await flush()
-    await h2.fireTimers(T0 + 5 * MIN)
+      const h2 = makeHarness(reloaded.jobs, {
+        tellToCarryOn: () => new Promise((r) => (finishCarryOn = r)),
+        turnUnderWay: () => false,
+        failedTurn: () => failedReason
+      })
+      h2.runner.expectReopened(['s1'])
+      h2.runner.reopenedIn('s1', 'tab-2')
+      failedReason = 'API Error: 429 rate limit'
+      h2.runner.onStatus('tab-2', 'working', 'waiting')
+      finishCarryOn(outcome)
+      await flush()
+      await h2.fireTimers(T0 + 5 * MIN)
 
-    expect(h2.closeForGood).not.toHaveBeenCalled()
-    expect(h2.runner.state().live[0]).toMatchObject({
-      tabId: 'tab-2',
-      state: 'failed',
-      error: 'API Error: 429 rate limit'
-    })
-  })
+      expect(h2.closeForGood).not.toHaveBeenCalled()
+      expect(h2.runner.state().live[0]).toMatchObject({
+        tabId: 'tab-2',
+        state: 'failed',
+        error: 'API Error: 429 rate limit'
+      })
+    }
+  )
 })
 
 describe('CronRunner — Inbox cards', () => {
@@ -3183,7 +4272,7 @@ describe('CronRunner — Inbox cards', () => {
     expect(h.inbox.all().filter((c) => c.state === 'needs-you')).toHaveLength(0)
   })
 
-  it('merges consecutive failures in place without re-notifying High, mints a fresh key after Dismiss, and survives restart', async () => {
+  it('merges consecutive failures in place without re-notifying High, mints a fresh key after Dismiss, and survives restart, as the History line they fold into does', async () => {
     const h = makeHarness([makeJob({ schedule: { kind: 'every', n: 10, unit: 'minutes' } })], {
       bootTime: T0 + 6 * MIN
     })
@@ -3202,6 +4291,16 @@ describe('CronRunner — Inbox cards', () => {
       { type: 'text', text: `Failed 2 times in a row: ${ACCOUNT_CHECK_REASON}.` }
     ])
     expect(h.highNotices).toHaveLength(1)
+    expect(h.jobs[0].history).toEqual([
+      {
+        dueAt: T0 + 10 * MIN,
+        state: 'failed',
+        note: ACCOUNT_CHECK_REASON,
+        count: 2,
+        until: T0 + 20 * MIN
+      }
+    ])
+    expect(h.toasts).toEqual([`⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`])
 
     let restartedClock = T0 + 26 * MIN
     const restoredNotices: HighCardNotice[] = []
@@ -3232,6 +4331,16 @@ describe('CronRunner — Inbox cards', () => {
       { type: 'text', text: `Failed 3 times in a row: ${ACCOUNT_CHECK_REASON}.` }
     ])
     expect(restoredNotices).toHaveLength(0)
+    expect(h2.jobs[0].history).toEqual([
+      {
+        dueAt: T0 + 10 * MIN,
+        state: 'failed',
+        note: ACCOUNT_CHECK_REASON,
+        count: 3,
+        until: T0 + 30 * MIN
+      }
+    ])
+    expect(h2.toasts).toEqual([])
 
     restoredInbox.dismiss(openAfterRestart[0].id)
     restartedClock = T0 + 40 * MIN
@@ -3242,6 +4351,72 @@ describe('CronRunner — Inbox cards', () => {
     expect(afterDismiss[0].key).toBe(`failed:j1:${T0 + 40 * MIN}`)
     expect(afterDismiss[0].blocks).toEqual([{ type: 'text', text: ACCOUNT_CHECK_REASON }])
     expect(restoredNotices).toHaveLength(1)
+  })
+
+  it('after Dismiss the next refusal starts a new History line with its own toast, and the card it posts keeps its own count through a restart', async () => {
+    const h = makeHarness([makeJob({ schedule: { kind: 'every', n: 10, unit: 'minutes' } })], {
+      bootTime: T0 + 6 * MIN
+    })
+    h.flags.account = false
+    h.runner.start()
+    await h.tick(T0 + 10 * MIN)
+    await h.tick(T0 + 20 * MIN)
+    h.inbox.dismiss(h.inbox.all()[0].id)
+    await h.tick(T0 + 30 * MIN)
+    await h.tick(T0 + 40 * MIN)
+    const beforeRestart = h.inbox.all().filter((c) => c.state === 'needs-you')
+    expect(beforeRestart).toHaveLength(1)
+    expect(beforeRestart[0].key).toBe(`failed:j1:${T0 + 30 * MIN}`)
+    expect(beforeRestart[0].blocks).toEqual([
+      { type: 'text', text: `Failed 2 times in a row: ${ACCOUNT_CHECK_REASON}.` }
+    ])
+    expect(h.jobs[0].history).toEqual([
+      {
+        dueAt: T0 + 30 * MIN,
+        state: 'failed',
+        note: ACCOUNT_CHECK_REASON,
+        count: 2,
+        until: T0 + 40 * MIN
+      },
+      {
+        dueAt: T0 + 10 * MIN,
+        state: 'failed',
+        note: ACCOUNT_CHECK_REASON,
+        count: 2,
+        until: T0 + 20 * MIN
+      }
+    ])
+    expect(h.toasts).toEqual(
+      Array(2).fill(`⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`)
+    )
+
+    let restartedClock = T0 + 46 * MIN
+    const restoredInbox = new Inbox(
+      {
+        now: () => restartedClock,
+        startSession: async () => ({ ok: true, sessionRef: 's-new', title: 'New' }),
+        notifyHighCard: () => {},
+        changed: () => {}
+      },
+      h.inbox.savedState()
+    )
+    const reloaded = sanitizeCron({ version: 1, jobs: h.jobs }, ['/ws/a'])
+    const h2 = makeHarness(reloaded.jobs, {
+      bootTime: T0 + 46 * MIN,
+      now: () => restartedClock,
+      inbox: restoredInbox
+    })
+    h2.flags.account = false
+    h2.runner.start()
+    restartedClock = T0 + 50 * MIN
+    await h2.tick(T0 + 50 * MIN)
+
+    const afterRestart = restoredInbox.all().filter((c) => c.state === 'needs-you')
+    expect(afterRestart).toHaveLength(1)
+    expect(afterRestart[0].key).toBe(`failed:j1:${T0 + 30 * MIN}`)
+    expect(afterRestart[0].blocks).toEqual([
+      { type: 'text', text: `Failed 3 times in a row: ${ACCOUNT_CHECK_REASON}.` }
+    ])
   })
 
   it('never withdraws cards on launch, and withdraws them on onBound, setEnabled(false), delete, and removeWorkspace', async () => {
@@ -3339,5 +4514,162 @@ describe('CronRunner — Inbox cards', () => {
         c.name
       ).toHaveLength(0)
     }
+  })
+})
+
+describe('CronRunner — a run whose model no account can run', () => {
+  const EVERY_TEN_MINUTES = { schedule: { kind: 'every', n: 10, unit: 'minutes' } } as const
+
+  const refusedBy = (refused: LaunchNotice) => vi.fn((): LaunchResult => ({ ok: false, refused }))
+
+  const LAYERS: LaunchNotice[] = [
+    {
+      text: 'No Codex account has Sol (set in: this task)',
+      opens: { at: 'task', workspace: '/ws/a', jobId: 'j1' }
+    },
+    {
+      text: 'No Codex account has Sol (set in: workspace a)',
+      opens: { at: 'workspace', workspace: '/ws/a', backend: 'codex' }
+    },
+    {
+      text: 'No Codex account has Sol (set in: Koloft settings)',
+      opens: { at: 'koloft', backend: 'codex' }
+    }
+  ]
+
+  it.each(LAYERS)(
+    'writes the real reason in place of "exited before it started", in its history and on its card, with a Pick again link to the layer that set the model ($opens.at)',
+    async (refused) => {
+      const h = makeHarness([makeJob({ backend: 'codex', ...EVERY_TEN_MINUTES })], {
+        bootTime: T0 + 6 * MIN,
+        launch: refusedBy(refused)
+      })
+      h.runner.start()
+      await h.tick(T0 + 10 * MIN)
+
+      expect(h.jobs[0].history[0]).toMatchObject({ state: 'failed', note: refused.text })
+      const cards = h.inbox.all()
+      expect(cards).toHaveLength(1)
+      expect(cards[0]).toMatchObject({
+        title: 'Scheduled task “Nightly report” could not start',
+        level: 'high',
+        actions: []
+      })
+      expect(cards[0].blocks).toEqual([{ type: 'text', text: refused.text }])
+      expect(cards[0].links).toEqual([
+        { label: 'Pick again', to: { type: 'model-setting', setting: refused.opens } }
+      ])
+      expect(JSON.stringify(cards[0])).not.toContain('exited before it started')
+    }
+  )
+
+  it('links the card to the account settings when the accounts’ model lists could not be read', async () => {
+    const refused: LaunchNotice = {
+      text: 'Couldn’t read the Codex accounts’ model lists, so Koloft can’t tell which Sol to run',
+      opens: { at: 'accounts' }
+    }
+    const h = makeHarness([makeJob({ backend: 'codex', ...EVERY_TEN_MINUTES })], {
+      bootTime: T0 + 6 * MIN,
+      launch: refusedBy(refused)
+    })
+    h.runner.start()
+    await h.tick(T0 + 10 * MIN)
+
+    expect(h.jobs[0].history[0]).toMatchObject({ state: 'failed', note: refused.text })
+    expect(h.inbox.all()[0].links).toEqual([
+      { label: 'Open account settings', to: { type: 'settings', pane: 'accounts' } }
+    ])
+  })
+
+  it('merges failures in a row into one card that keeps its reason and its Pick again link', async () => {
+    const refused = LAYERS[0]
+    const h = makeHarness([makeJob({ backend: 'codex', ...EVERY_TEN_MINUTES })], {
+      bootTime: T0 + 6 * MIN,
+      launch: refusedBy(refused)
+    })
+    h.runner.start()
+    await h.tick(T0 + 10 * MIN)
+    await h.tick(T0 + 20 * MIN)
+
+    const open = h.inbox.all().filter((c) => c.state === 'needs-you')
+    expect(open).toHaveLength(1)
+    expect(open[0].key).toBe(`failed:j1:${T0 + 10 * MIN}`)
+    expect(open[0].blocks).toEqual([
+      { type: 'text', text: `Failed 2 times in a row: ${refused.text}.` }
+    ])
+    expect(open[0].links).toEqual([
+      { label: 'Pick again', to: { type: 'model-setting', setting: refused.opens } }
+    ])
+    expect(h.highNotices).toHaveLength(1)
+  })
+
+  it('#1357: the same model refusal at every due folds into one History line with its count and time range and toasts once, while its card counts every one; each Run now refused for it still gets its own line and its own notice', async () => {
+    const refused = LAYERS[0]
+    const h = makeHarness([makeJob({ backend: 'codex', ...EVERY_TEN_MINUTES })], {
+      bootTime: T0 + 6 * MIN,
+      launch: refusedBy(refused)
+    })
+    h.runner.start()
+    await h.tick(T0 + 10 * MIN)
+    await h.tick(T0 + 20 * MIN)
+    await h.tick(T0 + 30 * MIN)
+
+    const folded = {
+      dueAt: T0 + 10 * MIN,
+      state: 'failed',
+      note: refused.text,
+      count: 3,
+      until: T0 + 30 * MIN
+    }
+    expect(h.jobs[0].history).toEqual([folded])
+    expect(histText(h.jobs[0].history[0])).toBe(`Could not start 3 times — ${refused.text}`)
+    expect(histWhen(h.jobs[0].history[0], new Date(T0 + 31 * MIN))).toBe(
+      'today 10:10 → today 10:30'
+    )
+    expect(h.toasts).toEqual([`⏰ Nightly report could not start: ${refused.text}`])
+    const open = (): ReturnType<Inbox['all']> =>
+      h.inbox.all().filter((c) => c.state === 'needs-you')
+    expect(open()).toHaveLength(1)
+    expect(open()[0].blocks).toEqual([
+      { type: 'text', text: `Failed 3 times in a row: ${refused.text}.` }
+    ])
+    expect(h.highNotices).toHaveLength(1)
+
+    h.setClock(T0 + 31 * MIN)
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'model', why: refused.text })
+    h.setClock(T0 + 32 * MIN)
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'model', why: refused.text })
+
+    expect(h.jobs[0].history).toEqual([
+      { dueAt: T0 + 32 * MIN, state: 'failed', note: refused.text, manual: true },
+      { dueAt: T0 + 31 * MIN, state: 'failed', note: refused.text, manual: true },
+      folded
+    ])
+    expect(h.notices).toEqual([
+      { text: expect.stringContaining(refused.text), opens: refused.opens },
+      { text: expect.stringContaining(refused.text), opens: refused.opens }
+    ])
+    expect(h.toasts).toHaveLength(1)
+    expect(open()[0].blocks).toEqual([
+      { type: 'text', text: `Failed 3 times in a row: ${refused.text}.` }
+    ])
+  })
+
+  it('shows a run started by hand as a notice that opens the setting, not as a toast, posts no card, and gives the caller the real reason', async () => {
+    const refused = LAYERS[1]
+    const h = makeHarness([makeJob({ backend: 'codex' })], { launch: refusedBy(refused) })
+
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'model', why: refused.text })
+    expect(h.jobs[0].history[0]).toEqual({
+      dueAt: T0,
+      state: 'failed',
+      note: refused.text,
+      manual: true
+    })
+    expect(h.notices).toEqual([
+      { text: expect.stringContaining(refused.text), opens: refused.opens }
+    ])
+    expect(h.toasts.filter((t) => t.includes(refused.text))).toEqual([])
+    expect(h.inbox.all()).toHaveLength(0)
   })
 })

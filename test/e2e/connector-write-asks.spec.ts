@@ -7,6 +7,7 @@ import { seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
 import { startIn } from './helpers/instructions'
 import {
   centerTerm,
+  newSessionInWith,
   runIn,
   startSessionIn,
   terminalText,
@@ -18,13 +19,26 @@ import {
   OTHER_AGENTS_ON_THE_MACHINE,
   REMOTE_WS_NAME,
   addRemoteWorkspace,
+  itsFirstTurnHasEndedOnItsRow,
   killFakeRemote,
   launchWithRemote,
   machineHome,
   remoteKey,
   sshCommands
 } from './helpers/remote'
-import { startFakeDiscord, type FakeDiscord, type FakePost } from './helpers/fakeDiscord'
+import { startFakeDiscord } from './helpers/fakeDiscord'
+import {
+  A_LOST_LINE_IS_TYPED_AGAIN_AFTER_MS,
+  ASK_APPEARS_MS,
+  STARTS_AND_ANSWERS_MS,
+  discordCardsFor,
+  expectCardEnded,
+  pressCard,
+  seedDiscordBinding,
+  waitDiscordCard,
+  writeDialogs as dialogsOf,
+  writeLineTo
+} from './helpers/writeAsks'
 import { WRITE_DECLINED_REFUSAL, type ConnectorStoreFile } from '../../src/core/connector'
 import { TEST_CONNECTOR_ID } from '../../src/main/connectors/testConnector'
 import {
@@ -37,12 +51,8 @@ import {
 test.setTimeout(240_000)
 test.afterEach(({ env }) => killFakeRemote(env))
 
-const OWNER = { id: '555', username: 'letian' }
-const CHANNEL = '222'
 const ACCOUNT_ID = 'test-acc-1'
 const ACCOUNT_LABEL = 'work@acme.com'
-const ASK_APPEARS_MS = 20_000
-const STARTS_AND_ANSWERS_MS = 90_000
 const NO_CARD_WINDOW_MS = 3000
 
 interface SentRecord {
@@ -97,11 +107,29 @@ function sentRecords(logFile: string): SentRecord[] {
     .map((line) => JSON.parse(line) as SentRecord)
 }
 
-const writeDialogs = (page: Page): Locator =>
-  page.getByRole('dialog', { name: 'Confirm external write: Test Service' })
+const writeDialogs = (page: Page): Locator => dialogsOf(page, 'Test Service')
 
 const tabIdOf = async (page: Page, wsName: string): Promise<string> =>
   (await wsRows(page, wsName).first().getAttribute('data-tab-id'))!
+
+async function startRemoteAgyBesideALocalOne(page: Page): Promise<string> {
+  const remoteTabIds = (): Promise<string[]> =>
+    wsRows(page, REMOTE_WS_NAME).evaluateAll((rows) =>
+      rows.map((r) => r.getAttribute('data-tab-id') ?? '')
+    )
+  const known = await remoteTabIds()
+  await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+  let tab = ''
+  await expect
+    .poll(async () => (tab = (await remoteTabIds()).find((id) => !known.includes(id)) ?? ''))
+    .not.toBe('')
+  await expect
+    .poll(() => terminalText(page, tab), { timeout: STARTS_AND_ANSWERS_MS })
+    .toContain('Antigravity CLI')
+  await writeLineTo(page, tab, 'first words')
+  await itsFirstTurnHasEndedOnItsRow(page, tab)
+  return tab
+}
 
 function waitingRemoteShim(env: E2EEnv, marker: string): { pid: number; file: string } {
   const dir = path.join(machineHome(env), '.koloft', 'hook-sessions')
@@ -119,48 +147,6 @@ function stopRemoteShim(env: E2EEnv, pid: number, signal: NodeJS.Signals): void 
   // PLATFORM§3
   expect(cmd.stdout).toContain(env.home)
   process.kill(pid, signal)
-}
-
-function seedDiscordBinding(env: E2EEnv): void {
-  seedSettings(env, {
-    hintsOff: true,
-    skipPermissions: true,
-    assist: { backend: 'claude' },
-    discord: {
-      userId: OWNER.id,
-      userName: OWNER.username,
-      channel: { guildId: '111', channelId: CHANNEL, name: 'koloft-all' }
-    }
-  })
-}
-
-const discordCardsFor = (fake: FakeDiscord, needle: string): FakePost[] =>
-  fake.posted.filter((p) => p.channelId === CHANNEL && p.content.includes(needle))
-
-async function waitDiscordCard(fake: FakeDiscord, needle: string): Promise<FakePost> {
-  await expect
-    .poll(() => discordCardsFor(fake, needle).length, { timeout: STARTS_AND_ANSWERS_MS })
-    .toBe(1)
-  return discordCardsFor(fake, needle)[0]
-}
-
-const cardEditText = (fake: FakeDiscord, card: FakePost): string =>
-  fake.edits
-    .filter((e) => e.id === card.id)
-    .map((e) => e.content)
-    .join('\n')
-
-async function expectCardEnded(fake: FakeDiscord, card: FakePost, footer: string): Promise<void> {
-  await expect.poll(() => cardEditText(fake, card)).toContain(`-# ${footer}`)
-  expect(fake.edits.filter((e) => e.id === card.id).at(-1)?.buttons ?? []).toEqual([])
-}
-
-function pressCard(fake: FakeDiscord, card: FakePost, label: string): void {
-  fake.press(
-    OWNER,
-    card.buttons!.find((b) => b.label === label)!,
-    card.channelId
-  )
 }
 
 test.describe('connector external-write confirmations (WriteAsks)', () => {
@@ -264,10 +250,10 @@ test.describe('connector external-write confirmations (WriteAsks)', () => {
     }
   })
 
-  test('works across Codex and Antigravity locally and over remote SSH, cancelling automatically when a remote caller disconnects', async ({
+  test('works across Codex and Antigravity locally, and for Claude Code, Codex and Antigravity over remote SSH, each cancelling automatically when its remote caller disconnects', async ({
     env
   }) => {
-    test.setTimeout(360_000)
+    test.setTimeout(480_000)
     seedSettings(env, { hintsOff: true, skipPermissions: true })
     for (const agent of OTHER_AGENTS_ON_THE_MACHINE) agent.install(env)
     trustInAgy(env, env.workspaces.a)
@@ -292,44 +278,62 @@ test.describe('connector external-write confirmations (WriteAsks)', () => {
       }
 
       await addRemoteWorkspace(page, env)
-      await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
-      const remoteTab = await tabIdOf(page, REMOTE_WS_NAME)
-      const remoteRow = wsRows(page, REMOTE_WS_NAME).and(
-        page.locator(`[data-tab-id="${remoteTab}"]`)
-      )
-      await runIn(
-        page,
-        centerTerm(page),
-        '/koloft test-connector send remote@partner.test -- Remote hello'
-      )
-      const remoteDlg = writeDialogs(page).first()
-      await expect(remoteDlg).toBeVisible({ timeout: ASK_APPEARS_MS })
-      await expect(remoteRow).toHaveClass(/\bst-approval\b/)
-      await remoteDlg.getByRole('button', { name: 'Allow' }).click()
-      await expect(writeDialogs(page)).toHaveCount(0)
-      await expect
-        .poll(() => sentRecords(logFile).some((r) => r.target === 'remote@partner.test'))
-        .toBe(true)
+      for (const backend of ['claude', 'codex', 'agy'] as const) {
+        const remoteTab =
+          backend === 'agy'
+            ? await startRemoteAgyBesideALocalOne(page)
+            : await startIn(page, REMOTE_WS_NAME, backend)
+        const remoteRow = wsRows(page, REMOTE_WS_NAME).and(
+          page.locator(`[data-tab-id="${remoteTab}"]`)
+        )
+        const typeInRemoteTab = (line: string): Promise<void> => writeLineTo(page, remoteTab, line)
+        await expect
+          .poll(
+            async () => {
+              if ((await terminalText(page, remoteTab)).includes('koloft exit=0')) return true
+              await typeInRemoteTab('/koloft test-connector read')
+              return false
+            },
+            { timeout: STARTS_AND_ANSWERS_MS, intervals: [A_LOST_LINE_IS_TYPED_AGAIN_AFTER_MS] }
+          )
+          .toBe(true)
 
-      const countBeforeDisconnect = sentRecords(logFile).length
-      const callerChecksBefore = sshCommands(env, 'end').filter((c) =>
-        c.includes('ps -o args=')
-      ).length
-      await runIn(
-        page,
-        centerTerm(page),
-        '/koloft test-connector send dropped@partner.test -- Never send this'
-      )
-      await expect(remoteDlg).toBeVisible({ timeout: ASK_APPEARS_MS })
-      const shim = waitingRemoteShim(env, 'dropped@partner.test')
-      await expect
-        .poll(() => sshCommands(env, 'end').filter((c) => c.includes('ps -o args=')).length)
-        .toBeGreaterThan(callerChecksBefore)
+        await typeInRemoteTab(
+          `/koloft test-connector send remote-${backend}@partner.test -- Remote hello`
+        )
+        const remoteDlg = writeDialogs(page).first()
+        await expect(remoteDlg).toBeVisible({ timeout: ASK_APPEARS_MS })
+        await expect(remoteRow).toHaveClass(/\bst-approval\b/)
+        await remoteDlg.getByRole('button', { name: 'Allow' }).click()
+        await expect(writeDialogs(page)).toHaveCount(0)
+        await expect
+          .poll(() =>
+            sentRecords(logFile).some((r) => r.target === `remote-${backend}@partner.test`)
+          )
+          .toBe(true)
+        await expect
+          .poll(() => terminalText(page, remoteTab))
+          .toContain(`Sent to remote-${backend}@partner.test`)
 
-      stopRemoteShim(env, shim.pid, 'SIGTERM')
-      await expect(writeDialogs(page)).toHaveCount(0, { timeout: ASK_APPEARS_MS })
-      await expect(remoteRow).not.toHaveClass(/\bst-approval\b/)
-      expect(sentRecords(logFile).length).toBe(countBeforeDisconnect)
+        const countBeforeDisconnect = sentRecords(logFile).length
+        const callerChecksBefore = sshCommands(env, 'end').filter((c) =>
+          c.includes('ps -o args=')
+        ).length
+        await typeInRemoteTab(
+          `/koloft test-connector send dropped-${backend}@partner.test -- Never send this`
+        )
+        await expect(remoteDlg).toBeVisible({ timeout: ASK_APPEARS_MS })
+        await expect(remoteRow).toHaveClass(/\bst-approval\b/)
+        const shim = waitingRemoteShim(env, `dropped-${backend}@partner.test`)
+        await expect
+          .poll(() => sshCommands(env, 'end').filter((c) => c.includes('ps -o args=')).length)
+          .toBeGreaterThan(callerChecksBefore)
+
+        stopRemoteShim(env, shim.pid, 'SIGTERM')
+        await expect(writeDialogs(page)).toHaveCount(0, { timeout: ASK_APPEARS_MS })
+        await expect(remoteRow).not.toHaveClass(/\bst-approval\b/)
+        expect(sentRecords(logFile).length).toBe(countBeforeDisconnect)
+      }
     } finally {
       await quitAndClose(app)
     }

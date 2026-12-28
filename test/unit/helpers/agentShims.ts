@@ -68,8 +68,8 @@ export function everyAgentWithItsOwnToolsAndMachinePackage(): AgentsMain {
       oneShotTarget: async () => null,
       catalog: {
         moreSkillFoldersEveryAccountReadsOnThisMac: () => [],
+        moreSkillFoldersInTheHomeOfAMachine: () => [],
         mcpServersOn: async () => [],
-        listedModels: async () => undefined,
         listedModelsOf: async () => undefined,
         oneShot: EVERY_AGENTS_ONE_SHOT[id]
       },

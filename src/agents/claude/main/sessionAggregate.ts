@@ -80,12 +80,18 @@ export interface JsonlTail {
   worktreeState?: WorktreeStateMeta | null
   relocatedCwd?: string
   customTitle?: string
+  lastWrittenUnderAnotherSession?: boolean
 }
+
+// CC§2
+export const CONVERSATION_RECORD = /"userType":"[^"]*","entrypoint":/
 
 // CC§2 CC§4 CC§9
 export function extractJsonlTail(lines: Iterable<string>): JsonlTail {
   const tail: JsonlTail = {}
+  let lastOfTheConversation = ''
   for (const line of lines) {
+    if (CONVERSATION_RECORD.test(line)) lastOfTheConversation = line
     if (
       !line.includes('"worktree-state"') &&
       !line.includes('"relocated"') &&
@@ -106,6 +112,8 @@ export function extractJsonlTail(lines: Iterable<string>): JsonlTail {
       tail.relocatedCwd = obj.relocatedCwd
     }
   }
+  if (parseRecord(lastOfTheConversation)?.nestedSession === true)
+    tail.lastWrittenUnderAnotherSession = true
   return tail
 }
 
@@ -140,7 +148,10 @@ export function extractJsonlMeta(lines: Iterable<string>): Partial<SessionMeta> 
       meta.worktreeState = readWorktreeState(obj)
     }
     // CC§2
-    if (meta.cwd === undefined && typeof obj.cwd === 'string' && obj.cwd) meta.cwd = obj.cwd
+    if (meta.cwd === undefined && typeof obj.cwd === 'string' && obj.cwd) {
+      meta.cwd = obj.cwd
+      if (obj.nestedSession === true) meta.startedByAnotherSession = true
+    }
     if (meta.timestamp === undefined && typeof obj.timestamp === 'string' && obj.timestamp) {
       meta.timestamp = obj.timestamp
     }
@@ -193,6 +204,7 @@ export interface SessionMeta {
   cwd: string
   timestamp: string
   worktreeState?: WorktreeStateMeta
+  startedByAnotherSession?: boolean
 }
 
 export interface AggregateDeps {

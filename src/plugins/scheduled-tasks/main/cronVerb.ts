@@ -19,7 +19,6 @@ import {
   SESSION_BACKENDS
 } from '@shared/sessionBackend'
 import { cronBackend, CRON_PERMISSIONS, NEW_JOB_PERMISSION } from '@shared/cronNames'
-import { effortNotTaken } from '@shared/cronModels'
 import { describeSchedule, DOW, localIso } from '@shared/schedule'
 import {
   histIso,
@@ -237,11 +236,6 @@ export function mergeEdit(job: CronJob, patch: CronPatch): CronSaveInput {
   }
 }
 
-export function effortRefusal(input: CronSaveInput, patch: CronPatch): string | null {
-  const backend = cronBackend(input)
-  return backend ? effortNotTaken(backend, input.model, patch.effort) : null
-}
-
 export function findJob(jobs: CronJob[], ref: string): Parsed<CronJob> {
   if (/^\d+$/.test(ref)) {
     const job = jobs[Number(ref) - 1]
@@ -249,11 +243,24 @@ export function findJob(jobs: CronJob[], ref: string): Parsed<CronJob> {
   }
   const byId = jobs.find((j) => j.id === ref)
   if (byId) return { ok: true, value: byId }
-  const named = jobs.filter((j) => j.name === ref)
+  const named = jobs.filter((j) => j.name === ref && !j.leftTheList)
   if (named.length === 1) return { ok: true, value: named[0] }
   if (named.length > 1)
     return fail(`${named.length} tasks are named "${ref}". Use the number from "koloft cron list".`)
+  const ran = jobs.filter((j) => j.name === ref && j.leftTheList)
+  if (ran.length === 1) return { ok: true, value: ran[0] }
+  if (ran.length > 1)
+    return fail(
+      `${ran.length} one-time tasks named "${ref}" already ran. Use the id of one, newest first: ${ran
+        .map((j) => j.id)
+        .reverse()
+        .join(', ')}.`
+    )
   return fail(`there is no task "${ref}" in this workspace. Run "koloft cron list" to see them.`)
+}
+
+function numberIn(jobs: CronJob[], job: CronJob): number {
+  return jobs.findIndex((j) => j.id === job.id) + 1
 }
 
 function lastText(job: CronJob, live: LiveRun[], now: Date): string {
@@ -268,11 +275,12 @@ function nextText(job: CronJob, live: LiveRun[], now: Date): string {
 }
 
 export function formatList(jobs: CronJob[], live: LiveRun[], now: Date): string {
-  if (jobs.length === 0) return 'This workspace has no scheduled tasks.'
-  return jobs
-    .map((job, i) =>
+  const listed = jobs.filter((j) => !j.leftTheList)
+  if (listed.length === 0) return 'This workspace has no scheduled tasks.'
+  return listed
+    .map((job) =>
       [
-        `${i + 1}. ${job.name}`,
+        `${numberIn(jobs, job)}. ${job.name}`,
         describeSchedule(job.schedule),
         job.enabled ? 'on' : 'off',
         nextText(job, live, now),
@@ -286,12 +294,14 @@ function runLine(when: string, sessionId: string | undefined, words: string): st
   return `    ${when}${sessionId ? ` · session ${agentSessionId(sessionId)}` : ''} · ${words}`
 }
 
+const RUNS_SHOWN = 20
+
 export function formatShow(job: CronJob, number: number, live: LiveRun[], now: Date): string {
   const runs = [
     ...liveRunsOf(live, job.id).map((run) =>
       runLine(localIso(run.dueAt), run.sessionId, liveWords(job, run))
     ),
-    ...job.history.map((h) => runLine(histIso(h), h.sessionId, histText(h)))
+    ...job.history.slice(0, RUNS_SHOWN).map((h) => runLine(histIso(h), h.sessionId, histText(h)))
   ]
   const backend = cronBackend(job)
   return [
@@ -312,7 +322,7 @@ export function formatShow(job: CronJob, number: number, live: LiveRun[], now: D
 }
 
 const RUN_REFUSED: Record<
-  Exclude<CronRunNowResult, { ok: true } | { reason: 'no-account' | 'turned-off' }>['reason'],
+  Exclude<CronRunNowResult, { ok: true } | { why: string }>['reason'],
   string
 > = {
   skipped: 'the last run is still open.',
@@ -335,7 +345,7 @@ export interface CronRunnerApi {
 export interface CronVerbDeps {
   runner(): CronRunnerApi | null
   pinnedWorkspaceOf(tabId: string): string | undefined
-  resolveWorkspace(ref: string): Parsed<string>
+  resolveWorkspace(ref: string): Promise<Parsed<string>>
   toast(text: string): void
   now(): Date
 }
@@ -349,7 +359,7 @@ export function cronVerb(d: CronVerbDeps): AgentVerb {
     const parsed = parseCronArgs(args)
     if (!parsed.ok) return refused(`koloft cron: ${parsed.error}`, EXIT_USAGE)
     const named = parsed.value.workspace
-    const resolved = named === undefined ? undefined : d.resolveWorkspace(named)
+    const resolved = named === undefined ? undefined : await d.resolveWorkspace(named)
     if (resolved && !resolved.ok) return refused(`koloft cron: ${resolved.error}`)
     const workspace = resolved ? resolved.value : d.pinnedWorkspaceOf(caller.tabId)
     if (!workspace) return refused(CRON_NEEDS_A_WORKSPACE)
@@ -358,46 +368,44 @@ export function cronVerb(d: CronVerbDeps): AgentVerb {
     const { sub, ref, patch } = parsed.value
     const jobsHere = (all: CronJob[]): CronJob[] => all.filter((j) => j.workspacePath === workspace)
     const { jobs: allJobs, live } = runner.jobsAndLive()
+    const jobs = jobsHere(allJobs)
     const now = d.now()
     const tell = (did: string, name: string): void =>
       d.toast(`⏰ ${caller.session.title} ${did} scheduled task ${name}`)
     const saved = (result: CronSaveResult, did: string, reply: string): AgentReply => {
       if (!result.ok) return refused(`koloft cron: ${result.errors.join(' ')}`)
       tell(did, result.job.name)
-      const { jobs: jobsNow, live: liveNow } = runner.jobsAndLive()
-      const number = jobsHere(jobsNow).findIndex((j) => j.id === result.job.id) + 1
+      const after = runner.jobsAndLive()
+      const number = numberIn(jobsHere(after.jobs), result.job)
       return answered(
-        `${reply} task ${number}. ${result.job.name} · ${whenLine(result.job, now, liveNow)}`
+        `${reply} task ${number}. ${result.job.name} · ${whenLine(result.job, now, after.live)}`
       )
     }
 
-    const jobs = jobsHere(allJobs)
     if (sub === 'list') return answered(formatList(jobs, live, now))
     if (sub === 'add') {
-      const input = newJobInput(patch, workspace, caller.session.backendId)
-      const refusal = effortRefusal(input, patch)
-      if (refusal) return refused(`koloft cron: ${refusal}`)
-      return saved(runner.save(input), 'added', 'Added')
+      return saved(
+        runner.save(newJobInput(patch, workspace, caller.session.backendId)),
+        'added',
+        'Added'
+      )
     }
 
     const found = findJob(jobs, ref ?? '')
     if (!found.ok) return refused(`koloft cron: ${found.error}`)
     const job = found.value
-    if (sub === 'show') return answered(formatShow(job, jobs.indexOf(job) + 1, live, now))
+    if (sub === 'show') return answered(formatShow(job, numberIn(jobs, job), live, now))
     if (sub === 'edit') {
-      const input = mergeEdit(job, patch)
-      const refusal = effortRefusal(input, patch)
-      if (refusal) return refused(`koloft cron: ${refusal}`)
-      return saved(runner.save(input), 'changed', 'Changed')
+      return saved(runner.save(mergeEdit(job, patch)), 'changed', 'Changed')
     }
     if (sub === 'rm') {
       runner.delete(job.id)
       tell('removed', job.name)
-      return answered(`Removed ${job.name}.`)
+      return answered(`Removed ${job.name} and its history.`)
     }
     if (sub === 'on' && oncePassed(job, now))
       return refused(
-        `koloft cron: ${job.name} runs once and its time has passed. Give it a new time: koloft cron edit ${jobs.indexOf(job) + 1} --once <date>@<time>`
+        `koloft cron: ${job.name} runs once and its time has passed. Give it a new time: koloft cron edit ${numberIn(jobs, job)} --once <date>@<time>`
       )
     if (sub === 'on' && !cronBackend(job))
       return refused(`koloft cron: ${AGENT_NO_LONGER_SUPPORTED_NOTE}`)
@@ -408,10 +416,7 @@ export function cronVerb(d: CronVerbDeps): AgentVerb {
     }
     const result = await runner.runNow(job.id)
     if (result.ok) return answered(`Started ${job.name} in a new session tab.`)
-    const why =
-      result.reason === 'no-account' || result.reason === 'turned-off'
-        ? result.why
-        : RUN_REFUSED[result.reason]
+    const why = 'why' in result ? result.why : RUN_REFUSED[result.reason]
     return refused(`koloft cron: ${job.name} did not start: ${why}`)
   }
 }

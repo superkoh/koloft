@@ -1,5 +1,6 @@
 import type { AccountAddResult, BackendId, SignInFolderKind } from '@shared/types'
 import type { HomeAccountsDeps } from '../../../main/agentServices'
+import { NO_START_PICK, type StartPick } from '@core/agent/agentsMain'
 
 export type { HomeAccountsDeps }
 
@@ -26,15 +27,16 @@ export function terminalPickOf(
 
 export async function answerOfTerminalPick(
   backend: BackendId,
-  pick: () => UtilTerminalPick | undefined
-): Promise<object> {
+  pick: () => UtilTerminalPick | undefined,
+  secretOf: (picked: UtilTerminalPick) => Promise<string | undefined> = async () => undefined
+): Promise<StartPick> {
   let picked: UtilTerminalPick | undefined
   try {
     picked = pick()
   } catch (err) {
     console.error(`[koloft] picking a ${backend} account for a terminal failed:`, err)
   }
-  return picked ?? {}
+  return picked ? { answer: picked, secret: await secretOf(picked) } : NO_START_PICK
 }
 
 export async function addHomeKey(

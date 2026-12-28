@@ -3,8 +3,8 @@ import fs from 'fs'
 import http from 'http'
 import os from 'os'
 import path from 'path'
-import { execFileSync } from 'child_process'
 import { EventEmitter } from 'events'
+import { runWithATimeLimit } from './childWithATimeLimit'
 import {
   AgySessions,
   type AgyHomePick,
@@ -17,6 +17,8 @@ import type { Machine } from '../../../src/main/host/machine'
 import { TAB_TMUX_NAME_SH } from '../../../src/main/remote/launch'
 import { SessionRuntime } from '../../../src/core/agent/sessionRuntime'
 import type { SessionEvent } from '../../../src/shared/sessionEvent'
+import type { ListedModel } from '../../../src/shared/modelNames'
+import { SessionOwnPicks } from '../../../src/main/sessionOwnPicks'
 import { NO_USABLE_ACCOUNT } from '../../../src/shared/accountUsage'
 import { koloftPrompt } from '../../../src/plugins/sessions/api'
 import { keepSkillsIn } from '../../../src/main/agentPlugin'
@@ -25,6 +27,7 @@ import { docsWritingOn } from '../../../src/plugins/docs-writing/api'
 import { ownerTyped, type StepFixture } from './agyStore'
 import { worktreesOfOneAgent } from './worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from './storedSessionsUnwired'
+import { NO_VERSION_LIST } from './noVersionList'
 import { mocks } from './cliRuntimeStandIn'
 
 export const A = '3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d'
@@ -62,8 +65,9 @@ export let home: string
 export let repo: string
 export let gemini: string
 export let sessions: AgySessions
-export let pty: EventEmitter & { write: ReturnType<typeof vi.fn>; type: ReturnType<typeof vi.fn> }
+export let pty: EventEmitter & Record<'write' | 'type' | 'create', ReturnType<typeof vi.fn>>
 export let runtime: SessionRuntime
+export let ownPicks: SessionOwnPicks
 export let created: {
   id: string
   argv: string[]
@@ -75,11 +79,16 @@ export const fake = { letTheTrajectoryGo: (): void => {} } as {
   browserEndpoint: string
   picked: AgyHomePick | undefined
   apiKey: string | undefined
+  listedModels: () => Promise<ListedModel[] | undefined>
   skipPermissions: boolean
   assist: { role: string } | undefined
-  mirrorLookedBefore: number
   apiAnswers: boolean
   trajectory: unknown
+  trajectoriesOf: Record<string, unknown>
+  refusesInteraction: ((stepIndex: number) => string | undefined) | undefined
+  takesInteractionThenLosesItsReply: (() => 'hangs up' | 'never answers') | undefined
+  screenOf: Record<string, string[]>
+  cascadeStatus: string | undefined
   trajectoryHeldUntil: Promise<void> | undefined
   letTheTrajectoryGo: () => void
   interactionHeldUntil: Promise<void> | undefined
@@ -99,8 +108,44 @@ export let machine: {
   attach: boolean
   tmuxThere: string | null
   sh: { script: string; args: string[] }[]
+  mirrorPulledThisRun: boolean
+  mirrorBeforeThisRun: Map<string, number>
 }
 export let mirror: string
+
+export function koloftQuitWithTheMirrorAsItIsNow(): void {
+  for (const name of fs.readdirSync(mirror)) {
+    const file = path.join(mirror, name)
+    machine.mirrorBeforeThisRun.set(file, fs.statSync(file).size)
+  }
+}
+
+export async function koloftRelaunchedWithWhatItRemembered(): Promise<void> {
+  ownPicks.flushSync()
+  await BackgroundFile.whenAllWritten()
+  ownPicks = new SessionOwnPicks(path.join(home, 'session-own-picks.json'))
+}
+
+export async function koloftUpdatedWhileTheTabRanOn(
+  tabId: string,
+  asSaved: (facts: Record<string, unknown>) => Record<string, unknown>
+): Promise<void> {
+  let saved = ''
+  Object.assign(pty, {
+    get: (id: string) => ({ id, proc: { pid: process.pid } }),
+    noteAgentFacts: (_id: string, facts: unknown) => (saved = JSON.stringify(facts))
+  })
+  sessions.noteFactsForTheNextKoloft()
+  sessions['runs'].clear()
+  pty.removeAllListeners()
+  await koloftRelaunchedWithWhatItRemembered()
+  sessions = new AgySessions(path.join(home, 'agy-sessions.json'), sessions['deps'])
+  sessions.takeBack({
+    tabId,
+    facts: asSaved(JSON.parse(saved)),
+    logBytesWhenKoloftLeft: fs.statSync(tabEnv(tabId).KOLOFT_AGY_LOG!).size
+  })
+}
 
 export let server: http.Server
 export let apiCalls: { method: string; body: unknown }[]
@@ -135,10 +180,9 @@ export function hook(tabId: string, event: string, input: Record<string, unknown
   ).koloft
   const [first] = hooks[event]
   const command: string = (first.hooks ?? [first])[0].command
-  return execFileSync('/bin/sh', ['-c', command], {
+  return runWithATimeLimit('/bin/sh', ['-c', command], {
     input: JSON.stringify({ conversationId: A, workspacePaths: [repo], ...input }),
-    env: tabEnv(tabId),
-    encoding: 'utf8'
+    env: tabEnv(tabId)
   })
 }
 
@@ -149,10 +193,9 @@ export function title(tabId: string, input: Record<string, unknown>): void {
   const settings = JSON.parse(
     fs.readFileSync(path.join(fake.picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
   )
-  execFileSync('/bin/sh', ['-c', settings.title.command], {
+  runWithATimeLimit('/bin/sh', ['-c', settings.title.command], {
     input: JSON.stringify({ agent_state: 'idle', ...input }),
-    env: tabEnv(tabId),
-    encoding: 'utf8'
+    env: tabEnv(tabId)
   })
 }
 
@@ -170,11 +213,52 @@ export async function launch(
   return sessions.launch({ kind: 'agy', cwd: repo, ...extra })
 }
 
+// AGY§21
+export const FLASH_HIGH_AS_AGY_REPORTS_IT = {
+  id: 'Gemini 3.8 Flash (High)',
+  display_name: 'Gemini 3.8 Flash (High)',
+  effort: 'high'
+}
+
+// AGY§21
+export function callsAroundTheFlashPriceRise(model?: string): {
+  lastSecondBefore: StepFixture
+  atMidnight: StepFixture
+  oldUsd: number
+  newUsd: number
+} {
+  const localMidnight = new Date(2027, 0, 1).getTime()
+  const callAt = (ms: number): StepFixture => ({
+    type: 'PLANNER_RESPONSE',
+    content: 'Done.',
+    created_at: new Date(ms).toISOString().replace('.000Z', 'Z'),
+    ...(model ? { model } : {}),
+    input_tokens: 1000,
+    output_tokens: 200,
+    cache_read_tokens: 500
+  })
+  return {
+    lastSecondBefore: callAt(localMidnight - 1000),
+    atMidnight: callAt(localMidnight),
+    oldUsd: (1000 * 0.75 + 200 * 3.75 + 500 * 0.075) / 1e6,
+    newUsd: (1000 * 1.5 + 200 * 7.5 + 500 * 0.15) / 1e6
+  }
+}
+
+// AGY§21
+export function namedWithNoVersion(
+  family: string,
+  effort: string
+): { id: string; display_name: string; effort: string } {
+  const label = `Gemini ${family} (${effort[0].toUpperCase()}${effort.slice(1)})`
+  return { id: label, display_name: label, effort }
+}
+
 export async function boundTab(): Promise<string> {
   const { id } = await launch()
   title(id, {
     conversation_id: A,
-    model: { id: 'gemini-3.1-pro-low' },
+    model: FLASH_HIGH_AS_AGY_REPORTS_IT,
     context_window: { used_percentage: 12 }
   })
   say(id, state('idle'))
@@ -248,13 +332,24 @@ export function useAgySessions(): void {
         const method = req.url!.slice(SERVICE.length)
         if (method === 'StreamAgentStateUpdates')
           return fake.streamHandler ? fake.streamHandler(res) : res.end()
-        apiCalls.push({ method, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) })
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+        apiCalls.push({ method, body })
         if (method === 'GetCascadeTrajectory') await fake.trajectoryHeldUntil
-        if (method === 'HandleCascadeUserInteraction') await fake.interactionHeldUntil
+        if (method === 'HandleCascadeUserInteraction') {
+          await fake.interactionHeldUntil
+          const lostAs = fake.takesInteractionThenLosesItsReply?.()
+          if (lostAs) return lostAs === 'hangs up' ? req.socket.destroy() : undefined
+          const refusal = fake.refusesInteraction?.(body.interaction.stepIndex)
+          if (refusal) {
+            res.writeHead(500)
+            return res.end(refusal)
+          }
+        }
+        const trajectory = fake.trajectoriesOf[body.cascadeId] ?? fake.trajectory
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(
           method === 'GetCascadeTrajectory'
-            ? JSON.stringify({ trajectory: fake.trajectory })
+            ? JSON.stringify({ status: fake.cascadeStatus, trajectory })
             : method === 'ListBackgroundTasks'
               ? JSON.stringify(fake.backgroundTasks)
               : '{}'
@@ -295,13 +390,19 @@ export function useAgySessions(): void {
     fake.browserEndpoint = ''
     fake.picked = { account: 'work', home: path.join(home, 'agy-homes', 'work') }
     fake.apiKey = undefined
-    fake.mirrorLookedBefore = 0
+    fake.listedModels = async () => undefined
+    ownPicks = new SessionOwnPicks(path.join(home, 'session-own-picks.json'))
     fake.skipPermissions = false
     fake.assist = undefined
     fake.apiAnswers = false
     fake.trajectoryHeldUntil = undefined
     fake.interactionHeldUntil = undefined
     fake.trajectory = undefined
+    fake.trajectoriesOf = {}
+    fake.refusesInteraction = undefined
+    fake.takesInteractionThenLosesItsReply = undefined
+    fake.screenOf = {}
+    fake.cascadeStatus = undefined
     fake.backgroundTasks = {}
     fake.streamHandler = undefined
     apiCalls = []
@@ -324,7 +425,9 @@ export function useAgySessions(): void {
       alive: new Set(),
       attach: false,
       tmuxThere: null,
-      sh: []
+      sh: [],
+      mirrorPulledThisRun: true,
+      mirrorBeforeThisRun: new Map()
     }
     mirror = path.join(home, 'mirror-hooks')
     fs.mkdirSync(mirror)
@@ -344,10 +447,9 @@ export function useAgySessions(): void {
             env: args.processEnv,
             setForTab: args.envSetForThisTab ?? {}
           })
-          return { id: args.id, startedAt: Date.now() }
+          return { id: args.id, startedAt: Date.now(), proc: { pid: process.pid } }
         }
       ),
-      pidOf: vi.fn(() => process.pid),
       write: vi.fn(),
       type: vi.fn(async () => undefined),
       wakeReady: vi.fn(),
@@ -362,13 +464,15 @@ export function useAgySessions(): void {
       projectInfo: (p) => ({ root: p.startsWith('ssh://') ? REMOTE_WS : repo, treeRoot: p }),
       remoteDirExists: async () => true,
       worktreesOfEveryAgent: worktreesOfOneAgent(() => sessions.store),
-      changed: vi.fn(),
+      changed: vi.fn(() => ownPicks.note(sessions.list().map((s) => ({ ...s, backendId: 'agy' })))),
       pinnedWorkspaces: () => [],
       rereadRows: () => {},
       events: vi.fn((tabId, event) => sessions.observe(tabId, event)),
       error: vi.fn(),
       noAccountMessage: (backend) => NO_USABLE_ACCOUNT[backend],
       koloftPrompt,
+      userData: path.join(home, 'userData'),
+      testedVersions: NO_VERSION_LIST,
       openShimRoot: path.join(home, 'agy-open'),
       scriptsDir: path.join(home, 'scripts'),
       ownersGemini: () => gemini,
@@ -376,9 +480,12 @@ export function useAgySessions(): void {
       docsWritingOn,
       pickHome: () => fake.picked,
       apiKeyOf: async () => fake.apiKey,
+      keptPickOf: (key) => ownPicks.of('agy', key),
+      listedModels: () => fake.listedModels(),
       playwrightBin: tools,
       startToolShim,
-      browserEndpoint: () => fake.browserEndpoint,
+      screenLines: async (tabId) => fake.screenOf[tabId],
+      browserEndpoint: async () => fake.browserEndpoint,
       builtInStatusLine: () => undefined,
       skipPermissions: () => fake.skipPermissions,
       assistOf: () => fake.assist,
@@ -414,9 +521,9 @@ export function useAgySessions(): void {
         alive: () => machine.alive,
         connected: () => machine.connected,
         nextPull: async () => undefined,
-        newInTheMirrorSince: () => fake.mirrorLookedBefore,
-        setupLine: () => undefined,
-        hookSettings: () => undefined
+        sizeInTheMirrorBeforeThisRun: (file) => machine.mirrorBeforeThisRun.get(file) ?? 0,
+        mirrorPulledThisRun: () => machine.mirrorPulledThisRun,
+        setupLine: () => undefined
       }
     }
     sessions = new AgySessions(path.join(home, 'agy-sessions.json'), deps)

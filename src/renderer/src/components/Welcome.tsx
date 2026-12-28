@@ -15,6 +15,7 @@ import {
   BACKEND_PRODUCT,
   SESSION_BACKENDS,
   backendAvailable,
+  normalizeSessionMethods,
   shortProductList
 } from '@shared/sessionBackend'
 import { agentManifest } from '@core/agent/registry'
@@ -178,6 +179,9 @@ export function Welcome({
   const openSignInTab = useStore((s) => s.openSignInTab)
   const signInTabId = useStore((s) => s.signIn?.tabId)
   const activeTabId = useStore((s) => s.activeTabId)
+  const aSessionIsOnScreen = useStore((s) =>
+    s.tabs.some((t) => t.id === s.activeTabId && t.kind !== 'shell')
+  )
   const setWelcomeReplay = useStore((s) => s.setWelcomeReplay)
   const skipPermissions = useStore((s) => s.settings.skipPermissions)
   const methods = useStore((s) => s.settings.sessionMethods)
@@ -199,6 +203,7 @@ export function Welcome({
   const [leaving, setLeaving] = useState(false)
   const started = useRef(false)
   const pinTried = useRef(false)
+  const steppedAsideFor = useRef<string | null>(null)
 
   useEffect(() => {
     ;(document.activeElement as HTMLElement | null)?.blur()
@@ -259,13 +264,21 @@ export function Welcome({
     return () => clearTimeout(t)
   }, [signingFor, waiting, accounts])
 
+  const pickByHand = (b: BackendId): void => {
+    if (leaving) return
+    setAgent(b)
+    update({ sessionMethods: normalizeSessionMethods({ ...methods, defaultBackend: b }) })
+  }
+
+  const end = (): void => {
+    setWelcomeReplay(false)
+    update({ onboardingSeen: true })
+  }
+
   const finish = (): void => {
     if (leaving) return
     setLeaving(true)
-    setTimeout(() => {
-      setWelcomeReplay(false)
-      update({ onboardingSeen: true })
-    }, LEAVE_MS)
+    setTimeout(end, LEAVE_MS)
   }
 
   const run = (l: Launch): void => {
@@ -381,7 +394,13 @@ export function Welcome({
       if (backgroundBusy && pick === signingFor)
         return { label: 'Waiting for your browser…', go: () => undefined, busy: true }
       if (signTabOpen && pick === signingFor)
-        return { label: 'Show the sign-in tab', go: () => setPeek(false) }
+        return {
+          label: 'Show the sign-in tab',
+          go: () => {
+            setPeek(false)
+            useStore.getState().activateTab(signInTabId)
+          }
+        }
       return {
         label: isInstalled(pick)
           ? `Sign in to ${BACKEND_LABEL[pick]}`
@@ -392,6 +411,17 @@ export function Welcome({
     return { label: target ? `Resume “${target.title}”` : 'Start', go: go4 }
   })()
   const steppedAside = !!signInTabId && activeTabId === signInTabId && !peek
+  const leftTheTabForASession =
+    !!signInTabId &&
+    steppedAsideFor.current === signInTabId &&
+    !peek &&
+    !pending &&
+    aSessionIsOnScreen
+
+  useLayoutEffect(() => {
+    if (steppedAside) steppedAsideFor.current = signInTabId
+    else if (leftTheTabForASession) end()
+  })
 
   // PLATFORM§25
   useLayoutEffect(() => {
@@ -560,7 +590,7 @@ export function Welcome({
                   aria-selected={b === pick}
                   className={b === pick ? 'on' : ''}
                   onClick={() => {
-                    setAgent(b)
+                    pickByHand(b)
                     setSignError(null)
                   }}
                 >
@@ -670,12 +700,14 @@ export function Welcome({
                       <div>
                         <b>{butler}</b>
                         {phoneConnected ? (
-                          <p>{`Hi, I’m ${butler}. I’ll ask you here when a session needs you.`}</p>
+                          <p>{`Hi, I’m ${butler}. Tell me what you need here, and I’ll get a session on it.`}</p>
                         ) : (
                           <p>
                             {`Hi, I’m ${butler}. Connect `}
                             {phoneReach.name}
-                            {' any time, and I’ll ask you here when a session needs you.'}
+                            {
+                              ' any time, then tell me what you need here and I’ll get a session on it.'
+                            }
                           </p>
                         )}
                       </div>
@@ -713,15 +745,15 @@ export function Welcome({
                 spellCheck={false}
                 autoFocus
                 onKeyDown={(e) => {
-                  if (e.key !== 'Tab') return
+                  if (e.key !== 'Tab' || e.shiftKey || e.nativeEvent.isComposing) return
                   e.preventDefault()
-                  setAgent(nextAgent(pick, methods))
+                  pickByHand(nextAgent(pick, methods))
                 }}
               />
               <button
                 className="wl-agtag"
                 tabIndex={-1}
-                onClick={() => setAgent(nextAgent(pick, methods))}
+                onClick={() => pickByHand(nextAgent(pick, methods))}
               >
                 <SessionBackendIcon backend={pick} size={12} decorative />
                 {BACKEND_LABEL[pick]}

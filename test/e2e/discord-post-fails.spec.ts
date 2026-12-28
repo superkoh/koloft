@@ -1,4 +1,6 @@
 import type { ElectronApplication, Page } from '@playwright/test'
+import fs from 'fs'
+import path from 'path'
 import { test, expect, launchApp, osOutlets, pendingAttention, quitAndClose } from './helpers/app'
 import { installAgy, installCodex, seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
 import {
@@ -23,19 +25,22 @@ import {
 import { startFakeDiscord, type FakeDiscord, type PostFailure } from './helpers/fakeDiscord'
 import { guestByUrl } from './helpers/browser'
 import { startEchoServer } from './helpers/fixtureServer'
+import { ATTENTION_REASON, type BackendId, type SessionInfo } from '../../src/shared/types'
 
 test.setTimeout(150_000)
 
 const OWNER = { id: '555', username: 'letian' }
 const CHANNEL = '222'
 const CONDUCTOR_STARTS_MS = 60_000
+const A_TURN_OUTLASTING_THE_CASE_MS = 600_000
+const MODEL_CALL_OUTLASTING_THE_CASE_MS = A_TURN_OUTLASTING_THE_CASE_MS
 const SUDO_BOX = '.term-wrap .secret-modal'
 const SECRET_BAR = '[role="alertdialog"][aria-label="Secret ask"]'
 
-function seedBinding(env: E2EEnv): void {
+function seedBinding(env: E2EEnv, butler: BackendId = 'claude'): void {
   seedSettings(env, {
     hintsOff: true,
-    assist: { backend: 'claude' },
+    assist: { backend: butler },
     discord: {
       userId: OWNER.id,
       userName: OWNER.username,
@@ -248,6 +253,147 @@ test.describe('a session’s password ask that cannot reach the owner on Discord
     }
   })
 })
+
+async function butlerRow(page: Page): Promise<SessionInfo> {
+  const all = await page.evaluate(() => window.api.sessions.list())
+  return all.find((s) => s.overseer && s.alive)!
+}
+
+async function doneMarks(page: Page): Promise<string[]> {
+  return (await pendingAttention(page)).filter((m) => m.kind === 'turn-done').map((m) => m.tabId)
+}
+
+async function doneNotices(app: ElectronApplication): Promise<number> {
+  return (await osOutlets(app)).notifications.filter((n) =>
+    n.body.startsWith(ATTENTION_REASON['turn-done'])
+  ).length
+}
+
+async function butlerRepliesTo(fake: FakeDiscord, words: string): Promise<void> {
+  fake.say(OWNER, words)
+  await expect
+    .poll(() => fake.posted.some((p) => p.channelId === CHANNEL && p.content.includes(words)), {
+      timeout: CONDUCTOR_STARTS_MS
+    })
+    .toBe(true)
+}
+
+async function butlersTurnIsMarkedWithANotice(app: ElectronApplication, page: Page): Promise<void> {
+  const { tabId } = await butlerRow(page)
+  await expect.poll(() => doneMarks(page), { timeout: 30_000 }).toEqual([tabId])
+  await expect.poll(() => doneNotices(app)).toBe(1)
+}
+
+for (const { butler, label, how } of [
+  { butler: 'claude', label: 'Claude', how: 'forbidden' },
+  { butler: 'codex', label: 'Codex', how: 'unreachable' }
+] as const)
+  test(`a reply of the ${label} butler’s that Discord does not take (${how}) leaves its finished turn marked at the Mac with a notification; the next turn clears that mark and, its reply taken, leaves none`, async ({
+    env
+  }) => {
+    if (butler === 'codex') installCodex(env)
+    seedBinding(env, butler)
+    const fake = await startFakeDiscord(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await expect.poll(() => fake.identifies).toBe(1)
+      await waitConductorStarted(env, CONDUCTOR_STARTS_MS)
+      await butlerRepliesTo(fake, 'first words')
+      fake.failPostsIn[CHANNEL] = how
+      fake.say(OWNER, 'second words')
+      await postFailed(fake, how)
+      await butlersTurnIsMarkedWithANotice(app, page)
+
+      delete fake.failPostsIn[CHANNEL]
+      await butlerRepliesTo(fake, 'third words')
+      await expect.poll(() => doneMarks(page)).toEqual([])
+      await expect.poll(async () => (await butlerRow(page)).status).toBe('waiting')
+      expect(await doneMarks(page)).toEqual([])
+      expect(await doneNotices(app)).toBe(1)
+    } finally {
+      await quitAndClose(app)
+      await fake.close()
+    }
+  })
+
+const pressEsc = (page: Page, tab: string): Promise<void> =>
+  page.evaluate((id) => window.api.terminal.write(id, '\x1b'), tab)
+
+const SILENT_TURNS: {
+  butler: BackendId
+  label: string
+  ending: string
+  lines: (send: string, answer: string, env: E2EEnv) => string[]
+  end: (page: Page, tab: string) => Promise<void>
+}[] = [
+  {
+    butler: 'claude',
+    label: 'Claude',
+    ending: 'ends without a word',
+    lines: (send) => ['/busy', `/koloft ${send}`],
+    end: (page, tab) => type(page, tab, 'end the turn without a word')
+  },
+  {
+    butler: 'codex',
+    label: 'Codex',
+    ending: 'is stopped with Esc before it says a word',
+    lines: (send, answer) => [`/sh koloft ${send}; while [ -e "${answer}" ]; do sleep 0.2; done`],
+    end: pressEsc
+  },
+  {
+    butler: 'agy',
+    label: 'Antigravity',
+    ending: 'is stopped with Esc before it says a word, its end never reported',
+    lines: (send, _answer, env) => [
+      `/bash echo ${MODEL_CALL_OUTLASTING_THE_CASE_MS} > "${path.join(env.home, 'fake-agy-delay')}"; koloft ${send}`
+    ],
+    end: pressEsc
+  }
+]
+
+for (const { butler, label, ending, lines, end } of SILENT_TURNS)
+  test(`a digest the ${label} butler sends itself with koloft discord send that Discord refuses, in a turn that then ${ending}, leaves that turn marked at the Mac with a notification, and the command gives the butler the error`, async ({
+    env
+  }) => {
+    if (butler === 'codex') installCodex(env)
+    if (butler === 'agy') installAgy(env)
+    seedBinding(env, butler)
+    const fake = await startFakeDiscord(env)
+    const app = await launchApp(env)
+    const answer = path.join(env.home, 'send-answer.txt')
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await expect.poll(() => fake.identifies).toBe(1)
+      if (butler !== 'agy') await waitConductorStarted(env, CONDUCTOR_STARTS_MS)
+      await butlerRepliesTo(fake, 'first words')
+      const { tabId } = await butlerRow(page)
+      fs.writeFileSync(
+        path.join(env.home, 'fake-claude-busy-ms'),
+        String(A_TURN_OUTLASTING_THE_CASE_MS)
+      )
+      fake.failPostsIn[CHANNEL] = 'forbidden'
+      const send = `discord send -- the morning digest > "${answer}" 2>&1`
+      for (const line of lines(send, answer, env)) await type(page, tabId, line)
+      await expect
+        .poll(() => (fs.existsSync(answer) ? fs.readFileSync(answer, 'utf8') : ''), {
+          timeout: 30_000
+        })
+        .toContain('Discord answered 403')
+      await expect.poll(async () => (await butlerRow(page)).status).toBe('working')
+      expect(await doneMarks(page)).toEqual([])
+
+      await end(page, tabId)
+      await butlersTurnIsMarkedWithANotice(app, page)
+      expect(fake.failedPosts).toEqual([{ channelId: CHANNEL, how: 'forbidden' }])
+    } finally {
+      fs.rmSync(answer, { force: true })
+      await quitAndClose(app)
+      await fake.close()
+    }
+  })
 
 test('a question card of the butler’s that Discord refuses still leaves its question marked at the Mac', async ({
   env

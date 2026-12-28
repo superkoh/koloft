@@ -282,6 +282,24 @@ export function foldersToRelist(open: Iterable<string>, changes: DirChanges | un
   return folders.filter((d) => lists.has(d) || changes.replacedTrees.some((t) => inRoot(d, t)))
 }
 
+export const ROWS_WORTH_DRAWING_ONLY_ON_SCREEN = 200
+
+const ROWS_DRAWN_PAST_EACH_EDGE_OF_A_HIDDEN_VIEW = 20
+
+export function rowsOnScreen(o: {
+  runTop: number
+  rowPx: number
+  count: number
+  scrollTop: number
+  viewPx: number
+}): { start: number; end: number } {
+  const margin = Math.max(o.viewPx, ROWS_DRAWN_PAST_EACH_EDGE_OF_A_HIDDEN_VIEW * o.rowPx)
+  const clamp = (n: number, lo: number): number => Math.min(Math.max(n, lo), o.count)
+  const start = clamp(Math.floor((o.scrollTop - margin - o.runTop) / o.rowPx), 0)
+  const end = clamp(Math.ceil((o.scrollTop + o.viewPx + margin - o.runTop) / o.rowPx), start)
+  return { start, end }
+}
+
 export function initialExpansion(saved: readonly string[] | null, root: string): Set<string> {
   const exp = new Set(saved && saved.length ? saved : [root])
   exp.add(root)

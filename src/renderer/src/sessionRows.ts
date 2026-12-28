@@ -14,6 +14,7 @@ import {
   attentionReason,
   isPlaceholderSessionTitle,
   isUnseenNews,
+  MODEL_AT_CAPACITY,
   PLAN_READY,
   sessionsAskingTheOwner
 } from '@shared/types'
@@ -188,10 +189,11 @@ export function rowStateClass(
 
 export function rowActivityLine(
   shownCls: string,
-  session?: Pick<SessionInfo, 'lastAction' | 'asking'>
+  session?: Pick<SessionInfo, 'lastAction' | 'asking' | 'modelBusy'>
 ): string | undefined {
   if (!session || !shownCls.startsWith('st-') || shownCls === 'st-pending') return undefined
   if (shownCls === 'st-approval' && session.asking) return session.asking
+  if (shownCls === 'st-working' && session.modelBusy) return MODEL_AT_CAPACITY
   const did = session.lastAction
   if (!did || shownCls === 'st-working' || did === PLAN_READY) return did
   return `Last: ${did}`
@@ -299,15 +301,6 @@ export function liveTabOf(
 
 export function shownTitle(rowTitle: string, liveTitle: string | undefined): string {
   return liveTitle && !isPlaceholderSessionTitle(liveTitle) ? liveTitle : rowTitle
-}
-
-export function workspaceName(ws: WorkspaceRows['workspace']): string {
-  return basename(ws.remote?.path ?? ws.path)
-}
-
-export function workspacePlace(ws: WorkspaceRows['workspace']): string {
-  const name = workspaceName(ws)
-  return ws.remote ? `${ws.remote.host}:${name}` : name
 }
 
 export function isOrphanRow(

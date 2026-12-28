@@ -71,10 +71,9 @@ export function terminals(prefix: string) {
     }) => {
       const id = args.id ?? `${prefix}-${++made}`
       envOf.set(id, { ...args.processEnv, ...args.envSetForThisTab })
-      return { id, startedAt: Date.now() }
+      return { id, startedAt: Date.now(), proc: { pid: process.pid } }
     },
     get: () => undefined,
-    pidOf: () => process.pid,
     write: () => {},
     type: async () => true,
     wakeReady: () => {},
@@ -249,6 +248,7 @@ export async function theSessionsOfTheApp() {
     projectsRoot: path.join(world.home, '.claude', 'projects'),
     remoteProjectsRoot: (host) => path.join(world.home, 'mirror', host),
     pinnedPaths: () => manager!.pinnedPathList(),
+    listedPaths: () => manager!.listedPathList(),
     remoteTargets: () => manager!.remoteTargets(),
     kept: { list: () => [], add: () => {}, remove: () => {}, keepOnly: () => {} },
     rereadRows: () => manager!.refresh(),

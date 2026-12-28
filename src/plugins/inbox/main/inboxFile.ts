@@ -17,6 +17,7 @@ import {
   type SettledRecord
 } from '@shared/inbox'
 import { BackgroundFile } from '../../../main/backgroundFile'
+import { cleanModelSetting } from '@shared/pickAgain'
 
 export const INBOX_FILE_VERSION = 2
 
@@ -82,6 +83,15 @@ function cleanLinks(raw: unknown): InboxLink[] {
         to: { type: 'settings', pane: to.pane },
         ...(l.auto ? { auto: true } : {})
       })
+    else if (to.type === 'model-setting') {
+      const setting = cleanModelSetting(to.setting)
+      if (setting)
+        out.push({
+          label: l.label,
+          to: { type: 'model-setting', setting },
+          ...(l.auto ? { auto: true } : {})
+        })
+    }
   }
   return out.slice(0, INBOX_LIMIT.links)
 }

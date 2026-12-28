@@ -32,7 +32,8 @@ import {
   openBrowser,
   openTabs,
   openViaAgent,
-  changesButton,
+  pinnedTab,
+  popupPages,
   readExternalOpens,
   readOpenCalls,
   typeInAddressBar,
@@ -41,7 +42,6 @@ import {
 import {
   WORKBENCH,
   openInBrowse,
-  shownCategory,
   wbFrozenTabs,
   wbTabByTitle,
   wbTabTitles,
@@ -55,6 +55,7 @@ import {
 } from './helpers/fixtureServer'
 
 test.describe('Workbench browser cases between the other browser specs: agent opens, keys, session tab sets, dedup and caps, devtools, crash, dialogs, clear-data, and the zero-external-open flow', () => {
+  const PINNED_FILES_TAB_LABEL = 'Files'
   const PER_SESSION_TAB_CAP = 8
   const FLOOD_OPENS = 12
   const UNIQUELY_TITLED_HISTORY_FRAGMENT = 'storag'
@@ -193,24 +194,23 @@ test.describe('Workbench browser cases between the other browser specs: agent op
       await showWorkbench(page)
       await openLoadedTab(page, server, 'X')
       await openLoadedTab(page, server, 'Y')
-      await expect.poll(() => wbTabTitles(page)).toEqual(['X', 'Y'])
+      await expect.poll(() => wbTabTitles(page)).toEqual([PINNED_FILES_TAB_LABEL, 'X', 'Y'])
 
       await rowB.click()
       await expect(rowB).toHaveClass(/\bactive\b/, { timeout: 20_000 })
       await showWorkbench(page)
-      await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('changes')
       await openLoadedTab(page, server, 'Z')
-      await expect.poll(() => wbTabTitles(page)).toEqual(['Z'])
+      await expect.poll(() => wbTabTitles(page)).toEqual([PINNED_FILES_TAB_LABEL, 'Z'])
 
       await rowA.click()
       await expect(rowA).toHaveClass(/\bactive\b/, { timeout: 20_000 })
       await showWorkbench(page)
-      await expect.poll(() => wbTabTitles(page)).toEqual(['X', 'Y'])
+      await expect.poll(() => wbTabTitles(page)).toEqual([PINNED_FILES_TAB_LABEL, 'X', 'Y'])
 
       await rowB.click()
       await expect(rowB).toHaveClass(/\bactive\b/, { timeout: 20_000 })
       await showWorkbench(page)
-      await expect.poll(() => wbTabTitles(page)).toEqual(['Z'])
+      await expect.poll(() => wbTabTitles(page)).toEqual([PINNED_FILES_TAB_LABEL, 'Z'])
     } finally {
       await server.close()
     }
@@ -251,7 +251,6 @@ test.describe('Workbench browser cases between the other browser specs: agent op
       await rowB.click()
       await expect(rowB).toHaveClass(/\bactive\b/, { timeout: 20_000 })
       await showWorkbench(page)
-      await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('changes')
       await openLoadedTab(page, server, 'Zebra-b')
       await newWebTab(page)
       await typeInAddressBar(page, 'zebra', { submit: false })
@@ -401,7 +400,7 @@ test.describe('Workbench browser cases between the other browser specs: agent op
     }
   })
 
-  test('BB-C03: dedup ignores #hash but the per-session cap still blocks #1..#N tab-flooding', async ({
+  test('BB-C03: dedup ignores #hash but the per-session cap still blocks #1..#N tab-flooding, and the page that opened them all keeps its tab', async ({
     app,
     page,
     env
@@ -423,22 +422,22 @@ test.describe('Workbench browser cases between the other browser specs: agent op
       const flood = server.page(
         '/flood',
         '<!doctype html><html><head><meta charset="utf-8"><title>Flood</title></head><body>' +
-          '<button id="go">go</button><div id="fired"></div><script>' +
+          '<button id="go">go</button><script>' +
           'document.getElementById("go").addEventListener("click", function () {' +
-          '  var n = 0;' +
           '  for (var i = 1; i <= ' +
           FLOOD_OPENS +
-          '; i++) { window.open("/p#" + i, "_blank"); n++ }' +
-          '  document.getElementById("fired").textContent = String(n)' +
+          '; i++) { window.open("/p#" + i, "_blank") }' +
           '})</script></body></html>'
       )
       await openTabOn(page, flood)
       const guest = await guestByUrl(app, '/flood')
       await guest.locator('#go').click()
 
-      await expect(guest.locator('#fired')).toHaveText(String(FLOOD_OPENS), { timeout: 30_000 })
+      await expect(openTabs(page)).toHaveCount(PER_SESSION_TAB_CAP, { timeout: 30_000 })
       await page.waitForTimeout(5000)
-      expect(await openTabs(page).count()).toBeLessThanOrEqual(PER_SESSION_TAB_CAP)
+      await expect(openTabs(page)).toHaveCount(PER_SESSION_TAB_CAP)
+      expect((await popupPages(app)).length).toBeLessThanOrEqual(await openTabs(page).count())
+      await expect(openTabs(page).filter({ hasText: 'Flood' })).toHaveCount(1)
     } finally {
       await server.close()
     }
@@ -467,7 +466,6 @@ test.describe('Workbench browser cases between the other browser specs: agent op
       await rowB.click()
       await expect(rowB).toHaveClass(/\bactive\b/, { timeout: 20_000 })
       await showWorkbench(page)
-      await expect.poll(() => shownCategory(page), { timeout: 20_000 }).toBe('changes')
       await openLoadedTab(page, server, 'T2')
       const liveGuests = async (): Promise<number> =>
         (await guestContents(app)).filter((g) => g.url.startsWith(server.origin)).length
@@ -592,7 +590,7 @@ test.describe('Workbench browser cases between the other browser specs: agent op
     }
   })
 
-  test('BB-C24: `target=_blank` never opens a system browser window', async ({
+  test('BB-C24: a `target=_blank` link opens as an ordinary web tab, asks the server for its page once, and never opens a system browser window', async ({
     app,
     page,
     env
@@ -611,8 +609,10 @@ test.describe('Workbench browser cases between the other browser specs: agent op
       await opener.locator('#link').click()
 
       await expect(openTabs(page)).toHaveCount(2, { timeout: 30_000 })
-      await guestByUrl(app, `:${server.port}/b`)
-      await expect.poll(() => server.count('/b'), { timeout: 30_000 }).toBeGreaterThan(0)
+      const opened = await guestByUrl(app, `:${server.port}/b`)
+      await expect(opened.locator('#page-b')).toBeVisible({ timeout: 30_000 })
+      expect(server.count('/b')).toBe(1)
+      expect(await popupPages(app)).toEqual([])
       expect((await windowStates(app)).length).toBe(windowsBefore)
       expect(readOpenCalls(env)).toEqual(openCallsBefore)
       expect(readExternalOpens(env)).toEqual(externalBefore)
@@ -789,9 +789,9 @@ test.describe('Workbench browser cases between the other browser specs: agent op
       await expect(modal).toBeVisible({ timeout: 30_000 })
       expect(await focusOwner(page)).toBe('tui')
       await page.keyboard.press('Escape')
-      await changesButton(page).click()
+      await page.locator(WORKBENCH.tabFiles).click()
       await expect(modal).toHaveCount(0)
-      await page.locator(BROWSER.railWeb).click()
+      await openTabs(page).first().click()
       await acceptModal(page)
       await expect(guest.locator('#result')).toHaveText('confirm:true', { timeout: 20_000 })
 

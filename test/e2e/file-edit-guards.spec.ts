@@ -1,4 +1,5 @@
 import fs from 'fs'
+import path from 'path'
 import { test, expect, osOutlets, pendingAttention } from './helpers/app'
 import type { Locator, Page } from '@playwright/test'
 import {
@@ -634,22 +635,26 @@ test.describe('File edit · unsaved work is never lost, and the ✎ that stays o
     await closeDiscardingEdits(app)
   })
 
-  test('BB-C26: quitting with unsaved work asks, Cancel keeps the app open, asking again asks again, Discard lets it go', async ({
+  test('BB-C26: quitting with unsaved work asks, even as the Mac shuts down, Cancel keeps the app open, asking again asks again, Discard asks next about a session at work, where Cancel leaves the unsaved text there and only quitting lets it go', async ({
     app,
     page,
     env
   }) => {
     test.slow()
     test.setTimeout(300_000)
+    fs.writeFileSync(path.join(env.home, 'fake-claude-busy-ms'), '1000000')
     const fx = setupChangeFixture(env.workspaces.a)
     const ed = seedEditFixture(env.workspaces.a)
     await startSessionIn(page, 'ws-a')
     await expect(workbenchPanel(page)).toBeVisible({ timeout: 25_000 })
 
-    await dirtyEditor(page, fx.root, ed)
+    const itsText = await dirtyEditor(page, fx.root, ed)
 
-    // PLATFORM§5
-    await app.evaluate(({ app: electronApp }) => electronApp.quit())
+    // PLATFORM§5 PLATFORM§96
+    await app.evaluate(({ app: electronApp, powerMonitor }) => {
+      powerMonitor.emit('shutdown')
+      electronApp.quit()
+    })
     await expect(modal(page)).toBeVisible({ timeout: 20_000 })
     await expect(modal(page)).toContainText('config/app.json')
 
@@ -658,11 +663,24 @@ test.describe('File edit · unsaved work is never lost, and the ✎ that stays o
     expect(await page.evaluate(() => 6 * 7)).toBe(42)
     await expect(page.locator(EDIT.tabDirty)).toHaveCount(1)
 
-    const exited = app.waitForEvent('close', { timeout: 60_000 })
-    await app.evaluate(({ app: electronApp }) => electronApp.quit())
-    await expect(modal(page)).toBeVisible({ timeout: 20_000 })
-    await modal(page).getByRole('button', { name: 'Discard' }).click()
+    const session = page.locator('.ws .ws-tab.active')
+    const tabId = (await session.getAttribute('data-tab-id'))!
+    await page.evaluate((id) => window.api.terminal.write(id, '/busy\r'), tabId)
+    await expect(session).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+    const aboutTheSession = page.locator('.modal', { hasText: 'Quit Koloft?' })
+    const quitsDiscardingThen = async (button: string): Promise<void> => {
+      await app.evaluate(({ app: electronApp }) => void setImmediate(() => electronApp.quit()))
+      await expect(modal(page)).toBeVisible({ timeout: 20_000 })
+      await modal(page).getByRole('button', { name: 'Discard' }).click()
+      await aboutTheSession.getByRole('button', { name: button }).click()
+    }
+    await quitsDiscardingThen('Cancel')
+    await expect(aboutTheSession).toHaveCount(0)
+    await expect(page.locator(EDIT.tabDirty)).toHaveCount(1)
+    expect(await editText(page)).toBe(itsText)
 
+    const exited = app.waitForEvent('close', { timeout: 60_000 })
+    await quitsDiscardingThen('Stop all & quit')
     await exited
     expect(fs.readFileSync(ed.config, 'utf8')).toBe(ed.configBody)
   })

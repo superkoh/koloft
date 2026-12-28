@@ -1,20 +1,9 @@
 import { useState, type JSX } from 'react'
 import { CRON_EFFORTS, type BackendId, type CronEffort, type OwnPick } from '@shared/types'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
-import { modelLabel, pickedModelLabel, pickedModelName } from '@shared/modelNames'
+import { effortLabel } from '@shared/efforts'
+import { modelLabel, pickedModelLabel, pickedModelName, withoutItsEffort } from '@shared/modelNames'
 import type { PickerModels } from '../useModelChoices'
-
-const EFFORT_LABEL: Record<CronEffort, string> = {
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  xhigh: 'Extra high',
-  max: 'Max'
-}
-
-export function effortLabel(effort: CronEffort): string {
-  return EFFORT_LABEL[effort]
-}
 
 export const ownModelHint = (label: string): string =>
   `Default = the model ${label} itself starts on.`
@@ -46,6 +35,16 @@ export function useFieldFocus(): {
   }
 }
 
+export function modelNoAccountHas(
+  choices: PickerModels,
+  model: string | undefined
+): string | undefined {
+  const short = model && pickedModelName(choices.backend, withoutItsEffort(model))
+  return short && choices.everyAccountListed && !choices.models.some((m) => m.id === short)
+    ? short
+    : undefined
+}
+
 export function ModelAndThinking(p: {
   choices: PickerModels
   model: string
@@ -58,8 +57,14 @@ export function ModelAndThinking(p: {
   onEffort(effort: CronEffort | ''): void
   effortHint: string
 }): JSX.Element {
-  const picked = p.model && pickedModelName(p.choices.backend, p.model)
+  const backend = p.choices.backend
+  const picked = p.model && pickedModelName(backend, p.model)
   const offered = p.choices.models.map((m) => ({ value: m.id, label: m.label }))
+  const gone = modelNoAccountHas(p.choices, p.model)
+  const goneChip = gone && (picked || '')
+  const goneLine =
+    gone &&
+    `No ${BACKEND_LABEL[backend]} account has ${modelLabel(gone)}. Pick another, or ${p.unsetModel}.`
   const modelChips = [
     { value: '', label: p.unsetModel },
     ...offered,
@@ -71,7 +76,7 @@ export function ModelAndThinking(p: {
     { value: '', label: p.unsetEffort },
     ...CRON_EFFORTS.filter((e) => p.efforts.includes(e)).map((e) => ({
       value: e,
-      label: EFFORT_LABEL[e]
+      label: effortLabel(e)
     }))
   ]
   return (
@@ -82,13 +87,16 @@ export function ModelAndThinking(p: {
           {modelChips.map((c) => (
             <button
               key={c.value}
-              className={'chip' + (picked === c.value ? ' on' : '')}
+              className={
+                'chip' + (picked === c.value ? ' on' : '') + (goneChip === c.value ? ' gone' : '')
+              }
               onClick={() => p.onModel(c.value)}
             >
               {c.label}
             </button>
           ))}
         </div>
+        {goneLine && <p className="field-hint bad">{goneLine}</p>}
         {p.choices.note && <p className="field-hint">{p.choices.note}</p>}
         {p.modelHint && <p className="field-hint">{p.modelHint}</p>}
       </div>

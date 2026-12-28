@@ -3,7 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import type { Settings } from '@shared/types'
 import { DEFAULT_SETTINGS, sanitizeLoadedSettings } from '@shared/settingsOps'
-import { assistOnMethodsThatAreOn, sanitizeAssist } from '@shared/assistPicks'
+import { sanitizeAssist } from '@shared/assistPicks'
 import { normalizeSessionMethods } from '@shared/sessionBackend'
 import { knowSwitchesIn } from '@shared/pluginSwitches'
 import { BackgroundFile } from './backgroundFile'
@@ -52,7 +52,7 @@ export function rereadSettingsOnNextLoad(): void {
 export function saveSettings(patch: Partial<Settings>): Settings {
   const merged: Settings = { ...loadSettings(), ...patch }
   merged.sessionMethods = normalizeSessionMethods(merged.sessionMethods)
-  merged.assist = assistOnMethodsThatAreOn(sanitizeAssist(merged.assist), merged.sessionMethods)
+  merged.assist = sanitizeAssist(merged.assist)
   const text = JSON.stringify(merged, null, 2)
   settingsOnDisk.write(text)
   keep(sanitizeLoadedSettings(JSON.parse(text)))

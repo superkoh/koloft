@@ -17,6 +17,7 @@ import {
   runIn,
   sendShortcut,
   startSessionIn,
+  switchToRow,
   waitBooted,
   waitForCalls,
   wsRows
@@ -31,15 +32,20 @@ import {
   browserSurface,
   clickTerminalLink,
   downloadedFiles,
+  expectPopupFillsItsTab,
   globeHasUnread,
   globeIcon,
   guestByUrl,
   guestContents,
+  mouseAwayFromHoverTips,
   newWebTab,
   openBrowser,
   openTabs,
   openViaAgent,
+  popupDrawnAt,
+  popupPages,
   readOpenCalls,
+  tabByTitle,
   typeInAddressBar,
   windowStates
 } from './helpers/browser'
@@ -48,10 +54,10 @@ import {
   artifactBody,
   openInBrowse,
   persistedTabsOnDisk,
-  railButton,
   showBrowse,
   waitPanelAttached,
   wbActiveTab,
+  wbTabs,
   wbUnreadTabs
 } from './helpers/workbench'
 import { hostResolverSwitch, startEchoServer } from './helpers/fixtureServer'
@@ -188,11 +194,11 @@ test.describe('URL routing and the open shim: where a target lands (a web tab, t
 
     await expect.poll(() => activeKind(page), { timeout: 20_000 }).toBe('files')
     await expect(page.locator(WORKBENCH.readingTitle)).toHaveText('README.md', { timeout: 30_000 })
+    expect(await openTabs(page).count()).toBe(tabsBefore)
     expect(await globeHasUnread(page)).toBe(false)
 
-    await railButton(page, 'web').click()
+    await wbTabs(page).nth(1).click()
     await expect.poll(() => activeKind(page), { timeout: 20_000 }).toBe('web')
-    expect(await openTabs(page).count()).toBe(tabsBefore)
     await openSessionTerminal(app, page)
     // PLATFORM§2
     await runIn(
@@ -460,7 +466,11 @@ test.describe('URL routing and the open shim: where a target lands (a web tab, t
       await expect(wsRows(page, 'ws-b').first()).toHaveClass(/\bactive\b/)
 
       const popup = server.page('/popped', '<title>Popped</title>p')
-      await guest.evaluate((u) => void window.open(u), popup)
+      const seenClosed = (): Promise<boolean> =>
+        guest.evaluate(() => (window as unknown as { popped: Window }).popped.closed)
+      await guest.evaluate((u) => {
+        ;(window as unknown as { popped: Window | null }).popped = window.open(u)
+      }, popup)
 
       await expect
         .poll(() => persistedTabsOnDisk(env, sessionA).map((t) => t.url), { timeout: 30_000 })
@@ -468,6 +478,13 @@ test.describe('URL routing and the open shim: where a target lands (a web tab, t
       await expect(wsRows(page, 'ws-b').first()).toHaveClass(/\bactive\b/)
       await openBrowser(page)
       await expect(openTabs(page)).toHaveCount(0)
+      await mouseAwayFromHoverTips(page)
+      expect(await popupDrawnAt(app, 'Popped')).toBeNull()
+      expect(await seenClosed()).toBe(false)
+
+      await switchToRow(page, wsRows(page, 'ws-a').first())
+      await tabByTitle(page, 'Popped').click()
+      await expectPopupFillsItsTab(app, page, 'Popped')
     } finally {
       await server.close()
     }
@@ -658,7 +675,7 @@ test.describe('URL routing and the open shim: where a target lands (a web tab, t
     }
   })
 
-  test('BB-C30: `data:` is allowed only from a user source, not from the address bar or agent', async ({
+  test('BB-C30: `data:` is allowed only from a user source, a page’s own `window.open` included, which shows it in an ordinary web tab, not from the address bar or agent', async ({
     app,
     page,
     env
@@ -684,6 +701,19 @@ test.describe('URL routing and the open shim: where a target lands (a web tab, t
       await typeInAddressBar(page, 'data:text/html,koloft-e2e-data-addr')
       await page.waitForTimeout(NO_ROUTE_SETTLE_MS)
       expect((await guestUrls(app)).filter((u) => u.includes('koloft-e2e-data-addr'))).toEqual([])
+
+      const opensData = server.page(
+        '/opens-data',
+        `<button onclick="window.open('data:text/html,%3Ctitle%3Edata-popup%3C/title%3Eshown')">open</button>`
+      )
+      await typeInAddressBar(page, opensData)
+      const tabsBefore = await openTabs(page).count()
+      await (await guestByUrl(app, '/opens-data')).click('button')
+      await expect(tabByTitle(page, 'data-popup')).toHaveCount(1, { timeout: 30_000 })
+      await expect(openTabs(page)).toHaveCount(tabsBefore + 1)
+      const shown = await guestByUrl(app, 'data-popup')
+      await expect(shown.locator('body')).toHaveText('shown')
+      expect(await popupPages(app)).toEqual([])
     } finally {
       await server.close()
     }
@@ -730,19 +760,23 @@ test.describe('URL routing and the open shim: where a target lands (a web tab, t
     }
   })
 
-  test('BB-C29: `about:blank` is a legal new-tab initial state', async ({ app, page, env }) => {
+  test('BB-C29: a new blank web tab opens cleanly and has no webview before an address is typed', async ({
+    app,
+    page
+  }) => {
     test.setTimeout(180_000)
     await browserSession(page)
 
     await newWebTab(page)
     await expect(openTabs(page)).toHaveCount(1, { timeout: 30_000 })
+    await page.waitForTimeout(NO_ROUTE_SETTLE_MS)
 
     expect(await page.locator(BROWSER.errorPage).count()).toBe(0)
     await expect(addressField(page)).toBeVisible()
-    for (const u of await guestUrls(app)) expect(['', 'about:blank']).toContain(u)
+    expect(await guestUrls(app)).toEqual([])
   })
 
-  test('BB-C25: a guest `window.close()` closes only its own tab, never the host window (its second tab comes from View ▸ New Tab, the one witness that menu tab commands reach the panel)', async ({
+  test('BB-C25: a guest `window.close()` closes only its own tab, never the host window (its second tab comes from View ▸ New Browser Tab, the one witness that menu tab commands reach the panel)', async ({
     app,
     page,
     env

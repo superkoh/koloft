@@ -311,6 +311,38 @@ describe('ConnectorAccountStore', () => {
     expect(store.allBindings()).toEqual({ '/ws/a': { 'mail-svc': 'a1' } })
   })
 
+  it('a file of an older Koloft, with the Inbox settings each account had then, keeps its accounts and workspaces', () => {
+    const file = path.join(tmpDir, 'connectors.json')
+    const account = (id: string): Record<string, unknown> => ({
+      id,
+      connectorId: 'mail-svc',
+      identityKey: `${id}@example.test`,
+      label: id,
+      isDefault: id === 'a1',
+      status: 'ok',
+      offline: false,
+      authEpoch: 3,
+      createdAt: 1,
+      updatedAt: 2
+    })
+    const bindings = { '/ws/a': { 'mail-svc': 'a2' } }
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        accounts: [
+          { ...account('a1'), inbox: { on: true, wish: 'Only mail from Ann' } },
+          account('a2')
+        ],
+        bindings,
+        inboxEveryMin: { 'mail-svc': 15 }
+      })
+    )
+    const store = new ConnectorAccountStore({ file: () => file, normalizeWorkspace: (w) => w })
+    expect(store.listAccounts()).toMatchObject([account('a1'), account('a2')])
+    expect(store.allBindings()).toEqual(bindings)
+  })
+
   it('inherits bindings for local/remote worktrees, handles symlinks and deleted paths, and cleans up on workspace removal', () => {
     const file = path.join(tmpDir, 'connectors.json')
     const mainRepo = path.join(tmpDir, 'repo')
@@ -612,10 +644,10 @@ describe('ConnectorCommandRouter', () => {
     let confirmDecision: 'approved' | 'declined' = 'declined'
     let duringConfirmWait: (() => Promise<void> | void) | undefined
     const confirmSpy = vi.fn(
-      async (_req: ExternalWriteRequest, execute: () => Promise<ConnectorRunResult>) => {
+      async (_req: ExternalWriteRequest, execute?: () => Promise<ConnectorRunResult>) => {
         if (duringConfirmWait) await duringConfirmWait()
         if (confirmDecision !== 'approved') return { decision: confirmDecision } as const
-        return { decision: 'approved' as const, result: await execute() }
+        return { decision: 'approved' as const, result: await execute!() }
       }
     )
 

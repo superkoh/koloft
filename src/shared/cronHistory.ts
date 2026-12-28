@@ -6,6 +6,13 @@ export function oncePassed(job: CronJob, now: Date): boolean {
   return job.schedule.kind === 'once' && onceAt(job.schedule).getTime() <= now.getTime()
 }
 
+export function ranOnceItWasDue(
+  { schedule }: Pick<CronJob, 'schedule'>,
+  run: Pick<HistoryLine, 'dueAt' | 'sessionId'>
+): boolean {
+  return schedule.kind === 'once' && !!run.sessionId && run.dueAt >= onceAt(schedule).getTime()
+}
+
 export function afterDueAt(job: CronJob, s: Parameters<typeof stepMs>[0]): number {
   return (job.waitFrom ?? job.createdAt) + stepMs(s)
 }
@@ -36,11 +43,13 @@ export function histText(h: HistoryLine): string {
 
 function histBase(h: HistoryLine): string {
   if (h.state === 'closed') return 'Closed by you'
+  if (h.state === 'slept') return 'Done — went to sleep'
+  if (h.state === 'slept-unfinished') return 'Went to sleep'
   if (h.state === 'quit') return 'Agent quit'
   if (h.state === 'finished') return 'Done — closed itself'
   if (h.state === 'ended') return 'Ended — Koloft quit'
-  if (h.state === 'failed') return 'Could not start'
   const n = h.count ?? 1
+  if (h.state === 'failed') return n > 1 ? `Could not start ${n} times` : 'Could not start'
   if (h.state === 'missed') {
     return n > 1
       ? `Missed ${n} times — Koloft was closed or asleep`
@@ -124,6 +133,8 @@ export function holdsTheNextRun(run: LiveRun): boolean {
 
 export const HIST_WORDS: Record<HistoryLine['state'], string> = {
   closed: 'closed by you',
+  slept: 'done — went to sleep',
+  'slept-unfinished': 'went to sleep',
   quit: 'agent quit',
   finished: 'done — closed itself',
   ended: 'ended — Koloft quit',
@@ -191,7 +202,7 @@ export function lastRunOf(
   return {
     lead: lead(hAt),
     words: HIST_WORDS[h.state],
-    done: h.state === 'finished',
+    done: h.state === 'finished' || h.state === 'slept',
     earlier: earlierRunsStillOpen(job, runs, now)
   }
 }

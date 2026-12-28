@@ -1,3 +1,4 @@
+import { effortLabel } from '@shared/efforts'
 import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { IconClose } from '../icons'
 import type { BackendId, CronEffort, OwnPick, SessionDefaultsDraft } from '@shared/types'
@@ -11,12 +12,7 @@ import { bytesLeft, cleanInstructions, instructionsBytes, textInUse } from '@cor
 import { WORKSPACE_TEXT_MAX_BYTES } from '@plugins/sessions/shared/workspaceInstructions'
 import { useStore } from '../store'
 import { useModelChoices } from '../useModelChoices'
-import {
-  ModelAndThinking,
-  KOLOFT_DEFAULT_MODEL,
-  effortLabel,
-  useFieldFocus
-} from './ModelAndThinking'
+import { ModelAndThinking, KOLOFT_DEFAULT_MODEL, useFieldFocus } from './ModelAndThinking'
 import { InstructionsChangeLines } from './InstructionsChange'
 import { WorkspaceConnectorsRows } from './WorkspaceConnectorsPicker'
 import '../cronJobs.css'
@@ -29,7 +25,7 @@ interface PickFields {
 const NOT_SET: PickFields = { model: '', effort: '' }
 
 const INTRO =
-  'A session you start in this workspace yourself — the + button, ⌘N, ⌘P — starts on this model and thinking. Pick an agent to set its own.'
+  'A new session in this workspace starts on this model and thinking: one you start (the + button, ⌘N, ⌘P), one an agent or your butler starts here, an Inbox button’s, and a scheduled task set to Default. A model named in a message, the instructions or the project’s files comes first. Pick an agent to set its own.'
 const FOLLOWED_HINT =
   "Sessions started in this workspace get the instructions for every workspace first, then this workspace's own. You write them in Settings ▸ Sessions."
 const LEFT_OUT_HINT =
@@ -39,7 +35,7 @@ const PROJECT_FILE_MAY_WIN = `Where the project's own ${inWords(INSTRUCTION_FILE
 
 // CC§23 CODEX§17 AGY§12 AGY§17
 const whenItCounts = (butler: string): string =>
-  `Every session started from now on in this workspace, or in another copy of the same repository, follows this. A resumed conversation keeps the text it started with until it next compacts. ${butler} does not get it.`
+  `Every session started from now on in this workspace, or in another copy of the same repository, follows this. A session opened again follows it from its next turn. ${butler} does not get it.`
 
 const modelHint = (backend: BackendId, koloft: OwnPick | undefined): string =>
   koloft?.model
@@ -61,9 +57,11 @@ const fieldsOf = (pick: OwnPick | undefined): PickFields => ({
 
 export function SessionDefaultsDialog({
   wsPath,
+  backend,
   onClose
 }: {
   wsPath: string
+  backend?: BackendId
   onClose: () => void
 }): JSX.Element {
   const enabled = useStore((s) => s.settings.sessionMethods.enabled)
@@ -81,7 +79,9 @@ export function SessionDefaultsDialog({
   const changedView = useRef<HTMLDivElement>(null)
   useEffect(() => changedView.current?.scrollIntoView({ block: 'nearest' }), [changed])
   const butler = useStore((s) => s.settings.butler.name)
-  const [shown, setShown] = useState<BackendId>(backends[0] ?? AGENT_PICKED_ON_FIRST_OPEN)
+  const [shown, setShown] = useState<BackendId>(
+    backend ?? backends[0] ?? AGENT_PICKED_ON_FIRST_OPEN
+  )
   const { inputCls, focusProps } = useFieldFocus()
 
   useEffect(() => {

@@ -5,7 +5,10 @@ import type {
   InboxCardInput,
   InboxLevel,
   InboxOutcomeKind,
-  InboxState
+  InboxPlace,
+  InboxState,
+  InboxWords,
+  PickedPlace
 } from '@shared/inbox'
 
 export type BeforeStartResult =
@@ -13,12 +16,24 @@ export type BeforeStartResult =
 
 export type BeforeStartHook = (
   card: Readonly<InboxCard>,
-  action: Readonly<InboxAction>
+  action: Readonly<InboxAction>,
+  picked?: Readonly<PickedPlace>
 ) => Promise<BeforeStartResult>
+
+export type PlacesForHook = (
+  card: Readonly<InboxCard>,
+  action: Readonly<InboxAction>
+) => Promise<InboxPlace[]>
 
 export type PostResult =
   | { status: 'created' | 'updated'; id: string; warnings: string[] }
   | { status: 'settled'; outcome: InboxOutcomeKind; closedAt: number }
+
+export interface PostOptions {
+  order?: number
+  bringBack?: boolean
+  quiet?: boolean
+}
 
 export interface InboxCardView {
   id: string
@@ -29,14 +44,18 @@ export interface InboxCardView {
   status: string
   outcome?: InboxOutcomeKind
   closedAt: number | null
+  startingASession: boolean
+  ownerIsNotDone: boolean
   session?: string
 }
 
 export interface InboxSourceHandle {
-  post(input: InboxCardInput): PostResult
+  post(input: InboxCardInput, options?: PostOptions): PostResult
   withdraw(key: string, reason?: string): boolean
   remove(key: string): boolean
   list(filter?: { state?: InboxState }): InboxCardView[]
+  openInTheWholeInbox(): number
+  say(words: InboxWords): void
   markSynced(): void
   unregister(): void
 }
@@ -44,6 +63,7 @@ export interface InboxSourceHandle {
 export interface InboxSourceDef {
   id: string
   name: string
+  placesFor?: PlacesForHook
   beforeStart?: BeforeStartHook
 }
 
@@ -58,6 +78,7 @@ export interface StartSessionRequest {
   model?: string
   name?: string
   worktree?: string
+  startedFor?: string
 }
 
 export type StartSessionOutcome =

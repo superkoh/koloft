@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 const HL_ALL = 'find-all'
 const HL_ACTIVE = 'find-active'
 const DIFF_GUTTER_NOT_FILE_CONTENT = '.idiff-num, .idiff-sign'
+const DIFF_LINES_DRAWN_OR_NOT = '.idiff-code, .cv-undrawn-code'
+export const FIND_WANTS_HIDDEN_TEXT_SHOWN = 'koloft-find-show-hidden'
 
 export interface FindCount {
   current: number
@@ -49,7 +51,11 @@ export function computeMatchRanges(root: HTMLElement, query: string): Range[] {
 
   const spans: NodeSpan[] = []
   let full = ''
+  let lastLine: Element | null = null
   for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+    const line = n.parentElement?.closest(DIFF_LINES_DRAWN_OR_NOT) ?? null
+    if (line !== lastLine && (line || lastLine) && full) full += '\n'
+    lastLine = line
     spans.push({ node: n, start: full.length, end: full.length + n.data.length })
     full += n.data
   }
@@ -110,6 +116,12 @@ function shownBoxOf(range: Range): DOMRect {
   let el = range.startContainer.parentElement
   while (el && el.getClientRects().length === 0) el = el.parentElement
   return el ? el.getBoundingClientRect() : r
+}
+
+function askThePageToShow(range: Range): boolean {
+  const hidden = range.startContainer
+  hidden.parentElement?.dispatchEvent(new Event(FIND_WANTS_HIDDEN_TEXT_SHOWN, { bubbles: true }))
+  return !hidden.isConnected
 }
 
 function scrollRangeIntoViewLanding(range: Range, container: HTMLElement): boolean {
@@ -186,6 +198,8 @@ export function useDomFind(getRoot: () => HTMLElement | null): FindBackend {
 
     setCountIfChanged(active + 1, ranges.length)
     if (!jumpPendingRef.current) return
+    const target = ranges[active]
+    if (!hasOwnBox(target.getBoundingClientRect()) && askThePageToShow(target)) return
     const root = getRoot()
     const scroller = root ? nearestVerticalScroller(ranges[active], root) : null
     if (!scroller) return

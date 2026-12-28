@@ -1,4 +1,4 @@
-import { execFile } from 'child_process'
+import { execFile, execFileSync } from 'child_process'
 
 export interface ProcessRow {
   pid: number
@@ -20,6 +20,7 @@ export interface ProcessTable {
 
 export interface ProcessTables {
   fresh(): Promise<ProcessTable | null>
+  startedNow(): Promise<ProcessTable | null>
   eachRound(periodMs: number): Promise<ProcessTable | null>
 }
 
@@ -84,15 +85,25 @@ export function psEnvironment(): NodeJS.ProcessEnv {
   return { ...env, LC_CTYPE: LC_ALL ?? env.LC_CTYPE, LC_TIME: 'C', TZ: 'UTC' }
 }
 
+const psOptions = () => ({
+  env: psEnvironment(),
+  maxBuffer: 8 * 1024 * 1024,
+  timeout: PS_DEADLINE_MS,
+  encoding: 'utf8' as const
+})
+
 function readPs(): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile(
-      'ps',
-      ['-axo', PS_COLUMNS],
-      { env: psEnvironment(), maxBuffer: 8 * 1024 * 1024, timeout: PS_DEADLINE_MS },
-      (err, stdout) => resolve(err ? null : stdout)
-    )
+    execFile('ps', ['-axo', PS_COLUMNS], psOptions(), (err, stdout) => resolve(err ? null : stdout))
   })
+}
+
+export function processTableNow(): ProcessTable | null {
+  try {
+    return parseProcessTable(execFileSync('ps', ['-axo', PS_COLUMNS], psOptions()), Date.now())
+  } catch {
+    return null
+  }
 }
 
 const newEachRound = (periodMs: number): number => periodMs / 2
@@ -101,29 +112,43 @@ export function processTables(ps: () => Promise<string | null> = readPs): Proces
   let latest: ProcessTable | undefined
   let reading: Promise<ProcessTable | null> | undefined
   let readingNext: Promise<ProcessTable | null> | undefined
+  let startedThisTick: Promise<ProcessTable | null> | undefined
   const start = (): Promise<ProcessTable | null> => {
     const at = Date.now()
-    reading = ps()
+    const started = ps()
+      .catch(() => null)
       .then((stdout) => {
         const table = stdout ? parseProcessTable(stdout, at) : null
-        if (table) latest = table
+        if (table && !(latest && latest.at > at)) latest = table
         return table
       })
       .finally(() => {
-        reading = undefined
+        if (reading === started) reading = undefined
       })
-    return reading
+    reading = started
+    return started
   }
   const fresh = (): Promise<ProcessTable | null> => {
     if (!reading) return start()
     return (readingNext ??= reading.then(() => {
       readingNext = undefined
-      return reading ?? start()
+      return start()
     }))
+  }
+  const startedNow = (): Promise<ProcessTable | null> => {
+    if (!startedThisTick) {
+      startedThisTick = start()
+      setImmediate(() => (startedThisTick = undefined))
+    }
+    return startedThisTick
   }
   const recent = async (maxAgeMs: number): Promise<ProcessTable | null> =>
     latest && Date.now() - latest.at < maxAgeMs ? latest : (reading ?? start())
-  return { fresh, eachRound: (periodMs) => recent(newEachRound(periodMs)) }
+  return {
+    fresh,
+    startedNow,
+    eachRound: (periodMs) => recent(newEachRound(periodMs))
+  }
 }
 
 export const sharedProcessTable = processTables()

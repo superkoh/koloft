@@ -1,212 +1,26 @@
 import fs from 'fs'
-import os from 'os'
 import path from 'path'
-import { execFile, execFileSync } from 'child_process'
-import { promisify } from 'util'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-
-vi.mock('electron', async () => {
-  const nfs = await import('node:fs')
-  const nos = await import('node:os')
-  const npath = await import('node:path')
-  const base = nfs.mkdtempSync(npath.join(nos.tmpdir(), 'koloft-shared-worktree-'))
-  return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
-})
-
-import { BackgroundFile } from '../../src/main/backgroundFile'
-import { SessionStore, sessionKeyOn } from '../../src/agents/kit/main/sessionStore'
-import { SESSION_BACKENDS } from '@shared/sessionBackend'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  SessionWorktrees,
-  type WorktreesOfEveryAgent
-} from '../../src/agents/kit/main/sessionWorktrees'
-import type { TreeIo } from '../../src/main/sessionWorktrees'
-import { worktreeRecordsOfEveryAgent } from '../../src/core/agent/worktreeRecords'
+  directory,
+  git,
+  repo,
+  sharedFolder,
+  SIDES,
+  useSharedWorktreeFolder
+} from './helpers/sharedWorktreeFolder'
 import { TreeRemovals } from '../../src/main/treeRemovals'
-import { localGitOut, localGitRun, localHost } from '../../src/main/host/localHost'
-import { GithubRepos } from '../../src/main/githubRepos'
+import { localGitOut } from '../../src/main/host/localHost'
 import { removeTree } from '../../src/plugins/sessions/main/sessionClose'
 import { preparedKeyOf, removingTheWorktree } from '../../src/main/worktreesBeingPrepared'
-import { dirExistsSync, gitProbes } from '../../src/main/resumePlan'
-import { ClaudeBackend, type ClaudeBackendDeps } from '../../src/agents/claude/main/backend'
-import { barePath, formatRemoteKey, isRemoteKey } from '../../src/shared/remoteKey'
-import type { BackendId } from '../../src/shared/types'
+import { barePath } from '../../src/shared/remoteKey'
+import { machineHost } from './helpers/anotherMachine'
+import { gitOnPath, realGit, recordArgv, restorePath } from './helpers/gitShim'
 
-const storeKey = sessionKeyOn(SESSION_BACKENDS[0], 'Test')
-
-const MACHINE = 'lab'
-const SID = '5b0c7a52-3f1e-4d2a-9c8b-7e6f5d4c3b2a'
-const OTHER = 'other-agent' as unknown as BackendId
 const LONG_ENOUGH_TO_TAKE_A_FOLDER_MS = 1000
 const ROUNDS = 4
 
-function shOnMachine(script: string, args: string[]): Promise<string | null> {
-  return new Promise((resolve) =>
-    execFile('sh', ['-c', script, 'sh', ...args], (error, stdout) => resolve(error ? null : stdout))
-  )
-}
-
-const machineIo: TreeIo = {
-  git: async (dir, args) =>
-    (await promisify(execFile)('git', ['-C', barePath(dir), ...args])).stdout.trimEnd(),
-  exists: async (p) => fs.existsSync(barePath(p)),
-  real: (p) => p,
-  keyed: (listed) => formatRemoteKey(MACHINE, listed),
-  machine: { runScript: shOnMachine }
-}
-
-const machineHost = {
-  keyed: (p: string) => (isRemoteKey(p) ? p : formatRemoteKey(MACHINE, p)),
-  dirExists: async (p: string) => fs.existsSync(barePath(p)),
-  dirExistsOrThrow: async (p: string) => fs.existsSync(barePath(p)),
-  gitOut: (dir: string, args: string[]) => localGitOut(barePath(dir), args),
-  gitRun: (dir: string, args: string[]) => localGitRun(barePath(dir), args)
-}
-
-const SIDES = [
-  {
-    where: 'on this Mac',
-    io: undefined,
-    at: (p: string) => p,
-    workspaceOf: (repo: string) => repo,
-    host: () => localHost(new GithubRepos({}), {} as never),
-    machine: undefined
-  },
-  {
-    where: 'on another machine over ssh',
-    io: () => machineIo,
-    at: (p: string) => formatRemoteKey(MACHINE, p),
-    workspaceOf: (repo: string) => formatRemoteKey(MACHINE, repo),
-    host: () => machineHost,
-    machine: { runScript: shOnMachine }
-  }
-]
-
-let directory: string
-let repo: string
-
-function git(...args: string[]): string {
-  return execFileSync('git', ['-C', repo, ...args], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe']
-  }).trim()
-}
-
-beforeEach(() => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-shared-worktree-'))
-  repo = path.join(directory, 'repo')
-  fs.mkdirSync(repo)
-  git('init', '--initial-branch=main')
-  git('config', 'user.name', 'Worktree test')
-  git('config', 'user.email', 'test@example.invalid')
-  fs.writeFileSync(path.join(repo, 'file.txt'), 'initial\n')
-  git('add', 'file.txt')
-  git('commit', '-m', 'Initial')
-})
-
-afterEach(async () => {
-  vi.restoreAllMocks()
-  await BackgroundFile.whenAllWritten()
-  fs.rmSync(directory, { recursive: true, force: true })
-})
-
-function sharedFolder(
-  side: (typeof SIDES)[number],
-  unboundIn?: string,
-  anotherAgentIn: (dir: string) => string | null = () => null
-) {
-  const store = new SessionStore(
-    path.join(directory, `other-sessions-${Math.random()}.json`),
-    storeKey
-  )
-  const preparing = new Map<string, Promise<unknown>>()
-  let theirs: SessionWorktrees
-  const records = worktreeRecordsOfEveryAgent(() => [
-    { id: OTHER, worktreeRecords: theirs.records }
-  ])
-  const everyAgent: WorktreesOfEveryAgent = { recorded: (dir) => records.recorded(dir), preparing }
-  theirs = new SessionWorktrees(store, everyAgent, side.io)
-  const claudeRepo = side.io ? fs.realpathSync(repo) : repo
-  const tree = path.join(claudeRepo, '.claude', 'worktrees', 'foo')
-  const launched: { cwd: string; folderThere: boolean; worktree?: string }[] = []
-  const tabs = ClaudeBackend.prototype as unknown as {
-    createTab(spec: { cwd: string; worktree?: string }): Promise<unknown>
-  }
-  vi.spyOn(tabs, 'createTab').mockImplementation(async (spec) => {
-    launched.push({
-      cwd: spec.cwd,
-      folderThere: fs.existsSync(barePath(spec.cwd ?? '')),
-      worktree: spec.worktree
-    })
-    return { ok: true, id: 'claude-tab', cwd: spec.cwd }
-  })
-  const claudeGit: string[] = []
-  const realHost = side.host()
-  const host = {
-    ...realHost,
-    gitRun: (dir: string, args: string[]) => {
-      claudeGit.push(args.slice(0, 2).join(' '))
-      return realHost.gitRun(dir, args)
-    }
-  }
-  const claude: ClaudeBackend = new ClaudeBackend({
-    tracker: { list: () => [], remoteOf: () => undefined, infoOf: () => undefined },
-    store: () => ({
-      findRow: (id: string) =>
-        id !== SID
-          ? undefined
-          : unboundIn
-            ? { id: SID, cwd: path.join(tree, unboundIn) }
-            : {
-                id: SID,
-                cwd: tree,
-                worktreeState: {
-                  worktreePath: tree,
-                  worktreeName: 'foo',
-                  originalCwd: claudeRepo,
-                  worktreeBranch: 'worktree-foo',
-                  originalHeadCommit: git('rev-parse', 'HEAD')
-                }
-              },
-      workspaceOf: () => side.workspaceOf(claudeRepo),
-      bucketDirOf: () => undefined
-    }),
-    hosts: {
-      of: () => host,
-      machineOf: () =>
-        side.machine && {
-          name: MACHINE,
-          sh: async () => ({ code: 0, stdout: Buffer.from('') }),
-          ...side.machine
-        }
-    },
-    machines: { connected: () => true, alive: () => new Set() },
-    resumeProbes: {
-      dirExists: dirExistsSync,
-      occupantOf: (dir: string) => claude.occupantOf(dir) ?? anotherAgentIn(dir),
-      recorded: (dir: string) => records.recorded(dir),
-      ...gitProbes(localGitOut)
-    },
-    worktreesBeingPrepared: preparing
-  } as unknown as ClaudeBackendDeps)
-  return {
-    theirs,
-    preparing,
-    tree,
-    launched,
-    claudeGit,
-    claudePlan: () => claude.resumePlan(SID),
-    claudeResumes: () =>
-      claude.resume({ sessionId: SID, cwd: side.at(path.join(tree, unboundIn ?? '')) }),
-    claudeResumesRenamed: (worktree: string) =>
-      claude.resume({ sessionId: SID, cwd: side.at(tree), mode: 'renamed', worktree }),
-    claudeStartsIn: (worktree: string, workspace = claudeRepo) =>
-      claude.create({ kind: 'claude', cwd: side.at(workspace), worktree }),
-    claudeStartsInTheFolder: () => claude.create({ kind: 'claude', cwd: side.at(tree) }),
-    claudeOccupant: () => claude.occupantOf(side.at(tree)),
-    claudeTabExits: () => claude.onPtyExit('claude-tab', false)
-  }
-}
+useSharedWorktreeFolder()
 
 describe.each(SIDES)('a new Claude Code session in an existing worktree folder, $where', (side) => {
   it('counts as working there from its start until its tab ends, before Koloft knows the tab, so a close does not remove the folder under it', async () => {
@@ -218,6 +32,66 @@ describe.each(SIDES)('a new Claude Code session in an existing worktree folder, 
     await expect(starting).resolves.toMatchObject({ ok: true })
     expect(s.claudeOccupant()).not.toBeNull()
     s.claudeTabExits()
+    expect(s.claudeOccupant()).toBeNull()
+  })
+})
+
+describe.each(SIDES)('a Claude Code session resumed into its worktree, $where', (side) => {
+  function withTheFolder(unboundIn?: string): ReturnType<typeof sharedFolder> {
+    const s = sharedFolder(side, unboundIn)
+    git('worktree', 'add', '-q', '-b', 'worktree-foo', s.tree)
+    return s
+  }
+
+  it.each([
+    { which: 'that last ran in the folder', unboundIn: undefined, clicked: false },
+    { which: 'with no worktree record', unboundIn: '.', clicked: false },
+    {
+      which: 'started with -w, whose resume starts in the main folder',
+      unboundIn: undefined,
+      clicked: true
+    }
+  ])(
+    'one $which counts as working there as it launches and until its tab ends, before Koloft knows the session in the tab',
+    async ({ unboundIn, clicked }) => {
+      const s = withTheFolder(unboundIn)
+      await expect(clicked ? s.claudeClicked() : s.claudeResumes()).resolves.toMatchObject({
+        ok: true
+      })
+      expect(s.launched).toEqual([
+        expect.objectContaining({
+          cwd: side.at(clicked ? path.dirname(path.dirname(path.dirname(s.tree))) : s.tree),
+          treeOccupant: expect.any(String)
+        })
+      ])
+      expect(s.claudeOccupant()).not.toBeNull()
+      s.claudeTabExits()
+      expect(s.claudeOccupant()).toBeNull()
+    }
+  )
+
+  it('counts as working there from the moment the resume is asked for, while Koloft still looks at the folder', async () => {
+    const s = withTheFolder()
+    const resuming = s.claudeResumes()
+    const occupantRightAway = s.claudeOccupant()
+    await expect(resuming).resolves.toMatchObject({ ok: true })
+    expect(occupantRightAway).not.toBeNull()
+  })
+
+  it('no longer counts as working there once its start failed', async () => {
+    const s = withTheFolder()
+    s.claudeStartsFail()
+    await expect(s.claudeResumes()).resolves.toMatchObject({ ok: false })
+    expect(s.launched).toEqual([expect.objectContaining({ treeOccupant: expect.any(String) })])
+    expect(s.claudeOccupant()).toBeNull()
+  })
+
+  it('does not count as working there when it is resumed from the main folder into a new worktree of another name', async () => {
+    const s = withTheFolder()
+    await expect(s.claudeResumesRenamed('foo-2', side.at(repo))).resolves.toMatchObject({
+      ok: true
+    })
+    expect(s.launched).toEqual([expect.objectContaining({ worktree: 'foo-2', treeOccupant: null })])
     expect(s.claudeOccupant()).toBeNull()
   })
 })
@@ -315,6 +189,18 @@ async function onTheListBefore(
 describe.each(SIDES)(
   'Claude Code and another agent rebuilding one missing worktree, $where',
   (side) => {
+    afterEach(restorePath)
+
+    function countingWorktreesMade(): () => number {
+      const log = path.join(directory, 'git-calls')
+      gitOnPath(directory, `#!/bin/sh\n${recordArgv(log)}exec "${realGit()}" "$@"\n`)
+      return () =>
+        fs
+          .readFileSync(log, 'utf8')
+          .split('\n')
+          .filter((argv) => argv.includes('worktree\tadd')).length
+    }
+
     async function missingFolder(): Promise<{
       s: ReturnType<typeof sharedFolder>
       id: string
@@ -352,21 +238,22 @@ describe.each(SIDES)(
 
     it('when the other agent is already rebuilding it, Claude Code waits and resumes in the folder that agent made, without removing or making it again', async () => {
       const { s, id, at } = await missingFolder()
+      const worktreesMade = countingWorktreesMade()
       const other = s.theirs.rebuild(id)
       expect(await onTheListBefore(s.preparing, other)).toBe(true)
       const claude = s.claudeResumes()
       bothEndInTheFolder(s, at, ...(await Promise.allSettled([claude, other])))
-      expect(s.claudeGit).not.toContain('worktree add')
-      expect(s.claudeGit).not.toContain('worktree remove')
+      expect(worktreesMade()).toBe(1)
     })
 
     it('when Claude Code is already rebuilding it, the other agent waits and takes the folder Claude Code made, recording it ready', async () => {
       const { s, id, at } = await missingFolder()
+      const worktreesMade = countingWorktreesMade()
       const claude = s.claudeResumes()
       expect(await onTheListBefore(s.preparing, claude)).toBe(true)
       const other = s.theirs.rebuild(id)
       bothEndInTheFolder(s, at, ...(await Promise.allSettled([claude, other])))
-      expect(s.claudeGit).toContain('worktree add')
+      expect(worktreesMade()).toBe(1)
     })
   }
 )

@@ -424,7 +424,7 @@ export function LoginDialog(): JSX.Element | null {
 
       <span className="field-hint">
         Koloft runs the official <code>{command}</code> in the <b>background</b> — no terminal tab.
-        Once you authorize in the browser, the token goes straight into your Keychain and the
+        Once you authorize in the browser, Koloft locks the token and keeps it on this Mac, and the
         account joins the pool: no copy-paste, and you never leave this panel.
         {reauthName &&
           ' The new token replaces the existing entry; this row keeps its place and its enabled state.'}
@@ -498,7 +498,7 @@ export function SignInDialog({
         r.error === 'invalid-name'
           ? INVALID_ACCOUNT_NAME
           : r.error === 'keychain'
-            ? 'Koloft could not clear an old Keychain credential under that name. Try again.'
+            ? 'Koloft could not clear an old credential under that name. Try again.'
             : `A ${label} account already has that name`
       )
       return
@@ -602,17 +602,18 @@ function AccountRow({
           <span>
             {removeFailed ? (
               <span className="acct-login-state bad">
-                Koloft could not remove its Keychain credential, so the account is kept. Delete
+                Koloft could not remove its credential from this Mac, so the account is kept. Delete
                 again to retry.
               </span>
             ) : SIGN_IN_FOLDER_KINDS.includes(a.kind) ? (
               <>
-                Delete <b>{a.name}</b>? Its sign-in folder stays on disk, so its sessions stay in
-                your history.
+                Delete <b>{a.name}</b>
+                {a.apiKey && ' and its API key'}? Its sign-in folder stays on disk, so its sessions
+                stay in your history.
               </>
             ) : (
               <>
-                Delete <b>{a.name}</b> and remove its Keychain credential?
+                Delete <b>{a.name}</b> and remove its locked credential from this Mac?
               </>
             )}
           </span>

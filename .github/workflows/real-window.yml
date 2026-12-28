@@ -27,6 +27,8 @@ jobs:
 
       - run: npm run rebuild
 
+      - run: node scripts/fetch-vendor.cjs
+
       - run: npm run build
 
       - id: suite

@@ -6,9 +6,8 @@ import {
   AGY_UPLOADS_FOLDER
 } from './shared/agyBrain'
 import { AGY_MODEL_IDS_START_WITH, agyEffortsAModelTakes } from './shared/agyEfforts'
-import { AGY_INSTALLER_URL } from './shared/agyInstaller'
 import { agyInputBoxDraft, agyRefusedTheCommandLeftInItsBox } from './shared/inputBox'
-import { geminiPricing } from './shared/agyPrices'
+import { agyPriceOf } from './shared/agyPrices'
 import { EMPTY_THE_BOX, ESC } from '@shared/lineEditKeys'
 import { SLOT_ADDITIONS, SLOT_FILLS } from './prompts/text'
 
@@ -21,8 +20,6 @@ export const agent = {
   command: 'agy',
   // AGY§5
   signInCommand: 'agy',
-  // AGY§3
-  installCommand: `curl -fsSL ${AGY_INSTALLER_URL} | bash`,
   nodePackageFolderNames: [],
   wordsThatNameMe: {
     anyCase: ['agy', 'antigravity', 'google', 'gemini'],
@@ -73,27 +70,17 @@ export const agent = {
   // AGY§25
   envNameOfItsSessionIdInCommandsItRuns: 'ANTIGRAVITY_CONVERSATION_ID',
   // AGY§21
-  normalTaskFamilyEveryAccountHas: 'hydrogen',
-  strongestModelFamily: 'carbon',
-  // AGY§21
   namedModels: [
-    { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', notOnEveryAccount: true },
-    { id: 'gemini-4-neon', label: 'Gemini 4 Neon', notOnEveryAccount: true },
+    { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
+    { id: 'gemini-4-neon', label: 'Gemini 4 Neon' },
     { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' }
   ],
   brandWordStartingItsModelIds: AGY_MODEL_IDS_START_WITH,
   // AGY§21
-  modelsSomeAccountsNoLongerList: ['gemini-4-argon', 'gemini-3.8-flash', 'gemini-3.1-pro'],
-  // AGY§21
-  picksByTaskTier: {
-    'very simple': { model: 'hydrogen', effort: 'low' },
-    normal: { model: 'neon', effort: 'high' },
-    'very hard': { model: 'neon', effort: 'xhigh' }
-  },
-  // AGY§21
   smallJobModels: {
     smallAndQuick: { model: 'gemini-4-hydrogen', effort: 'low' },
-    picksFromAList: { model: 'gemini-4-hydrogen', effort: 'low' }
+    picksFromAList: { model: 'gemini-4-hydrogen', effort: 'low' },
+    ranksForTheOwner: { model: 'gemini-4-hydrogen', effort: 'low' }
   },
   ownSettings: {},
   slotFills: SLOT_FILLS,
@@ -121,8 +108,6 @@ export const agent = {
     sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool: false,
     // AGY§16
     mightNotTakeAMessageWhileItsTurnRuns: true,
-    // AGY§15 AGY§16
-    aMessageSentDuringATurnWaitsForATurnOfItsOwn: true,
     // AGY§25
     commandsItRunsCanHaveATerminalOfTheirOwn: true,
     // AGY§25
@@ -131,6 +116,7 @@ export const agent = {
     questionToolTakesNoOptionDescriptions: true,
     // AGY§35
     removesItsWorktreeAsItExits: false,
+    // AGY§10
     turnEndCanComeBeforeItsReplyIsWritten: false,
     // AGY§23
     writesWhatASlashCommandPrintsToItsTranscript: false,
@@ -141,9 +127,10 @@ export const agent = {
     // AGY§21
     listsTheModelsAnAccountCanRun: true,
     // AGY§14
-    aMouseClickCanAnswerItsDialog: false,
+    aMouseClickCanAnswerItsDialog: true,
     // AGY§29
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false,
+    itsTabOnAnotherMachineOpensOnlyOnceItsSettingsThereAreRead: true,
     // AGY§21
     aOneShotRunSometimesAnswersLate: false,
     // AGY§30
@@ -157,7 +144,7 @@ export const agent = {
     effortsAModelTakes: agyEffortsAModelTakes,
     draftInItsInputBox: agyInputBoxDraft,
     refusedTheCommandLeftInItsBox: agyRefusedTheCommandLeftInItsBox,
-    priceOf: geminiPricing
+    priceOf: agyPriceOf
   },
   // AGY§5 AGY§6
   accountKinds: [

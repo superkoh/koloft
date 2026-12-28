@@ -5,6 +5,7 @@ import http from 'http'
 import path from 'path'
 import { app } from 'electron'
 import { codexWires } from './codexWires'
+import { CodexScreen, type CodexFrame } from './codexScreen'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -14,17 +15,9 @@ vi.mock('electron', async () => {
   return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
 })
 
-vi.mock('../../../src/main/cliRuntime', () => ({
-  resolveCliRuntime: async (spec: {
-    command: string
-    environment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
-  }) => ({
-    binary: `/fixture/${spec.command}`,
-    env: spec.environment({ HOME: process.env.HOME, PATH: '/usr/bin:/bin' }),
-    version: '999.0.0',
-    verified: true
-  })
-}))
+vi.mock('../../../src/main/cliRuntime', async (importOriginal) =>
+  (await import('./cliRuntimeStandIn')).everyCliIsAStandIn(await importOriginal())
+)
 
 vi.mock('../../../src/agents/codex/main/codexTransport', async (importOriginal) => {
   const real =
@@ -35,7 +28,16 @@ vi.mock('../../../src/agents/codex/main/codexTransport', async (importOriginal) 
     ...real,
     createCodexTransport: async (options: (typeof codexWires)[number]) => {
       codexWires.push(options)
-      return { url: 'unix:///test/rpc.sock', stop: async () => {}, request: async () => ({}) }
+      return {
+        url: 'unix:///test/rpc.sock',
+        relayDir: '/test',
+        kept: () => undefined,
+        stop: async () => {},
+        request: async () => ({}),
+        answer: () => {
+          throw new Error('the box of the one ask is up, so its keys answer it')
+        }
+      }
     },
     CodexRpc: CodexRpcThatListsNoHooks
   }
@@ -82,16 +84,18 @@ export const REFUSALS_NO_SITUATION_SHOWS =
 export const EVERY_OTHER_REFUSAL =
   'an answer on its way, one never taken, an old card, someone else, nothing to answer, nothing readable, the owner already at the keys'
 
-type Kind = 'claude-held' | 'claude-keys' | 'codex' | 'agy-api' | 'agy-keys'
+type Kind = 'claude-held' | 'claude-keys' | 'codex' | 'agy-api' | 'agy-api-down'
 
-const KINDS: Kind[] = ['claude-held', 'claude-keys', 'codex', 'agy-api', 'agy-keys']
+const KINDS: Kind[] = ['claude-held', 'claude-keys', 'codex', 'agy-api']
+const KINDS_WITH_REFUSALS: Kind[] = [...KINDS, 'agy-api-down']
 
 const AGENTS_OF_THE_REFUSAL_FILES = ['claude', 'codex', 'agy']
 
-export const kindsOf = (agent: string): Kind[] => KINDS.filter((k) => k.split('-')[0] === agent)
+export const kindsOf = (agent: string): Kind[] =>
+  KINDS_WITH_REFUSALS.filter((k) => k.split('-')[0] === agent)
 
 export const kindsOfNoRefusalFile = (): Kind[] =>
-  KINDS.filter((k) => !AGENTS_OF_THE_REFUSAL_FILES.includes(k.split('-')[0]))
+  KINDS_WITH_REFUSALS.filter((k) => !AGENTS_OF_THE_REFUSAL_FILES.includes(k.split('-')[0]))
 
 const SECTION_TITLE: Record<Kind, string> = {
   'claude-held': 'Claude Code, its ask held by its hook (a tab on this Mac that Discord answers)',
@@ -100,8 +104,8 @@ const SECTION_TITLE: Record<Kind, string> = {
   codex:
     "Codex (its app-server's request, read on the TUI's connection; the tab runs on the stand-in machine of agentTabs)",
   'agy-api': 'Antigravity, read through its API (a tab on this Mac)',
-  'agy-keys':
-    'Antigravity, read from its tool call and 7501 status only, its API not answering (a tab on another machine has no API client and reads this way: inferred, not checked): Koloft answers by keys'
+  'agy-api-down':
+    'Antigravity, its ask read through its API, which then stops answering (a tab on this Mac): only its terminal can answer'
 }
 
 const BACKEND_OF: Record<Kind, BackendId> = {
@@ -109,7 +113,7 @@ const BACKEND_OF: Record<Kind, BackendId> = {
   'claude-keys': 'claude',
   codex: 'codex',
   'agy-api': 'agy',
-  'agy-keys': 'agy'
+  'agy-api-down': 'agy'
 }
 
 interface ClaudeAsk {
@@ -127,7 +131,7 @@ interface CodexAsk {
 interface AgyAsk {
   tool?: { name: string; args: Record<string, unknown> }
   status: { kind: string; msg?: string }
-  api?: unknown
+  api: unknown
   plan?: string
 }
 
@@ -157,12 +161,16 @@ const PLAN = '# Plan\n1. Read the docs\n2. Fix the links'
 const apiOptions = (labels: { label: string }[]): { id: string; text: string }[] =>
   labels.map((o, i) => ({ id: String.fromCharCode(97 + i), text: o.label }))
 
-const waitingStep = (requestedInteraction: unknown): unknown => ({
+const waitingStep = (requestedInteraction: unknown, toolCall?: unknown): unknown => ({
   trajectoryId: 't9',
   steps: [
     { userInput: { userConfig: { plannerConfig: { planModel: 'M36' } } } },
     { status: 'CORTEX_STEP_STATUS_DONE' },
-    { status: 'CORTEX_STEP_STATUS_WAITING', requestedInteraction }
+    {
+      status: 'CORTEX_STEP_STATUS_WAITING',
+      requestedInteraction,
+      ...(toolCall !== undefined && { metadata: { toolCall } })
+    }
   ]
 })
 
@@ -450,7 +458,7 @@ const SITUATIONS: Situation[] = [
     },
     agy: {
       never:
-        'Antigravity has no request to trail its state: Koloft reads the ask when its 7501 status arrives (AGY§10); its later API read is pinned in the other files'
+        'Antigravity has no request to trail its state: Koloft reads the ask from its API once its 7501 status arrives (AGY§10)'
     },
     replies: ['yes', 'maybe']
   },
@@ -467,7 +475,7 @@ const SITUATIONS: Situation[] = [
     },
     agy: {
       never:
-        'Antigravity has no request to trail its state: Koloft reads the ask when its 7501 status arrives (AGY§10)'
+        'Antigravity has no request to trail its state: Koloft reads the ask from its API once its 7501 status arrives (AGY§10)'
     },
     replies: ['yes']
   },
@@ -538,7 +546,19 @@ const SITUATIONS: Situation[] = [
         name: 'call_mcp_tool',
         args: { ServerName: 'probe', ToolName: 'ping', Arguments: { host: 'example.com' } }
       },
-      status: { kind: 'permission', msg: 'Approve McpTool: probe/ping' }
+      status: { kind: 'permission', msg: 'Approve McpTool: probe/ping' },
+      api: waitingStep(
+        { permission: { resource: { action: 'mcp', target: 'probe/ping' } } },
+        {
+          id: 'call_1',
+          name: 'call_mcp_tool',
+          argumentsJson: JSON.stringify({
+            ServerName: 'probe',
+            ToolName: 'ping',
+            Arguments: { host: 'example.com' }
+          })
+        }
+      )
     },
     replies: ['yes', 'no', 'maybe']
   },
@@ -550,7 +570,15 @@ const SITUATIONS: Situation[] = [
       method: 'item/fileChange/requestApproval',
       params: { itemId: 'call_unseen', reason: 'Codex wants to write outside the workspace' }
     },
-    agy: { status: { kind: 'permission', msg: 'Approve RunCommand' } },
+    agy: {
+      status: { kind: 'permission', msg: 'Approve Schedule' },
+      api: waitingStep({
+        permission: {
+          resource: { action: 'schedule', target: 'every hour' },
+          actionDescription: 'Antigravity wants to set a timer'
+        }
+      })
+    },
     replies: ['yes', 'no', 'maybe']
   },
   {
@@ -558,7 +586,7 @@ const SITUATIONS: Situation[] = [
     title: 'Wants approval, and says nothing about what',
     claude: { never: NAMES_ITS_TOOL_ALWAYS },
     codex: { method: 'item/commandExecution/requestApproval', params: {} },
-    agy: { status: { kind: 'permission' } },
+    agy: { status: { kind: 'permission' }, api: waitingStep({ permission: {} }) },
     replies: ['yes', 'no', 'maybe']
   }
 ]
@@ -577,11 +605,11 @@ const SAMPLES_NOT_MEASURED: Record<string, string> = {
   'use-another-tool-one-sentence/codex':
     'a file change approval whose item Koloft never saw start (`item/fileChange/requestApproval` carrying only `reason`), the one way a Codex approval reaches Koloft with a sentence only; not seen from a real Codex',
   'use-another-tool-one-sentence/agy':
-    'the 7501 msg with `AGY_CLI_OSC7501_MESSAGES=brief`, "Approve RunCommand" (AGY§10), with no tool call before it',
+    'a waiting step whose action is none of command, write_file, read_file and mcp (AGY§16), with a sentence of its own; constructed, not measured',
   'use-another-tool-nothing-said/codex':
     '`item/commandExecution/requestApproval` with no params, the sample of codexObservation.test.ts; other `…/requestApproval` kinds are not probed yet (CODEX§3)',
   'use-another-tool-nothing-said/agy':
-    'a 7501 `blocked:kind=permission` with no msg and no tool call before it; not measured',
+    'a waiting step whose permission names nothing; constructed, not measured',
   'use-another-tool-named/codex':
     'the MCP tool approval Codex measured (CODEX§26): an elicitation form with no fields, its tool parameters in _meta'
 }
@@ -737,8 +765,10 @@ async function raiseClaude(kind: Kind, ask: ClaudeAsk): Promise<Raised> {
 async function raiseCodex(ask: CodexAsk): Promise<Raised> {
   codexWires.length = 0
   surfaces = surfacesFor('codex', THREAD)
+  let screen: CodexScreen | undefined
   const sessions = codexSessionsIn(world, surfaces.terminals, {
     ranOnTheMachine: [],
+    screenLines: async () => screen?.lines(),
     run: () => ({ code: 1, stdout: '', stderr: '' }),
     runtime: surfaces.runtime,
     events: (tabId, event) => sessions.observe(tabId, event)
@@ -756,11 +786,9 @@ async function raiseCodex(ask: CodexAsk): Promise<Raised> {
       () => false
     )
   )
-  const wire = codexWires.at(-1)!
-  const send = (direction: 'client' | 'server', frame: Record<string, unknown>): void => {
-    const head = typeof frame.method === 'string' ? { method: frame.method } : { replyTo: frame.id }
-    if (wire.observes(direction, head)) wire.onFrame(direction, frame)
-  }
+  const itsScreen = (screen = new CodexScreen(codexWires.at(-1)!))
+  const send = (direction: 'client' | 'server', frame: CodexFrame): void =>
+    direction === 'server' ? itsScreen.fromServer(frame) : itsScreen.fromScreen(frame)
   send('client', { id: 1, method: 'thread/start', params: { cwd: '/home/me/proj' } })
   send('server', {
     id: 1,
@@ -843,7 +871,7 @@ async function raiseCodex(ask: CodexAsk): Promise<Raised> {
 }
 
 async function raiseAgy(kind: Kind, ask: AgyAsk): Promise<Raised> {
-  apiAnswers = kind === 'agy-api'
+  apiAnswers = true
   trajectory = ask.api
   apiCalls.length = 0
   surfaces = surfacesFor(kind, CONVERSATION)
@@ -928,8 +956,7 @@ async function raiseAgy(kind: Kind, ask: AgyAsk): Promise<Raised> {
   raw.push(
     `7501 status: state=blocked, kind=${ask.status.kind}, msg=${ask.status.msg === undefined ? '(none)' : JSON.stringify(ask.status.msg)}`
   )
-  if (kind === 'agy-api' && ask.api !== undefined)
-    raw.push(`its API's trajectory: ${JSON.stringify(ask.api)}`)
+  raw.push(`its API's trajectory: ${JSON.stringify(ask.api)}`)
   const seen: string[] = []
   const note = (): void => {
     const id = sessions.openAsk(tab)?.id
@@ -938,24 +965,12 @@ async function raiseAgy(kind: Kind, ask: AgyAsk): Promise<Raised> {
   const watching = setInterval(note, 2)
   stops.push(() => clearInterval(watching))
   say(blocked(ask.status.kind, ask.status.msg))
-  note()
-  if (kind === 'agy-api' && ask.api !== undefined)
-    await vi.waitFor(
-      () =>
-        ask.plan === undefined
-          ? expect(sessions['runs'].get(tab)?.waiting?.pending).toBeDefined()
-          : expect(seen.at(-1)).toMatch(/^plan:/),
-      { timeout: AN_AGENT_UNDER_LOAD_IS_READ_WITHIN_MS }
-    )
-  else if (kind === 'agy-api' && ask.plan === undefined)
-    await vi.waitFor(
-      () => expect(apiCalls.some((c) => c.method === 'GetCascadeTrajectory')).toBe(true),
-      { timeout: AN_AGENT_UNDER_LOAD_IS_READ_WITHIN_MS }
-    )
-  // AGY§26
-  const declines = (keys: string[]): boolean =>
-    ask.status.kind === 'permission' && isOneKeyOf(keys, ['2', '4', ESC])
-  surfaces.terminals.takes = (_tab, keys) => say(agyState(declines(keys) ? 'idle' : 'working'))
+  await vi.waitFor(
+    () =>
+      ask.plan === undefined ? expect(seen).not.toEqual([]) : expect(seen.at(-1)).toMatch(/^plan:/),
+    { timeout: AN_AGENT_UNDER_LOAD_IS_READ_WITHIN_MS }
+  )
+  if (kind === 'agy-api-down') apiAnswers = false
   return {
     tab,
     raw: raw.join('\n'),
@@ -976,14 +991,9 @@ async function raiseAgy(kind: Kind, ask: AgyAsk): Promise<Raised> {
       trajectory = aStepLater(ask.api)
       await callTheTool()
       say(blocked(ask.status.kind, ask.status.msg))
-      await vi.waitFor(
-        () => {
-          expect(anotherAsk(sessions.openAsk(tab)?.id, before)).toBe(true)
-          if (kind === 'agy-api' && ask.api !== undefined)
-            expect(sessions['runs'].get(tab)?.waiting?.pending).toBeDefined()
-        },
-        { timeout: AN_AGENT_UNDER_LOAD_IS_READ_WITHIN_MS }
-      )
+      await vi.waitFor(() => expect(anotherAsk(sessions.openAsk(tab)?.id, before)).toBe(true), {
+        timeout: AN_AGENT_UNDER_LOAD_IS_READ_WITHIN_MS
+      })
     }
   }
 }
@@ -1025,8 +1035,7 @@ async function raise(kind: Kind, s: Situation): Promise<Raised> {
 
 const A_THROWAWAY_HOME = /\/[^"\s]*koloft-agent-tabs-[A-Za-z0-9]+/g
 
-const sameOnEveryRun = (text: string): string =>
-  text.replace(A_THROWAWAY_HOME, '<home>').replace(/hook:\d+/g, 'hook:<when it was read>')
+const sameOnEveryRun = (text: string): string => text.replace(A_THROWAWAY_HOME, '<home>')
 
 const field = (label: string, value: string | undefined): string => {
   const text = value === undefined || value === '' ? '(nothing)' : value
@@ -1314,7 +1323,7 @@ async function answeredTwiceBeforeItTookTheFirst(kind: Kind, s: Situation): Prom
 async function refusalsOf(kind: Kind): Promise<string> {
   const lines: string[] = []
   lines.push(await answeredTwiceBeforeItTookTheFirst(kind, RUN_A_COMMAND))
-  if (kind === 'claude-keys' || kind === 'agy-keys')
+  if (kind === 'claude-keys')
     lines.push(await answeredTwiceBeforeItTookTheFirst(kind, SEVERAL_PICKS))
 
   const raised = await raise(kind, RUN_A_COMMAND)
@@ -1359,6 +1368,28 @@ async function refusalsOf(kind: Kind): Promise<string> {
   return lines.join('\n')
 }
 
+async function refusedWhileItsApiIsDown(): Promise<string> {
+  const parts: string[] = []
+  for (const [s, replies] of [
+    [RUN_A_COMMAND, ['yes', 'use pnpm instead']],
+    [ONE_QUESTION, ['1']]
+  ] as const) {
+    const raised = await raise('agy-api-down', s)
+    await settledDiscordCard()
+    parts.push(`### ${s.title}`, await pressFirstButton(raised, surfaces.cards.at(-1)!))
+    for (const reply of replies) {
+      parts.push((await byDiscordMessage(raised, reply)).text)
+      parts.push(await bySessionAnswer(raised, reply))
+    }
+    parts.push(
+      '--- after all of that ---',
+      field("the session row's small line", surfaces.wiring.askingOf(raised.tab)),
+      field('the ask', surfaces.asks.askNow(raised.tab) ? 'still open' : 'no longer open')
+    )
+  }
+  return parts.join('\n')
+}
+
 async function discordCardOfTheFirstAsk(kind: Kind): Promise<string> {
   const raised = await raise(kind, RUN_A_COMMAND)
   const { tab } = raised
@@ -1401,7 +1432,9 @@ export async function pinAnOldCardAfterTheSameAskAgain(): Promise<void> {
 export async function pinRefusals(kind: Kind): Promise<void> {
   const parts: string[] = [
     '# Refusals that no single situation above shows: an answer on its way, one never taken, an old card, someone else, nothing to answer, nothing readable, the owner already at the keys',
-    sameOnEveryRun(`## ${SECTION_TITLE[kind]}\n${await refusalsOf(kind)}`)
+    sameOnEveryRun(
+      `## ${SECTION_TITLE[kind]}\n${await (kind === 'agy-api-down' ? refusedWhileItsApiIsDown() : refusalsOf(kind))}`
+    )
   ]
   await expect(parts.join('\n\n') + '\n').toMatchFileSnapshot(`${PINNED}/refusals-${kind}.txt`)
 }

@@ -1,8 +1,39 @@
+import fs from 'fs'
+import path from 'path'
 import type { Locator, Page } from '@playwright/test'
 import { test, expect, launchApp } from './helpers/app'
-import { snap, startSessionIn, waitBooted, wsRows } from './helpers/p1'
+import {
+  sendShortcut,
+  snap,
+  startSessionIn,
+  waitBooted,
+  workspaceNames,
+  wsRows
+} from './helpers/p1'
+import { answerFileDialog, pendingFileDialogAnswers } from './helpers/workbench'
 
 const head = (page: Page, wsName: string): Locator => page.locator('.ws-head', { hasText: wsName })
+
+type NotingWindow = Window & { foldersShown: string[] }
+
+const noteEveryFolderTheCentreShows = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    const noted: string[] = []
+    ;(window as unknown as NotingWindow).foldersShown = noted
+    const note = (): void => {
+      const name = document.querySelector('.w-empty .big')?.textContent ?? 'none'
+      if (name !== noted[noted.length - 1]) noted.push(name)
+    }
+    note()
+    new MutationObserver(note).observe(document.body, {
+      childList: true,
+      characterData: true,
+      subtree: true
+    })
+  })
+
+const foldersTheCentreShowed = (page: Page): Promise<string[]> =>
+  page.evaluate(() => (window as unknown as NotingWindow).foldersShown)
 
 test.describe('Picking a workspace: its head picks it and shows its welcome panel, running sessions keep running, and folding moved to the folder icon', () => {
   test('N11: clicking a workspace head picks it and the centre shows its welcome panel', async ({
@@ -97,5 +128,32 @@ test.describe('Picking a workspace: its head picks it and shows its welcome pane
     } finally {
       await app.close().catch(() => {})
     }
+  })
+
+  test('N14: a folder added with ⇧⌘O is picked and shows in the centre as it turns up, with no other folder in between, and adding a listed folder moves nothing', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(120_000)
+    await waitBooted(page)
+    await head(page, 'ws-b').locator('.ws-name').click()
+    const shown = page.locator('.w-empty .big')
+    await expect(shown).toHaveText('ws-b')
+    await noteEveryFolderTheCentreShows(page)
+
+    const added = path.join(env.home, 'ws-new')
+    fs.mkdirSync(added)
+    answerFileDialog(env, env.workspaces.a, added)
+    await sendShortcut(app, 'shortcut:add-workspace')
+    await expect.poll(() => pendingFileDialogAnswers(env)).toEqual([added])
+    await sendShortcut(app, 'shortcut:add-workspace')
+
+    await expect(head(page, 'ws-new')).toHaveClass(/\bactive\b/, { timeout: 20_000 })
+    await expect(shown).toHaveText('ws-new')
+    await expect(page.locator('.ws-head.active')).toHaveCount(1)
+    expect(await foldersTheCentreShowed(page)).toEqual(['ws-b', 'ws-new'])
+    expect((await workspaceNames(page)).sort()).toEqual(['ws-a', 'ws-b', 'ws-new'])
+    await snap(page, 'N14')
   })
 })

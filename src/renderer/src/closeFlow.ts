@@ -19,6 +19,7 @@ export function requestCloseTab(tabId: string | null): void {
       tabId: tab.id,
       title: intent.title,
       status: intent.status,
+      also: intent.also,
       ...(dirty.length
         ? {
             unsaved: {

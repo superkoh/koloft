@@ -1,4 +1,7 @@
+import { A_QUIT_ENDS_EVERYTHING, type WhatAQuitEndsToo } from '@core/agent/sessionBackends'
+import fs from 'fs'
 import path from 'path'
+import { modelOnTheAccount } from './homeAccountPicker'
 import type {
   AccountMeta,
   BackendAvailability,
@@ -11,7 +14,7 @@ import type {
   ProjectInfo,
   SessionResumeRequest
 } from '@shared/types'
-import { isPlaceholderSessionTitle, PLACEHOLDER_TITLES } from '@shared/types'
+import { isPlaceholderSessionTitle, PLACEHOLDER_TITLES, unseenTurnOf } from '@shared/types'
 import {
   BACKEND_LABEL,
   identityOf,
@@ -20,7 +23,7 @@ import {
 } from '@shared/sessionBackend'
 import { hostOf, isAbsoluteOnHost, isRemoteKey } from '@shared/remoteKey'
 import type { SessionEvent } from '@shared/sessionEvent'
-import type { Turn } from '@shared/turns'
+import type { Turn, TurnInOrder } from '@shared/turns'
 import type { SearchCandidate } from '@core/agent/search'
 import type { TranscriptPlaces } from '@core/transcriptPlaces'
 import type { SessionPlace, UsagePlaces } from '@core/agent/usage'
@@ -42,14 +45,15 @@ import {
   dirExistsSync as dirExists,
   occupantName,
   rebuildsTheWorktree,
+  MachineOutOfReach,
+  rebuildRefused,
   ResumeRefused,
   THE_SESSION_FOLDER_IS_MISSING
 } from '../../../main/resumePlan'
-import type { CliRuntime } from '../../../main/cliRuntime'
+import type { AgentCli } from './ownCopy'
+import { AgentProgram } from './agentProgram'
 import { ownerPartsOver, ownerTextOver, type LaunchIdentity } from '../../../main/launchPrompt'
-import { forgetAgentsInLoginShell } from '../../../main/loginShell'
 import type { LaunchedSession } from '../../../main/accountPicker'
-import { isNewer } from '../../../main/releaseNotes'
 import { pathWithDirFirst, pathWithDirLast } from '../../../main/toolInstall'
 import {
   turnOf,
@@ -61,13 +65,9 @@ import { rereadWhenRowsInMemoryChange } from './rowsInMemoryChanged'
 import { couldNotStopThere, isStandInTitle } from './stopFailedThere'
 import { LongOpenCommands } from './longOpenCommands'
 
-const AVAILABILITY_FAILURE_MS = 60_000
 export const EMIT_THROTTLE_MS = 500
 // CODEX§2 AGY§8
 const NEW_SESSION_LIST_LAG_MS = 30_000
-
-const binaryGone = (error: unknown): boolean =>
-  (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
 
 export const hostOfKey = (key: string): string | undefined => {
   const sourceId = identityOf(key)?.sourceId
@@ -106,6 +106,7 @@ export interface StoredRun {
   resumeKey?: string
   permission: LaunchPermission
   bypassing: boolean
+  conductor?: boolean
   launchName?: string
   filesEvent?: FilesChanged
   realFiles?: RealFiles
@@ -123,6 +124,7 @@ export interface StoredSessionDeps {
   pinnedWorkspaces(): string[]
   rereadRows(): void
   replaced(oldKey: string, newKey: string): void
+  forked(fromKey: string, newKey: string): void
   leftWorktree(resource: WorktreeResource): Promise<void>
   events(tabId: string, event: SessionEvent): void
   error(message: string): void
@@ -174,6 +176,8 @@ interface RowScope {
   remotePlaces: Map<string, Place>
 }
 
+export type MachineNotListed = 'unreachable' | 'sign-in-first'
+
 export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry, P = undefined> {
   abstract readonly id: BackendId
   protected runs = new Map<string, R>()
@@ -182,12 +186,6 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   protected listedAt = new Map<string | undefined, number>()
   private lastRunAt = new Map<string, number>()
   private places = new Map<string, Place>()
-  private probed?: { at: number; reply: BackendAvailability }
-  private probing?: Promise<BackendAvailability>
-  protected binary?: string
-  protected binaryVersion?: string
-  protected processEnv?: NodeJS.ProcessEnv
-  private warnedVersion?: string
   protected refreshing?: Promise<void>
   private historyError?: Error
   private launchingKeys = new Set<string>()
@@ -237,41 +235,16 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     })
   }
 
-  protected abstract readonly cli: {
-    product: string
-    minVersion: string
-    howToUpdate: string
-    find(): Promise<CliRuntime>
-    update(runtime: CliRuntime): Promise<void>
-  }
-  private updateTried = false
-
-  private async resolveRuntime(): Promise<CliRuntime> {
-    const { product, minVersion, howToUpdate } = this.cli
-    let runtime = await this.cli.find()
-    if (!isNewer(minVersion, runtime.version)) return runtime
-    const updating = !this.updateTried
-    if (updating) {
-      this.updateTried = true
-      this.deps.error(
-        `${product} ${runtime.version} is older than ${minVersion}, the oldest this Koloft supports. Updating it now…`
-      )
-      await this.cli.update(runtime)
-      runtime = await this.cli.find()
-      if (!isNewer(minVersion, runtime.version)) return runtime
-    }
-    const stillOld = `Koloft needs ${product} ${minVersion} or newer, and this Mac has ${runtime.version}. ${howToUpdate}, then try again.`
-    if (updating) this.deps.error(stillOld)
-    throw new Error(stillOld)
-  }
+  protected abstract readonly program: AgentProgram
 
   protected abstract listHistory(): Promise<HistoryListing<H>>
   protected abstract startRun(ctx: StartContext, prepared: P): Promise<R>
-  protected abstract untestedNotice(version: string): string
 
   protected prepare(_opts: CreateTabOptions): P {
     return undefined as P
   }
+
+  protected onceItRuns(_run: R): void {}
 
   protected async endRun(_run: R): Promise<void> {}
 
@@ -281,7 +254,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
 
   protected runDetails(
     _run: R
-  ): Pick<BackendSessionInfo, 'details' | 'pickedAccount' | 'pickedAccountKind'> {
+  ): Pick<
+    BackendSessionInfo,
+    'details' | 'pickedAccount' | 'pickedAccountKind' | 'runsOnWithoutKoloft' | 'unseen'
+  > {
     return {}
   }
 
@@ -299,23 +275,20 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return `This ${this.label} session is archived.`
   }
 
-  private async probe(): Promise<BackendAvailability> {
-    try {
-      const runtime = await this.resolveRuntime()
-      this.binary = runtime.binary
-      this.binaryVersion = runtime.version
-      this.processEnv = this.withShippedTools(runtime.env)
-      return { id: this.id, available: true, version: runtime.version, verified: runtime.verified }
-    } catch (error) {
-      this.binary = undefined
-      this.binaryVersion = undefined
-      this.processEnv = undefined
-      return {
-        id: this.id,
-        available: false,
-        reason: error instanceof Error ? error.message : `${this.label} CLI is unavailable.`
-      }
-    }
+  protected programOf(
+    cliNow: () => AgentCli,
+    untestedNotice: (version: string) => string
+  ): AgentProgram {
+    return new AgentProgram({
+      id: this.id,
+      get cli() {
+        return cliNow()
+      },
+      untestedNotice,
+      envItRunsIn: (env) => this.withShippedTools(env),
+      firstLookMayWaitForADownload: true,
+      say: (message) => this.deps.error(message)
+    })
   }
 
   // ADR-0033
@@ -328,10 +301,12 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   }
 
   get defaultEnv(): NodeJS.ProcessEnv | undefined {
-    return this.processEnv
+    return this.program.env
   }
+  abstract permissionAResumeKeeps(key: string): LaunchPermission | undefined
   abstract transcriptExists(key: string): Promise<boolean>
   abstract readTurns(key: string, n: number): Promise<Turn[]>
+  abstract readTurnsInOrder(key: string, n: number): Promise<TurnInOrder[]>
   abstract transcriptPlaces(key: string): TranscriptPlaces | undefined
   abstract showsPromptBeforeBind(tabId: string): boolean
   abstract noticeRemoteExits(host: string, sessionIds: string[]): void
@@ -342,7 +317,8 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   abstract machineOfTab(tabId: string): string | undefined
   abstract machinesWithTabs(): string[]
   abstract sessionsRunningOnTheMachine(workspace: string): string[]
-  abstract endOnTheMachine(host: string, key: string): void
+  abstract relistMachine(host: string): Promise<true | MachineNotListed>
+  abstract endOnTheMachine(host: string, key: string): Promise<boolean>
   abstract goneFromTheMachine(host: string, key: string): boolean
   abstract deliver(tabId: string, text: string): Promise<boolean>
 
@@ -364,47 +340,30 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     this.emitTimer = setTimeout(() => this.changed(), wait)
   }
 
-  async availability(opts: { force?: boolean } = {}): Promise<BackendAvailability> {
-    const probed = this.probed
-    if (
-      !opts.force &&
-      probed &&
-      (probed.reply.available || Date.now() - probed.at < AVAILABILITY_FAILURE_MS)
-    )
-      return probed.reply
-    this.probing ??= this.probe()
-      .then((reply) => {
-        this.probed = { at: Date.now(), reply }
-        return reply
-      })
-      .finally(() => (this.probing = undefined))
-    return this.probing
+  availabilityForATab(): Promise<BackendAvailability> {
+    return this.program.availabilityForATab()
+  }
+
+  availability(opts?: { force?: boolean }): Promise<BackendAvailability> {
+    return this.program.availability(opts)
   }
 
   forgetAvailability(): void {
-    this.probed = undefined
-    forgetAgentsInLoginShell()
+    this.program.forgetAvailability()
   }
 
-  protected forgetProbe(): void {
-    this.forgetAvailability()
-    this.binary = undefined
-    this.binaryVersion = undefined
-    this.processEnv = undefined
+  followTheTestedVersions(listChanged: boolean, isTurnedOn: boolean): Promise<void> {
+    return this.program.followTheTestedVersions(listChanged, {
+      isUsed: () => isTurnedOn && (this.runs.size > 0 || this.store.listMembers().length > 0),
+      isEnding: () => this.shuttingDown
+    })
   }
 
-  protected noteBinaryGone(error: unknown): void {
-    if (binaryGone(error)) this.forgetProbe()
+  leftSomeRunningWithNoTab(): boolean {
+    return false
   }
 
-  private warnUntestedVersion(available: BackendAvailability): void {
-    if (available.verified !== false || !available.version) return
-    if (this.warnedVersion === available.version) return
-    this.warnedVersion = available.version
-    this.deps.error(this.untestedNotice(available.version))
-  }
-
-  hasProcesses(): boolean {
+  hasProcesses(_endsToo?: WhatAQuitEndsToo): boolean {
     return this.runs.size > 0 || this.pendingLaunches.size > 0
   }
 
@@ -431,11 +390,25 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       ? { name: pickedAccount, kind: pickedAccountKind }
       : undefined
   }
+  worksUnseen(tabId: string): boolean {
+    return !!this.runs.get(tabId)?.info?.unseen
+  }
+  private worksUnseenInATab(key: string): boolean {
+    return !!unseenTurnOf(
+      [...this.runs.values()].map((run) => this.runDetails(run)),
+      key
+    )
+  }
   sessionIdOf(tabId: string): string | undefined {
     return this.runs.get(tabId)?.info?.sessionId
   }
   workspaceOfTab(tabId: string): string | undefined {
     return this.runs.get(tabId)?.workspace
+  }
+  tabsIn(workspace: string): string[] {
+    return [...this.runs.values()]
+      .filter((r) => !r.stopping && r.workspace === workspace)
+      .map((r) => r.tabId)
   }
   aliveTabFor(key: string): string | undefined {
     return [...this.runs.values()].find((r) => r.info?.sessionId === key || r.resumeKey === key)
@@ -456,6 +429,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       if (samePlace(info.treeRoot, dir)) return occupantName(info)
       const bound = this.findRow(info.sessionId)?.worktreeState
       if (bound && samePlace(bound.worktreePath, dir)) return occupantName(info)
+      for (const { sessionId, title } of info.unseen ?? []) {
+        const row = this.findRow(sessionId)
+        if (row && samePlace(this.deps.projectInfo(row.cwd).treeRoot, dir)) return title
+      }
     }
     for (const { folder } of this.startingIn)
       if (folder && samePlace(folder, dir)) return this.startingSessionName()
@@ -516,6 +493,11 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       return workspace && title !== undefined ? { workspace, title } : undefined
     }
   }
+  protected titleOfKey(key: string): string | undefined {
+    const entry = this.history.get(key)
+    return entry ? this.titleOf(key, entry) : this.store.getMember(key)?.title
+  }
+
   private titleOf(key: string, t: H, member = this.store.getMember(key)): string {
     return (
       t.name ||
@@ -698,7 +680,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
 
   private async readHistory(): Promise<void> {
     if (this.shuttingDown) return
-    let onThisMac = !!this.binary
+    let onThisMac = !!this.program.binary
     if (!onThisMac) {
       const available = await this.availability()
       onThisMac = available.available
@@ -713,7 +695,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     try {
       listing = await this.listHistory()
     } catch (error) {
-      this.noteBinaryGone(error)
+      this.program.noteGone(error)
       this.historyError = error instanceof Error ? error : new Error(String(error))
       return
     }
@@ -788,7 +770,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   }
 
   archive(key: string): boolean {
-    if (this.aliveTabFor(key)) return false
+    if (this.aliveTabFor(key) || this.worksUnseenInATab(key)) return false
     const removed = this.removeMember(key)
     this.changed()
     return removed
@@ -893,7 +875,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     resource?: WorktreeResource
   ): Promise<{ id: string; cwd: string }> {
     await this.waitForPrevious(opts.resumeSessionId)
-    const available = await this.availability()
+    const available = await this.availabilityForATab()
     this.assertStarting()
     if (!available.available && runsItsProgramOnThisMac(this.id, hostOf(opts.cwd ?? '')))
       throw new Error(available.reason)
@@ -904,9 +886,16 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     if (opts.resumeSessionId && this.aliveTabFor(opts.resumeSessionId))
       throw new Error(`This ${this.label} session is already open.`)
     const prepared = this.prepare(opts)
+    const warnAboutTheProgram = this.program.startsATab()
     const starting = { tabId: '', account: this.launchAccount(prepared) }
+    if (starting.account && opts.modelOnAccounts)
+      opts = {
+        ...opts,
+        model: modelOnTheAccount(opts.model, opts.modelOnAccounts, starting.account)
+      }
     this.starting.add(starting)
     let run: R
+    let madeForThisLaunch: WorktreeResource | undefined
     try {
       let freshWorktree = false
       if (opts.worktreeResourceId) {
@@ -917,6 +906,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         cwd = resource.worktreePath
       } else if (opts.worktree) {
         resource = await this.worktrees.create(workspace, opts.worktree)
+        madeForThisLaunch = resource
         cwd = resource.worktreePath
         freshWorktree = !opts.scheduled
       } else if (!resource && this.deps.projectInfo(cwd).worktreeName) {
@@ -930,12 +920,25 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         prepared
       )
       this.runs.set(run.tabId, run)
+      this.onceItRuns(run)
+    } catch (error) {
+      if (madeForThisLaunch && !this.shuttingDown) {
+        place.folder = undefined
+        await this.takeBackTheWorktree(madeForThisLaunch).catch((e) => this.deps.error(String(e)))
+      }
+      throw error
     } finally {
       this.starting.delete(starting)
     }
     this.changed()
-    this.warnUntestedVersion(available)
+    warnAboutTheProgram()
     return { id: run.tabId, cwd }
+  }
+
+  private async takeBackTheWorktree(resource: WorktreeResource): Promise<void> {
+    await this.deps.leftWorktree(resource)
+    if (!(await this.dirThere(resource.worktreePath)))
+      this.store.removeUnusedResourcesAt(resource.worktreePath)
   }
 
   watchAsks(mayHaveChanged: (tabId: string) => void): () => void {
@@ -943,9 +946,13 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return () => void this.askWatchers.delete(mayHaveChanged)
   }
 
-  observe(tabId: string, event: SessionEvent): void {
+  protected asksMayHaveChanged(tabId: string): void {
     if (this.askWatchers.size)
       queueMicrotask(() => this.askWatchers.forEach((watch) => watch(tabId)))
+  }
+
+  observe(tabId: string, event: SessionEvent): void {
+    this.asksMayHaveChanged(tabId)
     const run = this.runs.get(tabId)
     if (event.type === 'degraded') {
       this.markDegraded(run)
@@ -983,6 +990,13 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
       case 'did':
         if (info.lastAction === event.what) return
         info.lastAction = event.what
+        return this.changedSoon()
+      case 'unseen-turn':
+        info.unseen = this.runDetails(run).unseen
+        return this.changed()
+      case 'model-busy':
+        if (!!info.modelBusy === event.busy) return
+        info.modelBusy = event.busy || undefined
         return this.changedSoon()
     }
   }
@@ -1029,6 +1043,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     }
     const m = this.store.getMember(key),
       now = Date.now()
+    const permission = (change === 'switch' && this.permissionAResumeKeeps(key)) || run.permission
     if (old && old !== key) this.lastRunAt.set(old, now)
     try {
       this.store.upsertMember({
@@ -1045,11 +1060,14 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         createdAt: m?.createdAt ?? (entry.createdAt ? entry.createdAt * 1000 : now),
         updatedAt: now,
         worktreeResourceId: run.resource?.id,
-        ...(run.permission !== 'default' ? { permission: run.permission } : {})
+        ...(permission !== 'default' ? { permission } : {})
       })
       if (change === 'replace' && old && old !== key) {
         this.deps.replaced(old, key)
-        if (![...this.runs.values()].some((r) => r !== run && r.info?.sessionId === old))
+        const stillShown = [...this.runs.values()].some(
+          (r) => r !== run && r.info?.sessionId === old
+        )
+        if (!stillShown && !this.worksUnseenInATab(old) && !this.mayStillAsk(run, old))
           this.removeMember(old)
       }
     } catch (e) {
@@ -1103,8 +1121,24 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return this.trackLaunch(req.sessionId, () => this.resumeRun(req))
   }
 
+  protected mayStillAsk(_run: R, _key: string): boolean {
+    return false
+  }
+  protected async runHolding(_key: string): Promise<R | undefined> {
+    return undefined
+  }
+  protected async bringOnScreen(_run: R, _key: string): Promise<void> {}
+  async cwdOfTheTabHolding(key: string): Promise<string | undefined> {
+    return (await this.runHolding(key))?.cwd
+  }
+
   private async resumeRun(req: SessionResumeRequest): Promise<{ id: string; cwd: string }> {
     await this.waitForPrevious(req.sessionId)
+    const holding = await this.runHolding(req.sessionId)
+    if (holding) {
+      await this.bringOnScreen(holding, req.sessionId)
+      return { id: holding.tabId, cwd: holding.cwd }
+    }
     if (this.archivedIds.has(req.sessionId)) throw new Error(this.archivedNotice(req.sessionId))
     const m = this.store.getMember(req.sessionId)
     const t = this.history.get(req.sessionId)
@@ -1117,15 +1151,19 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return this.inFolder(resource?.worktreePath ?? cwd, async (place) => {
       await this.worktrees.whenSettled(resource?.worktreePath ?? cwd)
       if (
-        await rebuildsTheWorktree(
+        (await rebuildsTheWorktree(
           req.mode,
           async () => !resource || this.dirThere(resource.worktreePath)
-        )
+        )) ||
+        ((!req.mode || req.mode === 'direct') &&
+          (await (resource
+            ? this.worktrees.halfMade(resource.worktreePath)
+            : this.worktrees.halfMadeWithNoRecord(cwd))))
       ) {
         resource = await (
           resource ? this.worktrees.rebuild(resource.id) : this.worktrees.recover(cwd)
-        ).catch(() => {
-          throw new ResumeRefused('rebuild-failed')
+        ).catch((error) => {
+          throw error instanceof MachineOutOfReach ? error : rebuildRefused(error)
         })
         cwd = resource.worktreePath
       } else if (req.mode === 'renamed') {
@@ -1182,7 +1220,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
           })
         this.runs.delete(tabId)
         if (run.info) this.lastRunAt.set(run.info.sessionId, Date.now())
-        if (nativeExit && run.info && !this.aliveTabFor(run.info.sessionId)) {
+        if (nativeExit && run.info && !run.conductor && !this.aliveTabFor(run.info.sessionId)) {
           try {
             this.removeMember(run.info.sessionId)
           } catch (error) {
@@ -1204,11 +1242,13 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return run.stopping
   }
 
-  async stopAll(deadlineMs = 5000): Promise<void> {
+  async stopAll(endsToo = A_QUIT_ENDS_EVERYTHING, deadlineMs = 5000): Promise<void> {
     this.shuttingDown = true
+    const stops = (id: string): boolean =>
+      endsToo.terminalsKeptHere || !this.deps.pty.get(id)?.outlivesKoloft
     const stopped = (async () => {
       await Promise.allSettled([...this.pendingLaunches])
-      await Promise.all([...this.runs.keys()].map((id) => this.stop(id)))
+      await Promise.all([...this.runs.keys()].filter(stops).map((id) => this.stop(id)))
       if (this.refreshing) await this.refreshing
     })()
     stopped.catch(() => {})

@@ -1,7 +1,7 @@
 import type { BackendId } from '@shared/types'
 import { errorText } from '@core/errorText'
 import type { MessageToSend, ModeClass, SendOutcome } from '@core/agent/sessionBackends'
-import { cannotHoldRefusal, spelledApart, textItCannotHold } from './messageText'
+import { asItsAgentTakesIt, cannotHoldRefusal, textItCannotHold } from './messageText'
 
 const PROMPT_SETTLES_AFTER_BIND_MS = 1000
 const RECIPIENT_GETS_READY_WITHIN_MS = 10 * 60_000
@@ -9,11 +9,6 @@ const RECIPIENT_GETS_READY_WITHIN_MS = 10 * 60_000
 const FIRST_PROMPT_BINDS_WITHIN_MS = 10_000
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
-
-const asItsAgentTakesIt = (backend: BackendId | undefined, said: string): string => {
-  const cannotHold = backend && textItCannotHold(backend, said)
-  return cannotHold ? said.replaceAll(cannotHold, spelledApart(cannotHold)) : said
-}
 
 export interface Recipient {
   key: string

@@ -35,7 +35,6 @@ import {
   openMenu,
   openSessionTerminal,
   panelTerm,
-  picksFor,
   runIn,
   sendShortcut,
   switchToRow,
@@ -60,6 +59,7 @@ const KEYCHAIN_OF_A_DEV_BUILD = {
   custom: 'koloft-dev-custom-endpoint',
   'agy-home': 'koloft-dev-agy-home'
 } as const
+const KEYCHAIN_THAT_HOLDS_NO_ACCOUNT = 'koloft-dev-terminal-hosts'
 
 type Kind = 'oauth' | 'apikey' | 'custom' | 'codex-home' | 'agy-home'
 
@@ -142,7 +142,7 @@ function onlyTheseAccounts(
   accounts: Seeded[],
   extra: Record<string, unknown> = {}
 ): void {
-  seedSettings(env, { accounts, hintsOff: true, koloftPicks: {}, ...extra })
+  seedSettings(env, { accounts, hintsOff: true, ...extra })
 }
 
 interface ClaudeCall {
@@ -368,11 +368,7 @@ test.describe('which account each kind of tab starts on, with which environment 
         page,
         () => titleCalls(env),
         () =>
-          runIn(
-            page,
-            centerTerm(page),
-            `/koloft session new ${picksFor('claude')} --backend claude -- Tidy up the notes`
-          )
+          runIn(page, centerTerm(page), '/koloft session new --backend claude -- Tidy up the notes')
       )
       t.cell('Assist’s one-shot claude -p (the title of a new session)', [
         '  its account environment:',
@@ -678,10 +674,10 @@ test.describe('which account each kind of tab starts on, with which environment 
       const tabId = (await wsRows(page, HERE).getAttribute('data-tab-id'))!
       const withNoSpaces = async (): Promise<string> =>
         (await terminalText(page, tabId)).replace(/\s+/g, '')
-      await expect.poll(withNoSpaces, { timeout: 30_000 }).toContain('koloft:couldnotread')
+      await expect.poll(withNoSpaces, { timeout: 30_000 }).toContain('koloft:Koloftcouldnotopen')
       t.cell('Claude Code on this Mac, its account’s secret gone from the Keychain', [
         `  claude started: ${claudeCalls(env).length > callsBefore ? 'yes' : 'no'}`,
-        `  the refusal names the account and the Keychain: ${/koloft:couldnotread[^.]*made-up-gone[^.]*Keychain/.test(await withNoSpaces()) ? 'yes' : 'no'}`
+        `  the refusal names the account: ${/koloft:Koloftcouldnotopenthesign-inofmade-up-gone/.test(await withNoSpaces()) ? 'yes' : 'no'}`
       ])
       let refusal = ''
       await newSessionInWith(page, THERE, 'Claude')
@@ -730,6 +726,7 @@ test.describe('what each kind of account leaves in the Keychain (the test keycha
         Record<string, string>
       >
       return Object.keys(all)
+        .filter((svc) => svc !== KEYCHAIN_THAT_HOLDS_NO_ACCOUNT)
         .sort()
         .flatMap((svc) =>
           Object.keys(all[svc])

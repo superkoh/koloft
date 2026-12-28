@@ -9,8 +9,10 @@ import {
   gitWorktreeAdd,
   layoutOnDisk,
   menuItemTexts,
+  ONE_SESSION_WILL_BE_CLOSED,
   openMenu,
   processAlive,
+  removeWorkspaceConfirming,
   resumedId,
   seedJsonl,
   snap,
@@ -19,6 +21,8 @@ import {
   waitForCalls,
   workspaceNames
 } from './helpers/p1'
+
+const CLAUDE_REPORTS_ITSELF_LONG_AFTER_THIS_CASE_MS = 120_000
 
 test.describe('Workspace management: every add goes through the workspace:add IPC, never the native folder picker', () => {
   test('T-WS-01: adding a linked worktree is rejected and pins nothing', async ({ page, env }) => {
@@ -104,6 +108,34 @@ test.describe('Workspace management: every add goes through the workspace:add IP
     await row.click()
     const calls = await waitForCalls(env, 2)
     expect(resumedId(calls[1])).toBe(first.sessionId)
+  })
+
+  test('T-WS-08: a workspace removed just after the owner resumed one of its ended sessions, before its claude has reported itself, is asked about first, naming 1 running session, and Close & remove ends that claude', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    const ended = seedJsonl(env, env.workspaces.a, { summary: 'Ended yesterday' })
+    fs.writeFileSync(env.claudeDelayFile, String(CLAUDE_REPORTS_ITSELF_LONG_AFTER_THIS_CASE_MS))
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await page.waitForLoadState('domcontentloaded')
+      await waitBooted(page)
+      await page.locator('.ws .ws-tab.cold', { hasText: 'Ended yesterday' }).click()
+      const [resumed] = await waitForCalls(env, 1)
+      expect(resumedId(resumed)).toBe(ended)
+      expect(
+        (await page.evaluate(() => window.api.sessions.list())).map((s) => s.sessionId)
+      ).toEqual([''])
+
+      await removeWorkspaceConfirming(page, 'ws-a', ONE_SESSION_WILL_BE_CLOSED)
+      await expect.poll(() => processAlive(resumed.pid), { timeout: 30_000 }).toBe(false)
+      expect((layoutOnDisk(env).workspaces as { path: string }[]).map((w) => w.path)).toEqual([
+        env.workspaces.b
+      ])
+    } finally {
+      await app.close().catch(() => {})
+    }
   })
 
   test('T-WS-04: a deleted workspace dir grays out, menu shrinks to Remove, rows survive', async ({

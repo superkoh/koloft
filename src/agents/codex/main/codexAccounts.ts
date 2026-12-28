@@ -1,10 +1,17 @@
 import fs from 'fs'
 import path from 'path'
 import { AUTO_PROBE_MS, FAILED_READ_RETRY_MS, launchLine } from '@shared/accountUsage'
-import type { AccountView, WindowLimits, LimitWindow, SignInCommand } from '@shared/types'
+import type {
+  AccountView,
+  WindowLimits,
+  LimitWindow,
+  ModelOnAccounts,
+  SignInCommand
+} from '@shared/types'
 import { NO_SUCH_ACTION, type AgentAccounts } from '@core/agent/agentsMain'
 import { USE_A_SAVED_RESET, type CodexResetOutcome } from '../shared/savedResets'
-import { HomeAccountPicker } from '../../kit/main/homeAccountPicker'
+import { CODEX_NOT_INSTALLED } from '../shared/codexMinimum'
+import { HomeAccountPicker, accountsWithItsModel } from '../../kit/main/homeAccountPicker'
 import { setUpAccountFolder } from '../../kit/main/accountFolder'
 import { agent } from '../agent'
 import {
@@ -34,8 +41,11 @@ export const CODEX_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT: readonly string[] = [
 ]
 
 // CODEX§15
+const codexLoginFile = (userData: string, name: string): string =>
+  path.join(codexHomeOf(userData, name), 'auth.json')
+
 export const codexKeyOnDisk = (userData: string, name: string): boolean =>
-  readJson(path.join(codexHomeOf(userData, name), 'auth.json')).auth_mode === 'apikey'
+  readJson(codexLoginFile(userData, name)).auth_mode === 'apikey'
 
 export function codexHomes(userData: string): string[] {
   try {
@@ -186,20 +196,25 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     usageViews,
     viewKey
   } = deps
-  const codexPicker = new HomeAccountPicker('codex-home', savedHomeUsageOf)
+  const codexPicker = new HomeAccountPicker('codex-home', savedHomeUsageOf, (name) =>
+    prepareCodexHome(codexHomeOf(app.getPath('userData'), name), codexSharedConfig())
+  )
   const codexReadTriedAt = new Map<string, number>()
 
   // CODEX§15
   function pickCodexHome(
-    resumeSessionId?: string
+    resumeSessionId?: string,
+    onAccounts?: ModelOnAccounts
   ): { account: string; home: string; banner: string; notice?: string } | undefined {
     const codexSessions = deps.codexSessions()
     const sessionAccounts = deps.sessionAccounts()
     const views = accountViews()
     const picked = codexPicker.pick(
       views,
-      sessionAccounts?.of('codex', resumeSessionId),
-      codexSessions?.launchedSessions()
+      sessionAccounts?.of('codex', resumeSessionId)?.name,
+      codexSessions?.launchedSessions(),
+      undefined,
+      accountsWithItsModel(onAccounts)
     )
     if (!picked) return undefined
     const stale = (a: AccountView): boolean =>
@@ -208,11 +223,9 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
         : !a.apiKey && (!a.limits || Date.now() - a.limits.at > AUTO_PROBE_MS)
     const due = views.filter((a) => a.kind === 'codex-home' && a.enabled && stale(a))
     if (due.length > 0) void probeCodexAccounts(new Set(due.map((a) => a.name)))
-    const home = codexHomeOf(app.getPath('userData'), picked.name)
-    prepareCodexHome(home, codexSharedConfig())
     return {
       account: picked.name,
-      home,
+      home: codexHomeOf(app.getPath('userData'), picked.name),
       banner: launchLine(picked, Date.now()),
       notice: allLimitedNotice(picked, 'codex', views)
     }
@@ -238,7 +251,13 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
       )
     } catch {
       codexReadTriedAt.set(name, Date.now())
-      usageViews.set(key, { ...usageViews.get(key), probeError: 'network' })
+      const availability = await codexSessions.availability().catch(() => undefined)
+      const missing =
+        availability?.available === false && availability.reason === CODEX_NOT_INSTALLED
+      usageViews.set(key, {
+        ...usageViews.get(key),
+        probeError: missing ? 'program-missing' : 'network'
+      })
     }
     pushHomeAccount(name, 'codex-home')
   }
@@ -286,14 +305,6 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
   }
 
   // CODEX§14
-  async function listedModels(): Promise<ListedModel[] | undefined> {
-    const picked = codexPicker.peek(accountViews())
-    return deps
-      .codexSessions()
-      ?.listedModels(picked && codexHomeOf(app.getPath('userData'), picked.name))
-  }
-
-  // CODEX§14
   async function listedModelsOf(account: string): Promise<ListedModel[] | undefined> {
     return deps.codexSessions()?.listedModels(codexHomeOf(app.getPath('userData'), account))
   }
@@ -301,35 +312,52 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
   // CODEX§15
   async function homeLogin(name: string): Promise<SignInCommand> {
     const codexSessions = deps.codexSessions()
-    const available = (await codexSessions?.availability())?.available
+    const codex = await codexSessions?.availabilityForATab()
     const home = codexHomeOf(app.getPath('userData'), name)
     prepareCodexHome(home, codexSharedConfig())
+    const whyItCannotRun =
+      codex && !codex.available && codex.reason !== CODEX_NOT_INSTALLED && codex.reason
     return {
-      binary: available ? codexSessions?.cliBinary : undefined,
+      ...(whyItCannotRun
+        ? { binary: '/bin/echo', args: [whyItCannotRun] }
+        : { binary: codex?.available ? codexSessions?.cliBinary : undefined }),
       env: { CODEX_HOME: home },
       envThatWouldSignItInAsAnotherAccount: CODEX_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT
     }
   }
 
+  function deleteStoredKey(name: string): void {
+    const userData = app.getPath('userData')
+    if (!codexKeyOnDisk(userData, name)) return
+    fs.rmSync(codexLoginFile(userData, name))
+    void deps.codexSessions()?.rereadSignIn(codexHomeOf(userData, name))
+  }
+
+  async function homeLoginOfANewAccount(name: string): Promise<SignInCommand> {
+    deleteStoredKey(name)
+    return homeLogin(name)
+  }
+
   return {
     pickCodexHome,
-    listedModels,
     listedModelsOf,
     probeCodexAccounts,
     accounts: {
       act: async (_kind, name, action) =>
         action === USE_A_SAVED_RESET ? codexUseReset(name) : NO_SUCH_ACTION,
       signIn: (_kind, name, again) =>
-        deps.signInInATab('codex-home', name, again, { homeLogin, probeHomeAccount }),
+        deps.signInInATab('codex-home', name, again, {
+          homeLogin: again ? homeLogin : homeLoginOfANewAccount,
+          probeHomeAccount
+        }),
       cancelSignIn: () => {},
       pickForThisStart: () => answerOfTerminalPick('codex', () => terminalPickOf(pickCodexHome())),
       takeWhyAStartFoundNoAccount: () => undefined,
       probeAll: probeCodexAccounts,
       addSecret: (_kind, name, secret) =>
         addHomeKey('codex-home', name, secret, { storeHomeKey, probeHomeAccount }, deps),
-      forget: () => {},
-      folderSaysItRunsOnAKey: (_kind, name) => codexKeyOnDisk(app.getPath('userData'), name),
-      standInForTheStrongestModel: () => null
+      forget: (_kind, name) => deleteStoredKey(name),
+      folderSaysItRunsOnAKey: (_kind, name) => codexKeyOnDisk(app.getPath('userData'), name)
     } satisfies AgentAccounts
   }
 }

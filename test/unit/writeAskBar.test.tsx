@@ -64,6 +64,7 @@ describe('WriteAskBar', () => {
     expect(screen.getByText('slides.pptx')).toBeTruthy()
     expect(screen.getByText('Short body text')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Show full text' })).toBeNull()
+    expect(screen.getByText('Nothing is done until you allow it.')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
     expect(answerMock).toHaveBeenCalledWith('ask-1', true)

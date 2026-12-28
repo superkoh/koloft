@@ -73,6 +73,7 @@ test('the hollow ring of a finished turn nobody saw survives a real relaunch on 
     timeout: 25_000
   })
   await app1.close()
+  fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), '')
 
   const app2 = await launchApp(env)
   const page2 = await app2.firstWindow()

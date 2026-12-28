@@ -198,7 +198,7 @@ test.describe('Upgrade continuity: what v0.38.0 left on disk keeps working after
     }
   })
 
-  test('when new sessions default to Codex but Codex is not on this Mac, the Assist runs on Claude and answers in Discord', async ({
+  test('when new sessions default to Codex but Codex is not on this Mac, the butler runs on Claude and answers in Discord', async ({
     env
   }) => {
     seedV038(

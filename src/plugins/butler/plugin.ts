@@ -25,6 +25,7 @@ export const plugin: PluginManifest = {
     keys: ['butler', 'butlerSession']
   },
   text: TEXT,
+  slotsEachAgentFills: ['butler-questions'],
   channels: Object.values(CHANNELS),
   assistJobs: ASSIST_JOBS,
   hookMomentRules: BUTLER_HOOK_RULES,

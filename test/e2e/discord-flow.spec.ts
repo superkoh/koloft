@@ -8,30 +8,33 @@ import {
   asLiteralRegex,
   installAgy,
   installCodex,
-  installGhForWorkspaceA,
   trustInAgy,
   seedSettings,
+  setGithubFixture,
   type E2EEnv
 } from './helpers/env'
 import {
   agyConversationOnceFirstTurnEnded,
   butlerSessionOnDisk,
   centerTerm,
+  FAKE_STARTUP_REPLY,
+  koloftMessagesIn,
   runIn,
   discordOnDisk,
   messagingSocketIn,
   newSessionInWith,
   processAlive,
   readAllCalls,
+  REPLY_HANDED_OVER_BUT_IT_ECHOES_A_TAG,
   setNextSessionTitle,
   startSessionIn,
   terminalText,
+  transcriptFile,
   waitBooted,
   waitConductorStarted,
   waitForCalls,
   waitRemoteFakeClaudeStartupTurnsEnded,
-  wsRows,
-  picksFor
+  wsRows
 } from './helpers/p1'
 import {
   callbackText,
@@ -43,6 +46,13 @@ import {
 } from './helpers/fakeDiscord'
 import { startEchoServer } from './helpers/fixtureServer'
 import { runGit } from './helpers/gitFixture'
+import {
+  addAccount,
+  BOB_TOKEN,
+  CAROL_TOKEN,
+  cloneOf,
+  withFakeGithubFor
+} from './helpers/githubAccounts'
 import {
   addRemoteWorkspace,
   agyReady,
@@ -56,8 +66,11 @@ import {
   machineHome,
   mirrorProjectsRoot,
   remoteDir,
-  REMOTE_WS_NAME
+  REMOTE_WS_NAME,
+  writeExec
 } from './helpers/remote'
+import { howTheButlerAnswers } from './helpers/answerByCode'
+import { recordingGh } from './helpers/writeAsks'
 import {
   CODEX_HOOK_OUTPUT_LOG,
   codexAnswers,
@@ -78,6 +91,7 @@ import {
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
   ANSWER_NOT_TAKEN
 } from '../../src/plugins/sessions/main/dialog'
+import { NO_LONGER_OPEN } from '../../src/plugins/sessions/main/sessionAsks'
 
 test.setTimeout(120_000)
 
@@ -97,12 +111,15 @@ const WORDS_INSTEAD_OF_A_YES = 'use pnpm instead'
 const CODEX_ANSWERED_THE_BUTLERS_WORDS = new RegExp(
   `^Codex fixture answered: \\(From the butler.*\\) ${WORDS_INSTEAD_OF_A_YES}$`
 )
-const withoutLineWraps = (screen: string): string => screen.replace(/\s/g, '')
 const CLAUDE_TURN_ENDED_BY_ESC = '[Request interrupted by user for tool use]'
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const TALLER_THAN_ONE_PICTURE_PX = 20_000
 const NEVER_IN_ONE_CASE_MS = 24 * 60 * 60_000
 const KOLOFT_LOOKS_AGAIN_AFTER_MS = 500
+const A_QUESTION_ANSWERED_AT_THE_MAC_CLEARS_WITHIN_MS = 5_000
+const KOLOFT_LOOKS_AGAIN_LONG_AFTER_AN_ANSWER_CLEARS_MS =
+  3 * A_QUESTION_ANSWERED_AT_THE_MAC_CLEARS_WITHIN_MS
+const A_LOOK_THAT_FOUND_A_QUESTION_OPENS_ITS_ROOM_WITHIN_MS = 3_000
 const LAST_COMMANDS_CARD_LANDS_AFTER_ANY_STARTUP_REPLY = '⌨️ **Alfred** ran /koloft diff '
 const ASKS_WHICH_COLOUR = {
   claude: '/ask Which colour?|Red|Green',
@@ -265,6 +282,15 @@ function fileText(file: string): string {
 async function tabOf(page: Page, sessionId: string): Promise<string> {
   const all = await page.evaluate(() => window.api.sessions.list())
   return all.find((s) => s.sessionId === sessionId)!.tabId
+}
+
+async function helperNamedTidy(page: Page): Promise<SessionInfo> {
+  const helper = async (): Promise<SessionInfo | undefined> => {
+    const all = await page.evaluate(() => window.api.sessions.list())
+    return all.find((s) => s.alive && s.title === 'Tidy' && s.sessionId)
+  }
+  await expect.poll(helper, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }).toBeTruthy()
+  return (await helper())!
 }
 
 function promptContexts(env: E2EEnv): string[] {
@@ -441,7 +467,14 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
   })
 
   const AGENT_NAME = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' } as const
-  for (const [reported, remote, news] of (['fails', 'asks'] as const).flatMap((news) =>
+  const WHAT_HAPPENS = {
+    fails:
+      'whose turn stops on an error gets a room of its own, where the failed turn is told with the reason',
+    asks: 'that asks a question gets a room of its own, with the question in it',
+    answers:
+      'whose question is answered at the Mac before Koloft looks again gets no room and no card for it, and its next question, left unanswered, gets a room with that question in it'
+  } as const
+  for (const [reported, remote, news] of (['fails', 'asks', 'answers'] as const).flatMap((news) =>
     (
       [
         ['claude', false],
@@ -453,10 +486,14 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       ] as const
     ).map(([reported, remote]) => [reported, remote, news] as const)
   ))
-    test(`while the owner is away, a ${remote ? 'remote' : 'local'} ${reported} session with no room ${news === 'fails' ? 'whose turn stops on an error gets a room of its own, where the failed turn is told with the reason' : 'that asks a question gets a room of its own, with the question in it'}; the turns it only finished opened no room, and the butler is told nothing`, async ({
+    test(`while the owner is away, a ${remote ? 'remote' : 'local'} ${reported} session with no room ${WHAT_HAPPENS[news]}; the turns it only finished opened no room, and the butler is told nothing`, async ({
       env
     }) => {
-      env.launchEnv.KOLOFT_AWAY_LOOK_MS = String(KOLOFT_LOOKS_AGAIN_AFTER_MS)
+      const looksAgainAfterMs =
+        news === 'answers'
+          ? KOLOFT_LOOKS_AGAIN_LONG_AFTER_AN_ANSWER_CLEARS_MS
+          : KOLOFT_LOOKS_AGAIN_AFTER_MS
+      env.launchEnv.KOLOFT_AWAY_LOOK_MS = String(looksAgainAfterMs)
       if (remote) test.setTimeout(REMOTE_ANSWER_CASE_MS)
       const failing = FAILING_TURN[reported]
       const workspace = remote ? REMOTE_WS_NAME : 'ws-a'
@@ -507,7 +544,25 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
             remote ? machineHome(env) : env.home,
             failingTurnShowsWorkingMs(remote)
           )
-        await page.waitForTimeout(2 * KOLOFT_LOOKS_AGAIN_AFTER_MS)
+        if (news === 'answers') {
+          const asking = async (): Promise<boolean> =>
+            (await pendingAttention(page)).some(
+              (e) => e.sessionId === reportedId && e.kind === 'approval'
+            )
+          await runIn(page, centerTerm(page), ASKS_WHICH_COLOUR[reported])
+          await expect.poll(asking, { timeout: 60_000 }).toBe(true)
+          await page.keyboard.press('1')
+          await expect
+            .poll(asking, { timeout: A_QUESTION_ANSWERED_AT_THE_MAC_CLEARS_WITHIN_MS })
+            .toBe(false)
+          await expect
+            .poll(async () => (await reportedSession())?.status, { timeout: 60_000 })
+            .toBe('waiting')
+          await page.waitForTimeout(
+            looksAgainAfterMs + A_LOOK_THAT_FOUND_A_QUESTION_OPENS_ITS_ROOM_WITHIN_MS
+          )
+          expect(fake.posted.map((p) => p.content).join('\n')).not.toMatch(/Which colour/)
+        } else await page.waitForTimeout(2 * looksAgainAfterMs)
         expect(rooms()).toEqual([])
         await runIn(
           page,
@@ -819,6 +874,52 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     }
   })
 
+  // CC§14
+  test('when two helpers of the butler’s own Claude Code each ask to run a command at once, each command gets one card in the channel; a press on a card runs its own command, and a press on the first card again, while the other command waits, is told so, is no answer to the other one and runs nothing', async ({
+    env
+  }) => {
+    env.launchEnv.KOLOFT_FAKE_PROGRAM_STATUS = '1'
+    seedConductor(env, 'claude')
+    const fake = await startFakeDiscord(env)
+    const { app, page } = await connected(env, fake)
+    try {
+      const butlerTab = await tabOf(page, butlerSessionOnDisk(env)!.sessionIds[0])
+      const within = { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }
+      const ran = async (): Promise<string[]> =>
+        [...(await terminalText(page, butlerTab)).matchAll(/Ran: (make [ab])/g)].map((m) => m[1])
+      const commandsOnCards = (): string[] =>
+        questionCards(fake, 'make ').map((p) => /make [ab]/.exec(p.content)![0])
+
+      fake.say(OWNER, '/helpers make a||make b')
+      await expect.poll(commandsOnCards, within).toHaveLength(1)
+      const [first] = questionCards(fake, 'make ')
+      const [firstCommand] = commandsOnCards()
+      const secondCommand = firstCommand === 'make a' ? 'make b' : 'make a'
+      const yes = first.buttons![0]
+      expect(yes.label).toBe('Yes')
+
+      await expect
+        .poll(() => terminalText(page, butlerTab), within)
+        .toContain(`dialog on screen: approve Bash: ${firstCommand}`)
+      fake.press(OWNER, yes, CHANNEL)
+      await expect.poll(ran, within).toEqual([firstCommand])
+      await expect.poll(commandsOnCards, within).toEqual([firstCommand, secondCommand])
+
+      const callbacksBefore = fake.callbacks.length
+      fake.press(OWNER, yes, CHANNEL)
+      await expect.poll(() => fake.callbacks.length, within).toBe(callbacksBefore + 1)
+      expect(callbackText(fake.callbacks.at(-1)!)).toContain(NO_LONGER_OPEN)
+      expect(await ran()).toEqual([firstCommand])
+
+      fake.press(OWNER, questionCards(fake, secondCommand)[0].buttons![0], CHANNEL)
+      await expect.poll(ran, within).toEqual([firstCommand, secondCommand])
+      expect(commandsOnCards()).toEqual([firstCommand, secondCommand])
+    } finally {
+      await quitAndClose(app)
+      await fake.close()
+    }
+  })
+
   test('a helper the butler starts in its own folder sends what it shows with koloft open to the butler’s channel and asks its question there, on a card that names it as the butler’s helper, and a press on the card’s button answers the helper, whose reply reaches the channel only as the butler passes it on', async ({
     env
   }) => {
@@ -833,16 +934,8 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         path.join(env.home, 'fake-claude-task-line'),
         '/ask Merge #41?|Merge|Leave it'
       )
-      fake.say(
-        OWNER,
-        `/koloft session new ${picksFor('claude')} --name Tidy -- Sort out the to-dos.`
-      )
-      const helper = async () => {
-        const all = await page.evaluate(() => window.api.sessions.list())
-        return all.find((s) => s.alive && s.title === 'Tidy' && s.sessionId)
-      }
-      await expect.poll(helper, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }).toBeTruthy()
-      const { tabId: tab, sessionId: helperId } = (await helper())!
+      fake.say(OWNER, '/koloft session new --name Tidy -- Sort out the to-dos.')
+      const { tabId: tab, sessionId: helperId } = await helperNamedTidy(page)
       const card = "❓ **Tidy (Alfred's helper)** is waiting for you.\nMerge #41?\n1. Merge"
       await expect
         .poll(() => said(fake).some((p) => p.startsWith(card)), {
@@ -872,6 +965,55 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     }
   })
 
+  test('a helper in the butler’s folder that asks its question while the butler’s koloft discord shot of a slow page is still on its way gets its card in the channel after that picture, not above it', async ({
+    env
+  }) => {
+    seedConductor(env, 'claude')
+    const fake = await startFakeDiscord(env)
+    const server = await startEchoServer()
+    let pageFinishes!: () => void
+    const slow = server.route('/slow-plan', (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' })
+      res.write('<!doctype html><title>plan</title><h1>The plan</h1>')
+      pageFinishes = () => res.end()
+    })
+    const { app, page } = await connected(env, fake)
+    try {
+      fake.say(OWNER, '/koloft session new --name Tidy -- Sort out the to-dos.')
+      const { tabId: tab } = await helperNamedTidy(page)
+      const helperStatus = async (): Promise<string | undefined> =>
+        (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tab)?.status
+      await expect.poll(helperStatus, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }).toBe('waiting')
+
+      fake.say(OWNER, `/koloft discord shot ${slow}`)
+      await expect
+        .poll(() => server.count('/slow-plan'), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+        .toBe(1)
+      await page.evaluate(
+        (id) => window.api.terminal.write(id, '/ask Merge #41?|Merge|Leave it\r'),
+        tab
+      )
+      await expect.poll(helperStatus).toBe('approval')
+      pageFinishes()
+
+      await expect
+        .poll(() => questionCards(fake, 'Merge #41?').length, {
+          timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
+        })
+        .toBe(1)
+      expect(uploads(fake).map((p) => [p.channelId, isPng(p.files[0].data)])).toEqual([
+        [CHANNEL, true]
+      ])
+      expect(fake.posted.indexOf(uploads(fake)[0])).toBeLessThan(
+        fake.posted.indexOf(questionCards(fake, 'Merge #41?')[0])
+      )
+    } finally {
+      await quitAndClose(app)
+      await fake.close()
+      await server.close()
+    }
+  })
+
   test('a Codex helper the butler starts in its own folder asks its question in the butler’s channel too, and a press on the card’s button answers it', async ({
     env
   }) => {
@@ -880,10 +1022,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     const fake = await startFakeDiscord(env)
     const { app } = await connected(env, fake)
     try {
-      fake.say(
-        OWNER,
-        `/koloft session new ${picksFor('codex')} --backend codex --name Tidy -- please ask me`
-      )
+      fake.say(OWNER, '/koloft session new --backend codex --name Tidy -- please ask me')
       const card = "❓ **Tidy (Alfred's helper)** is waiting for you.\nWhich colour do you prefer?"
       await expect
         .poll(() => said(fake).some((p) => p.startsWith(card)), {
@@ -971,7 +1110,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     }
   })
 
-  test('the butler sends to a local Claude session through its message socket as the owner’s words; once that turn is over it stops the session, which stays on the sidebar, and resumes it with a first message, each time naming it by its title with spaces and no quotes', async ({
+  test('the butler sends to a local Claude session through its message socket as the owner’s words, right after the session started, and is handed its answer to them, once, never the words of its startup turn; once that turn is over it stops the session, which stays on the sidebar, and resumes it with a first message, each time naming it by its title with spaces and no quotes', async ({
     env
   }) => {
     seedConductor(env, 'claude')
@@ -981,22 +1120,28 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       const title = '更新 PR415 并合并'
       setNextSessionTitle(env, title)
       await startSessionIn(page, 'ws-a')
-      const managed = (await waitForCalls(env, 1))[0].sessionId
+      const [{ sessionId: managed, cwd }] = await waitForCalls(env, 1)
+      const transcript = transcriptFile(env.home, cwd, managed)
       await expect(wsRows(page, 'ws-a')).toContainText(title)
       const peerLog = path.join(env.home, 'fake-claude-peer.jsonl')
       const peerLines = (): string[] =>
         fs.existsSync(peerLog) ? fs.readFileSync(peerLog, 'utf8').split('\n').filter(Boolean) : []
-      const sent = (text: string, nth: number): string =>
-        crossSessionLine('bypass', ownerSays(text), `koloft-session-${nth}`)!.trim()
 
       fake.say(OWNER, `/koloft session send ${title} fix the tests`)
       await expect
         .poll(() => peerLines()[0], { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-        .toEqual(sent('fix the tests', 1))
+        .toEqual(crossSessionLine('bypass', ownerSays('fix the tests'), 'koloft-session-1').trim())
       await expect
         .poll(() => transcriptText(env, managed), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('Peer said:')
       expect(transcriptText(env, managed)).not.toContain(NOT_SENT_BY_KOLOFT)
+      await expect
+        .poll(
+          () => said(fake).filter((p) => p.includes(REPLY_HANDED_OVER_BUT_IT_ECHOES_A_TAG)).length,
+          { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }
+        )
+        .toBe(1)
+      expect(peerMessages(env).filter((m) => m.includes(FAKE_STARTUP_REPLY))).toEqual([])
 
       fake.say(OWNER, `/koloft session stop ${title}`)
       await expect(wsRows(page, 'ws-a')).toHaveClass(/cold/, {
@@ -1005,8 +1150,10 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
 
       fake.say(OWNER, `/koloft session resume ${title} -- carry on`)
       await expect
-        .poll(peerLines, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-        .toContain(sent('carry on', 2))
+        .poll(() => koloftMessagesIn(transcript).read, {
+          timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
+        })
+        .toEqual([ownerSays('fix the tests'), ownerSays('carry on')])
       expect(
         readAllCalls(env).filter((c) => c.argv[c.argv.indexOf('--resume') + 1] === managed)
       ).toHaveLength(1)
@@ -1115,7 +1262,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       await expect
         .poll(() => said(fake))
         .toContain(
-          '❓ **Alfred** is waiting for you.\nCodex asks to run: echo approved\n-# Reply yes or no, or say what to do instead.'
+          '❓ **Alfred** is waiting for you.\nCodex asks to run:\n```\necho approved\n```\n-# Reply yes or no, or say what to do instead.'
         )
       fake.say(OWNER, 'yes')
       await expect
@@ -1221,7 +1368,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
 
       await type('/ask Which colour?|Red|Green')
       await asks(1)
-      fake.say(OWNER, `/koloft session answer ${managed} 2`)
+      fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, managed)} 2`)
       await expect
         .poll(() => transcriptText(env, managed), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('Picked: Green')
@@ -1237,7 +1384,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
 
       await type('/ask Which size?|Small|Large')
       await asks(3)
-      fake.say(OWNER, `/koloft session answer ${managed} "Medium please"`)
+      fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, managed)} "Medium please"`)
       await expect
         .poll(() => transcriptText(env, managed), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('"Picked: Medium please"')
@@ -1245,7 +1392,10 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
 
       await type('/ask Which colour?|Red|Green||+Which fruits?|Apple|Banana|Cherry')
       await asks(4)
-      fake.say(OWNER, `/koloft session answer ${managed} "$(printf 'Purple\\n1, 3')"`)
+      fake.say(
+        OWNER,
+        `/koloft ${await howTheButlerAnswers(page, managed)} "$(printf 'Purple\\n1, 3')"`
+      )
       await expect
         .poll(() => transcriptText(env, managed), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('Picked: Purple, Apple, Cherry')
@@ -1274,7 +1424,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       await page.evaluate((id) => window.api.terminal.write(id, '/bash make test\r'), managedTab)
       await expect.poll(() => terminalText(page, managedTab)).toContain(DIALOG_ON_SCREEN)
 
-      fake.say(OWNER, `/koloft session answer ${managed} yes`)
+      fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, managed)} yes`)
       const unwrapped = (s: string): string => s.replace(/\s/g, '')
       await expect
         .poll(async () => unwrapped(await terminalText(page, butlerTab)), {
@@ -1284,7 +1434,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       expect(await terminalText(page, butlerTab)).toContain('koloft exit=1')
       expect(await terminalText(page, managedTab)).not.toContain('Ran: make test')
 
-      fake.say(OWNER, `/koloft session answer ${managed} yes`)
+      fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, managed)} yes`)
       await expect
         .poll(() => terminalText(page, managedTab), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('Ran: make test')
@@ -1293,7 +1443,10 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       await expect(wsRows(page, 'ws-a')).toHaveClass(/st-waiting/)
       await page.evaluate((id) => window.api.terminal.write(id, '/bash make lint\r'), managedTab)
       await expect(wsRows(page, 'ws-a')).toHaveClass(/\bst-approval\b/)
-      fake.say(OWNER, `/koloft session answer ${managed} "${WORDS_INSTEAD_OF_A_YES}"`)
+      fake.say(
+        OWNER,
+        `/koloft ${await howTheButlerAnswers(page, managed)} "${WORDS_INSTEAD_OF_A_YES}"`
+      )
       await expect
         .poll(() => transcriptText(env, managed), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain(WORDS_INSTEAD_OF_A_YES)
@@ -1326,7 +1479,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       )!.tabId
       await page.evaluate((id) => window.api.terminal.write(id, 'please approve\r'), codexTab)
       await expect.poll(() => codexAsked(env, 'item/commandExecution/requestApproval')).toBe(1)
-      fake.say(OWNER, `/koloft session answer ${codexId} yes`)
+      fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, codexId)} yes`)
       const decisions = (): unknown[] =>
         codexWire(env)
           .filter((w) => w.direction === 'client')
@@ -1337,7 +1490,10 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       await expect(wsRows(page, 'ws-a')).toHaveClass(/st-waiting/)
       await page.evaluate((id) => window.api.terminal.write(id, 'please approve\r'), codexTab)
       await expect.poll(() => codexAsked(env, 'item/commandExecution/requestApproval')).toBe(2)
-      fake.say(OWNER, `/koloft session answer ${codexId} "${WORDS_INSTEAD_OF_A_YES}"`)
+      fake.say(
+        OWNER,
+        `/koloft ${await howTheButlerAnswers(page, codexId)} "${WORDS_INSTEAD_OF_A_YES}"`
+      )
       await expect
         .poll(() => codexAnswers(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')), {
           timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
@@ -1348,7 +1504,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       await expect(wsRows(page, 'ws-a')).toHaveClass(/st-waiting/)
       await page.evaluate((id) => window.api.terminal.write(id, 'please ask me\r'), codexTab)
       await expect.poll(() => codexAsked(env, 'item/tool/requestUserInput')).toBe(1)
-      fake.say(OWNER, `/koloft session answer ${codexId} Green`)
+      fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, codexId)} Green`)
       const answers = (): unknown[] =>
         codexWire(env)
           .filter(
@@ -1375,7 +1531,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       await expect(wsRows(page, 'ws-a')).toHaveClass(/st-waiting/)
       await page.evaluate((id) => window.api.terminal.write(id, 'please ask me\r'), codexTab)
       await expect.poll(() => codexAsked(env, 'item/tool/requestUserInput')).toBe(3)
-      fake.say(OWNER, `/koloft session answer ${codexId} "Purple please"`)
+      fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, codexId)} "Purple please"`)
       await expect
         .poll(answers, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toEqual([
@@ -1390,7 +1546,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
       })
       await page.evaluate((id) => window.api.terminal.write(id, '\x1b[B'), codexTab)
-      fake.say(OWNER, `/koloft session answer ${codexId} Green`)
+      fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, codexId)} Green`)
       const conductorTab = await tabOf(page, butlerSessionOnDisk(env)!.sessionIds[0])
       await expect
         .poll(async () => (await terminalText(page, conductorTab)).replace(/\s/g, ''), {
@@ -1427,7 +1583,10 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         await expect(row).toHaveClass(/\bst-approval\b/, {
           timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
         })
-        fake.say(OWNER, `/koloft session answer ${claude.sessionId} "${WORDS_INSTEAD_OF_A_YES}"`)
+        fake.say(
+          OWNER,
+          `/koloft ${await howTheButlerAnswers(page, claude.sessionId)} "${WORDS_INSTEAD_OF_A_YES}"`
+        )
         await expect
           .poll(transcript, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
           .toContain(WORDS_INSTEAD_OF_A_YES)
@@ -1470,7 +1629,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         .toBe(1)
       await expect(row).toHaveClass(/\bst-approval\b/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
 
-      fake.say(OWNER, `/koloft session answer ${codex.id} yes`)
+      fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, codex.id)} yes`)
       const decisions = (): unknown[] =>
         wire()
           .filter((w) => w.direction === 'client')
@@ -1484,7 +1643,10 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
 
       await page.evaluate((id) => window.api.terminal.write(id, 'please approve\r'), codex.tabId)
       await expect(row).toHaveClass(/\bst-approval\b/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-      fake.say(OWNER, `/koloft session answer ${codex.id} "${WORDS_INSTEAD_OF_A_YES}"`)
+      fake.say(
+        OWNER,
+        `/koloft ${await howTheButlerAnswers(page, codex.id)} "${WORDS_INSTEAD_OF_A_YES}"`
+      )
       await expect
         .poll(() => codexAnswers(wire()), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContainEqual(expect.stringMatching(CODEX_ANSWERED_THE_BUTLERS_WORDS))
@@ -1508,7 +1670,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         await expect(row).toHaveClass(/\bst-approval\b/, {
           timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
         })
-        fake.say(OWNER, `/koloft session answer ${codex.id} ${reply}`)
+        fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, codex.id)} ${reply}`)
         expected.push({ answers: { colour: { answers: answer } } })
         await expect.poll(answers, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }).toEqual(expected)
         await expect(row).toHaveClass(/st-waiting/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
@@ -1516,8 +1678,8 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     })
   })
 
-  // AGY§14
-  test('the butler answers a remote Antigravity session’s approval with koloft session answer yes, the key reaches agy on the machine through ssh and tmux, and agy there writes the file; other words to a command it asks to run next press its no key alone, and reach it as the butler’s message once that turn is over, so the command never runs; a question there that takes several picks is answered by naming them, and a one-question list by an option’s name', async ({
+  // AGY§14 AGY§16
+  test('the butler answers a remote Antigravity session’s approval with koloft session answer yes, and agy on the machine writes the file; other words to a command it asks to run next reach agy there as a no that carries them, in the same turn, so the command never runs; a question there that takes several picks is answered by naming them, and a one-question list by an option’s name', async ({
     env
   }) => {
     test.setTimeout(REMOTE_ANSWER_CASE_MS)
@@ -1539,7 +1701,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       const target = path.join(remoteDir(env), 'agy-notes.txt')
       expect(fs.existsSync(target)).toBe(false)
 
-      fake.say(OWNER, `/koloft session answer ${agy.id} yes`)
+      fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, agy.id)} yes`)
       await expect
         .poll(() => fileText(target), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toBe('written by fake agy\n')
@@ -1547,17 +1709,19 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
 
       await page.evaluate((t) => window.api.terminal.write(t, '/bash echo declined\r'), agy.tabId)
       await expect(row).toHaveClass(/\bst-approval\b/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-      fake.say(OWNER, `/koloft session answer ${agy.id} "${WORDS_INSTEAD_OF_A_YES}"`)
+      await expect(row.locator('.ws-tab-act')).toHaveText('Wants to run: echo declined')
+      fake.say(
+        OWNER,
+        `/koloft ${await howTheButlerAnswers(page, agy.id)} "${WORDS_INSTEAD_OF_A_YES}"`
+      )
       await expect
-        .poll(async () => withoutLineWraps(await terminalText(page, agy.tabId)), {
+        .poll(() => agyTranscriptOf(env, agy.id, path.join(machineHome(env), '.gemini')), {
           timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
         })
-        .toMatch(
-          new RegExp(`Answerto:\\(Fromthebutler.*\\)${withoutLineWraps(WORDS_INSTEAD_OF_A_YES)}`)
+        .toContain(
+          `Denied: echo declined. The user said to do this instead: ${WORDS_INSTEAD_OF_A_YES}`
         )
-      const afterTheNo = await terminalText(page, agy.tabId)
-      expect(afterTheNo).toContain('User declined the tool call')
-      expect(afterTheNo).not.toContain('Ran: echo declined')
+      expect(await terminalText(page, agy.tabId)).not.toContain('Ran: echo declined')
       await expect(row).toHaveClass(/st-waiting/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
 
       await page.evaluate(
@@ -1565,7 +1729,8 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         agy.tabId
       )
       await expect(row).toHaveClass(/\bst-approval\b/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-      fake.say(OWNER, `/koloft session answer ${agy.id} cherry, 1`)
+      await expect(row.locator('.ws-tab-act')).toHaveText('Asks: Which fruits?')
+      fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, agy.id)} cherry, 1`)
       await expect
         .poll(() => terminalText(page, agy.tabId), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('Picked: Apple, Cherry')
@@ -1576,7 +1741,8 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         agy.tabId
       )
       await expect(row).toHaveClass(/\bst-approval\b/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-      fake.say(OWNER, `/koloft session answer ${agy.id} Green`)
+      await expect(row.locator('.ws-tab-act')).toHaveText('Asks: Which colour?')
+      fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, agy.id)} Green`)
       await expect
         .poll(() => terminalText(page, agy.tabId), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('Picked: Green')
@@ -1599,11 +1765,17 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       await runIn(page, centerTerm(page), 'warm up')
       const { tabId, id } = await agyConversationOnceFirstTurnEnded(page)
       const row = wsRows(page, 'ws-a')
-      for (const [line, reply, picked] of [
-        ['/ask Which colour?|Red|Green', 'Green', 'Picked: Green'],
-        ['/ask +Which fruits?|Apple|Banana|Cherry', 'cherry, 1', 'Picked: Apple, Cherry'],
+      for (const [line, named, reply, picked] of [
+        ['/ask Which colour?|Red|Green', 'Asks: Which colour?', 'Green', 'Picked: Green'],
+        [
+          '/ask +Which fruits?|Apple|Banana|Cherry',
+          'Asks: Which fruits?',
+          'cherry, 1',
+          'Picked: Apple, Cherry'
+        ],
         [
           '/bash echo declined',
+          'Wants to run: echo declined',
           `"${WORDS_INSTEAD_OF_A_YES}"`,
           `Denied: echo declined. The user said to do this instead: ${WORDS_INSTEAD_OF_A_YES}`
         ]
@@ -1613,7 +1785,8 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
         await expect(row).toHaveClass(/\bst-approval\b/, {
           timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
         })
-        fake.say(OWNER, `/koloft session answer ${id} ${reply}`)
+        await expect(row.locator('.ws-tab-act')).toHaveText(named)
+        fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, id)} ${reply}`)
         await expect
           .poll(() => agyTranscriptOf(env, id), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
           .toContain(picked)
@@ -1679,7 +1852,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       try {
         fake.say(
           OWNER,
-          `/koloft session new ${picksFor(child)} --backend ${child} --workspace ws-a -- report back when done`
+          `/koloft session new --backend ${child} --workspace ws-a -- report back when done`
         )
         const childRow = wsRows(page, 'ws-a').first()
         await expect(childRow).toHaveClass(/st-(waiting|idle)/, {
@@ -1784,36 +1957,65 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
   })
 
   for (const backend of SESSION_BACKENDS) {
-    test(`a ${backend} butler runs any gh command through koloft gh as it is, a merge too, and is refused gh auth, a plain gh in its own folder too, and an issue in Chinese, without gh running`, async ({
+    test(`a ${backend} butler lists the GitHub accounts, runs gh through koloft gh as the one it names, else as the one picked for the workspace of the repository, a merge too, and is refused gh auth, a plain gh in its own folder too, and an issue in Chinese, without gh running`, async ({
       env
     }) => {
       installLocalAgents(env, [backend])
       seedConductor(env, backend)
-      const ghLog = installGhForWorkspaceA(env, '{"state":"MERGED"}')
+      const github = await withFakeGithubFor(env)
+      cloneOf('https://github.com/acme/app.git', env.workspaces.a)
+      setGithubFixture(env, { [env.workspaces.a]: { owner: 'acme', repo: 'app' } })
+      addAccount(env, github, 'bob', BOB_TOKEN)
+      addAccount(env, github, 'carol', CAROL_TOKEN, [env.workspaces.a])
+      const gh = recordingGh(env.home)
+      writeExec(path.join(env.fakeBin, 'gh'), gh.script)
       const fake = await startFakeDiscord(env)
       const { app, page } = await connectedButler(env, fake, backend)
-      const plainGhSaid = path.join(env.home, 'plain-gh.txt')
-      try {
-        fake.say(OWNER, '/koloft gh auth token')
+      const saidTo = (command: string): string =>
+        path.join(env.home, `plain-gh-${command.split(' ')[0]}.txt`)
+      const plainGh = (command: string): void => {
+        const file = saidTo(command)
         fake.say(
           OWNER,
-          `${backend === 'agy' ? '/bash' : '/sh'} gh auth token >'${plainGhSaid}' 2>&1; echo exit=$? >>'${plainGhSaid}'`
+          `${backend === 'agy' ? '/bash' : '/sh'} gh ${command} >'${file}' 2>&1; echo exit=$? >>'${file}'`
         )
+      }
+      try {
+        fake.say(OWNER, '/koloft gh auth token')
+        plainGh('auth token')
         fake.say(OWNER, '/koloft gh issue create --repo acme/app --title 搜索框失去焦点 --body x')
+        plainGh('accounts')
+        plainGh('pr view 389 --repo acme/app --account bob')
         fake.say(OWNER, '/koloft gh pr merge 389 --squash --repo acme/app')
         await expect
-          .poll(() => fileText(ghLog), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-          .toBe('pr merge 389 --squash --repo acme/app\n')
-        await expect.poll(() => fileText(plainGhSaid)).toMatch(/runs gh's own[\s\S]*exit=[1-9]/)
+          .poll(() => gh.callsWithTokenStartingWith('[pr][merge]'), {
+            timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
+          })
+          .toEqual([`token=${CAROL_TOKEN} [pr][merge][389][--squash][--repo][acme/app]`])
+        await expect
+          .poll(() => fileText(saidTo('pr view')), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+          .toMatch(/<<<KOLOFT-UNTRUSTED-START-[^]*exit=0/)
+        expect(gh.callsWithTokenStartingWith('[pr][view]')).toEqual([
+          `token=${BOB_TOKEN} [pr][view][389][--repo][acme/app]`
+        ])
+        await expect.poll(() => fileText(saidTo('accounts'))).toContain('exit=0')
+        expect(fileText(saidTo('accounts'))).toContain('bob (id: github.com/bob, ok, default)')
+        expect(fileText(saidTo('accounts'))).toContain('carol (id: github.com/carol, ok)')
+        await expect
+          .poll(() => fileText(saidTo('auth token')))
+          .toMatch(/runs gh's own[\s\S]*exit=[1-9]/)
+        for (const words of ['[auth]', '[issue]', '[accounts]'])
+          expect(gh.callsStartingWith(words)).toEqual([])
         if (backend !== 'codex') {
           const conductorTab = await tabOf(page, butlerSessionOnDisk(env)!.sessionIds[0])
           await expect
             .poll(() => terminalText(page, conductorTab))
-            .toMatch(/runs gh's own[\s\S]*\{"state":"MERGED"\}/)
+            .toMatch(/runs gh's own[\s\S]*koloft exit=0/)
         }
       } finally {
         await quitAndClose(app)
         await fake.close()
+        await github.close()
       }
     })
   }

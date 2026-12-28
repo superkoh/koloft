@@ -1,4 +1,4 @@
-import type { AccountView, LimitWindow, WindowLimits } from '@shared/types'
+import type { AccountView, LimitWindow, ProbeErrorKind, WindowLimits } from '@shared/types'
 import {
   FIVE_HOUR_MINUTES,
   METERED_NOTE,
@@ -22,6 +22,11 @@ import { API_KEY_BADGE, keyTakesOver, lineUnder, pillSpoken } from '@agents/kit/
 import { agent } from '../agent'
 import { USE_A_SAVED_RESET, type CodexResetOutcome } from '../shared/savedResets'
 import { codexHeaviest, codexPoolSnapshot, codexResetOffered } from '../shared/usageMeters'
+import { CODEX_NOT_INSTALLED } from '../shared/codexMinimum'
+
+function failureLabel(e: ProbeErrorKind): string {
+  return e === 'program-missing' ? CODEX_NOT_INSTALLED : probeErrorLabel(e)
+}
 
 // CODEX§15
 function balanceLabel(l: WindowLimits, nowMs: number): string {
@@ -45,9 +50,10 @@ function balanceLabel(l: WindowLimits, nowMs: number): string {
 
 function sublineOf(w: LimitWindow, nowMs: number): Subline {
   if (w.resetsAt <= 0) return { kind: 'none', epoch: 0, tone: 'faint' }
-  if (w.used < 1) return { kind: 'time', epoch: w.resetsAt, tone: 'faint' }
-  return resetElapsed(w.resetsAt, Math.floor(nowMs / 1000))
-    ? { kind: 'due', epoch: w.resetsAt, tone: 'faint' }
+  if (resetElapsed(w.resetsAt, Math.floor(nowMs / 1000)))
+    return { kind: 'due', epoch: w.resetsAt, tone: 'faint' }
+  return w.used < 1
+    ? { kind: 'time', epoch: w.resetsAt, tone: 'faint' }
     : { kind: 'back', epoch: w.resetsAt, tone: 'red' }
 }
 
@@ -79,7 +85,7 @@ function insteadOfBars(a: AccountView, signedOut: string): UsageText | null {
   if (a.status !== 'ok') return [signedOut]
   if (a.apiKey && !a.probeError) return [METERED_NOTE]
   if (a.limits && a.limits.windows.length > 0) return null
-  return [a.probeError ? probeErrorLabel(a.probeError) : 'Not probed yet']
+  return [a.probeError ? failureLabel(a.probeError) : 'Not probed yet']
 }
 
 function paneOf(a: AccountView, nowMs: number): UsageBody {
@@ -127,7 +133,7 @@ function account(a: AccountView, nowMs: number): UsageAccount {
     }),
     pane: paneOf(a, nowMs),
     topBar: topBarOf(a, nowMs),
-    failureBesideBars: l && a.probeError ? probeErrorLabel(a.probeError) : null,
+    failureBesideBars: l && a.probeError ? failureLabel(a.probeError) : null,
     action: resetAction(a, walled)
   }
 }

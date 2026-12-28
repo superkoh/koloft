@@ -1,6 +1,6 @@
 import type { TabKind } from '@shared/types'
 import { backendIdOf, pasteKeepsItsLastLineFeeds } from '@shared/sessionBackend'
-import { ESC } from '@shared/lineEditKeys'
+import { ARROW_RIGHT, ESC } from '@shared/lineEditKeys'
 import { sleep } from './sleep'
 
 // CC§12 CC§18
@@ -89,7 +89,7 @@ const NAMED_KEYS = new Map([
   ['shift-tab', '\x1b[Z'],
   ['up', '\x1b[A'],
   ['down', '\x1b[B'],
-  ['right', '\x1b[C'],
+  ['right', ARROW_RIGHT],
   ['left', '\x1b[D'],
   ['space', ' '],
   ['backspace', '\x7f']
@@ -100,4 +100,14 @@ export function keysFor(words: string[]): string[] {
     const key = NAMED_KEYS.get(word.toLowerCase())
     return key === undefined ? typedPieces(word) : [key]
   })
+}
+
+const ARROWS_IN_APPLICATION_MODE = /^\x1bO(?=[ABCD]$)/
+
+export function nameOfKey(key: string): string {
+  const sent = key.replace(ARROWS_IN_APPLICATION_MODE, '\x1b[')
+  for (const [name, bytes] of NAMED_KEYS) if (bytes === sent) return name
+  return /^[\x01-\x1a]$/.test(key)
+    ? `ctrl-${String.fromCharCode(key.charCodeAt(0) + 0x60)}`
+    : 'another key'
 }

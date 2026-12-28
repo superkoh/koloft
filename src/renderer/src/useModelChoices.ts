@@ -13,6 +13,7 @@ import {
 export interface PickerModels {
   backend: BackendId
   models: OfferedModel[]
+  everyAccountListed: boolean
   note?: string
   effortsOf(model: string | undefined): readonly CronEffort[]
 }
@@ -30,7 +31,8 @@ const namedChoices = (backend: BackendId): ModelChoices => ({
     id: m.id,
     label: m.label,
     efforts: [...effortsFor(backend, m.id)]
-  }))
+  })),
+  everyAccountListed: false
 })
 
 const shownAtFirst = (backend: BackendId): ModelChoices =>
@@ -59,6 +61,7 @@ export function useModelChoices(backend: BackendId): PickerModels {
   return {
     backend,
     models,
+    everyAccountListed: 'models' in choices && choices.everyAccountListed,
     ...('notListed' in choices && {
       note: WHY_NONE_ARE_LISTED[choices.notListed](BACKEND_LABEL[backend])
     }),

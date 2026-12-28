@@ -1,5 +1,7 @@
 import type { AgentHeartbeat } from '@core/agent/agentsMain'
 
+const CKSUM_OF_NO_NAMES = '4294967295 0'
+
 export function sessionNamesHeartbeat(line: string, listNames: string): AgentHeartbeat {
   return {
     shell: `echo "${line}$(${listNames} 2>/dev/null | LC_ALL=C sort | cksum)"`,
@@ -11,7 +13,7 @@ export function sessionNamesHeartbeat(line: string, listNames: string): AgentHea
 interface RelistWhenNamesChange {
   heartbeat: AgentHeartbeat
   settleMs: number
-  relist(host: string, firstAnswer: boolean): Promise<boolean>
+  relist(host: string, firstAnswer: boolean, namesAreThere: boolean): Promise<boolean>
 }
 
 export function relistWhenSessionNamesChange(
@@ -31,7 +33,7 @@ export function relistWhenSessionNamesChange(
       setTimeout(() => {
         settling.delete(host)
         void watch
-          .relist(host, firstAnswer)
+          .relist(host, firstAnswer, sum !== CKSUM_OF_NO_NAMES)
           .catch(() => false)
           .then((listed) => {
             if (!listed && listedWith.get(host) === sum) listedWith.delete(host)

@@ -192,7 +192,7 @@ test.describe("A workspace's Instructions: written by the owner in Session defau
       const field = dlg.getByRole('textbox', { name: 'Instructions' })
       const hints = field.locator('xpath=../..').locator('.field-hint')
       await expect(hints.first()).toHaveText(
-        `${left('')}. Every session started from now on in this workspace, or in another copy of the same repository, follows this. A resumed conversation keeps the text it started with until it next compacts. Alfred does not get it.`
+        `${left('')}. Every session started from now on in this workspace, or in another copy of the same repository, follows this. A session opened again follows it from its next turn. Alfred does not get it.`
       )
       await expect(hints.nth(1)).toHaveText(
         "Where the project's own CLAUDE.md, CLAUDE.local.md, AGENTS.md or GEMINI.md says otherwise, an agent may follow that file instead."
@@ -450,7 +450,7 @@ test.describe('The instructions for every workspace: written once in Settings â–
       const editor = page.getByRole('dialog', { name: 'Instructions', exact: true })
       await expect(editor.locator('.pal-count')).toHaveText(`${EVERY_ROW} Â· written by you`)
       await expect(editor.locator('.pal-status')).toHaveText(
-        'Every session started from now on follows this, in every workspace that does not leave it out. A resumed conversation keeps the text it started with until it next compacts. Alfred does not get it.'
+        'Every session started from now on follows this, in every workspace that does not leave it out. A session opened again follows it from its next turn. Alfred does not get it.'
       )
       await page.keyboard.press('Escape')
       await expect(editor).toHaveCount(0)
@@ -549,15 +549,13 @@ test.describe('The instructions for every workspace: written once in Settings â–
         ] as const)
 
       const helperStarts = nextCall()
-      await butlerSays('/koloft session new --model sonnet --effort low -- look into the logs')
+      await butlerSays('/koloft session new -- look into the logs')
       const helper = await helperStarts
       expect(helper.firstPrompt).toContain('This session is not Alfred itself')
       expect(holds(helper)).toBe(false)
 
       const inWorkspace = nextCall()
-      await butlerSays(
-        '/koloft session new --workspace ws-a --model sonnet --effort low -- fix the docs'
-      )
+      await butlerSays('/koloft session new --workspace ws-a -- fix the docs')
       expect(flagAfter((await inWorkspace).argv, '--append-system-prompt')).toBe(everyPart(EVERY))
 
       const scheduled = nextCall()

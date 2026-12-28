@@ -418,7 +418,7 @@ describe('restart', () => {
 
     guard.declineQuit()
     const plainQuit = vi.fn()
-    guard.approveAndRun(plainQuit)
+    guard.approveAndRun(plainQuit, false)
     expect(plainQuit).toHaveBeenCalledOnce()
     expect(h.relaunches).toBe(0)
   })

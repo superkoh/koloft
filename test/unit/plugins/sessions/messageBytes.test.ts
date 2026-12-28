@@ -6,46 +6,6 @@ import net from 'net'
 import path from 'path'
 import { app } from 'electron'
 
-const terminal = vi.hoisted(() => {
-  interface Proc {
-    pid: number
-    written: string[]
-    said?: (data: string) => void
-    onData(cb: (data: string) => void): void
-    onExit(): void
-    write(data: string): void
-    resize(): void
-    kill(): void
-    process: string
-  }
-  const procs: Proc[] = []
-  const spawned: { env: NodeJS.ProcessEnv; proc: Proc }[] = []
-  return {
-    procs,
-    spawned,
-    spawn: (_file: string, _args: string[], opts: { env: NodeJS.ProcessEnv }): Proc => {
-      const proc: Proc = {
-        pid: process.pid,
-        written: [],
-        onData(cb) {
-          proc.said = cb
-        },
-        onExit() {},
-        write(data) {
-          proc.written.push(data)
-        },
-        resize() {},
-        kill() {},
-        process: 'zsh'
-      }
-      procs.push(proc)
-      spawned.push({ env: opts.env, proc })
-      return proc
-    }
-  }
-})
-vi.mock('node-pty', () => ({ spawn: terminal.spawn }))
-
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
   const nos = await import('node:os')
@@ -56,17 +16,12 @@ vi.mock('electron', async () => {
 
 afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
 
-vi.mock('../../../../src/main/cliRuntime', () => ({
-  resolveCliRuntime: async (spec: {
-    command: string
-    environment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
-  }) => ({
-    binary: `/fixture/${spec.command}`,
-    env: spec.environment({ ...process.env }),
-    version: '999.0.0',
-    verified: true
-  })
-}))
+vi.mock('../../../../src/main/cliRuntime', async (importOriginal) =>
+  (await import('../../helpers/cliRuntimeStandIn')).everyCliIsAStandIn(
+    await importOriginal(),
+    () => ({ ...process.env })
+  )
+)
 
 const appServer = vi.hoisted(() => ({
   transports: [] as { onFrame: (side: string, frame: unknown) => void }[],
@@ -83,6 +38,8 @@ vi.mock('../../../../src/agents/codex/main/codexTransport', async (importOrigina
       appServer.transports.push(options)
       return {
         url: 'unix:///test/rpc.sock',
+        relayDir: '/test',
+        kept: () => undefined,
         stop: async () => {},
         request: async (method: string, params: unknown) => {
           if (method !== 'thread/queue/add') return {}
@@ -100,6 +57,7 @@ import { Commands } from '../../../../src/core/commands'
 import { PLUGINS } from '../../../../src/plugins/list'
 import { PtyManager } from '../../../../src/main/ptyManager'
 import { sessionMessaging } from '../../../../src/main/sessionMessaging'
+import { LAUNCHED_WITH_SUFFIX, STANDING_SUFFIX } from '../../../../src/main/standingInstructions'
 import { sessionVerb, type Target } from '../../../../src/plugins/sessions/main/sessionVerbs'
 import { HandOver, type Recipient } from '../../../../src/plugins/sessions/main/handOver'
 import { StartedSessions } from '../../../../src/plugins/sessions/main/startedSessions'
@@ -132,6 +90,7 @@ import {
   sameOnEveryRun,
   type World
 } from '../../helpers/agentTabs'
+import { FakeTerminals, type FakeTerminal } from '../../helpers/fakeTerminals'
 
 const PINNED = './message-bytes'
 const SENDER_TAB = 'pty-sender'
@@ -174,6 +133,7 @@ const CELLS: (Kind & { file: string; says: string })[] = [
 ]
 
 let world: World
+let opened: FakeTerminals
 let got: string[]
 let apiServer: http.Server
 let apiPort = 0
@@ -245,8 +205,7 @@ beforeEach(() => {
   appServer.transports.length = 0
   appServer.asked.length = 0
   appServer.refuses = false
-  terminal.procs.length = 0
-  terminal.spawned.length = 0
+  opened = new FakeTerminals()
   const bin = path.join(world.home, 'bin')
   fs.mkdirSync(bin)
   fs.writeFileSync(
@@ -329,7 +288,7 @@ function registerClaude(
 }
 
 function koloftsTerminals(): PtyManager {
-  const terminals = new PtyManager()
+  const terminals = new PtyManager(opened)
   terminals.shimDir = '/koloft/shim'
   terminals.regDir = world.regDir
   terminals.openDir = '/koloft/opens'
@@ -385,8 +344,7 @@ function scriptsRunOnTheMachine(): { of(ran: string): string; listed(): string[]
   }
 }
 
-const tabWrote = (proc: (typeof terminal.procs)[number], from: number): string[] =>
-  proc.written.slice(from)
+const tabWrote = (proc: FakeTerminal, from: number): string[] => proc.written.slice(from)
 
 interface Stage {
   verb(args: string[], fromTab: string): Promise<string>
@@ -471,7 +429,7 @@ async function stage(kind: Kind): Promise<Stage> {
     })
     stops.push(() => agy!.stopAll())
     await agy.launch({ kind: 'agy', cwd, tabId: TARGET_TAB, trustFolder: true })
-    const proc = terminal.procs.at(-1)!
+    const proc = opened.last
     if (kind.remote) {
       fs.writeFileSync(
         path.join(world.home, 'mirror-hooks', `${TARGET_TAB}.agy.jsonl`),
@@ -479,7 +437,7 @@ async function stage(kind: Kind): Promise<Stage> {
       )
       agy.mirrorPulled(MACHINE)
     } else {
-      const env = terminal.spawned.at(-1)!.env
+      const env = opened.last.asked.env
       const settings = JSON.parse(
         fs.readFileSync(
           path.join(world.home, 'agy-homes', 'work', 'antigravity-cli', 'settings.json'),
@@ -491,14 +449,14 @@ async function stage(kind: Kind): Promise<Stage> {
         env,
         encoding: 'utf8'
       })
-      proc.said?.(`${ESC}]7501;state=idle:app=antigravity${ESC}\\`)
+      proc.said(`${ESC}]7501;state=idle:app=antigravity${ESC}\\`)
     }
     await vi.waitFor(() =>
       expect(agy!.list().find((s) => s.tabId === TARGET_TAB)?.nativeSessionId).toBe(TARGET_SESSION)
     )
   }
-  const proc = terminal.spawned.at(-1)!.proc
-  proc.said?.(THE_SHELL_STARTS_READING)
+  const proc = opened.last
+  proc.said(THE_SHELL_STARTS_READING)
   ptyMgr.agentBound(TARGET_TAB)
   let typedFrom = proc.written.length
 
@@ -542,6 +500,9 @@ async function stage(kind: Kind): Promise<Stage> {
   const noteKoloftSent = (tab: string, note: SentNote): Promise<void> =>
     messaging.noteKoloftSent(tab, note)
   const NO_RESUME_IS_PLANNED_HERE = {} as ResumeProbes
+  const noSessionIsOpenedAgainHere = (): never => {
+    throw new Error('no session is opened again in this bench')
+  }
   const agents: Record<BackendId, SessionMessages> = {
     claude: claudeBackendIn(world, ptyMgr, {
       machine: { run: recordingSsh().run },
@@ -565,7 +526,9 @@ async function stage(kind: Kind): Promise<Stage> {
             await import('../../../../src/agents/claude/main/claudeSessionRegistry')
           return whenMessagingSocketOnMachine(sessionId, ms, readLiveRegistry)
         },
-        noteKoloftSent
+        noteKoloftSent,
+        handedOverAgain: noSessionIsOpenedAgainHere,
+        mayNotHaveArrived: noSessionIsOpenedAgainHere
       }
     }),
     codex:
@@ -623,7 +586,7 @@ async function stage(kind: Kind): Promise<Stage> {
       workspaceOf: (tab) => sessionOfTab(tab)?.cwd,
       allSessions: everyone,
       tabOpen: (tab) => everyone().some((s) => s.tabId === tab),
-      pinnedWorkspaces: () => [{ path: world.repo, missing: false }],
+      pinnedWorkspaces: async () => [{ path: world.repo, missing: false }],
       peerNames: () => async () => null,
       turnedOff: () => null,
       sessionMethods: () => ({
@@ -636,8 +599,9 @@ async function stage(kind: Kind): Promise<Stage> {
         { id: 'codex', available: true },
         { id: 'agy', available: true }
       ],
-      pickFacts: async () => ({ standInForTheStrongestModel: null }),
+      pickFor: async (_backend, named) => ({ ok: true, pick: named, onAccounts: {} }),
       launch: async () => null,
+      launchForTheOwner: async () => null,
       handOverLaunch: () => {
         throw new Error('no session is started in this bench')
       },
@@ -646,8 +610,11 @@ async function stage(kind: Kind): Promise<Stage> {
       closable: () => [],
       whatIsLeft: async () => [],
       closeSoon: () => {},
+      closeNow: async () => [],
+      answerReaches: async () => true,
       overseer: {
         is: (tab) => tab === BUTLER_TAB,
+        peerName: () => BUTLER_SESSION,
         target: (ref) => (ref === BUTLER_SESSION ? butlerTarget : undefined),
         folder: () => path.join(world.home, 'butler'),
         ...butlersWords
@@ -675,6 +642,7 @@ async function stage(kind: Kind): Promise<Stage> {
       worktrees: async () => [],
       worktreeNamesTakenIn: async () => async () => false,
       readTurns: async () => [],
+      readTurnsInOrder: async () => [],
       transcriptPlaces: () => undefined,
       ownerWordsItQuotes: (backend) => (backend === 'claude' ? { words: undefined } : null),
       resume: tracked(async () => {
@@ -702,6 +670,7 @@ async function stage(kind: Kind): Promise<Stage> {
       undelivered: (_callerTab, t, why) => void undelivered.push(`to ${t.name}: ${why}`),
       command: async () => '',
       screen: async () => ({ error: 'no screen' }),
+      waitingAsk: async () => undefined,
       rowNote: () => undefined,
       announceStarting: async () => [],
       announceStarted: async () => [],
@@ -723,10 +692,11 @@ async function stage(kind: Kind): Promise<Stage> {
 
   const scripts = scriptsRunOnTheMachine()
 
+  const LEFT_BY_ITS_LAUNCH = [LAUNCHED_WITH_SUFFIX, STANDING_SUFFIX].map((s) => TARGET_TAB + s)
   const sentNotes = (): string[] =>
     fs
       .readdirSync(world.regDir)
-      .filter((f) => f.startsWith(TARGET_TAB))
+      .filter((f) => f.startsWith(TARGET_TAB) && !LEFT_BY_ITS_LAUNCH.includes(f))
       .flatMap((f) => {
         const file = path.join(world.regDir, f)
         const text = fs.readFileSync(file, 'utf8')

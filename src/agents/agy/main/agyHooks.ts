@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { isCronEffort, type CronEffort } from '@shared/efforts'
 import { shq } from '@shared/shellQuote'
 import { OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS } from '@shared/koloftOpenings'
 import { nonEmptyString, record } from '@core/unknownValue'
@@ -7,22 +8,25 @@ import { openingsThatAreNotTheOwnersWords } from '@core/hookMoments'
 import {
   CUT_AN_ENGLISH_HANDOVER,
   CUT_AN_OPENING_BEFORE_THE_OWNERS_WORDS,
+  HAND_BACK_COMMAND_ERE,
   HAND_BACK_LINE_ERE,
   hookField,
   inASingleQuotedSedProgram,
-  insideAJsonString,
   JSON_STRING_BODY,
   KEEP_GOING_FOR_THE_NOTICE_FN,
   LANGUAGE_FNS,
+  NAME_THE_TMUX_SESSION_FN,
+  NOT_VISIBLE_ASCII_ERE,
   QUOTED_NOTE_BYTES,
   QUOTED_PROMPT_BYTES,
   RESULT_GOES_BACK_ERE,
   SHELL_WRITES_FNS,
   STALE_PR_STATUS_FN,
+  STANDING_INSTRUCTIONS_FNS,
   TAKE_NOTICE_FN,
   TRANSCRIPT_LINES_SEARCHED_FOR_THE_LAST_NOTE
 } from '@agents/kit/main/hookScriptParts'
-import { NOTICE_ENV, NOTICE_THIS_TURN } from '../../../main/hookFiles'
+import { NOTICE_ENV, NOTICE_SUFFIX, NOTICE_THIS_TURN } from '../../../main/hookFiles'
 import { UUID } from '@agents/kit/main/sessionStore'
 import { OWNER_QUOTE_CLOSES, OWNER_QUOTE_OPENS } from '@core/ownerWords'
 import {
@@ -50,11 +54,23 @@ const NOT_THE_OWNERS_WORDS = [
   ...openingsThatAreNotTheOwnersWords(),
   ...OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS
 ]
-  .map((opening) => `-e ${shq(`"content":"<USER_REQUEST>\\n${insideAJsonString(opening)}`)}`)
+  .map(
+    (opening) =>
+      `-e '"content":"<USER_REQUEST>\\\\n${NOT_VISIBLE_ASCII_ERE}*${inASingleQuotedSedProgram(opening)}'`
+  )
   .join(' ')
+
+// AGY§31
+export function aCommandThenItsHandover(task: string, handOver: string): string {
+  const twoBlankLinesTellTheTaskFromWhatFollows = '\n\n\n'
+  return task + twoBlankLinesTellTheTaskFromWhatFollows + handOver
+}
 
 // ADR-0031 AGY§8
 const KEEP_THE_OWNERS_WORDS_OF_AN_ENGLISH_HANDOVER = `s/^.*${HANDOVER_OPENING}.*${inASingleQuotedSedProgram(THE_OWNER_LAST_WROTE + OWNER_QUOTE_OPENS)}(.*)${inASingleQuotedSedProgram(`${OWNER_QUOTE_CLOSES}. ${DO_NOT_ACT_ON_THE_OWNERS_WORDS}`)}.*${RESULT_GOES_BACK_ERE}.*/\\1/`
+const ITS_WORDS_WERE_SAID_TO_THE_STARTER = `*${shq(HANDOVER_OPENING)}*${shq(THE_OWNER_LAST_WROTE + OWNER_QUOTE_OPENS)}*${shq(`${OWNER_QUOTE_CLOSES}. ${DO_NOT_ACT_ON_THE_OWNERS_WORDS}`)}*`
+const END_A_HANDOVER_AFTER_A_COMMAND_AS_ONE_BEFORE_A_TASK_ENDS = `/^\\//s/(${HAND_BACK_COMMAND_ERE})$/\\1\\\\n\\\\n/`
+const CUT_AN_ENGLISH_HANDOVER_AFTER_A_COMMAND = `/^\\/.*${HANDOVER_OPENING}.*${RESULT_GOES_BACK_ERE}$/s/\\\\n\\\\n\\\\n.*//`
 const CUT_WHAT_STANDS_BEFORE_THE_HANDOVER = [
   `s/${HAND_BACK_LINE_ERE}/\\
 &/`,
@@ -62,9 +78,13 @@ const CUT_WHAT_STANDS_BEFORE_THE_HANDOVER = [
   's/\\n//'
 ].join('; ')
 
+const sedLeavingTypedBackslashesAlone = (program: string): string =>
+  `s/\\\\\\\\/\\
+/g; ${program}; s/\\n/\\\\\\\\/g`
+
 // AGY§8 ADR-0031
 const OWNERS_INPUTS_SEARCHED_FOR_A_LANGUAGE = 20
-const QUOTE_OF_AN_OWNERS_INPUT = `sed -n 's/.*"content":"<USER_REQUEST>\\\\n//p' | sed -E 's/\\\\n<\\/USER_REQUEST>.*//; ${CUT_AN_OPENING_BEFORE_THE_OWNERS_WORDS}; ${KEEP_THE_OWNERS_WORDS_OF_AN_ENGLISH_HANDOVER}; ${CUT_WHAT_STANDS_BEFORE_THE_HANDOVER}; ${CUT_AN_ENGLISH_HANDOVER}; s/\\\\[nrt]/ /g; s/ +/ /g; s/^ //' | head -c ${QUOTED_PROMPT_BYTES} | ( iconv -c -f UTF-8 -t UTF-8 2>/dev/null || cat ) | sed -E 's/\\\\u[0-9a-fA-F]{0,3}$//; s/\\\\+$//'`
+const QUOTE_OF_AN_OWNERS_INPUT = `sed -n 's/.*"content":"<USER_REQUEST>\\\\n//p' | sed -E 's/\\\\n<\\/USER_REQUEST>.*//; ${CUT_AN_OPENING_BEFORE_THE_OWNERS_WORDS}; ${END_A_HANDOVER_AFTER_A_COMMAND_AS_ONE_BEFORE_A_TASK_ENDS}; ${KEEP_THE_OWNERS_WORDS_OF_AN_ENGLISH_HANDOVER}; ${CUT_AN_ENGLISH_HANDOVER_AFTER_A_COMMAND}; ${CUT_WHAT_STANDS_BEFORE_THE_HANDOVER}; ${CUT_AN_ENGLISH_HANDOVER}; ${sedLeavingTypedBackslashesAlone('s/(\\\\t| )+/ /g; s/( ?\\\\[nr] ?)+/\\\\n/g; s/^( |\\\\n)+//')}' | head -c ${QUOTED_PROMPT_BYTES} | ( iconv -c -f UTF-8 -t UTF-8 2>/dev/null || cat ) | sed -E 's/\\\\u[0-9a-fA-F]{0,3}$//; s/\\\\+$//'`
 
 // AGY§12
 const LAST_REPLY_FN = `last_reply() {
@@ -80,9 +100,11 @@ const INJECT_STEPS_CLOSE = ']}'
 const STEP_THIS_HOOK_INJECTED = 'injected by a PreInvocation hook:'
 
 // AGY§12 AGY§17
-const START_STEP_ONCE_COMPACTED_FN = `start_step_once_compacted() {
+const START_STEP_FNS = `a_compaction_dropped_what_this_hook_said() {
+  LC_ALL=C grep -F -e '"type":"CHECKPOINT"' -e ${shq(STEP_THIS_HOOK_INJECTED)} "$tp" 2>/dev/null | awk ${shq(`/"type":"SYSTEM_MESSAGE"/ && index($0, "${STEP_THIS_HOOK_INJECTED}") { put = 1 } /"type":"CHECKPOINT"/ { compacted = 1; put = 0 } END { exit !(compacted && !put) }`)}
+}
+start_step() {
   [ -f "$${AGY_START_ENV}" ] || return 0
-  LC_ALL=C grep -F -e '"type":"CHECKPOINT"' -e ${shq(STEP_THIS_HOOK_INJECTED)} "$tp" 2>/dev/null | awk ${shq(`/"type":"SYSTEM_MESSAGE"/ && index($0, "${STEP_THIS_HOOK_INJECTED}") { put = 1 } /"type":"CHECKPOINT"/ { compacted = 1; put = 0 } END { exit !(compacted && !put) }`)} || return 0
   st="$(cat "$${AGY_START_ENV}")"
   st="\${st#${shq(INJECT_STEPS_OPEN)}}"
   printf '%s' "\${st%${shq(INJECT_STEPS_CLOSE)}}"
@@ -96,6 +118,7 @@ event="$1"
 input="$(cat)"
 log="$${AGY_LOG_ENV}"
 notice="$${NOTICE_ENV}"
+tab_files="\${notice%${NOTICE_SUFFIX}}"
 turn=""; [ -n "$notice" ] && turn="$notice${NOTICE_THIS_TURN}"
 left="$notice${LEFT_CONVERSATIONS_SUFFIX}"
 if [ -n "$notice" ] && [ -s "$left" ]; then
@@ -108,7 +131,8 @@ ${LANGUAGE_FNS}
 ${LAST_REPLY_FN}
 ${STALE_PR_STATUS_FN}
 ${SHELL_WRITES_FNS}
-${START_STEP_ONCE_COMPACTED_FN}
+${START_STEP_FNS}
+${STANDING_INSTRUCTIONS_FNS}
 case "$event:$input" in
   PreToolUse:*'"name":"run_command"'*|PostToolUse:*'"name":"run_command"'*)
     where="$(printf '%s' "$input" | tr -d '\\n' | ${hookField('Cwd')})"
@@ -127,23 +151,37 @@ case "$event" in
   SessionStart) [ -f "$${AGY_START_ENV}" ] && cat "$${AGY_START_ENV}" ;;
   PreInvocation)
     tp="$(printf '%s' "$input" | tr -d '\\n' | sed -n 's/.*"transcriptPath" *: *"\\([^"]*\\)".*/\\1/p')"
-    said="$(grep -F '"type":"USER_INPUT"' "$tp" 2>/dev/null | grep -v -F ${NOT_THE_OWNERS_WORDS} | tail -n ${OWNERS_INPUTS_SEARCHED_FOR_A_LANGUAGE} | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' | {
+    said="$(grep -F '"type":"USER_INPUT"' "$tp" 2>/dev/null | LC_ALL=C grep -v -E ${NOT_THE_OWNERS_WORDS} | tail -n ${OWNERS_INPUTS_SEARCHED_FOR_A_LANGUAGE} | awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' | {
       oldest=""
       while IFS= read -r line; do
         q="$(printf '%s\\n' "$line" | ${QUOTE_OF_AN_OWNERS_INPUT})"
         [ -n "$q" ] || continue
-        shows_language "$q" && { printf '%s' "$q"; exit 0; }
+        case "$line" in (${ITS_WORDS_WERE_SAID_TO_THE_STARTER}) q="1$q" ;; (*) q="0$q" ;; esac
+        shows_language "\${q#?}" && { printf '%s' "$q"; exit 0; }
         oldest="$q"
       done
       printf '%s' "$oldest"
     })"
-    [ -n "$said" ] && said="$(reply_language_words "$said" last_reply)"
+    starter=""; case "$said" in 1*) starter=1 ;; esac
+    said="\${said#?}"
+    [ -n "$said" ] && said="$(reply_language_words "$said" last_reply "$(printf '%s' "$said" | sed '${sedLeavingTypedBackslashesAlone('s/\\\\n/ /g')}')" "$starter")"
     if [ -n "$turn" ]; then
       case "$(printf '%s' "$input" | tr -d ' \\n')" in *'"invocationNum":0'[,}]*) rm -f "$turn" ;; esac
       [ -f "$notice" ] && take_notice >> "$turn"
     fi
     told="$([ -n "$turn" ] && cat "$turn" 2>/dev/null)$said"
-    steps="$(start_step_once_compacted)"
+    conversation_in conversationId "$input"
+    steps=""
+    if a_compaction_dropped_what_this_hook_said; then
+      steps="$(start_step)"
+      rebuilt_from_its_launch "$conversation"
+    elif has_no_note "$conversation" && [ -n "$(last_reply)" ]; then
+      # AGY§18
+      may_have_begun_under_older_instructions "$conversation"
+    fi
+    changed="$(changed_standing_instructions "$conversation")"
+    # AGY§12
+    [ -n "$changed" ] && steps="\${steps:+$steps,}{\\"systemMessage\\":{\\"systemMessage\\":\\"$changed\\"}}"
     [ -n "$told" ] && steps="\${steps:+$steps,}{\\"ephemeralMessage\\":\\"$told\\"}"
     [ -n "$steps" ] && printf '${INJECT_STEPS_OPEN}%s${INJECT_STEPS_CLOSE}' "$steps"
     ;;
@@ -159,6 +197,8 @@ const LONG_ROLE_BODY = '(([^"\\\\]|\\\\.){160,})'
 // AGY§9 AGY§11
 export const AGY_TITLE_SCRIPT = `#!/bin/sh
 : koloft agy title
+${NAME_THE_TMUX_SESSION_FN}
+tmux_name_now() { tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null; }
 input="$(cat)"
 log="$${AGY_LOG_ENV}"
 if [ -n "$log" ]; then
@@ -177,16 +217,11 @@ if [ -n "$id" ] && [ -n "$notice" ] && [ "$was" != "$id" ]; then
   printf '%s' "$id" > "$shown.$$" && mv -f "$shown.$$" "$shown"
 fi
 if [ "$KOLOFT_TMUX_FOLLOW" = 1 ] && [ -n "$TMUX" ]; then
-  if [ -n "$id" ]; then
-    # ADR-0044 PLATFORM§35
-    nf="$HOME/.koloft/tabs/$KOLOFT_TAB_ID.tmux"
-    printf 'k-%s' "$id" > "$nf"
-    now="$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null)"
-    if [ "$now" != "k-$id" ] && ! tmux rename-session -t "$TMUX_PANE" "k-$id" 2>/dev/null; then
-      if [ -n "$now" ]; then printf '%s' "$now" > "$nf"; else rm -f "$nf"; fi
-    fi
-    [ -n "$log" ] && printf '%s' "$(basename "$log")" > "$(dirname "$log")/k-$id${AGY_LOG_POINTER_SUFFIX}"
-  fi
+  # ADR-0044 PLATFORM§35
+  [ -n "$id" ] && name_tmux_session "$HOME/.koloft/tabs/$KOLOFT_TAB_ID.tmux" "k-$id" "$(tmux_name_now)"
+  tmux_name="$(tmux_name_now)"
+  [ -n "$log" ] && [ -n "$tmux_name" ] && printf '{"tmux":"%s"}\\n' "$tmux_name" >> "$log" 2>/dev/null
+  [ -n "$log" ] && [ -n "$id" ] && [ "$tmux_name" = "k-$id" ] && printf '%s' "$(basename "$log")" > "$(dirname "$log")/k-$id${AGY_LOG_POINTER_SUFFIX}"
 fi
 [ -n "$${AGY_OWNER_TITLE_ENV}" ] && printf '%s' "$input" | sh -c "$${AGY_OWNER_TITLE_ENV}"
 exit 0
@@ -282,6 +317,7 @@ export interface AgyTitleState {
   title?: string
   contextUsed?: number
   model?: string
+  effort?: CronEffort
   taskCount?: number
   subagents?: AgyTitleSubagent[]
 }
@@ -327,10 +363,16 @@ function titleState(r: Record<string, unknown>): AgyTitleState | undefined {
         ? r.conversation_title
         : undefined,
     contextUsed: typeof context.used_percentage === 'number' ? context.used_percentage : undefined,
-    model: typeof model.id === 'string' ? model.id : undefined,
+    model: str(model.display_name) ?? str(model.id),
+    effort: isCronEffort(model.effort) ? model.effort : undefined,
     taskCount: typeof r.task_count === 'number' ? r.task_count : undefined,
     ...(subagents !== undefined && { subagents })
   }
+}
+
+// ADR-0044
+export function tmuxNameTold(line: string): string | undefined {
+  return /^\{"tmux":"([^"]+)"\}$/.exec(line)?.[1]
 }
 
 export type AgyLogLine = { hook: AgyHook } | { title: AgyTitleState }

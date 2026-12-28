@@ -1,5 +1,4 @@
 import type { AccountKind, AccountMeta, UsageSnapshot } from '@shared/types'
-import type { ModelPick } from '@core/agent/manifest'
 import {
   accountLine,
   fiveHourStopped,
@@ -26,7 +25,6 @@ export const PROBE_TIMEOUT_MS = 10_000
 export const METERED_MAX_AGE_MS = 120_000
 export const FABLE_EXHAUSTED_LINE =
   'koloft: this account has no fable allowance left -- running fable now will be billed to usage credits'
-const STAND_IN_WHEN_NO_ACCOUNT_HAS_FABLE_LEFT: ModelPick = { model: 'opus', effort: 'max' }
 
 export interface PickDeps {
   listAccounts(): AccountMeta[]
@@ -155,22 +153,6 @@ export class AccountPicker {
     if (!snap) return undefined
     if (maxAgeMs === undefined) return snap
     return this.deps.now() - snap.at <= maxAgeMs ? snap : undefined
-  }
-
-  private fableLeft(): boolean {
-    const nowSec = Math.floor(this.deps.now() / 1000)
-    const subs = this.eligible('oauth')
-    return (
-      subs.length === 0 ||
-      subs.some((a) => {
-        const snap = this.snapshotFor(a)
-        return !snap || fableFree(snap, nowSec)
-      })
-    )
-  }
-
-  standInForTheStrongestModel(): ModelPick | null {
-    return this.fableLeft() ? null : STAND_IN_WHEN_NO_ACCOUNT_HAS_FABLE_LEFT
   }
 
   private roundRobin(accounts: AccountMeta[]): AccountMeta {

@@ -1,4 +1,5 @@
 import type { SettingsPaneId } from './settingsPanes'
+import { cleanModelSetting, type ModelSetting } from './pickAgain'
 
 export const INBOX_STATES = ['needs-you', 'closed'] as const
 export type InboxState = (typeof INBOX_STATES)[number]
@@ -9,6 +10,7 @@ export type InboxOutcomeKind = (typeof INBOX_OUTCOME_KINDS)[number]
 export type InboxSort = 'priority' | 'newest' | 'oldest'
 
 export const DONE_KEPT_MS = 7 * 24 * 3600 * 1000
+export const CLOSED_CARD_CAN_COME_BACK_FOR_MS = 2 * DONE_KEPT_MS
 
 export const INBOX_LIMIT = {
   key: 200,
@@ -67,6 +69,7 @@ export interface InboxRun {
   model?: string
   name?: string
   worktree?: string
+  startedFor?: string
 }
 
 export interface InboxAction {
@@ -81,7 +84,8 @@ export interface InboxAction {
 export type InboxLinkTo =
   | { type: 'session'; session: string }
   | { type: 'browser'; url: string }
-  | { type: 'settings'; pane: SettingsPaneId }
+  | { type: 'settings'; pane: SettingsPaneId; machine?: string }
+  | { type: 'model-setting'; setting: ModelSetting }
 
 export interface InboxLink {
   label: string
@@ -94,6 +98,7 @@ export interface InboxCardBody {
   status: string
   level: InboxLevel
   where: Record<string, string>
+  item?: string
   happenedAt: number | null
   blocks: InboxBlock[]
   suggestion: { text: string; action?: string } | null
@@ -110,10 +115,23 @@ export type InboxCardInput = Partial<Omit<InboxCardBody, 'title' | 'level'>> & {
 export type ChoiceAnswer = Record<string, string[] | { own: string }>
 export type InboxAnswers = Record<string, ChoiceAnswer | string>
 
+export interface InboxPlace {
+  workspace: string
+  name: string
+  detail?: string
+  tick?: Omit<InboxOption, 'id'>
+}
+
+export interface PickedPlace {
+  workspace: string
+  ticked: boolean
+}
+
 export interface InboxPress {
   action: string
   answers: InboxAnswers
   try: number
+  picked?: PickedPlace
 }
 
 export interface InboxNote {
@@ -154,11 +172,19 @@ export interface InboxCard extends InboxCardBody {
   press: InboxPress | null
   note: InboxNote | null
   lastPress: InboxPress | null
+  askingWhere?: InboxPlace[]
+  order?: number
+}
+
+export interface InboxWords {
+  above?: string
+  below?: string
 }
 
 export interface InboxSnapshot {
   cards: InboxCard[]
   ready: string[]
+  words: InboxWords[]
 }
 
 export class InboxError extends Error {}
@@ -318,6 +344,7 @@ function checkActions(rawActions: unknown, answerable: Set<string>, warn: string
     const model = optionalString(run.model, `button ${a.id} run.model`)
     const name = optionalString(run.name, `button ${a.id} run.name`)
     const worktree = optionalString(run.worktree, `button ${a.id} run.worktree`)
+    const startedFor = optionalString(run.startedFor, `button ${a.id} run.startedFor`)
     const cleanRun: InboxRun = {
       type: 'new-session',
       task: run.task,
@@ -325,7 +352,8 @@ function checkActions(rawActions: unknown, answerable: Set<string>, warn: string
       ...(backend ? { backend } : {}),
       ...(model ? { model } : {}),
       ...(name ? { name } : {}),
-      ...(worktree ? { worktree } : {})
+      ...(worktree ? { worktree } : {}),
+      ...(startedFor ? { startedFor } : {})
     }
     return {
       id: a.id,
@@ -356,7 +384,12 @@ function checkLinks(rawLinks: unknown, warn: string[]): InboxLink[] {
       cleanTo = { type: 'session', session: to.session }
     } else if (isPlainRecord(to) && to.type === 'settings') {
       if (typeof to.pane !== 'string' || !to.pane) fail('a settings link needs a pane id')
-      cleanTo = { type: 'settings', pane: to.pane }
+      const machine = optionalString(to.machine, 'a settings link machine')
+      cleanTo = { type: 'settings', pane: to.pane, ...(machine && { machine }) }
+    } else if (isPlainRecord(to) && to.type === 'model-setting') {
+      const setting = cleanModelSetting(to.setting)
+      if (!setting) fail('a model-setting link needs the setting it opens')
+      cleanTo = { type: 'model-setting', setting }
     } else {
       fail(
         `link type ${String((to as { type?: unknown } | undefined)?.type)} is not one the Inbox knows`
@@ -412,6 +445,7 @@ export function checkCardBody(input: InboxCardInput, warn: string[]): InboxCardB
     status: cut(input.status ?? '', INBOX_LIMIT.status, warn, 'status'),
     level: input.level,
     where,
+    item: input.item && cut(input.item, INBOX_LIMIT.whereValue, warn, 'item'),
     happenedAt: typeof input.happenedAt === 'number' ? input.happenedAt : null,
     blocks,
     suggestion,
@@ -422,6 +456,10 @@ export function checkCardBody(input: InboxCardInput, warn: string[]): InboxCardB
 
 export function visibleActions(card: InboxCard): InboxAction[] {
   return card.state === 'closed' ? [] : card.actions
+}
+
+function picksOf(q: InboxQuestion, picked: string[]): InboxOption[] {
+  return q.options.filter((o) => picked.includes(o.id))
 }
 
 export function answersComplete(
@@ -440,8 +478,8 @@ export function answersComplete(
     if (!given || typeof given === 'string') return false
     for (const q of block.questions) {
       const a = given[q.id]
-      if (!a || (Array.isArray(a) && !a.length) || (!Array.isArray(a) && !a.own.trim()))
-        return false
+      if (!a) return false
+      if (Array.isArray(a) ? !picksOf(q, a).length : !a.own.trim()) return false
     }
   }
   return true
@@ -469,7 +507,9 @@ function answerText(card: InboxCard, id: string, answers: InboxAnswers): string 
       const v = a[q.id]
       if (!v) return `${q.text} (no answer)`
       if (!Array.isArray(v)) return `${q.text} «${v.own}»`
-      return `${q.text} «${v.map((o) => q.options.find((x) => x.id === o)?.label ?? o).join(', ')}»`
+      return `${q.text} «${picksOf(q, v)
+        .map((o) => o.label)
+        .join(', ')}»`
     })
     .join('; ')
 }
@@ -505,9 +545,11 @@ function matches(card: InboxCard, f: InboxFilters): boolean {
   return true
 }
 
-function stillShown(card: InboxCard, now: number): boolean {
+export function stillShown(card: InboxCard, now: number): boolean {
   return card.state !== 'closed' || now - (card.closedAt ?? now) <= DONE_KEPT_MS
 }
+
+const BEFORE_EVERY_ORDER = -1
 
 export function cardsIn(
   cards: InboxCard[],
@@ -522,7 +564,12 @@ export function cardsIn(
     return here.sort((a, b) => when(b) - when(a) || b.createdAt - a.createdAt)
   if (f.sort === 'oldest')
     return here.sort((a, b) => when(a) - when(b) || a.createdAt - b.createdAt)
-  const key = (c: InboxCard): number[] => [INBOX_LEVELS.indexOf(c.level), when(c), c.createdAt]
+  const key = (c: InboxCard): number[] => [
+    INBOX_LEVELS.indexOf(c.level),
+    c.order ?? BEFORE_EVERY_ORDER,
+    when(c),
+    c.createdAt
+  ]
   return here.sort((a, b) => {
     const x = key(a)
     const y = key(b)
@@ -578,6 +625,6 @@ export function inboxCounts(cards: InboxCard[], now: number): InboxCounts {
   return out
 }
 
-export function whereKeys(cards: InboxCard[]): string[] {
-  return [...new Set(cards.flatMap((c) => Object.keys(c.where)))]
+export function whereKeys(cards: InboxCard[], now: number): string[] {
+  return [...new Set(cards.filter((c) => stillShown(c, now)).flatMap((c) => Object.keys(c.where)))]
 }

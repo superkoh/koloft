@@ -13,18 +13,21 @@ export function decideWorkspaceAdd(info: ProjectInfo, existing: string[]): Works
 export interface WorktreeEntry {
   dir: string
   branch?: string
+  gone?: boolean
 }
+
+export const FOLDER_GONE_LINE = 'folder gone'
 
 export function parseWorktreeEntries(text: string): WorktreeEntry[] {
   const out: WorktreeEntry[] = []
   let current: WorktreeEntry | null = null
   let bare = false
-  let gone = false
+  let prunable = false
   const flush = (): void => {
-    if (current && !bare && !gone) out.push(current)
+    if (current && !bare && !prunable) out.push(current)
     current = null
     bare = false
-    gone = false
+    prunable = false
   }
   for (const line of text.split('\n')) {
     if (line.startsWith('worktree ')) {
@@ -33,7 +36,9 @@ export function parseWorktreeEntries(text: string): WorktreeEntry[] {
     } else if (line === 'bare') {
       bare = true
     } else if (line === 'prunable' || line.startsWith('prunable ')) {
-      gone = true
+      prunable = true
+    } else if (line === FOLDER_GONE_LINE && current) {
+      current.gone = true
     } else if (line.startsWith('branch ') && current) {
       current.branch = line.slice('branch '.length).replace(/^refs\/heads\//, '')
     } else if (line === '') {

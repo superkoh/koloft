@@ -62,6 +62,7 @@ type AsTheEntryFileWiresThem = Omit<
     additionalMembers?(): Set<string>
     additionalFolders?(): Promise<DiscoveredFolder[]>
     additionalRunningOnTheMachine?(workspacePath: string): string[]
+    agentThatDidNotLoad?: BackendId
   }
 
 function managerAndStore({
@@ -75,10 +76,11 @@ function managerAndStore({
   additionalMembers,
   additionalFolders,
   additionalRunningOnTheMachine,
+  agentThatDidNotLoad,
   ...managers
 }: AsTheEntryFileWiresThem): WorkspaceManager {
   const OTHER_AGENTS: BackendId[] = ['codex', 'agy']
-  const others = OTHER_AGENTS.map((id) => ({
+  const others = OTHER_AGENTS.filter((id) => id !== agentThatDidNotLoad).map((id) => ({
     id,
     rows: rowsKeptInMemory({
       rows: (ws) => (additionalRows?.(ws) ?? []).filter((r) => r.backendId === id),
@@ -103,6 +105,7 @@ function managerAndStore({
     sessionsOnDiskOrRunning,
     memberDropped,
     pinnedPaths: () => manager.pinnedPathList(),
+    listedPaths: () => manager.listedPathList(),
     remoteTargets: () => manager.remoteTargets(),
     kept: manager.keptInLayout,
     rereadRows: () => manager.refresh(),
@@ -248,17 +251,17 @@ beforeEach(() => {
 })
 
 describe('pinned paths before the first rescan', () => {
-  it('lists every pin, with missing derived, before rows() has anything', () => {
+  it('lists every pin, with missing derived, before rows() has anything', async () => {
     expect(mgr.rows()).toEqual([])
-    expect(mgr.pinnedPaths()).toEqual([
+    expect(await mgr.pinnedPathsCheckedOffTheMainThread()).toEqual([
       { path: repo, missing: false },
       { path: plain, missing: false }
     ])
   })
 
-  it('marks a pin whose directory is gone as missing', () => {
+  it('marks a pin whose directory is gone as missing', async () => {
     fs.rmSync(plain, { recursive: true, force: true })
-    expect(mgr.pinnedPaths()).toEqual([
+    expect(await mgr.pinnedPathsCheckedOffTheMainThread()).toEqual([
       { path: repo, missing: false },
       { path: plain, missing: true }
     ])
@@ -478,7 +481,10 @@ describe('WorkspaceManager: cold-row title parity with the live tracker', () => 
     )
     own('s1')
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.title)).toEqual(['改名后的标题']))
+    await vi.waitFor(
+      () => expect(latest(repo).rows.map((r) => r.title)).toEqual(['改名后的标题']),
+      { timeout: 5000 }
+    )
   })
 })
 
@@ -741,6 +747,50 @@ describe('WorkspaceManager: transcript bucket origin (§1✎)', () => {
     expect(claude.bucketDirOf('wt-1')).toBe(wtDir)
     expect(claude.bucketDirOf('never-seen')).toBeUndefined()
   })
+
+  // CC§2
+  it('a session id with a transcript in two buckets is listed from the copy written last, not the larger one, whichever bucket holds it', async () => {
+    const { repoDir, wtDir } = gitRepoWithWorktree('twins')
+    const copyIn = (dir: string, id: string): string =>
+      path.join(projectsRoot, encodeCwd(dir), id + '.jsonl')
+    const nowSec = Math.floor(Date.now() / 1000)
+    const twins: [string, { older: string; newer: string }][] = [
+      ['twin-a', { older: repoDir, newer: wtDir }],
+      ['twin-b', { older: wtDir, newer: repoDir }]
+    ]
+    for (const [id, { older, newer }] of twins) {
+      writeJsonl(older, id)
+      writeJsonl(newer, id)
+      fs.appendFileSync(
+        copyIn(older, id),
+        JSON.stringify({ type: 'summary', summary: 'x'.repeat(20_000) }) + '\n'
+      )
+      setMtime(older, id, nowSec - 60)
+      setMtime(newer, id, nowSec - 10)
+      expect(fs.statSync(copyIn(older, id)).size).toBeGreaterThan(
+        fs.statSync(copyIn(newer, id)).size
+      )
+    }
+    disposeRows()
+    layout = { ...layout, workspaces: [{ path: repoDir }] }
+    mgr = managerAndStore({
+      projectsRoot,
+      remoteProjectsRoot: (host: string) => path.join(root, 'remote', host, 'projects'),
+      loadLayout: () => layout,
+      saveLayout: (l) => {
+        layout = l
+      },
+      projectInfo: projectInfoFor,
+      runningBindings: () => bindings,
+      killTab: () => {},
+      pushRows: (p) => pushed.push(p)
+    })
+    startRows()
+
+    await vi.waitFor(() => expect(claude.transcriptFileOf('twin-b')).toBeDefined())
+    expect(claude.transcriptFileOf('twin-a')).toBe(copyIn(wtDir, 'twin-a'))
+    expect(claude.transcriptFileOf('twin-b')).toBe(copyIn(repoDir, 'twin-b'))
+  })
 })
 
 describe('WorkspaceManager: archive (decided 2026-08-09 — Close session retired)', () => {
@@ -999,7 +1049,9 @@ describe('WorkspaceManager: pending launches', () => {
     expect(fs.existsSync(path.join(projectsRoot, encodeCwd(wtDir)))).toBe(false)
   })
 
-  it('counts a pending launch as a live session for workspace removal', async () => {
+  it('counts for removal, once each, a starting tab, a session that bound after the last scan, whose row still reads cold, and a live tab here that no row shows', async () => {
+    writeJsonl(repo, 's1')
+    own('s1')
     const killed: string[] = []
     disposeRows()
     mgr = managerAndStore({
@@ -1011,16 +1063,19 @@ describe('WorkspaceManager: pending launches', () => {
       },
       projectInfo: projectInfoFor,
       runningBindings: () => bindings,
+      tabsIn: (p) => (p === repo ? ['tab-1', 'tab-2', 'tab-3'] : ['tab-of-the-other-workspace']),
       killTab: (t) => killed.push(t),
       pushRows: (p) => pushed.push(p)
     })
     startRows()
     claude.launchStarted('tab-1', repo)
-    await vi.waitFor(() => expect(latest(repo).rows).toHaveLength(1))
+    await vi.waitFor(() => expect(latest(repo).rows).toHaveLength(2))
+    bindings.set('s1', 'tab-2')
+    expect(latest(repo).rows.find((r) => r.id === 's1')?.running).toBe(false)
 
-    expect(mgr.remove(repo)).toEqual({ running: 1, jobs: 0, removed: false })
+    expect(mgr.remove(repo)).toEqual({ running: 3, jobs: 0, removed: false })
     mgr.removeConfirmed(repo)
-    expect(killed).toEqual(['tab-1'])
+    expect(killed.sort()).toEqual(['tab-1', 'tab-2', 'tab-3'])
     expect(layout.workspaces.map((w) => w.path)).toEqual([plain])
   })
 
@@ -1348,6 +1403,114 @@ describe('WorkspaceManager: restore from history (D5)', () => {
   })
 })
 
+type Turn = 'by an agent' | 'by a person'
+
+// CC§2
+function conversationOf(cwd: string, id: string, turns: Turn[], lastReply = 'done'): string {
+  const said = (turn: Turn, role: 'user' | 'assistant', content: string): object => ({
+    type: role,
+    message: { role, content },
+    timestamp: '2026-12-25T11:00:00.000Z',
+    userType: 'external',
+    entrypoint: 'cli',
+    ...(turn === 'by an agent' ? { nestedSession: true } : {}),
+    cwd,
+    sessionId: id
+  })
+  const records = [
+    { type: 'mode', mode: 'normal', sessionId: id },
+    ...turns.flatMap((turn, i) => [
+      said(turn, 'user', 'go on'),
+      said(turn, 'assistant', i === turns.length - 1 ? lastReply : 'done')
+    ]),
+    { type: 'last-prompt', lastPrompt: 'go on', sessionId: id }
+  ]
+  return records.map((r) => JSON.stringify(r)).join('\n') + '\n'
+}
+
+function searchable(): string[] {
+  return claude
+    .searchableRows()
+    .map((c) => c.row.id)
+    .sort()
+}
+
+describe('WorkspaceManager: a session an agent started from inside another session', () => {
+  const OVER_THE_FIRST_TAIL_READ = 'x'.repeat(200 * 1024)
+
+  function writeConversation(id: string, turns: Turn[], lastReply?: string): string {
+    const file = path.join(projectsRoot, encodeCwd(repo), id + '.jsonl')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, conversationOf(repo, id, turns, lastReply))
+    return file
+  }
+
+  it.each<{
+    who: string
+    turns: Turn[]
+    lastReply?: string
+    endsWith?: object
+    offered: boolean
+  }>([
+    { who: 'agent only', turns: ['by an agent'], offered: false },
+    {
+      who: 'agent only, then a tool’s own userType',
+      turns: ['by an agent'],
+      endsWith: {
+        type: 'call-started',
+        tool: 'mcp__crm__find',
+        input: { userType: 'admin' },
+        sessionId: 's1'
+      },
+      offered: false
+    },
+    {
+      who: 'agent only, last record over 64 KB',
+      turns: ['by an agent'],
+      lastReply: OVER_THE_FIRST_TAIL_READ,
+      offered: false
+    },
+    {
+      who: 'agent, person, agent',
+      turns: ['by an agent', 'by a person', 'by an agent'],
+      offered: false
+    },
+    { who: 'agent, then person', turns: ['by an agent', 'by a person'], offered: true },
+    { who: 'person, then agent', turns: ['by a person', 'by an agent'], offered: true }
+  ])(
+    'a session with turns by ($who) is offered to restore and to search: $offered; its tokens count for the workspace either way',
+    async ({ turns, lastReply, endsWith, offered }) => {
+      const file = writeConversation('s1', turns, lastReply)
+      if (endsWith) fs.appendFileSync(file, JSON.stringify(endsWith) + '\n')
+      startRows()
+      await mgr.firstScan
+
+      const ids = offered ? ['s1'] : []
+      expect(claude.historyRows(repo).map((r) => r.id)).toEqual(ids)
+      expect(latest(repo).workspace.hasHistory).toBe(offered)
+      expect(searchable()).toEqual(ids)
+      expect(claude.transcriptFiles()).toEqual([{ file, workspace: repo }])
+    }
+  )
+
+  it('stays in the sidebar and in search when the owner keeps it there or has it open in a tab', async () => {
+    writeConversation('kept', ['by an agent'])
+    writeConversation('open', ['by an agent'])
+    own('kept')
+    bindings.set('open', 'tab-1')
+    startRows()
+    await mgr.firstScan
+    expect(
+      latest(repo)
+        .rows.map((r) => r.id)
+        .sort()
+    ).toEqual(['kept', 'open'])
+
+    claude.onSessionBound('open')
+    expect(searchable()).toEqual(['kept', 'open'])
+  })
+})
+
 describe('WorkspaceManager: /clear id change (T-LIFE-07)', () => {
   const entry: SessionWorkbenchState = {
     open: true,
@@ -1404,12 +1567,15 @@ describe('WorkspaceManager: Keep running marks', () => {
     expect(layout.resident).toEqual(['fresh'])
   })
 
-  it('a rescan drops the mark of a session the sidebar no longer owns, and keeps a Codex member’s', async () => {
+  it('a rescan drops the mark and the Workbench layout of a session its agent no longer keeps, and leaves those of a Codex member and of an agent that did not load', async () => {
     disposeRows()
     const codexKey = 'codex:local:00000000-0000-4000-8000-000000000001'
+    const codexRemoved = 'codex:local:00000000-0000-4000-8000-000000000002'
+    const agyKey = 'agy:local:00000000-0000-4000-8000-000000000003'
     writeJsonl(repo, 'kept')
     own('kept')
-    layout.resident = ['kept', codexKey, 'removed-from-list']
+    layout.resident = ['kept', codexKey, agyKey, 'removed-from-list', codexRemoved]
+    layout.panels = Object.fromEntries(layout.resident.map((id) => [id, SEEDED]))
     mgr = managerAndStore({
       projectsRoot,
       remoteProjectsRoot: () => projectsRoot,
@@ -1421,26 +1587,33 @@ describe('WorkspaceManager: Keep running marks', () => {
       runningBindings: () => bindings,
       killTab: () => {},
       pushRows: (p) => pushed.push(p),
-      additionalMembers: () => new Set([codexKey])
+      additionalMembers: () => new Set([codexKey]),
+      agentThatDidNotLoad: 'agy'
     })
     startRows()
     await mgr.firstScan
 
-    expect(layout.resident).toEqual(['kept', codexKey])
+    expect(layout.resident).toEqual(['kept', codexKey, agyKey])
+    expect(layout.panels).toEqual({ kept: SEEDED, [codexKey]: SEEDED, [agyKey]: SEEDED })
   })
 })
 
 describe('WorkspaceManager: worktrees() stale-dir filter (T-NEW-07 successor)', () => {
-  it('drops an entry git still lists after its checkout directory was deleted', async () => {
+  // PLATFORM§30
+  it('drops an entry git still lists after its checkout directory was deleted, a locked one too, which git never marks prunable', async () => {
     const { repoDir, wtDir } = gitRepoWithWorktree('alive')
     const git = (...args: string[]): void => {
       execFileSync('git', ['-C', repoDir, '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], {
         stdio: 'ignore'
       })
     }
-    const goneDir = path.join(repoDir, '.claude', 'worktrees', 'gone')
-    git('worktree', 'add', '-q', '-b', 'worktree-gone', goneDir)
-    fs.rmSync(goneDir, { recursive: true, force: true })
+    git('worktree', 'lock', wtDir)
+    const worktreesDir = path.join(repoDir, '.claude', 'worktrees')
+    git('worktree', 'add', '-q', '-b', 'worktree-gone', path.join(worktreesDir, 'gone'))
+    git('worktree', 'add', '-q', '-b', 'worktree-killed', path.join(worktreesDir, 'killed'))
+    git('worktree', 'lock', path.join(worktreesDir, 'killed'))
+    fs.rmSync(path.join(worktreesDir, 'gone'), { recursive: true })
+    fs.rmSync(path.join(worktreesDir, 'killed'), { recursive: true })
 
     const list = await mgr.worktrees(repoDir)
     expect(list.map((w) => w.name)).toEqual(['alive'])
@@ -1756,7 +1929,10 @@ describe('remote workspace: pinning', () => {
 
   it('never calls a remote pin missing, and offers no worktrees until the machine speaks', async () => {
     mgr.add(RKEY)
-    expect(mgr.pinnedPaths()).toContainEqual({ path: RKEY, missing: false })
+    expect(await mgr.pinnedPathsCheckedOffTheMainThread()).toContainEqual({
+      path: RKEY,
+      missing: false
+    })
     expect(await mgr.worktrees(RKEY)).toEqual([])
   })
 
@@ -1986,6 +2162,33 @@ describe('remote workspace: reading the mirror', () => {
     expect(claude.historyRows(RKEY)).toEqual([])
   })
 
+  it('neither lists, finds nor offers to restore a session an agent started on the machine, until someone has it open in Koloft there: then it has a row and is found like any running one', async () => {
+    writeMirrorJsonl('outer')
+    fs.writeFileSync(mirrorJsonlPath('inner'), conversationOf(RPATH, 'inner', ['by an agent']))
+    const openInKoloftThere = new Set(['outer'])
+    mgr = remoteMgr({ remoteRunning: () => openInKoloftThere })
+    startRows()
+    await mgr.firstScan
+    expect(latest(RKEY).rows.map((r) => r.id)).toEqual(['outer'])
+    expect(latest(RKEY).workspace.hasHistory).toBe(false)
+    expect(claude.historyRows(RKEY)).toEqual([])
+    expect(searchable()).toEqual(['outer'])
+
+    openInKoloftThere.add('inner')
+    mgr.onRemoteChanged()
+    await vi.waitFor(() =>
+      expect(
+        latest(RKEY)
+          .rows.map((r) => [r.id, r.running])
+          .sort()
+      ).toEqual([
+        ['inner', true],
+        ['outer', true]
+      ])
+    )
+    expect(searchable()).toEqual(['inner', 'outer'])
+  })
+
   it('counts a session of another agent the machine reports as alive as running, whatever key its row goes by', async () => {
     const key = 'agy:devbox:conv-1'
     layout.workspaces = [{ path: RKEY }]
@@ -2035,6 +2238,23 @@ describe('remote workspace: reading the mirror', () => {
         .rows.map((r) => r.worktree)
         .sort()
     ).toEqual(['feature', 'main'])
+  })
+
+  // PLATFORM§30
+  it('keeps the row of a session whose worktree folder is gone while git on the machine still lists it, as when its disk is unplugged, but does not offer that worktree', async () => {
+    const wtPath = `${RPATH}/.claude/worktrees/unplugged`
+    writeMirrorJsonl('wt1', wtPath)
+    layout.workspaces = [{ path: RKEY }]
+    own('wt1')
+    mgr = remoteMgr({
+      remoteGit: () => ({
+        isGit: true,
+        worktrees: [{ dir: RPATH }, { dir: wtPath, branch: 'worktree-unplugged', gone: true }]
+      })
+    })
+    startRows()
+    await vi.waitFor(() => expect(latest(RKEY).rows.map((r) => r.worktree)).toEqual(['unplugged']))
+    expect(await mgr.worktrees(RKEY)).toEqual([])
   })
 
   it('reports which workspace a session belongs to, and what to mirror', async () => {

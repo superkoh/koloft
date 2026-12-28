@@ -17,6 +17,7 @@ export interface ProjectDefaultsDeps {
 
 export interface ProjectDefaults {
   of(dir: string): Promise<SessionDefaults | undefined>
+  onceItsMachineAnswers(dir: string): Promise<SessionDefaults | undefined>
   read(dir: string): Promise<SessionDefaults>
   write(
     dir: string,
@@ -58,6 +59,16 @@ export function projectDefaults(d: ProjectDefaultsDeps): ProjectDefaults {
       try {
         const root = d.rootOf(dir)
         return savedFor(saved, root, await repoOf(root))
+      } catch {
+        return undefined
+      }
+    },
+    onceItsMachineAnswers: async (dir) => {
+      const saved = d.saved()
+      if (Object.keys(saved).length === 0) return undefined
+      try {
+        const { root, repo } = await checkedPlaceOf(dir)
+        return savedFor(saved, root, repo)
       } catch {
         return undefined
       }

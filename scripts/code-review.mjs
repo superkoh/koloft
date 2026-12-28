@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 // ADR-0040
 const RUNS = 2
 const LEVEL = 'high'
-const MODEL = 'claude-opus-5-5'
+const MODEL = 'claude-opus-5-6'
 const RUN_TIME_LIMIT_MINUTES = 25
 const PARENT_SESSION_VARS = [
   'CLAUDECODE',

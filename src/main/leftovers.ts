@@ -13,12 +13,13 @@ export function orphansByLaunchd(table: ProcessTable | null): Map<number, string
   )
 }
 
+// PLATFORM§91
 export function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true
-  } catch {
-    return false
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
   }
 }
 
@@ -29,7 +30,31 @@ const OPEN_SHIM_TOKEN = `(${MACOS_PID_AT_MOST_FIVE_DIGITS})-[0-9a-f-]{36}$`
 export const OPEN_SHIM_FOLDER = new RegExp(`^${OPEN_SHIM_TOKEN}`)
 export const OPEN_REQUEST_FOLDER = new RegExp(`^koloft-cx-open-${OPEN_SHIM_TOKEN}`)
 
-export const ownedByThisRun = (name: string): string => `${process.pid}-${name}`
+export interface TerminalHostPids {
+  own(): number | undefined
+  all(): number[]
+  holderFile(): string | undefined
+}
+
+let hosts: TerminalHostPids = {
+  own: () => undefined,
+  all: () => [],
+  holderFile: () => undefined
+}
+
+export function followTerminalHosts(pids: TerminalHostPids): void {
+  hosts = pids
+}
+
+// ADR-0062
+export const pidThatOutlivesThisRun = (): number => hosts.own() ?? process.pid
+
+export const fileNamingTheKoloftThatRuns = (): string | undefined => hosts.holderFile()
+
+export const isThisKolofts = (pid: number): boolean =>
+  pid === process.pid || hosts.all().includes(pid)
+
+export const ownedByThisRun = (name: string): string => `${pidThatOutlivesThisRun()}-${name}`
 
 export function removeFoldersLeftByEndedRuns(dir: string, ours: RegExp): void {
   let names: string[]

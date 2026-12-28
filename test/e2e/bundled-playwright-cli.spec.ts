@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { agentShell, waitBooted } from './helpers/p1'
+import { tabByTitle } from './helpers/browser'
 import { startEchoServer } from './helpers/fixtureServer'
 import { LOCAL_AGENTS_RUNNING_A_SHELL_LINE } from './helpers/localAgents'
 
@@ -9,7 +10,7 @@ const A_CLI_STEP_FINISHES_WITHIN_MS = 60_000
 
 test.describe('the playwright-cli Koloft ships, run from a Claude Code, Codex or Antigravity session on this computer', () => {
   for (const backend of LOCAL_AGENTS_RUNNING_A_SHELL_LINE) {
-    test(`${backend.id}: drives the tab's own Workbench page, wins over a playwright-cli the user installed, and writes its snapshots to the tab's own temp folder, leaving the workspace clean`, async ({
+    test(`${backend.id}: drives the tab's own Workbench page and a popup it opens, wins over a playwright-cli the user installed, and writes its snapshots to the tab's own temp folder, leaving the workspace clean`, async ({
       env
     }) => {
       test.setTimeout(180_000)
@@ -45,6 +46,15 @@ test.describe('the playwright-cli Koloft ships, run from a Claude Code, Codex or
         expect(screen).toContain(`"${title}"`)
         expect(screen).not.toContain("the user's own playwright-cli")
         expect(screen.match(/sh exit=0/g)).toHaveLength(4)
+
+        const popup = server.page(
+          '/popup',
+          '<title>popup</title><script>document.title = "opener " + !!window.opener</script>'
+        )
+        await run(`playwright-cli eval "() => { window.open('${popup}') }"`)
+        await expect(tabByTitle(page, 'opener true')).toHaveCount(1, { timeout: 30_000 })
+        await run('playwright-cli tab-select 1')
+        expect(await run('playwright-cli eval document.title')).toContain('"opener true"')
         await run('playwright-cli close')
       } finally {
         await quitAndClose(app)

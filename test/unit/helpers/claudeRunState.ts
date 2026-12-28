@@ -14,7 +14,9 @@ const NOTHING_FOLLOWS_A_SESSION = {
   clearAttention: () => {},
   open: () => {},
   turnEnded: () => {},
-  asked: () => {}
+  asked: () => {},
+  promptBeforeBind: () => {},
+  unseenTurn: () => {}
 }
 
 export function trackerWiredAsTheAppWiresIt(): SessionTracker {

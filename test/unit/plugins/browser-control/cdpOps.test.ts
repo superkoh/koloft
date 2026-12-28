@@ -21,7 +21,11 @@ function ops(
     },
     sessionForTab: () => null,
     anotherLiveKoloftOwns: () => false,
-    cameThroughAForward: () => false
+    relayListensOn: () => {},
+    addressThatOutlivesKoloft: () => ({ path: '' }),
+    cameThroughAForward: () => false,
+    addressItWasOpenedFrom: () => undefined,
+    pagesThatReachEachOther: (guestId) => [guestId]
   })
   return made
 }

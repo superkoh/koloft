@@ -3,8 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BackendId } from '../../src/shared/types'
-import { DEFAULT_SETTINGS } from '../../src/shared/settingsOps'
 import { EVERY_AGENTS_ONE_SHOT } from './helpers/agentOneShots'
+import { everyAccountHasTheJobsModel } from './helpers/assistModels'
 
 const GONE_WITHIN_MS = 3_000
 const BACKENDS = Object.keys(EVERY_AGENTS_ONE_SHOT) as BackendId[]
@@ -85,18 +85,13 @@ async function runningPid(pidFile: string): Promise<number> {
 
 function assistOn(backend: BackendId, binary: string, targets: BackendId[] = []) {
   return mods.assist.koloftAssist({
-    picks: () => ({
-      assist: { backend },
-      sessionMethods: DEFAULT_SETTINGS.sessionMethods,
-      accounts: []
-    }),
     enabled: () => true,
     oneShot: (b) => EVERY_AGENTS_ONE_SHOT[b],
-    target: async (b) => {
+    modelFor: everyAccountHasTheJobsModel,
+    target: async (b, model) => {
       targets.push(b)
-      return b === backend ? { binary, env: {}, done: () => {} } : null
-    },
-    onThisAccount: async (_b, asked) => asked
+      return b === backend ? { binary, env: {}, model, done: () => {} } : null
+    }
   })
 }
 

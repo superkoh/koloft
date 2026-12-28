@@ -12,15 +12,21 @@ import {
 } from './helpers/env'
 import { codexCalls } from './helpers/codex'
 import {
+  centerTerm,
   chooseBackend,
+  closeActiveTab,
   newSessionInWith,
   openMenu,
   openPicker,
   processAlive,
   readAllCalls,
   readCalls,
+  runIn,
   sendShortcut,
   settingsOnDisk,
+  startSessionIn,
+  switchToRow,
+  transcriptFile,
   waitBooted,
   waitForCalls,
   wsRows,
@@ -32,10 +38,14 @@ import {
   OTHER_AGENTS_ON_THE_MACHINE,
   REMOTE_WS_NAME,
   addRemoteWorkspace,
+  agyReady,
+  itsFirstTurnHasEndedOnItsRow,
   killFakeRemote,
   launchWithRemote,
-  machineAgyCalls
+  machineAgyCalls,
+  machineHome
 } from './helpers/remote'
+import { COLD_STATUS_LINE_DRAW_TIMEOUT_MS, statusLineDrawnInto } from './helpers/statusline'
 
 test.afterEach(({ env }) => killFakeRemote(env))
 
@@ -96,6 +106,46 @@ async function newClaudeCall(env: E2EEnv, before: number): Promise<ClaudeCall> {
   return (await waitForCalls(env, before + 1, 60_000))[before]
 }
 
+const claudeResumes = (env: E2EEnv): ClaudeCall[] =>
+  readAllCalls(env).filter((c) => c.argv.includes('--resume'))
+
+async function closeFromItsTabAndOpenAgainFromItsRow(
+  app: ElectronApplication,
+  page: Page,
+  row: Locator
+): Promise<void> {
+  await tabOf(row)
+  await switchToRow(page, row)
+  await closeActiveTab(app, page)
+  await expect(row).toHaveClass(/\bcold\b/, { timeout: 60_000 })
+  await row.click()
+}
+
+function rememberedPicks(env: E2EEnv): unknown[] {
+  const file = path.join(env.userData, 'session-own-picks.json')
+  return fs.existsSync(file) ? Object.values(JSON.parse(fs.readFileSync(file, 'utf8'))) : []
+}
+
+async function thinkingRaisedFromLowWithShiftUp(
+  env: E2EEnv,
+  page: Page,
+  claudesHome: string,
+  levels: string[]
+): Promise<void> {
+  const shown = (): string =>
+    statusLineDrawnInto(path.join(claudesHome, 'fake-claude-statusline.out'))
+  const drawn = { timeout: COLD_STATUS_LINE_DRAW_TIMEOUT_MS }
+  await expect.poll(shown, drawn).toContain('low')
+  await centerTerm(page).click()
+  for (const level of levels) {
+    await page.keyboard.press('Shift+ArrowUp')
+    await expect.poll(shown, drawn).toContain(level)
+  }
+  await expect
+    .poll(() => rememberedPicks(env), { timeout: 30_000 })
+    .toEqual([{ effort: levels.at(-1) }])
+}
+
 async function tabOf(row: Locator): Promise<string> {
   await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
   return (await row.getAttribute('data-tab-id'))!
@@ -119,11 +169,12 @@ function installAll(env: E2EEnv): void {
 }
 
 test.describe("a workspace's session defaults: the model and thinking its own sessions start on", () => {
-  test('set in the dialog, which has no box for how agents pick, they reach Claude from the + button, Codex from ⌘N, and Antigravity from ⌘P — each on the newest model of the short name picked from what its account lists — while a resume and a session an agent starts keep their own', async ({
+  test('set in the dialog, which has no box for how agents pick, they reach Claude from the + button, Codex from ⌘N, Antigravity from ⌘P — each on the newest model of the short name picked from what its account lists — and a session an agent starts naming no model, ahead of Koloft’s default; one naming only a model takes the thinking from them, one naming both keeps its own, and a resume takes neither from them: it names the newest version of the model its conversation last ran on and the thinking it was opened with', async ({
     env
   }) => {
     test.setTimeout(300_000)
     installAll(env)
+    seedSettings(env, { koloftPicks: { claude: { model: 'sonnet', effort: 'low' } } })
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -159,26 +210,75 @@ test.describe("a workspace's session defaults: the model and thinking its own se
         .filter({ has: page.getByRole('img', { name: 'Claude', exact: true }) })
         .first()
       const claudeTab = await tabOf(claudeRow)
-      const before = readCalls(env).length
-      await shInTab(page, env, claudeTab, 'koloft session new --model sonnet --effort low -- go')
-      const kid = await newClaudeCall(env, before)
-      expect(flagAfter(kid.argv, '--model')).toBe('sonnet')
-      expect(flagAfter(kid.argv, '--effort')).toBe('low')
+      const kidOf = async (cmd: string): Promise<ClaudeCall> => {
+        const before = readCalls(env).length
+        await shInTab(page, env, claudeTab, cmd)
+        return newClaudeCall(env, before)
+      }
+      const plain = await kidOf('koloft session new -- go')
+      expect(flagAfter(plain.argv, '--model')).toBe('opus')
+      expect(flagAfter(plain.argv, '--effort')).toBe('high')
+      const modelOnly = await kidOf('koloft session new --model sonnet -- go')
+      expect(flagAfter(modelOnly.argv, '--model')).toBe('sonnet')
+      expect(flagAfter(modelOnly.argv, '--effort')).toBe('high')
+      const both = await kidOf('koloft session new --model sonnet --effort medium -- go')
+      expect(flagAfter(both.argv, '--model')).toBe('sonnet')
+      expect(flagAfter(both.argv, '--effort')).toBe('medium')
 
-      await page.evaluate((tab) => window.api.terminal.kill(tab), claudeTab)
-      await expect.poll(() => processAlive(claude.pid), { timeout: 30_000 }).toBe(false)
-      await page.evaluate(([id, cwd]) => window.api.sessions.resume({ sessionId: id, cwd }), [
-        claude.sessionId,
-        claude.cwd
-      ] as const)
-      await expect
-        .poll(() => readAllCalls(env).filter((c) => c.argv.includes('--resume')).length, {
-          timeout: 60_000
+      const endThenResume = async (
+        tab: string,
+        pid: number,
+        sessionId: string,
+        cwd: string,
+        whileClosed: () => void
+      ): Promise<void> => {
+        await page.evaluate((id) => window.api.terminal.kill(id), tab)
+        await expect.poll(() => processAlive(pid), { timeout: 30_000 }).toBe(false)
+        whileClosed()
+        await page.evaluate((req) => window.api.sessions.resume(req), { sessionId, cwd })
+      }
+
+      await endThenResume(claudeTab, claude.pid, claude.sessionId, claude.cwd, () =>
+        fs.appendFileSync(
+          transcriptFile(env.home, claude.cwd, claude.sessionId),
+          JSON.stringify({
+            type: 'assistant',
+            message: { role: 'assistant', model: 'claude-sonnet-5', content: [] }
+          }) + '\n'
+        )
+      )
+      await expect.poll(() => claudeResumes(env).length, { timeout: 60_000 }).toBe(1)
+      const [resumed] = claudeResumes(env)
+      expect(flagAfter(resumed.argv, '--model')).toBe('sonnet')
+      expect(flagAfter(resumed.argv, '--effort')).toBe('high')
+
+      const firstCodex = codexCalls(env)[0]
+      const codexTab = await tabOf(
+        wsRows(page, 'ws-a').filter({
+          has: page.getByRole('img', { name: 'Codex', exact: true })
         })
-        .toBe(1)
-      const resumed = readAllCalls(env).find((c) => c.argv.includes('--resume'))!
-      expect(resumed.argv).not.toContain('--model')
-      expect(resumed.argv).not.toContain('--effort')
+      )
+      const thread = path.join(firstCodex.codexHome!, 'sessions', `${firstCodex.sessionId}.json`)
+      await endThenResume(
+        codexTab,
+        firstCodex.pid,
+        `codex:local:${firstCodex.sessionId}`,
+        env.workspaces.a,
+        () =>
+          fs.writeFileSync(
+            thread,
+            JSON.stringify({
+              ...JSON.parse(fs.readFileSync(thread, 'utf8')),
+              model: 'gpt-5.5-luna',
+              reasoningEffort: 'low'
+            })
+          )
+      )
+      await expect.poll(() => codexCalls(env).length, { timeout: 60_000 }).toBe(2)
+      const codexAgain = codexCalls(env)[1].argv
+      expect(codexAgain).toContain('resume')
+      expect(flagAfter(codexAgain, '-m')).toBe('gpt-6-luna')
+      expect(codexAgain).toContain('model_reasoning_effort="low"')
     } finally {
       await quitAndClose(app)
     }
@@ -225,16 +325,19 @@ test.describe("a workspace's session defaults: the model and thinking its own se
     }
   })
 
-  test('a helper ⌘P hands the owner’s words about a workspace to starts as the butler starts it, not on that workspace’s model and thinking', async ({
+  test('a helper ⌘P hands the owner’s words about a workspace to starts on Koloft’s default, not on that workspace’s model and thinking', async ({
     env
   }) => {
     test.setTimeout(240_000)
-    seedSettings(env, { hintsOff: true })
+    seedSettings(env, {
+      hintsOff: true,
+      koloftPicks: { claude: { model: 'opus', effort: 'high' } }
+    })
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
-      await setDefaults(page, 'ws-a', [CLAUDE_PICK])
+      await setDefaults(page, 'ws-a', [{ agent: 'Claude', model: 'Sonnet', thinking: 'Low' }])
       fs.writeFileSync(
         path.join(env.home, 'fake-claude-assist-reply'),
         JSON.stringify({ hand: 'assist', workspace: 1, title: 'Ask ws-a' })
@@ -245,13 +348,14 @@ test.describe("a workspace's session defaults: the model and thinking its own se
         readAllCalls(env).find((c) => firstMessage(c).includes('ask ws-a about the release'))
       await expect.poll(helperCall, { timeout: 60_000 }).toBeTruthy()
       const helper = helperCall()!
-      expect(helper.argv).not.toContain('--model')
+      expect(flagAfter(helper.argv, '--model')).toBe('opus')
+      expect(flagAfter(helper.argv, '--effort')).toBe('high')
     } finally {
       await quitAndClose(app)
     }
   })
 
-  test('on a remote workspace each of the three agents starts on what was set there', async ({
+  test('on a remote workspace each of the three agents starts on what was set there, and a Claude and an Antigravity session closed and opened again from its row come back on it', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -282,10 +386,135 @@ test.describe("a workspace's session defaults: the model and thinking its own se
       await expect.poll(() => machineAgyCalls(env).length, { timeout: 60_000 }).toBe(1)
       expect(flagAfter(machineAgyCalls(env)[0].argv, '--model')).toBe('gemini-4-neon')
       expect(flagAfter(machineAgyCalls(env)[0].argv, '--effort')).toBe('high')
+
+      const closeAndOpenAgain = (agent: AgentName): Promise<void> =>
+        closeFromItsTabAndOpenAgainFromItsRow(
+          app,
+          page,
+          rows.filter({ has: page.getByRole('img', { name: agent, exact: true }) })
+        )
+      await closeAndOpenAgain('Antigravity')
+      await expect.poll(() => machineAgyCalls(env).length, { timeout: 90_000 }).toBe(2)
+      const agyAgain = machineAgyCalls(env)[1].argv
+      expect(agyAgain.join(' ')).toContain('--conversation=')
+      expect(flagAfter(agyAgain, '--model')).toBe('gemini-4-neon')
+      expect(flagAfter(agyAgain, '--effort')).toBe('high')
+
+      await closeAndOpenAgain('Claude')
+      await expect.poll(() => claudeResumes(env).length, { timeout: 90_000 }).toBe(1)
+      expect(flagAfter(claudeResumes(env)[0].argv, '--model')).toBe('opus')
+      expect(flagAfter(claudeResumes(env)[0].argv, '--effort')).toBe('high')
     } finally {
       await quitAndClose(app)
     }
   })
+})
+
+test('a Claude session whose thinking was changed with /effort and an Antigravity one whose model was changed with /model come back on that change after Koloft is quit and opened again, with nothing sent since, not on what they were opened with nor on the Koloft default set since', async ({
+  env
+}) => {
+  test.setTimeout(300_000)
+  installAgy(env)
+  trustInAgy(env, env.workspaces.b)
+  seedSettings(env, {
+    hintsOff: true,
+    koloftPicks: {
+      claude: { model: 'opus', effort: 'low' },
+      agy: { model: 'neon', effort: 'high' }
+    }
+  })
+  let app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a', { method: 'Claude' })
+    const [claude] = await waitForCalls(env, 1, 60_000)
+    expect(flagAfter(claude.argv, '--effort')).toBe('low')
+    await tabOf(wsRows(page, 'ws-a').first())
+    await runIn(page, centerTerm(page), '/effort max')
+
+    await newSessionInWith(page, 'ws-b', 'Antigravity')
+    await agyReady(page)
+    await runIn(page, centerTerm(page), 'tidy the readme')
+    expect(flagAfter(agySessions(env)[0].argv, '--model')).toBe('gemini-4-neon')
+    await itsFirstTurnHasEndedOnItsRow(page, await tabOf(wsRows(page, 'ws-b').first()))
+    await runIn(page, centerTerm(page), '/model gemini-3.8-flash-low')
+
+    await expect
+      .poll(() => rememberedPicks(env), { timeout: 30_000 })
+      .toEqual(
+        expect.arrayContaining([{ effort: 'max' }, { model: 'gemini-3.8-flash', effort: 'low' }])
+      )
+    const setSince = {
+      claude: { model: 'sonnet', effort: 'medium' },
+      agy: { model: 'argon', effort: 'medium' }
+    } as const
+    await page.evaluate((koloftPicks) => window.api.settings.set({ koloftPicks }), setSince)
+    await expect.poll(() => settingsOnDisk(env).koloftPicks).toEqual(setSince)
+    await quitAndClose(app)
+
+    app = await launchApp(env)
+    await waitBooted(await app.firstWindow())
+    await expect.poll(() => claudeResumes(env).length, { timeout: 60_000 }).toBe(1)
+    expect(flagAfter(claudeResumes(env)[0].argv, '--model')).toBe('opus')
+    expect(flagAfter(claudeResumes(env)[0].argv, '--effort')).toBe('max')
+    await expect.poll(() => agySessions(env).length, { timeout: 60_000 }).toBe(2)
+    const agyAgain = agySessions(env)[1].argv
+    expect(agyAgain.join(' ')).toContain('--conversation=')
+    expect(flagAfter(agyAgain, '--model')).toBe('gemini-3.8-flash')
+    expect(flagAfter(agyAgain, '--effort')).toBe('low')
+  } finally {
+    await quitAndClose(app)
+  }
+})
+
+// CC§3
+test('a Claude session whose thinking was moved up twice with Shift+Up comes back on that level after Koloft is quit and opened again, with nothing sent since', async ({
+  env
+}) => {
+  test.setTimeout(240_000)
+  seedSettings(env, { hintsOff: true, koloftPicks: { claude: { model: 'opus', effort: 'low' } } })
+  let app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a')
+    const [claude] = await waitForCalls(env, 1, 60_000)
+    expect(flagAfter(claude.argv, '--effort')).toBe('low')
+    await tabOf(wsRows(page, 'ws-a').first())
+    await thinkingRaisedFromLowWithShiftUp(env, page, env.home, ['medium', 'high'])
+    await quitAndClose(app)
+
+    app = await launchApp(env)
+    await waitBooted(await app.firstWindow())
+    await expect.poll(() => claudeResumes(env).length, { timeout: 60_000 }).toBe(1)
+    expect(flagAfter(claudeResumes(env)[0].argv, '--effort')).toBe('high')
+  } finally {
+    await quitAndClose(app)
+  }
+})
+
+// CC§3
+test('a remote Claude session whose thinking was moved up with Shift+Up comes back on that level when its tab is closed and it is opened again from its row', async ({
+  env
+}) => {
+  test.setTimeout(300_000)
+  seedSettings(env, { hintsOff: true, koloftPicks: { claude: { model: 'opus', effort: 'low' } } })
+  const { app, page } = await launchWithRemote(env)
+  try {
+    await addRemoteWorkspace(page, env)
+    await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
+    const claude = await newClaudeCall(env, 0)
+    expect(flagAfter(claude.argv, '--effort')).toBe('low')
+    const row = wsRows(page, REMOTE_WS_NAME).first()
+    await tabOf(row)
+    await thinkingRaisedFromLowWithShiftUp(env, page, machineHome(env), ['medium'])
+    await closeFromItsTabAndOpenAgainFromItsRow(app, page, row)
+    await expect.poll(() => claudeResumes(env).length, { timeout: 90_000 }).toBe(1)
+    expect(flagAfter(claudeResumes(env)[0].argv, '--effort')).toBe('medium')
+  } finally {
+    await quitAndClose(app)
+  }
 })
 
 const ON_KOLOFT = 'Settings ▸ Sessions ▸ Default model'
@@ -319,7 +548,7 @@ function savedKoloftPicks(page: Page): Promise<unknown> {
 }
 
 test.describe("Koloft's own default model of each agent, in Settings ▸ Sessions ▸ Default model: what a session starts on when its workspace's session defaults leave a part unset", () => {
-  test('an upgrading owner finds Claude on Opus · High and the others on their own; a pick there saves at once and reaches Claude from the + button, Codex from ⌘N and leaves Antigravity from ⌘P on its own; a workspace that sets only the model takes the thinking from it; an agent switched off loses its row but keeps its pick', async ({
+  test('an owner updating from a Koloft that had no such setting finds every agent on its own; a pick there saves at once and reaches Claude from the + button, Codex from ⌘N and leaves Antigravity from ⌘P on its own; a workspace that sets only the model takes the thinking from it; an agent switched off loses its row but keeps its pick', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -329,7 +558,7 @@ test.describe("Koloft's own default model of each agent, in Settings ▸ Session
       const page = await app.firstWindow()
       await waitBooted(page)
       await openSessionsSettings(page)
-      await expect(koloftDefault(page, 'Claude')).toHaveText('Opus · High')
+      await expect(koloftDefault(page, 'Claude')).toHaveText("Claude's own")
       await expect(koloftDefault(page, 'Codex')).toHaveText("Codex's own")
       await expect(koloftDefault(page, 'Antigravity')).toHaveText("Antigravity's own")
 
@@ -388,11 +617,14 @@ test.describe("Koloft's own default model of each agent, in Settings ▸ Session
     }
   })
 
-  test('an upgrading owner who sets Claude back to its own keeps it so after a restart, and Claude then starts with no model and no thinking named', async ({
+  test('an owner whose settings hold the Opus · High an earlier Koloft filled in still finds it there; set back to its own it stays so after a restart, and Claude then starts with no model and no thinking named', async ({
     env
   }) => {
     test.setTimeout(180_000)
-    seedSettings(env, { hintsOff: true })
+    seedSettings(env, {
+      hintsOff: true,
+      koloftPicks: { claude: { model: 'opus', effort: 'high' } }
+    })
     const first = await launchApp(env)
     try {
       const page = await first.firstWindow()
@@ -465,7 +697,7 @@ test.describe("Koloft's own default model of each agent, in Settings ▸ Session
     }
   })
 
-  test("on a remote workspace with no session defaults each of the three agents starts on this Mac's Koloft default — Antigravity's Carbon on Neon, as the account has no Carbon", async ({
+  test("on a remote workspace with no session defaults, Claude and Codex start on this Mac's Koloft default; Antigravity's Carbon, which no account has, opens no session and a notice that stays says so, its Pick again opening that default", async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -489,19 +721,27 @@ test.describe("Koloft's own default model of each agent, in Settings ▸ Session
       expect(flagAfter(claude.argv, '--model')).toBe('sonnet')
       expect(flagAfter(claude.argv, '--effort')).toBe('low')
 
-      for (const [i, agent] of OTHER_AGENTS_ON_THE_MACHINE.entries()) {
-        await newSessionInWith(page, REMOTE_WS_NAME, agent.label)
-        await agent.bound?.(page)
-        await expect(rows).toHaveCount(i + 2, { timeout: 60_000 })
-        await expect(rows.and(page.locator('.st-pending'))).toHaveCount(0, { timeout: 60_000 })
-      }
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Codex')
+      await expect(rows).toHaveCount(2, { timeout: 60_000 })
+      await expect(rows.and(page.locator('.st-pending'))).toHaveCount(0, { timeout: 60_000 })
       await expect.poll(() => codexCalls(env).length, { timeout: 60_000 }).toBe(1)
       const codex = codexCalls(env)[0].argv
       expect(flagAfter(codex, '-m')).toBe('gpt-6.1-sol')
       expect(codex).toContain('model_reasoning_effort="low"')
-      await expect.poll(() => machineAgyCalls(env).length, { timeout: 60_000 }).toBe(1)
-      expect(flagAfter(machineAgyCalls(env)[0].argv, '--model')).toBe('gemini-4-neon')
-      expect(flagAfter(machineAgyCalls(env)[0].argv, '--effort')).toBe('high')
+
+      await newSessionInWith(page, REMOTE_WS_NAME, 'Antigravity')
+      const notice = page.locator('.toast.notice')
+      await expect(
+        notice.locator('.toast-msg', {
+          hasText: 'No Antigravity account has Carbon (set in: Koloft settings)'
+        })
+      ).toBeVisible({ timeout: 60_000 })
+      await expect(rows).toHaveCount(2)
+      expect(machineAgyCalls(env).filter((c) => c.argv.includes('--model'))).toEqual([])
+      await notice.getByRole('button', { name: 'Pick again' }).click()
+      await expect(notice).toHaveCount(0)
+      await expect(koloftDefault(page, 'Antigravity')).toHaveAttribute('aria-expanded', 'true')
+      await expect(koloftDefault(page, 'Antigravity')).toHaveClass(/\bdanger\b/)
     } finally {
       await quitAndClose(app)
     }

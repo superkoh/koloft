@@ -1,4 +1,6 @@
-const CLAUDE_TRUST_JS = [
+import { PROJECT_MCP_FILE } from './claudeCatalog'
+
+const CLAUDE_REPO_TOP_JS = [
   'const fs=require("fs"),path=require("path");',
   'const [f,d]=process.argv.slice(1);',
   'let top=null;',
@@ -10,7 +12,11 @@ const CLAUDE_TRUST_JS = [
   'top=path.dirname(path.resolve(g,fs.readFileSync(path.join(g,"commondir"),"utf8").trim()));',
   'try{top=fs.realpathSync(top)}catch(e){}',
   '}catch(e){top=x}break}',
-  'if(path.dirname(x)===x)break}',
+  'if(path.dirname(x)===x)break}'
+].join('')
+
+const CLAUDE_TRUST_JS = [
+  CLAUDE_REPO_TOP_JS,
   'const trusted=(p)=>{',
   'const ok=(x)=>p[x]&&p[x].hasTrustDialogAccepted===true;',
   'if(top!==null&&d!==top&&!d.startsWith(top.endsWith("/")?top:top+"/"))return ok(d);',
@@ -35,4 +41,15 @@ export const TRUSTED_JS = [
   'let p={};',
   'try{p=JSON.parse(fs.readFileSync(f,"utf8")).projects||{}}catch(e){}',
   'process.exit(trusted(p)?0:1)'
+].join('')
+
+// CC§22
+export const MCP_ENTRIES_CLAUDE_LOADS_JS = [
+  CLAUDE_REPO_TOP_JS,
+  'const read=(file)=>{try{return JSON.parse(fs.readFileSync(file,"utf8"))||{}}catch(e){return{}}};',
+  'const j=read(f),own=(j.projects||{})[top===null?d:top]||{},above=[];',
+  `for(let x=d;;x=path.dirname(x)){above.unshift(read(path.join(x,"${PROJECT_MCP_FILE}")).mcpServers);if(path.dirname(x)===x)break}`,
+  'const weakestFirst=[j.mcpServers,...above,own.mcpServers];',
+  'const onlyWordsNamingPlaywright=(k,v)=>typeof v==="string"&&!v.includes("playwright")?"":v;',
+  'console.log(JSON.stringify({weakestFirst},onlyWordsNamingPlaywright))'
 ].join('')

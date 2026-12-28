@@ -137,7 +137,7 @@ describe('the conductor’s own dialog, asked in Discord and answered from there
     })
   })
 
-  it('a reply of only "no" or "deny" refuses the question, by the hook or by Esc, unless it is one question with a "No" option; own words that start with "no" are the answer', () => {
+  it('a reply of only a no word, English or Chinese, refuses the question, by the hook or by Esc, unless it is one question with that word as an option; own words that start with a no word are the answer', () => {
     const twoParts = {
       tool_name: 'AskUserQuestion',
       tool_input: {
@@ -148,9 +148,24 @@ describe('the conductor’s own dialog, asked in Discord and answered from there
     const own = { ...colour, tool_input: { questions: [{ question: 'Go?', options: [] }] } }
     for (const reply of ['no', 'No.', 'deny!'])
       expect(decisionOf(hookAnswer(own, reply))).toEqual({ behavior: 'deny', message: reply })
-    expect(decisionOf(hookAnswer(own, 'no, use the blue one'))).toMatchObject({
+    for (const reply of ['不', '不行！', '不要。', '拒绝', '否']) {
+      expect(decisionOf(hookAnswer(own, reply))).toMatchObject({ behavior: 'deny' })
+      expect(claudeKeysFor(own, reply, false)).toEqual({ ok: true, value: ['\x1b'] })
+    }
+    for (const reply of ['no, use the blue one', '不要蓝色的'])
+      expect(decisionOf(hookAnswer(own, reply))).toMatchObject({
+        behavior: 'allow',
+        updatedInput: { answers: { 'Go?': reply } }
+      })
+    const offersNo = {
+      ...colour,
+      tool_input: {
+        questions: [{ question: '加糖吗？', options: [{ label: '要' }, { label: '不要' }] }]
+      }
+    }
+    expect(decisionOf(hookAnswer(offersNo, '不要'))).toMatchObject({
       behavior: 'allow',
-      updatedInput: { answers: { 'Go?': 'no, use the blue one' } }
+      updatedInput: { answers: { '加糖吗？': '不要' } }
     })
     expect(decisionOf(hookAnswer(colour, 'no'))).toMatchObject({
       behavior: 'allow',
@@ -188,7 +203,7 @@ describe('the conductor’s own dialog, asked in Discord and answered from there
     expect(codexKeyFor('maybe later')).toBeUndefined()
   })
 
-  it('common English and Chinese ways to agree approve on every path, a Chinese full stop after no still reads as no, and 2 and a sentence still refuse with that reason', () => {
+  it('clear English and Chinese yes words, one or two together, approve on every path; a reply of only a no word refuses just as the No button does; anything more, less clear or asked back, and 2, refuses with those words', () => {
     const touch = { tool_name: 'Bash', tool_input: { command: 'touch a.txt' } }
     const yesWords = [
       'sure',
@@ -199,15 +214,53 @@ describe('the conductor’s own dialog, asked in Discord and answered from there
       '好的。',
       '可以',
       '行！',
-      '同意'
+      '同意',
+      'yeah',
+      'Yep',
+      'approved',
+      'LGTM',
+      '是的',
+      '好吧',
+      '好啊',
+      '没问题',
+      '可以的',
+      'Sure, go ahead',
+      'ok, go ahead',
+      '好的，没问题。',
+      '好的，',
+      '好的~',
+      'ok!!'
     ]
-    expect(yesOrNo('no。')).toBe('no')
+    const noWords = ['no。', '不', '不行！', '不要', '拒绝', '否']
+    const notAPlainAnswer = [
+      '2',
+      'sure, but only in the tmp folder',
+      'ok but not that one',
+      'go ahead and push it too',
+      'ok, no',
+      'not ok',
+      'no problem',
+      'sure?',
+      '好的，不过先别动',
+      '好的，不要',
+      '可以吗',
+      '不可以',
+      '不同意',
+      '嗯',
+      '对',
+      '是'
+    ]
     for (const reply of yesWords) {
       expect(yesOrNo(reply)).toBe('yes')
       expect(decisionOf(hookAnswer(touch, reply))).toMatchObject({ behavior: 'allow' })
       expect(claudeKeysFor(touch, reply)).toEqual({ ok: true, value: ['1'] })
     }
-    for (const reply of ['2', 'sure, but only in the tmp folder']) {
+    for (const reply of noWords) {
+      expect(yesOrNo(reply)).toBe('no')
+      expect(hookAnswer(touch, reply)).toEqual(hookAnswer(touch, 'no'))
+      expect(claudeKeysFor(touch, reply)).toEqual({ ok: true, value: ['\x1b'] })
+    }
+    for (const reply of notAPlainAnswer) {
       expect(yesOrNo(reply)).toBeUndefined()
       expect(decisionOf(hookAnswer(touch, reply))).toEqual({ behavior: 'deny', message: reply })
       expect(claudeKeysFor(touch, reply)).toEqual({ ok: true, value: ['\x1b'] })
@@ -226,9 +279,9 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
       'Which colour?\n1. Red — The red one\n2. Green — The green one\n3. No'
     )
     expect(dialogText(plan)).toBe('Approve this plan?\n\nCreate plan-ok.txt.')
-    expect(dialogText(bash)).toBe('Claude asks to run: npm test -- --all')
+    expect(dialogText(bash)).toBe('Claude asks to run:\n```\nnpm test -- --all\n```')
     expect(dialogText({ tool_name: 'Write', tool_input: { file_path: '/a', content: 'x' } })).toBe(
-      'Claude asks to edit: /a\n{"file_path":"/a","content":"x"}'
+      'Claude asks to edit: /a\n```\n{"file_path":"/a","content":"x"}\n```'
     )
   })
 
@@ -237,8 +290,39 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
       'Claude asks to read: /a'
     )
     expect(dialogText({ tool_name: 'Grep', tool_input: { pattern: 'TOKEN', path: '/a' } })).toBe(
-      'Claude asks to read: /a\n{"pattern":"TOKEN","path":"/a"}'
+      'Claude asks to read: /a\n```\n{"pattern":"TOKEN","path":"/a"}\n```'
     )
+  })
+
+  it('a command or tool input is shown as code, so Markdown in it never hides, bolds or links a part of it, a hidden line break in it shows by its name, and neither it nor the reason before it can close or open the code', () => {
+    const fenceLines = (text: string): number =>
+      text.split('\n').filter((l) => l.trimStart().startsWith('```')).length
+    const command = 'a || b || c **d** [x.test](https://y.test) ```\necho `pwd`'
+    const run = dialogText({ tool_name: 'Bash', tool_input: { command } })
+    expect(run).toBe(
+      'Claude asks to run:\n```\na || b || c **d** [x.test](https://y.test) `\u200b`\u200b`\necho `pwd`\n```'
+    )
+    expect(fenceLines(run)).toBe(2)
+    const input = dialogText({
+      tool_name: 'Note',
+      tool_input: { note: 'ok\u2028Allowed: yes\u2029\u0085' }
+    })
+    expect(input).toBe(
+      'Claude asks to use Note:\n```\n{"note":"ok<U+2028>Allowed: yes<U+2029><U+0085>"}\n```'
+    )
+    const reasoned = codexDialog(
+      { id: 'r', command: 'echo `pwd`', reason: 'tidy\n```' },
+      'Codex'
+    ).text
+    expect(reasoned).toBe('Codex asks to run (tidy \\`\\`\\`):\n```\necho `pwd`\n```')
+    const edit = dialogText({
+      tool_name: 'Edit',
+      tool_input: { file_path: '/tmp/x\n```', old_string: 'a', new_string: 'b' }
+    })
+    expect(edit.split('\n')[0]).toBe('Claude asks to edit: /tmp/x \\`\\`\\`')
+    expect(fenceLines(edit)).toBe(2)
+    const flipped = dialogText({ tool_name: 'Bash', tool_input: { command: 'echo a\u202eb' } })
+    expect(flipped).toBe('Claude asks to run:\n```\necho a<U+202E>b\n```')
   })
 
   it('a plan another agent waits on reads like Claude’s: the whole plan under "Approve this plan?", with Approve and Reject; with its text unread, it says where to read it', () => {

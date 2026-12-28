@@ -1,4 +1,5 @@
 import type { PreloadIpc } from '@core/ipc'
+import type { PreviewProblem } from '@shared/preview'
 import type {
   BrowserAudioState,
   BrowserAuthChallenge,
@@ -12,6 +13,7 @@ import type {
   BrowserPagesInUse,
   BrowserPermissionAsk,
   BrowserPermissionRefusal,
+  PopupEvent,
   ExtensionInfo,
   ExtensionPermissionRequest,
   ExtensionPopupAnchor,
@@ -34,13 +36,14 @@ export interface WorkbenchBridge {
   workbench: {
     get(sessionId: string): Promise<SessionWorkbenchState>
     setState(sessionId: string, state: SessionWorkbenchState): void
-    setAvailable(available: boolean, terminal: boolean, newTab: boolean, closeTab: boolean): void
+    setAvailable(available: boolean, terminal: boolean): void
     setFindAvailable(available: boolean): void
     setSaveAvailable(available: boolean): void
     setDirtyTabs(ids: string[]): void
   }
   preview: {
     readText(path: string): Promise<string>
+    problem(path: string): Promise<PreviewProblem | null>
     openFileDialog(): Promise<string | null>
     onOpenRequest(cb: (r: OpenRequest) => void): () => void
   }
@@ -99,6 +102,8 @@ export interface WorkbenchBridge {
   browserGuestLimit: number
   browser: {
     onOpenRequest(cb: (r: BrowserOpenRequest) => void): () => void
+    callPopup(guestId: number, what: string, ...args: unknown[]): Promise<unknown>
+    onPopupEvent(cb: (e: PopupEvent) => void): () => void
     onDownload(cb: (d: BrowserDownload) => void): () => void
     onDownloadEvent(cb: (e: BrowserDownloadEvent) => void): () => void
     cancelDownload(id: string): void
@@ -152,14 +157,14 @@ export const bridge = (ipc: PreloadIpc): WorkbenchBridge => ({
   workbench: {
     get: (sessionId) => ipc.invoke(CHANNELS.get, sessionId),
     setState: (sessionId, state) => ipc.send(CHANNELS.setState, sessionId, state),
-    setAvailable: (available, terminal, newTab, closeTab) =>
-      ipc.send(CHANNELS.available, available, terminal, newTab, closeTab),
+    setAvailable: (available, terminal) => ipc.send(CHANNELS.available, available, terminal),
     setFindAvailable: (available) => ipc.send(CHANNELS.findAvailable, available),
     setSaveAvailable: (available) => ipc.send(CHANNELS.saveAvailable, available),
     setDirtyTabs: (ids) => ipc.send(CHANNELS.dirtyTabs, ids)
   },
   preview: {
     readText: (p) => ipc.invoke(CHANNELS.readText, p),
+    problem: (p) => ipc.invoke(CHANNELS.previewProblem, p),
     openFileDialog: () => ipc.invoke(CHANNELS.openFileDialog),
     onOpenRequest: (cb) => ipc.listen(CHANNELS.openFile, cb)
   },
@@ -194,6 +199,8 @@ export const bridge = (ipc: PreloadIpc): WorkbenchBridge => ({
   browserGuestLimit: ipc.sendSync(CHANNELS.guestLimit),
   browser: {
     onOpenRequest: (cb) => ipc.listen(CHANNELS.pageOpen, cb),
+    callPopup: (guestId, what, ...args) => ipc.invoke(CHANNELS.popupCall, guestId, what, ...args),
+    onPopupEvent: (cb) => ipc.listen(CHANNELS.popupEvent, cb),
     onDownload: (cb) => ipc.listen(CHANNELS.download, cb),
     onDownloadEvent: (cb) => ipc.listen(CHANNELS.downloadEvent, cb),
     cancelDownload: (id) => ipc.send(CHANNELS.downloadCancel, id),

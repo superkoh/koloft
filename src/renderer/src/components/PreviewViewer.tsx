@@ -1,10 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { previewFileUrl } from '@shared/browserRoute'
+import type { PreviewProblem } from '@shared/preview'
 import type { PreviewItem } from '@shared/types'
 import { WebView } from './WebView'
 import { cleanBlock, renderMarkdown, type RenderedDoc } from '../markdown'
 import type { SourceLines } from '../markdown/lines'
-import { cachedDiagram, MERMAID_MAX_TEXT_SIZE, renderDiagram } from '../mermaidRender'
+import {
+  cachedDiagram,
+  diagramKey,
+  makeCache,
+  MERMAID_MAX_TEXT_SIZE,
+  renderDiagram
+} from '../mermaidRender'
 import { CommentBox, type CommentTarget } from './CommentBox'
 import { CHANGES_MSG, passageAt, passagePrompt, type Passage } from './changesModel'
 import { findInBlocks, linesOfRange, selectedRangeIn, swapMark, type DrawnBlock } from './mdPassage'
@@ -37,6 +44,10 @@ const UNREADABLE: DrawnDoc = {
 
 let mermaidTempIdSeq = 0
 
+const DIAGRAM_HEIGHTS_KEPT = 1000
+const drawnHeights = makeCache<number>(DIAGRAM_HEIGHTS_KEPT)
+const heightKey = (key: string, bodyWidth: number): string => `${key}@${bodyWidth}`
+
 interface Shown extends DrawnBlock {
   html: string
 }
@@ -50,7 +61,10 @@ interface OpenComment {
 interface Diagrams {
   watch: (el: HTMLElement) => void
   forgetRemoved: () => void
+  keepHeight: (el: HTMLElement) => void
 }
+
+const NO_DIAGRAMS: Diagrams = { watch: () => {}, forgetRemoved: () => {}, keepHeight: () => {} }
 
 function decodeAttr(raw: string | undefined): string {
   if (!raw) return ''
@@ -179,12 +193,14 @@ export function PreviewViewer({
   item,
   tick = 0,
   onHeadings,
-  comment
+  comment,
+  onUnreadable
 }: {
   item: PreviewItem
   tick?: number
   onHeadings?: (h: MdHeading[]) => void
   comment?: PassageComment
+  onUnreadable?: (problem: PreviewProblem) => void
 }): JSX.Element {
   const [doc, setDoc] = useState<DrawnDoc | null>(null)
   const [zoom, setZoom] = useState<{ code: string; svg: string } | null>(null)
@@ -198,11 +214,18 @@ export function PreviewViewer({
   const mark = useRef<Range | null>(null)
   const openRef = useRef(open)
   openRef.current = open
-  const diagrams = useRef<Diagrams>({ watch: () => {}, forgetRemoved: () => {} })
+  const diagrams = useRef<Diagrams>(NO_DIAGRAMS)
   const zoomFrom = useRef<HTMLElement | null>(null)
   const pipeline = useRef({ busy: false, again: false, read: () => {} })
   const tellHeadings = useRef(onHeadings)
   tellHeadings.current = onHeadings
+  const shownTick = useRef<number | null>(null)
+  useEffect(() => {
+    shownTick.current = tick
+    return () => {
+      shownTick.current = null
+    }
+  }, [tick])
 
   useEffect(() => {
     if (item.kind !== 'markdown') return
@@ -251,10 +274,19 @@ export function PreviewViewer({
       drawnText.current = doc.text
     }
 
+    let bodyWidth: number | undefined
     const watch = (b: Shown): void => {
-      for (const el of b.el.querySelectorAll<HTMLElement>('.mmd'))
-        if (el.dataset.k === TOKEN && !el.dataset.state && !fillAtOnce(el))
-          diagrams.current.watch(el)
+      for (const el of b.el.querySelectorAll<HTMLElement>('.mmd')) {
+        if (el.dataset.k !== TOKEN || el.dataset.state === 'busy') continue
+        if (el.dataset.state === 'done' || fillAtOnce(el)) {
+          diagrams.current.keepHeight(el)
+          continue
+        }
+        bodyWidth ??= body.offsetWidth
+        const kept = drawnHeights.get(heightKey(diagramKey(codeOf(el)), bodyWidth))
+        if (kept) el.style.minHeight = `${kept}px`
+        diagrams.current.watch(el)
+      }
     }
 
     const painted = (): void => {
@@ -318,12 +350,30 @@ export function PreviewViewer({
       if (code.trim().length > MERMAID_MAX_TEXT_SIZE) {
         fillTooBig(el, code)
         el.dataset.state = 'done'
-        return
+        el.style.minHeight = ''
+      } else {
+        const res = await renderDiagram(code, `d${++mermaidTempIdSeq}`)
+        el.style.minHeight = ''
+        if (disposed || !el.isConnected) return
+        showDrawn(el, res, code)
       }
-      const res = await renderDiagram(code, `d${++mermaidTempIdSeq}`)
-      if (disposed || !el.isConnected) return
-      showDrawn(el, res, code)
+      keepHeight(el, code)
     }
+
+    const measured = new Map<Element, string>()
+    const keepHeight = (el: HTMLElement, code = codeOf(el)): void => {
+      measured.set(el, diagramKey(code))
+      sizes.observe(el)
+    }
+    const sizes = new ResizeObserver((entries) => {
+      const bodyWidth = body.offsetWidth
+      for (const e of entries) {
+        const key = measured.get(e.target)
+        const height = e.borderBoxSize[0]?.blockSize
+        if (key && height && bodyWidth && e.target.isConnected)
+          drawnHeights.set(heightKey(key, bodyWidth), height)
+      }
+    })
 
     const io = new IntersectionObserver(
       (entries) => {
@@ -346,7 +396,13 @@ export function PreviewViewer({
           pending.delete(el)
           io.unobserve(el)
         }
-      }
+        for (const el of measured.keys()) {
+          if (el.isConnected) continue
+          measured.delete(el)
+          sizes.unobserve(el)
+        }
+      },
+      keepHeight: (el) => keepHeight(el)
     }
 
     const ro = new ResizeObserver(() => {
@@ -369,7 +425,8 @@ export function PreviewViewer({
       disposed = true
       io.disconnect()
       ro.disconnect()
-      diagrams.current = { watch: () => {}, forgetRemoved: () => {} }
+      sizes.disconnect()
+      diagrams.current = NO_DIAGRAMS
     }
   }, [item.kind])
 
@@ -505,6 +562,13 @@ export function PreviewViewer({
   // PLATFORM§25
   const zoomHtml = useMemo(() => ({ __html: zoom?.svg ?? '' }), [zoom])
 
+  const tellWhyUnreadable = (): void => {
+    const askedAt = tick
+    void window.api.preview.problem(item.src).then((p) => {
+      if (p && shownTick.current === askedAt) onUnreadable?.(p)
+    })
+  }
+
   switch (item.kind) {
     case 'markdown':
       return (
@@ -566,11 +630,21 @@ export function PreviewViewer({
     case 'image':
       return (
         <div className="img-wrap">
-          <img src={previewFileUrl(item.src) + (tick ? `?v=${tick}` : '')} alt={item.label} />
+          <img
+            src={previewFileUrl(item.src) + (tick ? `?v=${tick}` : '')}
+            alt={item.label}
+            onError={tellWhyUnreadable}
+          />
         </div>
       )
     case 'pdf':
-      return <WebView src={previewFileUrl(item.src)} reloadToken={tick} />
+      return (
+        <WebView
+          src={previewFileUrl(item.src)}
+          reloadToken={tick}
+          onStopLoading={tellWhyUnreadable}
+        />
+      )
     default:
       return <div className="hint">Unsupported preview type.</div>
   }

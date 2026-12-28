@@ -1,5 +1,5 @@
 import { agentManifest } from '@core/agent/registry'
-import { CRON_EFFORTS, type CronEffort } from './efforts'
+import { CRON_EFFORTS, isCronEffort, type CronEffort } from './efforts'
 import { isVersionWord, withoutBrandOrVersion } from './modelIdWords'
 import type { BackendId } from './types'
 
@@ -16,10 +16,18 @@ export interface OfferedModel {
 
 export type WhyNoModelsListed = 'no account' | 'not read' | 'reading'
 
-export type ModelChoices = { models: OfferedModel[] } | { notListed: WhyNoModelsListed }
+export type ModelChoices =
+  { models: OfferedModel[]; everyAccountListed: boolean } | { notListed: WhyNoModelsListed }
 
 export const shortModelName = (backend: BackendId, id: string): string =>
   withoutBrandOrVersion(id, agentManifest(backend).brandWordStartingItsModelIds)
+
+export const namesOneVersion = (id: string): boolean => versionOf(id).length > 0
+
+export const withoutItsEffort = (id: string): string => {
+  const cut = id.lastIndexOf('-')
+  return isCronEffort(id.slice(cut + 1)) ? id.slice(0, cut) : id
+}
 
 export function pickedModelName(backend: BackendId, id: string): string {
   const short = shortModelName(backend, id)
@@ -46,7 +54,7 @@ const versionOf = (id: string): number[] =>
     .filter(isVersionWord)
     .flatMap((word) => word.split('.').map(Number))
 
-function newer(a: string, b: string): boolean {
+export function isNewer(a: string, b: string): boolean {
   const [x, y] = [versionOf(a), versionOf(b)]
   for (let i = 0; i < Math.max(x.length, y.length); i++)
     if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0)
@@ -61,7 +69,7 @@ export function newestNamed(
   return listed
     .filter((m) => shortModelName(backend, m.id) === short)
     .reduce<ListedModel | undefined>(
-      (best, m) => (!best || newer(m.id, best.id) ? m : best),
+      (best, m) => (!best || isNewer(m.id, best.id) ? m : best),
       undefined
     )
 }
@@ -84,6 +92,7 @@ export function modelsOfEveryAccount(
       id,
       label: modelLabel(id),
       efforts: CRON_EFFORTS.filter((e) => taken.has(e))
-    }))
+    })),
+    everyAccountListed: read.length === lists.length
   }
 }

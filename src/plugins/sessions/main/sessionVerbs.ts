@@ -7,6 +7,8 @@ import {
   type CronEffort,
   type CreateTabOptions,
   type HostId,
+  type ModelOnAccounts,
+  type OwnPick,
   type SessionInfo,
   type SessionMethods,
   type SessionRow,
@@ -14,10 +16,9 @@ import {
   type WorkspaceRows,
   type WorktreeInfo
 } from '@shared/types'
-import { namedModel } from '@shared/cronModels'
-import { familyModelOf, resolvePick, tiersOf, type PickFacts } from '@shared/sessionPicks'
 import { agentGuide } from '@shared/agentGuide'
-import { PICK_FOR_THE_TASK } from '../prompts/text'
+import type { ModelFound } from '@shared/modelCheck'
+import { anotherAgentsModel, ownPickOf } from '@shared/sessionPicks'
 import {
   placedRows,
   resolveWorkspace,
@@ -25,14 +26,15 @@ import {
   type PinnedWorkspace,
   type PlacedRow
 } from './placedRows'
-import { RepliesOwed } from './repliesOwed'
+import { RepliesOwed, takenBy } from './repliesOwed'
 import { StarterTurns } from './starterTurns'
+import { ReportsToStarters } from './reportsToStarters'
+import { howToCloseAgain } from './sessionClose'
 import { instructionsVerb, type InstructionsVerbDeps } from './instructionsVerb'
 import { inboxVerb, type InboxVerbDeps } from './inboxVerb'
 import {
   BACKEND_LABEL,
   SESSION_BACKENDS,
-  aMessageDuringATurnWaitsForItsOwnTurn,
   backendIdOf,
   effectiveBackend,
   kindsOf,
@@ -40,9 +42,26 @@ import {
   talksWithItsOwnTool
 } from '@shared/sessionBackend'
 import { isValidWorktreeName } from '@shared/worktreeName'
-import { cannotHoldRefusal, textItCannotHold, withoutBlankEdges } from './messageText'
-import { saidNoWithoutTheWords } from './dialog'
-import type { AnswerReader, SaysWords } from './sessionAsks'
+import {
+  codeBlock,
+  asItsAgentTakesIt,
+  cannotHoldRefusal,
+  textItCannotHold,
+  withoutBlankEdges
+} from './messageText'
+import { AskCodes } from './askCodes'
+import { askHow, dialogView, saidNoWithoutTheWords } from './dialog'
+import {
+  ANSWER_ON_ITS_WAY,
+  asksWhatKoloftCannotSee,
+  BEHIND_ANOTHER_ASK,
+  NO_LONGER_OPEN,
+  ONLY_IN_THE_TERMINAL,
+  SHOWS_NO_DIALOG,
+  UNSENT_WORDS_IN_THE_WAY,
+  type AnswerReader,
+  type SaysWords
+} from './sessionAsks'
 import { freshWorktreeName } from '@shared/sessionRoute'
 import {
   formatRemoteKey,
@@ -58,7 +77,12 @@ import {
   MAX_READ_TURNS,
   priorReplyBeforeError,
   turnErrorLine,
-  type Turn
+  type AskedLine,
+  type SaidLine,
+  type Speaker,
+  type Turn,
+  type TurnInOrder,
+  type TurnLine
 } from '@shared/turns'
 import { MYSELF, slashCommandProblem } from '@shared/slashCommands'
 import {
@@ -74,14 +98,19 @@ import {
 } from '@core/command'
 import { errorText } from '@core/errorText'
 import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
+import { within } from '@core/within'
 import type { StartSessionOutcome, StartSessionRequest } from '@plugins/inbox/api'
 import { composePrompt, fillSlots } from '@core/prompt'
 import type { Commands } from '@core/commands'
 import type { SessionStarted, SessionStarting } from '@core/moment'
-import { AGENT_SHIM_WAITS_MS } from '@core/command'
+import { A_CLOSE_IS_ANSWERED_WITHIN_MS, AGENT_SHIM_WAITS_MS } from '@core/command'
 import type { ModeClass, SessionBackends } from '@core/agent/sessionBackends'
-import { FROM_A_SESSION, FROM_KOLOFT } from '../shared/messageOpenings'
-import { OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS } from '@shared/koloftOpenings'
+import { FROM_A_SESSION, FROM_KOLOFT, koloftSpeaks } from '../shared/messageOpenings'
+import {
+  BUTLER_SAYS_OPENING,
+  OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS
+} from '@shared/koloftOpenings'
+import { questionText, type PendingAsk } from '@core/agent/ask'
 import { openingsThatAreNotTheOwnersWords } from '@core/hookMoments'
 import {
   OWNER_WORDS_QUOTED_CHARS,
@@ -113,6 +142,16 @@ export interface NewSessionArgs {
   backend?: BackendId
   prompt: string
 }
+
+export type PickedFrom =
+  { at: 'workspace'; workspace: string } | { at: 'butler' } | { at: 'koloft' }
+
+export type SessionPick = ModelFound | { ok: false; why: string }
+
+type PickedArgs = NewSessionArgs & { modelOnAccounts?: ModelOnAccounts }
+
+const DO_NOT_PICK_ANOTHER =
+  'Do not pick another --model or --effort yourself: stop and tell the owner, who can change that setting or name another.'
 
 const NEW_FLAGS: Record<
   string,
@@ -160,6 +199,8 @@ export function parseNewSessionArgs(args: string[]): Parsed<NewSessionArgs> {
 }
 
 const ASKING = 'asking the owner a question'
+const seeWhatItAsks = (ref: string): string =>
+  `see it and how to answer it: koloft session screen ${asArgument(ref)}`
 
 const STATE_WORDS: Record<SessionStatus, string> = {
   working: 'working',
@@ -173,7 +214,7 @@ function stateWords(
   asking: (tabId: string) => boolean,
   failedTurn: (tabId: string) => string | undefined = () => undefined
 ): string {
-  if (info && asking(info.tabId)) return ASKING
+  if (info && asking(info.tabId)) return `${ASKING} (${seeWhatItAsks(idToReach(info))})`
   const failed = info ? failedTurn(info.tabId) : undefined
   if (failed !== undefined && info?.status !== 'working')
     return failed ? `turn failed: ${failed}` : 'turn failed'
@@ -255,12 +296,16 @@ function rowLines(
   noteOf: (key: string) => string | undefined = () => undefined,
   failedTurn?: (tabId: string) => string | undefined
 ): string[] {
-  return placed.map(({ workspace, shownAs, row, title, live: info }, i) => {
+  return placed.map(({ workspace, shownAs, row, title, live: info, unseen }, i) => {
     const parts = [
       title,
       BACKEND_LABEL[row.backendId],
       parseRemoteKey(workspace)?.host ?? 'local',
-      info || row.running ? stateWords(info, asking, failedTurn) : 'closed',
+      unseen
+        ? STATE_WORDS[unseen.status]
+        : info || row.running
+          ? stateWords(info, asking, failedTurn)
+          : 'closed',
       `last active ${ageLabel(row.mtime, now)}`,
       `id: ${row.nativeSessionId ?? row.id}`
     ]
@@ -273,16 +318,45 @@ function rowLines(
   })
 }
 
-function formatTurns(turns: Turn[]): string {
+const NOT_VISIBLE_ASCII_IN_FRONT = /^[^!-~]+/
+
+function whoSaid({ who, text }: SaidLine): Speaker | 'koloft' {
+  if (who === 'assistant') return who
+  if (koloftSpeaks(text.replace(NOT_VISIBLE_ASCII_IN_FRONT, ''))) return 'koloft'
+  return opensAsSomeoneElse(text) ? 'peer' : who
+}
+
+const askedAndAnswered = ({ questions }: AskedLine): string =>
+  questions
+    .map((q) => `question: ${questionText(q)}\nowner: ${q.answer ?? '(no answer)'}`)
+    .join('\n')
+
+function repliesJoined(lines: TurnLine[]): TurnLine[] {
+  const joined: TurnLine[] = []
+  for (const line of lines) {
+    const last = joined.at(-1)
+    if (line.who === 'assistant' && last?.who === 'assistant')
+      joined[joined.length - 1] = { ...last, text: `${last.text}\n\n${line.text}` }
+    else joined.push(line)
+  }
+  return joined
+}
+
+function formatTurns(turns: TurnInOrder[]): string {
   return turns
     .map((turn) => {
-      const reason = turn.cutShort === 'failed' ? turnErrorLine(turn.error) : ''
-      const reply =
-        turn.cutShort === 'failed' ? priorReplyBeforeError(turn.reply, reason) : turn.reply
+      const failed = turn.cutShort === 'failed'
+      const reason = failed ? turnErrorLine(turn.error) : ''
+      const lines = repliesJoined(turn.lines)
+      const lastReply = lines.findLast((line) => line.who === 'assistant')
       return [
-        ...turn.said.map((line) => `${line.who}: ${line.text}`),
-        ...(reply ? [`assistant: ${reply}`] : []),
-        ...(turn.cutShort === 'failed' ? [`error: ${reason || 'turn failed'}`] : [])
+        ...lines.flatMap((line) => {
+          if (line.who === 'question') return [askedAndAnswered(line)]
+          const text =
+            failed && line === lastReply ? priorReplyBeforeError(line.text, reason) : line.text
+          return text ? [`${whoSaid(line)}: ${text}`] : []
+        }),
+        ...(failed ? [`error: ${reason || 'turn failed'}`] : [])
       ].join('\n')
     })
     .join('\n\n')
@@ -388,14 +462,15 @@ export interface SessionVerbDeps extends Pick<
   workspaceOf(tabId: string): string | undefined
   allSessions(): SessionInfo[]
   tabOpen(tabId: string): boolean
-  pinnedWorkspaces(): PinnedWorkspace[]
+  pinnedWorkspaces(): Promise<PinnedWorkspace[]>
   peerNames(): PeerNameOf
   turnedOff(backend: BackendId): string | null
   sessionMethods(): SessionMethods
   noUsableAccount(backend: BackendId): string | null
   installedBackends(): Promise<BackendAvailability[]>
-  pickFacts(backend: BackendId): Promise<PickFacts>
+  pickFor(backend: BackendId, named: OwnPick, from: PickedFrom): Promise<SessionPick>
   launch(options: CreateTabOptions & { kind: BackendId }): Promise<string | null>
+  launchForTheOwner(options: CreateTabOptions & { kind: BackendId }): Promise<string | null>
   assist: Assist<SessionsAssistJobId>
   startedSessions: StartedSessions
   closable(): ClosableSession[]
@@ -404,12 +479,19 @@ export interface SessionVerbDeps extends Pick<
     inOrder: ClosableSession[],
     tellStarter: (closed: ClosableSession, text: string) => void
   ): void
+  closeNow(
+    inOrder: ClosableSession[],
+    askedBy: string,
+    tell: (closing: ClosableSession, text: string) => void
+  ): Promise<ClosableSession[]>
+  answerReaches(caller: AgentCaller): Promise<boolean>
   overseer: Overseer
   speaksForTheOwner(tabId: string): boolean
   sidebar(): WorkspaceRows[]
   worktrees(workspace: string): Promise<WorktreeInfo[]>
   worktreeNamesTakenIn(workspace: string): Promise<(name: string) => Promise<boolean>>
   readTurns(key: string, n: number): Promise<Turn[]>
+  readTurnsInOrder(key: string, n: number): Promise<TurnInOrder[]>
   transcriptPlaces(key: string): TranscriptPlaces | undefined
   resume(row: SessionRow): Promise<string>
   ready(tabId: string, ms: number, turnEnded: boolean): Promise<boolean>
@@ -425,7 +507,8 @@ export interface SessionVerbDeps extends Pick<
   answer(
     tabId: string,
     reply: string,
-    reader: Required<Pick<AnswerReader, 'byASession' | 'sayAsItsOwnMessage'>>
+    reader: Required<Pick<AnswerReader, 'byASession' | 'sayAsItsOwnMessage'>> &
+      Pick<AnswerReader, 'askId'>
   ): Promise<string | undefined>
   undelivered(callerTab: string, target: Target, why: string): void
   command(
@@ -435,6 +518,7 @@ export interface SessionVerbDeps extends Pick<
     tellCaller: (said: string) => void
   ): Promise<string>
   screen(tabId: string): Promise<SessionScreen>
+  waitingAsk(tabId: string): Promise<PendingAsk | undefined>
   rowNote(key: string): string | undefined
   announceStarting(starting: SessionStarting): Promise<string[]>
   announceStarted(started: SessionStarted): Promise<string[]>
@@ -443,6 +527,7 @@ export interface SessionVerbDeps extends Pick<
 
 export interface Overseer {
   is(tabId: string): boolean
+  peerName(): string
   target(ref: string): Target | undefined
   folder(): string
   says(text: string): string
@@ -457,6 +542,7 @@ export interface Target {
   remote: boolean
   workspace?: string
   tabId?: string
+  asksUnseen?: boolean
   overseer?: true
   open(): Promise<string>
 }
@@ -476,31 +562,35 @@ const aSessionOf = (backend: BackendId): string => {
   return `${/^[AEIOU]/.test(label) ? 'an' : 'a'} ${label} session`
 }
 
-function modelAndEffortRefusal(backend: BackendId, args: NewSessionArgs): string | null {
-  if (!args.model || !args.effort)
-    return `koloft session new: pick the model and effort that fit the task, so ${aSessionOf(backend)} needs --model and --effort. ${PICK_FOR_THE_TASK} ${tiersOf(backend)}.`
-  const owner = SESSION_BACKENDS.find(
-    (b) => b !== backend && (namedModel(b, args.model) || familyModelOf(b, args.model))
-  )
-  return owner
-    ? `koloft session new: ${args.model} is one of ${BACKEND_LABEL[owner]}'s models. ${tiersOf(backend)}.`
-    : null
+async function pickedArgs(
+  d: SessionVerbDeps,
+  backend: BackendId,
+  args: NewSessionArgs,
+  from: PickedFrom
+): Promise<Parsed<PickedArgs>> {
+  if (d.turnedOff(backend)) return { ok: true, value: args }
+  const picked = await d.pickFor(backend, ownPickOf(args.model, args.effort) ?? {}, from)
+  if (!picked.ok) return fail(picked.why)
+  return {
+    ok: true,
+    value: { ...args, ...picked.pick, modelOnAccounts: picked.onAccounts }
+  }
 }
 
 type StartPlace =
   | { ok: true; workspace: string; conductorTab?: string; helper?: true }
   | { ok: false; reply: AgentReply }
 
-function newSessionPlace(
+async function newSessionPlace(
   d: SessionVerbDeps,
   args: NewSessionArgs,
   callerTab: string,
   ws: string | undefined,
   overseer: boolean
-): StartPlace {
+): Promise<StartPlace> {
   const no = (text: string): StartPlace => ({ ok: false, reply: refused(text) })
   if (args.workspace !== undefined) {
-    const target = startableWorkspace(args.workspace, d.pinnedWorkspaces())
+    const target = startableWorkspace(args.workspace, await d.pinnedWorkspaces())
     if (!target.ok) return no(`koloft session new: ${target.error}`)
     return { ok: true, workspace: target.value, conductorTab: overseer ? callerTab : undefined }
   }
@@ -570,7 +660,7 @@ async function listSessions(
 async function startSibling(
   d: SessionVerbDeps,
   names: LaunchNames,
-  args: NewSessionArgs,
+  args: PickedArgs,
   me: SessionInfo,
   workspace: string,
   conductorTab: string | undefined,
@@ -700,7 +790,7 @@ function launchNames(d: SessionVerbDeps): LaunchNames {
 async function launchSibling(
   d: SessionVerbDeps,
   names: LaunchNames,
-  args: NewSessionArgs,
+  args: PickedArgs,
   me: SessionInfo,
   workspace: string,
   conductorTab: string | undefined,
@@ -745,12 +835,14 @@ async function launchSibling(
       anyFreeWorktreeName: !!tree,
       model: args.model,
       effort: args.effort,
+      modelOnAccounts: args.modelOnAccounts,
       // ADR-0028
       permission: d.modeOf(me.tabId) === 'bypass' ? 'bypass' : 'default',
       ownerWords,
       quietTurnEnds: true,
       // ADR-0026
-      trustFolder: !worktree && (helper || d.pinnedWorkspaces().some((w) => w.path === workspace)),
+      trustFolder:
+        !worktree && (helper || (await d.pinnedWorkspaces()).some((w) => w.path === workspace)),
       ...d.handOverLaunch(backend, preamble, args.prompt)
     })
   } finally {
@@ -818,6 +910,7 @@ function rowTarget(d: SessionVerbDeps, p: PlacedRow): Target {
     remote: isRemoteKey(p.workspace),
     workspace: p.workspace,
     tabId: p.live?.tabId,
+    asksUnseen: p.unseen?.status === 'approval',
     open: () => d.resume(p.row)
   }
 }
@@ -880,15 +973,27 @@ function matchAmong({ all, names }: NamedRows, ref: string): Parsed<PlacedRow> {
   return fail(noSuchSession(ref))
 }
 
-async function readSession(d: SessionVerbDeps, rest: string[]): Promise<AgentReply> {
+async function readSession(
+  d: SessionVerbDeps,
+  rest: string[],
+  screenAndWhatWaits: (ref: string, target: Target, tabId: string) => Promise<string>
+): Promise<AgentReply> {
   const args = parseReadArgs(rest)
   if (!args.ok) return refused(args.error, EXIT_USAGE)
   const { ref, last } = args.value
   const found = await findRow(d, 'read', ref)
   if (!found.ok) return refused(found.error)
-  const { row, title } = found.value
-  const turns = await d.readTurns(row.id, last)
-  return answered(turns.length > 0 ? formatTurns(turns) : `${title} has said nothing yet.`)
+  const { row, title, live } = found.value
+  const turns = await d.readTurnsInOrder(row.id, last)
+  const said = turns.length > 0 ? formatTurns(turns) : `${title} has said nothing yet.`
+  if (!live || !d.asking(live.tabId)) return answered(said)
+  // CC§2
+  const screen = await screenAndWhatWaits(ref, rowTarget(d, found.value), live.tabId)
+  return answered([said, '', waitsWithWordsOnScreen(title), screen].join('\n'))
+}
+
+function waitsWithWordsOnScreen(name: string): string {
+  return `${name} is waiting for an answer now. Its screen shows what it asks and the words just above it.`
 }
 
 async function anySessionToClose(
@@ -948,15 +1053,62 @@ async function startedSessionsToClose(
   return found
 }
 
-function startedSessionsLines({ close, kept, open }: StartedSessionsToClose): string[] {
+const titlesOf = (sessions: ClosableSession[]): string =>
+  sessions.map((s) => `"${s.title}"`).join(', ')
+
+function startedSessionsLines(
+  { close, kept, open }: StartedSessionsToClose,
+  closing = 'Also closing'
+): string[] {
   const lines = [
-    close.length &&
-      `Also closing the ended sessions it started: ${close.map((s) => `"${s.title}"`).join(', ')}.`,
+    close.length && `${closing} the ended sessions it started: ${titlesOf(close)}.`,
     kept.length &&
       `Left these ended sessions it started, since closing them would lose this:\n\n${kept.join('\n\n')}`,
     open.length && `Left these sessions it started open: ${open.join(', ')}.`
   ]
   return lines.filter((line): line is string => !!line)
+}
+
+const closedForGood = ({ title }: ClosableSession): string =>
+  `Closed "${title}" for good: its tab if it was open, its row in the sidebar, and its git worktree and branch if it had one.`
+
+function stillClosing(
+  target: ClosableSession,
+  started: StartedSessionsToClose,
+  closed: ClosableSession[]
+): AgentReply {
+  if (closed.includes(target))
+    return answered(
+      `${closedForGood(target)}\n\nKoloft is still closing the ended sessions it started: ${titlesOf(started.close)}. Koloft sends you a message once that has ended.`
+    )
+  return refused(
+    `koloft session close: "${target.title}" is not closed yet, Koloft is still closing it. Koloft sends you a message once it is closed, or with what stopped it. Wait for that message, and do not go by koloft session list, which may leave the session out before then.`
+  )
+}
+
+function closeOutcome(
+  target: ClosableSession,
+  started: StartedSessionsToClose,
+  closed: ClosableSession[],
+  told: string[]
+): AgentReply {
+  if (!closed.includes(target)) return refused(`koloft session close: ${told.join('\n\n')}`)
+  const notClosed = started.close.filter((s) => !closed.includes(s))
+  return answered(
+    [
+      closedForGood(target),
+      ...startedSessionsLines(
+        { ...started, close: closed.filter((s) => s !== target) },
+        'Also closed'
+      ),
+      ...(notClosed.length
+        ? [
+            `Did not close these ended sessions it started: ${titlesOf(notClosed)}. Koloft stops at the first one it cannot close.`
+          ]
+        : []),
+      ...told
+    ].join('\n\n')
+  )
 }
 
 export const THAT_IS_YOU = 'That is you.'
@@ -970,16 +1122,43 @@ const RESUME_USAGE =
   'koloft session resume: give an id or name, and if you like a first message after --, like: koloft session resume fix-login -- "Carry on."'
 const STOP_USAGE = 'koloft session stop: give an id or name, like: koloft session stop fix-login'
 const ANSWER_USAGE =
-  'koloft session answer: give an id or name, then an option number, yes, no or your own words, like: koloft session answer fix-login 2'
+  'koloft session answer: give an id or name, --ask with the code of the question, then an option number, yes, no or your own words, like: koloft session answer fix-login --ask k7qd 2. koloft session screen fix-login shows the question and its code.'
 export const WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS = 10 * 60_000
 const FIRST_PROMPT_BINDS_WITHIN_MS = 10_000
 const SHOWS_NOTHING_WHILE_CLOSED = 'it is not open, so it shows no question.'
+const asksWhereItsTabDoesNotShowIt = (ref: string): string =>
+  `it is asking the owner a question, but its tab shows another session now. Bring it back with koloft session resume ${asArgument(ref)}, then answer.`
 const NO_WORKTREE_IN_OWN_FOLDER =
   'koloft session new: your own folder is no git repository, so -w needs --workspace <workspace>; "koloft workspace list" shows them.'
 
 const COMMAND_USAGE = `koloft session command: give an id or name (or "me" for yourself), then one slash command, like: koloft session command fix-login /compact`
 const SCREEN_USAGE = `koloft session screen: give an id or name (or "me" for yourself), like: koloft session screen fix-login`
 const KEYS_USAGE = `koloft session keys: give an id or name, then the keys to press in order, like: koloft session keys fix-login Down Enter`
+
+const NO_SUCH_ASK = ''
+const NEEDS_A_CODE = 'An answer needs the code of the question it is for, so nothing was answered.'
+const notACodeOfIts = (code: string): string =>
+  `${code} is not the code of a question it asked, so nothing was answered.`
+
+function askWithItsAnswer(ref: string, target: Target, ask: PendingAsk, code: string): string {
+  return [
+    `${target.name} is waiting for an answer to this now:`,
+    dialogView(ask, BACKEND_LABEL[target.backend]).text,
+    '',
+    `To answer it: koloft session answer ${asArgument(ref)} --ask ${code} <answer>`,
+    askHow(ask)
+  ].join('\n')
+}
+
+function takeAskCode(words: string[]): { code?: string; rest: string[] } {
+  const at = words.indexOf('--ask')
+  if (at < 0) return { rest: words }
+  return { code: words[at + 1] ?? '', rest: words.toSpliced(at, 2) }
+}
+
+function seeWhatItShows(ref: string): string {
+  return `To see what it shows now, run koloft session screen ${asArgument(ref)}.`
+}
 
 function seeAndPress(ref: string): string {
   const arg = asArgument(ref)
@@ -999,7 +1178,7 @@ const SESSION_ACT_USAGE: Record<string, string> = {
 export function formatScreen(name: string, screen: SessionScreen): string {
   if ('error' in screen) return `${name}: ${screen.error}`
   const lines = withoutBlankEdges(screen.lines)
-  const shown = lines.length ? `\`\`\`\n${lines.join('\n')}\n\`\`\`` : '(the screen is empty)'
+  const shown = lines.length ? codeBlock(lines) : '(the screen is empty)'
   return [`The screen of ${name} right now:`, shown, ...screen.notes].join('\n')
 }
 
@@ -1015,19 +1194,49 @@ export function sessionSays(from: SessionInfo, text: string): string {
   return `${SESSION_SAYS_OPENING}${from.title}", id ${idToReach(from)}:) ${text}`
 }
 
+function idOfTheSessionThatSays(message: string): string | undefined {
+  return message.startsWith(SESSION_SAYS_OPENING)
+    ? /", id ([\w-]+):\) /.exec(message)?.[1]
+    : undefined
+}
+
+const MESSAGE_SHOWN_BACK_TO_ITS_SENDER_CHARS = 300
+
+interface NotAnswered {
+  from: string
+  text?: string
+  cameFromItsOldTab?: boolean
+}
+
 type OwnerWordsHolder = Pick<SessionInfo, 'sessionId' | 'backendId'> & { tabId?: string }
 
+function opensAsSomeoneElse(text: string): boolean {
+  const seen = text.replace(NOT_VISIBLE_ASCII_IN_FRONT, '')
+  return [...openingsThatAreNotTheOwnersWords(), ...OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS].some(
+    (opening) => seen.startsWith(opening)
+  )
+}
+
 function lastOwnerWords(turns: Turn[], d: SessionVerbDeps): string | undefined {
-  const notTheOwners = [
-    ...openingsThatAreNotTheOwnersWords(),
-    ...OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS
-  ]
-  const words = turns
+  const lines = turns
     .flatMap((t) => t.said)
-    .filter((l) => l.who === 'owner' && !notTheOwners.some((o) => l.text.startsWith(o)))
-    .map((l) => d.ownersWords(l.text).trim())
-    .findLast(Boolean)
-  return words?.slice(0, OWNER_WORDS_QUOTED_CHARS)
+    .filter((l) => l.who === 'owner' && !opensAsSomeoneElse(l.text))
+    .map((l) => d.ownersWords(l.text).trim().slice(0, OWNER_WORDS_QUOTED_CHARS))
+    .filter(Boolean)
+  return lines.findLast(showsALanguage) ?? lines.at(-1)
+}
+
+const CODE_OR_A_PATH = /`[^`]*`|\S*\/\S*/g
+const A_LETTER_OUTSIDE_LATIN = /[^\P{L}\p{Script=Latin}]/u
+const A_WORD = /\p{L}{2,}/gu
+const WORDS_THAT_SHOW_A_LANGUAGE = 3
+
+// ADR-0031
+function showsALanguage(words: string): boolean {
+  return (
+    A_LETTER_OUTSIDE_LATIN.test(words) ||
+    (words.replace(CODE_OR_A_PATH, ' ').match(A_WORD)?.length ?? 0) >= WORDS_THAT_SHOW_A_LANGUAGE
+  )
 }
 
 function isMe(
@@ -1057,17 +1266,20 @@ export function sessionVerb(
   owesItsReply(tabId: string): boolean
   aMessageIsOnItsWay(tabId: string): boolean
   waitsOnAnother(sessionId: string): boolean
+  waitsOnOneItDidNotStart(sessionId: string): boolean
   turnIsItsStarters(tabId: string): boolean
   openStarterOf(tabId: string): string | undefined
   tabOfTheStarterItsReplyWentTo(tabId: string): string | undefined
   ownerTookOver(tabId: string): void
   messaged(tabId: string, fromSessionId: string): void
   sentItself(toTabId: string, fromSessionId: string): void
-  startHelper(overseer: SessionInfo, task: HelperTask): Promise<string | null>
+  startHelper(overseer: SessionInfo, task: HelperTask): Promise<Parsed<string>>
   tabMoved(oldTabId: string, newTabId: string): void
   stopWaiting(tabId: string): void
   tabClosed(tabId: string): void
   tellFromKoloft(tabId: string, text: string): Promise<boolean>
+  handedOverAgain(tabId: string, message: string): void
+  mayNotHaveArrived(tabId: string, message: string, why: string): void
   startFromInbox(
     spec: StartSessionRequest,
     permission: 'bypass' | 'default'
@@ -1078,19 +1290,50 @@ export function sessionVerb(
   const mightNotTakeItNow = (backend: BackendId, tab: string): Promise<boolean> =>
     d.mightNotTakeAMessageNow(backend, tab, (turnOf) => d.ready(turnOf, 0, true))
   const repliesOwed = new RepliesOwed()
+  const askCodes = new AskCodes()
+  const whatWaits = async (
+    ref: string,
+    target: Target,
+    tab: string
+  ): Promise<string | undefined> => {
+    const ask = await d.waitingAsk(tab)
+    return ask && askWithItsAnswer(ref, target, ask, askCodes.codeOf(tab, ask.id))
+  }
+  const screenAndWhatWaits = async (ref: string, target: Target, tab: string): Promise<string> => {
+    const screen = formatScreen(target.name, await d.screen(tab))
+    const waits = await whatWaits(ref, target, tab)
+    return waits ? `${screen}\n\n${waits}` : screen
+  }
   const onItsWay = new Map<string, number>()
-  const messagedBy = new Map<string, Set<string>>()
+  const askersOfAClose = new Set<AgentCaller>()
+  const messagedBy = new Map<string, NotAnswered[]>()
   const starterTurns = new StarterTurns()
   const replyHandedToItsStarter = new Map<string, string>()
-  const openStarterOf = (tab: string): SessionInfo | undefined => {
-    const open = d.allSessions()
-    const me = open.find((s) => s.tabId === tab)
-    const starters = d.startedSessions.startersOf({ sessionId: me?.sessionId ?? tab, tabId: tab })
-    return open.find((s) => s.alive && starters.includes(s.sessionId))
+  const reportsToStarters = new ReportsToStarters()
+  const startersOfTab = (tab: string): string[] => {
+    const me = d.allSessions().find((s) => s.tabId === tab)
+    return d.startedSessions.startersOf({ sessionId: me?.sessionId ?? tab, tabId: tab })
   }
-  const messaged = (tab: string, from: string): void => {
-    messagedBy.set(tab, (messagedBy.get(tab) ?? new Set()).add(from))
+  const openStarterOf = (tab: string): SessionInfo | undefined => {
+    const starters = startersOfTab(tab)
+    return d.allSessions().find((s) => s.alive && starters.includes(s.sessionId))
+  }
+  const noteMessagedBy = (tab: string, from: string, text?: string): void => {
+    const notAnswered = messagedBy.get(tab) ?? []
+    messagedBy.set(tab, [...notAnswered, { from, text: text?.trim() }])
     if (openStarterOf(tab)?.sessionId === from) starterTurns.starterSpoke(tab)
+  }
+  const tookAMessage = (tab: string, from: string): void => {
+    noteMessagedBy(tab, from)
+    const all = d.allSessions()
+    const sender = all.find((s) => s.alive && s.sessionId === from)
+    const receiver = all.find((s) => s.tabId === tab)
+    if (sender && receiver && d.startedSessions.startersOf(sender).includes(receiver.sessionId))
+      reportsToStarters.taken(
+        sender.tabId,
+        receiver.sessionId,
+        sender.status === 'working' || sender.status === 'approval'
+      )
   }
   const targetMatchesOwner = (target: Target, owner: string): boolean =>
     owner === target.key ||
@@ -1115,9 +1358,11 @@ export function sessionVerb(
     )
   }
   const sentItself = (toTab: string, fromSessionId: string): void => {
-    const sender = d.allSessions().find((s) => s.sessionId === fromSessionId)
-    const toStarter = !!sender && openStarterOf(sender.tabId)?.tabId === toTab
-    if (toStarter) {
+    noteMessagedBy(toTab, fromSessionId)
+    const sender = d.allSessions().find((s) => s.alive && s.sessionId === fromSessionId)
+    const starter = sender && openStarterOf(sender.tabId)
+    if (sender && starter?.tabId === toTab) {
+      reportsToStarters.sent(sender.tabId, starter.sessionId)
       starterTurns.reportedToItsStarter(sender.tabId)
       reportedToStarter(sender.tabId)
     }
@@ -1179,12 +1424,7 @@ export function sessionVerb(
     return onItsWayTo(tab, async () => {
       const senderPermission = modeFor(tab)
       const closed = await d.closeTheQuestionOfANudge(tab, until, senderPermission)
-      const owed = assist
-        ? {
-            owner: assist,
-            asked: aMessageDuringATurnWaitsForItsOwnTurn(t.backend) ? text : undefined
-          }
-        : undefined
+      const owed = assist ? { owner: assist, asked: text.trim() } : undefined
       const sent = await repliesOwed
         .owing(tab, owed, () =>
           sendInto(t, tab, text, sentBy, senderPermission, until, wroteTheOpening)
@@ -1193,7 +1433,8 @@ export function sessionVerb(
           if (closed) d.nothingCameAfterItsQuestionClosed(tab)
           throw error
         })
-      messaged(tab, from)
+      const closedMeanwhile = !onItsWay.has(tab)
+      if (!closedMeanwhile) noteMessagedBy(tab, from, text)
       return sent
     })
   }
@@ -1319,16 +1560,20 @@ export function sessionVerb(
     }
   }
 
-  const waitsOnAnother = (sessionId: string): boolean =>
+  const waitsOn = (sessionId: string, counts: (tab: string) => boolean): boolean =>
     d
       .allSessions()
       .some(
         (s) =>
           s.alive &&
           (s.status === 'working' || s.status === 'approval') &&
+          counts(s.tabId) &&
           (repliesOwed.waitsOnSession(s.tabId, sessionId) ||
-            !!messagedBy.get(s.tabId)?.has(sessionId))
+            !!messagedBy.get(s.tabId)?.some(({ from }) => from === sessionId))
       )
+  const waitsOnAnother = (sessionId: string): boolean => waitsOn(sessionId, () => true)
+  const waitsOnOneItDidNotStart = (sessionId: string): boolean =>
+    waitsOn(sessionId, (tab) => !startersOfTab(tab).includes(sessionId))
 
   const turnStopped = (tabId: string): void => {
     messagedBy.delete(tabId)
@@ -1340,18 +1585,32 @@ export function sessionVerb(
     repliesOwed.stopWaiting(tabId)
   }
 
+  const answeredItsMessages = (tabId: string, turn: Turn): void => {
+    const notAnswered = messagedBy.get(tabId) ?? []
+    for (const message of takenBy(turn, notAnswered))
+      notAnswered.splice(notAnswered.indexOf(message), 1)
+  }
+
   const turnEnded = (
     tabId: string,
     turn: Turn,
     endedAfterTheNextBegan = false,
     lastReply?: string
   ): boolean => {
-    if (!endedAfterTheNextBegan) messagedBy.delete(tabId)
+    if (endedAfterTheNextBegan) answeredItsMessages(tabId, turn)
+    else messagedBy.delete(tabId)
     const { forItsStarter, reported } = starterTurns.turnEnded(tabId)
+    const starters = startersOfTab(tabId)
     const starter = openStarterOf(tabId)
     replyHandedToItsStarter.delete(tabId)
-    if (reported && starter && repliesOwed.owesSession(tabId, starter.sessionId))
-      repliesOwed.forgetSession(tabId)
+    const owedStarter = reported
+      ? starters.find((id) => repliesOwed.owesSession(tabId, id))
+      : undefined
+    const reportReached =
+      owedStarter !== undefined &&
+      (owedStarter === starter?.sessionId ||
+        reportsToStarters.starterTookThemAll(tabId, owedStarter))
+    if (!endedAfterTheNextBegan) reportsToStarters.forget(tabId)
     const failedReply = turn.cutShort === 'failed' ? formatFailedTurnReply(turn) : undefined
     const starterBody = lastReply ?? turn.reply
     const starterFailedReply =
@@ -1362,10 +1621,6 @@ export function sessionVerb(
     const session = d.allSessions().find((s) => s.tabId === tabId)
     const isStarterOwner = (owner: string): boolean => {
       if (owner === starter?.sessionId) return true
-      const starters = d.startedSessions.startersOf({
-        sessionId: session?.sessionId ?? tabId,
-        tabId
-      })
       return (
         starters.includes(owner) ||
         (d.overseer.target(owner) !== undefined &&
@@ -1382,12 +1637,12 @@ export function sessionVerb(
       return true
     }
     const turnForOwed = failedReply ? { ...turn, reply: failedReply } : turn
-    if (repliesOwed.turnEnded(tabId, turnForOwed, handTo)) return true
+    const payOwner = reportReached ? (): boolean => false : handTo
+    if (repliesOwed.turnEnded(tabId, turnForOwed, payOwner, endedAfterTheNextBegan)) return true
     if (!starter || !forItsStarter || reported) return false
-    return handTo(
-      starter.sessionId,
-      starterFailedReply ?? (starterBody.trim() ? starterBody : ENDED_WITHOUT_A_REPLY)
-    )
+    const saidSomething = !!starterReply.trim()
+    if (!saidSomething && endedAfterTheNextBegan) return false
+    return handTo(starter.sessionId, saidSomething ? starterReply : ENDED_WITHOUT_A_REPLY)
   }
 
   const turnIsItsStarters = (tabId: string): boolean =>
@@ -1410,12 +1665,7 @@ export function sessionVerb(
     const session = d.allSessions().find((s) => s.tabId === tabId)
     if (!session) return false
     const to = openTarget(session)
-    const said = `${FROM_KOLOFT}${text}`
-    const cannotHold = textItCannotHold(to.backend, said)
-    if (cannotHold) {
-      d.undelivered(tabId, to, cannotHoldRefusal(cannotHold))
-      return false
-    }
+    const said = asItsAgentTakesIt(to.backend, `${FROM_KOLOFT}${text}`)
     try {
       await onItsWayTo(tabId, () =>
         sendInto(
@@ -1435,6 +1685,43 @@ export function sessionVerb(
     }
   }
 
+  const senderOf = (message: string): SessionInfo | undefined => {
+    const id = idOfTheSessionThatSays(message)
+    return id === undefined
+      ? undefined
+      : d.allSessions().find((s) => s.alive && idToReach(s) === id)
+  }
+
+  const handedOverAgain = (tabId: string, message: string): void => {
+    if (message.startsWith(BUTLER_SAYS_OPENING))
+      return repliesOwed.oweSession(tabId, { owner: d.overseer.peerName(), asked: message })
+    const sender = senderOf(message)
+    if (!sender) return
+    const notAnswered = messagedBy.get(tabId) ?? []
+    const noted = notAnswered.findIndex(
+      (m) => m.cameFromItsOldTab && m.from === sender.sessionId && m.text === message.trim()
+    )
+    if (noted >= 0) notAnswered.splice(noted, 1)
+    noteMessagedBy(tabId, sender.sessionId, message)
+  }
+
+  const mayNotHaveArrived = (tabId: string, message: string, why: string): void => {
+    const open = d.allSessions().find((s) => s.tabId === tabId)
+    const butler = d.overseer.target(d.overseer.peerName())
+    const receiver = open ? openTarget(open) : d.overseer.is(tabId) ? butler : undefined
+    if (!receiver) return
+    const sender = senderOf(message)
+    if (!sender) {
+      const tellsTheButler = message.startsWith(BUTLER_SAYS_OPENING) && butler?.tabId
+      return d.undelivered(tellsTheButler || tabId, receiver, why)
+    }
+    const start = message.slice(0, MESSAGE_SHOWN_BACK_TO_ITS_SENDER_CHARS)
+    void tellFromKoloft(
+      sender.tabId,
+      `${receiver.name} was stopped before it read a message you sent it, and Koloft could not hand it over again: ${why} It may not have arrived, so ask ${receiver.name} before you send it again. The message started: ${start}`
+    )
+  }
+
   const commandFrom = (caller: AgentCaller, text: string, into?: Target): Promise<string> => {
     const overseer = d.overseer.target(caller.session.sessionId)
     const me =
@@ -1446,6 +1733,45 @@ export function sessionVerb(
     )
   }
 
+  const tellAsker = async (asker: AgentCaller, text: string): Promise<void> => {
+    const overseer = d.overseer.target(asker.session.sessionId)
+    if (overseer) deliverOrReport(asker, overseer, `${FROM_KOLOFT}${text}`)
+    else await tellFromKoloft(asker.tabId, text)
+  }
+
+  const closeAndAnswer = async (
+    target: ClosableSession,
+    started: StartedSessionsToClose,
+    caller: AgentCaller,
+    answerBy: number,
+    tellStarter: (closed: ClosableSession, text: string, askerTab: string) => void
+  ): Promise<AgentReply> => {
+    const asker = { ...caller }
+    askersOfAClose.add(asker)
+    const told: string[] = []
+    const closed: ClosableSession[] = []
+    const close = async (inOrder: ClosableSession[]): Promise<void> => {
+      closed.push(
+        ...(await d.closeNow(inOrder, caller.tabId, (closing, text) => {
+          told.push(text)
+          tellStarter(closing, text, asker.tabId)
+        }))
+      )
+    }
+    const outcome = close([target])
+      .then(() => (closed.length && started.close.length ? close(started.close) : undefined))
+      .then(() => closeOutcome(target, started, closed, told))
+    const inTime = await within(outcome, answerBy - Date.now(), target.title).catch(() => null)
+    if (inTime && (!told.length || (await d.answerReaches(caller)))) {
+      askersOfAClose.delete(asker)
+      return inTime
+    }
+    void outcome
+      .then(({ text }) => tellAsker(asker, text))
+      .finally(() => askersOfAClose.delete(asker))
+    return inTime ?? stillClosing(target, started, closed)
+  }
+
   const sessionAct = async (
     sub: string,
     rest: string[],
@@ -1454,10 +1780,11 @@ export function sessionVerb(
   ): Promise<AgentReply> => {
     const takesWords = sub === 'send' || sub === 'answer' || sub === 'command' || sub === 'keys'
     const resume = splitAtDashes(rest)
+    const { code, rest: words } = sub === 'answer' ? takeAskCode(rest) : { code: undefined, rest }
     const rows = await allRows(d)
     const split = takesWords
       ? nameThenWords(
-          rest,
+          words,
           (r) =>
             isMe(r, caller.session, d.overseer.target(r), caller.tabId) ||
             d.overseer.target(r) !== undefined ||
@@ -1467,7 +1794,8 @@ export function sessionVerb(
     if (!split.ok) return refused(`koloft session ${sub}: ${split.error}`, EXIT_USAGE)
     const { ref, tail } = split.value
     const text = sub === 'resume' ? resume.after : tail.join(' ').trim()
-    if (!ref || (takesWords && !text)) return refused(SESSION_ACT_USAGE[sub], EXIT_USAGE)
+    if (!ref || code === '' || (takesWords && !text))
+      return refused(SESSION_ACT_USAGE[sub], EXIT_USAGE)
     if (sub === 'command') {
       const problem = slashCommandProblem(text)
       if (problem) return refused(`koloft session command: ${problem}`, EXIT_USAGE)
@@ -1479,10 +1807,11 @@ export function sessionVerb(
     const found = d.overseer.target(ref) ?? findAmong(rows, sub, ref)
     if ('ok' in found && !found.ok) return refused(found.error)
     const t = 'ok' in found ? rowTarget(d, found.value) : found
-    if (sub === 'screen')
-      return t.tabId
-        ? answered(formatScreen(t.name, await d.screen(t.tabId)))
-        : refused(`koloft session screen: ${t.name} is not open, so it has no screen.`)
+    if (sub === 'screen') {
+      if (!t.tabId)
+        return refused(`koloft session screen: ${t.name} is not open, so it has no screen.`)
+      return answered(await screenAndWhatWaits(ref, t, t.tabId))
+    }
     if (sub === 'stop') {
       if (!t.tabId) return refused(`koloft session stop: ${t.name} is not open.`)
       d.stop(t.tabId)
@@ -1507,30 +1836,53 @@ export function sessionVerb(
           : deliver(sub, t, sessionSays(caller.session, words), caller, false)
     if (sub === 'answer') {
       if (!t.tabId)
-        return refused(`koloft session answer: ${t.name}: ${SHOWS_NOTHING_WHILE_CLOSED}`)
+        return refused(
+          `koloft session answer: ${t.name}: ${t.asksUnseen ? asksWhereItsTabDoesNotShowIt(ref) : SHOWS_NOTHING_WHILE_CLOSED}`
+        )
       const tab = t.tabId
-      const sayAsTheCallersMessage: SaysWords = async (words) => {
+      const sayAsTheCallersMessage: SaysWords = async (words, behindOthers) => {
         const sent = await repliesOwed
           .owing(
             tab,
-            { owner: caller.session.sessionId },
+            { owner: caller.session.sessionId, asked: behindOthers ? words : undefined },
             () => say(words),
             (reply) => reply.exit !== 0
           )
           .catch((error: unknown) => refused(errorText(error)))
         return sent.exit === 0 ? undefined : sent.text
       }
+      const no = (why: string): AgentReply => refused(`koloft session answer: ${t.name}: ${why}`)
+      const askId = code && askCodes.askIdOf(tab, code)
+      const waitsUnnamed = askId ? undefined : await whatWaits(ref, t, tab)
+      if (waitsUnnamed) return no(`${code ? notACodeOfIts(code) : NEEDS_A_CODE} ${waitsUnnamed}`)
       const error = await repliesOwed.owing(
         tab,
         { owner: caller.session.sessionId },
-        () => d.answer(tab, text, { byASession: true, sayAsItsOwnMessage: sayAsTheCallersMessage }),
+        () =>
+          d.answer(tab, text, {
+            byASession: true,
+            askId: askId ?? NO_SUCH_ASK,
+            sayAsItsOwnMessage: sayAsTheCallersMessage
+          }),
         (e) => e !== undefined && !saidNoWithoutTheWords(e)
       )
       if (!error) return answered(`Answered ${t.name}.`)
-      return refused(
-        saidNoWithoutTheWords(error)
-          ? `koloft session answer: ${t.name}: ${error}`
-          : `koloft session answer: ${t.name}: ${error} ${seeAndPress(ref)}`
+      if (error === NO_LONGER_OPEN || error === BEHIND_ANOTHER_ASK) {
+        const waits = await whatWaits(ref, t, tab)
+        if (waits) return no(`${error} ${waits}`)
+        return no(
+          d.asking(tab)
+            ? `${asksWhatKoloftCannotSee(true)} ${seeAndPress(ref)}`
+            : `${SHOWS_NO_DIALOG} ${seeWhatItShows(ref)}`
+        )
+      }
+      if (error === ONLY_IN_THE_TERMINAL) return no(`${error} ${seeWhatItShows(ref)}`)
+      return no(
+        saidNoWithoutTheWords(error) ||
+          error === UNSENT_WORDS_IN_THE_WAY ||
+          error === ANSWER_ON_ITS_WAY
+          ? error
+          : `${error} ${seeAndPress(ref)}`
       )
     }
     if (sub === 'resume' && !text) {
@@ -1565,13 +1917,13 @@ export function sessionVerb(
         ).join('\n')
       )
     }
-    if (sub === 'read') return readSession(d, rest)
+    if (sub === 'read') return readSession(d, rest, screenAndWhatWaits)
     if (sub === 'list') {
       const listsOther = rest.length === 2 && rest[0] === '--workspace'
       if (rest.length > 0 && !listsOther) return refused(LIST_USAGE, EXIT_USAGE)
       if (!listsOther)
         return ws ? listSessions(d, sessionsIn(ws), caller.session, ws) : refused(NO_WORKSPACE)
-      const found = resolveWorkspace(rest[1], d.pinnedWorkspaces())
+      const found = resolveWorkspace(rest[1], await d.pinnedWorkspaces())
       if (!found.ok) return refused(`koloft session list: ${found.error}`)
       return listSessions(d, sessionsIn(found.value.path), caller.session, found.value.path)
     }
@@ -1579,27 +1931,27 @@ export function sessionVerb(
       const parsed = parseNewSessionArgs(rest)
       if (!parsed.ok) return refused(`koloft session new: ${parsed.error}`, EXIT_USAGE)
       const backend = parsed.value.backend ?? caller.session.backendId
-      const place = newSessionPlace(d, parsed.value, caller.tabId, ws, overseer)
+      const place = await newSessionPlace(d, parsed.value, caller.tabId, ws, overseer)
       if (!place.ok) return place.reply
       const { workspace, conductorTab, helper } = place
-      const { model, effort } = parsed.value
-      const unpicked = modelAndEffortRefusal(backend, parsed.value)
-      if (unpicked || !model || !effort)
+      const notItsModel = anotherAgentsModel(backend, parsed.value.model)
+      if (notItsModel)
         return refused(
-          unpicked ?? 'koloft session new: --model or --effort is missing.',
+          `koloft session new: ${notItsModel}. Name one of ${BACKEND_LABEL[backend]}'s, or leave --model out.`,
           EXIT_USAGE
         )
-      const resolved = d.turnedOff(backend)
-        ? undefined
-        : resolvePick(backend, { model, effort }, await d.pickFacts(backend))
-      if (resolved && !resolved.ok)
-        return refused(`koloft session new: ${resolved.error}`, EXIT_USAGE)
-      const picked = { ...parsed.value, ...resolved?.pick }
+      const picked = await pickedArgs(
+        d,
+        backend,
+        parsed.value,
+        helper ? { at: 'butler' } : { at: 'workspace', workspace }
+      )
+      if (!picked.ok) return refused(`koloft session new: ${picked.error}. ${DO_NOT_PICK_ANOTHER}`)
       const ownerWords = await ownerWordsOf(caller.session)
-      const reply = await startSibling(
+      return startSibling(
         d,
         names,
-        picked,
+        picked.value,
         caller.session,
         workspace,
         conductorTab,
@@ -1610,9 +1962,6 @@ export function sessionVerb(
         },
         !!helper
       )
-      return resolved?.note && reply.exit === 0
-        ? { ...reply, text: `${reply.text} ${resolved.note}` }
-        : reply
     }
     if (overseer && Object.hasOwn(SESSION_ACT_USAGE, sub))
       return sessionAct(sub, rest, caller, true)
@@ -1642,6 +1991,7 @@ export function sessionVerb(
     if (Object.hasOwn(SESSION_ACT_USAGE, sub)) return sessionAct(sub, rest, caller, forTheOwner)
     if (sub === 'close') {
       const waitUntil = Date.now() + A_REMOVAL_UNDER_WAY_IS_WAITED_FOR_MS
+      const answerBy = Date.now() + A_CLOSE_IS_ANSWERED_WITHIN_MS
       const ref = rest.length > 0 ? rest.join(' ') : undefined
       let target: ClosableSession = caller.session
       if (ref !== undefined) {
@@ -1654,20 +2004,26 @@ export function sessionVerb(
       const left = await d.whatIsLeft(target, waitUntil)
       if (left.length > 0)
         return refused(
-          `koloft session close: nothing was closed.\n\n${left.join('\n\n')}\n\nCommit and push every change, end any other session in that worktree, then run koloft session close again.`
+          `koloft session close: nothing was closed.\n\n${left.join('\n\n')}\n\n${howToCloseAgain(left)}`
         )
       const started = await startedSessionsToClose(d, target, caller.tabId, waitUntil)
-      d.closeSoon([target, ...started.close], (closed, text) => {
+      const closesItself = target.tabId === caller.tabId
+      const tellStarter = (closed: ClosableSession, text: string, askerTab?: string): void => {
         const [id] = d.startedSessions.startersOf(closed)
         const starter = id === undefined ? undefined : sessionTarget(d, id)
-        if (starter?.tabId && !starter.overseer)
-          deliverOrReport(caller, starter, `${FROM_KOLOFT}${text}`, starter.tabId)
-      })
+        if (starter?.tabId && !starter.overseer && starter.tabId !== askerTab)
+          deliverOrReport(
+            caller,
+            starter,
+            asItsAgentTakesIt(starter.backend, `${FROM_KOLOFT}${text}`),
+            starter.tabId
+          )
+      }
+      if (!closesItself) return closeAndAnswer(target, started, caller, answerBy, tellStarter)
+      d.closeSoon([target, ...started.close], tellStarter)
       return answered(
         [
-          target.tabId === caller.tabId
-            ? 'Closing this session now: its tab, its row in the sidebar, and its git worktree and branch if it has one.'
-            : `Closing "${target.title}" now: its tab if it is open, its row in the sidebar, and its git worktree and branch if it has one.`,
+          'Closing this session now: its tab, its row in the sidebar, and its git worktree and branch if it has one.',
           ...startedSessionsLines(started)
         ].join('\n\n')
       )
@@ -1678,12 +2034,14 @@ export function sessionVerb(
   const startHelper = async (
     overseer: SessionInfo,
     { prompt, name, ownerWords, backend }: HelperTask
-  ): Promise<string | null> =>
-    (
+  ): Promise<Parsed<string>> => {
+    const picked = await pickedArgs(d, backend, { prompt, name, backend }, { at: 'koloft' })
+    if (!picked.ok) return fail(picked.error)
+    const tabId = (
       await launchSibling(
         d,
         names,
-        { prompt, name, backend },
+        picked.value,
         overseer,
         d.overseer.folder(),
         overseer.tabId,
@@ -1691,12 +2049,16 @@ export function sessionVerb(
         (tab) => repliesOwed.oweSession(tab, { owner: overseer.sessionId }),
         true
       )
-    )?.tabId ?? null
+    )?.tabId
+    return tabId ? { ok: true, value: tabId } : fail('Koloft could not start a helper.')
+  }
 
   const tabMoved = (oldTabId: string, newTabId: string): void => {
     names.moved(oldTabId, newTabId)
+    for (const asker of askersOfAClose) if (asker.tabId === oldTabId) asker.tabId = newTabId
     repliesOwed.moved(oldTabId, newTabId)
     starterTurns.moved(oldTabId, newTabId)
+    reportsToStarters.moved(oldTabId, newTabId)
     for (const [helperTab, starterTab] of [...replyHandedToItsStarter]) {
       if (helperTab !== oldTabId && starterTab !== oldTabId) continue
       replyHandedToItsStarter.delete(helperTab)
@@ -1708,7 +2070,10 @@ export function sessionVerb(
     const senders = messagedBy.get(oldTabId)
     if (senders) {
       messagedBy.delete(oldTabId)
-      messagedBy.set(newTabId, senders)
+      messagedBy.set(
+        newTabId,
+        senders.map((m) => ({ ...m, cameFromItsOldTab: true }))
+      )
     }
   }
 
@@ -1722,7 +2087,7 @@ export function sessionVerb(
     | { ok: false; why: string }
   > => {
     if (!raw) return { ok: false, why: 'This card did not say which workspace to start in.' }
-    const pinned = d.pinnedWorkspaces()
+    const pinned = await d.pinnedWorkspaces()
     const remoteTarget = parseRemoteKey(raw)
     if (!remoteTarget && !path.isAbsolute(raw))
       return { ok: false, why: 'That workspace is no longer in the sidebar.' }
@@ -1847,7 +2212,7 @@ export function sessionVerb(
           ? (tree = await names.worktree(place.parentWorkspace, spec.worktree)).name
           : undefined
       tabId = await d
-        .launch({
+        .launchForTheOwner({
           kind: backend,
           cwd: place.cwd,
           name: held?.name,
@@ -1857,12 +2222,15 @@ export function sessionVerb(
           permission,
           // ADR-0026
           trustFolder: !worktree && place.isPinned,
-          firstPrompt: spec.task
+          firstPrompt: spec.task,
+          startedFor: spec.startedFor
         })
         .catch((error) => {
           launchError = errorText(error)
           return null
         })
+    } catch (error) {
+      launchError = errorText(error)
     } finally {
       if (held) names.launched(held, tabId)
       if (tree) names.launched(tree, tabId)
@@ -1876,24 +2244,31 @@ export function sessionVerb(
     turnEnded,
     turnStopped,
     owesItsReply: (tabId) => repliesOwed.owesItsReply(tabId),
-    aMessageIsOnItsWay: (tabId) => onItsWay.has(tabId),
+    aMessageIsOnItsWay: (tabId) =>
+      onItsWay.has(tabId) || [...askersOfAClose].some((asker) => asker.tabId === tabId),
     waitsOnAnother,
+    waitsOnOneItDidNotStart,
     turnIsItsStarters,
     openStarterOf: (tabId) => openStarterOf(tabId)?.sessionId,
     tabOfTheStarterItsReplyWentTo: (tabId) => replyHandedToItsStarter.get(tabId),
     ownerTookOver: (tabId) => starterTurns.ownerTookOver(tabId),
-    messaged,
+    messaged: tookAMessage,
     sentItself,
     startHelper,
     tabMoved,
     stopWaiting,
     tabClosed: (tabId) => {
+      onItsWay.delete(tabId)
+      askCodes.forget(tabId)
       repliesOwed.forget(tabId)
       starterTurns.forget(tabId)
       messagedBy.delete(tabId)
       replyHandedToItsStarter.delete(tabId)
+      reportsToStarters.forget(tabId)
     },
     tellFromKoloft,
+    handedOverAgain,
+    mayNotHaveArrived,
     startFromInbox
   }
 }

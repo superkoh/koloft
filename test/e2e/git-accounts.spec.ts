@@ -15,7 +15,7 @@ import {
 } from './helpers/env'
 import { startFakeGithub, type FakeGithub } from './helpers/fakeGithub'
 import { startFakeForge } from './helpers/fakeForge'
-import { openConnectorsPane } from './helpers/extensions'
+import { closeSettings, openConnectorsPane } from './helpers/extensions'
 import {
   addWorkspace,
   agentShell,
@@ -35,6 +35,7 @@ const GITEA_BOB_TOKEN = 'gitea_e2e_bob_token'
 const GITLAB_ALICE_TOKEN = 'glpat_e2e_alice'
 const GHES_ERIN_TOKEN = 'ghp_e2e_enterprise_erin'
 const FAKE_GCM = path.join(__dirname, 'fixtures', 'fake-gcm.js')
+const GCM_CREDENTIAL = 'fake-gcm-credential.json'
 const SHORT_WINDOW_HEIGHT = 360
 const TERMINAL_LINE_WRAPS = /\n/g
 const A_CLOSED_PORT = 1
@@ -108,14 +109,12 @@ function gcmCalls(env: E2EEnv): GcmCall[] {
     .map((l) => JSON.parse(l) as GcmCall)
 }
 
-function fakeGcmStoreFile(env: E2EEnv): string {
-  const dir = path.join(path.dirname(env.keychainFile), 'gcm-store')
-  fs.mkdirSync(dir, { recursive: true })
-  return path.join(dir, 'fake-gcm-store.json')
+function gcmFolder(env: E2EEnv, namespace: string): string {
+  return path.join(path.dirname(env.keychainFile), 'gcm-store', namespace)
 }
 
-function gcmStore(env: E2EEnv): Record<string, unknown> {
-  return JSON.parse(fs.readFileSync(fakeGcmStoreFile(env), 'utf8')) as Record<string, unknown>
+function gcmKeepsSignIn(env: E2EEnv, namespace: string): boolean {
+  return fs.existsSync(path.join(gcmFolder(env, namespace), GCM_CREDENTIAL))
 }
 
 function seedGcmAccount(
@@ -125,11 +124,12 @@ function seedGcmAccount(
   login: string,
   token: string,
   picks: string[]
-): void {
+): string {
   const namespace = `koloft-dev-git-e2e-${login}`
+  fs.mkdirSync(gcmFolder(env, namespace), { recursive: true })
   fs.writeFileSync(
-    fakeGcmStoreFile(env),
-    JSON.stringify({ [namespace]: { username: 'OAUTH_USER', password: token } })
+    path.join(gcmFolder(env, namespace), GCM_CREDENTIAL),
+    JSON.stringify({ username: 'OAUTH_USER', password: token })
   )
   const id = `${new URL(url).host}/${login}`
   seedSettings(env, {
@@ -138,6 +138,7 @@ function seedGcmAccount(
     ],
     gitPicks: picks.map((ws) => ({ repo: fs.realpathSync(path.join(ws, '.git')), account: id }))
   })
+  return namespace
 }
 
 function rowOn(page: Page, login: string, hostLabel: string): Locator {
@@ -168,6 +169,21 @@ function masterConfig(env: E2EEnv): string {
 
 function accountHead(panel: Locator): Locator {
   return panel.locator('.tbu-pop-head', { hasText: 'GitHub' }).locator('.age')
+}
+
+function signedInAsAnother(login: string, account: string): string {
+  return `You signed in as ${login}. This account is ${account}. Nothing was changed.`
+}
+
+function expiredCard(page: Page, login: string): Locator {
+  return page.locator('.inbox-page .ibx-item', {
+    has: page.locator('.ibx-what', { hasText: `GitHub account expired: ${login}` })
+  })
+}
+
+async function openInbox(page: Page): Promise<void> {
+  await page.locator('.ibx-entry').click()
+  await expect(page.locator('.inbox-page')).toBeVisible()
 }
 
 function gitAccountRow(page: Page, login: string): Locator {
@@ -254,7 +270,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     }
   })
 
-  test("GA-03: picking bob for a repository makes the session's git send bob's token and its gh run as bob; gh's own sign-in is refused there; another repository keeps the user's own setup; removing bob takes it all back", async ({
+  test("GA-03: picking bob for a repository makes the session's git send bob's token and its gh run as bob, with nothing in the token for company servers that would let gh use this Mac's own sign-in; gh's own sign-in is refused there; another repository keeps the user's own setup; removing bob takes it all back", async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -310,8 +326,11 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
         'koloft: this repository uses the Koloft git account github.com/bob'
       )
       await run(`PATH="${env.shimDir}:${env.fakeBin}:$PATH" gh pr view 1`)
-      expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).toContain(
-        `GH_TOKEN=${BOB_TOKEN} GH_ENTERPRISE_TOKEN= GH_HOST=github.com`
+      expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).toMatch(
+        new RegExp(
+          `^GH_TOKEN=${BOB_TOKEN} GH_ENTERPRISE_TOKEN=(?!${BOB_TOKEN})\\S+ GH_HOST=github\\.com args=pr view 1$`,
+          'm'
+        )
       )
 
       expect(
@@ -495,7 +514,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
           .filter((c) => c.op === 'erase')
           .map((c) => c.namespace)
       ).toContain(signIn.namespace)
-      expect(gcmStore(env)[signIn.namespace]).toBeUndefined()
+      expect(gcmKeepsSignIn(env, signIn.namespace)).toBe(false)
       await expect(rowOn(page, 'bob', 'github.com')).toBeVisible()
     } finally {
       await quitAndClose(app)
@@ -557,7 +576,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     }
   })
 
-  test('GA-10: a GitHub Enterprise server with a port takes a pasted token; in a repository picked for it, git sends that token and gh gets it as the Enterprise token for that server', async ({
+  test('GA-10: a GitHub Enterprise server with a port takes a pasted token; in a repository picked for it, git sends that token, and gh and koloft gh get it as the Enterprise token for that server, with nothing in the github.com token that would let gh use this Mac’s own sign-in; a koloft gh command that names github.com is refused', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -565,6 +584,11 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     const ghes = await startFakeGithub()
     ghes.addUser(GHES_ERIN_TOKEN, { login: 'erin' })
     const host = new URL(ghes.url).host
+    const ghGotErinsTokenFor = (args: string): RegExp =>
+      new RegExp(
+        `^GH_TOKEN=(?!${GHES_ERIN_TOKEN})\\S+ GH_ENTERPRISE_TOKEN=${GHES_ERIN_TOKEN} GH_HOST=${host} args=${args}$`,
+        'm'
+      )
     repoOn(env.workspaces.a, `${ghes.url}/acme/app.git`)
     installFakeGh(env, {})
     const { app, page } = await launched(env)
@@ -604,16 +628,24 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
         `koloft: this repository uses the Koloft git account ${host}/erin`
       )
       await run(`PATH="${env.shimDir}:${env.fakeBin}:$PATH" gh pr view 1`)
-      expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).toContain(
-        `GH_TOKEN= GH_ENTERPRISE_TOKEN=${GHES_ERIN_TOKEN} GH_HOST=${host}`
+      expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).toMatch(ghGotErinsTokenFor('pr view 1'))
+
+      expect(await run('koloft gh pr list --state merged')).toContain('KOLOFT-UNTRUSTED-END-')
+      expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).toMatch(
+        ghGotErinsTokenFor('pr list --state merged')
       )
+
+      expect(await run('koloft gh api --hostname github.com user')).toContain(
+        'the command names github.com'
+      )
+      expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).not.toContain('args=api --hostname')
     } finally {
       await quitAndClose(app)
       await ghes.close()
     }
   })
 
-  test('GA-11: an account on any other server is a username and a token, kept without checking; when the server turns its token down during a git call, it is marked to sign in again, and Sign in again keeps its username so the new token goes on the same row', async ({
+  test('GA-11: an account on any other server is a username and a token, kept without checking; when the server turns its token down during a git call, it is marked to sign in again; Sign in again with another username is refused, and with the username it kept the new token goes on the same row', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -657,7 +689,18 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
       })
 
       await carol.locator('.acct-relogin', { hasText: 'Sign in again' }).click()
-      await expect(page.getByPlaceholder('Your username on that server')).toHaveValue('carol')
+      const username = page.getByPlaceholder('Your username on that server')
+      await expect(username).toHaveValue('carol')
+      await username.fill('mallory')
+      await page.getByPlaceholder('Paste a token', { exact: true }).fill('mallory_token')
+      await page.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(page.locator('.acct-add-err')).toHaveText(signedInAsAnother('mallory', 'carol'))
+      await expect(rowOn(page, 'mallory', host)).toHaveCount(0)
+      await expect(carol.locator('.acct-status')).toHaveText('NEEDS SIGN-IN AGAIN')
+      expect(keychainOf(env, `koloft-dev-git-${host}`, 'mallory')).toBeUndefined()
+      expect(keychainOf(env, `koloft-dev-git-${host}`, 'carol')).toBe('stale_token')
+
+      await username.fill('carol')
       await page.getByPlaceholder('Paste a token', { exact: true }).fill('fresh_token')
       await page.getByRole('button', { name: 'Save', exact: true }).click()
       await expect(carol).not.toContainText('NEEDS SIGN-IN AGAIN', {
@@ -819,6 +862,88 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
       await row.getByRole('button', { name: 'Try again', exact: true }).click()
       await expect(row).toHaveCount(0)
       expect(keychainEntry(env, 'bob')).toBeUndefined()
+    } finally {
+      await quitAndClose(app)
+      await github.close()
+    }
+  })
+
+  test('GA-16: an account signed in through the login tool, whose sign-in the login tool cannot erase, stays in the list and says so, offering only Try again, which removes it once the login tool can erase', async ({
+    env
+  }) => {
+    withFakeGcm(env)
+    const forge = await startFakeForge('gitea')
+    const namespace = seedGcmAccount(env, 'gitea', forge.url, 'bob', GITEA_BOB_TOKEN, [])
+    const { app, page } = await launched(env)
+    try {
+      await openConnectorsPane(page)
+      const row = rowOn(page, 'bob', `${new URL(forge.url).host} · Gitea`)
+      await row.locator('.acct-x').click()
+      fs.chmodSync(gcmFolder(env, namespace), 0o500)
+      try {
+        await row.getByRole('button', { name: 'Remove', exact: true }).click()
+        await expect(row.locator('.acct-confirm .acct-login-state.bad')).toContainText(
+          'could not remove'
+        )
+        await expect(row.getByRole('button', { name: 'Remove from list anyway' })).toHaveCount(0)
+        expect(gcmCalls(env).some((c) => c.op === 'erase' && c.namespace === namespace)).toBe(true)
+        expect(gcmKeepsSignIn(env, namespace)).toBe(true)
+      } finally {
+        fs.chmodSync(gcmFolder(env, namespace), 0o700)
+      }
+      await row.getByRole('button', { name: 'Try again', exact: true }).click()
+      await expect(row).toHaveCount(0)
+      expect(gcmKeepsSignIn(env, namespace)).toBe(false)
+    } finally {
+      await quitAndClose(app)
+      await forge.close()
+    }
+  })
+
+  test('GA-17: with the GitHub switch off, an account GitHub no longer accepts gets one High card in the Inbox, still one after a restart; its link opens the account in Settings ▸ Connectors, where signing in again as someone else is refused and changes nothing, and signing in as the right one takes the card away', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    const github = await withFakeGithub(env)
+    seedGitAccount(env, 'bob', 'gho_revoked')
+    seedSettings(env, { hintsOff: true, pluginsOn: { github: false } })
+    let { app, page } = await launched(env)
+    try {
+      await openInbox(page)
+      await expect(expiredCard(page, 'bob')).toHaveCount(1, { timeout: ACCOUNT_SHOWS_WITHIN_MS })
+      await quitAndClose(app)
+      ;({ app, page } = await launched(env))
+      await openInbox(page)
+      const card = expiredCard(page, 'bob')
+      await expect(card).toHaveCount(1)
+      await expect(card).toContainText('Git accounts')
+      await expect(card.locator('.ibx-lvp')).toHaveText('High')
+
+      await card.locator('.ibx-link', { hasText: 'Open Connectors' }).click()
+      await expect(page.locator('.set-ni.on')).toHaveText('Connectors')
+      const bob = gitAccountRow(page, 'bob')
+      await expect(bob.locator('.acct-status')).toHaveText('NEEDS SIGN-IN AGAIN')
+
+      github.addUser('gho_fake_bob', { login: 'mallory' })
+      await bob.locator('.acct-relogin', { hasText: 'Sign in again' }).click()
+      await expect(page.getByText('ABCD-1234')).toBeVisible({ timeout: ACCOUNT_SHOWS_WITHIN_MS })
+      fs.writeFileSync(path.join(env.home, 'approve-gh-login'), '')
+      await expect(page.locator('.acct-login-tail')).toHaveText(
+        signedInAsAnother('mallory', 'bob'),
+        { timeout: ACCOUNT_SHOWS_WITHIN_MS }
+      )
+      await expect(gitAccountRow(page, 'mallory')).toHaveCount(0)
+      await expect(bob.locator('.acct-status')).toHaveText('NEEDS SIGN-IN AGAIN')
+      expect(keychainEntry(env, 'mallory')).toBeUndefined()
+      expect(keychainEntry(env, 'bob')).toBe('gho_revoked')
+
+      github.addUser('gho_fake_bob', { login: 'bob' })
+      await page.getByRole('button', { name: 'Try again', exact: true }).click()
+      await expect(bob).toContainText('Signed in', { timeout: ACCOUNT_SHOWS_WITHIN_MS })
+      expect(keychainEntry(env, 'bob')).toBe('gho_fake_bob')
+      await closeSettings(page)
+      await expect(page.locator('.inbox-page')).toBeVisible()
+      await expect(card).toHaveCount(0)
     } finally {
       await quitAndClose(app)
       await github.close()

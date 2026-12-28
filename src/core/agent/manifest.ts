@@ -24,15 +24,6 @@ export interface EnvNames {
 export interface NamedModel {
   id: string
   label: string
-  notOnEveryAccount?: true
-}
-
-export const TASK_TIERS = ['very simple', 'normal', 'very hard'] as const
-export type TaskTier = (typeof TASK_TIERS)[number]
-
-export interface ModelPick {
-  model: string
-  effort: CronEffort
 }
 
 export type OwnSetting = Pick<SettingKey<boolean>, 'default' | 'keptOnReset'>
@@ -44,7 +35,6 @@ export interface AgentFlags {
   passedOnMessageShowsAsFromAnotherSession: boolean
   sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool: boolean
   mightNotTakeAMessageWhileItsTurnRuns: boolean
-  aMessageSentDuringATurnWaitsForATurnOfItsOwn: boolean
   commandsItRunsCanHaveATerminalOfTheirOwn: boolean
   runsCommandsInASandboxWhereSudoCannotStart: boolean
   questionToolTakesNoOptionDescriptions: boolean
@@ -56,6 +46,7 @@ export interface AgentFlags {
   listsTheModelsAnAccountCanRun: boolean
   aMouseClickCanAnswerItsDialog: boolean
   itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: boolean
+  itsTabOnAnotherMachineOpensOnlyOnceItsSettingsThereAreRead: boolean
   aOneShotRunSometimesAnswersLate: boolean
   aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: boolean
   endsEachTurnAskingWhenTold: boolean
@@ -78,7 +69,20 @@ export interface InputBoxKeys {
   backToAnEmptyBox: readonly string[]
 }
 
-export type SmallJobKind = 'smallAndQuick' | 'picksFromAList'
+export interface ReportPage {
+  title: string
+  rowsByField: ReadonlyMap<string, string>
+  cutOffByTheWindow: boolean
+}
+
+export interface ReportInPages {
+  openedBy: string
+  nextPageKey: string
+  closeKey: string
+  pageOn(screen: string[]): ReportPage | undefined
+}
+
+export type SmallJobKind = 'smallAndQuick' | 'picksFromAList' | 'ranksForTheOwner'
 
 export interface AgentPureFunctions {
   effortsAModelTakes(model: string | undefined): readonly CronEffort[]
@@ -107,7 +111,6 @@ export interface AgentManifest {
   maker: string
   command: string
   signInCommand: string
-  installCommand: string
   nodePackageFolderNames: readonly string[]
   wordsThatNameMe: AgentWords
   skillPrefix: string
@@ -124,20 +127,15 @@ export interface AgentManifest {
   atTopOfSessionFolder: AtTopOfSessionFolder
   envOfItsSessionThatMisleadsWhatStartsInside: EnvNames
   envNameOfItsSessionIdInCommandsItRuns: string
-  modelEveryAccountTakes?: string
-  normalTaskFamilyEveryAccountHas?: string
-  strongestModelFamily: string
   namedModels: readonly NamedModel[]
   brandWordStartingItsModelIds: string
-  modelsSomeAccountsNoLongerList?: readonly string[]
-  picksByTaskTier: Readonly<Record<TaskTier, ModelPick>>
-  pickEveryAccountRunsBelowItsCostlierOwnDefault?: ModelPick
   smallJobModels: Readonly<Record<SmallJobKind, ModelAndEffort>>
   ownSettings: Readonly<Record<string, OwnSetting>>
   slotFills: Readonly<Record<string, string>>
   slotAdditions: Readonly<Record<string, string>>
   inputBoxKeys: InputBoxKeys
   commandWithItsChoiceAfterIt?: string
+  reportInPages?: ReportInPages
   howToStopItsBackgroundTasks: string
   flagsThatSkipItsPermissionPrompts: readonly string[]
   flags: AgentFlags

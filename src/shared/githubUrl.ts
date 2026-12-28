@@ -79,6 +79,19 @@ export function repoUrlOf(r: GithubRepo): string {
   return `https://github.com/${r.owner}/${r.repo}`
 }
 
+const GITHUB_UNDER_ANOTHER_NAME = new Set(['www.github.com', 'ssh.github.com'])
+
+export function serverNamed(host: string): string {
+  const server = host.toLowerCase()
+  return GITHUB_UNDER_ANOTHER_NAME.has(server) ? 'github.com' : server
+}
+
+export function thingIdOf(issueOrPullUrl: string): string | undefined {
+  const [, host, repo, number] =
+    /^https?:\/\/([^/]+)\/([^/]+\/[^/]+)\/(?:issues|pull)\/(\d+)/.exec(issueOrPullUrl) ?? []
+  return host && `${serverNamed(host)}/${repo}#${number}`
+}
+
 export function pullsUrlOf(r: GithubRepo): string {
   return `${repoUrlOf(r)}/pulls`
 }

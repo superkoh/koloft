@@ -8,7 +8,7 @@ export interface FakeGithubUser {
   scopes: string | null
 }
 
-export type FakeRepoAccess = 'push' | 'read' | 'org-blocked'
+export type FakeRepoAccess = 'push' | 'read' | 'org-blocked' | 'org-wants-sso'
 
 export interface FakeGithubHit {
   method: string
@@ -32,6 +32,8 @@ const SMART_HTTP =
   /^\/([^/]+)\/([^/]+?)(?:\.git)?\/info\/refs\?service=(git-upload-pack|git-receive-pack)$/
 const REPO_ROUTE = /^\/repos\/([^/]+)\/([^/?]+)$/
 const ENTERPRISE_API = '/api/v3'
+const ORG_WANTS_SSO_MESSAGE =
+  'Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization.'
 
 const pkt = (s: string): string => (s.length + 4).toString(16).padStart(4, '0') + s
 
@@ -105,6 +107,8 @@ export async function startFakeGithub(): Promise<FakeGithub> {
       if (!level) return send(res, 404, { message: 'Not Found', status: '404' })
       if (level === 'org-blocked')
         return send(res, 403, { message: orgBlockedMessage(repo[1]), status: '403' })
+      if (level === 'org-wants-sso')
+        return send(res, 403, { message: ORG_WANTS_SSO_MESSAGE, status: '403' })
       return send(res, 200, {
         full_name: full,
         permissions: { admin: false, push: level === 'push', pull: true }

@@ -26,6 +26,10 @@ export function schemeOf(target: string): string {
   return m ? m[0].toLowerCase() : ''
 }
 
+export function madeInsideAPage(url: string): boolean {
+  return schemeOf(url) === 'blob:'
+}
+
 function encodedPath(p: string): string {
   return p.split('/').map(encodeURIComponent).join('/')
 }

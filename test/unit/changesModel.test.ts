@@ -18,6 +18,7 @@ import {
   groupByDir,
   hunkPrompt,
   isBigDiff,
+  keepBlockKeys,
   mergeSections,
   nearViewport,
   passageAt,
@@ -360,6 +361,54 @@ describe('hunkPrompt — what a ✎ comment puts in the session’s input box', 
     const out = hunkPrompt('README.md', withFences, 'note').pasted.split('\n')
     expect(out[1]).toBe('`````diff')
     expect(out[out.length - 3]).toBe('`````')
+  })
+})
+
+describe('keepBlockKeys — a diff block keeps its identity while the blocks around it come and go', () => {
+  const counter = (): (() => number) => {
+    let n = 0
+    return () => n++
+  }
+  const keysOf = (blocks: { key: number }[]): number[] => blocks.map((b) => b.key)
+  const upper = '@@ -47,9 +47,9 @@ export const hold_46 = 46'
+  const lower = '@@ -85,11 +85,11 @@ export const hold_84 = 84'
+  const addedAbove = '@@ -7,7 +7,7 @@ export const hold_6 = 6'
+
+  it('a block added above the others leaves every lower block its key, and the new one gets a fresh key', () => {
+    const next = counter()
+    const before = keepBlockKeys([], [upper, lower], next)
+    const after = keepBlockKeys(before, [addedAbove, upper, lower], next)
+    expect(keysOf(after).slice(1)).toEqual(keysOf(before))
+    expect(keysOf(before)).not.toContain(after[0].key)
+  })
+
+  it('a block that goes away leaves every other block its key', () => {
+    const next = counter()
+    const three = keepBlockKeys([], [addedAbove, upper, lower], next)
+    const two = keepBlockKeys(three, [upper, lower], next)
+    expect(keysOf(two)).toEqual(keysOf(three).slice(1))
+  })
+
+  it('a block whose start moves up because its own top context line was edited keeps its key', () => {
+    const next = counter()
+    const before = keepBlockKeys([], [upper, lower], next)
+    const after = keepBlockKeys(
+      before,
+      [upper, '@@ -83,13 +83,13 @@ export const hold_82 = 82'],
+      next
+    )
+    expect(keysOf(after)).toEqual(keysOf(before))
+  })
+
+  it('two blocks whose old ranges both start at line 1 get two different keys, also when one block at line 1 came before', () => {
+    const next = counter()
+    const fresh = keepBlockKeys([], ['@@ -1,0 +1,2 @@', '@@ -1,3 +3,3 @@'], next)
+    expect(new Set(keysOf(fresh)).size).toBe(2)
+
+    const before = keepBlockKeys([], ['@@ -1,3 +1,3 @@'], next)
+    const after = keepBlockKeys(before, ['@@ -1,0 +1,2 @@', '@@ -1,3 +3,3 @@'], next)
+    expect(new Set(keysOf(after)).size).toBe(2)
+    expect(keysOf(after)).toContain(before[0].key)
   })
 })
 

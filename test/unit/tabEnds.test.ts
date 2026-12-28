@@ -13,17 +13,9 @@ vi.mock('electron', async () => {
 
 afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
 
-vi.mock('../../src/main/cliRuntime', () => ({
-  resolveCliRuntime: async (spec: {
-    command: string
-    environment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
-  }) => ({
-    binary: `/fixture/${spec.command}`,
-    env: spec.environment({ HOME: process.env.HOME, PATH: '/usr/bin:/bin' }),
-    version: '999.0.0',
-    verified: true
-  })
-}))
+vi.mock('../../src/main/cliRuntime', async (importOriginal) =>
+  (await import('./helpers/cliRuntimeStandIn')).everyCliIsAStandIn(await importOriginal())
+)
 
 vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../src/agents/codex/main/codexTransport')>()
@@ -39,6 +31,8 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
       )
       return {
         url: 'unix:///test/rpc.sock',
+        relayDir: '/test',
+        kept: () => undefined,
         stop: async () => {
           await upstream?.stop()
         },
@@ -157,6 +151,7 @@ async function aTabOfEveryAgent() {
     projectsRoot: path.join(world.home, '.claude', 'projects'),
     remoteProjectsRoot: (host) => path.join(world.home, 'mirror', host),
     pinnedPaths: () => [world.repo],
+    listedPaths: () => [world.repo],
     remoteTargets: () => [],
     kept: {
       list: () => keptInLayout,
@@ -240,7 +235,7 @@ async function aTabOfEveryAgent() {
   )
   for (const backend of [claude, agyAsABackend, codexAsABackend]) backends.register(backend)
   subscribeTabSubsystems(lifecycle, {
-    attention: { clear: () => {}, tabStopping: () => {} },
+    attention: { asking: () => {}, clear: () => {}, tabStopping: () => {} },
     backends,
     toast: (message) => void toasts.push(message),
     workspaces: () => null,
@@ -326,6 +321,22 @@ const REPORTED_AS_EXITED_UNCLEANLY: Sent = [
   CLAUDE_TAB,
   { type: 'exited', clean: false, title: PLACEHOLDER_SESSION_TITLE, sessionId: CLAUDE_SESSION }
 ]
+
+describe('removing the workspace of a tab that still starts, told to the real backends', () => {
+  it.each(STORED)(
+    '%s: its tab with no session yet is named as a tab of its workspace alone, and is stopped before that workspace goes, not when another one does',
+    async (_name, agent) => {
+      const a = await aTabOfEveryAgent()
+      const { backend, sessions } = a[agent]
+      expect(backend.tabsIn(ON_THE_MACHINE)).toEqual([TAB_OF[agent]])
+      expect(backend.tabsIn(world.repo)).toEqual([])
+      await backend.beforeWorkspaceRemoved(world.repo)
+      expect(sessions.hasTab(TAB_OF[agent])).toBe(true)
+      await backend.beforeWorkspaceRemoved(ON_THE_MACHINE)
+      expect(sessions.hasTab(TAB_OF[agent])).toBe(false)
+    }
+  )
+})
 
 describe('a session tab whose terminal ended, told to the three real backends through the teardown wiring', () => {
   it('Claude Code: a tab on this Mac whose claude died without an end report is reported as exited with its session and its title, and its row is no longer alive', async () => {

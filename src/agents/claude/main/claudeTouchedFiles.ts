@@ -14,6 +14,10 @@ export function toolFilePath(input: unknown): string | null {
   return typeof p === 'string' && p.length ? p : null
 }
 
+export const asInAToolName = (text = ''): string => text.replace(/[^a-zA-Z0-9-]+/g, '_')
+
+export const mcpServerOf = (tool: string): string | undefined => /^mcp__(.+?)__/.exec(tool)?.[1]
+
 export const withoutMcpServer = (tool: string): string => tool.replace(/^mcp__.+?__/, '')
 
 function countLines(s: unknown): number {
@@ -48,10 +52,16 @@ export class ClaudeTouchedFiles {
   lastTouched: string | null = null
   lastWritten: string | null = null
 
-  noteToolCall(tool: string, input: unknown, abs: string, at: number): boolean {
+  noteToolCall(
+    tool: string,
+    input: unknown,
+    abs: string,
+    at: number,
+    fromHistory = false
+  ): boolean {
     if (WRITE_TOOLS.has(tool)) {
       const { added, removed } = editDelta(tool, input)
-      noteWrite(this.files, abs, added, removed, at)
+      noteWrite(this.files, abs, added, removed, at, fromHistory)
       this.lastTouched = abs
       this.lastWritten = abs
       return true

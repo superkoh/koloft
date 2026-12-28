@@ -18,10 +18,12 @@ import {
 import { fakeCodexLog, startCodex } from './helpers/codex'
 import { agyReady } from './helpers/remote'
 import {
+  agyNamesItsModelsWithNoVersion,
+  agyRunsOnNeon,
   agyStatusLineDrawnAgainAfterItsFolderIsRemoved,
   agyStatusLineShowsTheSessionCostOnTheNextTurn,
   CACHE_SEGMENT,
-  FAKE_CLAUDES_EFFORT,
+  FAKE_CLAUDES_OWN_EFFORT,
   promptCacheAfterAReply,
   statusLineDrawnInto,
   claudeSettingsNameAnotherEffort,
@@ -88,7 +90,7 @@ test.describe('built-in statusline', () => {
       .toBeGreaterThan(0)
     const rendered = fs.readFileSync(out, 'utf8')
     expect(rendered).toContain('[')
-    expect(rendered).toContain('xhigh')
+    expect(rendered).toContain(FAKE_CLAUDES_OWN_EFFORT)
   })
 
   // CC§6 PLATFORM§36
@@ -102,7 +104,7 @@ test.describe('built-in statusline', () => {
     const drawn = (): string => statusLineDrawnInto(out)
     await expect
       .poll(drawn, { timeout: COLD_BUNDLE_FIRST_RENDER_TIMEOUT_MS })
-      .toContain(FAKE_CLAUDES_EFFORT)
+      .toContain(FAKE_CLAUDES_OWN_EFFORT)
     expect(drawn()).not.toMatch(CACHE_SEGMENT)
 
     const now = (): number => Math.floor(Date.now() / 1000)
@@ -284,8 +286,11 @@ test.describe('built-in statusline', () => {
   })
 
   // AGY§11
-  test('an Antigravity session’s status line shows what its turns cost so far', async ({ env }) => {
+  test('an Antigravity session’s status line shows what its turns cost so far, also when agy names its model with no version', async ({
+    env
+  }) => {
     installAgy(env)
+    agyNamesItsModelsWithNoVersion(env.home)
     trustInAgy(env, env.workspaces.a)
     seedSettings(env, { hintsOff: true })
     const app = await launchApp(env)
@@ -295,7 +300,13 @@ test.describe('built-in statusline', () => {
       await newSessionInWith(page, 'ws-a', 'Antigravity')
       await agyReady(page)
       const tabId = await page.locator('.ws .ws-tab.active').first().getAttribute('data-tab-id')
-      await agyStatusLineShowsTheSessionCostOnTheNextTurn(page, tabId!, env.home)
+      await agyRunsOnNeon(page, tabId!)
+      await agyStatusLineShowsTheSessionCostOnTheNextTurn(
+        page,
+        tabId!,
+        env.home,
+        agySessionCalls(env)[0]
+      )
     } finally {
       await quitAndClose(app)
     }

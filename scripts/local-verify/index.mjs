@@ -13,6 +13,7 @@ export {
   e2eRecordHolds,
   e2eRunOutcome,
   runE2eSpecs,
+  resolveE2eEntries,
   E2E_RECORD_MARK
 } from './e2e.mjs'
 export { CI_CHECKS, stopRunningScripts } from '../dev-checks.mjs'

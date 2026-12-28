@@ -1,0 +1,19 @@
+❯ go 101 writeq                                                      
+                                                                     ──────────────────────────────────────
+● Write(one-101)
+  ⎿  Wrote 1 line to one-101
+      1 hello                                                        ude checks each tool call for risky
+─────────────────────────────────────────────────────────────────────sesses as lower-risk, and blocks
+ ☐ Colour 
+
+Which colour two-101?
+
+❯ 1. Red
+     r
+  2. Green
+     g                                           
+  3. Type something.
+─────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

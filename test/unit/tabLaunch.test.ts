@@ -17,19 +17,31 @@ vi.mock('electron', async () => {
 const codex = vi.hoisted(() => ({
   transports: [] as { sessionEnv?: Record<string, string>; configOverrides?: string[] }[]
 }))
-vi.mock('../../src/agents/codex/main/codexRuntime', () => ({
-  resolveCodexRuntime: async () => ({
-    binary: '/fixture/codex',
-    env: {},
-    version: '999.0.0',
-    verified: true
-  }),
-  updateCodex: async () => {}
-}))
+vi.mock('../../src/agents/codex/main/codexRuntime', async (importOriginal) => {
+  const { cliThatNeedsNoUpdate } = await import('./helpers/cliRuntimeStandIn')
+  return {
+    ...(await importOriginal<object>()),
+    codexOwnCopy: () =>
+      cliThatNeedsNoUpdate(async () => ({
+        binary: '/fixture/codex',
+        env: {},
+        version: '999.0.0',
+        verified: true,
+        isKoloftsCopy: false
+      }))
+  }
+})
 vi.mock('../../src/agents/codex/main/codexTransport', () => ({
+  SERVER_PID_FILE: 'server.pid',
   createCodexTransport: async (options: (typeof codex.transports)[number]) => {
     codex.transports.push(options)
-    return { url: 'unix:///test/rpc.sock', stop: async () => {}, request: async () => ({}) }
+    return {
+      url: 'unix:///test/rpc.sock',
+      relayDir: '/test',
+      kept: () => undefined,
+      stop: async () => {},
+      request: async () => ({})
+    }
   },
   CodexRpc: class {
     request = async (method: string, params: { cwds?: string[] }) =>
@@ -53,8 +65,11 @@ import { koloftPrompt } from '@plugins/sessions/api'
 import { docsWritingOn } from '@plugins/docs-writing/api'
 import { startToolShimAsKoloftDoes as startToolShim } from './helpers/agentShims'
 import { saidFile, seedHandedOverOwnerWords } from '../../src/main/hookFiles'
-import { writeConductorMarker } from '../../src/agents/claude/main/claudeHooks'
-import type { CreateTabOptions } from '@shared/types'
+import {
+  leaveBesideFirstPrompt,
+  writeConductorMarker
+} from '../../src/agents/claude/main/claudeHooks'
+import type { CreateTabOptions, LayoutV6 } from '@shared/types'
 import { portOffset } from '@shared/worktreeName'
 import { ARGS_ABOVE_THEIR_TOOLS_ON_THE_MACHINE } from '../../src/main/agentLift'
 import { ClaudeBackend, type ClaudeBackendDeps } from '../../src/agents/claude/main/backend'
@@ -62,10 +77,19 @@ import { BackgroundFile } from '../../src/main/backgroundFile'
 import { CodexSessions, type CodexSessionDeps } from '../../src/agents/codex/main/codexSessions'
 import { GithubRepos } from '../../src/main/githubRepos'
 import type { ClaudeLaunch } from '../../src/agents/claude/main/claudeLaunch'
-import type { ClaudeSessionStore } from '../../src/agents/claude/main/claudeSessionStore'
+import {
+  ClaudeSessionStore,
+  type ClaudeSessionStoreDeps
+} from '../../src/agents/claude/main/claudeSessionStore'
+import {
+  WorkspaceManager,
+  type WorkspaceManagerDeps
+} from '../../src/plugins/sessions/main/workspaces'
+import { butlersFolderClaim } from '@plugins/butler/api'
 import { Hosts } from '../../src/main/host/hosts'
 import { localHost } from '../../src/main/host/localHost'
 import type { LaunchIdentity } from '../../src/main/launchPrompt'
+import { writeStandingFiles, type StandingInstructions } from '../../src/main/standingInstructions'
 import { SshHost } from '../../src/main/host/sshHost'
 import { tabPushed } from '../../src/main/remote/launch'
 import { standInMachine } from './helpers/standInMachine'
@@ -73,6 +97,9 @@ import { SessionRuntime } from '../../src/core/agent/sessionRuntime'
 import type { TreeIo } from '../../src/main/sessionWorktrees'
 import { worktreesOfOneAgent } from './helpers/worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from './helpers/storedSessionsUnwired'
+import { THE_OWNER_AGREED_TO_EVERY_PROJECT } from './helpers/projectSettingsAnswers'
+import { NO_VERSION_LIST } from './helpers/noVersionList'
+import { claudeProgramWithNoVersionList } from './helpers/claudeProgramWithNoVersionList'
 
 const execFileAsync = promisify(execFile)
 const TAB = 'pty-t1'
@@ -121,12 +148,13 @@ async function claudeTab(
   let handed = ''
   let conductor: boolean | undefined
   let allowKoloft: boolean | undefined
+  const program = claudeProgramWithNoVersionList(userData)
   const backend = new ClaudeBackend({
     pty: {
       create: (args: Parameters<ClaudeBackendDeps['pty']['create']>[0]) => {
         const command =
           typeof args.launchCommand === 'function' ? args.launchCommand(TAB) : args.launchCommand
-        if (args.koloftShim) args.koloftShim.hookSettings(TAB)
+        if (typeof args.koloftShim === 'object') args.koloftShim.hookSettings(TAB)
         handed = `${command}\n${JSON.stringify({
           conductor,
           allowKoloft,
@@ -135,11 +163,19 @@ async function claudeTab(
         return { id: TAB }
       }
     },
-    tracker: { track: () => {}, movePick: () => {}, list: () => [], infoOf: () => undefined },
+    tracker: {
+      track: () => {},
+      movePick: () => {},
+      setOwnPick: () => {},
+      list: () => [],
+      infoOf: () => undefined
+    },
+    keptPickOf: () => undefined,
     hosts: new Hosts(
       localHost(new GithubRepos(), { moreSkillFoldersEveryAccountReads: () => [] }),
       (machine) =>
         new SshHost(machine, {
+          moreSkillFoldersInTheHome: () => [],
           run: async () => ({ code: 0, stdout: Buffer.from(''), stderr: '' }),
           shell: () => ({ spawnCwd: '/' }),
           watch: () => {},
@@ -155,11 +191,18 @@ async function claudeTab(
           }
         })
     ),
+    program,
     launchHere: {
+      claudeIn: (folder: string) => program.forATabIn(folder),
       writeConductorMarker: (tabId: string, role: string) =>
         writeConductorMarker(regDir, tabId, role),
       handOverOwnerWords: (tabId: string, words: string) =>
         seedHandedOverOwnerWords(saidFile(regDir, tabId), words),
+      leaveBesideFirstPrompt: (tabId: string, text: string) =>
+        leaveBesideFirstPrompt(regDir, tabId, text),
+      writeStandingFiles: (tabId: string, standing: StandingInstructions) =>
+        writeStandingFiles(regDir, tabId, standing),
+      koloftPrompt: (quiet?: boolean) => koloftPrompt('claude', quiet),
       agentPlugin: () => (withPlugin ? '/koloft/agent-plugin' : undefined),
       docsPlugin: () => '/koloft/docs-plugin',
       assistOf: () => assist,
@@ -169,6 +212,7 @@ async function claudeTab(
       realPath: (_machine: string, p: string) => p,
       settings: () => ({ skipPermissions: false }),
       agentTools: () => true,
+      koloftPrompt: (quiet?: boolean) => koloftPrompt('claude', quiet),
       docsWritingOn,
       pickAccount: async () => ({ env: {}, banner: '' }),
       noAccountMessage: () => NO_USABLE_ACCOUNT.claude,
@@ -262,9 +306,13 @@ async function codexTab(cwd: string, spec: Partial<CreateTabOptions>): Promise<s
     homeOf: () => undefined,
     assistOf: () => undefined,
     replyLanguageScript: () => '/koloft/codex-reply-language.sh',
+    screenLines: async () => undefined,
+    ...THE_OWNER_AGREED_TO_EVERY_PROJECT,
     builtInStatusLine: () => true,
-    browserEndpoint: () => '',
+    browserEndpoint: async () => '',
     openShimRoot: path.join(home, 'codex-open'),
+    userData: path.join(home, 'userData'),
+    testedVersions: NO_VERSION_LIST,
     playwrightBin: path.join(home, 'commands', 'bin'),
     startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',
@@ -303,7 +351,7 @@ type Landing = { handed: string[]; dropped?: string[] } | { takesNothing: string
 
 type LaunchFeature = Exclude<
   keyof ClaudeLaunch,
-  'root' | 'cwd' | 'fallbackCwd' | 'resumeSessionId' | 'workspaceParts'
+  'root' | 'cwd' | 'fallbackCwd' | 'resumeSessionId' | 'workspaceParts' | 'scheduled'
 >
 
 const CONDUCTORS_RUN_ON_THIS_MAC: Landing = {
@@ -315,6 +363,11 @@ const CODEX_TAKES_NO_NAME: Landing = { takesNothing: 'Codex takes no session nam
 // CODEX§40
 const CODEX_IS_NOT_TOLD_TO_ASK: Landing = {
   takesNothing: 'a Codex session is never told to end its turns asking'
+}
+
+// CODEX§17
+const CODEX_IS_TOLD_ITS_HANDOVER_AS_ITS_ROLE: Landing = {
+  takesNothing: 'a Codex session is told its handover as its role, never beside its first prompt'
 }
 
 const WORKTREE_OFFSET = String(portOffset('table-wt'))
@@ -344,7 +397,7 @@ const FEATURES: Record<
     marker: 'table-model',
     on: {
       'Claude Code on this Mac': { handed: ['--model table-model'] },
-      'Claude Code over SSH': { handed: ['--model', 'table-model'] },
+      'Claude Code over SSH': { handed: ["'--model' 'table-model'"] },
       'Codex on this Mac': { handed: ['"-m","table-model"'] },
       'Codex over SSH': { handed: ["'-m' 'table-model'"] }
     }
@@ -354,7 +407,7 @@ const FEATURES: Record<
     marker: 'xhigh',
     on: {
       'Claude Code on this Mac': { handed: ['--effort xhigh'] },
-      'Claude Code over SSH': { handed: ['--effort', 'xhigh'] },
+      'Claude Code over SSH': { handed: ["'--effort' 'xhigh'"] },
       'Codex on this Mac': { handed: ['model_reasoning_effort=\\"xhigh\\"'] },
       'Codex over SSH': { handed: ['model_reasoning_effort=\\"xhigh\\"'] }
     }
@@ -377,6 +430,16 @@ const FEATURES: Record<
       'Claude Code over SSH': { handed: ['FIRST-PROMPT-TEXT'] },
       'Codex on this Mac': { handed: ['"FIRST-PROMPT-TEXT"'] },
       'Codex over SSH': { handed: ["'FIRST-PROMPT-TEXT'"] }
+    }
+  },
+  besideFirstPrompt: {
+    spec: { besideFirstPrompt: 'BESIDE-FIRST-TEXT' },
+    marker: 'BESIDE-FIRST-TEXT',
+    on: {
+      'Claude Code on this Mac': { handed: [`${TAB}.beside-first: BESIDE-FIRST-TEXT`] },
+      'Claude Code over SSH': { handed: [`${TAB}.beside-first: BESIDE-FIRST-TEXT`] },
+      'Codex on this Mac': CODEX_IS_TOLD_ITS_HANDOVER_AS_ITS_ROLE,
+      'Codex over SSH': CODEX_IS_TOLD_ITS_HANDOVER_AS_ITS_ROLE
     }
   },
   ownerWords: {
@@ -519,30 +582,46 @@ it("lets a Claude Code tab on this Mac run koloft without asking only when it br
   expect(await claudeTab(repo, {}, false)).toContain('"allowKoloft":false')
 })
 
+async function workspaceOfTheTab(
+  cwd: string,
+  pinned: string[],
+  { butlerClaims = false, removedAfterStart = false, resumed = {} as Record<string, string> } = {}
+): Promise<string | undefined> {
+  const layout = {
+    version: 6,
+    workspaces: pinned.map((p) => ({ path: p })),
+    workbench: { defaultOpen: false },
+    members: [],
+    panels: {}
+  } as LayoutV6
+  const workspaces = new WorkspaceManager({
+    loadLayout: () => layout,
+    ...(butlerClaims && { claimedFolder: butlersFolderClaim(userData) })
+  } as unknown as WorkspaceManagerDeps)
+  const listed = new ClaudeSessionStore({
+    pinnedPaths: () => workspaces.pinnedPathList(),
+    listedPaths: () => workspaces.listedPathList()
+  } as unknown as ClaudeSessionStoreDeps)
+  let backend: ClaudeBackend | undefined
+  const store = {
+    workspaceOf: (id: string) => resumed[id],
+    isListedWorkspace: (folder: string) => listed.isListedWorkspace(folder),
+    isMember: () => false,
+    launchStarted: () => {}
+  } as unknown as ClaudeSessionStore
+  await claudeTab(
+    cwd,
+    { resumeSessionId: Object.keys(resumed)[0] },
+    true,
+    undefined,
+    () => store,
+    (b) => (backend = b)
+  )
+  if (removedAfterStart) layout.workspaces.length = 0
+  return backend!.workspaceOfTab(TAB)
+}
+
 it('knows the pinned workspace a Claude Code tab was started in, here and over SSH, or the workspace of the session it resumes, before any session list places it, and no workspace for a folder that is not one or once that workspace is removed', async () => {
-  const workspaceOfTheTab = async (
-    cwd: string,
-    pinned: string[],
-    { removedAfterStart = false, resumed = {} as Record<string, string> } = {}
-  ): Promise<string | undefined> => {
-    let backend: ClaudeBackend | undefined
-    const store = {
-      workspaceOf: (id: string) => resumed[id],
-      isPinnedWorkspace: (folder: string) => pinned.includes(folder),
-      isMember: () => false,
-      launchStarted: () => {}
-    } as unknown as ClaudeSessionStore
-    await claudeTab(
-      cwd,
-      { resumeSessionId: Object.keys(resumed)[0] },
-      true,
-      undefined,
-      () => store,
-      (b) => (backend = b)
-    )
-    if (removedAfterStart) pinned.length = 0
-    return backend!.workspaceOfTab(TAB)
-  }
   const remote = `ssh://${MACHINE}${repo}`
   const sub = path.join(repo, 'sub')
   fs.mkdirSync(sub)
@@ -551,6 +630,14 @@ it('knows the pinned workspace a Claude Code tab was started in, here and over S
   expect(await workspaceOfTheTab(repo, [])).toBeUndefined()
   expect(await workspaceOfTheTab(repo, [repo], { removedAfterStart: true })).toBeUndefined()
   expect(await workspaceOfTheTab(sub, [repo], { resumed: { s1: repo } })).toBe(repo)
+})
+
+it("knows the butler's own folder as the workspace of a Claude Code tab started there, though it is not pinned, before any session list places it, and still no workspace for a folder neither pinned nor the butler's", async () => {
+  const butlers = butlersFolderClaim(userData).path
+  const elsewhere = path.join(home, 'elsewhere')
+  for (const dir of [butlers, elsewhere]) fs.mkdirSync(dir, { recursive: true })
+  expect(await workspaceOfTheTab(butlers, [repo], { butlerClaims: true })).toBe(butlers)
+  expect(await workspaceOfTheTab(elsewhere, [repo], { butlerClaims: true })).toBeUndefined()
 })
 
 it('tells a Claude Code tab on this Mac to wrap every frame in synchronized output and scroll by region, and leaves one over SSH (inside tmux, where the switch does nothing) as it was', async () => {
@@ -569,8 +656,8 @@ it('starts the agent program above its tools wherever that program runs — Clau
   expect(claudeThere.split('\n')[0]).not.toContain(lift)
   expect(claudeThere).toContain(ARGS_ABOVE_THEIR_TOOLS_ON_THE_MACHINE)
   const codexHere = await codexTab(repo, {})
-  expect(codexHere).toContain('"aboveItsTools":[true]')
-  expect(codexHere).not.toContain(lift)
+  expect(codexHere).toContain(`"${lift}","-a","/fixture/codex","--remote"`)
+  expect(codexHere.split(lift)).toHaveLength(2)
   const codexThere = await codexTab(`ssh://${MACHINE}${repo}`, {})
   expect(codexThere).toContain('"aboveItsTools":[false]')
   expect(codexThere).toContain(`clear; exec '${lift}' '-a' '/fixture/codex'`)

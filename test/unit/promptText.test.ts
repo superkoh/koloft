@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { agentGuide, ownerSays } from '../../src/shared/agentGuide'
 import { koloftPrompt, workspaceInstructionsPart } from '../../src/plugins/sessions/api'
-import { butlerHelperRole, butlerRole, GUIDE_MOVED_NEWS } from '../../src/plugins/butler/api'
+import {
+  butlerHelperRole,
+  butlerRole,
+  GUIDE_MOVED_NEWS,
+  HOW_TO_ASK_NEWS
+} from '../../src/plugins/butler/api'
 import { ownerInstructionsPart } from '../../src/plugins/butler/prompts/role'
 import { DISCORD_BOUND } from '../../src/plugins/discord/api'
 import { todoMethod, TODO_NOTICE } from '../../src/plugins/todo/api'
@@ -38,6 +43,7 @@ describe('the full text of what Koloft tells an agent, pinned so that moving it 
     await pin(ownerSays('«Merge it.»'), 'butler/message-for-the-owner')
     await pin(TODO_NOTICE, 'butler/todo-notice')
     await pin(GUIDE_MOVED_NEWS.text(), 'butler/guide-moved-notice')
+    await pin(HOW_TO_ASK_NEWS.text('codex'), 'butler/how-to-ask-notice-codex')
   })
 
   it.each(SESSION_BACKENDS.filter((backend) => backend !== 'claude'))(

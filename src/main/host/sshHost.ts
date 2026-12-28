@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -54,10 +55,14 @@ import { launchMode } from '../remote/sync'
 import {
   backgroundOptions,
   ensureControlDir,
+  gaveNoAnswer,
   machineOutOfReach,
+  needsSignIn,
+  noteMasterRoomWhenItEnds,
   problemOf,
   sshLinkBroke,
   sshOptions,
+  WantsSignIn,
   type BytesResult
 } from '../remote/ssh'
 import {
@@ -68,11 +73,13 @@ import {
   remoteSentIdsFile,
   remoteSentWordsFile,
   sentWordsLine,
+  SENT_NOTES_KEPT_PER_TAB,
+  SENT_NOTES_TRIMMED_ONCE_PAST,
   type NoticeFile
 } from '../hookFiles'
 import type { SentNote } from '@core/agent/sessionBackends'
-import { AGENT_IDS, agentManifest, type AgentId } from '@core/agent/registry'
-import { shortProductList } from '@shared/sessionBackend'
+import { agentManifest, type AgentId } from '@core/agent/registry'
+import { whoseTabCanAskForASignIn } from '@shared/sessionBackend'
 import { listSkills, skillFolders, type SkillFs, type SkillPlaces } from '../skillList'
 import type { GitOut } from '@core/worktree'
 import type { Host, ShellLaunch } from './host'
@@ -105,17 +112,14 @@ export interface SshHostDeps {
   unwatch(path: string): void
   github: GithubReposOptions
   tabs: TabsOnMachineDeps
+  moreSkillFoldersInTheHome(backend: BackendId): readonly string[]
 }
 
 const NETWORK_GIT_TIMEOUT_MS = 20_000
 
 export function signInThroughATabThatCanAskFirst(refused: AgentId): string {
-  const others = shortProductList(
-    AGENT_IDS.filter((id) => id !== refused),
-    'or'
-  )
   const name = agentManifest(refused).shortProductName
-  return `This machine wants a password or a new host key first, and ${/^[AEIOU]/.test(name) ? 'an' : 'a'} ${name} tab cannot ask for it yet: sign in through a ${others} session there first`
+  return `This machine wants a password or a new host key first, and ${/^[AEIOU]/.test(name) ? 'an' : 'a'} ${name} tab cannot ask for it yet: sign in through a ${whoseTabCanAskForASignIn()} session there first`
 }
 const WHOLE_FILE_MAX_BYTES = 32 * 1024 * 1024
 const WHOLE_FILE_READ_MS = 120_000
@@ -392,10 +396,8 @@ function parseChanges(stdout: Buffer): GitChanges | null {
   }
 }
 
-const ON_THE_MACHINE: SkillPlaces = { workspace: '$1', home: '$HOME' }
-
-function skillFilesScript(backend: BackendId): string {
-  const folders = Object.values(skillFolders(backend, ON_THE_MACHINE))
+function skillFilesScript(backend: BackendId, places: SkillPlaces): string {
+  const folders = Object.values(skillFolders(backend, places))
   const skills = folders.flatMap((f) => f.skills)
   const commands = folders.flatMap((f) => f.commands ?? [])
   return [
@@ -497,10 +499,28 @@ const PULLED_TAIL = new RegExp(`\\n${PULLED} (\\d+)\\n([\\s\\S]*)$`)
 
 const ANSWER_AGENT_REQUEST = `d="${REMOTE_HOOK_DIR}"
 [ -f "$d/req-$1.json" ] || exit 0
-cat > "$d/res-$1.json.tmp" && mv -f "$d/res-$1.json.tmp" "$d/res-$1.json" && rm -f "$d/req-$1.json"`
+t="$d/res-$1.json.tmp"
+cat > "$t"
+[ -f "$d/req-$1.json" ] && [ "$(tail -c 2 "$t")" = '"}' ] || { rm -f "$t"; exit 0; }
+mv -f "$t" "$d/res-$1.json" && rm -f "$d/req-$1.json"`
+// PLATFORM§33
+const AN_ANSWER_ARRIVES_WITHIN_MS = 60_000
 const TAKE_AWAY_AGENT_REQUEST = `rm -f "${REMOTE_HOOK_DIR}/req-$1.json"`
+const NOTE_LOCK_GIVEN_UP_AFTER_TENTHS_OF_A_SECOND = 30
 const appendToTheFileOfEveryTab = (fileOf: (tabId: string) => string): string =>
-  `for t in "$@"; do set -- "$@" "${fileOf('$t')}"; shift; done; mkdir -p "${REMOTE_HOOK_DIR}" && tee -a "$@" >/dev/null`
+  `IFS= read -r l; mkdir -p "${REMOTE_HOOK_DIR}" || exit 1; r=0
+for t in "$@"; do
+  f="${fileOf('$t')}"; w=0
+  until ln -s "$$" "$f.lock" 2>/dev/null; do
+    w=$((w+1)); [ $w -gt ${NOTE_LOCK_GIVEN_UP_AFTER_TENTHS_OF_A_SECOND} ] && { r=1; continue 2; }
+    p=$(readlink "$f.lock" 2>/dev/null) && { kill -0 "$p" 2>/dev/null || rm -f "$f.lock"; }
+    sleep 0.1 2>/dev/null || sleep 1
+  done
+  printf '%s\\n' "$l" >> "$f" || r=1
+  [ $(wc -l < "$f") -gt ${SENT_NOTES_TRIMMED_ONCE_PAST} ] && tail -n ${SENT_NOTES_KEPT_PER_TAB} "$f" > "$f.new" && mv "$f.new" "$f"
+  rm -f "$f.lock"
+done
+exit $r`
 const NOTE_SENT_ID = appendToTheFileOfEveryTab(remoteSentIdsFile)
 const NOTE_SENT_WORDS = appendToTheFileOfEveryTab(remoteSentWordsFile)
 const LEAVE_NOTICE_UNDER_EVERY_TAB_ID = `mkdir -p "${REMOTE_HOOK_DIR}" || exit 1
@@ -617,10 +637,10 @@ export class SshHost implements Host, Machine {
     root: string,
     args: string[],
     timeoutMs?: number,
-    onFailure?: (stderr: string) => void
+    onFailure?: Parameters<GitOut>[3]
   ): Promise<string | null> {
     const r = await this.sh(script, ['-C', this.bare(root), ...args], { timeoutMs })
-    if (r.code !== 0) onFailure?.(r.stderr)
+    if (r.code !== 0) onFailure?.(r.stderr, gaveNoAnswer(r))
     return r.code === 0 ? r.stdout.toString('utf8') : null
   }
 
@@ -654,7 +674,8 @@ export class SshHost implements Host, Machine {
     const r = await this.sh(network ? NETWORK_GIT : GIT, ['-C', this.bare(root), ...args], {
       timeoutMs: GIT_STEP_TIMEOUT_MS
     })
-    return { code: r.code, stdout: r.stdout.toString('utf8'), stderr: r.stderr }
+    const stderr = needsSignIn(r) ? problemOf(r) : r.stderr
+    return { code: r.code, stdout: r.stdout.toString('utf8'), stderr }
   }
 
   get name(): string {
@@ -707,6 +728,7 @@ export class SshHost implements Host, Machine {
 
   async dirExistsOrThrow(dir: string): Promise<boolean> {
     const r = await this.testDir(dir)
+    if (needsSignIn(r)) throw new WantsSignIn(problemOf(r))
     if (sshLinkBroke(r)) throw new Error(problemOf(r))
     return r.code === 0
   }
@@ -803,9 +825,14 @@ export class SshHost implements Host, Machine {
     return this.git.gitFileDiffFull(this.bare(file), base, untracked)
   }
 
-  private async readWithHeader(file: string, maxBytes: number, timeoutMs?: number) {
+  private async readWithHeader(
+    file: string,
+    maxBytes: number,
+    timeoutMs?: number,
+    outOfReach = 'KOLOFT_READ_FAILED'
+  ) {
     const r = await this.sh(READ_TEXT, [this.bare(file), String(maxBytes)], { timeoutMs })
-    if (r.code !== 0) throw failure(r, 'KOLOFT_READ_FAILED')
+    if (r.code !== 0) throw failure(r, machineOutOfReach(r) ? outOfReach : 'KOLOFT_READ_FAILED')
     const { header, body } = headerAndBody(r.stdout)
     const parts = header.split(' ')
     const fp = parseFingerprint(header)
@@ -826,7 +853,12 @@ export class SshHost implements Host, Machine {
       await new Promise<void>((free) => this.wholeReadsWaiting.push(free))
     this.wholeReads++
     try {
-      const read = this.readWithHeader(file, WHOLE_FILE_MAX_BYTES, WHOLE_FILE_READ_MS)
+      const read = this.readWithHeader(
+        file,
+        WHOLE_FILE_MAX_BYTES,
+        WHOLE_FILE_READ_MS,
+        'KOLOFT_UNREACHABLE'
+      )
       return (await read).body
     } finally {
       this.wholeReads--
@@ -966,7 +998,11 @@ export class SshHost implements Host, Machine {
 
   async answerRequest(requestId: string, reply: string | null): Promise<void> {
     if (reply === null) await this.sh(TAKE_AWAY_AGENT_REQUEST, [requestId])
-    else await this.sh(ANSWER_AGENT_REQUEST, [requestId], { input: Buffer.from(reply) })
+    else
+      await this.sh(ANSWER_AGENT_REQUEST, [requestId], {
+        input: Buffer.from(reply),
+        timeoutMs: AN_ANSWER_ARRIVES_WITHIN_MS
+      })
   }
 
   async requestCallerWaits(
@@ -975,7 +1011,7 @@ export class SshHost implements Host, Machine {
   ): Promise<RequestCallerState | undefined> {
     const r = await this.sh(
       `[ -f "${REMOTE_HOOK_DIR}/req-$1.json" ] || exit ${REQUEST_TAKEN_BACK_EXIT}
-case "$(ps -o args= -p "$2" 2>/dev/null)" in */koloft[[:space:]]*) exit 0 ;; esac
+case "$(ps -o args= -p "$2" 2>/dev/null || tr '\\000' ' ' < "/proc/$2/cmdline" 2>/dev/null)" in */koloft[[:space:]]*) exit 0 ;; esac
 exit ${CALLER_GONE_EXIT}`,
       [requestId, String(pid)],
       { timeoutMs: A_CALLER_CHECK_ANSWERS_WITHIN_MS }
@@ -1036,6 +1072,10 @@ exit ${CALLER_GONE_EXIT}`,
     return background ? backgroundOptions(this.machine, controlDir) : sshOptions(controlDir, false)
   }
 
+  noteRoomWhenItEnds(backgroundSsh: ChildProcess): void {
+    noteMasterRoomWhenItEnds(this.machine, backgroundSsh)
+  }
+
   packageName(): string {
     return this.deps.tabs.machinePackage().name
   }
@@ -1092,20 +1132,31 @@ exit ${CALLER_GONE_EXIT}`,
     })
   }
 
-  async runScript(script: string, args: string[]): Promise<string | null> {
-    const r = await this.sh(script, args, { timeoutMs: GIT_TIMEOUT_MS })
+  async runScript(
+    script: string,
+    args: string[],
+    timeoutMs = GIT_TIMEOUT_MS
+  ): Promise<string | null> {
+    const r = await this.sh(script, args, { timeoutMs })
     return r.code === 0 ? r.stdout.toString('utf8') : null
   }
 
   async listSkills(root: string, backend: BackendId): Promise<SkillSuggestion[]> {
     const workspace = this.bare(root)
-    const r = await this.sh(skillFilesScript(backend), [workspace])
+    const places = (inFolder: string, home: string): SkillPlaces => ({
+      workspace: inFolder,
+      home,
+      moreInTheHome: this.deps
+        .moreSkillFoldersInTheHome(backend)
+        .map((folder) => path.posix.join(home, folder))
+    })
+    const r = await this.sh(skillFilesScript(backend, places('$1', '$HOME')), [workspace])
     if (r.code !== 0) return []
     const [home, ...rest] = r.stdout.toString('utf8').split('\0')
     const files = new Map<string, string>()
     for (let i = 0; i + 1 < rest.length; i += 2)
       files.set(path.posix.normalize(rest[i]), rest[i + 1])
-    return listSkills(skillFsOf(files), backend, { workspace, home })
+    return listSkills(skillFsOf(files), backend, places(workspace, home))
   }
 
   // PLATFORM§35 ADR-0044 ADR-0052
