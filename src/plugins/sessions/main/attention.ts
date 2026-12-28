@@ -301,8 +301,10 @@ export class AttentionTracker {
     return !!cur && asksTheOwner(cur)
   }
 
-  sessionHasAsk(sessionId: string): boolean {
-    return this.list().some((e) => e.sessionId === sessionId && asksTheOwner(e))
+  sessionAsksAgainOnceOpened(sessionId: string): boolean {
+    return [...this.pending].some(
+      ([tabId, e]) => e.sessionId === sessionId && this.asksAgainOnceOpened(tabId)
+    )
   }
 
   asksOnlyAQuestion(tabId: string): boolean {

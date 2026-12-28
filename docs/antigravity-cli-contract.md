@@ -1390,9 +1390,12 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `ask_question`, every hook logged; 1 run. The command's `PreToolUse`, 0.5 s later the
   question's `PreToolUse` and "Question 1/1" on screen, `ps` still showing the command; no
   `PreInvocation` between them. When the command ended, its `PostToolUse`, the question still
-  open. So a command with no `PostToolUse` yet, when a question's `PreToolUse` comes, runs in
-  the background. Koloft dependent: a tab left with a question goes to sleep only when nothing
-  runs behind it.
+  open. A second run the same day read `ListBackgroundTasks` every 100 ms: it listed the
+  command from its start to its end, all of it under the question. With a `PreToolUse` hook
+  that answered `{"decision":"deny"}` to the command (1 run), the question opened all the
+  same, no `PostToolUse` came for the command and the list stayed `{}`. So the hooks do not
+  tell a running command from a refused one there, and the list does. Koloft dependent: a tab
+  left with a question goes to sleep only when nothing runs behind it.
 - **A picture path in the prompt is opened and read as a picture.** Measured 2026-11-14,
   agy 1.5.9 on macOS with a real signed-in account (a copy of the sign-in file in a
   `--gemini_dir` of its own, `WSL_INTEROP=koloft`), `agy -p … --output-format json`, 1 run

@@ -2392,7 +2392,9 @@ const sessionDeps: SessionVerbDeps = {
   bound: tabBound,
   asking: asksTheOwner,
   asleep: (sessionId) =>
-    sleepers.tabOf(sessionId) ? { stillAsks: attention.sessionHasAsk(sessionId) } : undefined,
+    sleepers.tabOf(sessionId)
+      ? { stillAsks: attention.sessionAsksAgainOnceOpened(sessionId) }
+      : undefined,
   failedTurn: (tabId) => runtime.failedTurn(tabId),
   closeTheQuestionOfANudge,
   nothingCameAfterItsQuestionClosed: (tabId) => nudge.leftWithoutItsQuestion(tabId),

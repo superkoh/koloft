@@ -165,7 +165,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
       false
     ]
   ])(
-    "on a remote tab, a tool call in flight the machine's heartbeat reports for this session holds a quiet subagent as working past the silence cap, even when the machine cannot list programs (no ps), and the dot rests once %s",
+    "on a remote tab, a tool call in flight the machine's heartbeat reports for this session holds a quiet subagent as working past the silence cap, even when the machine cannot list programs (no ps), and the dot rests once %s; whether its work is over is answered then, or refused with the machine that cannot be reached",
     async (_once, tab, answers) => {
       const cwd = makeWorkspace()
       const tracker = newTracker()
@@ -187,6 +187,9 @@ describe('run-state from the typed task list: each task judged by what it is, an
       tracker.toolShellsOnMachineSaid('devbox', answers ? said : null, Date.now())
       await waitFor(tracker, (s) => s.tabId === tab && s.status === 'waiting', 6000)
       expect(parked(tracker, tab)).toBeUndefined()
+      const stillWorking = runtimeOf(tracker).stillWorking(tab)
+      if (answers) expect(await stillWorking).toBe(false)
+      else await expect(stillWorking).rejects.toThrow('Koloft cannot reach devbox')
     },
     12_000
   )

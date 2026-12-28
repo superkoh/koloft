@@ -442,12 +442,17 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   // AGY§13
-  it('lists a command left running in the background by the reply that also asks a question, so the tab is kept awake, until that command ends with the question still open', async () => {
+  it('lists a command left running in the background by the reply that also asks a question, so the tab is kept awake, until that command ends with the question still open, and not one a hook refused in that reply, which no hook tells of and agy’s own list leaves out', async () => {
+    fake.apiAnswers = true
     const id = await boundTab()
+    fake.backgroundTasks = {
+      tasks: [{ conversationId: A, task: { taskId: `${A}/task-2`, toolName: 'run_command' } }]
+    }
     const question = {
       name: 'ask_question',
       args: { questions: [{ question: 'Which colour?', options: ['Red', 'Green'] }] }
     }
+    hook(id, 'PreToolUse', { toolCall: command('echo refused'), stepIdx: 1 })
     hook(id, 'PreToolUse', { toolCall: command('sleep 30'), stepIdx: 2 })
     hook(id, 'PreToolUse', { toolCall: question, stepIdx: 3 })
     await vi.waitFor(() =>

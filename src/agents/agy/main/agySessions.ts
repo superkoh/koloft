@@ -3139,8 +3139,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       this.isAttributedChild(run, hook, activeMainId)
     if (event === 'PostToolUse') run.endedSinceAsked?.add(taskId)
     // AGY§13
-    if (event === 'PreToolUse' && name === 'ask_question' && belongs)
-      return this.showTasksThatRan(run, conversationId, replaying)
+    if (event === 'PreToolUse' && name === 'ask_question' && belongs) {
+      this.showTasksThatRan(run, conversationId, replaying)
+      if (!replaying) this.askCommands(run)
+      return
+    }
     if (name === 'run_command') {
       if (event === 'PreToolUse' && belongs) {
         const label =

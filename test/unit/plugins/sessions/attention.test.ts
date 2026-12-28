@@ -559,12 +559,11 @@ describe('attention — marks outlive a Koloft restart', () => {
     expect(t.list().map((e) => e.sessionId)).toEqual(['sid-1', 'sid-2', 'sid-3'])
   })
 
-  it('a session that was asking still counts as asking, with the sentence it asked, though its prompt may have died with the process, and is found by its session, whose tab id is a new one now; news stays news, seen or not as it was', () => {
+  it('a session that was asking still counts as asking, with the sentence it asked, though its prompt may have died with the process; news stays news, seen or not as it was', () => {
     const { t } = makeTracker(lastRun)
     const [news, asked, seen] = t.list()
     expect(asked).toMatchObject({ kind: 'turn-done', wasAsking: true, asked: 'Which fix?' })
     expect(sessionsAskingTheOwner(t.list())).toEqual([asked])
-    expect(['sid-1', 'sid-2', 'sid-3'].filter((id) => t.sessionHasAsk(id))).toEqual(['sid-2'])
     expect(isUnseenNews(news)).toBe(true)
     expect(isUnseenNews(seen)).toBe(false)
   })
@@ -624,9 +623,10 @@ describe('attention — marks outlive a Koloft restart', () => {
     expect(t.list().filter((e) => e.sessionId === 'sid-2')).toEqual([])
   })
 
-  it('a question a session was asking when Koloft quit is to be asked again once its tab is back, with every question it held, through its own session binding again, and only once; an approval it waited on is not', () => {
+  it('a question a session was asking when Koloft quit is to be asked again once its tab is back, with every question it held, through its own session binding again, and only once, and is found by its session even before a tab is back for it; an approval it waited on is not', () => {
     const question = 'Which fix?\n- The small one\n- The big one'
     const { t } = makeTracker([{ ...lastRun[1], questionInFull: question }])
+    expect(t.sessionAsksAgainOnceOpened('sid-2')).toBe(true)
     t.bound('tab-new', 'sid-2')
     t.clear('tab-new', 'sid-2')
     expect(t.asksAgainOnceOpened('tab-new')).toBe(true)
@@ -637,6 +637,7 @@ describe('attention — marks outlive a Koloft restart', () => {
     })
     expect(t.askedAgain('tab-new')).toBe(true)
     expect(t.asksAgainOnceOpened('tab-new')).toBe(false)
+    expect(t.sessionAsksAgainOnceOpened('sid-2')).toBe(false)
     expect(t.list()[0]).toMatchObject({ tabId: 'tab-new', wasAsking: true, asked: 'Which fix?' })
 
     const plan = '1. Refactor auth\n2. Add tests'
@@ -657,6 +658,7 @@ describe('attention — marks outlive a Koloft restart', () => {
     })
 
     const { t: approval } = makeTracker([lastRun[1]])
+    expect(approval.sessionAsksAgainOnceOpened('sid-2')).toBe(false)
     approval.bound('tab-new', 'sid-2')
     expect(approval.asksAgainOnceOpened('tab-new')).toBe(false)
   })

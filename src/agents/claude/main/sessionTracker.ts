@@ -97,6 +97,10 @@ const A_WAITING_LINE_STARTS_WITHIN_MS = envMs('KOLOFT_WAITING_LINE_STARTS_MS', 1
 const A_COMPACT_THAT_WAITED_IS_BELIEVED_FOR_MS = envMs('KOLOFT_COMPACT_THAT_WAITED_MS', 180_000)
 const A_STOP_WAITS_FOR_ITS_LINES_AT_MOST_MS = 60_000
 
+function machineAnswerIsTrusted(t: Pick<Tracked, 'machineAnsweredAt'>, now: number): boolean {
+  return now - t.machineAnsweredAt < MACHINE_ANSWER_TRUSTED_FOR_MS
+}
+
 // PLATFORM§3
 function cpuSpentSince(seen: Map<number, number>, cpuMsByPid: Map<number, number>): number {
   let spent = 0
@@ -1082,6 +1086,8 @@ export class SessionTracker extends EventEmitter<{
     const t = this.tracked.get(tabId)
     if (!t) return false
     if (this.leftBehind?.(t.info.sessionId)) return true
+    if (t.remote && t.toolShellsOnMachine.length && !machineAnswerIsTrusted(t, Date.now()))
+      throw new Error(`Koloft cannot reach ${t.remote.host}`)
     if (t.remote) return t.toolShellsOnMachine.length > 0
     const root = this.pidOf?.(tabId)
     const sessionId = t.info.sessionId
@@ -1387,9 +1393,8 @@ export class SessionTracker extends EventEmitter<{
     let observed = false
     let trusted = false
     const reportedIds = new Set(t.reported.map((x) => x.id))
-    const machineAnswerIsTrusted = now - t.machineAnsweredAt < MACHINE_ANSWER_TRUSTED_FOR_MS
     const toolShells = t.remote
-      ? machineAnswerIsTrusted
+      ? machineAnswerIsTrusted(t, now)
         ? t.toolShellsOnMachine
         : []
       : [...(procs?.shells.keys() ?? [])]
