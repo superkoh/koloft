@@ -27,8 +27,10 @@ import {
   SID,
   SILENCE_MS,
   THIRD_SID,
+  aNewClaudeLostTrackOf,
   appendJsonl,
   commandUseRec,
+  copiedByABranch,
   heartbeats,
   home,
   initialLines,
@@ -43,6 +45,7 @@ import {
   queueNotifRec,
   shellAckRec,
   shellEndedRec,
+  shellTaskId,
   sleep,
   spawnRec,
   status,
@@ -120,9 +123,10 @@ async function aTurnThatLeftACommand(
   })
   const opens = (source: string, sid: string, tmuxTakesItsName = true): void => {
     const tmuxNamedNext = tmuxTakesItsName ? sid : tmuxNamedAfter
+    const itsFirstLines = (): unknown[] =>
+      source === 'fork' ? copiedByABranch(transcriptOf(conversation)) : initialLines(cwd)
+    if (!fs.existsSync(transcriptOf(sid))) writeJsonl(cwd, sid, itsFirstLines())
     conversation = sid
-    const transcript = transcriptOf(sid)
-    if (!fs.existsSync(transcript)) writeJsonl(cwd, sid, initialLines(cwd))
     reports('start', itsStart(source, sid, `k-${tmuxNamedNext}`))
     tmuxNamedAfter = tmuxNamedNext
   }
@@ -255,7 +259,7 @@ async function aTurnThatLeftACommand(
     },
     turnEnds: (bgl: string, crons: object[] = []): void =>
       reports('stop', { at: Math.floor(Date.now() / 1000), bgl, crons }),
-    branchesInto: async (sid: string): Promise<void> => {
+    movesToTheBackgroundAs: async (sid: string): Promise<void> => {
       writeJsonl(cwd, sid, initialLines(cwd))
       appendJsonl(transcriptOf(conversation), [{ type: 'continued-in', continuedInSessionId: sid }])
       conversation = sid
@@ -263,7 +267,7 @@ async function aTurnThatLeftACommand(
       await waitFor(first, (s) => s.sessionId === sid)
     },
     goesOnIn: async (
-      source: 'startup' | 'clear' | 'resume',
+      source: 'startup' | 'clear' | 'resume' | 'fork',
       sid: string,
       tmuxTakesItsName = true
     ): Promise<void> => {
@@ -299,6 +303,7 @@ describe('what Claude left in the background when Koloft itself is restarted: th
     it.each([
       { moved: 'a /clear', moves: [['clear', SECOND_SID]] },
       { moved: 'a /resume typed in the tab', moves: [['resume', SECOND_SID]] },
+      { moved: 'a /branch', moves: [['fork', SECOND_SID]] },
       {
         moved: 'two /clears',
         moves: [
@@ -328,7 +333,7 @@ describe('what Claude left in the background when Koloft itself is restarted: th
           expect(itsWork(tracker)).toMatchObject([THE_COMMAND])
 
           shells.length = 0
-          appendJsonl(tracker.list()[0].jsonlPath!, [shellEndedRec('toolu_r')])
+          appendJsonl(claude.transcriptOf(moves.at(-1)![1]), [shellEndedRec('toolu_r')])
           await waitFor(tracker, (s) => s.status === 'waiting' && !s.background, 6000)
         } finally {
           claude.ends()
@@ -337,26 +342,33 @@ describe('what Claude left in the background when Koloft itself is restarted: th
       20_000
     )
 
-    it(`on ${where}, after a /clear and a restart, a command that ended while Koloft was closed never shows working, while a wakeup Claude scheduled keeps its mark`, async () => {
-      const shells = [machineShell('btoolu_r')]
-      const claude = await aTurnThatLeftACommand(where, `pty-ended-${where}`, shells)
-      try {
-        claude.turnEnds('btoolu_r:shell', [A_WAKEUP])
-        await waitFor(claude.first, isWorking)
-        await claude.goesOnIn('clear', SECOND_SID)
+    it.each([
+      { moved: 'a /clear', source: 'clear' },
+      { moved: 'a /branch', source: 'fork' }
+    ] as const)(
+      `on ${where}, after $moved and a restart, a command that ended while Koloft was closed never shows working, while a wakeup Claude scheduled keeps its mark`,
+      async ({ source }) => {
+        const shells = [machineShell('btoolu_r')]
+        const claude = await aTurnThatLeftACommand(where, `pty-ended-${where}-${source}`, shells)
+        try {
+          claude.turnEnds('btoolu_r:shell', [A_WAKEUP])
+          await waitFor(claude.first, isWorking)
+          await claude.goesOnIn(source, SECOND_SID)
 
-        const tracker = await claude.restarts(() => {
-          shells.length = 0
-          appendJsonl(claude.transcriptOf(SECOND_SID), [shellEndedRec('toolu_r')])
-        })
-        await waitFor(tracker, showsItsWork, 6000)
-        await sleep(SCAN_MS * 2)
-        expect(itsWork(tracker)).toMatchObject([ITS_MARK])
-        expect(claude.statesShown()).not.toContain('working')
-      } finally {
-        claude.ends()
-      }
-    }, 20_000)
+          const tracker = await claude.restarts(() => {
+            shells.length = 0
+            appendJsonl(claude.transcriptOf(SECOND_SID), [shellEndedRec('toolu_r')])
+          })
+          await waitFor(tracker, showsItsWork, 6000)
+          await sleep(SCAN_MS * 2)
+          expect(itsWork(tracker)).toMatchObject([ITS_MARK])
+          expect(claude.statesShown()).not.toContain('working')
+        } finally {
+          claude.ends()
+        }
+      },
+      20_000
+    )
 
     it.each([
       {
@@ -453,33 +465,46 @@ describe('what Claude left in the background when Koloft itself is restarted: th
       )
   }
 
-  it('on another machine, when another tab has since resumed the conversation a tab left by a /clear, a restart shows the command that still runs on the tab whose Claude started it only, and each tab stays on its own conversation, also when the hook script there is an old one that does not tell the tmux name after the rename', async () => {
-    const claude = await aTurnThatLeftACommand(
-      'another machine',
-      'pty-two',
-      [machineShell('btoolu_r')],
-      { hookTellsTheNameAfterTheRename: false }
-    )
-    try {
-      claude.turnEnds('btoolu_r:shell')
-      await waitFor(claude.first, isWorking)
-      await claude.goesOnIn('clear', SECOND_SID)
-      await claude.anotherTabOnTheMachineOpens('resume', SID)
+  it.each([
+    { moved: 'a /clear', source: 'clear' },
+    { moved: 'a /branch', source: 'fork' }
+  ] as const)(
+    'on another machine, when another tab has since resumed the conversation a tab left by $moved, and the new Claude there wrote that the command did not finish, a restart shows the command that still runs on the tab whose Claude started it only, and each tab stays on its own conversation, also when the hook script there is an old one that does not tell the tmux name after the rename',
+    async ({ source }) => {
+      const claude = await aTurnThatLeftACommand(
+        'another machine',
+        `pty-two-${source}`,
+        [machineShell('btoolu_r')],
+        { hookTellsTheNameAfterTheRename: false }
+      )
+      try {
+        claude.turnEnds('btoolu_r:shell')
+        await waitFor(claude.first, isWorking)
+        await claude.goesOnIn(source, SECOND_SID)
+        await claude.anotherTabOnTheMachineOpens('resume', SID)
+        appendJsonl(
+          claude.transcriptOf(SID),
+          aNewClaudeLostTrackOf('Background shell command', 'toolu_r', shellTaskId('toolu_r'))
+        )
 
-      const tracker = await claude.restarts()
-      await waitFor(tracker, isWorking, 6000)
-      await sleep(SILENCE_MS + SCAN_MS * 2)
-      expect(
-        tracker.list().map((s) => [s.sessionId, s.status === 'working', s.background?.length ?? 0])
-      ).toEqual([
-        [SID, false, 0],
-        [SECOND_SID, true, 1]
-      ])
-      expect(tracker.list()[1].background).toMatchObject([THE_COMMAND])
-    } finally {
-      claude.ends()
-    }
-  }, 20_000)
+        const tracker = await claude.restarts()
+        await waitFor(tracker, isWorking, 6000)
+        await sleep(SILENCE_MS + SCAN_MS * 2)
+        expect(
+          tracker
+            .list()
+            .map((s) => [s.sessionId, s.status === 'working', s.background?.length ?? 0])
+        ).toEqual([
+          [SID, false, 0],
+          [SECOND_SID, true, 1]
+        ])
+        expect(tracker.list()[1].background).toMatchObject([THE_COMMAND])
+      } finally {
+        claude.ends()
+      }
+    },
+    20_000
+  )
 
   it.each([
     { what: 'a quiet server', parkedAs: 'server', listening: true },
@@ -636,13 +661,13 @@ describe('what Claude left in the background when Koloft itself is restarted: th
     }
   }, 20_000)
 
-  it('a command an older Stop listed does not show after a /clear and a restart, when Claude had gone on in a new conversation with no start line, as after a /branch, and its last turn there left nothing', async () => {
+  it('a command an older Stop listed does not show after a /clear and a restart, when Claude had gone on in a new conversation with no start line, as when the left arrow moves it to the background, and its last turn there left nothing', async () => {
     const shells = [machineShell('btoolu_r')]
-    const claude = await aTurnThatLeftACommand('this Mac', 'pty-branched', shells)
+    const claude = await aTurnThatLeftACommand('this Mac', 'pty-moved', shells)
     try {
       claude.turnEnds('btoolu_r:shell')
       await waitFor(claude.first, isWorking)
-      await claude.branchesInto(SECOND_SID)
+      await claude.movesToTheBackgroundAs(SECOND_SID)
       shells.length = 0
       claude.turnEnds('')
       await waitFor(claude.first, (s) => s.status === 'waiting' && !s.background)
