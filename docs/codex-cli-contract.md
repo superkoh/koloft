@@ -552,6 +552,10 @@ run per case.
 - **A child agent's command goes the same way** (0.180.0, `multi_agent_v1`): the TUI also
   unsubscribes the child's thread, and 60 s later both threads closed and the command was
   gone.
+- **A child in the middle of its turn** when `/new` comes: 0.161.0 unsubscribes its thread
+  too and no event of it comes after that; 0.180.0 does not, and its events go on
+  (`multi_agent_v1` and `multi_agent_v2`; watched 25 s, and 68 s once on 0.180.0, where
+  its turn outlived the close of its parent's thread).
 - **Left in the middle of the turn** (0.180.0, §21) the thread is never unsubscribed: the
   command the turn left running was alive and listed 75 s after that turn had ended.
 
