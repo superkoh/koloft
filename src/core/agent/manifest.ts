@@ -127,6 +127,7 @@ export interface AgentManifest {
   atTopOfSessionFolder: AtTopOfSessionFolder
   envOfItsSessionThatMisleadsWhatStartsInside: EnvNames
   envNameOfItsSessionIdInCommandsItRuns: string
+  shellTestThatABackgroundCopyRunsTheCommand: string
   namedModels: readonly NamedModel[]
   brandWordStartingItsModelIds: string
   smallJobModels: Readonly<Record<SmallJobKind, ModelAndEffort>>

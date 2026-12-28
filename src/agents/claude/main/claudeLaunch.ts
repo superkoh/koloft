@@ -58,6 +58,7 @@ export interface ClaudeLaunch {
   cwd?: string
   fallbackCwd?: string
   resumeSessionId?: string
+  attachesTo?: string
   worktree?: string
   model?: string
   effort?: CronEffort
@@ -163,8 +164,26 @@ export async function launchClaudeHere(
   const cwd = resolveSpawnCwd(asked.cwd ?? asked.root)
   const claude = await d.claudeIn(cwd)
   const koloftsCopy = claude.koloftsCopy?.binary
+  const program = process.env.KOLOFT_CLAUDE_CMD || 'claude'
+  const envSetForThisTab = {
+    // CC§12
+    CLAUDE_CODE_FORCE_SYNC_OUTPUT: '1',
+    CLAUDE_CODE_DECSTBM: '1',
+    ...(koloftsCopy && { KOLOFT_CLAUDE_PROGRAM: koloftsCopy })
+  }
+  if (asked.attachesTo) {
+    const attach = `exec ${aboveItsTools([program, 'attach', shq(asked.attachesTo)]).join(' ')}`
+    return {
+      ok: true,
+      spawnCwd: cwd,
+      cwd,
+      conductor: false,
+      launchCommand: () => attach,
+      envSetForThisTab
+    }
+  }
   const spec = await onTheNewestOfItsModel(asked, modelPickedSinceItsLastReply, { koloftsCopy })
-  const args = claudeArgv(process.env.KOLOFT_CLAUDE_CMD || 'claude', {
+  const args = claudeArgv(program, {
     resumeSessionId: spec.resumeSessionId,
     worktree: spec.worktree,
     model: spec.model,
@@ -243,12 +262,7 @@ export async function launchClaudeHere(
           }
         : {})
     },
-    envSetForThisTab: {
-      // CC§12
-      CLAUDE_CODE_FORCE_SYNC_OUTPUT: '1',
-      CLAUDE_CODE_DECSTBM: '1',
-      ...(koloftsCopy && { KOLOFT_CLAUDE_PROGRAM: koloftsCopy })
-    }
+    envSetForThisTab
   }
 }
 
@@ -385,10 +399,14 @@ function claudeRun(tabId: string, c: ClaudeTab): string {
   const T = remoteTabPath(tabId)
   const ownerFile = `"${T}${OWNER_TEXT_SUFFIX}"`
   const prompt = `"$M/${AGENT_PLUGIN_DIR}${agentPromptFile(c.quietTurnEnds)}"`
-  const ownerText = c.ownerText ? ` --append-system-prompt "$${OWNER_TEXT_VAR}"` : ''
+  // CC§5
+  const told = [
+    ...(c.agentPlugin ? [`$(cat ${prompt})`] : []),
+    ...(c.ownerText ? [`$${OWNER_TEXT_VAR}`] : [])
+  ].join('\n\n')
   return `${c.accountLine ? `  printf '%s\\n' ${shq(c.accountLine)}\n` : ''}${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}${c.workbenchBrowser ? workbenchBrowserForMcp(tabId) : ''}  ${HAS_THE_INTERRUPT_HOOK_FN}
   settings="${T}.json"; has_the_interrupt_hook claude && settings="${T}${WITH_THE_INTERRUPT_HOOK}"
-  set -- claude --settings "$settings"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}" --append-system-prompt-file ${prompt}` : ''}${ownerText} ${c.claudeArgs.map(shq).join(' ')}
+  set -- claude --settings "$settings"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}"` : ''}${told && ` --append-system-prompt "${told}"`} ${c.claudeArgs.map(shq).join(' ')}
   ${EXEC_ARGS_THROUGH_THE_STATUS_RELAY.join('\n  ')}\n`
 }
 
@@ -437,14 +455,20 @@ export async function launchClaudeOnMachine(
 ): Promise<ClaudeLaunchPlan> {
   await machine.ready()
   await machine.reachOrThrow()
-  const spec = await onTheNewestOfItsModel(asked, modelPickedSinceItsLastReply, { machine })
+  const { attachesTo } = asked
+  const spec = attachesTo
+    ? asked
+    : await onTheNewestOfItsModel(asked, modelPickedSinceItsLastReply, { machine })
   const settings = d.settings()
-  const agentTools = d.agentTools()
+  const agentTools = !attachesTo && d.agentTools()
   const sid = spec.resumeSessionId ?? crypto.randomUUID()
-  const args = machineClaudeArgs(spec, sid, settings.skipPermissions)
+  const args = attachesTo
+    ? { ok: true as const, args: ['attach', attachesTo], pictures: undefined }
+    : machineClaudeArgs(spec, sid, settings.skipPermissions)
   if (!args.ok) return args
   const opened = await machine.tmux.open({ session: sid })
-  const starts = opened.mode === 'start'
+  const startsTmux = opened.mode === 'start'
+  const starts = startsTmux && !attachesTo
   // CC§2
   const root = d.realPath(machine.name, machine.bare(spec.root))
   const cwd = spec.cwd ? machine.bare(spec.cwd) : root
@@ -459,7 +483,7 @@ export async function launchClaudeOnMachine(
   ])
   // ADR-0030
   if (pickKey && !account) throw new Error(d.noAccountMessage())
-  const loginPath = starts ? await opened.loginPath : ''
+  const loginPath = startsTmux ? await opened.loginPath : ''
   // CC§9
   const model = spec.model && account?.env.ANTHROPIC_MODEL ? args.args.indexOf('--model') : -1
   const claudeArgs = args.args.filter((_, i) => model < 0 || (i !== model && i !== model + 1))
@@ -491,7 +515,7 @@ export async function launchClaudeOnMachine(
             cwd,
             ownerWords: spec.ownerWords,
             besideFirstPrompt: spec.besideFirstPrompt,
-            attaches: !starts
+            attaches: !startsTmux
           },
           {
             settings: d.hookSettings(
@@ -504,9 +528,11 @@ export async function launchClaudeOnMachine(
             accountLine: account?.banner,
             onAGateway: !!account?.env.ANTHROPIC_BASE_URL,
             agentPlugin: agentTools,
-            docsPlugin: d.docsWritingOn(),
+            docsPlugin: !attachesTo && d.docsWritingOn(),
             quietTurnEnds: spec.quietTurnEnds,
-            ownerText: ownerTextOver(spec.ownerText, !!spec.conductor, spec.workspaceParts),
+            ownerText: attachesTo
+              ? undefined
+              : ownerTextOver(spec.ownerText, !!spec.conductor, spec.workspaceParts),
             claudeArgs,
             trustFolder: spec.trustFolder,
             pictureFolder: args.pictures,
@@ -526,7 +552,8 @@ export async function launchClaudeOnMachine(
       hookMirror: mirrorHookDir(userData, machine.name),
       attachTo: starts ? undefined : sid,
       pickKey,
-      skipsPermissionChecks: machinePermission(spec, settings.skipPermissions) === 'bypass'
+      skipsPermissionChecks:
+        !attachesTo && machinePermission(spec, settings.skipPermissions) === 'bypass'
     }
   }
 }

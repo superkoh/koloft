@@ -43,6 +43,7 @@ beforeAll(() => {
         onToolsChanged: () => () => {},
         worktrees: async () => []
       },
+      skipAsks: { mayStart: () => Promise.resolve(true) },
       workspace: {
         pull: (path: string, { head }: { head: string }) => {
           pulls.push({ path, head })

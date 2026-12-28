@@ -122,7 +122,7 @@ export class PageTools {
     const pdfKeepsItsNativeFind = (
       cmd: ReturnType<typeof guestShortcut>,
       contents: WebContents
-    ): boolean => cmd === 'find' && contents.getURL().toLowerCase().endsWith('.pdf')
+    ): boolean => cmd === 'find' && /\.pdf(?:[?#]|$)/i.test(contents.getURL())
     // PLATFORM§7
     this.d.pages.onEveryTabPage((contents) => {
       contents.on('input-event', this.d.handsOn)

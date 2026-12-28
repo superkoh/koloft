@@ -23,7 +23,7 @@ export function closeTabIntent(
   const bound = sessions.find((s) => s.tabId === tab.id && s.alive && !!s.sessionId)
   const unseen = bound?.unseen ?? []
   const [first, ...others] =
-    bound && (bound.status === 'working' || bound.status === 'approval')
+    bound && !bound.runsOnWithNoTab && (bound.status === 'working' || bound.status === 'approval')
       ? [{ status: bound.status, title: bound.title || tab.title }, ...unseen]
       : unseen
   if (!first) return { kind: 'close' }

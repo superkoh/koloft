@@ -350,6 +350,92 @@ describe('WorkspaceSidebar (C2): stopping a background command from its row’s 
   })
 })
 
+describe('WorkspaceSidebar (C2): a copy that runs in the background', () => {
+  const copyRow = (over: Partial<SessionRow> = {}): SessionRow => ({
+    ...row('claude-row', 'claude', false),
+    parentId: 'window',
+    inBackground: { status: 'approval', asks: 'Bash: npm test' },
+    ...over
+  })
+  const shows = (copy: SessionRow, more: Partial<ReturnType<typeof useStore.getState>> = {}) => {
+    useStore.setState({
+      workspaceRows: [workspace('/repo', [row('window', 'claude', false), copy])],
+      sessions: [],
+      tabs: [],
+      attention: [],
+      machine: roomy,
+      toast: null,
+      ...more
+    })
+    const container = renderSidebar()
+    return [...container.querySelectorAll('.ws-tab')].find((el) =>
+      el.textContent?.includes('title claude-row')
+    )!
+  }
+  const menuOf = (el: Element): HTMLElement[] => {
+    fireEvent.contextMenu(el)
+    return [...document.querySelectorAll<HTMLElement>('.menu .mi')]
+  }
+  const words = (items: HTMLElement[]): string[] =>
+    items.map((i) => i.textContent!.replace('↩', ''))
+
+  it('says that it runs in the background, whether it works, waits for a yes or rests, and what it asks, with no tab open', () => {
+    for (const [status, asks] of [
+      ['approval', 'Bash: npm test'],
+      ['working', undefined],
+      ['waiting', 'Waits for its first message']
+    ] as const) {
+      const el = shows(copyRow({ inBackground: { status, asks } }))
+      expect(el.classList.contains(`st-${status}`), status).toBe(true)
+      expect(el.textContent).toContain('main · in the background')
+      if (asks) expect(el.textContent).toContain(asks)
+      cleanup()
+    }
+    const stopped = shows(copyRow({ inBackground: undefined }))
+    expect(stopped.textContent).not.toContain('in the background')
+  })
+
+  it('offers Open, or Close once a tab is open on it, and Stop, but not Remove from list; Remove from list is back once it is stopped', () => {
+    const offers = (first: string): string[] => [
+      first,
+      'Reveal in Finder',
+      'Copy session ID',
+      'Stop'
+    ]
+    expect(words(menuOf(shows(copyRow())))).toEqual(offers('Open'))
+    cleanup()
+    const inATab = shows(copyRow({ running: true }), {
+      sessions: [claudeOn('approval')],
+      tabs: [{ id: 'pty-claude', sessionId: 'claude-row', alive: true } as never]
+    })
+    expect(words(menuOf(inATab))).toEqual(offers('Close'))
+    cleanup()
+    const stopped = words(menuOf(shows(copyRow({ inBackground: undefined }))))
+    expect(stopped).toContain('Remove from list')
+    expect(stopped).not.toContain('Stop')
+  })
+
+  it('is ended by Stop, and the owner is told why when it could not be', async () => {
+    const stopInBackground = vi.fn(
+      async (): Promise<string | null> => 'Koloft could not stop this session.'
+    )
+    Object.assign(window, {
+      api: { ...window.api, sessions: { ...window.api?.sessions, stopInBackground } }
+    })
+    const press = async (): Promise<void> => {
+      const stop = menuOf(shows(copyRow())).find((i) => i.textContent === 'Stop')!
+      await act(async () => void fireEvent.click(stop))
+      cleanup()
+    }
+    await press()
+    expect(stopInBackground).toHaveBeenCalledExactlyOnceWith('claude-row')
+    expect(useStore.getState().toast).toBe('Koloft could not stop this session.')
+    stopInBackground.mockResolvedValue(null)
+    await press()
+    expect(useStore.getState().toast).toBeNull()
+  })
+})
+
 describe('WorkspaceSidebar (C2): removing a workspace whose note holds unsaved text', () => {
   const WS = '/removed-with-a-note'
   const NOTE = notesOwner(WS)
@@ -361,7 +447,7 @@ describe('WorkspaceSidebar (C2): removing a workspace whose note holds unsaved t
   const removeQuestion = (): Element | undefined =>
     [...document.querySelectorAll('.modal')].find((m) => m.textContent?.includes('will be closed'))
 
-  async function askToRemove(runningThatNoRowShows: number) {
+  async function askToRemove(runningThatNoRowShows: number, rows: SessionRow[] = []) {
     const remove = vi.fn(async () => ({
       running: runningThatNoRowShows,
       jobs: 0,
@@ -373,7 +459,7 @@ describe('WorkspaceSidebar (C2): removing a workspace whose note holds unsaved t
       api: { ...window.api, workspace: { remove, removeConfirmed }, edit: { write } }
     })
     useStore.setState({
-      workspaceRows: [workspace(WS, [])],
+      workspaceRows: [workspace(WS, rows)],
       sessions: [],
       tabs: [],
       attention: [],
@@ -433,6 +519,15 @@ describe('WorkspaceSidebar (C2): removing a workspace whose note holds unsaved t
     expect(removeConfirmed).not.toHaveBeenCalled()
     await answerTheQuestion('Close & remove')
     expect(removeConfirmed).toHaveBeenCalledWith(WS)
+  })
+
+  it('a copy that runs in the background with no tab open is asked about at once as a running session, together with the text', async () => {
+    const { remove } = await askToRemove(0, [
+      { ...row('copy-row', 'claude', false), inBackground: { status: 'waiting' } }
+    ])
+    expect(removeQuestion()?.textContent).toContain('1 running session will be closed')
+    expect(removeQuestion()?.textContent).toContain('1 file has unsaved changes')
+    expect(remove).not.toHaveBeenCalled()
   })
 
   it('with nothing running, Discard drops the text and the workspace goes at once, with no second question', async () => {

@@ -13,6 +13,7 @@ vi.mock('electron', async () => {
 })
 
 import { everyAgentsShimScripts, setupShimAsKoloftDoes as setupShim } from './helpers/agentShims'
+import { envOfABackgroundJob, envOfAForkCopy } from './helpers/backgroundJob'
 import { envOutsideATab } from './helpers/envOutsideATab'
 import { fileNamingTheRunningKoloft } from './helpers/holderFile'
 
@@ -119,6 +120,20 @@ function runOpenShim(
 }
 
 describe('open shim: interception', () => {
+  // CC§5
+  it('a page or file a background copy opens goes to the real open, not to the tab of the session it was copied from; one a background session that is no copy opens still goes to its tab', () => {
+    const page = path.join(fixtures, 'page.html')
+    for (const target of [page, 'https://a.example/'])
+      expect(runOpenShim([target], fixtures, envOfAForkCopy())).toEqual({
+        regs: [],
+        realArgs: [target]
+      })
+    expect(runOpenShim([page], fixtures, envOfABackgroundJob({ state: 'running' }))).toEqual({
+      regs: [expect.objectContaining({ tabId: 'tab-open', path: page })],
+      realArgs: null
+    })
+  })
+
   it('a previewable file registers an open request and never reaches the real open', () => {
     const { regs, realArgs } = runOpenShim([path.join(fixtures, 'doc.md')], os.tmpdir())
     expect(realArgs).toBeNull()

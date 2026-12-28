@@ -39,6 +39,9 @@ newid() {
 refuse() { echo "koloft: $1" >&2; exit 78; }
 pick_field() { printf '%s\n' "$pjson" | sed -n 's/.*"'"$1"'":"\([^"]*\)".*/\1/p'; }
 pick_account() {
+  if { [ -n "$CLAUDE_JOB_DIR" ] && grep -q '"forkParentSessionId"' "$CLAUDE_JOB_DIR/state.json" 2>/dev/null; } || { false; } || { false; }; then
+    refuse "$1 did not start: this session is a copy that runs in the background, and the account would be noted for the tab of another session. Run it in an ordinary session."
+  fi
   [ -n "$KOLOFT_PICK_DIR" ] && [ -n "$KOLOFT_TAB_ID" ] && case "$(LC_ALL=C kill -0 "$(cat "$KOLOFT_PID_FILE" 2>/dev/null)" 2>&1 && echo alive)" in alive|*"not permitted"*) ;; *) false ;; esac ||
     refuse "$1 runs here only inside a Koloft tab, on an account from Settings ▸ Accounts."
   pickid="$(newid)"
