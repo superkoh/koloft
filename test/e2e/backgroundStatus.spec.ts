@@ -9,7 +9,9 @@ import {
   outputOfTheOneBackgroundCommand,
   pidsStillWritingTheBackgroundCommand,
   runIn,
+  sessionInRow,
   startSessionIn,
+  untilTheRowHoldsANewSession,
   waitBooted
 } from './helpers/p1'
 
@@ -168,7 +170,7 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
   })
 
   // CC§8
-  test('a background command that sends its output to a file with exec, so that Koloft finds no process of it, shows the working lamp with ↻ past the silence cap, until Claude says it was stopped', async ({
+  test('a background command that sends its output to a file with exec, so that Koloft finds no process of it, shows the working lamp with ↻ past the silence cap, and as long again after a /clear, until Claude says in the new conversation, before its first turn, that it was stopped', async ({
     env
   }) => {
     test.setTimeout(120_000)
@@ -185,16 +187,26 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
       const running = workingLampWithRunningMarker(page)
       await expect(running).toBeVisible({ timeout: 15_000 })
       expect(pidsStillWritingTheBackgroundCommand(env.home)).toBe('')
-      const seenFrom = Date.now()
-      while (Date.now() - seenFrom < PAST_THE_CAP_AND_TWO_5S_SCANS_MS) {
-        await expect(running).toBeVisible({ timeout: 1 })
-        await page.waitForTimeout(500)
+      const expectItStaysRunningPastTheCap = async (): Promise<void> => {
+        const seenFrom = Date.now()
+        while (Date.now() - seenFrom < PAST_THE_CAP_AND_TWO_5S_SCANS_MS) {
+          await expect(running).toBeVisible({ timeout: 1 })
+          await page.waitForTimeout(500)
+        }
       }
+      await expectItStaysRunningPastTheCap()
       await running.click()
       const card = page.locator('.tbu-pop.parked')
       await expect(card).toContainText('Turn done · still running')
       await expect(card).toContainText(/command · exec sleep \d+ > run\.log 2>&1 · working/)
       await page.keyboard.press('Escape')
+
+      const tabId = await page.locator('.ws .ws-tab.st-working').getAttribute('data-tab-id')
+      const row = page.locator(`.ws .ws-tab[data-tab-id="${tabId}"]`)
+      const before = await sessionInRow(page, row)
+      await runIn(page, centerTerm(page), '/clear')
+      await untilTheRowHoldsANewSession(page, row, before)
+      await expectItStaysRunningPastTheCap()
 
       await runIn(page, centerTerm(page), '/tasks x')
       await expectDrainedThenTurnDone(page, 15_000)

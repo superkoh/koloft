@@ -3992,6 +3992,35 @@ inferred, not checked.
   durable cron, and a live run of the Linux build (remote tabs), inferred, not checked,
   to behave the same from the string alone. A `/fork` or background copy (§5) is a
   different case this does not cover.
+- **Everything Claude left in the background lives on over `/clear` and over a `/resume`
+  typed in the TUI, and its end is written into the conversation on screen.** Measured
+  2026-12-27 on CC 2.1.358, the TUI in Koloft tabs with the real API, darwin-arm64 and the
+  linux-arm64 lab image. The tasks: a background Bash, one with `exec … > file 2>&1`, a
+  background Agent in a foreground Bash call, a Monitor. After `/clear`: 5 or more
+  runs of a command on each machine, 3 of an Agent and a Monitor on the Mac, 1 of each on
+  Linux. After `/resume <id>`: 4 runs of a command, 2 of an Agent and a Monitor on the Mac;
+  2, 1 and 1 on Linux. Each went on under its old task id, the next `Stop` listed it with
+  the new session id, and at its end the transcript of the conversation on screen got the
+  `queue-operation` `enqueue` with its `<task-notification>`, before any typed prompt; a
+  turn started from it. An `x` in `/tasks` after a `/clear` wrote the same line with no turn
+  after it (1 run).
+  - A task stopped a moment before the move is told only in the OLD transcript: `x` in
+    `/tasks` 0.25 s before `/clear` wrote `enqueue` there, then `remove` with the same text at
+    the `/clear`, and nothing in the new one.
+  - A `/clear` typed during a turn waits in the queue and runs about 0.1 s after the turn's
+    last line, so the `Stop` that lists the tasks and the `clear` SessionStart come within the
+    same second.
+  - Going back works too: `/clear`, then `/resume` of the conversation that started the
+    command, Agent or Monitor (5 runs, one on Linux): it goes on under the same id, nothing is
+    written about it while it runs, and its end goes into that conversation. When the command
+    had ended in another conversation, CC writes a `stopped` notification for it on the
+    `/resume` ("didn't finish before the …") and starts a turn from it.
+  - The `tasks/` folder stays the one of the session the process started with: a command that
+    an Agent started after a `/clear` still wrote to `<first session id>/tasks/<id>.output`
+    (`lsof`, 1 run), while the Agent's transcript went on in the new session's `subagents/`.
+  - `/branch` keeps the command too, and fires no `SessionStart` that Koloft takes: the next
+    hooks carry the new id.
+  - Not run: teammates (the Agent tool took a `name` but spawned a plain subagent).
 - **On 2.1.351 a line typed while a command with a long `sleep` runs moves the command to
   the background; other commands still make the line wait.** 2026-12-17, darwin-arm64,
   the TUI in a python pty, bypass mode, a throwaway `HOME`, a stand-in Messages API whose
@@ -4063,7 +4092,8 @@ the prompt must ride stdin or `--allowedTools` swallows it). Koloft dependents: 
 `HOOK_SCRIPT`, `src/agents/claude/main/taskProcs.ts`, and in
 `src/agents/claude/main/sessionTracker.ts` `judgeReported`, the server test
 (`IDLE_SERVER_CPU_MS_PER_MINUTE`, `SERVER_QUIET_WINDOW_MS`), `setSessionCrons` and the
-`wakeups` a `clear` SessionStart keeps.
+`wakeups` a `clear` SessionStart keeps, `THE_SAME_CLAUDE_GOES_ON` and
+`readTheRestOfWhatItLeft`.
 
 ## §9 Launch flags for a run nobody is watching
 

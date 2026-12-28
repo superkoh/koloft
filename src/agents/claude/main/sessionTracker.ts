@@ -168,6 +168,8 @@ export function sessionEventFromHook(
 }
 
 // CC§8
+const THE_SAME_CLAUDE_GOES_ON = new Set(['clear', 'resume'])
+// CC§8
 const AGENT_TYPES = new Set(['subagent', 'workflow', 'mcp-task', 'cloud-session'])
 // CC§8
 const MONITOR_SCRIPT_ID_PREFIX = 'b'
@@ -282,6 +284,10 @@ export function scratchpadDirFor(
 ): string | null {
   const dir = sessionTmpDir(jsonlPath, launchCwd, machine)
   return dir && path.join(dir, 'scratchpad')
+}
+
+interface TranscriptLeft extends AppendCursor {
+  file: string
 }
 
 interface SubagentFile extends AppendCursor {
@@ -675,6 +681,8 @@ interface Tracked {
   resetMs: number
   reported: ReportedTask[]
   reportedAt: number
+  leftSinceTheLastList: TranscriptLeft[]
+  sessionsThisClaudeLeft: string[]
   wakeups: BackgroundItem[]
   openTools: Map<string, ToolCall & { main: boolean }>
   notedOnceItRan: Map<string, (result: ToolResultBlock, record: TranscriptRecord) => void>
@@ -833,6 +841,8 @@ export class SessionTracker extends EventEmitter<{
       resetMs: Date.now(),
       reported: [],
       reportedAt: 0,
+      leftSinceTheLastList: [],
+      sessionsThisClaudeLeft: [],
       wakeups: [],
       openTools: new Map(),
       notedOnceItRan: new Map(),
@@ -1025,6 +1035,16 @@ export class SessionTracker extends EventEmitter<{
     if (waitsNoMore) this.emit('waits-no-more', { tabId })
   }
 
+  // CC§8
+  private isTaskOutputOfItsClaude(t: Tracked): (output: string) => boolean {
+    const nowInAnotherTab = new Set(
+      [...this.tracked.values()].filter((o) => o !== t).map((o) => o.info.sessionId)
+    )
+    const left = t.sessionsThisClaudeLeft.filter((id) => !nowInAnotherTab.has(id))
+    const its = [t.info.sessionId, ...left].map((id) => isTaskOutputOf(id, t.reported))
+    return (output) => its.some((isOurs) => isOurs(output))
+  }
+
   async workStillRunning(tabId: string): Promise<boolean> {
     const t = this.tracked.get(tabId)
     if (!t) return false
@@ -1033,7 +1053,7 @@ export class SessionTracker extends EventEmitter<{
     const root = this.pidOf?.(tabId)
     const sessionId = t.info.sessionId
     if (!root || !sessionId) return true
-    const procs = await this.inspect(root, isTaskOutputOf(sessionId, t.reported))
+    const procs = await this.inspect(root, this.isTaskOutputOfItsClaude(t))
     return !procs || procs.shells.size > 0
   }
 
@@ -1041,13 +1061,19 @@ export class SessionTracker extends EventEmitter<{
     const t = this.tracked.get(tabId)
     if (!t) return
     const seq = t.statusSeq
+    const takeTheList = (): void => {
+      if (list === undefined) return
+      t.reportedAt = Date.now()
+      t.reported = [...list]
+    }
+    takeTheList()
     try {
       await this.parse(t)
     } catch {}
     if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     if (list !== undefined) {
-      t.reportedAt = Date.now()
-      t.reported = list
+      takeTheList()
+      t.leftSinceTheLastList = []
       await this.refreshProcs(t, true)
       if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     }
@@ -1449,7 +1475,7 @@ export class SessionTracker extends EventEmitter<{
     if (!root || !sessionId) return
     t.procsPromise = (async () => {
       try {
-        const isOurs = isTaskOutputOf(sessionId, t.reported)
+        const isOurs = this.isTaskOutputOfItsClaude(t)
         const procs = await this.inspect(root, isOurs, force ? undefined : PROCS_SCAN_MS)
         if (this.tracked.get(t.info.tabId) !== t) return
         t.procs = procs
@@ -1553,14 +1579,30 @@ export class SessionTracker extends EventEmitter<{
     } else if (!file && sessionId) {
       file = path.join(PROJECTS_ROOT, encodeCwd(t.info.cwd), sessionId + '.jsonl')
     }
-    if (file && file !== t.info.jsonlPath)
+    const itsTasksGoOn = THE_SAME_CLAUDE_GOES_ON.has(source)
+    if (file && file !== t.info.jsonlPath) {
+      const { lastBgActivityTs, lastMainActivityTs, teammateActiveMs } = t
+      const { jsonlPath: left, sessionId: itLeft } = t.info
+      if (itsTasksGoOn && left && itLeft) {
+        t.leftSinceTheLastList.push({ file: left, offset: t.readOffset, tail: t.tailBuf })
+        for (const [helpers, { offset, tail }] of t.subagentFiles)
+          t.leftSinceTheLastList.push({ file: helpers, offset, tail })
+        t.sessionsThisClaudeLeft.push(itLeft)
+      }
       this.bind(t, file, source === 'startup' || source === 'clear')
+      if (itsTasksGoOn) Object.assign(t, { lastBgActivityTs, lastMainActivityTs, teammateActiveMs })
+    }
     if (source !== 'compact') {
-      t.reported = []
+      if (!itsTasksGoOn) {
+        t.reported = []
+        t.leftSinceTheLastList = []
+        t.sessionsThisClaudeLeft = []
+      }
       t.lastTurnError = undefined
       this.runtime.clearFailed(tabId)
-      this.setBackgroundItems(t, t.wakeups)
-      this.setStatus(tabId, 'waiting')
+      t.statusSeq++
+      const wasAtRest = t.info.status === 'waiting' || t.info.status === 'idle'
+      this.applyStatus(t, 'ended', this.judgeReported(t, !wasAtRest) && !wasAtRest)
     }
   }
 
@@ -1648,7 +1690,7 @@ export class SessionTracker extends EventEmitter<{
     if (!said) return
     for (const t of this.tracked.values()) {
       if (t.remote?.host !== host) continue
-      const isOurs = isTaskOutputOf(t.info.sessionId, t.reported)
+      const isOurs = this.isTaskOutputOfItsClaude(t)
       const idIfMine = (output: string): string[] =>
         t.info.sessionId && isOurs(output) ? [path.posix.basename(output, '.output')] : []
       t.toolShellsOnMachine = said.outputs.flatMap(idIfMine)
@@ -2052,6 +2094,7 @@ export class SessionTracker extends EventEmitter<{
 
   private async parseOnce(t: Tracked): Promise<void> {
     if (!t.info.jsonlPath) return
+    await this.readTheRestOfWhatItLeft(t)
     let mainChanged = false
     const st = await this.followRelocation(t)
     const p = t.info.jsonlPath
@@ -2067,6 +2110,25 @@ export class SessionTracker extends EventEmitter<{
       await this.refreshProcs(t)
     if (mainChanged || subChanged) this.recompute(t)
     this.reconcileBackground(t)
+  }
+
+  // CC§8
+  private async readTheRestOfWhatItLeft(t: Tracked): Promise<void> {
+    for (const left of t.leftSinceTheLastList) {
+      const st = await this.statSafe(left.file)
+      while (st && left.offset < st.size) {
+        const from = left.offset
+        const lines = await readAppendedLines(left.file, st.size, left)
+        if (lines === null || left.offset === from) break
+        for (const line of lines) {
+          const obj = parseRecord(line)
+          if (!obj) continue
+          this.noteTaskLabels(t, obj)
+          this.noteSpawn(t, obj)
+          this.ingestTaskEnd(t, obj)
+        }
+      }
+    }
   }
 
   private reconcileBackground(t: Tracked): void {
@@ -2269,22 +2331,38 @@ export class SessionTracker extends EventEmitter<{
     }
   }
 
-  private ingestSpawnAck(t: Tracked, obj: TranscriptRecord): void {
+  private noteTaskLabels(t: Tracked, obj: TranscriptRecord): void {
+    const content = obj.message?.content
+    if (obj.type !== 'assistant' || !Array.isArray(content)) return
+    for (const b of content) {
+      if (b?.type !== 'tool_use') continue
+      const label = b.input?.[TASK_LABEL_FIELD[b.name]]
+      if (typeof label === 'string') t.ledger.noteToolLabel(b.id, label)
+    }
+  }
+
+  private noteSpawn(t: Tracked, obj: TranscriptRecord): ReportedTask | null {
     const tur = obj.toolUseResult
     const content = obj.message?.content
-    if (!isBackgroundSpawnAck(tur) || !Array.isArray(content)) return
+    if (!isBackgroundSpawnAck(tur) || !Array.isArray(content)) return null
+    const toolUseIds: string[] = []
+    for (const b of content) {
+      if (b?.type === 'tool_result' && typeof b.tool_use_id === 'string')
+        toolUseIds.push(b.tool_use_id)
+    }
+    return t.ledger.noteSpawnAck(tur, toolUseIds)
+  }
+
+  private ingestSpawnAck(t: Tracked, obj: TranscriptRecord): void {
+    const tur = obj.toolUseResult
+    if (!isBackgroundSpawnAck(tur) || !Array.isArray(obj.message?.content)) return
     const ts = Date.parse(obj.timestamp ?? '')
     const live =
       t.caughtUp ||
       (t.fresh && (!!t.remote || !t.startedBeforeThisRun)) ||
       (isFinite(ts) && ts >= t.bindMs && ts <= Date.now())
     if (!live) return
-    const toolUseIds: string[] = []
-    for (const b of content) {
-      if (b?.type === 'tool_result' && typeof b.tool_use_id === 'string')
-        toolUseIds.push(b.tool_use_id)
-    }
-    const task = t.ledger.noteSpawnAck(tur, toolUseIds)
+    const task = this.noteSpawn(t, obj)
     // CC§8
     if (tur.status === 'teammate_spawned') t.teammateActiveMs = Date.now()
     if (task && !t.reported.some((x) => x.id === task.id)) {
@@ -2326,7 +2404,12 @@ export class SessionTracker extends EventEmitter<{
     const stopped = obj.toolUseResult?.task_id
     if (stopped) gone.add(stopped)
     t.ledger.noteEnded(gone)
-    if (gone.size) t.reported = t.reported.filter((x) => !gone.has(x.id))
+    if (!gone.size) return
+    t.reported = t.reported.filter((x) => !gone.has(x.id))
+    this.setBackgroundItems(
+      t,
+      (t.info.background ?? []).filter((item) => !gone.has(item.id))
+    )
   }
 
   private ingestLine(t: Tracked, line: string): 'user' | 'assistant' | 'interrupt' | null {
@@ -2420,6 +2503,7 @@ export class SessionTracker extends EventEmitter<{
       t.turns.promptWithNoLine(recordTime(obj))
       if (t.turns.open() !== before) t.replyDone = false
     }
+    this.noteTaskLabels(t, obj)
     if (obj.type === 'user') {
       this.ingestSpawnAck(t, obj)
       this.ingestToolDone(t, obj)
@@ -2478,11 +2562,9 @@ export class SessionTracker extends EventEmitter<{
             t.openTools.delete(t.openTools.keys().next().value as string)
           t.openTools.set(b.id, { name: b.name, input: b.input ?? {}, main: mainThread })
         }
-        const labelField = TASK_LABEL_FIELD[b.name]
-        const label = labelField ? b.input?.[labelField] : undefined
-        if (typeof label === 'string') t.ledger.noteToolLabel(b.id, label)
+        const command = b.input?.command
         const shellWrites =
-          b.name === 'Bash' && liveNow && typeof label === 'string' && BASH_WRITES.test(label)
+          b.name === 'Bash' && liveNow && typeof command === 'string' && BASH_WRITES.test(command)
         // CC§2
         const raw = toolFilePath(b.input)
         const fp = raw ? this.resolvePath(t, raw) : null
