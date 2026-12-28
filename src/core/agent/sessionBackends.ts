@@ -319,6 +319,10 @@ export class SessionBackends {
     return !this.ownerWantsWhatIsNextAsked() || (!!sessionId && this.endsItsTurnsQuietly(sessionId))
   }
 
+  isResuming(sessionId: string): boolean {
+    return this.resuming.has(sessionId)
+  }
+
   resume(request: SessionResumeRequest): Promise<SessionResumeResult> {
     const { sessionId } = request
     const underWay = this.resuming.get(sessionId)

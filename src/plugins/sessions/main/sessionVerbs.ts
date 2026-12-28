@@ -1407,19 +1407,21 @@ export function sessionVerb(
     return tab
   }
 
-  const stillOpens = async ({ tabId }: Target): Promise<boolean> =>
-    tabId === undefined ||
-    lastInLine.has(tabId) ||
-    (!(await d.ready(tabId, 0, false)) && !(await d.bound(tabId, 0)))
+  const stillOpens = async ({ key, tabId }: Target): Promise<boolean> => {
+    if (tabId === undefined || opening.has(key) || lastInLine.has(tabId)) return true
+    const ended = d.allSessions().some((s) => s.tabId === tabId && !s.alive)
+    return !ended && !(await d.ready(tabId, 0, false)) && !(await d.bound(tabId, 0))
+  }
 
   const onceOpenInLine = async (
     t: Target,
     until: number,
     send: (tab: string) => Promise<string>
   ): Promise<string> => {
-    const tab = t.tabId ?? (await opened(t))
+    const tab = await (opening.get(t.key) ?? t.tabId ?? opened(t))
     const itsTurn = Promise.all([d.ready(tab, until - Date.now(), false), lastInLine.get(tab)])
-    const sent = itsTurn.then(([ready]) => {
+    const sent = onItsWayTo(tab, async () => {
+      const [ready] = await itsTurn
       if (!ready) throw new Error(`${t.name} was resumed but did not get ready in time.`)
       return send(tab)
     })

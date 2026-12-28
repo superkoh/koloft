@@ -2941,6 +2941,18 @@ function liveTabOfSession(sessionId: string | undefined): string | undefined {
   )
 }
 
+function tabOpenOn(sessionId: string): string | undefined {
+  return ptyMgr
+    .list()
+    .find(
+      (h) =>
+        h.alive &&
+        !h.util &&
+        !closedTabs.has(h.id) &&
+        (sessionOfTab(h.id)?.sessionId || h.resumeSessionId) === sessionId
+    )?.id
+}
+
 const tabStopsUnderWay = new Map<string, Promise<boolean>>()
 
 function noteTabStop(sessionId: string | undefined, stopping: Promise<boolean>): Promise<boolean> {
@@ -5357,10 +5369,11 @@ async function resumeRow(
   row: SessionRow,
   { rebuildGoneWorktree }: { rebuildGoneWorktree: boolean }
 ): Promise<{ ok: true; tabId: string } | { ok: false; error: string }> {
-  await tabStopEnded(row.id)
+  const openBefore = tabOpenOn(row.id)
+  if (openBefore) return { ok: true, tabId: openBefore }
   const plan = await sessionBackends.resumePlan(row.id)
-  const openAlready = liveTabOfSession(row.id)
-  if (openAlready) return { ok: true, tabId: openAlready }
+  const openedMeanwhile = tabOpenOn(row.id)
+  if (openedMeanwhile) return { ok: true, tabId: openedMeanwhile }
   if (plan.action === 'dialog' || (plan.action === 'rebuild' && !rebuildGoneWorktree)) {
     return {
       ok: false,
@@ -5381,6 +5394,7 @@ async function resumeRow(
           : 'its folder is gone.'
     return { ok: false, error: couldNotStart(row.title, why) }
   }
+  const whoeverStartedItShowsIt = sessionBackends.isResuming(row.id)
   const res = await sessionBackends.resume({
     sessionId: row.id,
     cwd: plan.action === 'rebuild' ? plan.resumeCwd : plan.cwd,
@@ -5392,6 +5406,7 @@ async function resumeRow(
       error: couldNotStart(row.title, res.code === 'backend' ? res.message : res.reason)
     }
   }
+  if (whoeverStartedItShowsIt) return { ok: true, tabId: res.id }
   const spawned: SpawnedTab = {
     id: res.id,
     kind: row.backendId,
