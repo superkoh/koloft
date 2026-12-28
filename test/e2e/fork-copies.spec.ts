@@ -14,6 +14,7 @@ import {
   FAKE_SESSION_TITLE,
   gitInit,
   menuItemTexts,
+  oneStillRunning,
   openMenu,
   openWorktreeSession,
   processAlive,
@@ -25,6 +26,7 @@ import {
   switchToRow,
   terminalText,
   transcriptFile,
+  untilTheRowHoldsANewSession,
   waitBooted,
   waitStartupTurnOver,
   wsMenuTexts,
@@ -39,7 +41,7 @@ import {
   remoteKey,
   REMOTE_WS_NAME
 } from './helpers/remote'
-import { koloftRunIn, typeIn } from './helpers/remoteTab'
+import { koloftRunIn, rowOfTab, typeIn } from './helpers/remoteTab'
 import { WELCOME_PAGE } from './helpers/workbench'
 
 const LOCAL_CASE_TAKES_MS = 240_000
@@ -253,6 +255,71 @@ for (const remote of [false, true]) {
 
       await typeIn(page, parentTab, '/koloft session close\r')
       await expect(parent).toHaveCount(0, within)
+    } finally {
+      await quitAndClose(app)
+      if (remote) killFakeRemote(env)
+    }
+  })
+}
+
+for (const remote of [false, true]) {
+  // CC§5 CC§8
+  test(`/branch typed ${remote ? 'on a machine over SSH ' : ''}while a command runs in the background takes the tab to the new conversation: its row has the new title and shows the command until it ends, then rests, and the conversation it left has a row of its own that opens again and stays at rest, though Claude notes there that the command did not finish`, async ({
+    env
+  }) => {
+    test.setTimeout(remote ? REMOTE_CASE_TAKES_MS : LOCAL_CASE_TAKES_MS)
+    seedSettings(env, { hintsOff: true })
+    if (remote) installFakeRemote(env)
+    const home = remote ? machineHome(env) : env.home
+    const ws = remote ? REMOTE_WS_NAME : 'ws-a'
+    fs.writeFileSync(path.join(home, 'fake-claude-bg-ms'), String(REMOTE_CASE_TAKES_MS))
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      if (remote) await addRemoteWorkspace(page, env)
+      await startSessionIn(page, ws, { remote })
+      await waitStartupTurnOver(page, ws)
+      const tab = await tabOf(wsRows(page, ws))
+      const row = rowOfTab(page, tab)
+      const left = (await boundSessionId(page, tab))!
+      await runIn(page, centerTerm(page), '/bg-shell')
+      await expect(oneStillRunning(row)).toBeVisible(within)
+
+      await runIn(page, centerTerm(page), '/branch')
+      await untilTheRowHoldsANewSession(page, row, left, within.timeout)
+      const branch = await boundSessionId(page, tab)
+      await expect(row.locator('.ws-tab-title')).toHaveText(
+        'Set up the project notes (Branch)',
+        within
+      )
+      const itLeft = wsRows(page, ws).filter({ hasText: FAKE_SESSION_TITLE })
+      await expect(itLeft).toHaveClass(/\bcold\b/, within)
+      await expect(wsRows(page, ws)).toHaveCount(2)
+      await expect(row).toHaveClass(/\bst-working\b/)
+      await oneStillRunning(row).click()
+      await expect(page.locator('.tbu-pop.parked')).toContainText('command · npm test · working')
+      await page.keyboard.press('Escape')
+
+      await typeIn(page, tab, '/tasks x\r')
+      await expect(row.locator('.ws-tab-parked')).toHaveCount(0, within)
+      await expect(row).toHaveClass(/\bst-waiting\b/, within)
+
+      fs.writeFileSync(path.join(home, 'fake-claude-resume-runs-no-turn'), '')
+      await switchToRow(page, itLeft)
+      await expect.poll(() => resumesOf(env, left), within).toBe(1)
+      await expect(itLeft).toHaveClass(/\bst-waiting\b/, within)
+      const leftTab = await tabOf(itLeft)
+      expect(await boundSessionId(page, leftTab)).toBe(left)
+      await typeIn(page, leftTab, '/rename read past the note\r')
+      const opened = rowOfTab(page, leftTab)
+      await expect(opened.locator('.ws-tab-title')).toHaveText('read past the note', within)
+      const folder = remote ? remoteDir(env) : env.workspaces.a
+      expect(fs.readFileSync(transcriptFile(home, folder, left), 'utf8')).toContain(
+        "didn't finish before the previous session ended"
+      )
+      await expect(opened).toHaveClass(/\bst-waiting\b/)
+      expect(await boundSessionId(page, tab)).toBe(branch)
     } finally {
       await quitAndClose(app)
       if (remote) killFakeRemote(env)

@@ -1984,6 +1984,7 @@ export class ClaudeBackend implements SessionBackend {
         type: 'bound',
         key: nextId,
         ...(prevId && nextId !== prevId && obj.source === 'clear' && { startedOver: true }),
+        ...(prevId && nextId !== prevId && obj.source === 'fork' && { branched: true }),
         ...(obj.source === 'compact' &&
           tracker.takeIdleCompaction(obj.tabId) && { idleCompaction: true })
       })
