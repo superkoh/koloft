@@ -3604,7 +3604,13 @@ app.whenReady().then(() => {
     remoteGit: (host, p) => remoteSync?.gitInfo(host, p),
     sessionsRunningOnTheMachine: (wsPath) => sessionBackends.sessionsRunningOnTheMachine(wsPath),
     endOnTheMachine: (host, key) => sessionBackends.endOnTheMachine(host, key),
-    stopInBackground: (id) => void sessionBackends.stopInBackground(id),
+    stopInBackground: (id) => {
+      const title = rowOfKey(id)?.title ?? id
+      void sessionBackends
+        .stopInBackground(id)
+        .catch(() => STILL_RUNS_WITH_ITS_MACHINE_OUT_OF_REACH)
+        .then((whyNot) => whyNot && sendToRenderer(CH.toast.show, `"${title}": ${whyNot}`))
+    },
     hiddenRow: (id) => sessionBackends.isKoloftsOwnSession(id),
     parentOf: (rowId) => startedSessions.parentOfRow(rowId),
     conductorsRoot: path.join(userData, 'conductors'),
@@ -4148,7 +4154,10 @@ app.whenReady().then(() => {
     workspaces: pinnedPathsChecked,
     autoFetch: () => loadSettings().gitAutoFetch,
     autoPull: () => loadSettings().gitAutoPull,
-    busy: (wsPath) => !everySessionThatRanOnIsBack || busyInCheckout(allSessions(), wsPath) > 0,
+    busy: (wsPath) =>
+      !everySessionThatRanOnIsBack ||
+      busyInCheckout(allSessions(), wsPath) > 0 ||
+      inBackgroundWithNoTab().some((c) => c.treeRoot === wsPath && c.status !== 'waiting'),
     toast: (text) => sendToRenderer(CH.toast.show, text),
     onChange: () => workspaceMgr?.restampLive(),
     onDefaultMoved: (move) => void sessionSync.defaultMoved(move, syncSessionsOf(allSessions())),
@@ -4905,10 +4914,32 @@ function aliveSessionsIn(treeRoot: string, exceptTabId?: string): SessionInfo[] 
   )
 }
 
+function inBackgroundWithNoTab(): { title: string; treeRoot: string; status: string }[] {
+  const inTabs = new Set(
+    allSessions()
+      .filter((s) => s.alive)
+      .map((s) => s.sessionId)
+  )
+  return (workspaceMgr?.rows() ?? []).flatMap((w) => {
+    const host = parseRemoteKey(w.workspace.path)?.host
+    return w.rows.flatMap(({ id, title, cwd, inBackground }) =>
+      inBackground && !inTabs.has(id)
+        ? {
+            title,
+            treeRoot: projectInfoOnHost(keyedOn(host, cwd) ?? cwd).treeRoot,
+            status: inBackground.status
+          }
+        : []
+    )
+  })
+}
+
 const TAB_HAS_UNSAVED_EDITS = 'its Workbench has unsaved edits'
 const WORKS_IN_A_TAB_SHOWING_ANOTHER =
   'it still works in a tab that shows another session now: resume it first, then close it'
 const RUNS_IN_THE_BACKGROUND = 'it still runs in the background: stop it first, then close it'
+const STILL_RUNS_WITH_ITS_MACHINE_OUT_OF_REACH =
+  'Koloft could not reach its machine, so it still runs there.'
 const TAB_ASKED_A_QUESTION_NOBODY_ANSWERED = 'it asked you a question nobody answered'
 
 async function whatClosingWouldLose(
@@ -4955,15 +4986,7 @@ async function leftOnceRemovalsEnd(
   if (tree.folderGone)
     return how === 'closes itself' ? commitsOnlyAGoneTreeHolds(hostGitOut, tree, mergedHeads) : []
   const sharing = aliveSessionsIn(tree.treeRoot, target.tabId)
-  const withNoTab = (workspaceMgr?.rows() ?? []).flatMap((w) => {
-    const host = parseRemoteKey(w.workspace.path)?.host
-    return w.rows.filter(
-      (row) =>
-        row.inBackground &&
-        !row.running &&
-        projectInfoOnHost(keyedOn(host, row.cwd) ?? row.cwd).treeRoot === tree.treeRoot
-    )
-  })
+  const withNoTab = inBackgroundWithNoTab().filter((copy) => copy.treeRoot === tree.treeRoot)
   return [
     ...[...sharing, ...withNoTab].map((s) => stillOpenIn(s.title, tree.treeRoot)),
     ...leftText(await whatIsLeft(hostGitOut, tree, mergedHeads))
@@ -5246,7 +5269,11 @@ function sleeperTrees(): string[] {
 
 function foldersInUse(leavingTabId?: string): Set<string> {
   const alive = allSessions().filter((s) => s.tabId !== leavingTabId && s.alive)
-  return new Set([...alive.map(treeRootOf), ...sleeperTrees()])
+  return new Set([
+    ...alive.map(treeRootOf),
+    ...sleeperTrees(),
+    ...inBackgroundWithNoTab().map((copy) => copy.treeRoot)
+  ])
 }
 
 async function createSession(options: CreateTabOptions): Promise<CreateTabResult> {

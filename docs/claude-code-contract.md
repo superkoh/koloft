@@ -2649,6 +2649,8 @@ the removal if Koloft quits first.
     `--settings` file alone, the copy asked, under "Bypass permissions was requested at launch
     and ignored · if that was you, ~/.claude/settings.json needs …". The mode it really runs
     in is `permissionMode` on the prompts in its transcript.
+  - `claude attach` from another folder joined a copy whose own folder was deleted, and it
+    answered the next prompt.
   - Not looked at: that a restart of the computer ends every copy.
 - **`/fork` is refused in a window started with `--append-system-prompt-file`.** Same day,
   binary and image, one run per flag, `--settings <file>` on all: that flag alone brought

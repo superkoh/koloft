@@ -49,7 +49,7 @@ interface Job {
   jobId: string
   sessionId: string
   kind: string
-  status: string
+  status?: string
   parent?: string
   needs?: string
   promptedAt?: number
@@ -369,6 +369,23 @@ describe.each(Object.entries(PLACES))('what happened between two looks, %s', (_,
     }
   )
 
+  it.each(['busy', undefined])(
+    'a /fork with no words, first seen while it starts with status %s, raises no mark of a finished turn once it waits for its first message',
+    async (status) => {
+      const { copies, told } = koloft()
+      await look(copies)
+      const copy = await aCopy({ status, promptedAt: 1000 })
+      await look(copies)
+      writeJob({ ...copy, status: 'idle', needs: 'send a prompt to start' })
+      await look(copies)
+      expect(copies.rowOf(COPY).inBackground).toEqual({
+        status: 'waiting',
+        asks: 'Waits for its first message'
+      })
+      expect(told).toEqual([[COPY, expect.objectContaining({ turn: 'working' })]])
+    }
+  )
+
   it('a copy that had already finished when Koloft first came to list the session it was made from raises no mark; the next turn it finishes does', async () => {
     const copy = await aCopy(RESTED)
     const { copies, listed, told } = koloft()
@@ -390,24 +407,29 @@ describe.each(Object.entries(PLACES))('what happened between two looks, %s', (_,
 describe.each(Object.entries(PLACES))(
   'a conversation moved to the background with ← or /background, %s',
   (_, look) => {
-    it('gives its state to the Koloft tab that joined it, and only to that tab: its row is never said to run in the background, and it is let go once the tab is closed', async () => {
+    it('gives its state to the Koloft tab that joined it, and its row runs in the background only while that tab is open on it', async () => {
       const moved = await aCopy({ parent: undefined, status: 'idle' })
       const { copies, joinedJobs, tabs, told, worksIn } = koloft()
       await look(copies)
-      expect(copies.running(COPY)).toBeUndefined()
+      expect(copies.rowOf(COPY)).toEqual({})
 
       joinedJobs.add(JOB)
       tabs.set(COPY, TAB)
       await look(copies)
       for (const now of [
-        { status: 'busy' },
-        { status: 'waiting', needs: 'approve Bash: npm test' },
-        { status: 'busy' },
-        { status: 'idle' }
+        { status: 'busy', row: { status: 'working' } },
+        {
+          status: 'waiting',
+          needs: 'approve Bash: npm test',
+          row: { status: 'approval', asks: 'Bash: npm test' }
+        },
+        { status: 'busy', row: { status: 'working' } },
+        { status: 'idle', row: { status: 'waiting' } }
       ]) {
-        writeJob({ ...moved, ...now })
+        const { row, ...says } = now
+        writeJob({ ...moved, ...says })
         await look(copies)
-        expect(copies.rowOf(COPY)).toEqual({})
+        expect(copies.rowOf(COPY)).toEqual({ inBackground: row })
       }
       expect(told).toEqual([
         [TAB, { type: 'prompt' }],
@@ -419,7 +441,7 @@ describe.each(Object.entries(PLACES))(
       joinedJobs.clear()
       tabs.clear()
       await look(copies)
-      expect(copies.running(COPY)).toBeUndefined()
+      expect(copies.rowOf(COPY)).toEqual({})
     })
   }
 )
@@ -428,8 +450,9 @@ describe('a look that could not see the copies', () => {
   let copies: BackgroundCopies
   beforeEach(() => ({ copies } = koloft()))
 
-  it('leaves the row as it last was when the machine did not answer, or was caught in the middle of writing a file', async () => {
+  it('leaves the row as it last was when the machine did not answer, or was caught in the middle of writing its file, while the other copies there are kept up to date', async () => {
     const copy = await aCopy({ status: 'waiting', needs: 'approve plan' })
+    const another = await aCopy({ jobId: OTHER_JOB, sessionId: OTHER })
     copies.heardFromMachine(MACHINE, machineReports())
     const before = copies.rowOf(COPY)
     expect(before.inBackground?.status).toBe('approval')
@@ -439,10 +462,12 @@ describe('a look that could not see the copies', () => {
 
     const file = claudeFile('sessions', `${copy.pid}.json`)
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').slice(0, -3))
+    writeJob({ ...another, status: 'idle' })
     const said = machineReports()
     expect(said.join('\n')).toContain(COPY)
     copies.heardFromMachine(MACHINE, said)
     expect(copies.rowOf(COPY)).toEqual(before)
+    expect(copies.rowOf(OTHER).inBackground).toEqual({ status: 'waiting' })
   })
 
   it('leaves the row on this computer as it last was while a file is half written, and drops it once the process is gone', async () => {

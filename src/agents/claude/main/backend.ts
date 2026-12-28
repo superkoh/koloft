@@ -946,6 +946,10 @@ export class ClaudeBackend implements SessionBackend {
       const bound = s.sessionId ? this.d.store()?.findRow(s.sessionId)?.worktreeState : undefined
       if (bound && path.resolve(bound.worktreePath) === target) return occupantName(s)
     }
+    const inBackground = this.copies.oneThatWorksIn(
+      (cwd, host) => !host && path.resolve(worktreeFolderAround(cwd) ?? cwd) === target
+    )
+    if (inBackground) return inBackground
     return this.startingIn.size ? this.startingOccupantOf(realThroughItsParent(target)) : null
   }
 
@@ -1111,6 +1115,11 @@ export class ClaudeBackend implements SessionBackend {
 
   // ADR-0028
   permissionClass(tabId: string): ModeClass {
+    // CC§5
+    if (this.jobJoinedBy.has(tabId))
+      return this.d.tracker.lastPromptsPermissionModeOf(tabId) === 'bypassPermissions'
+        ? 'bypass'
+        : 'prompting'
     const injected = this.pickedSkipFlag.has(tabId) && !!this.d.tracker.infoOf(tabId)?.account
     return injected || this.launchedBypassing.has(tabId) ? 'bypass' : 'prompting'
   }
@@ -2097,8 +2106,13 @@ export class ClaudeBackend implements SessionBackend {
     if (await this.runningElsewhere(key)) return { action: 'unavailable', reason: 'running' }
     const row = this.d.store()?.findRow(key)
     const home = this.homeOf(key)
-    const joins = home ? this.copies.running(key) : await backgroundJobHolding(key)
-    if (row && joins) return { action: 'direct', cwd: row.cwd }
+    const joins = home ? this.copies.jobHolding(key) : await backgroundJobHolding(key)
+    const folderIsGone = !home && !!row && !fs.existsSync(row.cwd)
+    if (row && joins)
+      return {
+        action: 'direct',
+        cwd: (folderIsGone && this.d.store()?.workspaceOf(key)) || row.cwd
+      }
     return home ? this.machineResumePlan(this.d.hosts.of(home), key) : this.localWorktreePlan(key)
   }
 
@@ -2114,7 +2128,7 @@ export class ClaudeBackend implements SessionBackend {
     })
     return listed.code === 0
       ? backgroundJobOnMachine(listed.stdout.toString('utf8'), sessionId)
-      : this.copies.running(sessionId)?.jobId
+      : this.copies.jobHolding(sessionId)
   }
 
   // CC§5
@@ -2129,9 +2143,9 @@ export class ClaudeBackend implements SessionBackend {
           ...process.env,
           ...(await this.d.program.envForAOneShot())
         })
-    if (machine) this.d.machines.pokeNow(machine.name)
-    else await this.copies.lookHere()
-    return stopped ? null : COULD_NOT_STOP_IT
+    if (!stopped) return COULD_NOT_STOP_IT
+    this.copies.stopped(jobId)
+    return null
   }
 
   private localWorktreePlan(sessionId: string): Promise<ResumePlan> {
@@ -2174,7 +2188,10 @@ export class ClaudeBackend implements SessionBackend {
       const bound = s.sessionId ? this.d.store()?.findRow(s.sessionId)?.worktreeState : undefined
       if (bound && onMachine(bound.worktreePath) === dir) return occupantName(s)
     }
-    return this.startingOccupantOf(dir)
+    const inBackground = this.copies.oneThatWorksIn(
+      (cwd, host) => !!host && formatRemoteKey(host, worktreeFolderAround(cwd) ?? cwd) === dir
+    )
+    return inBackground ?? this.startingOccupantOf(dir)
   }
 
   private homeOf(sessionId?: string): string | undefined {
@@ -2212,7 +2229,7 @@ export class ClaudeBackend implements SessionBackend {
       onMachine &&
       resumes &&
       !this.goneFromTheMachine(onMachine.name, resumes) &&
-      !this.copies.running(resumes)
+      !this.copies.jobHolding(resumes)
     const attachesTo = resumes && !joinsItsTmux ? await this.backgroundJobOf(resumes) : undefined
     const launch: ClaudeLaunch = {
       ...spec,

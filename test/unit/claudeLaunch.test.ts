@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'child_process'
 import { randomUUID } from 'crypto'
 import fs from 'fs'
@@ -570,6 +570,7 @@ describe.each([
           sessionId: COPY,
           kind: 'bg',
           jobId: JOB,
+          cwd: machine ? MACHINE_FOLDER : world.repo,
           status: 'idle'
         })
       )
@@ -585,7 +586,24 @@ describe.each([
     const claudeStops = (does: string): void =>
       fs.writeFileSync(path.join(program, 'claude'), `#!/bin/sh\n${does}\n`, { mode: 0o755 })
 
-    function koloft({ connected = true, lists = true } = {}) {
+    const itsEntryNowSays = (more: object): void => {
+      const entry = JSON.parse(fs.readFileSync(registryFile(), 'utf8'))
+      fs.writeFileSync(registryFile(), JSON.stringify({ ...entry, ...more }))
+    }
+    const wasMovedToTheBackgroundInstead = (): void =>
+      fs.writeFileSync(claudeFile('jobs', JOB, 'state.json'), JSON.stringify({ state: 'running' }))
+
+    function koloft({
+      connected = true,
+      lists = true,
+      row = {},
+      realTracker
+    }: {
+      connected?: boolean
+      lists?: boolean
+      row?: object
+      realTracker?: ClaudeSetup['realTracker']
+    } = {}) {
       const overSsh = recordingSsh()
       const asTheMachine = shellOnThisMacAsTheMachine(
         () => world.home,
@@ -617,10 +635,12 @@ describe.each([
             aliveTabFor: (id) => (id === shown ? TAB : null),
             infoOf: () => (shown ? ({ sessionId: shown } as ClaudeSessionInfo) : undefined)
           },
+          realTracker,
           machines: { connected: () => connected },
           store: {
             workspaceOf: () => workspace,
-            findRow: (id: string) => (id === COPY ? { id, cwd, title: '⑂ try it' } : undefined),
+            findRow: (id: string) =>
+              id === COPY ? { id, cwd, title: '⑂ try it', ...row } : undefined,
             isMember: () => true,
             isListedWorkspace: () => true,
             bucketDirOf: () => undefined,
@@ -641,7 +661,7 @@ describe.each([
         if (machine) backend.copies.heardFromMachine(MACHINE, report().split('\n'))
         else await backend.copies.lookHere()
       }
-      return { backend, opened, shows, look, bindSession, setStatus, pickAccount, cwd }
+      return { backend, started, opened, shows, look, bindSession, setStatus, pickAccount, cwd }
     }
 
     const ATTACHES = new RegExp(`attach'? '?${JOB}`)
@@ -668,22 +688,20 @@ describe.each([
       await look()
       await opened()
       shows(COPY)
-      const entry = JSON.parse(fs.readFileSync(registryFile(), 'utf8'))
-      fs.writeFileSync(registryFile(), JSON.stringify({ ...entry, sessionId: AFTER_CLEAR }))
+      itsEntryNowSays({ sessionId: AFTER_CLEAR })
       await look()
       expect(bindSession.mock.calls.at(-1)?.slice(0, 3)).toEqual([TAB, '', AFTER_CLEAR])
       expect(await opened(AFTER_CLEAR)).toMatch(ATTACHES)
     })
 
     it('that was not made with /fork but moved to the background with ← or /background shows what it does in the tab that joined it, until that tab is closed', async () => {
-      fs.writeFileSync(claudeFile('jobs', JOB, 'state.json'), JSON.stringify({ state: 'running' }))
+      wasMovedToTheBackgroundInstead()
       const { backend, opened, shows, look, setStatus } = koloft()
       await look()
       expect(backend.copies.running(COPY)).toBeUndefined()
       expect(await opened()).toMatch(ATTACHES)
       shows(COPY)
-      const entry = JSON.parse(fs.readFileSync(registryFile(), 'utf8'))
-      fs.writeFileSync(registryFile(), JSON.stringify({ ...entry, status: 'busy' }))
+      itsEntryNowSays({ status: 'busy' })
       await look()
       expect(setStatus).toHaveBeenLastCalledWith(TAB, 'working')
 
@@ -692,12 +710,97 @@ describe.each([
       expect(backend.copies.running(COPY)).toBeUndefined()
     })
 
-    it('is ended by Stop with claude stop and its job; when claude cannot, or it no longer runs, the owner is told so', async () => {
-      const { backend } = koloft()
+    it.each([
+      { job: 'a copy made with /fork', moved: false },
+      { job: 'a conversation moved with ← or /background that no tab joined', moved: true }
+    ])(
+      'keeps the worktree it works in occupied, under its title, with no tab open, and only until Koloft has stopped it: $job',
+      async ({ moved }) => {
+        if (moved) wasMovedToTheBackgroundInstead()
+        const tree = '.claude/worktrees/try'
+        itsEntryNowSays({ cwd: `${machine ? MACHINE_FOLDER : world.repo}/${tree}/src` })
+        const { backend, look } = koloft()
+        const workspace = machine ? ON_THE_MACHINE : world.repo
+        await look()
+        expect(backend.occupantOf(`${workspace}/${tree}`)).toBe('⑂ try it')
+        expect(backend.occupantOf(workspace)).toBeNull()
+
+        claudeStops('exit 1')
+        await backend.stopInBackground(COPY)
+        expect(backend.occupantOf(`${workspace}/${tree}`)).toBe('⑂ try it')
+        claudeStops(`rm '${registryFile()}'`)
+        await backend.stopInBackground(COPY)
+        expect(backend.occupantOf(`${workspace}/${tree}`)).toBeNull()
+      }
+    )
+
+    it.runIf(machine)(
+      'is not taken for another session in its own worktree when it was moved with ← or /background and no tab joined it: it is opened and joined at once, with no question',
+      async () => {
+        wasMovedToTheBackgroundInstead()
+        const tree = `${MACHINE_FOLDER}/.claude/worktrees/try`
+        itsEntryNowSays({ cwd: tree })
+        const { backend, opened, look } = koloft({
+          row: {
+            cwd: tree,
+            worktreeState: {
+              worktreePath: tree,
+              worktreeName: 'try',
+              worktreeBranch: 'worktree-try',
+              originalCwd: MACHINE_FOLDER,
+              originalHeadCommit: 'abc'
+            }
+          }
+        })
+        await look()
+        expect(await backend.resumePlan(COPY)).toEqual({ action: 'direct', cwd: tree })
+        expect(await opened()).toMatch(ATTACHES)
+      }
+    )
+
+    it('gives the tab that joined it the permission class of the last prompt in its transcript', async () => {
+      const realTracker = trackerWiredAsTheAppWiresIt()
+      onTestFinished(() => realTracker.untrack(TAB))
+      const projects = machine
+        ? mirrorProjectsRoot(world.userData, MACHINE)
+        : claudeFile('projects')
+      const folder = path.join(projects, encodeCwd(machine ? MACHINE_FOLDER : world.repo))
+      const transcript = path.join(folder, `${COPY}.jsonl`)
+      const prompted = (permissionMode: string): void =>
+        fs.appendFileSync(transcript, `${JSON.stringify({ ...prompt('go on'), permissionMode })}\n`)
+      fs.mkdirSync(folder, { recursive: true })
+      prompted('default')
+      prompted('bypassPermissions')
+      const { backend, opened } = koloft({ realTracker })
+      await opened()
+      await vi.waitFor(() => expect(backend.permissionClass(TAB)).toBe('bypass'), { timeout: 5000 })
+      prompted('acceptEdits')
+      await vi.waitFor(() => expect(backend.permissionClass(TAB)).toBe('prompting'), {
+        timeout: 5000
+      })
+    })
+
+    it.runIf(!machine)(
+      'is joined from the folder of its workspace when its own folder is gone',
+      async () => {
+        const { backend, opened, started } = koloft({
+          row: { cwd: path.join(world.repo, '.claude', 'worktrees', 'gone') }
+        })
+        expect(await backend.resumePlan(COPY)).toEqual({ action: 'direct', cwd: world.repo })
+        expect(await opened()).toMatch(ATTACHES)
+        expect(started.at(-1)!.cwd).toBe(world.repo)
+      }
+    )
+
+    it('is ended by Stop with claude stop and its job, and its row stops running in the background at once; when claude cannot, it still runs there, and then or when it no longer runs the owner is told so', async () => {
+      const { backend, look } = koloft()
+      await look()
       claudeStops('exit 1')
       expect(await backend.stopInBackground(COPY)).toBe('Koloft could not stop this session.')
+      expect(backend.copies.rowOf(COPY).inBackground).toEqual({ status: 'waiting' })
       claudeStops(`echo "$*" >> '${stopsAsked}'; rm '${registryFile()}'`)
       expect(await backend.stopInBackground(COPY)).toBeNull()
+      expect(backend.copies.rowOf(COPY).inBackground).toBeUndefined()
       expect(fs.readFileSync(stopsAsked, 'utf8')).toBe(`stop ${JOB}\n`)
       expect(await backend.stopInBackground(COPY)).toBe(
         'This session no longer runs in the background.'
