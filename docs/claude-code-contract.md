@@ -2720,7 +2720,8 @@ extraction in `src/plugins/sessions/main/hooks.ts`'s injected script (marked `CC
 beside it, which stops one, and `claudeHooks.ts`, whose script keeps a copy's hooks off the
 window's tab and drops the `fork` and `startup` starts of a background process;
 `claudeSessionStore.ts` beside them, which lists neither a transcript with no conversation nor
-one that goes on in another; `src/main/hookRouting.ts`, where
+one that goes on in another; `src/main/remote/launch.ts`, which removes the log a dead tab left
+of a moved conversation; `src/main/hookRouting.ts`, where
 a tab follows `/branch` and `continued-in`, or leaves a start that never wrote a transcript; `src/agents/claude/main/claudeLaunch.ts`, where a tab on
 another machine removes its owner text once read and leaves its settings file there;
 `removeUnusedPromptFiles` in `src/main/agentPlugin.ts`, which keeps a prompt file for a
