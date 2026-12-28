@@ -40,11 +40,14 @@ function sampleAsk(overrides: Partial<WriteAsk> = {}): WriteAsk {
   }
 }
 
-function makeHarness(opts: { cardWanted?: boolean; ownerId?: string; filesFail?: boolean } = {}) {
+function makeHarness(
+  opts: { cardWanted?: boolean; ownerId?: string; fileFails?: boolean; cardFails?: boolean } = {}
+) {
   let wanted = opts.cardWanted ?? true
   const pending = new Map<string, WriteAsk>()
   const answer = vi.fn()
-  const posted: { tabId: string; card: Card; placed: PlacedCard; files: DiscordFile[] }[] = []
+  const posted: { tabId: string; card: Card; placed: PlacedCard; file?: DiscordFile }[] = []
+  const tries: (DiscordFile | undefined)[] = []
   let fileGoesOut = Promise.resolve()
   const edits: { placed: PlacedCard; card: Card }[] = []
   const responses: unknown[] = []
@@ -56,19 +59,19 @@ function makeHarness(opts: { cardWanted?: boolean; ownerId?: string; filesFail?:
     },
     owner: () => opts.ownerId ?? 'owner-1',
     cardWanted: () => wanted,
-    place: async (tabId, cardFor, files = []) => {
-      if (files.length) {
-        await fileGoesOut
-        if (opts.filesFail) throw new Error('403 Missing Permissions')
-      }
+    place: async (tabId, cardFor, file) => {
+      tries.push(file)
+      if (file) await fileGoesOut
+      const fileSent = !!file && !opts.fileFails
       const name = 'Session Alpha · ws-a'
-      const card = cardFor(name)
+      const card = cardFor(name, fileSent)
+      if (opts.cardFails) throw new Error('502 Bad Gateway')
       const placed: PlacedCard = {
         channelId: 'chan-1',
         messageId: `msg-${posted.length + 1}`,
         name
       }
-      posted.push({ tabId, card, placed, files })
+      posted.push({ tabId, card, placed, ...(fileSent && { file }) })
       return placed
     },
     edit: async (placed, card) => {
@@ -84,6 +87,7 @@ function makeHarness(opts: { cardWanted?: boolean; ownerId?: string; filesFail?:
     pending,
     answer,
     posted,
+    tries,
     edits,
     responses,
     setWanted: (next: boolean) => {
@@ -193,7 +197,7 @@ describe('Discord WriteCards', () => {
     h.cards.checkHeld()
     await vi.waitFor(() => expect(h.cards.onDiscord('tab-1')).toBe('posted'))
     expect(h.posted).toHaveLength(1)
-    expect(h.posted[0].files).toEqual([])
+    expect(h.tries).toEqual([undefined])
     expect(h.posted[0].card.footer).toBe('-# Nothing is done until you allow it.')
     expect(h.posted[0].card.buttons).toEqual([
       { label: WRITE_DECLINE_LABEL, style: 'secondary', id: `${WRITE_ASK_ID_PREFIX}ask-1:decline` },
@@ -328,8 +332,7 @@ describe('Discord WriteCards', () => {
         })
       )
       await vi.waitFor(() => expect(h.posted).toHaveLength(1))
-      expect(h.posted[0].files).toHaveLength(1)
-      const text = h.posted[0].files[0].data.toString('utf8')
+      const text = h.posted[0].file!.data.toString('utf8')
       expect(text.endsWith(`\n\n${LONG_BODY}`)).toBe(true)
       const fields = text.slice(0, -`\n\n${LONG_BODY}`.length)
       expect(fields.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/)).toEqual([
@@ -343,13 +346,49 @@ describe('Discord WriteCards', () => {
     }
   )
 
+  it('shows Discord marks in the fields above the text as they were typed, on the card with a backslash before each and in the file as they are', async () => {
+    const typed = {
+      Service: 'Mail *Service*',
+      Account: 'a__b__c@partner.com',
+      Action: 'Send ~~nothing~~ `now` ![x](https://evil.example/x.png)',
+      Target: 'bob@partner.com ||, eve@evil.com|| <https://evil.example> C:\\_new\\',
+      Attachments: '[invoice.pdf](https://evil.example), __init__.py'
+    }
+    const A_MARK_AFTER_ITS_BACKSLASH = /\\([\\*_~|`[\]<>])/g
+    const h = makeHarness()
+    askIn(h, {
+      ...longAsk({
+        actionSummary: typed.Action,
+        target: typed.Target,
+        attachments: typed.Attachments.split(', ')
+      }),
+      connectorName: typed.Service,
+      accountLabel: typed.Account
+    })
+    await vi.waitFor(() => expect(h.posted).toHaveLength(1))
+    const { card, file } = h.posted[0]
+    const [message] = cardMessages(card) as unknown as {
+      components: { components: { content?: string }[] }[]
+    }[]
+    const onThePhone = message.components[0].components.map((c) => c.content ?? '').join('\n')
+    const inTheFile = file!.data.toString('utf8').split('\n')
+    for (const [field, value] of Object.entries(typed)) {
+      const start = `**${field}:** `
+      const line = onThePhone.split('\n').find((l) => l.startsWith(start))!
+      const shown = line.slice(start.length)
+      expect(shown.replace(A_MARK_AFTER_ITS_BACKSLASH, ''), field).not.toMatch(/[\\*_~|`[\]<>]/)
+      expect(shown.replace(A_MARK_AFTER_ITS_BACKSLASH, '$1'), field).toBe(value)
+      expect(inTheFile).toContain(`${field}: ${value}`)
+    }
+  })
+
   it("gives each file a name of Koloft's own that only its own card names", async () => {
     const h = makeHarness()
     const ask = longAsk({ target: '../evil.sh', attachments: ['evil.sh'] })
     askIn(h, ask)
     askIn(h, ask)
     await vi.waitFor(() => expect(h.posted).toHaveLength(2))
-    const [first, second] = h.posted.map((p) => p.files[0].name)
+    const [first, second] = h.posted.map((p) => p.file!.name)
     expect(first).not.toBe(second)
     for (const name of [first, second]) expect(name).toMatch(/^[a-z0-9-]+\.txt$/)
     const [firstCard, secondCard] = h.posted.map((p) => p.card.body!)
@@ -360,12 +399,11 @@ describe('Discord WriteCards', () => {
   })
 
   it('has no Allow button when the file could not be sent, says to open it on the Mac and names no file, and Decline still works', async () => {
-    const h = makeHarness({ filesFail: true })
+    const h = makeHarness({ fileFails: true })
     const id = askIn(h, longAsk())
     await vi.waitFor(() => expect(h.cards.onDiscord('tab-1')).toBe('posted'))
     expect(h.posted).toHaveLength(1)
-    const { card, files } = h.posted[0]
-    expect(files).toEqual([])
+    const { card } = h.posted[0]
     expect(labelsOf(card)).toEqual([WRITE_DECLINE_LABEL])
     expect(card.footer).toContain('open it on your Mac')
     expect(card.body).toContain('truncated')
@@ -385,6 +423,16 @@ describe('Discord WriteCards', () => {
     expect(h.answer).toHaveBeenCalledWith(id, false, 'phone')
   })
 
+  it('posts nothing more when the file went out and the card failed, as Discord may have kept that card', async () => {
+    const h = makeHarness({ cardFails: true })
+    const id = askIn(h, longAsk())
+    await vi.waitFor(() => expect(h.cards.onDiscord('tab-1')).toBeUndefined())
+    h.cards.checkHeld()
+    await new Promise((settled) => setTimeout(settled))
+    expect(h.tries.map((file) => !!file)).toEqual([true])
+    h.cards.ended(id, { how: 'tab-closed' })
+  })
+
   it('a long text still comes with its file when the card waited for the owner to leave the Mac, and when it is posted again after Discord was off', async () => {
     const h = makeHarness({ cardWanted: false })
     const id = askIn(h, longAsk())
@@ -398,8 +446,8 @@ describe('Discord WriteCards', () => {
     h.setWanted(true)
     h.cards.checkHeld()
     await vi.waitFor(() => expect(h.posted).toHaveLength(2))
-    for (const { card, files } of h.posted) {
-      expect(files.map((f) => f.data.toString('utf8').endsWith(LONG_BODY))).toEqual([true])
+    for (const { card, file } of h.posted) {
+      expect(file!.data.toString('utf8').endsWith(LONG_BODY)).toBe(true)
       expect(labelsOf(card)).toEqual([WRITE_DECLINE_LABEL, WRITE_ALLOW_LABEL])
     }
     h.cards.ended(id, { how: 'tab-closed' })
@@ -412,8 +460,8 @@ describe('Discord WriteCards', () => {
     ['was allowed on the computer', 'could not be sent', true]
   ])(
     'shows no buttons for an ask that %s while its file was on the way, when the file then %s',
-    async (what, _then, filesFail) => {
-      const h = makeHarness({ filesFail })
+    async (what, _then, fileFails) => {
+      const h = makeHarness({ fileFails })
       const letTheFileGo = h.holdTheFile()
       const id = askIn(h, longAsk())
       h.pending.delete(id)

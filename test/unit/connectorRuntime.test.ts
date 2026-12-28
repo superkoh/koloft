@@ -957,13 +957,13 @@ describe('ConnectorCommandRouter', () => {
     expect(huge.text).toContain('[koloft: cut at 20000 characters]')
   })
 
-  it.each([true, undefined])(
-    'a read, a change after Allow and a refusal that shows no box each hand their text to the session, and the account they used is checked at once only when they say the service refused the sign-in (%s)',
-    async (signInRefused) => {
+  it.each([{ signInRefused: true }, { untrusted: true }])(
+    'a read, a change after Allow and a refusal that shows no box each hand their text to the session, marked as from outside only when they say so, and the account they used is checked at once only when they say the service refused the sign-in (%j)',
+    async (marks: { signInRefused?: boolean; untrusted?: boolean }) => {
       const registry = new ConnectorRegistry([
         manifest('mail-svc', [{ verb: 'mail', waitsForOwner: true }])
       ])
-      const said = { text: 'The service said no.', signInRefused }
+      const said = { text: 'The service said no.', ...marks }
       const run = vi.fn(async () => ({ ok: false, ...said }))
       registry.register(
         makeDef({
@@ -1004,11 +1004,13 @@ describe('ConnectorCommandRouter', () => {
       ]) {
         for (const spy of [checkAccountNow, boxes, run]) spy.mockClear()
         const args = ['--account', 'Work', verb]
-        expect(await router.dispatch('mail-svc', args, makeCaller({ cwd: tmpDir })), verb).toEqual({
-          exit: 1,
-          text: said.text
-        })
-        expect(checkAccountNow.mock.calls, verb).toEqual(signInRefused ? [['Work']] : [])
+        const reply = await router.dispatch('mail-svc', args, makeCaller({ cwd: tmpDir }))
+        expect(reply.exit, verb).toBe(1)
+        if (marks.untrusted) {
+          expect(reply.text.startsWith(`${UNTRUSTED_OUTPUT_NOTICE}\n`), verb).toBe(true)
+          expect(reply.text, verb).toContain(said.text)
+        } else expect(reply.text, verb).toBe(said.text)
+        expect(checkAccountNow.mock.calls, verb).toEqual(marks.signInRefused ? [['Work']] : [])
         expect(boxes, verb).toHaveBeenCalledTimes(showsABox)
         expect(run, verb).toHaveBeenCalledTimes(reads)
       }

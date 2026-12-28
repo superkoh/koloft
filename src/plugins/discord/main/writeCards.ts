@@ -52,6 +52,10 @@ function sliceSafe(text: string, limit: number): string {
     : text.slice(0, limit)
 }
 
+const MARKDOWN = /[\\*_~|`[\]<>]/g
+
+const markdownShownAsTyped = (text: string): string => text.replace(MARKDOWN, '\\$&')
+
 const withoutFences = (text: string): string => text.replaceAll(FENCE, FENCE_THAT_CANNOT_CLOSE)
 
 function footerWhenEnded(end: WriteAskEnd): string {
@@ -106,7 +110,7 @@ function headerRows({ connectorName, accountLabel, preview }: WriteAsk): [string
 
 function cutToOneCard(ask: WriteAsk): { header: string; shown: string; omitted: number } {
   const header = headerRows(ask)
-    .map(([name, value]) => `**${name}:** ${withoutFences(value)}`)
+    .map(([name, value]) => `**${name}:** ${markdownShownAsTyped(value)}`)
     .join('\n')
   const budget = Math.min(
     WRITE_BODY_PREVIEW_LIMIT,
@@ -149,8 +153,8 @@ export interface WriteCardDeps {
   cardWanted(tabId: string): boolean
   place(
     tabId: string,
-    card: (name: string) => Card,
-    files?: DiscordFile[]
+    card: (name: string, fileSent: boolean) => Card,
+    file?: DiscordFile
   ): Promise<PlacedCard | undefined>
   edit(placed: PlacedCard, card: Card): Promise<void>
   respond(i: DiscordInteraction, body: unknown): Promise<unknown>
@@ -253,28 +257,23 @@ export class WriteCards implements WriteAskListener {
       return
     }
     shown.placing = true
-    void this.placeWithItsFullText(id, tabId, shown).then((placed) => {
-      shown.placing = false
-      shown.tried = true
-      shown.placed = placed
-      this.stopHeldCheckIfIdle()
-      if (placed && shown.footer) void this.editCard(shown)
-    })
-  }
-
-  private async placeWithItsFullText(
-    id: string,
-    tabId: string,
-    shown: Shown
-  ): Promise<PlacedCard | undefined> {
-    const place = (files?: DiscordFile[]): Promise<PlacedCard | undefined> =>
-      this.d.place(tabId, (name) => this.cardOf(id, shown, name), files).catch(() => undefined)
-    if (fitsOnACard(shown.ask)) return place()
-    shown.fullTextIn = fullTextName(id)
-    const placed = await place([fullTextFile(id, shown.ask)])
-    if (placed || shown.footer) return placed
-    shown.fullTextIn = undefined
-    return place()
+    void this.d
+      .place(
+        tabId,
+        (name, fileSent) => {
+          if (fileSent) shown.fullTextIn = fullTextName(id)
+          return this.cardOf(id, shown, name)
+        },
+        fitsOnACard(shown.ask) ? undefined : fullTextFile(id, shown.ask)
+      )
+      .catch(() => undefined)
+      .then((placed) => {
+        shown.placing = false
+        shown.tried = true
+        shown.placed = placed
+        this.stopHeldCheckIfIdle()
+        if (placed && shown.footer) void this.editCard(shown)
+      })
   }
 
   async press(i: DiscordInteraction): Promise<void> {

@@ -155,7 +155,7 @@ export type ConnectorActionClassification =
       preview: WriteConfirmationPreview
       run(secret: string | null): Promise<ConnectorRunResult>
     }
-  | { tier: 'refused'; text: string; signInRefused?: boolean }
+  | ({ tier: 'refused' } & Omit<ConnectorRunResult, 'ok'>)
 
 export interface ConnectorRunContext {
   account: ConnectorAccountMeta

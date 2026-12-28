@@ -4042,7 +4042,7 @@ app.whenReady().then(() => {
   const placeTabAskCard = async (
     tabId: string,
     card: Parameters<Parameters<typeof buildWriteCards>[0]['place']>[1],
-    files?: Parameters<Parameters<typeof buildWriteCards>[0]['place']>[2]
+    file?: Parameters<Parameters<typeof buildWriteCards>[0]['place']>[2]
   ) => {
     const channelId = roomOfTab(tabId) ?? bindingNow.channel()?.channelId
     if (!channelId) return undefined
@@ -4050,8 +4050,13 @@ app.whenReady().then(() => {
       butlerSide(tabId) || roomOfTab(tabId)
         ? (discordRelay()?.askerName(tabId) ?? butlerNameNow())
         : await secretAskerName(tabId)
-    if (files) await link.upload(channelId, files, '')
-    const messageId = (await link.card(channelId, card(name))).at(-1)
+    const fileSent =
+      !!file &&
+      (await link.upload(channelId, [file], '').then(
+        () => true,
+        () => false
+      ))
+    const messageId = (await link.card(channelId, card(name, fileSent))).at(-1)
     return messageId ? { channelId, messageId, name } : undefined
   }
   const instructionCardsNow = buildInstructionCards({
