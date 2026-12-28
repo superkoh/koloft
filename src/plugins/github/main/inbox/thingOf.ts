@@ -17,7 +17,7 @@ import type {
   Said,
   Who
 } from './queries'
-import { isBot, myPullNow, type Owner } from './whatComesIn'
+import { isBot, isOnAChosenRepository, myPullNow, type Owner } from './whatComesIn'
 
 const MINUTE_MS = 60_000
 const DAY_MS = 24 * HOUR_MS
@@ -166,6 +166,8 @@ function whoTakesCareOf(
     .flatMap((pull) => {
       const id = thingIdOf(pull.url)
       const waitsItsHours =
+        !!id &&
+        isOnAChosenRepository(id, s) &&
         !!pull.author &&
         owner.isInTheInbox(pull.author.login) &&
         myPullNow(pull.createdAt, s, untilItsAccountHasLooked) === 'comes-in-later'

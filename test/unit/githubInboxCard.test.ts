@@ -103,11 +103,12 @@ describe('which pull requests take care of an issue', () => {
 
   async function closers(
     pull: { by: Person; createdAt?: number; closed?: true; merged?: true },
-    settings: Partial<GithubInboxSettings> = {}
+    settings: Partial<GithubInboxSettings> = {},
+    repository = SHOP
   ): Promise<object[]> {
     const inbox = inboxOfGithub({ known: [SAMS_ACCOUNT, ATHOME], settings })
     inbox.github.issue(SHOP, 412, { by: DANA, assignees: [SAM.login] })
-    inbox.github.pull(SHOP, 398, { closes: [`${SHOP}#412`], ...pull })
+    inbox.github.pull(repository, 398, { closes: [`${SHOP}#412`], ...pull })
     const issue = (await inbox.look()).find((t) => t.id === 'github.com/acme/shop#412')!
     return issue.takenCareOfBy!.map(({ id, name, joinsTheLineLater }) => ({
       id,
@@ -116,8 +117,8 @@ describe('which pull requests take care of an issue', () => {
     }))
   }
 
-  const itIs = (atOnce: boolean) => [
-    { id: 'github.com/acme/shop#398', name: 'Pull request 398', atOnce }
+  const itIs = (atOnce: boolean, repository = SHOP) => [
+    { id: `github.com/${repository}#398`, name: 'Pull request 398', atOnce }
   ]
   const YOUNG = ago(HOUR)
   const OLD = ago(3 * DAY)
@@ -167,6 +168,16 @@ describe('which pull requests take care of an issue', () => {
       () =>
         closers({ by: { login: ATHOME.login }, createdAt: YOUNG }, { accounts: [SAMS_ACCOUNT.id] }),
       itIs(false)
+    ],
+    [
+      'my own on a repository that is left out never comes in, so it does not count as waiting',
+      () =>
+        closers(
+          { by: SAM, createdAt: YOUNG },
+          { repositories: 'only-listed', listedRepositories: [SHOP] },
+          'acme/till'
+        ),
+      itIs(false, 'acme/till')
     ]
   ])('%s', async (_what, ask, expected) => {
     expect(await ask()).toEqual(expected)

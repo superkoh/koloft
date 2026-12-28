@@ -19,11 +19,11 @@ import {
   type StillWaits
 } from './queries'
 import { thingOf, wordsOf } from './thingOf'
-import { kindNow, sameLogin, whyItLeft, type Owner } from './whatComesIn'
+import { isOnAChosenRepository, kindNow, sameLogin, whyItLeft, type Owner } from './whatComesIn'
 
 export const THINGS_PER_ACCOUNT = 200
 const PER_PAGE = 100
-const PAGES_PER_SEARCH_WHEN_BOTS_FILL_THEM = 5
+const PAGES_PER_SEARCH_WHEN_LEFT_OUT_THINGS_FILL_THEM = 5
 const ITEMS_IN_ONE_ASK = 50
 
 export interface GithubFeedContext {
@@ -77,6 +77,8 @@ class Found {
 
   wanted(): Wanted[] {
     return [...this.items.values()].flatMap(({ item, kinds }) => {
+      const id = thingIdOf(item.url)
+      if (!id || !isOnAChosenRepository(id, this.settings)) return []
       const relation = {
         assigned: kinds.has('issue-assigned'),
         toReview: kinds.has('pull-to-review'),
@@ -120,7 +122,11 @@ export function githubFeed({
       kind: kind as Kind,
       search
     }))
-    for (let nth = 0; nth < PAGES_PER_SEARCH_WHEN_BOTS_FILL_THEM && pages.length; nth++) {
+    for (
+      let nth = 0;
+      nth < PAGES_PER_SEARCH_WHEN_LEFT_OUT_THINGS_FILL_THEM && pages.length;
+      nth++
+    ) {
       const data = await askPages(ctx, pages)
       const next: (SearchPage & { oldest: number })[] = []
       for (const asked of pages) {
@@ -162,11 +168,12 @@ export function githubFeed({
 
     goneBecause: async ({ gh, owner }, ids) => {
       const s = settings()
-      const asked = ids.flatMap((id) => {
-        const address = addressOf(id)
-        return address ? { id, address } : []
-      })
       const gone: Record<string, WhyItIsGone> = {}
+      const asked = ids.flatMap((id) => {
+        if (!isOnAChosenRepository(id, s)) gone[id] = LEAVES_WITHOUT_A_WORD
+        const address = addressOf(id)
+        return address && !(id in gone) ? { id, address } : []
+      })
       for (let from = 0; from < asked.length; from += ITEMS_IN_ONE_ASK) {
         const some = asked.slice(from, from + ITEMS_IN_ONE_ASK)
         const query = stillWaitsQuery(some.map(({ address }) => address))

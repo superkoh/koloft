@@ -3,10 +3,13 @@ import { isRecord, stringsIn } from '@shared/workbenchState'
 
 export const LOOKS_EVERY_MIN = [1, 5, 15, 60] as const
 export const MY_PULLS_AFTER_HOURS = [0, 24, 72] as const
+export const WHICH_REPOSITORIES = ['all', 'only-listed', 'all-but-listed'] as const
 
 export interface GithubInboxSettings {
   accounts: string[]
   everyMin: (typeof LOOKS_EVERY_MIN)[number]
+  repositories: (typeof WHICH_REPOSITORIES)[number]
+  listedRepositories: string[]
   issuesAssigned: boolean
   issuesOthersOpened: boolean
   issuesIOpened: boolean
@@ -19,6 +22,8 @@ export interface GithubInboxSettings {
 export const DEFAULT_GITHUB_INBOX: GithubInboxSettings = {
   accounts: [],
   everyMin: 5,
+  repositories: 'all',
+  listedRepositories: [],
   issuesAssigned: true,
   issuesOthersOpened: true,
   issuesIOpened: false,
@@ -39,6 +44,8 @@ function cleanGithubInbox(raw: unknown): GithubInboxSettings {
   return {
     accounts: [...new Set(stringsIn(saved.accounts))],
     everyMin: oneOf(LOOKS_EVERY_MIN, saved.everyMin, d.everyMin),
+    repositories: oneOf(WHICH_REPOSITORIES, saved.repositories, d.repositories),
+    listedRepositories: stringsIn(saved.listedRepositories),
     issuesAssigned: isOn('issuesAssigned'),
     issuesOthersOpened: isOn('issuesOthersOpened'),
     issuesIOpened: isOn('issuesIOpened'),

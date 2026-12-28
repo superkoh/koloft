@@ -2,6 +2,7 @@ import { useEffect, useState, type JSX } from 'react'
 import { isGhPlatform } from '@shared/gitAccountOps'
 import type { GitAccountView } from '@shared/types'
 import { Switch } from '@renderer/components/settings/Switch'
+import { useDraftSavedWhenLeft } from '@renderer/components/settings/useDraftSavedWhenLeft'
 import { updateSettings } from '@renderer/components/settings/useSettingsUpdate'
 import { useStore } from '@renderer/store'
 import '@renderer/accounts.css'
@@ -20,6 +21,17 @@ const ISSUES_AND_OTHERS_PULLS: [OnOrOff, string, string?][] = [
   ['pullsOthersOpened', 'Pull requests others open on my repositories'],
   ['pullsToReview', 'Pull requests that ask for my review', 'By name, not through a team.']
 ]
+
+const WHICH: [GithubInboxSettings['repositories'], string][] = [
+  ['all', 'All'],
+  ['only-listed', 'Only these'],
+  ['all-but-listed', 'All except these']
+]
+
+const WHAT_THE_LIST_DOES = {
+  'only-listed': 'Nothing from any other repository comes in.',
+  'all-but-listed': 'Everything else comes in.'
+}
 
 const AFTER: [GithubInboxSettings['myPullsAfterHours'], string][] = [
   ...MY_PULLS_AFTER_HOURS.map((hours): [typeof hours, string] => [
@@ -114,6 +126,36 @@ function OneOf<T extends string | number>({
   )
 }
 
+function ListedRepositories({
+  which,
+  listed
+}: {
+  which: keyof typeof WHAT_THE_LIST_DOES
+  listed: string[]
+}): JSX.Element {
+  const { saveNow: _, ...field } = useDraftSavedWhenLeft(listed.join('\n'), (draft) => {
+    const listedRepositories = draft
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+    save({ listedRepositories })
+    return listedRepositories.join('\n')
+  })
+  const label = WHICH.find(([option]) => option === which)![1]
+  return (
+    <div className="set-row stack">
+      <div className="set-lab">
+        <b>{label}</b>
+        <small>
+          One per line, as owner/name. {WHAT_THE_LIST_DOES[which]} For your company server, put its
+          address first: git.acme.com/owner/name.
+        </small>
+      </div>
+      <textarea className="set-input" aria-label={label} rows={4} spellCheck={false} {...field} />
+    </div>
+  )
+}
+
 export function GithubInboxSettingsBlock(): JSX.Element {
   const inbox = useStore((s) => s.settings.githubInbox)
   const accounts = useGithubAccountsOnThisMac()
@@ -149,6 +191,17 @@ export function GithubInboxSettingsBlock(): JSX.Element {
           onPick={(everyMin) => save({ everyMin })}
         />
       </Row>
+      <Row label="Repositories" hint="For every account above.">
+        <OneOf
+          label="Repositories"
+          options={WHICH}
+          value={inbox.repositories}
+          onPick={(repositories) => save({ repositories })}
+        />
+      </Row>
+      {inbox.repositories !== 'all' && (
+        <ListedRepositories which={inbox.repositories} listed={inbox.listedRepositories} />
+      )}
       {ISSUES_AND_OTHERS_PULLS.map(turnOnOrOff)}
       <Row label="My own pull requests" hint="When no session is on them.">
         <OneOf

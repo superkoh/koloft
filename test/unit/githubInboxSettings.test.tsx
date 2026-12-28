@@ -92,6 +92,8 @@ describe('GitHub in Settings ▸ Inbox', () => {
     })
     expect(picked('Check for news every')).toBe('5 min')
     expect(picked('My own pull requests')).toBe('After 24 h')
+    expect(picked('Repositories')).toBe('All')
+    expect(screen.queryByRole('textbox')).toBeNull()
     expect(
       screen.getByText(/signed in only on a remote machine.*Sign in to it on\s+this Mac/)
     ).toBeTruthy()
@@ -150,6 +152,33 @@ describe('GitHub in Settings ▸ Inbox', () => {
     expect(saved).toEqual([{ ...DEFAULT_GITHUB_INBOX, ...change }])
   })
 
+  it('Repositories: Only these and All except these share one list, typed one per line in a box with the name of the choice, and saved when the box is left, not while typing', () => {
+    const pick = (choice: string): void =>
+      void fireEvent.click(within(choices('Repositories')).getByText(choice))
+    const box = (name: string): HTMLTextAreaElement => screen.getByRole('textbox', { name })
+    const onlyThese = { ...DEFAULT_GITHUB_INBOX, repositories: 'only-listed' }
+    const listedRepositories = ['acme/shop', `${COMPANY_SERVER}/acme/till`]
+
+    pick('Only these')
+    expect(saved).toEqual([onlyThese])
+    act(() => box('Only these').focus())
+    fireEvent.change(box('Only these'), {
+      target: { value: ` acme/shop \n\n${COMPANY_SERVER}/acme/till\n` }
+    })
+    expect(saved).toHaveLength(1)
+    act(() => box('Only these').blur())
+    expect(saved.slice(1)).toEqual([{ ...onlyThese, listedRepositories }])
+
+    pick('All except these')
+    expect(box('All except these').value).toBe(listedRepositories.join('\n'))
+    pick('All')
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(saved.slice(2)).toEqual([
+      { ...DEFAULT_GITHUB_INBOX, listedRepositories, repositories: 'all-but-listed' },
+      { ...DEFAULT_GITHUB_INBOX, listedRepositories }
+    ])
+  })
+
   it('an account signed in while the page is open shows up, off', () => {
     act(() => tellAccounts([...ACCOUNTS, signedIn('sam-home', 'github.com')]))
     expect(switches()).toMatchObject({ 'sam-home': false })
@@ -168,6 +197,8 @@ describe('what was saved about GitHub in the Inbox', () => {
       read({
         accounts: ['github.com/sam-work', 7, null, 'github.com/sam-work'],
         everyMin: 2,
+        repositories: 'some',
+        listedRepositories: ['acme/shop', 7, null],
         issuesAssigned: 'no',
         issuesIOpened: true,
         myPullsAfterHours: 'soon',
@@ -176,9 +207,15 @@ describe('what was saved about GitHub in the Inbox', () => {
     ).toEqual({
       ...DEFAULT_GITHUB_INBOX,
       accounts: ['github.com/sam-work'],
+      listedRepositories: ['acme/shop'],
       issuesIOpened: true
     })
-    const chosen = { ...DEFAULT_GITHUB_INBOX, everyMin: 60, myPullsAfterHours: 'never' }
+    const chosen = {
+      ...DEFAULT_GITHUB_INBOX,
+      everyMin: 60,
+      repositories: 'only-listed',
+      myPullsAfterHours: 'never'
+    }
     expect(read(chosen)).toEqual(chosen)
   })
 })
