@@ -30,7 +30,7 @@ import {
   type GuestPage
 } from '@core/connector'
 import type { OwnerWaits } from '@core/ownerWaits'
-import type { BackendId } from '@shared/types'
+import { START_CALLED_OFF, type BackendId } from '@shared/types'
 import type { ConnectorAccountStore } from './connectorAccountStore'
 import type { ConnectorRegistry } from './connectorRegistry'
 import type { ConnectorSecretStore } from './connectorSecretStore'
@@ -54,6 +54,7 @@ export interface ConnectorSetupHostDeps {
   onPasteAsksChanged(asks: ConnectorPasteAskView[]): void
   owner: OwnerWaits
   pickBackend(): Promise<PickSetupBackendResult>
+  mayStart(backend: BackendId): Promise<boolean>
   showTab(tabId: string): void
   allocateTabId(): string
   launchSetupTab(input: {
@@ -233,6 +234,9 @@ export class ConnectorSetupHost {
         error: picked.code === 'no-ai-account' ? NO_AI_ACCOUNT_SETUP_MESSAGE : picked.error
       }
     }
+
+    if (!(await this.deps.mayStart(picked.backend)))
+      return { ok: false, code: 'called-off', error: START_CALLED_OFF }
 
     const title = connectorPasteModalTitle(def.name, input.mode, targetAccount?.label)
     const firstPrompt = buildConnectorSetupPrompt(def, input.mode, targetAccount)

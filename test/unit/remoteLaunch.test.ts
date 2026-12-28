@@ -847,6 +847,8 @@ function box(
     `${BROWSER_RELAY_JS}${NODE_ENDS_WITH_THIS_TEST}\n`
   )
   fs.mkdirSync(path.join(m, 'bin'))
+  fs.mkdirSync(path.join(m, 'agent-plugin'))
+  fs.writeFileSync(path.join(m, 'agent-plugin', 'koloft-prompt.md'), 'KOLOFT PROMPT\n')
   fs.writeFileSync(path.join(m, 'bin', 'claude'), MACHINE_CLAUDE, { mode: 0o755 })
   fs.writeFileSync(
     path.join(m, 'ensure.sh'),
@@ -1467,23 +1469,63 @@ describe('U-TAB-*: the tab script on the machine', () => {
     })
   })
 
-  it("with agent tools on, claude gets Koloft's skill and Koloft's prompt from the machine package next to the koloft-docs skill it always gets, and finds the machine's playwright-cli, then its koloft, first on its PATH, told which tab it runs in", () => {
+  it("with agent tools on, claude gets Koloft's skill from the machine package next to the koloft-docs skill it always gets, and finds the machine's playwright-cli, then its koloft, first on its PATH, told which tab it runs in", () => {
     const b = box(spec({ agentPlugin: true }))
     expect(b.run().status).toBe(0)
     const m = `${b.home}/.koloft/m-0000000000000000`
-    expect(b.argv().slice(0, 8)).toEqual([
+    expect(b.argv().slice(0, 6)).toEqual([
       '--settings',
       `${b.home}/.koloft/tabs/T.json`,
       '--plugin-dir',
       `${m}/docs-plugin/`,
       '--plugin-dir',
-      `${m}/agent-plugin/`,
-      '--append-system-prompt-file',
-      `${m}/agent-plugin/koloft-prompt.md`
+      `${m}/agent-plugin/`
     ])
     expect(b.env().PATH.split(':').slice(0, 2)).toEqual([`${m}/browser-bin/`, `${m}/bin/`])
     expect(b.env().KOLOFT_TAB_ID).toBe('T')
   })
+
+  // CC§5 CC§13
+  it.each([
+    { what: 'Koloft’s prompt alone', agentPlugin: true, owner: false },
+    { what: 'the owner’s text alone', agentPlugin: false, owner: true },
+    { what: 'Koloft’s prompt and then the owner’s text', agentPlugin: true, owner: true }
+  ])(
+    'hands claude on the machine $what as one inline appended prompt, exactly as written, never as a prompt file, with which Claude Code refuses /fork',
+    ({ agentPlugin, owner }) => {
+      const told = `line 'one' "two" \`three\` $HOME $(whoami) \\ %s !! 中文 😀\n\n- a list`
+      const [koloftSays, ownerSays] = [`KOLOFT\n${told}`, `OWNER\n${told}`]
+      const b = box(
+        spec({
+          program: claudeTabProgram(
+            { tabId: 'T', tmuxName: 'k-sess1', cwd: '/tmp' },
+            {
+              settings: { hooks: {} },
+              agentPlugin,
+              ownerText: owner ? ownerSays : undefined,
+              claudeArgs: ['--session-id', 'sess1']
+            }
+          )
+        })
+      )
+      const plugin = path.join(b.home, '.koloft', 'm-0000000000000000', 'agent-plugin')
+      fs.writeFileSync(path.join(plugin, 'koloft-prompt.md'), `${koloftSays}\n`)
+      const got = path.join(b.logs, 'args-whole')
+      fs.writeFileSync(
+        path.join(b.home, '.local', 'bin', 'claude'),
+        `#!/bin/sh\n[ "$1" = --version ] || printf '%s\\0' "$@" > ${JSON.stringify(got)}\n`,
+        { mode: 0o755 }
+      )
+
+      expect(b.run().status).toBe(0)
+
+      const args = fs.readFileSync(got, 'utf8').split('\0')
+      expect(args).not.toContain('--append-system-prompt-file')
+      expect(args.filter((_, i) => args[i - 1] === '--append-system-prompt')).toEqual([
+        [...(agentPlugin ? [koloftSays] : []), ...(owner ? [ownerSays] : [])].join('\n\n')
+      ])
+    }
+  )
 
   // ADR-0064
   it('with browser control on, claude gets in its environment an address on the machine for a Playwright MCP server it starts, whose key is on no command line and in no file there, and a folder outside the project for what that server saves; with it off, claude gets no address', () => {
@@ -1804,7 +1846,9 @@ ${meanwhile}
       const b = box(claudeTabWithOwnerText())
       claudeKeepingItsOwnerText(b, hangsUp ? 'kill -HUP $PPID\nsleep 1' : '')
       b.run()
-      expect(fs.readFileSync(path.join(b.logs, 'owner'), 'utf8')).toBe('OWNER WORDS')
+      expect(fs.readFileSync(path.join(b.logs, 'owner'), 'utf8')).toBe(
+        'KOLOFT PROMPT\n\nOWNER WORDS'
+      )
       const whileRunning = fs.readFileSync(path.join(b.logs, 'while-running'), 'utf8').split('\n')
       expect(whileRunning).toContain('T.json')
       expect(whileRunning.filter((n) => /prompt|owner/.test(n))).toEqual([])
@@ -1847,7 +1891,7 @@ ${meanwhile}
     const tabs = JSON.stringify(path.join(b.home, '.koloft', 'tabs'))
     claudeKeepingItsOwnerText(b, `printf 'NEW WORDS' > ${tabs}/T.owner.md`)
     b.run()
-    expect(fs.readFileSync(path.join(b.logs, 'owner'), 'utf8')).toBe('OWNER WORDS')
+    expect(fs.readFileSync(path.join(b.logs, 'owner'), 'utf8')).toBe('KOLOFT PROMPT\n\nOWNER WORDS')
     expect(fs.readFileSync(path.join(b.tabs, 'T.owner.md'), 'utf8')).toBe('NEW WORDS')
   })
 

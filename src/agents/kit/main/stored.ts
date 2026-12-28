@@ -1,4 +1,5 @@
 import type { ResumePlan } from '@shared/types'
+import { NOT_IN_THE_BACKGROUND } from '@shared/backgroundItem'
 import { hostOf, isRemoteKey } from '@shared/remoteKey'
 import { runsItsProgramOnThisMac } from '@shared/sessionBackend'
 import type { SessionBackend } from '@core/agent/sessionBackends'
@@ -120,6 +121,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     permissionClass: (tabId) => (sessions.launchedBypassingChecks(tabId) ? 'bypass' : 'prompting'),
     ownerWordsItQuotes: () => null,
     accountItPicked: (tabId) => sessions.accountPickedFor(tabId),
+    stopInBackground: async () => NOT_IN_THE_BACKGROUND,
     ...own
   }
 }

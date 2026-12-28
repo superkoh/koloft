@@ -29,13 +29,14 @@ const LOOKS_FOR_REST_AT_MOST_EVERY_MS = 60_000
 const ONLY_SETS_THE_WINDOW_TITLE = /^(?:\x1b\][012];[^\x07\x1b]*(?:\x07|\x1b\\))+$/
 
 interface NodePtysOwnWriteQueue {
-  _writeStream?: { _writeQueue: unknown[] }
+  _writeStream?: { _writeQueue: unknown[]; _processWriteQueue(): void }
 }
 
 // PLATFORM§29
-function forgetWhatIsStillToBeWritten(proc: pty.IPty): void {
-  const queue = (proc as unknown as NodePtysOwnWriteQueue)._writeStream?._writeQueue
-  if (queue) queue.length = 0
+function onceTheWriteOnItsWayIsBackInsteadOfTheNext(proc: pty.IPty, then: () => void): void {
+  const stream = (proc as unknown as NodePtysOwnWriteQueue)._writeStream
+  if (stream?._writeQueue.length) stream._processWriteQueue = then
+  else then()
 }
 
 interface Served {
@@ -168,10 +169,11 @@ export function serveTerminals(
 
   const hangUp = (t: Served): void => {
     const { proc } = t
-    forgetWhatIsStillToBeWritten(proc)
-    try {
-      proc.kill()
-    } catch {}
+    onceTheWriteOnItsWayIsBackInsteadOfTheNext(proc, () => {
+      try {
+        proc.kill()
+      } catch {}
+    })
     setTimeout(() => {
       if (t.ended) return
       try {

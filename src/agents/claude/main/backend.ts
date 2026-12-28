@@ -135,12 +135,15 @@ import {
   type ClaudeOnMachineDeps
 } from './claudeLaunch'
 import { publicClaudeSession } from './publicClaudeSession'
+import type { ClaudeSessionInfo } from './claudeSessionInfo'
 import type { ClaudeForATab, ClaudeProgram } from './claudeProgram'
 import {
   heldByOneClaudeOnMachineSince,
   heldByOneClaudeSince,
   onceOneClaudeHoldsIt,
   OLD_CLAUDE_GOES_WITHIN_MS,
+  backgroundJobHolding,
+  backgroundJobOnMachine,
   claudePeerNames,
   claudePidsHolding,
   claudeShowsAPanelInTab,
@@ -206,7 +209,9 @@ import {
 } from '../../../main/resumePlan'
 import type { GitOut } from '@core/worktree'
 import { STOP_DEADLINE_MS, STOP_TOOL_SHELL, stopToolShellHere, whyNotStopped } from './stopShell'
-import { COMMAND_ALREADY_ENDED } from '@shared/backgroundItem'
+import { BackgroundCopies } from './backgroundCopies'
+import { COULD_NOT_STOP_IT, stopJobHere, stopJobOnMachine } from './backgroundJobs'
+import { COMMAND_ALREADY_ENDED, NOT_IN_THE_BACKGROUND } from '@shared/backgroundItem'
 import {
   holdingTheFolder,
   preparedKeyOf,
@@ -263,6 +268,7 @@ export interface ClaudeBackendDeps {
   showsDialogsClosing(tabId: string): boolean
   screenLines(tabId: string): Promise<string[] | undefined>
   notice(text: string): void
+  rowsChanged(): void
 }
 
 // CC§17
@@ -493,6 +499,33 @@ export class ClaudeBackend implements SessionBackend {
   private readonly neverRead: NeverReadMessages
 
   private asks: ClaudeAsks
+  private readonly boundThisRun = new Set<string>()
+  private readonly jobJoinedBy = new Map<string, string>()
+  readonly copies = new BackgroundCopies({
+    mayShow: (sessionId, parentId) =>
+      [sessionId, parentId].some(
+        (id) => this.boundThisRun.has(id) || !!this.d.store()?.isMember(id)
+      ),
+    joined: (jobId) => [...this.jobJoinedBy.values()].includes(jobId),
+    adopt: (sessionIds) => this.adopt(sessionIds),
+    tabOf: (sessionId) => this.aliveTabFor(sessionId),
+    titleOf: (sessionId) => this.d.store()?.findRow(sessionId)?.title,
+    tell: (tabId, event) => this.emit(tabId, event),
+    worksIn: (tabId) => this.d.tracker.setStatus(tabId, 'working'),
+    restsIn: (tabId, as) => {
+      if (this.d.tracker.infoOf(tabId)?.status === 'working') this.d.tracker.setStatus(tabId, as)
+    },
+    startedOver: (tabId, sessionId) => {
+      this.handleHookRegistration({
+        tabId,
+        event: 'start',
+        source: MOVED_CONVERSATION_SOURCE,
+        sessionId
+      })
+      this.renameMachineTmuxAfterMove(tabId, sessionId)
+    },
+    changed: () => this.d.rowsChanged()
+  })
 
   constructor(private d: ClaudeBackendDeps) {
     this.neverRead = new NeverReadMessages({
@@ -696,7 +729,17 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   list(): BackendSessionInfo[] {
-    return this.d.tracker.list().map(publicClaudeSession)
+    return this.d.tracker
+      .list()
+      .map((s) =>
+        publicClaudeSession(
+          this.inBackground(s) ? { ...s, runsOnWithoutKoloft: true, runsOnWithNoTab: true } : s
+        )
+      )
+  }
+
+  private inBackground(s: ClaudeSessionInfo): boolean {
+    return !!s.sessionId && !!this.copies.running(s.sessionId)
   }
 
   runningBindings(): Map<string, string> {
@@ -728,11 +771,12 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   whereNow(): WhereNow {
-    return this.d.store()?.whereNow() ?? (() => ({}))
+    const where = this.d.store()?.whereNow()
+    return (row) => ({ ...where?.(row), ...this.copies.rowOf(row.id) })
   }
 
   liveKey(): string {
-    return this.d.store()?.liveKey() ?? ''
+    return `${this.d.store()?.liveKey() ?? ''}${this.copies.key()}`
   }
 
   worktreeExitWatch(tabId: string, hostOfTab: () => HostId): WorktreeExitWatch {
@@ -923,6 +967,10 @@ export class ClaudeBackend implements SessionBackend {
       const bound = s.sessionId ? this.d.store()?.findRow(s.sessionId)?.worktreeState : undefined
       if (bound && path.resolve(bound.worktreePath) === target) return occupantName(s)
     }
+    const inBackground = this.copies.oneThatWorksIn(
+      (cwd, host) => !host && path.resolve(worktreeFolderAround(cwd) ?? cwd) === target
+    )
+    if (inBackground) return inBackground
     return this.startingIn.size ? this.startingOccupantOf(realThroughItsParent(target)) : null
   }
 
@@ -1088,6 +1136,11 @@ export class ClaudeBackend implements SessionBackend {
 
   // ADR-0028
   permissionClass(tabId: string): ModeClass {
+    // CC§5
+    if (this.jobJoinedBy.has(tabId))
+      return this.d.tracker.lastPromptsPermissionModeOf(tabId) === 'bypassPermissions'
+        ? 'bypass'
+        : 'prompting'
     const injected = this.pickedSkipFlag.has(tabId) && !!this.d.tracker.infoOf(tabId)?.account
     return injected || this.launchedBypassing.has(tabId) ? 'bypass' : 'prompting'
   }
@@ -1233,6 +1286,7 @@ export class ClaudeBackend implements SessionBackend {
     this.noLongerStarting(tabId)
     this.pickedSkipFlag.delete(tabId)
     this.launchedBypassing.delete(tabId)
+    this.jobJoinedBy.delete(tabId)
     this.tabsWhoseHookMayAnswerAMove.delete(tabId)
     this.takesMessagesOfAnyClass.delete(tabId)
     this.commandsNotTakenYet.delete(tabId)
@@ -1893,7 +1947,10 @@ export class ClaudeBackend implements SessionBackend {
         store?.dropOwnership(prevId, `replaced by ${nextId} (${obj.source})`)
       }
     }
-    if (nextId) store?.onSessionBound(nextId)
+    if (nextId) {
+      this.boundThisRun.add(nextId)
+      store?.onSessionBound(nextId)
+    }
     if (nextId && obj.source === 'resume') this.waited.handOverIn(obj.tabId, nextId)
     if (nextId) void this.neverRead.tell(nextId)
     if (nextId)
@@ -2075,8 +2132,48 @@ export class ClaudeBackend implements SessionBackend {
 
   async resumePlan(key: string): Promise<ResumePlan> {
     if (await this.runningElsewhere(key)) return { action: 'unavailable', reason: 'running' }
+    const row = this.d.store()?.findRow(key)
     const home = this.homeOf(key)
+    const joins = home ? this.copies.jobHolding(key) : await backgroundJobHolding(key)
+    const folderIsGone = !home && !!row && !fs.existsSync(row.cwd)
+    if (row && joins)
+      return {
+        action: 'direct',
+        cwd: (folderIsGone && this.d.store()?.workspaceOf(key)) || row.cwd
+      }
     return home ? this.machineResumePlan(this.d.hosts.of(home), key) : this.localWorktreePlan(key)
+  }
+
+  // CC§5
+  private async backgroundJobOf(sessionId: string): Promise<string | undefined> {
+    const home = this.homeOf(sessionId)
+    const machine = home ? this.d.hosts.machineOf(home) : undefined
+    if (!machine) return backgroundJobHolding(sessionId)
+    await machine.ready()
+    await machine.reachOrThrow()
+    const listed = await machine.sh(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [], {
+      timeoutMs: A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS
+    })
+    return listed.code === 0
+      ? backgroundJobOnMachine(listed.stdout.toString('utf8'), sessionId)
+      : this.copies.jobHolding(sessionId)
+  }
+
+  // CC§5
+  async stopInBackground(sessionId: string): Promise<string | null> {
+    const home = this.homeOf(sessionId)
+    const machine = home ? this.d.hosts.machineOf(home) : undefined
+    const jobId = await this.backgroundJobOf(sessionId)
+    if (!jobId) return NOT_IN_THE_BACKGROUND
+    const stopped = machine
+      ? await stopJobOnMachine(machine, jobId)
+      : await stopJobHere(path.join(this.d.pty.shimDir ?? '', 'claude'), jobId, {
+          ...process.env,
+          ...(await this.d.program.envForAOneShot())
+        })
+    if (!stopped) return COULD_NOT_STOP_IT
+    this.copies.stopped(jobId)
+    return null
   }
 
   private localWorktreePlan(sessionId: string): Promise<ResumePlan> {
@@ -2119,7 +2216,10 @@ export class ClaudeBackend implements SessionBackend {
       const bound = s.sessionId ? this.d.store()?.findRow(s.sessionId)?.worktreeState : undefined
       if (bound && onMachine(bound.worktreePath) === dir) return occupantName(s)
     }
-    return this.startingOccupantOf(dir)
+    const inBackground = this.copies.oneThatWorksIn(
+      (cwd, host) => !!host && formatRemoteKey(host, worktreeFolderAround(cwd) ?? cwd) === dir
+    )
+    return inBackground ?? this.startingOccupantOf(dir)
   }
 
   private homeOf(sessionId?: string): string | undefined {
@@ -2152,8 +2252,16 @@ export class ClaudeBackend implements SessionBackend {
     const ws = spec.resumeSessionId ? store?.workspaceOf(spec.resumeSessionId) : undefined
     const keptPick = this.d.keptPickOf(spec.resumeSessionId)
     const effort = spec.effort ?? keptPick?.effort
+    const resumes = spec.resumeSessionId
+    const joinsItsTmux =
+      onMachine &&
+      resumes &&
+      !this.goneFromTheMachine(onMachine.name, resumes) &&
+      !this.copies.jobHolding(resumes)
+    const attachesTo = resumes && !joinsItsTmux ? await this.backgroundJobOf(resumes) : undefined
     const launch: ClaudeLaunch = {
       ...spec,
+      attachesTo,
       effort,
       fallbackCwd: ws && this.d.hosts.machineOf(ws) === onMachine ? ws : undefined,
       workspaceParts: await this.d.workspaceInstructions?.(ws ?? spec.root)
@@ -2194,12 +2302,13 @@ export class ClaudeBackend implements SessionBackend {
       shell: plan.shell,
       extraEnv: plan.extraEnv,
       envSetForThisTab: plan.envSetForThisTab,
-      outlivesKoloft: machine
-        ? undefined
-        : (tabId) => ({
-            restsWhen: restsWhen(statusLogOf(this.hookRegDir, tabId)),
-            agentFacts: this.factsOf(tabId)
-          })
+      outlivesKoloft:
+        machine || attachesTo
+          ? undefined
+          : (tabId) => ({
+              restsWhen: restsWhen(statusLogOf(this.hookRegDir, tabId)),
+              agentFacts: this.factsOf(tabId)
+            })
     })
     const ownPick = machine?.attachTo ? keptPick : ownPickOf(spec.model ?? keptPick?.model, effort)
     tracker.setOwnPick(handle.id, ownPick ?? {})
@@ -2210,6 +2319,7 @@ export class ClaudeBackend implements SessionBackend {
     if (isAJobThatMayEditFiles(spec) || mayAttachToAJob)
       this.tabsWhoseHookMayAnswerAMove.add(handle.id)
     if (plan.conductor) this.takesMessagesOfAnyClass.add(handle.id)
+    if (attachesTo) this.jobJoinedBy.set(handle.id, attachesTo)
     if (machine) {
       this.forgetHookReports(machine.hookMirror, handle.id)
       tracker.track(handle.id, machine.cwd, machine.tracking)
@@ -2220,9 +2330,7 @@ export class ClaudeBackend implements SessionBackend {
         else this.mirrorsAwaitingTheirFirstPull.add(machine.hookMirror)
         const ranOn = tracker.ranOnOf(machine.attachTo)
         if (ranOn?.kind) tracker.setPickedAccount(handle.id, ranOn.name, ranOn.kind)
-        tracker.bindSession(handle.id, '', machine.attachTo, machine.cwd)
-        store?.onSessionBound(machine.attachTo)
-        this.emit(handle.id, { type: 'bound', key: machine.attachTo })
+        this.bindAtOnce(handle.id, machine.attachTo, machine.cwd)
       } else if (!spec.resumeSessionId) {
         store?.launchStarted(
           handle.id,
@@ -2233,6 +2341,15 @@ export class ClaudeBackend implements SessionBackend {
         )
       }
       this.d.machines.pokeNow(machine.tracking.host)
+    } else if (attachesTo && spec.resumeSessionId) {
+      tracker.track(handle.id, plan.cwd)
+      this.bindAtOnce(
+        handle.id,
+        spec.resumeSessionId,
+        plan.cwd,
+        this.storedTranscript(spec.resumeSessionId) ?? undefined
+      )
+      void this.copies.lookHere()
     } else if (!spec.resumeSessionId || !store?.isMember(spec.resumeSessionId)) {
       this.launchedIn.set(handle.id, { cwd: plan.cwd, worktree: spec.worktree })
       store?.launchStarted(handle.id, plan.cwd, spec.worktree)
@@ -2242,6 +2359,12 @@ export class ClaudeBackend implements SessionBackend {
     if (workspace) this.launchedInWorkspace.set(handle.id, workspace)
     else this.launchedInWorkspace.delete(handle.id)
     return { ok: true, id: handle.id, cwd: plan.cwd }
+  }
+
+  private bindAtOnce(tabId: string, sessionId: string, cwd: string, transcript = ''): void {
+    this.d.tracker.bindSession(tabId, transcript, sessionId, cwd)
+    this.d.store()?.onSessionBound(sessionId)
+    this.emit(tabId, { type: 'bound', key: sessionId })
   }
 
   private forgetHookReports(dir: string, tabId: string): void {

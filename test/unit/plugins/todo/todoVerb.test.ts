@@ -282,6 +282,21 @@ describe('koloft todo', () => {
   })
 
   // CODEX§21
+  it('sorts a session that runs in the background with no tab by what it does there: one at work is left out, one that asks is asking the owner, one at rest finished its turn', async () => {
+    const works = row('works', { inBackground: { status: 'working' } })
+    const asks = row('asks', { inBackground: { status: 'approval', asks: 'Bash: npm test' } })
+    const rests = row('rests', { inBackground: { status: 'waiting' } })
+    const { run } = harness({
+      sidebar: sidebarOf([[SHOP, [works, asks, rests]]]),
+      sessions: []
+    })
+    const sessions = section((await run([])).text, 'SESSIONS')
+    expect(sessions).toContain('Asking the owner a question:\n- "asks title"')
+    expect(sessions).toContain('Open, finished its turn:\n- "rests title"')
+    expect(sessions).not.toContain('works title')
+    expect(sessions).not.toContain('Closed')
+  })
+
   it('leaves out a conversation that works on in a tab showing another one, and lists one that asks there as asking the owner', async () => {
     const shown = row('shown', { running: true, backendId: 'codex' })
     const works = row('works', { backendId: 'codex' })

@@ -20,6 +20,8 @@ function freshSessionEnv() {
   for (const key of Object.keys(env)) {
     if (key.startsWith('CLAUDE_CODE_') || PARENT_SESSION_VARS.includes(key)) delete env[key]
   }
+  // CC§20
+  env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1'
   return env
 }
 

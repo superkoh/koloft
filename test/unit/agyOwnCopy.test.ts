@@ -38,6 +38,12 @@ import { start as startAgy } from '../../src/agents/agy/main/start'
 import { AgentProgram } from '../../src/agents/kit/main/agentProgram'
 import { A_QUIT_ENDS_EVERYTHING, type SessionBackend } from '../../src/core/agent/sessionBackends'
 import { SessionRuntime } from '../../src/core/agent/sessionRuntime'
+import {
+  keychainRead,
+  keychainWrite,
+  removeAccountMeta,
+  upsertAccountMeta
+} from '../../src/main/accounts'
 import { keepSkillsIn } from '../../src/main/agentPlugin'
 import type { KoloftForAgents, KoloftSessions, StartedAgent } from '../../src/main/agentServices'
 import { signInThroughATabThatCanAskFirst } from '../../src/main/host/sshHost'
@@ -85,6 +91,9 @@ let terminals: ReturnType<typeof recordingPty>
 let behindTheTabs: Promise<void>[]
 let said: string[]
 let signInLines: string[]
+let envOfTheSignInTab: Record<string, string> | undefined
+let rowsPutBackByASignIn: string[]
+let usageViews: KoloftForAgents['homeAccounts']['usageViews']
 let sentToTheMachine: string[]
 let assist: { role: string } | undefined
 
@@ -130,6 +139,8 @@ if [ -n "$log" ]; then
   exit 0
 fi
 echo "$0" >> "$home/ran"
+echo "$*" > "$home/words-of-the-last"
+env > "$home/env-of-the-last"
 echo "\${AGY_CLI_DISABLE_AUTO_UPDATE:-may update itself}" >> "$home/switch-of-the-last"
 agy --version > "$home/agy-typed-inside" 2>&1
 exit 0
@@ -170,15 +181,15 @@ const account = (): AccountView => ({
 })
 
 function homeAccounts(): KoloftForAgents['homeAccounts'] {
-  const usageViews = new Map()
   const viewKey = (name: string): string => name
   const { signInToHome } = terminalSignInsOf({
     usageViews,
     viewKey,
     forgetAccount: () => {},
-    noteHomeAccount: () => {},
-    homeShellTab: (launchCommand) => {
+    noteHomeAccount: (name) => void rowsPutBackByASignIn.push(name),
+    homeShellTab: (launchCommand, envSetForThisTab) => {
       signInLines.push(launchCommand)
+      envOfTheSignInTab = envSetForThisTab
       return { tabId: 'sign-in', cwd: world.home }
     },
     installCommand: () => 'exit 1',
@@ -271,8 +282,8 @@ function koloftStarts(): void {
     testedVersions: list,
     isTurnedOn: () => true,
     homeAccounts: homeAccounts(),
-    keychainRead: async () => null,
-    keychainWrite: async () => true,
+    keychainRead,
+    keychainWrite,
     isGitCheckout: async () => false,
     keptPickOf: () => undefined,
     listedModels: async () => undefined,
@@ -337,6 +348,9 @@ beforeEach(() => {
   said = []
   assist = undefined
   signInLines = []
+  envOfTheSignInTab = undefined
+  rowsPutBackByASignIn = []
+  usageViews = new Map()
   sentToTheMachine = []
   for (const tool of ['playwright-cli', 'gh']) writeIn(inHome(`tools/${tool}`), '')
   writeInstaller(
@@ -489,13 +503,85 @@ describe('once the list names a version', () => {
   })
 })
 
+const runTheSignInTab = (typedAtThePromptItLeaves = ''): Promise<unknown> =>
+  promisify(execFile)('/bin/zsh', ['-c', `${signInLines.at(-1)}\n${typedAtThePromptItLeaves}`], {
+    env: { HOME: world.home, PATH: '/usr/bin:/bin', ...envOfTheSignInTab }
+  })
+
+// AGY§5 AGY§6
+describe('an account that runs on a pasted Gemini key, and its sign-in tab', () => {
+  const OLD_KEY = 'AIza-made-up-old-key'
+  const NEW_KEY = 'AIza-made-up-new-key'
+  beforeEach(() => upsertAccountMeta(account()))
+  afterEach(() => removeAccountMeta(ACCOUNT, 'agy-home'))
+
+  const theProfileExportsAKeyOfItsOwn = (): void =>
+    writeIn(inHome('.zshenv'), 'export GEMINI_API_KEY=AIza-from-the-profile\n')
+  const theInstallerPutsAgyInPlace = (): void =>
+    writeProgram(
+      inHome('installer'),
+      `#!/bin/sh\nmkdir -p "$HOME/.local/bin"\ncp "${inHome('agy-of-any-version')}" "$HOME/.local/bin/$1"\nchmod 755 "$HOME/.local/bin/$1"\n`
+    )
+
+  it.each([
+    { which: 'the agy on this Mac', given: () => thePersonHas(OLDER), runs: personsAgy },
+    {
+      which: 'the agy it installs first',
+      given: theInstallerPutsAgyInPlace,
+      runs: () => inHome('.local/bin/agy')
+    }
+  ])(
+    'hands the key saved last to $which without typing it or giving it as a word of a command, and it wins over a key the person’s own profile exports',
+    async ({ given, runs }) => {
+      given()
+      theProfileExportsAKeyOfItsOwn()
+      for (const key of [OLD_KEY, NEW_KEY])
+        await agy.main.accounts.addSecret('agy-home', ACCOUNT, key, {})
+      expect(await agy.main.accounts.signIn('agy-home', ACCOUNT, true)).toMatchObject({ ok: true })
+      expect(await whatRan(runTheSignInTab)).toBe(runs())
+      expect(signInLines.join('\n')).not.toMatch(/AIza/)
+      expect(linesOf('words-of-the-last')).toEqual([
+        `--gemini_dir=${agyHomeOf(world.userData, ACCOUNT)}`
+      ])
+      expect(linesOf('env-of-the-last').filter((line) => line.includes('AIza'))).toEqual([
+        `GEMINI_API_KEY=${NEW_KEY}`
+      ])
+    }
+  )
+
+  it('hands the key neither to the installer it runs first nor, once that install failed, to the prompt it leaves', async () => {
+    writeProgram(inHome('installer'), '#!/bin/sh\nenv > "$HOME/env-of-the-installer"\nexit 1\n')
+    await agy.main.accounts.addSecret('agy-home', ACCOUNT, NEW_KEY, {})
+    expect(await agy.main.accounts.signIn('agy-home', ACCOUNT, true)).toMatchObject({ ok: true })
+    expect(Object.values(envOfTheSignInTab!)).toEqual([NEW_KEY])
+    await runTheSignInTab('{ env; set } > "$HOME/left-at-the-prompt"')
+    for (const seen of ['env-of-the-installer', 'left-at-the-prompt']) {
+      expect(linesOf(seen)).toContain(`HOME=${world.home}`)
+      expect(linesOf(seen).filter((line) => line.includes(NEW_KEY))).toEqual([])
+    }
+  })
+
+  it('opens no tab and puts no row back when the account is deleted while the sign-in reads its key', async () => {
+    thePersonHas(OLDER)
+    await agy.main.accounts.addSecret('agy-home', ACCOUNT, NEW_KEY, {})
+    const signingIn = agy.main.accounts.signIn('agy-home', ACCOUNT, true)
+    removeAccountMeta(ACCOUNT, 'agy-home')
+    expect(await signingIn).toMatchObject({ ok: false })
+    expect(signInLines).toEqual([])
+    expect(rowsPutBackByASignIn).toEqual([])
+  })
+
+  it('is still known to run on a key once that key is gone from the Keychain or cannot be read, so its row keeps the API KEY badge and Replace key', async () => {
+    await agy.main.accounts.addSecret('agy-home', ACCOUNT, NEW_KEY, {})
+    usageViews.clear()
+    fs.writeFileSync(inHome('keychain.json'), '{}')
+    await agy.main.accounts.probeAll()
+    expect(usageViews.get(ACCOUNT)).toEqual({ apiKey: true })
+  })
+})
+
 // AGY§3 AGY§43
 describe('whether agy may update itself', () => {
-  const runInAShell = (line: string): Promise<unknown> =>
-    promisify(execFile)('/bin/zsh', ['-f', '-c', line], {
-      env: { HOME: world.home, PATH: '/usr/bin:/bin' }
-    })
-
   it.each<{ what: string; runs: () => Promise<unknown> }>([
     { what: 'a tab', runs: () => startTab('tab') },
     {
@@ -522,7 +608,7 @@ describe('whether agy may update itself', () => {
       what: 'the sign-in tab',
       runs: async () => {
         await agy.main.accounts.signIn('agy-home', 'new', false)
-        await runInAShell(signInLines.at(-1)!)
+        await runTheSignInTab()
       }
     }
   ])(

@@ -43,7 +43,7 @@ export interface WorkbenchBridge {
   }
   preview: {
     readText(path: string): Promise<string>
-    problem(path: string): Promise<PreviewProblem | null>
+    problem(view: string): Promise<PreviewProblem | null>
     openFileDialog(): Promise<string | null>
     onOpenRequest(cb: (r: OpenRequest) => void): () => void
   }

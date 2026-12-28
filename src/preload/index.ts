@@ -16,6 +16,7 @@ import type {
   UsageRead,
   MachineState,
   AccountView,
+  BackendId,
   GitAccountView,
   GitLoginProgress,
   SignInNews,
@@ -217,6 +218,7 @@ const api: KoloftApi = {
     list: () => ipcRenderer.invoke(CH.accounts.list),
     add: (name, kind, secret, endpoint) =>
       ipcRenderer.invoke(CH.accounts.add, name, kind, secret, endpoint),
+    replaceKey: (name, kind, key) => ipcRenderer.invoke(CH.accounts.replaceKey, name, kind, key),
     remove: (name, kind) => ipcRenderer.invoke(CH.accounts.remove, name, kind),
     toggle: (name, kind, enabled) => ipcRenderer.invoke(CH.accounts.toggle, name, kind, enabled),
     probe: () => ipcRenderer.invoke(CH.accounts.probe),
@@ -394,6 +396,17 @@ const api: KoloftApi = {
       ipcRenderer.on(CH.webgl.repair, handler)
       return () => ipcRenderer.removeListener(CH.webgl.repair, handler)
     }
+  },
+  skipAsks: {
+    mayStart: (agent, folder) => ipcRenderer.invoke(CH.skipAsks.mayStart, agent, folder),
+    askedAbout: () => ipcRenderer.invoke(CH.skipAsks.askedAbout),
+    onQuestion: (cb) => {
+      const handler = (_e: unknown, agent: BackendId | null): void => cb(agent)
+      ipcRenderer.on(CH.skipAsks.question, handler)
+      return () => ipcRenderer.removeListener(CH.skipAsks.question, handler)
+    },
+    answer: (answer) => ipcRenderer.send(CH.skipAsks.answer, answer),
+    callOff: () => ipcRenderer.send(CH.skipAsks.callOff)
   },
   writeAsks: {
     list: () => ipcRenderer.invoke(CH.writeAsks.list),
