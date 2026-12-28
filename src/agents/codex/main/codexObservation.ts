@@ -30,7 +30,7 @@ import { codexAnswerById, codexQuestionOf, type AnswerById } from './codexAsk'
 import { WORDS_OF_A_MODEL_AT_CAPACITY } from './codexCatalog'
 import type { TurnsLeftRunning } from './turnsLeftRunning'
 import { UnseenTurns, type AskOfThread, type UnseenTurnNews } from './unseenTurns'
-import { AsksInLine, type AskId, type WaitingAsk } from './asksInLine'
+import { AsksInLine, type AskId, type ReadableAsk, type WaitingAsk } from './asksInLine'
 
 // CODEX§45
 function saysTheModelIsAtCapacity(error: Record<string, unknown>): boolean {
@@ -365,6 +365,7 @@ export class CodexObservation {
       namesTheirPick?: boolean
     }
   >()
+  private serversReplaced = 0
   private asks = new AsksInLine()
   private theScreenReconnected: boolean
   private generation = 0
@@ -552,6 +553,7 @@ export class CodexObservation {
 
   // CODEX§34
   serverReplaced(itsTurn: TurnOfAReplacedServer): void {
+    this.serversReplaced++
     this.activities.clear()
     this.childRoots.clear()
     this.childTurns.clear()
@@ -605,10 +607,19 @@ export class CodexObservation {
     this.endABusyModelWait()
   }
 
+  // CODEX§34
+  private idOutside(requestId: AskId): AskId {
+    return this.serversReplaced ? `${this.serversReplaced}:${requestId}` : requestId
+  }
+
+  askInLine(): ReadableAsk | undefined {
+    return this.asks.named()
+  }
+
   // CODEX§49
   openAsk(): StoredAsk | undefined {
-    const ask = this.asks.named()
-    if (!ask?.named) return undefined
+    const ask = this.askInLine()
+    if (!ask) return undefined
     return this.asks.comesOnceItsHelperIsOpened(ask)
       ? { ...ask.named, itsBoxComesAfter: OPENS_A_HELPER }
       : ask.named
@@ -616,7 +627,7 @@ export class CodexObservation {
 
   // CODEX§3
   asksStill(id: string): boolean {
-    return this.asks.all().some((ask) => String(ask.id) === id)
+    return this.asks.all().some((ask) => String(this.idOutside(ask.id)) === id)
   }
 
   // CODEX§49
@@ -876,8 +887,10 @@ export class CodexObservation {
       if (method === 'thread/closed' && p.threadId === root) this.roots.delete(root)
       if (id !== undefined && method && asksTheOwner(method)) {
         this.asks.askedInAnotherConversation(id)
-        this.unseen.asked(root, String(p.threadId), storedAskOf(id, p, method))
-      } else this.unseen.receive(root, method, p)
+        this.unseen.asked(root, String(p.threadId), storedAskOf(this.idOutside(id), p, method))
+      } else if (method === 'serverRequest/resolved')
+        this.unseen.answered(root, this.idOutside(p.requestId as AskId))
+      else this.unseen.receive(root, method, p)
       return
     }
     const ownedChild = root !== undefined && p.threadId !== root
@@ -929,7 +942,7 @@ export class CodexObservation {
     if (id !== undefined && method && asksTheOwner(method)) {
       const file = typeof p.itemId === 'string' ? this.editing.get(p.itemId) : undefined
       const threadId = p.threadId as string
-      const stored = storedAskOf(id, p, method, file)
+      const stored = storedAskOf(this.idOutside(id), p, method, file)
       const named = isApproval({ method }) || 'questions' in stored ? stored : undefined
       this.asks.asked({ id, method, threadId, params: p, named })
       this.mainTurn = isApproval({ method }) ? 'approval' : 'input'
@@ -1073,7 +1086,7 @@ export class CodexObservation {
   private asksOnScreen(): AskOfThread[] {
     return this.asks.all().map(({ id, threadId, params, method, named }) => ({
       threadId,
-      ask: named ?? storedAskOf(id, params, method)
+      ask: named ?? storedAskOf(this.idOutside(id), params, method)
     }))
   }
 

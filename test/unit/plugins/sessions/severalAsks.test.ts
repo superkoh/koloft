@@ -360,7 +360,7 @@ describe('several asks of Claude Code wait at once', () => {
     ['a person at the terminal', async (t: Tab) => t.personPresses('1')]
   ] as const)
     it.each(THE_SCREEN_TELLS)(
-      `with %s, a yes to the one behind the other’s box presses nothing and is refused with the one on the screen, which is named from then on; once ${who} has answered that one, the first is named and takes its yes`,
+      `with %s, a yes to the one behind the other’s box presses nothing and is refused, to the owner with the one on the screen, to another session with only why, and the one on the screen is named from then on; once ${who} has answered that one, the first is named and takes its yes`,
       async (_what, [behind, onScreen], options) => {
         const t = claudeTab(options)
         t.hears(behind)
@@ -371,6 +371,7 @@ describe('several asks of Claude Code wait at once', () => {
         const refused = await t.answer('yes', card)
         expect(refused).toContain(BEHIND_ANOTHER_ASK)
         expect(refused).toContain(onScreen.name)
+        expect(await t.answer('yes', card, true)).toBe(BEHIND_ANOTHER_ASK)
         expect(t.keys).toEqual([])
         expect(t.asked.at(-1)!.name).toBe(onScreen.name)
         await answersTheOneOnTheScreen(t)

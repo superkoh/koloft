@@ -300,9 +300,11 @@ export class SessionAsks {
       case 'unsent-words-in-the-way':
         return { error: UNSENT_WORDS_IN_THE_WAY }
       case 'not-this-ask':
-        return { error: this.andNamesWhatWaits(tab, NO_LONGER_OPEN) }
+        return { error: byASession ? NO_LONGER_OPEN : this.andNamesWhatWaits(tab, NO_LONGER_OPEN) }
       case 'behind-another-ask':
-        return { error: this.andNamesWhatWaits(tab, BEHIND_ANOTHER_ASK) }
+        return {
+          error: byASession ? BEHIND_ANOTHER_ASK : this.andNamesWhatWaits(tab, BEHIND_ANOTHER_ASK)
+        }
       case 'only-in-the-terminal':
         return { error: ONLY_IN_THE_TERMINAL }
       case 'does-not-fit-the-questions':

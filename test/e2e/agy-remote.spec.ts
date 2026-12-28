@@ -7,7 +7,7 @@ import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
-import { koloftInSession } from './helpers/remoteTab'
+import { answerAsItsScreenSays } from './helpers/answerByCode'
 import { asksOpenAtOnceAreEachNamedAndAnswered } from './helpers/agyAsksAtOnce'
 import {
   E2E_AGY_ACCOUNT,
@@ -854,7 +854,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
   })
 
   // AGY§10 AGY§16 AGY§29
-  test('several asks a remote Antigravity session opens at once are answered one by one from another session: the row names the one in the box on the screen, whichever hook came last, and a yes runs that one alone; a second yes after one look, or a yes meant for one the owner answered in the terminal meanwhile, runs nothing and says to look again, while the next stays named; words in place of a yes reach the model as a no; a subagent’s ask is named once the main agent asks nothing; and two commands that are the same each take their own yes', async ({
+  test('several asks a remote Antigravity session opens at once are answered one by one from another session: the row names the one in the box on the screen, whichever hook came last, and a yes runs that one alone; a yes with no code, with the code of one already answered, or with the code of one the owner answered in the terminal meanwhile, runs nothing, while the next stays named and the command the refusal shows answers it; words in place of a yes reach the model as a no; a subagent’s ask is named once the main agent asks nothing; and two commands that are the same each take their own yes', async ({
     env
   }) => {
     setUp(env)
@@ -914,7 +914,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
         await page.evaluate(([t, l]) => window.api.terminal.write(t, `${l}\r`), [tabId, line])
         await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 60_000 })
         await expect(row.locator('.ws-tab-act')).toHaveText(named)
-        expect(await koloftInSession(page, helperTab, `session answer ${id} no`)).toBe('0')
+        expect(await answerAsItsScreenSays(page, helperTab, id, 'no')).toBe('0')
         await expect
           .poll(() => terminalText(page, tabId), { timeout: 60_000 })
           .toContain(`Denied: ${file}`)
@@ -962,7 +962,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
         )
         await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 60_000 })
         await expect(row.locator('.ws-tab-act')).toHaveText('Wants to read: agy-outside.txt')
-        expect(await koloftInSession(page, helperTab, `session answer ${id} ${verdict}`)).toBe('0')
+        expect(await answerAsItsScreenSays(page, helperTab, id, verdict)).toBe('0')
         await expect
           .poll(() => terminalText(page, tabId), { timeout: 60_000 })
           .toContain(allow ? 'Read ../agy-outside.txt' : 'Denied: ../agy-outside.txt')
@@ -1585,7 +1585,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
         })
         .toContain('1. Do the thing.')
       const { id } = await boundRemoteSession(page, 'agy')
-      expect(await koloftInSession(page, helperTab, `session answer ${id} yes`)).toBe('0')
+      expect(await answerAsItsScreenSays(page, helperTab, id, 'yes')).toBe('0')
       await expect
         .poll(
           () =>

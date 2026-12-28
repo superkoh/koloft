@@ -534,6 +534,8 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
         expect(await asks.answerSession(MANAGED, 'yes')).toBe(ANSWER_ON_ITS_WAY)
         expect(await first).toBeUndefined()
         expect(await asks.answerSession(MANAGED, 'yes')).toBe(ANSWER_ON_ITS_WAY)
+        const forNoAsk = { byASession: true, askId: '' }
+        expect(await asks.answerSession(MANAGED, 'yes', forNoAsk)).toBe(ANSWER_ON_ITS_WAY)
         expect(writes.map((w) => w.data)).toEqual(['1'])
 
         await end(asks, setStatus)
@@ -655,7 +657,7 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     expect(typed).toEqual([])
   })
 
-  it('an answer to a Codex approval that went away while Koloft tried it in place, with another approval open now, is refused with the one that waits now and presses nothing', async () => {
+  it('an answer to a Codex approval that went away while Koloft tried it in place, with another approval open now, is refused and presses nothing: the owner is told the one that waits now, another session only why, as koloft session answer adds that ask itself', async () => {
     let approval: { id: number; command?: string } = { id: 7 }
     const { asks, writes } = setup({
       backendOf: () => 'codex',
@@ -668,6 +670,9 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     const refused = await asks.answerSession(MANAGED, 'yes', { askId: '7' })
     expect(refused).toContain(NO_LONGER_OPEN)
     expect(refused).toContain('make')
+    expect(await asks.answerSession(MANAGED, 'yes', { askId: '7', byASession: true })).toBe(
+      NO_LONGER_OPEN
+    )
     expect(writes).toEqual([])
   })
 

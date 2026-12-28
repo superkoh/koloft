@@ -1209,6 +1209,8 @@ function askAllAtOnce(asks, over) {
     waiting = waiting.filter((a) => !ended.includes(a))
     for (const a of ended) {
       if (!ran) a.hook?.kill('SIGTERM')
+      else if (a.input.command)
+        cp.spawnSync('/bin/sh', ['-c', a.input.command], { cwd, stdio: 'ignore' })
       process.stdout.write(`[fake-claude] ${ran ? 'Ran' : 'Denied'}: ${a.subject}\r\n`)
     }
     draw(ran ? 'working' : 'idle')
@@ -2596,6 +2598,7 @@ function handleLine(line, peerMessage) {
     const runs = async () => {
       if (command.startsWith('slow ')) {
         dialogOnScreen = false
+        process.stdout.write(`[fake-claude] running: ${command}\r\n`)
         await untilExists(path.join(home, 'go-run'))
       }
       return allowed()

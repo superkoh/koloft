@@ -1288,7 +1288,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
   })
 
   // AGY§10 AGY§16 AGY§29
-  test('E-SSH-A22: a REAL agy on the Linux machine whose model asks for four commands in one reply is answered one by one from a session on this Mac: the row names the command in the box on the screen each time, a yes runs that one alone, a yes meant for one answered in the terminal meanwhile runs nothing and says to look again, and words in place of a yes keep that command from running and reach the model (downloads agy, spends nothing)', async ({
+  test('E-SSH-A22: a REAL agy on the Linux machine whose model asks for four commands in one reply is answered one by one from a session on this Mac: the row names the command in the box on the screen each time, a yes runs that one alone, a yes with the code of one answered in the terminal meanwhile runs nothing and is shown the command that answers the next, and words in place of a yes keep that command from running and reach the model (downloads agy, spends nothing)', async ({
     env
   }) => {
     test.setTimeout(A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS + 420_000)

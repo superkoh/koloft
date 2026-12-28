@@ -23,7 +23,7 @@ import {
   machineHome,
   REMOTE_WS_NAME
 } from './helpers/remote'
-import { koloftInSession } from './helpers/remoteTab'
+import { answerAsItsScreenSays, withoutLineWraps } from './helpers/answerByCode'
 import { claudePrompts } from './helpers/workbench'
 
 const DRAFT = 'half a message'
@@ -32,8 +32,6 @@ const CTRL_U = '\x15'
 const WAITS_FOR_THE_DRAFT = 'Send or clear your message to answer'
 const SHOWS_WITHIN_MS = 60_000
 const LONGER_THAN_A_TOAST_THAT_GOES_BY_ITSELF_MS = 5_000
-
-const withoutLineWraps = (text: string): string => text.replace(/\s/g, '')
 
 interface AskingTab {
   page: Page
@@ -72,8 +70,7 @@ async function withAClaudeTabAndAnotherSession(
       tabId,
       type: (keys) =>
         page.evaluate(([id, k]) => window.api.terminal.write(id, k), [tabId, keys] as const),
-      answerFromTheOtherSession: (reply) =>
-        koloftInSession(page, helper, `session answer ${sessionId} ${reply}`),
+      answerFromTheOtherSession: (reply) => answerAsItsScreenSays(page, helper, sessionId, reply),
       whatTheOtherSessionWasTold: () => terminalText(page, helper),
       prompts: () =>
         claudePrompts(
