@@ -1324,19 +1324,26 @@ describe('claude shim (scheduled jobs: first prompt + session name ride env vars
 
 describe('claude shim (a Claude Code too old for what the session needs)', () => {
   const OLDER_YET_LATER_AS_TEXT = '2.1.99'
+  const LAST_WITHOUT_THE_INTERRUPT_HOOK = '2.1.334'
+  const FIRST_WITH_IT = '2.1.335'
   let versionedBin: string
   let calls: string
   let claude: ClaudeOfAVersion
 
+  const aClaudeIn = (dir: string): ClaudeOfAVersion => {
+    const itsVersion = claudeOfAVersion(dir, dir, calls)
+    fs.writeFileSync(
+      path.join(dir, 'claude'),
+      `#!/bin/sh\n${itsVersion.answersInSh}echo "claude $*" >> ${calls}\nexec ${realBin}/claude "$@"\n`,
+      { mode: 0o755 }
+    )
+    return itsVersion
+  }
+
   beforeAll(() => {
     versionedBin = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-versioned-'))
     calls = path.join(versionedBin, 'calls')
-    claude = claudeOfAVersion(versionedBin, versionedBin, calls)
-    fs.writeFileSync(
-      path.join(versionedBin, 'claude'),
-      `#!/bin/sh\n${claude.answersInSh}echo "claude $*" >> ${calls}\nexec ${realBin}/claude "$@"\n`,
-      { mode: 0o755 }
-    )
+    claude = aClaudeIn(versionedBin)
   })
 
   beforeEach(() => fs.rmSync(calls, { force: true }))
@@ -1351,6 +1358,18 @@ describe('claude shim (a Claude Code too old for what the session needs)', () =>
     (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n') : []).map((line) =>
       line === UPDATE_CALL ? 'update' : line === LAUNCH_IN_PIECES ? line : 'launch'
     )
+
+  const settingsForItsTab = (): string =>
+    writeTabHookSettings(
+      { hookScript: '/usr/bin/true', settingsDir: versionedBin, regDir: versionedBin },
+      'tab-shim'
+    )
+
+  const settingsHandedTo = ({ realArgs }: ShimRun): string | undefined =>
+    realArgs?.includes('--settings') ? realArgs[realArgs.indexOf('--settings') + 1] : undefined
+
+  const hooksNamedTo = (r: ShimRun): string[] =>
+    Object.keys(JSON.parse(fs.readFileSync(settingsHandedTo(r)!, 'utf8')).hooks)
 
   describe('holds Claude Code to the minimum this Koloft supports', () => {
     const launch = (
@@ -1385,6 +1404,61 @@ describe('claude shim (a Claude Code too old for what the session needs)', () =>
       ])
     })
   })
+
+  // CC§1
+  it.each<{
+    starts: string
+    onPath: string
+    update?: WhatItsUpdateDoes
+    koloftsCopy?: string
+    named: boolean
+  }>([
+    {
+      starts: LAST_WITHOUT_THE_INTERRUPT_HOOK,
+      onPath: LAST_WITHOUT_THE_INTERRUPT_HOOK,
+      named: false
+    },
+    { starts: FIRST_WITH_IT, onPath: FIRST_WITH_IT, named: true },
+    { starts: '2.2.0', onPath: '2.2.0', named: true },
+    { starts: 'one whose version cannot be read', onPath: 'a build of my own', named: false },
+    {
+      starts: `${FIRST_WITH_IT}, which its update just brought`,
+      onPath: OLDER_YET_LATER_AS_TEXT,
+      update: { liftsItTo: FIRST_WITH_IT },
+      named: true
+    },
+    {
+      starts: `Koloft's own ${FIRST_WITH_IT}`,
+      onPath: LAST_WITHOUT_THE_INTERRUPT_HOOK,
+      koloftsCopy: FIRST_WITH_IT,
+      named: true
+    },
+    {
+      starts: `Koloft's own ${LAST_WITHOUT_THE_INTERRUPT_HOOK}`,
+      onPath: FIRST_WITH_IT,
+      koloftsCopy: LAST_WITHOUT_THE_INTERRUPT_HOOK,
+      named: false
+    }
+  ])(
+    'a claude older than 2.1.335 stops at a warning when its settings name the Interrupt hook, so they name it only for a claude known to have it, with every other hook as ever: starting $starts while PATH has $onPath, named: $named',
+    ({ onPath: version, update = 'says it is up to date', koloftsCopy, named }) => {
+      claude.is(version, update)
+      const env: Record<string, string> = {
+        PATH: onPath(),
+        KOLOFT_HOOK_SETTINGS: settingsForItsTab()
+      }
+      if (koloftsCopy) {
+        const dir = fs.mkdtempSync(path.join(versionedBin, 'kolofts-own-'))
+        aClaudeIn(dir).is(koloftsCopy, 'fails')
+        env.KOLOFT_CLAUDE_PROGRAM = path.join(dir, 'claude')
+      }
+      const hooks = hooksNamedTo(runShim([], env))
+      expect(hooks.includes('Interrupt')).toBe(named)
+      expect(hooks).toEqual(
+        expect.arrayContaining(['SessionStart', 'UserPromptSubmit', 'Stop', 'SessionEnd'])
+      )
+    }
+  )
 
   // CC§7
   describe('keeps an Anthropic key saved by /login from a custom gateway account', () => {
@@ -1456,17 +1530,13 @@ describe('claude shim (a Claude Code too old for what the session needs)', () =>
       itsTabClosesAfter
     }: Asked = {}): Promise<Started> => {
       fs.writeFileSync(path.join(secretsKoloftHolds, answer.account), GATEWAY_KEY)
-      const settings = writeTabHookSettings(
-        { hookScript: '/usr/bin/true', settingsDir: versionedBin, regDir: versionedBin },
-        'tab-shim'
-      )
-      const inIt = { PATH: onPath(), KOLOFT_HOOK_SETTINGS: settings, ...env, HOME: home }
+      const inIt = { PATH: onPath(), KOLOFT_HOOK_SETTINGS: settingsForItsTab(), ...env, HOME: home }
       const r = await runShimPick(args, answer, inIt, 'claude', itsTabClosesAfter)
-      const handed = r.realArgs?.includes('--settings')
+      const handed = settingsHandedTo(r)
       return {
         ...r,
         calls: called(),
-        told: async (source) => (handed ? toldByTheStartHooks(settings, source, r.realEnv!) : [])
+        told: async (source) => (handed ? toldByTheStartHooks(handed, source, r.realEnv!) : [])
       }
     }
 
@@ -1486,14 +1556,15 @@ describe('claude shim (a Claude Code too old for what the session needs)', () =>
       ['new', []],
       ['resumed', ['--resume', '11111111-1111-4111-8111-111111111111']]
     ])(
-      'a %s session on an older Claude Code first says why and updates it, without handing the update the gateway’s address or token, then starts on the new one with nothing more to tell',
+      'a %s session on an older Claude Code first says why and updates it, without handing the update the gateway’s address or token, then starts on the new one with the settings for the new one, which name the Interrupt hook, and nothing more to tell',
       async (_, args) => {
         const r = await start(
-          LAST_THAT_SENDS_THE_SAVED_KEY,
+          LAST_WITHOUT_THE_INTERRUPT_HOOK,
           { liftsItTo: FIRST_THAT_KEEPS_IT },
           { args }
         )
         expect(r.calls).toEqual(['update', 'launch'])
+        expect(hooksNamedTo(r)).toContain('Interrupt')
         expect(r.stderr).toMatch(/gateway.*Anthropic key.*updating/i)
         expect(claude.envOfItsUpdate()).toContain('PATH=')
         expect(claude.envOfItsUpdate()).not.toContain(GATEWAY_KEY)
@@ -1510,10 +1581,11 @@ describe('claude shim (a Claude Code too old for what the session needs)', () =>
       'never comes back',
       'leaves it with no version to read'
     ] as const)(
-      'when that update %s, the session starts all the same, before text typed into the tab would be dropped, and as it starts or resumes, not after /clear, Claude shows once that the saved key goes out too and how to stop it',
+      'when that update %s, the session starts all the same, before text typed into the tab would be dropped, with settings that do not name the Interrupt hook this old one lacks, and as it starts or resumes, not after /clear, Claude shows once that the saved key goes out too and how to stop it',
       async (update) => {
-        const r = await start(LAST_THAT_SENDS_THE_SAVED_KEY, update)
+        const r = await start(LAST_WITHOUT_THE_INTERRUPT_HOOK, update)
         expect(r.calls).toEqual(['update', 'launch'])
+        expect(hooksNamedTo(r)).not.toContain('Interrupt')
         expect(claude.secondsWaited()).toBeLessThanOrEqual(HOLDS_A_START_AT_MOST_S)
         expect(r.realEnv?.ANTHROPIC_AUTH_TOKEN).toBe(GATEWAY_KEY)
         await isToldTheKeyGoesOutToo(r, 'startup')
@@ -1600,7 +1672,7 @@ describe('claude shim (a Claude Code too old for what the session needs)', () =>
       { who: 'a tab', meanwhile: 'in pieces' },
       { who: 'a tab on a subscription', meanwhile: 'off its path', asked: ON_A_SUBSCRIPTION }
     ])(
-      '$who that starts while another tab’s update runs, the program meanwhile “$meanwhile”, waits for that update, and both start on the new one with nothing to tell',
+      '$who that starts while another tab’s update runs, the program meanwhile “$meanwhile”, waits for that update, and both start on the new one with its settings, which name the Interrupt hook, and nothing to tell',
       async ({ meanwhile, asked }) => {
         const first = start(LAST_THAT_SENDS_THE_SAVED_KEY, {
           liftsItTo: FIRST_THAT_KEEPS_IT,
@@ -1614,7 +1686,10 @@ describe('claude shim (a Claude Code too old for what the session needs)', () =>
         }, A_HUNG_SHIM_IS_KILLED_AFTER_MS)
         const both = await Promise.all([first, openATab(asked)])
         expect(called()).toEqual(['update', 'launch', 'launch'])
-        for (const r of both) expect(await r.told('startup')).toEqual([])
+        for (const r of both) {
+          expect(hooksNamedTo(r)).toContain('Interrupt')
+          expect(await r.told('startup')).toEqual([])
+        }
       },
       A_CASE_WITH_A_HUNG_SHIM_ENDS_AFTER_MS
     )

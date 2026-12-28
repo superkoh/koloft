@@ -92,15 +92,6 @@ ensure_claude_minimum() {
 }
 if [ "$skip" = "0" ] && [ -z "$koloftscopy" ]; then ensure_claude_minimum "$real" || exit 1; fi
 
-# CC§6
-pre=()
-[ -n "$KOLOFT_HOOK_SETTINGS" ] && pre=(--settings "$KOLOFT_HOOK_SETTINGS")
-# CC§13
-[ -n "$KOLOFT_DOCS_PLUGIN" ] && pre+=(--plugin-dir "$KOLOFT_DOCS_PLUGIN")
-[ -n "$KOLOFT_AGENT_PLUGIN" ] && pre+=(--plugin-dir "$KOLOFT_AGENT_PLUGIN")
-[ -n "$KOLOFT_AGENT_PROMPT" ] && pre+=(--append-system-prompt-file "$KOLOFT_AGENT_PROMPT")
-[ -n "$KOLOFT_OWNER_TEXT" ] && pre+=(--append-system-prompt "$KOLOFT_OWNER_TEXT")
-
 newid() {
   u="$(uuidgen 2>/dev/null | tr 'A-Z' 'a-z')"
   if [ -z "$u" ] && [ -r /proc/sys/kernel/random/uuid ]; then u="$(cat /proc/sys/kernel/random/uuid)"; fi
@@ -250,6 +241,23 @@ if [ "$noinj" = "0" ] && [ "$KOLOFT_ACCOUNT_PICKED" != "1" ]; then
     inj+=(--dangerously-skip-permissions)
   fi
 fi
+
+# CC§6
+pre=()
+settings="$KOLOFT_HOOK_SETTINGS"
+# CC§1
+has_the_interrupt_hook() {
+  kv="${kmin_v:-$("$1" --version 2>/dev/null)}"
+  awk -v a="${kv%% *}" -v b="2.1.335" 'BEGIN { if (split(a, x, ".") != 3) exit 1; split(b, y, "."); for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit (x[i] + 0 < y[i] + 0); exit 0 }'
+}
+withit="${settings%.json}.interrupt.json"
+[ "$skip" = "0" ] && [ -n "$settings" ] && [ -f "$withit" ] && has_the_interrupt_hook "$real" && settings="$withit"
+[ -n "$settings" ] && pre=(--settings "$settings")
+# CC§13
+[ -n "$KOLOFT_DOCS_PLUGIN" ] && pre+=(--plugin-dir "$KOLOFT_DOCS_PLUGIN")
+[ -n "$KOLOFT_AGENT_PLUGIN" ] && pre+=(--plugin-dir "$KOLOFT_AGENT_PLUGIN")
+[ -n "$KOLOFT_AGENT_PROMPT" ] && pre+=(--append-system-prompt-file "$KOLOFT_AGENT_PROMPT")
+[ -n "$KOLOFT_OWNER_TEXT" ] && pre+=(--append-system-prompt "$KOLOFT_OWNER_TEXT")
 
 advisor_off_on_fable() {
   am=""; ar=""; aw=""; resumed=0

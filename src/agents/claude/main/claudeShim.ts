@@ -5,6 +5,8 @@ import { PICK_ACCOUNT_FNS, utilTerminalRefusal } from '@agents/kit/main/toolTerm
 import { NEWID_FN } from '../../../main/openShimScript'
 import { CLAUDE_AUTH_ENV_VARS } from './claudeAuthEnv'
 import { ENSURE_CLAUDE_MINIMUM_FN } from './claudeMinimum'
+import { HAS_THE_INTERRUPT_HOOK_FN } from './claudeHooks'
+import { WITH_THE_INTERRUPT_HOOK } from '../shared/interruptHookSettings'
 import {
   A_SAVED_KEY_GOES_OUT_TOO,
   CLAUDE_STILL_UPDATING_FN,
@@ -130,15 +132,6 @@ ${CLAUDE_UTIL_TERMINAL_REFUSAL}
 ${ENSURE_CLAUDE_MINIMUM_FN}
 if [ "$skip" = "0" ] && [ -z "$koloftscopy" ]; then ensure_claude_minimum "$real" || exit 1; fi
 
-# CC§6
-pre=()
-[ -n "$KOLOFT_HOOK_SETTINGS" ] && pre=(--settings "$KOLOFT_HOOK_SETTINGS")
-# CC§13
-[ -n "$KOLOFT_DOCS_PLUGIN" ] && pre+=(--plugin-dir "$KOLOFT_DOCS_PLUGIN")
-[ -n "$KOLOFT_AGENT_PLUGIN" ] && pre+=(--plugin-dir "$KOLOFT_AGENT_PLUGIN")
-[ -n "$KOLOFT_AGENT_PROMPT" ] && pre+=(--append-system-prompt-file "$KOLOFT_AGENT_PROMPT")
-[ -n "$KOLOFT_OWNER_TEXT" ] && pre+=(--append-system-prompt "$KOLOFT_OWNER_TEXT")
-
 ${NEWID_FN}
 
 register() {
@@ -238,6 +231,20 @@ if [ "$noinj" = "0" ] && [ "$KOLOFT_ACCOUNT_PICKED" != "1" ]; then
     inj+=(${agent.flagsThatSkipItsPermissionPrompts.join(' ')})
   fi
 fi
+
+# CC§6
+pre=()
+settings="$KOLOFT_HOOK_SETTINGS"
+# CC§1
+${HAS_THE_INTERRUPT_HOOK_FN}
+withit="\${settings%.json}${WITH_THE_INTERRUPT_HOOK}"
+[ "$skip" = "0" ] && [ -n "$settings" ] && [ -f "$withit" ] && has_the_interrupt_hook "$real" && settings="$withit"
+[ -n "$settings" ] && pre=(--settings "$settings")
+# CC§13
+[ -n "$KOLOFT_DOCS_PLUGIN" ] && pre+=(--plugin-dir "$KOLOFT_DOCS_PLUGIN")
+[ -n "$KOLOFT_AGENT_PLUGIN" ] && pre+=(--plugin-dir "$KOLOFT_AGENT_PLUGIN")
+[ -n "$KOLOFT_AGENT_PROMPT" ] && pre+=(--append-system-prompt-file "$KOLOFT_AGENT_PROMPT")
+[ -n "$KOLOFT_OWNER_TEXT" ] && pre+=(--append-system-prompt "$KOLOFT_OWNER_TEXT")
 
 ${ADVISOR_OFF_ON_FABLE_FN}
 advisor_off_on_fable "$@"

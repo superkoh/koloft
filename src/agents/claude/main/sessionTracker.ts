@@ -14,6 +14,7 @@ import {
   type Turn as TalkTurn,
   type TurnInOrder
 } from '@shared/turns'
+import { sleep } from '@core/sleep'
 import { encodeCwd } from '@shared/cwdKey'
 import { isCronEffort } from '@shared/efforts'
 import { shortModelName } from '@shared/modelNames'
@@ -92,6 +93,8 @@ const MACHINE_ANSWER_TRUSTED_FOR_MS = envMs('KOLOFT_MACHINE_ANSWER_TRUSTED_MS', 
 const RELOCATE_SETTLE_MS = envMs('KOLOFT_RELOCATE_SETTLE_MS', 1200)
 // CC§2
 const TURN_TEXT_WAIT_MS = envMs('KOLOFT_TURN_TEXT_WAIT_MS', 5000)
+const A_WAITING_LINE_STARTS_WITHIN_MS = envMs('KOLOFT_WAITING_LINE_STARTS_MS', 1000)
+const A_COMPACT_THAT_WAITED_IS_BELIEVED_FOR_MS = envMs('KOLOFT_COMPACT_THAT_WAITED_MS', 180_000)
 const A_STOP_WAITS_FOR_ITS_LINES_AT_MOST_MS = 60_000
 
 // PLATFORM§3
@@ -444,6 +447,9 @@ function aPromptThatOpensNoLine(obj: TranscriptRecord, pieces: TurnPiece[]): boo
   return raw !== null && !INTERRUPT_TEXTS.has(raw)
 }
 
+// CC§2
+const OF_A_BUILT_IN_COMMAND = /^<(command-name>(?!\/goal<)|local-command|bash-)/
+
 // CC§2 CC§8
 function aTaskNotificationOpensATurn(obj: TranscriptRecord): boolean {
   return obj.type === 'user' && obj.isSidechain !== true && obj.origin?.kind === 'task-notification'
@@ -567,6 +573,12 @@ const opensATurn = (obj: TranscriptRecord): boolean =>
   !compactionSummary(obj) &&
   (!obj.isMeta || !!obj.turnOrigin)
 
+// CC§2
+function opensATurnClaudeAnswers(obj: TranscriptRecord): boolean {
+  const text = messageText(obj.message?.content) ?? ''
+  return opensATurn(obj) && !INTERRUPT_TEXTS.has(text) && !OF_A_BUILT_IN_COMMAND.test(text)
+}
+
 // CC§3
 export function modelOutsideSkillTurns(file: string): Promise<string | undefined> {
   return readFromTheEnd(file, (lines, wholeFile) => {
@@ -652,7 +664,7 @@ interface KeptStop {
 
 interface Tracked {
   info: SessionInfo
-  compacting?: boolean
+  compacting?: false | 'auto' | 'manual'
   idleCompaction?: boolean
   launchCwd: string
   readOffset: number
@@ -695,6 +707,11 @@ interface Tracked {
   toolShellsOnMachine?: string[]
   machineAnsweredAt: number
   lastInterruptTs: number
+  promptIdsRead: string[]
+  aLineCameDuringTheTurn: boolean
+  itsMachineSaysItWasAskedAt?: number
+  lastPromptReadAt: number
+  stoppedByItsHook?: { promptId: string; statusSeq: number }
   levelsShown: LevelSet[]
   levelTyped?: LevelSet
   rootPinAwaitingCatchup: boolean
@@ -853,6 +870,9 @@ export class SessionTracker extends EventEmitter<{
       restedWhileItCouldNotLook: false,
       machineAnsweredAt: 0,
       lastInterruptTs: 0,
+      promptIdsRead: [],
+      aLineCameDuringTheTurn: false,
+      lastPromptReadAt: 0,
       levelsShown: [],
       rootPinAwaitingCatchup: false,
       turns: new TurnLog(),
@@ -905,6 +925,11 @@ export class SessionTracker extends EventEmitter<{
     if (t && typeof atSeconds === 'number') t.lastStopAt = atSeconds * 1000
   }
 
+  noteWhenItWasAsked(tabId: string, atSeconds: unknown): void {
+    const t = this.tracked.get(tabId)
+    if (t) t.itsMachineSaysItWasAskedAt = Number(atSeconds) * 1000
+  }
+
   receive(tabId: string, event: SessionEvent): void {
     // CC§14
     if (event.type === 'notify' && this.dialogJustClosed?.(tabId)) return
@@ -919,6 +944,9 @@ export class SessionTracker extends EventEmitter<{
       if (event.type === 'stop') this.asksInTheBrowser(tabId)
     }
     if (event.type === 'prompt' && t) {
+      // CC§2
+      const itsOwnRecordWasReadFirst = t.lastPromptReadAt >= (t.itsMachineSaysItWasAskedAt ?? NaN)
+      t.aLineCameDuringTheTurn = !this.runtime.turnOver(tabId) && !itsOwnRecordWasReadFirst
       if (!t.promptSinceLastStop) t.openWhenTheNextPromptCame = t.turns.open()
       t.promptSinceLastStop = true
       t.promptedSinceBind = true
@@ -970,7 +998,8 @@ export class SessionTracker extends EventEmitter<{
       if (t.idleCompaction) return
       t.lastTurnError = undefined
     } else if (!t.compacting) return
-    t.compacting = event.type === 'compacting'
+    t.compacting = event.type === 'compacting' && (event.trigger ?? 'auto')
+    if (t.stoppedByItsHook?.statusSeq === t.statusSeq) t.stoppedByItsHook.statusSeq++
     t.statusSeq++
     this.runtime.recordCompaction(tabId, event)
   }
@@ -1171,6 +1200,16 @@ export class SessionTracker extends EventEmitter<{
     if (!t) return
     t.aStopIsComingForTheTurnOpenAtTheCatchUp = true
     if (t.caughtUp) this.reopenTheTurnAStopIsComingFor(t)
+  }
+
+  // CC§2
+  async anotherTurnIsOnDiskAfter(tabId: string, stoppedPromptId = ''): Promise<boolean> {
+    const t = this.tracked.get(tabId)
+    if (!t) return false
+    const seq = t.statusSeq
+    await this.parse(t).catch(() => {})
+    const nothingNewerSaidSo = this.tracked.get(tabId) === t && t.statusSeq === seq
+    return nothingNewerSaidSo && this.readLinesOfATurnAfter(t, stoppedPromptId)
   }
 
   private reopenTheTurnAStopIsComingFor(t: Tracked): void {
@@ -1884,6 +1923,8 @@ export class SessionTracker extends EventEmitter<{
     t.lastBgActivityTs = 0
     t.lastMainActivityTs = 0
     t.lastInterruptTs = 0
+    t.promptIdsRead = []
+    t.stoppedByItsHook = undefined
     t.turns = new TurnLog()
     t.replyDone = false
     clearTimeout(t.endingTurn?.deadline)
@@ -2181,6 +2222,7 @@ export class SessionTracker extends EventEmitter<{
         const activity = this.ingestLine(t, line)
         if (activity === 'user') {
           lastPromptAt = t.lastTalkAt
+          t.lastPromptReadAt = t.lastTalkAt
           sawInterrupt = false
         } else if (activity === 'assistant') lastAnswerAt = t.lastTalkAt
         else if (activity === 'interrupt') sawInterrupt = true
@@ -2213,7 +2255,13 @@ export class SessionTracker extends EventEmitter<{
     }
     const linesOfATurnItsStopEnded =
       aStopHadComeBeforeTheseLines && (!t.turns.open() || this.aStopCameBeforeItsLines(t))
-    if (sawInterrupt) await this.interruptTurn(t)
+    if (sawInterrupt)
+      await this.interruptTurn(
+        t,
+        () =>
+          !this.aCompactThatWaitedRunsAfterTheStop(t) &&
+          this.runtime.turnSince(t.info.tabId) <= t.lastInterruptTs
+      )
     else if (caughtUpBeforeTheseLines && !linesOfATurnItsStopEnded)
       this.resumeWorkingIfStale(
         t,
@@ -2225,26 +2273,72 @@ export class SessionTracker extends EventEmitter<{
 
   // CC§2
   private askedBeforeItsLastStop(t: Tracked, at: number): boolean {
-    return cameBeforeTheStop(at, t.lastStopAt)
+    return cameBeforeTheStop(at, t.lastStopAt) || this.theLastLinesAreOfAStoppedTurn(t)
   }
 
   // CC§2
   private answeredBeforeItsLastStop(t: Tracked, at: number): boolean {
-    return t.lastStopAt !== undefined && at < t.lastStopAt + STOP_TIME_IS_IN_WHOLE_SECONDS_MS
+    return (
+      (t.lastStopAt !== undefined && at < t.lastStopAt + STOP_TIME_IS_IN_WHOLE_SECONDS_MS) ||
+      this.theLastLinesAreOfAStoppedTurn(t)
+    )
+  }
+
+  private theLastLinesAreOfAStoppedTurn(t: Tracked): boolean {
+    return !!t.stoppedByItsHook && t.promptIdsRead.at(-1) === t.stoppedByItsHook.promptId
   }
 
   private aStopCameBeforeItsLines(t: Tracked): boolean {
     return this.aStopAwaitsItsLines(t) || (!!t.remote && !!t.endingTurn)
   }
 
-  private async interruptTurn(t: Tracked): Promise<void> {
+  private aCompactThatWaitedRunsAfterTheStop(t: Tracked): boolean {
+    return t.compacting === 'manual' && t.stoppedByItsHook?.statusSeq === t.statusSeq
+  }
+
+  private async interruptTurn(t: Tracked, isStillTheOpenTurn: () => boolean): Promise<void> {
     const s = t.info.status
-    if (s !== 'working' && s !== 'approval') return
-    const tabId = t.info.tabId
-    if (this.runtime.turnSince(tabId) > t.lastInterruptTs) return
+    if ((s !== 'working' && s !== 'approval') || !isStillTheOpenTurn()) return
     await this.refreshProcs(t, true)
-    if (this.tracked.get(tabId) !== t || this.runtime.turnSince(tabId) > t.lastInterruptTs) return
+    if (this.tracked.get(t.info.tabId) !== t || !isStillTheOpenTurn()) return
     this.applyStatus(t, 'ended', this.judgeReported(t))
+  }
+
+  // CC§1 CC§2
+  async turnWasStopped(tabId: string, promptId = ''): Promise<void> {
+    const t = this.tracked.get(tabId)
+    if (!t) return
+    const stopped = { promptId, statusSeq: t.statusSeq }
+    t.stoppedByItsHook = stopped
+    const wait = t.aLineCameDuringTheTurn ? TURN_TEXT_WAIT_MS : A_WAITING_LINE_STARTS_WITHIN_MS
+    t.aLineCameDuringTheTurn = false
+    const aCancelledCompactIsOverBy = Date.now() + A_COMPACT_THAT_WAITED_IS_BELIEVED_FOR_MS
+    await sleep(wait)
+    while (
+      t.compacting === 'manual' &&
+      t.stoppedByItsHook === stopped &&
+      Date.now() < aCancelledCompactIsOverBy
+    )
+      await sleep(A_WAITING_LINE_STARTS_WITHIN_MS)
+    if (this.tracked.get(tabId) !== t) return
+    await this.parse(t).catch(() => {})
+    if (this.tracked.get(tabId) !== t) return
+    await this.interruptTurn(
+      t,
+      () =>
+        t.stoppedByItsHook === stopped &&
+        t.statusSeq === stopped.statusSeq &&
+        !this.readLinesOfATurnAfter(t, promptId)
+    )
+  }
+
+  private anotherTurnBeganSinceItsHook(t: Tracked, promptId: string | undefined): boolean {
+    const stopped = t.stoppedByItsHook
+    return !!promptId && stopped?.promptId === promptId && stopped.statusSeq !== t.statusSeq
+  }
+
+  private readLinesOfATurnAfter(t: Tracked, promptId: string): boolean {
+    return t.promptIdsRead.includes(promptId) && t.promptIdsRead.at(-1) !== promptId
   }
 
   private async tailSubagents(t: Tracked): Promise<boolean> {
@@ -2433,6 +2527,9 @@ export class SessionTracker extends EventEmitter<{
     // CC§2
     const recTs = Math.min(Date.parse(obj.timestamp ?? ''), Date.now())
     const mainThread = obj.isSidechain !== true
+    const { promptId } = obj
+    if (promptId && promptId !== t.promptIdsRead.at(-1) && opensATurnClaudeAnswers(obj))
+      t.promptIdsRead.push(promptId)
     if (isFinite(recTs)) {
       if (!mainThread) {
         if (recTs > t.lastBgActivityTs) t.lastBgActivityTs = recTs
@@ -2530,7 +2627,7 @@ export class SessionTracker extends EventEmitter<{
           const at = isFinite(recTs) ? recTs : Date.now()
           if (at > t.lastInterruptTs) t.lastInterruptTs = at
           t.turnStoppedWithEsc = t.turns.open()
-          return 'interrupt'
+          return this.anotherTurnBeganSinceItsHook(t, obj.promptId) ? null : 'interrupt'
         }
         return null
       }
