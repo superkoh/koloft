@@ -15,6 +15,7 @@ import {
 } from './helpers/env'
 import {
   agyConversationOnceFirstTurnEnded,
+  butlerRow,
   butlerSessionOnDisk,
   centerTerm,
   FAKE_STARTUP_REPLY,
@@ -868,6 +869,28 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       fs.writeFileSync(path.join(env.home, 'go-run'), '')
       await expect.poll(() => said(fake)).toContain('Ran: slow make test')
       expect(cards()).toHaveLength(1)
+    } finally {
+      await quitAndClose(app)
+      await fake.close()
+    }
+  })
+
+  // CC§14
+  test('the butler’s question its waiting hook holds for an answer from the channel shows the butler’s row as waiting for the owner while the hook still holds it, told by Claude Code’s notification alone, and a press on the card’s button answers it and the row waits for the owner no more', async ({
+    env
+  }) => {
+    seedConductor(env, 'claude')
+    const fake = await startFakeDiscord(env)
+    const { app, page } = await connected(env, fake)
+    try {
+      const butlerTab = await tabOf(page, butlerSessionOnDisk(env)!.sessionIds[0])
+      const cards = (): FakePost[] => questionCards(fake, 'Which colour?')
+      await askWhenTheOwnerWrites(env, fake, ASKS_WHICH_COLOUR.claude, () => cards().length > 0)
+      await expect(butlerRow(page)).toHaveClass(/\bst-approval\b/)
+      expect(hookQuestionFiles(env, butlerTab)).toHaveLength(1)
+      fake.press(OWNER, cards()[0].buttons![1], CHANNEL)
+      await expect.poll(() => said(fake)).toContain('Picked: Green')
+      await expect(butlerRow(page)).toHaveClass(/\bst-waiting\b/)
     } finally {
       await quitAndClose(app)
       await fake.close()
