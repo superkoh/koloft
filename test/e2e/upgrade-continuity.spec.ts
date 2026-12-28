@@ -1,12 +1,12 @@
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
-import type { Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { seedSettings, type E2EEnv } from './helpers/env'
 import {
   butlerSessionOnDisk,
   discordOnDisk,
+  pressNewSession,
   readAllCalls,
   resumedId,
   runIn,
@@ -287,24 +287,28 @@ test.describe('Upgrade continuity: what v0.51.0 left on disk keeps working after
 })
 
 test.describe('settings from before Koloft kept the answer about skipping permission asks', () => {
-  test('an owner whose sessions skip them is asked once, at the next session they start; after Yes it starts skipping them as before, and neither the next one nor one after Koloft opens again is asked about', async ({
+  test('an owner whose sessions skip them, who never picked an Assist agent, is asked once, at the next session they start; after Yes it starts skipping them as before, and neither the next one nor one after Koloft opens again is asked about', async ({
     env
   }) => {
-    seedSettings(env, { hintsOff: true, skipPermissions: true, skipPermissionsAgreed: undefined })
-    const starts = async (page: Page, wsName: string, nth: number): Promise<void> => {
-      await startSessionIn(page, wsName)
-      if (nth === 1) await answerCard(skipAsksQuestion(page), YES_DONT_ASK).click()
-      const calls = await waitForCalls(env, nth)
-      expect(skipsAsks('claude', calls[nth - 1].argv)).toBe(true)
-    }
+    seedSettings(env, {
+      hintsOff: true,
+      assist: undefined,
+      skipPermissions: true,
+      skipPermissionsAgreed: undefined
+    })
+    const skippedByTheLastOf = async (count: number): Promise<boolean> =>
+      skipsAsks('claude', (await waitForCalls(env, count))[count - 1].argv)
 
     const updated = await launchApp(env)
     try {
       const page = await updated.firstWindow()
       await waitBooted(page)
-      await starts(page, 'ws-a', 1)
+      await pressNewSession(page, 'ws-a')
+      await answerCard(skipAsksQuestion(page), YES_DONT_ASK).click()
+      expect(await skippedByTheLastOf(1)).toBe(true)
       expect(settingsOnDisk(env).skipPermissionsAgreed).toBe(true)
-      await starts(page, 'ws-b', 2)
+      await startSessionIn(page, 'ws-b')
+      expect(await skippedByTheLastOf(2)).toBe(true)
     } finally {
       await quitAndClose(updated)
     }
@@ -314,7 +318,8 @@ test.describe('settings from before Koloft kept the answer about skipping permis
     try {
       const page = await openedAgain.firstWindow()
       await waitBooted(page)
-      await starts(page, 'ws-a', 3)
+      await startSessionIn(page, 'ws-a')
+      expect(await skippedByTheLastOf(3)).toBe(true)
     } finally {
       await quitAndClose(openedAgain)
     }

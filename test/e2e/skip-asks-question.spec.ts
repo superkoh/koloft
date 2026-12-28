@@ -11,13 +11,13 @@ import {
 } from './helpers/app'
 import { seedSettings, type E2EEnv } from './helpers/env'
 import { useTestConnector } from './helpers/connectorSetup'
-import { openConnectorsPane, openPluginPage } from './helpers/extensions'
+import { EXT, openConnectorsPane, openSettings } from './helpers/extensions'
 import {
   butlerRow,
   dialogPrimary,
-  newSessionInWith,
   openPicker,
   pickerDialog,
+  pressNewSession,
   readAllCalls,
   readCalls,
   resumedId,
@@ -36,9 +36,13 @@ import {
   addRemoteWorkspace,
   breakConnection,
   healConnection,
+  installFakeRemote,
   killFakeRemote,
   launchWithRemote,
-  REMOTE_WS_NAME
+  machineHome,
+  REMOTE_WS_NAME,
+  remoteDir,
+  seedRemoteWorkspace
 } from './helpers/remote'
 import { koloftInSession } from './helpers/remoteTab'
 import { launch, theOpenTabAsKoloftSavedIt } from './helpers/restartTabs'
@@ -61,6 +65,8 @@ const MINUTE = 60 * 1000
 const ASKED_WITHIN = { timeout: 60_000 }
 const STARTED_WITHIN = { timeout: 90_000 }
 const THE_MACHINE_IS_SEEN_GONE_OR_BACK_WITHIN = { timeout: 60_000 }
+const THE_TOAST_LEAVES_WITHIN = { timeout: 30_000 }
+const ITS_ROWS_COME_FROM_THE_MACHINE_WITHIN = { timeout: 60_000 }
 const BACKDROP_CORNER = { x: 8, y: 8 }
 const ANY_ERROR = '.toast, .ibx-note.failed, .acct-login-state.bad, [role="alert"]'
 
@@ -93,7 +99,11 @@ for (const kind of EVERY_KIND_OF_TAB)
     try {
       await waitBooted(page)
       if (kind.remote) await addRemoteWorkspace(page, env)
-      await newSessionInWith(page, kind.ws, BACKEND_LABEL[kind.backend] as AgentName)
+      await pressNewSession(
+        page,
+        kind.ws,
+        kind.backend === 'claude' ? undefined : (BACKEND_LABEL[kind.backend] as AgentName)
+      )
 
       const no = answerCard(skipAsksQuestion(page), NO_ASK_ME_FIRST)
       await expect(no).toContainText(WHAT_ASKING_MEANS[kind.backend], ASKED_WITHIN)
@@ -114,7 +124,7 @@ interface WayIn {
   seed?: (env: E2EEnv) => void
   reach?: (app: ElectronApplication, page: Page) => Promise<unknown>
   press: (app: ElectronApplication, page: Page) => Promise<void>
-  escOpens?: { dialog: string; holding: string }
+  escKeeps?: { words: string; in: { name: string } }
   startsWithTheButler?: true
 }
 
@@ -169,7 +179,7 @@ const WAYS_IN: WayIn[] = [
   {
     name: '⌘P naming a workspace',
     press: (app, page) => askInThePalette(app, page, '@ws-a tidy the readme'),
-    escOpens: { dialog: 'New Session in…', holding: 'tidy the readme' }
+    escKeeps: { words: 'tidy the readme', in: { name: 'New Session in…' } }
   },
   {
     name: '⌘P asking for a new project',
@@ -184,15 +194,20 @@ const WAYS_IN: WayIn[] = [
       })
     },
     press: (app, page) => askInThePalette(app, page, 'start a bookkeeping site'),
-    escOpens: { dialog: 'New Project', holding: 'start a bookkeeping site' }
+    escKeeps: { words: 'start a bookkeeping site', in: { name: 'New Project' } }
   },
   {
     name: '⌘P handing the job to the butler',
     seed: (env) =>
       assistAnswers(env, { hand: 'koloft', title: 'Dark mode', why: 'A Koloft setting.' }),
     press: (app, page) => askInThePalette(app, page, 'turn on dark mode'),
-    escOpens: { dialog: 'New Session in…', holding: 'turn on dark mode' },
-    startsWithTheButler: true
+    escKeeps: { words: 'turn on dark mode', in: { name: 'New Session in…' } }
+  },
+  {
+    name: '⌘P asking to set up Discord',
+    seed: (env) => assistAnswers(env, { hand: 'discord', title: 'Discord' }),
+    press: (app, page) => askInThePalette(app, page, 'set up Discord'),
+    escKeeps: { words: 'set up Discord', in: { name: 'New Session in…' } }
   },
   {
     name: 'the butler’s row',
@@ -224,15 +239,18 @@ const WAYS_IN: WayIn[] = [
     press: (_app, page) => clickButton(page.locator('.set-main'), 'Connect account')
   },
   {
-    name: 'letting the butler set up Discord',
-    reach: (_app, page) => openPluginPage(page, 'Discord'),
+    name: 'Set up with Alfred on the Discord row of Settings ▸ Plugins',
+    reach: async (_app, page) => {
+      await openSettings(page)
+      await page.locator(EXT.nav, { hasText: 'Plugins' }).click()
+    },
     press: (_app, page) => clickButton(page.locator('.set-main'), 'Set up with Alfred'),
     startsWithTheButler: true
   }
 ]
 
 for (const way of WAYS_IN)
-  test(`${way.name} asks before it starts or makes anything: Esc starts nothing, saves nothing and shows no error${way.escOpens ? ', and the words typed wait in a dialog' : ''}; the next press asks again, and No starts it at once, asking`, async ({
+  test(`${way.name} asks before it starts or makes anything: Esc starts nothing, saves nothing and shows no error; ${way.escKeeps ? `the words typed are kept in “${way.escKeeps.in.name}”, whose Start asks again, and No starts a session with them at once, asking` : 'the next press asks again, and No starts it at once, asking'}`, async ({
     env
   }) => {
     neverAnswered(env)
@@ -245,18 +263,11 @@ for (const way of WAYS_IN)
       await expect(skipAsksQuestion(page)).toBeVisible(ASKED_WITHIN)
       await page.keyboard.press('Escape')
       await nothingStartedSavedOrSaid(page, env)
-      if (way.escOpens) {
-        const held = page.getByRole('dialog', { name: way.escOpens.dialog })
-        await expect(held.getByRole('textbox', { name: 'First prompt' })).toHaveValue(
-          way.escOpens.holding
-        )
-        await page.keyboard.press('Escape')
-        await expect(held).toHaveCount(0)
-      }
       if (fs.existsSync(newProjectsFolder(env)))
         expect(fs.readdirSync(newProjectsFolder(env))).toEqual([])
 
-      await way.press(app, page)
+      if (way.escKeeps) await dialogPrimary(page.getByRole('dialog', way.escKeeps.in)).click()
+      else await way.press(app, page)
       await answerCard(skipAsksQuestion(page), NO_ASK_ME_FIRST).click(ASKED_WITHIN)
       const calls = await waitForAllCalls(
         env,
@@ -264,6 +275,7 @@ for (const way of WAYS_IN)
         STARTED_WITHIN.timeout
       )
       expect(calls.map((c) => skipsAsks('claude', c.argv))).not.toContain(true)
+      if (way.escKeeps) expect(calls[0].firstPrompt).toBe(way.escKeeps.words)
       expect(settingsOnDisk(env).skipPermissions).toBe(false)
       await expect(skipAsksQuestion(page)).toHaveCount(0)
     } finally {
@@ -376,7 +388,7 @@ test('what nobody at the window starts is never asked about: a tab Koloft reopen
     const reopened = wsRows(page, 'ws-a').first()
     await expect(reopened).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 60_000 })
     const tabId = (await reopened.getAttribute('data-tab-id'))!
-    await newSessionInWith(page, 'ws-b', 'Claude')
+    await pressNewSession(page, 'ws-b')
     await expect(skipAsksQuestion(page)).toBeVisible(ASKED_WITHIN)
 
     expect(await koloftInSession(page, tabId, 'session new -- hello')).toBe('0')
@@ -395,26 +407,38 @@ test('what nobody at the window starts is never asked about: a tab Koloft reopen
   }
 })
 
-test('a session on a machine Koloft cannot reach shows the usual error and asks nothing; once the machine is back, the same start asks', async ({
+test('a session on a machine Koloft cannot reach, a new one or one closed before, does not start, says the same usual error and asks nothing; once the machine is back, the same start asks', async ({
   env
 }) => {
   neverAnswered(env)
-  const { app, page } = await launchWithRemote(env)
+  installFakeRemote(env)
+  seedRemoteWorkspace(env)
+  seedJsonl(env, remoteDir(env), {
+    root: path.join(machineHome(env), '.claude', 'projects'),
+    cwd: remoteDir(env),
+    summary: 'Closed on the build machine',
+    mtime: Date.now() - HOUR
+  })
+  const { app, page } = await launch(env)
   try {
-    await addRemoteWorkspace(page, env)
+    await waitBooted(page)
     const connection = page.locator('.ws-head', { hasText: REMOTE_WS_NAME }).locator('.ws-conn')
     await expect(connection).toHaveClass(/\bon\b/, THE_MACHINE_IS_SEEN_GONE_OR_BACK_WITHIN)
+    const closedBefore = wsRows(page, REMOTE_WS_NAME).first()
+    await expect(closedBefore).toHaveClass(/\bcold\b/, ITS_ROWS_COME_FROM_THE_MACHINE_WITHIN)
     const shown = await everyDialogAndToastFromNowOn(page)
     breakConnection(env)
-    await newSessionInWith(page, REMOTE_WS_NAME, 'Claude')
-    await expect(page.locator('.toast-msg', { hasText: 'ssh exited with 255' })).toBeVisible(
-      ASKED_WITHIN
-    )
+    await pressNewSession(page, REMOTE_WS_NAME)
+    const unreachable = page.locator('.toast-msg', { hasText: 'ssh exited with 255' })
+    await expect(unreachable).toBeVisible(ASKED_WITHIN)
+    await expect(unreachable).toHaveCount(0, THE_TOAST_LEAVES_WITHIN)
+    await closedBefore.click()
+    await expect(unreachable).toBeVisible(ASKED_WITHIN)
     expect((await shown()).join()).not.toContain(YES_DONT_ASK)
 
     healConnection(env)
     await expect(connection).toHaveClass(/\bon\b/, THE_MACHINE_IS_SEEN_GONE_OR_BACK_WITHIN)
-    await newSessionInWith(page, REMOTE_WS_NAME, 'Claude')
+    await pressNewSession(page, REMOTE_WS_NAME)
     await expect(skipAsksQuestion(page)).toBeVisible(ASKED_WITHIN)
     expect(readCalls(env)).toEqual([])
   } finally {
