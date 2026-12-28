@@ -290,7 +290,7 @@ export interface ClaudeSetup {
 
 export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): ClaudeBackend {
   const program = c.program ?? claudeProgramWithNoVersionList(world.userData)
-  return new ClaudeBackend({
+  const backend: ClaudeBackend = new ClaudeBackend({
     pty,
     tracker: c.realTracker ?? {
       track: () => {},
@@ -356,7 +356,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
       hooksPulledFromNowOn: async () => true,
       ...c.machines
     },
-    resumeProbes: { recorded: () => false },
+    resumeProbes: { recorded: () => false, occupantOf: (dir: string) => backend.occupantOf(dir) },
     worktreesBeingPrepared: new Map(),
     userData: () => world.userData,
     remoteTargets: c.remoteTargets ?? (() => []),
@@ -374,8 +374,10 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     showsDialogsClosing: () => false,
     screenLines: async () => [],
     messages: c.messages,
+    rowsChanged: () => {},
     keptPickOf: c.keptPickOf ?? (() => undefined)
   } as unknown as ClaudeBackendDeps)
+  return backend
 }
 
 export interface WiredIntoTheApp {

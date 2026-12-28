@@ -1,5 +1,5 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { execFileSync, spawnSync } from 'child_process'
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'child_process'
 import { randomUUID } from 'crypto'
 import fs from 'fs'
 import path from 'path'
@@ -32,6 +32,9 @@ import { accountEnv } from '../../src/agents/claude/main/claudeAccountEnv'
 import { ClaudeBackend, machineHookSettings } from '../../src/agents/claude/main/backend'
 import { writeTabHookSettings } from '../../src/agents/claude/main/claudeHooks'
 import { machineClaudeArgs } from '../../src/agents/claude/main/claudeLaunch'
+import { processStartUtc } from '../../src/agents/claude/main/claudeSessionRegistry'
+import { claudeHeartbeat } from '../../src/agents/claude/main/machineTmp'
+import type { ClaudeSessionInfo } from '../../src/agents/claude/main/claudeSessionInfo'
 import type { ClaudeProgram } from '../../src/agents/claude/main/claudeProgram'
 import { crossSessionLine } from '../../src/agents/claude/main/crossSessionMessage'
 import type { LaunchedSession } from '../../src/main/accountPicker'
@@ -521,6 +524,310 @@ describe('a Claude Code session started on another machine', () => {
     expect(movePick).not.toHaveBeenCalled()
   })
 })
+
+// CC§5
+describe.each([
+  { where: 'on this Mac', machine: false },
+  { where: 'on another machine', machine: true }
+])(
+  'a session that runs in the background, such as a copy made with /fork, whose row is opened $where',
+  ({ machine }) => {
+    const COPY = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb'
+    const WINDOW = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa'
+    const JOB = '1a2b3c4d'
+    const COULD_NOT_LIST = { code: 255, stdout: Buffer.from(''), stderr: '' }
+    const LISTS_OR_STOPS_A_CLAUDE = /\.claude\/sessions|claude stop/
+    const ASKS_IF_HALF_MADE = /is_no_worktree "\$1"/
+    let copy: ChildProcess
+    let program: string
+    let stopsAsked: string
+
+    const claudeFile = (...parts: string[]): string =>
+      path.join(machine ? world.home : homeOfThisMac, '.claude', ...parts)
+    const registryFile = (): string => claudeFile('sessions', `${copy.pid}.json`)
+    const report = (): string => {
+      return execFileSync('/bin/sh', ['-c', claudeHeartbeat.shell], {
+        env: { HOME: world.home, PATH: '/usr/bin:/bin' },
+        encoding: 'utf8'
+      })
+    }
+
+    beforeEach(async () => {
+      copy = spawn('sleep', ['120'], { stdio: 'ignore' })
+      program = path.join(world.home, 'claude-bin')
+      stopsAsked = path.join(world.home, 'stops-asked')
+      fs.mkdirSync(program)
+      fs.mkdirSync(claudeFile('sessions'), { recursive: true })
+      fs.mkdirSync(claudeFile('jobs', JOB), { recursive: true })
+      fs.writeFileSync(
+        claudeFile('jobs', JOB, 'state.json'),
+        JSON.stringify({ forkParentSessionId: WINDOW })
+      )
+      fs.writeFileSync(
+        registryFile(),
+        JSON.stringify({
+          pid: copy.pid,
+          procStart: await processStartUtc(copy.pid!),
+          sessionId: COPY,
+          kind: 'bg',
+          jobId: JOB,
+          cwd: machine ? MACHINE_FOLDER : world.repo,
+          status: 'idle'
+        })
+      )
+      claudeStops(`echo "$*" >> '${stopsAsked}'; rm '${registryFile()}'`)
+    })
+
+    afterEach(() => {
+      copy.kill('SIGKILL')
+      fs.rmSync(claudeFile('sessions'), { recursive: true, force: true })
+      fs.rmSync(claudeFile('jobs'), { recursive: true, force: true })
+    })
+
+    const claudeStops = (does: string): void =>
+      fs.writeFileSync(path.join(program, 'claude'), `#!/bin/sh\n${does}\n`, { mode: 0o755 })
+
+    const itsEntryNowSays = (more: object): void => {
+      const entry = JSON.parse(fs.readFileSync(registryFile(), 'utf8'))
+      fs.writeFileSync(registryFile(), JSON.stringify({ ...entry, ...more }))
+    }
+    const wasMovedToTheBackgroundInstead = (): void =>
+      fs.writeFileSync(claudeFile('jobs', JOB, 'state.json'), JSON.stringify({ state: 'running' }))
+
+    function koloft({
+      connected = true,
+      lists = true,
+      row = {},
+      realTracker
+    }: {
+      connected?: boolean
+      lists?: boolean
+      row?: object
+      realTracker?: ClaudeSetup['realTracker']
+    } = {}) {
+      const overSsh = recordingSsh((ran) => (ASKS_IF_HALF_MADE.test(ran) ? { code: 1 } : {}))
+      const asTheMachine = shellOnThisMacAsTheMachine(
+        () => world.home,
+        () => '/bin/sh'
+      )
+      const { started, pty } = recordingPty(TAB)
+      let shown: string | undefined
+      const bindSession = vi.fn()
+      const setStatus = vi.fn()
+      const pickAccount = vi.fn(async () => ({ env: {}, banner: '' }))
+      const cwd = machine ? MACHINE_FOLDER : world.repo
+      const workspace = machine ? ON_THE_MACHINE : world.repo
+      const backend = claudeBackendIn(
+        world,
+        Object.assign(pty as object, { shimDir: program, get: () => ({ alive: true }) }),
+        {
+          machine: {
+            run: (cmd, opts) => {
+              const script = Buffer.from(cmd.slice(cmd.lastIndexOf(' ') + 1), 'base64').toString()
+              if (!LISTS_OR_STOPS_A_CLAUDE.test(script)) return overSsh.run(cmd, opts)
+              return lists ? asTheMachine(cmd, opts) : Promise.resolve(COULD_NOT_LIST)
+            },
+            loginPath: async () => program,
+            pickAccount
+          },
+          tracker: {
+            bindSession,
+            setStatus,
+            aliveTabFor: (id) => (id === shown ? TAB : null),
+            infoOf: () => (shown ? ({ sessionId: shown } as ClaudeSessionInfo) : undefined)
+          },
+          realTracker,
+          machines: { connected: () => connected },
+          store: {
+            workspaceOf: () => workspace,
+            findRow: (id: string) =>
+              id === COPY ? { id, cwd, title: '⑂ try it', ...row } : undefined,
+            isMember: () => true,
+            isListedWorkspace: () => true,
+            bucketDirOf: () => undefined,
+            onSessionBound: () => {},
+            adopt: () => {},
+            transcriptFileOf: () => undefined
+          } as unknown as ClaudeSetup['store']
+        }
+      )
+      const opened = async (sessionId = COPY): Promise<string> => {
+        expect(await backend.resume({ sessionId, cwd: workspace })).toMatchObject({ ok: true })
+        if (!machine) return started.at(-1)!.typedLine!
+        const script = path.join(tabPackageDir(world.userData, TAB), `${TAB}.sh`)
+        return /^ *set -- claude .*$/m.exec(fs.readFileSync(script, 'utf8'))![0]
+      }
+      const shows = (sessionId: string): void => void (shown = sessionId)
+      const look = async (): Promise<void> => {
+        if (machine) backend.copies.heardFromMachine(MACHINE, report().split('\n'))
+        else await backend.copies.lookHere()
+      }
+      return { backend, started, opened, shows, look, bindSession, setStatus, pickAccount, cwd }
+    }
+
+    const ATTACHES = new RegExp(`attach'? '?${JOB}`)
+    const STARTS_IT_AGAIN = new RegExp(`--resume'? '?${COPY}`)
+
+    it('is joined with claude attach while it runs, never started a second time: its tab is on that session at once and picks no account; once it was stopped it is resumed as any session', async () => {
+      const { backend, opened, bindSession, pickAccount, cwd } = koloft()
+      expect(await backend.resumePlan(COPY)).toEqual({ action: 'direct', cwd })
+      const joins = await opened()
+      expect(joins).toMatch(ATTACHES)
+      expect(joins).not.toContain('--resume')
+      expect(bindSession).toHaveBeenCalledWith(TAB, '', COPY, cwd)
+      expect(pickAccount).not.toHaveBeenCalled()
+
+      fs.rmSync(registryFile())
+      const resumes = await opened()
+      expect(resumes).toMatch(STARTS_IT_AGAIN)
+      expect(resumes).not.toMatch(ATTACHES)
+    })
+
+    it('that a /clear gave a new session is followed by the tab open on it, and is still joined, not started again, when that session is opened', async () => {
+      const AFTER_CLEAR = 'cccccccc-3333-4333-8333-cccccccccccc'
+      const { opened, bindSession, shows, look } = koloft()
+      await look()
+      await opened()
+      shows(COPY)
+      itsEntryNowSays({ sessionId: AFTER_CLEAR })
+      await look()
+      expect(bindSession.mock.calls.at(-1)?.slice(0, 3)).toEqual([TAB, '', AFTER_CLEAR])
+      expect(await opened(AFTER_CLEAR)).toMatch(ATTACHES)
+    })
+
+    it('that was not made with /fork but moved to the background with ← or /background shows what it does in the tab that joined it, until that tab is closed', async () => {
+      wasMovedToTheBackgroundInstead()
+      const { backend, opened, shows, look, setStatus } = koloft()
+      await look()
+      expect(backend.copies.running(COPY)).toBeUndefined()
+      expect(await opened()).toMatch(ATTACHES)
+      shows(COPY)
+      itsEntryNowSays({ status: 'busy' })
+      await look()
+      expect(setStatus).toHaveBeenLastCalledWith(TAB, 'working')
+
+      backend.onPtyExit(TAB, false)
+      await look()
+      expect(backend.copies.running(COPY)).toBeUndefined()
+    })
+
+    it.each([
+      { job: 'a copy made with /fork', moved: false },
+      { job: 'a conversation moved with ← or /background that no tab joined', moved: true }
+    ])(
+      'keeps the worktree it works in occupied, under its title, with no tab open, and only until Koloft has stopped it: $job',
+      async ({ moved }) => {
+        if (moved) wasMovedToTheBackgroundInstead()
+        const tree = '.claude/worktrees/try'
+        itsEntryNowSays({ cwd: `${machine ? MACHINE_FOLDER : world.repo}/${tree}/src` })
+        const { backend, look } = koloft()
+        const workspace = machine ? ON_THE_MACHINE : world.repo
+        await look()
+        expect(backend.occupantOf(`${workspace}/${tree}`)).toBe('⑂ try it')
+        expect(backend.occupantOf(workspace)).toBeNull()
+
+        claudeStops('exit 1')
+        await backend.stopInBackground(COPY)
+        expect(backend.occupantOf(`${workspace}/${tree}`)).toBe('⑂ try it')
+        claudeStops(`rm '${registryFile()}'`)
+        await backend.stopInBackground(COPY)
+        expect(backend.occupantOf(`${workspace}/${tree}`)).toBeNull()
+      }
+    )
+
+    it.runIf(machine)(
+      'is not taken for another session in its own worktree when it was moved with ← or /background and no tab joined it: it is opened and joined at once, with no question',
+      async () => {
+        wasMovedToTheBackgroundInstead()
+        const tree = `${MACHINE_FOLDER}/.claude/worktrees/try`
+        itsEntryNowSays({ cwd: tree })
+        const { backend, opened, look } = koloft({
+          row: {
+            cwd: tree,
+            worktreeState: {
+              worktreePath: tree,
+              worktreeName: 'try',
+              worktreeBranch: 'worktree-try',
+              originalCwd: MACHINE_FOLDER,
+              originalHeadCommit: 'abc'
+            }
+          }
+        })
+        await look()
+        expect(await backend.resumePlan(COPY)).toEqual({ action: 'direct', cwd: tree })
+        expect(await opened()).toMatch(ATTACHES)
+      }
+    )
+
+    it('gives the tab that joined it the permission class of the last prompt in its transcript', async () => {
+      const realTracker = trackerWiredAsTheAppWiresIt()
+      onTestFinished(() => realTracker.untrack(TAB))
+      const projects = machine
+        ? mirrorProjectsRoot(world.userData, MACHINE)
+        : claudeFile('projects')
+      const folder = path.join(projects, encodeCwd(machine ? MACHINE_FOLDER : world.repo))
+      const transcript = path.join(folder, `${COPY}.jsonl`)
+      const prompted = (permissionMode: string): void =>
+        fs.appendFileSync(transcript, `${JSON.stringify({ ...prompt('go on'), permissionMode })}\n`)
+      fs.mkdirSync(folder, { recursive: true })
+      prompted('default')
+      prompted('bypassPermissions')
+      const { backend, opened } = koloft({ realTracker })
+      await opened()
+      await vi.waitFor(() => expect(backend.permissionClass(TAB)).toBe('bypass'), { timeout: 5000 })
+      prompted('acceptEdits')
+      await vi.waitFor(() => expect(backend.permissionClass(TAB)).toBe('prompting'), {
+        timeout: 5000
+      })
+    })
+
+    it.runIf(!machine)(
+      'is joined from the folder of its workspace when its own folder is gone',
+      async () => {
+        const { backend, opened, started } = koloft({
+          row: { cwd: path.join(world.repo, '.claude', 'worktrees', 'gone') }
+        })
+        expect(await backend.resumePlan(COPY)).toEqual({ action: 'direct', cwd: world.repo })
+        expect(await opened()).toMatch(ATTACHES)
+        expect(started.at(-1)!.cwd).toBe(world.repo)
+      }
+    )
+
+    it('is ended by Stop with claude stop and its job, and its row stops running in the background at once; when claude cannot, it still runs there, and then or when it no longer runs the owner is told so', async () => {
+      const { backend, look } = koloft()
+      await look()
+      claudeStops('exit 1')
+      expect(await backend.stopInBackground(COPY)).toBe('Koloft could not stop this session.')
+      expect(backend.copies.rowOf(COPY).inBackground).toEqual({ status: 'waiting' })
+      claudeStops(`echo "$*" >> '${stopsAsked}'; rm '${registryFile()}'`)
+      expect(await backend.stopInBackground(COPY)).toBeNull()
+      expect(backend.copies.rowOf(COPY).inBackground).toBeUndefined()
+      expect(fs.readFileSync(stopsAsked, 'utf8')).toBe(`stop ${JOB}\n`)
+      expect(await backend.stopInBackground(COPY)).toBe(
+        'This session no longer runs in the background.'
+      )
+      expect(fs.readFileSync(stopsAsked, 'utf8')).toBe(`stop ${JOB}\n`)
+    })
+
+    it.runIf(machine).each([
+      {
+        when: 'Koloft has heard nothing from that machine yet, as right after it starts',
+        heard: false,
+        lists: true
+      },
+      {
+        when: 'the last look at that machine failed and it will not list its sessions now, but Koloft knows of the copy',
+        heard: true,
+        lists: false
+      }
+    ])('is joined and never started a second time when $when', async ({ heard, lists }) => {
+      const { backend, opened } = koloft({ connected: false, lists })
+      if (heard) backend.copies.heardFromMachine(MACHINE, report().split('\n'))
+      expect(!!backend.copies.running(COPY)).toBe(heard)
+      expect(await opened()).toMatch(ATTACHES)
+    })
+  }
+)
 
 // CC§3
 describe.each([

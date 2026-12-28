@@ -1229,7 +1229,9 @@ export default function App(): JSX.Element {
   const runningWelcomeIds = useStore(
     useShallow((s) => {
       const look = rowLookups(s.sessions, s.tabs, [])
-      return (welcomeWs?.rows ?? []).filter((r) => look.running(r)).map((r) => r.id)
+      return (welcomeWs?.rows ?? [])
+        .filter((r) => look.running(r) || r.inBackground)
+        .map((r) => r.id)
     })
   )
   const welcomeRunning = runningWelcomeIds.length

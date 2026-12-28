@@ -12,7 +12,8 @@ import {
   KOLOFT_PID_FILE_ENV,
   koloftIsRunning,
   NEWID_FN,
-  NO_REPLY_ENV
+  NO_REPLY_ENV,
+  REFUSE_A_BACKGROUND_COPY
 } from './openShimScript'
 import { REMOTE_HOOK_DIR, REMOTE_LAST_LOOK_FILE } from './remote/paths'
 import { TAB_PASS_ENV } from './tabPass'
@@ -168,6 +169,7 @@ export function buildSharedFolderAgentShim(
   plugins: readonly PluginManifest[] = runtimePluginsWithTestConnector(PLUGINS)
 ): string {
   return `${HEAD}
+${REFUSE_A_BACKGROUND_COPY}
 if [ -z "$KOLOFT_AGENT_DIR" ] || [ -z "$KOLOFT_TAB_ID" ]; then
   echo "koloft: this works only in a Koloft session with agent tools turned on (Koloft Settings)." >&2
   exit 1
@@ -189,6 +191,7 @@ export function buildRemoteAgentShim(
   plugins: readonly PluginManifest[] = runtimePluginsWithTestConnector(PLUGINS)
 ): string {
   return `${HEAD}
+${REFUSE_A_BACKGROUND_COPY}
 if [ -z "$KOLOFT_TAB_ID" ]; then
   echo "koloft: this works only in a Koloft session." >&2
   exit 1

@@ -126,6 +126,11 @@ export function resumedId(call: ClaudeCall): string | undefined {
   return i >= 0 ? call.argv[i + 1] : undefined
 }
 
+export function appendedPrompt({ argv }: Pick<ClaudeCall, 'argv'>): string | undefined {
+  const i = argv.indexOf('--append-system-prompt')
+  return i >= 0 ? argv[i + 1] : undefined
+}
+
 export function killSession(pid: number, env: E2EEnv): void {
   const res = spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' })
   const cmd = res.status === 0 ? res.stdout.trim() : ''

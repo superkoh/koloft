@@ -919,6 +919,7 @@ export interface BackendSessionInfo {
   // ADR-0025
   remote?: { host: string }
   runsOnWithoutKoloft?: boolean
+  runsOnWithNoTab?: boolean
   status?: SessionStatus
   unseen?: UnseenTurn[]
   usage?: SessionUsage
@@ -938,6 +939,11 @@ export function unseenTurnOf(
   for (const s of sessions)
     for (const turn of s.unseen ?? []) if (turn.sessionId === sessionId) return turn
   return undefined
+}
+
+export interface InBackground {
+  status: 'working' | 'approval' | 'waiting'
+  asks?: string
 }
 
 export interface DocVerdict {
@@ -1702,6 +1708,7 @@ export interface BackendSessionRow {
 export interface SessionRow extends BackendSessionRow, SessionSource {
   resident?: boolean
   parentId?: string
+  inBackground?: InBackground
 }
 
 export interface SearchSnippet {

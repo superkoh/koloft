@@ -513,6 +513,7 @@ export interface SessionVerbDeps extends Pick<
   modeOf(tabId: string): ModeClass
   opensAsOnlyKoloftSends(text: string): boolean
   stop(tabId: string): void
+  stopInBackground(sessionId: string): Promise<string | null>
   answer(
     tabId: string,
     reply: string,
@@ -1136,7 +1137,7 @@ export const WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS = 10 * 60_000
 const FIRST_PROMPT_BINDS_WITHIN_MS = 10_000
 const SHOWS_NOTHING_WHILE_CLOSED = 'it is not open, so it shows no question.'
 const asksWhereItsTabDoesNotShowIt = (ref: string): string =>
-  `it is asking the owner a question, but its tab shows another session now. Bring it back with koloft session resume ${asArgument(ref)}, then answer.`
+  `it is asking the owner a question, but no tab shows it now. Bring it back with koloft session resume ${asArgument(ref)}, then answer.`
 const NO_WORKTREE_IN_OWN_FOLDER =
   'koloft session new: your own folder is no git repository, so -w needs --workspace <workspace>; "koloft workspace list" shows them.'
 
@@ -1843,6 +1844,13 @@ export function sessionVerb(
       if (!t.tabId)
         return refused(`koloft session screen: ${t.name} is not open, so it has no screen.`)
       return answered(await screenAndWhatWaits(ref, t, t.tabId))
+    }
+    const copy = 'ok' in found && found.value.row.inBackground ? found.value.row : undefined
+    if (sub === 'stop' && copy) {
+      const whyNot = await d.stopInBackground(copy.id)
+      return whyNot
+        ? refused(`koloft session stop: ${whyNot}`)
+        : answered(`Stopped ${t.name}. It stays in the list and can be resumed.`)
     }
     if (sub === 'stop') {
       if (!t.tabId) return refused(`koloft session stop: ${t.name} is not open.`)
