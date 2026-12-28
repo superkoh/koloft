@@ -30,7 +30,7 @@ import {
 import { dirExists } from '../../../main/fileTree'
 import { dirExistsSync } from '../../../main/resumePlan'
 import { isGitCheckoutAsync } from '../../../main/projectInfo'
-import { replacesTheConversation } from '../../../main/hookRouting'
+import { movesTheTabToANewConversation } from '../../../main/hookRouting'
 import { barePath, isRemoteKey, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
 import {
   isWorkspaceWorkbenchKey,
@@ -421,7 +421,7 @@ export class WorkspaceManager {
   }
 
   onSessionRebind(prevId: string, nextId: string, source: string): void {
-    if (replacesTheConversation(source)) this.moveResident(prevId, nextId)
+    if (movesTheTabToANewConversation(source)) this.moveResident(prevId, nextId)
     const next = carrySessionWorkbench(this.layout.panels, prevId, nextId, source)
     if (!next.changed) return
     this.layout = { ...this.layout, panels: next.sessions }

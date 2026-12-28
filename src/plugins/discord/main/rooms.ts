@@ -44,6 +44,7 @@ export const roomLink = (threadId: string): string => `<#${threadId}>`
 
 export class Rooms {
   private keyOfTab = new Map<string, string>()
+  private besideABranch = new Map<string, Set<string>>()
   private unbound = new Map<string, SessionRoom>()
   private opening = new Map<string, Promise<string>>()
 
@@ -135,7 +136,12 @@ export class Rooms {
     return threadId
   }
 
-  async bound(tabId: string, key: string, newConversation: () => Promise<boolean>): Promise<void> {
+  async bound(
+    tabId: string,
+    key: string,
+    newConversation: () => Promise<boolean>,
+    branched = false
+  ): Promise<void> {
     const before = this.keyOfTab.get(tabId)
     this.keyOfTab.set(tabId, key)
     if (this.ofKey(key)) return
@@ -146,6 +152,12 @@ export class Rooms {
       return
     }
     const carried = before ? this.ofKey(before) : undefined
+    const besideABranch = this.besideABranch.get(tabId) ?? new Set()
+    if (before && carried && (branched || besideABranch.has(key))) {
+      this.besideABranch.set(tabId, besideABranch.add(before))
+      const keys = [...carried.keys.filter((k) => k !== before), key]
+      return this.change(carried.threadId, { keys })
+    }
     if (!carried || !(await newConversation()) || this.keyOfTab.get(tabId) !== key) return
     this.change(carried.threadId, { keys: [...carried.keys, key] })
     if (!carried.putDown && this.d.on()) void this.say(carried.threadId, STARTED_OVER_IN_ROOM)
@@ -196,6 +208,7 @@ export class Rooms {
 
   forget(tabId: string): void {
     this.keyOfTab.delete(tabId)
+    this.besideABranch.delete(tabId)
     this.unbound.delete(tabId)
   }
 }
