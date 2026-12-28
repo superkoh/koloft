@@ -31,9 +31,11 @@ import { rereadSettingsOnNextLoad, saveSettings } from '../../src/main/settings'
 import { BackgroundFile } from '../../src/main/backgroundFile'
 import { startFakeForge, type FakeForge } from '../e2e/helpers/fakeForge'
 import { startFakeGithub, type FakeGithub, type FakeRepoAccess } from '../e2e/helpers/fakeGithub'
-import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
+import { folderGoneAfterTheFile, tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { formatRemoteKey } from '../../src/shared/remoteKey'
 import type { GitAccount, GitLoginProgress, WorkspaceGitAccount } from '../../src/shared/types'
+
+folderGoneAfterTheFile(app.getPath('userData'))
 
 const MACHINE = 'devbox'
 const A_CHECK_IS_DONE_WITHIN_MS = 10_000

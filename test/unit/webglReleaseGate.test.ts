@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeAll } from 'vitest'
 import fs from 'fs'
 import path from 'path'
-import os from 'os'
 import { spawnSync, type SpawnSyncReturns } from 'child_process'
 import { createPackage } from '@electron/asar'
+import { tempFolderGoneAfterTheFile } from './helpers/tempFolder'
 
 const repo = path.resolve(__dirname, '../..')
 const script = path.join(repo, 'scripts/assert-webgl-atlas.sh')
@@ -14,7 +14,7 @@ function runGate(...targets: string[]): SpawnSyncReturns<string> {
 
 const FINGERPRINT = '_lastSeenPageLayoutVersion'
 
-let fx: string
+const fx = tempFolderGoneAfterTheFile('koloft-webgl-gate-')
 
 async function makeAppAsarWithFingerprintInTestSources(
   name: string,
@@ -37,7 +37,6 @@ let fixedAsar: string
 let staleAsar: string
 
 beforeAll(async () => {
-  fx = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-webgl-gate-'))
   fs.mkdirSync(path.join(fx, 'fixed/assets'), { recursive: true })
   fs.writeFileSync(path.join(fx, 'fixed/assets/index-abc.js'), `e.${FINGERPRINT}=-1`)
   fs.mkdirSync(path.join(fx, 'stale/assets'), { recursive: true })

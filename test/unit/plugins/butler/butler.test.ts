@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
 import {
   Butler,
   type AssistBackendChoice,
@@ -282,7 +283,7 @@ describe('the butler', () => {
   it('its folder is recognised whether the launch names it through a symlink or by its real path', () => {
     session = { sessionIds: ['s1'] }
     const real = fs.realpathSync(userData)
-    const linked = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-link-')), 'userData')
+    const linked = path.join(tempFolderGoneAfterTheTest('koloft-link-'), 'userData')
     fs.symlinkSync(real, linked)
     userData = linked
     const c = make()
