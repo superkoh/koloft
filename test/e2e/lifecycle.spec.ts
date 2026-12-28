@@ -713,7 +713,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     ['quits', 'runs again'],
     ['crashes', 'went on all the while, one waiting for an approval still waiting,']
   ] as const) {
-    test(`T-LIFE-09: after Koloft ${ending} and opens again, every session is as it was — a running one ${runningOnes} (and is selected if it was), a sleeping one stays asleep until clicked, a closed one stays cold`, async ({
+    test(`T-LIFE-09: after Koloft ${ending} and opens again, every session is as it was — a running one ${runningOnes} (and is selected if it was), a sleeping one stays asleep until clicked, a closed one stays cold, and an owner never asked about skipping permission asks is not asked for any of it`, async ({
       env
     }) => {
       test.setTimeout(240_000)
@@ -765,6 +765,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
         await app1.close().catch(() => {})
       }
 
+      seedSettings(env, { skipPermissionsAgreed: false })
       env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(NO_SLEEP_DURING_THE_CHECKS_MS)
       const app2 = await launchApp(env)
       try {
@@ -1130,7 +1131,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     test.afterEach(({ env }) => killFakeRemote(env))
     for (const kind of EVERY_TAB_KIND_BUT_LOCAL_CLAUDE)
       for (const ending of ['quits', 'crashes'] as const) {
-        test(`T-LIFE-09: a ${kindName(kind)} tab asleep when Koloft ${ending} is still asleep when it opens again, with no agent started for it, and clicking it wakes the same session in that one row`, async ({
+        test(`T-LIFE-09: a ${kindName(kind)} tab asleep when Koloft ${ending} is still asleep when it opens again, with no agent started for it, and clicking it wakes the same session in that one row, with no question about skipping permission asks, never answered`, async ({
           env
         }) => {
           test.setTimeout(300_000)
@@ -1169,6 +1170,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
             await first.app.close().catch(() => {})
           }
 
+          seedSettings(env, { skipPermissionsAgreed: false })
           env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(NO_SLEEP_DURING_THE_CHECKS_MS)
           const second = await launch()
           try {

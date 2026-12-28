@@ -202,6 +202,8 @@ export function PreviewViewer({
   comment?: PassageComment
   onUnreadable?: (problem: PreviewProblem) => void
 }): JSX.Element {
+  const [view] = useState(() => crypto.randomUUID())
+  const url = `${previewFileUrl(item.src)}?view=${view}`
   const [doc, setDoc] = useState<DrawnDoc | null>(null)
   const [zoom, setZoom] = useState<{ code: string; svg: string } | null>(null)
   const [pick, setPick] = useState<{ x: number; y: number } | null>(null)
@@ -564,7 +566,7 @@ export function PreviewViewer({
 
   const tellWhyUnreadable = (): void => {
     const askedAt = tick
-    void window.api.preview.problem(item.src).then((p) => {
+    void window.api.preview.problem(view).then((p) => {
       if (p && shownTick.current === askedAt) onUnreadable?.(p)
     })
   }
@@ -630,21 +632,11 @@ export function PreviewViewer({
     case 'image':
       return (
         <div className="img-wrap">
-          <img
-            src={previewFileUrl(item.src) + (tick ? `?v=${tick}` : '')}
-            alt={item.label}
-            onError={tellWhyUnreadable}
-          />
+          <img src={`${url}&v=${tick}`} alt={item.label} onError={tellWhyUnreadable} />
         </div>
       )
     case 'pdf':
-      return (
-        <WebView
-          src={previewFileUrl(item.src)}
-          reloadToken={tick}
-          onStopLoading={tellWhyUnreadable}
-        />
-      )
+      return <WebView src={url} reloadToken={tick} onStopLoading={tellWhyUnreadable} />
     default:
       return <div className="hint">Unsupported preview type.</div>
   }

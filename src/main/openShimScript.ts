@@ -3,6 +3,7 @@ import os from 'os'
 import path from 'path'
 import { VIEWABLE_EXTENSIONS } from '@shared/preview'
 import { shq } from '@shared/shellQuote'
+import { A_BACKGROUND_COPY_RUNS_THIS } from '@core/agent/registry'
 import { SHORT_TMP_DIR, OPEN_SHIM_FOLDER } from './leftovers'
 
 const EXT_GLOBS = VIEWABLE_EXTENSIONS.map((e) => `*${e}`).join('|')
@@ -21,6 +22,15 @@ const pidIn = (file: string): string =>
 export const KOLOFT_IS_RUNNING = pidIn(`"$${KOLOFT_PID_FILE_ENV}"`)
 export const koloftIsRunning = (pidFile: string | undefined): string =>
   pidFile ? pidIn(shq(pidFile)) : 'true'
+
+const WHY_NOT_FOR_A_BACKGROUND_COPY =
+  'koloft: this session is a copy that runs in the background, and what it asks Koloft would reach the tab of another session. Nothing was done. Tell the owner what you wanted Koloft for.'
+
+// CC§5 ADR-0052
+export const REFUSE_A_BACKGROUND_COPY = `if ${A_BACKGROUND_COPY_RUNS_THIS}; then
+  echo ${shq(WHY_NOT_FOR_A_BACKGROUND_COPY)} >&2
+  exit 1
+fi`
 
 export const OPEN_SHIM_HEAD = `#!/usr/bin/env bash
 : koloft open shim

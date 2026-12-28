@@ -18,6 +18,7 @@ export const CHANNELS = {
   leftovers: 'sessions:leftovers',
   stopLeftover: 'sessions:stopLeftover',
   stopBackground: 'sessions:stopBackground',
+  stopInBackground: 'sessions:stopInBackground',
   ports: 'sessions:ports',
   search: 'sessions:search',
   searchHits: 'sessions:search-hits',

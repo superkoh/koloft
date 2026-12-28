@@ -4,7 +4,13 @@ import fs from 'fs'
 import path from 'path'
 import type { Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
-import { installCodex, installFakeGh, setGithubFixture, type E2EEnv } from './helpers/env'
+import {
+  installCodex,
+  installFakeGh,
+  seedSettings,
+  setGithubFixture,
+  type E2EEnv
+} from './helpers/env'
 import {
   boundSessionId,
   centerTerm,
@@ -32,6 +38,7 @@ import {
 import { typeIn } from './helpers/remoteTab'
 import { waitForSessionRow } from './helpers/blackbox'
 import { codexCalls } from './helpers/codex'
+import { answerCard, skipAsksQuestion, YES_DONT_ASK } from './helpers/skipAsks'
 import {
   addRemoteWorkspace,
   installFakeRemote,
@@ -420,7 +427,7 @@ test.describe('starting a worktree session from a GitHub issue or pull request (
     }
   })
 
-  test("local Codex: a pull request whose branch is only on GitHub gets the same pr-<n> worktree, fetched from the pull request's head, and the same first message", async ({
+  test("local Codex: a pull request whose branch is only on GitHub gets the same pr-<n> worktree, fetched from the pull request's head, and the same first message; the question about skipping permission asks comes before that worktree is made, and Esc there makes none", async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -429,6 +436,8 @@ test.describe('starting a worktree session from a GitHub issue or pull request (
     gitInit(ws)
     const prHead = pushPrOnlyOnGithub(env, ws)
     feedGithub(env, ws)
+    seedSettings(env, { skipPermissionsAgreed: false })
+    const made = path.join(ws, '.claude', 'worktrees', 'pr-330')
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -440,11 +449,18 @@ test.describe('starting a worktree session from a GitHub issue or pull request (
       )
       await expect(dlg.getByRole('button', { name: 'Pick an agent' })).toBeVisible()
       await page.keyboard.press('Shift+Enter')
+      await expect(skipAsksQuestion(page)).toBeVisible({ timeout: 30_000 })
+      await page.keyboard.press('Escape')
+      await expect(skipAsksQuestion(page)).toHaveCount(0)
+      await expect(dlg.getByRole('textbox')).toBeFocused()
+      expect(fs.existsSync(made)).toBe(false)
+
+      await page.keyboard.press('Shift+Enter')
+      await answerCard(skipAsksQuestion(page), YES_DONT_ASK).click()
       await expect(dlg).toHaveCount(0)
 
       await expect.poll(() => codexCalls(env).length, { timeout: 40_000 }).toBe(1)
       const [call] = codexCalls(env)
-      const made = path.join(ws, '.claude', 'worktrees', 'pr-330')
       expect(fs.realpathSync(call.cwd)).toBe(fs.realpathSync(made))
       expect(git(made, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feat/payment-retry')
       expect(git(made, 'rev-parse', 'HEAD')).toBe(prHead)

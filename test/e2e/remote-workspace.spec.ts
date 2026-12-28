@@ -48,6 +48,7 @@ import {
   REMOTE_HOST,
   REMOTE_WS_NAME,
   remoteDir,
+  remoteCommandText,
   remoteKey,
   remoteStatuslineOut,
   sshCalls,
@@ -118,6 +119,8 @@ import {
 const LAYOUT_SAVE_DEBOUNCE_SETTLE_MS = 3000
 const A_CLI_STEP_FINISHES_WITHIN_MS = 60_000
 const A_REFUSED_LOAD_SETTLES_MS = 3000
+const A_FAILED_READ_REACHES_THE_SCREEN_MS = 3000
+const READS_A_FILE_ON_THE_MACHINE = 'cat "$1"'
 const A_SHELL_REPORT_FROM_THE_MACHINE_MS = 30_000
 const PAGE_HOST_THAT_IS_NOT_THE_MAC = 'remote-page.test'
 const NAME_OF_THIS_MAC_THAT_IS_NOT_LOCALHOST = 'mac-only.localhost'
@@ -129,6 +132,26 @@ const COULD_NOT_REACH_THE_MACHINE = `Could not reach ${REMOTE_HOST} to read this
 function writeTooLargeToPreview(file: string, head: Buffer | string): void {
   fs.writeFileSync(file, head)
   fs.truncateSync(file, PAST_THE_32_MB_A_MACHINE_FILE_IS_PREVIEWED_UP_TO)
+}
+
+const readsThatCouldNotReach = (env: E2EEnv, file: string): number =>
+  sshCalls(env).filter((c) => {
+    const sent = remoteCommandText(c.argv)
+    return c.exit === 255 && sent.includes(READS_A_FILE_ON_THE_MACHINE) && sent.includes(file)
+  }).length
+
+async function afterAReadThatCannotReach(
+  page: Page,
+  env: E2EEnv,
+  file: string,
+  startTheRead: () => Promise<void>
+): Promise<void> {
+  const before = readsThatCouldNotReach(env, file)
+  await startTheRead()
+  await expect
+    .poll(() => readsThatCouldNotReach(env, file), { timeout: 30_000 })
+    .toBeGreaterThan(before)
+  await page.waitForTimeout(A_FAILED_READ_REACHES_THE_SCREEN_MS)
 }
 
 const heartbeats = (env: E2EEnv): string[] =>
@@ -1444,7 +1467,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await openRemoteSessionWorkbench(page, env)
       await openInBrowse(page, `${remoteKey(env)}/tiny.pdf`)
 
-      const viewer = await guestByUrl(app, /^koloft-file:\/\/m[0-9a-f]+\/.*\/tiny\.pdf$/, {
+      const viewer = await guestByUrl(app, /^koloft-file:\/\/m[0-9a-f]+\/.*\/tiny\.pdf(?:\?|$)/, {
         timeout: 30_000
       })
       expect(
@@ -1564,7 +1587,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       healConnection(env)
       await reload.click()
       await expect(pdfView).toHaveCount(1, { timeout: 30_000 })
-      const viewer = await guestByUrl(app, /^koloft-file:\/\/m[0-9a-f]+\/.*\/tiny\.pdf$/, {
+      const viewer = await guestByUrl(app, /^koloft-file:\/\/m[0-9a-f]+\/.*\/tiny\.pdf(?:\?|$)/, {
         timeout: 30_000
       })
       expect(
@@ -1579,6 +1602,120 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await expect(why).toContainText('This file no longer exists.', { timeout: 30_000 })
       await expect(why.getByRole('button', { name: 'Close tab' })).toBeVisible()
       await expect(pdfView).toHaveCount(0)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('E-RW-68: a text or Markdown file on the machine first opened while the machine is out of reach says so in the reading area, with no Close tab, and Reload shows it once the machine answers; once read it keeps its text through a drop, until another file is opened and it is opened again, and only a file deleted there says it no longer exists', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      const dir = remoteDir(env)
+      const plan = path.join(dir, 'plan.md')
+      fs.writeFileSync(path.join(dir, 'notes.txt'), 'words of the notes\n')
+      fs.writeFileSync(plan, 'words of the plan\n')
+      await openRemoteSessionWorkbench(page, env)
+
+      const body = page.locator(WORKBENCH.readingBody)
+      const why = page.locator(WORKBENCH.readingState)
+      const reload = page.locator(WORKBENCH.readingReload)
+
+      await showBrowse(page)
+      await expect(browseRow(page, `${remoteKey(env)}/plan.md`)).toBeVisible({ timeout: 30_000 })
+
+      breakConnection(env)
+      for (const name of ['notes.txt', 'plan.md']) {
+        await openInBrowse(page, `${remoteKey(env)}/${name}`)
+        await expect(page.locator(WORKBENCH.readingTitle)).toContainText(name, { timeout: 30_000 })
+        await expect(why).toHaveText(COULD_NOT_REACH_THE_MACHINE, { timeout: 30_000 })
+        await expect(why.getByRole('button', { name: 'Close tab' })).toHaveCount(0)
+      }
+
+      healConnection(env)
+      await reload.click()
+      await expect(body).toContainText('words of the plan', { timeout: 30_000 })
+      await expect(why).toHaveCount(0)
+
+      breakConnection(env)
+      await afterAReadThatCannotReach(page, env, plan, () => reload.click())
+      await expect(body).toContainText('words of the plan')
+      await expect(why).toHaveCount(0)
+
+      await browseRow(page, `${remoteKey(env)}/notes.txt`).click()
+      await expect(why).toHaveText(COULD_NOT_REACH_THE_MACHINE, { timeout: 30_000 })
+      await afterAReadThatCannotReach(page, env, plan, () =>
+        browseRow(page, `${remoteKey(env)}/plan.md`).click()
+      )
+      await expect(page.locator(WORKBENCH.readingTitle)).toContainText('plan.md')
+      await expect(why).toHaveText(COULD_NOT_REACH_THE_MACHINE)
+      await expect(why.getByRole('button', { name: 'Close tab' })).toHaveCount(0)
+
+      healConnection(env)
+      await reload.click()
+      await expect(body).toContainText('words of the plan', { timeout: 30_000 })
+      await expect(why).toHaveCount(0)
+
+      fs.rmSync(plan)
+      await reload.click()
+      await expect(why).toContainText('This file no longer exists.', { timeout: 30_000 })
+      await expect(why.getByRole('button', { name: 'Close tab' })).toBeVisible()
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('E-RW-69: the Source view of a file in remote Changes says the machine is out of reach when it is first shown during a drop, keeps the text it already read, shows the rest on Reload once the machine answers, and says a file no longer exists only when it was deleted there', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      const dir = remoteDir(env)
+      const edited = path.join(dir, 'edited.txt')
+      fs.writeFileSync(edited, 'one\n')
+      gitInit(dir)
+      gitCommitAll(dir)
+      fs.writeFileSync(edited, 'one\nwords of the edited file\n')
+      fs.writeFileSync(path.join(dir, 'new.txt'), 'words of the new file\n')
+      await openRemoteSessionWorkbench(page, env)
+      await showChanges(page)
+
+      const block = (rel: string): Locator =>
+        page.locator(`${WORKBENCH.panel} .cv-blk[data-path="${rel}"]`)
+      const source = (rel: string): Locator => block(rel).locator('.cv-src')
+      const why = (rel: string): Locator => block(rel).locator('.cv-note')
+      const showSource = (rel: string): Promise<void> =>
+        block(rel)
+          .locator('.seg[aria-label="Block view"] button', { hasText: 'Source' })
+          .click({ timeout: 30_000 })
+      const reload = page.locator(WORKBENCH.reload)
+
+      await expect(block('new.txt')).toBeVisible({ timeout: 30_000 })
+      await showSource('edited.txt')
+      await expect(source('edited.txt')).toContainText('words of the edited file', {
+        timeout: 30_000
+      })
+
+      breakConnection(env)
+      await showSource('new.txt')
+      await expect(why('new.txt')).toHaveText(COULD_NOT_REACH_THE_MACHINE, { timeout: 30_000 })
+
+      await afterAReadThatCannotReach(page, env, edited, () => reload.click())
+      await expect(source('edited.txt')).toContainText('words of the edited file')
+      await expect(why('edited.txt')).toHaveCount(0)
+
+      healConnection(env)
+      await reload.click()
+      await expect(source('new.txt')).toContainText('words of the new file', { timeout: 30_000 })
+
+      fs.rmSync(edited)
+      await reload.click()
+      await expect(why('edited.txt')).toHaveText('This file no longer exists.', {
+        timeout: 30_000
+      })
     } finally {
       await quitAndClose(app)
     }

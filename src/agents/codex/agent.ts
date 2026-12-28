@@ -75,6 +75,7 @@ export const agent = {
   },
   // CODEX§10
   envNameOfItsSessionIdInCommandsItRuns: 'CODEX_THREAD_ID',
+  shellTestThatABackgroundCopyRunsTheCommand: 'false',
   // CODEX§14
   namedModels: [
     { id: 'gpt-6.1-sol', label: 'GPT-6.1-Sol' },

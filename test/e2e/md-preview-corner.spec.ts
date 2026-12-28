@@ -141,6 +141,22 @@ async function scrollStepAgainFromTopForDiagramsPassedUnseen(page: Page): Promis
   if (atEnd) await setScrollTop(page, 0)
 }
 
+async function sweepUntilEveryDiagramIsDrawn(
+  page: Page,
+  count: number,
+  timeout: number
+): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        await scrollStepAgainFromTopForDiagramsPassedUnseen(page)
+        return diagrams(page).count()
+      },
+      { timeout, intervals: [500] }
+    )
+    .toBe(count)
+}
+
 async function scrollToBottom(page: Page, steps = 60, pause = 350): Promise<void> {
   for (let i = 0; i < steps; i++) {
     const atEnd = await scrollStep(page)
@@ -958,15 +974,7 @@ test.describe('rich Markdown preview corner cases — black-box against each cas
     await putSessionOnScreen(page)
     await openDoc(page, env, 'c18.md')
 
-    await expect
-      .poll(
-        async () => {
-          await scrollStepAgainFromTopForDiagramsPassedUnseen(page)
-          return diagrams(page).count()
-        },
-        { timeout: 480_000, intervals: [500] }
-      )
-      .toBe(60)
+    await sweepUntilEveryDiagramIsDrawn(page, 60, 480_000)
     await expect(mdBody(page).locator('.mmd-error')).toHaveCount(0)
 
     await setScrollTop(page, 0)
@@ -1108,8 +1116,7 @@ test.describe('rich Markdown preview corner cases — black-box against each cas
     await expect(mdBody(page).locator('.mmd')).toHaveCount(5, { timeout: 30_000 })
     await expect(mdBody(page).locator('.mmd-toobig')).toHaveCount(1, { timeout: 60_000 })
     await expect(mdBody(page).locator('.mmd-error')).toHaveCount(1, { timeout: 60_000 })
-    await scrollToBottom(page)
-    await expect(diagrams(page)).toHaveCount(3, { timeout: 180_000 })
+    await sweepUntilEveryDiagramIsDrawn(page, 3, 180_000)
 
     const h = await scroller(page)
     const middle = await h.evaluate((el) => Math.floor((el.scrollHeight - el.clientHeight) / 2))
@@ -1153,8 +1160,7 @@ test.describe('rich Markdown preview corner cases — black-box against each cas
       .toEqual({ text: onScreen.text, movedOverAPixel: false })
     await setScrollTop(page, 0)
     await expect(diagrams(page).filter({ hasText: /C25n1/ })).toHaveCount(1, { timeout: 60_000 })
-    await scrollToBottom(page)
-    await expect(diagrams(page)).toHaveCount(3, { timeout: 120_000 })
+    await sweepUntilEveryDiagramIsDrawn(page, 3, 120_000)
     const texts = await diagrams(page).evaluateAll((els) => els.map((e) => e.textContent ?? ''))
     expect(texts.join('|')).toContain('C25n1')
     expect(texts.join('|')).toContain('C25n2')

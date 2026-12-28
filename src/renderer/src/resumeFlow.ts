@@ -120,7 +120,7 @@ export async function runResume(target: ResumeTarget, req: SessionResumeRequest)
   const st = useStore.getState()
   st.setResumeDialog(null)
   try {
-    const res = await window.api.sessions.resume(req)
+    const res = await window.api.sessions.resume({ ...req, byHand: !target.wake })
     if (!res.ok) {
       if (res.code === 'rebuild-failed' && req.rebuild) {
         st.setResumeDialog({
