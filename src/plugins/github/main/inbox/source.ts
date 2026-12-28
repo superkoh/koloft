@@ -96,9 +96,11 @@ export function githubInboxSource(d: SourceDeps): LineSource<GithubFeedContext> 
     couldNotLook: (id) => d.checkAccount(id),
     usedIn: (workspace) => {
       const picked = d.accounts.picked(workspace)
+      if (!picked) return []
       const machine = parseRemoteKey(workspace)?.host
-      return machine ? picked?.slice(`${machine} `.length) : picked
+      return [machine ? picked.slice(`${machine} `.length) : picked]
     },
+    onePerWorkspace: true,
     whyNotIn: async (workspace, id) => {
       const why = await d.whyItCannotUse(workspace, id)
       if (why === 'no-repository') return 'Koloft found no git repository there'

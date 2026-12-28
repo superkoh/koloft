@@ -49,7 +49,7 @@ const textOfCard = (card: Readonly<InboxCard>): string =>
   [card.title, ...card.blocks.map(textOfBlock)].filter(Boolean).join('\n\n')
 
 export function accountsThatSee(thing: ThingInLine, source: LineSource): LineAccount[] {
-  const uses = new Set((thing.workspaces ?? []).map((w) => source.accounts.usedIn(w)))
+  const uses = new Set((thing.workspaces ?? []).flatMap((w) => source.accounts.usedIn(w)))
   return source.accounts
     .inTheInbox()
     .filter((a) => thing.accounts.includes(a.id))
@@ -73,10 +73,13 @@ export function linePlaces({
     return thing ? accountsThatSee(thing, source) : []
   }
 
-  const usesOneOf = (seen: LineAccount[], workspace: string): boolean => {
+  const theOneUsedIn = (workspace: string, seen: LineAccount[]): LineAccount | undefined => {
     const used = accounts.usedIn(workspace)
-    return seen.some((a) => a.id === used)
+    return seen.find((a) => used.includes(a.id))
   }
+
+  const usesOneOf = (seen: LineAccount[], workspace: string): boolean =>
+    theOneUsedIn(workspace, seen) !== undefined
 
   const whereToStart = (
     card: Readonly<InboxCard>,
@@ -100,7 +103,7 @@ export function linePlaces({
     const whyNot = await accounts.whyNotIn(workspace, seen[0].id)
     if (whyNot)
       return { workspace, name, detail: `${whyNot}, so the session only gets what is on this card` }
-    const now = accounts.usedIn(workspace)
+    const [now] = accounts.onePerWorkspace ? accounts.usedIn(workspace) : []
     const replaced = now && accounts.labelOf(now)
     return {
       workspace,
@@ -123,10 +126,36 @@ export function linePlaces({
       wrapUntrustedOutput(textOfCard(card))
     ].join('\n\n')
 
+  const taskFor = (
+    card: Readonly<InboxCard>,
+    action: Readonly<InboxAction>,
+    seen: LineAccount[],
+    workspace: string
+  ): string | undefined => {
+    const account = theOneUsedIn(workspace, seen)
+    if (!account) return taskFromTheCard(card, action, seen[0])
+    if (accounts.usedIn(workspace).length === 1) return undefined
+    return `${action.run.task}\n\nThis card came in through the ${service} account ${account.label} (id: ${account.id}). This workspace uses several.`
+  }
+
   const whereItsWorkIs = async (card: Readonly<InboxCard>, workspace: string): Promise<string> => {
     const { workspaces, branches } = thingOf(card.key) ?? {}
     if (!branches || !workspaces?.includes(workspace)) return workspace
     return (await folderOnBranch(workspace, branches)) ?? workspace
+  }
+
+  const startIn = async (
+    card: Readonly<InboxCard>,
+    action: Readonly<InboxAction>,
+    seen: LineAccount[],
+    workspace: string
+  ): Promise<LineStartResult> => {
+    const task = taskFor(card, action, seen, workspace)
+    return {
+      ok: true,
+      workspace: await whereItsWorkIs(card, workspace),
+      ...(task !== undefined && { task })
+    }
   }
 
   return {
@@ -144,17 +173,17 @@ export function linePlaces({
       if (!picked) {
         const where = whereToStart(card, seen)
         return 'start' in where
-          ? { ok: true, workspace: await whereItsWorkIs(card, where.start) }
+          ? startIn(card, action, seen, where.start)
           : { ok: false, why: 'Add a workspace to the sidebar first.' }
       }
       const { workspace } = picked
       const ticked = namedInTheTick.get(card.key) ?? seen[0]
       if (picked.ticked && !(await accounts.useIn(workspace, ticked.id)))
         return { ok: false, why: `Koloft could not assign ${ticked.label} to that workspace.` }
-      const folder = await whereItsWorkIs(card, workspace)
-      return usesOneOf(seen, workspace)
-        ? { ok: true, workspace: folder }
-        : { ok: true, workspace: folder, task: taskFromTheCard(card, action, seen[0]) }
+      const tickedFirst = picked.ticked
+        ? [...seen.filter((a) => a.id === ticked.id), ...seen]
+        : seen
+      return startIn(card, action, tickedFirst, workspace)
     }
   }
 }
