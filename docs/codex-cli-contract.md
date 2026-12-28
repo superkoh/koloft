@@ -317,6 +317,9 @@ model called `exec_command {cmd: "sleep 25; echo done", yield_time_ms: 500}`, th
 and nothing more about the command until its `item/completed` 25 s after it began, the
 question still open. `thread/backgroundTerminals/list` answered with the command 1 s into the
 question, and `{data: []}` once it had ended.
+Both calls in one reply, 1 run each the same day: with the command first, the same; with the
+question first, the command did not start while the question was open (no `item/started` in
+12 s, the list empty).
 
 A command given no `yield_time_ms` returns after 10 s, and under `codex exec` it ends
 with the run. 2026-11-19, codex-cli 0.169.0 on macOS, `codex exec --skip-git-repo-check
