@@ -3,13 +3,14 @@ import { spawn, type ChildProcess } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { tempFolderGoneAfterTheFile } from './helpers/tempFolder'
 import { rootsWithClaude as rootsIn } from '../../src/agents/claude/main/claudeLiveness'
 import { processTables } from '../../src/main/processTable'
 
 const rootsWithClaude = async (rootPids: number[]): Promise<Set<number> | null> =>
   rootsIn(await processTables().fresh(), rootPids)
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-liveness-'))
+const dir = tempFolderGoneAfterTheFile('koloft-liveness-')
 // PLATFORM§3
 const fakeClaude = path.join(dir, 'claude')
 const runnerWithNoClaudeInItsOwnCommandLine = path.join(dir, 'runner.sh')
@@ -55,7 +56,7 @@ describe('rootsWithClaude', () => {
 
 describe('rootsWithClaude when ps cannot be read', () => {
   const realPath = process.env.PATH
-  const fakeBin = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-liveness-ps-'))
+  const fakeBin = tempFolderGoneAfterTheFile('koloft-liveness-ps-')
 
   function fakePs(body: string): void {
     fs.writeFileSync(path.join(fakeBin, 'ps'), `#!/bin/sh\n${body}\n`, { mode: 0o755 })

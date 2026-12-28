@@ -20,9 +20,13 @@ vi.mock('electron', async () => {
   }
 })
 
+import { app } from 'electron'
+import { folderGoneAfterTheFile } from './helpers/tempFolder'
 import { keychainRead } from '../../src/main/accounts'
 import { sealedWrite } from '../../src/main/sealedSecrets'
 import { keychainService } from '../../src/shared/types'
+
+folderGoneAfterTheFile(app.getPath('userData'))
 
 const SHIMS_WAIT_FOR_ITS_PICK_AND_SECRET_MS = 160 * 50
 const ROOM_THE_SHIM_NEEDS_AFTER_THE_READ_MS = 2_000
