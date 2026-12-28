@@ -4140,6 +4140,13 @@ inferred, not checked.
     got a `stopped` notification ("didn't finish before the previous session ended") as a
     `user` record with `queueTranscriptOnly: true`, and no turn started from it (3 on the Mac,
     1 on Linux).
+  - That note says nothing about the work itself. Opened with `--resume` in a second Claude
+    after a `/branch` or a `/clear`, while the command still ran in the first, the left
+    conversation got the note at once and the command ran on to its end (1 run of each on the
+    Mac and on Linux). The same note, again with no turn, came for a command whose Claude was
+    ended with SIGKILL (1 on the Mac, 1 on Linux). It is a `queue-operation` `enqueue` without
+    the field, a `dequeue`, then the `user` record with `queueTranscriptOnly: true`, a
+    `promptId` of its own and no `UserPromptSubmit` (2026-12-28, same build, real API).
   - Not run: teammates (the Agent tool took a `name` but spawned a plain subagent).
 - **On 2.1.351 a line typed while a command with a long `sleep` runs moves the command to
   the background; other commands still make the line wait.** 2026-12-17, darwin-arm64,
