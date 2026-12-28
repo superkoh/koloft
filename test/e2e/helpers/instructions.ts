@@ -2,6 +2,7 @@ import { expect, type Page } from '@playwright/test'
 import type { E2EEnv } from './env'
 import { centerTerm, newSessionInWith, runIn, settingsOnDisk, wsRows } from './p1'
 import { OTHER_AGENTS_ON_THE_MACHINE, REMOTE_WS_NAME } from './remote'
+import { writeLineTo } from './writeAsks'
 import type { InstructionsVersion } from '../../../src/core/ownerInstructions'
 import type { BackendId } from '../../../src/shared/types'
 
@@ -34,7 +35,7 @@ export async function ownerWrites(page: Page, wsName: string, text: string): Pro
   await expect(dlg).toHaveCount(0)
 }
 
-const tabIds = (page: Page, wsName: string): Promise<string[]> =>
+export const tabIds = (page: Page, wsName: string): Promise<string[]> =>
   wsRows(page, wsName).evaluateAll((rows) =>
     rows.flatMap((r) => (r.getAttribute('data-tab-id') ? [r.getAttribute('data-tab-id')!] : []))
   )
@@ -66,7 +67,7 @@ export async function startIn(page: Page, wsName: string, backend: BackendId): P
     .poll(
       async () => {
         if (/\bst-waiting\b/.test((await row.getAttribute('class')) ?? '')) return true
-        await runIn(page, centerTerm(page), 'first words')
+        await writeLineTo(page, tab, 'first words')
         return false
       },
       { timeout: 60_000, intervals: [3000] }

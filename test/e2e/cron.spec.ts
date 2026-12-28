@@ -35,6 +35,7 @@ import { holdTheQueueOfTurnsCutOffIn, promptsAnswered } from './helpers/codexQue
 import { cronDialog, histLines, showJobs, shownHistLines, showRunHistory } from './helpers/cron'
 import { expectBranchGone, runGit } from './helpers/gitFixture'
 import {
+  appendedPrompt,
   auxIcon,
   centerTerm,
   clickAppMenuItem,
@@ -519,8 +520,7 @@ async function waitNewCall(env: E2EEnv, before: number, timeout = 60_000): Promi
   return calls[calls.length - 1]
 }
 
-const promptOf = (call: ClaudeCall): string =>
-  fs.readFileSync(call.argv[call.argv.indexOf('--append-system-prompt-file') + 1], 'utf8')
+const promptOf = (call: ClaudeCall): string => appendedPrompt(call)!
 
 function worktreeOf(call: ClaudeCall): string {
   const i = call.argv.indexOf('-w')

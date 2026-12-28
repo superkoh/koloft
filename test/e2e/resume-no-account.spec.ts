@@ -131,7 +131,7 @@ for (const kind of TAB_KINDS) {
   const outcome = refusedBeforeAnyTabOpens(kind)
     ? 'says why in the toast and starts nothing, and so does reopening its tab when Koloft starts again, naming the session'
     : 'says why in the toast and in the tab it opens, where the agent never runs'
-  test(`with no usable account, clicking the cold row of ${name} session ${outcome}`, async ({
+  test(`with no usable account, and skipping permission asks never answered, clicking the cold row of ${name} session ${outcome}`, async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -166,6 +166,7 @@ for (const kind of TAB_KINDS) {
     }
     const launchedBefore = kind.launches(env)
     fs.writeFileSync(openTabsFile(env), savedOpenTabs)
+    seedSettings(env, { skipPermissionsAgreed: false })
 
     const { app, page } = await launch(env)
     try {

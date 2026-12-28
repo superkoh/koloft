@@ -158,7 +158,7 @@ interface Spot {
 
 const COMMANDS_THAT_CAN_TOUCH_A_NOTE = ['mv', 'ln', 'cp', 'rm', 'mkdir', 'rmdir', 'find']
 
-function whatTwoHooksSay(hook: HookRun, { side, nthCommandOnTheNote }: Spot): string[] | undefined {
+function twoHooksAtTheSameMoment(hook: HookRun): (spot: Spot) => string[] | undefined {
   const dir = fs.mkdtempSync(path.join(world.home, 'spot-'))
   const at = (name: string): string => path.join(dir, name)
   const realPath = envOutsideATab().PATH!
@@ -172,17 +172,28 @@ function whatTwoHooksSay(hook: HookRun, { side, nthCommandOnTheNote }: Spot): st
 PATH=${shq(realPath)}; export PATH
 case "$*" in *${TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER}*) ;; *) exec ${command} "$@" ;; esac
 echo >> ${shq(at('count'))}
-[ "$(wc -l < ${shq(at('count'))})" -eq ${nthCommandOnTheNote} ] || exec ${command} "$@"
-${side === 'before' ? other : ''}
+[ "$(wc -l < ${shq(at('count'))})" -eq "$NTH_COMMAND_ON_THE_NOTE" ] || exec ${command} "$@"
+[ "$SIDE" = after ] || ${other}
 ${command} "$@"; code=$?
-${side === 'after' ? other : ''}
+[ "$SIDE" = before ] || ${other}
 exit $code
 `,
       { mode: 0o755 }
     )
-  const first = runHook({ ...hook, env: { ...hook.env, PATH: `${at('bin')}:${realPath}` } })
-  if (!fs.existsSync(at('said'))) return undefined
-  return [first, fs.readFileSync(at('said'), 'utf8')].map(additionalContext)
+  return ({ side, nthCommandOnTheNote }) => {
+    for (const left of ['count', 'said']) fs.rmSync(at(left), { force: true })
+    const first = runHook({
+      ...hook,
+      env: {
+        ...hook.env,
+        PATH: `${at('bin')}:${realPath}`,
+        SIDE: side,
+        NTH_COMMAND_ON_THE_NOTE: String(nthCommandOnTheNote)
+      }
+    })
+    if (!fs.existsSync(at('said'))) return undefined
+    return [first, fs.readFileSync(at('said'), 'utf8')].map(additionalContext)
+  }
 }
 
 function claudeHooks(regDir: string): HooksOfOneAgent {
@@ -435,36 +446,35 @@ describe.each(HOOKS.filter(([agent]) => agent !== 'Antigravity'))(
       expect(hooks.callsATool(TAB, C)).toBe(whatAnyToolBrings)
     })
 
-    it.each([
-      ['opened again', () => writeStandingFiles(world.regDir, TAB, { text: NEW, resumes: C })],
-      ['in a process that ran on', () => renewStandingFile(world.regDir, TAB, NEW)]
-    ])(
-      'with changed text waiting for a conversation %s, two tool hooks at the same moment tell it once between them, wherever in taking the note the one is when the other runs',
-      (_how, theTextChanges) => {
-        const hooks = hooksOf(world.regDir)
-        const toldAt = (spot: Spot): number | undefined => {
-          fs.rmSync(path.join(path.dirname(world.regDir), TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER), {
-            recursive: true,
-            force: true
-          })
-          writeStandingFiles(world.regDir, TAB, { text: OLD })
-          hooks.turn(TAB, C)
-          theTextChanges()
-          const said = whatTwoHooksSay(hooks.aToolHook!(TAB, C), spot)
-          if (said) expect(hooks.callsATool(TAB, C)).not.toContain(TOLD_THE_NEW_TEXT)
-          return said?.filter((words) => words.includes(TOLD_THE_NEW_TEXT)).length
-        }
-        const told: Record<string, number> = {}
-        for (const side of ['before', 'after'] as const)
-          for (let nthCommandOnTheNote = 1; ; nthCommandOnTheNote++) {
-            const times = toldAt({ side, nthCommandOnTheNote })
-            if (times === undefined) break
-            told[`${side} command ${nthCommandOnTheNote}`] = times
+    describe.each(['before', 'after'] as const)('the other running %s that command', (side) => {
+      it.each([
+        ['opened again', () => writeStandingFiles(world.regDir, TAB, { text: NEW, resumes: C })],
+        ['in a process that ran on', () => renewStandingFile(world.regDir, TAB, NEW)]
+      ])(
+        'with changed text waiting for a conversation %s, two tool hooks at the same moment tell it once between them, whichever command on the note the one is at when the other runs',
+        (_how, theTextChanges) => {
+          const hooks = hooksOf(world.regDir)
+          const whatTwoHooksSay = twoHooksAtTheSameMoment(hooks.aToolHook!(TAB, C))
+          const toldAt = (nthCommandOnTheNote: number): number | undefined => {
+            fs.rmSync(path.join(path.dirname(world.regDir), TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER), {
+              recursive: true,
+              force: true
+            })
+            writeStandingFiles(world.regDir, TAB, { text: OLD })
+            hooks.turn(TAB, C)
+            theTextChanges()
+            const said = whatTwoHooksSay({ side, nthCommandOnTheNote })
+            if (said) expect(hooks.callsATool(TAB, C)).not.toContain(TOLD_THE_NEW_TEXT)
+            return said?.filter((words) => words.includes(TOLD_THE_NEW_TEXT)).length
           }
-        expect(Object.keys(told).length).toBeGreaterThan(1)
-        expect(told).toEqual(Object.fromEntries(Object.keys(told).map((spot) => [spot, 1])))
-      }
-    )
+          const told: number[] = []
+          for (let times = toldAt(1); times !== undefined; times = toldAt(told.length + 1))
+            told.push(times)
+          expect(told.length).toBeGreaterThan(1)
+          expect(told).toEqual(told.map(() => 1))
+        }
+      )
+    })
 
     it('while one hook is telling a conversation the new text, a second one says nothing; what a hook killed in the middle of telling left behind some minutes ago keeps nobody from being told', () => {
       const hooks = hooksOf(world.regDir)

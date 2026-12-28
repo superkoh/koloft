@@ -1,5 +1,5 @@
 import { LOCAL_MACHINE, type RouteWorktree, type SessionRoute } from '@shared/sessionRoute'
-import type { WorkspaceRows } from '@shared/types'
+import { START_CALLED_OFF, type BackendId, type WorkspaceRows } from '@shared/types'
 import type { SessionLaunchOptions } from './components/SessionLaunchButtons'
 import {
   pendingLaunch,
@@ -62,11 +62,17 @@ export function projectParentKey(machine: string, where: string): string | null 
   return key.ok ? key.key : null
 }
 
+export async function agreedBeforeAnythingIsMade(agent: BackendId, folder: string): Promise<void> {
+  if (!(await window.api.skipAsks.mayStart(agent, folder))) throw new Error(START_CALLED_OFF)
+}
+
 export async function projectOptions(
+  agent: BackendId,
   parentKey: string,
   name: string,
   typed: TypedStart
 ): Promise<SessionLaunchOptions> {
+  await agreedBeforeAnythingIsMade(agent, parentKey)
   const made = await window.api.workspace.createProject(parentKey, name)
   if (!made.ok) throw new Error(made.reason)
   return { cwd: made.path, ...typedLaunch(typed), trustFolder: true }
