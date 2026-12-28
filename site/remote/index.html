@@ -196,6 +196,14 @@ your Mac                     the other machine
             The row stays lit, and a click joins that session again.
           </li>
           <li>
+            What you type in a Claude Code or Antigravity tab while the link is dying may never
+            reach the machine. When the tab says the connection is lost, it also lists what you
+            typed last that may not have arrived. Koloft does not send it again: once the session is
+            back, type what is missing. If the screen may have been asking for a password, the tab
+            only says that something may not have arrived, and does not show it. A Codex tab sends a
+            message again by itself.
+          </li>
+          <li>
             Codex is different: it runs as its own server on the machine, and the Codex screen on
             your Mac talks to that server over ssh. The server is signed in with the Codex account
             picked on your Mac: no login is stored on the machine. The server reads the
@@ -203,6 +211,19 @@ your Mac                     the other machine
             <code>~/.codex</code>, and has the skills you keep in its <code>skills</code> folder. If
             ssh drops or the Mac sleeps, the running turn keeps going there, and the tab reconnects
             by itself.
+          </li>
+          <li>
+            A Codex session you started there with plain <code>codex</code>, in a terminal on that
+            machine, can be opened in Koloft too: right-click the folder and pick
+            <a href="../sessions/">Restore session…</a>. It works the other way as well: plain
+            <code>codex resume</code> there lists the sessions you started in Koloft. For this, both
+            keep their sessions in that machine's <code>~/.codex</code>, so if you delete that
+            folder, the sessions you started in Koloft go too. When Koloft cannot share the folder
+            (it is on another disk than your home folder, say), each keeps its own list.
+          </li>
+          <li>
+            Koloft copies the records of those Codex sessions to your Mac, to count them in Settings
+            ▸ Usage. A long history there takes about as much space on your Mac.
           </li>
           <li>
             A Codex session also keeps going there when Koloft restarts for an update or crashes, or

@@ -374,6 +374,11 @@
                 <kbd>⌘W</kbd> only closes the tab.
               </li>
               <li>
+                When a web page covers the window, such as the Chrome Web Store opened from Settings
+                ▸ Extensions, <kbd>⌘W</kbd> and File ▸ Close Tab close that page, not the session
+                under it.
+              </li>
+              <li>
                 With the keyboard in the Workbench, <kbd>⌘W</kbd> and File ▸ Close Tab close the
                 Workbench tab you are on instead (the Files tab, which holds Changes and Browse,
                 cannot be closed). While you type in the folder's
@@ -479,6 +484,10 @@
             started.
           </li>
           <li>A command whose program Koloft cannot see gets no button.</li>
+          <li>
+            In a Claude Code tab, work that still runs keeps its mark when you type
+            <code>/clear</code> or <code>/resume</code> there, until that work ends.
+          </li>
         </ul>
         <p>
           Some background commands only wait, say for a file that may never come. When the session's
@@ -527,7 +536,9 @@
           <li>
             while it waits for your OK: what it asks, like
             <code>Wants to run: rm -rf build</code> or <code>Asks: …</code> (if Koloft cannot tell,
-            <code>Last:</code> and its last step)
+            <code>Last:</code> and its last step). After Koloft restarts, the line for a Codex
+            helper's ask can start with <code>Open with /subagents:</code>. Type
+            <code>/subagents</code> in that session and open the helper to see the ask
           </li>
           <li>once its turn is done: the last step, with <code>Last:</code> in front</li>
           <li>
@@ -857,7 +868,12 @@
             each kind on or off, and can add issues you opened. What a bot opened stays out until
             you let it in there.
           </li>
-          <li>Koloft looks every 5 minutes. You can make that 1, 15 or 60.</li>
+          <li>
+            Koloft looks every 5 minutes. You can make that 1, 15 or 60. When it has not been able
+            to check GitHub for 10 minutes, the Inbox says so, like
+            <code>Could not check GitHub since 14:05, so new things may be missing</code>. The line
+            goes away once a check works.
+          </li>
           <li>
             <a href="../accounts/#assist">Assist</a>, Koloft's own AI, puts them in order. It goes
             by common sense and by what you write under <code>What matters to you</code> in Settings
