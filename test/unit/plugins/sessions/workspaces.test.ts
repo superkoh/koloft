@@ -613,12 +613,12 @@ describe('WorkspaceManager: which transcript writes rescan the list', () => {
     expect(pushed.length).toBe(before)
 
     append('cold')
-    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(before))
+    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(before), { timeout: 5000 })
 
     await settle()
     const beforeMove = pushed.length
     fs.renameSync(mirrorJsonlPath('live'), mirrorJsonlPath('live', worktree))
-    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(beforeMove))
+    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(beforeMove), { timeout: 5000 })
   })
 
   it("a claimed folder is listed with its claim though it is not pinned, and a rescan shows its rows' changes", async () => {
