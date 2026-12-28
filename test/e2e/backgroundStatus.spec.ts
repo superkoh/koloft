@@ -1,10 +1,11 @@
 import fs from 'fs'
 import path from 'path'
-import type { Page, TestInfo } from '@playwright/test'
+import type { Locator, Page, TestInfo } from '@playwright/test'
 import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
 import { ONLY_WAITING_CHECKED_EVERY_MS } from '../../src/plugins/sessions/main/onlyWaiting'
 import {
   centerTerm,
+  crashesAndOpensAgain,
   oneStillRunning,
   outputOfTheOneBackgroundCommand,
   pidsStillWritingTheBackgroundCommand,
@@ -170,32 +171,33 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
   })
 
   // CC§8
-  test('a background command that sends its output to a file with exec, so that Koloft finds no process of it, shows the working lamp with ↻ past the silence cap, and as long again after a /clear, until Claude says in the new conversation, before its first turn, that it was stopped', async ({
+  test('a background command that sends its output to a file with exec, so that Koloft finds no process of it, shows the working lamp with ↻ past the silence cap, and as long again after a /clear and then a crash of Koloft, until Claude says in the new conversation, before its first turn, that it was stopped', async ({
     env
   }) => {
-    test.setTimeout(120_000)
+    test.setTimeout(180_000)
     env.launchEnv.KOLOFT_BG_SILENCE_MS = String(SILENCE_CAP_MS)
     fs.writeFileSync(path.join(env.home, 'fake-claude-bg-ms'), String(OUTLASTS_THE_CASE_MS))
-    const app = await launchApp(env)
+    let app = await launchApp(env)
     try {
-      const page = await app.firstWindow()
+      let page = await app.firstWindow()
       await waitBooted(page)
       await startSessionIn(page, 'ws-a')
       await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 25_000 })
 
       await runIn(page, centerTerm(page), '/bg-shell exec to a file')
-      const running = workingLampWithRunningMarker(page)
-      await expect(running).toBeVisible({ timeout: 15_000 })
+      const isRunning = (timeout: number): Promise<void> =>
+        expect(workingLampWithRunningMarker(page)).toBeVisible({ timeout })
+      await isRunning(15_000)
       expect(pidsStillWritingTheBackgroundCommand(env.home)).toBe('')
       const expectItStaysRunningPastTheCap = async (): Promise<void> => {
         const seenFrom = Date.now()
         while (Date.now() - seenFrom < PAST_THE_CAP_AND_TWO_5S_SCANS_MS) {
-          await expect(running).toBeVisible({ timeout: 1 })
+          await isRunning(1)
           await page.waitForTimeout(500)
         }
       }
       await expectItStaysRunningPastTheCap()
-      await running.click()
+      await workingLampWithRunningMarker(page).click()
       const card = page.locator('.tbu-pop.parked')
       await expect(card).toContainText('Turn done · still running')
       await expect(card).toContainText(/command · exec sleep \d+ > run\.log 2>&1 · working/)
@@ -208,6 +210,10 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
       await untilTheRowHoldsANewSession(page, row, before)
       await expectItStaysRunningPastTheCap()
 
+      ;({ app, page } = await crashesAndOpensAgain(app, env))
+      await isRunning(30_000)
+      await expectItStaysRunningPastTheCap()
+
       await runIn(page, centerTerm(page), '/tasks x')
       await expectDrainedThenTurnDone(page, 15_000)
     } finally {
@@ -215,10 +221,10 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
     }
   })
 
-  test('a background command that only waits, quiet past the mark, holds the turn until Koloft tells the session once to check it; what the session keeps is parked: the dot rests and the ⏸ card says how long it has been quiet', async ({
+  test('a background command that only waits, quiet past the mark, holds the turn until Koloft tells the session once to check it; what the session keeps is parked: the dot rests and the ⏸ card says how long it has been quiet, also after a crash of Koloft, which does not tell it again', async ({
     env
   }) => {
-    test.setTimeout(120_000)
+    test.setTimeout(180_000)
     env.launchEnv.KOLOFT_SERVER_QUIET_MS = String(QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_SCAN_MS)
     env.launchEnv.KOLOFT_ONLY_WAITS_MS = String(ONLY_WAITS_MS)
     fs.writeFileSync(path.join(env.home, 'fake-claude-bg-ms'), String(OUTLASTS_THE_CASE_MS))
@@ -227,9 +233,9 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
       fs.existsSync(peer)
         ? fs.readFileSync(peer, 'utf8').split('These background commands').length - 1
         : 0
-    const app = await launchApp(env)
+    let app = await launchApp(env)
     try {
-      const page = await app.firstWindow()
+      let page = await app.firstWindow()
       await waitBooted(page)
       await startSessionIn(page, 'ws-a')
       await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 25_000 })
@@ -241,23 +247,33 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
       await expect.poll(timesTold, { timeout: 60_000 }).toBe(1)
       const taskId = path.basename(outputOfTheOneBackgroundCommand(env.home), '.output')
       expect(fs.readFileSync(peer, 'utf8')).toContain(`- ${taskId} · npm test`)
-      const badge = page.locator('.ws .ws-tab .ws-tab-parked')
-      await expect(badge).toHaveText('⏸ 1', { timeout: 15_000 })
+      const badge = (): Locator => page.locator('.ws .ws-tab .ws-tab-parked')
+      await expect(badge()).toHaveText('⏸ 1', { timeout: 15_000 })
       await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 15_000 })
-      await badge.click()
-      const card = page.locator('.tbu-pop.parked')
-      await expect(card).toContainText('waiting · npm test · quiet <1m')
-      await expect(card).toContainText('These commands only wait. Stop any you no longer need.')
+      await badge().click()
+      const card = (): Locator => page.locator('.tbu-pop.parked')
+      await expect(card()).toContainText('waiting · npm test · quiet <1m')
+      await expect(card()).toContainText('These commands only wait. Stop any you no longer need.')
       await page.keyboard.press('Escape')
 
       await page.waitForTimeout(ONLY_WAITING_CHECKED_EVERY_MS * 2)
       expect(timesTold()).toBe(1)
       await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible()
 
+      ;({ app, page } = await crashesAndOpensAgain(app, env))
+      await expect(badge()).toHaveText('⏸ 1', { timeout: 30_000 })
+      const seenFrom = Date.now()
+      while (Date.now() - seenFrom < ONLY_WAITS_MS + ONLY_WAITING_CHECKED_EVERY_MS) {
+        await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 1 })
+        await expect(badge()).toHaveText('⏸ 1', { timeout: 1 })
+        await page.waitForTimeout(500)
+      }
+      expect(timesTold()).toBe(1)
+
       expect(pidsStillWritingTheBackgroundCommand(env.home)).not.toBe('')
-      await badge.click()
-      await card.getByRole('button', { name: 'Stop npm test' }).click()
-      await expect(badge).toHaveCount(0, { timeout: 15_000 })
+      await badge().click()
+      await card().getByRole('button', { name: 'Stop npm test' }).click()
+      await expect(badge()).toHaveCount(0, { timeout: 15_000 })
       expect(pidsStillWritingTheBackgroundCommand(env.home)).toBe('')
     } finally {
       await quitAndClose(app)

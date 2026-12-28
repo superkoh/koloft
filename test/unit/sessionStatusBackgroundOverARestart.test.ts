@@ -1,0 +1,451 @@
+import { describe, it, expect, vi } from 'vitest'
+import fs from 'fs'
+import path from 'path'
+
+vi.mock('electron', async () => {
+  const nfs = await import('node:fs')
+  const nos = await import('node:os')
+  const npath = await import('node:path')
+  const base = nfs.mkdtempSync(npath.join(nos.tmpdir(), 'koloft-run-state-'))
+  return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
+})
+
+import type { SessionEvent } from '@shared/sessionEvent'
+import { encodeCwd } from '@shared/cwdKey'
+import type { ClaudeBackendDeps } from '../../src/agents/claude/main/backend'
+import { BackgroundFile } from '../../src/main/backgroundFile'
+import { mirrorHookDir } from '../../src/main/remote/paths'
+import { markAttached } from '../../src/main/tabIds'
+import {
+  type SessionTracker,
+  BUILD_THEN_EXEC_TO_A_FILE,
+  SCAN_MS,
+  SECOND_SID,
+  SERVER_QUIET_MS,
+  SID,
+  SILENCE_MS,
+  THIRD_SID,
+  appendJsonl,
+  commandUseRec,
+  heartbeats,
+  home,
+  initialLines,
+  looksAtShells,
+  machineSaid,
+  machineShell,
+  makeWorkspace,
+  newTracker,
+  parked,
+  projectsRoot,
+  runtimeOf,
+  shellAckRec,
+  shellEndedRec,
+  sleep,
+  status,
+  statusEdges,
+  subagentRec,
+  taskStopRec,
+  useRunStateTrackers,
+  waitFor,
+  writeJsonl,
+  writeSubagentJsonl
+} from './helpers/sessionStatusBackground'
+
+useRunStateTrackers()
+
+type Where = 'this Mac' | 'another machine'
+type Shells = ReturnType<typeof machineShell>[]
+
+const AN_UPDATE_IS_ON_DISK_WITHIN_MS = 800
+const THE_HOOK_LOG_IS_READ_WITHIN_MS = 3000
+const THE_COMMAND = {
+  id: 'btoolu_r',
+  kind: 'command',
+  label: BUILD_THEN_EXEC_TO_A_FILE,
+  state: 'working'
+}
+const A_WAKEUP = { id: 'c1', schedule: '*/5 * * * *', prompt: 'check the build', recurring: true }
+const ITS_MARK = { id: 'cron-c1', state: 'waiting' }
+
+async function aTurnThatLeftACommand(where: Where, tab: string, shells: Shells) {
+  const { ClaudeBackend } = await import('../../src/agents/claude/main/backend')
+  const { WorkAtRest } = await import('../../src/agents/claude/main/workAtRest')
+  const here = where === 'this Mac'
+  const cwd = makeWorkspace()
+  const userData = fs.mkdtempSync(path.join(home, 'user-data-'))
+  const hooks = here ? path.join(userData, 'hooks') : mirrorHookDir(userData, 'devbox')
+  fs.mkdirSync(hooks, { recursive: true })
+  let conversation = SID
+  let tmuxNamedAfter = SID
+  let bytesWhenKoloftLeft = new Map<string, number>()
+  let anotherTab: string | undefined
+  let facts: unknown
+  let koloftDies = (): void => {}
+
+  const logOf = (id: string): string => path.join(hooks, `${id}.status.jsonl`)
+  const reports = (event: string, more: object = {}): void =>
+    appendJsonl(logOf(tab), [
+      {
+        tabId: tab,
+        event,
+        sessionId: conversation,
+        message: '',
+        tmux: here ? '' : `k-${tmuxNamedAfter}`,
+        ...more
+      }
+    ])
+  const transcriptOf = (sid: string): string =>
+    path.join(projectsRoot, encodeCwd(cwd), `${sid}.jsonl`)
+  const itsStart = (source: string, sid: string): object => ({
+    transcriptPath: here
+      ? transcriptOf(sid)
+      : `/home/u/.claude/projects/${encodeCwd(cwd)}/${sid}.jsonl`,
+    cwd,
+    reason: '',
+    source,
+    account: '',
+    inStatusLog: true
+  })
+  const opens = (source: string, sid: string): void => {
+    conversation = sid
+    const transcript = transcriptOf(sid)
+    if (!fs.existsSync(transcript)) writeJsonl(cwd, sid, initialLines(cwd))
+    reports('start', itsStart(source, sid))
+    tmuxNamedAfter = sid
+  }
+
+  const koloftStarts = async (restarted = true): Promise<SessionTracker> => {
+    const shownAs = (id: string): string => (here || !restarted ? id : `${id}-restarted`)
+    const shown = shownAs(tab)
+    let runs = true
+    const tracker = newTracker()
+    const atRest = new WorkAtRest(path.join(userData, 'claude-work-at-rest.json'))
+    tracker.atRestBeforeThisRun = (sessionId) => atRest.of('claude', sessionId)
+    tracker.on('update', (sessions) => {
+      if (runs) atRest.note(sessions)
+    })
+    statesShown = statusEdges(tracker)
+    const backend: InstanceType<typeof ClaudeBackend> = new ClaudeBackend({
+      pty: {
+        get: (id: string) =>
+          runs && tracker.infoOf(id) ? { alive: true, cwd, kind: 'claude' } : undefined,
+        list: () => [{ id: shown, kind: 'claude', outlivesKoloft: here }],
+        pidOf: () => undefined,
+        clearResumeIntent: () => {},
+        noteAgentFacts: (_: string, its: unknown) => void (facts = JSON.parse(JSON.stringify(its)))
+      },
+      tracker,
+      hosts: { machine: () => ({ tmux: { rename: async () => false } }) },
+      remoteTargets: () => [{ host: 'devbox', paths: [] }],
+      machines: {
+        newInTheMirrorSince: () => 0,
+        sizeInTheMirrorBeforeThisRun: (file: string) => bytesWhenKoloftLeft.get(file) ?? 0,
+        mirrorPulledThisRun: () => true
+      },
+      sessionRebound: () => {},
+      liveRegistryOn: async () => '',
+      messages: { sessionOfTab: () => undefined },
+      store: () => ({
+        onSessionStart: () => {},
+        onSessionBound: () => {},
+        dropOwnership: () => {}
+      }),
+      userData: () => userData,
+      error: () => {},
+      events: (id: string, event: SessionEvent) => backend.observe(id, event)
+    } as unknown as ClaudeBackendDeps)
+    let machineIsAskedNoMore = (): void => {}
+    if (here) {
+      looksAtShells(tracker, () => shells)
+      if (!restarted) tracker.track(shown, cwd)
+      backend.watchLocalHooks(hooks)
+      if (restarted)
+        await backend.takeBack({
+          tabId: shown,
+          facts,
+          logBytesWhenKoloftLeft: bytesWhenKoloftLeft.get(logOf(tab))!
+        })
+    } else {
+      const attaches = (id: string, sid: string): void => {
+        tracker.track(id, cwd, { host: 'devbox', projectsRoot, tmuxName: `k-${sid}` })
+        if (!restarted) return
+        markAttached(id, true)
+        tracker.bindSession(id, '', sid, cwd)
+      }
+      if (anotherTab) attaches(shownAs(anotherTab), SID)
+      attaches(shown, conversation)
+      machineIsAskedNoMore = heartbeats(tracker, () => machineSaid(shells))
+      backend.watchRemoteHookMirrors()
+    }
+    koloftDies = () => {
+      if (here) backend.noteFactsForTheNextKoloft()
+      runs = false
+      machineIsAskedNoMore()
+      for (const { tabId } of tracker.list()) {
+        markAttached(tabId, false)
+        tracker.untrack(tabId)
+      }
+      bytesWhenKoloftLeft = new Map(
+        fs
+          .readdirSync(hooks)
+          .map((name) => path.join(hooks, name))
+          .map((file) => [file, fs.statSync(file).size])
+      )
+    }
+    return tracker
+  }
+
+  let statesShown: string[] = []
+  const first = await koloftStarts(false)
+  opens('startup', SID)
+  await waitFor(first, (s) => s.sessionId === SID && s.title === 'do some work')
+  appendJsonl(transcriptOf(SID), [
+    commandUseRec('toolu_r', cwd, BUILD_THEN_EXEC_TO_A_FILE),
+    shellAckRec('toolu_r', cwd)
+  ])
+  reports('prompt')
+
+  return {
+    cwd,
+    first,
+    transcriptOf,
+    anotherTabOnTheMachineResumes: async (): Promise<void> => {
+      anotherTab = `${tab}-another`
+      first.track(anotherTab, cwd, { host: 'devbox', projectsRoot, tmuxName: `k-${SID}` })
+      appendJsonl(logOf(anotherTab), [
+        {
+          tabId: anotherTab,
+          event: 'start',
+          sessionId: SID,
+          tmux: `k-${SID}`,
+          ...itsStart('resume', SID)
+        }
+      ])
+      await waitFor(first, (s) => s.tabId === anotherTab && s.sessionId === SID)
+    },
+    turnEnds: (bgl: string, crons: object[] = []): void => reports('stop', { bgl, crons }),
+    goesOnIn: async (source: 'startup' | 'clear' | 'resume', sid: string): Promise<void> => {
+      opens(source, sid)
+      await waitFor(first, (s) => s.sessionId === sid)
+    },
+    restarts: async (whileClosed = (): void => {}): Promise<SessionTracker> => {
+      await sleep(AN_UPDATE_IS_ON_DISK_WITHIN_MS)
+      await BackgroundFile.whenAllWritten()
+      koloftDies()
+      whileClosed()
+      return koloftStarts()
+    },
+    statesShown: () => statesShown,
+    ends: () => koloftDies()
+  }
+}
+
+type ATabWithACommand = Awaited<ReturnType<typeof aTurnThatLeftACommand>>
+
+const shownIn = (tracker: SessionTracker): string => tracker.list()[0].tabId
+const itsWork = (tracker: SessionTracker): unknown => parked(tracker, shownIn(tracker))
+const isWorking = (s: { status?: string; background?: unknown[] }): boolean =>
+  s.status === 'working' && !!s.background
+const showsItsWork = (s: { background?: unknown[] }): boolean => !!s.background
+
+// CC§8 ADR-0062
+describe('what Claude left in the background when Koloft itself is restarted: the tab goes on showing what still runs, never what ended while Koloft was closed or is not its own', () => {
+  for (const where of ['this Mac', 'another machine'] as const) {
+    it.each([
+      { moved: 'a /clear', moves: [['clear', SECOND_SID]] },
+      { moved: 'a /resume typed in the tab', moves: [['resume', SECOND_SID]] },
+      {
+        moved: 'two /clears',
+        moves: [
+          ['clear', SECOND_SID],
+          ['clear', THIRD_SID]
+        ]
+      }
+    ] as const)(
+      `on ${where}, a command that still runs shows working again when Koloft restarts between $moved and the new conversation's first turn, stays so past the silence cap, and rests once the new conversation says it ended`,
+      async ({ moves }) => {
+        const shells = [machineShell('btoolu_r')]
+        const claude = await aTurnThatLeftACommand(
+          where,
+          `pty-goes-on-${where}-${moves.length}-${moves[0][0]}`,
+          shells
+        )
+        try {
+          claude.turnEnds('btoolu_r:shell')
+          await waitFor(claude.first, isWorking)
+          for (const [source, sid] of moves) await claude.goesOnIn(source, sid)
+
+          const tracker = await claude.restarts()
+          await waitFor(tracker, isWorking, 6000)
+          expect(itsWork(tracker)).toMatchObject([THE_COMMAND])
+          await sleep(SILENCE_MS + SCAN_MS * 2)
+          expect(status(tracker, shownIn(tracker))).toBe('working')
+          expect(itsWork(tracker)).toMatchObject([THE_COMMAND])
+
+          shells.length = 0
+          appendJsonl(tracker.list()[0].jsonlPath!, [shellEndedRec('toolu_r')])
+          await waitFor(tracker, (s) => s.status === 'waiting' && !s.background, 6000)
+        } finally {
+          claude.ends()
+        }
+      },
+      20_000
+    )
+
+    it(`on ${where}, after a /clear and a restart, a command that ended while Koloft was closed never shows working, while a wakeup Claude scheduled keeps its mark`, async () => {
+      const shells = [machineShell('btoolu_r')]
+      const claude = await aTurnThatLeftACommand(where, `pty-ended-${where}`, shells)
+      try {
+        claude.turnEnds('btoolu_r:shell', [A_WAKEUP])
+        await waitFor(claude.first, isWorking)
+        await claude.goesOnIn('clear', SECOND_SID)
+
+        const tracker = await claude.restarts(() => {
+          shells.length = 0
+          appendJsonl(claude.transcriptOf(SECOND_SID), [shellEndedRec('toolu_r')])
+        })
+        await waitFor(tracker, showsItsWork, 6000)
+        await sleep(SCAN_MS * 2)
+        expect(itsWork(tracker)).toMatchObject([ITS_MARK])
+        expect(claude.statesShown()).not.toContain('working')
+      } finally {
+        claude.ends()
+      }
+    }, 20_000)
+
+    it.each([
+      {
+        how: 'in the /tasks menu, which only the conversation the tab left tells',
+        isStopped: ({ transcriptOf }: ATabWithACommand) =>
+          appendJsonl(transcriptOf(SID), [shellEndedRec('toolu_first', 'killed')])
+      },
+      {
+        how: "by a helper agent, which only the helper's own transcript in the left conversation's folder tells",
+        isStopped: ({ cwd }: ATabWithACommand) =>
+          writeSubagentJsonl(cwd, SID, 'agent-helper.jsonl', [
+            subagentRec(Date.now()),
+            taskStopRec('toolu_first', cwd, 'npm run e2e')
+          ])
+      }
+    ])(
+      `on ${where}, a command stopped a moment before a /clear $how, does not come back when Koloft then restarts, while the one that still runs does`,
+      async ({ how, isStopped }) => {
+        const claude = await aTurnThatLeftACommand(where, `pty-stopped-${where}-${how[0]}`, [
+          machineShell('btoolu_r')
+        ])
+        try {
+          claude.turnEnds('btoolu_r:shell,btoolu_first:shell')
+          await waitFor(claude.first, (s) => s.background?.length === 2)
+          isStopped(claude)
+          await claude.goesOnIn('clear', SECOND_SID)
+
+          const tracker = await claude.restarts()
+          await waitFor(tracker, isWorking, 6000)
+          expect(itsWork(tracker)).toMatchObject([THE_COMMAND])
+        } finally {
+          claude.ends()
+        }
+      },
+      20_000
+    )
+
+    it(`on ${where}, a tab gone back to its first conversation by a /resume does not show, after a restart, a command that conversation's last Stop listed when a later Stop of the conversation between them no longer did, and stays on that first conversation`, async () => {
+      const shells = [machineShell('btoolu_r')]
+      const claude = await aTurnThatLeftACommand(where, `pty-went-back-${where}`, shells)
+      try {
+        claude.turnEnds('btoolu_r:shell')
+        await waitFor(claude.first, isWorking)
+        await claude.goesOnIn('clear', SECOND_SID)
+        shells.length = 0
+        claude.turnEnds('', [A_WAKEUP])
+        await waitFor(claude.first, (s) => s.status === 'waiting' && showsItsWork(s))
+        await claude.goesOnIn('resume', SID)
+
+        const tracker = await claude.restarts()
+        await waitFor(tracker, showsItsWork, 6000)
+        await sleep(SCAN_MS * 2)
+        expect(itsWork(tracker)).toMatchObject([ITS_MARK])
+        expect(claude.statesShown()).not.toContain('working')
+        expect(tracker.list()[0].sessionId).toBe(SID)
+      } finally {
+        claude.ends()
+      }
+    }, 20_000)
+
+    for (const [parkedAs, listening] of [
+      ['server', true],
+      ['waiter', false]
+    ] as const)
+      it.each([
+        { after: 'with no /clear before it', cleared: false },
+        { after: 'after a /clear', cleared: true }
+      ])(
+        `on ${where}, a tab at rest with ${parkedAs === 'server' ? 'a quiet server' : 'a command the session was told to check and kept'} is still at rest with it when Koloft restarts $after, and never shows working on the way`,
+        async ({ cleared }) => {
+          const tab = `pty-rests-${where}-${parkedAs}-${cleared}`
+          const claude = await aTurnThatLeftACommand(where, tab, [
+            machineShell('btoolu_r', { listening })
+          ])
+          const itRests = [{ id: THE_COMMAND.id, kind: parkedAs, state: 'waiting' }]
+          try {
+            claude.turnEnds('btoolu_r:shell')
+            await waitFor(claude.first, showsItsWork)
+            if (parkedAs === 'waiter') runtimeOf(claude.first).toldToCheck(tab, ['btoolu_r'])
+            await waitFor(claude.first, (s) => s.status === 'waiting' && showsItsWork(s))
+            expect(itsWork(claude.first)).toMatchObject(itRests)
+            if (cleared) await claude.goesOnIn('clear', SECOND_SID)
+
+            const tracker = await claude.restarts()
+            await waitFor(tracker, showsItsWork, 6000)
+            await sleep(SERVER_QUIET_MS * 2 + SCAN_MS * 2)
+            expect(itsWork(tracker)).toMatchObject(itRests)
+            expect(claude.statesShown()).not.toContain('working')
+          } finally {
+            claude.ends()
+          }
+        },
+        20_000
+      )
+  }
+
+  it('on another machine, when another tab has since resumed the conversation a tab left by a /clear, a restart shows the command that still runs on the tab whose Claude started it only, and each tab stays on its own conversation', async () => {
+    const claude = await aTurnThatLeftACommand('another machine', 'pty-two', [
+      machineShell('btoolu_r')
+    ])
+    try {
+      claude.turnEnds('btoolu_r:shell')
+      await waitFor(claude.first, isWorking)
+      await claude.goesOnIn('clear', SECOND_SID)
+      await claude.anotherTabOnTheMachineResumes()
+
+      const tracker = await claude.restarts()
+      await waitFor(tracker, isWorking, 6000)
+      await sleep(SILENCE_MS + SCAN_MS * 2)
+      expect(
+        tracker.list().map((s) => [s.sessionId, s.status === 'working', s.background?.length ?? 0])
+      ).toEqual([
+        [SID, false, 0],
+        [SECOND_SID, true, 1]
+      ])
+      expect(tracker.list()[1].background).toMatchObject([THE_COMMAND])
+    } finally {
+      claude.ends()
+    }
+  }, 20_000)
+
+  it('on this Mac, a Claude started anew under the tab shows nothing, after a restart, of what the Claude before it left running', async () => {
+    const claude = await aTurnThatLeftACommand('this Mac', 'pty-anew', [machineShell('btoolu_r')])
+    try {
+      claude.turnEnds('btoolu_r:shell', [A_WAKEUP])
+      await waitFor(claude.first, isWorking)
+      await claude.goesOnIn('startup', SECOND_SID)
+
+      const tracker = await claude.restarts()
+      await sleep(THE_HOOK_LOG_IS_READ_WITHIN_MS)
+      expect(itsWork(tracker)).toBeUndefined()
+      expect(claude.statesShown()).not.toContain('working')
+    } finally {
+      claude.ends()
+    }
+  }, 20_000)
+})

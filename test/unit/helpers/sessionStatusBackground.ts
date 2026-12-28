@@ -553,6 +553,19 @@ export function statusEdges(tracker: SessionTracker): string[] {
 export const BUILD_THEN_EXEC_TO_A_FILE = 'npm run build && exec node run.mjs > run.log 2>&1'
 export const LEFT_BY_THE_TURN = [{ id: 'btoolu_r', type: 'shell' }]
 
+export function looksAtShells(
+  tracker: SessionTracker,
+  shellsSeen: () => ToolShellOnMachine[] | null
+): void {
+  tracker.pidOf = () => 4242
+  tracker.inspect = async (_, isOurs) => {
+    const seen = shellsSeen()?.filter(({ output }) => isOurs(output))
+    if (!seen) return null
+    const shells = seen.map(({ output, ...sh }) => [path.basename(output, '.output'), sh] as const)
+    return { at: Date.now(), shells: new Map(shells) }
+  }
+}
+
 export async function tabWithACommand(
   tabId: string,
   where: 'this Mac' | 'another machine',
@@ -574,13 +587,7 @@ export async function tabWithACommand(
     commandUseRec('toolu_r', cwd, BUILD_THEN_EXEC_TO_A_FILE),
     shellAckRec('toolu_r', cwd)
   ])
-  tracker.pidOf = () => 4242
-  tracker.inspect = async (_, isOurs) => {
-    const seen = shellsSeen()?.filter(({ output }) => isOurs(output))
-    if (!seen) return null
-    const shells = seen.map(({ output, ...sh }) => [path.basename(output, '.output'), sh] as const)
-    return { at: Date.now(), shells: new Map(shells) }
-  }
+  looksAtShells(tracker, shellsSeen)
   return { tracker, stop: () => {} }
 }
 

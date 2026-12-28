@@ -462,7 +462,7 @@ export class ClaudeBackend implements SessionBackend {
     string,
     { upTo: number; beforeThisRun: number; reports: StatusLine[]; readBeforeThisRun: number }
   >()
-  private statusLogWriters = new Map<string, Pick<StatusLine, 'tabId' | 'tmux'>>()
+  private lastLineOfStatusLogs = new Map<string, StatusLine>()
   private statusLogCaughtUpFor = new Map<string, string>()
   private statusLogSizeWhenItsTabAttached = new Map<string, number>()
   private statusLogSizeWhenKoloftLeft = new Map<string, number>()
@@ -1403,7 +1403,7 @@ export class ClaudeBackend implements SessionBackend {
     this.statusLogCursors.delete(full)
     this.statusLogDraining.delete(full)
     this.statusLogsHeld.delete(full)
-    this.statusLogWriters.delete(full)
+    this.lastLineOfStatusLogs.delete(full)
     this.statusLogCaughtUpFor.delete(full)
     this.statusLogSizeWhenItsTabAttached.delete(full)
     this.statusLogSizeWhenKoloftLeft.delete(full)
@@ -1477,7 +1477,8 @@ export class ClaudeBackend implements SessionBackend {
         }
       })
       const last = reports.at(-1)
-      if (last) this.statusLogWriters.set(full, { tabId: last.tabId, tmux: last.tmux })
+      if (last)
+        this.lastLineOfStatusLogs.set(full, { ...last, fromBeforeThisRun: readsFromBeforeThisRun })
       if (!held) this.handleStatusLines(reports)
       else {
         held.reports.push(...reports)
@@ -1508,9 +1509,9 @@ export class ClaudeBackend implements SessionBackend {
 
   private itsClaudeWasAttachedToSinceItsLastRead(full: string): boolean {
     if (this.statusLogsHeld.has(full)) return false
-    const writer = this.statusLogWriters.get(full)
-    const tab = writer && this.liveTabFor(writer)
-    return !!tab && tab !== writer.tabId && this.statusLogCaughtUpFor.get(full) !== tab
+    const tab = this.liveTabOfTheClaudeWriting(full)
+    const startedHere = tab === this.lastLineOfStatusLogs.get(full)?.tabId
+    return !!tab && !startedHere && this.statusLogCaughtUpFor.get(full) !== tab
   }
 
   private noteWhereTheStatusLogsStandAsATabAttaches(mirror: string): void {
@@ -1531,23 +1532,14 @@ export class ClaudeBackend implements SessionBackend {
     reports: StatusLine[],
     fromBeforeThisRun: ReadonlySet<StatusLine>
   ): void {
-    const ofAClaudeThatOutlivedLastRun = new Map<string, StatusLine[]>()
-    const others: StatusLine[] = []
-    for (const report of reports) {
-      const tab = this.liveTabFor(report)
-      if (!tab || (tab === report.tabId && !this.statusLogSizeWhenKoloftLeft.has(full))) {
-        others.push(report)
-        continue
-      }
-      const itsLines = ofAClaudeThatOutlivedLastRun.get(tab) ?? []
-      itsLines.push(report)
-      ofAClaudeThatOutlivedLastRun.set(tab, itsLines)
-    }
-    this.handleStatusLines(others)
-    for (const [tabId, lines] of ofAClaudeThatOutlivedLastRun) {
-      this.statusLogCaughtUpFor.set(full, tabId)
-      this.catchUpWithWhatItDidBeforeThisRun(tabId, lines, fromBeforeThisRun)
-    }
+    const tabId = this.liveTabOfTheClaudeWriting(full)
+    if (!tabId) return
+    const startedHere = tabId === this.lastLineOfStatusLogs.get(full)?.tabId
+    if (startedHere && !this.statusLogSizeWhenKoloftLeft.has(full))
+      return this.handleStatusLines(reports)
+    for (const report of reports) report.tabId = tabId
+    this.statusLogCaughtUpFor.set(full, tabId)
+    this.catchUpWithWhatItDidBeforeThisRun(tabId, reports, fromBeforeThisRun)
   }
 
   private catchUpWithWhatItDidBeforeThisRun(
@@ -1601,6 +1593,18 @@ export class ClaudeBackend implements SessionBackend {
     if (report.tabId && this.d.pty.get(report.tabId)) return report.tabId
     const tab = report.tmux ? this.tabRunningTmux(report.tmux) : undefined
     return tab && attachedToAnAgentThatKeptRunning(tab) ? tab : undefined
+  }
+
+  // ADR-0044
+  private liveTabOfTheClaudeWriting(full: string): string | undefined {
+    const last = this.lastLineOfStatusLogs.get(full)
+    if (!last) return undefined
+    const { tabId, tmux, sessionId } = last
+    if (last.event !== 'start' || !tmux || !sessionId) return this.liveTabFor(last)
+    const tabUnderItsNewName = this.liveTabFor({ tabId, tmux: tmuxSessionName(sessionId) })
+    const itsTabMayStillHaveTheOldName =
+      !last.fromBeforeThisRun && !this.statusLogCaughtUpFor.has(full)
+    return tabUnderItsNewName ?? (itsTabMayStillHaveTheOldName ? this.liveTabFor(last) : undefined)
   }
 
   tabOfTmuxSession(host: string, name: string): string | undefined {

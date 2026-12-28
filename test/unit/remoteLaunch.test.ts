@@ -1122,7 +1122,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
   )
 
   // PLATFORM§76
-  it('starting the agent afresh under a tmux name removes the reports an agent of an earlier tab left under that name once no process runs that tab’s script as an agent’s pane, even while the tmux server it started or its own launch shell still names it, and keeps those of a tab still running there, those under another name, and the earlier tab’s other hook files', async () => {
+  it('starting the agent afresh under a tmux name removes the reports an agent of an earlier tab left under that name, or left as it moved to that conversation by a /clear and said nothing since, once no process runs that tab’s script as an agent’s pane, even while the tmux server it started or its own launch shell still names it, and keeps those of a tab still running there, those under another name, and the earlier tab’s other hook files', async () => {
     const b = box(spec())
     const hooks = path.join(b.home, '.koloft', 'hook-sessions')
     fs.mkdirSync(hooks, { recursive: true })
@@ -1135,13 +1135,28 @@ describe('U-TAB-*: the tab script on the machine', () => {
         )
       return files
     }
-    const gone = reported('pty-dead-1', 'k-sess1')
+    const movedToIt = (tab: string): string[] => {
+      const files = reported(tab, 'k-before')
+      for (const f of files)
+        fs.writeFileSync(
+          f,
+          `{"tabId":"${tab}","event":"start","sessionId":"sess1","transcriptPath":"","cwd":"/","reason":"","source":"clear","account":"","tmux":"k-before","inStatusLog":true}\n`
+        )
+      return files
+    }
+    const gone = [...reported('pty-dead-1', 'k-sess1'), ...movedToIt('pty-dead-2')]
     const said = path.join(hooks, 'pty-dead-1.said')
     fs.writeFileSync(said, 'owner words\n')
-    const kept = [...reported('pty-live-1', 'k-sess1'), ...reported('pty-else-1', 'k-other'), said]
+    const kept = [
+      ...reported('pty-live-1', 'k-sess1'),
+      ...movedToIt('pty-live-2'),
+      ...reported('pty-else-1', 'k-other'),
+      said
+    ]
     const script = (tab: string): string => path.join(b.tabs, `${tab}.sh`)
     const showing = [
       `sh ${script('pty-live-1')} run`,
+      `sh ${script('pty-live-2')} run`,
       `tmux -L koloft new-session -d -s k-sess1 sh ${script('pty-dead-1')} run`,
       `sh ${script('pty-dead-1')} start 80 24`
     ]

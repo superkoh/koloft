@@ -9,7 +9,8 @@ import { assertFixtureDir } from './fixtureGuard'
 import { runGit } from './gitFixture'
 import { CH } from '../../../src/shared/ipcChannels'
 import { BACKEND_LABEL } from '../../../src/shared/sessionBackend'
-export { processAlive } from './processAlive'
+import { processAlive } from './processAlive'
+export { processAlive }
 import type {
   BackendAvailability,
   BackendId,
@@ -396,6 +397,21 @@ export function boundSessionId(page: Page, tabId: string | null): Promise<string
     (id) => window.api.sessions.list().then((all) => all.find((s) => s.tabId === id)?.sessionId),
     tabId
   )
+}
+
+const KOLOFT_ENDS_WITHIN_MS = 30_000
+
+export async function crashesAndOpensAgain(
+  app: ElectronApplication,
+  env: E2EEnv
+): Promise<{ app: ElectronApplication; page: Page }> {
+  const pid = app.process().pid!
+  process.kill(pid, 'SIGKILL')
+  await expect.poll(() => processAlive(pid), { timeout: KOLOFT_ENDS_WITHIN_MS }).toBe(false)
+  const next = await launchApp(env)
+  const page = await next.firstWindow()
+  await waitBooted(page)
+  return { app: next, page }
 }
 
 export async function sessionInRow(page: Page, row: Locator): Promise<string | undefined> {

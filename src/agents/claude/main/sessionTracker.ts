@@ -1565,7 +1565,9 @@ export class SessionTracker extends EventEmitter<{
           programStartsSeenAt: [],
           broughtBackByProgramStarts: false
         })
-        t.atRestBeforeThisRun = t.atRestBeforeThisRun.filter((item) => item.id !== id)
+        t.atRestBeforeThisRun = t.atRestBeforeThisRun.filter(
+          (item) => item.id !== id || item.kind !== 'server'
+        )
         continue
       }
       if (prev.listened && [...sh.cpuMsByPid.keys()].some((pid) => !prev.seen.has(pid)))
