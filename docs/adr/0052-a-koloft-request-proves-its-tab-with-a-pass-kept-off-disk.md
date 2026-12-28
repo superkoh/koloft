@@ -22,7 +22,8 @@ pass, until it starts a session of its own, and it is never handed a pass, so it
 same way after the next restart too. Those sessions only get fewer: no session a Koloft with
 passes starts ever joins them, so the way in without a pass ends when the last of them ends. A pass file a failed launch leaves on the machine is
 removed by the next tab Koloft sends there. A copy that Claude Code runs in the background has
-the tab id and pass of another session's tab, so `koloft` and `playwright-cli` refuse it.
+the tab id and pass of another session's tab, so `koloft`, `playwright-cli` and a `claude` that
+asks Koloft for an account refuse it.
 **Rejected**: finding the caller by its process tree (the pid in the request is the
 caller's to write, a check from the process table costs every request and, on another
 machine, one more ssh call, and a command that leaves its parent, as `nohup` does, would be
@@ -35,7 +36,8 @@ Codex's command line when the owner's Codex config keeps it from commands (every
 shows a command line; Koloft lets the variable's name through instead); believing a
 background copy that says which session it is (any session could then speak for a tab that
 shows a copy).
-**Cost taken**: a background copy cannot use `koloft`, not even while a tab shows it. A
+**Cost taken**: a background copy cannot use `koloft`, not even while a tab shows it, nor `gh`
+when it is a copy of the butler's session, whose `gh` goes through `koloft`. A
 Workbench shell on another machine opens with one more ssh call, to take
 its pass over, and a session found on its machine by its tmux session is found through the
 processes it runs under, never `TMUX_PANE`, which the caller sets. The pass stops naming,

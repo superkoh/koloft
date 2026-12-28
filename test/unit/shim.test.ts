@@ -26,6 +26,7 @@ import {
   type ClaudeOfAVersion,
   type WhatItsUpdateDoes
 } from './helpers/claudeOfAVersion'
+import { envOfAForkCopy, NOT_A_COPY } from './helpers/backgroundJob'
 import { fileNamingTheRunningKoloft } from './helpers/holderFile'
 import { toldByTheStartHooks, type StartSource } from './helpers/toldAtStart'
 import {
@@ -719,6 +720,32 @@ describe('claude shim (multi-account pick section — U5)', () => {
     expect(r.realArgs).toEqual(args)
     expect(r.reg).toBeNull()
   })
+
+  const claudePInASession = async (itsEnv: Record<string, string>): Promise<ShimRun> => {
+    token('bravo', 'tok-bravo')
+    const answer = { account: 'bravo', kind: 'oauth', banner: 'koloft: → bravo' }
+    return runShimPick(['-p', 'hi'], answer, { CLAUDECODE: '1', ...itsEnv })
+  }
+
+  // CC§5 ADR-0052
+  it('claude -p run by a background copy asks for no account, which would be noted for the tab of another session, starts nothing and says why', async () => {
+    const r = await claudePInASession(envOfAForkCopy())
+    expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
+    expect(r.realArgs).toBeNull()
+    expect(r.stderr).toMatch(
+      /^koloft: claude did not start: .*\ba copy that runs in the background\b/
+    )
+    expect(fs.readdirSync(pickDir)).toEqual([])
+  })
+
+  it.each(NOT_A_COPY)(
+    'claude -p run by $who runs on the account Koloft picks',
+    async ({ itsEnv }) => {
+      const r = await claudePInASession(itsEnv())
+      expect(r.realEnv?.CLAUDE_CODE_OAUTH_TOKEN).toBe('tok-bravo')
+      expect(r.realArgs).toEqual(expect.arrayContaining(['-p', 'hi']))
+    }
+  )
 
   it('explicit --permission-mode wins: token injected, flag NOT appended', async () => {
     token('bravo', 'tok-bravo')
