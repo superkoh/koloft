@@ -137,7 +137,19 @@ const LIGHTS = [
     hint: 'Your turn to say yes or no.',
     delayMs: 900
   },
-  { cls: 'green', title: 'Green: done this round', hint: 'Come and look.', delayMs: 1050 }
+  { cls: 'green', title: 'Green: done this round', hint: 'Come and look.', delayMs: 1050 },
+  {
+    cls: 'mark',
+    title: 'Red dot: it is asking you',
+    hint: 'Stays until you answer.',
+    delayMs: 1200
+  },
+  {
+    cls: 'mark ring',
+    title: 'Hollow ring: new since you last looked',
+    hint: 'Its turn ended, or it stopped on its own.',
+    delayMs: 1350
+  }
 ]
 
 function LightKey(): JSX.Element {

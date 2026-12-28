@@ -12,7 +12,7 @@ import { NO_SUCH_ACTION, type AgentAccounts } from '@core/agent/agentsMain'
 import { USE_A_SAVED_RESET, type CodexResetOutcome } from '../shared/savedResets'
 import { CODEX_NOT_INSTALLED } from '../shared/codexMinimum'
 import { HomeAccountPicker, accountsWithItsModel } from '../../kit/main/homeAccountPicker'
-import { setUpAccountFolder } from '../../kit/main/accountFolder'
+import { setUpAccountFolder, shareFolderOrLeaveItAsItWas } from '../../kit/main/accountFolder'
 import { agent } from '../agent'
 import {
   addHomeKey,
@@ -65,6 +65,8 @@ const FOLDERS_EVERY_HOME_SHARES = [
   'rules',
   'generated_images'
 ]
+// CODEX§17
+const FOLDERS_SHARED_WHEN_THEY_CAN_BE = ['agents', 'themes']
 const OWNER_FILES_EVERY_HOME_READS = ['AGENTS.md']
 const SPLIT_CONFIG_KEPT_AS = 'config.toml.before-shared'
 
@@ -104,6 +106,8 @@ function linkCodexHome(home: string, sharedConfig: string): void {
   const sharedHome = path.dirname(sharedConfig)
   for (const folder of FOLDERS_EVERY_HOME_SHARES)
     shareFolder(path.join(home, folder), path.join(sharedHome, folder))
+  for (const folder of FOLDERS_SHARED_WHEN_THEY_CAN_BE)
+    shareFolderOrLeaveItAsItWas(path.join(home, folder), path.join(sharedHome, folder))
   for (const file of OWNER_FILES_EVERY_HOME_READS) {
     const theirs = path.join(sharedHome, file)
     const own = path.join(home, file)

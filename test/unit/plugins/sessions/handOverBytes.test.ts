@@ -341,6 +341,7 @@ async function bench(scene: Scene): Promise<Bench> {
       modeOf: () => 'prompting',
       opensAsOnlyKoloftSends,
       stop: () => {},
+      stopInBackground: async () => null,
       answer: async () => undefined,
       undelivered: () => {},
       command: async () => '',

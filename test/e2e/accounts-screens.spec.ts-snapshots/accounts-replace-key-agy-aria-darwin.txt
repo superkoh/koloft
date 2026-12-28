@@ -1,0 +1,6 @@
+- text: Replace key gemini-key
+- textbox "Account name (e.g. personal)": gemini-key
+- textbox "Gemini API key"
+- button "Cancel"
+- button "Save" [disabled]
+- text: Koloft locks the key, keeps it on this Mac and hands it to agy when a session starts. Koloft does not check the key here. The new key replaces the old one; this row keeps its place and its enabled state, and the sessions that ran on it stay in your history. New sessions use the new key; one already running may keep the old key until it restarts.

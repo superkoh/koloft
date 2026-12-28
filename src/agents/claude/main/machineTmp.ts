@@ -1,4 +1,5 @@
 import type { AgentHeartbeat } from '@core/agent/agentsMain'
+import { BACKGROUND_COPIES_ON_A_MACHINE_SH, BACKGROUND_COPY_LINE } from './claudeSessionRegistry'
 import { TOOL_SHELLS_IN_FLIGHT, TOOL_SHELL_LINES_START_WITH } from './machineToolShells'
 
 export interface MachineTmp {
@@ -14,9 +15,9 @@ const TMP_BASE =
 
 // CC§2
 export const claudeHeartbeat: AgentHeartbeat = {
-  shell: `echo "${UID_LINE}$(id -u)"; ${TMP_BASE}; echo "${TMP_LINE}$(cd "$b" && pwd -P)"`,
+  shell: `echo "${UID_LINE}$(id -u)"; ${TMP_BASE}; echo "${TMP_LINE}$(cd "$b" && pwd -P)"; ${BACKGROUND_COPIES_ON_A_MACHINE_SH}`,
   shellAfterTheShellTabs: TOOL_SHELLS_IN_FLIGHT,
-  linesStartWith: [UID_LINE, TMP_LINE, ...TOOL_SHELL_LINES_START_WITH]
+  linesStartWith: [UID_LINE, TMP_LINE, BACKGROUND_COPY_LINE, ...TOOL_SHELL_LINES_START_WITH]
 }
 
 export function machineTmpFrom(said: readonly string[]): MachineTmp | undefined {

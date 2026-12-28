@@ -23,6 +23,7 @@ export interface PasteFormWords {
   title: string
   placeholder: string
   hint: string
+  hintUntilSetUp?: string
 }
 
 export interface AgentAccountsUi {

@@ -49,10 +49,12 @@ export interface ChannelDeps {
   leftovers(): Record<string, LeftoverProcess[]>
   stopLeftover(sessionId: string, pid: number): Promise<boolean>
   stopBackground(tabId: string, itemId: string): Promise<string | null>
+  stopInBackground(sessionId: string): Promise<string | null>
   ports(tabId: string): Promise<ListeningPort[] | null>
   search(searchId: number, term: string): void
   attention(): AttentionEvent[]
   clearAttention(tabId: string): void
+  mayResumeByHand(sessionId: string): Promise<boolean>
   afterResumeFirstPrompt(tabId: string, prompt: string): void
   lookedAt(tabId: string | null): void
   pagesWaiting(tabIds: string[]): void
@@ -68,6 +70,7 @@ export interface ChannelDeps {
 }
 
 const NO_SESSION_NAMED = 'Koloft was not told which session to close.'
+const NO_SESSION_TO_STOP = 'Koloft was not told which session to stop.'
 const NO_COMMAND_NAMED = 'Koloft was not told which command to stop.'
 
 export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
@@ -140,6 +143,9 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     const both = ids(tabId, itemId)
     return both ? deps.stopBackground(...both) : NO_COMMAND_NAMED
   })
+  ipc.handle(CHANNELS.stopInBackground, (id: unknown) =>
+    typeof id === 'string' ? deps.stopInBackground(id) : NO_SESSION_TO_STOP
+  )
   ipc.handle(CHANNELS.resumePlan, async (id: unknown): Promise<ResumePlan> => {
     if (typeof id !== 'string' || !id) return { action: 'unavailable', reason: 'not-found' }
     await deps.listedAndNotClosing(id)
@@ -147,6 +153,12 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
   })
   ipc.handle(CHANNELS.resume, async (req: SessionResumeRequest) => {
     if (typeof req?.sessionId !== 'string') return { ok: false, code: 'invalid-args' }
+    try {
+      if (req.byHand && !(await deps.mayResumeByHand(req.sessionId)))
+        return { ok: false, code: 'called-off' }
+    } catch (error) {
+      return { ok: false, code: 'backend', message: errorText(error) }
+    }
     const res = await backends.resume(req)
     if (res.ok && typeof req.firstPrompt === 'string' && req.firstPrompt)
       deps.afterResumeFirstPrompt(res.id, req.firstPrompt)

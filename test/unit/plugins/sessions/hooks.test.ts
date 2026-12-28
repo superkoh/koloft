@@ -43,6 +43,7 @@ import {
   TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER,
   writeStandingFiles
 } from '../../../../src/main/standingInstructions'
+import { envOfABackgroundJob } from '../../helpers/backgroundJob'
 import { setupHookScripts } from '../../helpers/hookScripts'
 import { envOutsideATab } from '../../helpers/envOutsideATab'
 import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
@@ -1970,6 +1971,112 @@ esac
       ).env
     ).toEqual(off)
     expect(machineHookSettings('tabTM2', '$HOME/.koloft/m', false, false).env).toEqual(off)
+  })
+
+  // CC§5
+  describe('a copy made with /fork, which runs on in the background with the hooks of the tab it was made in', () => {
+    const TAB = 'tabCopied'
+    const THE_COPY = 'sess-copy'
+    const LEFT_BY_KOLOFT = `${FROM_KOLOFT}origin/main moved from aaaaaaa to bbbbbbb.`
+    const EVERY_HOOK: [event: string, payload: Record<string, unknown>][] = [
+      ['start', { source: 'clear', transcript_path: '/copy.jsonl', cwd: '/elsewhere' }],
+      ['prompt', { prompt: 'and now the copy goes its own way' }],
+      ['tool', { tool_name: 'Read' }],
+      ['ask', { tool_name: 'Bash', tool_input: { command: 'npm test' } }],
+      ['asked', { tool_name: 'Bash', tool_input: { command: 'npm test' } }],
+      ['notify', { message: 'Claude needs your permission' }],
+      ['compacting', { trigger: 'auto' }],
+      ['stopped', { prompt_id: 'p1' }],
+      ['stop-failed', { error: 'overloaded' }],
+      ['stop', { stop_hook_active: false }],
+      ['end', { reason: 'clear' }]
+    ]
+    const tabFiles = (): Record<string, string> =>
+      Object.fromEntries(
+        fs.readdirSync(regDir).map((f) => [f, fs.readFileSync(path.join(regDir, f), 'utf8')])
+      )
+    const koloftsTabWaitsWithANotice = (): void => {
+      fire(TAB, 'start', { session_id: 'sess-window', source: 'startup' })
+      fire(TAB, 'prompt', { session_id: 'sess-window', prompt: 'please fix the login form' })
+      markAnswerable(regDir, TAB, true)
+      leaveBesideFirstPrompt(regDir, TAB, 'TOLD TO THE TAB ONLY')
+      fs.writeFileSync(noticeFile(regDir, TAB), noticeLine(LEFT_BY_KOLOFT))
+    }
+
+    it('takes no notice, handover or question from that tab and changes none of its files, whatever its hooks report, a /clear in it too; the tab gets its notice at its own next stop', () => {
+      const itsJob = envOfABackgroundJob({ forkParentSessionId: 'sess-window' })
+      koloftsTabWaitsWithANotice()
+      const before = tabFiles()
+
+      for (const [event, payload] of EVERY_HOOK) {
+        const said = fire(
+          TAB,
+          event,
+          { session_id: THE_COPY, ...payload },
+          { ...itsJob, KOLOFT_ASK_GIVES_UP_AFTER_S: '1' }
+        )
+        expect(tabFiles(), event).toEqual(before)
+        expect(said, event).not.toContain(LEFT_BY_KOLOFT)
+        expect(said, event).not.toContain('TOLD TO THE TAB ONLY')
+        expect(said, event).not.toContain('please fix the login form')
+      }
+
+      const kept = fire(TAB, 'stop', { session_id: 'sess-window', stop_hook_active: false })
+      expect(JSON.parse(kept)).toEqual({ decision: 'block', reason: `${LEFT_BY_KOLOFT}\n\n` })
+    })
+
+    // ADR-0028 CC§13
+    it('takes a message Koloft sent to the tab that shows it for real, and flags one with an id Koloft never noted; a session that is no copy still flags an id noted for another tab', () => {
+      const itsJob = envOfABackgroundJob({ forkParentSessionId: 'sess-window' })
+      fs.writeFileSync(path.join(regDir, `${TAB}.discord-ids`), 'koloft-session-1\n')
+      fs.writeFileSync(path.join(regDir, 'tabShowsTheCopy.discord-ids'), 'koloft-session-2\n')
+      const told = (id: string, env?: Record<string, string>): string =>
+        fire(
+          env ? TAB : 'tabOfAnotherSession',
+          'prompt',
+          {
+            session_id: env ? THE_COPY : 'sess-other',
+            hook_event_name: 'UserPromptSubmit',
+            prompt: JSON.parse(crossSessionLine('bypass', ownerSays('merge it'), id)!).message
+              .content
+          },
+          env
+        )
+      expect(told('koloft-session-2', itsJob)).not.toContain(NOT_SENT_BY_KOLOFT)
+      expect(told('koloft-session-3', itsJob)).toContain(NOT_SENT_BY_KOLOFT)
+      expect(told('koloft-session-2')).toContain(NOT_SENT_BY_KOLOFT)
+    })
+
+    it('never renames the tmux session of that tab on another machine', () => {
+      const bin = tempFolderGoneAfterTheTest('koloft-hook-tmux-')
+      const log = path.join(bin, 'tmux.log')
+      fs.writeFileSync(path.join(bin, 'tmux'), `#!/bin/sh\necho "$@" >> '${log}'\n`, {
+        mode: 0o755
+      })
+      const res = spawnSync(hookScript, [regDir, TAB, 'start'], {
+        input: JSON.stringify({ session_id: THE_COPY, source: 'clear' }),
+        encoding: 'utf8',
+        env: {
+          ...hookEnv(envOfABackgroundJob({ forkParentSessionId: 'sess-window' })),
+          HOME: bin,
+          KOLOFT_TMUX_FOLLOW: '1',
+          TMUX: '/tmp/s,1,0',
+          TMUX_PANE: '%3',
+          PATH: `${bin}:${process.env.PATH}`
+        }
+      })
+      expect(res.status).toBe(0)
+      expect(fs.existsSync(log)).toBe(false)
+      expect(fs.readdirSync(bin).sort()).toEqual(['tmux'])
+    })
+
+    it('is told apart from a conversation the owner moved to the background with ← or /background, whose hooks still report for its tab', () => {
+      const moved = envOfABackgroundJob({ state: 'running' })
+      fire(TAB, 'start', { session_id: 'sess-moved', source: 'startup' }, moved)
+      fire(TAB, 'stop', { session_id: 'sess-moved' }, moved)
+      expect(readReg(`${TAB}.json`).sessionId).toBe('sess-moved')
+      expect(readStatusLog(TAB).map((l) => l.event)).toEqual(['start', 'stop'])
+    })
   })
 
   describe('a dialog Koloft can answer from Discord (PermissionRequest)', () => {

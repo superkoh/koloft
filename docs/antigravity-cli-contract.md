@@ -2528,6 +2528,45 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `CORTEX_STEP_TYPE_ERROR_MESSAGE` step per try.
 - Transcript: 500 and broken streams leave only a gap in step numbers; each retried
   try writes an `ERROR_MESSAGE` line, `error:"API error (attempt N): …"`.
+- **A model that is busy (503) is retried like a 429, and each failed try is in the
+  transcript at once.** 2026-12-28, agy 1.6.4, 1.5.10 and 1.4.0 Linux arm64, Docker
+  `--network none`, the TUI in a python pty answering its terminal queries, `-i 'say hi'`,
+  a stand-in server that failed the first tries and then answered; the API-key route, and
+  the Google route (a made-up CA, the hosts pointed at the stand-in, a token file). The
+  transcript was read every 0.1 s. One run per case.
+  - The `ERROR_MESSAGE` line came within 0.1 s of the failed request, not after the turn;
+    7501 stayed `working`, with no frame of its own for a try. The screen reads "Model
+    unavailable (attempt 1/9), retrying in 2s" for a 503 and a 429 alike.
+  - A 503 that never ended (Google route, 1.6.4) got 9 tries, 4.0, 6.6, 13.4, 23.8, 27.9,
+    21.4, 26.0 and 26.9 s apart, then 7501 `error` at once; the ninth wrote no line.
+  - What `error` holds after `API error (attempt N): `:
+
+    | Answer | API-key route | Google route |
+    |---|---|---|
+    | 503 | `Error 503, Message: The model is overloaded. …, Status: UNAVAILABLE, Details: []` | 1.6.4 `transport error (Unavailable, HTTP 503): …: UNAVAILABLE (code 503): …`; 1.5.10 and 1.4.0 `UNAVAILABLE (code 503): …` |
+    | 429 | `Error 429, Message: …, Status: RESOURCE_EXHAUSTED, Details: […]` | 1.6.4 `transport error (ResourceExhausted, HTTP 429): …: RESOURCE_EXHAUSTED (code 429): …` |
+    | connection dropped before an answer | `doRequest: error sending request: Post "…": EOF` | 1.6.4 `request failed: Post "…": EOF` |
+
+    1.6.4 adds `error_code` to the line (503, 429; 2 for the dropped connection); 1.5.10
+    and 1.4.0 do not write it.
+  - A 429 does not say whose limit it is: "Resource has been exhausted (e.g. check
+    quota)" and "You exceeded your current quota" are retried alike.
+  - A 503 or 429 whose `details` say `MODEL_CAPACITY_EXHAUSTED` is not retried: 7501
+    `error` 0.02 s after the request, on 1.6.4 "Our servers are experiencing high traffic
+    right now, please try again in a minute." So does a 500, and a stream cut in the middle
+    of its first line.
+  - Nothing is written when a try gets through: with an answer streamed over 12 s (1.6.4)
+    the words were on screen from the first second, and the `PLANNER_RESPONSE` line came
+    when the answer was complete. The local API does say it: `StreamAgentStateUpdates`
+    (§16) sent the step `CORTEX_STEP_TYPE_PLANNER_RESPONSE`, `CORTEX_STEP_STATUS_GENERATING`
+    with the first word, and nothing like it while the server had not answered yet (1.6.4
+    with every answer held for 3 s; 1.6.4 and 1.4.0 with none held).
+  - Not probed: what Google's own server sends when a model is busy, and macOS.
+
+  Koloft dependent: `AgyBusyModel` in `src/agents/agy/main/agyBusyModel.ts` reads a 503
+  line as the turn waiting on a model at capacity, and as the wait being over: the next
+  other line, the turn's end, 40 s with no line and, on this Mac, a step that generates. A
+  remote tab has no stream, so a long answer keeps the busy line up to those 40 s.
 - `-p`: exit 3, `status:"ERROR"` with `error`, and on stderr `AGY_ERROR:
   {"short_error","status","error_code","code_kind","retryable","error_id"}`.
 

@@ -6,10 +6,10 @@ import { setTimeout as sleep } from 'timers/promises'
 import { tmuxSessionName } from '../../../main/remote/launch'
 import { psEnvironment } from '../../../main/processTable'
 
-const REGISTRY_DIR = path.join(os.homedir(), '.claude', 'sessions')
+export const REGISTRY_DIR = path.join(os.homedir(), '.claude', 'sessions')
 const REGISTRY_IS_READ_AGAIN_AFTER_MS = 500
 // CC§11 PLATFORM§3
-function processStartUtc(pid: number): Promise<string | null> {
+export function processStartUtc(pid: number): Promise<string | null> {
   return new Promise((resolve) => {
     execFile(
       'ps',
@@ -20,13 +20,14 @@ function processStartUtc(pid: number): Promise<string | null> {
   })
 }
 
-const sameStart = (a: string, b: string): boolean =>
+export const sameStart = (a: string, b: string): boolean =>
   a.trim().replace(/\s+/g, ' ') === b.trim().replace(/\s+/g, ' ')
 
 interface RegistryEntry {
   pid: number
   procStart: string
   kind?: string
+  jobId?: string
   name?: string
   messagingSocketPath?: string
   status?: string
@@ -50,6 +51,7 @@ function readRegistry(dir: string): Map<string, RegistryEntry[]> {
       sessionId?: unknown
       procStart?: unknown
       kind?: unknown
+      jobId?: unknown
       name?: unknown
       messagingSocketPath?: unknown
       status?: unknown
@@ -68,6 +70,7 @@ function readRegistry(dir: string): Map<string, RegistryEntry[]> {
       pid: entry.pid,
       procStart: entry.procStart,
       kind: typeof entry.kind === 'string' ? entry.kind : undefined,
+      jobId: typeof entry.jobId === 'string' ? entry.jobId : undefined,
       name: typeof entry.name === 'string' && entry.name ? entry.name : undefined,
       messagingSocketPath:
         typeof entry.messagingSocketPath === 'string' && entry.messagingSocketPath
@@ -121,6 +124,16 @@ export function claudePidsHolding(sessionId: string, dir = REGISTRY_DIR): Set<nu
 }
 
 const isABackgroundCopy = (entry: { kind?: unknown }): boolean => entry.kind === 'bg'
+
+// CC§5
+export async function backgroundJobHolding(
+  sessionId: string,
+  dir = REGISTRY_DIR,
+  startOf = processStartUtc
+): Promise<string | undefined> {
+  const entries = (readRegistry(dir).get(sessionId) ?? []).filter(isABackgroundCopy)
+  return (await liveEntry(entries, startOf))?.jobId
+}
 
 // CC§5
 export async function runningClaudePidBesides(
@@ -231,7 +244,19 @@ export function whenMessagingSocket(
 }
 
 // CC§11 PLATFORM§3
-export const LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH = `for f in "$HOME"/.claude/sessions/*.json; do p=\${f##*/}; p=\${p%.json}; kill -0 "$p" 2>/dev/null || continue; if [ -r "/proc/$p/stat" ]; then read -r s < "/proc/$p/stat" || continue; s=\${s##*) }; set -- $s; [ $# -ge 20 ] || continue; shift 19; t=$1; else t=$(LC_ALL=C TZ=UTC ps -o lstart= -p "$p" 2>/dev/null); fi; [ -n "$t" ] || continue; cat "$f" 2>/dev/null; printf '\\0%s\\0' "$t"; done; :`
+const eachLiveClaudeOnAMachine = (ofThoseWith: string, print: string): string =>
+  `for f in "$HOME"/.claude/sessions/*.json; do p=\${f##*/}; p=\${p%.json}; kill -0 "$p" 2>/dev/null || continue; ${ofThoseWith}if [ -r "/proc/$p/stat" ]; then read -r s < "/proc/$p/stat" || continue; s=\${s##*) }; set -- $s; [ $# -ge 20 ] || continue; shift 19; t=$1; else t=$(LC_ALL=C TZ=UTC ps -o lstart= -p "$p" 2>/dev/null); fi; [ -n "$t" ] || continue; ${print}; done; :`
+export const LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH = eachLiveClaudeOnAMachine(
+  '',
+  `cat "$f" 2>/dev/null; printf '\\0%s\\0' "$t"`
+)
+
+export const BACKGROUND_COPY_LINE = 'bgcopy '
+// CC§5
+export const BACKGROUND_COPIES_ON_A_MACHINE_SH = `(${eachLiveClaudeOnAMachine(
+  `grep -q '"kind":"bg"' "$f" 2>/dev/null || continue; j=$(sed -n 's/.*"jobId":"\\([0-9A-Za-z-]*\\)".*/\\1/p' "$f"); j="$HOME/.claude/jobs/$j/state.json"; [ -f "$j" ] || continue; `,
+  `printf '${BACKGROUND_COPY_LINE}%s\\t%s\\t%s\\n' "$t" "$(tr -d '\\n' < "$f")" "$(tr -d '\\n' < "$j")"`
+)})`
 
 const inKoloftsTmuxForTheSession = (pane: unknown, sessionId: string): boolean =>
   typeof pane === 'string' && pane.startsWith(`${tmuxSessionName(sessionId)}:`)
@@ -240,6 +265,7 @@ interface EntryOnMachine {
   sessionId?: unknown
   procStart?: unknown
   kind?: unknown
+  jobId?: unknown
   tmux?: unknown
   messagingSocketPath?: unknown
   status?: unknown
@@ -269,6 +295,18 @@ function tabEntriesOnMachine(listing: string, sessionId: string): EntryOnMachine
   return liveEntriesOnMachine(listing, sessionId).filter((entry) => !isABackgroundCopy(entry))
 }
 
+// CC§5
+function entriesATabMayShowOnMachine(listing: string, sessionId: string): EntryOnMachine[] {
+  const inWindows = tabEntriesOnMachine(listing, sessionId)
+  return inWindows.length ? inWindows : liveEntriesOnMachine(listing, sessionId)
+}
+
+// CC§5
+export function backgroundJobOnMachine(listing: string, sessionId: string): string | undefined {
+  const jobId = liveEntriesOnMachine(listing, sessionId).find(isABackgroundCopy)?.jobId
+  return typeof jobId === 'string' ? jobId : undefined
+}
+
 // CC§5 CC§11
 export function heldOnMachineOutsideKoloft(listing: string, sessionId: string): boolean {
   return tabEntriesOnMachine(listing, sessionId).some(
@@ -277,7 +315,7 @@ export function heldOnMachineOutsideKoloft(listing: string, sessionId: string): 
 }
 
 export function tabSocketOnMachine(listing: string, sessionId: string): string | null {
-  for (const { messagingSocketPath } of tabEntriesOnMachine(listing, sessionId))
+  for (const { messagingSocketPath } of entriesATabMayShowOnMachine(listing, sessionId))
     if (typeof messagingSocketPath === 'string' && messagingSocketPath) return messagingSocketPath
   return null
 }
@@ -288,7 +326,7 @@ export function claudeShowsAPanelOnMachine(
   sessionId: string
 ): boolean | undefined {
   return panelFromStatus(
-    tabEntriesOnMachine(listing, sessionId)
+    entriesATabMayShowOnMachine(listing, sessionId)
       .map((entry) => entry.status)
       .find((status): status is string => typeof status === 'string')
   )

@@ -7,6 +7,7 @@
 - text: 5h 25% 7d 61% 5h resets 14:00 2 resets saved, first expires 3-5 09:30
 - switch "In the pool" [checked]
 - text: byok API KEY
+- button "Replace key"
 - button "Delete account":
   - img
 - text: Metered — used only when every subscription is rate-limited

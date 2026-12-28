@@ -48,6 +48,7 @@ import {
   state,
   STANDING_CRON,
   TIMER,
+  killTask,
   daemon,
   command,
   home,
@@ -61,6 +62,7 @@ import {
   events,
   tabEnv,
   say,
+  sent,
   hook,
   title,
   hooksTaken,
@@ -1452,5 +1454,106 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     titleSays('completed')
     await hooksTaken(id)
     expect(sessions.list()[0].background).toEqual([sleeping])
+  })
+
+  // AGY§13
+  it.each([
+    {
+      how: 'their own hooks said they ended',
+      ended: [2, 3, 4],
+      end: async (id: string) => {
+        hook(id, 'PostToolUse', { toolCall: command('sleep 60'), stepIdx: 2, error: '' })
+        hook(id, 'PostToolUse', { toolCall: daemon('npm run dev'), stepIdx: 3, error: '' })
+        hook(id, 'PostToolUse', { toolCall: TIMER, stepIdx: 4, error: '' })
+      }
+    },
+    {
+      how: 'agy stopped them with manage_task',
+      ended: [2, 3, 4],
+      end: async (id: string) => {
+        hook(id, 'PostToolUse', { toolCall: killTask(`${A}/task-2`), stepIdx: 6, error: '' })
+        hook(id, 'PostToolUse', { toolCall: killTask('task-3'), stepIdx: 7, error: '' })
+        hook(id, 'PostToolUse', { toolCall: killTask('task-4'), stepIdx: 8, error: '' })
+      }
+    },
+    {
+      how: 'the user pressed Stop on its card',
+      ended: [2],
+      end: async (id: string) => {
+        expect(await sessions.stopBackground(id, `${A}/task-2`)).toBeNull()
+      }
+    }
+  ])(
+    'a local tab keeps ended work off its list when an old answer from agy that still lists it arrives late: $how',
+    async ({ ended, end }) => {
+      fake.apiAnswers = true
+      const id = await boundTab()
+      const agyLists = (stillRunning: string): void => {
+        fake.backgroundTasks = {
+          tasks: [
+            { taskId: `${A}/task-2`, toolName: 'run_command' },
+            { taskId: `${A}/task-3`, toolName: 'run_command', isDaemon: true },
+            { taskId: `${A}/task-4`, toolName: 'schedule' },
+            { taskId: `${A}/task-5`, toolName: 'run_command', description: stillRunning }
+          ].map((task) => ({ conversationId: A, task }))
+        }
+      }
+      const shown = (): string[] => (sessions.list()[0].background ?? []).map((item) => item.id)
+      const labels = (): string[] => (sessions.list()[0].background ?? []).map((item) => item.label)
+      const idsOf = (...steps: number[]): string[] => steps.map((n) => `${A}/task-${n}`)
+      hook(id, 'PreToolUse', { toolCall: command('sleep 60'), stepIdx: 2 })
+      hook(id, 'PreToolUse', { toolCall: daemon('npm run dev'), stepIdx: 3 })
+      hook(id, 'PreToolUse', { toolCall: TIMER, stepIdx: 4 })
+      hook(id, 'PreToolUse', { toolCall: command('npm test'), stepIdx: 5 })
+      agyLists('in the first answer')
+      title(id, { conversation_id: A, agent_state: 'idle', task_count: 4 })
+      await vi.waitFor(() => expect(shown().sort()).toEqual(idsOf(2, 3, 4, 5)))
+
+      let letTheOldAnswerIn!: () => void
+      fake.backgroundTasksHeldUntil = new Promise((resolve) => (letTheOldAnswerIn = resolve))
+      agyLists('in the late answer')
+      const asked = sent('ListBackgroundTasks').length
+      title(id, { conversation_id: A, agent_state: 'idle', task_count: 4 })
+      await vi.waitFor(() => expect(sent('ListBackgroundTasks')).toHaveLength(asked + 1))
+      await end(id)
+      await hooksTaken(id)
+      const left = idsOf(...[2, 3, 4, 5].filter((n) => !ended.includes(n)))
+      expect(shown().sort()).toEqual(left)
+      expect(labels()).toContain('in the first answer')
+
+      letTheOldAnswerIn()
+      await vi.waitFor(() => expect(labels()).toContain('in the late answer'))
+      expect(shown().sort()).toEqual(left)
+    }
+  )
+
+  // AGY§13
+  it('a local tab puts back a command and a timer it took for declined at the next turn, once a late answer from agy says they still run', async () => {
+    fake.apiAnswers = true
+    const id = await boundTab()
+    hook(id, 'PreToolUse', { toolCall: command('sleep 60'), stepIdx: 2 })
+    hook(id, 'PreToolUse', { toolCall: TIMER, stepIdx: 3 })
+    fake.backgroundTasks = {
+      tasks: [
+        { taskId: `${A}/task-2`, toolName: 'run_command', description: 'sleep 60' },
+        { taskId: `${A}/task-3`, toolName: 'schedule', description: 'Look again' }
+      ].map((task) => ({ conversationId: A, task }))
+    }
+    let letTheAnswerIn!: () => void
+    fake.backgroundTasksHeldUntil = new Promise((resolve) => (letTheAnswerIn = resolve))
+    title(id, { conversation_id: A, agent_state: 'idle', task_count: 2 })
+    await vi.waitFor(() => expect(sent('ListBackgroundTasks')).toHaveLength(1))
+    hook(id, 'PreInvocation', { invocationNum: 0 })
+    await hooksTaken(id)
+    expect(sessions['runs'].get(id)?.commands?.size).toBe(0)
+    expect(sessions['runs'].get(id)?.schedules?.size).toBe(0)
+
+    letTheAnswerIn()
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toMatchObject([
+        { id: `${A}/task-2`, kind: 'command', label: 'sleep 60', state: 'working' },
+        { id: `${A}/task-3`, kind: 'monitor', label: 'Look again', state: 'waiting' }
+      ])
+    )
   })
 })

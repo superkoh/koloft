@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import type { BackendId } from '../../../src/shared/types'
 import type { E2EEnv } from './env'
-import { readCalls } from './p1'
+import { appendedPrompt, readCalls } from './p1'
 
 const DOCS_PLUGIN = 'docs-plugin'
 
@@ -75,9 +75,7 @@ export function sessionPromptsHandedOut(home: string): Record<BackendId, string[
 
 export function promptsEachLaunchGot(env: E2EEnv, backend: BackendId, home: string): string[] {
   return backend === 'claude'
-    ? readCalls(env).map(({ argv }) =>
-        fs.readFileSync(argv[argv.indexOf('--append-system-prompt-file') + 1], 'utf8')
-      )
+    ? readCalls(env).map((call) => appendedPrompt(call)!)
     : sessionPromptsHandedOut(home)[backend]
 }
 

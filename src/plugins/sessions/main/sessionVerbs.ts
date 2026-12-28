@@ -2,11 +2,13 @@ import path from 'path'
 import {
   CRON_EFFORTS,
   isCronEffort,
+  START_CALLED_OFF,
   type BackendAvailability,
   type BackendId,
   type CronEffort,
   type CreateTabOptions,
   type HostId,
+  type LaunchPermission,
   type ModelOnAccounts,
   type OwnPick,
   type SessionInfo,
@@ -131,6 +133,7 @@ export interface HelperTask {
   name?: string
   ownerWords: string
   backend: BackendId
+  permission?: LaunchPermission
 }
 
 export interface NewSessionArgs {
@@ -148,7 +151,10 @@ export type PickedFrom =
 
 export type SessionPick = ModelFound | { ok: false; why: string }
 
-type PickedArgs = NewSessionArgs & { modelOnAccounts?: ModelOnAccounts }
+type PickedArgs = NewSessionArgs & {
+  modelOnAccounts?: ModelOnAccounts
+  permission?: LaunchPermission
+}
 
 const DO_NOT_PICK_ANOTHER =
   'Do not pick another --model or --effort yourself: stop and tell the owner, who can change that setting or name another.'
@@ -470,7 +476,10 @@ export interface SessionVerbDeps extends Pick<
   installedBackends(): Promise<BackendAvailability[]>
   pickFor(backend: BackendId, named: OwnPick, from: PickedFrom): Promise<SessionPick>
   launch(options: CreateTabOptions & { kind: BackendId }): Promise<string | null>
-  launchForTheOwner(options: CreateTabOptions & { kind: BackendId }): Promise<string | null>
+  launchForTheOwner(
+    options: CreateTabOptions & { kind: BackendId },
+    stillWanted: () => boolean
+  ): Promise<string | null>
   assist: Assist<SessionsAssistJobId>
   startedSessions: StartedSessions
   closable(): ClosableSession[]
@@ -504,6 +513,7 @@ export interface SessionVerbDeps extends Pick<
   modeOf(tabId: string): ModeClass
   opensAsOnlyKoloftSends(text: string): boolean
   stop(tabId: string): void
+  stopInBackground(sessionId: string): Promise<string | null>
   answer(
     tabId: string,
     reply: string,
@@ -837,7 +847,7 @@ async function launchSibling(
       effort: args.effort,
       modelOnAccounts: args.modelOnAccounts,
       // ADR-0028
-      permission: d.modeOf(me.tabId) === 'bypass' ? 'bypass' : 'default',
+      permission: args.permission ?? (d.modeOf(me.tabId) === 'bypass' ? 'bypass' : 'default'),
       ownerWords,
       quietTurnEnds: true,
       // ADR-0026
@@ -1127,7 +1137,7 @@ export const WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS = 10 * 60_000
 const FIRST_PROMPT_BINDS_WITHIN_MS = 10_000
 const SHOWS_NOTHING_WHILE_CLOSED = 'it is not open, so it shows no question.'
 const asksWhereItsTabDoesNotShowIt = (ref: string): string =>
-  `it is asking the owner a question, but its tab shows another session now. Bring it back with koloft session resume ${asArgument(ref)}, then answer.`
+  `it is asking the owner a question, but no tab shows it now. Bring it back with koloft session resume ${asArgument(ref)}, then answer.`
 const NO_WORKTREE_IN_OWN_FOLDER =
   'koloft session new: your own folder is no git repository, so -w needs --workspace <workspace>; "koloft workspace list" shows them.'
 
@@ -1282,7 +1292,8 @@ export function sessionVerb(
   mayNotHaveArrived(tabId: string, message: string, why: string): void
   startFromInbox(
     spec: StartSessionRequest,
-    permission: 'bypass' | 'default'
+    permission: 'bypass' | 'default',
+    stillWanted?: () => boolean
   ): Promise<StartSessionOutcome>
 } {
   const opening = new Map<string, Promise<string>>()
@@ -1834,6 +1845,13 @@ export function sessionVerb(
         return refused(`koloft session screen: ${t.name} is not open, so it has no screen.`)
       return answered(await screenAndWhatWaits(ref, t, t.tabId))
     }
+    const copy = 'ok' in found && found.value.row.inBackground ? found.value.row : undefined
+    if (sub === 'stop' && copy) {
+      const whyNot = await d.stopInBackground(copy.id)
+      return whyNot
+        ? refused(`koloft session stop: ${whyNot}`)
+        : answered(`Stopped ${t.name}. It stays in the list and can be resumed.`)
+    }
     if (sub === 'stop') {
       if (!t.tabId) return refused(`koloft session stop: ${t.name} is not open.`)
       d.stop(t.tabId)
@@ -2055,7 +2073,7 @@ export function sessionVerb(
 
   const startHelper = async (
     overseer: SessionInfo,
-    { prompt, name, ownerWords, backend }: HelperTask
+    { prompt, name, ownerWords, backend, permission }: HelperTask
   ): Promise<Parsed<string>> => {
     const picked = await pickedArgs(d, backend, { prompt, name, backend }, { at: 'koloft' })
     if (!picked.ok) return fail(picked.error)
@@ -2063,7 +2081,7 @@ export function sessionVerb(
       await launchSibling(
         d,
         names,
-        picked.value,
+        { ...picked.value, permission },
         overseer,
         d.overseer.folder(),
         overseer.tabId,
@@ -2208,7 +2226,8 @@ export function sessionVerb(
 
   const startFromInbox = async (
     spec: StartSessionRequest,
-    permission: 'bypass' | 'default'
+    permission: 'bypass' | 'default',
+    stillWanted: () => boolean = () => true
   ): Promise<StartSessionOutcome> => {
     if (spec.worktree && !isValidWorktreeName(spec.worktree))
       return {
@@ -2234,19 +2253,22 @@ export function sessionVerb(
           ? (tree = await names.worktree(place.parentWorkspace, spec.worktree)).name
           : undefined
       tabId = await d
-        .launchForTheOwner({
-          kind: backend,
-          cwd: place.cwd,
-          name: held?.name,
-          worktree,
-          anyFreeWorktreeName: !!tree,
-          model: spec.model,
-          permission,
-          // ADR-0026
-          trustFolder: !worktree && place.isPinned,
-          firstPrompt: spec.task,
-          startedFor: spec.startedFor
-        })
+        .launchForTheOwner(
+          {
+            kind: backend,
+            cwd: place.cwd,
+            name: held?.name,
+            worktree,
+            anyFreeWorktreeName: !!tree,
+            model: spec.model,
+            permission,
+            // ADR-0026
+            trustFolder: !worktree && place.isPinned,
+            firstPrompt: spec.task,
+            startedFor: spec.startedFor
+          },
+          stillWanted
+        )
         .catch((error) => {
           launchError = errorText(error)
           return null
@@ -2257,6 +2279,7 @@ export function sessionVerb(
       if (held) names.launched(held, tabId)
       if (tree) names.launched(tree, tabId)
     }
+    if (launchError === START_CALLED_OFF) return { ok: false, why: launchError, calledOff: true }
     if (!tabId) return { ok: false, why: launchError ?? 'Koloft could not start the session.' }
     return { ok: true, sessionRef: tabId, title: held?.name ?? BACKEND_LABEL[backend] }
   }
