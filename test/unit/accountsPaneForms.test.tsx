@@ -2,7 +2,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { render, cleanup, act, fireEvent, within } from '@testing-library/react'
 import type { AccountAddResult, AccountKind, AccountView } from '@shared/types'
-import { ACCOUNT_KINDS } from '@shared/types'
+import { ACCOUNT_KINDS, SIGN_IN_FOLDER_KINDS } from '@shared/types'
 import { AGENT_IDS, accountKindFacts, agentManifest, type AgentId } from '@core/agent/registry'
 
 vi.mock('../../src/renderer/src/components/settings/GitAccountsSection', () => ({
@@ -22,8 +22,10 @@ interface HeldFailure {
 const fake = {
   log: [] as string[],
   installed: [] as AgentId[],
+  rows: [] as AccountView[],
   addReply: Promise.resolve<AccountAddResult>({ ok: true }),
   signInReply: Promise.resolve<SignInReply>('ok'),
+  removeWorks: true,
   held: null as HeldFailure | null,
   toolsChanged: new Set<() => void>()
 }
@@ -35,7 +37,7 @@ const askedToSignIn = (kind: AccountKind, name: string, again?: boolean): void =
 }
 
 const accounts = {
-  list: () => Promise.resolve([]),
+  list: () => Promise.resolve(fake.rows),
   onUpdate: () => () => {},
   probe: () => Promise.resolve([]),
   add: (name: string, kind: AccountKind, secret: string, endpoint?: object) => {
@@ -45,6 +47,11 @@ const accounts = {
     )
     return fake.addReply
   },
+  replaceKey: (name: string, kind: AccountKind, key: string) => {
+    fake.log.push(`key replaced: ${kind} "${name}" with a key of ${key.length} characters`)
+    return fake.addReply
+  },
+  remove: async () => fake.removeWorks,
   beginSignIn: async (kind: AccountKind, name: string, again?: boolean) => {
     askedToSignIn(kind, name, again)
     const reply = await fake.signInReply
@@ -132,11 +139,15 @@ beforeEach(() => {
   shots = []
   fake.log = []
   fake.held = null
+  fake.rows = []
   fake.installed = [...AGENT_IDS]
   useStore.setState({ tabs: [], signIn: null, accountLogin: null })
 })
 
 afterEach(() => cleanup())
+
+const agentOfFolder = (kind: AccountKind): AgentId =>
+  AGENT_IDS.find((id) => agentManifest(id).accountKinds.some((own) => own.id === kind))!
 
 const accountOf = (kind: AccountKind, name: string): AccountView => ({
   name,
@@ -193,6 +204,104 @@ describe('Settings ▸ Accounts forms the screenshots cannot reach keep every wo
       await pinned(`paste-form-${kind}`)
     })
   }
+
+  for (const kind of SIGN_IN_FOLDER_KINDS) {
+    it(`Replace key is on every ${kind} row that runs on a pasted key, switched off or not set up yet too, and on no row signed in through a browser; its form names the account and takes only a key, no other form can be opened while that key is being saved, a save that fails says so, and one that worked closes it`, async () => {
+      const onAKey = { apiKey: true, status: 'ok' } as const
+      fake.rows = [
+        { ...accountOf(kind, 'browser'), status: 'ok' },
+        accountOf(kind, 'browser-expired'),
+        { ...accountOf(kind, 'keyed'), ...onAKey },
+        { ...accountOf(kind, 'keyed-off'), ...onAKey, enabled: false },
+        { ...accountOf(kind, 'keyed-unverified'), apiKey: true, status: 'unverified' }
+      ]
+      render(<AccountsPane />)
+      await settle()
+      const rowOf = (name: string): HTMLElement =>
+        Array.from(document.querySelectorAll<HTMLElement>('.acct-row')).find(
+          (row) => row.querySelector('.acct-name')?.textContent === name
+        )!
+      const buttonsOf = (name: string): string[] =>
+        Array.from(rowOf(name).querySelectorAll('.acct-relogin')).map((b) => b.textContent!)
+      expect(fake.rows.map((row) => [row.name, ...buttonsOf(row.name)])).toEqual([
+        ['browser'],
+        ['browser-expired', 'Sign in again'],
+        ['keyed', 'Replace key'],
+        ['keyed-off', 'Replace key'],
+        ['keyed-unverified', 'Sign in again', 'Replace key']
+      ])
+
+      const opensAnotherForm = (): string[] =>
+        Array.from(
+          document.querySelectorAll<HTMLButtonElement>('.acct-relogin, .acct-foot button')
+        ).map((b) => `${b.textContent}: ${b.disabled ? 'waits' : 'can be clicked'}`)
+      const replaceKeyOf = async (name: string): Promise<void> => {
+        fireEvent.click(within(rowOf(name)).getByRole('button', { name: 'Replace key' }))
+        await settle()
+        expect(document.querySelectorAll('.acct-add')).toHaveLength(1)
+      }
+      const saveANewKey = async (reply: AccountAddResult): Promise<void> => {
+        typeInto(document.querySelector('.acct-add input[type="password"]'), 'sekret-1234')
+        const saving = held<AccountAddResult>()
+        fake.addReply = saving.promise
+        const before = opensAnotherForm()
+        expect(before.every((button) => button.endsWith(': can be clicked'))).toBe(true)
+        fireEvent.click(formButton(/^Save$/))
+        expect(opensAnotherForm()).toEqual(
+          before.map((button) => button.replace('can be clicked', 'waits'))
+        )
+        await saving.answer(reply)
+        await settle()
+        expect(opensAnotherForm()).toEqual(before)
+      }
+      await replaceKeyOf('keyed-off')
+      expect(sectionOf(agentOfFolder(kind)).querySelector('.acct-add')).not.toBeNull()
+      shoot('opened')
+      await saveANewKey({ ok: false, error: 'unknown' })
+      shoot('not saved')
+      await saveANewKey({ ok: true, account: fake.rows[3] })
+      shoot('saved')
+
+      fake.signInReply = Promise.resolve('ok')
+      await replaceKeyOf('keyed-unverified')
+      shoot('opened on a row not set up yet')
+      await saveANewKey({ ok: false, account: fake.rows[4] })
+      shoot('saved on a row not set up yet')
+      await pinned(`replace-key-${kind}`)
+    })
+  }
+
+  it('a Replace key form closes once its own account is deleted, and stays open when that delete fails or another account goes, one of another agent with the same name too', async () => {
+    const [kind, otherKind] = SIGN_IN_FOLDER_KINDS
+    fake.rows = [
+      { ...accountOf(kind, 'work'), apiKey: true },
+      { ...accountOf(kind, 'home'), apiKey: true },
+      { ...accountOf(otherKind, 'work'), apiKey: true }
+    ]
+    render(<AccountsPane />)
+    await settle()
+    const rowOf = (of: AccountKind, name: string): HTMLElement =>
+      Array.from(sectionOf(agentOfFolder(of)).querySelectorAll<HTMLElement>('.acct-row')).find(
+        (row) => row.querySelector('.acct-name')?.textContent === name
+      )!
+    const remove = async (of: AccountKind, name: string, works: boolean): Promise<void> => {
+      fake.removeWorks = works
+      fireEvent.click(within(rowOf(of, name)).getByTitle('Delete account'))
+      fireEvent.click(within(rowOf(of, name)).getByRole('button', { name: 'Delete' }))
+      await settle()
+    }
+    const formsOpen = (): (string | null)[] =>
+      Array.from(document.querySelectorAll('.acct-add-title')).map((title) => title.textContent)
+
+    fireEvent.click(within(rowOf(kind, 'work')).getByRole('button', { name: 'Replace key' }))
+    await remove(kind, 'work', false)
+    expect(formsOpen()).toEqual(['Replace key work'])
+    await remove(kind, 'home', true)
+    await remove(otherKind, 'work', true)
+    expect(formsOpen()).toEqual(['Replace key work'])
+    await remove(kind, 'work', true)
+    expect(formsOpen()).toEqual([])
+  })
 
   for (const id of AGENT_IDS) {
     it(`the sign-in of ${id} opened from its section: the form, not installed yet, each refusal, a start, and a cancel`, async () => {

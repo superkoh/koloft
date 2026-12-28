@@ -1,0 +1,47 @@
+=== opened ===
+<div class="acct-add">
+<div class="acct-add-title">Replace key keyed-off</div>
+<input placeholder="Account name (e.g. personal)" spellcheck="false" readonly="" type="text" value="keyed-off">
+<input placeholder="Gemini API key" type="password" value="">
+<div class="acct-add-actions">
+<button class="mini">Cancel</button>
+<button class="mini" disabled="">Save</button>
+</div>
+<span class="field-hint">Koloft locks the key, keeps it on this Mac and hands it to agy when a session starts. Koloft does not check the key here. The new key replaces the old one; this row keeps its place and its enabled state, and the sessions that ran on it stay in your history. New sessions use the new key; one already running may keep the old key until it restarts.</span>
+</div>
+
+=== not saved ===
+<div class="acct-add">
+<div class="acct-add-title">Replace key keyed-off</div>
+<input placeholder="Account name (e.g. personal)" spellcheck="false" readonly="" type="text" value="keyed-off">
+<input placeholder="Gemini API key" type="password" value="">
+<div class="acct-add-err">Could not save</div>
+<div class="acct-add-actions">
+<button class="mini">Cancel</button>
+<button class="mini" disabled="">Save</button>
+</div>
+<span class="field-hint">Koloft locks the key, keeps it on this Mac and hands it to agy when a session starts. Koloft does not check the key here. The new key replaces the old one; this row keeps its place and its enabled state, and the sessions that ran on it stay in your history. New sessions use the new key; one already running may keep the old key until it restarts.</span>
+</div>
+key replaced: agy-home "keyed-off" with a key of 11 characters
+
+=== saved ===
+(no form)
+key replaced: agy-home "keyed-off" with a key of 11 characters
+
+=== opened on a row not set up yet ===
+<div class="acct-add">
+<div class="acct-add-title">Replace key keyed-unverified</div>
+<input placeholder="Account name (e.g. personal)" spellcheck="false" readonly="" type="text" value="keyed-unverified">
+<input placeholder="Gemini API key" type="password" value="">
+<div class="acct-add-actions">
+<button class="mini">Cancel</button>
+<button class="mini" disabled="">Save</button>
+</div>
+<span class="field-hint">Koloft locks the key, keeps it on this Mac and hands it to agy when a session starts. Koloft does not check the key here. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready. The new key replaces the old one; this row keeps its place and its enabled state, and the sessions that ran on it stay in your history. New sessions use the new key; one already running may keep the old key until it restarts.</span>
+</div>
+
+=== saved on a row not set up yet ===
+(no form)
+key replaced: agy-home "keyed-unverified" with a key of 11 characters
+sign-in asked: agy-home "keyed-unverified" again
+tab opened: "Antigravity sign in: keyed-unverified" sign-in-tab in /sign-in-home
