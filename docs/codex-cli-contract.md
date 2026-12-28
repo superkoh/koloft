@@ -4649,6 +4649,7 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   | `rules/` a link to the owner's folder | refused | not tried |
   | `rules/owners-default.rules` a copy, beside a `default.rules` that allows `touch` | refused | refused |
 
+  A rules file whose name starts with a dot (`.work.rules`) was read too (macOS).
   Same day, macOS, `codex app-server` under `approvalPolicy: "untrusted"`:
   `acceptWithExecpolicyAmendment` ("don't ask again") appended its `prefix_rule` to
   `rules/default.rules`. With `rules/` a link that was the owner's own file, and the link
@@ -4656,7 +4657,8 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   the copy, the other rule file and the owner's file stayed as they were. A rules file that
   does not parse makes `codex exec` stop ("Error loading rules"), while an app-server sends a
   `configWarning` "Error parsing rules; custom rules not applied." and runs with none of the
-  folder's rules, a good file beside it too. Koloft dependents:
+  folder's rules, a good file beside it too; in the TUI that warning is behind "1 warning · f2
+  to view" and names the file. Koloft dependents:
   `FOLDERS_EVERY_HOME_SHARES` in `src/agents/codex/main/codexAccounts.ts` links the folder on
   the Mac; `COPY_THE_OWNERS_OWN_COMMAND_RULES` in `src/agents/codex/main/codexMachine.ts`
   copies each file at a tab's start on a machine, as Koloft's own `koloft-browser.rules` must

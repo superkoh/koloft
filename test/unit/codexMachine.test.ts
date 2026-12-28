@@ -782,12 +782,13 @@ describe('the command rules and agent roles the machine owner keeps in ~/.codex,
     return m
   }
 
-  it('the rules count beside Koloft\'s own and the ones "don\'t ask again" saved in a tab there, and stay as the owner left them; at the next start a changed one counts as it now is, and one the owner deleted, or made a link, which Codex skips, no longer counts', async () => {
+  it('the rules, one in a file whose name starts with a dot too, count beside Koloft\'s own and the ones "don\'t ask again" saved in a tab there, and stay as the owner left them; at the next start a changed one counts as it now is, and one the owner deleted, or made a link, which Codex skips, no longer counts', async () => {
     const m = aMachineWhereATabSavedARule()
     ownerHas(m, {
       'rules/default.rules': rule('touch', 'forbidden'),
       'rules/team.rules': rule('make', 'allow'),
-      'rules/dotfiles.rules': rule('cargo', 'allow')
+      'rules/dotfiles.rules': rule('cargo', 'allow'),
+      'rules/.work.rules': rule('curl', 'forbidden')
     })
     const ownersBefore = everythingButTheSharedSessionsUnder(m.owner)
     expect(await startTab(m)).toBe(0)
@@ -796,6 +797,7 @@ describe('the command rules and agent roles the machine owner keeps in ~/.codex,
         rule('touch', 'forbidden'),
         rule('make', 'allow'),
         rule('cargo', 'allow'),
+        rule('curl', 'forbidden'),
         KOLOFTS_BROWSER_RULE,
         SAVED_IN_A_TAB
       ].sort()
@@ -809,7 +811,12 @@ describe('the command rules and agent roles the machine owner keeps in ~/.codex,
     ownerHas(m, { 'rules/default.rules': rule('rm', 'forbidden') })
     expect(await startTab(m)).toBe(0)
     expect(rulesCodexReadsAsItSkipsLinks(m)).toEqual(
-      [rule('rm', 'forbidden'), KOLOFTS_BROWSER_RULE, SAVED_IN_A_TAB].sort()
+      [
+        rule('rm', 'forbidden'),
+        rule('curl', 'forbidden'),
+        KOLOFTS_BROWSER_RULE,
+        SAVED_IN_A_TAB
+      ].sort()
     )
 
     fs.rmSync(m.owner, { recursive: true })
@@ -818,23 +825,22 @@ describe('the command rules and agent roles the machine owner keeps in ~/.codex,
     expect(fs.readdirSync(m.owner).sort()).toEqual(SHARED_FOLDERS)
   })
 
-  it('the agent roles are there, one in a folder inside agents too, beside one made in a tab there, and stay as the owner left them; one the owner deleted is gone at the next start', async () => {
+  it('the agent roles are there, one in a folder inside agents too, beside one made in a tab there in a folder of that name, and stay as the owner left them; one the owner deleted is gone at the next start', async () => {
     const m = aMachine()
     ownerHas(m, { 'agents/ferret.toml': 'ferret', 'agents/team/stoat.toml': 'stoat' })
-    fs.mkdirSync(path.join(m.koloft, 'agents'), { recursive: true })
-    fs.writeFileSync(path.join(m.koloft, 'agents', 'made-in-a-tab.toml'), 'made in a tab')
+    const team = path.join(m.koloft, 'agents', 'team')
+    fs.mkdirSync(team, { recursive: true })
+    fs.writeFileSync(path.join(team, 'made-in-a-tab.toml'), 'made in a tab')
     const ownersBefore = everythingButTheSharedSessionsUnder(m.owner)
     expect(await startTab(m)).toBe(0)
     expect(read(m.koloft, 'agents', 'ferret.toml')).toBe('ferret')
-    expect(read(m.koloft, 'agents', 'team', 'stoat.toml')).toBe('stoat')
+    expect(read(team, 'stoat.toml')).toBe('stoat')
     expect(everythingButTheSharedSessionsUnder(m.owner)).toEqual(ownersBefore)
     fs.rmSync(path.join(m.owner, 'agents', 'ferret.toml'))
     expect(await startTab(m)).toBe(0)
-    expect(fs.readdirSync(path.join(m.koloft, 'agents')).sort()).toEqual([
-      'made-in-a-tab.toml',
-      'team'
-    ])
-    expect(read(m.koloft, 'agents', 'made-in-a-tab.toml')).toBe('made in a tab')
+    expect(fs.readdirSync(path.join(m.koloft, 'agents'))).toEqual(['team'])
+    expect(read(team, 'stoat.toml')).toBe('stoat')
+    expect(read(team, 'made-in-a-tab.toml')).toBe('made in a tab')
   })
 
   it.each([
@@ -872,11 +878,13 @@ describe('the command rules and agent roles the machine owner keeps in ~/.codex,
   })
 
   it.each([
-    ["a rules file of the owner's", 'rules/default.rules'],
-    ["the owner's whole rules folder", 'rules']
+    ["a rules file of the owner's cannot be read", 'rules/default.rules', 0o000],
+    ["the owner's whole rules folder cannot be read", 'rules', 0o000],
+    ["the owner's rules folder can be listed but not entered", 'rules', 0o600],
+    ["the owner's whole ~/.codex cannot be read", '', 0o000]
   ])(
-    'no Codex starts once %s cannot be read, and the terminal names it and says why, as a command it forbids could run; the rules an earlier start brought are still there',
-    async (_, unreadable) => {
+    'no Codex starts once %s, and the terminal names it and says why, as a command it forbids could run; the rules an earlier start brought are still there',
+    async (_, unreadable, mode) => {
       const m = aMachine()
       ownerHas(m, { 'rules/default.rules': rule('touch', 'forbidden') })
       expect(await startTab(m)).toBe(0)
@@ -885,7 +893,7 @@ describe('the command rules and agent roles the machine owner keeps in ~/.codex,
       const pidBefore = read(serverOfTheFirstStart)
       const at = path.join(m.owner, unreadable)
       const readable = fs.statSync(at).mode
-      fs.chmodSync(at, 0o000)
+      fs.chmodSync(at, mode)
       try {
         expect(await startTab(m)).toBe(3)
       } finally {

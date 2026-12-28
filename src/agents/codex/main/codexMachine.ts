@@ -381,11 +381,12 @@ for f in "${OWNERS_CODEX_HOME}/skills"/*; do
 done`
 
 // CODEX§17
-const LINK_THE_OWNERS_OWN_AGENT_ROLES = `if [ ! "$H/agents" -ef "${OWNERS_CODEX_HOME}/agents" ]; then
-  for f in "$H/agents"/*; do [ -L "$f" ] && [ ! -e "$f" ] && rm -f "$f"; done
-  for f in "${OWNERS_CODEX_HOME}/agents"/*; do
-    own="$H/agents/\${f##*/}"
-    [ -e "$f" ] && [ ! -e "$own" ] && mkdir -p "$H/agents" && ln -sn "$f" "$own" 2>/dev/null
+const LINK_THE_OWNERS_OWN_AGENT_ROLES = `owners_roles="${OWNERS_CODEX_HOME}/agents"
+if [ ! "$H/agents" -ef "$owners_roles" ]; then
+  find "$H/agents" -type l ! -exec test -e {} \\; -exec rm -f {} \\; 2>/dev/null
+  (cd "$owners_roles" && find -L . -type f) 2>/dev/null | while IFS= read -r f; do
+    own="$H/agents/\${f#./}"
+    [ -e "$own" ] || { mkdir -p "\${own%/*}" && ln -s "$owners_roles/\${f#./}" "$own"; } 2>/dev/null
   done
 fi`
 
@@ -394,13 +395,15 @@ const COPIED_FROM_THE_OWNER = 'owners-'
 // CODEX§17
 const COPY_THE_OWNERS_OWN_COMMAND_RULES = `codex_reads() { [ -f "$1" ] && [ ! -L "$1" ]; }
 stop_without_the_rules_in() {
-  echo "[Koloft] Codex was not started, as your command rules in $1 could not be copied and a command they forbid could run. Fix what the line above says, then start the session again."
+  echo "[Koloft] Codex was not started, as your command rules in $1 could not be copied and a command they forbid could run. Check that you may open it there (the line above says more), then start the session again."
   exit 3
 }
 owners_rules="${OWNERS_CODEX_HOME}/rules"
 if [ ! "$H/rules" -ef "$owners_rules" ]; then
-  [ ! -d "$owners_rules" ] || ls "$owners_rules" >/dev/null || stop_without_the_rules_in "$owners_rules"
-  for f in "$owners_rules"/*.rules; do
+  for d in "${OWNERS_CODEX_HOME}" "$owners_rules"; do
+    [ ! -d "$d" ] || (cd "$d" && ls) >/dev/null || stop_without_the_rules_in "$d"
+  done
+  for f in "$owners_rules"/*.rules "$owners_rules"/.[!.]*.rules; do
     codex_reads "$f" || continue
     own="$H/rules/${COPIED_FROM_THE_OWNER}\${f##*/}"
     mkdir -p "$H/rules" && cp "$f" "$own.$$" && mv -f "$own.$$" "$own" || stop_without_the_rules_in "$f"

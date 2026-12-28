@@ -38,8 +38,13 @@ export const BEFORE_SHARED = '.before-shared'
 
 const isFolder = (at: string): boolean => fs.statSync(at).isDirectory()
 
-function leadsSomewhereAndOwnersLackIt(own: string, owners: string): boolean {
+const holds = (folder: string, inside: string): boolean =>
+  `${fs.realpathSync(inside)}${path.sep}`.startsWith(`${folder}${path.sep}`)
+
+function canBeCopied(own: string, owners: string): boolean {
   if (!fs.existsSync(own)) return false
+  const real = fs.realpathSync(own)
+  if (holds(real, path.dirname(own)) || holds(real, path.dirname(owners))) return false
   if (!isThere(owners)) return true
   return fs.existsSync(owners) && isFolder(own) && isFolder(owners)
 }
@@ -55,7 +60,7 @@ export function shareFolderOrLeaveItAsItWas(own: string, owners: string): void {
       fs.cpSync(own, owners, {
         recursive: true,
         dereference: true,
-        filter: leadsSomewhereAndOwnersLackIt
+        filter: canBeCopied
       })
       fs.renameSync(own, kept)
     }
