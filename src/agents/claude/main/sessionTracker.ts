@@ -2317,10 +2317,9 @@ export class SessionTracker extends EventEmitter<{
     const t = this.tracked.get(tabId)
     if (!t) return
     const seq = t.statusSeq
-    await this.parse(t).catch(() => {})
+    if (!t.caughtUp) await this.parse(t).catch(() => {})
     if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
-    const itsStopWasHeard = t.stoppedByItsHook?.statusSeq === seq
-    if (!itsStopWasHeard && t.escEndedEveryTurnRead && t.promptIdsRead.includes(promptId))
+    if (t.escEndedEveryTurnRead && t.promptIdsRead.includes(promptId))
       await this.endTheStoppedTurn(t, t.promptIdsRead.at(-1)!)
   }
 
