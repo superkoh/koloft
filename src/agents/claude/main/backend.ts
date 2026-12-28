@@ -1511,8 +1511,12 @@ export class ClaudeBackend implements SessionBackend {
       })
       const last = reports.at(-1)
       if (last) this.statusLogWriters.set(full, { tabId: last.tabId, tmux: last.tmux })
-      if (!held) this.handleStatusLines(reports)
-      else {
+      if (!held) {
+        // CC§5
+        const takenBackBy = this.statusLogCaughtUpFor.get(full)
+        for (const report of reports) if (takenBackBy && !report.tmux) report.tabId = takenBackBy
+        this.handleStatusLines(reports)
+      } else {
         held.reports.push(...reports)
         if (readsFromBeforeThisRun) held.readBeforeThisRun = held.reports.length
         if (cur.offset >= held.upTo) {

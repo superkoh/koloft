@@ -768,20 +768,29 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
   })
 
   // CC§5
-  it('follows a conversation the claude still running there moved to a new session id with no start line before Koloft quit, without reporting its ended turns again', async () => {
+  it('follows a conversation the claude still running there had moved to a new session id before Koloft quit at its first prompt after that, though its lines come from a background process and name no tmux session, and reports its turns', async () => {
     const m = machineBackend(['pty-a'])
     m.writeTranscript('sid-of-pty-a', [
       { type: 'user', sessionId: 'sid-of-pty-a' },
       { type: 'continued-in', continuedInSessionId: 'sid-moved' }
     ])
-    m.writeTranscript('sid-moved', [{ type: 'user', sessionId: 'sid-moved' }])
     m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
       { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
-      ...endedTurn('sid-of-pty-a', 'stop'),
-      ...endedTurn('sid-moved', 'stop')
+      lastRun('stop', 'sid-of-pty-a', { crons: [A_SESSION_CRON] })
     ])
-    await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-moved'), { timeout: 5000 })
-    expect(turnsOf(m.events, 'pty-a')).toEqual([])
+    await vi.waitFor(
+      () => expect(m.trackerHeard).toContainEqual(['setSessionCrons', 'pty-a', [A_SESSION_CRON]]),
+      { timeout: 5000 }
+    )
+    m.writeTranscript('sid-moved', [{ type: 'user', sessionId: 'sid-moved' }])
+    m.appendLog('pty-gone.status.jsonl', [
+      lastRun('prompt', 'sid-moved', { tmux: '' }),
+      lastRun('stop', 'sid-moved', { tmux: '' })
+    ])
+    await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop']), {
+      timeout: 5000
+    })
+    expect(m.boundTo.get('pty-a')).toBe('sid-moved')
   })
 
   // CC§5
