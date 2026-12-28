@@ -73,6 +73,9 @@ export const TURN_STOPPED_EVENT = 'stopped'
 const ASK_WAITS_UP_TO_AN_HOUR_S = 3600
 const ASK_GIVES_UP_A_MINUTE_BEFORE_CLAUDE_ENDS_IT_S = ASK_WAITS_UP_TO_AN_HOUR_S - 60
 
+// CC§5
+const IN_A_BACKGROUND_COPY = `[ -n "$CLAUDE_JOB_DIR" ] && grep -q '"forkParentSessionId"' "$CLAUDE_JOB_DIR/state.json" 2>/dev/null`
+
 // CC§1 CC§8
 export const HOOK_SCRIPT = `#!/usr/bin/env bash
 SECONDS=0
@@ -80,7 +83,7 @@ reg="$1"; tab="$2"; event="$3"
 [ -z "$reg" ] && exit 0
 [ -z "$tab" ] && exit 0
 # CC§5
-if [ -n "$CLAUDE_JOB_DIR" ] && grep -q '"forkParentSessionId"' "$CLAUDE_JOB_DIR/state.json" 2>/dev/null; then
+if ${IN_A_BACKGROUND_COPY}; then
   reg="$CLAUDE_JOB_DIR/tmp/koloft"
   unset TMUX TMUX_PANE
 fi
@@ -474,10 +477,11 @@ export function hookSettings(
       PostToolUseFailure: [shellAfter]
     }
   }
+  // CC§5
   if (statusLine)
     settings.statusLine = {
       ...statusLine,
-      command: `${statusLine.command} ${quote(regDir)} ${quote(tabId)}`
+      command: `${statusLine.command} ${quote(regDir)} "$(${IN_A_BACKGROUND_COPY} || printf %s ${quote(tabId)})"`
     }
   return settings
 }

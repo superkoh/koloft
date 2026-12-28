@@ -50,6 +50,7 @@ import { aClaudeSessionBesideItReadsTheQuestionTheOwnerAnswered } from './helper
 import { guestByUrl, guestContents, newWebTab, typeInAddressBar } from './helpers/browser'
 import { startEchoServer } from './helpers/fixtureServer'
 import {
+  appendedPrompt,
   agyConversationOnceFirstTurnEnded,
   boundSessionId,
   centerTerm,
@@ -1355,9 +1356,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
   }) => {
     await waitBooted(page)
     await startSessionIn(page, 'ws-a')
-    const { argv } = (await waitForCalls(env, 1))[0]
-    const prompt = argv[argv.indexOf('--append-system-prompt-file') + 1]
-    expect(fs.readFileSync(prompt, 'utf8')).toContain('koloft session new -w')
+    expect(appendedPrompt((await waitForCalls(env, 1))[0])).toContain('koloft session new -w')
   })
 
   // CC§37 AGY§36
@@ -1482,7 +1481,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
       await startSessionIn(page, 'ws-a')
 
       expect(await koloftInSession(page, 'help')).not.toBe('0')
-      expect((await waitForCalls(env, 1))[0].argv).not.toContain('--append-system-prompt-file')
+      expect((await waitForCalls(env, 1))[0].argv).not.toContain('--append-system-prompt')
     } finally {
       await quitAndClose(app)
     }

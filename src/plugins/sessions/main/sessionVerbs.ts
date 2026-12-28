@@ -1127,7 +1127,7 @@ export const WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS = 10 * 60_000
 const FIRST_PROMPT_BINDS_WITHIN_MS = 10_000
 const SHOWS_NOTHING_WHILE_CLOSED = 'it is not open, so it shows no question.'
 const asksWhereItsTabDoesNotShowIt = (ref: string): string =>
-  `it is asking the owner a question, but its tab shows another session now. Bring it back with koloft session resume ${asArgument(ref)}, then answer.`
+  `it is asking the owner a question, but no tab shows it now. Bring it back with koloft session resume ${asArgument(ref)}, then answer.`
 const NO_WORKTREE_IN_OWN_FOLDER =
   'koloft session new: your own folder is no git repository, so -w needs --workspace <workspace>; "koloft workspace list" shows them.'
 

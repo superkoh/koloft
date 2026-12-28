@@ -3,6 +3,7 @@ import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { envOutsideATab } from './helpers/envOutsideATab'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { spawn, spawnSync } from 'child_process'
 
 vi.mock('electron', async () => {
@@ -27,6 +28,8 @@ import {
   DEFAULT_THEME
 } from '../../src/main/statusline'
 import { REMOTE_ENV_LINES } from '../../src/main/remote/install'
+import { machineHookSettings } from '../../src/agents/claude/main/backend'
+import { writeTabHookSettings } from '../../src/agents/claude/main/claudeHooks'
 import { AGY_STATUSLINE_JS, setupAgyStatusline } from '../../src/agents/agy/main/agyStatusline'
 import { AGY_COST_ENV } from '../../src/agents/agy/main/agyHooks'
 import { agyStatuslineScript } from '../../src/agents/agy/main/agyTab'
@@ -211,6 +214,76 @@ describe('built-in statusline', () => {
       fs.rmSync(regDir, { recursive: true, force: true })
     }
   }, 60_000)
+})
+
+// CC§5 CC§6
+describe('the status line command a Claude Code tab is started with, run in a copy made with /fork, which draws with the command of the tab it was made in', () => {
+  const TAB = 'pty-t1'
+  const onThisMac = (home: string): { command: string; hooks: string } => {
+    const hooks = path.join(home, 'Application Support', 'hook-sessions')
+    fs.mkdirSync(hooks, { recursive: true })
+    const paths = { hookScript: path.join(home, 'hook.sh'), settingsDir: home, regDir: hooks }
+    const file = writeTabHookSettings(paths, TAB, statusLineSetting({ wrapper, config }))
+    return { command: JSON.parse(fs.readFileSync(file, 'utf8')).statusLine.command, hooks }
+  }
+  const onAMachine = (home: string): { command: string; hooks: string } => {
+    const installed = (file: string, text: string): void => {
+      const full = path.join(home, '.koloft', file)
+      fs.mkdirSync(path.dirname(full), { recursive: true })
+      fs.writeFileSync(full, text, { mode: 0o755 })
+    }
+    installed('m/statusline/run.sh', remoteWrapperScript())
+    installed('m/statusline/ccstatusline.js', '')
+    installed('node/bin/node', '#!/bin/sh\nexec cat\n')
+    const hooks = path.join(home, '.koloft', 'hook-sessions')
+    fs.mkdirSync(hooks)
+    const { statusLine } = machineHookSettings(TAB, '$HOME/.koloft/m', true, false)
+    return { command: (statusLine as { command: string }).command, hooks }
+  }
+
+  it.each([
+    { where: 'on this Mac', started: onThisMac },
+    { where: 'on another machine', started: onAMachine }
+  ])(
+    '$where: it draws, and leaves the level and the log of that tab alone, while an ordinary session and a conversation moved to the background still report theirs',
+    ({ started }) => {
+      const home = tempFolderGoneAfterTheTest('koloft-sl-copy-')
+      const job = path.join(home, 'job')
+      fs.mkdirSync(job)
+      const { command, hooks } = started(home)
+      const draw = (level: string, state?: object): void => {
+        if (state) fs.writeFileSync(path.join(job, 'state.json'), JSON.stringify(state, null, 2))
+        const drawn = spawnSync('/bin/sh', ['-c', command], {
+          input: `${JSON.stringify({ ...JSON.parse(PAYLOAD), effort: { level } })}\n`,
+          encoding: 'utf8',
+          env: isolatedEnv(home, state && { CLAUDE_JOB_DIR: job }) as NodeJS.ProcessEnv,
+          timeout: 25_000
+        })
+        expect(drawn.status).toBe(0)
+        expect(drawn.stdout).toContain(level)
+      }
+      const kept = (): string[][] =>
+        fs.readdirSync(hooks).map((f) => [f, fs.readFileSync(path.join(hooks, f), 'utf8')])
+      const levelsReported = (): string[] =>
+        fs
+          .readFileSync(path.join(hooks, `${TAB}.status.jsonl`), 'utf8')
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line).level)
+
+      draw('medium')
+      draw('high')
+      expect(levelsReported()).toEqual(['high'])
+
+      const before = kept()
+      draw('low', { forkParentSessionId: 'sess-window' })
+      expect(kept()).toEqual(before)
+
+      draw('low', { state: 'running' })
+      expect(levelsReported()).toEqual(['high', 'low'])
+    },
+    60_000
+  )
 })
 
 function isolatedEnv(

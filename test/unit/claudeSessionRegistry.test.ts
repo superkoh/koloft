@@ -253,7 +253,7 @@ describe('the registry of a claude on another machine, read through ssh', () => 
       expect(heldOnMachineOutsideKoloft(listOnMachine(dir), SID)).toBe(true)
     })
 
-    it('a live /fork or /background copy does not hold it, as claude --resume joins that copy', () => {
+    it('a live /fork or /background copy does not hold it, as a tab opened on it attaches to that copy', () => {
       const procStart = startAsTheMachineReportsIt(process.pid)
       write(process.pid, { procStart, kind: 'bg' })
       expect(heldOnMachineOutsideKoloft(listOnMachine(dir), SID)).toBe(false)

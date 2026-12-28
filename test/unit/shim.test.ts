@@ -154,6 +154,17 @@ function collect(
   return { reg, realArgs, realArgs0, realEnv, stderr, status }
 }
 
+function appendedPrompts(args: string[]): string[] {
+  expect(args).not.toContain('--append-system-prompt-file')
+  return args.flatMap((a, i) => (args[i - 1] === '--append-system-prompt' ? [a] : []))
+}
+
+function koloftsPrompt(text: string): string {
+  const file = path.join(base, 'koloft-prompt.md')
+  fs.writeFileSync(file, text)
+  return file
+}
+
 const startedClaude = (r: ShimRun): boolean => !!r.realArgs?.includes('--session-id')
 
 const ACCOUNT_MAIN_ALREADY_PICKED = {
@@ -283,42 +294,47 @@ describe('claude shim (registration — unchanged behavior)', () => {
     const plugin = {
       KOLOFT_DOCS_PLUGIN: '/koloft/docs-plugin',
       KOLOFT_AGENT_PLUGIN: '/koloft/agent-plugin',
-      KOLOFT_AGENT_PROMPT: '/koloft/agent-plugin/koloft-prompt.md'
+      KOLOFT_AGENT_PROMPT: koloftsPrompt('KOLOFT PROMPT\n')
     }
     const pluginDirs = (realArgs: string[]): string[] =>
       realArgs.flatMap((a, i) => (realArgs[i - 1] === '--plugin-dir' ? [a] : []))
     for (const args of [[], ['--resume', 'abcdef01-2345-4678-8abc-def012345678'], ['--resume']]) {
-      const { realArgs } = runShim(args, plugin)
+      const { realArgs, realArgs0 } = runShim(args, plugin)
       expect(pluginDirs(realArgs!), args.join(' ')).toEqual([
         '/koloft/docs-plugin',
         '/koloft/agent-plugin'
       ])
-      const prompt = realArgs!.indexOf('--append-system-prompt-file')
-      expect(realArgs![prompt + 1], args.join(' ')).toBe('/koloft/agent-plugin/koloft-prompt.md')
+      expect(appendedPrompts(realArgs0!), args.join(' ')).toEqual(['KOLOFT PROMPT'])
     }
-    expect(runShim([], { KOLOFT_AGENT_PLUGIN: '/koloft/agent-plugin' }).realArgs).not.toContain(
-      '--append-system-prompt-file'
-    )
-    const agentToolsOff = runShim([], { KOLOFT_DOCS_PLUGIN: '/koloft/docs-plugin' }).realArgs!
-    expect(pluginDirs(agentToolsOff)).toEqual(['/koloft/docs-plugin'])
-    expect(agentToolsOff).not.toContain('--append-system-prompt-file')
+    const noPrompt = runShim([], { KOLOFT_AGENT_PLUGIN: '/koloft/agent-plugin' })
+    expect(appendedPrompts(noPrompt.realArgs0!)).toEqual([])
+    const agentToolsOff = runShim([], { KOLOFT_DOCS_PLUGIN: '/koloft/docs-plugin' })
+    expect(pluginDirs(agentToolsOff.realArgs!)).toEqual(['/koloft/docs-plugin'])
+    expect(appendedPrompts(agentToolsOff.realArgs0!)).toEqual([])
     expect(runShim(['-p', 'hello'], plugin).realArgs).toEqual(['-p', 'hello'])
     expect(runShim([], { ...plugin, CLAUDECODE: '1' }).realArgs).toEqual([])
   })
 
-  // CC§13
-  it("hands claude the owner's text as one inline appended prompt, after Koloft's prompt file and exactly as written, and keeps it out of what claude's own commands inherit", () => {
-    const text = `Written by the owner\nline 'one' "two" \`three\` $HOME $(whoami) \\ %s !! 中文 😀`
-    const { realArgs0, realEnv } = runShim([], {
-      KOLOFT_AGENT_PROMPT: '/koloft/agent-plugin/koloft-prompt.md',
-      KOLOFT_OWNER_TEXT: text
-    })
-    const at = realArgs0!.indexOf('--append-system-prompt')
-    expect(realArgs0![at + 1]).toBe(text)
-    expect(at).toBeGreaterThan(realArgs0!.indexOf('--append-system-prompt-file'))
-    expect(realEnv?.KOLOFT_OWNER_TEXT).toBeUndefined()
-    expect(runShim([]).realArgs).not.toContain('--append-system-prompt')
-  })
+  // CC§5 CC§13
+  it.each([
+    { what: 'Koloft’s prompt alone', prompt: true, owner: false },
+    { what: 'the owner’s text alone', prompt: false, owner: true },
+    { what: 'Koloft’s prompt and then the owner’s text', prompt: true, owner: true }
+  ])(
+    'hands claude $what as one inline appended prompt, exactly as written, never as a prompt file, with which Claude Code refuses /fork, and keeps the owner’s text out of what claude’s own commands inherit',
+    ({ prompt, owner }) => {
+      const told = `line 'one' "two" \`three\` $HOME $(whoami) \\ %s !! 中文 😀\n\n- a list`
+      const [koloftSays, ownerSays] = [`KOLOFT\n${told}`, `OWNER\n${told}`]
+      const { realArgs0, realEnv } = runShim([], {
+        ...(prompt && { KOLOFT_AGENT_PROMPT: koloftsPrompt(`${koloftSays}\n`) }),
+        ...(owner && { KOLOFT_OWNER_TEXT: ownerSays })
+      })
+      expect(appendedPrompts(realArgs0!)).toEqual([
+        [...(prompt ? [koloftSays] : []), ...(owner ? [ownerSays] : [])].join('\n\n')
+      ])
+      expect(realEnv?.KOLOFT_OWNER_TEXT).toBeUndefined()
+    }
+  )
 
   it("hides the Apple_Terminal name from the tab's own interactive claude, so it does not poll the cursor and keeps its terminal checks, and leaves -p, --version, a nested claude and any other terminal name as they were", () => {
     const APPLE = { TERM_PROGRAM: 'Apple_Terminal' }
@@ -684,15 +700,24 @@ describe('claude shim (multi-account pick section — U5)', () => {
     expect(r.realArgs).toEqual(['-p', 'hi'])
   })
 
-  it('setup-token (the login flow) is NEVER injected and never asks for a pick', () => {
+  it.each([
+    { what: 'setup-token (the login flow)', args: ['setup-token'] },
+    {
+      what: 'attach, which opens a copy that runs in the background',
+      args: ['attach', '1a2b3c4d']
+    },
+    { what: 'stop, which ends one', args: ['stop', '1a2b3c4d'] }
+  ])('$what is NEVER injected, never asks for a pick and is passed on as typed', ({ args }) => {
     token('bravo', 'tok-bravo')
-    const r = runShim(['setup-token'], {
+    const r = runShim(args, {
       ...NO_ACCOUNT_PICKED_YET,
       KOLOFT_PICK_DIR: pickDir,
       KOLOFT_PID_FILE: fileNamingTheRunningKoloft(base, process.pid)
     })
     expect(fs.readdirSync(pickDir)).toHaveLength(0)
     expect(r.realEnv?.CLAUDE_CODE_OAUTH_TOKEN || undefined).toBeUndefined()
+    expect(r.realArgs).toEqual(args)
+    expect(r.reg).toBeNull()
   })
 
   it('explicit --permission-mode wins: token injected, flag NOT appended', async () => {

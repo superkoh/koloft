@@ -2639,6 +2639,8 @@ the removal if Koloft quits first.
   - `/branch` stays in the window's process: SessionEnd `resume` for the old id, SessionStart
     `fork` with the new id and a `session_title` ending in "(Branch)"; the registry entry stays
     `interactive` with the new `sessionId`.
+  - A copy runs the window's status line command too, with the same words, before anybody
+    attached to it as well, with `CLAUDE_JOB_DIR` set and its own `session_id` on stdin.
   - Not looked at: that a restart of the computer ends every copy.
 - **`/fork` is refused in a window started with `--append-system-prompt-file`.** Same day,
   binary and image, one run per flag, `--settings <file>` on all: that flag alone brought

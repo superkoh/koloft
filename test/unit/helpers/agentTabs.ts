@@ -374,6 +374,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     showsDialogsClosing: () => false,
     screenLines: async () => [],
     messages: c.messages,
+    rowsChanged: () => {},
     keptPickOf: c.keptPickOf ?? (() => undefined)
   } as unknown as ClaudeBackendDeps)
 }
