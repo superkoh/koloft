@@ -49,7 +49,7 @@ const CARDS: { Icon: Icon; title: string; body: string; where: string }[] = [
   {
     Icon: IconNotifications,
     title: 'Lights and notifications',
-    body: "A light per running session: working, needs your OK, turn done. Pings when you're away.",
+    body: "A light per running session: working, needs your OK, turn done. A red dot: it is asking you. A hollow ring: new since you last looked. Pings when you're away.",
     where: 'Settings ▸ Notifications'
   },
   {
