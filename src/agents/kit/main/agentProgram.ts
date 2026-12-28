@@ -133,7 +133,6 @@ export class AgentProgram {
     )
       return probed.reply
     if (this.probing) return this.probing
-    if (opts.force && probed?.reply.available === false) forgetAgentsInLoginShell()
     const look = this.probe(!!opts.forATab).then((takeUp) => {
       const wasForgottenMeanwhile = this.probing !== look
       if (wasForgottenMeanwhile) return this.availability(opts)

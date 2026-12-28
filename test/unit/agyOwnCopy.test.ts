@@ -397,13 +397,14 @@ describe.each<{ why: string; says?: ListSays }>([
     says: { agy: good(LISTED), bad: { agy: [LISTED] } }
   }
 ])('while the list $why', ({ says }) => {
-  beforeEach(async () => {
+  const koloftReadsTheList = async (): Promise<void> => {
     if (says) await theListSays(says)
-  })
+  }
 
   it('a tab runs the person’s own agy as before, though a copy is on disk: nothing is downloaded, updated or said', async () => {
     thePersonHas(OLDER)
     koloftHas(LISTED)
+    await koloftReadsTheList()
     expect(await aTabThatStartsRuns('tab')).toBe(personsAgy())
     await whatRunsBehindTheTabsEnded()
     expect(installs()).toEqual([])
@@ -414,6 +415,7 @@ describe.each<{ why: string; says?: ListSays }>([
   it('a person’s own agy below the minimum is lifted by its own `agy update`, and the tab runs it', async () => {
     thePersonHas(TOO_OLD)
     fs.writeFileSync(inHome('update-brings'), agyThatSays(OLDER))
+    await koloftReadsTheList()
     expect(await aTabThatStartsRuns('tab')).toBe(personsAgy())
     expect(linesOf('updated')).toEqual([personsAgy()])
     expect(installs()).toEqual([])
