@@ -662,20 +662,19 @@ describe('network safety', () => {
 })
 
 describe('stop() closes the door on new work (before-quit)', () => {
-  it('a sweep already running spawns nothing more once stopped', async () => {
-    const third = path.join(tmp, 'third')
-    execFileSync('git', ['clone', '-q', origin, third])
+  it('a sweep and a pull still reading the repo at stop() never start their fetch or pull', async () => {
     const w = loggingGitBin('git-stop')
-    const h = harness({ paths: [work, publisherClone, third], gitBin: w.bin })
+    const h = harness({ paths: [publisherClone], gitBin: w.bin })
+    const head = git(work, 'rev-parse', 'HEAD').trim()
 
-    const p = h.engine.sweep({ stagger: true })
-    expect(await waitFor(() => fetchLines(w.log).length >= 1)).toBe(true)
+    const running = [h.engine.sweep(), h.engine.pull(work, { branch: 'main', head })]
+    const firstReadsSpawned = new Promise((r) => setImmediate(r))
+    await firstReadsSpawned
     h.engine.stop()
-    const atStop = fetchLines(w.log).length
-    await p
-    await new Promise((r) => setTimeout(r, 2 * 750 + 400))
-    expect(fetchLines(w.log).length).toBe(atStop)
-    expect(atStop).toBeLessThan(3)
+    await Promise.all(running)
+    const lines = logLines(w.log)
+    expect(lines.filter((l) => / (fetch|pull) /.test(l))).toEqual([])
+    expect(lines.filter((l) => l.includes(' --abbrev-ref '))).toHaveLength(2)
   })
 
   it('refuses the manual entries after stop()', async () => {
