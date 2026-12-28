@@ -600,7 +600,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     announceNow(TURN_STARTED, tabId)
   },
   didSomething: (tabId) => nudge.didSomething(tabId),
-  bound: (tabId, key, idleCompaction, startedOver) => {
+  bound: (tabId, key, idleCompaction, startedOver, branched) => {
     const session = sessionOfTab(tabId)
     if (session) {
       sessionAccounts?.note([session])
@@ -613,8 +613,8 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     if (sleepingTab && keyPressedAt.has(sleepingTab)) nudge.ownerTookOver(tabId, key)
     else if (!idleCompaction && !startedOver) nudge.sessionBound(tabId, key)
     void askAgainIfKoloftClosedItsQuestion(tabId)
-    announceNow(SESSION_BOUND, { tabId, key, idleCompaction, startedOver })
-    startedSessions.bound(tabId, key)
+    announceNow(SESSION_BOUND, { tabId, key, idleCompaction, startedOver, branched })
+    startedSessions.bound(tabId, key, branched)
     ptyMgr.agentBound(tabId)
     ptyMgr.wakeReady(tabId)
   },

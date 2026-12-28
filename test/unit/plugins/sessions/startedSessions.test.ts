@@ -46,6 +46,21 @@ describe('which session started which, kept across a Koloft restart', () => {
     expect(after.startedBy({ sessionId: 'kid-1' }, { sessionId: 'parent-1' })).toBe(false)
   })
 
+  it('after a /branch the conversation the tab left and the new one both stay under the session that started them, and what the tab started goes with it', () => {
+    const started = record()
+    started.started('kid-tab', 'parent')
+    started.bound('kid-tab', 'kid')
+    started.started('grand-tab', 'kid')
+    started.bound('grand-tab', 'grand')
+    started.bound('kid-tab', 'kid-branch', true)
+    const after = record()
+    expect(['kid', 'kid-branch', 'grand'].map((id) => after.parentOfRow(id))).toEqual([
+      'parent',
+      'parent',
+      'kid-branch'
+    ])
+  })
+
   it('names the parent of a sidebar row while the child is starting, once bound, and after a restart', () => {
     const started = record()
     started.started('kid-tab', 'parent')
