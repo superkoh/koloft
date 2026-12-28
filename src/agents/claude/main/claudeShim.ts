@@ -176,6 +176,8 @@ for a in "$@"; do
     ${CLAUDE_FLAGS_FOLLOWED_BY_A_VALUE}) valflag=1 ;;
   esac
 done
+# CC§5
+case "$1" in attach|stop) noinj=1 ;; esac
 ${PICK_ACCOUNT_FNS}
 ${UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN}
 if [ "$noinj" = "0" ] && [ "$KOLOFT_ACCOUNT_PICKED" != "1" ]; then

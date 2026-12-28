@@ -79,6 +79,11 @@ SECONDS=0
 reg="$1"; tab="$2"; event="$3"
 [ -z "$reg" ] && exit 0
 [ -z "$tab" ] && exit 0
+# CC§5
+if [ -n "$CLAUDE_JOB_DIR" ] && grep -q '"forkParentSessionId"' "$CLAUDE_JOB_DIR/state.json" 2>/dev/null; then
+  reg="$CLAUDE_JOB_DIR/tmp/koloft"
+  unset TMUX TMUX_PANE
+fi
 # CC§14
 [ "$event" = "ask" ] && { [ ! -f "$reg/$tab.answerable" ] || [ -f "$reg/$tab.typed" ]; } && event="asked"
 said="$reg/$tab.said"

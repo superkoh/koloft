@@ -932,6 +932,11 @@ export function unseenTurnOf(
   return undefined
 }
 
+export interface InBackground {
+  status: 'working' | 'approval' | 'waiting'
+  asks?: string
+}
+
 export interface DocVerdict {
   show: boolean
   at: number
@@ -1687,6 +1692,7 @@ export interface BackendSessionRow {
 export interface SessionRow extends BackendSessionRow, SessionSource {
   resident?: boolean
   parentId?: string
+  inBackground?: InBackground
 }
 
 export interface SearchSnippet {

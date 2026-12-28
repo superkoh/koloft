@@ -49,6 +49,7 @@ export interface ChannelDeps {
   leftovers(): Record<string, LeftoverProcess[]>
   stopLeftover(sessionId: string, pid: number): Promise<boolean>
   stopBackground(tabId: string, itemId: string): Promise<string | null>
+  stopInBackground(sessionId: string): Promise<string | null>
   ports(tabId: string): Promise<ListeningPort[] | null>
   search(searchId: number, term: string): void
   attention(): AttentionEvent[]
@@ -68,6 +69,7 @@ export interface ChannelDeps {
 }
 
 const NO_SESSION_NAMED = 'Koloft was not told which session to close.'
+const NO_SESSION_TO_STOP = 'Koloft was not told which session to stop.'
 const NO_COMMAND_NAMED = 'Koloft was not told which command to stop.'
 
 export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
@@ -140,6 +142,9 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     const both = ids(tabId, itemId)
     return both ? deps.stopBackground(...both) : NO_COMMAND_NAMED
   })
+  ipc.handle(CHANNELS.stopInBackground, (id: unknown) =>
+    typeof id === 'string' ? deps.stopInBackground(id) : NO_SESSION_TO_STOP
+  )
   ipc.handle(CHANNELS.resumePlan, async (id: unknown): Promise<ResumePlan> => {
     if (typeof id !== 'string' || !id) return { action: 'unavailable', reason: 'not-found' }
     await deps.listedAndNotClosing(id)

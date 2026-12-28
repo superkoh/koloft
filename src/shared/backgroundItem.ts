@@ -16,3 +16,4 @@ export function waitedOnItemName(item: Pick<BackgroundItem, 'kind' | 'label'>): 
 }
 
 export const COMMAND_ALREADY_ENDED = 'That command had already ended.'
+export const NOT_IN_THE_BACKGROUND = 'This session no longer runs in the background.'

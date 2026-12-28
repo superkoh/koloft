@@ -74,7 +74,7 @@ import { releaseSettledResumes } from '../resumeFlow'
 import { offerForceCloseUnlessMainHasBoundIt, openSessionRow } from '../sessionClick'
 import { requestCloseSession, requestCloseTab } from '../closeFlow'
 import { fullCloseTarget } from '../closeSession'
-import { isSessionKind, launchErrorMessage, type SessionBackend } from '../agentUi'
+import { ipcErrorText, isSessionKind, launchErrorMessage, type SessionBackend } from '../agentUi'
 import { freshnessShown } from '@shared/freshnessOps'
 import { behindBadge } from '../freshnessView'
 import { rowSelector } from '../hints'
@@ -664,7 +664,9 @@ function SidebarFloating({
       if (ended.ended?.unexpected !== true) return 2
       return fullCloseTarget(ended, sessions) !== null ? 4 : 3
     }
-    return t.row.pending ? 1 : t.row.running ? 3 : unseenTurnOf(sessions, t.row.id) ? 4 : 5
+    if (t.row.pending) return 1
+    if (t.row.inBackground) return 4
+    return t.row.running ? 3 : unseenTurnOf(sessions, t.row.id) ? 4 : 5
   }
 
   const openMenuAt = (el: HTMLElement, target: MenuTarget): void => {
@@ -787,6 +789,23 @@ function SidebarFloating({
       )}
     </div>
   )
+
+  const copyIdItem = (row: SessionRow): JSX.Element => (
+    <div
+      className="mi"
+      onClick={() => {
+        setMenu(null)
+        copy(row.nativeSessionId ?? agentSessionId(row.id))
+      }}
+    >
+      Copy session ID
+    </div>
+  )
+
+  const stopInBackground = async (row: SessionRow): Promise<void> => {
+    const why = await window.api.sessions.stopInBackground(row.id).catch(ipcErrorText)
+    if (why) useStore.getState().showToast(why)
+  }
 
   const renderMenu = (): JSX.Element | null => {
     if (!menu) return null
@@ -983,19 +1002,45 @@ function SidebarFloating({
         </div>
       )
     }
-    if (row.running) {
+    if (row.inBackground) {
+      const tabId = row.running ? tabIdFor(row.id) : undefined
       return (
         <div className="menu" style={style} onMouseEnter={keepMenu} onMouseLeave={scheduleClose}>
-          {revealOrCopyPath(target)}
           <div
             className="mi"
             onClick={() => {
               setMenu(null)
-              copy(row.nativeSessionId ?? agentSessionId(row.id))
+              if (tabId) requestCloseTab(tabId)
+              else openSessionRow(row, target.wsPath)
             }}
           >
-            Copy session ID
+            {tabId ? (
+              'Close'
+            ) : (
+              <>
+                Open<span className="k">↩</span>
+              </>
+            )}
           </div>
+          {revealOrCopyPath(target)}
+          {copyIdItem(row)}
+          <div
+            className="mi"
+            onClick={() => {
+              setMenu(null)
+              void stopInBackground(row)
+            }}
+          >
+            Stop
+          </div>
+        </div>
+      )
+    }
+    if (row.running) {
+      return (
+        <div className="menu" style={style} onMouseEnter={keepMenu} onMouseLeave={scheduleClose}>
+          {revealOrCopyPath(target)}
+          {copyIdItem(row)}
           {keepRunningItem(row)}
           <div
             className="mi"
@@ -1024,15 +1069,7 @@ function SidebarFloating({
           Resume<span className="k">↩</span>
         </div>
         {revealOrCopyPath(target)}
-        <div
-          className="mi"
-          onClick={() => {
-            setMenu(null)
-            copy(row.nativeSessionId ?? agentSessionId(row.id))
-          }}
-        >
-          Copy session ID
-        </div>
+        {copyIdItem(row)}
         {keepRunningItem(row)}
         {!unseenTurnOf(sessions, row.id) && (
           <div
@@ -1420,7 +1457,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       const { row } = node
       const ended = endedTabOf(row, storeTabs, sessions)
       const running = !ended && look.running(row)
-      const unseen = running || ended ? undefined : unseenTurnOf(sessions, row.id)
+      const unseen =
+        running || ended ? undefined : (unseenTurnOf(sessions, row.id) ?? row.inBackground)
       const tabId = ended?.id ?? look.tabOf(row)
       const calling = look.attentionOn(row.id, tabId)
       const sess = tabId ? look.sessionOn(tabId) : undefined
@@ -1483,11 +1521,18 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             parent={node.children.length > 0}
             folded={folded}
             backend={row.backendId}
-            worktree={ended ? `${row.worktree} · ${ended.ended.note}` : row.worktree}
+            worktree={
+              ended
+                ? `${row.worktree} · ${ended.ended.note}`
+                : row.inBackground
+                  ? `${row.worktree} · in the background`
+                  : row.worktree
+            }
             memory={memoryShown(machine, tabId)}
             activity={
               asked ??
               failed ??
+              (unseen && row.inBackground?.asks) ??
               rowActivityLine(shownCls, unseen ? { asking: calling?.asked } : sess)
             }
             activityTitle={failed}

@@ -150,8 +150,10 @@ export const start: StartAgent = (koloft) => {
       terminalSaid: (tabId, data) => dialogs.data(tabId, data),
       terminalEnded: (tabId) => dialogs.forget(tabId),
       machineChanged: (host) => tracker.fillMachineScratchpads(host),
-      heartbeatAnswered: (host, said, at) =>
+      heartbeatAnswered: (host, said, at) => {
         tracker.toolShellsOnMachineSaid(host, said && toolShellsSaid(said), at)
+        backend?.copies.heardFromMachine(host, said)
+      }
     },
     appReady: (ready) => {
       hookScript = writeClaudeHookScript(ready.hookDir)
@@ -239,6 +241,7 @@ export const start: StartAgent = (koloft) => {
         liveRegistryOn,
         remoteTargets: k.machines.targets,
         sessionRebound: k.sessionRebound,
+        rowsChanged: () => k.stored.changed(),
         machines: k.machines,
         workspaceInstructions: k.stored.workspaceInstructions,
         keptPickOf: (sessionId) => koloft.keptPickOf(agent.id, sessionId),
@@ -289,6 +292,7 @@ export const start: StartAgent = (koloft) => {
           )
           built.watchShimRegistrations(shimRegDir)
           built.watchLocalHooks(regDir)
+          built.copies.watch()
         }
       }
     },

@@ -4906,6 +4906,7 @@ function aliveSessionsIn(treeRoot: string, exceptTabId?: string): SessionInfo[] 
 const TAB_HAS_UNSAVED_EDITS = 'its Workbench has unsaved edits'
 const WORKS_IN_A_TAB_SHOWING_ANOTHER =
   'it still works in a tab that shows another session now: resume it first, then close it'
+const RUNS_IN_THE_BACKGROUND = 'it still runs in the background: stop it first, then close it'
 const TAB_ASKED_A_QUESTION_NOBODY_ANSWERED = 'it asked you a question nobody answered'
 
 async function whatClosingWouldLose(
@@ -4916,6 +4917,7 @@ async function whatClosingWouldLose(
 ): Promise<string[]> {
   if (target.tabId && dirtyTabIds.has(target.tabId)) return [TAB_HAS_UNSAVED_EDITS]
   if (unseenTurnOf(allSessions(), target.sessionId)) return [WORKS_IN_A_TAB_SHOWING_ANOTHER]
+  if (rowOfKey(target.sessionId)?.inBackground) return [RUNS_IN_THE_BACKGROUND]
   // CODEX§20
   const asked =
     target.tabId && sessionBackends.ownerOfTab(target.tabId)?.askWentUnanswered(target.tabId)
@@ -4951,8 +4953,14 @@ async function leftOnceRemovalsEnd(
   if (tree.folderGone)
     return how === 'closes itself' ? commitsOnlyAGoneTreeHolds(hostGitOut, tree, mergedHeads) : []
   const sharing = aliveSessionsIn(tree.treeRoot, target.tabId)
+  const withNoTab = (workspaceMgr?.rows() ?? [])
+    .flatMap((w) => w.rows)
+    .filter(
+      (row) =>
+        row.inBackground && !row.running && projectInfoOnHost(row.cwd).treeRoot === tree.treeRoot
+    )
   return [
-    ...sharing.map((s) => stillOpenIn(s.title, tree.treeRoot)),
+    ...[...sharing, ...withNoTab].map((s) => stillOpenIn(s.title, tree.treeRoot)),
     ...leftText(await whatIsLeft(hostGitOut, tree, mergedHeads))
   ]
 }
@@ -6464,6 +6472,7 @@ const startedPlugins: PluginsStarted = startPlugins(
           return stopped
         },
         stopBackground: (tabId, itemId) => sessionBackends.stopBackground(tabId, itemId),
+        stopInBackground: (sessionId) => sessionBackends.stopInBackground(sessionId),
         ports: sessionPorts,
         search: (searchId, term) => sessionSearch.start(searchId, term),
         attention: () => attention.list(),

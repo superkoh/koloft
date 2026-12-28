@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { execFile } from 'child_process'
+import { isDeepStrictEqual } from 'util'
 import type {
   BackendId,
   DiscoveredFolder,
@@ -721,12 +722,23 @@ export class WorkspaceManager {
         const revealDir = this.revealDirOf(where.dir, !!e.workspace.remote, dirOk)
         const moved = wt && wt !== r.worktree
         const resident = this.isResident(r.id)
-        if (!moved && revealDir === r.revealDir && resident === !!r.resident) return r
+        const parentId = r.parentId ?? where.parentId
+        const { inBackground } = where
+        if (
+          !moved &&
+          revealDir === r.revealDir &&
+          resident === !!r.resident &&
+          parentId === r.parentId &&
+          isDeepStrictEqual(inBackground, r.inBackground)
+        )
+          return r
         return {
           ...r,
           ...(moved ? { worktree: wt } : {}),
           revealDir,
-          resident: resident || undefined
+          resident: resident || undefined,
+          parentId,
+          inBackground
         }
       })
     }))
