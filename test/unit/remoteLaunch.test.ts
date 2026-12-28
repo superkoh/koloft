@@ -554,7 +554,7 @@ describe('the Workbench shell of a remote session', () => {
     expect(kept.filter((f) => fs.existsSync(f))).toEqual(kept)
   })
 
-  it("sending a tab removes every file a remote tab that ended a week ago left on the machine, the owner's words and every other file of it in the hook folder too, and the hook files of such a tab whose script an older Koloft already removed, but keeps a hook-folder file no tab is named by, Claude Code's settings file a background session may still be started from, every file of a tab a running process names, of a tab taken back from one still running, and of a tab whose newest file is less than a week old", async () => {
+  it("sending a tab removes every file a remote tab that ended a week ago left on the machine, the owner's words and every other file of it in the hook folder too, and the hook files of such a tab whose script an older Koloft already removed, but keeps a hook-folder file no tab is named by, either of Claude Code's two settings files, which a background session may still be started from, every file of a tab a running process names, of a tab taken back from one still running, and of a tab whose newest file is less than a week old", async () => {
     const r = remote()
     typeLine(r, shellLine(r))
     const tabs = path.join(r.machineHome, '.koloft', 'tabs')
@@ -605,7 +605,7 @@ describe('the Workbench shell of a remote session', () => {
       ].map((suffix) => leave(hooks, `${id}${suffix}`))
     ]
     const ended = everyFileOf(tab(1))
-    const settingsOfEnded = leave(tabs, `${tab(1)}.json`)
+    const settingsOfEnded = ['.json', '.interrupt.json'].map((s) => leave(tabs, `${tab(1)}${s}`))
     const running = everyFileOf(tab(2))
     const takenBackFromRunning = everyFileOf(tab(3))
     const takenBackBy = path.join(tabs, `${tab(3)}.started-by`)
@@ -638,7 +638,7 @@ describe('the Workbench shell of a remote session', () => {
         `: > ${JSON.stringify(started)}; sleep 30; :`,
         path.join(tabs, `${tab(2)}.sh`),
         `--settings=${path.join(tabs, `${tab(5)}.json`)}`,
-        `--settings=${path.join(tabs, `${tab(10)}.json`)}`
+        `--settings=${path.join(tabs, `${tab(10)}.interrupt.json`)}`
       ],
       { detached: true, stdio: 'ignore' }
     )
@@ -667,7 +667,7 @@ describe('the Workbench shell of a remote session', () => {
       [...ended, ...startedTheTmuxServer, ...sweptByAnOlderKoloft].filter((f) => fs.existsSync(f))
     ).toEqual([])
     const kept = [
-      settingsOfEnded,
+      ...settingsOfEnded,
       ...sweptByAnOlderKoloftButUsedADayAgo,
       ...sweptByAnOlderKoloftButInABackgroundSession,
       ...notNamedByATab,
@@ -788,6 +788,8 @@ describe('the Workbench shell of a remote session', () => {
 })
 
 const SESSIONS_THERE = 'sessions-there'
+const LAST_CLAUDE_WITHOUT_THE_INTERRUPT_HOOK = '2.1.334'
+const SAYS_NO_VERSION_UNTIL_A_CASE_GIVES_IT_ONE = '[ "$1" = --version ] && exit 0'
 
 interface Box {
   home: string
@@ -910,7 +912,8 @@ exec sh -c "$2" 2>/dev/null
   fs.writeFileSync(
     path.join(bin, 'claude'),
     `#!/bin/sh
-${claude.answersInSh}L=${JSON.stringify(logs)}
+${claude.answersInSh}${SAYS_NO_VERSION_UNTIL_A_CASE_GIVES_IT_ONE}
+L=${JSON.stringify(logs)}
 n=1
 while ! mkdir "$L/c/$n" 2>/dev/null; do n=$((n+1)); done
 env > "$L/env.$n"
@@ -983,6 +986,15 @@ exit ${opts.claudeExit ?? 0}
     return { status: res.status, stdout: res.stdout, stderr: res.stderr }
   }
 }
+
+function settingsHandedToClaude(b: Box): string {
+  const [flag, file] = b.argv()
+  expect(flag).toBe('--settings')
+  return file
+}
+
+const hooksNamedToClaude = (b: Box): string[] =>
+  Object.keys(JSON.parse(fs.readFileSync(settingsHandedToClaude(b), 'utf8')).hooks)
 
 function onAMachineWherePython3CannotRun(b: Box): Box {
   fs.writeFileSync(path.join(b.home, '.local', 'bin', 'python3'), '#!/bin/sh\nexit 1\n', {
@@ -1089,6 +1101,25 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(fs.existsSync(path.join(b.tabs, 'T.env'))).toBe(false)
     expect(res.stdout).toContain('koloft: bravo')
   })
+
+  // CC§1
+  it.each([
+    { version: LAST_CLAUDE_WITHOUT_THE_INTERRUPT_HOOK, named: false },
+    { version: '2.1.335', named: true },
+    { version: '2.2.0', named: true },
+    { version: 'a build of my own', named: false }
+  ])(
+    "asks the machine's claude for its version, as one older than 2.1.335 stops at a warning when its settings name the Interrupt hook: $version, named: $named, every other hook as ever",
+    ({ version, named }) => {
+      const settings = { hooks: { Stop: [], Interrupt: [], SessionEnd: [] } }
+      const b = box(spec({ settings }))
+      b.claude.is(version, 'says it is up to date')
+      expect(b.run().status).toBe(0)
+      expect(hooksNamedToClaude(b).sort()).toEqual(
+        named ? ['Interrupt', 'SessionEnd', 'Stop'] : ['SessionEnd', 'Stop']
+      )
+    }
+  )
 
   // PLATFORM§76
   it('starting the agent afresh under a tmux name removes the reports an agent of an earlier tab left under that name once no process runs that tab’s script as an agent’s pane, even while the tmux server it started or its own launch shell still names it, and keeps those of a tab still running there, those under another name, and the earlier tab’s other hook files', async () => {
@@ -2515,13 +2546,14 @@ ${meanwhile}
     }
     const WARM_UP = 'claude -p ok --max-turns 1'
     const told = (b: Box, source: StartSource): Promise<string[]> =>
-      toldByTheStartHooks(path.join(b.tabs, 'T.json'), source, b.env())
+      toldByTheStartHooks(settingsHandedToClaude(b), source, b.env())
 
-    it('an older Claude Code there is updated before the first-run warm-up and the session, saying why and without the gateway’s address or token, and then there is nothing more to tell', async () => {
-      const { b, res, claudeRan } = start(LAST_THAT_SENDS_THE_SAVED_KEY, {
+    it('an older Claude Code there is updated before the first-run warm-up and the session, saying why and without the gateway’s address or token, and then the session gets the settings for the new one, which name the Interrupt hook, and there is nothing more to tell', async () => {
+      const { b, res, claudeRan } = start(LAST_CLAUDE_WITHOUT_THE_INTERRUPT_HOOK, {
         liftsItTo: FIRST_THAT_KEEPS_IT
       })
       expect(claudeRan).toEqual([UPDATE_CALL, WARM_UP, 'the session'])
+      expect(hooksNamedToClaude(b)).toContain('Interrupt')
       expect(res.stderr).toMatch(/gateway.*Anthropic key.*updating/i)
       expect(b.claude.envOfItsUpdate()).toContain('PATH=')
       expect(b.claude.envOfItsUpdate()).not.toContain(GATEWAY_KEY)
@@ -2530,9 +2562,10 @@ ${meanwhile}
       expect(await told(b, 'startup')).toEqual([])
     })
 
-    it('when that update fails, the session starts all the same, and as it starts or resumes, not after /clear, Claude shows once that the saved key goes out too and how to stop it', async () => {
-      const { b, res, claudeRan } = start(LAST_THAT_SENDS_THE_SAVED_KEY, 'fails')
+    it('when that update fails, the session starts all the same, with settings that do not name the Interrupt hook this old one lacks, and as it starts or resumes, not after /clear, Claude shows once that the saved key goes out too and how to stop it', async () => {
+      const { b, res, claudeRan } = start(LAST_CLAUDE_WITHOUT_THE_INTERRUPT_HOOK, 'fails')
       expect(res.status).toBe(0)
+      expect(hooksNamedToClaude(b)).not.toContain('Interrupt')
       expect(claudeRan).toEqual([UPDATE_CALL, WARM_UP, 'the session'])
       expect(b.env().ANTHROPIC_AUTH_TOKEN).toBe(GATEWAY_KEY)
       for (const source of ['startup', 'resume'] as const) {

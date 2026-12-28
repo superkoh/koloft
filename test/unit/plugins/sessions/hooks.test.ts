@@ -601,6 +601,40 @@ esac
     })
   })
 
+  // CC§1
+  it.each([
+    { by: 'the person', source: 'user', reason: 'stop', via: 'terminal' },
+    { by: 'another session', source: 'session', reason: 'stop', via: 'session' },
+    { by: 'the system', source: 'system', reason: 'permission_denied' }
+  ])(
+    'a turn stopped by $by, which fires Interrupt and no Stop, is logged as stopped with its own id and no word of who stopped it; a subagent’s Interrupt logs nothing',
+    ({ by: _, ...how }) => {
+      const settings = hookSettings(hookScript, regDir, 'tabInt') as {
+        hooks: Record<string, { hooks: { command: string }[] }[]>
+      }
+      const event = settings.hooks.Interrupt[0].hooks[0].command.split(' ').pop()!
+      const stopped = {
+        session_id: 'sess-main',
+        transcript_path: '/home/u/.claude/projects/enc/sess-main.jsonl',
+        cwd: '/home/u/project',
+        prompt_id: '0d7e8a52-1f3c-4b7a-9f62-6a1f0f0c7e11',
+        permission_mode: 'default',
+        hook_event_name: 'Interrupt',
+        ...how
+      }
+
+      expect(
+        fire('tabInt', event, { ...stopped, agent_id: 'a655e7c8', agent_type: 'general-purpose' })
+      ).toBe('')
+      expect(fs.existsSync(path.join(regDir, 'tabInt.status.jsonl'))).toBe(false)
+
+      expect(fire('tabInt', event, stopped)).toBe('')
+      expect(readStatusLog('tabInt')).toEqual([
+        { tabId: 'tabInt', event, sessionId: 'sess-main', tmux: '', promptId: stopped.prompt_id }
+      ])
+    }
+  )
+
   // CC§5
   it.each(['prompt', 'stop', 'notify'])(
     'a %s report names the session it belongs to, so a /fork copy sharing the log is told apart',

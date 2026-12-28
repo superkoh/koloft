@@ -823,6 +823,7 @@ function aKoloft({
         },
         itRanWithoutKoloft: () => {},
         setRemoteTmuxName: () => {},
+        noteWhenItWasAsked: () => {},
         theTurnOpenAtTheCatchUpGoesOn: () => {},
         asksInTheBrowser: () => {}
       } as unknown as Partial<ClaudeBackendDeps['tracker']>,

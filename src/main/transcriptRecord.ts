@@ -69,6 +69,7 @@ export interface TranscriptRecord {
   origin?: Origin
   turnOrigin?: string
   promptSource?: string
+  promptId?: string
   message?: {
     id?: string
     model?: string
