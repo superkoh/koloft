@@ -466,10 +466,8 @@ export class CodexObservation {
   // CODEX§21
   stillLoaded(threadIds: readonly unknown[]): void {
     for (const root of [...this.roots])
-      if (root !== this.threadId && !threadIds.includes(root)) {
-        this.roots.delete(root)
-        this.commandsGone((command) => command.root === root)
-      }
+      if (root !== this.threadId && !threadIds.includes(root)) this.roots.delete(root)
+    this.commandsGone(({ owner }) => owner !== this.threadId && !threadIds.includes(owner))
     this.unseen.allGoneBut(threadIds)
   }
 
@@ -515,12 +513,12 @@ export class CodexObservation {
     const listedEntries = entries.map(record)
     const keyOf = (itemId: unknown): string => `command:${threadId}:${String(itemId)}`
     const listed = new Set(listedEntries.map((entry) => keyOf(entry.itemId)))
+    const wasLeft = this.leftConversationOf(threadId) !== undefined
     for (const [key, activity] of this.activities)
       if (
         activity.kind === 'command' &&
         activity.owner === threadId &&
-        activity.visible &&
-        activity.state === 'unknown' &&
+        (wasLeft || (activity.visible && activity.state === 'unknown')) &&
         !listed.has(key)
       ) {
         this.activities.delete(key)
@@ -536,13 +534,14 @@ export class CodexObservation {
           typeof entry.command === 'string' ? entry.command.slice(0, 160) : 'Background command',
         state: 'unknown',
         owner: threadId,
-        root: threadId,
+        root: this.rootOfItOrItsCommands(threadId) ?? threadId,
         visible: true,
         processId: typeof entry.processId === 'string' ? entry.processId : undefined
       })
       changed = true
     }
-    if (changed) this.publishActivity()
+    if (wasLeft) this.markBackgroundCommands(threadId)
+    if (changed || wasLeft) this.publishActivity()
   }
 
   // CODEX§4
@@ -1458,12 +1457,13 @@ export class CodexObservation {
   private publishActivity(): void {
     const items = [...this.activities.values()]
       .filter((item) => item.visible && (item.root === this.threadId || item.kind === 'command'))
-      .map(({ id, kind, label, state, processId }) => ({
+      .map(({ id, kind, label, state, processId, root }) => ({
         id,
         kind,
         label,
         state,
-        ...(processId && { stoppable: true })
+        ...(processId && { stoppable: true }),
+        ...(root !== this.threadId && { ofALeftConversation: true })
       }))
     this.emit({ type: 'background-changed', items })
     this.letGoOfThreadsWhoseCommandsEnded()
