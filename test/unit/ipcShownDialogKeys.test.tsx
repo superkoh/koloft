@@ -120,6 +120,7 @@ describe('a dialog that an IPC push shows takes the keys pressed the moment it s
       <CommandPalette
         actions={[]}
         onClose={() => answers.push('closed')}
+        onKeysHaveNoPlace={() => {}}
         onRouted={() => {}}
         onOpenHit={() => {}}
         choices={{ local: claudeOnly, ssh: claudeOnly }}

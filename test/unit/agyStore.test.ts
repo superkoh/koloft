@@ -243,6 +243,19 @@ describe('the transcript (AGY§8)', () => {
     expect(last.map((t) => t.reply)).toEqual(['part a\n\npart b'])
   })
 
+  it('says of each turn whether agy used a tool in it', async () => {
+    const ls = { name: 'run_command', args: { CommandLine: '"ls"' } }
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('look around') },
+      { type: 'PLANNER_RESPONSE', content: 'I will look around.' },
+      { type: 'USER_INPUT', content: ownerTyped('go on') },
+      { type: 'PLANNER_RESPONSE', content: 'Looking.', tool_calls: [ls] },
+      { type: 'GENERIC', status: 'DONE', content: 'report.md' },
+      { type: 'PLANNER_RESPONSE', content: 'Done.' }
+    ])
+    expect((await readAgyTurns(transcript, 5)).map((t) => !!t.usedATool)).toEqual([false, true])
+  })
+
   it('reads a transcript that starts with a reply and no owner message, as a subagent has', async () => {
     appendTranscript(transcript, [
       { type: 'SYSTEM_MESSAGE', content: 'you are a subagent' },
@@ -574,7 +587,7 @@ describe('the transcript (AGY§8)', () => {
   })
 
   // AGY§14
-  it('marks a turn cutShort as interrupted when its ask_question was skipped on every question or cancelled, and clears it on the next turn', async () => {
+  it('marks a turn cutShort as interrupted when its ask_question was skipped on every question, with or without a line saying how long it took, or cancelled, and clears it on the next turn', async () => {
     const follower = new TranscriptFollower(transcript)
     const askCall = { name: 'ask_question', args: { questions: '[]' } }
     const stamped = (body: string) =>
@@ -593,7 +606,11 @@ describe('the transcript (AGY§8)', () => {
     appendTranscript(transcript, [
       { type: 'USER_INPUT', content: ownerTyped('two questions') },
       { type: 'PLANNER_RESPONSE', tool_calls: [askCall] },
-      { type: 'GENERIC', status: 'DONE', content: stamped('A1: User Skipped\nA2: User Skipped') },
+      {
+        type: 'GENERIC',
+        status: 'DONE',
+        content: stamped('Duration: 11s\nA1: User Skipped\nA2: User Skipped')
+      },
       { type: 'PLANNER_RESPONSE', content: 'Both skipped.' }
     ])
     expect((await follower.catchUp()).turns).toMatchObject([

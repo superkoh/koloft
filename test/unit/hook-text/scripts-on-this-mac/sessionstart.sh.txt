@@ -237,8 +237,11 @@ name_tmux_session() {
   tmux rename-session -t "$TMUX_PANE" "$2" 2>/dev/null && return 0
   if [ -n "$3" ]; then printf '%s' "$3" > "$1"; else rm -f "$1"; fi
 }
+# PLATFORM§106
 log_ask() {
-  printf '{"tabId":"%s","event":"ask","sessionId":"%s","tmux":"%s","ask":%s}\n' "$tab" "$(session_id)" "$tm" "$input" >> "$log"
+  whole_line="$log.$$"
+  printf '{"tabId":"%s","event":"ask","sessionId":"%s","tmux":"%s","ask":%s}\n' "$tab" "$(session_id)" "$tm" "$input" > "$whole_line" && dd if="$whole_line" bs=1048576 2>/dev/null >> "$log"
+  rm -f "$whole_line"
 }
 log_shell_wrote() {
   [ -n "$1" ] && printf '{"tabId":"%s","event":"shell-wrote","sessionId":"%s","tmux":"%s"%s}\n' "$tab" "$(session_id)" "$tm" "$1" >> "$log"
@@ -252,7 +255,7 @@ shell_wrote_by_finished_background_commands() {
 }
 # CC§1
 case "$event" in
-  start|compacting) case "$input" in *'"agent_id":'*) exit 0 ;; esac ;;
+  start|compacting|stopped) case "$input" in *'"agent_id":'*) exit 0 ;; esac ;;
 esac
 case "$event" in
   start|end)
@@ -316,6 +319,10 @@ case "$event" in
   asked)
     # CC§14
     log_ask
+    ;;
+  stopped)
+    id="$(printf '%s' "$input" | sed -n 's/.*"prompt_id"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9-]*\)".*/\1/p')"
+    printf '{"tabId":"%s","event":"%s","sessionId":"%s","tmux":"%s","promptId":"%s"}\n' "$tab" "$event" "$(session_id)" "$tm" "$id" >> "$log"
     ;;
   posttool) stale_pr_status "$input" ;;
   sent)

@@ -111,7 +111,7 @@ hears are in [Moments](#moments).
 | Browser control | — | yes | `browserControl`, with a page | 1 | — |
 | Butler | — | yes | `butler`, `butlerSession`, with a page | 7 | `route` |
 | Scheduled tasks | `cron` | yes | — | 2 | — |
-| GitHub | `gh` | yes | — | — | — |
+| GitHub | `gh` | yes | `githubInbox` | — | — |
 | Discord | `discord` | yes | `discord`, with a page | 2 | — |
 | Todo | `todo` | — | `todoNotes` | — | — |
 | Passwords and sign-in | `secret`, `page` | yes | — | — | — |
@@ -781,6 +781,7 @@ These are the slots core's window offers, in `src/renderer/src/slots.ts`:
 | `palette-hand-off` | the one function that takes ⌘P words core cannot route | Butler |
 | `started-before-exit` | `(tabId) => boolean`: whether a scheduled run had started in a tab whose process just ended; asking also clears the answer. The window asks it first thing when a tab's exit arrives | Scheduled tasks |
 | `window-feed` | `(adopted) => off`: started once when the window starts, given a promise that settles once the window has adopted its tabs; returns what stops it. A plugin keeps its own state fed from the main process through it | Scheduled tasks |
+| `inbox-settings` | a component: the plugin's own block in Settings ▸ Inbox, below the part for the whole Inbox | GitHub |
 | `workspace-removal-loss` | `{ countIn(wsPath), willGo(count), goneForGood }`: what removing a workspace deletes for good, said in the remove confirm and the unsaved-files question; exactly one plugin fills it | Scheduled tasks |
 
 How the window reads a slot while some plugins are off is in [Switches](#switches).
@@ -805,6 +806,7 @@ every agent then fills.
 |---|---|---|
 | `smallAndQuick` | a job that is small and has to come back quickly | `title`, `handover`, `docs` |
 | `picksFromAList` | a job that picks the right one from a list of names | `route` |
+| `ranksForTheOwner` | a job that says how much each thing in a list matters to the owner | none of a plugin; Koloft ranks what waits for the Inbox with it |
 
 This is the Butler plugin's one job, in `src/plugins/butler/shared/assistJobs.ts`:
 
@@ -831,7 +833,9 @@ plugin's ids (`Assist<ButlerAssistJobId>`) and asks it with the job's `id`, so a
 renamed id fails the typecheck. Assist tries the agents in the order of `src/agents/list.ts`,
 each with what its manifest says for the job's `kind`. It skips an agent that is off, has no
 account that can run it, fails, or gives no answer within 15 s, and gives up after 30 s
-in all; then the job is done without AI. It never shows the owner a notice.
+in all; then the job is done without AI. A job may give each agent a limit of its own
+instead (`eachAgentAnswersWithinMs`), and then no limit holds for all of them together. It
+never shows the owner a notice.
 
 These are the jobs today:
 
@@ -892,7 +896,7 @@ Sessions core announces every moment but `file-opened`, which Workbench announce
 | `tab-torn-down` | `TabEnded` | after core's own clean-up of an ended tab | Butler, Scheduled tasks |
 | `tab-forgotten` | a tab id | a sleeping tab was closed for good | Butler |
 | `turn-started` | a tab id | a prompt started a turn | Sessions core, Discord |
-| `turn-ended` | `TurnEnded`: the tab, the turn (`cutShort` says it `failed` or was `interrupted`, where the agent tells Koloft so, and `error` holds why when it failed), `onlyAnsweredANudge`, true for a turn Koloft's own nudge started in which the session asked nothing: its reply is not the session's last word, and `endedAfterTheNextBegan` when the turn's lines finished only after the next turn had already begun | a turn ended | Sessions core, Workbench, Discord |
+| `turn-ended` | `TurnEnded`: the tab, the turn (`cutShort` says it `failed` or was `interrupted`, where the agent tells Koloft so, and `error` holds why when it failed; `usedATool` when the agent called a tool in it), `onlyAnsweredANudge`, true for a turn Koloft's own nudge started in which the session asked nothing: its reply is not the session's last word, and `endedAfterTheNextBegan` when the turn's lines finished only after the next turn had already begun | a turn ended | Sessions core, Workbench, Discord, Scheduled tasks |
 | `model-busy` | a tab id | a turn started waiting on a model that is at capacity; once per wait, where the agent tells Koloft so (today Codex) | Discord |
 | `question-asked` | `QuestionAsked`: the tab and an id of this one question | a session asked the owner a question. It carries no part of the question: who needs its words asks for them. The id is the question's own in this run of Koloft, so two questions of one tab never share one. Today only a Claude Code session's question is announced, and not one its hook is holding for an answer from elsewhere; no listener reads the id yet | Sessions core |
 | `session-bound` | `SessionBound` | a session took its tab (start, resume, `/clear`) | Inbox, Sessions core, Butler, Scheduled tasks, Discord |
@@ -999,8 +1003,11 @@ export const start: PluginStart<
   each deps type from that list rather than from the plugin's files.
 - `startPlugins(PLUGINS, PLUGIN_STARTS, core, deps)` calls each start once, in the order of the
   list of plugins, and returns what each gave back, keyed by plugin id (`PluginsStarted`).
+  A start that gives back an `inboxSource` (a `LineSource` from `src/core/inboxLine.ts`: a feed,
+  its accounts and how often to look) feeds the Inbox with it; the plugin's settings for that go
+  in the window's `inbox-settings` slot.
   GitHub's start gives back its `GithubMain`, whose `followSwitch` and `sweepNow` the app
-  calls. Sessions core's gives back `tookTheTurn`, which the app reads
+  calls, and whose `inboxSource` brings in issues and pull requests. Sessions core's gives back `tookTheTurn`, which the app reads
   to tell the attention marks who took a turn. It gives back two parts it builds first, as the app loads, because
   they hold each other: the `SessionRuntime` (the run state of every agent's tabs) and the
   `SessionBackends`. The deps hand in the backends' `backendLifecycle`, and the functions

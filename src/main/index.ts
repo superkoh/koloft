@@ -45,6 +45,9 @@ import {
 } from './openTabs'
 import { SessionAccounts } from './sessionAccounts'
 import { SessionOwnPicks } from './sessionOwnPicks'
+import { folderOnOneOf, OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
+import { checkedOutBranchOf, repoOfFolder } from './checkedOutBranch'
+import { carriesTheWorkOn } from './hookRouting'
 import { SavedUsage } from './savedUsage'
 import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from './savedHomeUsage'
 import {
@@ -55,7 +58,8 @@ import {
   talksWithItsOwnTool,
   effectiveBackend,
   turnedOffLine,
-  SESSION_BACKENDS
+  SESSION_BACKENDS,
+  signInFirstNotice
 } from '@shared/sessionBackend'
 import { listsModels, ownPickOf } from '@shared/sessionPicks'
 import {
@@ -128,17 +132,21 @@ import {
   CONNECTOR_PASTE_ASK_WAIT_MS,
   CONNECTOR_SETUP_VERB,
   CONNECTOR_WRITE_ASK_WAIT_MS,
-  isInboxEveryMin,
   type ConnectorSetupMode
 } from '@core/connector'
 import { releaseLock, takeLock } from '@core/instanceLock'
 import { workspacePlace } from '@shared/workspaceName'
 import { OWNER_TYPES_A_SECRET_WITHIN_MS } from './agentShim'
+import { inboxSourcesOf } from '@core/inboxLine'
 import {
-  FEED_FIRST_LOOK_AFTER_MS,
-  FEED_TICK_MS,
-  FeedRunner,
-  feedJudge,
+  InboxLine,
+  LINE_FIRST_LOOK_AFTER_MS,
+  LINE_TICK_MS,
+  connectorLineSource,
+  lineScorer,
+  type ConnectorLineDeps
+} from './inboxLine'
+import {
   CONNECTOR_FIRST_CHECK_AFTER_MS,
   CONNECTOR_SAME_ACCOUNT_CHECK_GAP_MS,
   ConnectorAccountChecks,
@@ -217,8 +225,8 @@ import {
 } from '@shared/workbenchState'
 import {
   dirExistsSync,
+  dirProbeOn,
   gitProbes,
-  MachineOutOfReach,
   worktreeHomeRoot,
   worktreeNameAround,
   type ResumeProbes
@@ -345,8 +353,17 @@ import type {
   HostId,
   WorkspaceAddResult
 } from '@shared/types'
-import { copyWorktreeIncludes, isAHalfMadeWorktree, reopenLeftWorktree } from './sessionWorktrees'
+import {
+  copyWorktreeIncludes,
+  isAHalfMadeWorktree,
+  isGone,
+  projectInfoToCloseOnThisMac,
+  reopenLeftWorktree,
+  THIS_MAC,
+  type ScriptRunner
+} from './sessionWorktrees'
 import { AgentRequests, tabSpokenFor } from './agentRequests'
+import { verifyCallerStillWaiting } from './callerLiveness'
 import { MachineRequests } from './remote/machineRequests'
 import { errorText } from '@core/errorText'
 import {
@@ -529,6 +546,7 @@ followTerminalHosts({
 })
 const ptyMgr = new PtyManager(terminalHost)
 ptyMgr.endsWithKoloft = (tabId) => !!connectorSetupHost?.isSetupTab(tabId)
+ptyMgr.screenOf = screenLines
 const terminalOutput = new TerminalOutput({
   pause: (id) => ptyMgr.pause(id),
   resume: (id) => ptyMgr.resume(id),
@@ -537,10 +555,11 @@ const terminalOutput = new TerminalOutput({
   now: () => performance.now()
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
-const { askingOf, questionInFullOf, planInFullOf, pendingAskOf, askOnScreenOf } = askWiring({
-  runtime: () => runtime,
-  agents: () => sessionBackends
-})
+const { askingOf, questionInFullOf, planInFullOf, pendingAskOf, waitingAskOf, askOnScreenOf } =
+  askWiring({
+    runtime: () => runtime,
+    agents: () => sessionBackends
+  })
 const startupErrors: Partial<Record<BackendId, string>> = {}
 const startedSessionsFile = (): string =>
   path.join(app.getPath('userData'), 'started-sessions.json')
@@ -915,6 +934,7 @@ let openTabsRestoreStarted = false
 let openTabsFile: OpenTabsFile | undefined
 let sessionAccounts: SessionAccounts | undefined
 let sessionOwnPicks: SessionOwnPicks | undefined
+let sessionsOnThings: OpenSessionsOnThings | undefined
 let savedOpenTabs: OpenTabs = { tabs: [] }
 let openTabsRestored = false
 const RESUMED_TAB_READY_MS = 30_000
@@ -944,13 +964,15 @@ function openTabOf(s: SessionInfo): OpenTab {
     kind: s.backendId,
     title: sidebarTitle(s) ?? s.title,
     cwd: s.remote ? formatRemoteKey(s.remote.host, s.cwd) : s.cwd,
+    treeRoot: s.treeRoot,
     tabIds: tabIdsOf(s.tabId),
     startedUnder: startedUnderOf(s.tabId)
   }
 }
 
-function rememberOpenTabs(all = allSessions()): void {
-  if (!openTabsFile || !openTabsRestored || quitCommitted) return
+const openTabsKnown = (): boolean => openTabsRestored && !quitCommitted
+
+function awakeTabs(all: SessionInfo[]): [string, OpenTab][] {
   const live = all
     .filter((s) => s.alive && s.sessionId && !connectorSetupHost?.isSetupTab(s.tabId))
     .map((s): [string, OpenTab] => [s.tabId, openTabOf(s)])
@@ -969,6 +991,43 @@ function rememberOpenTabs(all = allSessions()): void {
       }
     ])
   }
+  return live
+}
+
+const restorableSleepers = (): [string, OpenTab][] =>
+  [...sleepers].filter(([tabId]) => !connectorSetupHost?.isSetupTab(tabId))
+
+function tabsOfSessions(): TabOfASession[] {
+  const asleep = new Map(restorableSleepers())
+  const awake = new Map<string, OpenTab>()
+  for (const [tabId, t] of awakeTabs(allSessions()))
+    if (!asleep.has(tabId) && !awake.has(tabId)) awake.set(tabId, t)
+  const withoutASessionYet = ptyMgr.list().flatMap((h): TabOfASession[] => {
+    const kind = backendIdOf(h.kind)
+    const known = awake.has(h.id) || asleep.has(h.id) || connectorSetupHost?.isSetupTab(h.id)
+    return kind && h.alive && !h.util && !known ? [{ tabId: h.id, sessionId: '', kind }] : []
+  })
+  const tabOf = ([tabId, t]: [string, OpenTab]): TabOfASession => ({
+    tabId,
+    sessionId: t.sessionId,
+    kind: t.kind,
+    folder: t.treeRoot
+  })
+  return [
+    ...[...awake].map(tabOf),
+    ...[...asleep].map(([tabId, t]) => ({
+      ...tabOf([tabId, t]),
+      folder: t.treeRoot ?? t.cwd,
+      asleep: true
+    })),
+    ...withoutASessionYet
+  ]
+}
+
+function rememberOpenTabs(all = allSessions()): void {
+  if (!openTabsFile || !openTabsKnown()) return
+  const live = awakeTabs(all)
+  sessionsOnThings?.tabsChanged()
   for (const t of savedOpenTabs.tabs) if (opensLater.has(t.sessionId)) live.push(['', t])
   const activeTab = uiActiveTabId ?? activeTabBeforeReload
   const active = activeTab
@@ -976,10 +1035,7 @@ function rememberOpenTabs(all = allSessions()): void {
       ptyMgr.get(activeTab)?.resumeSessionId ||
       sleepers.get(activeTab)?.sessionId
     : undefined
-  const restorableSleepers = [...sleepers].filter(
-    ([tabId]) => !connectorSetupHost?.isSetupTab(tabId)
-  )
-  openTabsFile.write(openTabsNow(live, restorableSleepers, active))
+  openTabsFile.write(openTabsNow(live, restorableSleepers(), active))
 }
 
 function onSessionsChanged(): SessionInfo[] {
@@ -1089,7 +1145,8 @@ function asksThroughKoloft(tabId: string): boolean {
     !!instructionAsks?.asking(tabId) ||
     !!connectorWriteAsks?.asking(tabId) ||
     !!connectorSetupHost?.keyAskOf(tabId) ||
-    tabsWithAPageWaiting.has(tabId)
+    tabsWithAPageWaiting.has(tabId) ||
+    !!sessionOfTab(tabId)?.asksInTheBrowser
   )
 }
 function waitsOnTheOwnerNow(tabId: string): boolean {
@@ -1106,7 +1163,8 @@ function followItsAsk(tabId: string): void {
       asked:
         askingOf(tabId) ??
         connectorWriteAsks?.summaryOf(tabId) ??
-        connectorSetupHost?.keyAskOf(tabId),
+        connectorSetupHost?.keyAskOf(tabId) ??
+        sessionOfTab(tabId)?.asksInTheBrowser,
       questionInFull: questionInFullOf(tabId),
       planInFull: planInFullOf(tabId)
     },
@@ -1606,7 +1664,7 @@ let connectorWriteAsks: WriteAsks | null = null
 let connectorRouter: ConnectorCommandRouter | null = null
 let connectorInbox: ConnectorInboxBridge | null = null
 let connectorChecks: ConnectorAccountChecks | null = null
-let connectorFeeds: FeedRunner | null = null
+let inboxLine: InboxLine | null = null
 let connectorSetupHost: ConnectorSetupHost | null = null
 type Butler = ReturnType<typeof buildButler>
 type AssistBackendChoice = Awaited<ReturnType<Parameters<typeof buildButler>[0]['backend']>>
@@ -1620,9 +1678,6 @@ let secretAsks: SecretAsks | null = null
 let instructionAsks: ReturnType<typeof buildInstructionAsks> | null = null
 let hookRegDir: string | undefined
 let guard: ResourceGuard | undefined
-const PLAIN_KOLOFT_SHIM = {
-  hookSettings: (tabId: string): string | undefined => agentsMain.hookSettingsInAnyTab(tabId)
-}
 let agentToolsPlugin: string | undefined
 let docsWritingPlugin: string | undefined
 const docsPluginWhileOn = (): string | undefined =>
@@ -1809,6 +1864,11 @@ function projectInfoOnHost(cwd: string): ProjectInfo {
   }
 }
 
+const projectInfoToClose = (dir: string): ProjectInfo =>
+  isRemoteKey(dir) ? projectInfoOnHost(dir) : projectInfoToCloseOnThisMac(dir)
+
+const isGoneFromItsMachine = (dir: string): Promise<boolean> => isGone(dir, hosts.machineOf(dir))
+
 function machineTreeIo(cwd: string): TreeIo {
   const host = parseRemoteKey(cwd)!.host
   const machine = hosts.machine(host)
@@ -1837,17 +1897,13 @@ const machineRemoteDeps = {
   mirrorDir: (host: string) => mirrorHookDir(app.getPath('userData'), host),
   alive: (host: string) => remoteSync?.alive(host) ?? new Set<string>(),
   connected: (host: string) => !!remoteSync?.connected(host),
-  setupLine: () => setupLine(playwrightCliBin),
-  hookSettings: PLAIN_KOLOFT_SHIM.hookSettings
+  setupLine: () => setupLine(playwrightCliBin)
 }
 
 function machineProbes(cwd: string): ResumeProbes {
   const host = hosts.of(cwd)
   return {
-    dirExists: (p) =>
-      host.dirExistsOrThrow(host.keyed(p)).catch((error) => {
-        throw new MachineOutOfReach(errorText(error))
-      }),
+    dirExists: dirProbeOn(host),
     halfMade: (tree) => isAHalfMadeWorktree(tree, hosts.machineOf(cwd)),
     occupantOf: (dir) => sessionBackends.occupantOf(dir),
     recorded: (dir) => sessionBackends.worktreeRecords.recorded(host.keyed(dir)),
@@ -1885,7 +1941,10 @@ function pinnedWorkspaceOfTab(tabId: string): string | undefined {
 
 function notesFileOfScope(scope: string): string | undefined {
   return scope === GLOBAL_SCOPE || workspaceMgr?.isPinned(scope)
-    ? ensureNotesFile(notesBaseDir(), scope)
+    ? ensureNotesFile(notesBaseDir(), scope, {
+        home: realpathSafe(os.homedir()),
+        workspacePaths: workspaceMgr?.pinnedPathList() ?? []
+      })
     : undefined
 }
 
@@ -2281,15 +2340,27 @@ const sessionDeps: SessionVerbDeps = {
       : whatClosingWouldLose(target, undefined, waitUntil)
   },
   closeSoon: (inOrder, tellStarter) =>
-    setTimeout(async () => {
-      for (const target of inOrder) {
-        const tell = (text: string): void => {
+    setTimeout(
+      () =>
+        void closeInOrder(inOrder, (target, text) => {
           tellTheOwner(text)
           tellStarter(target, text)
-        }
-        if (!(await closeOrTell(target, tell))) return
-      }
-    }, CLOSE_AFTER_THE_CALLER_READS_ITS_REPLY_MS),
+        }),
+      CLOSE_AFTER_THE_CALLER_READS_ITS_REPLY_MS
+    ),
+  closeNow: async (inOrder, askedBy, tell) => {
+    const closed = await closeInOrder(inOrder, (target, text) => {
+      if (isButlerNow(askedBy)) sendToRenderer(CH.toast.show, text)
+      else tellTheOwner(text)
+      tell(target, text)
+    })
+    const oneIsBackInTheList = closed.length < inOrder.length
+    if (oneIsBackInTheList) await workspaceMgr?.whenScanned()
+    return closed
+  },
+  answerReaches: async ({ session, stillWaiting }) =>
+    (!session.remote || machineReach.connected(session.remote.host)) &&
+    verifyCallerStillWaiting(stillWaiting),
   overseer: {
     is: isButlerNow,
     peerName: () => asPeerName(butlerNameNow()),
@@ -2337,6 +2408,7 @@ const sessionDeps: SessionVerbDeps = {
       ? commandIntoButler(text)
       : typeCommandInto(target, text, toCaller(tellCaller)),
   screen: screenOf,
+  waitingAsk: waitingAskOf,
   rowNote: (key) => roomNoteOfKey(key),
   announceStarting: (starting) => moments.announce(SESSION_STARTING, starting),
   announceStarted: (started) => moments.announce(SESSION_STARTED, started),
@@ -2359,6 +2431,7 @@ const inboxDeps: PluginStartDeps['inbox'] = {
   onChanged: (snapshot) => {
     retractStaleCardOsNotifications(snapshot)
     updateDockBadge()
+    inboxLine?.inboxChanged()
   },
   quitting: () => quitCommitted,
   toast: (text) => sendToRenderer(CH.toast.show, text)
@@ -2448,6 +2521,17 @@ async function pinnedPathsChecked(): Promise<{ path: string; missing: boolean }[
   return (await workspaceMgr?.pinnedPathsCheckedOffTheMainThread()) ?? []
 }
 
+async function askWhereItIs<T>(
+  folder: string,
+  ask: (folder: string, machine: ScriptRunner) => Promise<T | undefined>
+): Promise<T | undefined> {
+  const machine = hosts.machineOf(folder)
+  if (machine && !remoteSync?.connected(machine.name)) return undefined
+  return ask(folder, machine ?? THIS_MAC)
+}
+
+const INBOX_LOOK_WITHIN_MS = 30_000
+
 const githubMain: PluginStartDeps['github']['main'] = {
   repos: (wsPath) => hosts.of(wsPath).github,
   pinnedWorkspaces: pinnedPathsChecked,
@@ -2462,6 +2546,15 @@ const githubMain: PluginStartDeps['github']['main'] = {
     machineGh: async (root, args) => (await gitAccounts?.machineGh(root, args)) ?? null
   },
   ghOnThisMac: ghRead,
+  inbox: {
+    settings: () => loadSettings().githubInbox,
+    gh: (args, env) => runGh(args, env, INBOX_LOOK_WITHIN_MS),
+    checkAccount: async (id) => gitAccounts?.checkOne(id),
+    whyItCannotUse: async (wsPath, id) =>
+      gitAccounts ? gitAccounts.whyItCannotUse(wsPath, id) : 'not-signed-in',
+    pick: async (wsPath, id) => gitAccounts?.pick(wsPath, id),
+    repoOf: (wsPath) => askWhereItIs(wsPath, repoOfFolder)
+  },
   confirmExternalWrite: (request, execute) => connectorWriteAsks!.confirm(request, execute),
   butlerSide,
   workspaceOfTab: (tabId) => sessionBackends.workspaceOfTab(tabId),
@@ -2476,7 +2569,7 @@ const todoCommand: PluginStartDeps['todo'] = {
   asking: asksTheOwner,
   asleep: (sessionId) => !!sleepers.tabOf(sessionId),
   workLeft: async (row, merged) => {
-    const tree = await closingTree(hostGitOut, projectInfoFor(row.cwd))
+    const tree = await closingTree(hostGitOut, projectInfoToClose(row.cwd), isGoneFromItsMachine)
     return tree ? whatIsLeft(hostGitOut, tree, merged) : null
   },
   deleting: (row) => treeRemovals.has(row.cwd),
@@ -2566,10 +2659,10 @@ function foldHomeSignIn(name: string, kind: SignInFolderKind, signedIn: boolean)
 }
 
 function forgetAccount(name: string, kind: AccountKind): void {
+  agentsMain.forgetAccount(kind, name)
   removeAccountMeta(name, kind)
   usageViews.delete(viewKey(name, kind))
   savedHomeUsage.delete(viewKey(name, kind))
-  agentsMain.forgetAccount(kind, name)
   pushAccounts()
 }
 
@@ -2612,13 +2705,14 @@ function markKeyAccountsSavedOnDisk(): void {
 
 function homeShellTab(launchCommand: string): { tabId: string; cwd: string } {
   const cwd = os.homedir()
+  const promptItMayLeaveRefusesAgents = ptyMgr.shimDir ? `; ${putFirstOnPath(ptyMgr.shimDir)}` : ''
   const handle = ptyMgr.create({
     kind: 'shell',
-    koloftShim: PLAIN_KOLOFT_SHIM,
+    koloftShim: true,
     cwd,
     cols: 100,
     rows: 30,
-    launchCommand
+    launchCommand: launchCommand + promptItMayLeaveRefusesAgents
   })
   return { tabId: handle.id, cwd }
 }
@@ -3097,7 +3191,7 @@ app.whenReady().then(() => {
     followDiscordSwitch()
     startedPlugins.github.followSwitch()
     connectorInbox?.syncPluginSwitches((id) => pluginStateOf(id).on, connectorChecks ?? undefined)
-    connectorFeeds?.followSettings()
+    inboxLine?.followSettings()
     try {
       writeSudoShimsWhereAnyTerminalIsTheOwners(shimDir)
       rewriteSudoShimsOfOpenToolShims(writeAgentToolsSudoShims)
@@ -3153,6 +3247,11 @@ app.whenReady().then(() => {
     })
   removeRemoteTabFilesNoLiveTabNeeds()
   const expiredGitAccountCards = new ExpiredGitAccountCards(inboxService)
+  const followExpiredGitAccounts = (): void => {
+    if (!gitAccounts || !workspaceMgr) return
+    const machines = workspaceMgr.remoteTargets().map((t) => t.host)
+    expiredGitAccountCards.follow(gitAccounts.views(), machines)
+  }
   gitAccounts = new GitAccountService({
     userData: app.getPath('userData'),
     requestDir: gitRequestDir,
@@ -3170,7 +3269,8 @@ app.whenReady().then(() => {
     progress: (p) => sendToRenderer(CH.gitAccounts.loginProgress, p),
     accountsChanged: (views) => {
       sendToRenderer(CH.gitAccounts.update, views)
-      expiredGitAccountCards.follow(views)
+      followExpiredGitAccounts()
+      inboxLine?.followSettings()
     },
     picksChanged: () => {
       startedPlugins.github.sweepNow()
@@ -3239,7 +3339,11 @@ app.whenReady().then(() => {
       !quitCommitted &&
       exitedAbnormally(e) &&
       !!backendIdOf(exited?.kind)
-    if (unexpected && exited) unexpectedExits.set(e.id, unexpectedExitHeading(exited, e))
+    if (unexpected && exited)
+      unexpectedExits.set(e.id, {
+        heading: unexpectedExitHeading(exited, e),
+        screenListsWhatWasTyped: ptyMgr.screenListsWhatWasTyped(e.id)
+      })
     const left = closedTabs.has(e.id) ? closedTabs.get(e.id) : leftTabOf(sessionOfTab(e.id))
     const restarting = closedTabs.get(e.id) === null
     closedTabs.delete(e.id)
@@ -3314,6 +3418,7 @@ app.whenReady().then(() => {
     ptyMgr.wakeReady(tabId)
     announceNow(TURN_OVER, { tabId, over })
     if (!over) return
+    sessionsOnThings?.turnEnded(tabId)
     const workspace = pinnedWorkspaceOfTab(tabId)
     if (workspace) freshness?.fetchSoon(workspace)
   })
@@ -3333,6 +3438,13 @@ app.whenReady().then(() => {
   openTabsFile = new OpenTabsFile(openTabsPath, savedOpenTabs)
   sessionAccounts = new SessionAccounts(path.join(userData, 'session-accounts.json'))
   sessionOwnPicks = new SessionOwnPicks(path.join(userData, 'session-own-picks.json'))
+  sessionsOnThings = new OpenSessionsOnThings({
+    file: path.join(userData, 'session-things.json'),
+    ready: openTabsKnown,
+    tabs: tabsOfSessions,
+    branchOf: (folder) => askWhereItIs(folder, checkedOutBranchOf),
+    now: () => Date.now()
+  })
   connectorAccounts = new ConnectorAccountStore({
     file: () => path.join(userData, 'connectors.json')
   })
@@ -3355,7 +3467,11 @@ app.whenReady().then(() => {
     changed: sessionsChanged,
     pinnedWorkspaces: () => workspaceMgr?.listedPathList() ?? [],
     rereadRows: () => workspaceMgr?.refresh(),
-    replaced: (oldKey: string, newKey: string) => workspaceMgr?.moveResident(oldKey, newKey),
+    replaced: (oldKey: string, newKey: string) => {
+      workspaceMgr?.moveResident(oldKey, newKey)
+      sessionsOnThings?.carriedOn(oldKey, newKey)
+    },
+    forked: (fromKey: string, newKey: string) => sessionsOnThings?.carriedOn(fromKey, newKey),
     events: (tabId: string, event: SessionEvent) => sessionBackends.observe(tabId, event),
     error: (message: string) => sendToRenderer(CH.toast.show, message),
     noAccountMessage: noAccountNow,
@@ -3368,6 +3484,7 @@ app.whenReady().then(() => {
     machines: {
       ...machineRemoteDeps,
       nextPull: (host) => remoteSync?.nextPullDone(host) ?? Promise.resolve(),
+      hooksPulledFromNowOn: async (host) => !!(await remoteSync?.hooksPulledFromNowOn(host)),
       newInTheMirrorSince: (host) => remoteSync?.newInTheMirrorSince(host) ?? 0,
       sizeInTheMirrorBeforeThisRun: (file) => remoteSync?.sizeInTheMirrorBeforeThisRun(file) ?? 0,
       mirrorPulledThisRun: (host) => remoteSync?.mirrorPulledThisRun(host) ?? false,
@@ -3388,7 +3505,10 @@ app.whenReady().then(() => {
     builtInStatusLine: () => (loadSettings().statuslineBuiltin ? statusline : undefined),
     skipPermissions: () => loadSettings().skipPermissions,
     assistOf: (cwd, resumeKey) => butler?.identityOfLaunch(cwd, resumeKey),
-    browserEndpoint: relayEndpoint,
+    browserEndpoint: async (tabId) => {
+      await terminalHost.browserControlPortNamed()
+      return relayEndpoint(tabId)
+    },
     noteKoloftSent: messaging.noteKoloftSent,
     screenLines,
     notice: (text) => sendToRenderer(CH.toast.notice, { text }),
@@ -3414,8 +3534,10 @@ app.whenReady().then(() => {
     pastedPicturesDir,
     leftBehind,
     sessionOfTab,
-    sessionRebound: (prevId, nextId, source) =>
-      workspaceMgr?.onSessionRebind(prevId, nextId, source),
+    sessionRebound: (prevId, nextId, source) => {
+      workspaceMgr?.onSessionRebind(prevId, nextId, source)
+      if (carriesTheWorkOn(source)) sessionsOnThings?.carriedOn(prevId, nextId)
+    },
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     projectSettings: projectSettingsAsks,
     standingTextOf,
@@ -3467,6 +3589,7 @@ app.whenReady().then(() => {
     gitPickable: (wsPath) => !!gitAccounts?.pickableOnMachine(wsPath),
     answeredAboutItsSettings: (wsPath) => projectSettingsAsks.hasAnswersFor(wsPath),
     onRescanned: (wsPaths) => {
+      followExpiredGitAccounts()
       void freshness?.refreshLocal(wsPaths)
       void gitAccounts?.refreshRepoKeys(wsPaths).then(() => workspaceMgr?.restampLive())
       startedPlugins.github.sweepNow()
@@ -3665,8 +3788,8 @@ app.whenReady().then(() => {
     secrets: connectorSecrets,
     plugins: runtimePlugins,
     onChanged: (snapshot) => sendToRenderer(CH.connectors.update, snapshot),
-    onWantedInInboxChanged: () => connectorFeeds?.followSettings(),
-    onReconnected: (accountId) => connectorFeeds?.lookNow(accountId)
+    onAccountsChanged: () => inboxLine?.followSettings(),
+    onReconnected: () => inboxLine?.lookNow()
   })
   connectorChecks = new ConnectorAccountChecks({
     registry: connectorRegistry,
@@ -3683,34 +3806,48 @@ app.whenReady().then(() => {
     ...connectorInbox.checkCallbacks()
   })
   connectorChecks.start()
-  const feedInbox = connectorInbox
-  const feedChecks = connectorChecks
-  const feedLock = path.join(userData, 'inbox-feeds.lock')
-  connectorFeeds = new FeedRunner({
+  const lineLock = path.join(userData, 'inbox-feeds.lock')
+  inboxLine = new InboxLine({
     inbox: inboxService,
-    registry: connectorRegistry,
-    accounts: connectorAccounts,
-    secrets: connectorSecrets,
-    judge: feedJudge(assist),
-    ledgerFile: path.join(userData, 'inbox-feeds.json'),
+    scorer: lineScorer(assist),
+    sessions: sessionsOnThings,
+    settings: () => loadSettings().inbox,
+    file: path.join(userData, 'inbox-line.json'),
     // ADR-0004
-    takeLock: () => takeLock(feedLock, pidAlive),
-    releaseLock: () => releaseLock(feedLock),
-    isPluginOn: (id) => pluginStateOf(id).on,
-    isRemoving: (accountId) => feedInbox.isRemoving(accountId),
-    checkOne: (accountId, opts) => feedChecks.checkOne(accountId, opts),
-    setBinding: (workspace, connectorId, accountId) =>
-      feedInbox.setBinding(workspace, connectorId, accountId),
+    takeLock: () => takeLock(lineLock, pidAlive),
+    releaseLock: () => releaseLock(lineLock),
     sidebar: () =>
       projectRows().map(({ workspace }) => ({
         path: workspace.path,
         name: workspacePlace(workspace)
       })),
-    tickMs: cronTestMs('KOLOFT_CONNECTOR_FEED_TICK_MS', FEED_TICK_MS),
-    firstLookAfterMs: cronTestMs('KOLOFT_CONNECTOR_FEED_FIRST_LOOK_MS', FEED_FIRST_LOOK_AFTER_MS),
-    minuteMs: cronTestMs('KOLOFT_CONNECTOR_FEED_MINUTE_MS', 60_000)
+    folderOnBranch: async (workspace, branches) => {
+      const worktrees = await sessionDeps.worktrees(workspace)
+      return folderOnOneOf(branches, workspace, worktrees, (folder) =>
+        askWhereItIs(folder, checkedOutBranchOf)
+      )
+    },
+    tickMs: cronTestMs('KOLOFT_INBOX_LINE_TICK_MS', LINE_TICK_MS),
+    firstLookAfterMs: cronTestMs('KOLOFT_INBOX_LINE_FIRST_LOOK_MS', LINE_FIRST_LOOK_AFTER_MS),
+    minuteMs: cronTestMs('KOLOFT_INBOX_LINE_MINUTE_MS', 60_000)
   })
-  connectorFeeds.start()
+  const lineConnectors = connectorInbox
+  const lineChecks = connectorChecks
+  const connectorLine: ConnectorLineDeps = {
+    accounts: connectorAccounts,
+    secrets: connectorSecrets,
+    isPluginOn: (id) => pluginStateOf(id).on,
+    isRemoving: (accountId) => lineConnectors.isRemoving(accountId),
+    checkOne: (accountId, opts) => lineChecks.checkOne(accountId, opts),
+    setBinding: (workspace, connectorId, accountId) =>
+      lineConnectors.setBinding(workspace, connectorId, accountId)
+  }
+  for (const def of connectorRegistry.list()) {
+    const source = connectorLineSource(def, connectorLine)
+    if (source) inboxLine.register(source)
+  }
+  for (const source of inboxSourcesOf(startedPlugins)) inboxLine.register(source)
+  inboxLine.start()
   const pickBackendForSetup = async (): Promise<PickSetupBackendResult> => {
     const methods = loadSettings().sessionMethods
     return pickSetupBackend({
@@ -3938,8 +4075,10 @@ app.whenReady().then(() => {
   remoteSync = new RemoteSync({
     run: (host, cmd) =>
       loginEnvReady().then(() => runSsh(host, cmd, { controlDir: remoteControlDir })),
-    rsync: (host, r, l, extra) =>
-      loginEnvReady().then(() => rsyncPull(host, r, l, extra, { controlDir: remoteControlDir })),
+    rsync: (host, r, l, extra, timeoutMs) =>
+      loginEnvReady().then(() =>
+        rsyncPull(host, r, l, extra, { controlDir: remoteControlDir, timeoutMs })
+      ),
     listen: (host, cmd, onLine, onEnd) =>
       listenOverSsh(host, cmd, { controlDir: remoteControlDir }, onLine, onEnd),
     targets: () => {
@@ -3986,6 +4125,7 @@ app.whenReady().then(() => {
     onHeartbeat: (host, saidByAgent, at) => agentsMain.heartbeatAnswered(host, saidByAgent, at),
     onConnected: (host) => {
       void freshness?.machineUp(host)
+      sessionsOnThings?.machineIsBack(host)
       void hosts.machine(host).runScript(REMOVE_THE_OWNER_ASLEEP_SWITCH_AN_OLDER_KOLOFT_LEFT, [])
     },
     onConnectedRound: (host) => {
@@ -4045,7 +4185,8 @@ app.whenReady().then(() => {
       everySessionThatRanOnIsBack && rendererReady && BrowserWindow.getAllWindows().length > 0,
     launch: launchCronRun,
     killTab: (tabId) => void killTabPty(tabId),
-    stillWorking: (tabId) => runtime.stillWorking(tabId),
+    stillWorking: async (tabId) =>
+      sessionCommand.aMessageIsOnItsWay(tabId) || runtime.stillWorking(tabId),
     parkedWork: (tabId) => {
       if (projectSettingsAsks.asksOn(tabId).length) return [THE_OWNERS_ANSWER_ON_ITS_SETTINGS]
       const parked = runtime.parkedWork(tabId)
@@ -4066,6 +4207,7 @@ app.whenReady().then(() => {
         ? 'told'
         : 'undelivered'
     },
+    tellItDidNothing: (tabId) => sessionCommand.tellFromKoloft(tabId, ITS_FIRST_TURN_USED_NO_TOOL),
     turnUnderWay: (tabId) => {
       const status = runtime.statusOf(tabId)
       return status === 'working' || status === 'approval'
@@ -4140,7 +4282,7 @@ app.whenReady().then(() => {
   })
   // PLATFORM§3
   powerMonitor.on('resume', () => cronRunner?.onResume())
-  powerMonitor.on('resume', () => connectorFeeds?.lookNow())
+  powerMonitor.on('resume', () => inboxLine?.lookNow())
   screen.on('display-added', requestWebglRepair)
   screen.on('display-removed', requestWebglRepair)
   screen.on('display-metrics-changed', requestWebglRepair)
@@ -4264,11 +4406,12 @@ app.on('before-quit', (e) => {
   openTabsFile?.flushSync()
   sessionAccounts?.flushSync()
   sessionOwnPicks?.flushSync()
+  sessionsOnThings?.flushSync()
   savedHomeUsage.flushSync()
   sessionBackends.flushSync()
   flushAttention()
   flushPendingNudges()
-  connectorFeeds?.stop()
+  inboxLine?.stop()
   flushInbox()
   freshness?.stop()
   remoteSync?.stop()
@@ -4289,8 +4432,10 @@ app.on('quit', () =>
 function setupLine(playwrightBin?: string): string | undefined {
   if (!ptyMgr.shimDir) return undefined
   const dirs = playwrightBin ? `${ptyMgr.shimDir}:${playwrightBin}` : ptyMgr.shimDir
-  return `export PATH="${dirs}:$PATH"; hash -r 2>/dev/null; clear`
+  return `${putFirstOnPath(dirs)}; clear`
 }
+
+const putFirstOnPath = (dirs: string): string => `export PATH="${dirs}:$PATH"; hash -r 2>/dev/null`
 
 const processedOpenIds = new Set<string>()
 
@@ -4329,7 +4474,7 @@ function setupPermissionCleanup(): void {
 
 const boundSessions = new Map<string, string>()
 const screenAsks = new Map<string, (a: ScreenAnswer) => void>()
-const unexpectedExits = new Map<string, string>()
+const unexpectedExits = new Map<string, { heading: string; screenListsWhatWasTyped: boolean }>()
 let agentExitLog: ((line: string) => void) | undefined
 let windowOpenedAt = 0
 
@@ -4341,11 +4486,14 @@ function unexpectedExitHeading(h: PtyHandle, e: TerminalExit): string {
 }
 
 function logUnexpectedExit(screen: UnexpectedExitScreen): void {
-  const heading = unexpectedExits.get(screen.id)
-  if (!heading) return
+  const exited = unexpectedExits.get(screen.id)
+  if (!exited) return
   unexpectedExits.delete(screen.id)
   agentExitLog ??= signalLog(path.join(app.getPath('userData'), 'agent-exits.log'))
-  agentExitLog([heading, ...screen.lines.map((l) => `  | ${l}`)].join('\n'))
+  const lines = exited.screenListsWhatWasTyped
+    ? ['(not kept: it listed what was typed)']
+    : screen.lines
+  agentExitLog([exited.heading, ...lines.map((l) => `  | ${l}`)].join('\n'))
 }
 const SCREEN_ANSWER_BUDGET_MS = 3000
 
@@ -4372,6 +4520,7 @@ async function screenOf(tabId: string): Promise<SessionScreen> {
       resolve(a)
     })
     const request: ScreenRequest = { requestId, tabId }
+    ptyMgr.showWhatIsHeldBack(tabId)
     terminalOutput.flush(tabId)
     sendToRenderer(CH.terminal.screen, request)
   })
@@ -4713,6 +4862,7 @@ function archiveSession(id: string): boolean {
     nudge.forgetSession(id)
     startedSessions.forget(id)
     readerDocs.forget(id)
+    sessionsOnThings?.forget(id)
   }
   return archived
 }
@@ -4761,7 +4911,8 @@ const TAB_ASKED_A_QUESTION_NOBODY_ANSWERED = 'it asked you a question nobody ans
 async function whatClosingWouldLose(
   target: ClosableSession,
   info: ProjectInfo | undefined,
-  waitUntil: number
+  waitUntil: number,
+  how: 'someone closes it' | 'closes itself' = 'someone closes it'
 ): Promise<string[]> {
   if (target.tabId && dirtyTabIds.has(target.tabId)) return [TAB_HAS_UNSAVED_EDITS]
   if (unseenTurnOf(allSessions(), target.sessionId)) return [WORKS_IN_A_TAB_SHOWING_ANOTHER]
@@ -4770,27 +4921,35 @@ async function whatClosingWouldLose(
     target.tabId && sessionBackends.ownerOfTab(target.tabId)?.askWentUnanswered(target.tabId)
       ? [TAB_ASKED_A_QUESTION_NOBODY_ANSWERED]
       : []
-  let left = await leftOnceRemovalsEnd(target, info, waitUntil)
+  let left = await leftOnceRemovalsEnd(target, info, waitUntil, how)
   if (left.length && treeRemovals.has(target.treeRoot))
-    left = await leftOnceRemovalsEnd(target, info, waitUntil)
+    left = await leftOnceRemovalsEnd(target, info, waitUntil, how)
   return [...asked, ...left]
 }
 
 async function leftOnceRemovalsEnd(
   target: ClosableSession,
   info: ProjectInfo | undefined,
-  waitUntil: number
+  waitUntil: number,
+  how: 'someone closes it' | 'closes itself'
 ): Promise<string[]> {
   if (!(await treeRemovals.settledWithin(target.treeRoot, waitUntil - Date.now())))
     return [
       `Koloft is still deleting the worktree ${target.treeRoot}. Close the session again in a minute.`
     ]
-  const where = info ?? projectInfoOnHost(target.treeRoot)
+  const where = info ?? projectInfoToClose(target.treeRoot)
   const machine = parseRemoteKey(where.treeRoot)?.host
   if (machine && !machineReach.connected(machine))
     return [`Koloft cannot reach ${machine}, so it cannot check what is left there.`]
-  const tree = await closingTree(hostGitOut, where)
+  let tree: Awaited<ReturnType<typeof closingTree>>
+  try {
+    tree = await closingTree(hostGitOut, where, isGoneFromItsMachine)
+  } catch (error) {
+    return [`Koloft could not check what is left in ${where.treeRoot}: ${errorText(error)}`]
+  }
   if (!tree) return []
+  if (tree.folderGone)
+    return how === 'closes itself' ? commitsOnlyAGoneTreeHolds(hostGitOut, tree, mergedHeads) : []
   const sharing = aliveSessionsIn(tree.treeRoot, target.tabId)
   return [
     ...sharing.map((s) => stillOpenIn(s.title, tree.treeRoot)),
@@ -4832,7 +4991,7 @@ async function endItAndItsFolder(
   workspaceMgr?.hideWhileClosing(target.sessionId)
   try {
     await treeRemovals.settled(target.treeRoot)
-    const where = info ?? projectInfoOnHost(target.treeRoot)
+    const where = info ?? projectInfoToClose(target.treeRoot)
     const close = (): Promise<boolean> => endAndRemove(target, where, tell)
     return await (where.worktreeName
       ? removingTheWorktree(
@@ -4861,6 +5020,10 @@ async function endAndRemove(
   if (tabId) sendToRenderer(CH.tab.killedByMain, tabId)
   if (liveTabId) {
     await killTabPty(liveTabId)
+    if (!machine && ptyMgr.get(liveTabId)?.alive) {
+      tell(`Koloft could not end ${target.title}, so it did not close it.`)
+      return false
+    }
   } else if (runningWithNoTabOn) {
     void sessionBackends.endOnTheMachine(runningWithNoTabOn, target.sessionId)
   } else if (allSessions().some((s) => s.alive && s.sessionId === target.sessionId)) {
@@ -4886,25 +5049,28 @@ async function endAndRemove(
       return false
     }
   }
-  const tree = await closingTree(hostGitOut, info)
-  const alreadyRemoved =
-    !!tree &&
-    !tree.branches.length &&
-    !(await hosts.of(info.treeRoot).dirExistsOrThrow(info.treeRoot))
-  const leftSinceTheCheck =
-    tree && !alreadyRemoved
-      ? [
-          ...anotherSessionIn((dir) => sessionBackends.occupantOf(dir), tree.treeRoot),
-          ...(koloftEndsIt ? leftText(await whatIsLeft(hostGitOut, tree, mergedHeads)) : [])
-        ]
-      : []
+  const tree = await closingTree(hostGitOut, info, isGoneFromItsMachine)
+  if (tree?.folderGone) {
+    const { kept } = await tidyBranchesOfAGoneTree(hostGitOut, tree, mergedHeads)
+    if (kept.length)
+      tell(
+        `The worktree folder of ${target.title} was already gone, so Koloft closes the session and leaves ${tree.branches.length ? `its branch ${tree.branches.join(', ')}` : 'commits no branch holds'} alone.\n${kept.join('\n')}`
+      )
+  }
+  const treeThere = tree?.folderGone ? null : tree
+  const leftSinceTheCheck = treeThere
+    ? [
+        ...anotherSessionIn((dir) => sessionBackends.occupantOf(dir), treeThere.treeRoot),
+        ...(koloftEndsIt ? leftText(await whatIsLeft(hostGitOut, treeThere, mergedHeads)) : [])
+      ]
+    : []
   if (leftSinceTheCheck.length) {
     tell(
       `Koloft ended ${target.title} but did not close it: it left this after Koloft checked.\n${leftSinceTheCheck.join('\n')}`
     )
     return false
   }
-  const problem = tree && !alreadyRemoved && (await removeTree(hostGitOut, tree))
+  const problem = treeThere && (await removeTree(hostGitOut, treeThere))
   if (problem) {
     tell(
       `Koloft could not finish closing ${target.title}. ${problem}\nOnce that is dealt with, close the session again.`
@@ -4969,6 +5135,18 @@ function closeOrTell(target: ClosableSession, tell: (text: string) => void): Pro
   })
 }
 
+async function closeInOrder(
+  inOrder: ClosableSession[],
+  tell: (target: ClosableSession, text: string) => void
+): Promise<ClosableSession[]> {
+  const closed: ClosableSession[] = []
+  for (const target of inOrder) {
+    if (!(await closeOrTell(target, (text) => tell(target, text)))) break
+    closed.push(target)
+  }
+  return closed
+}
+
 async function whatClosingTheRunWouldLose(
   tabId: string,
   root: string,
@@ -4979,7 +5157,8 @@ async function whatClosingTheRunWouldLose(
   return whatClosingWouldLose(
     session,
     cronRunTree(root, worktree),
-    Date.now() + A_REMOVAL_UNDER_WAY_IS_WAITED_FOR_MS
+    Date.now() + A_REMOVAL_UNDER_WAY_IS_WAITED_FOR_MS,
+    'closes itself'
   )
 }
 
@@ -4994,6 +5173,9 @@ async function sessionsTheRunStartedStillOpen(tabId: string): Promise<number> {
 
 const A_RESTART_CUT_THE_RUN_OFF =
   'Koloft restarted while this scheduled run was working, which also stopped any helper or command you had running in the background. Carry on with the task: check what got done, start again what was cut off, and finish it.'
+
+const ITS_FIRST_TURN_USED_NO_TOOL =
+  'Koloft saw you use no tool in the first turn of this scheduled run. If the task is not done yet, carry on and finish it. If it is done, or needs no tool, say so and do nothing more.'
 
 async function closeTheRunFully(tabId: string, root: string, worktree?: string): Promise<void> {
   nudge.forget(tabId, true)
@@ -5039,7 +5221,7 @@ async function tidyRun(root: string, worktree: string, sessionId?: string): Prom
   }
   const info = cronRunTree(root, worktree)
   const result = await treeRemovals.run(info.treeRoot, () =>
-    tidyTree(hostGitOut, info, (d) => hosts.of(d).dirExistsOrThrow(d), mergedHeads)
+    tidyTree(hostGitOut, info, isGoneFromItsMachine, mergedHeads)
   )
   if (result.removed) sessionBackends.worktreeRecords.forgetUnusedAt(info.treeRoot)
   return result
@@ -5054,14 +5236,21 @@ function foldersInUse(leavingTabId?: string): Set<string> {
   return new Set([...alive.map(treeRootOf), ...sleeperTrees()])
 }
 
+async function createSession(options: CreateTabOptions): Promise<CreateTabResult> {
+  const kind = backendIdOf(options.kind)
+  const made = await sessionBackends.create(await withPastedPicturesOnItsMachine(options))
+  const thing =
+    options.startedFor ?? (options.picksUpFrom && sessionsOnThings?.startedFor(options.picksUpFrom))
+  if (made.ok && kind && thing) sessionsOnThings?.started(made.id, kind, thing)
+  return made
+}
+
 async function launchQuietTab(
   options: CreateTabOptions & { kind: BackendId },
   title: string,
   more: Pick<SpawnedTab, 'jobId' | 'launch'> = {}
 ): Promise<string | null> {
-  const r = await sessionBackends.create(
-    await withPastedPicturesOnItsMachine(await withAccountsOfItsModel(options))
-  )
+  const r = await createSession(await withAccountsOfItsModel(options))
   if (!r.ok) return null
   const spawned: SpawnedTab = {
     id: r.id,
@@ -5159,6 +5348,10 @@ function couldNotStart(title: string, reason?: string): string {
   return `Could not start “${title}” — ${reason || 'click it to try again.'}`
 }
 
+function machineOfRow(row: SessionRow): string {
+  return parseRemoteKey(workspaceMgr?.workspaceOf(row.id) ?? row.cwd)?.host ?? 'its machine'
+}
+
 // CC§11
 async function resumeRow(
   row: SessionRow,
@@ -5172,15 +5365,18 @@ async function resumeRow(
     }
   }
   if (plan.action === 'unavailable') {
-    return {
-      ok: false,
-      error:
-        plan.reason === 'running'
-          ? `“${row.title}” is already running in another ${row.backendId} process, so Koloft left it there.`
-          : plan.reason === 'unreachable'
-            ? couldNotStart(row.title, `${parseRemoteKey(row.cwd)?.host} cannot be reached.`)
-            : `Could not start “${row.title}” — its folder is gone.`
-    }
+    if (plan.reason === 'running')
+      return {
+        ok: false,
+        error: `“${row.title}” is already running in another ${row.backendId} process, so Koloft left it there.`
+      }
+    const why =
+      plan.reason === 'unreachable'
+        ? `${machineOfRow(row)} cannot be reached.`
+        : plan.reason === 'sign-in-first'
+          ? signInFirstNotice(machineOfRow(row))
+          : 'its folder is gone.'
+    return { ok: false, error: couldNotStart(row.title, why) }
   }
   const res = await sessionBackends.resume({
     sessionId: row.id,
@@ -5506,6 +5702,8 @@ function commitSettings(patch: Partial<Settings>): Settings {
   setRelayEnabled(s.browserControl, ptyTabIds())
   followKeepAwake(s.keepAwake)
   setKeepAwakeChecked(s.keepAwake)
+  if (patch.inbox) inboxLine?.followSettings()
+  inboxLine?.settingsChanged(Object.keys(patch))
   return s
 }
 
@@ -5592,13 +5790,13 @@ function registerIpc(): void {
       if (opts.kind !== 'shell') {
         const own = await ownersLaunch(opts)
         if ('notice' in own) return { ok: false, code: 'model', notice: own.notice }
-        return sessionBackends.create(await withPastedPicturesOnItsMachine(own))
+        return createSession(own)
       }
       const requested = typeof opts.cwd === 'string' ? opts.cwd : ''
       const launch = hosts.of(requested).shell(requested)
       const handle = ptyMgr.create({
         kind: 'shell',
-        koloftShim: PLAIN_KOLOFT_SHIM,
+        koloftShim: true,
         cwd: launch.spawnCwd,
         shownCwd: launch.cwd,
         cols: opts.cols,
@@ -5902,15 +6100,6 @@ function registerIpc(): void {
   ipcMain.handle(CH.connectors.workspaceBindings, (_e, workspace: unknown) =>
     isText(workspace) ? (connectorInbox?.workspaceBindings(workspace) ?? {}) : {}
   )
-  ipcMain.handle(CH.connectors.setInbox, (_e, accountId: unknown, setting: unknown) =>
-    isText(accountId) && setting && typeof setting === 'object'
-      ? (connectorInbox?.setInbox(accountId, setting) ?? false)
-      : false
-  )
-  ipcMain.handle(CH.connectors.setInboxEveryMin, (_e, connectorId: unknown, everyMin: unknown) => {
-    if (isText(connectorId) && isInboxEveryMin(everyMin))
-      connectorInbox?.setInboxEveryMin(connectorId, everyMin)
-  })
   const isSetupMode = (v: unknown): v is ConnectorSetupMode => v === 'add' || v === 'reconnect'
   ipcMain.handle(CH.connectors.startSetup, (_e, raw: unknown) => {
     if (!connectorSetupHost || !raw || typeof raw !== 'object') {
@@ -6518,10 +6707,12 @@ const {
   resolveWorkspace,
   anotherSessionIn,
   closingTree,
+  commitsOnlyAGoneTreeHolds,
   leftText,
   machineUnreachable,
   removeTree,
   stillOpenIn,
+  tidyBranchesOfAGoneTree,
   tidyTree,
   whatIsLeft,
   envMs,

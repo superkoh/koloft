@@ -38,6 +38,7 @@ import { tellPicturesNotSent } from '../picturesNotSent'
 import { openSessionRow } from '../sessionClick'
 import { mixesBackends, relTime } from '../sessionRows'
 import { useStore } from '../store'
+import { giveTheKeysBackAfterADialog } from '../dialogOpen'
 import { SessionBackendIcon } from './SessionBackendIcon'
 import { startOrList, type AgentChoice } from '../agentChoice'
 import { BusyLine, SessionLaunchButtons } from './SessionLaunchButtons'
@@ -73,6 +74,14 @@ function workspaceLabel(wsPath: string): string {
 function countLine(n: number): string {
   if (!n) return 'No matches'
   return n === 1 ? '1 conversation' : `${n} conversations`
+}
+
+type SearchLeft = 'all' | 'machines' | 'none'
+
+function searchLine(left: SearchLeft, n: number): string {
+  if (left === 'all') return 'Searching…'
+  if (left === 'none') return countLine(n)
+  return `${countLine(n)} ${n ? 'so far' : 'yet'} · a machine is still answering`
 }
 
 function startLabel(asksAssist: boolean, backend: string | undefined): string {
@@ -134,12 +143,14 @@ export type PaletteRouted = (
 export function CommandPalette({
   actions,
   onClose,
+  onKeysHaveNoPlace,
   onRouted,
   onOpenHit,
   choices
 }: {
   actions: PaletteAction[]
   onClose: () => void
+  onKeysHaveNoPlace: () => void
   onRouted: PaletteRouted
   onOpenHit: (hit: SessionSearchHit) => void
   choices: Record<HostId, AgentChoice>
@@ -155,11 +166,12 @@ export function CommandPalette({
   const [composing, setComposing] = useState(false)
   const [mode, setMode] = useState<'ask' | 'thinking' | 'search'>('ask')
   const [hits, setHits] = useState<SessionSearchHit[]>([])
-  const [searchDone, setSearchDone] = useState(false)
+  const [searchLeft, setSearchLeft] = useState<SearchLeft>('all')
   const [listOpen, setListOpen] = useState(false)
   const [grown, setGrown] = useState({ typed: '', rows: SESSION_ROWS_PER_BATCH })
   const [pictures, setPictures] = useState<PastedPicture[]>([])
   const [saving, setSaving] = useState(0)
+  const [hadTheKeysBefore] = useState(() => document.activeElement)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const asking = useRef<ReturnType<typeof askRoute> | null>(null)
@@ -277,6 +289,14 @@ export function CommandPalette({
     setHotKey(null)
   }
 
+  const closeWithNothingPicked = (byEsc: boolean): void => {
+    const at = document.activeElement
+    const keysMovedOn = at !== document.body && !at?.closest('.palette')
+    onClose()
+    if (hadTheKeysBefore instanceof HTMLElement && !keysMovedOn)
+      giveTheKeysBackAfterADialog(hadTheKeysBefore, byEsc, onKeysHaveNoPlace)
+  }
+
   // PLATFORM§25
   useLayoutEffect(() => {
     inputRef.current?.focus()
@@ -287,12 +307,13 @@ export function CommandPalette({
     if (!typed || !scan) return
     const id = ++lastSearchId
     setHits([])
-    setSearchDone(false)
+    setSearchLeft('all')
     const off = window.api.sessions.onSearchHits((found) => {
       if (found.searchId !== id) return
       if (found.hits.length)
         setHits((had) => [...had, ...found.hits].sort((a, b) => b.row.mtime - a.row.mtime))
-      if (found.done) setSearchDone(true)
+      if (found.done) setSearchLeft('none')
+      else if (found.onlyMachinesLeft) setSearchLeft('machines')
     })
     let sent = false
     const timer = setTimeout(() => {
@@ -312,7 +333,7 @@ export function CommandPalette({
       if (e.key !== 'Escape') return
       e.preventDefault()
       if (mode === 'thinking') stopAsking()
-      if (mode === 'ask') onClose()
+      if (mode === 'ask') closeWithNothingPicked(true)
       else {
         setMode('ask')
         setHotKey(null)
@@ -320,7 +341,7 @@ export function CommandPalette({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [mode, onClose])
+  })
 
   useEffect(() => {
     listRef.current?.querySelector('.hot')?.scrollIntoView({ block: 'nearest' })
@@ -439,7 +460,7 @@ export function CommandPalette({
     if (mode === 'search')
       return (
         <div className="pal-results" ref={listRef}>
-          <div className="pal-count">{searchDone ? countLine(hits.length) : 'Searching…'}</div>
+          <div className="pal-count">{searchLine(searchLeft, hits.length)}</div>
           <div className="restore-list" role="listbox" aria-label="Conversations">
             {hits.map((h, i) => (
               <button
@@ -501,7 +522,11 @@ export function CommandPalette({
   )
 
   return (
-    <div className="modal-backdrop palette-top" onClick={onClose}>
+    <div
+      className="modal-backdrop palette-top"
+      onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}
+      onClick={() => closeWithNothingPicked(false)}
+    >
       <div
         className="modal palette"
         role="dialog"

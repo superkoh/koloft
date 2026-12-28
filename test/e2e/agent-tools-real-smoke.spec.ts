@@ -32,6 +32,19 @@ import {
   waitStartupTurnOver,
   wsRows
 } from './helpers/p1'
+import {
+  A_REAL_MODEL_TURN_MS,
+  A_TAKEN_PROMPT_STARTS_WORKING_WITHIN_MS,
+  ENTERS_BEFORE_GIVING_UP,
+  HAVE_REAL_CLAUDE,
+  PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS,
+  REAL_CLAUDE,
+  ask,
+  claudeTranscript,
+  keepTheScreenAndWhatClaudeDid,
+  screen,
+  signInToRealClaude
+} from './helpers/realClaude'
 import { newWebTab, openBrowser, typeInAddressBar } from './helpers/browser'
 import { portFreeOnTheMac, startEchoServer } from './helpers/fixtureServer'
 import { startFakeGithub } from './helpers/fakeGithub'
@@ -69,23 +82,6 @@ import {
   writePlan
 } from './helpers/workbench'
 
-function claudeTokenFromKeychain(): string {
-  const account = process.env.KOLOFT_SMOKE_ACCOUNT
-  if (!account) return ''
-  const service = process.env.KOLOFT_SMOKE_KEYCHAIN_SERVICE ?? 'test-koloft-claude-oauth'
-  try {
-    return execFileSync('security', ['find-generic-password', '-s', service, '-a', account, '-w'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore']
-    }).replace(/\n$/, '')
-  } catch {
-    return ''
-  }
-}
-
-const REAL_CLAUDE = process.env.KOLOFT_SMOKE_CLAUDE ?? ''
-const CLAUDE_TOKEN = process.env.KOLOFT_SMOKE_OAUTH_TOKEN || claudeTokenFromKeychain()
-const HAVE_REAL_CLAUDE = fs.existsSync(REAL_CLAUDE) && !!CLAUDE_TOKEN
 const REAL_CODEX = process.env.KOLOFT_SMOKE_CODEX ?? ''
 const SIGNED_IN_CODEX_HOME = process.env.KOLOFT_SMOKE_CODEX_HOME ?? ''
 const HAVE_REAL_CODEX =
@@ -99,39 +95,13 @@ test.describe.configure({ retries: NO_RETRY_SINCE_EVERY_RUN_SPENDS_REAL_MONEY })
 const WORKTREE = 'real-close'
 const ASK_FOR_THE_CLOSE =
   'Run this shell command exactly once: koloft session close — then say only what it printed. Do nothing else.'
-const A_REAL_MODEL_TURN_MS = 180_000
-const PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS = 1_000
-// CC§7
-const AMBIENT_ENV_THAT_WOULD_BYPASS_THE_ACCOUNT = [
-  'ANTHROPIC_API_KEY',
-  'ANTHROPIC_AUTH_TOKEN',
-  'ANTHROPIC_MODEL'
-]
 
 function useRealClaude(env: E2EEnv, trusted: string[]): void {
   const spot = path.join(env.fakeBin, 'claude')
   fs.rmSync(spot, { force: true })
   fs.symlinkSync(REAL_CLAUDE, spot)
-  for (const k of AMBIENT_ENV_THAT_WOULD_BYPASS_THE_ACCOUNT) delete env.launchEnv[k]
-  // CC§9 CC§10
-  fs.writeFileSync(
-    path.join(env.home, '.claude.json'),
-    JSON.stringify({
-      hasCompletedOnboarding: true,
-      bypassPermissionsModeAccepted: true,
-      projects: Object.fromEntries(trusted.map((dir) => [dir, { hasTrustDialogAccepted: true }]))
-    })
-  )
-  seedSettings(env, {
-    skipPermissions: true,
-    accounts: [
-      { name: 'alpha', kind: 'oauth', enabled: true, fable: 'unknown', status: 'ok', addedAt: 1 }
-    ]
-  })
-  fs.writeFileSync(
-    env.keychainFile,
-    JSON.stringify({ 'koloft-dev-claude-oauth': { alpha: CLAUDE_TOKEN } })
-  )
+  signInToRealClaude(env, trusted)
+  seedSettings(env, { skipPermissions: true })
 }
 
 function useRealCodex(env: E2EEnv, trusted: string[]): void {
@@ -147,28 +117,6 @@ function useRealCodex(env: E2EEnv, trusted: string[]): void {
   )
   env.launchEnv.KOLOFT_CODEX_CMD = spot
   env.launchEnv.CODEX_HOME = home
-}
-
-function screen(page: Page): Promise<string> {
-  return page.locator('.term-island .term-wrap:visible').innerText()
-}
-
-const ENTERS_BEFORE_GIVING_UP = 3
-const A_TAKEN_PROMPT_STARTS_WORKING_WITHIN_MS = 10_000
-
-async function ask(page: Page, row: Locator, text: string): Promise<void> {
-  await centerTerm(page).click()
-  await page.keyboard.type(text)
-  for (let i = 0; i < ENTERS_BEFORE_GIVING_UP; i++) {
-    await page.waitForTimeout(PAST_CODEX_PASTE_BURST_THAT_SWALLOWS_AN_EARLY_ENTER_MS)
-    await page.keyboard.press('Enter')
-    const working = await expect(row)
-      .toHaveClass(/\bst-working\b/, { timeout: A_TAKEN_PROMPT_STARTS_WORKING_WITHIN_MS })
-      .then(() => true)
-      .catch(() => false)
-    if (working) return
-  }
-  throw new Error(`the session never started on the prompt after ${ENTERS_BEFORE_GIVING_UP} Enters`)
 }
 
 interface RealWorktreeSession {
@@ -330,15 +278,7 @@ function closesTheSessionItStarted(
 }
 
 async function keepWhatTheAgentSawAndDid(page: Page, env: E2EEnv): Promise<void> {
-  await test.info().attach('terminal-screen', {
-    body: await screen(page).catch(() => '(no terminal)'),
-    contentType: 'text/plain'
-  })
-  const projects = path.join(env.home, '.claude', 'projects')
-  if (fs.existsSync(projects))
-    for (const slug of fs.readdirSync(projects))
-      for (const f of fs.readdirSync(path.join(projects, slug)).filter((n) => n.endsWith('.jsonl')))
-        await test.info().attach(f, { path: path.join(projects, slug, f) })
+  await keepTheScreenAndWhatClaudeDid(page, env)
   for (const f of codexRollouts(env)) await test.info().attach(path.basename(f), { path: f })
 }
 
@@ -415,17 +355,6 @@ function codexItems(
     const item = r.type === 'event_msg' && payload?.type === 'item_completed' && payload.item
     return item && item.type === itemType ? [textOf(item)] : []
   })
-}
-
-function claudeTranscript(env: E2EEnv, sessionId: string): string {
-  const projects = path.join(env.home, '.claude', 'projects')
-  if (!fs.existsSync(projects)) return ''
-  return fs
-    .readdirSync(projects)
-    .map((slug) => path.join(projects, slug, `${sessionId}.jsonl`))
-    .filter((f) => fs.existsSync(f))
-    .map((f) => fs.readFileSync(f, 'utf8'))
-    .join('\n')
 }
 
 interface RealTranscript {

@@ -23,6 +23,9 @@ import { defaultControlDir } from '../../src/main/remote/ssh'
 import { BROWSER } from './helpers/browser'
 import { hostResolverSwitch, startEchoServer } from './helpers/fixtureServer'
 import { boundRemoteSession } from './helpers/remote'
+import { koloftInSession } from './helpers/remoteTab'
+import { aClaudeTabToSendFrom } from './helpers/agyUnread'
+import { realAgysAsksOfOneReplyAreAnsweredOneByOne } from './helpers/agyAsksAtOnce'
 import { koloftOpensAgainWithNoTabToTakeBack } from './helpers/restartTabs'
 import {
   addWorkspace,
@@ -36,6 +39,7 @@ import {
   removeWorkspaceConfirming,
   runIn,
   sendShortcut,
+  startSessionIn,
   terminalText,
   termIds,
   waitBooted,
@@ -52,19 +56,24 @@ import {
 } from './helpers/writeAsks'
 import {
   FAKE_GEMINI_PORT,
+  OLD_SESSIONS_ON_TARGET,
   agyTrustsTheProjectAndFindsKoloftsNode,
   dockerAvailable,
   everyLoginOnTargetGets,
+  freezeMachine,
+  giveTargetOldSessionsThatTakeManyCopies,
   installCurlOnTarget,
   installCurlThatNeverAnswersOnTarget,
   installLabSsh,
   installOnTarget,
   installRecordingGhOnTarget,
+  oldSessionsCopiedFromTarget,
   remoteKeyFor,
   runOnTarget,
   startFakeGeminiOnTarget,
   startSshLab,
   stopSshLab,
+  thawMachine,
   type LabAlias,
   type SshLab
 } from './helpers/docker'
@@ -73,9 +82,13 @@ const BACKGROUND_CONNECT_MS = 45_000
 const AGY_DRAWS_ITS_PROMPT_MS = 90_000
 const A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS = 300_000
 const A_TURN_THROUGH_THE_MIRROR_MS = 60_000
+const A_FEW_SYNC_ROUNDS_THAT_EACH_RUN_OUT_OF_TIME_MS = 45_000
 const TURN_LONGER_THAN_A_MIRROR_PULL_MS = 5000
 const A_PLAYWRIGHT_CLI_FETCH_AND_OPEN_MS = 120_000
 const LAB_PAGE_HOST_THAT_IS_NOT_THE_MAC = 'lab-page.test'
+const SSH_GIVES_UP_A_SILENT_MACHINE_AFTER_60S_PLUS_ROOM_MS = 120_000
+const OUTPUT_ALREADY_ON_ITS_WAY_HAS_LANDED_MS = 3_000
+const TYPED_INTO_THE_SILENT_LINE = 'please also run the tests'
 const FAKE_AGY = path.join(__dirname, 'fixtures', 'fake-agy.js')
 const FAKE_AGY_HEADER = 'Antigravity CLI'
 const HINT_UNDER_REAL_AGYS_INPUT_BOX_WHICH_ITS_INSTALLER_NEVER_PRINTS = '? for shortcuts'
@@ -459,6 +472,57 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         fakeAgyOnTheMachine(lab, ['kuser'])
         turnsTakeLongerThanAMirrorPull(lab, 'kuser')
       }
+    )
+  })
+
+  // AGY§29 PLATFORM§33
+  test('E-SSH-A23: when the machine freezes until ssh gives the silent connection up, an Antigravity tab lists what was typed meanwhile as what may not have arrived; once the machine runs again the tab attaches to the same agy, the list is gone, Koloft has sent none of those words again, and the next prompt is answered', async ({
+    env
+  }) => {
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        await addMachine(page, 'kt-key', 'kuser')
+        const tabId = await agyTabAtItsPromptOn(page, 'kt-key')
+        await runIn(page, centerTerm(page), 'before the freeze')
+        await screenOf(page, tabId, A_TURN_THROUGH_THE_MIRROR_MS).toContain(
+          'Answer to: before the freeze'
+        )
+        const { id } = await boundAgyOn(page, 'kt-key')
+        const agy = agyPidOn(lab, 'kuser')
+
+        freezeMachine(lab)
+        try {
+          await page.waitForTimeout(OUTPUT_ALREADY_ON_ITS_WAY_HAS_LANDED_MS)
+          await runIn(page, centerTerm(page), TYPED_INTO_THE_SILENT_LINE)
+          await screenOf(
+            page,
+            tabId,
+            SSH_GIVES_UP_A_SILENT_MACHINE_AFTER_60S_PLUS_ROOM_MS
+          ).toContain('What you typed last may not have reached the machine.')
+          expect(await terminalText(page, tabId)).toContain(TYPED_INTO_THE_SILENT_LINE)
+        } finally {
+          thawMachine(lab)
+        }
+
+        await screenOf(page, tabId, SSH_GIVES_UP_A_SILENT_MACHINE_AFTER_60S_PLUS_ROOM_MS).toContain(
+          'Answer to: before the freeze'
+        )
+        expect(agyPidOn(lab, 'kuser')).toBe(agy)
+        await runIn(page, centerTerm(page), 'after the freeze')
+        await screenOf(page, tabId, A_TURN_THROUGH_THE_MIRROR_MS).toContain(
+          'Answer to: after the freeze'
+        )
+        expect(await terminalText(page, tabId)).not.toContain(TYPED_INTO_THE_SILENT_LINE)
+        const transcript = runOnTarget(
+          lab,
+          'kuser',
+          `cat .gemini/antigravity-cli/brain/${id}/.system_generated/logs/transcript.jsonl`
+        )
+        expect(transcript).toContain('after the freeze')
+        expect(transcript).not.toContain(TYPED_INTO_THE_SILENT_LINE)
+      },
+      (lab) => fakeAgyOnTheMachine(lab, ['kuser'])
     )
   })
 
@@ -1219,6 +1283,88 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         agyTrustsTheProjectAndFindsKoloftsNode(lab, 'kuser', {
           permissions: { allow: [OWNERS_RULE] }
         })
+      }
+    )
+  })
+
+  // AGY§10 AGY§16 AGY§29
+  test('E-SSH-A22: a REAL agy on the Linux machine whose model asks for four commands in one reply is answered one by one from a session on this Mac: the row names the command in the box on the screen each time, a yes runs that one alone, a yes with the code of one answered in the terminal meanwhile runs nothing and is shown the command that answers the next, and words in place of a yes keep that command from running and reach the model (downloads agy, spends nothing)', async ({
+    env
+  }) => {
+    test.setTimeout(A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS + 420_000)
+    const WORDS_IN_PLACE_OF_A_YES = 'leave that one out'
+    seedSettings(env, { skipPermissions: false })
+    await withLab(
+      env,
+      async ({ page, lab }) => {
+        const senderTab = await aClaudeTabToSendFrom(page)
+        await addMachine(page, 'kt-key', 'kuser')
+        const agyTab = await agyTabAtItsPromptOn(page, 'kt-key', {
+          drawn: HINT_UNDER_REAL_AGYS_INPUT_BOX_WHICH_ITS_INSTALLER_NEVER_PRINTS,
+          within: A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS
+        })
+        await promptShowsWorkingThenDone(page, rowOfTab(page, agyTab), 'say the word')
+        const { id } = await boundAgyOn(page, 'kt-key')
+        await realAgysAsksOfOneReplyAreAnsweredOneByOne(
+          { page, agyTab, agyId: id, senderTab, overSsh: true },
+          (files) => {
+            const there = lines(runOnTarget(lab, 'kuser', 'ls -A proj'))
+            return files.filter((file) => there.includes(file))
+          },
+          WORDS_IN_PLACE_OF_A_YES
+        )
+        expect(standInLogEmptyUntilItsFirstRequest(lab).at(-1)).toContain(WORDS_IN_PLACE_OF_A_YES)
+      },
+      (lab) => {
+        runOnTarget(lab, 'kuser', COMMIT_THE_PROJECT)
+        installCurlOnTarget(lab)
+        startFakeGeminiOnTarget(
+          lab,
+          { title: STAND_IN_TITLE, reply: STAND_IN_REPLY },
+          STAND_IN_LOG_OUTSIDE_THE_HOME_SEARCHED_FOR_THE_KEY,
+          TURN_LONGER_THAN_A_MIRROR_PULL_MS
+        )
+        everyLoginOnTargetGets(
+          lab,
+          'GOOGLE_GEMINI_BASE_URL',
+          `http://127.0.0.1:${FAKE_GEMINI_PORT}`
+        )
+        agyTrustsTheProjectAndFindsKoloftsNode(lab, 'kuser')
+      }
+    )
+  })
+
+  // AGY§8 PLATFORM§34
+  test('E-SSH-A21: koloft session read of an Antigravity session open on the machine, where agy’s old conversations take far more than one copy to come over, soon prints its answer, while the old ones are still coming over', async ({
+    env
+  }) => {
+    await withLab(
+      env,
+      async ({ page }) => {
+        const soon = { timeout: A_FEW_SYNC_ROUNDS_THAT_EACH_RUN_OUT_OF_TIME_MS }
+        await startSessionIn(page, 'ws-a', { method: 'Claude' })
+        const [beside] = await termIds(page)
+        await addMachine(page, 'kt-key', 'kuser')
+        await agyTabAtItsPromptOn(page, 'kt-key')
+        await runIn(page, centerTerm(page), 'where are the plums')
+        const { id } = await boundAgyOn(page, 'kt-key')
+        const oldOnesHere = oldSessionsCopiedFromTarget(env)
+        await expect
+          .poll(async () => {
+            await koloftInSession(page, beside, `session read ${id}`)
+            return terminalText(page, beside)
+          }, soon)
+          .toContain('Answer to: where are the plums')
+
+        await expect.poll(() => oldSessionsCopiedFromTarget(env), soon).toBeGreaterThan(oldOnesHere)
+        expect(oldSessionsCopiedFromTarget(env)).toBeLessThan(OLD_SESSIONS_ON_TARGET)
+      },
+      (lab) => {
+        fakeAgyOnTheMachine(lab, ['kuser'])
+        giveTargetOldSessionsThatTakeManyCopies(
+          lab,
+          (id) => `.gemini/antigravity-cli/brain/${id}/.system_generated/logs/transcript.jsonl`
+        )
       }
     )
   })

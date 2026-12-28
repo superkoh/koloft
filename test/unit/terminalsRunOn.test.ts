@@ -34,6 +34,7 @@ import {
   type FirstShipped,
   type Frame
 } from './helpers/firstShippedWire'
+import { killsOnceThisTestIsGone, THIS_TEST_RUNS } from './helpers/endsWithThisTest'
 import { openAndHear, type Heard } from './helpers/realTerminals'
 import {
   aHostOf,
@@ -396,13 +397,14 @@ describe('terminals of the terminal host while no Koloft is there', () => {
       const kept = opensKept(first, '/bin/cat', [])
       const itsPid = path.join(folder, 'agent-pid')
       const shell = opensKept(first, '/bin/bash', ['--norc', '--noprofile', '-i'])
-      const agent = `echo $$ > '${itsPid}'; trap 'sleep 1; exit' HUP; while :; do sleep 0.1; done`
+      const agent = `echo $$ > '${itsPid}'; trap 'sleep 1; exit' HUP; while ${THIS_TEST_RUNS}; do sleep 0.1; done`
       fs.writeFileSync(path.join(folder, 'agent'), agent)
       shell.terminal.write(`/bin/sh '${path.join(folder, 'agent')}'\r`)
       await eventually(() => fs.existsSync(itsPid)).toBe(true)
       const agentPid = Number(fs.readFileSync(itsPid, 'utf8'))
       const host = await koloftGoes(first, kept)
       process.kill(host, 'SIGSTOP')
+      killsOnceThisTestIsGone(host)
       fs.writeFileSync(holderFileAsFirstShipped(folder, host), String(process.pid))
       const from = Date.now()
       expect(await takesBack(koloftStarts())).toEqual([])
@@ -826,7 +828,7 @@ describe('terminals of the terminal host while no Koloft is there', () => {
   })
 
   // ADR-0008
-  it('keep the address of their browser control: shut while no Koloft is there, and leading to the next one’s pages from then on', async () => {
+  it('keep the address of their browser control, known before the first of them opens once Koloft waited for it, though their host had only just started: shut while no Koloft is there, and leading to the next one’s pages from then on', async () => {
     const servers: net.Server[] = []
     const relayAnswering = async (words: string): Promise<number> => {
       const server = net.createServer((socket) => {
@@ -848,9 +850,11 @@ describe('terminals of the terminal host while no Koloft is there', () => {
     try {
       const first = koloftStarts()
       first.browserControlOn(await relayAnswering('the first Koloft'))
+      first.start()
+      expect(first.browserControlPort).toBeUndefined()
+      await first.browserControlPortNamed()
+      const address = first.browserControlPort!
       const kept = opensKept(first, '/bin/cat', [])
-      await eventually(() => kept.terminal.browserControlPort()).toBeDefined()
-      const address = kept.terminal.browserControlPort()!
       expect(await whatAnswersAt(address)).toBe('the first Koloft')
 
       await koloftGoes(first, kept)

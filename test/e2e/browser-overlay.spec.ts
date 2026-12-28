@@ -3,7 +3,19 @@ import path from 'path'
 import type { Page } from '@playwright/test'
 import { test, expect, launchApp, withOpenPath } from './helpers/app'
 import type { E2EEnv } from './helpers/env'
-import { openSessionTerminal, panelTerm, runIn, startSessionIn, waitBooted } from './helpers/p1'
+import {
+  centerTerm,
+  openSessionTerminal,
+  panelTerm,
+  processAlive,
+  runIn,
+  sendShortcut,
+  startSessionIn,
+  waitBooted,
+  waitForCalls,
+  waitStartupTurnOver,
+  wsRows
+} from './helpers/p1'
 import {
   BROWSER,
   OVERLAY,
@@ -12,6 +24,7 @@ import {
   guestByUrl,
   openTabs,
   overlayUrl,
+  pickFromNativeMenus,
   popupPages,
   readExternalOpens,
   readOpenCalls
@@ -263,6 +276,47 @@ test.describe("App-level browser overlay: a page no session's Browser can show l
     }
   })
 
+  test('a link to a report an overlay page made itself is refused on a ⌘-click and on a middle-click, and its right-click menu has no Open Link in New Tab', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const server = await startEchoServer()
+    try {
+      await runningSession(page)
+      const url = server.page(
+        '/links-reports',
+        '<!doctype html><title>links reports</title><a id="command">1</a> <a id="middle">2</a><script>' +
+          'for (const a of document.querySelectorAll("a"))' +
+          ' a.href = URL.createObjectURL(new Blob([a.id], { type: "text/html" }))' +
+          '</script>'
+      )
+      await overlayShowing(page, env, url)
+      const guest = await guestByUrl(app, '/links-reports')
+      const refused = async (id: string): Promise<void> => {
+        const report = await guest.locator(id).evaluate((a) => (a as HTMLAnchorElement).href)
+        expect(report).toMatch(/^blob:/)
+        await expect(page.locator('.toast')).toContainText(`Blocked: ${report}`)
+      }
+
+      await guest.click('#command', { modifiers: ['Meta'] })
+      await refused('#command')
+      await guest.click('#middle', { button: 'middle' })
+      await refused('#middle')
+
+      const menu = await pickFromNativeMenus(app, 'Open Link in New Tab')
+      await guest.click('#command', { button: 'right' })
+      await expect.poll(menu).toEqual(['Copy Link'])
+
+      expect(await overlayUrl(page)).toBe(url)
+      expect(await openTabs(page).count()).toBe(0)
+      expect(await popupPages(app)).toEqual([])
+    } finally {
+      await server.close()
+    }
+  })
+
   test('BB-15: an overlay page’s alert is answered on the overlay’s own modal', async ({
     app,
     page,
@@ -313,6 +367,77 @@ test.describe("App-level browser overlay: a page no session's Browser can show l
       await expect(result).toHaveText('confirm:false', { timeout: 20_000 })
       await expect(page.locator(BROWSER.modal)).toHaveCount(0)
       await expect(page.locator(OVERLAY.root)).toBeVisible()
+    } finally {
+      await server.close()
+    }
+  })
+
+  test('⌘W, also while the owner types in the overlay page’s prompt box, and Close Tab close the overlay and never close or ask about the working session under it; with no overlay ⌘W asks to close that session for good again', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const BUSY_LONGER_THAN_THIS_CASE_MS = 600_000
+    fs.writeFileSync(
+      path.join(env.home, 'fake-claude-busy-ms'),
+      String(BUSY_LONGER_THAN_THIS_CASE_MS)
+    )
+    const server = await startEchoServer()
+    try {
+      await runningSession(page)
+      const [session] = await waitForCalls(env, 1)
+      await waitStartupTurnOver(page, 'ws-a')
+      await runIn(page, centerTerm(page), '/busy')
+      const row = wsRows(page, 'ws-a')
+      await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+
+      const box = page.locator(OVERLAY.modal)
+      const closeForGoodQuestion = page.locator('.modal', { hasText: 'Close session for good?' })
+      const eitherCloseQuestion = page.locator('.modal', {
+        hasText: /Close session for good\?|Close running session\?/
+      })
+      const promptShownBy = async (pageUrl: string): Promise<Page> => {
+        await overlayShowing(page, env, server.url(pageUrl))
+        const guest = await guestByUrl(app, pageUrl)
+        await expect(guest.locator('#do-prompt')).toBeVisible({ timeout: 20_000 })
+        await guest.evaluate(() => {
+          setTimeout(() => document.querySelector<HTMLElement>('#do-prompt')!.click())
+        })
+        await expect(box.locator('input')).toBeFocused({ timeout: 30_000 })
+        return guest
+      }
+      const takesOnlyTheOverlay = async (channel: string): Promise<void> => {
+        await sendShortcut(app, channel)
+        await expect
+          .poll(
+            async () => ({
+              overlays: await page.locator(OVERLAY.root).count(),
+              pageBoxes: await box.count(),
+              closeSessionQuestions: await eitherCloseQuestion.count()
+            }),
+            { timeout: 15_000 }
+          )
+          .toEqual({ overlays: 0, pageBoxes: 0, closeSessionQuestions: 0 })
+        await expect(row).toHaveClass(/\bactive\b/)
+        await expect(row).toHaveClass(/\bst-working\b/)
+        expect(processAlive(session.pid)).toBe(true)
+      }
+
+      await promptShownBy('/dialogs?box=left-open')
+      await page.keyboard.type('half an answer')
+      await expect(box.locator('input')).toHaveValue('half an answer')
+      await takesOnlyTheOverlay('shortcut:close-session')
+
+      const guest = await promptShownBy('/dialogs?box=answered')
+      await page.keyboard.type('whole answer')
+      await page.keyboard.press('Enter')
+      await expect(guest.locator('#result')).toHaveText('prompt:whole answer', { timeout: 20_000 })
+      await takesOnlyTheOverlay('shortcut:close-tab')
+
+      await centerTerm(page).click()
+      await sendShortcut(app, 'shortcut:close-session')
+      await expect(closeForGoodQuestion).toBeVisible({ timeout: 15_000 })
     } finally {
       await server.close()
     }

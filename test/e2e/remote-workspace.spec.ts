@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { execFileSync, spawnSync } from 'child_process'
+import { execFileSync } from 'child_process'
 import type { Frame, Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { EDIT, editReady, typeAtEnd } from './helpers/editPane'
@@ -74,6 +74,7 @@ import {
   openMenu,
   openSessionTerminal,
   panelTerm,
+  pidsStillWritingTheBackgroundCommand,
   runIn,
   sendShortcut,
   sessionInRow,
@@ -227,6 +228,40 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await expect(head).toBeVisible({ timeout: 20_000 })
       await expect(head.locator('.ws-remote')).toHaveText(REMOTE_HOST)
       await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(0)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('E-RW-67: a folder on the machine added through the Remote directory dialog is picked and shows in the centre as it turns up, and adding it again only says "Already added"', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      const addThroughTheDialog = async (): Promise<void> => {
+        await page.locator('.tb-ico[aria-label="Add workspace"]').click()
+        await page.locator('.menu .mi', { hasText: 'Remote directory' }).click()
+        const dlg = page.locator('.modal.remotews')
+        await dlg.locator('input[placeholder="user@host or an ssh config name"]').fill(REMOTE_HOST)
+        await dlg.locator('input[placeholder="/home/me/project"]').fill(remoteDir(env))
+        await dlg.locator('.btn-primary', { hasText: 'Add' }).click()
+        await expect(dlg).toHaveCount(0, { timeout: 20_000 })
+      }
+      const shown = page.locator('.w-empty .big')
+      const picked = page.locator('.ws-head.active .ws-name')
+      await expect(shown).toHaveText('ws-a', { timeout: 20_000 })
+
+      await addThroughTheDialog()
+      await expect(picked).toHaveText(REMOTE_WS_NAME, { timeout: 20_000 })
+      await expect(shown).toHaveText(REMOTE_WS_NAME)
+
+      await page.locator('.ws-head', { hasText: 'ws-b' }).locator('.ws-name').click()
+      await expect(shown).toHaveText('ws-b')
+      await addThroughTheDialog()
+      await expect(page.locator('.toast')).toHaveText(/Already added/)
+      await expect(picked).toHaveText('ws-b')
+      await expect(shown).toHaveText('ws-b')
     } finally {
       await quitAndClose(app)
     }
@@ -1713,6 +1748,59 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     }
   })
 
+  // CC§8
+  test('a background command on the machine that sends its output to a file with exec, so that Koloft finds no process of it, shows the working lamp with ↻ past the silence cap, and as long again after a /clear, until Claude says in the new conversation, before its first turn, that it was stopped, as on a local tab', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const SILENCE_CAP_MS = 4_000
+    const PAST_THE_CAP_AND_TWO_5S_HEARTBEATS_MS = 16_000
+    const COMMAND_OUTLASTING_THE_CASE_MS = 240_000
+    env.launchEnv.KOLOFT_BG_SILENCE_MS = String(SILENCE_CAP_MS)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      expect(await addRemoteWorkspace(page, env)).toEqual({ code: 'added', path: remoteKey(env) })
+      await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
+      const started = wsRows(page, REMOTE_WS_NAME).first()
+      await expect(started).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+      const row = page.locator(
+        `.ws-tab[data-tab-id="${await started.getAttribute('data-tab-id')}"]`
+      )
+      fs.writeFileSync(
+        path.join(machineHome(env), 'fake-claude-bg-ms'),
+        String(COMMAND_OUTLASTING_THE_CASE_MS)
+      )
+      await runIn(page, centerTerm(page), '/bg-shell exec to a file')
+      const running = oneStillRunning(row)
+      await expect(running).toBeVisible({ timeout: 60_000 })
+      const expectItStaysRunningPastTheCap = async (): Promise<void> => {
+        const seenFrom = Date.now()
+        while (Date.now() - seenFrom < PAST_THE_CAP_AND_TWO_5S_HEARTBEATS_MS) {
+          await expect(running).toBeVisible({ timeout: 1 })
+          await expect(row).toHaveClass(/\bst-working\b/, { timeout: 1 })
+          await page.waitForTimeout(500)
+        }
+      }
+      await expectItStaysRunningPastTheCap()
+      await running.click()
+      const card = page.locator('.tbu-pop.parked')
+      await expect(card).toContainText(/command · exec sleep \d+ > run\.log 2>&1 · working/)
+      await expect(card.getByRole('button', { name: /^Stop/ })).toHaveCount(0)
+      await page.keyboard.press('Escape')
+
+      const before = await sessionInRow(page, row)
+      await runIn(page, centerTerm(page), '/clear')
+      await untilTheRowHoldsANewSession(page, row, before, A_CLI_STEP_FINISHES_WITHIN_MS)
+      await expectItStaysRunningPastTheCap()
+
+      await runIn(page, centerTerm(page), '/tasks x')
+      await expect(running).toHaveCount(0, { timeout: 60_000 })
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('a background command on the machine that only waits, quiet past the mark, holds the turn until Koloft tells the session once to check it, then is parked with how long it has been quiet, as on a local tab', async ({
     env
   }) => {
@@ -1749,21 +1837,11 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await page.keyboard.press('Escape')
       expect(timesTold()).toBe(1)
 
-      const tasks = path.join(machineHome(env), '.claude-tmp')
-      const writers = (): string =>
-        spawnSync(
-          'lsof',
-          [
-            '-t',
-            ...fs.readdirSync(tasks).map((s) => path.join(tasks, s, 'tasks', 'bash_e2e.output'))
-          ],
-          { encoding: 'utf8' }
-        ).stdout.trim()
-      expect(writers()).not.toBe('')
+      expect(pidsStillWritingTheBackgroundCommand(machineHome(env))).not.toBe('')
       await badge.click()
       await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop npm test' }).click()
       await expect(badge).toHaveCount(0, { timeout: 60_000 })
-      expect(writers()).toBe('')
+      expect(pidsStillWritingTheBackgroundCommand(machineHome(env))).toBe('')
     } finally {
       await quitAndClose(app)
     }

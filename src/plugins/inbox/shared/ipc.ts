@@ -6,6 +6,7 @@ export const CHANNELS = {
   startIn: 'inbox:start-in',
   cancelWhere: 'inbox:cancel-where',
   retry: 'inbox:retry',
+  answering: 'inbox:answering',
   dismiss: 'inbox:dismiss',
   clearNotes: 'inbox:clear-notes'
 } as const

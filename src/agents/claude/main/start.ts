@@ -9,8 +9,10 @@ import { statusLineSetting } from '../../../main/statuslineParts'
 import { installThen } from '../../../main/toolInstall'
 import { problemOf } from '../../../main/remote/ssh'
 import { agent } from '../agent'
-import { ClaudeBackend, machineHookSettings } from './backend'
+import { ClaudeBackend, machineHookSettings, type ClaudeBackendDeps } from './backend'
 import { ClaudeDialogWatch } from './claudeDialogWatch'
+import { ClaudeProgram } from './claudeProgram'
+import { aMomentLaterForAMove } from './jobMoves'
 import { CLAUDE_INSTALL_COMMAND, claudeAccountsOf } from './claudeAccounts'
 import { pickMachineAccount } from './claudeAccountEnv'
 import { claudeCatalog, ownersClaudePlaywrightMcp } from './claudeCatalog'
@@ -39,9 +41,23 @@ import createTranscriptSearchWorker from './transcriptSearchWorker?nodeWorker'
 const leavesNothingToCleanUp = (): void => {}
 
 export const start: StartAgent = (koloft) => {
-  const { userData, pty } = koloft
+  const { userData, pty, testedVersions } = koloft
   let store: ClaudeSessionStore | null = null
   let backend: ClaudeBackend | undefined
+  let sayToast: (message: string) => void = console.error
+  let quitting = false
+  const program = new ClaudeProgram({
+    userData,
+    list: testedVersions,
+    say: (message) => sayToast(message)
+  })
+  testedVersions.afterEachRead(
+    (listChanged) =>
+      void program.followTheTestedVersions(listChanged, {
+        isUsed: () => koloft.isTurnedOn(agent.id) && !!backend?.hasSessions(),
+        isEnding: () => quitting
+      })
+  )
   const loaded = (): ClaudeBackend => {
     if (!backend) throw new Error('Claude Code sessions did not load')
     return backend
@@ -49,28 +65,19 @@ export const start: StartAgent = (koloft) => {
   let hookScript = ''
   let settingsDir = ''
   let shimRegDir = ''
-  let writeHookSettings:
-    | ((
-        tabId: string,
-        allowKoloft: boolean,
-        conductor: boolean,
-        playwrightServers?: string[]
-      ) => string)
-    | undefined
-  const plainShim = {
-    hookSettings: (tabId: string): string | undefined => writeHookSettings?.(tabId, false, false)
-  }
   const tracker = new SessionTracker(koloft.runtime)
   const dialogs = new ClaudeDialogWatch({
     watchedProcess: (tabId) => pty.get(tabId),
     reply: (tabId, text) => pty.write(tabId, text),
-    dialogShown: (tabId, onScreen) => koloft.runtime.showDialog(tabId, onScreen),
+    dialogShown: aMomentLaterForAMove(
+      (tabId, onScreen) => koloft.runtime.showDialog(tabId, onScreen),
+      (tabId) => !!backend?.itsHookMayAnswerAMove(tabId)
+    ),
     closed: (tabId, stateAfter) => {
-      if (stateAfter === 'working') backend?.dialogAnsweredOnScreen(tabId)
       koloft.dialogClosed(tabId)
       if (stateAfter === 'working') tracker.dialogAnswered(tabId)
     },
-    drawn: (tabId) => backend?.dialogDrawn(tabId)
+    box: (tabId, words) => backend?.boxShows(tabId, words)
   })
   tracker.pidOf = (tabId) => pty.pidOf(tabId)
   tracker.ranOnOf = (id) => koloft.homeAccounts.sessionAccounts()?.of(agent.id, id)
@@ -92,12 +99,12 @@ export const start: StartAgent = (koloft) => {
     claudeBackend: {
       picked: (tabId, skipFlag) => loaded().picked(tabId, skipFlag),
       forgetAvailability: () => loaded().forgetAvailability(),
-      availability: () => loaded().availability()
+      isInstalled: () => program.isInstalled(),
+      envForAOneShot: () => program.envForAOneShot()
     },
     loginEnvReady: koloft.loginEnvReady,
     cronTestMs: koloft.cronTestMs,
     setupLine: koloft.setupLine,
-    PLAIN_KOLOFT_SHIM: plainShim,
     installThen,
     installStarted: koloft.installStarted,
     installTabOf: koloft.installTabOf,
@@ -112,7 +119,12 @@ export const start: StartAgent = (koloft) => {
         const env = await pickedAccountEnv()
         if (!env) return null
         const binary = pty.shimDir ? path.join(pty.shimDir, 'claude') : 'claude'
-        return { binary, env, model, done: leavesNothingToCleanUp }
+        return {
+          binary,
+          env: { ...env, ...(await program.envForAOneShot()) },
+          model,
+          done: leavesNothingToCleanUp
+        }
       },
       catalog: claudeCatalog,
       tools: claudeTools,
@@ -137,7 +149,6 @@ export const start: StartAgent = (koloft) => {
       ),
       terminalSaid: (tabId, data) => dialogs.data(tabId, data),
       terminalEnded: (tabId) => dialogs.forget(tabId),
-      hookSettingsInAnyTab: plainShim.hookSettings,
       machineChanged: (host) => tracker.fillMachineScratchpads(host),
       heartbeatAnswered: (host, said, at) =>
         tracker.toolShellsOnMachineSaid(host, said && toolShellsSaid(said), at)
@@ -148,18 +159,20 @@ export const start: StartAgent = (koloft) => {
       shimRegDir = ready.shimRegDir
     },
     sessions: (k) => {
+      sayToast = k.stored.error
       const regDir = k.stored.hookRegDir
       tracker.leftBehind = k.leftBehind
       tracker.machineTmp = (host) => machineTmpFrom(k.machines.heartbeatSaid(host, agent.id))
       tracker.realFilesOn = k.stored.realFilesOn
       const koloftPrompt = (quietTurnEnds?: boolean): string =>
         k.stored.koloftPrompt(agent.id, quietTurnEnds)
-      const hookSettings = (
-        tabId: string,
-        allowKoloft: boolean,
-        conductor: boolean,
-        playwrightServers?: string[]
-      ): string => {
+      const hookSettings: ClaudeBackendDeps['hookSettings'] = (
+        tabId,
+        allowKoloft,
+        conductor,
+        playwrightServers,
+        claude
+      ) => {
         const statusline = k.builtInStatusLine()
         return writeTabHookSettings(
           { hookScript, settingsDir, regDir },
@@ -167,10 +180,10 @@ export const start: StartAgent = (koloft) => {
           statusline ? statusLineSetting(statusline) : undefined,
           allowKoloft,
           conductor,
-          playwrightServers
+          playwrightServers,
+          claude
         )
       }
-      writeHookSettings = hookSettings
       // CC§11
       const liveRegistryOn = async (host: string): Promise<string> => {
         const r = await k.machines
@@ -187,7 +200,9 @@ export const start: StartAgent = (koloft) => {
         showsDialogsClosing: (tabId) => dialogs.showsDialogsClosing(tabId),
         screenLines: k.screenLines,
         notice: k.notice,
+        program,
         launchHere: {
+          claudeIn: (folder) => program.forATabIn(folder),
           writeConductorMarker: (tabId, role) => writeConductorMarker(regDir, tabId, role),
           handOverOwnerWords: (tabId, words) =>
             seedHandedOverOwnerWords(saidFile(regDir, tabId), words),
@@ -211,8 +226,15 @@ export const start: StartAgent = (koloft) => {
           agentTools: k.agentTools.enabled,
           koloftPrompt,
           docsWritingOn: k.docsWritingOn,
-          hookSettings: (tabId, dir, allowKoloft, playwrightServers) =>
-            machineHookSettings(tabId, dir, !!k.builtInStatusLine(), allowKoloft, playwrightServers)
+          hookSettings: (tabId, dir, allowKoloft, playwrightServers, mayMoveFiles) =>
+            machineHookSettings(
+              tabId,
+              dir,
+              !!k.builtInStatusLine(),
+              allowKoloft,
+              playwrightServers,
+              mayMoveFiles
+            )
         },
         liveRegistryOn,
         remoteTargets: k.machines.targets,
@@ -258,6 +280,8 @@ export const start: StartAgent = (koloft) => {
           })
           tracker.on('relocated', (moved) => k.relocated(moved))
           tracker.on('tool-done', ({ tabId, ...call }) => k.toolDone(tabId, call))
+          tracker.on('browser-ask', ({ tabId }) => built.asksChanged(tabId))
+          tracker.on('waits-no-more', ({ tabId }) => built.tabWaitsNoMore(tabId))
           tracker.on('did', ({ tabId, what }) => k.stored.events(tabId, { type: 'did', what }))
           tracker.on('command-output', ({ tabId, ...output }) => k.commandOutput(tabId, output))
           tracker.on('command-ran-locally-or-unknown', ({ tabId }) =>
@@ -292,6 +316,7 @@ export const start: StartAgent = (koloft) => {
     },
     workspacesRescanned: () => backend?.watchRemoteHookMirrors(),
     quitting: () => {
+      quitting = true
       store?.dispose()
       savedUsage.flushSync()
     }

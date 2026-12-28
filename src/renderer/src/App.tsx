@@ -177,7 +177,7 @@ import { UpdateModal } from './components/UpdateModal'
 import { useToolsChanged } from './useInstalledBackends'
 import { Welcome } from './components/Welcome'
 import { aDialogIsOpen } from './dialogOpen'
-import { BrowserOverlay } from './components/BrowserOverlay'
+import { BrowserOverlay, closeTopOverlay } from './components/BrowserOverlay'
 import { BrowserModal } from './components/BrowserModal'
 import { Hint } from './components/Hint'
 import { useHints } from './useHints'
@@ -282,6 +282,7 @@ export default function App(): JSX.Element {
   }
   const [shown, setShown] = useState({ id: activeTabId, gen: 0 })
   const [paintedGen, setPaintedGen] = useState(0)
+  const [workbenchReadGen, setWorkbenchReadGen] = useState(0)
   const wokeInPlace = !!shown.id && tabs.some((t) => t.id === activeTabId && t.ghost === shown.id)
   useEffect(() => {
     if (shown.gen === switchGen) return
@@ -299,8 +300,9 @@ export default function App(): JSX.Element {
       cancelAnimationFrame(inner)
     }
   }, [activeTabId, switchGen, shown.gen, wokeInPlace])
+  const switchLanded = shown.gen === switchGen
   const switching =
-    activeTabId !== null && !wokeInPlace && (shown.gen !== switchGen || paintedGen !== switchGen)
+    activeTabId !== null && !wokeInPlace && (!switchLanded || paintedGen !== switchGen)
   const workbenchWidth = useStore((s) => s.workbenchWidth)
   const workbenchWidths = useStore((s) => s.workbenchWidths)
   const workbench = useStore((s) => s.workbench)
@@ -396,6 +398,11 @@ export default function App(): JSX.Element {
     if (st.activeTabId) setTuiFocus((n) => n + 1)
     else (document.querySelector('.w-empty') as HTMLElement | null)?.focus()
   }, [])
+
+  const focusTheSessionOnScreen = useCallback((): void => {
+    const { workbenchFull, centrePage } = useStore.getState()
+    if (!workbenchFull && !centrePage) returnFocus()
+  }, [returnFocus])
 
   const toggleWorkbench = useCallback((): void => {
     const st = useStore.getState()
@@ -564,6 +571,7 @@ export default function App(): JSX.Element {
 
   useEffect(() => {
     const closeActive = (close: (tabId: string | null) => void): void => {
+      if (closeTopOverlay()) return
       if (document.activeElement?.closest(NOTES_ISLAND)) return
       if (focusedWorkbench()) {
         dispatchPanel('browser-close-tab')
@@ -871,23 +879,30 @@ export default function App(): JSX.Element {
     return window.api.workspace.onRows(take)
   }, [setWorkspaceRows])
 
+  const showAddedWorkspace = useCallback(
+    (path: string): void => {
+      setSidebarHidden(false)
+      useStore.getState().selectAddedWorkspace(path)
+    },
+    [setSidebarHidden]
+  )
   const addWorkspace = useCallback(async (): Promise<boolean> => {
     const picked = await window.api.workspace.pickFolder()
     if (!picked) return false
     const r = await window.api.workspace.add(picked)
     if (r.code === 'rejected-worktree') showToast('Pick the repo root instead')
     else if (r.code === 'not-found') showToast('That folder does not exist')
-    else if (r.code === 'added') setSidebarHidden(false)
+    else if (r.code === 'added') showAddedWorkspace(r.path)
     return r.code === 'added' || r.code === 'exists'
-  }, [showToast, setSidebarHidden])
+  }, [showToast, showAddedWorkspace])
   const addRemoteWorkspace = useCallback(
     async (key: string): Promise<void> => {
       setRemoteDialog(false)
       const r = await window.api.workspace.add(key)
       if (r.code === 'exists') showToast('Already added')
-      else if (r.code === 'added') setSidebarHidden(false)
+      else if (r.code === 'added') showAddedWorkspace(r.path)
     },
-    [showToast, setSidebarHidden]
+    [showToast, showAddedWorkspace]
   )
   useEffect(() => window.api.shortcuts.onAddWorkspace(() => void addWorkspace()), [addWorkspace])
   useEffect(() => {
@@ -1430,6 +1445,7 @@ export default function App(): JSX.Element {
 
   const panelOpen = panelIsOpen({ workbenchOpen }, panelTab)
   const panelFull = panelOpen && workbenchFull
+  if (panelFull && switchLanded && workbenchReadGen !== switchGen) setWorkbenchReadGen(switchGen)
   const panelShown = panelOpen || panelFull
   // ADR-0011
   const [panelVisible, setPanelVisible] = useState({ on: panelShown, tab: panelTab })
@@ -1800,7 +1816,7 @@ export default function App(): JSX.Element {
                           {activeTab?.title ?? activeConnectorSetup.connectorName}
                         </span>
                         <span className="acct-note">
-                          Guided setup · credentials go straight to Keychain
+                          Guided setup · Koloft locks the credential
                         </span>
                       </>
                     )}
@@ -2030,7 +2046,7 @@ export default function App(): JSX.Element {
                 onCdpDone={dropCdpOp}
                 onCdpCreate={createCdpTab}
               />
-              {switching && !staged && activeTab && (
+              {switching && workbenchReadGen !== switchGen && !staged && activeTab && (
                 <ResumingMask
                   title={activeSessionTitle ?? activeTab.title}
                   label="Loading session…"
@@ -2094,6 +2110,7 @@ export default function App(): JSX.Element {
             <CommandPalette
               actions={paletteActions()}
               onClose={closePalette}
+              onKeysHaveNoPlace={focusTheSessionOnScreen}
               onRouted={paletteRouted}
               onOpenHit={openSearchHit}
               choices={{ local: paletteChoice('local'), ssh: paletteChoice('ssh') }}

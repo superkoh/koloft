@@ -305,7 +305,7 @@ export function heldByOneClaudeOnMachineSince(listing: string, sessionId: string
   return theOnlyOneTookOverAt(liveEntriesOnMachine(listing, sessionId))
 }
 
-const REGISTRY_ON_A_MACHINE_IS_READ_AGAIN_AFTER_MS = 1000
+export const REGISTRY_ON_A_MACHINE_IS_READ_AGAIN_AFTER_MS = 1000
 
 export function whenMessagingSocketOnMachine(
   sessionId: string,

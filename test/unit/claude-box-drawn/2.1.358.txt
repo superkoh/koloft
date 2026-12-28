@@ -1,0 +1,449 @@
+##### writes
+────────────────────────────────────────────────────────────────────────────────
+ Create file
+ one-100.txt
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  1 hello
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to create one-100.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file
+      commands) for this session (shift+tab)
+   3. No
+
+ tab to amend · esc to cancel
+##### wo
+────────────────────────────────────────────────────────────────────────────────
+ Create file
+ ../outside/new  101.txt
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  1 x
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to create new  101.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file
+      commands) for this session; Yes, and always allow access to /srv/outside for this session (shift+tab)
+   3. No
+
+ tab to amend · esc to cancel
+##### longpath
+────────────────────────────────────────────────────────────────────────────────
+ Create file
+ │ [+649 chars] …gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+ │ gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+ │ gggggggggggggggg/x.txt
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  1 x
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to create x.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file
+      commands) for this session (shift+tab)
+   3. No
+
+ tab to amend · esc to cancel
+##### editnew
+────────────────────────────────────────────────────────────────────────────────
+ Edit file
+ new-103.txt
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ 1 +b
+   \ No newline at end of file
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to make this edit to new-103.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file
+      commands) for this session (shift+tab)
+   3. No
+
+ tab to amend · esc to cancel
+##### editrel
+────────────────────────────────────────────────────────────────────────────────
+ Edit file
+ there.txt
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ 1 -hi
+ 1 +ho
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to make this edit to there.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file
+      commands) for this session (shift+tab)
+   3. No
+
+ tab to amend · esc to cancel
+##### fetches
+────────────────────────────────────────────────────────────────────────────────
+ Fetch                                                                   1 of 2
+ Claude wants to fetch content from example.org
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ url: https://example.org/b105
+ prompt: x
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to allow Claude to fetch this content?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for example.org
+   3. No, and tell Claude what to do differently
+
+ enter to confirm · esc to cancel
+##### q0
+────────────────────────────────────────────────────────────────────────────────
+  Ask · Colour
+
+  │ Which  one
+  │ of these 106?
+  ❯ 1. Red
+       d
+    2. Green
+       d
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel
+##### q3
+────────────────────────────────────────────────────────────────────────────────
+  Ask  Colour   Colour   Submit
+
+  First 107?
+  ❯ 1. Red
+       d
+    2. Green
+       d
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+##### qmulti
+────────────────────────────────────────────────────────────────────────────────
+  Ask · H
+
+  Which ones?
+  ❯ 1. [ ] Alpha
+           d
+    2. [ ] Beta
+           d
+    3. [ ] Gamma
+           d
+    4. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel
+##### search
+────────────────────────────────────────────────────────────────────────────────
+ Tool use
+ │ Claude wants to search the web for: query 109
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Web Search("query 109")
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ This tool: Web Search
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for this tool in this project
+   3. No
+
+ tab to amend · esc to cancel
+##### over-cut
+ 73 +line 72
+ 74 +line 73
+ 75 +line 74
+ 76 +line 75
+ 77 +line 76
+ 78 +line 77
+ 79 +line 78
+ 80 +line 79
+ 81 +line 80
+ 82 +line 81
+ 83 +line 82
+ 84 +line 83
+ 85 +line 84
+ 86 +line 85
+ 87 +line 86
+ 88 +line 87
+ 89 +line 88
+ 90 +line 89
+    \ No newline at end of file
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to make this edit to there.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and
+      common file commands) for this session (shift+tab)
+   3. No
+ ↑ 67 more lines
+ tab to amend · esc to cancel
+##### over
+──────────────────────────────────────────────────────────────────────
+ Overwrite file
+ sub/deep/there.txt
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  1 -hi
+  1 +x
+    \ No newline at end of file
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to overwrite there.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and
+      common file commands) for this session (shift+tab)
+   3. No
+
+ tab to amend · esc to cancel
+##### twoedits
+──────────────────────────────────────────────────────────────────────
+ Edit file
+ two.txt
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ 1 -a
+ 1 +aa1
+ 2  b
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to make this edit to two.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and
+      common file commands) for this session (shift+tab)
+   3. No
+
+ tab to amend · esc to cancel
+##### fetchlong
+ │ this page. Tell me "all" about
+ │ this page. Tell me "all" about
+ │ this page. Tell me "all" about
+ │ this page. Tell me "all" about
+ │ this page. Tell me "all" about
+ │ this page. Tell me "all" about
+ │ this page. Tell me "all" about
+ │ this page. Tell me "all" about
+ │ this page. Tell me "all" about
+ │ this page. Tell me "all" about
+ │ this page. Tell me "all" about
+ │ this page. Tell me "all" about
+ │ this page. Tell me "all" about
+ │ this page. Tell me "all" about
+ │ this page. Tell me "all" about
+ │ this page. Tell me "all" about
+ │ this page. Tell me "all" about
+ │ this page. Tell me "all" about
+ │ this page. Tell me "all" about
+ │ this page.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to allow Claude to fetch this content?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for example.com
+   3. No, and tell Claude what to do differently
+ ↑ 7 more lines
+ enter to confirm · esc to cancel
+##### nbdraw
+──────────────────────────────────────────────────────────────────────
+ Edit notebook
+ /srv/w
+ s/nb.ipynb
+ Replace cell contents for cell c1
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  1 -1
+  1 +2
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to make this edit to nb.ipynb?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and
+      common file commands) for this session (shift+tab)
+   3. No
+
+ tab to amend · esc to cancel
+##### qyes
+──────────────────────────────────────────────────────────────────────
+  Ask · H
+
+  Should I go on with **it**?
+  ❯ 1. Yes
+       d
+    2. No
+       d
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel
+##### qmark
+──────────────────────────────────────────────────────────────────────
+  Ask · H
+
+  │ Use **bold** `code` & <b>x</b>?
+  │ Second line  with  gaps 🚀
+  ❯ 1. Yes (Recommended)
+       d
+    2. No · never
+       d
+    3. `x`
+       d
+    4. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel
+##### qlong
+  │ word word word word word word word word word word word word word
+  │ word word word word word word word word word word word word
+  │ word word word word word word word word word word word word word
+  │ word word word word word word word word word word word word
+  │ word word word word word word word word word word word word word
+  │ word word word word word word word word word word word word
+  │ word word word word word word word word word word word word word
+  │ word word word word word word word word word word word word
+  │ word word word word word word word word word word word word word
+  │ word word word word word word word word word word word word
+  │ word word word word word word word word word word word word word
+  │ word word word word word word word word word word word word
+  │ word word word word word word word word word word word word word
+  │ word word word word word word word word word word word word
+  │ word word word word word word word word word word word word word
+  │ word word word word word word word word word word word word
+  │ word word word word word word word word word word word word word
+  │ word word word word word word word word word word word word
+  │ word word word word word word word word word word word word word
+  │ word word word word word word word word word word word word
+  │ word end?
+  ❯ 1. A1
+       d
+    2. B1
+       d
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel
+##### helperwrite
+──────────────────────────────────────────────────────────────────────
+ Create file · from the general-purpose agent
+ one-108.txt
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  1 hello
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to create one-108.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and
+      common file commands) for this session (shift+tab)
+   3. No
+
+ tab to amend · ctrl+x ctrl+k twice to stop backgrou… · esc to cancel
+##### helperscript
+ Bash command · from the general-purpose agent
+ Build the thing
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ set -e; echo start-h-100
+ │ printf "line 0 of the long script\n" >> out-h-100.txt
+ │ printf "line 1 of the long script\n" >> out-h-100.txt
+ │ printf "line 2 of the long script\n" >> out-h-100.txt
+ │ printf "line 3 of the long script\n" >> out-h-100.txt
+ │ printf "line 4 of the long script\n" >> out-h-100.txt
+ │ printf "line 5 of the long script\n" >> out-h-100.txt
+ │ printf "line 6 of the long script\n" >> out-h-100.txt
+ │ printf "line 7 of the long script\n" >> out-h-100.txt
+ │ printf "line 8 of the long script\n" >> out-h-100.txt
+ │ printf "line 9 of the long script\n" >> out-h-100.txt
+ │ printf "line 10 of the long script\n" >> out-h-100.txt
+ │ printf "line 11 of the long script\n" >> out-h-100.txt
+ │ printf "line 12 of the long script\n" >> out-h-100.txt
+ │ printf "line 13 of the long script\n" >> out-h-100.txt
+ │ printf "line 14 of the long script\n" >> out-h-100.txt
+ │ printf "line 15 of the long script\n" >> out-h-100.txt
+ │ printf "line 16 of the long script\n" >> out-h-100.txt
+ │ printf "line 17 of the long script\n" >> out-h-100.txt
+ │ printf "line 18 of the long script\n" >> out-h-100.txt
+ │ printf "line 19 of the long script\n" >> out-h-100.txt
+ │ printf "line 20 of the long script\n" >> out-h-100.txt
+ │ printf "line 21 of the long script\n" >> out-h-100.txt
+ │ printf "line 22 of the long script\n" >> out-h-100.txt
+ │ printf "line 23 of the long script\n" >> out-h-100.txt
+ │ printf "line 24 of the long script\n" >> out-h-100.txt
+ │ printf "line 25 of the long script\n" >> out-h-100.txt
+ │ printf "line 26 of the long script\n" >> out-h-100.txt
+ │ printf "line 27 of the long script\n" >> out-h-100.txt
+ │ printf "line 28 of the long script\n" >> out-h-100.txt
+ │ printf "line 29 of the long script\n" >> out-h-100.txt
+ │ touch end-h-100
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for: set *
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+ ↑ 1 more line
+ tab to amend · ctrl+x ctrl+k twice to stop background agents · esc to cancel
+##### nested
+──────────────────────────────────────────────────────────────────────────────────────────
+ Tool use
+ shop — Annotated Title Tool: (MCP)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ item: { name: "chair 100", tags: ["a b", "c"] }
+ ok: true
+ none: null
+ text:
+   │ say "hi"
+   │ and \ back
+ list: [1, 2]
+ empty: ""
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ About the shop — Annotated Title Tool:
+ │ t
+
+ │ This tool: shop — Annotated Title
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for this tool in this project
+   3. No
+
+ tab to amend · esc to cancel
+##### plan
+  ⎿  /plan to preview
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Ready to code?
+   Here is Claude's plan:
+
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   The plan 100
+
+   1. Do this
+   2. Do that
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ──────────────────────────────────────────────────────────────────
+   Would you like to proceed?
+
+   ❯ 1. Yes, and use auto mode
+     2. Yes, manually approve edits
+     3. Tell Claude what to change
+        shift+tab to approve with this feedback
+
+   ctrl+g to edit in Vim · …0-planonly-lucky-sky.md · esc to cancel

@@ -1,7 +1,9 @@
 import path from 'path'
 import { codexEnvironment } from './codexTransport'
-import type { CliSpec } from '../../../main/cliRuntime'
-import type { TestedVersions, VersionsNow } from '../../../main/testedVersions'
+import { codexConfigFile, withoutTrust } from './codexTrust'
+import { endsWell, type CliSpec } from '../../../main/cliRuntime'
+import type { ListOfTestedVersions, VersionsNow } from '../../../main/testedVersions'
+import { textOrNull } from '../../../main/mcpServers'
 import { OwnCopy } from '@agents/kit/main/ownCopy'
 import { agent } from '../agent'
 import {
@@ -24,8 +26,6 @@ const CODEX: Omit<CliSpec, 'testedLine'> = {
 // CODEX§22
 const OPENAI_SIGNS_AS_TEAM = '2DC432GLL2'
 
-export type ListOfTestedVersions = Pick<TestedVersions, 'of'>
-
 // CODEX§7
 export const codexVersionsNow = (list: ListOfTestedVersions): VersionsNow =>
   list.of(agent.id, { tested: TESTED_CODEX_VERSION, minimum: MIN_CODEX_VERSION })
@@ -38,7 +38,9 @@ export const codexOwnCopy = (userData: string, list: ListOfTestedVersions): OwnC
     minVersion: MIN_CODEX_VERSION,
     howToUpdate: 'Run "codex update"',
     // CODEX§22
-    argsThatOnlyReadTheSettings: ['features', 'list'],
+    canReadTheSettings: (binary, env) => endsWell(binary, ['features', 'list'], env),
+    settingsACopyMayStopAt: async (env) =>
+      withoutTrust((await textOrNull(codexConfigFile(env))) ?? ''),
     versionsNow: () => codexVersionsNow(list),
     makersTeam: OPENAI_SIGNS_AS_TEAM,
     userData,

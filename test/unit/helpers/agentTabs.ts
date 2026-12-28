@@ -18,6 +18,8 @@ import {
 import { AgySessions, type AgySessionDeps } from '../../../src/agents/agy/main/agySessions'
 import { ClaudeBackend, type ClaudeBackendDeps } from '../../../src/agents/claude/main/backend'
 import type { MachineAccount } from '../../../src/agents/claude/main/claudeLaunch'
+import type { ClaudeProgram } from '../../../src/agents/claude/main/claudeProgram'
+import { claudeProgramWithNoVersionList } from './claudeProgramWithNoVersionList'
 import { CodexSessions, type CodexSessionDeps } from '../../../src/agents/codex/main/codexSessions'
 import { SessionRuntime } from '../../../src/core/agent/sessionRuntime'
 import { BackgroundFile } from '../../../src/main/backgroundFile'
@@ -166,6 +168,7 @@ export interface TabStarted {
   shell?: string
   cwd: string
   setupCommand?: string
+  processEnv?: NodeJS.ProcessEnv
   extraEnv?: Record<string, string | undefined>
   envSetForThisTab?: Record<string, string>
 }
@@ -173,12 +176,13 @@ export interface TabStarted {
 interface PtyCreateArgs {
   id?: string
   launchCommand?: string | ((id: string) => string)
-  koloftShim: false | { hookSettings(tabId: string): string | undefined }
+  koloftShim: boolean | { hookSettings(tabId: string): string | undefined }
   executable?: string
   argv?: string[]
   shell?: string
   cwd: string
   setupCommand?: string
+  processEnv?: NodeJS.ProcessEnv
   extraEnv?: Record<string, string | undefined>
   envSetForThisTab?: Record<string, string>
 }
@@ -193,7 +197,7 @@ export function recordingPty(tabId: string): { started: TabStarted[]; pty: unkno
         const id = args.id ?? tabId
         const typedLine =
           typeof args.launchCommand === 'function' ? args.launchCommand(id) : args.launchCommand
-        if (args.koloftShim) args.koloftShim.hookSettings(id)
+        if (typeof args.koloftShim === 'object') args.koloftShim.hookSettings(id)
         started.push({
           id,
           typedLine,
@@ -202,6 +206,7 @@ export function recordingPty(tabId: string): { started: TabStarted[]; pty: unkno
           shell: args.shell,
           cwd: args.cwd,
           setupCommand: args.setupCommand,
+          processEnv: args.processEnv,
           extraEnv: args.extraEnv,
           envSetForThisTab: args.envSetForThisTab
         })
@@ -214,6 +219,7 @@ export function recordingPty(tabId: string): { started: TabStarted[]; pty: unkno
       write: () => {},
       type: async () => true,
       wakeReady: () => {},
+      noteAgentFacts: () => {},
       clearResumeIntent: () => {}
     }
   }
@@ -234,7 +240,8 @@ export interface MachineSetup {
     tabId: string,
     machineDir: string,
     allowKoloft: boolean,
-    playwrightServers: string[]
+    playwrightServers: string[],
+    mayMoveFiles: boolean
   ) => Record<string, unknown>
 }
 
@@ -262,6 +269,7 @@ export function machineIn(world: World, name: string, m: MachineSetup): SshHost 
 
 export interface ClaudeSetup {
   machine: MachineSetup
+  program?: ClaudeProgram
   withPlugin?: boolean
   remoteTab?: RemoteTab
   workspaceOfEverySession?: string
@@ -281,6 +289,7 @@ export interface ClaudeSetup {
 }
 
 export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): ClaudeBackend {
+  const program = c.program ?? claudeProgramWithNoVersionList(world.userData)
   return new ClaudeBackend({
     pty,
     tracker: c.realTracker ?? {
@@ -294,13 +303,16 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
       infoOf: () => undefined,
       remoteOf: () => c.remoteTab,
       theNextStopEndsATurnReadAsHistory: () => {},
+      itsStartIsFromBeforeThisRun: () => {},
       ...c.tracker
     },
     hosts: new Hosts(
       localHost(new GithubRepos(), { moreSkillFoldersEveryAccountReads: () => [] }),
       (machine) => machineIn(world, machine, c.machine)
     ),
+    program,
     launchHere: {
+      claudeIn: (folder: string) => program.forATabIn(folder),
       writeConductorMarker: (tabId: string, role: string) =>
         writeConductorMarker(world.regDir, tabId, role),
       handOverOwnerWords: (tabId: string, words: string) =>
@@ -341,6 +353,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
       newInTheMirrorSince: () => 0,
       sizeInTheMirrorBeforeThisRun: () => 0,
       mirrorPulledThisRun: () => true,
+      hooksPulledFromNowOn: async () => true,
       ...c.machines
     },
     resumeProbes: { recorded: () => false },
@@ -375,6 +388,7 @@ export interface WiredIntoTheApp {
 
 export interface AgySetup extends WiredIntoTheApp {
   machine: MachineSetup
+  testedVersions?: AgySessionDeps['testedVersions']
   pinnedMachines?: () => string[]
   agentTools?: boolean
   apiKey?: string
@@ -427,6 +441,8 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
     noAccountMessage: (backend) => NO_USABLE_ACCOUNT[backend],
     koloftPrompt: standInForKoloftsPrompt,
     hookRegDir: world.regDir,
+    userData: world.userData,
+    testedVersions: a.testedVersions ?? NO_VERSION_LIST,
     openShimRoot: path.join(world.home, 'agy-open'),
     scriptsDir: path.join(world.home, 'scripts'),
     ownersGemini: () => path.join(world.home, '.gemini'),
@@ -438,7 +454,8 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
     listedModels: async () => undefined,
     playwrightBin: tools,
     startToolShim,
-    browserEndpoint: () => '',
+    screenLines: async () => undefined,
+    browserEndpoint: async () => '',
     builtInStatusLine: () => a.builtInStatusLine,
     skipPermissions: () => false,
     assistOf: () => undefined,
@@ -454,11 +471,9 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
       alive: () => alive(),
       connected: () => true,
       nextPull: async () => undefined,
-      newInTheMirrorSince: () => 0,
       sizeInTheMirrorBeforeThisRun: () => 0,
       mirrorPulledThisRun: () => true,
-      setupLine: () => undefined,
-      hookSettings: () => undefined
+      setupLine: () => undefined
     }
   }
   sessions = new AgySessions(path.join(world.home, 'agy-sessions.json'), deps)
@@ -466,6 +481,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
 }
 
 export interface CodexSetup extends WiredIntoTheApp {
+  screenLines?: CodexSessionDeps['screenLines']
   run(machine: string, readable: string): MachineSaid
   ranOnTheMachine: string[]
   realMachine?: (name: string) => Machine
@@ -543,10 +559,10 @@ export function codexSessionsIn(world: World, pty: unknown, c: CodexSetup): Code
     homeOf: () => undefined,
     assistOf: () => undefined,
     replyLanguageScript: () => '/koloft/codex-reply-language.sh',
-    screenLines: async () => undefined,
+    screenLines: c.screenLines ?? (async () => undefined),
     ...THE_OWNER_AGREED_TO_EVERY_PROJECT,
     builtInStatusLine: () => c.builtInStatusLine ?? true,
-    browserEndpoint: () => c.browserEndpoint ?? '',
+    browserEndpoint: async () => c.browserEndpoint ?? '',
     openShimRoot: path.join(world.home, 'codex-open'),
     userData: world.userData,
     testedVersions: c.testedVersions ?? NO_VERSION_LIST,

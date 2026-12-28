@@ -5,13 +5,14 @@ import type { Turn } from './turns'
 export interface ReportedTask {
   id: string
   type: string
-  since?: number
 }
 
 // CC§14
 export interface AskPayload {
   tool_name?: string
   tool_input?: Record<string, unknown>
+  agent_id?: string
+  cwd?: string
 }
 
 export type SessionEvent =

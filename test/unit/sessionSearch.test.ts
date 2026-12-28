@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { SessionSearch } from '../../src/main/sessionSearch'
 import type { SearchCandidate } from '../../src/core/agent/search'
 import { claudeSearch } from '../../src/agents/claude/main/claudeUsage'
+import { codexSearch } from '../../src/agents/codex/main/codexUsage'
+import type { CodexSessions } from '../../src/agents/codex/main/codexSessions'
 import { storedSessionsSearch } from '../../src/agents/kit/main/storedUsage'
 import type { SearchSnippet, SessionRow, SessionSearchHits } from '@shared/types'
 
@@ -20,12 +22,17 @@ const row = (id: string, title: string, mtime: number): SessionRow => ({
 const snippet = (match: string): SearchSnippet => ({ before: '', match, after: '' })
 
 type Said = () => Promise<{ id: string; snippet: string }[]>
+type SearchMachines = CodexSessions['searchMachines']
 
 const LONGER_THAN_ONE_BATCH_OF_HITS_MS = 120
 
 function harness(
   candidates: SearchCandidate[],
-  overrides: { hidden?: (id: string) => boolean; said?: { codex?: Said; agy?: Said } } = {}
+  overrides: {
+    hidden?: (id: string) => boolean
+    said?: { codex?: Said; agy?: Said }
+    searchMachines?: SearchMachines
+  } = {}
 ) {
   const sent: SessionSearchHits[] = []
   const scans: {
@@ -35,11 +42,14 @@ function harness(
     stop: ReturnType<typeof vi.fn>
   }[] = []
   const rowsOf = (backendId: string) => candidates.filter((c) => c.row.backendId === backendId)
-  const stored = (backendId: 'codex' | 'agy') =>
-    storedSessionsSearch(() => ({
-      searchable: () => rowsOf(backendId),
-      searchSnippets: overrides.said?.[backendId] ?? (async () => [])
-    }))
+  const stored = (backendId: 'codex' | 'agy') => ({
+    searchable: () => rowsOf(backendId),
+    searchSnippets: overrides.said?.[backendId] ?? (async () => [])
+  })
+  const codex = {
+    ...stored('codex'),
+    searchMachines: overrides.searchMachines ?? (async () => {})
+  } as unknown as CodexSessions
   const agents = [
     {
       search: claudeSearch(
@@ -53,8 +63,8 @@ function harness(
         }
       )
     },
-    { search: stored('codex') },
-    { search: stored('agy') }
+    { search: codexSearch(() => codex) },
+    { search: storedSessionsSearch(() => stored('agy')) }
   ]
   const search = new SessionSearch({
     agents: () => agents,
@@ -66,6 +76,18 @@ function harness(
 }
 
 const ids = (sent: SessionSearchHits[]) => sent.flatMap((s) => s.hits.map((h) => h.row.id))
+const saysAMachineIsStillAnswering = (s: SessionSearchHits | undefined) =>
+  !!s?.onlyMachinesLeft && !s.done
+
+const onThisMac: SearchCandidate = {
+  row: row('a', 'A', 2),
+  workspacePath: '/repo',
+  file: '/t/a.jsonl'
+}
+const onTheMachine: SearchCandidate = {
+  row: { ...row('codex:box', 'Quiet', 1), backendId: 'codex' },
+  workspacePath: 'ssh://box/repo'
+}
 
 describe('SessionSearch', () => {
   it('lists a title match at once without reading its transcript, and reads the rest newest first', async () => {
@@ -177,6 +199,43 @@ describe('SessionSearch', () => {
     const batchOf = (id: string) => sent.findIndex((s) => s.hits.some((h) => h.row.id === id))
     expect(ids(sent)).toEqual(['a', 'codex:x', 'agy:y'])
     expect(batchOf('codex:x')).toBe(batchOf('agy:y'))
+  })
+
+  it('says only a machine is left once this Mac is searched, keeps the search open until that machine answers, and adds its late row', async () => {
+    let machineAnswers!: () => void
+    const { search, sent, scans } = harness([onThisMac, onTheMachine], {
+      searchMachines: (_keys, _term, _signal, found) =>
+        new Promise((resolve) => {
+          machineAnswers = () => {
+            found({ id: 'codex:box', snippet: 'a needle there' })
+            resolve()
+          }
+        })
+    })
+    search.start(1, 'needle')
+    scans[0].found('a', snippet('needle'))
+    await vi.waitFor(() => expect(ids(sent)).toEqual(['a']))
+    expect(saysAMachineIsStillAnswering(sent.at(-1))).toBe(false)
+    scans[0].finish()
+    await vi.waitFor(() => expect(saysAMachineIsStillAnswering(sent.at(-1))).toBe(true))
+    expect(ids(sent)).toEqual(['a'])
+
+    machineAnswers()
+    await vi.waitFor(() => expect(sent.at(-1)?.done).toBe(true))
+    expect(ids(sent)).toEqual(['a', 'codex:box'])
+  })
+
+  it('never says a machine is left when the machine answers at once', async () => {
+    const { search, sent, scans } = harness([onThisMac, onTheMachine], {
+      searchMachines: async (_keys, _term, _signal, found) =>
+        found({ id: 'codex:box', snippet: 'a needle there' })
+    })
+    search.start(1, 'needle')
+    scans[0].found('a', snippet('needle'))
+    scans[0].finish()
+    await vi.waitFor(() => expect(sent.at(-1)?.done).toBe(true))
+    expect(ids(sent).sort()).toEqual(['a', 'codex:box'])
+    expect(sent.filter(saysAMachineIsStillAnswering)).toEqual([])
   })
 
   it('a Codex search that fails still ends the search with the Claude hits', async () => {

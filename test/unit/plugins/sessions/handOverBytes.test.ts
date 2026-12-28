@@ -291,6 +291,8 @@ async function bench(scene: Scene): Promise<Bench> {
       closable: () => [],
       whatIsLeft: async () => [],
       closeSoon: () => {},
+      closeNow: async () => [],
+      answerReaches: async () => true,
       overseer: {
         is: (tab) => tab === BUTLER_TAB,
         peerName: () => butlerTarget?.key ?? '',
@@ -343,6 +345,7 @@ async function bench(scene: Scene): Promise<Bench> {
       undelivered: () => {},
       command: async () => '',
       screen: async () => ({ error: 'no screen' }),
+      waitingAsk: async () => undefined,
       rowNote: () => undefined,
       announceStarting: async () => [],
       announceStarted: async () => [],

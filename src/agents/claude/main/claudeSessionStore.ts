@@ -3,6 +3,7 @@ import path from 'path'
 import type { BackendSessionRow, DiscoveredFolder, SessionRow } from '@shared/types'
 import {
   aggregateSessions,
+  CONVERSATION_RECORD,
   extractJsonlMeta,
   extractJsonlTail,
   planRescan,
@@ -22,7 +23,7 @@ import type { SearchCandidate } from '@core/agent/search'
 import type { SessionPlace } from '@core/agent/usage'
 import { mapAtMost } from '@core/mapAtMost'
 import { BackgroundFile } from '../../../main/backgroundFile'
-import type { SessionTracker } from './sessionTracker'
+import { readFromTheEnd, type SessionTracker } from './sessionTracker'
 import {
   filterOwned,
   hasHistory,
@@ -40,8 +41,7 @@ import {
 const RELIST_A_PROJECTS_ROOT_THE_WATCHER_MAY_HAVE_MISSED_EVERY_MS = 2000
 const A_REMOVED_WORKTREE_SESSION_ENDS_WITHIN_MS = 10_000
 const JSONL_SCAN_CAP = 256 * 1024
-// CC§2
-const JSONL_TAIL_FIRST_READ_BYTES = 64 * 1024
+const WORKTREE_RECORD = /"type":"(worktree-state|relocated)"/
 const TRANSCRIPTS_OPEN_AT_ONCE = 16
 
 interface ListedTranscript {
@@ -154,32 +154,16 @@ async function readJsonlHeadMeta(
   }
 }
 
-async function readJsonlTailLines(file: string, untilWorktreeRecord: boolean): Promise<string[]> {
-  let fh: fs.promises.FileHandle
+async function readJsonlTailLines(file: string, untilItHolds: RegExp[]): Promise<string[]> {
   try {
-    fh = await fs.promises.open(file, 'r')
+    const read = await readFromTheEnd(file, (lines, wholeFile) =>
+      wholeFile || untilItHolds.every((record) => lines.some((l) => record.test(l)))
+        ? lines
+        : undefined
+    )
+    return read ?? []
   } catch {
     return []
-  }
-  try {
-    let start = (await fh.stat()).size
-    let tail = Buffer.alloc(0)
-    for (let chunk = JSONL_TAIL_FIRST_READ_BYTES; ; chunk *= 2) {
-      const from = Math.max(0, start - chunk)
-      const head = Buffer.alloc(start - from)
-      await fh.read(head, 0, head.length, from)
-      tail = Buffer.concat([head, tail])
-      start = from
-      const lines = tail.toString('utf8').split('\n')
-      const whole = start === 0 ? lines : lines.slice(1)
-      if (start === 0 || !untilWorktreeRecord) return whole
-      const holdsWorktreeRecord = whole.some(
-        (l) => l.includes('"type":"worktree-state"') || l.includes('"type":"relocated"')
-      )
-      if (holdsWorktreeRecord) return whole
-    }
-  } finally {
-    await fh.close()
   }
 }
 
@@ -188,6 +172,7 @@ export class ClaudeSessionStore implements SessionRowsSource {
   private wsBySession = new Map<string, string>()
   private bucketDirById = new Map<string, string>()
   private transcriptFileById = new Map<string, string>()
+  private startedByAnotherSession = new Map<string, boolean | undefined>()
   private state: RescanState = { bucketDirs: [], workspaceSlugs: [] }
   private launches = new Map<string, PendingLaunch>()
   private leavingTheirWorktree = new Map<string, { tabId: string; tabEnded: boolean }>()
@@ -238,13 +223,17 @@ export class ClaudeSessionStore implements SessionRowsSource {
     const { key } = this.scope(wsPath)
     if (key) for (const id of this.deps.remoteRunning?.(key.host) ?? []) running.add(id)
     return (this.allRowsCache.get(wsPath) ?? [])
-      .filter((r) => !this.isMember(r.id) && !running.has(r.id))
+      .filter(
+        (r) => !this.isMember(r.id) && !running.has(r.id) && !this.startedByAnotherSession.get(r.id)
+      )
       .sort((a, b) => b.mtime - a.mtime)
   }
 
   searchableRows(): SearchCandidate[] {
     return [...this.allRowsCache].flatMap(([workspacePath, rows]) =>
-      rows.map((row) => ({ row, workspacePath, file: this.transcriptFileById.get(row.id) }))
+      rows
+        .filter((r) => !this.startedByAnotherSession.get(r.id) || r.running || this.isMember(r.id))
+        .map((row) => ({ row, workspacePath, file: this.transcriptFileById.get(row.id) }))
     )
   }
 
@@ -459,6 +448,7 @@ export class ClaudeSessionStore implements SessionRowsSource {
     const bucketDirs: string[] = []
     const workspaceSlugs: string[] = []
     const wantedBucketDirs = new Set<string>()
+    const startedByAnotherSession = new Map<string, boolean | undefined>()
     const listed = new Set<string>()
     const owned = new Set(this.deps.kept.list())
 
@@ -481,7 +471,9 @@ export class ClaudeSessionStore implements SessionRowsSource {
       const disk = await this.readBuckets(root, scanPath, buckets, dirBySlug, !key)
       const { bindings, running: wsRunningIds, hidden: hiddenByKoloft } = now()
       const hidden = (id: string): boolean =>
-        this.leavingTheirWorktree.has(id) || hiddenByKoloft(id)
+        this.leavingTheirWorktree.has(id) ||
+        (startedByAnotherSession.get(id) && !owned.has(id) && !wsRunningIds.has(id)) ||
+        hiddenByKoloft(id)
       const sessionIdByTab = new Map([...bindings].map(([sid, tab]) => [tab, sid]))
       for (const l of launches) l.sessionId = sessionIdByTab.get(l.tabId)
       const allRows = aggregateSessions(buckets, {
@@ -495,6 +487,8 @@ export class ClaudeSessionStore implements SessionRowsSource {
                 bucketMtimeById.set(f.id, f.mtime)
                 bucketDirById.set(f.id, dir)
                 transcriptFileById.set(f.id, path.join(root, slug, f.id + '.jsonl'))
+                const meta = disk.meta.get(path.join(slug, f.id))
+                startedByAnotherSession.set(f.id, meta?.startedByAnotherSession)
               }
             }
           }
@@ -553,6 +547,7 @@ export class ClaudeSessionStore implements SessionRowsSource {
 
       this.bucketDirById = bucketDirById
       this.transcriptFileById = transcriptFileById
+      this.startedByAnotherSession = startedByAnotherSession
     }
 
     const shown = (): void => {
@@ -816,12 +811,12 @@ export class ClaudeSessionStore implements SessionRowsSource {
     return meta
   }
 
-  private async scanTail(file: string, untilWorktreeRecord: boolean): Promise<JsonlTail> {
+  private async scanTail(file: string, untilItHolds: RegExp[]): Promise<JsonlTail> {
     const st = this.statByFile.get(file)
     const head = this.headScans.get(file)
     const prev = head?.tail
     if (prev && st && sameStamp(prev, st)) return prev.tail
-    const tail = extractJsonlTail(await readJsonlTailLines(file, untilWorktreeRecord))
+    const tail = extractJsonlTail(await readJsonlTailLines(file, untilItHolds))
     if (head && st) {
       head.tail = { ...st, tail }
       this.headScansChanged = true
@@ -851,9 +846,15 @@ export class ClaudeSessionStore implements SessionRowsSource {
   ): Promise<SessionMeta> {
     const file = path.join(root, slug, id + '.jsonl')
     const partial: Partial<SessionMeta> = { ...(await this.scanHead(file)) }
+    const { worktreeState, startedByAnotherSession } = partial
+    const wanted: RegExp[] = []
+    if (worktreeState) wanted.push(WORKTREE_RECORD)
+    if (startedByAnotherSession) wanted.push(CONVERSATION_RECORD)
+    const tail = wanted.length ? await this.scanTail(file, wanted) : undefined
+    // CC§2
+    if (tail && !tail.lastWrittenUnderAnotherSession) partial.startedByAnotherSession = undefined
     // CC§4
-    if (partial.worktreeState) {
-      const tail = await this.scanTail(file, true)
+    if (tail && worktreeState) {
       if (tail.worktreeState === null) {
         partial.worktreeState = undefined
         partial.cwd = tail.relocatedCwd
@@ -868,7 +869,7 @@ export class ClaudeSessionStore implements SessionRowsSource {
     if (sidecar) partial.customTitle = sidecar
     // CC§9
     else if (partial.customTitle && this.headScans.get(file)?.final) {
-      const renamed = (await this.scanTail(file, false)).customTitle
+      const renamed = (await this.scanTail(file, [])).customTitle
       if (renamed) partial.customTitle = renamed
     }
     let timestamp = partial.timestamp

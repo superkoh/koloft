@@ -3,6 +3,7 @@ import path from 'path'
 import { execFile, spawn } from 'child_process'
 import {
   minorLineOf,
+  NoCli,
   ownCopyFolderName,
   resolveCliRuntime,
   standInOf,
@@ -58,14 +59,30 @@ export async function runtimeToStartOn(
   if (!isNewer(minVersion, runtime.version)) return runtime
   const stillOld = `Koloft needs ${product} ${minVersion} or newer, and this Mac has ${runtime.version}. ${howToUpdate}, then try again.`
   if (updating) say(stillOld)
-  throw new Error(stillOld)
+  throw new NoCli('too-old', stillOld)
 }
+
+export interface ToldOnce {
+  words: string
+  markOnceTold: string
+}
+
+export const thatTheirsIsNewer = (
+  product: string,
+  ours: string,
+  theirs: string,
+  folderOfOurs: string
+): ToldOnce => ({
+  words: `Koloft runs ${product} ${ours}, the version it is tested with. Your own is ${theirs}, so models and features that are new in it may be missing here.`,
+  markOnceTold: path.join(folderOfOurs, 'told-theirs-is-newer')
+})
 
 export interface OwnCopyFacts {
   spec: Omit<CliSpec, 'testedLine'>
   minVersion: string
   howToUpdate: string
-  argsThatOnlyReadTheSettings: string[]
+  canReadTheSettings(binary: string, env: NodeJS.ProcessEnv): Promise<boolean>
+  settingsACopyMayStopAt(env: NodeJS.ProcessEnv): Promise<string | null>
   versionsNow(): VersionsNow
   makersTeam: string
   userData: string
@@ -188,14 +205,21 @@ export class OwnCopy implements AgentCli {
   async find(options: { env?: NodeJS.ProcessEnv; shell?: string } = {}): Promise<CliRuntime> {
     const { wanted } = this
     const spec = { ...this.facts.spec, testedLine: minorLineOf(wanted) }
+    let settings: string | null | undefined
     const ownCopiesBestFirst = (await this.versionsReadyBestFirst()).map((version) => ({
       binary: this.program(version),
       theirsGoesFirst: (theirs: string) => this.goesBeforeOurCopy(theirs, version),
-      argsThatOnlyReadTheSettings: this.facts.argsThatOnlyReadTheSettings
+      canReadTheSettings: async (binary: string, env: NodeJS.ProcessEnv) => {
+        settings = await this.facts.settingsACopyMayStopAt(env)
+        return this.facts.canReadTheSettings(binary, env)
+      }
     }))
     const runtime = await resolveCliRuntime(spec, { ...options, ownCopiesBestFirst })
     if (runtime.isKoloftsCopy) void this.noteUsed(runtime.version)
-    return runtime
+    if (settings === undefined) return runtime
+    const settingsAreStillTheSame = async (): Promise<boolean> =>
+      (await this.facts.settingsACopyMayStopAt(runtime.env)) === settings
+    return { ...runtime, settingsAreStillTheSame }
   }
 
   private goesBeforeOurCopy(theirs: string, ours: string): boolean {
@@ -209,7 +233,7 @@ export class OwnCopy implements AgentCli {
     return path.join(this.facts.userData, ownCopyFolderName(this.facts.spec.command))
   }
 
-  private folderOf(version: string): string {
+  folderOf(version: string): string {
     return path.join(this.folder, version)
   }
 

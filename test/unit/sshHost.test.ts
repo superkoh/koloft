@@ -13,7 +13,10 @@ import { GithubRepos } from '../../src/main/githubRepos'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
 import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
 import type { BytesResult } from '../../src/main/remote/ssh'
+import { dirProbeOn, planResume } from '../../src/main/resumePlan'
+import type { ResumePlan } from '../../src/shared/types'
 import { shellOnThisMacAsTheMachine } from './helpers/agentTabs'
+import { SHARED_CONNECTION_IS_FULL } from './helpers/anotherMachine'
 import { agentsWithTheirCatalogs } from './helpers/agentCatalogs'
 import { barePath } from '../../src/shared/remoteKey'
 import { removeTree } from '../../src/plugins/sessions/main/sessionClose'
@@ -818,6 +821,38 @@ describe('a remote Workbench while the ssh link is down', () => {
     linkDown = true
 
     await expect(host.dirExistsOrThrow(keyed(repo))).rejects.toThrow('Operation timed out')
+  })
+
+  it('opening an ended session on a machine that wants a password, or whose key this Mac has not met, says to sign in first; one that is out of reach says so, one somebody is signed in to whose shared connection is full is not said to want a sign-in, and one that answers opens it', async () => {
+    const planOn = (host: SshHost): Promise<ResumePlan> =>
+      planResume(
+        {
+          id: 's1',
+          title: 'ended',
+          worktree: 'main',
+          cwd: keyed(repo),
+          running: false,
+          invalidCwd: false,
+          mtime: 1
+        },
+        {
+          dirExists: dirProbeOn(host),
+          halfMade: async () => false,
+          occupantOf: () => null,
+          branchExists: async () => true,
+          headAt: async () => null
+        }
+      )
+    const signInFirst = { action: 'unavailable', reason: 'sign-in-first' }
+    const wantsAPassword = sshFails(255, 'puser@devbox: Permission denied (publickey,password).')
+    const neverMet = sshFails(255, 'Host key verification failed.')
+    expect(await planOn(machine(wantsAPassword))).toEqual(signInFirst)
+    expect(await planOn(machine(neverMet))).toEqual(signInFirst)
+    const noAnswer = { action: 'unavailable', reason: 'unreachable' }
+    expect(await planOn(machine(unreachable))).toEqual(noAnswer)
+    const { code, stderr } = SHARED_CONNECTION_IS_FULL
+    expect(await planOn(machine(sshFails(code, stderr)))).toEqual(noAnswer)
+    expect(await planOn(machine())).toEqual({ action: 'direct', cwd: keyed(repo) })
   })
 
   it('refuses a session start with ssh’s reason when the machine is out of reach, but not when it only needs someone to sign in, which the session tab is for, nor when ssh is merely slow', async () => {

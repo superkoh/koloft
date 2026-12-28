@@ -19,7 +19,7 @@ import {
 } from './helpers/gitShim'
 import { MACHINE, machineHost, machineIo, machineThatAnswers } from './helpers/anotherMachine'
 import { filesIn, leaveHalfMade, NO_GIT_FILE_BUT_STILL_LISTED } from './helpers/halfMadeWorktree'
-import { reopenLeftWorktree, type TreeIo } from '../../src/main/sessionWorktrees'
+import { isGone, reopenLeftWorktree, type TreeIo } from '../../src/main/sessionWorktrees'
 import { barePath, formatRemoteKey } from '../../src/shared/remoteKey'
 
 const storeKey = sessionKeyOn(SESSION_BACKENDS[0], 'Test')
@@ -482,8 +482,54 @@ it('an agent that found the folder missing just before another agent finished re
   ])
 })
 
+it.each(SIDES)(
+  'a folder $where is gone only when nothing can hide it: not while it is there, nor while a folder above it cannot be searched, there or not',
+  async ({ at, machine }) => {
+    const above = path.join(repo, '.claude', 'worktrees')
+    const tree = path.join(above, "it's one")
+    const gone = (): Promise<boolean> => isGone(at(tree), machine)
+    const goneWhileNobodyMaySearch = async (folder: string): Promise<boolean> => {
+      fs.chmodSync(folder, 0o000)
+      try {
+        return await gone()
+      } finally {
+        fs.chmodSync(folder, 0o755)
+      }
+    }
+    fs.mkdirSync(tree, { recursive: true })
+    expect(await gone()).toBe(false)
+    expect(await goneWhileNobodyMaySearch(tree)).toBe(false)
+    expect(await goneWhileNobodyMaySearch(above)).toBe(false)
+    expect(await goneWhileNobodyMaySearch(path.dirname(above))).toBe(false)
+    fs.rmdirSync(tree)
+    expect(await goneWhileNobodyMaySearch(above)).toBe(false)
+    expect(await gone()).toBe(true)
+    fs.rmSync(path.dirname(above), { recursive: true })
+    expect(await gone()).toBe(true)
+  }
+)
+
+it.each([{ code: 255 }, { code: null }])(
+  'a machine that cannot be asked (ssh exit code $code) never says a folder is gone: asking it fails',
+  async ({ code }) => {
+    const unreachable = {
+      sh: async () => ({ code, stdout: Buffer.from(''), stderr: 'ssh: connect refused' })
+    }
+    await expect(isGone(formatRemoteKey(MACHINE, repo), unreachable)).rejects.toThrow(
+      'connect refused'
+    )
+  }
+)
+
+const linkToRepo = (): string => path.join(directory, 'link to repo')
+const THROUGH_A_LINK = {
+  ...SIDES[1],
+  where: 'on another machine over ssh, reached through a link',
+  at: (p: string) => SIDES[1].at(p.replace(repo, linkToRepo()))
+}
+
 // CC§3 PLATFORM§30
-describe.each(SIDES)(
+describe.each([...SIDES, THROUGH_A_LINK])(
   'reopening the worktree left whose folder is gone, in a workspace $where',
   (side) => {
     let tree: string
@@ -515,6 +561,7 @@ describe.each(SIDES)(
       )
 
     beforeEach(() => {
+      fs.symlinkSync(repo, linkToRepo())
       tree = path.join(repo, '.claude', 'worktrees', 'left')
       git('worktree', 'add', '-b', 'worktree-left', tree)
     })

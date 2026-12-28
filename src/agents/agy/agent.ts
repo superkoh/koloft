@@ -79,7 +79,8 @@ export const agent = {
   // AGY§21
   smallJobModels: {
     smallAndQuick: { model: 'gemini-4-hydrogen', effort: 'low' },
-    picksFromAList: { model: 'gemini-4-hydrogen', effort: 'low' }
+    picksFromAList: { model: 'gemini-4-hydrogen', effort: 'low' },
+    ranksForTheOwner: { model: 'gemini-4-hydrogen', effort: 'low' }
   },
   ownSettings: {},
   slotFills: SLOT_FILLS,
@@ -107,8 +108,6 @@ export const agent = {
     sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool: false,
     // AGY§16
     mightNotTakeAMessageWhileItsTurnRuns: true,
-    // AGY§15 AGY§16
-    aMessageSentDuringATurnWaitsForATurnOfItsOwn: true,
     // AGY§25
     commandsItRunsCanHaveATerminalOfTheirOwn: true,
     // AGY§25
@@ -128,9 +127,10 @@ export const agent = {
     // AGY§21
     listsTheModelsAnAccountCanRun: true,
     // AGY§14
-    aMouseClickCanAnswerItsDialog: false,
+    aMouseClickCanAnswerItsDialog: true,
     // AGY§29
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false,
+    itsTabOnAnotherMachineOpensOnlyOnceItsSettingsThereAreRead: true,
     // AGY§21
     aOneShotRunSometimesAnswersLate: false,
     // AGY§30

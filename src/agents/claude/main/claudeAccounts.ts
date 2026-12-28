@@ -9,6 +9,7 @@ import {
   type SignInProgress
 } from '@shared/types'
 import { ACCOUNT_KINDS_OF, noAccountLine } from '@shared/accountUsage'
+import { shq } from '@shared/shellQuote'
 import { stripTerminalCodes } from '@core/terminalCodes'
 import {
   NO_SUCH_ACTION,
@@ -109,12 +110,12 @@ export interface ClaudeAccountDeps {
   claudeBackend: {
     picked(tabId: string, skipFlag: boolean): void
     forgetAvailability(): void
-    availability(): Promise<{ available: boolean }>
+    isInstalled(): Promise<boolean>
+    envForAOneShot(): Promise<Record<string, string>>
   }
   loginEnvReady(): Promise<void>
   cronTestMs(name: string, dflt: number): number
   setupLine(): string | undefined
-  PLAIN_KOLOFT_SHIM: Parameters<PtyManager['create']>[0]['koloftShim']
   installThen(
     backend: 'claude',
     installCommand: string,
@@ -145,7 +146,6 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     loginEnvReady,
     cronTestMs,
     setupLine,
-    PLAIN_KOLOFT_SHIM,
     installThen,
     installStarted,
     installTabOf,
@@ -408,9 +408,13 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     name: string,
     installFirst: boolean,
     again: boolean,
-    cancelsSeen: number
+    cancelsSeen: number,
+    envOfItsProgram: Record<string, string>
   ): string {
     const setupCommand = setupLine()
+    const envSet = Object.entries(envOfItsProgram)
+      .map(([name, value]) => `${name}=${shq(value)} `)
+      .join('')
     const launchCommand = installFirst
       ? `${MARK_LAUNCHED}; ${installThen(
           'claude',
@@ -418,10 +422,10 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
           (claude) => `${MARK_OUTPUT_START}; exec ${claude} setup-token`,
           process.env.KOLOFT_TEST_TOOL_INSTALLER
         )}`
-      : `${MARK_OUTPUT_START}; claude setup-token; ${MARK_OUTPUT_END}`
+      : `${MARK_OUTPUT_START}; ${envSet}claude setup-token; ${MARK_OUTPUT_END}`
     const handle = ptyMgr.create({
       kind: 'shell',
-      koloftShim: PLAIN_KOLOFT_SHIM,
+      koloftShim: true,
       cwd: os.homedir(),
       // CC§7
       cols: LOGIN_PTY_COLS_WIDER_THAN_TOKEN,
@@ -480,7 +484,8 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
     if (v !== 'ok') return v
     const cancelsSeen = cancelsOf(name)
     claudeBackend.forgetAvailability()
-    const installFirst = !(await claudeBackend.availability()).available
+    const installFirst = !(await claudeBackend.isInstalled())
+    const envOfItsProgram = installFirst ? {} : await claudeBackend.envForAOneShot()
     if (cancelledSince(name, cancelsSeen)) return 'ok'
     const installing = installFirst ? installTabOf('claude') : null
     if (installing) return installing
@@ -495,7 +500,7 @@ export function claudeAccountsOf(deps: ClaudeAccountDeps) {
       return 'ok'
     }
     for (const id of loginWatchers.keys()) cancelGuidedLogin(id)
-    startGuidedLogin(name, installFirst, reauth === true, cancelsSeen)
+    startGuidedLogin(name, installFirst, reauth === true, cancelsSeen, envOfItsProgram)
     return 'ok'
   }
 

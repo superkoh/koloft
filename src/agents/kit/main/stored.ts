@@ -59,8 +59,10 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
       if (!sessions.findRow(key)) {
         const host = hostOfKey(key)
         if (!host) await sessions.refreshHistory()
-        else if (!(await sessions.relistMachine(host)))
-          return { action: 'unavailable', reason: 'unreachable' }
+        else {
+          const listed = await sessions.relistMachine(host)
+          if (listed !== true) return { action: 'unavailable', reason: listed }
+        }
       }
       const row = sessions.findRow(key)
       const onMachine = !!row && isRemoteKey(row.cwd)

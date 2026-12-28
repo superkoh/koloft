@@ -65,6 +65,7 @@ function wired(
       onBound: say('cron.onBound'),
       onPtyExit: () => {},
       onStatus: () => {},
+      onTurnEnded: ({ tabId }) => say('cron.onTurnEnded')(tabId),
       runStartedIn: () => false
     }),
     () => {}
@@ -76,6 +77,7 @@ function wired(
       turnEnded: (tabId, _turn, onlyAnsweredANudge) =>
         say('relay.turnEnded')(tabId, onlyAnsweredANudge),
       stoppedAsking: () => {},
+      cameToRest: () => {},
       askedAtItsState: () => {},
       modelBusy: say('relay.modelBusy')
     }),
@@ -93,7 +95,7 @@ function wired(
 }
 
 describe('what each plugin does when a turn starts or ends, a question is asked or a session binds', () => {
-  it('a finished turn reaches slash commands, who waits on its reply and the docs pick before Discord, which is told when it only answered Koloft’s nudge', () => {
+  it('a finished turn reaches slash commands, who waits on its reply, the docs pick and scheduled runs before Discord, which is told when it only answered Koloft’s nudge', () => {
     for (const onlyAnsweredANudge of [false, true]) {
       const { moments, calls } = wired()
       void moments.announce(TURN_ENDED, { tabId: 't1', turn, onlyAnsweredANudge })
@@ -101,6 +103,7 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
         'slash.turnEnded t1',
         'replies.turnEnded t1',
         'docs.turnEnded t1',
+        'cron.onTurnEnded t1',
         `relay.turnEnded t1 ${onlyAnsweredANudge}`
       ])
     }
@@ -245,6 +248,7 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
       'slash.turnEnded t1',
       'replies.turnEnded t1 All done.',
       'docs.turnEnded t1',
+      'cron.onTurnEnded t1',
       'relay.turnEnded t1 false'
     ])
   })

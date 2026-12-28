@@ -1,5 +1,5 @@
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '@core/plugin'
-import { SESSION_BOUND, STATE_CHANGED, TAB_TORN_DOWN } from '@core/moment'
+import { SESSION_BOUND, STATE_CHANGED, TAB_TORN_DOWN, TURN_ENDED } from '@core/moment'
 import { TEXT } from './prompts/text'
 import { TEXT as SKILL_TEXT } from './skill/text'
 import { CHANNELS } from './shared/ipc'
@@ -18,7 +18,9 @@ export const plugin: PluginManifest = {
   commands: [{ verb: 'cron' }],
   text: [...TEXT, ...SKILL_TEXT],
   channels: Object.values(CHANNELS),
-  moments: { listens: [TAB_TORN_DOWN.name, SESSION_BOUND.name, STATE_CHANGED.name] },
+  moments: {
+    listens: [TAB_TORN_DOWN.name, SESSION_BOUND.name, STATE_CHANGED.name, TURN_ENDED.name]
+  },
   ui: [
     { place: 'dialog', id: SCHEDULED_JOBS_DIALOG },
     {

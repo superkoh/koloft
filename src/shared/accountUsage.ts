@@ -170,42 +170,81 @@ export function heaviestOf(windows: UsedWindow[]): number {
   return Math.max(0, ...windows.map((w) => w.used))
 }
 
+export function emptyOncePastReset(a: AccountView, nowMs: number): AccountView {
+  const past = (resetsAt = 0): boolean => resetElapsed(resetsAt, Math.floor(nowMs / 1000))
+  const emptied = <W extends UsedWindow>(windows: W[]): W[] =>
+    windows.map((w) => (past(w.resetsAt) ? { ...w, used: 0 } : w))
+  const { usage, limits, quota } = a
+  const windows = emptied(limits?.windows ?? [])
+  const reachedAWindowThatReset = heaviestOf(limits?.windows ?? []) >= 1 && heaviestOf(windows) < 1
+  return {
+    ...a,
+    usage: usage && {
+      ...usage,
+      ...(past(usage.r5) && { u5: 0 }),
+      ...(past(usage.r7) && { u7: 0 }),
+      ...(past(usage.roi) && { uoi: 0, soi: '' })
+    },
+    limits: limits && {
+      ...limits,
+      windows,
+      reached: limits.reached && !reachedAWindowThatReset
+    },
+    quota: quota && emptied(quota)
+  }
+}
+
 // CODEX§15
 export function limitsFull(limits: WindowLimits): boolean {
   return limits.reached === true || heaviestOf(limits.windows) >= 1
 }
 
-function backAtOf(windows: UsedWindow[]): number {
+export type HomeUsage = Pick<AccountView, 'limits' | 'quota' | 'quotaAt' | 'probeError'>
+
+const UNKNOWN_END = 0
+
+function limitEndsAt(windows: UsedWindow[]): number {
+  const ends = windows.filter((w) => w.used >= 1).map((w) => w.resetsAt ?? 0)
+  return ends.length > 0 && ends.every((end) => end > 0) ? Math.max(...ends) : UNKNOWN_END
+}
+
+// CODEX§15
+function blockedUntil(a: HomeUsage, windows: UsedWindow[]): number {
+  const end = limitEndsAt(windows)
+  if (end !== UNKNOWN_END) return end
+  if (!a.probeError) return Infinity
+  const readAtMs = a.limits?.at ?? a.quotaAt ?? 0
   const full = windows.filter((w) => w.used >= 1)
-  return Math.max(0, ...(full.length ? full : windows).map((w) => w.resetsAt ?? 0))
+  return Math.max((readAtMs + STALE_MS) / 1000, ...full.map((w) => w.resetsAt ?? 0))
 }
 
 export interface HomeRoom {
   keepsResumedSession: boolean
   walled: boolean
+  mayStillBeRefused: boolean
   backAt: number
   longWindows: UsedWindow[]
   fiveHourStoppedUntil?: number
 }
 
 // AGY§23
-export function homeRoom(
-  a: Pick<AccountView, 'limits' | 'quota'>,
-  nowSec: number
-): HomeRoom | undefined {
+export function homeRoom(a: HomeUsage, nowSec: number): HomeRoom | undefined {
   if (!a.limits && !a.quota?.length) return undefined
   const windows: UsedWindow[] = a.limits?.windows ?? a.quota ?? []
-  const backAt = backAtOf(windows)
   const full = a.limits ? limitsFull(a.limits) : heaviestOf(windows) >= 1
-  const walled = full && !resetElapsed(backAt, nowSec)
+  const walled = full && nowSec < blockedUntil(a, windows)
+  const mayStillBeRefused = full && !walled && limitEndsAt(windows) === UNKNOWN_END
   const stopped = windows.filter(
     (w) => w.minutes === FIVE_HOUR_MINUTES && windowStopped(w.used, w.resetsAt ?? 0, nowSec)
   )
   return {
     keepsResumedSession:
-      !walled && windows.every((w) => windowKeepsResumedSession(w.used, w.resetsAt ?? 0, nowSec)),
+      !walled &&
+      !mayStillBeRefused &&
+      windows.every((w) => windowKeepsResumedSession(w.used, w.resetsAt ?? 0, nowSec)),
     walled,
-    backAt,
+    mayStillBeRefused,
+    backAt: limitEndsAt(windows),
     longWindows: windows.filter((w) => w.minutes !== FIVE_HOUR_MINUTES),
     ...(stopped.length > 0 && {
       fiveHourStoppedUntil: Math.max(...stopped.map((w) => w.resetsAt || Infinity))
@@ -213,7 +252,7 @@ export function homeRoom(
   }
 }
 
-export function homeWalled(a: Pick<AccountView, 'limits' | 'quota'>, nowSec: number): boolean {
+export function homeWalled(a: HomeUsage, nowSec: number): boolean {
   return !!homeRoom(a, nowSec)?.walled
 }
 

@@ -127,7 +127,11 @@ export function claudeSearch(
         .sort((a, b) => b.mtime - a.mtime)
       const scan = startSearch(files, term, found)
       signal.addEventListener('abort', () => scan.stop())
-      return { streamed: scan.done, said: Promise.resolve([]) }
+      return {
+        streamed: scan.done,
+        machinesAnswered: Promise.resolve(),
+        said: Promise.resolve([])
+      }
     }
   }
 }

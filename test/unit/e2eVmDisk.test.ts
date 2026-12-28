@@ -4,6 +4,7 @@ import { once } from 'events'
 import fs from 'fs'
 import path from 'path'
 import { pathToFileURL } from 'url'
+import { THIS_TEST_RUNS } from './helpers/endsWithThisTest'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 
 const VM_SCRIPT = pathToFileURL(path.resolve(__dirname, '../../scripts/e2e/vm.mjs')).href
@@ -55,7 +56,7 @@ for copy; do :; done
 name=$(/usr/bin/basename "$copy")
 /bin/cp "$FAKE_VM/free-kib-last-seen" "$FAKE_VM/free-kib-seen-before-the-copy"
 echo "$name starts its copy" >> "$FAKE_VM/events"
-while [ -f "$FAKE_VM/hold-copies" ]; do /bin/sleep 0.05; done
+while [ -f "$FAKE_VM/hold-copies" ] && ${THIS_TEST_RUNS}; do /bin/sleep 0.05; done
 echo "$name ends its copy" >> "$FAKE_VM/events"
 exit 1
 `,

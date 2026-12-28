@@ -120,7 +120,7 @@ koloft session command <id or name | me> /<command> [arguments]
     Example: koloft session command fix-login /compact keep the test plan
 
 koloft session screen <id or name | me>
-    Print what an open session's terminal shows right now: a question, a menu, a list of options, an error. Use it to see what a session is waiting on, or when the owner asks what a command showed that Koloft could only see on the screen.
+    Print what an open session's terminal shows right now: a question, a menu, a list of options, an error. When the session waits for an answer, it also prints what is asked and the command to answer it. Use it to see what a session is waiting on, or when the owner asks what a command showed that Koloft could only see on the screen.
     Example: koloft session screen "Fix docs links"
 
 koloft session keys <id or name> <key>...
@@ -129,9 +129,9 @@ koloft session keys <id or name> <key>...
     Example: koloft session keys fix-login Down Down Enter
     Example: koloft session keys fix-login 3 "use the blue one" Enter
 
-koloft session answer <id or name> <option number | yes | no | your own words>
-    Answer the question or approval a session is showing right now. A number picks that option of a question; yes or no approves or refuses. Other words are your own answer to a question that takes one; a question that does not refuses them. To an approval or a plan, other words are a no with that reason (for an approval: what to do instead; for a plan: what to change). A question of several parts takes one line per part, all in one quoted argument (in a shell: "$(printf '2\n1, 3')"), and a part that takes several options takes their numbers split by commas. Only answer the way the owner told you. If it is refused while the session is still waiting, run screen and answer with keys.
-    Example: koloft session answer "Fix docs links" 2
+koloft session answer <id or name> --ask <code> <option number | yes | no | your own words>
+    Answer the question or approval a session is showing right now. A number picks that option of a question; yes or no approves or refuses. Other words are your own answer to a question that takes one; a question that does not refuses them. To an approval or a plan, other words are a no with that reason (for an approval: what to do instead; for a plan: what to change). A question of several parts takes one line per part, all in one quoted argument (in a shell: "$(printf '2\n1, 3')"), and a part that takes several options takes their numbers split by commas. Each question has a code of its own, printed with it by screen and by read; an answer counts only for the question its code belongs to. Without that code nothing is answered, and you are shown what is asked now, with its code: read it before you answer. Only answer the way the owner told you.
+    Example: koloft session answer "Fix docs links" --ask k7qd 2
 
 koloft session resume <id or name> [-- "<message>"]
     Resume a closed session, and if you like send it a first message.
@@ -142,7 +142,7 @@ koloft session stop <id or name>
     Example: koloft session stop "Fix docs links"
 
 koloft session close [<id or name>]
-    Close a session for good: Koloft ends it, closes its tab and takes it off the sidebar list. If it runs in its own git worktree, Koloft also deletes that worktree and its branches. With no id or name it closes the session you run it in; run that as your very last step, only when the owner asked for it. With an id or name it closes a session started with "koloft session new" by you, or by a session you started, and so on down (open, or already ended), once you have its result; or, when the owner asks, any other session, on this computer or another machine, open or ended (an open one is ended first, so do not stop it yourself). Do not resume a session to ask it to close itself. If anything in the worktree is not committed, or a commit is on no other branch and no remote branch, nothing is closed and Koloft lists what is left. Koloft has no merge button: to bring a worktree session's work into the main checkout, commit it in the worktree, merge its branch in the main checkout, then close. From inside the worktree, git aimed at the main checkout may be refused (Claude Code refuses it, and a ! command too): then start a session in the main checkout with koloft session new -- "<task>" (from a worktree session, without -w it starts there), ask it to merge the branch, and close it once it reports the merge done.
+    Close a session for good: Koloft ends it, closes its tab and takes it off the sidebar list. If it runs in its own git worktree, Koloft also deletes that worktree and its branches. With no id or name it closes the session you run it in; run that as your very last step, only when the owner asked for it. With an id or name it closes a session started with "koloft session new" by you, or by a session you started, and so on down (open, or already ended), once you have its result; or, when the owner asks, any other session, on this computer or another machine, open or ended (an open one is ended first, so do not stop it yourself). Do not resume a session to ask it to close itself. If anything in the worktree is not committed, or a commit is on no other branch and no remote branch, nothing is closed and Koloft lists what is left. Closing another session answers once it is really closed, or says why it is not and ends with an error; if that takes longer than 45 seconds, it says so and Koloft sends you a message with the end of it. Koloft has no merge button: to bring a worktree session's work into the main checkout, commit it in the worktree, merge its branch in the main checkout, then close. From inside the worktree, git aimed at the main checkout may be refused (Claude Code refuses it, and a ! command too): then start a session in the main checkout with koloft session new -- "<task>" (from a worktree session, without -w it starts there), ask it to merge the branch, and close it once it reports the merge done.
     Example: koloft session close "Fix docs links"
 
 INBOX

@@ -31,6 +31,13 @@ const recordInto =
     return true
   }
 
+const readyOnceItIs: SlashDeps['ready'] = (_t, isReady) =>
+  new Promise((resolve) => {
+    const look = (): void =>
+      isReady() ? resolve(true) : void setTimeout(look, MORE_OUTPUT_SETTLES_MS)
+    look()
+  })
+
 function setup(over: Partial<SlashDeps> = {}, drawnOnceTyped?: string[]) {
   let status: SessionStatus = 'waiting'
   let key: string | undefined = 'session-1'
@@ -254,6 +261,72 @@ describe('a slash command typed into a session', () => {
     expect(posts).toEqual([
       '⌨️ **fix-login** ran /model:\nIt is a new conversation now, with the id conversation-1.\n\n```\nSelect model\n› Gemini 3.1 Pro\n```'
     ])
+  })
+
+  describe('in an Antigravity tab with no conversation yet, on a Mac so busy that the first command is handled only after the first look at the screen', () => {
+    const NOT_YET_HANDLED_AT_THE_FIRST_LOOK_MS = SCREEN_SHOWS_THE_OUTPUT_MS + 200
+    const JUST_AFTER_THE_CONVERSATION_MS = 100
+
+    async function firstCommandHandledLate(
+      text: string,
+      drawnOnceHandled: string[],
+      ownerTypesOnceHandled = false
+    ) {
+      let ownerTyped = false
+      let screen = SCREEN_BEFORE_TYPING
+      const { slash, typed, posts, setKey } = setup({
+        backendOf: () => 'agy',
+        turnOver: () => false,
+        takesTyping: () => true,
+        ownerPressedAKeySince: () => ownerTyped,
+        screen: async () => screen
+      })
+      setKey(undefined)
+      await slash.typeWhenIdle(child, text, CALLER)
+      await vi.advanceTimersByTimeAsync(NOT_YET_HANDLED_AT_THE_FIRST_LOOK_MS)
+      setKey('conversation-1')
+      slash.bound(TAB, 'conversation-1')
+      await vi.advanceTimersByTimeAsync(JUST_AFTER_THE_CONVERSATION_MS)
+      screen = drawnOnceHandled
+      ownerTyped = ownerTypesOnceHandled
+      return { typed, posts }
+    }
+
+    it('the panel it draws just after its new conversation is known is in the one post, with the new id, and is closed', async () => {
+      const { typed, posts } = await firstCommandHandledLate('/model', [
+        'Select model',
+        '› Gemini 3.1 Pro'
+      ])
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS * 2)
+      expect(posts).toEqual([
+        '⌨️ **fix-login** ran /model:\nIt is a new conversation now, with the id conversation-1.\n\n```\nSelect model\n› Gemini 3.1 Pro\n```'
+      ])
+      expect(typed).toEqual([...commandKeys('/model', 'agy'), '\x1b', '\x05\x15'])
+    })
+
+    it('one that draws nothing, like /new, is answered with the new id alone before the wait for nothing coming back is over, and no key is pressed after it', async () => {
+      const { typed, posts } = await firstCommandHandledLate('/new', SCREEN_BEFORE_TYPING)
+      const answer =
+        '⌨️ **fix-login** ran /new:\nIt is a new conversation now, with the id conversation-1.'
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS / 2)
+      expect(posts).toEqual([answer])
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
+      expect(posts).toEqual([answer])
+      expect(typed).toEqual(commandKeys('/new', 'agy'))
+    })
+
+    it('words the owner starts typing at the Mac just after /new gave the tab its conversation, and has not sent, are never posted: only the new id is, and no key is pressed', async () => {
+      const { typed, posts } = await firstCommandHandledLate(
+        '/new',
+        [RULE, '> my unsent draft', RULE],
+        true
+      )
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS * 2)
+      expect(posts).toEqual([
+        '⌨️ **fix-login** ran /new:\nIt is a new conversation now, with the id conversation-1.'
+      ])
+      expect(typed).toEqual(commandKeys('/new', 'agy'))
+    })
   })
 
   it('in a tab whose agent keeps output only on screen, a screen still as it was before typing is not taken as the answer, so an answer drawn late is left to the last look', async () => {
@@ -921,12 +994,7 @@ describe('a slash command typed into a session', () => {
           over: {
             asking: () => questionIsUp && koloftIsTold,
             ownerPressedAKeySince: () => ownerPressed,
-            ready: (_t, isReady) =>
-              new Promise((resolve) => {
-                const look = (): void =>
-                  isReady() ? resolve(true) : void setTimeout(look, MORE_OUTPUT_SETTLES_MS)
-                look()
-              })
+            ready: readyOnceItIs
           }
         })
         return {
@@ -1043,6 +1111,138 @@ describe('a slash command typed into a session', () => {
       expect(posts).toHaveLength(1)
       holdsEachRowOnce(posts[0], [...OVERVIEW, ...CONFIGURATION, ...SESSION])
       expect(posts[0]).not.toMatch(MAYBE_NOT_ALL)
+    })
+  })
+
+  describe('when the agent asks a question that leaves its turn over, before the command is answered', () => {
+    const QUESTION = ['Allow this?', '› 1. Yes, proceed', '  2. No']
+    const ANSWER = ['Models & Quota', '42% left']
+    const LONG_AFTER_EVERY_LOOK_MS = NOTHING_CAME_BACK_MS * 3
+
+    interface Asks {
+      drawn?: string[]
+      onKey?: () => void
+      afterALook?: () => void
+      panelOpen?: SlashDeps['panelOpen']
+    }
+
+    function sessionThatAsks(
+      backend: 'claude' | 'codex',
+      {
+        drawn = ANSWER,
+        onKey = () => undefined,
+        afterALook = () => undefined,
+        panelOpen = async () => undefined
+      }: Asks = {}
+    ) {
+      let questionIsDrawn = false
+      let koloftIsTold = false
+      let ownerPressed = false
+      const typed: string[] = []
+      const session = setup({
+        backendOf: () => backend,
+        asking: () => koloftIsTold,
+        ownerPressedAKeySince: () => ownerPressed,
+        ready: readyOnceItIs,
+        panelOpen,
+        screen: async () => {
+          if (!typed.length) return SCREEN_BEFORE_TYPING
+          const shown = questionIsDrawn ? QUESTION : drawn
+          afterALook()
+          return shown
+        },
+        typeNow: recordInto(typed, onKey)
+      })
+      return {
+        ...session,
+        keysAfterTheCommand: () => typed.slice(commandKeys('/usage', backend).length),
+        draw: () => (questionIsDrawn = true),
+        ask: () => (questionIsDrawn = koloftIsTold = true),
+        ownerAnswersInTheTab: () => {
+          ownerPressed = true
+          questionIsDrawn = koloftIsTold = false
+        }
+      }
+    }
+
+    const expectOneResultShowing = (screen: string[]): void => {
+      expect(posts).toHaveLength(1)
+      expect(posts[0]).toContain(screen.join('\n').trim())
+      expect(posts[0]).not.toContain(QUESTION[0])
+    }
+
+    it.each(['codex', 'claude'] as const)(
+      'in %s, one that comes before the first look at the screen gets no key and is not posted; once the owner answers it in the tab, the command’s own screen is the one result and still no key is pressed',
+      async (backend) => {
+        const session = sessionThatAsks(backend)
+        await session.slash.typeWhenIdle(child, '/usage', CALLER)
+        await vi.advanceTimersByTimeAsync(SCREEN_SHOWS_THE_OUTPUT_MS / 2)
+        session.ask()
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_EVERY_LOOK_MS)
+        expect(session.keysAfterTheCommand()).toEqual([])
+        expect(posts).toEqual([])
+        session.ownerAnswersInTheTab()
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_EVERY_LOOK_MS)
+        expect(session.keysAfterTheCommand()).toEqual([])
+        expectOneResultShowing(ANSWER)
+      }
+    )
+
+    it('one already on the screen Koloft reads, but told to Koloft only after that, gets no key and is not posted as the answer', async () => {
+      const session = sessionThatAsks('codex', {
+        panelOpen: async (_t, screen) => {
+          if (screen?.includes(QUESTION[0])) session.ask()
+          return undefined
+        }
+      })
+      await session.slash.typeWhenIdle(child, '/usage', CALLER)
+      session.draw()
+      await vi.advanceTimersByTimeAsync(LONG_AFTER_EVERY_LOOK_MS)
+      expect(session.keysAfterTheCommand()).toEqual([])
+      expect(posts).toEqual([])
+      session.ownerAnswersInTheTab()
+      await vi.advanceTimersByTimeAsync(LONG_AFTER_EVERY_LOOK_MS)
+      expectOneResultShowing(ANSWER)
+    })
+
+    it.each([
+      ['codex', 'the q and the keys that empty the box'],
+      ['claude', 'another Esc for a panel still open']
+    ] as const)(
+      'in %s, one that comes right after the first Esc that closes what the command drew does not get %s',
+      async (backend, _keys) => {
+        const session = sessionThatAsks(backend, {
+          panelOpen: async (_t, screen) => !!screen || session.keysAfterTheCommand().length > 0,
+          onKey: () => {
+            if (session.keysAfterTheCommand().length) session.ask()
+          }
+        })
+        await session.slash.typeWhenIdle(child, '/usage', CALLER)
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_EVERY_LOOK_MS)
+        expect(session.keysAfterTheCommand()).toEqual(['\x1b'])
+        expectOneResultShowing(ANSWER)
+      }
+    )
+
+    it('one that comes just as Koloft sees the first Enter was lost does not get the second Enter, which would say yes, and the command still gets one result once the owner answers', async () => {
+      const commandStillInTheBox = ['› /usage', '']
+      let nextLookIsForTheEnter = false
+      const session = sessionThatAsks('codex', {
+        drawn: commandStillInTheBox,
+        afterALook: () => {
+          if (nextLookIsForTheEnter) session.ask()
+          nextLookIsForTheEnter = false
+        }
+      })
+      await session.slash.typeWhenIdle(child, '/usage', CALLER)
+      await vi.advanceTimersByTimeAsync(AN_ENTER_LANDS_WITHIN_MS - 1)
+      nextLookIsForTheEnter = true
+      await vi.advanceTimersByTimeAsync(LONG_AFTER_EVERY_LOOK_MS)
+      expect(session.keysAfterTheCommand()).toEqual([])
+      expect(posts).toEqual([])
+      session.ownerAnswersInTheTab()
+      await vi.advanceTimersByTimeAsync(LONG_AFTER_EVERY_LOOK_MS)
+      expectOneResultShowing(commandStillInTheBox)
     })
   })
 

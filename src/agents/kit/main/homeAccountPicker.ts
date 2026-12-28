@@ -95,7 +95,8 @@ export class HomeAccountPicker {
     if (same && (!same.room || same.room.keepsResumedSession)) return same.a
     const live = liveSessionsPerAccount(launched, undefined)
     const open = rooms.flatMap(({ a, room }) => (room && !room.walled ? [{ a, room }] : []))
-    const fresh = open.filter(({ room }) => room.fiveHourStoppedUntil === undefined)
+    const surelyOpen = open.filter(({ room }) => !room.mayStillBeRefused)
+    const fresh = surelyOpen.filter(({ room }) => room.fiveHourStoppedUntil === undefined)
     const ranked = (fresh.length > 0 ? fresh : rooms.filter(({ room }) => !room)).map(
       ({ a, room }) => {
         const week = room ? bindingWeek(room, nowSec) : { use: 0, resetsAt: 0 }
@@ -115,7 +116,9 @@ export class HomeAccountPicker {
       const finalists = leximaxFinalists(ranked)
       return finalists[finalists.length > 1 ? this.turn++ % finalists.length : 0].a
     }
-    if (open.length > 0) return soonest(open, ({ room }) => room.fiveHourStoppedUntil ?? Infinity).a
+    if (surelyOpen.length > 0)
+      return soonest(surelyOpen, ({ room }) => room.fiveHourStoppedUntil ?? Infinity).a
+    if (open.length > 0) return (open.find(({ a }) => a.name === resumedOn) ?? open[0]).a
     return soonest(rooms, ({ room }) => room?.backAt || Infinity).a
   }
 

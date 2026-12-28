@@ -28,7 +28,7 @@ interface Probe {
   probe: true
 }
 
-type V7SmallJobKind = 'smallAndQuick' | 'picksFromAList'
+type V7SmallJobKind = 'smallAndQuick' | 'picksFromAList' | 'ranksForTheOwner'
 
 type V7UiPlace =
   | 'sidebar-head'
@@ -245,6 +245,7 @@ interface PinnedFormats {
           at: number
           cutShort?: 'failed' | 'interrupted'
           error?: string
+          usedATool?: true
         }
         onlyAnsweredANudge: boolean
         endedAfterTheNextBegan?: boolean

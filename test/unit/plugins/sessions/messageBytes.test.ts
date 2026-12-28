@@ -610,6 +610,8 @@ async function stage(kind: Kind): Promise<Stage> {
       closable: () => [],
       whatIsLeft: async () => [],
       closeSoon: () => {},
+      closeNow: async () => [],
+      answerReaches: async () => true,
       overseer: {
         is: (tab) => tab === BUTLER_TAB,
         peerName: () => BUTLER_SESSION,
@@ -668,6 +670,7 @@ async function stage(kind: Kind): Promise<Stage> {
       undelivered: (_callerTab, t, why) => void undelivered.push(`to ${t.name}: ${why}`),
       command: async () => '',
       screen: async () => ({ error: 'no screen' }),
+      waitingAsk: async () => undefined,
       rowNote: () => undefined,
       announceStarting: async () => [],
       announceStarted: async () => [],

@@ -45,13 +45,11 @@ const OUTPUT_THE_FAILURE_BOX_READS_BACK = 8 * 1024
 const ENDED_FIRST = 'The shell ended before setup-token started'
 const NEVER_STARTED = 'Sign-in timed out: the shell never started setup-token'
 const INSTALL_FAILED = 'Installing Claude Code failed'
-const CLAUDE_CODE_MISSING = async () => ({ available: false })
+const CLAUDE_CODE_MISSING = async () => false
 const zshDrawsItsPrompt = (prompt: string): string =>
   `\x1b[1m\x1b[7m%\x1b[27m\x1b[1m\x1b[0m${' '.repeat(79)}\r \r\r\x1b[0m\x1b[27m\x1b[24m\x1b[J${prompt}`
 
-function signInsWithFakeTerminals(
-  availability: () => Promise<{ available: boolean }> = async () => ({ available: true })
-) {
+function signInsWithFakeTerminals(isInstalled: () => Promise<boolean> = async () => true) {
   let next = 0
   const alive = new Set<string>()
   const said = new Map<string, (data: string) => void>()
@@ -73,7 +71,8 @@ function signInsWithFakeTerminals(
     claudeBackend: {
       picked: () => {},
       forgetAvailability: () => {},
-      availability
+      isInstalled,
+      envForAOneShot: async () => ({})
     },
     cronTestMs: (_name: string, dflt: number) => dflt,
     setupLine: () => SETUP_LINE_WITH_A_PATH_IN_THE_USERS_FOLDER,
@@ -126,7 +125,7 @@ describe('Claude guided sign-in', () => {
   it('a cancel while Koloft still checks whether Claude Code is installed stops the sign-in before its terminal opens; a sign-in nobody cancels opens one', async () => {
     let installed!: () => void
     const { accounts, alive } = signInsWithFakeTerminals(
-      () => new Promise((done) => (installed = () => done({ available: true })))
+      () => new Promise((done) => (installed = () => done(true)))
     )
     const cancelled = accounts.signIn('oauth', 'early', false)
     accounts.cancelSignIn('oauth', 'early')

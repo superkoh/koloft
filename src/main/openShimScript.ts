@@ -15,7 +15,9 @@ export const NEWID_FN = `newid() {
 
 // ADR-0062
 export const KOLOFT_PID_FILE_ENV = 'KOLOFT_PID_FILE'
-const pidIn = (file: string): string => `kill -0 "$(cat ${file} 2>/dev/null)" 2>/dev/null`
+// PLATFORM§91
+const pidIn = (file: string): string =>
+  `case "$(LC_ALL=C kill -0 "$(cat ${file} 2>/dev/null)" 2>&1 && echo alive)" in alive|*"not permitted"*) ;; *) false ;; esac`
 export const KOLOFT_IS_RUNNING = pidIn(`"$${KOLOFT_PID_FILE_ENV}"`)
 export const koloftIsRunning = (pidFile: string | undefined): string =>
   pidFile ? pidIn(shq(pidFile)) : 'true'

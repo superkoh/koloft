@@ -44,6 +44,7 @@ export function storedSessionsSearch(
       const own = sessions()
       return {
         streamed: Promise.resolve(),
+        machinesAnswered: Promise.resolve(),
         said: own ? own.searchSnippets(term, signal) : Promise.resolve([])
       }
     }

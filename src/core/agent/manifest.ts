@@ -35,7 +35,6 @@ export interface AgentFlags {
   passedOnMessageShowsAsFromAnotherSession: boolean
   sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool: boolean
   mightNotTakeAMessageWhileItsTurnRuns: boolean
-  aMessageSentDuringATurnWaitsForATurnOfItsOwn: boolean
   commandsItRunsCanHaveATerminalOfTheirOwn: boolean
   runsCommandsInASandboxWhereSudoCannotStart: boolean
   questionToolTakesNoOptionDescriptions: boolean
@@ -47,6 +46,7 @@ export interface AgentFlags {
   listsTheModelsAnAccountCanRun: boolean
   aMouseClickCanAnswerItsDialog: boolean
   itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: boolean
+  itsTabOnAnotherMachineOpensOnlyOnceItsSettingsThereAreRead: boolean
   aOneShotRunSometimesAnswersLate: boolean
   aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected: boolean
   endsEachTurnAskingWhenTold: boolean
@@ -82,7 +82,7 @@ export interface ReportInPages {
   pageOn(screen: string[]): ReportPage | undefined
 }
 
-export type SmallJobKind = 'smallAndQuick' | 'picksFromAList'
+export type SmallJobKind = 'smallAndQuick' | 'picksFromAList' | 'ranksForTheOwner'
 
 export interface AgentPureFunctions {
   effortsAModelTakes(model: string | undefined): readonly CronEffort[]

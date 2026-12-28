@@ -12,6 +12,12 @@ export const WANTS_A_SIGN_IN = {
   code: 255,
   stderr: 'dev@lab: Permission denied (publickey,password).'
 }
+// PLATFORM§33
+export const SHARED_CONNECTION_IS_FULL = {
+  code: 255,
+  stderr:
+    'mux_client_request_session: session request failed: Session open refused by peer\nPermission denied (password).\n'
+}
 
 type AsksAMachine = NonNullable<TreeIo['machine']>
 

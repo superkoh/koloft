@@ -601,6 +601,40 @@ esac
     })
   })
 
+  // CC§1
+  it.each([
+    { by: 'the person', source: 'user', reason: 'stop', via: 'terminal' },
+    { by: 'another session', source: 'session', reason: 'stop', via: 'session' },
+    { by: 'the system', source: 'system', reason: 'permission_denied' }
+  ])(
+    'a turn stopped by $by, which fires Interrupt and no Stop, is logged as stopped with its own id and no word of who stopped it; a subagent’s Interrupt logs nothing',
+    ({ by: _, ...how }) => {
+      const settings = hookSettings(hookScript, regDir, 'tabInt') as {
+        hooks: Record<string, { hooks: { command: string }[] }[]>
+      }
+      const event = settings.hooks.Interrupt[0].hooks[0].command.split(' ').pop()!
+      const stopped = {
+        session_id: 'sess-main',
+        transcript_path: '/home/u/.claude/projects/enc/sess-main.jsonl',
+        cwd: '/home/u/project',
+        prompt_id: '0d7e8a52-1f3c-4b7a-9f62-6a1f0f0c7e11',
+        permission_mode: 'default',
+        hook_event_name: 'Interrupt',
+        ...how
+      }
+
+      expect(
+        fire('tabInt', event, { ...stopped, agent_id: 'a655e7c8', agent_type: 'general-purpose' })
+      ).toBe('')
+      expect(fs.existsSync(path.join(regDir, 'tabInt.status.jsonl'))).toBe(false)
+
+      expect(fire('tabInt', event, stopped)).toBe('')
+      expect(readStatusLog('tabInt')).toEqual([
+        { tabId: 'tabInt', event, sessionId: 'sess-main', tmux: '', promptId: stopped.prompt_id }
+      ])
+    }
+  )
+
   // CC§5
   it.each(['prompt', 'stop', 'notify'])(
     'a %s report names the session it belongs to, so a /fork copy sharing the log is told apart',
@@ -2180,6 +2214,29 @@ esac
         { tabId: 'tabR1', event: 'ask', sessionId: 's1', tmux: '', ask }
       ])
     })
+
+    // PLATFORM§106
+    it('asks that many hooks record in one tab’s status log at the same moment each arrive whole, however long they are', async () => {
+      const asks = Array.from({ length: 30 }, (_, n) => ({
+        ...ask,
+        tool_input: { command: `echo ${n} ${'x'.repeat(100_000)}` }
+      }))
+      await Promise.all(
+        asks.map((one) =>
+          feed(
+            spawn(hookScript, [regDir, 'tabMany', 'asked'], {
+              stdio: ['pipe', 'pipe', 'ignore'],
+              env: hookEnv()
+            }),
+            one
+          )
+        )
+      )
+      const logged = fs.readFileSync(path.join(regDir, 'tabMany.status.jsonl'), 'utf8').split('\n')
+      const whole = asks.filter((one) => logged.some((l) => l.endsWith(`${JSON.stringify(one)}}`)))
+      expect(whole).toHaveLength(asks.length)
+      expect(logged.filter(Boolean)).toHaveLength(asks.length)
+    })
   })
 
   describe('U-HOOK-2: settings for a tab running on another machine', () => {
@@ -2230,6 +2287,10 @@ esac
     expect(hookSettings('/x/hook.sh', '/x/reg', 'tabBP')).toMatchObject({
       skipDangerousModePermissionPrompt: true
     })
+  })
+
+  it('the settings file every Claude launch gets, on this Mac or another machine, turns hooks back on for a person whose own settings turn them all off, as a tab binds through its hooks alone (CC§6)', () => {
+    expect(hookSettings('/x/hook.sh', '/x/reg', 'tabHO')).toMatchObject({ disableAllHooks: false })
   })
 })
 

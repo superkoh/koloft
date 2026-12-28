@@ -374,6 +374,65 @@ describe('restartActiveSession: the restart itself', () => {
 
     expect(created).toEqual([{ sessionId: 'sid-A', cwd: '/w' }])
   })
+
+  describe('after its agent was killed and the tab shows how it ended', () => {
+    const openedInItsWorktree = '/w/.claude/worktrees/feat'
+
+    const killedIn = (tabId: string): void => {
+      const s = useStore.getState()
+      s.setSessions([])
+      expect(s.keepEndedTab(tabId, 'killed (signal 9)', true)).toBe(true)
+    }
+
+    beforeEach(() => {
+      useStore.setState({
+        workspaceRows: [{ workspace: { path: '/w' }, rows: [] }] as unknown as WorkspaceRows[]
+      })
+    })
+
+    it('resumes in the last folder the session was in, not the worktree its tab was opened in', async () => {
+      const s = useStore.getState()
+      s.addTab({
+        id: 'moved1',
+        kind: 'claude',
+        title: 'Claude',
+        cwd: openedInItsWorktree,
+        alive: true
+      })
+      s.setSessions([session('moved1', { sessionId: 'sid-M', cwd: openedInItsWorktree })])
+      s.setSessions([session('moved1', { sessionId: 'sid-M', cwd: '/w' })])
+      killedIn('moved1')
+
+      s.restartActiveSession()
+      await settle()
+
+      expect(created).toEqual([{ sessionId: 'sid-M', cwd: '/w', firstPrompt: CARRY_ON }])
+    })
+
+    it('resumes in the folder of its tab when the session never reported one, as when a restarted agent dies at once', async () => {
+      const s = useStore.getState()
+      s.addTab({ id: 'silent1', kind: 'claude', title: 'Claude', cwd: '/w', alive: true })
+      s.setSessions([session('silent1', { sessionId: 'sid-Q', cwd: openedInItsWorktree })])
+      nextPty = { id: 'silent2', cwd: openedInItsWorktree }
+      vi.useFakeTimers({ toFake: ['setTimeout'] })
+      try {
+        s.restartActiveSession()
+        await vi.runAllTimersAsync()
+      } finally {
+        vi.useRealTimers()
+      }
+      expect(useStore.getState().tabs.map((t) => t.id)).toEqual(['silent2'])
+      killedIn('silent2')
+      created = []
+
+      s.restartActiveSession()
+      await settle()
+
+      expect(created).toEqual([
+        { sessionId: 'sid-Q', cwd: openedInItsWorktree, firstPrompt: CARRY_ON }
+      ])
+    })
+  })
 })
 
 describe("restartActiveSession vs. the claude→shell revert: the kill's own untrack is not the session ending, so no teardown runs", () => {

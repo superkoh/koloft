@@ -1,26 +1,27 @@
 import fs from 'fs'
-import { spawnSync } from 'child_process'
 import path from 'path'
 import type { Page, TestInfo } from '@playwright/test'
 import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
 import { ONLY_WAITING_CHECKED_EVERY_MS } from '../../src/plugins/sessions/main/onlyWaiting'
-import { centerTerm, oneStillRunning, runIn, startSessionIn, waitBooted } from './helpers/p1'
+import {
+  centerTerm,
+  oneStillRunning,
+  outputOfTheOneBackgroundCommand,
+  pidsStillWritingTheBackgroundCommand,
+  runIn,
+  sessionInRow,
+  startSessionIn,
+  untilTheRowHoldsANewSession,
+  waitBooted
+} from './helpers/p1'
 
 const SLOW_BACKGROUND_RUN_WORTH_A_DUMP_MS = 20_000
 const DRAIN_MAY_LAND_ON_THE_26S_BACKSTOP_MS = 60_000
 const QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_SCAN_MS = 6_000
 const ONLY_WAITS_MS = 2 * QUIET_WINDOW_LONGER_THAN_HALF_THE_5S_SCAN_MS
 const OUTLASTS_THE_CASE_MS = 150_000
-
-function pidsStillWritingTheBackgroundCommand(home: string): string {
-  const root = path.join(home, '.claude-tmp')
-  const outputs = fs
-    .readdirSync(root)
-    .map((sid) => path.join(root, sid, 'tasks', 'bash_e2e.output'))
-    .filter((f) => fs.existsSync(f))
-  expect(outputs).not.toHaveLength(0)
-  return spawnSync('lsof', ['-t', ...outputs], { encoding: 'utf8' }).stdout.trim()
-}
+const SILENCE_CAP_MS = 4_000
+const PAST_THE_CAP_AND_TWO_5S_SCANS_MS = 14_000
 
 interface Step {
   name: string
@@ -168,6 +169,52 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
     await expectDrainedThenTurnDone(page, 30_000)
   })
 
+  // CC§8
+  test('a background command that sends its output to a file with exec, so that Koloft finds no process of it, shows the working lamp with ↻ past the silence cap, and as long again after a /clear, until Claude says in the new conversation, before its first turn, that it was stopped', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    env.launchEnv.KOLOFT_BG_SILENCE_MS = String(SILENCE_CAP_MS)
+    fs.writeFileSync(path.join(env.home, 'fake-claude-bg-ms'), String(OUTLASTS_THE_CASE_MS))
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-a')
+      await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 25_000 })
+
+      await runIn(page, centerTerm(page), '/bg-shell exec to a file')
+      const running = workingLampWithRunningMarker(page)
+      await expect(running).toBeVisible({ timeout: 15_000 })
+      expect(pidsStillWritingTheBackgroundCommand(env.home)).toBe('')
+      const expectItStaysRunningPastTheCap = async (): Promise<void> => {
+        const seenFrom = Date.now()
+        while (Date.now() - seenFrom < PAST_THE_CAP_AND_TWO_5S_SCANS_MS) {
+          await expect(running).toBeVisible({ timeout: 1 })
+          await page.waitForTimeout(500)
+        }
+      }
+      await expectItStaysRunningPastTheCap()
+      await running.click()
+      const card = page.locator('.tbu-pop.parked')
+      await expect(card).toContainText('Turn done · still running')
+      await expect(card).toContainText(/command · exec sleep \d+ > run\.log 2>&1 · working/)
+      await page.keyboard.press('Escape')
+
+      const tabId = await page.locator('.ws .ws-tab.st-working').getAttribute('data-tab-id')
+      const row = page.locator(`.ws .ws-tab[data-tab-id="${tabId}"]`)
+      const before = await sessionInRow(page, row)
+      await runIn(page, centerTerm(page), '/clear')
+      await untilTheRowHoldsANewSession(page, row, before)
+      await expectItStaysRunningPastTheCap()
+
+      await runIn(page, centerTerm(page), '/tasks x')
+      await expectDrainedThenTurnDone(page, 15_000)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('a background command that only waits, quiet past the mark, holds the turn until Koloft tells the session once to check it; what the session keeps is parked: the dot rests and the ⏸ card says how long it has been quiet', async ({
     env
   }) => {
@@ -192,7 +239,8 @@ test.describe('background work (subagents, shells, CC-reported tasks) after the 
       expect(timesTold()).toBe(0)
 
       await expect.poll(timesTold, { timeout: 60_000 }).toBe(1)
-      expect(fs.readFileSync(peer, 'utf8')).toContain('- bash_e2e · npm test')
+      const taskId = path.basename(outputOfTheOneBackgroundCommand(env.home), '.output')
+      expect(fs.readFileSync(peer, 'utf8')).toContain(`- ${taskId} · npm test`)
       const badge = page.locator('.ws .ws-tab .ws-tab-parked')
       await expect(badge).toHaveText('⏸ 1', { timeout: 15_000 })
       await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 15_000 })

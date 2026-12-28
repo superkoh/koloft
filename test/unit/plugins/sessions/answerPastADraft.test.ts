@@ -421,16 +421,13 @@ describe('an answer from Koloft to a Claude dialog, while the message box holds 
       expect([tab.box.draft(), tab.box.putAside()]).toEqual([DRAFT, undefined])
     })
 
-  for (const [reply, keys, outcome] of [
-    ['yes', [], SHOWS_NO_DIALOG],
-    ['no', [ESC], ANSWER_NOT_TAKEN]
-  ] as const)
-    it(`when the box stays on screen, empty, with no dialog, a ${reply} presses ${keys.length ? 'one Esc' : 'nothing, and whoever answered is told there is no approval'}`, async () => {
+  for (const reply of ['yes', 'no', 'use pnpm instead'])
+    it(`when the box stays on screen, empty, with no dialog, "${reply}" presses nothing, and whoever answered is told there is no approval`, async () => {
       const tab = claudeTab()
       tab.ask(BASH)
       tab.box.closeDialog()
       vi.advanceTimersByTime(1)
-      expect(await tab.answerAndSettle(reply)).toBe(outcome)
-      expect(tab.pressed).toEqual(keys)
+      expect(await tab.answerAndSettle(reply)).toBe(SHOWS_NO_DIALOG)
+      expect(tab.pressed).toEqual([])
     })
 })
