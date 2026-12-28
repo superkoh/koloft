@@ -177,10 +177,10 @@ export const CH = {
   connectors: {
     list: 'connectors:list',
     update: 'connectors:update',
-    makeDefault: 'connectors:make-default',
     remove: 'connectors:remove',
     check: 'connectors:check',
-    setBinding: 'connectors:set-binding',
+    assignAccount: 'connectors:assign-account',
+    assignNoAccount: 'connectors:assign-no-account',
     workspaceBindings: 'connectors:workspace-bindings',
     startSetup: 'connectors:start-setup',
     submitSecret: 'connectors:submit-secret',

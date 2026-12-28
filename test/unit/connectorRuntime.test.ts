@@ -2,14 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import type { AgentCaller } from '@core/command'
+import type { AgentCaller, AgentReply } from '@core/command'
 import {
-  BUTLER_ONLY_ACCOUNTS_REFUSAL,
   UNTRUSTED_OUTPUT_NOTICE,
   WRITE_CONFIRMATION_UNAVAILABLE_REFUSAL,
   WRITE_DECLINED_REFUSAL,
   accountExpiredMessage,
-  accountFlagRefusedMessage,
   connectorTurnedOffMessage,
   missingSecretMessage,
   noWorkspaceAccountMessage,
@@ -163,7 +161,7 @@ describe('ConnectorRegistry', () => {
 })
 
 describe('ConnectorAccountStore', () => {
-  it('persists accounts with 0600 mode, maintains a single isDefault, promotes oldest on default removal, and increments authEpoch on reconnect', () => {
+  it('persists accounts with 0600 mode, refuses an empty or taken id and a second account of one identity, and increments authEpoch on reconnect', () => {
     const file = path.join(tmpDir, 'connectors.json')
     let now = 1_000
     const store = new ConnectorAccountStore({ file: () => file, now: () => ++now })
@@ -174,30 +172,15 @@ describe('ConnectorAccountStore', () => {
       identityKey: 'work@example.test',
       label: 'Work'
     })
-    expect(first.isDefault).toBe(true)
     expect(first.authEpoch).toBe(1)
     expect(fs.statSync(file).mode & 0o777).toBe(0o600)
 
-    const second = store.addAccount({
+    store.addAccount({
       id: 'a2',
       connectorId: 'mail-svc',
       identityKey: 'personal@example.test',
-      label: 'Personal',
-      isDefault: true
+      label: 'Personal'
     })
-    const third = store.addAccount({
-      id: 'a3',
-      connectorId: 'mail-svc',
-      identityKey: 'team@example.test',
-      label: 'Team'
-    })
-    expect(second.isDefault).toBe(true)
-    expect(store.getAccount('a1')?.isDefault).toBe(false)
-    expect(third.isDefault).toBe(false)
-
-    expect(store.setDefaultAccount('mail-svc', 'a3')).toBe(true)
-    expect(store.getAccount('a3')?.isDefault).toBe(true)
-    expect(store.getAccount('a2')?.isDefault).toBe(false)
 
     expect(() =>
       store.addAccount({
@@ -225,10 +208,6 @@ describe('ConnectorAccountStore', () => {
       })
     ).toThrow(/already has an account/)
 
-    store.removeAccount('a3')
-    expect(store.getAccount('a1')?.isDefault).toBe(true)
-    expect(store.getAccount('a2')?.isDefault).toBe(false)
-
     store.setStatus('a1', 'expired')
     store.setOffline('a1', true)
     expect(store.listReadyAccounts('mail-svc').map((a) => a.id)).toEqual(['a2'])
@@ -250,7 +229,7 @@ describe('ConnectorAccountStore', () => {
     expect(raw.version).toBe(1)
   })
 
-  it('repairs duplicate defaults, duplicate ids, and dangling bindings when loading corrupted disk state', () => {
+  it('repairs duplicate ids and drops accounts a workspace names twice or that are gone when loading corrupted disk state', () => {
     const file = path.join(tmpDir, 'connectors.json')
     fs.writeFileSync(
       file,
@@ -262,7 +241,6 @@ describe('ConnectorAccountStore', () => {
             connectorId: 'mail-svc',
             identityKey: 'one@example.test',
             label: 'One',
-            isDefault: true,
             status: 'ok',
             offline: true,
             authEpoch: 2,
@@ -274,7 +252,6 @@ describe('ConnectorAccountStore', () => {
             connectorId: 'mail-svc',
             identityKey: 'dup-id@example.test',
             label: 'DupId',
-            isDefault: true,
             status: 'ok',
             offline: false,
             authEpoch: 1,
@@ -286,7 +263,6 @@ describe('ConnectorAccountStore', () => {
             connectorId: 'mail-svc',
             identityKey: 'two@example.test',
             label: 'Two',
-            isDefault: true,
             status: 'ok',
             offline: false,
             authEpoch: 1,
@@ -296,51 +272,65 @@ describe('ConnectorAccountStore', () => {
         ],
         bindings: {
           '/ws/a': { 'mail-svc': 'a1', ghost: 'missing' },
-          '/ws/dangling': { 'mail-svc': 'deleted-id' }
+          '/ws/several': { 'mail-svc': ['a2', 'deleted-id', 'a2', 7, 'a1'] },
+          '/ws/dangling': { 'mail-svc': 'deleted-id' },
+          '/ws/all-gone': { 'mail-svc': ['deleted-id'] }
         }
       })
     )
     const store = new ConnectorAccountStore({ file: () => file })
     const accounts = store.listAccounts('mail-svc')
-    expect(accounts.map((a) => ({ id: a.id, isDefault: a.isDefault, offline: a.offline }))).toEqual(
-      [
-        { id: 'a1', isDefault: true, offline: false },
-        { id: 'a2', isDefault: false, offline: false }
-      ]
-    )
-    expect(store.allBindings()).toEqual({ '/ws/a': { 'mail-svc': 'a1' } })
+    expect(accounts).toMatchObject([
+      { id: 'a1', label: 'One', offline: false },
+      { id: 'a2', label: 'Two', offline: false }
+    ])
+    expect(store.allBindings()).toEqual({
+      '/ws/a': { 'mail-svc': ['a1'] },
+      '/ws/several': { 'mail-svc': ['a2', 'a1'] }
+    })
   })
 
-  it('a file of an older Koloft, with the Inbox settings each account had then, keeps its accounts and workspaces', () => {
+  it('a file of an older Koloft, with one account per workspace, a default account and the Inbox settings each account had then, keeps its accounts and workspaces, also once a workspace is given another account', () => {
     const file = path.join(tmpDir, 'connectors.json')
     const account = (id: string): Record<string, unknown> => ({
       id,
       connectorId: 'mail-svc',
       identityKey: `${id}@example.test`,
       label: id,
-      isDefault: id === 'a1',
       status: 'ok',
       offline: false,
       authEpoch: 3,
       createdAt: 1,
       updatedAt: 2
     })
-    const bindings = { '/ws/a': { 'mail-svc': 'a2' } }
     fs.writeFileSync(
       file,
       JSON.stringify({
         version: 1,
         accounts: [
-          { ...account('a1'), inbox: { on: true, wish: 'Only mail from Ann' } },
-          account('a2')
+          { ...account('a1'), isDefault: true, inbox: { on: true, wish: 'Only mail from Ann' } },
+          { ...account('a2'), isDefault: false }
         ],
-        bindings,
+        bindings: { '/ws/a': { 'mail-svc': 'a2' }, '/ws/b': { 'mail-svc': 'a2' } },
         inboxEveryMin: { 'mail-svc': 15 }
       })
     )
-    const store = new ConnectorAccountStore({ file: () => file, normalizeWorkspace: (w) => w })
-    expect(store.listAccounts()).toMatchObject([account('a1'), account('a2')])
-    expect(store.allBindings()).toEqual(bindings)
+    const open = (): ConnectorAccountStore =>
+      new ConnectorAccountStore({ file: () => file, normalizeWorkspace: (w) => w })
+    const store = open()
+    expect(store.listAccounts()).toEqual([account('a1'), account('a2')])
+    expect(store.allBindings()).toEqual({
+      '/ws/a': { 'mail-svc': ['a2'] },
+      '/ws/b': { 'mail-svc': ['a2'] }
+    })
+
+    store.setAccountsIn('/ws/a', 'mail-svc', ['a2', 'a1'])
+    const nextStart = open()
+    expect(nextStart.listAccounts()).toEqual([account('a1'), account('a2')])
+    expect(nextStart.allBindings()).toEqual({
+      '/ws/a': { 'mail-svc': ['a2', 'a1'] },
+      '/ws/b': { 'mail-svc': ['a2'] }
+    })
   })
 
   it('inherits bindings for local/remote worktrees, handles symlinks and deleted paths, and cleans up on workspace removal', () => {
@@ -363,13 +353,20 @@ describe('ConnectorAccountStore', () => {
       label: 'Work'
     })
 
+    store.addAccount({
+      id: 'a2',
+      connectorId: 'mail-svc',
+      identityKey: 'personal@example.test',
+      label: 'Personal'
+    })
+
     expect(store.removeWorkspaceBindings(mainRepo)).toBe(false)
-    store.setBinding(mainRepo, 'mail-svc', 'a1')
-    expect(store.getBinding(worktreeDir, 'mail-svc')).toBe('a1')
-    expect(store.getBinding(`${symlinkParent}/`, 'mail-svc')).toBe('a1')
+    store.setAccountsIn(mainRepo, 'mail-svc', ['a1'])
+    expect(store.accountsIn(worktreeDir, 'mail-svc')).toEqual(['a1'])
+    expect(store.accountsIn(`${symlinkParent}/`, 'mail-svc')).toEqual(['a1'])
     expect(
-      store.getBinding(path.join(symlinkParent, SESSION_WORKTREES_FOLDER, 'deleted-wt'), 'mail-svc')
-    ).toBe('a1')
+      store.accountsIn(path.join(symlinkParent, SESSION_WORKTREES_FOLDER, 'deleted-wt'), 'mail-svc')
+    ).toEqual(['a1'])
 
     expect(normalizeConnectorWorkspaceKey('ssh://devbox///')).toBe('ssh://devbox/')
     expect(normalizeConnectorWorkspaceKey('ssh://devbox/srv//project/')).toBe(
@@ -381,17 +378,17 @@ describe('ConnectorAccountStore', () => {
       'devbox',
       `/srv/project/${SESSION_WORKTREES_FOLDER}/branch-a`
     )
-    store.setBinding(remoteMain, 'mail-svc', 'a1')
-    expect(store.getBinding(remoteWorktree, 'mail-svc')).toBe('a1')
+    store.setAccountsIn(remoteMain, 'mail-svc', ['a1', 'a2'])
+    expect(store.accountsIn(remoteWorktree, 'mail-svc')).toEqual(['a1', 'a2'])
     expect(store.workspacesUsingAccount('a1').sort()).toEqual([mainRepo, remoteMain].sort())
 
     expect(store.removeWorkspaceBindings(`${symlinkParent}/`)).toBe(true)
-    expect(store.getBinding(worktreeDir, 'mail-svc')).toBeUndefined()
+    expect(store.accountsIn(worktreeDir, 'mail-svc')).toEqual([])
 
     const { removed, clearedWorkspaces } = store.removeAccount('a1')
     expect(removed?.id).toBe('a1')
     expect(clearedWorkspaces).toEqual([remoteMain])
-    expect(store.getBinding(remoteMain, 'mail-svc')).toBeUndefined()
+    expect(store.accountsIn(remoteMain, 'mail-svc')).toEqual(['a2'])
   })
 })
 
@@ -560,7 +557,45 @@ describe('ConnectorAccountChecks', () => {
 })
 
 describe('ConnectorCommandRouter', () => {
-  it('enforces switch, butler-only accounts, --account isolation, workspaceOfTab, live binding updates, TOCTOU re-check, failure wrapping, and untrusted boundaries', async () => {
+  it('a session in a linked worktree of a submodule uses the accounts given to its own workspace, never those of the repository around the submodule', async () => {
+    const outerRepo = path.join(tmpDir, 'super')
+    const gitWorktreeMeta = path.join(outerRepo, '.git', 'modules', 'sub', 'worktrees', 'x')
+    const submoduleWorktree = path.join(tmpDir, 'sub-x')
+    fs.mkdirSync(gitWorktreeMeta, { recursive: true })
+    fs.mkdirSync(submoduleWorktree)
+    fs.writeFileSync(path.join(submoduleWorktree, '.git'), `gitdir: ${gitWorktreeMeta}\n`)
+    const itsKey = normalizeConnectorWorkspaceKey(submoduleWorktree)
+    expect(itsKey).not.toBe(outerRepo)
+    expect(normalizeConnectorWorkspaceKey(itsKey)).toBe(outerRepo)
+
+    const registry = new ConnectorRegistry([
+      manifest('mail-svc', [{ verb: 'mail', waitsForOwner: true }])
+    ])
+    registry.register(makeDef({ requiresSecret: false }))
+    const accounts = new ConnectorAccountStore({ file: () => path.join(tmpDir, 'connectors.json') })
+    for (const label of ['Outer', 'Own'])
+      accounts.addAccount({ id: label, connectorId: 'mail-svc', identityKey: label, label })
+    const router = new ConnectorCommandRouter({
+      registry,
+      accounts,
+      secrets: memorySecrets().store,
+      isPluginOn: () => true,
+      isButler: () => false
+    })
+    const draftIn = (cwd: string): Promise<AgentReply> =>
+      router.dispatch('mail-svc', ['draft', 'note'], makeCaller({ cwd }))
+
+    accounts.setAccountsIn(outerRepo, 'mail-svc', ['Outer'])
+    expect(await draftIn(submoduleWorktree)).toEqual({
+      exit: 1,
+      text: noWorkspaceAccountMessage('Mail Service')
+    })
+    accounts.setAccountsIn(submoduleWorktree, 'mail-svc', ['Own'])
+    expect(await draftIn(submoduleWorktree)).toEqual({ exit: 0, text: 'Own:draft note' })
+    expect(await draftIn(outerRepo)).toEqual({ exit: 0, text: 'Outer:draft note' })
+  })
+
+  it('enforces switch, a workspace seeing and naming only the accounts it was given, the butler seeing all, workspaceOfTab, live changes of the given accounts, TOCTOU re-check, failure wrapping, and untrusted boundaries', async () => {
     const file = path.join(tmpDir, 'connectors.json')
     const mainRepo = path.join(tmpDir, 'app')
     const otherRepo = path.join(tmpDir, 'other')
@@ -593,15 +628,7 @@ describe('ConnectorCommandRouter', () => {
         }
       }
     )
-    registry.register(
-      makeDef({
-        guessForButler: (args, accts) =>
-          args.includes('hint-personal') ? accts.find((a) => a.id === 'a2') : undefined,
-        guessForWorkspace: (wsKey, accts) =>
-          wsKey === otherRepo ? accts.find((a) => a.id === 'a2') : undefined,
-        run: runSpy
-      })
-    )
+    registry.register(makeDef({ run: runSpy }))
     registry.register(
       makeDef({
         id: 'no-secret-svc',
@@ -620,8 +647,7 @@ describe('ConnectorCommandRouter', () => {
       id: 'a1',
       connectorId: 'mail-svc',
       identityKey: 'work@example.test',
-      label: 'Work',
-      isDefault: true
+      label: 'Work'
     })
     accounts.addAccount({
       id: 'a2',
@@ -630,11 +656,16 @@ describe('ConnectorCommandRouter', () => {
       label: 'Personal'
     })
     accounts.addAccount({
+      id: 'a3',
+      connectorId: 'mail-svc',
+      identityKey: 'boss@example.test',
+      label: 'Boss'
+    })
+    accounts.addAccount({
       id: 'ns1',
       connectorId: 'no-secret-svc',
       identityKey: 'ns@example.test',
-      label: 'Bridge',
-      isDefault: true
+      label: 'Bridge'
     })
     const { store: secrets } = memorySecrets()
     await secrets.setSecret('mail-svc', 'a1', JSON.stringify({ token: 'tok-work' }))
@@ -687,35 +718,20 @@ describe('ConnectorCommandRouter', () => {
       text: 'Usage: koloft mail <read|draft|send>'
     })
 
-    expect(await router.dispatch('mail-svc', ['accounts'], wsCaller)).toEqual({
-      exit: 1,
-      text: BUTLER_ONLY_ACCOUNTS_REFUSAL
-    })
-    const butlerAccounts = await router.dispatch('mail-svc', ['accounts'], butlerCaller)
-    expect(butlerAccounts.exit).toBe(0)
-    expect(butlerAccounts.text).toContain('Work (id: a1, ok, default)')
-    expect(butlerAccounts.text).toContain('Personal (id: a2, ok)')
-
-    expect(await router.dispatch('mail-svc', ['--account', 'Work', 'read', '1'], wsCaller)).toEqual(
-      { exit: 1, text: accountFlagRefusedMessage('Mail Service') }
-    )
-    expect(await router.dispatch('mail-svc', ['read', '1'], wsCaller)).toEqual({
-      exit: 1,
-      text: noWorkspaceAccountMessage('Mail Service')
-    })
-    expect(await router.dispatch('mail-svc', ['read', '1'], remoteCaller)).toEqual({
-      exit: 1,
-      text: noWorkspaceAccountMessage('Mail Service')
+    const listOfAll = 'Work (id: a1, ok)\nPersonal (id: a2, ok)\nBoss (id: a3, ok)'
+    expect(await router.dispatch('mail-svc', ['accounts'], butlerCaller)).toEqual({
+      exit: 0,
+      text: listOfAll
     })
 
-    const guessedWs = await router.dispatch(
-      'mail-svc',
-      ['draft', 'auto'],
-      makeCaller({ cwd: otherRepo, tabId: 'other-tab' })
-    )
-    expect(guessedWs).toEqual({ exit: 0, text: 'Personal:{"token":"tok-personal"}:draft auto' })
+    for (const caller of [wsCaller, remoteCaller])
+      for (const args of [['accounts'], ['read', '1'], ['--account', 'Work', 'read', '1']])
+        expect(await router.dispatch('mail-svc', args, caller), args.join(' ')).toEqual({
+          exit: 1,
+          text: noWorkspaceAccountMessage('Mail Service')
+        })
 
-    accounts.setBinding(mainRepo, 'mail-svc', 'a1')
+    accounts.setAccountsIn(mainRepo, 'mail-svc', ['a1'])
     const pinnedHit = await router.dispatch('mail-svc', ['draft', 'pinned'], pinnedCallerRelocated)
     expect(pinnedHit).toEqual({ exit: 0, text: 'Work:{"token":"tok-work"}:draft pinned' })
 
@@ -730,44 +746,68 @@ describe('ConnectorCommandRouter', () => {
     expect(wtRead.text.startsWith(`${UNTRUSTED_OUTPUT_NOTICE}\n`)).toBe(true)
     expect(wtRead.text).toContain('Work:{"token":"tok-work"}:read 42')
 
-    accounts.setBinding(mainRepo, 'mail-svc', 'a2')
-    expect(await router.dispatch('mail-svc', ['draft', 'note'], wsCaller)).toEqual({
-      exit: 0,
-      text: 'Personal:{"token":"tok-personal"}:draft note'
-    })
+    const listGiven = async (): Promise<string> =>
+      (await router.dispatch('mail-svc', ['accounts'], wsCaller)).text
+    const draftNaming = (ref: string, caller = wsCaller): Promise<AgentReply> =>
+      router.dispatch('mail-svc', ['--account', ref, 'draft', 'note'], caller)
+    const asWork = { exit: 0, text: 'Work:{"token":"tok-work"}:draft note' }
+    const asPersonal = { exit: 0, text: 'Personal:{"token":"tok-personal"}:draft note' }
+    const expectSameAnswerAsForNoSuchAccount = async (...refs: string[]): Promise<void> => {
+      const noSuch = await draftNaming('nobody')
+      expect(noSuch.exit).toBe(1)
+      for (const ref of refs)
+        expect(await draftNaming(ref)).toEqual({
+          exit: 1,
+          text: noSuch.text.replace('nobody', ref)
+        })
+    }
 
-    accounts.clearBinding(mainRepo, 'mail-svc')
+    expect(await listGiven()).toBe('Work (id: a1, ok)')
+    for (const ref of ['Work', 'work', 'a1']) expect(await draftNaming(ref)).toEqual(asWork)
+    await expectSameAnswerAsForNoSuchAccount('Personal', 'a2', 'Boss', 'a3')
+
+    accounts.setAccountsIn(mainRepo, 'mail-svc', ['a1', 'a2'])
+    const listOfBoth = 'Work (id: a1, ok)\nPersonal (id: a2, ok)'
+    expect(await listGiven()).toBe(listOfBoth)
+    const whichOne = await router.dispatch('mail-svc', ['draft', 'note'], wsCaller)
+    expect(whichOne.exit).toBe(1)
+    expect(whichOne.text).toContain('--account')
+    expect(whichOne.text).toContain(listOfBoth)
+    expect(whichOne.text).not.toMatch(/Boss|a3/)
+    expect(await draftNaming('Work')).toEqual(asWork)
+    expect(await draftNaming('personal')).toEqual(asPersonal)
+    await expectSameAnswerAsForNoSuchAccount('Boss', 'a3')
+
+    accounts.setAccountsIn(mainRepo, 'mail-svc', ['a2'])
+    expect(await router.dispatch('mail-svc', ['draft', 'note'], wsCaller)).toEqual(asPersonal)
+
+    accounts.setAccountsIn(mainRepo, 'mail-svc', [])
     expect(await router.dispatch('mail-svc', ['draft', 'note'], wsCaller)).toEqual({
       exit: 1,
       text: noWorkspaceAccountMessage('Mail Service')
     })
 
-    expect(await router.dispatch('mail-svc', ['draft', 'hi'], butlerCaller)).toEqual({
-      exit: 0,
-      text: 'Work:{"token":"tok-work"}:draft hi'
-    })
-    expect(await router.dispatch('mail-svc', ['draft', 'hint-personal'], butlerCaller)).toEqual({
-      exit: 0,
-      text: 'Personal:{"token":"tok-personal"}:draft hint-personal'
-    })
-    expect(
-      await router.dispatch('mail-svc', ['--account', 'personal', 'draft', 'x'], butlerCaller)
-    ).toEqual({ exit: 0, text: 'Personal:{"token":"tok-personal"}:draft x' })
+    const butlerNamesNone = await router.dispatch('mail-svc', ['draft', 'note'], butlerCaller)
+    expect(butlerNamesNone.exit).toBe(1)
+    expect(butlerNamesNone.text).toContain('--account')
+    expect(butlerNamesNone.text).toContain(listOfAll)
+    expect(await draftNaming('personal', butlerCaller)).toEqual(asPersonal)
 
     expect(await router.dispatch('no-secret-svc', ['draft', 'ok'], butlerCaller)).toEqual({
       exit: 0,
       text: 'Bridge:null:draft ok'
     })
 
+    const AS_WORK = ['--account', 'Work']
     await secrets.deleteSecret('mail-svc', 'a1')
-    expect(await router.dispatch('mail-svc', ['draft', 'hi'], butlerCaller)).toEqual({
+    expect(await draftNaming('Work', butlerCaller)).toEqual({
       exit: 1,
       text: missingSecretMessage('Mail Service', 'Work')
     })
     await secrets.setSecret('mail-svc', 'a1', JSON.stringify({ token: 'tok-work' }))
 
     accounts.setStatus('a1', 'expired')
-    expect(await router.dispatch('mail-svc', ['draft', 'hi'], butlerCaller)).toEqual({
+    expect(await draftNaming('Work', butlerCaller)).toEqual({
       exit: 1,
       text: accountExpiredMessage('Mail Service', 'Work')
     })
@@ -776,7 +816,11 @@ describe('ConnectorCommandRouter', () => {
     runSpy.mockClear()
     confirmDecision = 'declined'
     expect(
-      await router.dispatch('mail-svc', ['send', 'bob@example.test', 'hi'], butlerCaller)
+      await router.dispatch(
+        'mail-svc',
+        [...AS_WORK, 'send', 'bob@example.test', 'hi'],
+        butlerCaller
+      )
     ).toEqual({ exit: 1, text: WRITE_DECLINED_REFUSAL })
     expect(runSpy).not.toHaveBeenCalled()
 
@@ -786,7 +830,7 @@ describe('ConnectorCommandRouter', () => {
     }
     const approved = await router.dispatch(
       'mail-svc',
-      ['send', 'bob@example.test', 'hi'],
+      [...AS_WORK, 'send', 'bob@example.test', 'hi'],
       butlerCaller
     )
     expect(approved).toEqual({
@@ -795,20 +839,35 @@ describe('ConnectorCommandRouter', () => {
     })
     expect(runSpy).toHaveBeenCalledTimes(1)
 
-    accounts.setBinding(mainRepo, 'mail-svc', 'a1')
-    runSpy.mockClear()
-    duringConfirmWait = () => {
-      accounts.setBinding(mainRepo, 'mail-svc', 'a2')
+    const sendWhile = (body: string, wait: () => void): Promise<AgentReply> => {
+      runSpy.mockClear()
+      accounts.setAccountsIn(mainRepo, 'mail-svc', ['a1'])
+      duringConfirmWait = wait
+      return router.dispatch('mail-svc', ['send', 'bob@example.test', body], wsCaller)
     }
-    const switchedDuringWait = await router.dispatch(
-      'mail-svc',
-      ['send', 'bob@example.test', 'stale'],
-      wsCaller
-    )
-    expect(switchedDuringWait.exit).toBe(1)
-    expect(switchedDuringWait.text).toContain('changed while waiting for confirmation')
-    expect(runSpy).not.toHaveBeenCalled()
+    for (const left of [['a2'], []]) {
+      const takenAwayDuringWait = await sendWhile('stale', () =>
+        accounts.setAccountsIn(mainRepo, 'mail-svc', left)
+      )
+      expect(takenAwayDuringWait.exit).toBe(1)
+      expect(takenAwayDuringWait.text).toContain('changed while waiting for confirmation')
+      expect(runSpy).not.toHaveBeenCalled()
+    }
 
+    const addedDuringWait = await sendWhile('still Work', () =>
+      accounts.setAccountsIn(mainRepo, 'mail-svc', ['a2', 'a1'])
+    )
+    expect(confirmSpy.mock.lastCall![0]).toMatchObject({
+      account: { id: 'a1' },
+      preview: { accountLabel: 'Work' }
+    })
+    expect(addedDuringWait).toEqual({
+      exit: 0,
+      text: 'Work:{"token":"tok-rotated"}:send bob@example.test still Work'
+    })
+
+    runSpy.mockClear()
+    accounts.setAccountsIn(mainRepo, 'mail-svc', ['a1'])
     duringConfirmWait = () => {
       pluginOn = false
     }
@@ -836,23 +895,27 @@ describe('ConnectorCommandRouter', () => {
     expect(
       await routerWithoutConfirm.dispatch(
         'mail-svc',
-        ['send', 'bob@example.test', 'hi'],
+        [...AS_WORK, 'send', 'bob@example.test', 'hi'],
         butlerCaller
       )
     ).toEqual({ exit: 1, text: WRITE_CONFIRMATION_UNAVAILABLE_REFUSAL })
     expect(runSpy).not.toHaveBeenCalled()
 
-    const untrustedFail = await router.dispatch('mail-svc', ['fail-untrusted'], butlerCaller)
+    const untrustedFail = await router.dispatch(
+      'mail-svc',
+      [...AS_WORK, 'fail-untrusted'],
+      butlerCaller
+    )
     expect(untrustedFail.exit).toBe(1)
     expect(untrustedFail.text.startsWith(`${UNTRUSTED_OUTPUT_NOTICE}\n`)).toBe(true)
     expect(untrustedFail.text).toContain('external error body')
 
-    expect(await router.dispatch('mail-svc', ['fail-code'], butlerCaller)).toEqual({
+    expect(await router.dispatch('mail-svc', [...AS_WORK, 'fail-code'], butlerCaller)).toEqual({
       exit: 7,
       text: 'boom'
     })
 
-    const huge = await router.dispatch('mail-svc', ['huge'], butlerCaller)
+    const huge = await router.dispatch('mail-svc', [...AS_WORK, 'huge'], butlerCaller)
     expect(huge.exit).toBe(0)
     const startMatch = huge.text.match(/<<<KOLOFT-UNTRUSTED-START-([0-9a-f]{12})>>>/)
     expect(startMatch).not.toBeNull()

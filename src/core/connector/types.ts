@@ -14,7 +14,6 @@ export interface ConnectorAccountMeta {
   connectorId: string
   identityKey: string
   label: string
-  isDefault: boolean
   status: ConnectorAccountStatus
   offline: boolean
   authEpoch: number
@@ -22,17 +21,18 @@ export interface ConnectorAccountMeta {
   updatedAt: number
 }
 
+export type AccountIdsByConnector = Record<string, string[]>
+
 export interface ConnectorStoreFile {
   version: 1
   accounts: ConnectorAccountMeta[]
-  bindings: Record<string, Record<string, string>>
+  bindings: Record<string, AccountIdsByConnector>
 }
 
 export interface ConnectorAccountView {
   id: string
   connectorId: string
   label: string
-  isDefault: boolean
   status: ConnectorAccountStatus
   offline: boolean
   usedBy: string[]
@@ -137,7 +137,7 @@ export interface ConnectorServiceView {
 
 export interface ConnectorsSnapshot {
   services: ConnectorServiceView[]
-  bindings: Record<string, Record<string, string>>
+  bindings: Record<string, AccountIdsByConnector>
 }
 
 export interface WriteConfirmationPreview {
@@ -187,12 +187,9 @@ export interface ConnectorDefinition {
     ctx: ConnectorRunContext
   ): ConnectorActionClassification | Promise<ConnectorActionClassification>
   run(args: string[], ctx: ConnectorRunContext): Promise<ConnectorRunResult>
-  guessForButler?(
-    args: string[],
-    accounts: readonly ConnectorAccountMeta[]
-  ): ConnectorAccountMeta | undefined
-  guessForWorkspace?(
-    workspaceKey: string,
-    accounts: readonly ConnectorAccountMeta[]
-  ): Promise<ConnectorAccountMeta | undefined> | ConnectorAccountMeta | undefined
 }
+
+export const connectorsOf = (startedPlugins: object): ConnectorDefinition[] =>
+  Object.values(startedPlugins).flatMap(
+    (handedIn: { connector?: ConnectorDefinition } | undefined) => handedIn?.connector ?? []
+  )

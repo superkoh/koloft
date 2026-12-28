@@ -5,6 +5,7 @@ import type { TokenCounts } from './pricing'
 import type { PluginSettingValues } from '@plugins/settings'
 import type { InstructionsVersion } from '@core/ownerInstructions'
 import type {
+  AccountIdsByConnector,
   ConnectorPasteAskView,
   ConnectorSecretSubmitResult,
   ConnectorSetupMeta,
@@ -1476,11 +1477,16 @@ export interface CoreApi {
   connectors: {
     list(): Promise<ConnectorsSnapshot>
     onUpdate(cb: (snapshot: ConnectorsSnapshot) => void): () => void
-    makeDefault(connectorId: string, accountId: string): Promise<boolean>
     remove(accountId: string): Promise<{ ok: boolean; problem?: string }>
     check(): Promise<void>
-    setBinding(workspace: string, connectorId: string, accountId: string | null): Promise<boolean>
-    workspaceBindings(workspace: string): Promise<Record<string, string>>
+    assignAccount(
+      workspace: string,
+      connectorId: string,
+      accountId: string,
+      assigned: boolean
+    ): Promise<boolean>
+    assignNoAccount(workspace: string, connectorId: string): Promise<void>
+    workspaceBindings(workspace: string): Promise<AccountIdsByConnector>
     startSetup(input: {
       connectorId: string
       mode: ConnectorSetupMode
