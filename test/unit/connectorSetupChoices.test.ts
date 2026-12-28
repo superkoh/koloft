@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { NO_AI_ACCOUNT_SETUP_MESSAGE, type ConnectorDefinition } from '@core/connector'
+import {
+  NO_AI_ACCOUNT_SETUP_MESSAGE,
+  workspaceConnectorsPromptLine,
+  type ConnectorDefinition
+} from '@core/connector'
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '@core/plugin'
 import type { BackendAvailability, BackendId } from '@shared/types'
 import {
@@ -115,7 +119,7 @@ describe('the connector line a session in a workspace is told', () => {
     return { manifest, def }
   }
 
-  it('names each connector assigned to the workspace and its koloft command; a workspace with none, a connector switched off or an assignment removed is not told', () => {
+  it('names each connector assigned to the workspace and its koloft command, once also when it uses several of its accounts; a workspace with none, a connector switched off or an assignment removed is not told', () => {
     const mail = connector('mail-svc', 'Mail Service', 'mail')
     const chat = connector('chat-svc', 'Chat Service', 'chat')
     const registry = new ConnectorRegistry([mail.manifest, chat.manifest])
@@ -123,23 +127,27 @@ describe('the connector line a session in a workspace is told', () => {
     registry.register(chat.def)
     const accounts = new ConnectorAccountStore({ file: () => path.join(tmpDir, 'c.json') })
     accounts.addAccount({ id: 'm1', connectorId: 'mail-svc', identityKey: 'm', label: 'm' })
+    accounts.addAccount({ id: 'm2', connectorId: 'mail-svc', identityKey: 'm2', label: 'm2' })
     accounts.addAccount({ id: 'c1', connectorId: 'chat-svc', identityKey: 'c', label: 'c' })
-    accounts.setBinding(wsA, 'mail-svc', 'm1')
-    accounts.setBinding(wsA, 'chat-svc', 'c1')
+    accounts.setAccountsIn(wsA, 'mail-svc', ['m1', 'm2'])
+    accounts.setAccountsIn(wsA, 'chat-svc', ['c1'])
     const off = new Set<string>()
     const lineFor = (ws: string): string | undefined =>
       workspaceConnectorsPrompt(ws, { registry, accounts, isPluginOn: (id) => !off.has(id) })
 
-    const both = lineFor(wsA)!
-    for (const told of ['Mail Service', 'koloft mail', 'Chat Service', 'koloft chat'])
-      expect(both).toContain(told)
+    expect(lineFor(wsA)).toBe(
+      workspaceConnectorsPromptLine([
+        { name: 'Mail Service', verb: 'mail' },
+        { name: 'Chat Service', verb: 'chat' }
+      ])
+    )
     expect(lineFor(wsB)).toBeUndefined()
 
     off.add('chat-svc')
     expect(lineFor(wsA)).toContain('Mail Service')
     expect(lineFor(wsA)).not.toContain('Chat Service')
 
-    accounts.clearBinding(wsA, 'mail-svc')
+    accounts.setAccountsIn(wsA, 'mail-svc', [])
     expect(lineFor(wsA)).toBeUndefined()
 
     off.clear()

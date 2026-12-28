@@ -193,11 +193,8 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
       connectorId: plugin.id,
       connectorName: plugin.name,
       verb: GH_VERB,
-      isButler: true,
-      workspaceKey: '',
       accountRef,
       accounts,
-      bindings: {},
       guessedAccount: repo ? await accountOfRepo(repo, accounts) : undefined
     })
   }
