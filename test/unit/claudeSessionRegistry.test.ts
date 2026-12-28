@@ -204,20 +204,21 @@ describe('the registry of a claude on another machine, read through ssh', () => 
   }
   const A_START_THE_PID_NEVER_HAD = 'Thu Sep 24 08:00:00 2026'
 
-  it('gives the socket of the claude running in the tab, not the entry a hard-killed claude left behind, one whose pid another process now has, nor a /fork copy’s, whatever language the machine’s shell runs in', () => {
+  it('gives the socket of the claude running in a window, else of the one running in the background, never of an entry a hard-killed claude left behind or one whose pid another process now has, whatever language the machine’s shell runs in', () => {
     const socket = (pid: number | undefined): string => `/tmp/cc-socks/${pid}.sock`
     const gone = spawnSync('true').pid
     write(gone, { procStart: START, messagingSocketPath: socket(gone) })
-    write(process.ppid, {
-      procStart: startAsTheMachineReportsIt(process.ppid),
-      kind: 'bg',
-      messagingSocketPath: socket(process.ppid)
-    })
     write(process.pid, {
       procStart: A_START_THE_PID_NEVER_HAD,
       messagingSocketPath: socket(process.pid)
     })
     expect(tabSocketOnMachine(listOnMachine(dir), SID)).toBeNull()
+    write(process.ppid, {
+      procStart: startAsTheMachineReportsIt(process.ppid),
+      kind: 'bg',
+      messagingSocketPath: socket(process.ppid)
+    })
+    expect(tabSocketOnMachine(listOnMachine(dir), SID)).toBe(socket(process.ppid))
     write(process.pid, {
       procStart: startAsTheMachineReportsIt(process.pid),
       messagingSocketPath: socket(process.pid)
@@ -253,7 +254,7 @@ describe('the registry of a claude on another machine, read through ssh', () => 
       expect(heldOnMachineOutsideKoloft(listOnMachine(dir), SID)).toBe(true)
     })
 
-    it('a live /fork or /background copy does not hold it, as claude --resume joins that copy', () => {
+    it('a live /fork or /background copy does not hold it, as a tab opened on it attaches to that copy', () => {
       const procStart = startAsTheMachineReportsIt(process.pid)
       write(process.pid, { procStart, kind: 'bg' })
       expect(heldOnMachineOutsideKoloft(listOnMachine(dir), SID)).toBe(false)
@@ -277,12 +278,15 @@ describe('the registry of a claude on another machine, read through ssh', () => 
     expect(since()).toBeNull()
   })
 
-  it('says a panel is open while the claude running in the tab reads waiting, not while the entry of a hard-killed one or of one whose pid another process now has still does, and cannot say without an entry', () => {
+  it('says a panel is open while the claude running in a window, else the one running in the background, reads waiting, not while the entry of a hard-killed one or of one whose pid another process now has still does, and cannot say without an entry', () => {
     const procStart = startAsTheMachineReportsIt(process.pid)
     expect(claudeShowsAPanelOnMachine(listOnMachine(dir), SID)).toBeUndefined()
     write(spawnSync('true').pid, { procStart: START, status: 'waiting' })
     write(process.ppid, { procStart: A_START_THE_PID_NEVER_HAD, status: 'waiting' })
     expect(claudeShowsAPanelOnMachine(listOnMachine(dir), SID)).toBeUndefined()
+    const itsStart = startAsTheMachineReportsIt(process.ppid)
+    write(process.ppid, { procStart: itsStart, kind: 'bg', status: 'waiting' })
+    expect(claudeShowsAPanelOnMachine(listOnMachine(dir), SID)).toBe(true)
     write(process.pid, { procStart, status: 'idle' })
     expect(claudeShowsAPanelOnMachine(listOnMachine(dir), SID)).toBe(false)
     write(process.pid, { procStart, status: 'waiting' })

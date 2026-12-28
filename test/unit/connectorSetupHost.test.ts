@@ -190,6 +190,7 @@ function world(
       if (opts.pickWith) return opts.pickWith()
       return opts.pick ?? { ok: true, backend: 'claude' }
     },
+    mayStart: async () => true,
     showTab: (tabId) => {
       broughtToFront.push(tabId)
     },
@@ -301,6 +302,32 @@ describe('Connect account and Reconnect open a setup tab on an agent the owner h
       mode: 'reconnect',
       targetAccountId: 'acc-1'
     })
+  })
+
+  it('the owner is asked about skipping permission asks for the picked agent before any tab opens; calling the start off opens none, and the next Connect account asks again and starts', async () => {
+    const askedFor: string[] = []
+    const answers = [false, true]
+    const w = world({
+      pick: { ok: true, backend: 'codex' },
+      deps: {
+        mayStart: async (backend) => {
+          askedFor.push(backend)
+          return answers.shift()!
+        }
+      }
+    })
+    expect(await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })).toMatchObject({
+      ok: false,
+      code: 'called-off'
+    })
+    expect(w.launches).toEqual([])
+    expect(w.host.listSetupSessions()).toEqual([])
+
+    expect(await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })).toMatchObject({
+      ok: true
+    })
+    expect(w.launches).toHaveLength(1)
+    expect(askedFor).toEqual(['codex', 'codex'])
   })
 
   it('a launch that fails leaves no setup tab behind', async () => {

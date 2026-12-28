@@ -15,6 +15,8 @@ import {
 import { flushSync } from 'react-dom'
 import type { ArtifactView, GitNumstatMap, GitStatusMap, SessionInfo } from '@shared/types'
 import { opensAsWebTab } from '@shared/browserRoute'
+import { stateAfterReadError, type ReadErrorState } from '@shared/preview'
+import { parseRemoteKey } from '@shared/remoteKey'
 import { parseUnifiedDiff, type ParsedDiff } from '@shared/unifiedDiff'
 import { langForPath } from '../highlight'
 import { highlightCodeOffThread } from '../offThread'
@@ -1062,9 +1064,7 @@ function BlockSource({
   version: string | undefined
   nonce: number
 }): JSX.Element {
-  const [state, setState] = useState<
-    'loading' | 'ok' | 'missing' | 'binary' | 'tooLarge' | 'error'
-  >('loading')
+  const [state, setState] = useState<'loading' | 'ok' | ReadErrorState>('loading')
   const [text, setText] = useState('')
   const [html, setHtml] = useState('')
 
@@ -1082,11 +1082,7 @@ function BlockSource({
       .catch((err: unknown) => {
         if (cancelled) return
         const msg = String((err as Error)?.message ?? '')
-        if (msg.includes('KOLOFT_READ_FAILED') || msg.includes('KOLOFT_NOT_FILE'))
-          setState('missing')
-        else if (msg.includes('KOLOFT_TOO_LARGE')) setState('tooLarge')
-        else if (msg.includes('KOLOFT_BINARY')) setState('binary')
-        else setState('error')
+        setState((s) => stateAfterReadError(msg, s !== 'ok') ?? s)
       })
     return () => {
       cancelled = true
@@ -1114,6 +1110,10 @@ function BlockSource({
   if (state === 'binary') return <div className="cv-note">Binary file — not previewable.</div>
   if (state === 'tooLarge') return <div className="cv-note">File too large to preview.</div>
   if (state === 'error') return <div className="cv-note">Failed to read file.</div>
+  if (state === 'unreachable')
+    return (
+      <div className="cv-note">Could not reach {parseRemoteKey(path)?.host} to read this file.</div>
+    )
   if (html) return <div className="cv-src" dangerouslySetInnerHTML={codeHtml} />
   return (
     <div className="cv-src">

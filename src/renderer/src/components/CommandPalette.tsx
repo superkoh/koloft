@@ -390,7 +390,8 @@ export function CommandPalette({
 
   const rowOf = (item: PaletteItem): JSX.Element => {
     const i = visible.indexOf(item)
-    const cold = item.kind === 'session' && !item.row.running && !item.row.pending
+    const cold =
+      item.kind === 'session' && !item.row.running && !item.row.inBackground && !item.row.pending
     const dim = item.kind === 'action' && item.disabled
     return (
       <div

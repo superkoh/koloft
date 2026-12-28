@@ -1,6 +1,7 @@
 import type { BackendId } from '@shared/types'
 import { NO_USABLE_ACCOUNT, SHIM_FOUND_NO_ACCOUNT_EXIT } from '@shared/accountUsage'
 import { KOLOFT_IS_RUNNING, NEWID_FN } from '../../../main/openShimScript'
+import { A_BACKGROUND_COPY_RUNS_THIS } from '@core/agent/registry'
 import { TAB_PASS_ENV } from '../../../main/tabPass'
 import { PICKED_SECRET_FILE_PREFIX } from '../../../main/pickRequests'
 
@@ -50,6 +51,9 @@ fi`
 export const PICK_ACCOUNT_FNS = `refuse() { echo "koloft: $1" >&2; exit ${SHIM_FOUND_NO_ACCOUNT_EXIT}; }
 pick_field() { printf '%s\\n' "$pjson" | sed -n 's/.*"'"$1"'":"\\([^"]*\\)".*/\\1/p'; }
 pick_account() {
+  if ${A_BACKGROUND_COPY_RUNS_THIS}; then
+    refuse "$1 did not start: this session is a copy that runs in the background, and the account would be noted for the tab of another session. Run it in an ordinary session."
+  fi
   [ -n "$KOLOFT_PICK_DIR" ] && [ -n "$KOLOFT_TAB_ID" ] && ${KOLOFT_IS_RUNNING} ||
     refuse "$1 runs here only inside a Koloft tab, on an account from Settings ▸ Accounts."
   pickid="$(newid)"

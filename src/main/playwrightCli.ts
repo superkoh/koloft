@@ -6,6 +6,7 @@ import {
   WHAT_PLAYWRIGHT_CLI_IS_ASKED,
   runPlaywrightCliOnThePageItHad
 } from './playwrightCliReconnect'
+import { REFUSE_A_BACKGROUND_COPY } from './openShimScript'
 import { shippedNode, unpackedModulePath } from './shippedFiles'
 import { EXEC_MARKER, perInstallHash, pruneDeadInstalls } from './statusline'
 import { compileCacheIn } from './statuslineParts'
@@ -18,6 +19,7 @@ function cliScript(dir: string, browserAddressesDir: string): string {
   const cli = `${shq(shippedNode())} ${shq(unpackedModulePath('@playwright', 'cli', 'playwright-cli.js'))}`
   return `#!/bin/sh
 ${EXEC_MARKER}${process.execPath}
+${REFUSE_A_BACKGROUND_COPY}
 export NODE_COMPILE_CACHE=${shq(compileCacheIn(dir))}
 [ -n "$PLAYWRIGHT_MCP_CDP_ENDPOINT" ] || echo ${shq(NOT_THE_WORKBENCH_BROWSER)} >&2
 address_now="$(cat ${shq(browserAddressesDir)}/"$KOLOFT_TAB_ID" 2>/dev/null)"

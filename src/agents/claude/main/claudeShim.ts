@@ -176,6 +176,8 @@ for a in "$@"; do
     ${CLAUDE_FLAGS_FOLLOWED_BY_A_VALUE}) valflag=1 ;;
   esac
 done
+# CC§5
+case "$1" in attach|stop) noinj=1 ;; esac
 ${PICK_ACCOUNT_FNS}
 ${UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN}
 if [ "$noinj" = "0" ] && [ "$KOLOFT_ACCOUNT_PICKED" != "1" ]; then
@@ -243,8 +245,10 @@ withit="\${settings%.json}${WITH_THE_INTERRUPT_HOOK}"
 # CC§13
 [ -n "$KOLOFT_DOCS_PLUGIN" ] && pre+=(--plugin-dir "$KOLOFT_DOCS_PLUGIN")
 [ -n "$KOLOFT_AGENT_PLUGIN" ] && pre+=(--plugin-dir "$KOLOFT_AGENT_PLUGIN")
-[ -n "$KOLOFT_AGENT_PROMPT" ] && pre+=(--append-system-prompt-file "$KOLOFT_AGENT_PROMPT")
-[ -n "$KOLOFT_OWNER_TEXT" ] && pre+=(--append-system-prompt "$KOLOFT_OWNER_TEXT")
+# CC§5
+told="$KOLOFT_OWNER_TEXT"
+[ -n "$KOLOFT_AGENT_PROMPT" ] && told="$(cat "$KOLOFT_AGENT_PROMPT")\${told:+$'\\n\\n'}$told"
+[ -n "$told" ] && pre+=(--append-system-prompt "$told")
 
 ${ADVISOR_OFF_ON_FABLE_FN}
 advisor_off_on_fable "$@"

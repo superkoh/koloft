@@ -667,6 +667,7 @@ interface Tracked {
   compacting?: false | 'auto' | 'manual'
   idleCompaction?: boolean
   launchCwd: string
+  lastPromptsPermissionMode?: string
   readOffset: number
   tailBuf: Buffer[]
   titles: TitleSources
@@ -1746,6 +1747,10 @@ export class SessionTracker extends EventEmitter<{
     }
   }
 
+  lastPromptsPermissionModeOf(tabId: string): string | undefined {
+    return this.tracked.get(tabId)?.lastPromptsPermissionMode
+  }
+
   remoteOf(tabId: string): RemoteTab | undefined {
     return this.tracked.get(tabId)?.remote
   }
@@ -2524,6 +2529,8 @@ export class SessionTracker extends EventEmitter<{
       if (!t.remote && !fs.existsSync(t.info.treeRoot)) this.setTreeRoot(t, obj.cwd)
     }
     t.titles.noteRecord(obj)
+    // CC§5
+    if (typeof obj.permissionMode === 'string') t.lastPromptsPermissionMode = obj.permissionMode
     // CC§2
     if (obj.type === 'relocated' && typeof obj.relocatedCwd === 'string' && obj.relocatedCwd) {
       t.relocatedCwd = obj.relocatedCwd
