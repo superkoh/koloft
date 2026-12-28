@@ -12,6 +12,7 @@ vi.mock('electron', async () => {
   return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
 })
 
+import { app } from 'electron'
 import { BackgroundFile } from '../../../src/main/backgroundFile'
 import { SessionStore, sessionKeyOn } from '../../../src/agents/kit/main/sessionStore'
 import { SESSION_BACKENDS } from '@shared/sessionBackend'
@@ -42,6 +43,7 @@ import {
   type HalfMadeShape,
   type HalfMadeWorktree
 } from './halfMadeWorktree'
+import { folderGoneAfterTheFile } from './tempFolder'
 
 const storeKey = sessionKeyOn(SESSION_BACKENDS[0], 'Test')
 
@@ -86,6 +88,7 @@ export function git(...args: string[]): string {
 }
 
 export function useSharedWorktreeFolder(): void {
+  folderGoneAfterTheFile(app.getPath('userData'))
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-shared-worktree-'))
     repo = path.join(directory, 'repo')
