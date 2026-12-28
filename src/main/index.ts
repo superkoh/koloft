@@ -259,7 +259,8 @@ import { isGitCheckoutAsync, projectInfoFor, realpathSafe } from './projectInfo'
 import { checkForUpdates, downloadAndInstall, releasePageUrl, restartApp } from './updater'
 import { currentOffer, startUpdateNotifier } from './updateNotifier'
 import { LIST_IS_READ_EVERY_MS, TestedVersions, whereTheListIs } from './testedVersions'
-import { basename, extOf, previewProblemOf, type PreviewProblem } from '@shared/preview'
+import { basename, extOf } from '@shared/preview'
+import { PreviewProblems } from './previewProblems'
 import { waitedOnItemName } from '@shared/backgroundItem'
 import { busyInCheckout } from '@shared/freshnessOps'
 import {
@@ -3148,11 +3149,10 @@ app.whenReady().then(() => {
     const file = previewFileOf(request.url)
     if (!file) return new Response('Not found', { status: 404 })
     try {
-      const data = await bytesOfAFileHere(file)
-      previewProblems.delete(file)
+      const view = new URL(request.url).searchParams.get('view') ?? ''
+      const data = await previewProblems.watch(view, () => bytesOfAFileHere(file))
       return new Response(bodyOf(data), { headers: { 'content-type': mimeOf(file) } })
-    } catch (e) {
-      previewProblems.set(file, previewProblemOf(String((e as Error)?.message ?? '')))
+    } catch {
       return new Response('Not found', { status: 404 })
     }
   })
@@ -4633,7 +4633,7 @@ const MACHINE_PAGE_HEADERS = {
     'sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock allow-presentation'
 }
 
-const previewProblems = new Map<string, PreviewProblem>()
+const previewProblems = new PreviewProblems()
 
 async function bytesOfAFileHere(file: string): Promise<Buffer> {
   const machine = parseRemoteKey(file)?.host
@@ -6600,7 +6600,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       readerDocs: workbenchReaderDocs,
       channels: {
         files: (p) => hosts.of(p),
-        previewProblem: (file) => previewProblems.get(file) ?? null,
+        previewProblem: (view) => previewProblems.of(view),
         base: sanitizeBase,
         notesFile: notesFileOfScope,
         pickFile: async () => {
