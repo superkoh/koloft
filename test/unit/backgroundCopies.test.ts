@@ -99,6 +99,7 @@ function koloft() {
     tabs.set(sessionId, tabId)
   })
   const worksIn = vi.fn()
+  const restsIn = vi.fn()
   const changed = vi.fn()
   const copies = new BackgroundCopies({
     mayShow: (sessionId, parentId) => listed.has(sessionId) || listed.has(parentId),
@@ -108,10 +109,11 @@ function koloft() {
     titleOf: () => '⑂ try it',
     tell: (tabId, event) => told.push([tabId, event]),
     worksIn,
+    restsIn,
     startedOver,
     changed
   })
-  return { copies, listed, joinedJobs, tabs, told, adopted, startedOver, worksIn, changed }
+  return { copies, listed, joinedJobs, tabs, told, adopted, startedOver, worksIn, restsIn, changed }
 }
 
 const machineReports = (): string[] =>
@@ -316,6 +318,54 @@ describe.each(Object.entries(PLACES))('what happened between two looks, %s', (_,
         await look(copies)
       }
       expect(told).toEqual(hears)
+    }
+  )
+
+  it.each([
+    {
+      turn: 'one Koloft saw begin',
+      before: { status: 'busy', promptedAt: 3000 },
+      hears: [[TAB, { type: 'stop' }]]
+    },
+    {
+      turn: 'one that began and ended since the last look',
+      before: RESTED,
+      hears: [
+        [TAB, { type: 'prompt' }],
+        [TAB, { type: 'stop' }]
+      ]
+    }
+  ])(
+    'a turn that ended while a tab was being opened on the copy is told to that tab: $turn',
+    async ({ before, hears }) => {
+      const copy = await aCopy(before)
+      const { copies, tabs, told } = koloft()
+      await look(copies)
+      told.length = 0
+      tabs.set(COPY, TAB)
+      writeJob({ ...copy, ...ANOTHER_TURN_ENDED })
+      await look(copies)
+      expect(told).toEqual(hears)
+    }
+  )
+
+  it.each([
+    { does: 'rests', now: RESTED, as: 'waiting' },
+    { does: 'waits for a yes', now: { ...ASKS, statusUpdatedAt: 6000 }, as: 'approval' }
+  ])(
+    'a tab left showing work while its copy $does is set right at the next look, though nothing about the copy changed; one whose copy works is left alone',
+    async ({ now, as }) => {
+      const copy = await aCopy({ status: 'busy', promptedAt: 1000 })
+      const { copies, tabs, restsIn } = koloft()
+      tabs.set(COPY, TAB)
+      await look(copies)
+      await look(copies)
+      expect(restsIn).not.toHaveBeenCalled()
+
+      writeJob({ ...copy, ...now })
+      await look(copies)
+      await look(copies)
+      expect(restsIn).toHaveBeenCalledExactlyOnceWith(TAB, as)
     }
   )
 

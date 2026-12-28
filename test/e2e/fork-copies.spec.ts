@@ -3,13 +3,15 @@ import fs from 'fs'
 import path from 'path'
 import type { Locator, Page } from '@playwright/test'
 import { noticeFile, noticeLine } from '../../src/main/hookFiles'
+import { isAFinishedTurn } from '../../src/shared/types'
 import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
 import { seedSettings, type E2EEnv } from './helpers/env'
-import { expectBranchGone, setupGitFixture } from './helpers/gitFixture'
+import { expectBranchGone } from './helpers/gitFixture'
 import {
   boundSessionId,
   centerTerm,
   FAKE_SESSION_TITLE,
+  gitInit,
   menuItemTexts,
   openMenu,
   openWorktreeSession,
@@ -24,6 +26,7 @@ import {
   transcriptFile,
   waitBooted,
   waitStartupTurnOver,
+  wsMenuTexts,
   wsRows
 } from './helpers/p1'
 import {
@@ -31,6 +34,8 @@ import {
   installFakeRemote,
   killFakeRemote,
   machineHome,
+  remoteDir,
+  remoteKey,
   REMOTE_WS_NAME
 } from './helpers/remote'
 import { typeIn } from './helpers/remoteTab'
@@ -81,7 +86,7 @@ const attachesTo = (env: E2EEnv, jobId: string): number =>
 const resumesOf = (env: E2EEnv, sessionId: string): number =>
   readCalls(env).filter((call) => resumedId(call) === sessionId).length
 
-async function pickInMenu(page: Page, row: Locator, item: string): Promise<void> {
+async function pickInMenu(page: Page, row: Locator, item: string | RegExp): Promise<void> {
   await openMenu(page, row)
   await page.locator('.menu .mi', { hasText: item }).click()
 }
@@ -93,7 +98,7 @@ const tabOf = async (row: Locator): Promise<string> => {
 
 for (const remote of [false, true]) {
   // CC§5
-  test(`a copy made with /fork ${remote ? 'on a machine over SSH ' : ''}has a row under its session that says how it stands with no tab open; a click joins the running copy instead of starting it again, closing that tab leaves it at work, and Stop ends it into a row that resumes like any other`, async ({
+  test(`a copy made with /fork ${remote ? 'on a machine over SSH ' : ''}has a row under its session that says how it stands with no tab open; a click joins the running copy instead of starting it again, a turn it answers at once is marked while another tab is on screen, closing its tab leaves it at work, and Stop ends it into a row that resumes like any other`, async ({
     env
   }, testInfo) => {
     test.setTimeout(remote ? REMOTE_CASE_TAKES_MS : LOCAL_CASE_TAKES_MS)
@@ -113,6 +118,11 @@ for (const remote of [false, true]) {
       const parentId = await boundSessionId(page, parentTab)
       const marksOf = async (sessionId: string): Promise<string[]> =>
         (await pendingAttention(page)).filter((m) => m.sessionId === sessionId).map((m) => m.kind)
+
+      const turnsEndedSince = async (at: number): Promise<number> =>
+        (await pendingAttention(page)).filter(
+          (m) => m.sessionId === job.sessionId && isAFinishedTurn(m) && m.at > at
+        ).length
 
       theCopysFirstLineIs(home, '/bash npm test')
       await runIn(page, centerTerm(page), '/fork try it with a cookie')
@@ -135,14 +145,23 @@ for (const remote of [false, true]) {
       await expect
         .poll(() => terminalText(page, copyTab), within)
         .toContain('[fake-claude] asking: Bash')
+      const answeredAt = Date.now()
       await typeIn(page, copyTab, YES_KEY)
       await expect.poll(() => terminalText(page, copyTab), within).toContain('Ran: npm test')
+      await expect.poll(() => turnsEndedSince(answeredAt), within).toBe(1)
       await expect(copy).toHaveClass(/\bst-waiting\b/, within)
       expect(attachesTo(env, job.jobId)).toBe(1)
       expect(resumesOf(env, job.sessionId)).toBe(0)
       expect((await theOneJob(home)).pid).toBe(job.pid)
       expect(await boundSessionId(page, parentTab)).toBe(parentId)
 
+      await switchToRow(page, parent)
+      const typedAt = Date.now()
+      await typeIn(page, copyTab, 'answered at once\r')
+      await expect.poll(() => turnsEndedSince(typedAt), within).toBe(1)
+      await expect(copy).toHaveClass(/\bst-waiting\b/, within)
+
+      await switchToRow(page, copy)
       await typeIn(page, copyTab, '/busy\r')
       await expect(copy).toHaveClass(/\bst-working\b/, within)
       await openMenu(page, copy)
@@ -231,73 +250,121 @@ test('a bare /fork made in a terminal outside Koloft and picked in Restore sessi
   }
 })
 
+for (const remote of [false, true]) {
+  // CC§5
+  test(`a worktree session ${remote ? 'on a machine over SSH ' : ''}is not closed for good while its /fork copy runs on in that worktree with no tab, nor is the copy itself: each refusal says why and the copy works on; once the copy is stopped, the close takes the session, the worktree and its branch`, async ({
+    env
+  }) => {
+    test.setTimeout(remote ? REMOTE_CASE_TAKES_MS : LOCAL_CASE_TAKES_MS)
+    seedSettings(env, { hintsOff: true })
+    if (remote) installFakeRemote(env)
+    const home = remote ? machineHome(env) : env.home
+    const ws = remote ? REMOTE_WS_NAME : 'ws-a'
+    const repo = remote ? remoteDir(env) : env.workspaces.a
+    const itsTree = path.join('.claude', 'worktrees', 'done')
+    const tree = path.join(repo, itsTree)
+    const treeAsKoloftNamesIt = remote ? `${remoteKey(env)}/${itsTree}` : tree
+    gitInit(repo)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      if (remote) await addRemoteWorkspace(page, env)
+      await expect
+        .poll(async () => (await wsMenuTexts(page, ws)).join(' | '), within)
+        .toContain('New worktree session')
+      const dlg = await openWorktreeSession(page, ws)
+      await dlg.getByRole('textbox').click()
+      await page.keyboard.type('done')
+      await page.keyboard.press('Enter')
+      await waitStartupTurnOver(page, ws)
+      const parentTab = await tabOf(wsRows(page, ws).first())
+      const parent = page.locator(`.ws-tab[data-tab-id="${parentTab}"]`)
+      fs.rmSync(path.join(tree, 'NOTES.md'))
+
+      theCopysFirstLineIs(home, '/busy')
+      await runIn(page, centerTerm(page), '/fork try it with a cookie')
+      const copy = wsRows(page, ws).filter({ hasText: '⑂' })
+      await expect(copy).toHaveClass(/\bst-working\b/, within)
+      await expect(copy.locator('.ws-tab-sub')).toContainText(`done ${IN_THE_BACKGROUND}`)
+      const job = await theOneJob(home)
+      const worksOnInTheWorktree = async (): Promise<void> => {
+        expect((await theOneJob(home)).pid).toBe(job.pid)
+        expect(fs.existsSync(tree)).toBe(true)
+        await expect(copy).toHaveClass(/\bst-working\b/)
+      }
+
+      const dialog = page.locator('.modal', { hasText: 'Close session for good?' })
+      const closeForGood = dialog.getByRole('button', { name: 'Close for good' })
+      await sendShortcut(app, 'shortcut:close-session')
+      await expect(dialog.locator('.close-left')).toHaveText(
+        [
+          `The session "${FAKE_SESSION_TITLE} ⑂ try it with a cookie" is still open in ${treeAsKoloftNamesIt}.`
+        ],
+        within
+      )
+      await expect(closeForGood).toHaveCount(0)
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      await worksOnInTheWorktree()
+
+      await switchToRow(page, copy)
+      await tabOf(copy)
+      await sendShortcut(app, 'shortcut:close-session')
+      await expect(dialog.locator('.close-left')).toHaveText(
+        ['it still runs in the background: stop it first, then close it'],
+        within
+      )
+      await expect(closeForGood).toHaveCount(0)
+      await dialog.getByRole('button', { name: 'Close tab only' }).click()
+      await expect(copy).not.toHaveAttribute('data-tab-id', /.+/, within)
+      await worksOnInTheWorktree()
+
+      await pickInMenu(page, copy, 'Stop')
+      await expect(copy).toHaveClass(/\bcold\b/, within)
+      await switchToRow(page, parent)
+      await sendShortcut(app, 'shortcut:close-session')
+      await expect(closeForGood).toBeEnabled(within)
+      await closeForGood.click()
+      await expect(parent).toHaveCount(0, within)
+      await expect.poll(() => fs.existsSync(tree), within).toBe(false)
+      await expectBranchGone(repo, 'worktree-done')
+    } finally {
+      await quitAndClose(app)
+      if (remote) killFakeRemote(env)
+    }
+  })
+}
+
 // CC§5
-test('a worktree session is not closed for good while its /fork copy runs on in that worktree with no tab, nor is the copy itself: each refusal says why and the copy works on; once the copy is stopped, the close takes the session, the worktree and its branch', async ({
+test('removing a workspace whose only running session is a /fork copy with no tab asks first and counts it; Cancel leaves the copy at work, and confirming ends it', async ({
+  page,
   env
 }) => {
   test.setTimeout(LOCAL_CASE_TAKES_MS)
-  const { clone } = setupGitFixture(env)
-  const tree = path.join(clone, '.claude', 'worktrees', 'done')
-  const app = await launchApp(env)
-  try {
-    const page = await app.firstWindow()
-    await waitBooted(page)
-    const dlg = await openWorktreeSession(page, 'repo')
-    await dlg.getByRole('textbox').click()
-    await page.keyboard.type('done')
-    await page.keyboard.press('Enter')
-    await waitStartupTurnOver(page, 'repo')
-    const parentTab = await tabOf(wsRows(page, 'repo').first())
-    const parent = page.locator(`.ws-tab[data-tab-id="${parentTab}"]`)
-    fs.rmSync(path.join(tree, 'NOTES.md'))
+  await waitBooted(page)
+  await startSessionIn(page, 'ws-a')
+  await waitStartupTurnOver(page, 'ws-a')
+  theCopysFirstLineIs(env.home, '/busy')
+  await runIn(page, centerTerm(page), '/fork try it with a cookie')
+  const rows = wsRows(page, 'ws-a')
+  const copy = rows.filter({ hasText: '⑂' })
+  await expect(copy).toHaveClass(/\bst-working\b/, within)
+  const job = await theOneJob(env.home)
+  await pickInMenu(page, rows.first(), /^Close$/)
+  await expect(rows.first()).toHaveClass(/\bcold\b/, within)
 
-    theCopysFirstLineIs(env.home, '/busy')
-    await runIn(page, centerTerm(page), '/fork try it with a cookie')
-    const copy = wsRows(page, 'repo').filter({ hasText: '⑂' })
-    await expect(copy).toHaveClass(/\bst-working\b/, within)
-    await expect(copy.locator('.ws-tab-sub')).toContainText(`done ${IN_THE_BACKGROUND}`)
-    const job = await theOneJob(env.home)
-    const worksOnInTheWorktree = async (): Promise<void> => {
-      expect((await theOneJob(env.home)).pid).toBe(job.pid)
-      expect(fs.existsSync(tree)).toBe(true)
-      await expect(copy).toHaveClass(/\bst-working\b/)
-    }
+  const head = page.locator('.ws-head', { hasText: 'ws-a' })
+  const dialog = page.locator('.modal', { hasText: 'Remove workspace' })
+  await pickInMenu(page, head, 'Remove workspace')
+  await expect(dialog).toContainText('1 running session will be closed')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(copy).toHaveClass(/\bst-working\b/)
+  expect((await theOneJob(env.home)).pid).toBe(job.pid)
 
-    const dialog = page.locator('.modal', { hasText: 'Close session for good?' })
-    const closeForGood = dialog.getByRole('button', { name: 'Close for good' })
-    await sendShortcut(app, 'shortcut:close-session')
-    await expect(dialog.locator('.close-left')).toHaveText(
-      [`The session "${FAKE_SESSION_TITLE} ⑂ try it with a cookie" is still open in ${tree}.`],
-      within
-    )
-    await expect(closeForGood).toHaveCount(0)
-    await dialog.getByRole('button', { name: 'Cancel' }).click()
-    await worksOnInTheWorktree()
-
-    await switchToRow(page, copy)
-    await tabOf(copy)
-    await sendShortcut(app, 'shortcut:close-session')
-    await expect(dialog.locator('.close-left')).toHaveText(
-      ['it still runs in the background: stop it first, then close it'],
-      within
-    )
-    await expect(closeForGood).toHaveCount(0)
-    await dialog.getByRole('button', { name: 'Close tab only' }).click()
-    await expect(copy).not.toHaveAttribute('data-tab-id', /.+/, within)
-    await worksOnInTheWorktree()
-
-    await pickInMenu(page, copy, 'Stop')
-    await expect(copy).toHaveClass(/\bcold\b/, within)
-    await switchToRow(page, parent)
-    await sendShortcut(app, 'shortcut:close-session')
-    await expect(closeForGood).toBeEnabled(within)
-    await closeForGood.click()
-    await expect(parent).toHaveCount(0, within)
-    await expect.poll(() => fs.existsSync(tree), within).toBe(false)
-    await expectBranchGone(clone, 'worktree-done')
-  } finally {
-    await quitAndClose(app)
-  }
+  await pickInMenu(page, head, 'Remove workspace')
+  await dialog.getByRole('button', { name: 'Close & remove' }).click()
+  await expect(head).toHaveCount(0, within)
+  await expect.poll(() => processAlive(job.pid), within).toBe(false)
 })
 
 // CC§5

@@ -108,6 +108,7 @@ export interface BackgroundCopiesDeps {
   titleOf(sessionId: string): string | undefined
   tell(tabId: string, event: SessionEvent): void
   worksIn(tabId: string): void
+  restsIn(tabId: string, as: 'waiting' | 'approval'): void
   startedOver(tabId: string, sessionId: string): void
   changed(): void
 }
@@ -235,7 +236,10 @@ export class BackgroundCopies {
     const { sessionId, status, asks, promptedAt, statusUpdatedAt } = copy
     const was = this.told.get(sessionId)
     const now: Told = { tabId: this.d.tabOf(sessionId), status, asks, promptedAt, statusUpdatedAt }
-    if (isDeepStrictEqual(was, now)) return
+    if (isDeepStrictEqual(was, now)) {
+      if (now.tabId && status !== 'working') this.d.restsIn(now.tabId, status)
+      return
+    }
     this.told.set(sessionId, now)
     const itsTurnEnded =
       status === 'waiting' &&
@@ -264,7 +268,7 @@ export class BackgroundCopies {
     else if (status === 'working') {
       if (sawItBefore && was.status === 'waiting') this.d.tell(tabId, { type: 'prompt' })
       else this.d.worksIn(tabId)
-    } else if (sawItBefore && itsTurnEnded) {
+    } else if (was && itsTurnEnded) {
       if (was.status === 'waiting') this.d.tell(tabId, { type: 'prompt' })
       this.d.tell(tabId, { type: 'stop' })
     }

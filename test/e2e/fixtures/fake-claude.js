@@ -452,7 +452,10 @@ function showWhatTheOtherStartHooksSay(source) {
 }
 function fireHook(event, payload) {
   if (event === 'start') showWhatTheOtherStartHooksSay(payload.source)
-  if (event === 'prompt') jobSays('busy')
+  if (event === 'prompt') {
+    jobPromptedAt = Date.now()
+    jobSays('busy')
+  }
   if (event === 'stop') jobSays('idle')
   const cmd = hooks?.[EVENT_KEY[event]]?.[0]?.hooks?.[0]?.command
   if (!cmd) return ''
@@ -643,8 +646,11 @@ function noStatus() {
 
 // CC§5
 let jobStatus = 'idle'
+let jobStatusUpdatedAt
+let jobPromptedAt
 function jobSays(status, needs) {
   if (!jobDir) return
+  if (status !== jobStatus) jobStatusUpdatedAt = Date.now()
   jobStatus = status
   const file = path.join(jobDir, 'state.json')
   const { forkParentSessionId } = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -1012,7 +1018,13 @@ function registerPeer(sessionSince) {
       startedAt,
       sessionSince,
       ...(jobDir
-        ? { kind: 'bg', jobId: path.basename(jobDir), status: jobStatus }
+        ? {
+            kind: 'bg',
+            jobId: path.basename(jobDir),
+            status: jobStatus,
+            statusUpdatedAt: jobStatusUpdatedAt,
+            promptedAt: jobPromptedAt
+          }
         : { tmux: tmuxPane() }),
       ...(name ? { name } : {})
     })
@@ -1583,6 +1595,7 @@ function handleLine(line, peerMessage) {
     sessionId = require('crypto').randomUUID()
     transcript = path.join(projDir, sessionId + '.jsonl')
     fs.writeFileSync(transcript, '')
+    jobPromptedAt = undefined
     registerPeer(Date.now())
     fireHook('start', {
       session_id: sessionId,

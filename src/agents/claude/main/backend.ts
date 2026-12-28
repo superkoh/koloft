@@ -491,6 +491,9 @@ export class ClaudeBackend implements SessionBackend {
     titleOf: (sessionId) => this.d.store()?.findRow(sessionId)?.title,
     tell: (tabId, event) => this.emit(tabId, event),
     worksIn: (tabId) => this.d.tracker.setStatus(tabId, 'working'),
+    restsIn: (tabId, as) => {
+      if (this.d.tracker.infoOf(tabId)?.status === 'working') this.d.tracker.setStatus(tabId, as)
+    },
     startedOver: (tabId, sessionId) => {
       this.handleHookRegistration({
         tabId,
@@ -2301,6 +2304,7 @@ export class ClaudeBackend implements SessionBackend {
         plan.cwd,
         this.storedTranscript(spec.resumeSessionId) ?? undefined
       )
+      void this.copies.lookHere()
     } else if (!spec.resumeSessionId || !store?.isMember(spec.resumeSessionId)) {
       this.launchedIn.set(handle.id, { cwd: plan.cwd, worktree: spec.worktree })
       store?.launchStarted(handle.id, plan.cwd, spec.worktree)
