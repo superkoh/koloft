@@ -1,5 +1,5 @@
 div.acct-row.confirming
-  {display: flex; background-color: rgb(28, 28, 31); flex-direction: column; padding: 9px 12px 9px 12px; gap: 5px}
+  {display: flex; background-color: rgb(28, 28, 31); flex-direction: column; border-width: - - 1px -; border-style: none none solid none; border-color: - - rgba(255, 255, 255, 0.1) -; padding: 9px 12px 9px 12px; gap: 5px}
   div.acct-main
     {display: flex; align-items: center; gap: 9px}
     input.switch.sm [role="switch" aria-checked="true" title="In the pool" type="checkbox" .value="on" .checked=true]

@@ -1947,7 +1947,8 @@ function handleLine(line, peerMessage) {
     return
   }
   // CC§8
-  if (text === '/bg-reported') {
+  const reportedWork = /^\/bg-reported(?: (.+))?$/.exec(text)
+  if (reportedWork) {
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit' })
     const meta = usageMeta()
     append([
@@ -1976,7 +1977,7 @@ function handleLine(line, peerMessage) {
         { id: 'arep_e2e', type: 'subagent', status: 'running', description: 'reported work' }
       ]
     })
-    setTimeout(() => {
+    const reportItOver = () => {
       const done = usageMeta()
       append([
         {
@@ -1996,7 +1997,10 @@ function handleLine(line, peerMessage) {
       ])
       fireHook('stop', { hook_event_name: 'Stop', background_tasks: [] })
       process.stdout.write('[fake-claude] bg-reported finished\r\n> ')
-    }, reportedBackgroundMs())
+    }
+    const [, endsOnceThere] = reportedWork
+    if (endsOnceThere) void untilExists(endsOnceThere).then(reportItOver)
+    else setTimeout(reportItOver, reportedBackgroundMs())
     process.stdout.write('[fake-claude] bg-reported running\r\n> ')
     return
   }

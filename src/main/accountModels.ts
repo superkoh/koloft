@@ -19,6 +19,7 @@ export interface AccountModels {
   choices(backend: BackendId, waitForTheAccounts: boolean): Promise<ModelChoices>
   ofEachAccount(backend: BackendId, lastReadWillDo: boolean): Promise<ListOfAnAccount[]>
   ofOneAccount(backend: BackendId, account: string): Promise<ListedModel[] | undefined>
+  forget(backend: BackendId, account: string): void
 }
 
 export function accountModels(deps: AccountModelsDeps): AccountModels {
@@ -35,8 +36,9 @@ export function accountModels(deps: AccountModelsDeps): AccountModels {
     const listed = deps.read(backend, account).catch(() => undefined)
     reads.set(key, { at: deps.now(), listed })
     void listed.then((models) => {
+      if (reads.get(key)?.listed !== listed) return
       if (models?.length) lastRead.set(key, models)
-      else if (reads.get(key)?.listed === listed) reads.delete(key)
+      else reads.delete(key)
     })
     return listed
   }
@@ -55,6 +57,11 @@ export function accountModels(deps: AccountModelsDeps): AccountModels {
 
   return {
     ofOneAccount: freshOrLastRead,
+    forget(backend, account) {
+      const key = keyOf(backend, account)
+      reads.delete(key)
+      lastRead.delete(key)
+    },
     async choices(backend, waitForTheAccounts) {
       const names = usableNames(backend)
       if (!names.length) return { notListed: 'no account' }

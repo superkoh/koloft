@@ -987,7 +987,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     return text.split(words).length - 1
   }
 
-  const BACKGROUND_WORK_OUTLASTING_A_REMOTE_PULL_AND_THE_NUDGE_WAIT_MS = 25_000
+  const BACKGROUND_WORK_ENDS_ONCE_THERE = 'go-bg'
   type AgentWay = Omit<HeldOpenKind, 'agent' | 'remote' | 'setUp'>
   const CLAUDE_RUN: AgentWay = {
     backend: 'claude',
@@ -997,16 +997,11 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       because: 'API Error: Request rejected (429)',
       prepare: (home) => fs.writeFileSync(path.join(home, 'fake-claude-busy-ms'), '1000')
     },
-    leavesBackgroundWork: {
-      task: '/bg-reported',
-      prepare: (home) =>
-        fs.writeFileSync(
-          path.join(home, 'fake-claude-bg-ms'),
-          String(BACKGROUND_WORK_OUTLASTING_A_REMOTE_PULL_AND_THE_NUDGE_WAIT_MS)
-        )
-    }
+    leavesBackgroundWork: (env) =>
+      `/bg-reported ${path.join(env.home, BACKGROUND_WORK_ENDS_ONCE_THERE)}`
   }
-  const LEFT_RUNNING_IN_THE_BACKGROUND = `/bg sleep ${BACKGROUND_WORK_OUTLASTING_A_REMOTE_PULL_AND_THE_NUDGE_WAIT_MS / 1000}`
+  const aCommandLeftRunning = (env: E2EEnv): string =>
+    `/bg ${untilThere(env, BACKGROUND_WORK_ENDS_ONCE_THERE)}`
   const CODEX_RUN: AgentWay = {
     backend: 'codex',
     shell: '/sh',
@@ -1016,14 +1011,14 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         'stream disconnected before completion: Transport error: network error: error decoding response body',
       prepare: (home) => fs.writeFileSync(path.join(home, 'fake-codex-busy-ms'), '2000')
     },
-    leavesBackgroundWork: { task: LEFT_RUNNING_IN_THE_BACKGROUND }
+    leavesBackgroundWork: aCommandLeftRunning
   }
   const AGY_RUN: AgentWay = {
     backend: 'agy',
     shell: '/bash',
     permission: 'Never ask',
     fails: { task: '/speak-then-fail', because: 'Error 500' },
-    leavesBackgroundWork: { task: LEFT_RUNNING_IN_THE_BACKGROUND }
+    leavesBackgroundWork: aCommandLeftRunning
   }
   interface HeldOpenKind {
     agent?: NonNullable<JobSpec['agent']>
@@ -1033,7 +1028,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     shell: string
     permission?: string
     fails: { task: string; because: string; prepare?: (home: string) => void }
-    leavesBackgroundWork: { task: string; prepare?: (home: string) => void }
+    leavesBackgroundWork: (env: E2EEnv) => string
   }
   const HELD_OPEN_NUDGE_KINDS: HeldOpenKind[] = [
     { ...CLAUDE_RUN, setUp: (env) => gitInit(env.workspaces.a) },
@@ -1458,17 +1453,36 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       const wsName = wsOf(kind)
       const home = agentHomeOf(env, kind)
       try {
-        kind.leavesBackgroundWork.prepare?.(home)
         await openKindsWorkspace(page, env, kind)
         const dlg = await openCron(page, wsName)
         await createClosingJob(dlg, {
           agent: kind.agent,
           name: 'Bg work',
-          task: kind.leavesBackgroundWork.task,
+          task: kind.leavesBackgroundWork(env),
           permission: kind.permission
         })
 
-        await clickRunNow(page, 'Bg work')
+        const goBg = path.join(env.home, BACKGROUND_WORK_ENDS_ONCE_THERE)
+        const backgroundWorkOf = async (tabId: string): Promise<number> =>
+          (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tabId)
+            ?.background?.length ?? 0
+        const startsWithBackgroundWork = async (): Promise<{ tabId: string; cwd: string }> => {
+          await clickRunNow(page, 'Bg work')
+          await expect(cronRows(page, wsName)).toHaveCount(1, { timeout: 60_000 })
+          const run = await theOpenRun(page, wsName)
+          await expect
+            .poll(() => backgroundWorkOf(run.tabId), { timeout: 60_000 })
+            .toBeGreaterThan(0)
+          return run
+        }
+        const stillWorksPastTheNudgeWait = async (tabId: string): Promise<void> => {
+          await page.waitForTimeout(2 * NUDGE_AFTER_MS)
+          expect(await backgroundWorkOf(tabId)).toBeGreaterThan(0)
+        }
+
+        const clean = await startsWithBackgroundWork()
+        await stillWorksPastTheNudgeWait(clean.tabId)
+        fs.writeFileSync(goBg, '')
         await expect
           .poll(async () => (await histLines(page))[0]?.state, { timeout: 120_000 })
           .toBe('Done — closed itself')
@@ -1476,20 +1490,15 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         expect(heardFromKoloft(env, kind)).toBe(false)
         await expect(cronRows(page, wsName)).toHaveCount(0, { timeout: 60_000 })
 
-        await clickRunNow(page, 'Bg work')
-        await expect(cronRows(page, wsName)).toHaveCount(1, { timeout: 60_000 })
-        const run = await theOpenRun(page, wsName)
-        const backgroundWorkOf = async (): Promise<number> =>
-          (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === run.tabId)
-            ?.background?.length ?? 0
-        await expect.poll(backgroundWorkOf, { timeout: 60_000 }).toBeGreaterThan(0)
+        fs.rmSync(goBg)
+        const run = await startsWithBackgroundWork()
         const runFolder = kind.remote
           ? path.join(remoteDir(env), run.cwd.slice(run.cwd.indexOf(RUN_FOLDERS)))
           : run.cwd
         fs.writeFileSync(path.join(runFolder, 'report.md'), 'unsaved work\n')
-        await page.waitForTimeout(2 * NUDGE_AFTER_MS)
-        expect(await backgroundWorkOf()).toBeGreaterThan(0)
+        await stillWorksPastTheNudgeWait(run.tabId)
         expect(timesToldNotClosed(kind.backend, home, 'Changes not committed')).toBe(0)
+        fs.writeFileSync(goBg, '')
         await expect
           .poll(async () => (await histLines(page))[0]?.state, { timeout: 120_000 })
           .toBe('Done — not closed: Changes not committed')

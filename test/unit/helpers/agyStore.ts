@@ -79,6 +79,7 @@ export interface StepFixture {
   type: string
   status?: string
   error?: string
+  error_code?: number
   tool_calls?: { name: string; args: Record<string, string> }[]
   content?: string
   created_at?: string
