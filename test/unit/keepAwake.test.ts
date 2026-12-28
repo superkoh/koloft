@@ -1,10 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import fs from 'fs'
-import os from 'os'
 import path from 'path'
+import { tempFolderGoneAfterTheFile } from './helpers/tempFolder'
 import { applyKeepAwake, CAFFEINATE_ARGS, keepAwakeHeld } from '../../src/main/keepAwake'
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-keepawake-'))
+const dir = tempFolderGoneAfterTheFile('koloft-keepawake-')
 const argvFile = path.join(dir, 'argv.txt')
 fs.writeFileSync(
   path.join(dir, 'caffeinate'),

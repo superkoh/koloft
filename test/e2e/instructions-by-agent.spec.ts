@@ -5,10 +5,10 @@ import type { Locator, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { guestByUrl, newWebTab, openBrowser, typeInAddressBar } from './helpers/browser'
 import { installAgy, installCodex, seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
+import { startIn, tabIds } from './helpers/instructions'
 import {
   butlerRow,
   centerTerm,
-  newSessionInWith,
   notesArea,
   runIn,
   sendShortcut,
@@ -34,11 +34,6 @@ import type { BackendId } from '../../src/shared/types'
 test.afterEach(({ env }) => killFakeRemote(env))
 
 const WRITTEN = 'Answer in Chinese.'
-const AGENT_LABEL: Record<BackendId, 'Claude' | 'Codex' | 'Antigravity'> = {
-  claude: 'Claude',
-  codex: 'Codex',
-  agy: 'Antigravity'
-}
 const AN_ASK_SHOWS_WITHIN_MS = 20_000
 
 function versionsOnDisk(env: E2EEnv): InstructionsVersion[] {
@@ -63,47 +58,6 @@ async function ownerWrites(page: Page, wsName: string, text: string): Promise<vo
   const dlg = await ownerTypes(page, wsName, text)
   await dlg.locator('.btn-primary', { hasText: 'Save' }).click()
   await expect(dlg).toHaveCount(0)
-}
-
-const tabIds = (page: Page, wsName: string): Promise<string[]> =>
-  wsRows(page, wsName).evaluateAll((rows) =>
-    rows.flatMap((r) => (r.getAttribute('data-tab-id') ? [r.getAttribute('data-tab-id')!] : []))
-  )
-
-async function newTabIn(page: Page, wsName: string, known: string[]): Promise<string> {
-  let tab = ''
-  await expect
-    .poll(
-      async () => {
-        tab = (await tabIds(page, wsName)).find((id) => !known.includes(id)) ?? ''
-        return tab
-      },
-      { timeout: 60_000 }
-    )
-    .not.toBe('')
-  return tab
-}
-
-async function startIn(page: Page, wsName: string, backend: BackendId): Promise<string> {
-  const known = await tabIds(page, wsName)
-  await newSessionInWith(page, wsName, AGENT_LABEL[backend])
-  if (wsName === REMOTE_WS_NAME) {
-    await OTHER_AGENTS_ON_THE_MACHINE.find((a) => a.label === AGENT_LABEL[backend])?.bound?.(page)
-    return newTabIn(page, wsName, known)
-  }
-  const tab = await newTabIn(page, wsName, known)
-  const row = wsRows(page, wsName).and(page.locator(`[data-tab-id="${tab}"]`))
-  await expect
-    .poll(
-      async () => {
-        if (/\bst-waiting\b/.test((await row.getAttribute('class')) ?? '')) return true
-        await runIn(page, centerTerm(page), 'first words')
-        return false
-      },
-      { timeout: 60_000, intervals: [3000] }
-    )
-    .toBe(true)
-  return tab
 }
 
 const askDialog = (page: Page) => page.getByRole('dialog', { name: 'Change the instructions?' })
