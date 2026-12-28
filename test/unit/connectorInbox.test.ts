@@ -206,7 +206,7 @@ describe('ConnectorInboxBridge + Inbox + ConnectorAccountChecks', () => {
     expect(snapshots.length).toBeGreaterThan(0)
   })
 
-  it('withdraws the active card before bumping authEpoch during explicit reconnectAccount and clears bindings when a workspace is removed', async () => {
+  it('withdraws the active card before bumping authEpoch during explicit reconnectAccount, adds and takes away one account of a workspace without touching its others, and clears them when the workspace is removed', async () => {
     const inbox = new Inbox({
       now: () => 5000,
       startSession: async () => ({ ok: false, why: 'unused' }),
@@ -227,6 +227,12 @@ describe('ConnectorInboxBridge + Inbox + ConnectorAccountChecks', () => {
       identityKey: 'team:u1',
       label: 'Acme · @alice',
       status: 'expired'
+    })
+    accounts.addAccount({
+      id: 'c2',
+      connectorId: 'chat-svc',
+      identityKey: 'team:u2',
+      label: 'Acme · @bob'
     })
     const { store: secrets } = memorySecrets()
     const events: string[] = []
@@ -261,13 +267,22 @@ describe('ConnectorInboxBridge + Inbox + ConnectorAccountChecks', () => {
     expect(events.slice(0, 2)).toEqual(['withdraw:1:Reconnected', 'bump:1'])
     expect(inbox.all().find((c) => c.key === 'chat-svc:c1:1')?.state).toBe('closed')
 
-    expect(bridge.setBinding(wsDir, 'chat-svc', 'c1')).toBe(true)
-    expect(bridge.workspaceBindings(wsDir)).toEqual({ 'chat-svc': 'c1' })
-    expect(bridge.snapshot().services[0].accounts[0].usedBy).toEqual([wsDir])
+    const usedBy = (): string[][] => bridge.snapshot().services[0].accounts.map((a) => a.usedBy)
+    expect(bridge.assignAccount(wsDir, 'chat-svc', 'c1', true)).toBe(true)
+    expect(bridge.assignAccount(wsDir, 'chat-svc', 'c2', true)).toBe(true)
+    expect(bridge.assignAccount(wsDir, 'chat-svc', 'nobody', true)).toBe(false)
+    expect(bridge.workspaceBindings(wsDir)).toEqual({ 'chat-svc': ['c1', 'c2'] })
+    expect(usedBy()).toEqual([[wsDir], [wsDir]])
+
+    expect(bridge.assignAccount(wsDir, 'chat-svc', 'c1', false)).toBe(true)
+    expect(bridge.workspaceBindings(wsDir)).toEqual({ 'chat-svc': ['c2'] })
+    bridge.assignNoAccount(wsDir, 'chat-svc')
+    expect(bridge.workspaceBindings(wsDir)).toEqual({})
+    expect(bridge.assignAccount(wsDir, 'chat-svc', 'c1', true)).toBe(true)
 
     expect(bridge.removeWorkspaceBindings(wsDir)).toBe(true)
     expect(bridge.workspaceBindings(wsDir)).toEqual({})
-    expect(bridge.snapshot().services[0].accounts[0].usedBy).toEqual([])
+    expect(usedBy()).toEqual([[], []])
   })
 
   it('reconciles pre-existing expired accounts, removes active cards without writing tombstones when a connector plugin turns off and re-posts when turned back on, and suppresses in-flight probes during account removal or plugin disable', async () => {

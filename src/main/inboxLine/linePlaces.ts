@@ -49,7 +49,7 @@ const textOfCard = (card: Readonly<InboxCard>): string =>
   [card.title, ...card.blocks.map(textOfBlock)].filter(Boolean).join('\n\n')
 
 export function accountsThatSee(thing: ThingInLine, source: LineSource): LineAccount[] {
-  const uses = new Set((thing.workspaces ?? []).map((w) => source.accounts.usedIn(w)))
+  const uses = new Set((thing.workspaces ?? []).flatMap((w) => source.accounts.usedIn(w)))
   return source.accounts
     .inTheInbox()
     .filter((a) => thing.accounts.includes(a.id))
@@ -75,7 +75,7 @@ export function linePlaces({
 
   const usesOneOf = (seen: LineAccount[], workspace: string): boolean => {
     const used = accounts.usedIn(workspace)
-    return seen.some((a) => a.id === used)
+    return seen.some((a) => used.includes(a.id))
   }
 
   const whereToStart = (
@@ -100,7 +100,7 @@ export function linePlaces({
     const whyNot = await accounts.whyNotIn(workspace, seen[0].id)
     if (whyNot)
       return { workspace, name, detail: `${whyNot}, so the session only gets what is on this card` }
-    const now = accounts.usedIn(workspace)
+    const [now] = accounts.onePerWorkspace ? accounts.usedIn(workspace) : []
     const replaced = now && accounts.labelOf(now)
     return {
       workspace,

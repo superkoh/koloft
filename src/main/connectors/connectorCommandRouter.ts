@@ -8,16 +8,15 @@ import {
   type AgentVerb
 } from '@core/command'
 import {
-  BUTLER_ONLY_ACCOUNTS_REFUSAL,
   WRITE_CONFIRMATION_UNAVAILABLE_REFUSAL,
   WRITE_DECLINED_REFUSAL,
   accountExpiredMessage,
-  accountFlagRefusedMessage,
   connectorTurnedOffMessage,
   extractAccountFlag,
   formatAccountsList,
   missingSecretMessage,
-  resolveConnectorAccount,
+  noWorkspaceAccountMessage,
+  pickConnectorAccount,
   wrapUntrustedOutput,
   type ConfirmExternalWrite,
   type ConnectorAccountMeta,
@@ -77,32 +76,15 @@ export class ConnectorCommandRouter {
     return (args, caller) => this.dispatch(connectorId, args, caller)
   }
 
-  private async resolveNow(
-    def: ConnectorDefinition,
-    rest: string[],
-    accountRef: string | undefined,
+  private accountsAllowed(
+    connectorId: string,
     isButler: boolean,
     workspaceKey: string
-  ) {
-    const serviceAccounts = this.deps.accounts.listAccounts(def.id)
-    const bindings = this.deps.accounts.allBindings()
-    let guessedAccount: ConnectorAccountMeta | undefined
-    if (isButler && accountRef === undefined && def.guessForButler) {
-      guessedAccount = def.guessForButler(rest, serviceAccounts)
-    } else if (!isButler && !bindings[workspaceKey]?.[def.id] && def.guessForWorkspace) {
-      guessedAccount = await def.guessForWorkspace(workspaceKey, serviceAccounts)
-    }
-    return resolveConnectorAccount({
-      connectorId: def.id,
-      connectorName: def.name,
-      verb: def.verb,
-      isButler,
-      workspaceKey,
-      accountRef,
-      accounts: serviceAccounts,
-      bindings,
-      guessedAccount
-    })
+  ): ConnectorAccountMeta[] {
+    const all = this.deps.accounts.listAccounts(connectorId)
+    if (isButler) return all
+    const assigned = this.deps.accounts.accountsIn(workspaceKey, connectorId)
+    return all.filter((a) => assigned.includes(a.id))
   }
 
   async dispatch(connectorId: string, args: string[], caller: AgentCaller): Promise<AgentReply> {
@@ -122,18 +104,25 @@ export class ConnectorCommandRouter {
     const parsedFlag = extractAccountFlag(args)
     if (!parsedFlag.ok) return refused(parsedFlag.error, EXIT_USAGE)
     const { accountRef, rest } = parsedFlag.value
-    if (!isButler && accountRef !== undefined) {
-      return refused(accountFlagRefusedMessage(def.name))
-    }
     if (rest.length === 0) return refused(def.help, EXIT_USAGE)
     if (rest[0] === 'help' || rest[0] === '--help') return answered(def.help)
-    if (rest[0] === 'accounts') {
-      if (!isButler) return refused(BUTLER_ONLY_ACCOUNTS_REFUSAL)
-      return answered(formatAccountsList(def.name, this.deps.accounts.listAccounts(def.id)))
-    }
 
     const workspaceKey = callerWorkspaceKey(caller, this.deps.accounts, this.deps.workspaceOfTab)
-    const resolved = await this.resolveNow(def, rest, accountRef, isButler, workspaceKey)
+    const allowedAccounts = this.accountsAllowed(def.id, isButler, workspaceKey)
+    if (rest[0] === 'accounts') {
+      if (!isButler && allowedAccounts.length === 0) {
+        return refused(noWorkspaceAccountMessage(def.name))
+      }
+      return answered(formatAccountsList(def.name, allowedAccounts))
+    }
+
+    const resolved = pickConnectorAccount({
+      connectorName: def.name,
+      verb: def.verb,
+      isButler,
+      accountRef,
+      allowedAccounts
+    })
     if (!resolved.ok) return refused(resolved.error)
     const account = resolved.value
 
@@ -166,23 +155,15 @@ export class ConnectorCommandRouter {
             this.deps.accounts,
             this.deps.workspaceOfTab
           )
-          const rechecked = await this.resolveNow(
-            def,
-            rest,
-            accountRef,
-            isButler,
-            currentWorkspaceKey
+          const latestAccount = this.accountsAllowed(def.id, isButler, currentWorkspaceKey).find(
+            (a) => a.id === account.id
           )
-          if (!rechecked.ok) {
-            return { ok: false, text: rechecked.error }
-          }
-          if (rechecked.value.id !== account.id) {
+          if (!latestAccount) {
             return {
               ok: false,
               text: `koloft: the assigned ${def.name} account changed while waiting for confirmation. Nothing was sent.`
             }
           }
-          const latestAccount = rechecked.value
           if (latestAccount.status === 'expired') {
             return { ok: false, text: accountExpiredMessage(def.name, latestAccount.label) }
           }

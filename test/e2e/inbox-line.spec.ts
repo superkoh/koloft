@@ -103,7 +103,6 @@ function seedAccount(env: E2EEnv, inbox: { cards?: number } = {}): void {
         connectorId: TEST_CONNECTOR_ID,
         identityKey: ACCOUNT,
         label: ACCOUNT,
-        isDefault: true,
         status: 'ok',
         offline: false,
         authEpoch: 1,
@@ -120,7 +119,7 @@ function seedAccount(env: E2EEnv, inbox: { cards?: number } = {}): void {
   env.launchEnv.KOLOFT_INBOX_LINE_MINUTE_MS = A_LINE_MINUTE_TAKES_MS
 }
 
-const accountUsedIn = (env: E2EEnv, workspace: string): string | undefined =>
+const accountsUsedIn = (env: E2EEnv, workspace: string): string[] | undefined =>
   (
     JSON.parse(
       fs.readFileSync(path.join(env.userData, 'connectors.json'), 'utf8')
@@ -409,14 +408,14 @@ test('a card’s button asks which workspace while none uses the account; the pi
     await expect(places.getByRole('button')).toHaveText(['ws-a', 'ws-b'])
     await places.getByRole('button', { name: 'ws-b', exact: true }).click()
     await first.getByRole('button', { name: `Always use ${ACCOUNT} in ws-b` }).click()
-    expect(accountUsedIn(env, env.workspaces.b)).toBeUndefined()
+    expect(accountsUsedIn(env, env.workspaces.b)).toBeUndefined()
     await first.getByRole('button', { name: 'Start', exact: true }).click()
     await startedInWsB('claude')
     expect(readCalls(env)[0].firstPrompt).toContain(taskOf(mailOf('claude')))
     await expect(first).toHaveCount(0)
     await expect(wsRows(page, 'ws-b')).toHaveCount(1)
-    expect(accountUsedIn(env, env.workspaces.b)).toBe(ACCOUNT_ID)
-    expect(accountUsedIn(env, env.workspaces.a)).toBeUndefined()
+    expect(accountsUsedIn(env, env.workspaces.b)).toEqual([ACCOUNT_ID])
+    expect(accountsUsedIn(env, env.workspaces.a)).toBeUndefined()
 
     for (const backend of SESSION_BACKENDS.filter((b) => b !== 'claude')) {
       const card = inboxCard(page, mailOf(backend))
