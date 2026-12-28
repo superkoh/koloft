@@ -479,11 +479,13 @@ export class ClaudeBackend implements SessionBackend {
 
   private asks: ClaudeAsks
   private readonly boundThisRun = new Set<string>()
+  private readonly jobJoinedBy = new Map<string, string>()
   readonly copies = new BackgroundCopies({
     mayShow: (sessionId, parentId) =>
       [sessionId, parentId].some(
         (id) => this.boundThisRun.has(id) || !!this.d.store()?.isMember(id)
       ),
+    joined: (jobId) => [...this.jobJoinedBy.values()].includes(jobId),
     adopt: (sessionIds) => this.adopt(sessionIds),
     tabOf: (sessionId) => this.aliveTabFor(sessionId),
     titleOf: (sessionId) => this.d.store()?.findRow(sessionId)?.title,
@@ -1251,6 +1253,7 @@ export class ClaudeBackend implements SessionBackend {
     this.noLongerStarting(tabId)
     this.pickedSkipFlag.delete(tabId)
     this.launchedBypassing.delete(tabId)
+    this.jobJoinedBy.delete(tabId)
     this.tabsWhoseHookMayAnswerAMove.delete(tabId)
     this.takesMessagesOfAnyClass.delete(tabId)
     this.commandsNotTakenYet.delete(tabId)
@@ -2113,10 +2116,10 @@ export class ClaudeBackend implements SessionBackend {
 
   // CC§5
   async stopInBackground(sessionId: string): Promise<string | null> {
-    const jobId = await this.backgroundJobOf(sessionId)
-    if (!jobId) return NOT_IN_THE_BACKGROUND
     const home = this.homeOf(sessionId)
     const machine = home ? this.d.hosts.machineOf(home) : undefined
+    const jobId = await this.backgroundJobOf(sessionId)
+    if (!jobId) return NOT_IN_THE_BACKGROUND
     const stopped = machine
       ? await stopJobOnMachine(machine, jobId)
       : await stopJobHere(path.join(this.d.pty.shimDir ?? '', 'claude'), jobId, {
@@ -2268,6 +2271,7 @@ export class ClaudeBackend implements SessionBackend {
     if (isAJobThatMayEditFiles(spec) || mayAttachToAJob)
       this.tabsWhoseHookMayAnswerAMove.add(handle.id)
     if (plan.conductor) this.takesMessagesOfAnyClass.add(handle.id)
+    if (attachesTo) this.jobJoinedBy.set(handle.id, attachesTo)
     if (machine) {
       this.forgetHookReports(machine.hookMirror, handle.id)
       tracker.track(handle.id, machine.cwd, machine.tracking)

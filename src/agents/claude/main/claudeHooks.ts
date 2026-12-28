@@ -82,8 +82,10 @@ SECONDS=0
 reg="$1"; tab="$2"; event="$3"
 [ -z "$reg" ] && exit 0
 [ -z "$tab" ] && exit 0
+sent_in="$reg"; sent_to="$tab"
 # CC§5
 if ${IN_A_BACKGROUND_COPY}; then
+  sent_to="*"
   reg="$CLAUDE_JOB_DIR/tmp/koloft"
   unset TMUX TMUX_PANE
 fi
@@ -351,7 +353,7 @@ case "$event" in
       sent=""
       case "$input" in
         *'"prompt":"<cross-session-message from-mode=\\"'*)
-          [ -n "$id" ] && grep -qxF "$id" "$reg/$tab${SENT_IDS_SUFFIX}" 2>/dev/null && sent=1 ;;
+          [ -n "$id" ] && grep -qxF "$id" "$sent_in"/$sent_to${SENT_IDS_SUFFIX} 2>/dev/null && sent=1 ;;
       esac
       case "$(prompt_body | LC_ALL=C sed -E -e 's/^(${NOT_VISIBLE_ASCII_ERE}*<cross-session-message( [a-z-]+=\\\\"[^"\\\\]*\\\\")*>\\\\n)+//' -e ${CUT_ALL_BEFORE_THE_FIRST_VISIBLE_ASCII})" in
 ${messageArms('        ', ARMS)}

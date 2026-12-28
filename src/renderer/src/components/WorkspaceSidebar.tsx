@@ -1429,7 +1429,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const removeWorkspace = async (path: string): Promise<void> => {
     const dirty = dirtyInWorkspace(path)
     const running = (rows.find((w) => w.workspace.path === path)?.rows ?? []).filter(
-      (r) => look.running(r) || r.pending
+      (r) => look.running(r) || r.pending || r.inBackground
     ).length
     const lost = fillsOf(WORKSPACE_REMOVAL_LOSS)[0]?.countIn(path) ?? 0
     const plan = removePlan(running, dirty.length)

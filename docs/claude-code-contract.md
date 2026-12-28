@@ -2641,6 +2641,14 @@ the removal if Koloft quits first.
     `interactive` with the new `sessionId`.
   - A copy runs the window's status line command too, with the same words, before anybody
     attached to it as well, with `CLAUDE_JOB_DIR` set and its own `session_id` on stdin.
+  - Every prompt moved the copy's `promptedAt` in the registry, and every change of its status
+    moved `statusUpdatedAt`; a second reading of the same idle copy had both unchanged.
+  - In a window with `--permission-mode bypassPermissions` the flag is in the copy's
+    `respawnFlags`, and the copy skips the checks too, but only where the person's own Claude
+    Code settings say yes. With `skipDangerousModePermissionPrompt: true` in the window's
+    `--settings` file alone, the copy asked, under "Bypass permissions was requested at launch
+    and ignored · if that was you, ~/.claude/settings.json needs …". The mode it really runs
+    in is `permissionMode` on the prompts in its transcript.
   - Not looked at: that a restart of the computer ends every copy.
 - **`/fork` is refused in a window started with `--append-system-prompt-file`.** Same day,
   binary and image, one run per flag, `--settings <file>` on all: that flag alone brought

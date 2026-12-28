@@ -504,6 +504,7 @@ export interface SessionVerbDeps extends Pick<
   modeOf(tabId: string): ModeClass
   opensAsOnlyKoloftSends(text: string): boolean
   stop(tabId: string): void
+  stopInBackground(sessionId: string): Promise<string | null>
   answer(
     tabId: string,
     reply: string,
@@ -1811,6 +1812,13 @@ export function sessionVerb(
       if (!t.tabId)
         return refused(`koloft session screen: ${t.name} is not open, so it has no screen.`)
       return answered(await screenAndWhatWaits(ref, t, t.tabId))
+    }
+    const copy = 'ok' in found && found.value.row.inBackground ? found.value.row : undefined
+    if (sub === 'stop' && copy) {
+      const whyNot = await d.stopInBackground(copy.id)
+      return whyNot
+        ? refused(`koloft session stop: ${whyNot}`)
+        : answered(`Stopped ${t.name}. It stays in the list and can be resumed.`)
     }
     if (sub === 'stop') {
       if (!t.tabId) return refused(`koloft session stop: ${t.name} is not open.`)

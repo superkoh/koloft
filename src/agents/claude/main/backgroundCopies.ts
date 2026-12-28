@@ -24,8 +24,10 @@ const WAITS_FOR_ITS_FIRST_MESSAGE = 'Waits for its first message'
 interface BackgroundCopy extends InBackground {
   jobId: string
   sessionId: string
-  parentId: string
+  parentId?: string
   name?: string
+  promptedAt?: unknown
+  statusUpdatedAt?: unknown
 }
 
 interface JobEntry {
@@ -34,6 +36,8 @@ interface JobEntry {
   sessionId?: unknown
   name?: unknown
   status?: unknown
+  promptedAt?: unknown
+  statusUpdatedAt?: unknown
 }
 
 interface JobState {
@@ -56,14 +60,23 @@ function asksOf(status: InBackground['status'], needs: unknown): string | undefi
 }
 
 function copyFrom(entry: JobEntry, state: JobState): BackgroundCopy | undefined {
-  const { jobId, sessionId } = entry
-  const parentId = state.forkParentSessionId
-  if (typeof jobId !== 'string' || typeof sessionId !== 'string' || typeof parentId !== 'string')
-    return undefined
+  const { jobId, sessionId, promptedAt, statusUpdatedAt } = entry
+  if (typeof jobId !== 'string' || typeof sessionId !== 'string') return undefined
+  const parentId =
+    typeof state.forkParentSessionId === 'string' ? state.forkParentSessionId : undefined
   const status = statusOf(entry.status)
   const asks = asksOf(status, state.needs)
   const name = typeof entry.name === 'string' ? entry.name : undefined
-  return { jobId, sessionId, parentId, name, status, ...(asks && { asks }) }
+  return {
+    jobId,
+    sessionId,
+    parentId,
+    name,
+    status,
+    ...(asks && { asks }),
+    promptedAt,
+    statusUpdatedAt
+  }
 }
 
 function copiesSaid(said: readonly string[]): BackgroundCopy[] {
@@ -89,6 +102,7 @@ const jsonIn = async (file: string): Promise<Record<string, unknown>> =>
 
 export interface BackgroundCopiesDeps {
   mayShow(sessionId: string, parentId: string): boolean
+  joined(jobId: string): boolean
   adopt(sessionIds: string[]): void
   tabOf(sessionId: string): string | undefined
   titleOf(sessionId: string): string | undefined
@@ -98,12 +112,15 @@ export interface BackgroundCopiesDeps {
   changed(): void
 }
 
-type Told = InBackground & { tabId?: string }
+type Told = Pick<BackgroundCopy, 'status' | 'asks' | 'promptedAt' | 'statusUpdatedAt'> & {
+  tabId?: string
+}
 
 export class BackgroundCopies {
   private onMachine = new Map<string, Map<string, BackgroundCopy>>()
   private parents = new Map<string, string>()
   private told = new Map<string, Told>()
+  private hidden = new Set<string>()
   private lastRead = new Map<string, { process: string; copy: BackgroundCopy }>()
   private looking?: Promise<void>
 
@@ -134,7 +151,9 @@ export class BackgroundCopies {
     const copy = this.running(sessionId)
     return {
       parentId: this.parents.get(sessionId),
-      inBackground: copy && { status: copy.status, ...(copy.asks && { asks: copy.asks }) }
+      inBackground: copy?.parentId
+        ? { status: copy.status, ...(copy.asks && { asks: copy.asks }) }
+        : undefined
     }
   }
 
@@ -184,7 +203,11 @@ export class BackgroundCopies {
 
   private heard(machine: string, found: BackgroundCopy[]): void {
     const before = this.onMachine.get(machine)
-    const copies = found.filter((copy) => this.d.mayShow(copy.sessionId, copy.parentId))
+    const shown = ({ jobId, sessionId, parentId }: BackgroundCopy): boolean =>
+      parentId === undefined
+        ? this.d.joined(jobId)
+        : !!before?.has(jobId) || this.d.mayShow(sessionId, parentId)
+    const copies = found.filter(shown)
     this.d.adopt(copies.map((copy) => copy.sessionId))
     const now = new Map(copies.map((copy) => [copy.jobId, copy]))
     this.onMachine.set(machine, now)
@@ -193,9 +216,10 @@ export class BackgroundCopies {
       if (next?.sessionId !== sessionId) this.left(sessionId, next?.sessionId)
     }
     for (const copy of copies) {
-      this.parents.set(copy.sessionId, copy.parentId)
-      this.tellAbout(copy, !before)
+      if (copy.parentId) this.parents.set(copy.sessionId, copy.parentId)
+      this.tellAbout(copy, !before || this.hidden.has(copy.jobId))
     }
+    for (const copy of found) if (!now.has(copy.jobId)) this.hidden.add(copy.jobId)
     if (!isDeepStrictEqual(before ?? new Map(), now)) this.d.changed()
   }
 
@@ -208,13 +232,16 @@ export class BackgroundCopies {
   }
 
   private tellAbout(copy: BackgroundCopy, wasThereAtTheFirstLook: boolean): void {
-    const { sessionId, status, asks } = copy
+    const { sessionId, status, asks, promptedAt, statusUpdatedAt } = copy
     const was = this.told.get(sessionId)
-    const now: Told = { tabId: this.d.tabOf(sessionId), status, asks }
+    const now: Told = { tabId: this.d.tabOf(sessionId), status, asks, promptedAt, statusUpdatedAt }
     if (isDeepStrictEqual(was, now)) return
     this.told.set(sessionId, now)
     const itsTurnEnded =
-      status === 'waiting' && (was ? was.status !== status : !wasThereAtTheFirstLook && !asks)
+      status === 'waiting' &&
+      (was
+        ? was.status !== status || was.promptedAt !== promptedAt
+        : !wasThereAtTheFirstLook && !asks)
     if (now.tabId) this.tellTab(now.tabId, was, status, itsTurnEnded)
     else if (status !== 'waiting' || itsTurnEnded)
       this.d.tell(sessionId, {
@@ -237,6 +264,9 @@ export class BackgroundCopies {
     else if (status === 'working') {
       if (sawItBefore && was.status === 'waiting') this.d.tell(tabId, { type: 'prompt' })
       else this.d.worksIn(tabId)
-    } else if (sawItBefore && itsTurnEnded) this.d.tell(tabId, { type: 'stop' })
+    } else if (sawItBefore && itsTurnEnded) {
+      if (was.status === 'waiting') this.d.tell(tabId, { type: 'prompt' })
+      this.d.tell(tabId, { type: 'stop' })
+    }
   }
 }

@@ -2388,6 +2388,7 @@ const sessionDeps: SessionVerbDeps = {
   closeTheQuestionOfANudge,
   nothingCameAfterItsQuestionClosed: (tabId) => nudge.leftWithoutItsQuestion(tabId),
   stop: killTabFromMain,
+  stopInBackground: (id) => sessionBackends.stopInBackground(id),
   answer: answerSession,
   undelivered: (callerTab, target, why) => {
     const callerChannel = discordBinding()?.channelOfTab(callerTab)
@@ -3603,6 +3604,7 @@ app.whenReady().then(() => {
     remoteGit: (host, p) => remoteSync?.gitInfo(host, p),
     sessionsRunningOnTheMachine: (wsPath) => sessionBackends.sessionsRunningOnTheMachine(wsPath),
     endOnTheMachine: (host, key) => sessionBackends.endOnTheMachine(host, key),
+    stopInBackground: (id) => void sessionBackends.stopInBackground(id),
     hiddenRow: (id) => sessionBackends.isKoloftsOwnSession(id),
     parentOf: (rowId) => startedSessions.parentOfRow(rowId),
     conductorsRoot: path.join(userData, 'conductors'),
@@ -4953,12 +4955,15 @@ async function leftOnceRemovalsEnd(
   if (tree.folderGone)
     return how === 'closes itself' ? commitsOnlyAGoneTreeHolds(hostGitOut, tree, mergedHeads) : []
   const sharing = aliveSessionsIn(tree.treeRoot, target.tabId)
-  const withNoTab = (workspaceMgr?.rows() ?? [])
-    .flatMap((w) => w.rows)
-    .filter(
+  const withNoTab = (workspaceMgr?.rows() ?? []).flatMap((w) => {
+    const host = parseRemoteKey(w.workspace.path)?.host
+    return w.rows.filter(
       (row) =>
-        row.inBackground && !row.running && projectInfoOnHost(row.cwd).treeRoot === tree.treeRoot
+        row.inBackground &&
+        !row.running &&
+        projectInfoOnHost(keyedOn(host, row.cwd) ?? row.cwd).treeRoot === tree.treeRoot
     )
+  })
   return [
     ...[...sharing, ...withNoTab].map((s) => stillOpenIn(s.title, tree.treeRoot)),
     ...leftText(await whatIsLeft(hostGitOut, tree, mergedHeads))

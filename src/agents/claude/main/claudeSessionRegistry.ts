@@ -254,7 +254,7 @@ export const LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH = eachLiveClaudeOnAMa
 export const BACKGROUND_COPY_LINE = 'bgcopy '
 // CC§5
 export const BACKGROUND_COPIES_ON_A_MACHINE_SH = `(${eachLiveClaudeOnAMachine(
-  `grep -q '"kind":"bg"' "$f" 2>/dev/null || continue; j=$(sed -n 's/.*"jobId":"\\([0-9A-Za-z-]*\\)".*/\\1/p' "$f"); j="$HOME/.claude/jobs/$j/state.json"; grep -q '"forkParentSessionId"' "$j" 2>/dev/null || continue; `,
+  `grep -q '"kind":"bg"' "$f" 2>/dev/null || continue; j=$(sed -n 's/.*"jobId":"\\([0-9A-Za-z-]*\\)".*/\\1/p' "$f"); j="$HOME/.claude/jobs/$j/state.json"; [ -f "$j" ] || continue; `,
   `printf '${BACKGROUND_COPY_LINE}%s\\t%s\\t%s\\n' "$t" "$(tr -d '\\n' < "$f")" "$(tr -d '\\n' < "$j")"`
 )})`
 
@@ -296,6 +296,12 @@ function tabEntriesOnMachine(listing: string, sessionId: string): EntryOnMachine
 }
 
 // CC§5
+function entriesATabMayShowOnMachine(listing: string, sessionId: string): EntryOnMachine[] {
+  const inWindows = tabEntriesOnMachine(listing, sessionId)
+  return inWindows.length ? inWindows : liveEntriesOnMachine(listing, sessionId)
+}
+
+// CC§5
 export function backgroundJobOnMachine(listing: string, sessionId: string): string | undefined {
   const jobId = liveEntriesOnMachine(listing, sessionId).find(isABackgroundCopy)?.jobId
   return typeof jobId === 'string' ? jobId : undefined
@@ -309,7 +315,7 @@ export function heldOnMachineOutsideKoloft(listing: string, sessionId: string): 
 }
 
 export function tabSocketOnMachine(listing: string, sessionId: string): string | null {
-  for (const { messagingSocketPath } of tabEntriesOnMachine(listing, sessionId))
+  for (const { messagingSocketPath } of entriesATabMayShowOnMachine(listing, sessionId))
     if (typeof messagingSocketPath === 'string' && messagingSocketPath) return messagingSocketPath
   return null
 }
@@ -320,7 +326,7 @@ export function claudeShowsAPanelOnMachine(
   sessionId: string
 ): boolean | undefined {
   return panelFromStatus(
-    tabEntriesOnMachine(listing, sessionId)
+    entriesATabMayShowOnMachine(listing, sessionId)
       .map((entry) => entry.status)
       .find((status): status is string => typeof status === 'string')
   )
