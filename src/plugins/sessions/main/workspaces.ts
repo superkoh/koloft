@@ -84,7 +84,7 @@ export interface WorkspaceManagerDeps {
   remoteGit?(host: string, path: string): RemoteGitInfo | undefined
   sessionsRunningOnTheMachine?(wsPath: string): string[]
   endOnTheMachine?(host: string, sessionKey: string): void
-  stopInBackground(sessionKey: string): void
+  stopInBackground?(sessionKey: string): void
   hiddenRow?(id: string): boolean
   answeredAboutItsSettings?(wsPath: string): boolean
   parentOf?(rowId: string): string | undefined
@@ -365,7 +365,7 @@ export class WorkspaceManager {
     const tabs = this.runningTabsOf(wsPath)
     const { key } = this.scope(wsPath)
     const orphans = key ? this.remoteOrphansOf(wsPath) : []
-    for (const id of this.inBackgroundOf(wsPath)) this.deps.stopInBackground(id)
+    for (const id of this.inBackgroundOf(wsPath)) this.deps.stopInBackground?.(id)
     for (const tabId of tabs) this.deps.killTab(tabId)
     if (key) for (const id of orphans) this.deps.endOnTheMachine?.(key.host, id)
     this.unpin(wsPath)
