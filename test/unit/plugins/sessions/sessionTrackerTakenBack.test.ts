@@ -15,6 +15,7 @@ import { MAX_READ_TURNS } from '@shared/turns'
 import {
   TAB,
   takenBack,
+  takenBackOnThisMac,
   OLDER,
   OPEN_AT_THE_QUIT,
   statusLine,
@@ -39,7 +40,7 @@ useSessionTrackers()
 
 // CC§2 CC§13
 describe('SessionTracker — what each turn said: the owner, another session, and the reply', () => {
-  describe('a remote tab Koloft takes back after a restart, whose claude ran on there while Koloft was closed', () => {
+  describe('a tab Koloft takes back after a restart, whose claude ran on while Koloft was closed, on a remote machine unless said otherwise', () => {
     const RUN_WHILE_CLOSED = [human('a later question', 5), said(text('a later answer'), 6)]
     const AFTER_ITS_LINES_ARE_WRITTEN_S = 30
 
@@ -185,6 +186,37 @@ describe('SessionTracker — what each turn said: the owner, another session, an
         expect(seen).toEqual([])
 
         itsClaudeGoesOn([statusLine(sid, 'prompt')], [])
+        await waitFor(tracker, (x) => x.tabId === TAB && x.status === 'working')
+      }
+    )
+
+    it.each([
+      {
+        where: 'on a remote machine, the transcript read before the hook log',
+        sid: 'c1c1c1c1-0000-4000-8000-000000000913',
+        reopened: takenBack
+      },
+      {
+        where: 'on this Mac, the hook log read before the transcript',
+        sid: 'c1c1c1c1-0000-4000-8000-000000000914',
+        reopened: takenBackOnThisMac
+      }
+    ])(
+      'a turn the person stopped with Esc before Koloft quit, by a Claude Code before 2.1.335, which logs no stop, does not leave the row working after the reopen; the next prompt shows working: $where',
+      async ({ sid, reopened }) => {
+        const { tracker, itsClaudeGoesOn } = await reopened(
+          sid,
+          [...OLDER, TURN_A, inTurn('A', human('[Request interrupted by user]', 5))],
+          [statusLine(sid, 'start'), statusLine(sid, 'prompt', { promptId: 'A' })],
+          []
+        )
+        const row = (): string | undefined => tracker.list().find((x) => x.tabId === TAB)?.status
+        await settled()
+        await expect.poll(row, untilEnded).toBe('waiting')
+        await settled()
+        expect(row()).toBe('waiting')
+
+        itsClaudeGoesOn([statusLine(sid, 'prompt', { promptId: 'C' })], [])
         await waitFor(tracker, (x) => x.tabId === TAB && x.status === 'working')
       }
     )

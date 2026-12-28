@@ -5,6 +5,11 @@ import type { SessionStatus } from '@shared/types'
 import type { SessionEvent } from '@shared/sessionEvent'
 import { mirrorHookDir } from '../../src/main/remote/paths'
 import type { ClaudeBackend, ClaudeBackendDeps } from '../../src/agents/claude/main/backend'
+import {
+  FROM_SESSION_FIELD,
+  SENT_TO_A_SESSION_EVENT,
+  TO_SESSION_FIELD
+} from '../../src/agents/claude/main/claudeHooks'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -932,15 +937,27 @@ async function tabInTurnA(
   return { tracker, file, cwd, waitingEdges: () => edges.filter((e) => e === 'waiting').length }
 }
 
+interface HookLog {
+  inTheHookLog: (event: string, more: object) => void
+  everyLineIsRead: () => Promise<void>
+  waitOnItsAnswer: Set<string>
+  questionOpen: () => unknown
+}
+
 async function hookLogOf(
   tracker: SessionTracker,
   tabId: string,
   onAMachine: boolean
-): Promise<(event: string, more: object) => void> {
+): Promise<HookLog> {
   const { ClaudeBackend } = await import('../../src/agents/claude/main/backend')
   const userData = fs.mkdtempSync(path.join(home, 'user-data-'))
   const hooks = onAMachine ? mirrorHookDir(userData, 'devbox') : path.join(userData, 'hooks')
   fs.mkdirSync(hooks, { recursive: true })
+  let endsOfTheLogRead = 0
+  const waitOnItsAnswer = new Set<string>()
+  runtimeOf(tracker).on('status', ({ next }) => {
+    if (next === 'waiting' || next === 'idle') waitOnItsAnswer.clear()
+  })
   const backend: ClaudeBackend = new ClaudeBackend({
     pty: {
       get: (id: string) => (id === tabId ? { alive: true } : undefined),
@@ -958,35 +975,54 @@ async function hookLogOf(
     sessionRebound: () => {},
     store: () => ({ onSessionStart: () => {}, onSessionBound: () => {} }),
     userData: () => userData,
+    screenLines: async () => [],
+    messaged: (_: string, from: string) => waitOnItsAnswer.add(from),
+    sentItself: () => endsOfTheLogRead++,
     events: (id: string, event: SessionEvent) => backend.observe(id, event)
   } as unknown as ClaudeBackendDeps)
   if (onAMachine) backend.watchRemoteHookMirrors()
   else backend.watchLocalHooks(hooks)
-  return (event, more) => {
+  const inTheHookLog: HookLog['inTheHookLog'] = (event, more) => {
     const line = { tabId, event, sessionId: SID, message: '', tmux: `k-${SID}`, ...more }
     appendJsonl(path.join(hooks, `${tabId}.status.jsonl`), [line])
+  }
+  return {
+    inTheHookLog,
+    everyLineIsRead: async () => {
+      const before = endsOfTheLogRead
+      inTheHookLog(SENT_TO_A_SESSION_EVENT, { [TO_SESSION_FIELD]: SID })
+      await expect.poll(() => endsOfTheLogRead, { timeout: 10_000 }).toBe(before + 1)
+    },
+    waitOnItsAnswer,
+    questionOpen: () => backend.askNow(tabId)?.what
   }
 }
 
 // CC§2
 async function tabInTurnARecordReadFirst(
   tabId: string,
-  onAMachine: boolean
+  onAMachine: boolean,
+  itsEscToo = false
 ): Promise<{
   tracker: SessionTracker
   file: string
   cwd: string
-  inTheHookLog: (event: string, more: object) => void
+  inTheHookLog: HookLog['inTheHookLog']
 }> {
   const cwd = makeWorkspace()
   const tracker = newTracker()
   const file = await bindCaughtUp(tracker, tabId, cwd, initialLines(cwd), onAMachine)
-  const inTheHookLog = await hookLogOf(tracker, tabId, onAMachine)
+  const { inTheHookLog } = await hookLogOf(tracker, tabId, onAMachine)
   const askedAt = Math.floor(Date.now() / 1000) - 3
   const timestamp = new Date(askedAt * 1000 + WITHIN_THAT_SECOND_MS).toISOString()
   appendJsonl(file, [{ ...(promptRec(cwd, 'do A', 'A') as object), timestamp }])
   await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'working')
-  inTheHookLog('prompt', { at: askedAt })
+  if (itsEscToo) {
+    appendJsonl(file, [interruptRec(cwd, Date.now(), false, 'A')])
+    await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting')
+  }
+  inTheHookLog('prompt', { promptId: 'A', at: askedAt })
+  await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'working')
   return { tracker, file, cwd, inTheHookLog }
 }
 
@@ -1224,14 +1260,23 @@ describe('the Interrupt hook as turn-end: Claude Code 2.1.335 and later name the
 
   it.each([
     { where: 'on this Mac', id: 'tabH26', onAMachine: false },
-    { where: 'on a remote machine', id: 'tabH27', onAMachine: true }
+    {
+      where: 'on a remote machine, the Esc too read before both lines',
+      id: 'tabH27',
+      onAMachine: true,
+      itsEscToo: true
+    }
   ])(
     "a line really typed during a turn whose own record was read before its line in the hook log still gets the long wait, so the row never leaves working though that line's record comes late: $where",
-    async ({ id, onAMachine }) => {
-      const { tracker, file, cwd, inTheHookLog } = await tabInTurnARecordReadFirst(id, onAMachine)
+    async ({ id, onAMachine, itsEscToo }) => {
+      const { tracker, file, cwd, inTheHookLog } = await tabInTurnARecordReadFirst(
+        id,
+        onAMachine,
+        itsEscToo
+      )
       const seen: SessionStatus[] = []
       runtimeOf(tracker).on('status', (e: { next: SessionStatus }) => seen.push(e.next))
-      inTheHookLog('prompt', { at: Math.floor(Date.now() / 1000) })
+      inTheHookLog('prompt', { promptId: 'A', at: Math.floor(Date.now() / 1000) })
       inTheHookLog('stopped', { promptId: 'A' })
 
       await sleep(A_WAITING_LINE_IS_READ_WITHIN_MS)
@@ -1275,5 +1320,199 @@ describe('the Interrupt hook as turn-end: Claude Code 2.1.335 and later name the
       await waitFor(tracker, (s) => s.tabId === id && s.status === 'waiting', 8000)
     },
     20_000
+  )
+})
+
+// CC§2
+describe('Esc read in the transcript before the hook lines the turn left, by a Claude Code before 2.1.335, which logs no stop', () => {
+  const SENDER = '55555555-5555-4555-8555-555555555555'
+  type HookLine = [event: string, more: object]
+  const prompted = (promptId: string, at: number, from?: string): HookLine => [
+    'prompt',
+    { promptId, at, ...(from && { [FROM_SESSION_FIELD]: from }) }
+  ]
+  const asksToRun = (command: string, promptId: string, more: object = {}): HookLine => [
+    'ask',
+    {
+      ask: {
+        session_id: SID,
+        prompt_id: promptId,
+        hook_event_name: 'PermissionRequest',
+        tool_name: 'Bash',
+        tool_input: { command },
+        ...more
+      }
+    }
+  ]
+  const itsNotification = (promptId: string): HookLine => [
+    'notify',
+    { promptId, message: 'Claude needs your permission to use Bash' }
+  ]
+
+  async function tabWhoseTurnAWasStopped(
+    tabId: string,
+    onAMachine: boolean,
+    {
+      readBeforeTheEsc = [],
+      escRecords = (cwd) => [interruptRec(cwd, Date.now(), false, 'A')]
+    }: { readBeforeTheEsc?: HookLine[]; escRecords?: (cwd: string) => unknown[] } = {}
+  ) {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    const file = await bindCaughtUp(tracker, tabId, cwd, initialLines(cwd), onAMachine)
+    const log = await hookLogOf(tracker, tabId, onAMachine)
+    const read = async (...lines: HookLine[]): Promise<void> => {
+      for (const line of lines) log.inTheHookLog(...line)
+      await log.everyLineIsRead()
+    }
+    const claudeWrites = async (...records: unknown[]): Promise<void> => {
+      appendJsonl(file, records)
+      await sleep(SCAN_MS * 4)
+    }
+    await read(...readBeforeTheEsc)
+    await claudeWrites(promptRec(cwd, 'do A', 'A'))
+    expect(status(tracker, tabId)).toBe('working')
+    const theSecondOfTheEsc = Math.floor(Date.now() / 1000)
+    await claudeWrites(...escRecords(cwd))
+    const seen: SessionStatus[] = []
+    runtimeOf(tracker).on('status', ({ next }) => seen.push(next))
+    return {
+      ...log,
+      cwd,
+      theSecondOfTheEsc,
+      read,
+      claudeWrites,
+      seen,
+      row: () => status(tracker, tabId)
+    }
+  }
+
+  it.each<{
+    late: string
+    id: string
+    onAMachine: boolean
+    readBeforeTheEsc?: HookLine[]
+    escRecords?: (cwd: string) => unknown[]
+    lines: (at: number) => HookLine[]
+  }>([
+    {
+      late: "another session's message, on this Mac",
+      id: 'tabL1',
+      onAMachine: false,
+      lines: (at) => [prompted('A', at, SENDER)]
+    },
+    {
+      late: "another session's message, a permission question and its notification, on a remote machine, the Esc record under the id of a /context that waited",
+      id: 'tabL2',
+      onAMachine: true,
+      escRecords: (cwd) => [
+        ...recordsOfAStopDuringATool(cwd, 'B'),
+        ...recordsOfABuiltInCommand('/context', 'B', new Date().toISOString())
+      ],
+      lines: (at) => [prompted('A', at, SENDER), asksToRun('make a', 'A'), itsNotification('A')]
+    },
+    {
+      late: 'only the notification of a question read before the Esc, on a remote machine',
+      id: 'tabL3',
+      onAMachine: true,
+      readBeforeTheEsc: [prompted('A', Math.floor(Date.now() / 1000)), asksToRun('make a', 'A')],
+      lines: () => [itsNotification('A')]
+    }
+  ])(
+    'the row goes back to waiting and nobody waits on its answer once these are read late: $late',
+    async ({ id, onAMachine, readBeforeTheEsc, escRecords, lines }) => {
+      const t = await tabWhoseTurnAWasStopped(id, onAMachine, { readBeforeTheEsc, escRecords })
+      expect(t.row()).toBe('waiting')
+
+      await t.read(...lines(t.theSecondOfTheEsc))
+      await expect
+        .poll(t.row, { timeout: KOLOFT_HAS_TAKEN_THE_HOOK_AS_THE_END_OR_NOT_MS })
+        .toMatch(/^(waiting|idle)$/)
+      expect([...t.waitOnItsAnswer]).toEqual([])
+      await sleep(ENDS_WITHIN_ABOUT_A_SECOND_MS)
+      expect(t.row()).toMatch(/^(waiting|idle)$/)
+    },
+    20_000
+  )
+
+  // CC§14
+  it('a permission question of a background agent, which Esc does not stop, stays shown though it carries the id of the stopped turn', async () => {
+    const t = await tabWhoseTurnAWasStopped('tabL4', true)
+    await t.read(
+      prompted('A', t.theSecondOfTheEsc),
+      asksToRun('npm audit', 'A', { agent_id: 'a1b2c3' }),
+      itsNotification('A')
+    )
+    await sleep(ENDS_WITHIN_ABOUT_A_SECOND_MS)
+    expect(t.row()).toBe('approval')
+    expect(t.questionOpen()).toMatchObject({ command: 'npm audit' })
+  }, 20_000)
+
+  it.each([
+    {
+      next: "another session's message sent in the second of the Esc, on this Mac",
+      id: 'tabL5',
+      onAMachine: false,
+      itsId: 'C',
+      from: SENDER
+    },
+    {
+      next: "another session's message sent in the second of the Esc, on a remote machine",
+      id: 'tabL6',
+      onAMachine: true,
+      itsId: 'C',
+      from: SENDER
+    },
+    {
+      next: 'a skill that waited during the stopped turn, whose id the Esc record carries, and which takes a message as it runs',
+      id: 'tabL7',
+      onAMachine: true,
+      itsId: 'B',
+      waited: [bareCommand('/review')],
+      from: SENDER
+    },
+    {
+      next: 'a ! command that waited during the stopped turn, whose id the Esc record carries, and which Claude answers',
+      id: 'tabL8',
+      onAMachine: true,
+      itsId: 'B',
+      waited: [
+        '<bash-input>git status</bash-input>',
+        '<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>'
+      ]
+    }
+  ])(
+    'a turn that began after the Esc shows working, a session whose message it took waits on its answer, and its own question stays shown, with the late prompt of the stopped turn read just before: $next',
+    async ({ id, onAMachine, itsId, waited, from }) => {
+      const t = await tabWhoseTurnAWasStopped(
+        id,
+        onAMachine,
+        waited
+          ? {
+              escRecords: (cwd) => [
+                interruptRec(cwd, Date.now(), false, itsId),
+                ...waited.map((words) => promptRec(cwd, words, itsId))
+              ]
+            }
+          : {}
+      )
+      await t.read(
+        prompted('A', t.theSecondOfTheEsc),
+        ...(from ? [prompted(itsId, t.theSecondOfTheEsc, from)] : [])
+      )
+      await sleep(KOLOFT_HAS_TAKEN_THE_HOOK_AS_THE_END_OR_NOT_MS)
+      if (!waited) await t.claudeWrites(promptRec(t.cwd, 'do C', itsId, 'peer'))
+      expect({ row: t.row(), waits: [...t.waitOnItsAnswer] }).toEqual({
+        row: 'working',
+        waits: from ? [from] : []
+      })
+
+      await t.read(asksToRun('make c', itsId), itsNotification(itsId))
+      await sleep(KOLOFT_HAS_TAKEN_THE_HOOK_AS_THE_END_OR_NOT_MS)
+      expect(t.row()).toBe('approval')
+      expect(t.questionOpen()).toMatchObject({ command: 'make c' })
+      expect(t.seen).not.toContain('waiting')
+    },
+    30_000
   )
 })
