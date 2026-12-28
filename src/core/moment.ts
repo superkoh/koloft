@@ -56,6 +56,7 @@ export interface SessionBound {
   key: string
   idleCompaction: boolean
   startedOver?: boolean
+  branched?: boolean
 }
 
 export interface StateChanged {

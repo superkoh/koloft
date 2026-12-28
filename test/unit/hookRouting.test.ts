@@ -14,14 +14,8 @@ const FORK = 'f68fbf6d-b57c-48b5-b2ca-325ce86ddac0'
 describe('ownsHookReport: a hook report acts on a tab only when it belongs to the session that tab drives', () => {
   // CC§1
   describe('SessionStart', () => {
-    it('rejects a fork — the copy is a background session, not this tab', () => {
-      expect(ownsHookReport({ event: 'start', source: 'fork', sessionId: FORK }, PARENT)).toBe(
-        false
-      )
-    })
-
-    it('rejects a fork even when the report carries no session id', () => {
-      expect(ownsHookReport({ event: 'start', source: 'fork' }, PARENT)).toBe(false)
+    it('accepts a /branch, whose start hook says "fork" and moves the tab to the new conversation', () => {
+      expect(ownsHookReport({ event: 'start', source: 'fork', sessionId: FORK }, PARENT)).toBe(true)
     })
 
     it('accepts the first start on an unbound tab', () => {

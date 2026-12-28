@@ -12,6 +12,11 @@ export function replacesTheConversation(source: string): boolean {
 }
 
 // CC§5
+export function movesTheTabToANewConversation(source: string): boolean {
+  return replacesTheConversation(source) || source === 'fork'
+}
+
+// CC§5
 export function carriesTheWorkOn(source: string): boolean {
   return source !== 'resume'
 }
@@ -20,10 +25,10 @@ export function carriesTheWorkOn(source: string): boolean {
 export function ownsHookReport(report: HookReport, boundSessionId: string | undefined): boolean {
   // CC§1
   if (report.event === 'start') {
-    if (report.source === 'fork') return false
     if (
       report.source === 'clear' ||
       report.source === 'resume' ||
+      report.source === 'fork' ||
       report.source === 'startup' ||
       report.source === MOVED_CONVERSATION_SOURCE
     ) {

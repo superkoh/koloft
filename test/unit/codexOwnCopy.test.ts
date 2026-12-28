@@ -921,6 +921,12 @@ exit $answer
     expect(installs()).toEqual([])
   })
 
+  it('a tab started right after the person installed Codex in a folder of their PATH runs it, though the tab before was refused because there was none', async () => {
+    await expect(start('before')).rejects.toThrow(`Install Codex CLI ${MIN_CODEX_VERSION} or newer`)
+    thePersonHas(TESTED)
+    expect(await aTabThatStartsRuns('after')).toBe(personsCodex())
+  })
+
   it("a stand-in Codex a test names wins over Koloft's copy and the person's own, and nothing is downloaded behind it", async () => {
     thePersonHas(TESTED)
     koloftHas(TESTED)
