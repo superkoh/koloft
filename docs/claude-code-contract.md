@@ -1092,6 +1092,12 @@ Unless a bullet below says more, it is inferred, not checked.
     turns, each ending under its own line's id.
   - `/exit`, run by the TUI itself, wrote records with a new `promptId` and fired no
     UserPromptSubmit.
+  - 2.1.293 and 2.1.334, darwin-arm64 (2026-12-28, a python pty, a throwaway `HOME`, a
+    stand-in Messages API, one run per case per build): Esc on an AskUserQuestion dialog
+    that had been open for 9 s. UserPromptSubmit, PermissionRequest, the Notification 6 s
+    later and the interrupt record all carried one id; a message sent through the
+    messaging socket 0.2 s after the Esc got a new one. So did a message sent 0.06 s after
+    an Esc while text streamed.
 
   - 2.1.358, darwin-arm64 and linux-arm64 (2026-12-26, inside Koloft, a stand-in Messages
     API): an Esc during a Bash call while a typed line waited wrote the `tool_result` and
@@ -1123,8 +1129,10 @@ Unless a bullet below says more, it is inferred, not checked.
   Koloft dependents: the Esc guard (`interruptTurn` in
   `src/agents/claude/main/sessionTracker.ts`) compares the interrupt record's time with
   the turn's time on this Mac (issues #3342 and #3748). From 2.1.335 on the `Interrupt`
-  hook's log line carries `prompt_id`, and a turn is matched by that id instead; the
-  prompt hook's line does not carry it. A remote machine runs the same hook script
+  hook's log line carries `prompt_id`, and a turn is matched by that id instead. The prompt
+  and notification lines carry it too: when the id is of a turn whose interrupt record was
+  read before, Koloft ends that turn as the `Interrupt` hook does, so a version without that
+  hook does not stay "working" (`readItsEscBefore`). A remote machine runs the same hook script
   (`claudeMachinePackage.ts` ships `HOOK_SCRIPT`), and its hook log and transcript are
   copied to the Mac by rsync (`src/main/remote/sync.ts`), so a field the script adds would
   reach a remote tab the same way (read from the code, not run in a remote tab).
