@@ -60,6 +60,8 @@ function makeJob(over: Partial<CronJob> = {}): CronJob {
   }
 }
 
+type ResumeEvent = 'before the first tick' | 'after the first tick' | 'never'
+
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
 
 function makeHarness(
@@ -86,6 +88,7 @@ function makeHarness(
     turnsEndWithTheirMoment: boolean
     quitting: boolean
     inUse: string[]
+    ticksSlowedTo: number
   }
   tidied: Map<string, TidyResult>
   tidyRun: ReturnType<typeof vi.fn>
@@ -107,7 +110,9 @@ function makeHarness(
   setClock: (t: number) => void
   tick: (t?: number) => Promise<void>
   fireTimers: (t: number) => Promise<void>
-  sleepUntil: (t: number) => Promise<void>
+  sleepUntil: (t: number, resumeEvent?: ResumeEvent) => Promise<void>
+  runTickAt: (t: number) => Promise<void>
+  loadedAgain: () => CronJob[]
   turnEnded: (tabId: string, how?: Partial<Turn>, endedAfterTheNextBegan?: true) => void
 } {
   let clock = T0
@@ -129,7 +134,8 @@ function makeHarness(
     startedOpen: 0,
     turnsEndWithTheirMoment: true,
     quitting: false,
-    inUse: [] as string[]
+    inUse: [] as string[],
+    ticksSlowedTo: 0
   }
   const tidied = new Map<string, TidyResult>()
   const tidyRun = vi.fn(
@@ -158,7 +164,11 @@ function makeHarness(
     notifyHighCard: (notice) => highNotices.push(notice),
     changed: () => {}
   })
-  const save = vi.fn()
+  const asSaved = (all: CronJob[]): string => JSON.stringify({ version: 1, jobs: all })
+  let file = asSaved(jobs)
+  const save = vi.fn((all: CronJob[]) => {
+    file = asSaved(all)
+  })
   const worktreeNameTaken = vi.fn(async () => false)
 
   const deps: RunnerDeps = {
@@ -248,13 +258,19 @@ function makeHarness(
     for (const job of jobs) job.timesCheckedUntil ??= clock
     runner.start()
   }
-  async function tick(t?: number): Promise<void> {
-    if (t !== undefined) clock = t
+  async function runTickAt(t: number): Promise<void> {
+    clock = t
     for (const i of intervals.values()) {
       i.at = clock + i.ms
       i.cb()
     }
     await flush()
+  }
+  async function tick(t = clock): Promise<void> {
+    const lastTick = Math.max(...[...intervals.values()].map((i) => i.at - i.ms))
+    const wouldReadAsASleep = t - lastTick > 2 * TICK_MS
+    if (wouldReadAsASleep) await runTickAt(t - TICK_MS)
+    await runTickAt(t)
   }
   async function fireTimers(t: number): Promise<void> {
     if (!everStarted) startWithEveryTimeSoFarChecked()
@@ -263,7 +279,7 @@ function makeHarness(
       if (!overdueLongest || overdueLongest[1].at > t) break
       const [id, timer] = overdueLongest
       clock = Math.max(clock, timer.at)
-      if (timer.ms) timer.at = clock + timer.ms
+      if (timer.ms) timer.at = clock + Math.max(timer.ms, flags.ticksSlowedTo)
       else timeouts.delete(id)
       timer.cb()
       await flush()
@@ -298,12 +314,15 @@ function makeHarness(
       clock = t
     },
     tick,
+    runTickAt,
     fireTimers,
-    async sleepUntil(t: number): Promise<void> {
+    async sleepUntil(t: number, resumeEvent = 'before the first tick'): Promise<void> {
       clock = t
-      runner.onResume()
+      if (resumeEvent === 'before the first tick') runner.onResume()
       await fireTimers(t)
-    }
+      if (resumeEvent === 'after the first tick') runner.onResume()
+    },
+    loadedAgain: () => sanitizeCron(JSON.parse(file), []).jobs
   }
 }
 
@@ -1125,27 +1144,94 @@ describe('CronRunner — BB-E26: the first tick after the Mac wakes waits 30 sec
     expect(jobs[1].history).toEqual([{ dueAt: at(9, 54), state: 'missed' }])
   })
 
-  it('folds a whole sleep into one missed row, saved once, and one run', async () => {
-    const jobs = [
-      makeJob({
-        schedule: { kind: 'every', n: 10, unit: 'minutes' },
-        timesCheckedUntil: at(19, 59, 0, -1)
-      })
-    ]
-    const launch = vi.fn(() => new Promise<LaunchResult>(() => {}))
-    const h = makeHarness(jobs, { bootTime: at(19, 0, 0, -1), launch })
-    h.setClock(at(19, 59, 0, -1))
+  it('folds a whole sleep into one missed row and one run, with no more writes of the file than one missed time takes', async () => {
+    const wake = at(10, 5, 10)
+    async function sleptThrough(from: number): Promise<{ line: unknown; writes: number }> {
+      const h = makeHarness([
+        makeJob({ schedule: { kind: 'every', n: 10, unit: 'minutes' }, timesCheckedUntil: from })
+      ])
+      h.setClock(from)
+      h.runner.start()
+      await h.sleepUntil(wake)
+      await h.fireTimers(wake + 1 * MIN)
+      expect(h.launch).toHaveBeenCalledTimes(1)
+      expect(h.jobs[0].history).toHaveLength(1)
+      return { line: h.jobs[0].history[0], writes: h.save.mock.calls.length }
+    }
+    const one = await sleptThrough(at(9, 59))
+    const many = await sleptThrough(at(19, 59, 0, -1))
+    expect(one.line).toEqual({ dueAt: at(10, 0), state: 'missed' })
+    expect(many.line).toEqual({
+      dueAt: at(20, 0, 0, -1),
+      state: 'missed',
+      count: 85,
+      until: at(10, 0)
+    })
+    expect(many.writes).toBe(one.writes)
+  })
+
+  it('nothing starts on the first tick after a sleep, though no resume event was heard yet; the next tick starts what is owed, or the one 30 seconds after a resume event that comes late', async () => {
+    const wake = at(12, 0)
+    for (const [resumeEvent, startsAt] of [
+      ['never', wake + TICK_MS],
+      ['after the first tick', wake + 2 * TICK_MS]
+    ] as const) {
+      const h = makeHarness([makeJob({ schedule: { kind: 'daily', at: '11:58' } })])
+      h.runner.start()
+      await h.sleepUntil(wake, resumeEvent)
+      await h.fireTimers(startsAt - 1)
+      expect(h.launch, resumeEvent).not.toHaveBeenCalled()
+      await h.fireTimers(startsAt)
+      expect(h.runner.state().live, resumeEvent).toMatchObject([{ startedAt: startsAt }])
+    }
+  })
+
+  it('a look for the folder that a sleep cut in half starts nothing at the wake', async () => {
+    let found: (there: boolean) => void = () => {}
+    const h = makeHarness([makeJob()], {
+      dirExists: () => new Promise<boolean>((r) => (found = r))
+    })
     h.runner.start()
+    await h.fireTimers(at(10, 0, 20))
+    h.setClock(at(12, 0))
+    found(true)
+    await flush()
+    expect(h.launch).not.toHaveBeenCalled()
+    expect(h.jobs[0].history).toEqual([])
+  })
 
-    h.setClock(at(10, 5, 10))
-    h.runner.onResume()
-    await h.tick(at(10, 6, 0))
+  it('jobs still start while macOS slows the ticks of a hidden app: only the first tick that comes late holds back', async () => {
+    const h = makeHarness([makeJob({ schedule: { kind: 'daily', at: '10:02' } })])
+    h.runner.start()
+    await h.runTickAt(at(10, 1))
+    await h.runTickAt(at(10, 2))
+    expect(h.runner.state().live).toMatchObject([{ dueAt: at(10, 2) }])
+  })
 
-    expect(launch).toHaveBeenCalledTimes(1)
-    expect(jobs[0].history).toEqual([
-      { dueAt: at(20, 0, 0, -1), state: 'missed', count: 85, until: at(10, 0) }
-    ])
-    expect(h.save).toHaveBeenCalledTimes(1)
+  it('while macOS slows the ticks to one a minute, a machine that does not answer is still given up, and a run that never starts is still stopped', async () => {
+    const h = makeHarness(
+      [
+        makeJob({ id: 'away', workspacePath: 'ssh://devbox/home/me/app' }),
+        makeJob({ id: 'never-starts', schedule: { kind: 'daily', at: '21:00' } })
+      ],
+      {
+        dirExists: async (p) => {
+          if (p.startsWith('ssh://')) throw new Error('ssh: timed out')
+          return true
+        }
+      }
+    )
+    h.flags.ticksSlowedTo = 1 * MIN
+    h.runner.start()
+    await h.fireTimers(at(10, 5))
+    await h.runner.runNow('never-starts')
+    await h.fireTimers(at(10, 10))
+    expect(h.jobs[0].history[0]).toMatchObject({
+      state: 'failed',
+      note: 'devbox cannot be reached: ssh: timed out'
+    })
+    expect(h.killTab).toHaveBeenCalledTimes(1)
+    expect(h.jobs[1].history).toMatchObject([{ state: 'failed', note: 'Claude did not start' }])
   })
 })
 
@@ -1209,11 +1295,6 @@ describe('CronRunner — BB-E23: an edit or a switch re-arms from now', () => {
 })
 
 describe('CronRunner — #3605: a time that passed while Koloft was closed or the Mac was asleep', () => {
-  const loadedAgain = (h: ReturnType<typeof makeHarness>, workspacePath: string): CronJob[] =>
-    sanitizeCron(JSON.parse(JSON.stringify({ version: 1, jobs: h.save.mock.lastCall![0] })), [
-      workspacePath
-    ]).jobs
-
   it('the first start of a job saved by an older Koloft runs nothing for times long past, and from then on the days Koloft is closed are made up by one run, for every agent, in a local and an SSH workspace', async () => {
     for (const backend of SESSION_BACKENDS) {
       for (const workspacePath of ['/ws/a', 'ssh://devbox/home/me/app']) {
@@ -1226,7 +1307,7 @@ describe('CronRunner — #3605: a time that passed while Koloft was closed or th
         expect(before.jobs[0].history, where).toEqual([])
         before.runner.stop()
 
-        const jobs = loadedAgain(before, workspacePath)
+        const jobs = before.loadedAgain()
         const opened = at(9, 0, 0, 2)
         const after = makeHarness(jobs, { bootTime: opened })
         after.setClock(opened)
@@ -1269,6 +1350,132 @@ describe('CronRunner — #3605: a time that passed while Koloft was closed or th
       ['waited-1'],
       ['waited-2']
     ])
+  })
+
+  it('an after-each-run job held by three runs left waiting on work they left never keeps a missed job from starting', async () => {
+    const h = makeHarness([
+      makeJob({
+        id: 'held',
+        schedule: { kind: 'after', n: 30, unit: 'minutes' },
+        waitFrom: at(8, 0),
+        autoClose: true
+      }),
+      makeJob({
+        id: 'missed',
+        schedule: { kind: 'daily', at: '08:00' },
+        timesCheckedUntil: at(9, 0, 0, -1)
+      })
+    ])
+    h.flags.parked = ['monitor · tail -f bot.log']
+    for (let i = 1; i <= RUNS_LEFT_WAITING_AT_MOST; i++) {
+      await h.runner.runNow('held')
+      h.runner.onBound(`tab-${i}`, `sess-${i}`)
+      h.runner.onStatus(`tab-${i}`, 'working', 'waiting')
+      await flush()
+    }
+    h.jobs[0].waitFrom = at(8, 0)
+    h.runner.start()
+    await h.fireTimers(at(10, 0, 20))
+    expect(h.launches.slice(RUNS_LEFT_WAITING_AT_MOST).map((l) => l.jobId)).toEqual(['missed'])
+  })
+
+  describe('Koloft goes away while the run is still being started', () => {
+    const MISSED: Partial<CronJob>[] = [
+      { schedule: { kind: 'daily', at: '08:00' }, timesCheckedUntil: at(9, 0, 0, -1) },
+      { schedule: { kind: 'once', date: '2026-09-02', at: '08:00' }, timesCheckedUntil: at(7, 0) }
+    ]
+    const asEditedByTheOwner = ({ history: _, createdAt: _c, ...job }: CronJob): CronSaveInput => ({
+      ...job,
+      task: 'Another task'
+    })
+
+    async function startsOnTheNextStart(jobs: CronJob[]): Promise<number> {
+      const next = makeHarness(jobs, { bootTime: at(10, 30) })
+      next.setClock(at(10, 30))
+      next.runner.start()
+      await next.fireTimers(at(10, 31))
+      return next.launches.filter((l) => l.jobId === 'j1').length
+    }
+
+    async function beingStarted(over: Partial<CronJob>): Promise<{
+      h: ReturnType<typeof makeHarness>
+      launchEnds: (r: LaunchResult) => Promise<void>
+    }> {
+      let settle: (r: LaunchResult) => void = () => {}
+      const launch = vi.fn(() => new Promise<LaunchResult>((r) => (settle = r)))
+      const off = makeJob({ id: 'another', enabled: false })
+      const h = makeHarness([makeJob(over), off], { launch })
+      h.runner.start()
+      await h.fireTimers(at(10, 0, 20))
+      expect(launch).toHaveBeenCalledTimes(1)
+      return {
+        h,
+        launchEnds: async (r) => {
+          settle(r)
+          await flush()
+        }
+      }
+    }
+
+    it.each(MISSED)(
+      '$schedule.kind: the saved file still owes the run, whatever else is saved meanwhile, and no longer once the start has come to something',
+      async (over) => {
+        for (const end of [{ ok: true, tabId: 'tab-1' }, { ok: false }] as LaunchResult[]) {
+          const { h, launchEnds } = await beingStarted(over)
+          h.runner.delete('another')
+          expect(h.save).toHaveBeenCalled()
+          h.runner.quitSweep()
+          expect(await startsOnTheNextStart(h.loadedAgain())).toBe(1)
+
+          await launchEnds(end)
+          expect(h.loadedAgain()[0].history.map((l) => l.state)).toEqual([
+            end.ok ? 'ended' : 'failed',
+            'missed'
+          ])
+          expect(await startsOnTheNextStart(h.loadedAgain())).toBe(0)
+        }
+      }
+    )
+
+    it.each(MISSED)(
+      '$schedule.kind: what the owner changed or switched off meanwhile is saved as they left it, and is not made up',
+      async (over) => {
+        for (const [act, kept] of [
+          [(h) => h.runner.setEnabled('j1', false), { enabled: false }],
+          [(h) => h.runner.save(asEditedByTheOwner(h.jobs[0])), { task: 'Another task' }]
+        ] as [(h: ReturnType<typeof makeHarness>) => void, Partial<CronJob>][]) {
+          const { h, launchEnds } = await beingStarted(over)
+          act(h)
+          expect(h.loadedAgain()[0]).toMatchObject(kept)
+          expect(await startsOnTheNextStart(h.loadedAgain())).toBe(0)
+          await launchEnds({ ok: true, tabId: 'tab-1' })
+          expect(h.loadedAgain()[0]).toMatchObject(kept)
+        }
+      }
+    )
+  })
+
+  it('once a clock that was days ahead is put right, a job runs at its next real time, also when Koloft was started again in between', async () => {
+    for (const startedAgain of [false, true]) {
+      const h = makeHarness([makeJob()])
+      h.setClock(at(9, 0))
+      h.runner.start()
+      await h.sleepUntil(at(10, 0, 0, 3), 'never')
+      await h.fireTimers(at(10, 1, 0, 3))
+      expect(h.launch).toHaveBeenCalledTimes(1)
+      h.runner.onPtyExit('tab-1')
+
+      const right = startedAgain ? makeHarness(h.loadedAgain(), { bootTime: at(9, 30) }) : h
+      right.launches.length = 0
+      right.setClock(at(9, 30))
+      if (startedAgain) right.runner.start()
+      else await right.tick()
+      await right.fireTimers(at(10, 1))
+      expect(right.runner.state().live, `started again: ${startedAgain}`).toMatchObject([
+        { dueAt: at(10, 0) }
+      ])
+      expect(right.launches).toHaveLength(1)
+    }
   })
 
   describe('back just before the next set time', () => {
@@ -1409,6 +1616,47 @@ describe('CronRunner — a due in a workspace on a machine that does not answer'
     await h.fireTimers(at(12, 3, 20))
     expect(h.launch).toHaveBeenCalledTimes(1)
     expect(h.jobs[0].history).toEqual([{ dueAt: T0, state: 'missed' }])
+  })
+
+  const gaveUp = ({ history }: CronJob): boolean =>
+    history.some((l) => l.state === 'failed' && !l.manual)
+
+  it('the wait counts from the start of this outage: a machine that answered in between starts it afresh', async () => {
+    const machine = { answers: false }
+    const missed = (id: string): CronJob =>
+      makeJob({
+        ...REMOTE,
+        id,
+        schedule: { kind: 'daily', at: '08:00' },
+        timesCheckedUntil: at(9, 0, 0, -1)
+      })
+    const h = makeHarness([missed('first'), missed('second')], {
+      dirExists: async () => {
+        if (!machine.answers) throw new Error('ssh: timed out')
+        return true
+      }
+    })
+    h.runner.start()
+    await h.fireTimers(at(10, 2))
+    machine.answers = true
+    await h.fireTimers(at(10, 2, 20))
+    expect(h.launches.map((l) => l.jobId)).toEqual(['first'])
+
+    machine.answers = false
+    await h.fireTimers(at(10, 5, 20))
+    expect(gaveUp(h.jobs[1])).toBe(false)
+    await h.fireTimers(at(10, 5, 40))
+    expect(gaveUp(h.jobs[1])).toBe(true)
+  })
+
+  it('a Run now in the middle of the wait starts it afresh', async () => {
+    const h = onAMachine()
+    await h.fireTimers(at(10, 2))
+    await h.runner.runNow('j1')
+    await h.fireTimers(at(10, 5))
+    expect(gaveUp(h.jobs[0])).toBe(false)
+    await h.fireTimers(at(10, 5, 20))
+    expect(gaveUp(h.jobs[0])).toBe(true)
   })
 
   it('a folder the machine says is gone is missing at once, with no wait', async () => {
@@ -3851,10 +4099,6 @@ describe('CronRunner — a job that runs once', () => {
   describe('leaves the job list once its run at its time has started a session', () => {
     const isListed = (jobs: CronJob[]): boolean => !jobs[0].leftTheList
     const listed = (h: ReturnType<typeof makeHarness>): boolean => isListed(h.runner.state().jobs)
-    const loadedAgain = (h: ReturnType<typeof makeHarness>): CronJob[] =>
-      sanitizeCron(JSON.parse(JSON.stringify({ version: 1, jobs: h.save.mock.lastCall![0] })), [
-        '/ws/a'
-      ]).jobs
 
     async function dueRunStarted(
       over: Partial<CronJob> = {}
@@ -3883,7 +4127,7 @@ describe('CronRunner — a job that runs once', () => {
         h.runner.onPtyExit('tab-1')
         expect(h.runner.state().live).toEqual([])
         expect(listed(h)).toBe(false)
-        expect(isListed(loadedAgain(h))).toBe(false)
+        expect(isListed(h.loadedAgain())).toBe(false)
       }
     )
 
@@ -3898,7 +4142,7 @@ describe('CronRunner — a job that runs once', () => {
     it('a Koloft killed in the middle of the run finds the job off the list and the run in its history when it starts again', async () => {
       const h = await dueRunStarted()
       h.runner.onBound('tab-1', 's1')
-      const [job] = loadedAgain(h)
+      const [job] = h.loadedAgain()
       expect(job.history).toMatchObject([{ dueAt: at(10, 5), sessionId: 's1' }])
       expect(isListed([job])).toBe(false)
     })
@@ -3911,7 +4155,7 @@ describe('CronRunner — a job that runs once', () => {
       try {
         process.env.TZ = 'Pacific/Pago_Pago'
         expect(listed(h)).toBe(false)
-        expect(isListed(loadedAgain(h))).toBe(false)
+        expect(isListed(h.loadedAgain())).toBe(false)
       } finally {
         if (zoneOfThisRun === undefined) delete process.env.TZ
         else process.env.TZ = zoneOfThisRun
@@ -3966,7 +4210,7 @@ describe('CronRunner — a job that runs once', () => {
       })
       expect(h.jobs[0].history).toMatchObject([{ state: 'failed', sessionId: 's-owner' }])
       expect(listed(h)).toBe(true)
-      expect(isListed(loadedAgain(h))).toBe(true)
+      expect(isListed(h.loadedAgain())).toBe(true)
     })
 
     it('Run now before its time leaves the job on the list, and it still runs at its time', async () => {
