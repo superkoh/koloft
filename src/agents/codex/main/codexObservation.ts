@@ -113,6 +113,7 @@ export type CodexEvent =
   | { type: 'turn-failed'; message: string }
   | { type: 'left-turn'; threadId: string; news: UnseenTurnNews }
   | { type: 'interrupted'; threadId: string }
+  | { type: 'limits-picked'; threadId: string; pick: PickedLimits }
 
 const TURN_EVENT: Record<Turn, CodexEvent> = {
   working: { type: 'prompt' },
@@ -773,7 +774,11 @@ export class CodexObservation {
       if (method === 'thread/settings/update') {
         this.approverPickedInThisTab =
           nonEmptyString(p.approvalsReviewer) ?? this.approverPickedInThisTab
-        this.limitsPickedInThisTab = pickedLimits(p) ?? this.limitsPickedInThisTab
+        const pick = pickedLimits(p)
+        if (pick) {
+          this.limitsPickedInThisTab = pick
+          this.emit({ type: 'limits-picked', threadId: String(p.threadId), pick })
+        }
       }
       if (id !== undefined && !method) {
         // CODEX§20
@@ -833,6 +838,9 @@ export class CodexObservation {
         this.startedToolItems.clear()
         this.pricedThrough = this.longContextSurchargeUsd = 0
       }
+      // CODEX§11
+      if (req.method === 'thread/resume' && this.threadId && this.threadId !== thread.id)
+        this.limitsPickedInThisTab = undefined
       this.threadId = thread.id
       this.asks.theScreenOpened(thread.id)
       this.roots.add(thread.id)

@@ -45,7 +45,9 @@ that on. What the person picked with `/permissions` in the tab beats all of this
 the project is held back (ADR-0069); a conversation that asks nothing only because of such a
 pick is not saved as one opened with the switch on, so its project is held back again when it
 is opened from its row. A `/resume` in the tab goes by what that conversation
-had, and a `/fork` by the one it came from.
+had, and a `/fork` by the one it came from. Koloft names those limits again when a
+conversation it started there is opened or forked: the server can otherwise give it what the
+old one had (CODEX§11).
 A conversation made before Koloft always named who approves can hold a model nobody chose:
 Codex put one there by itself from 0.180.0 on, and a trusted project's file could on every
 version (CODEX§11). Nothing in the conversation says whether that or the person did it. The

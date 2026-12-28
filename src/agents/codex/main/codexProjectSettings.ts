@@ -389,22 +389,44 @@ export const namesThePick = (
 export const isAPickNeverToAsk = (pick: PickedLimits | undefined): boolean =>
   pick?.approvalPolicy === 'never' && pick.sandbox === 'danger-full-access'
 
-export const runsUnasked = ({ approvalPolicy, sandbox }: LimitsOfAThread): boolean =>
-  approvalPolicy === 'never' && record(sandbox).type === SANDBOX_POLICY['danger-full-access']
+export const answersWithThePick = (
+  { approvalPolicy, sandbox }: LimitsOfAThread,
+  pick: PickedLimits | undefined
+): boolean =>
+  !!pick &&
+  approvalPolicy === pick.approvalPolicy &&
+  record(sandbox).type === SANDBOX_POLICY[pick.sandbox as keyof typeof SANDBOX_POLICY]
+
+export const hasFullAccess = ({ sandbox }: LimitsOfAThread): boolean =>
+  record(sandbox).type === SANDBOX_POLICY['danger-full-access']
+
+export const runsUnasked = (limits: LimitsOfAThread): boolean =>
+  limits.approvalPolicy === 'never' && hasFullAccess(limits)
 
 // CODEX§11
 export function limitsNamedOverItsServers(
   { approval, sandbox }: Partial<Permissions>,
-  { approval_policy, sandbox_mode }: Record<string, unknown>
+  { approval_policy, sandbox_mode }: Record<string, unknown>,
+  setUntrusted: boolean
 ): object {
   const mode = sandbox ?? sandbox_mode ?? 'read-only'
   return {
-    approvalPolicy: approval ?? approval_policy ?? 'on-request',
+    approvalPolicy: approval ?? approval_policy ?? (setUntrusted ? UNTRUSTED : 'on-request'),
     ...((STRICTEST_FIRST.sandbox_mode as unknown[]).includes(mode)
       ? { sandbox: mode, permissions: null }
       : { sandbox: null, permissions: mode })
   }
 }
+
+// CODEX§11
+export const limitsNamedIn = ({
+  approvalPolicy,
+  sandbox,
+  permissions
+}: Record<string, unknown>): object | undefined =>
+  approvalPolicy != null && (sandbox != null || permissions != null)
+    ? { approvalPolicy, sandbox, permissions }
+    : undefined
 
 export const namedLimits = ({ approval, sandbox }: Partial<Permissions>): object => ({
   ...(approval && { approvalPolicy: approval }),

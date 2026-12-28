@@ -2767,8 +2767,12 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
   - A thread made with explicit `on-request` / `read-only` on that `never` /
     `danger-full-access` server, one turn, then resumed: unchanged on both versions while the
     same server runs, also after `thread/unsubscribe`. Resumed by a new server with the same
-    `-c` it stayed read-only on 0.180.0 and came back `dangerFullAccess` on 0.161.0; naming
-    the two in `thread/resume` kept it read-only there too.
+    `-c` it stayed read-only on 0.180.0 and came back `dangerFullAccess` on 0.161.0. One made
+    with `on-request` / `workspace-write` came back `dangerFullAccess` on both. Naming the two
+    in `thread/resume` kept each as it was made, on both. A thread whose limits were last set by
+    `permissions` (in `thread/start`, or a `thread/settings/update` as a `/permissions` pick
+    sends) came back as set with nothing named, on both. A `thread/fork` of each goes the same
+    way: as wide as the resume when it names nothing, as made when it names the two.
 
 ## 12. Files a turn touched, and a command that opens a file
 
