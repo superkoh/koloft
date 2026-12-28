@@ -2457,7 +2457,7 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§15
-  test('Replace key on a Codex account that runs on a pasted key, switched off or not, opens the paste form titled with its name, which cannot be changed: a save that fails says Could not save and leaves the old key in its sign-in folder, one that works puts the new key there while the row keeps its place, its off switch and its added date, the next look at its models reads them again within the minute, and both the session that ran on it, opened again, and a new one then send the new key; an account signed in through a browser has no such button', async ({
+  test('Replace key on a Codex account that runs on a pasted key, switched off or not, opens the paste form titled with its name, which cannot be changed: a save that fails says Could not save and leaves the old key in its sign-in folder, one that works puts the new key there while the row keeps its place, its off switch and its added date, the next look at its models reads them again within the minute, and both the session that ran on it, opened again, and a new one then send the new key; an account signed in through a browser has no such button; and deleting the account while yet another key is being saved leaves neither its row nor a key once that save ends', async ({
     env
   }) => {
     installCodex(env)
@@ -2560,6 +2560,25 @@ test.describe('Codex sessions through the real method chooser, process transport
       const fresh = await startCodex(page, env)
       expect(fresh.codexHome).toBe(home)
       await expect.poll(() => keysSentBy(fresh.sessionId)).toEqual([NEW_KEY])
+
+      await sendShortcut(app, 'shortcut:open-settings')
+      await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
+      const saveHeld = path.join(env.home, 'fake-codex-login-waits')
+      fs.writeFileSync(saveHeld, '')
+      await replaceKey.click()
+      await form.locator('input[type="password"]').fill('sk-proj-e2e-made-up-last-key')
+      await form.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(form.getByRole('button', { name: 'Saving…' })).toBeVisible()
+      await row.locator('.acct-x').click()
+      await row.locator('.acct-confirm button', { hasText: 'Delete' }).click()
+      await expect(row.locator('.acct-confirm')).toHaveCount(0)
+      fs.rmSync(saveHeld)
+      await expect(form).toHaveCount(0, { timeout: 30_000 })
+      await expect(row).toHaveCount(0)
+      expect(
+        (await page.evaluate(() => window.api.accounts.list())).map((a) => a.name)
+      ).not.toContain('metered')
+      expect(fs.existsSync(login)).toBe(false)
     } finally {
       await quitAndClose(app)
     }

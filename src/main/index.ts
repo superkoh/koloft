@@ -2648,6 +2648,8 @@ async function addAccount(
   return agentsMain.addSecret(kind, name, trimmed, { baseUrl, model })
 }
 
+const keysBeingReplaced = new Map<string, Promise<unknown>>()
+
 async function replaceAccountKey(
   name: string,
   kind: SignInFolderKind,
@@ -2655,9 +2657,14 @@ async function replaceAccountKey(
 ): Promise<AccountAddResult> {
   const trimmed = key.trim()
   if (!trimmed || !findAccount(name, kind)) return { ok: false, error: 'unknown' }
-  const replaced = await agentsMain.addSecret(kind, name, trimmed, {})
-  modelsOfTheAccounts.forget(BACKEND_OF_SIGN_IN_FOLDER[kind], name)
-  return replaced
+  const replacing = agentsMain.addSecret(kind, name, trimmed, {})
+  keysBeingReplaced.set(viewKey(name, kind), replacing)
+  try {
+    return await replacing
+  } finally {
+    keysBeingReplaced.delete(viewKey(name, kind))
+    modelsOfTheAccounts.forget(BACKEND_OF_SIGN_IN_FOLDER[kind], name)
+  }
 }
 
 function foldHomeSignIn(name: string, kind: SignInFolderKind, signedIn: boolean): void {
@@ -5996,6 +6003,7 @@ function registerIpc(): void {
     replaceAccountKey(name, kind, key)
   )
   ipcMain.handle(CH.accounts.remove, async (_e, name: string, kind: AccountKind) => {
+    await keysBeingReplaced.get(viewKey(name, kind))?.catch(() => {})
     if (keepsSecretInKeychain(kind) && !(await keychainDelete(kind, name))) return false
     forgetAccount(name, kind)
     return true

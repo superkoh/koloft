@@ -204,7 +204,7 @@ describe('Settings ▸ Accounts forms the screenshots cannot reach keep every wo
   }
 
   for (const kind of SIGN_IN_FOLDER_KINDS) {
-    it(`Replace key is on every ${kind} row that runs on a pasted key, switched off or not set up yet too, and on no row signed in through a browser; its form names the account and takes only a key, a save that fails says so, and one that worked closes it`, async () => {
+    it(`Replace key is on every ${kind} row that runs on a pasted key, switched off or not set up yet too, and on no row signed in through a browser; its form names the account and takes only a key, no other form can be opened while that key is being saved, a save that fails says so, and one that worked closes it`, async () => {
       const onAKey = { apiKey: true, status: 'ok' } as const
       fake.rows = [
         { ...accountOf(kind, 'browser'), status: 'ok' },
@@ -229,6 +229,10 @@ describe('Settings ▸ Accounts forms the screenshots cannot reach keep every wo
         ['keyed-unverified', 'Sign in again', 'Replace key']
       ])
 
+      const opensAnotherForm = (): string[] =>
+        Array.from(
+          document.querySelectorAll<HTMLButtonElement>('.acct-relogin, .acct-foot button')
+        ).map((b) => `${b.textContent}: ${b.disabled ? 'waits' : 'can be clicked'}`)
       const replaceKeyOf = async (name: string): Promise<void> => {
         fireEvent.click(within(rowOf(name)).getByRole('button', { name: 'Replace key' }))
         await settle()
@@ -236,9 +240,17 @@ describe('Settings ▸ Accounts forms the screenshots cannot reach keep every wo
       }
       const saveANewKey = async (reply: AccountAddResult): Promise<void> => {
         typeInto(document.querySelector('.acct-add input[type="password"]'), 'sekret-1234')
-        fake.addReply = Promise.resolve(reply)
+        const saving = held<AccountAddResult>()
+        fake.addReply = saving.promise
+        const before = opensAnotherForm()
+        expect(before.every((button) => button.endsWith(': can be clicked'))).toBe(true)
         fireEvent.click(formButton(/^Save$/))
+        expect(opensAnotherForm()).toEqual(
+          before.map((button) => button.replace('can be clicked', 'waits'))
+        )
+        await saving.answer(reply)
         await settle()
+        expect(opensAnotherForm()).toEqual(before)
       }
       await replaceKeyOf('keyed-off')
       expect(sectionOf(agentOfFolder(kind)).querySelector('.acct-add')).not.toBeNull()

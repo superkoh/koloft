@@ -500,8 +500,8 @@ describe('once the list names a version', () => {
   })
 })
 
-const runTheSignInTab = (): Promise<unknown> =>
-  promisify(execFile)('/bin/zsh', ['-c', signInLines.at(-1)!], {
+const runTheSignInTab = (typedAtThePromptItLeaves = ''): Promise<unknown> =>
+  promisify(execFile)('/bin/zsh', ['-c', `${signInLines.at(-1)}\n${typedAtThePromptItLeaves}`], {
     env: { HOME: world.home, PATH: '/usr/bin:/bin', ...envOfTheSignInTab }
   })
 
@@ -545,6 +545,18 @@ describe('the sign-in tab of an account that runs on a pasted Gemini key', () =>
       ])
     }
   )
+
+  it('hands the key neither to the installer it runs first nor, once that install failed, to the prompt it leaves', async () => {
+    writeProgram(inHome('installer'), '#!/bin/sh\nenv > "$HOME/env-of-the-installer"\nexit 1\n')
+    await agy.main.accounts.addSecret('agy-home', ACCOUNT, NEW_KEY, {})
+    expect(await agy.main.accounts.signIn('agy-home', ACCOUNT, true)).toMatchObject({ ok: true })
+    expect(Object.values(envOfTheSignInTab!)).toEqual([NEW_KEY])
+    await runTheSignInTab('{ env; set } > "$HOME/left-at-the-prompt"')
+    for (const seen of ['env-of-the-installer', 'left-at-the-prompt']) {
+      expect(linesOf(seen)).toContain(`HOME=${world.home}`)
+      expect(linesOf(seen).filter((line) => line.includes(NEW_KEY))).toEqual([])
+    }
+  })
 })
 
 // AGY§3 AGY§43

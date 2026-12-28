@@ -123,16 +123,17 @@ export function terminalSignInsOf(deps: TerminalSignInDeps) {
       const takeTheKey = `export ${key.env}="$${KEY_HANDED_TO_THE_TAB}"; unset ${KEY_HANDED_TO_THE_TAB}`
       return `exec /bin/sh -c ${shq(`${takeTheKey}; ${run}`)}`
     }
+    const installAndSignIn = (): string => {
+      const line = installThen(
+        backend,
+        installCommand(backend),
+        signIn,
+        process.env.KOLOFT_TEST_TOOL_INSTALLER
+      )
+      return key ? `env -u ${KEY_HANDED_TO_THE_TAB} ${line}; unset ${KEY_HANDED_TO_THE_TAB}` : line
+    }
     const tab = homeShellTab(
-      `${MARK_OUTPUT_START}; ` +
-        (login.binary
-          ? signIn(shq(login.binary))
-          : installThen(
-              backend,
-              installCommand(backend),
-              signIn,
-              process.env.KOLOFT_TEST_TOOL_INSTALLER
-            )),
+      `${MARK_OUTPUT_START}; ${login.binary ? signIn(shq(login.binary)) : installAndSignIn()}`,
       key && { [KEY_HANDED_TO_THE_TAB]: key.value }
     )
     signInPtys.set(tab.tabId, {

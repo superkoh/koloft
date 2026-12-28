@@ -65,6 +65,7 @@ export function AccountsPane(): JSX.Element {
   const [accounts, setAccounts] = useState<AccountView[]>([])
   // ADR-0002
   const [form, setForm] = useState<PaneForm | null>(null)
+  const [saving, setSaving] = useState(false)
   const [confirmDel, setConfirmDel] = useState<string | null>(null)
   const [removeFailed, setRemoveFailed] = useState<string | null>(null)
   const { installed, answeredSinceMount } = useInstalledBackends()
@@ -151,6 +152,7 @@ export function AccountsPane(): JSX.Element {
             : undefined
         }
         onReplaceKey={() => openForm({ paste: a.kind, replacesKeyOf: a })}
+        otherFormsWait={saving}
       />
     )
   }
@@ -176,12 +178,17 @@ export function AccountsPane(): JSX.Element {
           <button
             className="mini"
             onClick={() => openSignIn(signInKind)}
+            disabled={saving}
             title={words.signIn.buttonTitle}
           >
             <IconWebPage size={14} />
             {` ${words.signIn.button}`}
           </button>
-          <button className="mini" onClick={() => openForm({ paste: signInKind })}>
+          <button
+            className="mini"
+            onClick={() => openForm({ paste: signInKind })}
+            disabled={saving}
+          >
             <IconPlus size={14} />
             {` ${words.signIn.pasteButton}`}
           </button>
@@ -202,6 +209,7 @@ export function AccountsPane(): JSX.Element {
             key={`${pasting.paste}:${pasting.replacesKeyOf?.name ?? ''}`}
             kind={pasting.paste}
             replacesKeyOf={pasting.replacesKeyOf}
+            onSaving={setSaving}
             onClose={() => setForm(null)}
           />
         )}
@@ -562,7 +570,8 @@ function AccountRow({
   onCancelRemove,
   onRemove,
   onRelogin,
-  onReplaceKey
+  onReplaceKey,
+  otherFormsWait
 }: {
   account: AccountView
   confirming: boolean
@@ -573,6 +582,7 @@ function AccountRow({
   onRemove(): void
   onRelogin?: () => void
   onReplaceKey(): void
+  otherFormsWait: boolean
 }): JSX.Element {
   const now = Date.now()
   const shape = usageOf(a, now)
@@ -597,6 +607,7 @@ function AccountRow({
           <button
             className="acct-relogin"
             onClick={onRelogin}
+            disabled={otherFormsWait}
             title="Run the browser sign-in again"
           >
             Sign in again
@@ -606,6 +617,7 @@ function AccountRow({
           <button
             className="acct-relogin"
             onClick={onReplaceKey}
+            disabled={otherFormsWait}
             title="Paste a new API key for this account"
           >
             Replace key
@@ -651,10 +663,12 @@ function AccountRow({
 export function AddAccountDialog({
   kind,
   replacesKeyOf,
+  onSaving,
   onClose
 }: {
   kind: AccountKind
   replacesKeyOf?: AccountView
+  onSaving?(saving: boolean): void
   onClose(): void
 }): JSX.Element {
   const [name, setName] = useState(replacesKeyOf?.name ?? '')
@@ -671,6 +685,16 @@ export function AddAccountDialog({
 
   const save = async (): Promise<void> => {
     setBusy(true)
+    onSaving?.(true)
+    try {
+      await saveIt()
+    } finally {
+      setBusy(false)
+      onSaving?.(false)
+    }
+  }
+
+  const saveIt = async (): Promise<void> => {
     setError(null)
     const r = replacesKeyOf
       ? await window.api.accounts.replaceKey(replacesKeyOf.name, kind, secret)
@@ -686,7 +710,6 @@ export function AddAccountDialog({
     setSecret('')
     if (facts.asksItsFirstRunQuestionsForEachAccount && r.account && r.account.status !== 'ok') {
       const setup = await window.api.accounts.beginSignIn(kind, r.account.name, true)
-      setBusy(false)
       if (!setup.ok) {
         setError(`Saved, but ${agent.command} could not be opened — use Sign in again on its row`)
         return
@@ -695,7 +718,6 @@ export function AddAccountDialog({
       onClose()
       return
     }
-    setBusy(false)
     if (r.ok || r.account) {
       onClose()
     } else {
