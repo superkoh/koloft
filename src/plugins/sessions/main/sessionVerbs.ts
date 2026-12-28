@@ -413,7 +413,7 @@ export function findSiblingTarget(
 
 function openTarget(s: SessionInfo & { tabId: string }): Target {
   return {
-    key: s.sessionId,
+    key: s.sessionId || s.tabId,
     name: s.title,
     backend: s.backendId,
     remote: !!s.remote,
@@ -1286,6 +1286,7 @@ export function sessionVerb(
   ): Promise<StartSessionOutcome>
 } {
   const opening = new Map<string, Promise<string | null>>()
+  const lastInLine = new Map<string, Promise<void>>()
   const names = launchNames(d)
   const mightNotTakeItNow = (backend: BackendId, tab: string): Promise<boolean> =>
     d.mightNotTakeAMessageNow(backend, tab, (turnOf) => d.ready(turnOf, 0, true))
@@ -1402,15 +1403,42 @@ export function sessionVerb(
     const inflight = opening.get(t.key)
     if (inflight) return inflight
     const p = (async (): Promise<string | null> => {
-      const tab = await t.open()
+      const tab = t.tabId ?? (await t.open())
       return (await d.ready(tab, until - Date.now(), false)) ? tab : null
     })().finally(() => opening.delete(t.key))
     opening.set(t.key, p)
     return p
   }
 
+  const lineFor = (t: Target): Promise<void> | undefined =>
+    lastInLine.get(t.key) ?? (t.tabId === undefined ? undefined : lastInLine.get(t.tabId))
+
+  const stillOpens = async (t: Target): Promise<boolean> => {
+    const { tabId } = t
+    if (tabId === undefined || lineFor(t)) return true
+    return !(await d.ready(tabId, 0, false)) && !(await d.bound(tabId, 0))
+  }
+
+  const onceOpenInLine = (
+    t: Target,
+    until: number,
+    send: (tab: string) => Promise<string>
+  ): Promise<string> => {
+    const sent = Promise.all([openReady(t, until), lineFor(t)]).then(([tab]) => {
+      if (!tab) throw new Error(`${t.name} was resumed but did not get ready in time.`)
+      return send(tab)
+    })
+    const leaves = (): void => {
+      if (lastInLine.get(t.key) === over) lastInLine.delete(t.key)
+    }
+    const over: Promise<void> = sent.then(leaves, leaves)
+    lastInLine.set(t.key, over)
+    return sent
+  }
+
   const sendNow = async (
     t: Target,
+    tab: string,
     text: string,
     sentBy: string,
     modeFor: (tab: string) => ModeClass,
@@ -1419,8 +1447,6 @@ export function sessionVerb(
     wroteTheOpening: boolean,
     assist?: string
   ): Promise<string> => {
-    const tab = t.tabId ?? (await openReady(t, until))
-    if (!tab) throw new Error(`${t.name} was resumed but did not get ready in time.`)
     return onItsWayTo(tab, async () => {
       const senderPermission = modeFor(tab)
       const closed = await d.closeTheQuestionOfANudge(tab, until, senderPermission)
@@ -1492,35 +1518,34 @@ export function sessionVerb(
     if (cannotHold)
       return refused(`koloft session ${verb}: ${cannotHoldRefusal(cannotHold)}`, EXIT_USAGE)
     const callerMode = d.modeOf(caller.tabId)
-    const busy = t.tabId !== undefined && (await mightNotTakeItNow(t.backend, t.tabId))
     const assist = fromAssist ? caller.session.sessionId : undefined
-    if (t.tabId && !busy) {
-      const tab = t.tabId
-      // CC§14
-      const askingWhenSent = fromAssist && d.asking(tab)
-      const sent = await sendNow(
+    const sendBy = (until: number, tab: string): Promise<string> =>
+      sendNow(
         t,
+        tab,
         text,
         'session',
         () => callerMode,
-        Date.now() + REPLY_INSIDE_THE_KOLOFT_SHIM_WAIT_MS,
+        until,
         caller.session.sessionId,
         true,
         assist
       )
+    const opens = await stillOpens(t)
+    if (t.tabId && !opens && !(await mightNotTakeItNow(t.backend, t.tabId))) {
+      const tab = t.tabId
+      // CC§14
+      const askingWhenSent = fromAssist && d.asking(tab)
+      const sent = await sendBy(Date.now() + REPLY_INSIDE_THE_KOLOFT_SHIM_WAIT_MS, tab)
       const asking = askingWhenSent && d.asking(tab)
       return answered(asking ? `${sent} ${readsItAfterTheQuestion(t.name)}` : sent)
     }
-    void sendNow(
-      t,
-      text,
-      'session',
-      () => callerMode,
-      Date.now() + WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS,
-      caller.session.sessionId,
-      true,
-      assist
-    ).catch((error: unknown) => {
+    const until = Date.now() + WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS
+    const sent =
+      t.tabId && !opens
+        ? sendBy(until, t.tabId)
+        : onceOpenInLine(t, until, (tab) => sendBy(until, tab))
+    void sent.catch((error: unknown) => {
       onFailed?.()
       d.undelivered(caller.tabId, t, errorText(error))
     })

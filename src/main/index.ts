@@ -5357,7 +5357,10 @@ async function resumeRow(
   row: SessionRow,
   { rebuildGoneWorktree }: { rebuildGoneWorktree: boolean }
 ): Promise<{ ok: true; tabId: string } | { ok: false; error: string }> {
+  await tabStopEnded(row.id)
   const plan = await sessionBackends.resumePlan(row.id)
+  const openAlready = liveTabOfSession(row.id)
+  if (openAlready) return { ok: true, tabId: openAlready }
   if (plan.action === 'dialog' || (plan.action === 'rebuild' && !rebuildGoneWorktree)) {
     return {
       ok: false,
