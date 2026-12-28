@@ -19,6 +19,7 @@ import {
   type E2EEnv
 } from './helpers/env'
 import {
+  agyConversationOnceFirstTurnEnded,
   butlerHelperRows,
   butlerRow,
   butlerSessionOnDisk,
@@ -57,7 +58,6 @@ import { runGit, setupGitFixture } from './helpers/gitFixture'
 import { closeSettings, EXT, openPluginPage, openSettings } from './helpers/extensions'
 import {
   installFakeRemote,
-  itsFirstTurnHasEndedOnItsRow,
   killFakeRemote,
   mirrorProjectDir,
   REMOTE_WS_NAME,
@@ -396,8 +396,8 @@ test.describe('The butler: one global session at the top of the sessions list, k
         }
         await page.evaluate(({ tabId, line }) => window.api.terminal.write(tabId, line), start)
         const helperRow = butlerHelperRows(page)
-        const helperTab = await helperRow.getAttribute('data-tab-id', { timeout: 60_000 })
-        await itsFirstTurnHasEndedOnItsRow(page, helperTab!)
+        if (helper.backend === 'agy')
+          await agyConversationOnceFirstTurnEnded(page, undefined, 60_000)
         await expect(helperRow).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
         expect(helper.launchedIn(env).map((dir) => fs.realpathSync(dir))).toEqual([
           fs.realpathSync(butlerFolder(env))
