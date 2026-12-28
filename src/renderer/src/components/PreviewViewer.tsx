@@ -189,8 +189,6 @@ function flashCopied(btn: HTMLElement): void {
   window.setTimeout(() => btn.classList.remove('copied'), 1200)
 }
 
-let viewsOpened = 0
-
 export function PreviewViewer({
   item,
   tick = 0,
@@ -204,7 +202,7 @@ export function PreviewViewer({
   comment?: PassageComment
   onUnreadable?: (problem: PreviewProblem) => void
 }): JSX.Element {
-  const [view] = useState(() => String(++viewsOpened))
+  const [view] = useState(() => crypto.randomUUID())
   const url = `${previewFileUrl(item.src)}?view=${view}`
   const [doc, setDoc] = useState<DrawnDoc | null>(null)
   const [zoom, setZoom] = useState<{ code: string; svg: string } | null>(null)
