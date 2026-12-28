@@ -827,8 +827,10 @@ export class SshHost implements Host, Machine {
 
   private async readWithHeader(file: string, maxBytes: number, timeoutMs?: number) {
     const r = await this.sh(READ_TEXT, [this.bare(file), String(maxBytes)], { timeoutMs })
-    if (r.code !== 0)
-      throw failure(r, machineOutOfReach(r) ? 'KOLOFT_UNREACHABLE' : 'KOLOFT_NOT_READ_OVER_SSH')
+    if (r.code !== 0) {
+      const outOfReach = r.code === null || machineOutOfReach(r)
+      throw failure(r, outOfReach ? 'KOLOFT_UNREACHABLE' : 'KOLOFT_NOT_READ_OVER_SSH')
+    }
     const { header, body } = headerAndBody(r.stdout)
     const parts = header.split(' ')
     const fp = parseFingerprint(header)

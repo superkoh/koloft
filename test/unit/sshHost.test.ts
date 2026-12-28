@@ -18,7 +18,7 @@ import type { ResumePlan } from '../../src/shared/types'
 import { shellOnThisMacAsTheMachine } from './helpers/agentTabs'
 import { SHARED_CONNECTION_IS_FULL } from './helpers/anotherMachine'
 import { agentsWithTheirCatalogs } from './helpers/agentCatalogs'
-import { stateAfterReadError } from '../../src/shared/preview'
+import { previewProblemOf, stateAfterReadError } from '../../src/shared/preview'
 import { barePath } from '../../src/shared/remoteKey'
 import { removeTree } from '../../src/plugins/sessions/main/sessionClose'
 import { sectionsByPath, splitAggregateDiff } from '../../src/renderer/src/components/changesModel'
@@ -824,7 +824,7 @@ describe('a remote Workbench while the ssh link is down', () => {
     await expect(host.dirExistsOrThrow(keyed(repo))).rejects.toThrow('Operation timed out')
   })
 
-  it('a text file is shown as gone only when the machine says it is not there or is no file; out of reach says so on the first read, a slow ssh, a sign-in, a full connection or a command that fails there is a failed first read, and each of these leaves text already read on screen', async () => {
+  it('a text file is shown as gone only when the machine says it is not there or is no file; out of reach, or no answer from ssh in time, says so on the first read, as for a picture or a PDF; a sign-in, a full connection or a command that fails there is a failed first read; and each of these leaves text already read on screen', async () => {
     const shownAfterReading = (host: SshHost, file: string): Promise<unknown> =>
       host.readText(keyed(file)).then(
         (text) => ({ text }),
@@ -837,13 +837,16 @@ describe('a remote Workbench while the ssh link is down', () => {
     const gone = { first: 'missing', again: 'missing' }
     expect(await shownAfterReading(machine(), path.join(repo, 'gone.txt'))).toEqual(gone)
     expect(await shownAfterReading(machine(), path.join(repo, 'sub'))).toEqual(gone)
-    expect(await shownAfterReading(machine(unreachable), file)).toEqual({
-      first: 'unreachable',
-      again: null
-    })
+    for (const noAnswer of [unreachable, sshFails(null, '')]) {
+      const host = machine(noAnswer)
+      expect(await shownAfterReading(host, file)).toEqual({ first: 'unreachable', again: null })
+      const pictureRead = host
+        .readBytes(keyed(file))
+        .catch((e: Error) => previewProblemOf(e.message))
+      expect(await pictureRead).toBe('unreachable')
+    }
     const { code, stderr } = SHARED_CONNECTION_IS_FULL
     for (const fails of [
-      sshFails(null, ''),
       sshFails(255, 'puser@devbox: Permission denied (publickey,password).'),
       sshFails(code, stderr),
       sshFails(1, `cat: ${file}: Permission denied`)
