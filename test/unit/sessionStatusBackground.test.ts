@@ -1453,24 +1453,37 @@ describe('Esc read in the transcript before the hook lines the turn left, by a C
       next: "another session's message sent in the second of the Esc, on this Mac",
       id: 'tabL5',
       onAMachine: false,
-      itsId: 'C'
+      itsId: 'C',
+      from: SENDER
     },
     {
       next: "another session's message sent in the second of the Esc, on a remote machine",
       id: 'tabL6',
       onAMachine: true,
-      itsId: 'C'
+      itsId: 'C',
+      from: SENDER
     },
     {
       next: 'a skill that waited during the stopped turn, whose id the Esc record carries, and which takes a message as it runs',
       id: 'tabL7',
       onAMachine: true,
       itsId: 'B',
-      waited: true
+      waited: [bareCommand('/review')],
+      from: SENDER
+    },
+    {
+      next: 'a ! command that waited during the stopped turn, whose id the Esc record carries, and which Claude answers',
+      id: 'tabL8',
+      onAMachine: true,
+      itsId: 'B',
+      waited: [
+        '<bash-input>git status</bash-input>',
+        '<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>'
+      ]
     }
   ])(
-    'a turn that began after the Esc shows working, its sender waits on its answer, and its own question stays shown, with the late prompt of the stopped turn read just before: $next',
-    async ({ id, onAMachine, itsId, waited }) => {
+    'a turn that began after the Esc shows working, a session whose message it took waits on its answer, and its own question stays shown, with the late prompt of the stopped turn read just before: $next',
+    async ({ id, onAMachine, itsId, waited, from }) => {
       const t = await tabWhoseTurnAWasStopped(
         id,
         onAMachine,
@@ -1478,17 +1491,20 @@ describe('Esc read in the transcript before the hook lines the turn left, by a C
           ? {
               escRecords: (cwd) => [
                 interruptRec(cwd, Date.now(), false, itsId),
-                promptRec(cwd, bareCommand('/review'), itsId)
+                ...waited.map((words) => promptRec(cwd, words, itsId))
               ]
             }
           : {}
       )
-      await t.read(prompted('A', t.theSecondOfTheEsc), prompted(itsId, t.theSecondOfTheEsc, SENDER))
+      await t.read(
+        prompted('A', t.theSecondOfTheEsc),
+        ...(from ? [prompted(itsId, t.theSecondOfTheEsc, from)] : [])
+      )
       await sleep(KOLOFT_HAS_TAKEN_THE_HOOK_AS_THE_END_OR_NOT_MS)
       if (!waited) await t.claudeWrites(promptRec(t.cwd, 'do C', itsId, 'peer'))
       expect({ row: t.row(), waits: [...t.waitOnItsAnswer] }).toEqual({
         row: 'working',
-        waits: [SENDER]
+        waits: from ? [from] : []
       })
 
       await t.read(asksToRun('make c', itsId), itsNotification(itsId))

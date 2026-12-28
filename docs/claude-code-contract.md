@@ -1132,10 +1132,11 @@ Unless a bullet below says more, it is inferred, not checked.
   hook's log line carries `prompt_id`, and a turn is matched by that id instead. The prompt
   and notification lines carry it too: when the transcript shows that turn before the last
   interrupt record, and no turn after it, Koloft ends it as the `Interrupt` hook does, so a
-  version without that hook does not stay "working" (`endTheTurnIfItsEscWasReadBefore`). A remote machine runs the same hook script
-  (`claudeMachinePackage.ts` ships `HOOK_SCRIPT`), and its hook log and transcript are
-  copied to the Mac by rsync (`src/main/remote/sync.ts`), so a field the script adds would
-  reach a remote tab the same way (read from the code, not run in a remote tab).
+  version without that hook does not stay "working" (`endTheTurnIfItsEscWasReadBefore`). A
+  remote machine runs the same hook script (`claudeMachinePackage.ts` ships `HOOK_SCRIPT`),
+  and its hook log and transcript are copied to the Mac by rsync (`src/main/remote/sync.ts`),
+  so a field the script adds would reach a remote tab the same way (read from the code, not
+  run in a remote tab).
 - **A pasted image appears in the text as the TUI placeholder** `[Image #1]`,
   `[Image #2]` or a bare `[Image]`, also inside `<command-args>` (from a user bug
   report: `/goal <pasted image>`). **A paste that is only an image path still becomes

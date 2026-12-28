@@ -6,6 +6,8 @@ import {
   said,
   text,
   home,
+  makeWorkspace,
+  writeJsonl,
   newTracker,
   waitFor,
   HANG_NOT_LATENCY_BUDGET_FOR_A_LOADED_CI_MS,
@@ -120,6 +122,50 @@ export async function takenBack(
       appendLive(file, ...records)
       fs.appendFileSync(log, lines(statusLines))
       backend.mirrorPulled('devbox')
+    }
+  }
+}
+
+// ADR-0062
+export async function takenBackOnThisMac(
+  sid: string,
+  transcript: unknown[],
+  beforeTheQuit: object[]
+): ReturnType<typeof takenBack> {
+  const cwd = makeWorkspace({})
+  const file = writeJsonl(cwd, sid, transcript)
+  const hooks = fs.mkdtempSync(path.join(home, 'hooks-'))
+  const log = path.join(hooks, `${TAB}.status.jsonl`)
+  const itsHooksLog = (lines: object[]): void =>
+    fs.appendFileSync(
+      log,
+      lines.map((l) => JSON.stringify({ ...l, tabId: TAB, tmux: '' }) + '\n').join('')
+    )
+  itsHooksLog(beforeTheQuit)
+  const tracker = newTracker()
+  const { ClaudeBackend } = await import('../../../src/agents/claude/main/backend')
+  const backend: ClaudeBackend = new ClaudeBackend({
+    pty: {
+      get: (id: string) => (id === TAB ? { alive: true, cwd } : undefined),
+      pidOf: () => undefined
+    },
+    tracker,
+    store: () => null,
+    events: (id: string, event: SessionEvent) => {
+      if (event.type !== 'bound') backend.observe(id, event)
+    }
+  } as unknown as ClaudeBackendDeps)
+  backend.watchLocalHooks(hooks)
+  await backend.takeBack({
+    tabId: TAB,
+    facts: { sessionId: sid, transcript: file, cwd },
+    logBytesWhenKoloftLeft: fs.statSync(log).size
+  })
+  return {
+    tracker,
+    itsClaudeGoesOn: (statusLines, records) => {
+      if (records.length) appendLive(file, ...records)
+      itsHooksLog(statusLines)
     }
   }
 }
