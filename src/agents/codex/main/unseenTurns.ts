@@ -70,6 +70,10 @@ export class UnseenTurns {
     this.over(root, work)
   }
 
+  answered(root: string, askId: string | number): void {
+    this.forgetAsks(root, (a) => a.ask.id === askId)
+  }
+
   helperOver(root: string, threadId: string): void {
     this.forgetAsks(root, (a) => a.threadId === threadId)
   }
@@ -87,8 +91,6 @@ export class UnseenTurns {
     const turnId = nonEmptyString(turn.id)
     if (method === 'turn/started' && p.threadId === root) return this.started(root, turnId)
     if (method === 'thread/closed' && p.threadId === root) return this.gone(root)
-    if (method === 'serverRequest/resolved')
-      return this.forgetAsks(root, (a) => a.ask.id === p.requestId)
     if (method !== 'turn/completed') return
     if (p.threadId !== root) return this.helperOver(root, String(p.threadId))
     const live = this.left.get(root)?.liveTurns

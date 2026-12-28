@@ -37,6 +37,7 @@ import {
   useRealClaudeOnTheMachine,
   type SshLab
 } from './helpers/docker'
+import { howTheButlerAnswers } from './helpers/answerByCode'
 import { rowOfTab } from './helpers/remoteTab'
 import { startFakeDiscord, type FakeDiscord } from './helpers/fakeDiscord'
 
@@ -44,6 +45,7 @@ const OWNER = { id: '555', username: 'letian' }
 const CHANNEL = '222'
 const CHANNEL_NAME = 'koloft-all'
 const BACKGROUND_CONNECT_MS = 45_000
+const BUTLER_STARTS_AND_ANSWERS_MS = 60_000
 const A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS = 180_000
 const PAST_TWO_IDLE_MIRROR_PULLS_YET_BEFORE_CLAUDES_IDLE_NOTICE_MS = 45_000
 const CONDUCTOR_SCREEN_DRAWS_AFTER_IT_IS_SHOWN_MS = 2000
@@ -216,7 +218,7 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
         await expect
           .poll(remoteStatus, { timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
           .toBe('approval')
-        fake.say(OWNER, `/koloft session answer ${remote.sessionId} 2`)
+        fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, remote.sessionId)} 2`)
         await expect
           .poll(transcript, { timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
           .toContain('Picked: Green')
@@ -256,7 +258,7 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
           await expect
             .poll(remoteStatus, { timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
             .toBe('approval')
-          fake.say(OWNER, `/koloft session answer ${remote.sessionId} ${reply}`)
+          fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, remote.sessionId)} ${reply}`)
           await expect
             .poll(transcript, { timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
             .toContain(result)
@@ -272,7 +274,10 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
         await expect
           .poll(remoteStatus, { timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
           .toBe('approval')
-        fake.say(OWNER, `/koloft session answer ${remote.sessionId} "use pnpm instead"`)
+        fake.say(
+          OWNER,
+          `/koloft ${await howTheButlerAnswers(page, remote.sessionId)} "use pnpm instead"`
+        )
         await expect
           .poll(transcript, { timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
           .toContain('use pnpm instead')
@@ -291,7 +296,10 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
         await expect
           .poll(remoteStatus, { timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
           .toBe('approval')
-        fake.say(OWNER, `/koloft session answer ${remote.sessionId} "$(printf '2\\n1, 3')"`)
+        fake.say(
+          OWNER,
+          `/koloft ${await howTheButlerAnswers(page, remote.sessionId)} "$(printf '2\\n1, 3')"`
+        )
         await expect
           .poll(transcript, { timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS })
           .toContain('Picked: Green, Apple, Cherry')
@@ -324,6 +332,10 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
         agyTrustsTheProjectAndFindsKoloftsNode(lab, 'kuser')
       },
       async ({ page, lab, fake }) => {
+        fake.say(OWNER, 'hello there')
+        await expect
+          .poll(() => said(fake).join('\n'), { timeout: BUTLER_STARTS_AND_ANSWERS_MS })
+          .toContain('[Discord] hello there')
         const before = await termIds(page)
         await newSessionInWith(page, 'kt-key', 'Antigravity')
         let tabId = ''
@@ -378,7 +390,7 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
         await typeIntoRemote(page, tabId, `run_command: touch ${NEVER_MADE}`)
         await waitsOn(`Wants to run: touch ${NEVER_MADE}`)
         const id = (await row())!.sessionId!
-        fake.say(OWNER, `/koloft session answer ${id} "use pnpm instead"`)
+        fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, id)} "use pnpm instead"`)
         await expect
           .poll(() => answers().some((a) => a.includes('use pnpm instead')), {
             timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
@@ -392,12 +404,12 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
         expect(runOnTarget(lab, 'kuser', `find "$HOME" -name ${NEVER_MADE}`).trim()).toBe('')
 
         await asks('Which colour?|Red|Green')
-        fake.say(OWNER, `/koloft session answer ${id} Green`)
+        fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, id)} Green`)
         await doneWith('Green')
 
         await asks('Which size?|Small|Large')
         await page.evaluate(([t, key]) => window.api.terminal.write(t, key), [tabId, ARROW_DOWN])
-        fake.say(OWNER, `/koloft session answer ${id} Small`)
+        fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, id)} Small`)
         await expect
           .poll(() => said(fake).join('').replace(/\n/g, ''), {
             timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
@@ -490,7 +502,7 @@ test.describe('The butler on this Mac looking after a Claude session on an SSH m
         await expect
           .poll(remoteStatus, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
           .toBe('approval')
-        fake.say(OWNER, `/koloft session answer ${remote.sessionId} 2`)
+        fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, remote.sessionId)} 2`)
         await expect
           .poll(transcript, { timeout: A_REAL_MODEL_TURN_THROUGH_THE_MIRROR_MS })
           .toMatch(/"type":"text","text":"GREEN/)
