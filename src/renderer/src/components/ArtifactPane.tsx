@@ -346,9 +346,9 @@ export function ArtifactPane({
       })
       .catch((err: unknown) => {
         if (cancelled) return
+        const msg = String((err as Error)?.message ?? '')
         const noGoodTextToKeep = lastGoodReadPath.current !== path
-        const next = stateAfterReadError(String((err as Error)?.message ?? ''), noGoodTextToKeep)
-        if (next) setState(next)
+        setState((s) => stateAfterReadError(msg, noGoodTextToKeep || s !== 'ok') ?? s)
       })
     return () => {
       cancelled = true

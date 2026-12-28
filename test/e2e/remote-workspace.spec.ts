@@ -140,14 +140,14 @@ const readsThatCouldNotReach = (env: E2EEnv, file: string): number =>
     return c.exit === 255 && sent.includes(READS_A_FILE_ON_THE_MACHINE) && sent.includes(file)
   }).length
 
-async function reloadThatCannotReach(
+async function afterAReadThatCannotReach(
   page: Page,
   env: E2EEnv,
-  reload: Locator,
-  file: string
+  file: string,
+  startTheRead: () => Promise<void>
 ): Promise<void> {
   const before = readsThatCouldNotReach(env, file)
-  await reload.click()
+  await startTheRead()
   await expect
     .poll(() => readsThatCouldNotReach(env, file), { timeout: 30_000 })
     .toBeGreaterThan(before)
@@ -1607,7 +1607,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     }
   })
 
-  test('E-RW-68: a text or Markdown file on the machine first opened while the machine is out of reach says so in the reading area, with no Close tab, and Reload shows it once the machine answers; once read it keeps its text through a drop, and only a file deleted there says it no longer exists', async ({
+  test('E-RW-68: a text or Markdown file on the machine first opened while the machine is out of reach says so in the reading area, with no Close tab, and Reload shows it once the machine answers; once read it keeps its text through a drop, until another file is opened and it is opened again, and only a file deleted there says it no longer exists', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -1640,11 +1640,24 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await expect(why).toHaveCount(0)
 
       breakConnection(env)
-      await reloadThatCannotReach(page, env, reload, plan)
+      await afterAReadThatCannotReach(page, env, plan, () => reload.click())
       await expect(body).toContainText('words of the plan')
       await expect(why).toHaveCount(0)
 
+      await openInBrowse(page, `${remoteKey(env)}/notes.txt`)
+      await expect(why).toHaveText(COULD_NOT_REACH_THE_MACHINE, { timeout: 30_000 })
+      await afterAReadThatCannotReach(page, env, plan, () =>
+        openInBrowse(page, `${remoteKey(env)}/plan.md`)
+      )
+      await expect(page.locator(WORKBENCH.readingTitle)).toContainText('plan.md')
+      await expect(why).toHaveText(COULD_NOT_REACH_THE_MACHINE)
+      await expect(why.getByRole('button', { name: 'Close tab' })).toHaveCount(0)
+
       healConnection(env)
+      await reload.click()
+      await expect(body).toContainText('words of the plan', { timeout: 30_000 })
+      await expect(why).toHaveCount(0)
+
       fs.rmSync(plan)
       await reload.click()
       await expect(why).toContainText('This file no longer exists.', { timeout: 30_000 })
@@ -1690,7 +1703,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await showSource('new.txt')
       await expect(why('new.txt')).toHaveText(COULD_NOT_REACH_THE_MACHINE, { timeout: 30_000 })
 
-      await reloadThatCannotReach(page, env, reload, edited)
+      await afterAReadThatCannotReach(page, env, edited, () => reload.click())
       await expect(source('edited.txt')).toContainText('words of the edited file')
       await expect(why('edited.txt')).toHaveCount(0)
 
