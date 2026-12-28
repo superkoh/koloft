@@ -47,6 +47,7 @@ export type SessionEvent =
       asked?: string
       failed?: string
     }
+  // CC§34 CODEX§45 AGY§22
   | { type: 'model-busy'; busy: boolean; tell: boolean }
   | {
       type: 'files-changed'

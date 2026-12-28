@@ -88,19 +88,25 @@ import {
   anOldSessionAsksAgainUntilThePersonPicksTheModel,
   ASKS_TO_RUN_AN_MCP_TOOL,
   eachAnswerReachesTheAskTheRowNames,
+  eachNewGoesByTheSwitchOfThatMomentUntilThePersonPicks,
   codexAnswers,
   backgroundTerminalsEnded,
   codexOpensStatusAsAReportInPages,
+  CODEX_KEEPS_A_THREAD_NOBODY_FOLLOWS_MS,
   codexPromptsSent,
   expectEveryStatusPageOnceAndNoChat,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
+  leavesTwoConversationsUntilCodexClosesTheSecond,
   modelPicks,
   restoreFrom,
   seedAnOldCodexSessionWhereAModelApproves,
+  stopsFromItsCard,
   threadsLetGo,
+  threadsOpenedWith,
   toolApprovalAnswers,
-  type CodexWireLine
+  type CodexWireLine,
+  type ThreadOpenedWith
 } from './helpers/codex'
 import {
   holdTheQueueOfTurnsCutOffIn,
@@ -257,14 +263,8 @@ function proxyLines(env: E2EEnv): number[] {
     .map((line) => Number(line.trim().split(/\s+/)[0]))
 }
 
-function threadsOpenedOnTheMachine(env: E2EEnv): Record<string, unknown>[] {
-  return machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl').flatMap(
-    ({ direction, frame: { method, params } }) =>
-      direction === 'client' && (method === 'thread/start' || method === 'thread/resume')
-        ? [{ method, approvalPolicy: params?.approvalPolicy, sandbox: params?.sandbox }]
-        : []
-  )
-}
+const threadsOpenedOnTheMachine = (env: E2EEnv): ThreadOpenedWith[] =>
+  threadsOpenedWith(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
 
 function aReadOnlyAccountAndAMachineThatAllowsEverything(env: E2EEnv): void {
   fs.mkdirSync(remoteDir(env), { recursive: true })
@@ -710,10 +710,14 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   })
 
   // CODEX§4
-  test("a command Codex leaves running in the background on the machine, its own or a helper agent's, is stopped from its row's card: Koloft asks the app-server there to end it in the thread that ran it, it says it did, and the row's badge goes", async ({
+  test("a command Codex leaves running in the background on the machine, its own or a helper agent's, is stopped from its row's card, also once /new left its conversation behind for longer than Codex keeps one nobody follows: Koloft asks the app-server there to end it in the thread that ran it, it says it did, the row's badge goes, and only then does it close the thread", async ({
     env
   }) => {
     installCodexOnFakeRemote(env)
+    fs.writeFileSync(
+      path.join(machineHome(env), 'fake-codex-holds-a-left-thread-ms'),
+      String(CODEX_KEEPS_A_THREAD_NOBODY_FOLLOWS_MS)
+    )
     const { app, page } = await launchWithRemote(env)
     try {
       await addRemoteWorkspace(page, env)
@@ -728,12 +732,19 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await runIn(page, centerTerm(page), '/helper-bg sleep 700')
       await expect(badge).toBeVisible({ timeout: 30_000 })
       await expect(row).not.toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
-      await badge.click()
-      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 700' }).click()
-      await expect(badge).toHaveCount(0, { timeout: 30_000 })
-      expect(
-        backgroundTerminalsEnded(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
-      ).toEqual([true, true])
+      await runIn(page, centerTerm(page), '/bg sleep 800')
+      const [left] = tuiCalls(env)
+      const wire = (): CodexWireLine[] => machineCodexLog(env, 'fake-codex-wire.jsonl')
+      await leavesTwoConversationsUntilCodexClosesTheSecond({
+        page,
+        row,
+        screens: () => tuiCalls(env),
+        wire
+      })
+      expect(threadsLetGo(wire())).not.toContain(left.sessionId)
+      await stopsFromItsCard(page, badge, ['sleep 700', 'sleep 800'])
+      expect(backgroundTerminalsEnded(wire())).toEqual([true, true, true])
+      await expect.poll(() => threadsLetGo(wire()), { timeout: 30_000 }).toContain(left.sessionId)
     } finally {
       await quitAndClose(app)
     }
@@ -2226,7 +2237,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await expect.poll(() => tuiCalls(env).length, { timeout: 60_000 }).toBe(2)
       await expect(row).toHaveClass(/st-waiting|st-idle/, { timeout: 30_000 })
 
-      const openedSince = (): Record<string, unknown>[] =>
+      const openedSince = (): ThreadOpenedWith[] =>
         threadsOpenedOnTheMachine(env).slice(openedInTheFirstTab)
       const askingNothing = { method: 'thread/resume' }
       const asTheAccountSays = {
@@ -2256,6 +2267,31 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       expect(ofTheResumedTab).toHaveLength(2)
       for (const { argv } of ofTheResumedTab)
         expect(argv.join(' ')).not.toMatch(/sandbox_mode=|approval_policy=/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0065 CODEX§11
+  test('E-RC-43: /new in a remote Codex tab that was closed and opened again goes by where Skip permission prompts stands at that moment, not by the old conversation, which was made to ask: on, it never asks; off, it gets what the Mac account’s config.toml says, not the machine’s own, which allows everything; and what the person picks with /permissions there stays, whatever the switch says', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    seedSettings(env, { skipPermissions: false, hintsOff: true })
+    installCodexOnFakeRemote(env)
+    aReadOnlyAccountAndAMachineThatAllowsEverything(env)
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      await startRemoteCodex(page, env)
+      await waitStartupTurnOver(page, REMOTE_WS_NAME, 'Codex fixture session')
+      await eachNewGoesByTheSwitchOfThatMomentUntilThePersonPicks(
+        { app, page },
+        REMOTE_WS_NAME,
+        machineHome(env),
+        () => machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'),
+        { approvalPolicy: 'on-request', sandbox: 'read-only' }
+      )
     } finally {
       await quitAndClose(app)
     }

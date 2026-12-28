@@ -8,7 +8,7 @@ const listed = (id: string, ...efforts: CronEffort[]): ListedModel => ({ id, eff
 
 function owner(
   accounts: AccountMeta[],
-  lists: Record<string, ListedModel[] | undefined | 'fails' | 'hangs'>
+  lists: Record<string, ListedModel[] | undefined | 'fails' | 'hangs' | Promise<ListedModel[]>>
 ) {
   const asked: string[] = []
   let now = 0
@@ -135,6 +135,28 @@ describe('the models a picker offers for an agent that lists them', () => {
     expect(labels(await o.models.choices('codex', false))).toEqual(['Sol'])
     expect(labels(await o.models.choices('codex', true))).toEqual(['Luna', 'Sol'])
     expect(o.asked).toEqual(['codex work', 'codex work'])
+  })
+
+  it('are only what the new key has once an account’s key is replaced: the list of the old key is gone at once, the next look reads again within the same minute, and a read of the old key still under way brings nothing back', async () => {
+    const oldKeys = [listed('gpt-6.1-sol', 'low')]
+    const o = owner([meta({ name: 'work', kind: 'codex-home' })], { work: oldKeys })
+    await o.models.choices('codex', true)
+    o.models.forget('codex', 'work')
+    expect(await o.models.choices('codex', false)).toEqual({ notListed: 'reading' })
+
+    let oldKeyAnswers!: (list: ListedModel[]) => void
+    o.lists.work = new Promise((resolve) => (oldKeyAnswers = resolve))
+    const lookOnTheOldKey = o.models.choices('codex', true)
+    o.models.forget('codex', 'work')
+    o.lists.work = 'fails'
+    oldKeyAnswers(oldKeys)
+    await lookOnTheOldKey
+    expect(await o.models.choices('codex', false)).toEqual({ notListed: 'reading' })
+    expect(await o.models.ofOneAccount('codex', 'work')).toBeUndefined()
+
+    o.lists.work = [listed('gpt-6-luna', 'low')]
+    expect(labels(await o.models.choices('codex', true))).toEqual(['Luna'])
+    expect(o.asked).toHaveLength(4)
   })
 
   it('give Codex’s codex-max and codex models a button each', async () => {

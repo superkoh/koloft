@@ -438,6 +438,7 @@ esac
         message: '',
         sessionId: '',
         tmux: '',
+        promptId: '',
         at: expect.any(Number)
       }
     ])
@@ -636,16 +637,19 @@ esac
     }
   )
 
-  // CC§5
-  it.each(['prompt', 'stop', 'notify'])(
-    'a %s report names the session it belongs to, so a /fork copy sharing the log is told apart',
+  // CC§2 CC§5
+  it.each(['prompt', 'stop', 'stop-failed', 'notify'])(
+    'a %s report names the session it belongs to, so a /fork copy sharing the log is told apart, and its turn, also when the words in it look like another turn’s id; with no turn told it names none',
     (event) => {
-      fire('tabS', event, { session_id: 'sess-abc', message: 'x' })
-      expect(readStatusLog('tabS')[0]).toMatchObject({
-        tabId: 'tabS',
-        event,
-        sessionId: 'sess-abc'
-      })
+      const words = 'grep for "prompt_id": "p-typed" — é'
+      const input = { session_id: 'sess-abc', message: words, prompt: words, error: words }
+      fire('tabS', event, { ...input, prompt_id: '0d7e8a52-1f3c-4b7a-9f62-6a1f0f0c7e11' })
+      fire('tabS', event, input)
+      const its = { tabId: 'tabS', event, sessionId: 'sess-abc' }
+      expect(readStatusLog('tabS')).toMatchObject([
+        { ...its, promptId: '0d7e8a52-1f3c-4b7a-9f62-6a1f0f0c7e11' },
+        { ...its, promptId: '' }
+      ])
     }
   )
 

@@ -2657,6 +2657,27 @@ async function addAccount(
   return agentsMain.addSecret(kind, name, trimmed, { baseUrl, model })
 }
 
+const keysBeingReplaced = new Map<string, Promise<unknown>>()
+
+async function replaceAccountKey(
+  name: string,
+  kind: SignInFolderKind,
+  key: string
+): Promise<AccountAddResult> {
+  const trimmed = key.trim()
+  if (!trimmed || !findAccount(name, kind)) return { ok: false, error: 'unknown' }
+  const account = viewKey(name, kind)
+  const store = (): Promise<AccountAddResult> => agentsMain.addSecret(kind, name, trimmed, {})
+  const replacing = (keysBeingReplaced.get(account) ?? Promise.resolve()).then(store, store)
+  keysBeingReplaced.set(account, replacing)
+  try {
+    return await replacing
+  } finally {
+    if (keysBeingReplaced.get(account) === replacing) keysBeingReplaced.delete(account)
+    modelsOfTheAccounts.forget(BACKEND_OF_SIGN_IN_FOLDER[kind], name)
+  }
+}
+
 function foldHomeSignIn(name: string, kind: SignInFolderKind, signedIn: boolean): void {
   if (!signedIn) savedHomeUsage.delete(viewKey(name, kind))
   const acct = findAccount(name, kind)
@@ -2712,7 +2733,10 @@ function markKeyAccountsSavedOnDisk(): void {
       usageViews.set(viewKey(a.name, a.kind), { apiKey: true })
 }
 
-function homeShellTab(launchCommand: string): { tabId: string; cwd: string } {
+function homeShellTab(
+  launchCommand: string,
+  envSetForThisTab?: Record<string, string>
+): { tabId: string; cwd: string } {
   const cwd = os.homedir()
   const promptItMayLeaveRefusesAgents = ptyMgr.shimDir ? `; ${putFirstOnPath(ptyMgr.shimDir)}` : ''
   const handle = ptyMgr.create({
@@ -2721,6 +2745,7 @@ function homeShellTab(launchCommand: string): { tabId: string; cwd: string } {
     cwd,
     cols: 100,
     rows: 30,
+    envSetForThisTab,
     launchCommand: launchCommand + promptItMayLeaveRefusesAgents
   })
   return { tabId: handle.id, cwd }
@@ -6104,7 +6129,11 @@ function registerIpc(): void {
       endpoint?: { baseUrl: string; model?: string }
     ) => addAccount(name, kind, secret, endpoint)
   )
+  ipcMain.handle(CH.accounts.replaceKey, (_e, name: string, kind: SignInFolderKind, key: string) =>
+    replaceAccountKey(name, kind, key)
+  )
   ipcMain.handle(CH.accounts.remove, async (_e, name: string, kind: AccountKind) => {
+    await keysBeingReplaced.get(viewKey(name, kind))?.catch(() => {})
     if (keepsSecretInKeychain(kind) && !(await keychainDelete(kind, name))) return false
     forgetAccount(name, kind)
     return true

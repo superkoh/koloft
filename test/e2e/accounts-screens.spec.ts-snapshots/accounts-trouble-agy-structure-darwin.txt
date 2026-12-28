@@ -33,7 +33,7 @@ div.acct-section
           {display: block; color: rgb(144, 139, 132); font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 10.5px}
           "Not signed in — use Sign in again"
     div.acct-row
-      {display: flex; background-color: rgb(28, 28, 31); flex-direction: column; padding: 9px 12px 9px 12px; gap: 5px}
+      {display: flex; background-color: rgb(28, 28, 31); flex-direction: column; border-width: - - 1px -; border-style: none none solid none; border-color: - - rgba(255, 255, 255, 0.1) -; padding: 9px 12px 9px 12px; gap: 5px}
       div.acct-main
         {display: flex; align-items: center; gap: 9px}
         input.switch.sm [role="switch" aria-checked="true" title="In the pool" type="checkbox" .value="on" .checked=true]
@@ -76,6 +76,38 @@ div.acct-section
         span.acct-note
           {display: block; color: rgb(144, 139, 132); font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 10.5px}
           "Gemini Models · 7d resets 3-6 09:30"
+    div.acct-row
+      {display: flex; background-color: rgb(28, 28, 31); flex-direction: column; padding: 9px 12px 9px 12px; gap: 5px}
+      div.acct-main
+        {display: flex; align-items: center; gap: 9px}
+        input.switch.sm [role="switch" aria-checked="true" title="In the pool" type="checkbox" .value="on" .checked=true]
+          {display: block; position: relative; color: rgb(0, 0, 0); background-color: rgb(236, 150, 112); width: 30px; height: 18px; flex-shrink: 0; font-family: Arial; font-size: 13.3333px; border-radius: 999px}
+          ::after {display: block; position: absolute; background-color: rgb(243, 241, 238); box-shadow: rgba(0, 0, 0, 0.45) 0px 1px 2px 0px; min-width: 0px; min-height: 0px; content: ""; border-radius: 50%}
+        span.acct-name
+          {display: block; font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 13.5px; font-weight: 700}
+          "half-set"
+        span.acct-badge.api
+          {display: flex; color: rgb(159, 192, 221); background-color: rgba(159, 192, 221, 0.12); align-items: center; font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 10px; font-weight: 700; white-space: nowrap; border-width: 1px; border-style: solid; border-color: rgba(159, 192, 221, 0.4); border-radius: 5px; padding: 1px 7px 1px 7px}
+          "API KEY"
+        span.acct-status.unverified
+          {display: flex; color: rgb(144, 139, 132); background-color: rgb(39, 39, 44); align-items: center; font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 10px; font-weight: 700; white-space: nowrap; border-width: 1px; border-style: solid; border-color: rgba(255, 255, 255, 0.17); border-radius: 5px; padding: 1px 7px 1px 7px}
+          "UNVERIFIED"
+        button.acct-relogin [title="Run the browser sign-in again"]
+          {display: block; color: rgb(236, 150, 112); background-color: rgba(236, 150, 112, 0.18); font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 10.5px; font-weight: 700; text-align: center; white-space: nowrap; border-width: 1px; border-style: solid; border-color: rgba(236, 150, 112, 0.45); border-radius: 5px; padding: 1px 8px 1px 8px}
+          "Sign in again"
+        button.acct-relogin [title="Paste a new API key for this account"]
+          {display: block; color: rgb(236, 150, 112); background-color: rgba(236, 150, 112, 0.18); font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 10.5px; font-weight: 700; text-align: center; white-space: nowrap; border-width: 1px; border-style: solid; border-color: rgba(236, 150, 112, 0.45); border-radius: 5px; padding: 1px 8px 1px 8px}
+          "Replace key"
+        button.acct-x [title="Delete account"]
+          {display: flex; opacity: 0.5; color: rgb(144, 139, 132); align-items: center; font-family: Arial; font-size: 13px; text-align: center; margin: 0px 0px 0px auto}
+          svg
+            {display: block; width: 12px; height: 12px; overflow-x: hidden; overflow-y: hidden}
+            shape 09cdc4c9
+      div.acct-meters
+        {display: flex; flex-wrap: wrap; align-items: center; padding: 0px 0px 0px 39px; gap: 14px}
+        span.acct-note
+          {display: block; color: rgb(144, 139, 132); font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 10.5px}
+          "Not signed in — use Sign in again"
   div.acct-foot
     {display: flex; flex-wrap: wrap; align-items: center; gap: 8px}
     button.mini [title="Runs agy in a terminal tab for a new Antigravity account"]

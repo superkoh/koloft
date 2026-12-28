@@ -75,14 +75,18 @@ import {
   claudeRows,
   codexAnswers,
   codexCalls,
+  CODEX_KEEPS_A_THREAD_NOBODY_FOLLOWS_MS,
   codexRows,
   eachAnswerReachesTheAskTheRowNames,
+  eachNewGoesByTheSwitchOfThatMomentUntilThePersonPicks,
   backgroundTerminalsEnded,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
+  leavesTwoConversationsUntilCodexClosesTheSecond,
   modelPicks,
   seedAnOldCodexSessionWhereAModelApproves,
   startCodex,
+  stopsFromItsCard,
   threadsLetGo,
   toolApprovalAnswers,
   type CodexCall,
@@ -1468,15 +1472,19 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§4
-  test("a command Codex leaves running in the background, its own or a helper agent's, is stopped from its row's card: Koloft asks Codex to end it in the thread that ran it, Codex says it did, and the row's badge goes", async ({
+  test("a command Codex leaves running in the background, its own or a helper agent's, is stopped from its row's card, also once /new left its conversation behind for longer than Codex keeps one nobody follows: Koloft asks Codex to end it in the thread that ran it, Codex says it did, the row's badge goes, and only then does Codex close the thread", async ({
     env
   }) => {
     installCodex(env)
+    fs.writeFileSync(
+      path.join(env.home, 'fake-codex-holds-a-left-thread-ms'),
+      String(CODEX_KEEPS_A_THREAD_NOBODY_FOLLOWS_MS)
+    )
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
-      await startCodex(page, env)
+      const left = await startCodex(page, env)
       const badge = codexRows(page).locator('.ws-tab-parked')
       await runIn(page, centerTerm(page), '/bg sleep 600')
       await expect(badge).toBeVisible({ timeout: 15_000 })
@@ -1486,12 +1494,18 @@ test.describe('Codex sessions through the real method chooser, process transport
       await runIn(page, centerTerm(page), '/helper-bg sleep 700')
       await expect(badge).toBeVisible({ timeout: 15_000 })
       await expect(codexRows(page)).not.toHaveClass(/\bst-bg-run\b/, { timeout: 10_000 })
-      await badge.click()
-      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 700' }).click()
-      await expect(badge).toHaveCount(0, { timeout: 10_000 })
-      expect(
-        backgroundTerminalsEnded(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
-      ).toEqual([true, true])
+      await runIn(page, centerTerm(page), '/bg sleep 800')
+      const wire = (): CodexWireLine[] => fakeCodexLog(env, 'fake-codex-wire.jsonl')
+      await leavesTwoConversationsUntilCodexClosesTheSecond({
+        page,
+        row: codexRows(page),
+        screens: () => codexCalls(env),
+        wire
+      })
+      expect(threadsLetGo(wire())).not.toContain(left.sessionId)
+      await stopsFromItsCard(page, badge, ['sleep 700', 'sleep 800'])
+      expect(backgroundTerminalsEnded(wire())).toEqual([true, true, true])
+      await expect.poll(() => threadsLetGo(wire()), { timeout: 30_000 }).toContain(left.sessionId)
     } finally {
       await quitAndClose(app)
     }
@@ -1691,6 +1705,38 @@ test.describe('Codex sessions through the real method chooser, process transport
         'ws-a',
         env.workspaces.a,
         () => fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0065 CODEX§11
+  test('/new in a Codex tab that was closed and opened again goes by where Skip permission prompts stands at that moment, not by the old conversation, which was made to never ask: on, it never asks; off, it gets what the account’s config.toml says; and what the person picks with /permissions there stays, whatever the switch says', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    installCodex(env)
+    codexTrustsWorkspaceA(env)
+    const config = path.join(env.launchEnv.CODEX_HOME!, 'config.toml')
+    fs.writeFileSync(
+      config,
+      'sandbox_mode = "read-only"\napproval_policy = "on-request"\n' +
+        fs.readFileSync(config, 'utf8')
+    )
+    seedSettings(env, { hintsOff: true, skipPermissions: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startCodex(page, env)
+      await waitStartupTurnOver(page, 'ws-a', 'Codex fixture session')
+      await eachNewGoesByTheSwitchOfThatMomentUntilThePersonPicks(
+        { app, page },
+        'ws-a',
+        env.home,
+        () => fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'),
+        { approvalPolicy: 'on-request', sandbox: 'read-only' }
       )
     } finally {
       await quitAndClose(app)
@@ -2451,6 +2497,134 @@ test.describe('Codex sessions through the real method chooser, process transport
       expect(accountReads()).toBeGreaterThan(readsBeforeRefresh)
       await expect(row.locator('.acct-status.unverified')).toBeVisible()
       await expect(row.locator('.acct-badge')).toHaveCount(0)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§15
+  test('Replace key on a Codex account that runs on a pasted key, switched off or not, opens the paste form titled with its name, which cannot be changed: a save that fails says Could not save and leaves the old key in its sign-in folder, one that works puts the new key there while the row keeps its place, its off switch and its added date, the next look at its models reads them again within the minute, and both the session that ran on it, opened again, and a new one then send the new key; an account signed in through a browser has no such button; and deleting the account while yet another key is being saved leaves neither its row nor a key once that save ends', async ({
+    env
+  }) => {
+    installCodex(env)
+    const OLD_KEY = 'sk-proj-e2e-made-up-old-key'
+    const NEW_KEY = 'sk-proj-e2e-made-up-new-key'
+    const home = path.join(env.userData, 'codex-homes', 'metered')
+    const login = path.join(home, 'auth.json')
+    fs.mkdirSync(home, { recursive: true })
+    fs.writeFileSync(login, JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: OLD_KEY }))
+    const others = (settingsOnDisk(env).accounts as { kind: string }[]).filter(
+      (a) => a.kind !== 'codex-home'
+    )
+    seedSettings(env, {
+      hintsOff: true,
+      accounts: [
+        ...others,
+        seededAccount('metered', 'codex-home'),
+        { ...seededAccount(E2E_CODEX_ACCOUNT, 'codex-home'), enabled: false }
+      ]
+    })
+    const keyOnDisk = (): string =>
+      (JSON.parse(fs.readFileSync(login, 'utf8')) as { OPENAI_API_KEY: string }).OPENAI_API_KEY
+    const keysSentBy = (threadId: string): string[] =>
+      fakeCodexLog<{ threadId: string; key: string }>(env, 'fake-codex-turn-keys.jsonl')
+        .filter((turn) => turn.threadId === threadId)
+        .map((turn) => turn.key)
+    const modelReads = (): number =>
+      ['fake-codex-wire.jsonl', 'fake-codex-reader-wire.jsonl']
+        .flatMap((log) => fakeCodexLog<CodexWireLine>(env, log))
+        .filter((line) => line.direction === 'client' && line.frame.method === 'model/list').length
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const readsOfALookAtTheModels = async (): Promise<number> => {
+        const before = modelReads()
+        expect(await page.evaluate(() => window.api.models.choices('codex', true))).toHaveProperty(
+          'models'
+        )
+        return modelReads() - before
+      }
+      const old = await startCodex(page, env)
+      expect(old.codexHome).toBe(home)
+      await expect.poll(() => keysSentBy(old.sessionId)).toEqual([OLD_KEY])
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect(codexRows(page)).toHaveClass(/cold/)
+
+      await sendShortcut(app, 'shortcut:open-settings')
+      await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
+      const codexSection = page
+        .locator('.set-grp', { hasText: /^Codex$/ })
+        .locator('xpath=following-sibling::div[1]')
+      const row = codexSection.locator('.acct-row', {
+        has: page.locator('.acct-name', { hasText: /^metered$/ })
+      })
+      const form = codexSection.locator('.acct-add')
+      const replaceKey = codexSection.getByRole('button', { name: 'Replace key', exact: true })
+      await expect(row.locator('.acct-badge')).toHaveText('API KEY')
+      await expect(replaceKey).toHaveCount(1)
+      await readsOfALookAtTheModels()
+      expect(await readsOfALookAtTheModels()).toBe(0)
+      await row.getByRole('switch').click()
+      await expect(row).toHaveClass(/\boff\b/)
+
+      await row.getByRole('button', { name: 'Replace key', exact: true }).click()
+      await expect(form.locator('.acct-add-title')).toHaveText('Replace key metered')
+      const name = form.locator('input[type="text"]')
+      await expect(name).toHaveValue('metered')
+      await expect(name).not.toBeEditable()
+      const loginFails = path.join(env.home, 'fake-codex-key-login-fails')
+      fs.writeFileSync(loginFails, '')
+      await form.locator('input[type="password"]').fill(NEW_KEY)
+      await form.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(form.locator('.acct-add-err')).toHaveText('Could not save', { timeout: 30_000 })
+      expect(keyOnDisk()).toBe(OLD_KEY)
+      fs.rmSync(loginFails)
+
+      await form.locator('input[type="password"]').fill(NEW_KEY)
+      await form.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(form).toHaveCount(0, { timeout: 30_000 })
+      expect(keyOnDisk()).toBe(NEW_KEY)
+      await expect(codexSection.locator('.acct-name')).toHaveText(['metered', E2E_CODEX_ACCOUNT])
+      await expect(row).toHaveClass(/\boff\b/)
+      await expect(row.locator('.acct-badge')).toHaveText('API KEY')
+      expect(
+        (await page.evaluate(() => window.api.accounts.list())).find((a) => a.name === 'metered')
+      ).toMatchObject({ enabled: false, status: 'ok', addedAt: 1 })
+      await row.getByRole('switch').click()
+      await expect(row).not.toHaveClass(/\boff\b/)
+      expect(await readsOfALookAtTheModels()).toBe(1)
+      await page.keyboard.press('Escape')
+
+      await codexRows(page).click()
+      await expect.poll(() => codexCalls(env).length).toBe(2)
+      await expect(codexRows(page)).toHaveClass(/st-waiting|st-idle/)
+      expect(codexCalls(env)[1]).toMatchObject({ sessionId: old.sessionId, codexHome: home })
+      await runIn(page, centerTerm(page), 'once more')
+      await expect.poll(() => keysSentBy(old.sessionId)).toEqual([OLD_KEY, NEW_KEY])
+
+      const fresh = await startCodex(page, env)
+      expect(fresh.codexHome).toBe(home)
+      await expect.poll(() => keysSentBy(fresh.sessionId)).toEqual([NEW_KEY])
+
+      await sendShortcut(app, 'shortcut:open-settings')
+      await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
+      const saveHeld = path.join(env.home, 'fake-codex-login-waits')
+      fs.writeFileSync(saveHeld, '')
+      await replaceKey.click()
+      await form.locator('input[type="password"]').fill('sk-proj-e2e-made-up-last-key')
+      await form.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(form.getByRole('button', { name: 'Saving…' })).toBeVisible()
+      await row.locator('.acct-x').click()
+      await row.locator('.acct-confirm button', { hasText: 'Delete' }).click()
+      await expect(row.locator('.acct-confirm')).toHaveCount(0)
+      fs.rmSync(saveHeld)
+      await expect(form).toHaveCount(0, { timeout: 30_000 })
+      await expect(row).toHaveCount(0)
+      expect(
+        (await page.evaluate(() => window.api.accounts.list())).map((a) => a.name)
+      ).not.toContain('metered')
+      expect(fs.existsSync(login)).toBe(false)
     } finally {
       await quitAndClose(app)
     }

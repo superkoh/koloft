@@ -1,6 +1,6 @@
 process.env.TZ = 'America/Los_Angeles'
 
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import { pathToFileURL } from 'url'
@@ -1524,5 +1524,345 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       turn: { reply: 'Step 1.\n\nStep 2.', cutShort: 'failed', error: 'Error 500' },
       lastReply: 'Step 2.'
     })
+  })
+
+  // AGY§8 AGY§22
+  describe('a model at capacity', () => {
+    const A_LOOK_COMES_WITHIN_MS = 1_000
+    const SEVERAL_TRIES = 3
+    const TRIES_ARE_AT_MOST_APART_MS = 28_000
+    const A_WAIT_WITH_NO_NEWS_IS_OVER_WITHIN_MS = 45_000
+    const OVERLOADED = 'The model is overloaded. Please try again later.'
+    const QUOTA_USED_UP =
+      'You exceeded your current quota, please check your plan and billing details.'
+    const WAITS = { type: 'model-busy', busy: true, tell: true }
+    const WAITS_AGAIN = { type: 'model-busy', busy: true, tell: false }
+    const IS_OVER = { type: 'model-busy', busy: false, tell: false }
+
+    const failedTry = (error: string, error_code?: number): StepFixture => ({
+      type: 'ERROR_MESSAGE',
+      status: 'DONE',
+      error: `API error (attempt 1): ${error}`,
+      error_code
+    })
+    const BUSY_TRY = failedTry(
+      `Error 503, Message: ${OVERLOADED}, Status: UNAVAILABLE, Details: []`,
+      503
+    )
+    const ANSWER: StepFixture = { type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Here it is.' }
+
+    interface Tab {
+      id: string
+      turnStarts: () => void
+      writes: (...steps: StepFixture[]) => void
+      looksAfter: (ms: number) => Promise<void>
+    }
+    const onlyWhatTheLooksRead = (): void => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    }
+    const tabHere = (id: string): Tab => ({
+      id,
+      turnStarts: () => say(id, state('working')),
+      writes: (...steps) => appendConversation(gemini, A, steps),
+      looksAfter: async (ms) => {
+        await vi.advanceTimersByTimeAsync(ms)
+      }
+    })
+    async function localTab(before: StepFixture[] = []): Promise<Tab> {
+      onlyWhatTheLooksRead()
+      if (before.length) {
+        appendConversation(gemini, A, before)
+        storedMember(A)
+        const { id } = await sessions.resume({ sessionId: agySessionKey(A), cwd: repo })
+        title(id, { conversation_id: A })
+        say(id, state('idle'))
+        return tabHere(id)
+      }
+      return tabHere(await boundTab())
+    }
+    async function remoteTab(before: StepFixture[] = []): Promise<Tab> {
+      onlyWhatTheLooksRead()
+      const mirroredGemini = path.join(home, 'mirror-gemini')
+      const sessionId = agySessionKey(A, 'devbox')
+      const waitForTheNextPull: (() => void)[] = []
+      sessions['deps'].remote.nextPull = () =>
+        new Promise((pulled) => waitForTheNextPull.push(pulled))
+      const pullEnds = async (): Promise<void> => {
+        const waited = waitForTheNextPull.splice(0)
+        sessions.mirrorPulled('devbox')
+        waited.forEach((pulled) => pulled())
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      if (before.length)
+        sessions.store.upsertMember({
+          id: A,
+          key: sessionId,
+          workspacePath: REMOTE_WS,
+          cwd: REMOTE_WS,
+          title: 'Remote',
+          createdAt: 1,
+          updatedAt: 1
+        })
+      const { id } = before.length
+        ? await sessions.resume({ sessionId, cwd: REMOTE_WS })
+        : await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+      const logSays = (line: unknown): void =>
+        fs.appendFileSync(path.join(mirror, `${id}.agy.jsonl`), JSON.stringify(line) + '\n')
+      logSays({ conversation_id: A, agent_state: 'working' })
+      await pullEnds()
+      if (before.length) appendConversation(mirroredGemini, A, before)
+      return {
+        id,
+        turnStarts: () => logSays({ event: 'PreInvocation', input: { conversationId: A } }),
+        writes: (...steps) => appendConversation(mirroredGemini, A, steps),
+        looksAfter: async (ms) => {
+          await vi.advanceTimersByTimeAsync(ms)
+          await pullEnds()
+        }
+      }
+    }
+    const told = (): SessionEvent[] => events('model-busy')
+    async function localTabWithAStream(): Promise<Tab & { streams: (update: object) => void }> {
+      fake.apiAnswers = true
+      let pushStream: ((msg: unknown) => void) | undefined
+      fake.streamHandler = (res) => {
+        res.writeHead(200, { 'content-type': 'application/connect+json' })
+        pushStream = (msg) => res.write(streamFrame(msg))
+      }
+      const tab = await localTab()
+      await vi.waitFor(() => expect(pushStream).toBeDefined())
+      return {
+        ...tab,
+        streams: (update) => pushStream!({ update: { conversationId: A, ...update } })
+      }
+    }
+    const daemonsOnTheStream = {
+      backgroundTasks: [
+        {
+          taskSnapshot: {
+            taskId: `${A}/task-9`,
+            toolName: 'run_command',
+            description: 'vite dev',
+            isDaemon: true
+          }
+        }
+      ]
+    }
+    const streamedStep = (type: string, status: string): object => ({
+      status: 'CASCADE_RUN_STATUS_RUNNING',
+      executorLoopStatus: 'CASCADE_RUN_STATUS_RUNNING',
+      mainTrajectoryUpdate: {
+        stepsUpdate: {
+          indices: [2],
+          steps: [{ type: `CORTEX_STEP_TYPE_${type}`, status: `CORTEX_STEP_STATUS_${status}` }]
+        }
+      }
+    })
+
+    afterEach(() => vi.useRealTimers())
+
+    it.each([
+      ['1.6.4 with an API key', BUSY_TRY],
+      [
+        '1.6.4 with a Google sign-in',
+        failedTry(
+          `transport error (Unavailable, HTTP 503): ${OVERLOADED}: UNAVAILABLE (code 503): ${OVERLOADED}`,
+          503
+        )
+      ],
+      ['1.5.10 with a Google sign-in', failedTry(`UNAVAILABLE (code 503): ${OVERLOADED}`)],
+      [
+        '1.5.10 with an API key',
+        failedTry(`Error 503, Message: ${OVERLOADED}, Status: UNAVAILABLE, Details: []`)
+      ]
+    ])('is told as agy %s words it', async (_agy, busyTry) => {
+      const { turnStarts, writes, looksAfter } = await localTab()
+      turnStarts()
+      writes(busyTry)
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
+      expect(told()).toEqual([WAITS])
+      expect(sessions.list()[0].modelBusy).toBe(true)
+    })
+
+    it.each([
+      [
+        'a used-up quota with an API key',
+        failedTry(
+          `Error 429, Message: ${QUOTA_USED_UP}, Status: RESOURCE_EXHAUSTED, Details: []`,
+          429
+        )
+      ],
+      [
+        'a used-up quota with a Google sign-in',
+        failedTry(
+          `transport error (ResourceExhausted, HTTP 429): ${QUOTA_USED_UP}: RESOURCE_EXHAUSTED (code 429): ${QUOTA_USED_UP}`,
+          429
+        )
+      ],
+      [
+        'a dropped connection',
+        failedTry(
+          'doRequest: error sending request: Post "http://127.0.0.1:35549/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse": EOF',
+          2
+        )
+      ]
+    ])('is not what %s says; a busy try after it is', async (_what, otherTry) => {
+      const { turnStarts, writes, looksAfter } = await localTab()
+      turnStarts()
+      writes(otherTry)
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
+      expect(told()).toEqual([])
+      writes(BUSY_TRY)
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
+      expect(told()).toEqual([WAITS])
+    })
+
+    it.each([
+      ['local', localTab],
+      ['remote', remoteTab]
+    ])(
+      'in a %s tab is told once however many tries fail, is over once the model answers, and shows again untold when the same turn meets it again',
+      async (_where, start) => {
+        const { turnStarts, writes, looksAfter } = await start()
+        turnStarts()
+        for (let tries = 0; tries < SEVERAL_TRIES; tries++) {
+          writes(BUSY_TRY)
+          await looksAfter(TRIES_ARE_AT_MOST_APART_MS)
+        }
+        expect(told()).toEqual([WAITS])
+        writes(ANSWER)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
+        expect(told()).toEqual([WAITS, IS_OVER])
+        writes(BUSY_TRY)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
+        expect(told()).toEqual([WAITS, IS_OVER, WAITS_AGAIN])
+      }
+    )
+
+    it('is over some time after the last failed try, as agy writes nothing while a long answer comes, and shows again untold when the same turn meets it again', async () => {
+      const { turnStarts, writes, looksAfter } = await localTab()
+      turnStarts()
+      writes(BUSY_TRY)
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
+      await looksAfter(A_WAIT_WITH_NO_NEWS_IS_OVER_WITHIN_MS)
+      expect(told()).toEqual([WAITS, IS_OVER])
+      writes(BUSY_TRY)
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
+      expect(told()).toEqual([WAITS, IS_OVER, WAITS_AGAIN])
+    })
+
+    // AGY§16
+    it('is over on this Mac as soon as the stream shows the model answering, before the transcript has the answer; a failed try on the stream does not end it', async () => {
+      const { id, turnStarts, writes, looksAfter, streams } = await localTabWithAStream()
+      turnStarts()
+      writes(BUSY_TRY)
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
+      streams({
+        ...streamedStep('ERROR_MESSAGE', 'DONE'),
+        backgroundTasksUpdate: { totalLength: 1, ...daemonsOnTheStream }
+      })
+      await vi.waitFor(() => expect(sessions.list()[0].background).toHaveLength(1))
+      expect(told()).toEqual([WAITS])
+      streams(streamedStep('PLANNER_RESPONSE', 'GENERATING'))
+      await vi.waitFor(() => expect(told()).toEqual([WAITS, IS_OVER]))
+      expect(runtime.statusOf(id)).toBe('working')
+    })
+
+    // AGY§16
+    it.each([
+      ['a while later', A_LOOK_COMES_WITHIN_MS],
+      ['at once', 0]
+    ])(
+      'is told again in the turn that starts %s after one that ended with a command still running, which only the stream tells',
+      async (_when, betweenTurnsMs) => {
+        const { id, turnStarts, writes, looksAfter, streams } = await localTabWithAStream()
+        turnStarts()
+        streams({ status: 'CASCADE_RUN_STATUS_RUNNING' })
+        writes(BUSY_TRY)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
+        writes(ANSWER)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
+        expect(told()).toEqual([WAITS, IS_OVER])
+        streams({ status: 'CASCADE_RUN_STATUS_IDLE' })
+        await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
+        await looksAfter(betweenTurnsMs)
+        turnStarts()
+        writes(BUSY_TRY)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
+        expect(told()).toEqual([WAITS, IS_OVER, WAITS])
+      }
+    )
+
+    it.each([
+      ['answers', state('done')],
+      ['fails', state('error', `:msg=${b64('Error 503')}`)],
+      ['is stopped', state('idle')]
+    ])(
+      'is over when the turn %s; the next turn starts without it and tells its own',
+      async (_how, turnEnds) => {
+        const { id, turnStarts, writes, looksAfter } = await localTab()
+        turnStarts()
+        writes(BUSY_TRY)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
+        say(id, turnEnds)
+        expect(told()).toEqual([WAITS, IS_OVER])
+        turnStarts()
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
+        expect(told()).toEqual([WAITS, IS_OVER])
+        writes(BUSY_TRY)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
+        expect(told()).toEqual([WAITS, IS_OVER, WAITS])
+      }
+    )
+
+    // AGY§16
+    it("goes on, untold, through a subagent's ask while more tries fail, and after the owner answers it", async () => {
+      const { id, turnStarts, writes, looksAfter } = await localTab()
+      turnStarts()
+      writes(BUSY_TRY)
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
+      say(id, state('blocked', `:kind=permission:msg=${b64('Approve subagent action')}`))
+      expect(runtime.turn(id)).toBe('approval')
+      for (let tries = 0; tries < SEVERAL_TRIES; tries++) {
+        writes(BUSY_TRY)
+        await looksAfter(TRIES_ARE_AT_MOST_APART_MS)
+      }
+      say(id, state('working'))
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
+      expect(told()).toEqual([WAITS])
+      expect(sessions.list()[0].modelBusy).toBe(true)
+    })
+
+    it('is over once the model comes back with a tool call that asks the owner first, so the row does not say it while the approved tool runs', async () => {
+      const { id, turnStarts, writes, looksAfter } = await localTab()
+      turnStarts()
+      writes(BUSY_TRY)
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
+      writes({ type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: {} }] })
+      say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: npm test')}`))
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
+      say(id, state('working'))
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
+      expect(told()).toEqual([WAITS, IS_OVER])
+    })
+
+    it.each([
+      ['local', localTab],
+      ['remote', remoteTab]
+    ])(
+      'in a resumed %s conversation is not told from the busy tries of its history, only from a new one',
+      async (_where, start) => {
+        const { turnStarts, writes, looksAfter } = await start([
+          { type: 'USER_INPUT', content: ownerTyped('work') },
+          BUSY_TRY
+        ])
+        turnStarts()
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
+        expect(told()).toEqual([])
+        writes(BUSY_TRY)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
+        expect(told()).toEqual([WAITS])
+      }
+    )
   })
 })

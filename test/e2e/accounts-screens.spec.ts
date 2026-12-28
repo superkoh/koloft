@@ -2,7 +2,12 @@ import fs from 'fs'
 import path from 'path'
 import type { Locator, Page } from '@playwright/test'
 import { test, expect, quitAndClose } from './helpers/app'
-import { installAgyWithNoAccount, type E2EEnv } from './helpers/env'
+import {
+  addKeychainEntry,
+  installAgyWithNoAccount,
+  UNPACKAGED_BUILD_AGY_SVC,
+  type E2EEnv
+} from './helpers/env'
 import { waitBooted } from './helpers/p1'
 import { expectScreen } from './helpers/screenCompare'
 import {
@@ -87,7 +92,9 @@ test.describe('accounts page: one set of screenshots, structure and screen-reade
     }
   })
 
-  test('accounts page with one row of every kind of account, each measured', async ({ env }) => {
+  test('accounts page with one row of every kind of account, each measured; then the form that replaces a pasted key, opened on each row that runs on one', async ({
+    env
+  }) => {
     installCodexAtFixedTime(env)
     installAgyWithNoAccount(env)
     seedAccounts(env, [
@@ -147,13 +154,24 @@ test.describe('accounts page: one set of screenshots, structure and screen-reade
         page.locator('.acct-note', { hasText: /^Gemini Models · 7d resets / })
       ).toBeVisible({ timeout: 20_000 })
       await expectAgentSections(page, 'accounts-every-kind')
+
+      for (const [name, agent, id] of [
+        ['byok', 'Codex', 'codex'],
+        ['gemini-key', 'Antigravity', 'agy']
+      ] as const) {
+        const section = agentParts(page, agent)[1]
+        await section.getByRole('button', { name: 'Replace key' }).click()
+        const form = section.locator('.acct-add')
+        await expect(form.locator('.acct-add-title')).toHaveText(`Replace key ${name}`)
+        await expectScreen(page, { name: `accounts-replace-key-${id}`, parts: [form] })
+      }
     } finally {
       await quitAndClose(app)
       await probe.close()
     }
   })
 
-  test('accounts page where things went wrong: expired, unverified, a failed probe, used up, signed out, switched off; then a delete asked and a sign-in again opened', async ({
+  test('accounts page where things went wrong: expired, unverified, a failed probe, used up, signed out, a pasted key not set up yet, switched off; then a delete asked and a sign-in again opened', async ({
     env
   }) => {
     installCodexAtFixedTime(env)
@@ -168,7 +186,8 @@ test.describe('accounts page: one set of screenshots, structure and screen-reade
       { name: 'capped', kind: 'codex-home' },
       { name: 'paused', kind: 'codex-home', enabled: false },
       { name: 'logged-off', kind: 'agy-home' },
-      { name: 'drained', kind: 'agy-home' }
+      { name: 'drained', kind: 'agy-home' },
+      { name: 'half-set', kind: 'agy-home', status: 'unverified' }
     ])
     codexSignIn(env, 'signed-out', null)
     codexSignIn(
@@ -184,6 +203,7 @@ test.describe('accounts page: one set of screenshots, structure and screen-reade
     )
     codexSignIn(env, 'paused', codexChatGpt([{ mins: 10080, usedPercent: 12, resetsInMins: 1440 }]))
     agySignedOut(env, 'logged-off')
+    addKeychainEntry(env, UNPACKAGED_BUILD_AGY_SVC, 'half-set', 'gemini-fixture-half-set')
     agyGoogle(env, 'drained', [
       {
         name: 'Weekly Limit Remaining',
@@ -208,7 +228,7 @@ test.describe('accounts page: one set of screenshots, structure and screen-reade
     const { app, page } = await launchAtFixedTime(env)
     try {
       await openAccounts(page)
-      await expect(page.locator('.acct-section .acct-row')).toHaveCount(10, { timeout: 20_000 })
+      await expect(page.locator('.acct-section .acct-row')).toHaveCount(11, { timeout: 20_000 })
       await expect(page.locator('.acct-note', { hasText: 'Probe failed: network' })).toBeVisible({
         timeout: 20_000
       })
@@ -229,6 +249,9 @@ test.describe('accounts page: one set of screenshots, structure and screen-reade
       })
       for (const signedOut of ['signed-out', 'logged-off'])
         await expect(row(signedOut)).toContainText('Not signed in', { timeout: 20_000 })
+      await expect(row('half-set').locator('.acct-badge')).toHaveText('API KEY', {
+        timeout: 20_000
+      })
       await expectAgentSections(page, 'accounts-trouble')
 
       await row('walled').getByRole('button', { name: 'Delete account' }).click()

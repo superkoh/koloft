@@ -333,10 +333,11 @@ export async function anOldSessionAsksAgainUntilThePersonPicksTheModel(
   expect(timesAsked()).toBe(1)
   fs.rmSync(written)
 
-  await runIn(page, centerTerm(page), '/permissions')
-  await expect.poll(screen, within).toContain('2. Approve for me')
-  await page.keyboard.press('2')
-  await expect.poll(screen, within).toContain('Permissions set: Approve for me')
+  await thePersonPicksInPermissions(
+    page,
+    (await row.getAttribute('data-tab-id'))!,
+    'Approve for me'
+  )
   await sendShortcut(app, 'shortcut:close-tab')
   await expect(row).toHaveClass(/cold/, within)
   await row.click()
@@ -369,6 +370,103 @@ export interface CodexWireLine {
   }
 }
 
+export interface ThreadOpenedWith {
+  method: string
+  approvalPolicy?: unknown
+  sandbox?: unknown
+  permissions?: unknown
+}
+
+export function threadsOpenedWith(wire: CodexWireLine[]): ThreadOpenedWith[] {
+  return wire.flatMap(({ direction, frame: { method, params } }) =>
+    direction === 'client' && (method === 'thread/start' || method === 'thread/resume')
+      ? [
+          {
+            method,
+            approvalPolicy: params?.approvalPolicy ?? undefined,
+            sandbox: params?.sandbox ?? undefined,
+            permissions: params?.permissions ?? undefined
+          }
+        ]
+      : []
+  )
+}
+
+export async function thePersonPicksInPermissions(
+  page: Page,
+  tabId: string,
+  row: 'Ask for approval' | 'Approve for me' | 'Full Access'
+): Promise<void> {
+  const within = { timeout: 60_000 }
+  const screen = (): Promise<string> => terminalText(page, tabId)
+  const listsShown = async (): Promise<number> => (await screen()).split('3. Full Access').length
+  const before = await listsShown()
+  await runIn(page, centerTerm(page), '/permissions')
+  await expect.poll(listsShown, within).toBe(before + 1)
+  await page.keyboard.press(
+    { 'Ask for approval': '1', 'Approve for me': '2', 'Full Access': '3' }[row]
+  )
+  await expect.poll(screen, within).toContain(`Permissions set: ${row}`)
+}
+
+const A_NEW_TAB_THAT_NEVER_ASKS = {
+  method: 'thread/start',
+  approvalPolicy: 'never',
+  sandbox: 'danger-full-access'
+}
+
+export async function eachNewGoesByTheSwitchOfThatMomentUntilThePersonPicks(
+  { app, page }: { app: ElectronApplication; page: Page },
+  wsName: string,
+  home: string,
+  wire: () => CodexWireLine[],
+  asTheAccountSays: { approvalPolicy: string; sandbox: string }
+): Promise<void> {
+  const within = { timeout: 60_000 }
+  const row = wsRows(page, wsName)
+  const skipPermissionPrompts = (on: boolean): Promise<unknown> =>
+    page.evaluate((skipPermissions) => window.api.settings.set({ skipPermissions }), on)
+  const sentByTheScreen = ({ frame }: CodexWireLine): boolean =>
+    typeof (frame as { id?: unknown }).id === 'number'
+  const opened = (): ThreadOpenedWith[] => threadsOpenedWith(wire().filter(sentByTheScreen))
+  const typesNew = async (title: string): Promise<ThreadOpenedWith | undefined> => {
+    const before = opened().length
+    fs.writeFileSync(path.join(home, 'fake-codex-next-title'), title)
+    await runIn(page, centerTerm(page), '/new')
+    await waitStartupTurnOver(page, wsName, title)
+    expect(opened()).toHaveLength(before + 1)
+    return opened().at(-1)
+  }
+
+  const openedInTheFirstTab = opened().length
+  await sendShortcut(app, 'shortcut:close-tab')
+  await expect(row).toHaveClass(/cold/, within)
+  await row.click()
+  await expect(row).toHaveClass(/st-waiting|st-idle/, within)
+  await expect.poll(() => opened().length, within).toBe(openedInTheFirstTab + 1)
+  expect(opened().at(-1)).toEqual({ method: 'thread/resume' })
+
+  await skipPermissionPrompts(true)
+  expect(await typesNew('Switched on')).toEqual(A_NEW_TAB_THAT_NEVER_ASKS)
+  await skipPermissionPrompts(false)
+  expect(await typesNew('Switched off')).toEqual({ method: 'thread/start', ...asTheAccountSays })
+
+  const tabId = (await row.getAttribute('data-tab-id'))!
+  await thePersonPicksInPermissions(page, tabId, 'Full Access')
+  expect(await typesNew('Picked full access')).toEqual({
+    method: 'thread/start',
+    approvalPolicy: 'never',
+    permissions: ':danger-full-access'
+  })
+  await thePersonPicksInPermissions(page, tabId, 'Ask for approval')
+  await skipPermissionPrompts(true)
+  expect(await typesNew('Picked asking')).toEqual({
+    method: 'thread/start',
+    approvalPolicy: 'on-request',
+    permissions: ':workspace'
+  })
+}
+
 export function codexAnswers(wire: CodexWireLine[]): string[] {
   return wire.flatMap(({ frame }) =>
     frame.method === 'item/completed' && frame.params?.item?.type === 'agentMessage'
@@ -395,6 +493,51 @@ export function threadsLetGo(wire: CodexWireLine[]): unknown[] {
   return wire.flatMap(({ direction, frame }) =>
     direction === 'server' && frame.method === 'thread/closed' ? [frame.params?.threadId] : []
   )
+}
+
+export const CODEX_KEEPS_A_THREAD_NOBODY_FOLLOWS_MS = 5000
+
+export async function leavesTwoConversationsUntilCodexClosesTheSecond({
+  page,
+  row,
+  screens,
+  wire
+}: {
+  page: Page
+  row: Locator
+  screens: () => { sessionId: string }[]
+  wire: () => CodexWireLine[]
+}): Promise<void> {
+  const within = { timeout: 30_000 }
+  const badge = row.locator('.ws-tab-parked')
+  await expect(badge).toHaveText(/2$/, within)
+  const conversations = screens().length
+  await runIn(page, centerTerm(page), '/new')
+  await expect.poll(() => screens().length, within).toBe(conversations + 1)
+  const second = screens()[conversations].sessionId
+  const itsScreen = async (): Promise<string> => {
+    const shown = (await terminalText(page, (await termIds(page))[0])).replace(/\s/g, '')
+    return shown.slice(shown.lastIndexOf(second))
+  }
+  await expect.poll(itsScreen, within).toContain('Codexdone')
+  await runIn(page, centerTerm(page), '/new')
+  await expect.poll(() => threadsLetGo(wire()), within).toContain(second)
+  await expect(badge).toHaveText(/2$/)
+}
+
+export async function stopsFromItsCard(
+  page: Page,
+  badge: Locator,
+  commands: string[]
+): Promise<void> {
+  const card = page.locator('.tbu-pop.parked')
+  for (const command of commands) {
+    const stop = card.getByRole('button', { name: `Stop ${command}` })
+    if (!(await card.isVisible())) await badge.click()
+    await stop.click()
+    await expect(stop).toHaveCount(0, { timeout: 30_000 })
+  }
+  await expect(badge).toHaveCount(0, { timeout: 30_000 })
 }
 
 export function codexPromptsSent(wire: CodexWireLine[]): unknown[] {

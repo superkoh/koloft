@@ -1092,6 +1092,12 @@ Unless a bullet below says more, it is inferred, not checked.
     turns, each ending under its own line's id.
   - `/exit`, run by the TUI itself, wrote records with a new `promptId` and fired no
     UserPromptSubmit.
+  - 2.1.293 and 2.1.334, darwin-arm64 (2026-12-28, a python pty, a throwaway `HOME`, a
+    stand-in Messages API, one run per case per build): Esc on an AskUserQuestion dialog
+    that had been open for 9 s. UserPromptSubmit, PermissionRequest, the Notification 6 s
+    later and the interrupt record all carried one id; a message sent through the
+    messaging socket 0.2 s after the Esc got a new one. So did a message sent 0.06 s after
+    an Esc while text streamed.
 
   - 2.1.358, darwin-arm64 and linux-arm64 (2026-12-26, inside Koloft, a stand-in Messages
     API): an Esc during a Bash call while a typed line waited wrote the `tool_result` and
@@ -1123,11 +1129,14 @@ Unless a bullet below says more, it is inferred, not checked.
   Koloft dependents: the Esc guard (`interruptTurn` in
   `src/agents/claude/main/sessionTracker.ts`) compares the interrupt record's time with
   the turn's time on this Mac (issues #3342 and #3748). From 2.1.335 on the `Interrupt`
-  hook's log line carries `prompt_id`, and a turn is matched by that id instead; the
-  prompt hook's line does not carry it. A remote machine runs the same hook script
-  (`claudeMachinePackage.ts` ships `HOOK_SCRIPT`), and its hook log and transcript are
-  copied to the Mac by rsync (`src/main/remote/sync.ts`), so a field the script adds would
-  reach a remote tab the same way (read from the code, not run in a remote tab).
+  hook's log line carries `prompt_id`, and a turn is matched by that id instead. The prompt
+  and notification lines carry it too: when the transcript shows that turn before the last
+  interrupt record, and no turn after it, Koloft ends it as the `Interrupt` hook does, so a
+  version without that hook does not stay "working" (`endTheTurnIfItsEscWasReadBefore`). A
+  remote machine runs the same hook script (`claudeMachinePackage.ts` ships `HOOK_SCRIPT`),
+  and its hook log and transcript are copied to the Mac by rsync (`src/main/remote/sync.ts`),
+  so a field the script adds would reach a remote tab the same way (read from the code, not
+  run in a remote tab).
 - **A pasted image appears in the text as the TUI placeholder** `[Image #1]`,
   `[Image #2]` or a bare `[Image]`, also inside `<command-args>` (from a user bug
   report: `/goal <pasted image>`). **A paste that is only an image path still becomes
@@ -8856,6 +8865,14 @@ read from the 2.1.302 binary, and the test-file rule again from 2.1.303 (2026-10
   hold it. In a blind sample of 24 findings from each side, checked against the code, 1 of
   5.5's was wrong and none of 5.6's; 5 and 18 were worth fixing. The two runs merged gave 21
   separate findings a PR beside the known bugs, 12.7 before.
+- **A run also loads the developer's auto memory index; `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`
+  leaves it out and keeps the repo's instructions.** Measured 2026-12-28, CC 2.1.358, Opus
+  5.6, `claude -p` in a Koloft worktree: with an index of 134 notes a run opened at 36,318
+  tokens, with the switch at 22,674. Asked what was in its context, each run named
+  the first section of `AGENTS.md`; only the one without the switch had the index. The
+  value `0` leaves memory on. In the week before, 841 of 857 review runs had carried the
+  index; none opened a memory file or named one in what it wrote. Its thinking is not in the
+  transcript, and whether a review finds as many bugs without the index was not measured.
 
 Koloft dependents: `scripts/code-review.mjs` and ADR-0040.
 
@@ -9747,6 +9764,35 @@ normal streamed reply for the control. One run per line.
   2.1.293 wrote a `turn_duration` after it, 2.1.337 did not.
 - Not probed: a subscription account's usage limit (an OAuth login, not an API key), a
   claude behind tmux, and a subagent run in the foreground.
+- **While Claude retries, only its screen and its debug log say why.** 2026-12-28, CC
+  2.1.358, darwin-arm64, and linux-arm64 (`npm pack`, the e2e SSH lab image, `--network
+  none`, a non-root user), the TUI method of this section with a hook on ten events and a
+  `statusLine`, every file under the throwaway `HOME` watched every 0.05 s; a stand-in that
+  failed the first 3 to 5 requests with a 529 `overloaded_error`, a 500, a 429 or a closed
+  connection and then answered. One run per case.
+  - The screen, with a made-up `CLAUDE_CODE_OAUTH_TOKEN`: "API error · retrying in …s ·
+    attempt 1/10" for the first two tries, whatever failed, and from the third "529
+    Overloaded · retrying in …s · attempt 3/10" (or "429 …").
+  - Between `UserPromptSubmit` and the turn's end no hook fires, the status line is not
+    run, OSC 7501 stays `working` with no `msg`, and `sessions/<pid>.json` is not written.
+  - The transcript gets one `api-request` record per try, 0.1 to 0.2 s after it, with the same
+    keys for a 529, a 500, a 429 and a closed connection; it does not say that the try
+    before it failed, or why. No `system` record is written for a retry.
+  - With an `apiKeyHelper` key a third 529 in a row ends the turn within 2 s ("Repeated
+    529 Overloaded errors. The API is at capacity …"); with the OAuth token five were
+    waited out.
+  - A hooks module (`--plugin-dir`) gets one `turn.step` chunk per try, `{"kind":"engine",
+    "ref":N}`, with nothing to tell a 529 from another failure; `$.session.messages()`
+    holds only the prompt, and the `Spinner` props carry the word, not the retry line.
+  - Telemetry (`CLAUDE_CODE_ENABLE_TELEMETRY=1`, logs to a local OTLP endpoint) sent
+    nothing for the failed tries.
+  - `--debug-file <f>` writes `[ERROR] API error (attempt 1/11): 529 529
+    {"type":"error","error":{"type":"overloaded_error",…}}` at each failed try, and with
+    `CLAUDE_CODE_DEBUG_LOG_LEVEL=error` little else; but every such session then opens with
+    "Debug mode enabled · logging to <f>" on its screen.
+
+  Koloft dependent: none; a Claude row stays `working` until the turn answers or fails,
+  where a Codex or Antigravity row says that the model is at capacity.
 - **On 2.1.346 a 403 that is not about the login loses "Failed to authenticate." in
   `last_assistant_message`; `error` stays `authentication_failed`.** 2026-12-12, CC
   2.1.346 beside 2.1.345, darwin-arm64, `claude -p hello` with a `StopFailure` logging
