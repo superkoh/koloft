@@ -8790,6 +8790,14 @@ read from the 2.1.302 binary, and the test-file rule again from 2.1.303 (2026-10
   hold it. In a blind sample of 24 findings from each side, checked against the code, 1 of
   5.5's was wrong and none of 5.6's; 5 and 18 were worth fixing. The two runs merged gave 21
   separate findings a PR beside the known bugs, 12.7 before.
+- **A run also loads the developer's auto memory index; `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`
+  leaves it out and keeps the repo's instructions.** Measured 2026-12-28, CC 2.1.358, Opus
+  5.6, `claude -p` in a Koloft worktree: with an index of 134 notes a run opened at 36,318
+  tokens, with the switch at 22,674. Asked what was in its context, each run named
+  the first section of `AGENTS.md`; only the one without the switch had the index. The
+  value `0` leaves memory on. In the week before, 841 of 857 review runs had carried the
+  index; none opened a memory file or named one in what it wrote. Its thinking is not in the
+  transcript, and whether a review finds as many bugs without the index was not measured.
 
 Koloft dependents: `scripts/code-review.mjs` and ADR-0040.
 
