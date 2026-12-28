@@ -102,6 +102,7 @@ export interface AgyBackgroundTask {
 }
 
 export interface AgyStateUpdate {
+  modelAnswers?: boolean
   conversationId?: string
   status?: string
   executorLoopStatus?: string
@@ -173,6 +174,7 @@ export interface PendingInteraction {
 export type ReadScreen = () => Promise<string[] | undefined>
 
 export const WAITING = 'CORTEX_STEP_STATUS_WAITING'
+const GENERATING = 'CORTEX_STEP_STATUS_GENERATING'
 
 interface WaitingStep {
   stepIndex: number
@@ -548,6 +550,10 @@ export class AgyApi {
   }
 }
 
+// AGY§22
+const isTheModelAnswering = (step: Record<string, unknown>): boolean =>
+  step.type === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE' && step.status === GENERATING
+
 // AGY§16 AGY§17
 export function agentStateUpdate(message: Record<string, unknown>): AgyStateUpdate {
   const update = 'update' in message ? record(message.update) : message
@@ -582,7 +588,10 @@ export function agentStateUpdate(message: Record<string, unknown>): AgyStateUpda
         : Array.isArray(update.backgroundTasks)
           ? update.backgroundTasks.length
           : undefined
+  const { steps } = record(record(update.mainTrajectoryUpdate).stepsUpdate)
+  const modelAnswers = Array.isArray(steps) && steps.map(record).some(isTheModelAnswering)
   return {
+    ...(modelAnswers && { modelAnswers }),
     ...(conversationId && { conversationId }),
     ...(status && { status }),
     ...(executorLoopStatus && { executorLoopStatus }),

@@ -2109,7 +2109,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   }
 
   private lookForABusyModel(run: AgyRun): void {
-    run.busyModel?.look(this.deps.runtime.turn(run.tabId) === 'working')
+    run.busyModel?.look(this.deps.runtime.turn(run.tabId))
   }
 
   private takeUpTheLogFromBeforeThisRun(run: AgyRun): void {
@@ -2673,7 +2673,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         : Promise.resolve()
     const transcript = agyTranscript(this.geminiOf(run.cwd), conversationId)
     run.transcript = new TranscriptFollower(transcript, historyReadable)
-    run.busyModel = new AgyBusyModel(transcript, resumed, (busy, tell) =>
+    run.busyModel = new AgyBusyModel(transcript, historyReadable, (busy, tell) =>
       this.deps.events(run.tabId, { type: 'model-busy', busy, tell })
     )
     this.bind(run, known ?? { id: conversationId, cwd: run.cwd }, switched ? 'switch' : 'replace')
@@ -3686,6 +3686,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       )
         return
       const update = agentStateUpdate(message)
+      if (update.modelAnswers) run.busyModel?.waitIsOver()
       if (update.activeHook === CONTEXT_SUMMARY && !run.compacting) {
         const compacting: AgyRun['compacting'] = { shown: false }
         compacting.timer = setTimeout(() => {

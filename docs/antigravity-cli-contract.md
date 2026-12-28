@@ -2557,12 +2557,16 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     of its first line.
   - Nothing is written when a try gets through: with an answer streamed over 12 s (1.6.4)
     the words were on screen from the first second, and the `PLANNER_RESPONSE` line came
-    when the answer was complete.
+    when the answer was complete. The local API does say it: `StreamAgentStateUpdates`
+    (§16) sent the step `CORTEX_STEP_TYPE_PLANNER_RESPONSE`, `CORTEX_STEP_STATUS_GENERATING`
+    with the first word, and nothing like it while the server had not answered yet (1.6.4
+    with every answer held for 3 s; 1.6.4 and 1.4.0 with none held).
   - Not probed: what Google's own server sends when a model is busy, and macOS.
 
   Koloft dependent: `AgyBusyModel` in `src/agents/agy/main/agyBusyModel.ts` reads a 503
-  line as the turn waiting on a model at capacity, and the next other line, the turn's end
-  or 40 s with no line as the wait being over.
+  line as the turn waiting on a model at capacity, and as the wait being over: the next
+  other line, the turn's end, 40 s with no line and, on this Mac, a step that generates. A
+  remote tab has no stream, so a long answer keeps the busy line up to those 40 s.
 - `-p`: exit 3, `status:"ERROR"` with `error`, and on stderr `AGY_ERROR:
   {"short_error","status","error_code","code_kind","retryable","error_id"}`.
 

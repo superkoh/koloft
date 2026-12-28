@@ -14,29 +14,35 @@ function saysTheModelIsAtCapacity(line: string): boolean {
 
 // AGY§22
 export class AgyBusyModel {
-  private transcript: LineTail
+  private transcript?: LineTail
   private newest?: string
   private busyAsOf?: number
   private toldInThisTurn = false
 
   constructor(
     file: string,
-    resumed: boolean,
+    historyReadable: Promise<void> | undefined,
     private tell: (busy: boolean, tell: boolean) => void
   ) {
-    const linesFromBefore = resumed ? (fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) : 0
-    this.transcript = new LineTail(file, (line) => (this.newest = line), linesFromBefore)
+    const readFrom = (offset: number): void => {
+      this.transcript = new LineTail(file, (line) => (this.newest = line), offset)
+    }
+    const readPastTheHistory = (): void =>
+      readFrom(fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0)
+    if (historyReadable) void historyReadable.then(readPastTheHistory, readPastTheHistory)
+    else readFrom(0)
   }
 
-  look(turnRuns: boolean): void {
+  look(turn: string | undefined): void {
     this.newest = undefined
-    this.transcript.read()
+    this.transcript?.read()
+    if (turn === 'ended') return this.turnEnded()
     if (this.newest === undefined) {
       const quietFor = Date.now() - (this.busyAsOf ?? Date.now())
       if (quietFor > A_TRY_THAT_FAILED_IS_TOLD_WITHIN_MS) this.waitIsOver()
       return
     }
-    if (!turnRuns || !saysTheModelIsAtCapacity(this.newest)) return this.waitIsOver()
+    if (turn !== 'working' || !saysTheModelIsAtCapacity(this.newest)) return this.waitIsOver()
     const waitedAlready = this.busyAsOf !== undefined
     this.busyAsOf = Date.now()
     if (waitedAlready) return
@@ -49,7 +55,7 @@ export class AgyBusyModel {
     this.toldInThisTurn = false
   }
 
-  private waitIsOver(): void {
+  waitIsOver(): void {
     if (this.busyAsOf === undefined) return
     this.busyAsOf = undefined
     this.tell(false, false)
