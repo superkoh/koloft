@@ -291,7 +291,7 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
       )
     })
 
-  test('a session started at the Mac keeps the same room each time the butler opens it, and the room stays carried through a restart and a /clear typed in the room; closing the session posts that it closed, with no push to the phone, before the room is archived, and writing in the room of the closed session resumes it and hands it the words', async ({
+  test('a session started at the Mac keeps the same room each time the butler opens it, and the room stays carried through a restart, a /branch and a /clear typed in the room, of which only the /clear is told there; closing the session posts that it closed, with no push to the phone, before the room is archived, and writing in the room of the closed session resumes it and hands it the words', async ({
     env
   }) => {
     await withTheButler(env, async (page, fake, app) => {
@@ -330,13 +330,31 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
         .toBe(true)
       expect(inRoom(fake, room.id)).not.toContain(CLOSED_IN_ROOM)
 
+      fake.say(OWNER, '/branch', { channelId: room.id })
+      await expect
+        .poll(() => inRoom(fake, room.id).some((p) => p.includes('ran /branch:')), {
+          timeout: STARTS_AND_ANSWERS_MS
+        })
+        .toBe(true)
+      const branch = await sessionOf(page, 'claude')
+      expect(branch.tabId).toBe(session.tabId)
+      expect(branch.sessionId).not.toBe(session.sessionId)
+      fake.say(OWNER, 'after the branch', { channelId: room.id })
+      await expect
+        .poll(() => inRoom(fake, room.id).some((p) => p.includes('after the branch')), {
+          timeout: STARTS_AND_ANSWERS_MS
+        })
+        .toBe(true)
+      expect((await sessionOf(page, 'claude')).sessionId).toBe(branch.sessionId)
+      expect(inRoom(fake, room.id)).not.toContain(STARTED_OVER_IN_ROOM)
+
       fake.say(OWNER, '/clear', { channelId: room.id })
       await expect
         .poll(() => inRoom(fake, room.id), { timeout: STARTS_AND_ANSWERS_MS })
         .toContain(STARTED_OVER_IN_ROOM)
       await expect
         .poll(async () => (await sessionOf(page, 'claude')).sessionId)
-        .not.toBe(session.sessionId)
+        .not.toBe(branch.sessionId)
       const cleared = await sessionOf(page, 'claude')
 
       fake.say(OWNER, '/koloft session stop ' + cleared.sessionId)

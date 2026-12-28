@@ -65,7 +65,12 @@ export function discordFollowsEachTurn<Ask>(
     }>
     typing: MadeLater<{ refresh(tabId: string): void }>
     rooms: MadeLater<{
-      bound(tabId: string, key: string, newConversation: () => Promise<boolean>): Promise<void>
+      bound(
+        tabId: string,
+        key: string,
+        newConversation: () => Promise<boolean>,
+        branched?: boolean
+      ): Promise<void>
     }>
     buttons: MadeLater<{ check(tabId: string): Promise<void> }>
     noTurnsYet(key: string): Promise<boolean>
@@ -92,13 +97,14 @@ export function discordFollowsEachTurn<Ask>(
   moments.listen(
     plugin.id,
     SESSION_BOUND,
-    ({ tabId, key, idleCompaction, startedOver }) =>
+    ({ tabId, key, idleCompaction, startedOver, branched }) =>
       void d
         .rooms()
         ?.bound(
           tabId,
           key,
-          async () => !idleCompaction && (startedOver || (await d.noTurnsYet(key)))
+          async () => !idleCompaction && (startedOver || (await d.noTurnsYet(key))),
+          branched
         ),
     [],
     ROOMS_FOLLOW_A_NEW_CONVERSATION_WHILE_DISCORD_IS_OFF

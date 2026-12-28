@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { ConnectorsSnapshot } from '@core/connector'
+import type { AccountIdsByConnector, ConnectorsSnapshot } from '@core/connector'
 import { PLUGINS } from '@plugins/list'
 import { APP_PANES, PANES_BEFORE_PLUGIN_PAGES, settingsPaneName } from '@shared/settingsPanes'
 import { PALETTE_FEATURES } from '@shared/paletteFeatures'
@@ -34,7 +34,6 @@ const DEFAULT_SNAPSHOT: ConnectorsSnapshot = {
           id: 'm1',
           connectorId: 'mail-svc',
           label: 'work@acme.test',
-          isDefault: true,
           status: 'ok',
           offline: true,
           usedBy: ['/tmp/ws-a']
@@ -43,7 +42,6 @@ const DEFAULT_SNAPSHOT: ConnectorsSnapshot = {
           id: 'm2',
           connectorId: 'mail-svc',
           label: 'personal@acme.test',
-          isDefault: false,
           status: 'expired',
           offline: false,
           usedBy: []
@@ -51,17 +49,17 @@ const DEFAULT_SNAPSHOT: ConnectorsSnapshot = {
       ]
     }
   ],
-  bindings: { '/tmp/ws-a': { 'mail-svc': 'm1' } }
+  bindings: { '/tmp/ws-a': { 'mail-svc': ['m1'] } }
 }
 
 function installMockApi(
   snapshot: ConnectorsSnapshot = DEFAULT_SNAPSHOT,
-  workspaceBindings: Record<string, string> = { 'mail-svc': 'm1' }
+  workspaceBindings: AccountIdsByConnector = { 'mail-svc': ['m1'] }
 ) {
-  const makeDefault = vi.fn().mockResolvedValue(true)
   const remove = vi.fn().mockResolvedValue({ ok: true })
   const check = vi.fn().mockResolvedValue(undefined)
-  const setBinding = vi.fn().mockResolvedValue(true)
+  const assignAccount = vi.fn().mockResolvedValue(true)
+  const assignNoAccount = vi.fn().mockResolvedValue(undefined)
   const getWorkspaceBindings = vi.fn().mockResolvedValue(workspaceBindings)
   const updateSettings = vi.fn().mockResolvedValue(undefined)
   const startSetup = vi.fn().mockResolvedValue({ ok: true, tabId: 'tab-setup' })
@@ -90,10 +88,10 @@ function installMockApi(
       connectors: {
         list: vi.fn().mockResolvedValue(snapshot),
         onUpdate: vi.fn(() => () => {}),
-        makeDefault,
         remove,
         check,
-        setBinding,
+        assignAccount,
+        assignNoAccount,
         workspaceBindings: getWorkspaceBindings,
         startSetup,
         submitSecret
@@ -104,10 +102,10 @@ function installMockApi(
   return {
     startSetup,
     submitSecret,
-    makeDefault,
     remove,
     check,
-    setBinding,
+    assignAccount,
+    assignNoAccount,
     getWorkspaceBindings,
     updateSettings
   }
@@ -164,7 +162,7 @@ describe('PluginsPane filters out kind: connector plugins', () => {
 })
 
 describe('ConnectorsPane', () => {
-  it('renders code hosting section, unbridged connector switch with git safety note, and generic registered connectors with statuses, default, and removal confirmation + retry', async () => {
+  it('renders code hosting section, unbridged connector switch with git safety note, and generic registered connectors with statuses and removal confirmation + retry', async () => {
     const api = installMockApi()
     render(<ConnectorsPane />)
 
@@ -181,13 +179,9 @@ describe('ConnectorsPane', () => {
     expect((githubSwitch as HTMLInputElement).checked).toBe(true)
 
     expect(api.check).toHaveBeenCalledTimes(1)
-    expect(screen.getByText('DEFAULT')).toBeTruthy()
     expect(screen.getByText('OFFLINE')).toBeTruthy()
     expect(screen.getByText('EXPIRED')).toBeTruthy()
-    expect(screen.getByText(/Used by 1 workspace · Butler fallback only/)).toBeTruthy()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Make default' }))
-    expect(api.makeDefault).toHaveBeenCalledWith('mail-svc', 'm2')
+    expect(screen.getByText('Used by 1 workspace')).toBeTruthy()
 
     api.remove.mockResolvedValueOnce({ ok: false, problem: 'Keychain locked' })
     fireEvent.click(screen.getByRole('button', { name: 'Remove work@acme.test' }))
@@ -315,7 +309,7 @@ describe('AccountsPane transition link', () => {
 })
 
 describe('WorkspaceConnectorsRows & WorkspaceConnectorsDialog', () => {
-  it('renders nothing when no generic connector has accounts, writes bindings live, and rolls back on failed setBinding', async () => {
+  it('renders nothing when no generic connector has accounts; a click on an account lights it or puts it out and leaves the others, None puts all out, and a change that was not saved is taken back', async () => {
     installMockApi({ services: [], bindings: {} }, {})
     const { container, unmount } = render(<WorkspaceConnectorsRows wsPath="/tmp/ws-a" />)
     await waitFor(() => expect(container.textContent).toBe(''))
@@ -325,20 +319,30 @@ describe('WorkspaceConnectorsRows & WorkspaceConnectorsDialog', () => {
     render(<WorkspaceConnectorsRows wsPath="/tmp/ws-a" />)
     await waitFor(() => expect(screen.getByText('work@acme.test')).toBeTruthy())
 
-    fireEvent.click(screen.getByRole('button', { name: 'personal@acme.test (expired)' }))
-    expect(api.setBinding).toHaveBeenCalledWith('/tmp/ws-a', 'mail-svc', 'm2')
+    const WORK = 'work@acme.test'
+    const PERSONAL = 'personal@acme.test (expired)'
+    const click = (name: string): boolean => fireEvent.click(screen.getByRole('button', { name }))
+    const lit = (): (string | null)[] =>
+      screen.getAllByRole('button', { pressed: true }).map((b) => b.textContent)
+    await waitFor(() => expect(lit()).toEqual([WORK]))
 
-    fireEvent.click(screen.getByRole('button', { name: 'None' }))
-    expect(api.setBinding).toHaveBeenCalledWith('/tmp/ws-a', 'mail-svc', null)
+    click(PERSONAL)
+    expect(lit()).toEqual([WORK, PERSONAL])
+    expect(api.assignAccount).toHaveBeenLastCalledWith('/tmp/ws-a', 'mail-svc', 'm2', true)
 
-    api.setBinding.mockResolvedValueOnce(false)
-    api.getWorkspaceBindings.mockResolvedValueOnce({ 'mail-svc': 'm1' })
-    fireEvent.click(screen.getByRole('button', { name: 'personal@acme.test (expired)' }))
-    await waitFor(() =>
-      expect(
-        screen.getByRole('button', { name: 'work@acme.test' }).getAttribute('aria-pressed')
-      ).toBe('true')
-    )
+    click(WORK)
+    expect(lit()).toEqual([PERSONAL])
+    expect(api.assignAccount).toHaveBeenLastCalledWith('/tmp/ws-a', 'mail-svc', 'm1', false)
+
+    click(WORK)
+    click('None')
+    expect(lit()).toEqual(['None'])
+    expect(api.assignNoAccount).toHaveBeenCalledWith('/tmp/ws-a', 'mail-svc')
+
+    api.assignAccount.mockResolvedValueOnce(false)
+    click(PERSONAL)
+    expect(lit()).toEqual([PERSONAL])
+    await waitFor(() => expect(lit()).toEqual([WORK]))
   })
 
   it('WorkspaceConnectorsDialog shows empty state when no accounts exist and closes on Escape', async () => {

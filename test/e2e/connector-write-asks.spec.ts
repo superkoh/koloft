@@ -76,7 +76,6 @@ function seedConnectorStore(env: E2EEnv, workspaceKeys: string[]): string {
         connectorId: TEST_CONNECTOR_ID,
         identityKey: ACCOUNT_LABEL,
         label: ACCOUNT_LABEL,
-        isDefault: true,
         status: 'ok',
         offline: false,
         authEpoch: 1,
@@ -87,7 +86,7 @@ function seedConnectorStore(env: E2EEnv, workspaceKeys: string[]): string {
     bindings: Object.fromEntries(
       workspaceKeys.map((ws) => [
         ws.startsWith('ssh://') ? ws : fs.realpathSync(ws),
-        { [TEST_CONNECTOR_ID]: ACCOUNT_ID }
+        { [TEST_CONNECTOR_ID]: [ACCOUNT_ID] }
       ])
     )
   }

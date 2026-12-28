@@ -22,7 +22,7 @@ export class StartedSessions {
     this.parentOfWaitingTab.set(newTabId, parent)
   }
 
-  bound(tabId: string, sessionId: string): void {
+  bound(tabId: string, sessionId: string, branched = false): void {
     const parents = this.parents()
     let changed = false
     const previous = this.sessionOfTab.get(tabId)
@@ -35,7 +35,7 @@ export class StartedSessions {
       }
       if (parents[previous]) {
         parents[sessionId] = parents[previous]
-        delete parents[previous]
+        if (!branched) delete parents[previous]
         changed = true
       }
     }

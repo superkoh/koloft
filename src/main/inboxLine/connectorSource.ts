@@ -14,12 +14,12 @@ export interface ConnectorLineDeps {
   isPluginOn(connectorId: string): boolean
   isRemoving(accountId: string): boolean
   checkOne(accountId: string, opts: { force: true }): Promise<void>
-  setBinding(workspace: string, connectorId: string, accountId: string): boolean
+  assignAccount(workspace: string, connectorId: string, accountId: string): boolean
 }
 
 export function connectorLineSource(
   { id, name, inboxFeed, requiresSecret }: ConnectorDefinition,
-  { accounts, secrets, isPluginOn, isRemoving, checkOne, setBinding }: ConnectorLineDeps
+  { accounts, secrets, isPluginOn, isRemoving, checkOne, assignAccount }: ConnectorLineDeps
 ): LineSource<ConnectorFeedContext> | null {
   if (!inboxFeed) return null
 
@@ -54,9 +54,10 @@ export function connectorLineSource(
         return { account, secret, signal }
       },
       couldNotLook: (accountId) => checkOne(accountId, { force: true }),
-      usedIn: (workspace) => accounts.getBinding(workspace, id),
+      usedIn: (workspace) => accounts.accountsIn(workspace, id),
+      onePerWorkspace: false,
       whyNotIn: () => undefined,
-      useIn: (workspace, accountId) => setBinding(workspace, id, accountId)
+      useIn: (workspace, accountId) => assignAccount(workspace, id, accountId)
     }
   }
 }
