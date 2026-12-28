@@ -2459,6 +2459,14 @@ function handleLine(line, peerMessage) {
       ]
     })
     const thisDialog = dialogKey
+    // CC§14
+    setTimeout(() => {
+      if (dialogKey === thisDialog)
+        fireHook('notify', {
+          hook_event_name: 'Notification',
+          message: `Claude needs your permission to use ${name}`
+        })
+    }, NOTIFICATION_TRAILS_AN_UNANSWERED_DIALOG_MS)
     const first = await Promise.race([
       fireWaitingHook('ask', {
         transcript_path: transcript,
@@ -2495,14 +2503,6 @@ function handleLine(line, peerMessage) {
     else if (decision.behavior === 'deny') picked = `Denied: ${decision.message}`
     else {
       process.stdout.write('[fake-claude] dialog on screen: press a key\r\n')
-      // CC§14
-      setTimeout(() => {
-        if (dialogKey === thisDialog)
-          fireHook('notify', {
-            hook_event_name: 'Notification',
-            message: `Claude needs your permission to use ${name}`
-          })
-      }, NOTIFICATION_TRAILS_AN_UNANSWERED_DIALOG_MS)
       const pressed = await key
       if (pressed === INTERRUPTED) return interruptTheTurn({ rejectedToolUseId: toolUseId })
       picked = await keyed(pressed)

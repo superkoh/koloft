@@ -8,6 +8,14 @@ import '../browserOverlay.css'
 
 const GUEST_ID_RETRY_MS = 50
 
+const closersOfOpenOverlays: (() => void)[] = []
+
+export function closeTopOverlay(): boolean {
+  const close = closersOfOpenOverlays.at(-1)
+  close?.()
+  return !!close
+}
+
 export function BrowserOverlay({
   url,
   title,
@@ -24,6 +32,11 @@ export function BrowserOverlay({
   const [current, setCurrent] = useState(url)
   const dialog = useStore((s) => s.overlayDialog)
   const setOverlayDialog = useStore((s) => s.setOverlayDialog)
+
+  useEffect(() => {
+    closersOfOpenOverlays.push(onClose)
+    return () => void closersOfOpenOverlays.splice(closersOfOpenOverlays.indexOf(onClose), 1)
+  }, [onClose])
 
   useEffect(() => {
     setCurrent(url)

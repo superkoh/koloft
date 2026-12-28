@@ -182,6 +182,12 @@ const WHAT_SHOWS_ITS_QUESTION_ON_SCREEN: Record<BackendId, string> = {
   agy: 'Question 1/1:'
 }
 
+const AN_ANSWERED_QUESTION_STAYS_ON_SCREEN: Record<BackendId, boolean> = {
+  claude: true,
+  codex: false,
+  agy: true
+}
+
 async function isNudgedAgainAfterAnAnswerButNotAfterEsc(
   page: Page,
   env: E2EEnv,
@@ -215,7 +221,7 @@ async function isNudgedAgainAfterAnAnswerButNotAfterEsc(
   }
   await expect.poll(nudgesSent, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(2)
   await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 60_000 })
-  await questionShownTimes(2)
+  await questionShownTimes(AN_ANSWERED_QUESTION_STAYS_ON_SCREEN[backend] ? 2 : 1)
 
   await typeInto(page, tabId, '\x1b')
   await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })

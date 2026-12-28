@@ -1254,11 +1254,11 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     page: Page,
     wsName: string
   ): Promise<{ tabId: string; sessionId: string; cwd: string }> {
-    const tabId = (await cronRows(page, wsName).getAttribute('data-tab-id'))!
-    let found = { tabId, sessionId: '', cwd: '' }
+    let found = { tabId: '', sessionId: '', cwd: '' }
     await expect
       .poll(
         async () => {
+          const tabId = (await cronRows(page, wsName).getAttribute('data-tab-id')) ?? ''
           const s = (await page.evaluate(() => window.api.sessions.list())).find(
             (x) => x.tabId === tabId
           )

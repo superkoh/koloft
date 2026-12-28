@@ -198,7 +198,7 @@ const textFilesOfTabOn = (lab: SshLab, user: string, tabId: string): string[] =>
     .filter((name) => name.startsWith(`${tabId}.`) && /\.(json|md)$/.test(name))
     .sort()
 
-const ONLY_ITS_SETTINGS = (tabId: string): string[] => [`${tabId}.json`]
+const ONLY_ITS_SETTINGS = (tabId: string): string[] => [`${tabId}.interrupt.json`, `${tabId}.json`]
 
 const OWNER_TEXT_WRITTEN = 'Answer in plain words.'
 
