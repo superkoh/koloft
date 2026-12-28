@@ -51,7 +51,6 @@ function makeAccount(overrides: Partial<ConnectorAccountMeta> = {}): ConnectorAc
     connectorId: 'mail-svc',
     identityKey: 'alice@example.com',
     label: 'alice@example.com',
-    isDefault: true,
     status: 'ok',
     offline: false,
     authEpoch: 1,
@@ -474,7 +473,7 @@ describe('WriteAsks state machine', () => {
         label: 'alice@example.com',
         status: 'ok'
       })
-      accounts.setBinding('/tmp/ws-a', 'mail-svc', added.id)
+      accounts.setAccountsIn('/tmp/ws-a', 'mail-svc', [added.id])
 
       const { asks, views } = setupAsks()
       const router = new ConnectorCommandRouter({

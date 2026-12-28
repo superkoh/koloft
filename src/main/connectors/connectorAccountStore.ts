@@ -2,6 +2,7 @@ import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import type {
+  AccountIdsByConnector,
   ConnectorAccountMeta,
   ConnectorAccountStatus,
   ConnectorStoreFile
@@ -69,7 +70,6 @@ function cleanAccount(raw: unknown): ConnectorAccountMeta | null {
     connectorId: r.connectorId,
     identityKey: r.identityKey,
     label: r.label,
-    isDefault: r.isDefault === true,
     status: isStatus(r.status) ? r.status : 'unverified',
     offline: false,
     authEpoch:
@@ -85,7 +85,6 @@ function repairAccounts(raw: unknown): ConnectorAccountMeta[] {
   if (!Array.isArray(raw)) return []
   const seenIds = new Set<string>()
   const seenIdentities = new Set<string>()
-  const hasDefault = new Set<string>()
   const out: ConnectorAccountMeta[] = []
   for (const item of raw) {
     const acct = cleanAccount(item)
@@ -94,10 +93,6 @@ function repairAccounts(raw: unknown): ConnectorAccountMeta[] {
     if (seenIds.has(acct.id) || seenIdentities.has(identityTuple)) continue
     seenIds.add(acct.id)
     seenIdentities.add(identityTuple)
-    if (acct.isDefault) {
-      if (hasDefault.has(acct.connectorId)) acct.isDefault = false
-      else hasDefault.add(acct.connectorId)
-    }
     out.push(acct)
   }
   return out
@@ -106,7 +101,7 @@ function repairAccounts(raw: unknown): ConnectorAccountMeta[] {
 function cleanBindings(
   raw: unknown,
   accounts: readonly ConnectorAccountMeta[]
-): Record<string, Record<string, string>> {
+): Record<string, AccountIdsByConnector> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
   const validByConnector = new Map<string, Set<string>>()
   for (const acct of accounts) {
@@ -117,21 +112,18 @@ function cleanBindings(
     }
     ids.add(acct.id)
   }
-  const out: Record<string, Record<string, string>> = {}
+  const out: Record<string, AccountIdsByConnector> = {}
   for (const [wsKey, perConnector] of Object.entries(raw as Record<string, unknown>)) {
     if (!wsKey || !perConnector || typeof perConnector !== 'object' || Array.isArray(perConnector))
       continue
-    const cleanPer: Record<string, string> = {}
-    for (const [connectorId, accountId] of Object.entries(
-      perConnector as Record<string, unknown>
-    )) {
-      if (
-        connectorId &&
-        typeof accountId === 'string' &&
-        validByConnector.get(connectorId)?.has(accountId)
-      ) {
-        cleanPer[connectorId] = accountId
-      }
+    const cleanPer: AccountIdsByConnector = {}
+    for (const [connectorId, saved] of Object.entries(perConnector as Record<string, unknown>)) {
+      const valid = validByConnector.get(connectorId)
+      const oneOrMore: unknown[] = Array.isArray(saved) ? saved : [saved]
+      const ids = [...new Set(oneOrMore)].filter(
+        (id): id is string => typeof id === 'string' && !!valid?.has(id)
+      )
+      if (ids.length > 0) cleanPer[connectorId] = ids
     }
     if (Object.keys(cleanPer).length > 0) out[wsKey] = cleanPer
   }
@@ -143,7 +135,6 @@ export interface AddConnectorAccountInput {
   connectorId: string
   identityKey: string
   label: string
-  isDefault?: boolean
   status?: ConnectorAccountStatus
 }
 
@@ -244,18 +235,12 @@ export class ConnectorAccountStore {
         `Connector "${input.connectorId}" already has an account for identity "${input.identityKey}".`
       )
     }
-    const existingForConnector = data.accounts.filter((a) => a.connectorId === input.connectorId)
-    const shouldBeDefault = input.isDefault ?? existingForConnector.length === 0
-    if (shouldBeDefault) {
-      for (const acct of existingForConnector) acct.isDefault = false
-    }
     const ts = this.now()
     const created: ConnectorAccountMeta = {
       id,
       connectorId: input.connectorId,
       identityKey: input.identityKey,
       label: input.label,
-      isDefault: shouldBeDefault,
       status: input.status ?? 'ok',
       offline: false,
       authEpoch: 1,
@@ -265,23 +250,6 @@ export class ConnectorAccountStore {
     data.accounts.push(created)
     this.persist()
     return this.withRuntimeOffline(created)
-  }
-
-  setDefaultAccount(connectorId: string, accountId: string): boolean {
-    const data = this.ensureLoaded()
-    const target = data.accounts.find((a) => a.connectorId === connectorId && a.id === accountId)
-    if (!target) return false
-    const ts = this.now()
-    for (const acct of data.accounts) {
-      if (acct.connectorId !== connectorId) continue
-      const nextDefault = acct.id === accountId
-      if (acct.isDefault !== nextDefault) {
-        acct.isDefault = nextDefault
-        acct.updatedAt = ts
-      }
-    }
-    this.persist()
-    return true
   }
 
   updateAccount(
@@ -341,73 +309,51 @@ export class ConnectorAccountStore {
     if (index < 0) return { removed: undefined, clearedWorkspaces: [] }
     const [removed] = data.accounts.splice(index, 1)
     this.offlineIds.delete(accountId)
-    if (removed.isDefault) {
-      const sameConnector = data.accounts.filter((a) => a.connectorId === removed.connectorId)
-      if (sameConnector.length > 0) {
-        const oldest = sameConnector.reduce((best, cur) =>
-          cur.createdAt < best.createdAt ? cur : best
-        )
-        oldest.isDefault = true
-        oldest.updatedAt = this.now()
-      }
-    }
     const clearedWorkspaces: string[] = []
     for (const [wsKey, perConnector] of Object.entries(data.bindings)) {
-      let wsChanged = false
-      for (const [connectorId, boundId] of Object.entries(perConnector)) {
-        if (boundId === accountId) {
-          delete perConnector[connectorId]
-          wsChanged = true
-        }
-      }
-      if (wsChanged) {
-        clearedWorkspaces.push(wsKey)
-        if (Object.keys(perConnector).length === 0) delete data.bindings[wsKey]
-      }
+      const ids = perConnector[removed.connectorId]
+      if (!ids?.includes(accountId)) continue
+      clearedWorkspaces.push(wsKey)
+      this.writeAccountsIn(
+        wsKey,
+        removed.connectorId,
+        ids.filter((id) => id !== accountId)
+      )
     }
     this.persist()
     return { removed: { ...removed, offline: false }, clearedWorkspaces }
   }
 
-  getBinding(workspace: string, connectorId: string): string | undefined {
-    const wsKey = this.normalizeWs(workspace)
-    return this.ensureLoaded().bindings[wsKey]?.[connectorId]
+  accountsIn(workspace: string, connectorId: string): string[] {
+    return this.getBindingsForWorkspace(workspace)[connectorId] ?? []
   }
 
-  getBindingsForWorkspace(workspace: string): Record<string, string> {
-    const wsKey = this.normalizeWs(workspace)
-    return { ...(this.ensureLoaded().bindings[wsKey] ?? {}) }
+  getBindingsForWorkspace(workspace: string): AccountIdsByConnector {
+    return structuredClone(this.ensureLoaded().bindings[this.normalizeWs(workspace)] ?? {})
   }
 
-  allBindings(): Record<string, Record<string, string>> {
-    const bindings = this.ensureLoaded().bindings
-    const copy: Record<string, Record<string, string>> = {}
-    for (const [wsKey, perConnector] of Object.entries(bindings)) {
-      copy[wsKey] = { ...perConnector }
+  allBindings(): Record<string, AccountIdsByConnector> {
+    return structuredClone(this.ensureLoaded().bindings)
+  }
+
+  setAccountsIn(workspace: string, connectorId: string, accountIds: readonly string[]): void {
+    const { accounts } = this.ensureLoaded()
+    const ids = [...new Set(accountIds)]
+    for (const id of ids) {
+      if (!accounts.some((a) => a.id === id && a.connectorId === connectorId)) {
+        throw new Error(`Account "${id}" not found for connector "${connectorId}".`)
+      }
     }
-    return copy
-  }
-
-  setBinding(workspace: string, connectorId: string, accountId: string): void {
-    const data = this.ensureLoaded()
-    const account = data.accounts.find((a) => a.id === accountId && a.connectorId === connectorId)
-    if (!account) {
-      throw new Error(`Account "${accountId}" not found for connector "${connectorId}".`)
-    }
-    const wsKey = this.normalizeWs(workspace)
-    data.bindings[wsKey] = { ...(data.bindings[wsKey] ?? {}), [connectorId]: accountId }
+    this.writeAccountsIn(this.normalizeWs(workspace), connectorId, ids)
     this.persist()
   }
 
-  clearBinding(workspace: string, connectorId: string): boolean {
-    const data = this.ensureLoaded()
-    const wsKey = this.normalizeWs(workspace)
-    const per = data.bindings[wsKey]
-    if (!per || !(connectorId in per)) return false
-    delete per[connectorId]
-    if (Object.keys(per).length === 0) delete data.bindings[wsKey]
-    this.persist()
-    return true
+  private writeAccountsIn(wsKey: string, connectorId: string, ids: string[]): void {
+    const { bindings } = this.ensureLoaded()
+    const per = { ...bindings[wsKey], [connectorId]: ids }
+    if (ids.length === 0) delete per[connectorId]
+    if (Object.keys(per).length === 0) delete bindings[wsKey]
+    else bindings[wsKey] = per
   }
 
   removeWorkspaceBindings(workspace: string): boolean {
@@ -423,7 +369,7 @@ export class ConnectorAccountStore {
     const data = this.ensureLoaded()
     const used: string[] = []
     for (const [wsKey, perConnector] of Object.entries(data.bindings)) {
-      if (Object.values(perConnector).includes(accountId)) used.push(wsKey)
+      if (Object.values(perConnector).some((ids) => ids.includes(accountId))) used.push(wsKey)
     }
     return used
   }

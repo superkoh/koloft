@@ -26,7 +26,7 @@ import {
   remoteKey
 } from './helpers/remote'
 import { koloftInSession } from './helpers/remoteTab'
-import type { ConnectorStoreFile } from '../../src/core/connector'
+import { noWorkspaceAccountMessage, type ConnectorStoreFile } from '../../src/core/connector'
 import { TEST_CONNECTOR_ID } from '../../src/main/connectors/testConnector'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 
@@ -49,8 +49,12 @@ function readConnectorStore(env: E2EEnv): ConnectorStoreFile {
   ) as ConnectorStoreFile
 }
 
-function seedTestConnector(env: E2EEnv, healthFile: string): void {
-  const store: ConnectorStoreFile = {
+function seedTestConnectorAsAnOlderKoloftSavedIt(
+  env: E2EEnv,
+  healthFile: string,
+  oneAccountOf: Record<string, string>
+): void {
+  const store = {
     version: 1,
     accounts: [
       {
@@ -78,7 +82,12 @@ function seedTestConnector(env: E2EEnv, healthFile: string): void {
         updatedAt: 2
       }
     ],
-    bindings: {}
+    bindings: Object.fromEntries(
+      Object.entries(oneAccountOf).map(([workspace, accountId]) => [
+        workspace,
+        { [TEST_CONNECTOR_ID]: accountId }
+      ])
+    )
   }
   fs.mkdirSync(env.userData, { recursive: true })
   fs.writeFileSync(path.join(env.userData, 'connectors.json'), JSON.stringify(store, null, 2))
@@ -87,6 +96,24 @@ function seedTestConnector(env: E2EEnv, healthFile: string): void {
   env.launchEnv.KOLOFT_CONNECTOR_FIRST_CHECK_MS = '150'
   env.launchEnv.KOLOFT_CONNECTOR_CHECK_GAP_MS = '0'
 }
+
+async function openWorkspaceConnectors(page: Page, wsName: string): Promise<Locator> {
+  await openMenu(page, page.locator('.ws-head', { hasText: wsName }))
+  await page.locator('.menu .mi', { hasText: 'Connectors…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Workspace connectors' })
+  await expect(dialog).toBeVisible()
+  return dialog
+}
+
+async function closeWorkspaceConnectors(dialog: Locator): Promise<void> {
+  await dialog.getByRole('button', { name: 'Done', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+}
+
+const litIn = (dialog: Locator): Locator => dialog.getByRole('button', { pressed: true })
+
+const saidIn = async (page: Page, tab: string): Promise<string> =>
+  (await terminalText(page, tab)).replace(/\s+/g, '')
 
 test.describe('Settings ▸ Connectors, Git platform preservation, and expired-account Inbox cards', () => {
   test.afterEach(({ env }) => killFakeRemote(env))
@@ -183,12 +210,13 @@ test.describe('Settings ▸ Connectors, Git platform preservation, and expired-a
     }
   })
 
-  test('generic connector offline never posts, expired posts High card linking to Settings ▸ Connectors, reconnect withdraws and bumps authEpoch so second expiry posts again, workspace bindings update live and clear on removal, and removing an account withdraws its card', async ({
+  test('generic connector offline never posts, expired posts High card linking to Settings ▸ Connectors, reconnect withdraws and bumps authEpoch so second expiry posts again, a workspace keeps the account an older Koloft saved for it and gets a second one beside it, its session names one of the two and no longer has to once the other account is removed, which also withdraws its card, and removing the workspace clears its accounts', async ({
     env
   }) => {
     const healthFile = path.join(env.home, 'connector-health.json')
     fs.writeFileSync(healthFile, JSON.stringify({ 'acc-work': 'offline', 'acc-personal': 'ok' }))
-    seedTestConnector(env, healthFile)
+    const wsAReal = fs.realpathSync(env.workspaces.a)
+    seedTestConnectorAsAnOlderKoloftSavedIt(env, healthFile, { [wsAReal]: 'acc-work' })
     seedSettings(env, { hintsOff: true })
 
     const app = await launchApp(env)
@@ -237,24 +265,41 @@ test.describe('Settings ▸ Connectors, Git platform preservation, and expired-a
       const secondCard = inboxCard(page, 'Test Service account expired: work@acme.test')
       await expect(secondCard).toBeVisible({ timeout: STEP_TIMEOUT_MS })
 
-      await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
-      await page.locator('.menu .mi', { hasText: 'Connectors…' }).click()
-      const dialog = page.getByRole('dialog', { name: 'Workspace connectors' })
-      await expect(dialog).toBeVisible()
+      const accountsOfWsA = (): string[] | undefined =>
+        readConnectorStore(env).bindings[wsAReal]?.[TEST_CONNECTOR_ID]
+      const dialog = await openWorkspaceConnectors(page, 'ws-a')
+      await expect(litIn(dialog)).toHaveText(['work@acme.test (expired)'])
       await dialog.getByRole('button', { name: 'personal@acme.test', exact: true }).click()
+      await expect(litIn(dialog)).toHaveText(['work@acme.test (expired)', 'personal@acme.test'])
+      await expect.poll(accountsOfWsA).toEqual(['acc-work', 'acc-personal'])
+      await closeWorkspaceConnectors(dialog)
 
-      const wsAReal = fs.realpathSync(env.workspaces.a)
-      await expect
-        .poll(() => readConnectorStore(env).bindings[wsAReal]?.[TEST_CONNECTOR_ID])
-        .toBe('acc-personal')
-      await dialog.getByRole('button', { name: 'Done', exact: true }).click()
-      await expect(dialog).toHaveCount(0)
+      await startSessionIn(page, 'ws-a')
+      const tab = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
+      expect(await koloftInSession(page, tab, 'test-connector read')).toBe('1')
+      const refusal = await saidIn(page, tab)
+      expect(refusal).toContain('work@acme.test(id:acc-work,expired)')
+      expect(refusal).toContain('personal@acme.test(id:acc-personal,ok)')
+      const readsAsPersonal = async (): Promise<number> =>
+        (await saidIn(page, tab)).split('Readaspersonal@acme.test').length - 1
+      expect(await readsAsPersonal()).toBe(0)
+      expect(
+        await koloftInSession(page, tab, 'test-connector --account personal@acme.test read')
+      ).toBe('0')
+      expect(await readsAsPersonal()).toBe(1)
+
+      await openInbox(page)
+      await expect(secondCard).toBeVisible()
 
       main = await openConnectorsPane(page)
       const personalRow = main.locator('.acct-row', {
         has: page.locator('.acct-name', { hasText: /^personal@acme\.test$/ })
       })
-      await expect(personalRow.locator('.acct-note')).toContainText('Used by 1 workspace')
+      for (const row of [workRow, personalRow]) {
+        await expect(row.locator('.acct-note')).toHaveText('Used by 1 workspace')
+        await expect(row.getByText('DEFAULT', { exact: true })).toHaveCount(0)
+        await expect(row.getByRole('button', { name: 'Make default' })).toHaveCount(0)
+      }
 
       await workRow.getByRole('button', { name: 'Remove work@acme.test', exact: true }).click()
       await workRow.getByRole('button', { name: 'Remove', exact: true }).click()
@@ -262,47 +307,67 @@ test.describe('Settings ▸ Connectors, Git platform preservation, and expired-a
       await closeSettings(page)
 
       await expect(secondCard).toHaveCount(0, { timeout: STEP_TIMEOUT_MS })
+      expect(accountsOfWsA()).toEqual(['acc-personal'])
+      expect(await koloftInSession(page, tab, 'test-connector read')).toBe('0')
+      expect(await readsAsPersonal()).toBe(2)
 
       await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
       await page.locator('.menu .mi', { hasText: 'Remove workspace' }).click()
+      await page.locator('.modal').getByRole('button', { name: 'Close & remove' }).click()
       await expect.poll(() => readConnectorStore(env).bindings[wsAReal]).toBeUndefined()
     } finally {
       await quitAndClose(app)
     }
   })
 
-  test("an account other than the default picked in a remote workspace row's Connectors… is kept under that workspace's ssh:// key, and a Claude Code, Codex or Antigravity session on the machine that reads through the connector reads as that account, not the default", async ({
+  test("a second account lit in a remote workspace row's Connectors… is kept beside the first under that workspace's ssh:// key, and a Claude Code, Codex or Antigravity session on the machine that reads through the connector is told both when it names none, and reads as the one it names; None takes both away, for the open session too", async ({
     env
   }) => {
     test.setTimeout(400_000)
     const healthFile = path.join(env.home, 'connector-health.json')
     fs.writeFileSync(healthFile, JSON.stringify({ 'acc-work': 'ok', 'acc-personal': 'ok' }))
-    seedTestConnector(env, healthFile)
+    seedTestConnectorAsAnOlderKoloftSavedIt(env, healthFile, { [remoteKey(env)]: 'acc-work' })
     seedSettings(env, { hintsOff: true })
     for (const agent of OTHER_AGENTS_ON_THE_MACHINE) agent.install(env)
 
     const { app, page } = await launchWithRemote(env)
     try {
       await addRemoteWorkspace(page, env)
-      await openMenu(page, page.locator('.ws-head', { hasText: REMOTE_WS_NAME }))
-      await page.locator('.menu .mi', { hasText: 'Connectors…' }).click()
-      const dialog = page.getByRole('dialog', { name: 'Workspace connectors' })
-      await expect(dialog).toBeVisible()
+      const accountsOnTheMachine = (): string[] | undefined =>
+        readConnectorStore(env).bindings[remoteKey(env)]?.[TEST_CONNECTOR_ID]
+      let dialog = await openWorkspaceConnectors(page, REMOTE_WS_NAME)
+      await expect(litIn(dialog)).toHaveText(['work@acme.test'])
       await dialog.getByRole('button', { name: 'personal@acme.test', exact: true }).click()
-      await expect
-        .poll(() => readConnectorStore(env).bindings[remoteKey(env)]?.[TEST_CONNECTOR_ID])
-        .toBe('acc-personal')
-      await dialog.getByRole('button', { name: 'Done', exact: true }).click()
-      await expect(dialog).toHaveCount(0)
+      await expect(litIn(dialog)).toHaveText(['work@acme.test', 'personal@acme.test'])
+      await expect.poll(accountsOnTheMachine).toEqual(['acc-work', 'acc-personal'])
+      await closeWorkspaceConnectors(dialog)
 
+      let tab = ''
       for (const backend of SESSION_BACKENDS) {
-        const tab = await startIn(page, REMOTE_WS_NAME, backend)
+        tab = await startIn(page, REMOTE_WS_NAME, backend)
         await expect(
           wsRows(page, REMOTE_WS_NAME).and(page.locator(`[data-tab-id="${tab}"]`))
         ).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
-        expect(await koloftInSession(page, tab, 'test-connector read'), backend).toBe('0')
-        expect(await terminalText(page, tab), backend).toContain('Read as personal@acme.test')
+        expect(await koloftInSession(page, tab, 'test-connector read'), backend).toBe('1')
+        const refusal = await saidIn(page, tab)
+        expect(refusal, backend).toContain('work@acme.test(id:acc-work,ok)')
+        expect(refusal, backend).toContain('personal@acme.test(id:acc-personal,ok)')
+        for (const label of ['work@acme.test', 'personal@acme.test']) {
+          const readsAsIt = `test-connector --account ${label} read`
+          expect(await koloftInSession(page, tab, readsAsIt), backend).toBe('0')
+          expect(await terminalText(page, tab), backend).toContain(`Read as ${label}`)
+        }
       }
+
+      dialog = await openWorkspaceConnectors(page, REMOTE_WS_NAME)
+      await dialog.getByRole('button', { name: 'None', exact: true }).click()
+      await expect(litIn(dialog)).toHaveText(['None'])
+      await expect.poll(accountsOnTheMachine).toBeUndefined()
+      await closeWorkspaceConnectors(dialog)
+      expect(await koloftInSession(page, tab, 'test-connector read')).toBe('1')
+      expect(await saidIn(page, tab)).toContain(
+        noWorkspaceAccountMessage('Test Service').replace(/\s+/g, '')
+      )
     } finally {
       await quitAndClose(app)
     }

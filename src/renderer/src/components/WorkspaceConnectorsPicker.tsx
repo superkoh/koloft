@@ -7,7 +7,11 @@ import {
   useState,
   type JSX
 } from 'react'
-import type { ConnectorServiceView, ConnectorsSnapshot } from '@core/connector'
+import type {
+  AccountIdsByConnector,
+  ConnectorServiceView,
+  ConnectorsSnapshot
+} from '@core/connector'
 import { basename } from '@shared/preview'
 import { IconClose } from '../icons'
 import { useStore } from '../store'
@@ -48,7 +52,7 @@ export function WorkspaceConnectorsRows({
   showEmpty?: boolean
 }): JSX.Element | null {
   const [services, setServices] = useState<ConnectorServiceView[]>([])
-  const [bindings, setBindings] = useState<Record<string, string>>({})
+  const [bindings, setBindings] = useState<AccountIdsByConnector>({})
   const [loaded, setLoaded] = useState(false)
   const reqSeq = useRef(0)
 
@@ -92,14 +96,17 @@ export function WorkspaceConnectorsRows({
     ) : null
   }
 
-  const pick = (connectorId: string, accountId: string | null): void => {
+  const lightNone = (connectorId: string): void => {
+    setBindings((cur) => ({ ...cur, [connectorId]: [] }))
+    void window.api.connectors.assignNoAccount(wsPath, connectorId).catch(refreshBindings)
+  }
+
+  const light = (connectorId: string, accountId: string, on: boolean): void => {
     setBindings((cur) => {
-      const next = { ...cur }
-      if (accountId === null) delete next[connectorId]
-      else next[connectorId] = accountId
-      return next
+      const others = (cur[connectorId] ?? []).filter((id) => id !== accountId)
+      return { ...cur, [connectorId]: on ? [...others, accountId] : others }
     })
-    void window.api.connectors.setBinding(wsPath, connectorId, accountId).then(
+    void window.api.connectors.assignAccount(wsPath, connectorId, accountId, on).then(
       (ok) => {
         if (!ok) refreshBindings()
       },
@@ -110,7 +117,7 @@ export function WorkspaceConnectorsRows({
   return (
     <>
       {services.map((service) => {
-        const picked = bindings[service.id] ?? null
+        const lit = bindings[service.id] ?? []
         return (
           <Fragment key={service.id}>
             <span className="flabel">{service.name}</span>
@@ -118,24 +125,27 @@ export function WorkspaceConnectorsRows({
               <div className="chips" role="group" aria-label={`${service.name} account`}>
                 <button
                   type="button"
-                  className={'chip' + (picked === null ? ' on' : '')}
-                  aria-pressed={picked === null}
-                  onClick={() => pick(service.id, null)}
+                  className={'chip' + (lit.length === 0 ? ' on' : '')}
+                  aria-pressed={lit.length === 0}
+                  onClick={() => lightNone(service.id)}
                 >
                   None
                 </button>
-                {service.accounts.map((account) => (
-                  <button
-                    key={account.id}
-                    type="button"
-                    className={'chip' + (picked === account.id ? ' on' : '')}
-                    aria-pressed={picked === account.id}
-                    onClick={() => pick(service.id, account.id)}
-                  >
-                    {account.label}
-                    {account.status === 'expired' ? ' (expired)' : ''}
-                  </button>
-                ))}
+                {service.accounts.map((account) => {
+                  const on = lit.includes(account.id)
+                  return (
+                    <button
+                      key={account.id}
+                      type="button"
+                      className={'chip' + (on ? ' on' : '')}
+                      aria-pressed={on}
+                      onClick={() => light(service.id, account.id, !on)}
+                    >
+                      {account.label}
+                      {account.status === 'expired' ? ' (expired)' : ''}
+                    </button>
+                  )
+                })}
               </div>
               <p className="field-hint">
                 Applies immediately to open sessions and worktrees of this workspace.

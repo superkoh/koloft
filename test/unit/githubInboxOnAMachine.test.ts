@@ -51,12 +51,12 @@ it('a workspace on another machine can use the account only once that machine is
       `sam-work is not signed in on ${MACHINE}`
     )
     expect(await accounts.useIn(workspace, SAMS_ACCOUNT)).toBe(false)
-    expect(accounts.usedIn(workspace)).toBeUndefined()
+    expect(accounts.usedIn(workspace)).toEqual([])
 
     expect(await signIn(MACHINE)).toEqual({ saved: true })
     expect(await accounts.whyNotIn(workspace, SAMS_ACCOUNT)).toBeUndefined()
     expect(await accounts.useIn(workspace, SAMS_ACCOUNT)).toBe(true)
-    expect(accounts.usedIn(workspace)).toBe(SAMS_ACCOUNT)
+    expect(accounts.usedIn(workspace)).toEqual([SAMS_ACCOUNT])
 
     expect(await accounts.whyNotIn(noRepository, SAMS_ACCOUNT)).toBe(
       'Koloft found no git repository there'

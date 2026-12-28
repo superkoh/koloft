@@ -133,6 +133,7 @@ import {
   CONNECTOR_PASTE_ASK_WAIT_MS,
   CONNECTOR_SETUP_VERB,
   CONNECTOR_WRITE_ASK_WAIT_MS,
+  connectorsOf,
   type ConnectorSetupMode
 } from '@core/connector'
 import { releaseLock, takeLock } from '@core/instanceLock'
@@ -157,8 +158,6 @@ import {
   ConnectorRegistry,
   ConnectorSecretStore,
   ConnectorSetupHost,
-  TEST_CONNECTOR_ID,
-  TEST_CONNECTOR_VERB,
   WriteAsks,
   createTestConnectorDefinition,
   runtimePluginsWithTestConnector,
@@ -3829,17 +3828,18 @@ app.whenReady().then(() => {
     workspaceOfTab: pinnedWorkspaceOfTab,
     confirmExternalWrite: writeAsksNow.confirm
   })
-  if (testConnectorEnabled()) {
-    connectorRegistry.register(
-      createTestConnectorDefinition(
-        process.env.KOLOFT_TEST_CONNECTOR_LOG,
-        process.env.KOLOFT_TEST_CONNECTOR_HEALTH_FILE,
-        process.env.KOLOFT_TEST_CONNECTOR_FEED_FILE
-      )
-    )
-    commands.register({
-      [TEST_CONNECTOR_VERB]: connectorRouter.createVerb(TEST_CONNECTOR_ID)
-    })
+  const testConnectors = testConnectorEnabled()
+    ? [
+        createTestConnectorDefinition(
+          process.env.KOLOFT_TEST_CONNECTOR_LOG,
+          process.env.KOLOFT_TEST_CONNECTOR_HEALTH_FILE,
+          process.env.KOLOFT_TEST_CONNECTOR_FEED_FILE
+        )
+      ]
+    : []
+  for (const def of [...connectorsOf(startedPlugins), ...testConnectors]) {
+    connectorRegistry.register(def)
+    commands.register({ [def.verb]: connectorRouter.createVerb(def.id) })
   }
   connectorInbox = new ConnectorInboxBridge({
     inbox: inboxService,
@@ -3899,8 +3899,8 @@ app.whenReady().then(() => {
     isPluginOn: (id) => pluginStateOf(id).on,
     isRemoving: (accountId) => lineConnectors.isRemoving(accountId),
     checkOne: (accountId, opts) => lineChecks.checkOne(accountId, opts),
-    setBinding: (workspace, connectorId, accountId) =>
-      lineConnectors.setBinding(workspace, connectorId, accountId)
+    assignAccount: (workspace, connectorId, accountId) =>
+      lineConnectors.assignAccount(workspace, connectorId, accountId, true)
   }
   for (const def of connectorRegistry.list()) {
     const source = connectorLineSource(def, connectorLine)
@@ -6238,22 +6238,23 @@ function registerIpc(): void {
     CH.connectors.list,
     () => connectorInbox?.snapshot() ?? { services: [], bindings: {} }
   )
-  ipcMain.handle(CH.connectors.makeDefault, (_e, connectorId: unknown, accountId: unknown) =>
-    isText(connectorId) && isText(accountId)
-      ? (connectorInbox?.makeDefault(connectorId, accountId) ?? false)
-      : false
-  )
   ipcMain.handle(CH.connectors.remove, (_e, accountId: unknown) =>
     isText(accountId) && connectorInbox ? connectorInbox.removeAccount(accountId) : { ok: false }
   )
   ipcMain.handle(CH.connectors.check, () => connectorChecks?.checkAll({ force: true }))
   ipcMain.handle(
-    CH.connectors.setBinding,
-    (_e, workspace: unknown, connectorId: unknown, accountId: unknown) =>
-      isText(workspace) && isText(connectorId) && (accountId === null || isText(accountId))
-        ? (connectorInbox?.setBinding(workspace, connectorId, accountId) ?? false)
-        : false
+    CH.connectors.assignAccount,
+    (_e, workspace: unknown, connectorId: unknown, accountId: unknown, assigned: unknown) =>
+      isText(workspace) &&
+      isText(connectorId) &&
+      isText(accountId) &&
+      typeof assigned === 'boolean' &&
+      (connectorInbox?.assignAccount(workspace, connectorId, accountId, assigned) ?? false)
   )
+  ipcMain.handle(CH.connectors.assignNoAccount, (_e, workspace: unknown, connectorId: unknown) => {
+    if (isText(workspace) && isText(connectorId))
+      connectorInbox?.assignNoAccount(workspace, connectorId)
+  })
   ipcMain.handle(CH.connectors.workspaceBindings, (_e, workspace: unknown) =>
     isText(workspace) ? (connectorInbox?.workspaceBindings(workspace) ?? {}) : {}
   )

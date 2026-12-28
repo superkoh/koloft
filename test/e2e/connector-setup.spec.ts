@@ -408,7 +408,6 @@ test.describe('Connecting an outside service account through a setup tab, with t
           connectorId: TEST_CONNECTOR_ID,
           identityKey: 'work@acme.test',
           label: 'work@acme.test',
-          isDefault: true,
           status: 'ok',
           offline: false,
           authEpoch: 1,

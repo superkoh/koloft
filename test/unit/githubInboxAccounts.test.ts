@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { knowPluginStates } from '../../src/core/switches'
+import { linePlaces } from '../../src/main/inboxLine/linePlaces'
+import type { InboxCard } from '../../src/shared/inbox'
 import { account } from './helpers/githubPlugin'
 import {
   COMPANY_SERVER,
@@ -44,9 +46,40 @@ describe('which GitHub accounts feed the Inbox', () => {
       known: [SAMS_ACCOUNT, here, there],
       picked: { '/work': here, [onTheMachine]: there }
     }).source
-    const nameOfTheOneUsedIn = (workspace: string) => accounts.labelOf(accounts.usedIn(workspace)!)
-    expect(nameOfTheOneUsedIn('/work')).toBe('sam-lab (gitlab.com)')
-    expect(nameOfTheOneUsedIn(onTheMachine)).toBe('sam-there (gitlab.com)')
+    const namesOfThoseUsedIn = (workspace: string) =>
+      accounts.usedIn(workspace).map((id) => accounts.labelOf(id))
+    expect(namesOfThoseUsedIn('/work')).toEqual(['sam-lab (gitlab.com)'])
+    expect(namesOfThoseUsedIn(onTheMachine)).toEqual(['sam-there (gitlab.com)'])
+  })
+
+  it('a workspace uses one of them: the tick on a card says which one it replaces, and nothing where none is used', async () => {
+    const id = 'github.com/acme/shop#1'
+    const { source } = inboxOfGithub({
+      known: [SAMS_ACCOUNT, account(SAM_AT_HOME.login)],
+      picked: { '/home': account(SAM_AT_HOME.login) },
+      settings: { accounts: [SAMS_ACCOUNT.id] },
+      inbox: { whyItCannotUse: async () => undefined }
+    })
+    const { placesFor } = linePlaces({
+      source,
+      sidebar: () => ['/home', '/new'].map((folder) => ({ path: folder, name: folder.slice(1) })),
+      folderOnBranch: async () => undefined,
+      thingOf: () => ({
+        id,
+        source: source.id,
+        accounts: [SAMS_ACCOUNT.id],
+        at: 1,
+        othersAt: 1,
+        seenAt: 1
+      })
+    })
+    const [atHome, unused] = await placesFor({ key: id } as InboxCard)
+    expect(atHome.tick).toMatchObject({
+      label: 'Always use sam-work in home',
+      detail: expect.stringContaining('Replaces sam-home there')
+    })
+    expect(unused.tick?.label).toBe('Always use sam-work in new')
+    expect(unused.tick?.detail).not.toContain('Replaces')
   })
 
   it('each asks GitHub with its own sign-in and its own server, whichever account a workspace uses', async () => {
