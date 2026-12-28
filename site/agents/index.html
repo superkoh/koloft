@@ -297,11 +297,11 @@
             it is one question on its own and it has an option by that name. To an ask for an OK or
             a plan, a short, clear yes means yes, such as <code>yes</code>, <code>ok</code>,
             <code>sure</code>, <code>go ahead</code>, <code>approved</code>, <code>lgtm</code>,
-            <code>1</code>, <code>好的</code> or <code>没问题</code>, or two of these words
-            together, like <code>ok, go ahead</code>. Big or small letters, and a <code>.</code>, a
-            comma, a <code>~</code> or some <code>!</code> at the end, change nothing. Any other
-            words are a no too, and the session gets them as what to do instead. If Koloft could not
-            pass them on, it says
+            <code>好的</code> or <code>没问题</code>, or two of these words together, like
+            <code>ok, go ahead</code>. A lone <code>1</code> means yes too. Capitals do not matter,
+            nor does a <code>.</code>, a comma, a <code>~</code> or some <code>!</code> at the end.
+            Any other words are a no too, and the session gets them as what to do instead. If Koloft
+            could not pass them on, it says
             <code>Koloft said no for you, but did not send your words: …</code>.
             <code>koloft session answer</code> says the question is answered only once the session
             took the answer; if not, it says so, like
@@ -309,8 +309,8 @@
             has a short code, which <code>koloft session screen</code> shows below the question, and
             an answer must carry it, like
             <code>koloft session answer fix-login --ask k7qd yes</code>. With no code, or when that
-            question is gone by then, nothing is answered, and the session is shown what waits now,
-            if Koloft can read it
+            question is gone by then, nothing is answered, and the session that sent the answer is
+            shown what waits now, if Koloft can read it
           </li>
           <li>
             <code>koloft session command</code> — run one slash command (like <code>/compact</code>)

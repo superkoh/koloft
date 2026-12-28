@@ -484,10 +484,6 @@
             started.
           </li>
           <li>A command whose program Koloft cannot see gets no button.</li>
-          <li>
-            In a Claude Code tab, work that still runs keeps its mark when you type
-            <code>/clear</code> or <code>/resume</code> there, until that work ends.
-          </li>
         </ul>
         <p>
           Some background commands only wait, say for a file that may never come. When the session's
@@ -536,9 +532,9 @@
           <li>
             while it waits for your OK: what it asks, like
             <code>Wants to run: rm -rf build</code> or <code>Asks: …</code> (if Koloft cannot tell,
-            <code>Last:</code> and its last step). After Koloft restarts, the line for a Codex
-            helper's ask can start with <code>Open with /subagents:</code>. Type
-            <code>/subagents</code> in that session and open the helper to see the ask
+            <code>Last:</code> and its last step). After Koloft restarts, a Codex helper's ask can
+            start with <code>Open with /subagents:</code>. Type <code>/subagents</code> in that
+            session and open the helper to see it
           </li>
           <li>once its turn is done: the last step, with <code>Last:</code> in front</li>
           <li>
@@ -1075,7 +1071,9 @@
           The tab is the terminal the agent runs in. The session is the chat inside it. Some things
           swap the chat but keep the tab: <code>/clear</code>, a resume, or a restart
           (<kbd>⇧⌘R</kbd>). The Workbench belongs to the tab, so your open files, web pages and
-          shell stay put.
+          shell stay put. In a Claude Code tab, background work that still runs keeps its
+          <a href="#background">mark</a> over a <code>/clear</code> or <code>/resume</code> you type
+          there, until it ends.
         </p>
 
         <pre
