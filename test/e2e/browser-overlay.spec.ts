@@ -372,7 +372,7 @@ test.describe("App-level browser overlay: a page no session's Browser can show l
     }
   })
 
-  test('⌘W closes the overlay, also while the owner types in its page’s prompt box, and never closes or asks about the working session under it; with no overlay it asks about that session again', async ({
+  test('⌘W, also while the owner types in the overlay page’s prompt box, and Close Tab close the overlay and never close or ask about the working session under it; with no overlay ⌘W asks to close that session for good again', async ({
     app,
     page,
     env
@@ -393,7 +393,10 @@ test.describe("App-level browser overlay: a page no session's Browser can show l
       await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
 
       const box = page.locator(OVERLAY.modal)
-      const closeSessionQuestion = page.locator('.modal', { hasText: 'Close running session?' })
+      const closeForGoodQuestion = page.locator('.modal', { hasText: 'Close session for good?' })
+      const eitherCloseQuestion = page.locator('.modal', {
+        hasText: /Close session for good\?|Close running session\?/
+      })
       const promptShownBy = async (pageUrl: string): Promise<Page> => {
         await overlayShowing(page, env, server.url(pageUrl))
         const guest = await guestByUrl(app, pageUrl)
@@ -404,14 +407,14 @@ test.describe("App-level browser overlay: a page no session's Browser can show l
         await expect(box.locator('input')).toBeFocused({ timeout: 30_000 })
         return guest
       }
-      const closeTabTakesOnlyTheOverlay = async (): Promise<void> => {
-        await sendShortcut(app, 'shortcut:close-tab')
+      const takesOnlyTheOverlay = async (channel: string): Promise<void> => {
+        await sendShortcut(app, channel)
         await expect
           .poll(
             async () => ({
               overlays: await page.locator(OVERLAY.root).count(),
               pageBoxes: await box.count(),
-              closeSessionQuestions: await closeSessionQuestion.count()
+              closeSessionQuestions: await eitherCloseQuestion.count()
             }),
             { timeout: 15_000 }
           )
@@ -424,17 +427,17 @@ test.describe("App-level browser overlay: a page no session's Browser can show l
       await promptShownBy('/dialogs?box=left-open')
       await page.keyboard.type('half an answer')
       await expect(box.locator('input')).toHaveValue('half an answer')
-      await closeTabTakesOnlyTheOverlay()
+      await takesOnlyTheOverlay('shortcut:close-session')
 
       const guest = await promptShownBy('/dialogs?box=answered')
       await page.keyboard.type('whole answer')
       await page.keyboard.press('Enter')
       await expect(guest.locator('#result')).toHaveText('prompt:whole answer', { timeout: 20_000 })
-      await closeTabTakesOnlyTheOverlay()
+      await takesOnlyTheOverlay('shortcut:close-tab')
 
       await centerTerm(page).click()
-      await sendShortcut(app, 'shortcut:close-tab')
-      await expect(closeSessionQuestion).toBeVisible({ timeout: 15_000 })
+      await sendShortcut(app, 'shortcut:close-session')
+      await expect(closeForGoodQuestion).toBeVisible({ timeout: 15_000 })
     } finally {
       await server.close()
     }

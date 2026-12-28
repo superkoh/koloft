@@ -406,17 +406,21 @@ test.describe('browser extensions (black-box cases; BB-M12 needs the real Web St
     await page.getByRole('button', { name: /Chrome Web Store/ }).click()
     await expect(page.locator(EXT.store)).toBeVisible({ timeout: 20_000 })
 
-    await sendShortcut(app, 'shortcut:close-tab')
+    const closeSessionQuestion = page.locator('.modal', {
+      hasText: /Close session for good\?|Close running session\?/
+    })
+    await sendShortcut(app, 'shortcut:close-session')
     await expect
       .poll(
         async () => ({
           storePages: await page.locator(EXT.store).count(),
           settings: await page.locator('.settings-modal').count(),
+          closeSessionQuestions: await closeSessionQuestion.count(),
           sessionTerminals: await centerTerm(page).count()
         }),
         { timeout: 15_000 }
       )
-      .toEqual({ storePages: 0, settings: 1, sessionTerminals: 1 })
+      .toEqual({ storePages: 0, settings: 1, closeSessionQuestions: 0, sessionTerminals: 1 })
     await closeSettings(page)
     await expect(wsRows(page, 'ws-a')).toHaveClass(/\bactive\b/)
     expect(processAlive(session.pid)).toBe(true)
