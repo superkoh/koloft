@@ -111,6 +111,7 @@ import {
   SENT_TO_A_SESSION_EVENT,
   TURN_STOPPED_EVENT,
   START_IN_STATUS_LOG,
+  TMUX_NAME_AFTER_THE_START,
   TO_SESSION_FIELD
 } from './claudeHooks'
 import { SHELL_WROTE_EVENT } from '@agents/kit/main/hookScriptParts'
@@ -298,6 +299,7 @@ const A_STARTING_SESSION = 'a starting Claude Code session'
 
 type StatusLine = HookReport & {
   at?: number
+  [TMUX_NAME_AFTER_THE_START]?: string
   tabId?: string
   transcriptPath?: string
   cwd?: string
@@ -1606,7 +1608,13 @@ export class ClaudeBackend implements SessionBackend {
     fromBeforeThisRun: ReadonlySet<StatusLine>
   ): void {
     const lastStart = lines.findLast(startsAConversation)
-    for (const line of lines) this.handleStatusLine(line, line === lastStart ? 'all' : 'itsState')
+    const lastStartAt = lastStart ? lines.indexOf(lastStart) : -1
+    for (const [i, line] of lines.entries()) {
+      const ofAConversationItLeft =
+        i < lastStartAt && !ownsHookReport(line, this.sessionIdOf(tabId))
+      if (!ofAConversationItLeft)
+        this.handleStatusLine(line, line === lastStart ? 'all' : 'itsState')
+    }
     if (lastStart) this.d.tracker.itsStartIsFromBeforeThisRun(tabId)
     const sessionId = this.sessionIdOf(tabId)
     if (sessionId) void this.neverRead.tell(sessionId)
@@ -1647,9 +1655,10 @@ export class ClaudeBackend implements SessionBackend {
     if (openTurnFrom < 0) rememberTheTasksLeft()
     else if (!stoppedSince) readTheOpenTurnAgain()
     else
-      void this.d.tracker
-        .anotherTurnIsOnDiskAfter(tabId, stoppedSince.promptId)
-        .then((began) => (began ? readTheOpenTurnAgain() : rememberTheTasksLeft()))
+      void this.d.tracker.anotherTurnIsOnDiskAfter(tabId, stoppedSince.promptId).then((began) => {
+        if (began) readTheOpenTurnAgain()
+        else if (began === false) rememberTheTasksLeft()
+      })
   }
 
   private liveTabFor(report: { tabId?: string; tmux?: string }): string | undefined {
@@ -1662,9 +1671,12 @@ export class ClaudeBackend implements SessionBackend {
   private liveTabOfTheClaudeWriting(full: string): string | undefined {
     const last = this.lastLineOfStatusLogs.get(full)
     if (!last) return undefined
-    const { tabId, tmux, sessionId } = last
+    const { tabId, tmux, sessionId, [TMUX_NAME_AFTER_THE_START]: nameNow } = last
     if (last.event !== 'start' || !tmux || !sessionId) return this.liveTabFor(last)
-    const tabUnderItsNewName = this.liveTabFor({ tabId, tmux: tmuxSessionName(sessionId) })
+    const tabUnderItsNewName = this.liveTabFor({
+      tabId,
+      tmux: nameNow || tmuxSessionName(sessionId)
+    })
     const itsTabMayStillHaveTheOldName =
       !last.fromBeforeThisRun && !this.statusLogCaughtUpFor.has(full)
     return tabUnderItsNewName ?? (itsTabMayStillHaveTheOldName ? this.liveTabFor(last) : undefined)

@@ -337,16 +337,22 @@ esac
       fire('tabN1', 'start', { session_id: 'sess-new' }, { ...inTmuxOnTheMachine, HOME: home })
       expect(fs.readFileSync(seen, 'utf8')).toBe('k-sess-new')
       expect(fs.readFileSync(nameFile('tabN1'), 'utf8')).toBe('k-sess-new')
+      expect(readStatusLog('tabN1')).toMatchObject([
+        { event: 'start', tmux: 'k-sess-old', tmuxNow: 'k-sess-new' }
+      ])
     })
 
-    it("Claude Code's hook leaves the name file as it found it when the rename fails, so a reconnect attaches to the session under the name it still has", () => {
-      tmuxStub(1)
+    it("Claude Code's hook leaves the name file as it found it when the rename fails, so a reconnect attaches to the session under the name it still has, and reports that name as the one it has now", () => {
+      const keptItsName = [{ event: 'start', tmux: 'k-sess-before', tmuxNow: 'k-sess-before' }]
+      tmuxStub(1, 'k-sess-before')
       fs.writeFileSync(nameFile('tabN2'), 'k-sess-before')
       fire('tabN2', 'start', { session_id: 'sess-new' }, { ...inTmuxOnTheMachine, HOME: home })
       expect(fs.readFileSync(nameFile('tabN2'), 'utf8')).toBe('k-sess-before')
+      expect(readStatusLog('tabN2')).toMatchObject(keptItsName)
 
       fire('tabN4', 'start', { session_id: 'sess-new' }, { ...inTmuxOnTheMachine, HOME: home })
       expect(fs.existsSync(nameFile('tabN4'))).toBe(false)
+      expect(readStatusLog('tabN4')).toMatchObject(keptItsName)
     })
 
     const CONVERSATION = '3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d'

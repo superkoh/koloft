@@ -19,6 +19,8 @@ import { markAttached } from '../../src/main/tabIds'
 import {
   type SessionTracker,
   BUILD_THEN_EXEC_TO_A_FILE,
+  MACHINE_ANSWER_TRUSTED_MS,
+  PROCS_SCAN_MS,
   SCAN_MS,
   SECOND_SID,
   SERVER_QUIET_MS,
@@ -69,7 +71,12 @@ const THE_COMMAND = {
 const A_WAKEUP = { id: 'c1', schedule: '*/5 * * * *', prompt: 'check the build', recurring: true }
 const ITS_MARK = { id: 'cron-c1', state: 'waiting' }
 
-async function aTurnThatLeftACommand(where: Where, tab: string, shells: Shells) {
+async function aTurnThatLeftACommand(
+  where: Where,
+  tab: string,
+  shells: Shells,
+  { hookTellsTheNameAfterTheRename = true } = {}
+) {
   const { ClaudeBackend } = await import('../../src/agents/claude/main/backend')
   const { WorkAtRest } = await import('../../src/agents/claude/main/workAtRest')
   const here = where === 'this Mac'
@@ -80,7 +87,8 @@ async function aTurnThatLeftACommand(where: Where, tab: string, shells: Shells) 
   let conversation = SID
   let tmuxNamedAfter = SID
   let bytesWhenKoloftLeft = new Map<string, number>()
-  let anotherTab: string | undefined
+  let anotherTab: { id: string; sid: string } | undefined
+  let answersLeft = Infinity
   let facts: unknown
   let koloftDies = (): void => {}
   let runsBefore = 0
@@ -99,7 +107,7 @@ async function aTurnThatLeftACommand(where: Where, tab: string, shells: Shells) 
     ])
   const transcriptOf = (sid: string): string =>
     path.join(projectsRoot, encodeCwd(cwd), `${sid}.jsonl`)
-  const itsStart = (source: string, sid: string): object => ({
+  const itsStart = (source: string, sid: string, tmuxNow = `k-${sid}`): object => ({
     transcriptPath: here
       ? transcriptOf(sid)
       : `/home/u/.claude/projects/${encodeCwd(cwd)}/${sid}.jsonl`,
@@ -107,14 +115,16 @@ async function aTurnThatLeftACommand(where: Where, tab: string, shells: Shells) 
     reason: '',
     source,
     account: '',
-    inStatusLog: true
+    inStatusLog: true,
+    ...(hookTellsTheNameAfterTheRename && { tmuxNow: here ? '' : tmuxNow })
   })
-  const opens = (source: string, sid: string): void => {
+  const opens = (source: string, sid: string, tmuxTakesItsName = true): void => {
+    const tmuxNamedNext = tmuxTakesItsName ? sid : tmuxNamedAfter
     conversation = sid
     const transcript = transcriptOf(sid)
     if (!fs.existsSync(transcript)) writeJsonl(cwd, sid, initialLines(cwd))
-    reports('start', itsStart(source, sid))
-    tmuxNamedAfter = sid
+    reports('start', itsStart(source, sid, `k-${tmuxNamedNext}`))
+    tmuxNamedAfter = tmuxNamedNext
   }
 
   const koloftStarts = async (reachesTheMachine = true): Promise<SessionTracker> => {
@@ -171,16 +181,18 @@ async function aTurnThatLeftACommand(where: Where, tab: string, shells: Shells) 
           logBytesWhenKoloftLeft: bytesWhenKoloftLeft.get(logOf(tab))!
         })
     } else {
-      const attaches = (id: string, sid: string): void => {
-        tracker.track(id, cwd, { host: 'devbox', projectsRoot, tmuxName: `k-${sid}` })
+      const attaches = (id: string, sid: string, named = sid): void => {
+        tracker.track(id, cwd, { host: 'devbox', projectsRoot, tmuxName: `k-${named}` })
         if (!restarted) return
         markAttached(id, true)
         tracker.bindSession(id, '', sid, cwd)
       }
-      if (anotherTab) attaches(shownAs(anotherTab), SID)
-      attaches(shown, conversation)
+      if (anotherTab) attaches(shownAs(anotherTab.id), anotherTab.sid)
+      attaches(shown, conversation, tmuxNamedAfter)
       if (reachesTheMachine) {
-        machineIsAskedNoMore = heartbeats(tracker, () => machineSaid(shells))
+        machineIsAskedNoMore = heartbeats(tracker, () =>
+          answersLeft-- > 0 ? machineSaid(shells) : null
+        )
         backend.watchRemoteHookMirrors()
       }
     }
@@ -216,19 +228,30 @@ async function aTurnThatLeftACommand(where: Where, tab: string, shells: Shells) 
     cwd,
     first,
     transcriptOf,
-    anotherTabOnTheMachineResumes: async (): Promise<void> => {
-      anotherTab = `${tab}-another`
-      first.track(anotherTab, cwd, { host: 'devbox', projectsRoot, tmuxName: `k-${SID}` })
-      appendJsonl(logOf(anotherTab), [
-        {
-          tabId: anotherTab,
-          event: 'start',
-          sessionId: SID,
-          tmux: `k-${SID}`,
-          ...itsStart('resume', SID)
-        }
-      ])
-      await waitFor(first, (s) => s.tabId === anotherTab && s.sessionId === SID)
+    theMachineAnswers: (times: number): void => void (answersLeft = times),
+    anotherTabOnTheMachineOpens: async (
+      source: 'startup' | 'resume',
+      sid: string,
+      ...itsLinesAfterThat: object[]
+    ): Promise<void> => {
+      const id = `${tab}-another`
+      anotherTab = { id, sid }
+      if (!fs.existsSync(transcriptOf(sid))) writeJsonl(cwd, sid, initialLines(cwd))
+      first.track(id, cwd, { host: 'devbox', projectsRoot, tmuxName: `k-${sid}` })
+      appendJsonl(
+        logOf(id),
+        [{ event: 'start', ...itsStart(source, sid) }, ...itsLinesAfterThat].map((line) => ({
+          tabId: id,
+          sessionId: sid,
+          tmux: `k-${sid}`,
+          ...line
+        }))
+      )
+      await waitFor(first, (s) => s.tabId === id && s.sessionId === sid)
+    },
+    theOwnerAsksForMore: async (): Promise<void> => {
+      reports('prompt')
+      await waitFor(first, (s) => s.status === 'working')
     },
     turnEnds: (bgl: string, crons: object[] = []): void =>
       reports('stop', { at: Math.floor(Date.now() / 1000), bgl, crons }),
@@ -239,9 +262,13 @@ async function aTurnThatLeftACommand(where: Where, tab: string, shells: Shells) 
       reports('prompt')
       await waitFor(first, (s) => s.sessionId === sid)
     },
-    goesOnIn: async (source: 'startup' | 'clear' | 'resume', sid: string): Promise<void> => {
-      opens(source, sid)
-      await waitFor(first, (s) => s.sessionId === sid)
+    goesOnIn: async (
+      source: 'startup' | 'clear' | 'resume',
+      sid: string,
+      tmuxTakesItsName = true
+    ): Promise<void> => {
+      opens(source, sid, tmuxTakesItsName)
+      await waitFor(first, (s) => s.tabId === tab && s.sessionId === sid)
     },
     restarts: async (
       whileClosed = (): void => {},
@@ -426,15 +453,18 @@ describe('what Claude left in the background when Koloft itself is restarted: th
       )
   }
 
-  it('on another machine, when another tab has since resumed the conversation a tab left by a /clear, a restart shows the command that still runs on the tab whose Claude started it only, and each tab stays on its own conversation', async () => {
-    const claude = await aTurnThatLeftACommand('another machine', 'pty-two', [
-      machineShell('btoolu_r')
-    ])
+  it('on another machine, when another tab has since resumed the conversation a tab left by a /clear, a restart shows the command that still runs on the tab whose Claude started it only, and each tab stays on its own conversation, also when the hook script there is an old one that does not tell the tmux name after the rename', async () => {
+    const claude = await aTurnThatLeftACommand(
+      'another machine',
+      'pty-two',
+      [machineShell('btoolu_r')],
+      { hookTellsTheNameAfterTheRename: false }
+    )
     try {
       claude.turnEnds('btoolu_r:shell')
       await waitFor(claude.first, isWorking)
       await claude.goesOnIn('clear', SECOND_SID)
-      await claude.anotherTabOnTheMachineResumes()
+      await claude.anotherTabOnTheMachineOpens('resume', SID)
 
       const tracker = await claude.restarts()
       await waitFor(tracker, isWorking, 6000)
@@ -480,6 +510,97 @@ describe('what Claude left in the background when Koloft itself is restarted: th
           { id: THE_COMMAND.id, kind: parkedAs, state: 'waiting' }
         ])
         expect(claude.statesShown()).not.toContain('working')
+      } finally {
+        claude.ends()
+      }
+    },
+    20_000
+  )
+
+  it('on another machine, when a /resume in a tab goes to the conversation of another tab, whose tmux name it then cannot take, a restart shows on that other tab only its own work', async () => {
+    const claude = await aTurnThatLeftACommand('another machine', 'pty-name-taken', [
+      machineShell('btoolu_r')
+    ])
+    try {
+      claude.turnEnds('btoolu_r:shell')
+      await waitFor(claude.first, isWorking)
+      await claude.anotherTabOnTheMachineOpens(
+        'startup',
+        SECOND_SID,
+        { event: 'prompt' },
+        { event: 'stop', bgl: '', crons: [A_WAKEUP] }
+      )
+      await claude.goesOnIn('resume', SECOND_SID, false)
+
+      const tracker = await claude.restarts()
+      await waitFor(tracker, isWorking, 6000)
+      await sleep(THE_HOOK_LOG_IS_READ_WITHIN_MS)
+      const [theOther, theOneThatResumed] = tracker.list()
+      expect(theOther.background).toMatchObject([ITS_MARK])
+      expect(theOther.status).not.toBe('working')
+      expect(theOneThatResumed).toMatchObject({ status: 'working', background: [THE_COMMAND] })
+    } finally {
+      claude.ends()
+    }
+  }, 20_000)
+
+  it('on another machine, a tab at rest with a quiet server is still at rest with it after a restart when the machine had not answered for so long before Koloft quit that the server had left the card', async () => {
+    const claude = await aTurnThatLeftACommand('another machine', 'pty-link-down', [
+      machineShell('btoolu_r', { listening: true })
+    ])
+    try {
+      claude.turnEnds('btoolu_r:shell')
+      await waitFor(claude.first, (s) => s.status === 'waiting' && showsItsWork(s))
+      claude.theMachineAnswers(0)
+      await waitFor(claude.first, (s) => !s.background, MACHINE_ANSWER_TRUSTED_MS + SILENCE_MS * 2)
+
+      const tracker = await claude.restarts()
+      await waitFor(tracker, showsItsWork, 6000)
+      claude.theMachineAnswers(Infinity)
+      await sleep(SERVER_QUIET_MS * 2 + SCAN_MS * 2)
+      expect(itsWork(tracker)).toMatchObject([{ ...THE_COMMAND, kind: 'server', state: 'waiting' }])
+      expect(claude.statesShown()).not.toContain('working')
+    } finally {
+      claude.ends()
+    }
+  }, 20_000)
+
+  it.each([
+    { where: 'this Mac', parkedAs: 'server', restarts: 1 },
+    { where: 'this Mac', parkedAs: 'waiter', restarts: 1 },
+    { where: 'another machine', parkedAs: 'waiter', restarts: 1 },
+    { where: 'another machine', parkedAs: 'server', restarts: 1 },
+    { where: 'another machine', parkedAs: 'server', restarts: 2 }
+  ] as const)(
+    "on $where, a $parkedAs that was at rest is at rest as soon as the owner's next turn ends with it still there, when Koloft restarted $restarts time(s) within that turn",
+    async ({ where, parkedAs, restarts }) => {
+      const tab = `pty-open-turn-${where}-${parkedAs}-${restarts}`
+      const claude = await aTurnThatLeftACommand(where, tab, [
+        machineShell('btoolu_r', { listening: parkedAs === 'server' })
+      ])
+      try {
+        claude.turnEnds('btoolu_r:shell')
+        await waitFor(claude.first, showsItsWork)
+        if (parkedAs === 'waiter') runtimeOf(claude.first).toldToCheck(tab, ['btoolu_r'])
+        await waitFor(claude.first, (s) => s.status === 'waiting' && showsItsWork(s))
+        await claude.theOwnerAsksForMore()
+
+        let tracker = claude.first
+        for (let left = restarts - 1; left >= 0; left--) {
+          const answersBeforeTheTurnIsRead = left ? 1 : 0
+          tracker = await claude.restarts(() =>
+            claude.theMachineAnswers(answersBeforeTheTurnIsRead)
+          )
+          await waitFor(tracker, (s) => s.status === 'working' && !s.background, 6000)
+        }
+        claude.theMachineAnswers(1)
+        await sleep(PROCS_SCAN_MS)
+        claude.turnEnds('btoolu_r:shell')
+        const itsFirstLook = await waitFor(tracker, showsItsWork, 6000)
+        expect(itsFirstLook).toMatchObject({
+          status: 'waiting',
+          background: [{ ...THE_COMMAND, kind: parkedAs, state: 'waiting' }]
+        })
       } finally {
         claude.ends()
       }

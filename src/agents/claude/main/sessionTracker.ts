@@ -1117,9 +1117,7 @@ export class SessionTracker extends EventEmitter<{
     if (list !== undefined) {
       takeTheList()
       t.leftSinceTheLastList = []
-      t.atRestBeforeThisRun = t.atRestBeforeThisRun.filter((item) =>
-        list.some((task) => task.id === item.id)
-      )
+      this.rememberWhatItWasToldToCheckBeforeThisRun(t)
       await this.refreshProcs(t, true)
       if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     }
@@ -1220,13 +1218,16 @@ export class SessionTracker extends EventEmitter<{
   }
 
   // CC§2
-  async anotherTurnIsOnDiskAfter(tabId: string, stoppedPromptId = ''): Promise<boolean> {
+  async anotherTurnIsOnDiskAfter(
+    tabId: string,
+    stoppedPromptId = ''
+  ): Promise<boolean | undefined> {
     const t = this.tracked.get(tabId)
-    if (!t) return false
+    if (!t) return undefined
     const seq = t.statusSeq
     await this.parse(t).catch(() => {})
     const nothingNewerSaidSo = this.tracked.get(tabId) === t && t.statusSeq === seq
-    return nothingNewerSaidSo && this.readLinesOfATurnAfter(t, stoppedPromptId)
+    return nothingNewerSaidSo ? this.readLinesOfATurnAfter(t, stoppedPromptId) : undefined
   }
 
   private reopenTheTurnAStopIsComingFor(t: Tracked): void {
@@ -1794,16 +1795,22 @@ export class SessionTracker extends EventEmitter<{
   }
 
   workAtRest(): { sessionId: string; atRest: ItemAtRest[] }[] {
-    return [...this.tracked.values()].flatMap(({ info, atRestBeforeThisRun }) => {
-      if (!info.alive) return []
-      const now = (info.background ?? []).flatMap(({ id, kind }) =>
+    return [...this.tracked.values()].flatMap(({ info, procs, reportedAt }) => {
+      const judged = !!procs && reportedAt > 0 && this.runtime.turnOver(info.tabId)
+      if (!info.alive || !judged) return []
+      const atRest = (info.background ?? []).flatMap(({ id, kind }) =>
         kind === 'server' || kind === 'waiter' ? [{ id, kind }] : []
       )
-      const notJudgedYet = atRestBeforeThisRun.filter(
-        ({ id }) => !info.background?.some((item) => item.id === id)
-      )
-      return [{ sessionId: info.sessionId, atRest: [...now, ...notJudgedYet] }]
+      return [{ sessionId: info.sessionId, atRest }]
     })
+  }
+
+  private rememberWhatItWasToldToCheckBeforeThisRun(t: Tracked): void {
+    const checked = t.atRestBeforeThisRun.filter((item) => item.kind === 'waiter')
+    this.runtime.toldToCheck(
+      t.info.tabId,
+      checked.map((item) => item.id)
+    )
   }
 
   infoOf(tabId: string): SessionInfo | undefined {
@@ -1820,27 +1827,23 @@ export class SessionTracker extends EventEmitter<{
     const t = this.tracked.get(tabId)
     if (!t) return
     const seq = t.statusSeq
-    for (const conversation of leftSince) {
-      const file = this.transcriptHere(t, conversation)
-      const helpers = await listSubagentJsonls(path.join(file.replace(/\.jsonl$/, ''), 'subagents'))
-      for (const left of [file, ...helpers])
-        t.leftSinceTheLastList.push({ file: left, offset: 0, tail: [] })
-      t.sessionsThisClaudeLeft.push(conversation.sessionId)
-    }
+    const transcripts = leftSince.map((conversation) => this.transcriptHere(t, conversation))
+    const helpers = await Promise.all(
+      transcripts.map((file) =>
+        listSubagentJsonls(path.join(file.replace(/\.jsonl$/, ''), 'subagents'))
+      )
+    )
+    if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
+    for (const file of [...transcripts, ...helpers.flat()])
+      t.leftSinceTheLastList.push({ file, offset: 0, tail: [] })
+    t.sessionsThisClaudeLeft.push(...leftSince.map((conversation) => conversation.sessionId))
     try {
       await this.parse(t)
     } catch {}
     if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
-    const checked = t.atRestBeforeThisRun.filter((item) => item.kind === 'waiter')
-    this.runtime.toldToCheck(
-      tabId,
-      checked.map((item) => item.id)
-    )
+    this.rememberWhatItWasToldToCheckBeforeThisRun(t)
     t.reportedAt = Date.now()
     t.reported = list.filter((task) => !t.ledger.hasEnded(task.id, listedAtMs))
-    t.atRestBeforeThisRun = t.atRestBeforeThisRun.filter(
-      (item) => item.kind === 'server' && t.reported.some((task) => task.id === item.id)
-    )
     await this.refreshProcs(t, true)
     if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     this.applyStatus(t, 'ended', this.judgeReported(t))
