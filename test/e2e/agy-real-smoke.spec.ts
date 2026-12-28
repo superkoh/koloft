@@ -31,7 +31,8 @@ import {
   waitBooted,
   wsRows
 } from './helpers/p1'
-import { koloftInSession, rowOfTab } from './helpers/remoteTab'
+import { answerAsItsScreenSays } from './helpers/answerByCode'
+import { rowOfTab } from './helpers/remoteTab'
 import { aClaudeTabToSendFrom } from './helpers/agyUnread'
 import {
   realAgysAsksOfOneReplyAreAnsweredOneByOne,
@@ -236,14 +237,14 @@ test('real Antigravity asking to run a command, and then asking a question, show
     await expect(row.locator('.ws-tab-act')).toHaveText('Wants to run: touch plum')
     const plum = path.join(env.workspaces.a, 'plum')
     expect(fs.existsSync(plum)).toBe(false)
-    expect(await koloftInSession(page, helperTab, `session answer ${id} yes`)).toBe('0')
+    expect(await answerAsItsScreenSays(page, helperTab, id, 'yes')).toBe('0')
     await expect.poll(() => fs.existsSync(plum), { timeout: 30_000 }).toBe(true)
     await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
 
     await runIn(page, centerTerm(page), 'ask_question: Which colour?|Red|Green')
     await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 60_000 })
     await expect(row.locator('.ws-tab-act')).toHaveText('Asks: Which colour?')
-    expect(await koloftInSession(page, helperTab, `session answer ${id} Green`)).toBe('0')
+    expect(await answerAsItsScreenSays(page, helperTab, id, 'Green')).toBe('0')
     await expect.poll(() => agy.turns().at(-1)?.ran, { timeout: 60_000 }).toContain('A1: Green')
     await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
   } finally {
@@ -264,7 +265,7 @@ async function aRealAgyBesideAClaudeTab(
 }
 
 // AGY§10 AGY§16
-test('real Antigravity whose model asks for four commands in one reply is answered one by one from another session: the row names the command in the box on the screen each time, a yes runs that one alone, a yes meant for one answered in the terminal meanwhile runs nothing and says to look again, and the one told no never runs', async ({
+test('real Antigravity whose model asks for four commands in one reply is answered one by one from another session: the row names the command in the box on the screen each time, a yes runs that one alone, a yes with the code of one answered in the terminal meanwhile runs nothing and is shown the command that answers the next, and the one told no never runs', async ({
   env
 }) => {
   const agy = await realAgyIsKoloftsCopy(env, OLDER_THAN_ANY)

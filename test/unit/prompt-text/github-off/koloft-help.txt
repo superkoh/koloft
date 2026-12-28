@@ -120,7 +120,7 @@ koloft session command <id or name | me> /<command> [arguments]
     Example: koloft session command fix-login /compact keep the test plan
 
 koloft session screen <id or name | me>
-    Print what an open session's terminal shows right now: a question, a menu, a list of options, an error. Use it to see what a session is waiting on, or when the owner asks what a command showed that Koloft could only see on the screen.
+    Print what an open session's terminal shows right now: a question, a menu, a list of options, an error. When the session waits for an answer, it also prints what is asked and the command to answer it. Use it to see what a session is waiting on, or when the owner asks what a command showed that Koloft could only see on the screen.
     Example: koloft session screen "Fix docs links"
 
 koloft session keys <id or name> <key>...
@@ -129,9 +129,9 @@ koloft session keys <id or name> <key>...
     Example: koloft session keys fix-login Down Down Enter
     Example: koloft session keys fix-login 3 "use the blue one" Enter
 
-koloft session answer <id or name> <option number | yes | no | your own words>
-    Answer the question or approval a session is showing right now. A number picks that option of a question; yes or no approves or refuses. Other words are your own answer to a question that takes one; a question that does not refuses them. To an approval or a plan, other words are a no with that reason (for an approval: what to do instead; for a plan: what to change). A question of several parts takes one line per part, all in one quoted argument (in a shell: "$(printf '2\n1, 3')"), and a part that takes several options takes their numbers split by commas. Run screen before each answer: it counts only for the question you last saw there. Only answer the way the owner told you. If it is refused, do what the refusal says.
-    Example: koloft session answer "Fix docs links" 2
+koloft session answer <id or name> --ask <code> <option number | yes | no | your own words>
+    Answer the question or approval a session is showing right now. A number picks that option of a question; yes or no approves or refuses. Other words are your own answer to a question that takes one; a question that does not refuses them. To an approval or a plan, other words are a no with that reason (for an approval: what to do instead; for a plan: what to change). A question of several parts takes one line per part, all in one quoted argument (in a shell: "$(printf '2\n1, 3')"), and a part that takes several options takes their numbers split by commas. Each question has a code of its own, printed with it by screen and by read; an answer counts only for the question its code belongs to. Without that code nothing is answered, and you are shown what is asked now, with its code: read it before you answer. Only answer the way the owner told you.
+    Example: koloft session answer "Fix docs links" --ask k7qd 2
 
 koloft session resume <id or name> [-- "<message>"]
     Resume a closed session, and if you like send it a first message.

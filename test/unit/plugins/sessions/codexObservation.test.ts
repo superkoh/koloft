@@ -275,6 +275,23 @@ describe('CodexObservation: a TUI that reconnects', () => {
       expect(f.status()).toBe('waiting')
     }
   )
+
+  it('an ask of a new app-server never passes for one the old server asked, though the new one counts its asks from the same number again', () => {
+    const asks = 'item/commandExecution/requestApproval'
+    const f = fixture()
+    f.bind()
+    f.server('turn/started', { turn: { id: 't1' } })
+    f.server(asks, { command: 'make a' }, 0)
+    const before = String(f.observer.openAsk()!.id)
+
+    f.observer.serverReplaced('cut off')
+    f.bind(A, 2, 'thread/resume')
+    f.server('turn/started', { turn: { id: 't2' } })
+    f.server(asks, { command: 'rm -rf build' }, 0)
+    expect(f.observer.openAsk()).toMatchObject({ command: 'rm -rf build' })
+    expect(String(f.observer.openAsk()!.id)).not.toBe(before)
+    expect(f.observer.asksStill(before)).toBe(false)
+  })
 })
 
 // CODEX§21
@@ -341,6 +358,32 @@ describe('CodexObservation: a conversation the tab moved away from while it work
     expect(newsOf(f)).toEqual([[A, { turn: 'approval', ask: { id: 7, command: 'npm test' } }]])
     expect(f.status()).not.toBe('approval')
   })
+
+  // CODEX§34
+  it.each([
+    { rawId: 0, asks: 'once the tab has moved away' },
+    { rawId: 7, asks: 'once the tab has moved away' },
+    { rawId: 0, asks: 'while it is on screen' },
+    { rawId: 7, asks: 'while it is on screen' }
+  ])(
+    'whose app-server was replaced before and that asks $asks, as request $rawId, is told as working again as soon as that is answered',
+    ({ rawId, asks }) => {
+      const f = fixture()
+      f.bind()
+      f.observer.serverReplaced('none')
+      f.bind(A, 2, 'thread/resume')
+      f.server('turn/started', { turn: { id: 'left' } })
+      const asksNow = (): void =>
+        f.server('item/commandExecution/requestApproval', { command: 'npm test' }, rawId)
+      if (asks === 'while it is on screen') asksNow()
+      f.bind(B, 3)
+      if (asks === 'once the tab has moved away') asksNow()
+      expect(newsOf(f).at(-1)).toMatchObject([A, { turn: 'approval' }])
+      f.server('serverRequest/resolved', { requestId: rawId })
+      expect(newsOf(f).at(-1)).toEqual([A, { turn: 'working' }])
+      expect(f.observer.unseenNow()).toEqual([{ threadId: A, asks: false }])
+    }
+  )
 
   it.each([
     [

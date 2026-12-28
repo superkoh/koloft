@@ -62,7 +62,8 @@ import {
   waitStartupTurnOver
 } from './helpers/p1'
 import { launchWithRemote } from './helpers/remote'
-import { koloftInSession, startRemoteTab } from './helpers/remoteTab'
+import { aYesForNoOpenAskIsRefused, howToAnswer } from './helpers/answerByCode'
+import { koloftInSession, koloftRunIn, startRemoteTab } from './helpers/remoteTab'
 import {
   STANDING_SUFFIX,
   THE_STANDING_INSTRUCTIONS_CHANGED
@@ -387,6 +388,47 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
     } finally {
       await app.close().catch(() => {})
       await site.close()
+    }
+  })
+
+  // ADR-0062 CC§14
+  test('a yes with the code a session was given before Koloft crashed runs nothing in the Claude Code session that ran on and still asks; the refusal shows what waits and a new command, and that one runs it', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    let { app, page, pid } = await opens(env)
+    try {
+      const asks = await claudeTitled(page, env, 'ws-a', 'Asks')
+      const tells = await claudeTitled(page, env, 'ws-b', 'Tells')
+      const namesTheAsk = async (): Promise<void> => {
+        await expect(row(page, asks.tab).locator('.ws-tab-act')).toHaveText(
+          'Wants to run: make build',
+          { timeout: RESUMED_WITHIN_MS }
+        )
+        await shows(page, asks.tab, 'st-approval')
+      }
+      const ran = async (): Promise<boolean> =>
+        (await terminalText(page, asks.tab)).includes('Ran: make build')
+      await type(page, asks.tab, '/bash make build\r')
+      await namesTheAsk()
+      const givenBefore = await howToAnswer(page, tells.tab, asks.sessionId)
+
+      await page.waitForTimeout(LAYOUT_SAVE_DEBOUNCE_SETTLE_MS)
+      process.kill(pid, 'SIGKILL')
+      await ends(pid)
+      expect([asks.pid, tells.pid].map(processAlive)).toEqual([true, true])
+      ;({ app, page, pid } = await opens(env))
+      await namesTheAsk()
+
+      const givenNow = await aYesForNoOpenAskIsRefused(page, tells.tab, givenBefore, 'make build')
+      await namesTheAsk()
+      expect(await ran()).toBe(false)
+      expect((await koloftRunIn(page, tells.tab, `${givenNow} yes`)).exit).toBe('0')
+      await expect.poll(ran, { timeout: WORK_SHOWS_ITSELF_WITHIN_MS }).toBe(true)
+      await shows(page, asks.tab, 'st-waiting')
+      expect([asks.pid, tells.pid].map(processAlive)).toEqual([true, true])
+    } finally {
+      await app.close().catch(() => {})
     }
   })
 

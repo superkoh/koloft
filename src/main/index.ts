@@ -555,10 +555,11 @@ const terminalOutput = new TerminalOutput({
   now: () => performance.now()
 })
 const runtimeDeps: PluginStartDeps['sessions']['runtime'] = {}
-const { askingOf, questionInFullOf, planInFullOf, pendingAskOf, askOnScreenOf } = askWiring({
-  runtime: () => runtime,
-  agents: () => sessionBackends
-})
+const { askingOf, questionInFullOf, planInFullOf, pendingAskOf, waitingAskOf, askOnScreenOf } =
+  askWiring({
+    runtime: () => runtime,
+    agents: () => sessionBackends
+  })
 const startupErrors: Partial<Record<BackendId, string>> = {}
 const startedSessionsFile = (): string =>
   path.join(app.getPath('userData'), 'started-sessions.json')
@@ -2407,7 +2408,7 @@ const sessionDeps: SessionVerbDeps = {
       ? commandIntoButler(text)
       : typeCommandInto(target, text, toCaller(tellCaller)),
   screen: screenOf,
-  waitingAskId: async (tabId) => (await pendingAskOf(tabId))?.id,
+  waitingAsk: waitingAskOf,
   rowNote: (key) => roomNoteOfKey(key),
   announceStarting: (starting) => moments.announce(SESSION_STARTING, starting),
   announceStarted: (started) => moments.announce(SESSION_STARTED, started),

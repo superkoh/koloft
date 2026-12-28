@@ -439,6 +439,87 @@ export function parked(tracker: SessionTracker, tabId: string): unknown {
   return tracker.list().find((s) => s.tabId === tabId)?.background
 }
 
+export async function remoteTabWithAShell(tabId: string, command: string): Promise<SessionTracker> {
+  const cwd = makeWorkspace()
+  const tracker = newTracker()
+  tracker.track(tabId, cwd, { host: 'devbox', projectsRoot, tmuxName: 'k-' + SID })
+  const file = writeJsonl(cwd, SID, initialLines(cwd))
+  tracker.bindSession(tabId, file, SID, cwd)
+  await waitFor(tracker, (s) => s.tabId === tabId && s.title === 'do some work')
+  appendJsonl(file, [commandUseRec('toolu_r', cwd, command), shellAckRec('toolu_r', cwd)])
+  return tracker
+}
+
+export function heartbeats(
+  tracker: SessionTracker,
+  says: () => ToolShellsOnMachine | null
+): () => void {
+  const beat = setInterval(
+    () => tracker.toolShellsOnMachineSaid('devbox', says(), Date.now()),
+    PROCS_SCAN_MS / 2
+  )
+  return () => clearInterval(beat)
+}
+
+export function claudeWrites(tracker: SessionTracker, tabId: string, line: unknown): void {
+  appendJsonl(tracker.infoOf(tabId)!.jsonlPath!, [line])
+}
+
+export const SECOND_SID = '33333333-3333-4333-8333-333333333333'
+export const THIRD_SID = '44444444-4444-4444-8444-444444444444'
+
+export function goesOnInAnotherConversation(
+  tracker: SessionTracker,
+  tabId: string,
+  source: 'clear' | 'resume',
+  sid = SECOND_SID,
+  lines = initialLines(tracker.infoOf(tabId)!.cwd)
+): void {
+  const { cwd } = tracker.infoOf(tabId)!
+  const transcript = writeJsonl(cwd, sid, lines)
+  tracker.bindSession(tabId, transcript, sid, cwd, '', source)
+}
+
+export function statusEdges(tracker: SessionTracker): string[] {
+  const edges: string[] = []
+  runtimeOf(tracker).on('status', (e: { next: string }) => edges.push(e.next))
+  return edges
+}
+
+export const BUILD_THEN_EXEC_TO_A_FILE = 'npm run build && exec node run.mjs > run.log 2>&1'
+export const LEFT_BY_THE_TURN = [{ id: 'btoolu_r', type: 'shell' }]
+
+export async function tabWithACommand(
+  tabId: string,
+  where: 'this Mac' | 'another machine',
+  shellsSeen: () => ToolShellOnMachine[] | null
+): Promise<{ tracker: SessionTracker; stop: () => void }> {
+  if (where === 'another machine') {
+    const tracker = await remoteTabWithAShell(tabId, BUILD_THEN_EXEC_TO_A_FILE)
+    const stop = heartbeats(tracker, () => {
+      const seen = shellsSeen()
+      return seen && machineSaid(seen)
+    })
+    await sleep(PROCS_SCAN_MS)
+    return { tracker, stop }
+  }
+  const cwd = makeWorkspace()
+  const tracker = newTracker()
+  const file = await bindCaughtUp(tracker, tabId, cwd, initialLines(cwd))
+  appendJsonl(file, [
+    commandUseRec('toolu_r', cwd, BUILD_THEN_EXEC_TO_A_FILE),
+    shellAckRec('toolu_r', cwd)
+  ])
+  tracker.pidOf = () => 4242
+  tracker.inspect = async (_, isOurs) => {
+    const seen = shellsSeen()?.filter(({ output }) => isOurs(output))
+    if (!seen) return null
+    const shells = seen.map(({ output, ...sh }) => [path.basename(output, '.output'), sh] as const)
+    return { at: Date.now(), shells: new Map(shells) }
+  }
+  return { tracker, stop: () => {} }
+}
+
 export function stageAllClear(tracker: SessionTracker): void {
   stageProcs(tracker, {})
   runtimeOf(tracker).activeTabId = () => null

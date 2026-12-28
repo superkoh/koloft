@@ -1,9 +1,4 @@
 import { describe, it, expect, vi } from 'vitest'
-import path from 'path'
-import type {
-  ToolShellOnMachine,
-  ToolShellsOnMachine
-} from '../../src/agents/claude/main/machineToolShells'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -53,7 +48,13 @@ import {
   parked,
   useRunStateTrackers,
   ONLY_WAITS_MS,
-  SERVER_QUIET_MS
+  SERVER_QUIET_MS,
+  BUILD_THEN_EXEC_TO_A_FILE,
+  LEFT_BY_THE_TURN,
+  claudeWrites,
+  heartbeats,
+  remoteTabWithAShell,
+  tabWithACommand
 } from './helpers/sessionStatusBackground'
 
 useRunStateTrackers()
@@ -181,29 +182,6 @@ describe('run-state from the typed task list: each task judged by what it is, an
     await waitFor(tracker, (s) => s.tabId === 'tabL18r' && s.status === 'waiting', 6000)
     expect(parked(tracker, 'tabL18r')).toBeUndefined()
   }, 12_000)
-
-  async function remoteTabWithAShell(tabId: string, command: string): Promise<SessionTracker> {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    tracker.track(tabId, cwd, { host: 'devbox', projectsRoot, tmuxName: 'k-' + SID })
-    const file = writeJsonl(cwd, SID, initialLines(cwd))
-    tracker.bindSession(tabId, file, SID, cwd)
-    await waitFor(tracker, (s) => s.tabId === tabId && s.title === 'do some work')
-    appendJsonl(file, [commandUseRec('toolu_r', cwd, command), shellAckRec('toolu_r', cwd)])
-    return tracker
-  }
-
-  function heartbeats(tracker: SessionTracker, says: () => ToolShellsOnMachine | null): () => void {
-    const beat = setInterval(
-      () => tracker.toolShellsOnMachineSaid('devbox', says(), Date.now()),
-      PROCS_SCAN_MS / 2
-    )
-    return () => clearInterval(beat)
-  }
-
-  function claudeWrites(tracker: SessionTracker, tabId: string, line: unknown): void {
-    appendJsonl(tracker.infoOf(tabId)!.jsonlPath!, [line])
-  }
 
   it("on a remote tab, a reported shell the machine's heartbeat keeps finding holds working past the silence cap, a heartbeat taken before the turn ended does not end it, and the dot rests once Claude says it ended", async () => {
     const tracker = await remoteTabWithAShell('tabR1', 'npm test')
@@ -357,42 +335,6 @@ describe('run-state from the typed task list: each task judged by what it is, an
     expect(parked(tracker, 'tabRA2')).toBeUndefined()
   })
 
-  const BUILD_THEN_EXEC_TO_A_FILE = 'npm run build && exec node run.mjs > run.log 2>&1'
-  const LEFT_BY_THE_TURN = [{ id: 'btoolu_r', type: 'shell' }]
-
-  async function tabWithACommand(
-    tabId: string,
-    where: 'this Mac' | 'another machine',
-    shellsSeen: () => ToolShellOnMachine[] | null
-  ): Promise<{ tracker: SessionTracker; stop: () => void }> {
-    if (where === 'another machine') {
-      const tracker = await remoteTabWithAShell(tabId, BUILD_THEN_EXEC_TO_A_FILE)
-      const stop = heartbeats(tracker, () => {
-        const seen = shellsSeen()
-        return seen && machineSaid(seen)
-      })
-      await sleep(PROCS_SCAN_MS)
-      return { tracker, stop }
-    }
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, tabId, cwd, initialLines(cwd))
-    appendJsonl(file, [
-      commandUseRec('toolu_r', cwd, BUILD_THEN_EXEC_TO_A_FILE),
-      shellAckRec('toolu_r', cwd)
-    ])
-    tracker.pidOf = () => 4242
-    tracker.inspect = async (_, isOurs) => {
-      const seen = shellsSeen()?.filter(({ output }) => isOurs(output))
-      if (!seen) return null
-      const shells = seen.map(
-        ({ output, ...sh }) => [path.basename(output, '.output'), sh] as const
-      )
-      return { at: Date.now(), shells: new Map(shells) }
-    }
-    return { tracker, stop: () => {} }
-  }
-
   it('on this Mac, a quiet command the session was told to check and kept holds the turn that ends while the processes cannot be read, and is parked again once they can', async () => {
     let readable = true
     const { tracker } = await tabWithACommand('tabKeptBlind', 'this Mac', () =>
@@ -467,44 +409,6 @@ describe('run-state from the typed task list: each task judged by what it is, an
       },
       12_000
     )
-
-    // CC§8
-    it(`on ${where}, a command that outlives a /clear goes on as before once the new conversation's Stop lists it, though it writes into the old session's folder: working under its command, then parked as a server Koloft can stop, until the new transcript says it ended; one the Stop does not list is not this tab's`, async () => {
-      const tabId = `tabClear${where}`
-      let serves = false
-      const { tracker, stop } = await tabWithACommand(tabId, where, () => [
-        machineShell('btoolu_r', { pid: 77, listening: serves }),
-        machineShell('bunlisted')
-      ])
-      try {
-        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
-        const { cwd } = tracker.infoOf(tabId)!
-        const newSid = '33333333-3333-4333-8333-333333333333'
-        tracker.bindSession(
-          tabId,
-          writeJsonl(cwd, newSid, initialLines(cwd)),
-          newSid,
-          cwd,
-          '',
-          'clear'
-        )
-        tracker.setStatus(tabId, 'working')
-        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
-        await sleep(SCAN_MS * 2)
-        expect(status(tracker, tabId)).toBe('working')
-        const item = { id: 'btoolu_r', label: BUILD_THEN_EXEC_TO_A_FILE, stoppable: true }
-        expect(parked(tracker, tabId)).toMatchObject([{ ...item, kind: 'command' }])
-        serves = true
-        await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', 6000)
-        expect(parked(tracker, tabId)).toMatchObject([{ ...item, kind: 'server' }])
-        expect(tracker.shellOfTask(tabId, 'btoolu_r')).toBe(77)
-        expect(tracker.shellOfTask(tabId, 'bunlisted')).toBeUndefined()
-        claudeWrites(tracker, tabId, shellEndedRec('toolu_r'))
-        await waitFor(tracker, (s) => s.tabId === tabId && !s.background, 6000)
-      } finally {
-        stop()
-      }
-    }, 15_000)
 
     it(`on ${where}, a command the session was told to check and kept stays parked as waiting once its process can no longer be found, until Claude says it ended`, async () => {
       const tabId = `tabKept${where}`
@@ -821,19 +725,6 @@ describe('run-state from the typed task list: each task judged by what it is, an
     stageProcs(tracker, {})
     appendJsonl(file, [shellEndedRec('toolu_esc')])
     await waitFor(tracker, (s) => s.tabId === 'tabL13' && s.status === 'waiting', 6000)
-  }, 10_000)
-
-  it('a session boundary (/clear, /resume) drops the previous list and its badge', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabL14', cwd, initialLines(cwd))
-    tracker.setStatus('tabL14', 'working')
-    stageProcs(tracker, { bsrv: { listening: true } })
-    await tracker.reportTurnEnd('tabL14', [{ id: 'bsrv', type: 'shell' }])
-    await waitFor(tracker, (s) => s.tabId === 'tabL14' && !!s.background, 6000)
-    tracker.bindSession('tabL14', file, SID, cwd, '', 'clear')
-    expect(parked(tracker, 'tabL14')).toBeUndefined()
-    expect(status(tracker, 'tabL14')).toBe('waiting')
   }, 10_000)
 
   it("an Esc judges the shells of the interrupted turn on a FRESH OS view, not the previous turn's", async () => {

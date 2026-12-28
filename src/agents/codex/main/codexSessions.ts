@@ -222,6 +222,7 @@ import { askLine } from '../../../main/rowActivity'
 import { EMPTY_THE_BOX } from '@shared/lineEditKeys'
 import { codexComposerDraft, codexShowsAnAsk, codexShowsAPanel } from '../shared/inputBox'
 import type { UnseenTurnNews } from './unseenTurns'
+import type { WaitingAsk } from './asksInLine'
 import {
   StoredSessions,
   hostOfKey,
@@ -2157,7 +2158,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   private async screenOnceTheBoxIsUp(
     tabId: string,
     observer: CodexObservation,
-    ask: StoredAsk
+    ask: WaitingAsk
   ): Promise<string[]> {
     const giveUpAt = Date.now() + A_DUE_BOX_COMES_WITHIN_MS
     for (;;) {
@@ -2174,12 +2175,12 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     reply: string | typeof CLOSES_THE_QUESTIONS
   ): Promise<StoredAsk | 'on-its-way' | 'not-this-ask' | undefined> {
     const run = this.runs.get(tabId)
-    const asked = run?.observer.openAsk()
+    const asked = run?.observer.askInLine()
     if (!run || !asked) return undefined
     const { observer, transport } = run
     const lines = await this.screenOnceTheBoxIsUp(tabId, observer, asked)
-    const ask = observer.openAsk()
-    if (ask?.id !== asked.id) return 'not-this-ask'
+    const ask = observer.askInLine()
+    if (ask?.named.id !== asked.named.id) return 'not-this-ask'
     if (reply === CLOSES_THE_QUESTIONS && observer.anotherAskWaitsToo()) return 'not-this-ask'
     if (observer.itsAnswerIsOnItsWay(ask.id)) return 'on-its-way'
     const aBoxIsUp = codexShowsAnAsk(lines)
@@ -2189,7 +2190,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (!answer) return undefined
     if ('interruptTurn' in answer) {
       transport.request('turn/interrupt', answer.interruptTurn).catch(() => undefined)
-      return ask
+      return ask.named
     }
     try {
       transport.answer(ask.id, answer.result)
@@ -2197,7 +2198,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       observer.itsAnswerDidNotGo(ask.id)
       throw error
     }
-    return ask
+    return ask.named
   }
 
   // CODEX§49

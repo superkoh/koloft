@@ -15,6 +15,7 @@ import {
   ownerWatchesTheWindow,
   quitAndClose
 } from './helpers/app'
+import { answerAsItsScreenSays, howTheButlerAnswers, howToAnswer } from './helpers/answerByCode'
 import { koloftInSession, koloftRunIn, typeIn } from './helpers/remoteTab'
 import { asksOpenAtOnceAreEachNamedAndAnswered, rowNamesTheAsk } from './helpers/agyAsksAtOnce'
 import {
@@ -474,7 +475,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await expect(agyRows(page).locator('.ws-tab-act')).toHaveText('Wants to edit: agy-notes.txt')
       expect(fs.existsSync(target)).toBe(false)
 
-      fake.say(OWNER, `/koloft session answer ${id} yes`)
+      fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, id)} yes`)
       await expect
         .poll(() => (fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : ''), {
           timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
@@ -547,7 +548,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
         )
         await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
         await expect(row.locator('.ws-tab-act')).toHaveText('Wants to read: agy-outside.txt')
-        expect(await koloftInSession(page, helperTab, `session answer ${id} ${verdict}`)).toBe('0')
+        expect(await answerAsItsScreenSays(page, helperTab, id, verdict)).toBe('0')
         await expect
           .poll(answers)
           .toContainEqual(expect.objectContaining({ permission: { allow } }))
@@ -591,7 +592,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await expect(agyRows(page).locator('.ws-tab-act')).toHaveText('Asks: Which colour?')
 
       await type(A_CLICK_OF_THE_LEFT_BUTTON)
-      await koloftInSession(page, helperTab, `session answer ${id} Red`)
+      await answerAsItsScreenSays(page, helperTab, id, 'Red')
       expect((await terminalText(page, helperTab)).replace(/\s+/g, '')).toContain(
         STARTED_IN_THE_TERMINAL.replace(/\s+/g, '')
       )
@@ -603,7 +604,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
   })
 
   // AGY§10 AGY§16
-  test('several asks agy opens at once are answered one by one from another session: the row names the one in the box on the screen, whichever hook came last, and a yes runs that one alone; a second yes after one look, or a yes meant for one the owner answered in the terminal meanwhile, runs nothing and says to look again, while the next stays named; words in place of a yes reach the model as a no; a subagent’s ask is named once the main agent asks nothing; and two commands that are the same each take their own yes', async ({
+  test('several asks agy opens at once are answered one by one from another session: the row names the one in the box on the screen, whichever hook came last, and a yes runs that one alone; a yes with no code, with the code of one already answered, or with the code of one the owner answered in the terminal meanwhile, runs nothing, while the next stays named and the command the refusal shows answers it; words in place of a yes reach the model as a no; a subagent’s ask is named once the main agent asks nothing; and two commands that are the same each take their own yes', async ({
     env
   }) => {
     fs.writeFileSync(path.join(env.home, 'fake-agy-version'), OPENS_SEVERAL_ASKS_AT_ONCE)
@@ -690,7 +691,8 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
         const since = async (): Promise<string> => (await terminalText(page, tabId)).slice(before)
         await typeIn(page, tabId, `${line}\r`)
         await rowNamesTheAsk(tab, named)
-        const { exit, said } = await koloftRunIn(page, helperTab, `session answer ${id} ${reply}`)
+        const how = await howToAnswer(page, helperTab, id)
+        const { exit, said } = await koloftRunIn(page, helperTab, `${how} ${reply}`)
         expect(exit).toBe('1')
         expect(said).toContain(ONLY_IN_THE_TERMINAL.replace(/\s+/g, ''))
         await page.waitForTimeout(A_LATE_ROW_UPDATE_HAS_LANDED_MS)
