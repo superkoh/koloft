@@ -4636,6 +4636,31 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   commands starting with \`touch\``) and no file appeared. So a home Koloft makes per
   account sees the owner's own global instructions, skills and command rules only if it
   links them from the owner's home.
+- **A rules file that is a link is skipped without a word; a `rules` folder that is a link,
+  and a copied file, are read.** 2026-12-28, Codex CLI 0.180.0, `codex exec` with a throwaway
+  `HOME` and `CODEX_HOME` and a stand-in Responses server whose model runs `touch made.txt`,
+  one run per cell; the owner's `default.rules` held `prefix_rule(pattern=["touch"],
+  decision="forbidden")`:
+
+  | in `$CODEX_HOME` | macOS | Linux (Docker, Debian 12) |
+  |---|---|---|
+  | no rules | file made | file made |
+  | `rules/` a real folder, `owners-default.rules` a link to the owner's file | file made | file made |
+  | `rules/` a link to the owner's folder | refused | not tried |
+  | `rules/owners-default.rules` a copy, beside a `default.rules` that allows `touch` | refused | refused |
+
+  Same day, macOS, `codex app-server` under `approvalPolicy: "untrusted"`:
+  `acceptWithExecpolicyAmendment` ("don't ask again") appended its `prefix_rule` to
+  `rules/default.rules`. With `rules/` a link that was the owner's own file, and the link
+  stayed; beside a copied `owners-default.rules` Codex made a `default.rules` in the home and
+  the copy, the other rule file and the owner's file stayed as they were. A rules file that
+  does not parse makes `codex exec` stop ("Error loading rules"), while an app-server sends a
+  `configWarning` "Error parsing rules; custom rules not applied." and runs with none of the
+  folder's rules, a good file beside it too. Koloft dependents:
+  `FOLDERS_EVERY_HOME_SHARES` in `src/agents/codex/main/codexAccounts.ts` links the folder on
+  the Mac; `COPY_THE_OWNERS_OWN_COMMAND_RULES` in `src/agents/codex/main/codexMachine.ts`
+  copies each file at a tab's start on a machine, as Koloft's own `koloft-browser.rules` must
+  not land in the owner's folder.
 - **No folder of Markdown files is read as instructions.** 2026-12-03, Codex CLI 0.169.0
   (Homebrew, macOS), `codex exec --skip-git-repo-check hi` with `env -i`, a throwaway
   `HOME` and `CODEX_HOME`, and a custom provider pointed at a fake Responses server that
@@ -4797,6 +4822,26 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   binary's strings name `.codex/agents` beside `.codex/config.toml` and
   `.agents/skills`, and a crate `codex_agent_roles`. A role file is TOML; whether a
   `.md` there is read was not probed.
+  2026-12-28, 0.180.0, the set-up of the rules entry above, the role's description looked for
+  in the `spawn_agent` tool of the first request: `$CODEX_HOME/agents/` as a real folder, as
+  a link to a folder, and as a real folder holding a link to the role file (this one on Linux
+  too) all gave the role, and so did a role in a folder inside it. An empty folder and a link
+  whose target is gone gave none and no warning. With `config_file = "agents/ferret.toml"`
+  under `[agents.ferret]` in a `config.toml` that is itself a link, the path is taken from
+  `$CODEX_HOME`, not from where the link leads: without `agents/` there, "Ignoring malformed
+  agent role definition: agents.ferret.config_file must point to an existing file at
+  <CODEX_HOME>/agents/ferret.toml"; with the folder linked, the role.
+- **A color theme is read from `$CODEX_HOME/themes/<name>.tmTheme` of the screen's own home,
+  and one that is not there says nothing.** 2026-12-28, codex-cli 0.180.0 on macOS, the TUI in
+  a python pty at 120×40, `[tui] theme = "mine"` in a linked `config.toml`, a theme whose
+  keyword color is `#123456`, a stand-in reply holding a Rust code block, one run per cell.
+  The code was drawn in that color with `themes/` a real folder, a link to a folder, or a
+  real folder holding a link to the file. With no `themes/` in the home, and with no such
+  file anywhere, it was drawn in other colors, with no more warnings on the screen than with
+  the theme there. With `--remote` to an app-server on another `CODEX_HOME` that had no
+  `themes/`, the TUI's own home was enough. Koloft dependents:
+  `FOLDERS_SHARED_WHEN_THEY_CAN_BE` in `src/agents/codex/main/codexAccounts.ts` (agents,
+  themes) and `LINK_THE_OWNERS_OWN_AGENT_ROLES` in `src/agents/codex/main/codexMachine.ts`.
 - **Hooks:** `-c 'hooks.SessionStart=[{hooks=[{type="command",command=…}]}]'` shows in
   `hooks/list` with source `sessionFlags` and `trustStatus: "untrusted"`, and does not
   run. `-c 'hooks.state."<key>".trusted_hash=…'` did not change that. The same

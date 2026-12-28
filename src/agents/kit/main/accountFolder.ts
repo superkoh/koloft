@@ -33,3 +33,26 @@ function whyNotSetUp(code: string | undefined, where: string, message: string): 
     return `Koloft may not write to ${where}. Fix its permissions, then try again.`
   return `${where} could not be changed (${message}).`
 }
+
+export const BEFORE_SHARED = '.before-shared'
+
+export function shareFolderOrLeaveItAsItWas(own: string, owners: string): void {
+  try {
+    fs.mkdirSync(owners, { recursive: true, mode: 0o700 })
+    const there = fs.lstatSync(own, { throwIfNoEntry: false })
+    if (there) {
+      const kept = `${own}${BEFORE_SHARED}`
+      const sameFolder = fs.realpathSync(own) === fs.realpathSync(owners)
+      if (there.isSymbolicLink() || sameFolder || fs.existsSync(kept)) return
+      for (const name of fs.readdirSync(own)) {
+        const theirs = path.join(owners, name)
+        if (!fs.lstatSync(theirs, { throwIfNoEntry: false }))
+          fs.cpSync(path.join(own, name), theirs, { recursive: true, dereference: true })
+      }
+      fs.renameSync(own, kept)
+    }
+    fs.symlinkSync(owners, own)
+  } catch {
+    return
+  }
+}
