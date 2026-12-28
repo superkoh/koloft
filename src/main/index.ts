@@ -2941,6 +2941,25 @@ function liveTabOfSession(sessionId: string | undefined): string | undefined {
   )
 }
 
+function tabOpenOn(sessionId: string): string | undefined {
+  return ptyMgr
+    .list()
+    .find(
+      (h) =>
+        h.alive &&
+        !h.util &&
+        !closedTabs.has(h.id) &&
+        (sessionOfTab(h.id)?.sessionId || h.resumeSessionId) === sessionId
+    )?.id
+}
+
+async function tabOpenOrOpeningOn(sessionId: string): Promise<string | undefined> {
+  const open = tabOpenOn(sessionId)
+  if (open) return open
+  const opened = await sessionBackends.resumeUnderWay(sessionId)?.catch(() => undefined)
+  return opened?.ok ? opened.id : undefined
+}
+
 const tabStopsUnderWay = new Map<string, Promise<boolean>>()
 
 function noteTabStop(sessionId: string | undefined, stopping: Promise<boolean>): Promise<boolean> {
@@ -5357,7 +5376,11 @@ async function resumeRow(
   row: SessionRow,
   { rebuildGoneWorktree }: { rebuildGoneWorktree: boolean }
 ): Promise<{ ok: true; tabId: string } | { ok: false; error: string }> {
+  const openBefore = await tabOpenOrOpeningOn(row.id)
+  if (openBefore) return { ok: true, tabId: openBefore }
   const plan = await sessionBackends.resumePlan(row.id)
+  const openedMeanwhile = await tabOpenOrOpeningOn(row.id)
+  if (openedMeanwhile) return { ok: true, tabId: openedMeanwhile }
   if (plan.action === 'dialog' || (plan.action === 'rebuild' && !rebuildGoneWorktree)) {
     return {
       ok: false,
