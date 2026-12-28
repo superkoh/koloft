@@ -162,6 +162,7 @@ interface Conducting {
   asksANudgesQuestion?: string[]
   unreachable?: string[]
   goesIn?: (tabId: string) => Promise<void>
+  resumed?: Promise<void>
   ownersModelSettingRefuses?: string
 }
 
@@ -366,6 +367,7 @@ function harness(
           : null,
       resume: async (r) => {
         resumed.push(r.id)
+        await conducting.resumed
         return `${r.id}-tab`
       },
       ready: async (tabId, ms, turnEnded) => conducting.ready?.(tabId, turnEnded, ms) ?? true,
@@ -3993,15 +3995,17 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     }
 
     it.each(SESSION_BACKENDS)(
-      'waits, when it is for a butler that runs on %s, till the butler is open: the butler is opened once, every message arrives once and in the order it was sent, one sent as it gets open too, and an open butler is answered at once again',
+      'waits, when it is for a butler that runs on %s, till the butler is open: the butler is opened once, every message arrives once and in the order it was sent, one sent as it gets open too, and an open butler is answered at once again; a message counts as on its way to the butler all the while it waits, and no longer once it arrived',
       async (backend) => {
         const { opened, neverOpens: _, ...tab } = slowToOpen()
         const { conductors, opens } = closedButler(backend)
         const h = harness(live, {}, [], conducting({ ...tab, conductors }))
         const send = async (text: string): Promise<string> =>
           (await h.verb(['send', 'cond-id', text], from('fix'))).text
-        for (const text of ['message 1', 'message 2', 'message 3'])
+        for (const text of ['message 1', 'message 2', 'message 3']) {
           expect(await send(text)).toBe('Will deliver when Alfred is ready.')
+          expect(h.aMessageIsOnItsWay('butler')).toBe(true)
+        }
         expect(arrived(h)).toEqual([])
         opened()
         await send('message 4')
@@ -4010,6 +4014,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
         )
         expect(await send('message 5')).toMatch(/^(Sent to|Typed into) Alfred\.$/)
         expect(arrived(h).slice(4)).toEqual(['message 5'])
+        expect(h.aMessageIsOnItsWay('butler')).toBe(false)
         expect(h.undelivered).toEqual([])
         expect(opens()).toBe(1)
       }
@@ -4042,13 +4047,44 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
       }
     )
 
-    it('is reported to its sender, each message once, when the session never gets open', async () => {
+    it('is not overtaken, when it was sent by session id while Koloft still looked for the tab, by one sent once that tab shows and already takes messages', async () => {
+      let tabFound!: () => void
+      const resumed = new Promise<void>((done) => (tabFound = done))
+      const sessions = [...live]
+      const h = harness(sessions, {}, [], conducting({ resumed }))
+      const send = async (text: string): Promise<string> =>
+        (await h.verb(['send', 'old-id', text], from('cx'))).text
+      expect(await send('message 1')).toBe('Will deliver when old-work is ready.')
+      sessions.push(session('old-id-tab', 'claude', { sessionId: 'old-id', title: 'old-work' }))
+      await send('message 2')
+      expect(arrived(h)).toEqual([])
+      tabFound()
+      await vi.waitFor(() => expect(arrived(h)).toEqual(['message 1', 'message 2']))
+      expect(h.resumed).toEqual(['old-id'])
+    })
+
+    it('is refused at once when the Claude tab it names by tab id ended before it had a session id', async () => {
+      const ended = session('ended-tab', 'claude', { sessionId: '', alive: false })
+      const h = harness(
+        [...live, ended],
+        {},
+        [],
+        conducting({ ready: () => false, bound: () => false, unreachable: ['ended-tab'] })
+      )
+      await expect(h.verb(['send', 'ended-tab', 'hi'], from('cx'))).rejects.toThrow(
+        'no message socket'
+      )
+      expect(h.undelivered).toEqual([])
+    })
+
+    it('is reported to its sender, each message once, and no longer counts as on its way, when the session never gets open', async () => {
       const { opened: _, neverOpens, ...tab } = slowToOpen()
       const h = harness(live, {}, [], conducting({ ...tab, ...closedButler('claude') }))
       for (const text of ['message 1', 'message 2'])
         expect((await h.verb(['send', 'cond-id', text], from('fix'))).text).toBe(
           'Will deliver when Alfred is ready.'
         )
+      expect(h.aMessageIsOnItsWay('butler')).toBe(true)
       neverOpens()
       const told = {
         callerTab: 'fix',
@@ -4056,6 +4092,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
         why: expect.stringContaining('not get ready')
       }
       await vi.waitFor(() => expect(h.undelivered).toEqual([told, told]))
+      expect(h.aMessageIsOnItsWay('butler')).toBe(false)
       expect(h.lines).toEqual([])
     })
   })
