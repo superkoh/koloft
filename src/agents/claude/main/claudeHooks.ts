@@ -112,6 +112,10 @@ session_id() {
     sed 's/.*"\\([^"]*\\)"$/\\1/' |
     tr -d '"\\\\[:cntrl:]'
 }
+# CC§2
+prompt_id() {
+  printf '%s' "$input" | LC_ALL=C sed -n 's/.*"prompt_id"[[:space:]]*:[[:space:]]*"\\([A-Za-z0-9-]*\\)".*/\\1/p'
+}
 # CC§11 CC§13
 session_taking_messages() {
   hit=""
@@ -216,8 +220,7 @@ case "$event" in
     log_ask
     ;;
   ${TURN_STOPPED_EVENT})
-    id="$(printf '%s' "$input" | sed -n 's/.*"prompt_id"[[:space:]]*:[[:space:]]*"\\([A-Za-z0-9-]*\\)".*/\\1/p')"
-    printf '{"tabId":"%s","event":"%s","sessionId":"%s","tmux":"%s","promptId":"%s"}\\n' "$tab" "$event" "$(session_id)" "$tm" "$id" >> "$log"
+    printf '{"tabId":"%s","event":"%s","sessionId":"%s","tmux":"%s","promptId":"%s"}\\n' "$tab" "$event" "$(session_id)" "$tm" "$(prompt_id)" >> "$log"
     ;;
   posttool) stale_pr_status "$input" ;;
   ${SENT_TO_A_SESSION_EVENT})
@@ -347,7 +350,7 @@ case "$event" in
         [ -n "$from" ] && from=',"${FROM_SESSION_FIELD}":"'"$from"'"'
         ;;
     esac
-    printf '{"tabId":"%s","event":"%s","sessionId":"%s","message":"%s","tmux":"%s","at":%s%s%s%s}\\n' "$tab" "$event" "$sid" "$msg" "$tm" "$(date +%s)" "$bgl" "$crons" "$from" >> "$log"
+    printf '{"tabId":"%s","event":"%s","sessionId":"%s","message":"%s","tmux":"%s","promptId":"%s","at":%s%s%s%s}\\n' "$tab" "$event" "$sid" "$msg" "$tm" "$(prompt_id)" "$(date +%s)" "$bgl" "$crons" "$from" >> "$log"
     if [ "$event" = "prompt" ]; then
       shell_wrote_by_finished_background_commands
       # CC§13 CC§19 ADR-0028

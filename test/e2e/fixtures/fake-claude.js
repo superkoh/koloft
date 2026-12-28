@@ -424,6 +424,12 @@ const EVENT_KEY = {
   ask: 'PermissionRequest',
   compacting: 'PreCompact'
 }
+// CC§2
+let turnId
+const beginTurn = () => (turnId = require('crypto').randomUUID())
+const OUTSIDE_ANY_TURN = new Set(['start', 'end'])
+const withItsTurn = (event, payload) =>
+  OUTSIDE_ANY_TURN.has(event) ? payload : { prompt_id: turnId, ...payload }
 // CC§13
 const envOfAToolHook = () => ({ ...process.env, CLAUDE_CODE_MESSAGING_SOCKET: peerSocket })
 function fireToolHooks(event, payload) {
@@ -432,7 +438,7 @@ function fireToolHooks(event, payload) {
     for (const hook of group.hooks ?? [])
       try {
         cp.execSync(hook.command, {
-          input: JSON.stringify({ session_id: sessionId, ...payload }),
+          input: JSON.stringify({ session_id: sessionId, prompt_id: turnId, ...payload }),
           stdio: ['pipe', 'ignore', 'ignore'],
           env: envOfAToolHook()
         })
@@ -464,7 +470,7 @@ function fireHook(event, payload) {
   let out = ''
   try {
     out = cp.execSync(cmd, {
-      input: JSON.stringify(body),
+      input: JSON.stringify(withItsTurn(event, body)),
       stdio: ['pipe', 'pipe', 'ignore'],
       encoding: 'utf8'
     })
@@ -506,7 +512,11 @@ function keepGoingIfStopped(out, payload) {
 const ALWAYS_HAS_A_TIME = new Set(['user', 'assistant', 'attachment'])
 function append(lines) {
   const timestamp = new Date().toISOString()
-  const timed = lines.map((l) => (ALWAYS_HAS_A_TIME.has(l.type) ? { timestamp, ...l } : l))
+  const timed = lines.map((l) => ({
+    ...(ALWAYS_HAS_A_TIME.has(l.type) && { timestamp }),
+    ...(l.type === 'user' && { promptId: turnId }),
+    ...l
+  }))
   fs.appendFileSync(transcript, timed.map((l) => JSON.stringify(l)).join('\n') + '\n')
 }
 
@@ -744,6 +754,7 @@ function startupTurn() {
 
   if (jobDir) return
 
+  beginTurn()
   const noteRel = 'NOTES.md'
   const noteBody = '# Session notes\n\nWritten by the fake claude session for the E2E run.\n'
   fs.writeFileSync(path.join(cwd, noteRel), noteBody)
@@ -887,7 +898,7 @@ function fireWaitingHook(event, payload, started = () => {}) {
       waitingHooks.delete(child)
       resolve(out)
     })
-    child.stdin.end(JSON.stringify({ session_id: sessionId, ...payload }))
+    child.stdin.end(JSON.stringify({ session_id: sessionId, ...withItsTurn(event, payload) }))
   })
 }
 
@@ -1123,6 +1134,7 @@ function peerTurn(content) {
     process.stdout.write('[fake-claude] took a peer message into the running turn\r\n')
     return
   }
+  beginTurn()
   const plan = content.includes(ASKED_FOR_THE_PLAN_AGAIN) ? lastPlanAsked() : undefined
   if (plan !== undefined) {
     takeFromTheQueue(content)
@@ -1228,11 +1240,10 @@ if (!jobDir) process.stdin.on('end', () => shutdown('other'))
 const ESC_ALONE = '\x1b'
 const INTERRUPTED = Symbol('interrupted')
 // CC§1
-function escStoppedTheTurn(promptId, reason = 'stop') {
+function escStoppedTheTurn(reason = 'stop') {
   fireHook('interrupt', {
     transcript_path: transcript,
     cwd,
-    prompt_id: promptId,
     hook_event_name: 'Interrupt',
     source: 'user',
     reason,
@@ -1241,12 +1252,11 @@ function escStoppedTheTurn(promptId, reason = 'stop') {
   process.stdout.write('[fake-claude] Interrupted · What should Claude do instead?\r\n> ')
 }
 // CC§2 CC§13 CC§14
-function interruptTheTurn({ rejectedToolUseId, promptId = require('crypto').randomUUID() }) {
+function interruptTheTurn(rejectedToolUseId) {
   const at = new Date().toISOString()
   const said = (content) => ({
     type: 'user',
     timestamp: at,
-    promptId,
     message: { role: 'user', content },
     cwd
   })
@@ -1266,7 +1276,7 @@ function interruptTheTurn({ rejectedToolUseId, promptId = require('crypto').rand
         ]
       : [said([{ type: 'text', text: '[Request interrupted by user]' }])]
   )
-  escStoppedTheTurn(promptId, rejectedToolUseId ? 'permission_denied' : 'stop')
+  escStoppedTheTurn(rejectedToolUseId ? 'permission_denied' : 'stop')
 }
 // CC§13 CC§14
 function keysOnTheDialog(
@@ -1588,6 +1598,7 @@ function handleLine(line, peerMessage) {
     if (text === '2') return removeWorktree(() => shutdown('prompt_input_exit'))
     return shutdown('prompt_input_exit')
   }
+  beginTurn()
   if (text.startsWith(DISCORD_LINE)) return handleLine(`/answer ${text}`)
   if (text === '/exit' || text === 'exit' || text === '/quit') return exitSession()
   // CC§1 CC§2
@@ -2489,9 +2500,8 @@ function handleLine(line, peerMessage) {
   }
   // CC§1 CC§13
   if (text === '/hold' || text === '/hold-before-any-text') {
-    const promptId = require('crypto').randomUUID()
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit' })
-    append([{ type: 'user', promptId, message: { role: 'user', content: text }, cwd }])
+    append([{ type: 'user', message: { role: 'user', content: text }, cwd }])
     process.stdout.write('[fake-claude] holding the turn until Esc\r\n')
     turnHeld = true
     return void keysOnTheDialog(() => undefined, {
@@ -2499,8 +2509,8 @@ function handleLine(line, peerMessage) {
       escEndsTheTurn: true
     }).then(() => {
       turnHeld = false
-      if (text === '/hold') interruptTheTurn({ promptId })
-      else escStoppedTheTurn(promptId)
+      if (text === '/hold') interruptTheTurn()
+      else escStoppedTheTurn()
     })
   }
   if (text.startsWith('/answer ')) {
@@ -2668,14 +2678,14 @@ function handleLine(line, peerMessage) {
       // CC§14
       const aNo = first.pressed === INTERRUPTED || (name === 'Bash' && first.pressed !== '1')
       if (aNo) endWaitingHooks()
-      if (first.pressed === INTERRUPTED) return interruptTheTurn({ rejectedToolUseId: toolUseId })
+      if (first.pressed === INTERRUPTED) return interruptTheTurn(toolUseId)
       picked = await keyed(first.pressed)
     } else if (decision.behavior === 'allow') picked = allowed(decision.updatedInput)
     else if (decision.behavior === 'deny') picked = `Denied: ${decision.message}`
     else {
       process.stdout.write('[fake-claude] dialog on screen: press a key\r\n')
       const pressed = await key
-      if (pressed === INTERRUPTED) return interruptTheTurn({ rejectedToolUseId: toolUseId })
+      if (pressed === INTERRUPTED) return interruptTheTurn(toolUseId)
       picked = await keyed(pressed)
     }
     append([
@@ -2833,6 +2843,7 @@ function handleLine(line, peerMessage) {
     stop()
     return askAllAtOnce(asks, ([{ agentId, subject }]) => {
       backgroundStillRunning.delete(agentId)
+      beginTurn()
       fireHook('prompt', {
         hook_event_name: 'UserPromptSubmit',
         prompt: taskNotification(agentId, `toolu_${agentId}`, 'completed', subject)
@@ -2870,7 +2881,7 @@ function handleLine(line, peerMessage) {
       }
     ])
     return askAllAtOnce(asks, ([{ toolUseId }], ran, waiting) => {
-      if (!ran) return interruptTheTurn({ rejectedToolUseId: toolUseId })
+      if (!ran) return interruptTheTurn(toolUseId)
       append([
         {
           type: 'user',

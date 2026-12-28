@@ -720,6 +720,7 @@ interface Tracked {
   machineAnsweredAt: number
   lastInterruptTs: number
   promptIdsRead: string[]
+  escEndedEveryTurnRead: boolean
   aLineCameDuringTheTurn: boolean
   itsMachineSaysItWasAskedAt?: number
   lastPromptReadAt: number
@@ -885,6 +886,7 @@ export class SessionTracker extends EventEmitter<{
       machineAnsweredAt: 0,
       lastInterruptTs: 0,
       promptIdsRead: [],
+      escEndedEveryTurnRead: false,
       aLineCameDuringTheTurn: false,
       lastPromptReadAt: 0,
       levelsShown: [],
@@ -1991,6 +1993,7 @@ export class SessionTracker extends EventEmitter<{
     t.lastMainActivityTs = 0
     t.lastInterruptTs = 0
     t.promptIdsRead = []
+    t.escEndedEveryTurnRead = false
     t.stoppedByItsHook = undefined
     t.turns = new TurnLog()
     t.replyDone = false
@@ -2372,14 +2375,31 @@ export class SessionTracker extends EventEmitter<{
     this.applyStatus(t, 'ended', this.judgeReported(t))
   }
 
+  // CC§2
+  async endTheTurnIfItsEscWasReadBefore(tabId: string, promptId: string): Promise<void> {
+    const t = this.tracked.get(tabId)
+    if (!t) return
+    const seq = t.statusSeq
+    if (!t.caughtUp) await this.parse(t).catch(() => {})
+    if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
+    if (t.escEndedEveryTurnRead && t.promptIdsRead.includes(promptId))
+      await this.endTheStoppedTurn(t, t.promptIdsRead.at(-1)!)
+  }
+
   // CC§1 CC§2
   async turnWasStopped(tabId: string, promptId = ''): Promise<void> {
     const t = this.tracked.get(tabId)
     if (!t) return
+    const ended = this.endTheStoppedTurn(t, promptId)
+    t.aLineCameDuringTheTurn = false
+    await ended
+  }
+
+  private async endTheStoppedTurn(t: Tracked, promptId: string): Promise<void> {
+    const { tabId } = t.info
     const stopped = { promptId, statusSeq: t.statusSeq }
     t.stoppedByItsHook = stopped
     const wait = t.aLineCameDuringTheTurn ? TURN_TEXT_WAIT_MS : A_WAITING_LINE_STARTS_WITHIN_MS
-    t.aLineCameDuringTheTurn = false
     const aCancelledCompactIsOverBy = Date.now() + A_COMPACT_THAT_WAITED_IS_BELIEVED_FOR_MS
     await sleep(wait)
     while (
@@ -2598,8 +2618,10 @@ export class SessionTracker extends EventEmitter<{
     const recTs = Math.min(Date.parse(obj.timestamp ?? ''), Date.now())
     const mainThread = obj.isSidechain !== true
     const { promptId } = obj
-    if (promptId && promptId !== t.promptIdsRead.at(-1) && opensATurnClaudeAnswers(obj))
+    if (promptId && promptId !== t.promptIdsRead.at(-1) && opensATurnClaudeAnswers(obj)) {
       t.promptIdsRead.push(promptId)
+      t.escEndedEveryTurnRead = false
+    }
     if (isFinite(recTs)) {
       if (!mainThread) {
         if (recTs > t.lastBgActivityTs) t.lastBgActivityTs = recTs
@@ -2692,7 +2714,9 @@ export class SessionTracker extends EventEmitter<{
         if (text?.text) raw = text.text
         hasImage = c.some((x) => x?.type === 'image')
       }
+      if (raw?.startsWith('<bash-input>')) t.escEndedEveryTurnRead = false
       if (raw !== null && INTERRUPT_TEXTS.has(raw) && mainThread) {
+        t.escEndedEveryTurnRead = true
         if (t.caughtUp || (isFinite(recTs) && recTs >= t.resetMs)) {
           const at = isFinite(recTs) ? recTs : Date.now()
           if (at > t.lastInterruptTs) t.lastInterruptTs = at

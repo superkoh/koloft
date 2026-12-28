@@ -1741,6 +1741,11 @@ export class ClaudeBackend implements SessionBackend {
     }
     if (event) this.emit(obj.tabId, event)
     this.noteSessionMessaged(obj.tabId, obj)
+    // CC§2 CC§14
+    const showsItsMainTurnGoingOn =
+      event?.type === 'prompt' || (event?.type === 'notify' && !this.asks.aHelperAsks(obj.tabId))
+    if (showsItsMainTurnGoingOn && obj.promptId)
+      void this.d.tracker.endTheTurnIfItsEscWasReadBefore(obj.tabId, obj.promptId)
   }
 
   // CC§13
