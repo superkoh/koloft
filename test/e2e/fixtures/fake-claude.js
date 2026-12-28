@@ -683,6 +683,33 @@ function resumesWithNoTurnAsTheRealOneDoes() {
   return !!resumeId && fs.existsSync(path.join(home, 'fake-claude-resume-runs-no-turn'))
 }
 
+// CC§8
+function noteTheWorkCutOffBeforeThisResume() {
+  if (!fs.existsSync(transcript)) return
+  const history = fs.readFileSync(transcript, 'utf8')
+  for (const line of history.split('\n').filter((l) => l.includes('"backgroundTaskId"'))) {
+    const { toolUseResult, message } = JSON.parse(line)
+    const taskId = toolUseResult.backgroundTaskId
+    if (history.includes(`<task-id>${taskId}</task-id>`)) continue
+    const content = taskNotification(
+      taskId,
+      message.content[0].tool_use_id,
+      'stopped',
+      "Background shell command didn't finish before the previous session ended"
+    )
+    appendToTheQueueLog('enqueue', { content })
+    append([
+      {
+        type: 'user',
+        origin: { kind: 'task-notification' },
+        queueTranscriptOnly: true,
+        message: { role: 'user', content },
+        cwd
+      }
+    ])
+  }
+}
+
 // CC§1
 const startCwd = resumeId ? launchCwd : cwd
 
@@ -720,6 +747,7 @@ function startupTurn() {
       hook_event_name: 'SessionStart',
       source: 'resume'
     })
+    noteTheWorkCutOffBeforeThisResume()
     process.stdout.write(`\r\n[fake-claude] session ${sessionId} resumed in ${cwd}\r\n> `)
     return
   }
@@ -731,6 +759,7 @@ function startupTurn() {
     hook_event_name: 'SessionStart',
     source: jobDir ? 'fork' : 'startup'
   })
+  if (resumeId) noteTheWorkCutOffBeforeThisResume()
   // CC§9
   const launchName = argVal('--name')
   if (launchName && !resumeId) {

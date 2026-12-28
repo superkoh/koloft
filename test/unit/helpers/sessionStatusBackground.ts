@@ -173,6 +173,26 @@ export function notifText(
 }
 
 // CC§8
+export function aNewClaudeLostTrackOf(what: string, toolUseId: string, taskId: string): object[] {
+  const said = notifText(toolUseId, 'stopped', taskId).replace(
+    'done',
+    `${what} didn't finish before the previous session ended`
+  )
+  const timestamp = new Date().toISOString()
+  return [
+    { type: 'queue-operation', operation: 'enqueue', timestamp, content: said },
+    {
+      type: 'user',
+      timestamp,
+      promptId: `prompt-${taskId}`,
+      origin: { kind: 'task-notification' },
+      queueTranscriptOnly: true,
+      message: { role: 'user', content: said }
+    }
+  ]
+}
+
+// CC§8
 export function attachNotifRec(
   toolUseId: string,
   cwd: string,
@@ -533,7 +553,7 @@ export const SECOND_SID = '33333333-3333-4333-8333-333333333333'
 export const THIRD_SID = '44444444-4444-4444-8444-444444444444'
 
 // CC§5
-const copiedByABranch = (left: string): unknown[] =>
+export const copiedByABranch = (left: string): unknown[] =>
   fs
     .readFileSync(left, 'utf8')
     .trimEnd()
@@ -564,6 +584,7 @@ export function statusEdges(tracker: SessionTracker): string[] {
 }
 
 export const BUILD_THEN_EXEC_TO_A_FILE = 'npm run build && exec node run.mjs > run.log 2>&1'
+const SO_THE_LAUNCH_IS_OLDER_THAN_WHAT_IS_TYPED_NEXT_MS = 5
 export const LEFT_BY_THE_TURN = [{ id: 'btoolu_r', type: 'shell' }]
 
 export async function tabWithACommand(
@@ -587,6 +608,7 @@ export async function tabWithACommand(
     commandUseRec('toolu_r', cwd, BUILD_THEN_EXEC_TO_A_FILE),
     shellAckRec('toolu_r', cwd)
   ])
+  await sleep(SO_THE_LAUNCH_IS_OLDER_THAN_WHAT_IS_TYPED_NEXT_MS)
   tracker.pidOf = () => 4242
   tracker.inspect = async (_, isOurs) => {
     const seen = shellsSeen()?.filter(({ output }) => isOurs(output))

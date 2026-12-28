@@ -10,6 +10,8 @@ vi.mock('electron', async () => {
 
 import {
   type SessionTracker,
+  aNewClaudeLostTrackOf,
+  agentTaskId,
   BUILD_THEN_EXEC_TO_A_FILE,
   HOLD_MS,
   LEFT_BY_THE_TURN,
@@ -22,6 +24,7 @@ import {
   bindCaughtUp,
   claudeWrites,
   commandUseRec,
+  copiedByABranch,
   goesOnInAnotherConversation,
   initialLines,
   jsonlPath,
@@ -34,6 +37,7 @@ import {
   queueNotifRec,
   shellAckRec,
   shellEndedRec,
+  shellTaskId,
   sleep,
   spawnRec,
   stageProcs,
@@ -321,6 +325,50 @@ describe('what Claude left in the background over a /clear, a /resume or a /bran
     )
 
     // CC§8
+    it(`on ${where}, a command and a helper agent that outlive a /branch stay on the tab when the conversation it left is opened again and the new Claude there writes that they did not finish, until the new transcript says they ended`, async () => {
+      const tabId = `tabLeftOpensAgain${where}`
+      const { tracker, stop } = await tabWithACommand(tabId, where, () => [
+        machineShell('btoolu_r')
+      ])
+      try {
+        tracker.setStatus(tabId, 'working')
+        const { cwd, jsonlPath: left } = tracker.infoOf(tabId)!
+        appendJsonl(left!, [
+          commandUseRec('toolu_ag', cwd, { description: 'Review the diff' }, 'Agent'),
+          spawnRec('toolu_ag', cwd)
+        ])
+        await tracker.reportTurnEnd(tabId, [
+          ...LEFT_BY_THE_TURN,
+          { id: 'atoolu_ag', type: 'subagent' }
+        ])
+        const edges = statusEdges(tracker)
+        goesOnInAnotherConversation(tracker, tabId, 'fork')
+        opensInAnotherTab(tracker, tabId, SID)
+        appendJsonl(left!, [
+          ...aNewClaudeLostTrackOf('Background shell command', 'toolu_r', shellTaskId('toolu_r')),
+          ...aNewClaudeLostTrackOf(
+            'Background agent "Review the diff"',
+            'toolu_ag',
+            agentTaskId('toolu_ag')
+          )
+        ])
+        await sleep(HOLD_MS + SCAN_MS * 2)
+        expect(parked(tracker, tabId)).toMatchObject([
+          { id: 'btoolu_r', state: 'working' },
+          { id: 'atoolu_ag', state: 'working' }
+        ])
+        expect(status(tracker, tabId)).toBe('working')
+        claudeWrites(tracker, tabId, shellEndedRec('toolu_r'))
+        claudeWrites(tracker, tabId, queueNotifRec('toolu_ag'))
+        await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', 6000)
+        expect(parked(tracker, tabId)).toBeUndefined()
+        expect(edges).not.toContain('working')
+      } finally {
+        stop()
+      }
+    })
+
+    // CC§8
     it(`on ${where}, a command left by a turn that ran longer than the silence cap keeps the tab working through a /clear that comes while Koloft cannot look at the programs`, async () => {
       const tabId = `tabLongTurn${where}`
       const { tracker, stop } = await tabWithACommand(tabId, where, () => null)
@@ -530,6 +578,55 @@ describe('what Claude left in the background over a /clear, a /resume or a /bran
     },
     15_000
   )
+
+  // CC§5 CC§8
+  it('on another machine, the transcript of a /branch that lands after its start hook, full of copied history, is read as history: the tab stays at rest with the Monitor parked there, nothing the history holds is announced or shown as running, and what Claude writes after it is announced', async () => {
+    const tabId = 'tabBranchLandsLate'
+    const { tracker, stop } = await tabWithACommand(tabId, 'another machine', () => [])
+    try {
+      const announced: string[] = []
+      tracker.on('command-output', ({ text }) => announced.push(text))
+      tracker.on('tool-done', ({ name }) => announced.push(name))
+      tracker.on('did', ({ what }) => announced.push(what ?? ''))
+      const printed = (text: string): unknown => ({
+        type: 'system',
+        subtype: 'local_command',
+        content: `<local-command-stdout>${text}</local-command-stdout>`,
+        timestamp: new Date().toISOString()
+      })
+      const { cwd, jsonlPath: left } = tracker.infoOf(tabId)!
+      tracker.setStatus(tabId, 'working')
+      appendJsonl(left!, [
+        commandUseRec('toolu_mon', cwd, 'tail -f /tmp/bot.log', 'Monitor'),
+        monitorAckRec('toolu_mon', cwd),
+        commandUseRec('toolu_ag', cwd, { description: 'Review the diff' }, 'Agent'),
+        spawnRec('toolu_ag', cwd),
+        printed('Context Usage 14%')
+      ])
+      await expect.poll(() => announced).toContain('Context Usage 14%')
+      expect(announced).toContain('Monitor')
+      await tracker.reportTurnEnd(tabId, [{ id: 'mtoolu_mon', type: 'shell' }])
+      await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', 6000)
+      const before = parked(tracker, tabId)
+      expect(before).toMatchObject([{ id: 'mtoolu_mon', kind: 'monitor' }])
+
+      announced.length = 0
+      const edges = statusEdges(tracker)
+      const branch = jsonlPath(cwd, SECOND_SID)
+      tracker.bindSession(tabId, branch, SECOND_SID, cwd, '', 'fork')
+      await sleep(SCAN_MS * 2)
+      appendJsonl(branch, copiedByABranch(left!))
+      await sleep(HOLD_MS + SCAN_MS * 2)
+      expect(edges).not.toContain('working')
+      expect(parked(tracker, tabId)).toEqual(before)
+      claudeWrites(tracker, tabId, printed('Context Usage 15%'))
+      await expect.poll(() => announced).toEqual(['Context Usage 15%'])
+      expect(status(tracker, tabId)).toBe('waiting')
+      expect(parked(tracker, tabId)).toEqual(before)
+    } finally {
+      stop()
+    }
+  })
 
   it('a restarted tab, a new Claude that resumes the same conversation, starts at rest with an empty list, whatever the Claude before it left running, and a shell that writes into the folder of a conversation the Claude before it left is not its own', async () => {
     const { tracker } = await tabWithACommand('tabNewClaude', 'this Mac', () => [
