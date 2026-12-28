@@ -911,6 +911,7 @@ export interface BackendSessionInfo {
   // ADR-0025
   remote?: { host: string }
   runsOnWithoutKoloft?: boolean
+  runsOnWithNoTab?: boolean
   status?: SessionStatus
   unseen?: UnseenTurn[]
   usage?: SessionUsage

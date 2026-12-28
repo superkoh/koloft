@@ -399,10 +399,14 @@ function claudeRun(tabId: string, c: ClaudeTab): string {
   const T = remoteTabPath(tabId)
   const ownerFile = `"${T}${OWNER_TEXT_SUFFIX}"`
   const prompt = `"$M/${AGENT_PLUGIN_DIR}${agentPromptFile(c.quietTurnEnds)}"`
-  const ownerText = c.ownerText ? ` --append-system-prompt "$${OWNER_TEXT_VAR}"` : ''
+  // CC§5
+  const told = [
+    ...(c.agentPlugin ? [`$(cat ${prompt})`] : []),
+    ...(c.ownerText ? [`$${OWNER_TEXT_VAR}`] : [])
+  ].join('\n\n')
   return `${c.accountLine ? `  printf '%s\\n' ${shq(c.accountLine)}\n` : ''}${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}${c.workbenchBrowser ? workbenchBrowserForMcp(tabId) : ''}  ${HAS_THE_INTERRUPT_HOOK_FN}
   settings="${T}.json"; has_the_interrupt_hook claude && settings="${T}${WITH_THE_INTERRUPT_HOOK}"
-  set -- claude --settings "$settings"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}" --append-system-prompt-file ${prompt}` : ''}${ownerText} ${c.claudeArgs.map(shq).join(' ')}
+  set -- claude --settings "$settings"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}"` : ''}${told && ` --append-system-prompt "${told}"`} ${c.claudeArgs.map(shq).join(' ')}
   ${EXEC_ARGS_THROUGH_THE_STATUS_RELAY.join('\n  ')}\n`
 }
 

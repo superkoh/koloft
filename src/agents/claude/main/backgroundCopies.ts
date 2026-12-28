@@ -25,12 +25,14 @@ interface BackgroundCopy extends InBackground {
   jobId: string
   sessionId: string
   parentId: string
+  name?: string
 }
 
 interface JobEntry {
   kind?: unknown
   jobId?: unknown
   sessionId?: unknown
+  name?: unknown
   status?: unknown
 }
 
@@ -60,7 +62,8 @@ function copyFrom(entry: JobEntry, state: JobState): BackgroundCopy | undefined 
     return undefined
   const status = statusOf(entry.status)
   const asks = asksOf(status, state.needs)
-  return { jobId, sessionId, parentId, status, ...(asks && { asks }) }
+  const name = typeof entry.name === 'string' ? entry.name : undefined
+  return { jobId, sessionId, parentId, name, status, ...(asks && { asks }) }
 }
 
 function copiesSaid(said: readonly string[]): BackgroundCopy[] {
@@ -217,7 +220,7 @@ export class BackgroundCopies {
       this.d.tell(sessionId, {
         type: 'unseen-turn',
         key: sessionId,
-        title: this.d.titleOf(sessionId),
+        title: this.d.titleOf(sessionId) ?? copy.name,
         turn: status === 'waiting' ? 'ended' : status,
         asked: asks
       })

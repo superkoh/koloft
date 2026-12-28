@@ -706,7 +706,9 @@ export class ClaudeBackend implements SessionBackend {
     return this.d.tracker
       .list()
       .map((s) =>
-        publicClaudeSession(this.inBackground(s) ? { ...s, runsOnWithoutKoloft: true } : s)
+        publicClaudeSession(
+          this.inBackground(s) ? { ...s, runsOnWithoutKoloft: true, runsOnWithNoTab: true } : s
+        )
       )
   }
 
@@ -2088,17 +2090,19 @@ export class ClaudeBackend implements SessionBackend {
   async resumePlan(key: string): Promise<ResumePlan> {
     if (await this.runningElsewhere(key)) return { action: 'unavailable', reason: 'running' }
     const row = this.d.store()?.findRow(key)
-    if (row && (await this.backgroundJobOf(key))) return { action: 'direct', cwd: row.cwd }
     const home = this.homeOf(key)
+    const joins = home ? this.copies.running(key) : await backgroundJobHolding(key)
+    if (row && joins) return { action: 'direct', cwd: row.cwd }
     return home ? this.machineResumePlan(this.d.hosts.of(home), key) : this.localWorktreePlan(key)
   }
 
   // CC§5
   private async backgroundJobOf(sessionId: string): Promise<string | undefined> {
     const home = this.homeOf(sessionId)
-    if (!home) return backgroundJobHolding(sessionId)
-    const machine = this.d.hosts.machineOf(home)
-    if (!machine || !this.d.machines.connected(machine.name)) return undefined
+    const machine = home ? this.d.hosts.machineOf(home) : undefined
+    if (!machine) return backgroundJobHolding(sessionId)
+    await machine.ready()
+    await machine.reachOrThrow()
     const listed = await machine.sh(LIVE_CLAUDES_WITH_THEIR_START_ON_A_MACHINE_SH, [], {
       timeoutMs: A_MACHINE_LISTS_ITS_CLAUDES_WITHIN_MS
     })
@@ -2197,10 +2201,13 @@ export class ClaudeBackend implements SessionBackend {
     const ws = spec.resumeSessionId ? store?.workspaceOf(spec.resumeSessionId) : undefined
     const keptPick = this.d.keptPickOf(spec.resumeSessionId)
     const effort = spec.effort ?? keptPick?.effort
-    const attachesTo =
-      spec.resumeSessionId && !spec.worktree
-        ? await this.backgroundJobOf(spec.resumeSessionId)
-        : undefined
+    const resumes = spec.resumeSessionId
+    const joinsItsTmux =
+      onMachine &&
+      resumes &&
+      !this.goneFromTheMachine(onMachine.name, resumes) &&
+      !this.copies.running(resumes)
+    const attachesTo = resumes && !joinsItsTmux ? await this.backgroundJobOf(resumes) : undefined
     const launch: ClaudeLaunch = {
       ...spec,
       attachesTo,

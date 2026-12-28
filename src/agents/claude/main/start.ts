@@ -152,7 +152,7 @@ export const start: StartAgent = (koloft) => {
       machineChanged: (host) => tracker.fillMachineScratchpads(host),
       heartbeatAnswered: (host, said, at) => {
         tracker.toolShellsOnMachineSaid(host, said && toolShellsSaid(said), at)
-        backend?.copies.heardFromMachine(host, said)
+        if (store) backend?.copies.heardFromMachine(host, said)
       }
     },
     appReady: (ready) => {
@@ -292,7 +292,6 @@ export const start: StartAgent = (koloft) => {
           )
           built.watchShimRegistrations(shimRegDir)
           built.watchLocalHooks(regDir)
-          built.copies.watch()
         }
       }
     },
@@ -317,6 +316,7 @@ export const start: StartAgent = (koloft) => {
         liveSessions: () => liveSessionsOf(tracker)
       })
       store.start()
+      backend?.copies.watch()
     },
     workspacesRescanned: () => backend?.watchRemoteHookMirrors(),
     quitting: () => {
