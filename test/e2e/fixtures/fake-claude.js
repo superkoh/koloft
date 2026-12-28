@@ -1021,6 +1021,7 @@ function registerPeer(sessionSince) {
         ? {
             kind: 'bg',
             jobId: path.basename(jobDir),
+            cwd,
             status: jobStatus,
             statusUpdatedAt: jobStatusUpdatedAt,
             promptedAt: jobPromptedAt

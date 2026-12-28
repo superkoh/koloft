@@ -5,8 +5,9 @@ import type { Locator, Page } from '@playwright/test'
 import { noticeFile, noticeLine } from '../../src/main/hookFiles'
 import { isAFinishedTurn } from '../../src/shared/types'
 import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
-import { seedSettings, type E2EEnv } from './helpers/env'
-import { expectBranchGone } from './helpers/gitFixture'
+import { cronDialog, histLines } from './helpers/cron'
+import { seedClaudeTrust, seedSettings, type E2EEnv } from './helpers/env'
+import { expectBranchGone, runGit } from './helpers/gitFixture'
 import {
   boundSessionId,
   centerTerm,
@@ -45,6 +46,7 @@ const LOCAL_CASE_TAKES_MS = 240_000
 const REMOTE_CASE_TAKES_MS = 480_000
 const within = { timeout: 60_000 }
 const YES_KEY = '1'
+const ROOM_FOR_A_WRONG_WORKTREE_REMOVAL_MS = 5_000
 const IN_THE_BACKGROUND = '· in the background'
 const COPIES = '.ws-subtabs > .ws-tab'
 
@@ -334,6 +336,73 @@ for (const remote of [false, true]) {
     }
   })
 }
+
+// CC§5
+test('closing the tab of a scheduled run whose /fork copy is still at work leaves the worktree of the run and its branch, and the copy works on', async ({
+  env
+}) => {
+  test.setTimeout(LOCAL_CASE_TAKES_MS)
+  seedSettings(env, { hintsOff: true })
+  gitInit(env.workspaces.a)
+  seedClaudeTrust(env, [env.workspaces.a])
+  fs.writeFileSync(
+    path.join(env.userData, 'cron.json'),
+    JSON.stringify({
+      version: 1,
+      jobs: [
+        {
+          id: 'nightly',
+          workspacePath: env.workspaces.a,
+          name: 'Nightly check',
+          task: 'Check the build.',
+          schedule: { kind: 'daily', at: '03:00' },
+          permission: 'same',
+          enabled: true,
+          createdAt: 1,
+          history: []
+        }
+      ]
+    })
+  )
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    const jobs = cronDialog(page)
+    const openJobs = (): Promise<void> =>
+      pickInMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }), 'Scheduled jobs')
+    await openJobs()
+    await jobs.locator('button.mini', { hasText: 'Run now' }).click()
+    await expect(jobs.locator('.job-last')).toContainText('done — waiting for you', within)
+    await page.keyboard.press('Escape')
+    await expect(jobs).toHaveCount(0)
+
+    const run = wsRows(page, 'ws-a').filter({ has: page.locator('.ws-tab-cron') })
+    const runTab = await tabOf(run)
+    await switchToRow(page, run)
+    theCopysFirstLineIs(env.home, '/busy')
+    await typeIn(page, runTab, '/fork try it with a cookie\r')
+    const copy = wsRows(page, 'ws-a').and(page.locator(COPIES))
+    await expect(copy).toHaveClass(/\bst-working\b/, within)
+    const job = await theOneJob(env.home)
+    const worktrees = path.join(env.workspaces.a, '.claude', 'worktrees')
+    const [name, ...others] = fs.readdirSync(worktrees)
+    expect(others).toEqual([])
+
+    await sendShortcut(app, 'shortcut:close-tab')
+    await expect(page.locator(`.ws-tab[data-tab-id="${runTab}"]`)).toHaveCount(0, within)
+    await openJobs()
+    await expect.poll(async () => (await histLines(page))[0]?.state, within).toBe('Closed by you')
+    await page.waitForTimeout(ROOM_FOR_A_WRONG_WORKTREE_REMOVAL_MS)
+    expect((await histLines(page))[0].folder).not.toContain('removed')
+    expect(fs.existsSync(path.join(worktrees, name, '.git'))).toBe(true)
+    expect(runGit(env.workspaces.a, 'branch', '--list', `worktree-${name}`)).toContain(name)
+    expect((await theOneJob(env.home)).pid).toBe(job.pid)
+    await expect(copy).toHaveClass(/\bst-working\b/)
+  } finally {
+    await quitAndClose(app)
+  }
+})
 
 // CC§5
 test('removing a workspace whose only running session is a /fork copy with no tab asks first and counts it; Cancel leaves the copy at work, and confirming ends it', async ({
