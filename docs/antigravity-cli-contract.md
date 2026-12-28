@@ -2538,7 +2538,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     7501 stayed `working`, with no frame of its own for a try. The screen reads "Model
     unavailable (attempt 1/9), retrying in 2s" for a 503 and a 429 alike.
   - A 503 that never ended (Google route, 1.6.4) got 9 tries, 4.0, 6.6, 13.4, 23.8, 27.9,
-    21.4, 26.0 and 26.9 s apart, then 7501 `error` at once.
+    21.4, 26.0 and 26.9 s apart, then 7501 `error` at once; the ninth wrote no line.
   - What `error` holds after `API error (attempt N): `:
 
     | Answer | API-key route | Google route |
