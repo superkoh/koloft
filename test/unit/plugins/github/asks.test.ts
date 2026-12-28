@@ -1,8 +1,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import type { WriteAsk } from '../../../../src/core/connector'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { CONNECTOR_WRITE_ASK_WAIT_MS, type WriteAsk } from '../../../../src/core/connector'
 import { knowPluginStates } from '../../../../src/core/switches'
 import { formatRemoteKey } from '../../../../src/shared/remoteKey'
 import {
@@ -43,7 +43,10 @@ beforeAll(() => {
 
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
-afterEach(() => knowPluginStates({}))
+afterEach(() => {
+  knowPluginStates({})
+  vi.useRealTimers()
+})
 
 const koloft = (setup: Setup = {}): KoloftWithGithub => koloftWithGithub({ cwd: folder, ...setup })
 
@@ -309,6 +312,24 @@ describe('the answer a plain gh gets', () => {
   })
 })
 
+it.each(['gh', 'gh-ask'])(
+  '%s stops asking 10 minutes after the command started, however long it took to find the account, and nothing runs',
+  async (verb) => {
+    vi.useFakeTimers()
+    const findsTheAccountMs = 4 * 60_000
+    const k = koloft({ login: 'bob', owner: 'says nothing', findsTheAccountMs })
+    const reply = k.call(verb, DELETE_REPO)
+    await vi.advanceTimersByTimeAsync(findsTheAccountMs)
+    expect(k.dialogs).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(CONNECTOR_WRITE_ASK_WAIT_MS - findsTheAccountMs - 1)
+    expect(k.ends).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(k.ends).toEqual([{ how: 'timeout' }])
+    expect((await reply).exit).not.toBe(0)
+    expect(k.ran).toEqual([])
+  }
+)
+
 describe('koloft gh with one of the hard-to-undo commands', () => {
   const BOB = account('bob', { default: true })
   const CAROL = account('carol')
@@ -356,7 +377,7 @@ describe('koloft gh with one of the hard-to-undo commands', () => {
         [shown, shown]
       ])
       expect(k.ran).toMatchObject([{ args: DELETE_REPO, signedInAs }])
-      expect(k.ends).toEqual([{ how: 'sent', at: 'computer' }])
+      expect(k.ends).toEqual([{ how: 'done', at: 'computer' }])
     }
   )
 

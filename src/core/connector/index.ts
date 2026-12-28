@@ -57,6 +57,7 @@ export {
   WRITE_DECLINE_LABEL,
   WRITE_DISMISS_LABEL,
   WRITE_NOTHING_DONE_NOTE,
+  WRITE_WORKING,
   type ConfirmExternalWrite,
   type ExternalWriteDecision,
   type ExternalWriteOutcome,

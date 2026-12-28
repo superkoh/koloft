@@ -168,6 +168,32 @@ export function createTestConnectorDefinition(
   healthFile?: string,
   feedFile?: string
 ): ConnectorDefinition {
+  const send = async (
+    parsed: ParsedSendArgs,
+    ctx: ConnectorRunContext
+  ): Promise<ConnectorRunResult> => {
+    if (parsed.delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, parsed.delayMs))
+    }
+    if (parsed.failWith !== undefined) {
+      return { ok: false, text: parsed.failWith }
+    }
+    if (logFile) {
+      const record = {
+        connectorId: TEST_CONNECTOR_ID,
+        accountId: ctx.account.id,
+        accountLabel: ctx.account.label,
+        workspaceKey: ctx.workspaceKey,
+        target: parsed.target,
+        body: parsed.body,
+        attachments: parsed.attachments,
+        at: Date.now()
+      }
+      fs.appendFileSync(logFile, JSON.stringify(record) + '\n')
+    }
+    return { ok: true, text: `Sent to ${parsed.target}` }
+  }
+
   return {
     id: TEST_CONNECTOR_ID,
     name: 'Test Service',
@@ -225,34 +251,15 @@ export function createTestConnectorDefinition(
             target: parsed.target,
             body: parsed.body,
             ...(parsed.attachments.length > 0 && { attachments: parsed.attachments })
-          }
+          },
+          run: () => send(parsed, ctx)
         }
       }
       return { tier: 'read' }
     },
-    async run(args: string[], ctx: ConnectorRunContext): Promise<ConnectorRunResult> {
-      if (args[0] === 'send') {
-        const parsed = parseSendArgs(args)
-        if (parsed.delayMs > 0) {
-          await new Promise((resolve) => setTimeout(resolve, parsed.delayMs))
-        }
-        if (parsed.failWith !== undefined) {
-          return { ok: false, text: parsed.failWith }
-        }
-        if (logFile) {
-          const record = {
-            connectorId: TEST_CONNECTOR_ID,
-            accountId: ctx.account.id,
-            accountLabel: ctx.account.label,
-            workspaceKey: ctx.workspaceKey,
-            target: parsed.target,
-            body: parsed.body,
-            attachments: parsed.attachments,
-            at: Date.now()
-          }
-          fs.appendFileSync(logFile, JSON.stringify(record) + '\n')
-        }
-        return { ok: true, text: `Sent to ${parsed.target}` }
+    async run(_args: string[], ctx: ConnectorRunContext): Promise<ConnectorRunResult> {
+      if (readTestHealth(healthFile, ctx.account.id) === 'expired') {
+        return { ok: false, text: 'Test Service refused the sign-in.', signInRefused: true }
       }
       return { ok: true, text: `Read as ${ctx.account.label}` }
     }

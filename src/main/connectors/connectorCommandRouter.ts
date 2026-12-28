@@ -38,6 +38,7 @@ export interface ConnectorCommandRouterDeps {
   workspaceOfTab?: (tabId: string) => string | undefined
   isPluginOn?: (connectorId: string) => boolean
   confirmExternalWrite?: ConfirmExternalWrite
+  checkAccountNow?: (accountId: string) => void
 }
 
 function callerWorkspaceKey(
@@ -53,16 +54,6 @@ function callerWorkspaceKey(
       ? formatRemoteKey(caller.session.remote.host, raw)
       : raw
   return accounts.normalizeWorkspace(keyed)
-}
-
-function finalizeRunResult(result: ConnectorRunResult): AgentReply {
-  const trimmed = cutForATurn(result.text, result.ifCut)
-  const body = result.untrusted ? wrapUntrustedOutput(trimmed) : trimmed
-  if (!result.ok) {
-    const exit = result.exit && result.exit !== 0 ? result.exit : 1
-    return refused(body, exit)
-  }
-  return answered(body)
 }
 
 export class ConnectorCommandRouter {
@@ -87,7 +78,19 @@ export class ConnectorCommandRouter {
     return all.filter((a) => assigned.includes(a.id))
   }
 
+  private finish(account: ConnectorAccountMeta, result: ConnectorRunResult): AgentReply {
+    if (result.signInRefused) this.deps.checkAccountNow?.(account.id)
+    const trimmed = cutForATurn(result.text, result.ifCut)
+    const body = result.untrusted ? wrapUntrustedOutput(trimmed) : trimmed
+    if (!result.ok) {
+      const exit = result.exit && result.exit !== 0 ? result.exit : 1
+      return refused(body, exit)
+    }
+    return answered(body)
+  }
+
   async dispatch(connectorId: string, args: string[], caller: AgentCaller): Promise<AgentReply> {
+    const commandStartedAt = Date.now()
     const def = this.deps.registry.get(connectorId)
     if (!def) {
       return refused(`koloft: connector "${connectorId}" is not registered.`)
@@ -140,12 +143,15 @@ export class ConnectorCommandRouter {
 
     const ctx: ConnectorRunContext = { account, secret, caller, workspaceKey, isButler }
     const classification = await def.classify(rest, ctx)
+    if (classification.tier === 'refused') {
+      return this.finish(account, { ok: false, ...classification })
+    }
     if (classification.tier === 'external-write') {
       if (!this.deps.confirmExternalWrite) {
         return refused(WRITE_CONFIRMATION_UNAVAILABLE_REFUSAL)
       }
       const outcome = await this.deps.confirmExternalWrite(
-        { connector: def, account, preview: classification.preview, caller },
+        { connector: def, account, preview: classification.preview, caller, commandStartedAt },
         async () => {
           if (!this.isPluginOn(def.id)) {
             return { ok: false, text: connectorTurnedOffMessage(def.name) }
@@ -161,7 +167,7 @@ export class ConnectorCommandRouter {
           if (!latestAccount) {
             return {
               ok: false,
-              text: `koloft: the assigned ${def.name} account changed while waiting for confirmation. Nothing was sent.`
+              text: `koloft: the assigned ${def.name} account changed while waiting for confirmation. Nothing was done.`
             }
           }
           if (latestAccount.status === 'expired') {
@@ -177,21 +183,15 @@ export class ConnectorCommandRouter {
           if (caller.stillWaiting && !caller.stillWaiting()) {
             return { ok: false, text: WRITE_DECLINED_REFUSAL }
           }
-          return def.run(rest, {
-            account: latestAccount,
-            secret: latestSecret,
-            caller,
-            workspaceKey: currentWorkspaceKey,
-            isButler
-          })
+          return classification.run(latestSecret)
         }
       )
       if (outcome.decision !== 'approved') {
         return refused(WRITE_DECLINED_REFUSAL)
       }
-      return finalizeRunResult(outcome.result)
+      return this.finish(account, outcome.result)
     }
 
-    return finalizeRunResult(await def.run(rest, ctx))
+    return this.finish(account, await def.run(rest, ctx))
   }
 }

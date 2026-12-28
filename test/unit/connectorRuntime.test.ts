@@ -103,7 +103,11 @@ function makeDef(overrides: Partial<ConnectorDefinition> = {}): ConnectorDefinit
             actionSummary: 'Send message',
             target: args[1] ?? 'unknown',
             body: args.slice(2).join(' ')
-          }
+          },
+          run: async (secret) => ({
+            ok: true,
+            text: `${ctx.account.label}:${secret ?? 'none'}:${args.join(' ')}`
+          })
         }
       }
       if (args[0] === 'draft') return { tier: 'local-write' }
@@ -628,7 +632,19 @@ describe('ConnectorCommandRouter', () => {
         }
       }
     )
-    registry.register(makeDef({ run: runSpy }))
+    const changeSpy = vi.fn()
+    const classifySpy = vi.fn<ConnectorDefinition['classify']>(async (args, ctx) => {
+      const classified = await makeDef().classify(args, ctx)
+      if (classified.tier !== 'external-write') return classified
+      return {
+        ...classified,
+        run: (secret) => {
+          changeSpy()
+          return classified.run(secret)
+        }
+      }
+    })
+    registry.register(makeDef({ run: runSpy, classify: classifySpy }))
     registry.register(
       makeDef({
         id: 'no-secret-svc',
@@ -814,6 +830,7 @@ describe('ConnectorCommandRouter', () => {
     accounts.setStatus('a1', 'ok')
 
     runSpy.mockClear()
+    classifySpy.mockClear()
     confirmDecision = 'declined'
     expect(
       await router.dispatch(
@@ -822,8 +839,9 @@ describe('ConnectorCommandRouter', () => {
         butlerCaller
       )
     ).toEqual({ exit: 1, text: WRITE_DECLINED_REFUSAL })
-    expect(runSpy).not.toHaveBeenCalled()
+    expect(changeSpy).not.toHaveBeenCalled()
 
+    classifySpy.mockClear()
     confirmDecision = 'approved'
     duringConfirmWait = async () => {
       await secrets.setSecret('mail-svc', 'a1', JSON.stringify({ token: 'tok-rotated' }))
@@ -837,22 +855,48 @@ describe('ConnectorCommandRouter', () => {
       exit: 0,
       text: 'Work:{"token":"tok-rotated"}:send bob@example.test hi'
     })
-    expect(runSpy).toHaveBeenCalledTimes(1)
+    expect(changeSpy).toHaveBeenCalledTimes(1)
+    expect(classifySpy).toHaveBeenCalledTimes(1)
+    expect(runSpy).not.toHaveBeenCalled()
 
-    const sendWhile = (body: string, wait: () => void): Promise<AgentReply> => {
-      runSpy.mockClear()
+    const sendWhile = (
+      body: string,
+      wait: () => Promise<void> | void,
+      caller = wsCaller
+    ): Promise<AgentReply> => {
+      changeSpy.mockClear()
       accounts.setAccountsIn(mainRepo, 'mail-svc', ['a1'])
       duringConfirmWait = wait
-      return router.dispatch('mail-svc', ['send', 'bob@example.test', body], wsCaller)
+      return router.dispatch('mail-svc', ['send', 'bob@example.test', body], caller)
     }
     for (const left of [['a2'], []]) {
       const takenAwayDuringWait = await sendWhile('stale', () =>
         accounts.setAccountsIn(mainRepo, 'mail-svc', left)
       )
       expect(takenAwayDuringWait.exit).toBe(1)
-      expect(takenAwayDuringWait.text).toContain('changed while waiting for confirmation')
-      expect(runSpy).not.toHaveBeenCalled()
+      expect(takenAwayDuringWait.text).toContain(
+        'changed while waiting for confirmation. Nothing was done.'
+      )
+      expect(changeSpy).not.toHaveBeenCalled()
     }
+
+    const keyGoneDuringWait = await sendWhile('no key', async () => {
+      await secrets.deleteSecret('mail-svc', 'a1')
+    })
+    expect(keyGoneDuringWait).toEqual({
+      exit: 1,
+      text: missingSecretMessage('Mail Service', 'Work')
+    })
+    expect(changeSpy).not.toHaveBeenCalled()
+    await secrets.setSecret('mail-svc', 'a1', JSON.stringify({ token: 'tok-rotated' }))
+
+    let sessionWaits = true
+    const sessionLeftDuringWait = await sendWhile('left', () => void (sessionWaits = false), {
+      ...wsCaller,
+      stillWaiting: () => sessionWaits
+    })
+    expect(sessionLeftDuringWait).toEqual({ exit: 1, text: WRITE_DECLINED_REFUSAL })
+    expect(changeSpy).not.toHaveBeenCalled()
 
     const addedDuringWait = await sendWhile('still Work', () =>
       accounts.setAccountsIn(mainRepo, 'mail-svc', ['a2', 'a1'])
@@ -866,21 +910,12 @@ describe('ConnectorCommandRouter', () => {
       text: 'Work:{"token":"tok-rotated"}:send bob@example.test still Work'
     })
 
-    runSpy.mockClear()
-    accounts.setAccountsIn(mainRepo, 'mail-svc', ['a1'])
-    duringConfirmWait = () => {
-      pluginOn = false
-    }
-    const disabledDuringWait = await router.dispatch(
-      'mail-svc',
-      ['send', 'bob@example.test', 'off'],
-      wsCaller
-    )
+    const disabledDuringWait = await sendWhile('off', () => void (pluginOn = false))
     expect(disabledDuringWait).toEqual({
       exit: 1,
       text: connectorTurnedOffMessage('Mail Service')
     })
-    expect(runSpy).not.toHaveBeenCalled()
+    expect(changeSpy).not.toHaveBeenCalled()
     pluginOn = true
     duringConfirmWait = undefined
 
@@ -891,7 +926,6 @@ describe('ConnectorCommandRouter', () => {
       isPluginOn: () => true,
       isButler: () => true
     })
-    runSpy.mockClear()
     expect(
       await routerWithoutConfirm.dispatch(
         'mail-svc',
@@ -899,7 +933,7 @@ describe('ConnectorCommandRouter', () => {
         butlerCaller
       )
     ).toEqual({ exit: 1, text: WRITE_CONFIRMATION_UNAVAILABLE_REFUSAL })
-    expect(runSpy).not.toHaveBeenCalled()
+    expect(changeSpy).not.toHaveBeenCalled()
 
     const untrustedFail = await router.dispatch(
       'mail-svc',
@@ -922,4 +956,62 @@ describe('ConnectorCommandRouter', () => {
     expect(huge.text.endsWith(`<<<KOLOFT-UNTRUSTED-END-${startMatch![1]}>>>`)).toBe(true)
     expect(huge.text).toContain('[koloft: cut at 20000 characters]')
   })
+
+  it.each([true, undefined])(
+    'a read, a change after Allow and a refusal that shows no box each hand their text to the session, and the account they used is checked at once only when they say the service refused the sign-in (%s)',
+    async (signInRefused) => {
+      const registry = new ConnectorRegistry([
+        manifest('mail-svc', [{ verb: 'mail', waitsForOwner: true }])
+      ])
+      const said = { text: 'The service said no.', signInRefused }
+      const run = vi.fn(async () => ({ ok: false, ...said }))
+      registry.register(
+        makeDef({
+          requiresSecret: false,
+          run,
+          classify: ([verb]) => {
+            if (verb === 'refuse') return { tier: 'refused', ...said }
+            if (verb === 'read') return { tier: 'read' }
+            const preview = { accountLabel: 'Work', actionSummary: 'Send', target: 'bob', body: '' }
+            return { tier: 'external-write', preview, run: async () => ({ ok: false, ...said }) }
+          }
+        })
+      )
+      const accounts = new ConnectorAccountStore({
+        file: () => path.join(tmpDir, 'connectors.json')
+      })
+      for (const label of ['Other', 'Work'])
+        accounts.addAccount({ id: label, connectorId: 'mail-svc', identityKey: label, label })
+      const checkAccountNow = vi.fn()
+      const boxes = vi.fn()
+      const router = new ConnectorCommandRouter({
+        registry,
+        accounts,
+        secrets: memorySecrets().store,
+        isPluginOn: () => true,
+        isButler: () => true,
+        checkAccountNow,
+        confirmExternalWrite: async (_request, execute) => {
+          boxes()
+          return { decision: 'approved', result: await execute!() }
+        }
+      })
+
+      for (const { verb, showsABox, reads } of [
+        { verb: 'refuse', showsABox: 0, reads: 0 },
+        { verb: 'read', showsABox: 0, reads: 1 },
+        { verb: 'send', showsABox: 1, reads: 0 }
+      ]) {
+        for (const spy of [checkAccountNow, boxes, run]) spy.mockClear()
+        const args = ['--account', 'Work', verb]
+        expect(await router.dispatch('mail-svc', args, makeCaller({ cwd: tmpDir })), verb).toEqual({
+          exit: 1,
+          text: said.text
+        })
+        expect(checkAccountNow.mock.calls, verb).toEqual(signInRefused ? [['Work']] : [])
+        expect(boxes, verb).toHaveBeenCalledTimes(showsABox)
+        expect(run, verb).toHaveBeenCalledTimes(reads)
+      }
+    }
+  )
 })

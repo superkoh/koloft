@@ -2,13 +2,14 @@ import {
   WRITE_ALLOW_LABEL,
   WRITE_DECLINE_LABEL,
   WRITE_NOTHING_DONE_NOTE,
+  WRITE_WORKING,
   type WriteAsk,
   type WriteAskAnsweredAt,
   type WriteAskEnd,
   type WriteAskListener
 } from '@core/connector'
 import { CONDUCTOR_ACCENT, TEXT_DISPLAY_LIMIT, type Card, type CardButton } from './cards'
-import { privately, type DiscordInteraction } from './link'
+import { privately, type DiscordFile, type DiscordInteraction } from './link'
 import { ONLY_THE_OWNER_ANSWERS, SESSION_CLOSED, UPDATE_MESSAGE_LATER } from './buttons'
 import { NO_LONGER_WAITING, type PlacedCard } from './secretCards'
 import { butlerAsks, HELD_ASKS_CHECKED_EVERY_MS } from './relay'
@@ -23,18 +24,20 @@ const DECLINE = 'decline'
 const FENCE = '```'
 const FENCE_THAT_CANNOT_CLOSE = '`​`​`'
 
-export const WRITE_SENDING = '⏳ Sending…'
-export const WRITE_SENDING_ON_THE_COMPUTER = '⏳ Sending (allowed on the computer)…'
-export const WRITE_ALLOWED = '✅ Allowed and sent.'
+export const WRITE_WORKING_ON_IT = `⏳ ${WRITE_WORKING}`
+export const WRITE_WORKING_ALLOWED_ON_THE_COMPUTER = '⏳ Working (allowed on the computer)…'
+export const WRITE_ALLOWED = '✅ Allowed and done.'
 export const WRITE_ALLOWED_THE_SESSION_RUNS_IT = '✅ Allowed. The session is running it now.'
 export const WRITE_DECLINED = '⏹ Declined. Nothing was done.'
-export const WRITE_ALLOWED_ON_THE_COMPUTER = '✅ Allowed and sent, on the computer.'
+export const WRITE_ALLOWED_ON_THE_COMPUTER = '✅ Allowed and done, on the computer.'
 export const WRITE_DECLINED_ON_THE_COMPUTER = '⏹ Declined, on the computer. Nothing was done.'
-export const WRITE_STOPPED_WAITING = '⌛ Koloft stopped waiting, so nothing was sent.'
-export const WRITE_SESSION_STOPPED_WAITING = '⏹ The session stopped waiting, so nothing was sent.'
+export const WRITE_STOPPED_WAITING = '⌛ Koloft stopped waiting, so nothing was done.'
+export const WRITE_SESSION_STOPPED_WAITING = '⏹ The session stopped waiting, so nothing was done.'
+export const WRITE_ONLY_THE_MAC_CAN_ALLOW =
+  'Too long to show here, and Koloft could not send it as a file: open it on your Mac to allow it.'
 
 function cleanLine(text: string): string {
-  return text.replace(/\s+/g, ' ').trim()
+  return text.replace(/[\s\u0085]+/g, ' ').trim()
 }
 
 function isHighSurrogate(code: number): boolean {
@@ -51,11 +54,9 @@ function sliceSafe(text: string, limit: number): string {
 
 const withoutFences = (text: string): string => text.replaceAll(FENCE, FENCE_THAT_CANNOT_CLOSE)
 
-const sanitizeHeaderField = (text: string): string => withoutFences(cleanLine(text))
-
 function footerWhenEnded(end: WriteAskEnd): string {
   switch (end.how) {
-    case 'sent':
+    case 'done':
       return end.at === 'phone' ? WRITE_ALLOWED : WRITE_ALLOWED_ON_THE_COMPUTER
     case 'left-to-the-session':
       return WRITE_ALLOWED_THE_SESSION_RUNS_IT
@@ -79,52 +80,64 @@ function footerWhenEnded(end: WriteAskEnd): string {
 }
 
 function clipBodyToBudget(rawBody: string, budget: number): { shownRaw: string; escaped: string } {
-  if (budget <= 0) return { shownRaw: '', escaped: '' }
   let lo = 0
   let hi = Math.min(rawBody.length, budget)
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2)
-    const candidate = sliceSafe(rawBody, mid)
-    if (withoutFences(candidate).length <= budget) lo = candidate.length
+    if (withoutFences(sliceSafe(rawBody, mid)).length <= budget) lo = mid
     else hi = mid - 1
   }
   const shownRaw = sliceSafe(rawBody, lo)
   return { shownRaw, escaped: withoutFences(shownRaw) }
 }
 
-export function formatWriteAskBody(ask: WriteAsk): string {
-  const headerLines = [
-    `**Service:** ${sanitizeHeaderField(ask.connectorName)}`,
-    `**Account:** ${sanitizeHeaderField(ask.accountLabel)}`,
-    `**Action:** ${sanitizeHeaderField(ask.preview.actionSummary)}`,
-    `**Target:** ${sanitizeHeaderField(ask.preview.target)}`
+function headerRows({ connectorName, accountLabel, preview }: WriteAsk): [string, string][] {
+  const attachments = (preview.attachments ?? []).map(cleanLine)
+  return [
+    ['Service', cleanLine(connectorName)],
+    ['Account', cleanLine(accountLabel)],
+    ['Action', cleanLine(preview.actionSummary)],
+    ['Target', cleanLine(preview.target)],
+    ...(attachments.length > 0
+      ? [['Attachments', attachments.join(', ')] satisfies [string, string]]
+      : [])
   ]
-  const attachments = (ask.preview.attachments ?? []).map(sanitizeHeaderField)
-  if (attachments.length > 0) {
-    headerLines.push(`**Attachments:** ${attachments.join(', ')}`)
-  }
-  const headerBlock = headerLines.join('\n')
-  const rawBody = ask.preview.body
-  if (!rawBody) return headerBlock
+}
 
-  const cardBodyBudget = TEXT_DISPLAY_LIMIT - CARD_HEADER_AND_FOOTER_RESERVE
-  const maxBodyChars = Math.min(
+function cutToOneCard(ask: WriteAsk): { header: string; shown: string; omitted: number } {
+  const header = headerRows(ask)
+    .map(([name, value]) => `**${name}:** ${withoutFences(value)}`)
+    .join('\n')
+  const budget = Math.min(
     WRITE_BODY_PREVIEW_LIMIT,
-    Math.max(0, cardBodyBudget - headerBlock.length - FENCE_AND_NOTE_OVERHEAD)
+    Math.max(
+      0,
+      TEXT_DISPLAY_LIMIT - CARD_HEADER_AND_FOOTER_RESERVE - header.length - FENCE_AND_NOTE_OVERHEAD
+    )
   )
-  const escapedFull = withoutFences(rawBody)
-  if (rawBody.length <= maxBodyChars && escapedFull.length <= maxBodyChars) {
-    return `${headerBlock}\n${FENCE}text\n${escapedFull}\n${FENCE}`
-  }
+  const { shownRaw, escaped } = clipBodyToBudget(ask.preview.body, budget)
+  return { header, shown: escaped, omitted: ask.preview.body.length - shownRaw.length }
+}
 
-  if (maxBodyChars <= 0) {
-    return `${headerBlock}\n… (truncated — ${rawBody.length} more characters; view full text on your Mac)`
-  }
+const fitsOnACard = (ask: WriteAsk): boolean => cutToOneCard(ask).omitted === 0
 
-  const { shownRaw, escaped } = clipBodyToBudget(rawBody, maxBodyChars)
-  const omitted = rawBody.length - shownRaw.length
-  const note = `\n… (truncated — ${omitted} more characters; view full text on your Mac)`
-  return `${headerBlock}\n${FENCE}text\n${escaped}${note}\n${FENCE}`
+export function formatWriteAskBody(ask: WriteAsk, fullTextIn?: string): string {
+  const { header, shown, omitted } = cutToOneCard(ask)
+  const whereTheRestIs = fullTextIn
+    ? `the full text is in ${fullTextIn} above`
+    : 'open it on your Mac'
+  const note = omitted ? `\n… (truncated — ${omitted} more characters; ${whereTheRestIs})` : ''
+  return shown ? `${header}\n${FENCE}text\n${shown}${note}\n${FENCE}` : `${header}${note}`
+}
+
+const fullTextName = (id: string): string => `full-text-${id.slice(0, 8)}.txt`
+
+function fullTextFile(id: string, ask: WriteAsk): DiscordFile {
+  const header = headerRows(ask).map(([name, value]) => `${name}: ${value}`)
+  return {
+    name: fullTextName(id),
+    data: Buffer.from([...header, '', ask.preview.body].join('\n'))
+  }
 }
 
 export interface WriteCardDeps {
@@ -134,7 +147,11 @@ export interface WriteCardDeps {
   }
   owner(): string | undefined
   cardWanted(tabId: string): boolean
-  place(tabId: string, card: (name: string) => Card): Promise<PlacedCard | undefined>
+  place(
+    tabId: string,
+    card: (name: string) => Card,
+    files?: DiscordFile[]
+  ): Promise<PlacedCard | undefined>
   edit(placed: PlacedCard, card: Card): Promise<void>
   respond(i: DiscordInteraction, body: unknown): Promise<unknown>
 }
@@ -144,6 +161,7 @@ interface Shown {
   tried?: boolean
   placing?: boolean
   placed?: PlacedCard
+  fullTextIn?: string
   footer?: string
 }
 
@@ -161,7 +179,7 @@ export class WriteCards implements WriteAskListener {
   running(id: string, at: WriteAskAnsweredAt): void {
     const shown = this.shown.get(id)
     if (!shown) return
-    shown.footer = at === 'phone' ? WRITE_SENDING : WRITE_SENDING_ON_THE_COMPUTER
+    shown.footer = at === 'phone' ? WRITE_WORKING_ON_IT : WRITE_WORKING_ALLOWED_ON_THE_COMPUTER
     if (!shown.placed && !shown.placing) {
       shown.tried = true
     }
@@ -235,16 +253,28 @@ export class WriteCards implements WriteAskListener {
       return
     }
     shown.placing = true
-    void this.d
-      .place(tabId, (name) => this.cardOf(id, shown, name))
-      .catch(() => undefined)
-      .then((placed) => {
-        shown.placing = false
-        shown.tried = true
-        shown.placed = placed
-        this.stopHeldCheckIfIdle()
-        if (placed && shown.footer) void this.editCard(shown)
-      })
+    void this.placeWithItsFullText(id, tabId, shown).then((placed) => {
+      shown.placing = false
+      shown.tried = true
+      shown.placed = placed
+      this.stopHeldCheckIfIdle()
+      if (placed && shown.footer) void this.editCard(shown)
+    })
+  }
+
+  private async placeWithItsFullText(
+    id: string,
+    tabId: string,
+    shown: Shown
+  ): Promise<PlacedCard | undefined> {
+    const place = (files?: DiscordFile[]): Promise<PlacedCard | undefined> =>
+      this.d.place(tabId, (name) => this.cardOf(id, shown, name), files).catch(() => undefined)
+    if (fitsOnACard(shown.ask)) return place()
+    shown.fullTextIn = fullTextName(id)
+    const placed = await place([fullTextFile(id, shown.ask)])
+    if (placed || shown.footer) return placed
+    shown.fullTextIn = undefined
+    return place()
   }
 
   async press(i: DiscordInteraction): Promise<void> {
@@ -267,16 +297,18 @@ export class WriteCards implements WriteAskListener {
       style,
       id: `${WRITE_ASK_ID_PREFIX}${id}:${choice}`
     })
+    const allReadableHere = !!shown.fullTextIn || fitsOnACard(shown.ask)
+    const note = allReadableHere ? WRITE_NOTHING_DONE_NOTE : WRITE_ONLY_THE_MAC_CAN_ALLOW
     return {
       accent: CONDUCTOR_ACCENT,
       header: butlerAsks(name),
-      body: formatWriteAskBody(shown.ask),
-      footer: `-# ${shown.footer ?? WRITE_NOTHING_DONE_NOTE}`,
+      body: formatWriteAskBody(shown.ask, shown.fullTextIn),
+      footer: `-# ${shown.footer ?? note}`,
       buttons: shown.footer
         ? []
         : [
             button(WRITE_DECLINE_LABEL, 'secondary', DECLINE),
-            button(WRITE_ALLOW_LABEL, 'success', ALLOW)
+            ...(allReadableHere ? [button(WRITE_ALLOW_LABEL, 'success', ALLOW)] : [])
           ]
     }
   }
