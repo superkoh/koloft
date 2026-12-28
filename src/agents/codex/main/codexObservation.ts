@@ -112,6 +112,7 @@ export type CodexEvent =
   | ThreadOpened
   | { type: 'turn-failed'; message: string }
   | { type: 'left-turn'; threadId: string; news: UnseenTurnNews }
+  | { type: 'follow-left-thread'; threadId: string; follow: boolean }
   | { type: 'interrupted'; threadId: string }
 
 const TURN_EVENT: Record<Turn, CodexEvent> = {
@@ -385,6 +386,7 @@ export class CodexObservation {
   private childRoots = new Map<string, string>()
   private childTurns = new Map<string, string>()
   private activities = new Map<string, Activity>()
+  private followedForItsCommands = new Map<string, string>()
   private printNoted = new Map<string, number>()
   private touched = new Map<string, FileAcc>()
   private lastTouched?: string
@@ -464,7 +466,10 @@ export class CodexObservation {
   // CODEX§21
   stillLoaded(threadIds: readonly unknown[]): void {
     for (const root of [...this.roots])
-      if (root !== this.threadId && !threadIds.includes(root)) this.roots.delete(root)
+      if (root !== this.threadId && !threadIds.includes(root)) {
+        this.roots.delete(root)
+        this.commandsGone((command) => command.root === root)
+      }
     this.unseen.allGoneBut(threadIds)
   }
 
@@ -540,6 +545,37 @@ export class CodexObservation {
     if (changed) this.publishActivity()
   }
 
+  // CODEX§4
+  followIfItsCommandsRun(threadId: string): void {
+    const root = this.rootOf(threadId)
+    if (!root || root === this.threadId || !this.runsACommandUnderIt(root)) return
+    this.followedForItsCommands.set(threadId, root)
+    this.emit({ type: 'follow-left-thread', threadId, follow: true })
+  }
+
+  private runsACommandUnderIt(root: string): boolean {
+    return [...this.activities.values()].some(
+      (a) => a.root === root && a.kind === 'command' && a.visible
+    )
+  }
+
+  private letGoOfThreadsWhoseCommandsEnded(): void {
+    if ([...this.requests.values()].some(({ method }) => THREAD_OPENERS.includes(method))) return
+    for (const [threadId, root] of this.followedForItsCommands) {
+      const onScreen = root === this.threadId
+      if (!onScreen && this.runsACommandUnderIt(root)) continue
+      this.followedForItsCommands.delete(threadId)
+      if (!onScreen) this.emit({ type: 'follow-left-thread', threadId, follow: false })
+    }
+  }
+
+  private commandsGone(gone: (command: Activity) => boolean): void {
+    const before = this.activities.size
+    for (const [key, a] of this.activities)
+      if (a.kind === 'command' && gone(a)) this.activities.delete(key)
+    if (this.activities.size !== before) this.publishActivity()
+  }
+
   processEnded(itemId: string): void {
     if (this.activities.delete(itemId)) this.publishActivity()
   }
@@ -555,6 +591,7 @@ export class CodexObservation {
   serverReplaced(itsTurn: TurnOfAReplacedServer): void {
     this.serversReplaced++
     this.activities.clear()
+    this.followedForItsCommands.clear()
     this.childRoots.clear()
     this.childTurns.clear()
     this.asks.serverReplaced()
@@ -760,9 +797,14 @@ export class CodexObservation {
             p.approvalsReviewer != null && p.approvalsReviewer === this.approverPickedInThisTab
         })
       }
-      if (id !== undefined && method === 'thread/unsubscribe' && p.threadId === this.threadId) {
-        this.unsubscribed = false
-        this.requests.set(id, { method, generation: this.generation, threadId: this.threadId })
+      if (
+        id !== undefined &&
+        method === 'thread/unsubscribe' &&
+        typeof p.threadId === 'string' &&
+        this.rootOf(p.threadId)
+      ) {
+        if (p.threadId === this.threadId) this.unsubscribed = false
+        this.requests.set(id, { method, generation: this.generation, threadId: p.threadId })
       }
       if (method === 'turn/start' && p.threadId === this.threadId) this.unsubscribed = false
       // CODEX§17
@@ -791,10 +833,11 @@ export class CodexObservation {
         this.publishActivity()
         return
       }
+      if (req.threadId && req.threadId !== this.threadId)
+        return this.followIfItsCommandsRun(req.threadId)
       if (req.generation !== this.generation) return
       if (req.method === 'thread/unsubscribe') {
-        this.unsubscribed =
-          !f.error && req.threadId === this.threadId && record(f.result).status === 'unsubscribed'
+        this.unsubscribed = !f.error && record(f.result).status === 'unsubscribed'
         return
       }
       if (f.error) {
@@ -885,6 +928,10 @@ export class CodexObservation {
         if (method === 'turn/completed') this.endedWhileUnseen(root, turnId)
       }
       if (method === 'thread/closed' && p.threadId === root) this.roots.delete(root)
+      if (method === 'turn/completed' && p.threadId === root) {
+        this.markBackgroundCommands(root)
+        this.publishActivity()
+      }
       if (id !== undefined && method && asksTheOwner(method)) {
         this.asks.askedInAnotherConversation(id)
         this.unseen.asked(root, String(p.threadId), storedAskOf(this.idOutside(id), p, method))
@@ -1252,6 +1299,11 @@ export class CodexObservation {
       this.rootOf(owner) ??
       this.activities.get(`command:${owner}:${String(item.id ?? params.itemId)}`)?.root
     if (!root) return
+    // CODEX§4
+    if (method === 'thread/closed') {
+      this.followedForItsCommands.delete(owner)
+      return this.commandsGone((command) => command.owner === owner)
+    }
     let changed = false
     if (
       (method === 'item/started' || method === 'item/completed') &&
@@ -1349,7 +1401,7 @@ export class CodexObservation {
       // CODEX§4
       const id = `command:${owner}:${String(params.itemId)}`
       const now = Date.now()
-      if (root !== this.threadId || !this.printMayBeNoted(id, now)) return
+      if (!this.printMayBeNoted(id, now)) return
       for (const noted of this.printNoted.keys())
         if (!this.activities.has(noted)) this.printNoted.delete(noted)
       this.printNoted.set(id, now)
@@ -1384,7 +1436,7 @@ export class CodexObservation {
         changed = true
       }
     }
-    if (changed && root === this.threadId) this.publishActivity()
+    if (changed) this.publishActivity()
   }
 
   private helperOver(threadId: string, root: string): void {
@@ -1395,7 +1447,7 @@ export class CodexObservation {
 
   private publishActivity(): void {
     const items = [...this.activities.values()]
-      .filter((item) => item.root === this.threadId && item.visible)
+      .filter((item) => item.visible && (item.root === this.threadId || item.kind === 'command'))
       .map(({ id, kind, label, state, processId }) => ({
         id,
         kind,
@@ -1404,6 +1456,7 @@ export class CodexObservation {
         ...(processId && { stoppable: true })
       }))
     this.emit({ type: 'background-changed', items })
+    this.letGoOfThreadsWhoseCommandsEnded()
     const turn: Turn = this.asks.all().some(isApproval)
       ? 'approval'
       : this.asks.all().length || this.waitingForInput

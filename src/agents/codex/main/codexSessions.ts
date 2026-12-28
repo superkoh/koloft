@@ -470,7 +470,7 @@ async function listThreads(rpc: CodexRpc): Promise<ListedThread[]> {
 
 type UnboundEvent = Exclude<
   CodexEvent,
-  { type: 'bound' | 'turn-failed' | 'left-turn' | 'interrupted' }
+  { type: 'bound' | 'turn-failed' | 'left-turn' | 'follow-left-thread' | 'interrupted' }
 >
 
 function keyedFiles(machine: string, event: UnboundEvent): UnboundEvent {
@@ -854,6 +854,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         if (bound && !this.shuttingDown) this.tellLeftTurn(bound, event.threadId, event.news)
         return
       }
+      if (event.type === 'follow-left-thread') {
+        if (bound && !bound.stopping) void this.followLeftThread(bound, event)
+        return
+      }
       if (event.type === 'interrupted') {
         if (bound && !bound.explicitStop && !bound.stopping)
           void this.startTheQueueIfKoloftsMessagesWait(bound, event.threadId)
@@ -963,15 +967,31 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (Array.isArray(entries)) run.observer.commandsStillRunning(threadId, entries)
   }
 
+  // CODEX§4
+  private async followLeftThread(
+    run: CodexRun,
+    { threadId, follow }: { threadId: string; follow: boolean }
+  ): Promise<void> {
+    const asked = follow
+      ? run.transport.request('thread/resume', { threadId, excludeTurns: true })
+      : run.transport.request('thread/unsubscribe', { threadId })
+    await asked.catch(() => undefined)
+    if (follow) await this.learnCommandsStillRunning(run, threadId)
+  }
+
   // CODEX§21
   private async learnTurnsStillRunningUnseen(run: CodexRun): Promise<void> {
     const ask = (method: string, params: object): Promise<Record<string, unknown> | undefined> =>
       run.transport.request(method, params).then(record, () => undefined)
     await Promise.all(
       (await this.threadsItsServerHolds(run)).map(async (threadId) => {
-        if (threadId === run.info?.nativeSessionId) return
+        if (typeof threadId !== 'string' || threadId === run.info?.nativeSessionId) return
         const read = await ask('thread/read', { threadId, includeTurns: false })
-        if (!run.observer.foundLoaded(read?.thread)) return
+        if (!run.observer.foundLoaded(read?.thread)) {
+          if (!run.observer.holds(threadId)) return
+          await this.learnCommandsStillRunning(run, threadId)
+          return run.observer.followIfItsCommandsRun(threadId)
+        }
         const joined = await ask('thread/resume', { threadId, excludeTurns: true })
         run.observer.foundLoaded(joined?.thread)
         const thread = userThread(joined?.thread)
