@@ -2632,7 +2632,8 @@ the removal if Koloft quits first.
   - A plan waiting for a yes: registry `status: "waiting"`, `needs: "approve plan"`.
   - The copy's title and its tool calls are in its own transcript, so both are there after a
     stop. The title is `<the window's title> ⑂ <prompt>`, `⑂ <prompt>` when the window has
-    none, and `<the window's title> ⑂` after a bare `/fork`. A bare `/fork` had a transcript
+    none, and `<the window's title> ⑂` after a bare `/fork`. A window named with `--name`
+    counts as titled, and the copy does not get the flag. A bare `/fork` had a transcript
     within 4 s.
   - `claude attach <jobId>` of a stopped copy started it again ("Waking session…"). `claude
     stop <jobId>` a second time exited 0. Neither needed a sign-in.
