@@ -238,6 +238,7 @@ async function isNudgedAgainAfterAnAnswerButNotAfterEsc(
 const WAITING_TO_IDLE_MS = 1_000
 const ASKING_TO_ASLEEP_MS = 8_000
 const TWO_SLEEP_CYCLES_MS = 2 * ASKING_TO_ASLEEP_MS
+const AN_AGENT_PUT_TO_SLEEP_HAS_STOPPED_WITHIN_MS = 15_000
 const A_COMMAND_OUTLASTING_THE_CASE_MS = 600_000
 const RED_DOT = '.ws-tab-unread:not(.just-done)'
 const WHAT_IT_ASKS_WHEN_KOLOFT_SPEAKS: Record<BackendId, string> = {
@@ -345,9 +346,15 @@ async function isListedAsAsleepAndAsking(
   readerTab: string,
   sessionId: string
 ): Promise<void> {
-  const { said } = await koloftRunIn(page, readerTab, `session list --workspace ${REMOTE_WS_NAME}`)
-  expect(said).toContain('asleep,stillaskingtheowneraquestion')
-  expect(said).toContain(`koloftsessionresume${identityOf(sessionId)!.nativeSessionId}`)
+  await expect(async () => {
+    const { said } = await koloftRunIn(
+      page,
+      readerTab,
+      `session list --workspace ${REMOTE_WS_NAME}`
+    )
+    expect(said).toContain('asleep,stillaskingtheowneraquestion')
+    expect(said).toContain(`koloftsessionresume${identityOf(sessionId)!.nativeSessionId}`)
+  }).toPass({ timeout: AN_AGENT_PUT_TO_SLEEP_HAS_STOPPED_WITHIN_MS })
 }
 
 const whatItWasTold = (home: string, backend: BackendId): string =>
