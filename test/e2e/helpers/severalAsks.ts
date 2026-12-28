@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { spawn, type ChildProcess } from 'child_process'
 import type { Page } from '@playwright/test'
+import { aYesForNoOpenAskIsRefused, howToAnswer } from './answerByCode'
 import { expect, test } from './app'
 import { addKeychainEntry, seedSettings, type E2EEnv } from './env'
 import { terminalText } from './p1'
@@ -214,6 +215,7 @@ export async function eachAnswerReachesTheAskTheRowNames(
 
       let when = `${round}, once the model asked`
       let aNoMayHaveEndedTheTurn: string[] = []
+      let over: { name: string; howItWasAnswered: string } | undefined
       for (const step of steps) {
         if (everyAskWaitsBeforeAnAnswer) await everyAskWaits(s, unanswered, when)
         const named = await itsRowSettlesOn(s, unanswered, aNoMayHaveEndedTheTurn, when)
@@ -233,8 +235,20 @@ export async function eachAnswerReachesTheAskTheRowNames(
           continue
         }
         const answer = step
+        let howItIsAnswered: string
+        if (over) {
+          howItIsAnswered = await aYesForNoOpenAskIsRefused(
+            s.page,
+            s.answeringTab,
+            over.howItWasAnswered,
+            named
+          )
+          const late = `${when}, a late yes for ${over.name} while ${named} waits`
+          nothingElseRan(late)
+          story.push(`${late}: refused`)
+        } else howItIsAnswered = await howToAnswer(s.page, s.answeringTab, s.sessionId)
         const answerFromOutside = (): Promise<{ exit: string; said: string }> =>
-          koloftRunIn(s.page, s.answeringTab, `session answer ${s.sessionId} ${answer}`)
+          koloftRunIn(s.page, s.answeringTab, `${howItIsAnswered} ${answer}`)
         let { exit, said } = await answerFromOutside()
         when = `${round}, after the ${answer} for ${named}`
         if (said.includes(A_KEY_A_BOX_JUST_DRAWN_DROPPED)) {
@@ -250,6 +264,7 @@ export async function eachAnswerReachesTheAskTheRowNames(
         story.push(`${when}: exit ${exit}`)
         expect(exit, `${when}: ${said}`).toBe('0')
         answered++
+        over = { name: named, howItWasAnswered: howItIsAnswered }
         unanswered = unanswered.filter((name) => name !== named)
         if (answer === 'yes') {
           await expect
