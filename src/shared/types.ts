@@ -848,6 +848,7 @@ export interface BackgroundItem {
   ageMs?: number
   quietMs?: number
   stoppable?: boolean
+  ofALeftConversation?: boolean
 }
 
 export type WorkInHand = 'working' | 'approval' | 'background'

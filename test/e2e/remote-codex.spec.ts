@@ -92,13 +92,16 @@ import {
   codexAnswers,
   backgroundTerminalsEnded,
   codexOpensStatusAsAReportInPages,
+  CODEX_KEEPS_A_THREAD_NOBODY_FOLLOWS_MS,
   codexPromptsSent,
   expectEveryStatusPageOnceAndNoChat,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
+  leavesTwoConversationsUntilCodexClosesTheSecond,
   modelPicks,
   restoreFrom,
   seedAnOldCodexSessionWhereAModelApproves,
+  stopsFromItsCard,
   threadsLetGo,
   threadsOpenedWith,
   toolApprovalAnswers,
@@ -707,10 +710,14 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
   })
 
   // CODEX§4
-  test("a command Codex leaves running in the background on the machine, its own or a helper agent's, is stopped from its row's card: Koloft asks the app-server there to end it in the thread that ran it, it says it did, and the row's badge goes", async ({
+  test("a command Codex leaves running in the background on the machine, its own or a helper agent's, is stopped from its row's card, also once /new left its conversation behind for longer than Codex keeps one nobody follows: Koloft asks the app-server there to end it in the thread that ran it, it says it did, the row's badge goes, and only then does it close the thread", async ({
     env
   }) => {
     installCodexOnFakeRemote(env)
+    fs.writeFileSync(
+      path.join(machineHome(env), 'fake-codex-holds-a-left-thread-ms'),
+      String(CODEX_KEEPS_A_THREAD_NOBODY_FOLLOWS_MS)
+    )
     const { app, page } = await launchWithRemote(env)
     try {
       await addRemoteWorkspace(page, env)
@@ -725,12 +732,19 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await runIn(page, centerTerm(page), '/helper-bg sleep 700')
       await expect(badge).toBeVisible({ timeout: 30_000 })
       await expect(row).not.toHaveClass(/\bst-bg-run\b/, { timeout: 30_000 })
-      await badge.click()
-      await page.locator('.tbu-pop.parked').getByRole('button', { name: 'Stop sleep 700' }).click()
-      await expect(badge).toHaveCount(0, { timeout: 30_000 })
-      expect(
-        backgroundTerminalsEnded(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
-      ).toEqual([true, true])
+      await runIn(page, centerTerm(page), '/bg sleep 800')
+      const [left] = tuiCalls(env)
+      const wire = (): CodexWireLine[] => machineCodexLog(env, 'fake-codex-wire.jsonl')
+      await leavesTwoConversationsUntilCodexClosesTheSecond({
+        page,
+        row,
+        screens: () => tuiCalls(env),
+        wire
+      })
+      expect(threadsLetGo(wire())).not.toContain(left.sessionId)
+      await stopsFromItsCard(page, badge, ['sleep 700', 'sleep 800'])
+      expect(backgroundTerminalsEnded(wire())).toEqual([true, true, true])
+      await expect.poll(() => threadsLetGo(wire()), { timeout: 30_000 }).toContain(left.sessionId)
     } finally {
       await quitAndClose(app)
     }

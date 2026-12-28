@@ -69,7 +69,9 @@ export class OnlyWaiting {
         continue
       const due = dueOf(
         tabId,
-        (background ?? []).filter((item) => !this.d.wasToldToCheck(tabId, item.id)),
+        (background ?? []).filter(
+          (item) => !item.ofALeftConversation && !this.d.wasToldToCheck(tabId, item.id)
+        ),
         this.d
       )
       if (!due) continue

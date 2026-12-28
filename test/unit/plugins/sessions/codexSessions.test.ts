@@ -289,6 +289,47 @@ const sendFromASession = (tabId: string, text: string, koloftWroteTheOpening: bo
 const askedOf = ({ request }: (typeof transports)[number]): unknown[] =>
   request.mock.calls.map(([method]) => method)
 
+interface ThreadHeld {
+  status?: string
+  helperOf?: string
+  runs?: string[]
+  runsOnceJoined?: string[]
+}
+
+// CODEX§4 CODEX§47
+function theServerHolds(
+  { request }: (typeof transports)[number],
+  held: Record<string, ThreadHeld>
+): void {
+  request.mockImplementation(async (method: string, { threadId }: { threadId?: string }) => {
+    if (method === 'thread/loaded/list') return { data: Object.keys(held) }
+    const found = threadId && held[threadId]
+    if (!found) return {}
+    if (method === 'thread/backgroundTerminals/list')
+      return {
+        data: (found.runs ?? []).map((command) => ({
+          itemId: command,
+          processId: `p-${command}`,
+          command,
+          cwd: repo
+        }))
+      }
+    if (method !== 'thread/read' && method !== 'thread/resume') return {}
+    if (method === 'thread/resume') found.runs = found.runsOnceJoined ?? found.runs
+    const status = { type: found.status ?? 'idle', activeFlags: [] }
+    const parentThreadId = found.helperOf ?? null
+    return { thread: { id: threadId, cwd: repo, createdAt: 1, status, parentThreadId } }
+  })
+}
+
+const threadsKoloft = (
+  did: 'follows' | 'lets go of',
+  { request }: (typeof transports)[number]
+): unknown[] =>
+  request.mock.calls.flatMap(([method, params]) =>
+    method === (did === 'follows' ? 'thread/resume' : 'thread/unsubscribe') ? [params.threadId] : []
+  )
+
 const trustedTable = (dir: string): string =>
   `[projects.${JSON.stringify(dir)}]\ntrust_level = "trusted"\n`
 
@@ -5116,6 +5157,208 @@ describe('a Codex conversation the tab moved away from with /new', () => {
     }
   )
 
+  const helperStarts = (): void =>
+    server('item/started', {
+      item: { type: 'subAgentActivity', id: 'call', kind: 'started', agentThreadId: CHILD }
+    })
+  const aTurnRuns = (command: string, owner = A): void => {
+    const item = { type: 'commandExecution', id: command, command, processId: `p-${command}` }
+    turnStarts(owner)
+    server('item/started', { threadId: owner, item: { ...item, status: 'inProgress' } })
+  }
+  const turnEnds = (threadId = A): void =>
+    server('turn/completed', {
+      threadId,
+      turn: { id: `turn of ${threadId}`, status: 'completed' }
+    })
+  const leavesRunning = (command: string, owner = A): void => {
+    if (owner !== A) helperStarts()
+    aTurnRuns(command, owner)
+    turnEnds(owner)
+  }
+  const theConnectionBreaksAndComesBack = async (): Promise<void> => {
+    transports[0].options.onDisconnect?.()
+    bind(0, B, repo, 3, 'thread/resume')
+    await everyMockHasAnswered()
+  }
+  const showsAndFollowsItUntilItEnds = (command: string, owner: string): void => {
+    const [tab] = transports
+    expect(onTheRow()).toEqual([[command, true]])
+    expect(threadsKoloft('follows', tab)).toContain(owner)
+    server('item/completed', {
+      threadId: owner,
+      item: { type: 'commandExecution', id: command, status: 'completed' }
+    })
+    expect(onTheRow()).toBeUndefined()
+    expect(threadsKoloft('lets go of', tab)).toContain(owner)
+  }
+  const screenLetsGoOf = (threadId: string): void => {
+    const { onFrame } = transports[0].options
+    const id = `let go of ${threadId}`
+    onFrame('client', { id, method: 'thread/unsubscribe', params: { threadId } })
+    onFrame('server', { id, result: { status: 'unsubscribed' } })
+  }
+  const onTheRow = (): unknown =>
+    sessions.list()[0].background?.map(({ label, stoppable }) => [label, stoppable])
+
+  // CODEX§4
+  it.each([
+    ['this Mac', undefined],
+    ['another machine', 'box']
+  ])(
+    'leaves its background command on the row on %s: Koloft joins that thread without its turns so Codex keeps it, the Stop there ends the command, and Koloft then lets the thread go',
+    async (_where, machine) => {
+      const tabId = await aTabOn(machine)
+      const [tab] = transports
+      theServerHolds(tab, { [A]: { runs: ['npm run dev'] }, [B]: {} })
+      leavesRunning('npm run dev')
+      bind(0, B, repo, 2)
+      screenLetsGoOf(A)
+      expect(tab.request).toHaveBeenCalledWith('thread/resume', { threadId: A, excludeTurns: true })
+      await everyMockHasAnswered()
+      expect(onTheRow()).toEqual([['npm run dev', true]])
+      expect(threadsKoloft('lets go of', tab)).toEqual([])
+
+      tab.request.mockResolvedValueOnce({ terminated: true })
+      expect(await sessions.stopBackground(tabId, sessions.list()[0].background![0].id)).toBeNull()
+      expect(tab.request).toHaveBeenCalledWith(
+        'thread/backgroundTerminals/terminate',
+        { threadId: A, processId: 'p-npm run dev' },
+        expect.any(Number)
+      )
+      server('item/completed', {
+        item: { type: 'commandExecution', id: 'npm run dev', status: 'failed', exitCode: -1 }
+      })
+      expect(onTheRow()).toBeUndefined()
+      expect(threadsKoloft('lets go of', tab)).toEqual([A])
+    }
+  )
+
+  // CODEX§4
+  it('drops from the row a background command that ended after the screen let its thread go and before Koloft joined it, and lets the thread go again', async () => {
+    await aTabOn()
+    const [tab] = transports
+    theServerHolds(tab, { [A]: { runs: [] }, [B]: {} })
+    leavesRunning('npm test')
+    bind(0, B, repo, 2)
+    expect(onTheRow()).toEqual([['npm test', true]])
+    screenLetsGoOf(A)
+    await everyMockHasAnswered()
+    expect(onTheRow()).toBeUndefined()
+    expect(threadsKoloft('lets go of', tab)).toEqual([A])
+  })
+
+  // CODEX§4 CODEX§34
+  it.each([
+    ['it left idle, still runs', A, { [A]: { runs: ['npm run dev'] } }, true],
+    [
+      'a helper of it left, still runs',
+      CHILD,
+      { [A]: {}, [CHILD]: { helperOf: A, runs: ['npm run dev'] } },
+      true
+    ],
+    ['it left idle, ended in the gap', A, { [A]: {} }, false],
+    [
+      'it left in the middle of a later turn, ended in the gap',
+      A,
+      { [A]: { status: 'active' } },
+      false
+    ],
+    ['it left idle, went with its closed thread in the gap', A, {}, false],
+    ['a helper of it left, ended in the gap', CHILD, { [A]: {}, [CHILD]: { helperOf: A } }, false],
+    [
+      'a helper of it left, went with the closed thread of that helper alone',
+      CHILD,
+      { [A]: {} },
+      false
+    ],
+    [
+      'a helper of it left, still runs though the thread of the conversation itself is closed',
+      CHILD,
+      { [CHILD]: { helperOf: A, runs: ['npm run dev'] } },
+      true
+    ]
+  ] as [string, string, Record<string, ThreadHeld>, boolean][])(
+    'once the screen is back after its connection broke, a background command %s: one that runs stays on the row with its thread followed on the new connection too, one that is over leaves the row',
+    async (_what, owner, held, runs) => {
+      await aTabOn()
+      const [tab] = transports
+      theServerHolds(tab, { [A]: {}, [CHILD]: { helperOf: A }, [owner]: { runs: ['npm run dev'] } })
+      leavesRunning('npm run dev', owner)
+      const leftInATurn = held[A]?.status === 'active'
+      if (leftInATurn) turnStarts()
+      bind(0, B, repo, 2)
+      if (!leftInATurn) [A, CHILD].forEach(screenLetsGoOf)
+      await everyMockHasAnswered()
+      expect(onTheRow()).toEqual([['npm run dev', true]])
+
+      tab.request.mockClear()
+      theServerHolds(tab, { ...held, [B]: {} })
+      await theConnectionBreaksAndComesBack()
+      if (runs) showsAndFollowsItUntilItEnds('npm run dev', owner)
+      else expect(onTheRow()).toBeUndefined()
+    }
+  )
+
+  // CODEX§4 CODEX§34
+  it.each([
+    [
+      'its turn started, and that turn ended in the gap, is on the row and its thread followed',
+      A,
+      () => aTurnRuns('npm run dev'),
+      { [A]: { runs: ['npm run dev'] } },
+      true
+    ],
+    [
+      'its turn started, and that ended in the gap while the turn went on, never joins the row, not once the turn ends either',
+      A,
+      () => aTurnRuns('npm run dev'),
+      { [A]: { status: 'active' } },
+      false
+    ],
+    [
+      'a helper of it started in the gap is on the row and its thread followed',
+      CHILD,
+      helperStarts,
+      { [A]: {}, [CHILD]: { helperOf: A, runs: ['npm run dev'] } },
+      true
+    ]
+  ] as [string, string, () => void, Record<string, ThreadHeld>, boolean][])(
+    'once the screen is back after its connection broke, a command not on the row before that %s',
+    async (_what, owner, beforeTheBreak, held, runs) => {
+      await aTabOn()
+      const [tab] = transports
+      beforeTheBreak()
+      bind(0, B, repo, 2)
+      await everyMockHasAnswered()
+      expect(onTheRow()).toBeUndefined()
+
+      theServerHolds(tab, { ...held, [B]: {} })
+      await theConnectionBreaksAndComesBack()
+      if (held[A].status === 'active') turnEnds()
+      if (runs) showsAndFollowsItUntilItEnds('npm run dev', owner)
+      else expect(onTheRow()).toBeUndefined()
+    }
+  )
+
+  // CODEX§4 CODEX§34
+  it('once the screen is back after its connection broke, a command of a conversation still in its turn that ends before Koloft has joined that thread, so Codex never tells its end, leaves the row', async () => {
+    await aTabOn()
+    const [tab] = transports
+    leavesRunning('npm test')
+    turnStarts()
+    bind(0, B, repo, 2)
+    expect(onTheRow()).toEqual([['npm test', true]])
+
+    theServerHolds(tab, {
+      [A]: { status: 'active', runs: ['npm test'], runsOnceJoined: [] },
+      [B]: {}
+    })
+    await theConnectionBreaksAndComesBack()
+    expect(threadsKoloft('follows', tab)).toEqual([A])
+    expect(onTheRow()).toBeUndefined()
+  })
+
   // CODEX§4
   it.each([
     ['keeps its row while a sub-agent of it still works, so what that asks later has a row', true],
@@ -7552,6 +7795,43 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
       await next.stopAll(A_QUIT_THAT_KEEPS_THEM)
     }
   })
+
+  // CODEX§4 CODEX§47
+  it.each([
+    ['a conversation left idle runs', { runs: ['npm run dev'] }],
+    [
+      'a conversation left in the middle of a turn runs',
+      { status: 'active', runs: ['npm run dev'] }
+    ]
+  ] as [string, ThreadHeld][])(
+    'the next Koloft shows in the row, as stoppable, the background command %s, follows its thread, and drops the command once it ends',
+    async (_what, left) => {
+      const back = await keepQuitThenTakeBack()
+      try {
+        theServerHolds(back.taken(), { [A]: {}, [B]: left })
+        const shown = (): unknown =>
+          back.events.mock.calls
+            .flatMap(([, e]) => (e.type === 'background-changed' ? [e.items] : []))
+            .at(-1)
+        bind(transports.length - 1, A, repo, 1, 'thread/resume')
+        await everyMockHasAnswered()
+        expect(shown()).toEqual([
+          expect.objectContaining({ kind: 'command', label: 'npm run dev', stoppable: true })
+        ])
+        expect(threadsKoloft('follows', back.taken())).toContain(B)
+        back.taken().options.onFrame('server', {
+          method: 'item/completed',
+          params: {
+            threadId: B,
+            item: { type: 'commandExecution', id: 'npm run dev', status: 'completed' }
+          }
+        })
+        expect(shown()).toEqual([])
+      } finally {
+        await back.next.stopAll(A_QUIT_THAT_KEEPS_THEM)
+      }
+    }
+  )
 
   // CODEX§21
   it('the next Koloft, and any later return of the screen, asks which conversations the server still runs, joins the ones at work without their turns, and tells one that ended meanwhile, even between being read and being joined', async () => {
