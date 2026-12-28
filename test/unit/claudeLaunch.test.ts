@@ -537,6 +537,7 @@ describe.each([
     const JOB = '1a2b3c4d'
     const COULD_NOT_LIST = { code: 255, stdout: Buffer.from(''), stderr: '' }
     const LISTS_OR_STOPS_A_CLAUDE = /\.claude\/sessions|claude stop/
+    const ASKS_IF_HALF_MADE = /is_no_worktree "\$1"/
     let copy: ChildProcess
     let program: string
     let stopsAsked: string
@@ -604,7 +605,7 @@ describe.each([
       row?: object
       realTracker?: ClaudeSetup['realTracker']
     } = {}) {
-      const overSsh = recordingSsh()
+      const overSsh = recordingSsh((ran) => (ASKS_IF_HALF_MADE.test(ran) ? { code: 1 } : {}))
       const asTheMachine = shellOnThisMacAsTheMachine(
         () => world.home,
         () => '/bin/sh'
