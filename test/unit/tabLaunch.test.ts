@@ -4,7 +4,9 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { promisify } from 'util'
+import { app } from 'electron'
 import { seedRepo } from './helpers/gitShim'
+import { folderGoneAfterTheFile } from './helpers/tempFolder'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -100,6 +102,8 @@ import { STORED_SESSIONS_UNWIRED } from './helpers/storedSessionsUnwired'
 import { THE_OWNER_AGREED_TO_EVERY_PROJECT } from './helpers/projectSettingsAnswers'
 import { NO_VERSION_LIST } from './helpers/noVersionList'
 import { claudeProgramWithNoVersionList } from './helpers/claudeProgramWithNoVersionList'
+
+folderGoneAfterTheFile(app.getPath('userData'))
 
 const execFileAsync = promisify(execFile)
 const TAB = 'pty-t1'
@@ -351,7 +355,7 @@ type Landing = { handed: string[]; dropped?: string[] } | { takesNothing: string
 
 type LaunchFeature = Exclude<
   keyof ClaudeLaunch,
-  'root' | 'cwd' | 'fallbackCwd' | 'resumeSessionId' | 'workspaceParts' | 'scheduled'
+  'root' | 'cwd' | 'fallbackCwd' | 'resumeSessionId' | 'attachesTo' | 'workspaceParts' | 'scheduled'
 >
 
 const CONDUCTORS_RUN_ON_THIS_MAC: Landing = {

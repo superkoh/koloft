@@ -76,6 +76,10 @@ export function misleadsWhatStartsInsideAnAgentsSession(name: string): boolean {
   )
 }
 
+export const A_BACKGROUND_COPY_RUNS_THIS = AGENT_MANIFESTS.map(
+  (agent) => `{ ${agent.shellTestThatABackgroundCopyRunsTheCommand}; }`
+).join(' || ')
+
 type OwnSettingNamesOf<Agent> = Agent extends { ownSettings: infer Own } ? keyof Own : never
 
 export type AgentSettingValues = Record<OwnSettingNamesOf<(typeof AGENTS)[number]>, boolean>

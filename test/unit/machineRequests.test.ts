@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
-import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
+import { app } from 'electron'
+import { folderGoneAfterTheFile, tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -18,6 +19,8 @@ import { answered, refused } from '../../src/core/command'
 import { dropPass, letSpeakFor, markStartedBeforeTabPasses, passOf } from '../../src/main/tabPass'
 import { mirrorHookDir } from '../../src/main/remote/paths'
 import type { RequestCallerState } from '../../src/main/host/machine'
+
+folderGoneAfterTheFile(app.getPath('userData'))
 
 const MACHINE_TABS = {
   'pty-a': { host: 'devbox', tmuxName: 'k-sa' },

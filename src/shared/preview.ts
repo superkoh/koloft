@@ -78,14 +78,15 @@ export function writtenForTheAgent(src: string): boolean {
   )
 }
 
-export type ReadErrorState = 'missing' | 'tooLarge' | 'binary' | 'error'
+export type ReadErrorState = 'missing' | 'tooLarge' | 'binary' | 'unreachable' | 'error'
 
 export function stateAfterReadError(message: string, firstRead: boolean): ReadErrorState | null {
   if (message.includes('KOLOFT_READ_FAILED') || message.includes('KOLOFT_NOT_FILE'))
     return 'missing'
   if (message.includes('KOLOFT_TOO_LARGE')) return 'tooLarge'
   if (message.includes('KOLOFT_BINARY')) return 'binary'
-  return firstRead ? 'error' : null
+  if (!firstRead) return null
+  return message.includes('KOLOFT_UNREACHABLE') ? 'unreachable' : 'error'
 }
 
 export type PreviewProblem = 'missing' | 'tooLarge' | 'unreachable' | 'error'

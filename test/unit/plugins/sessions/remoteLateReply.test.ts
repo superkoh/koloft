@@ -2,10 +2,12 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
+import { app } from 'electron'
 import { encodeCwd } from '@shared/cwdKey'
 import type { SessionEvent } from '@shared/sessionEvent'
 import type { ClaudeBackend, ClaudeBackendDeps } from '../../../../src/agents/claude/main/backend'
 import { mirrorHookDir } from '../../../../src/main/remote/paths'
+import { folderGoneAfterTheFile } from '../../helpers/tempFolder'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -14,6 +16,8 @@ vi.mock('electron', async () => {
   const base = nfs.mkdtempSync(npath.join(nos.tmpdir(), 'koloft-run-state-'))
   return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
 })
+
+folderGoneAfterTheFile(app.getPath('userData'))
 
 let trackerWiredAsTheAppWiresIt: typeof import('../../helpers/claudeRunState').trackerWiredAsTheAppWiresIt
 let runtimeOf: typeof import('../../helpers/claudeRunState').runtimeOf

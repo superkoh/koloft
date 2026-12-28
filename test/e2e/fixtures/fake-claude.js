@@ -157,6 +157,91 @@ function writeCallLog(effCwd) {
   } catch {}
 }
 
+// CC§5
+const jobDir = process.env.CLAUDE_JOB_DIR
+const screenOf = (jobId) => path.join(require('os').tmpdir(), `kfc-job-${jobId}.sock`)
+function runningJobs() {
+  const registry = path.join(home, '.claude', 'sessions')
+  if (!fs.existsSync(registry)) return []
+  return fs.readdirSync(registry).flatMap((name) => {
+    try {
+      const entry = JSON.parse(fs.readFileSync(path.join(registry, name), 'utf8'))
+      process.kill(entry.pid, 0)
+      return entry.kind === 'bg' ? [entry] : []
+    } catch {
+      return []
+    }
+  })
+}
+
+// CC§5
+if (argv.includes('attach')) {
+  const jobId = argVal('attach')
+  writeCallLog(launchCwd)
+  if (process.stdin.isTTY) process.stdin.setRawMode(true)
+  if (process.env.KOLOFT_FAKE_TMUX_RAW_MARK)
+    fs.writeFileSync(process.env.KOLOFT_FAKE_TMUX_RAW_MARK, '')
+  const screen = require('net').createConnection(screenOf(jobId))
+  screen.on('error', () => {
+    process.stdout.write(`No session matching '${jobId}'\r\n`)
+    process.exit(1)
+  })
+  screen.on('data', (drawn) => process.stdout.write(drawn))
+  screen.on('close', () => {
+    process.stdout.write(`\r\nSession ${jobId} has exited.\r\n`)
+    process.exit(0)
+  })
+  process.stdin.on('data', (keys) => screen.write(keys))
+  process.stdin.on('end', () => process.exit(0))
+  return
+}
+
+// CC§5
+if (argv[0] === 'stop') {
+  const job = runningJobs().find((entry) => entry.jobId === argVal('stop'))
+  writeCallLog(launchCwd)
+  if (!job) {
+    process.stdout.write(`No session matching '${argVal('stop')}'\n`)
+    process.exit(1)
+  }
+  process.kill(job.pid, 'SIGTERM')
+  while (runningJobs().some((entry) => entry.jobId === job.jobId)) sleepBlockingMs(50)
+  process.exit(0)
+}
+
+// CC§5
+const runsAsAJob = runningJobs().find((entry) => entry.sessionId === argVal('--resume'))
+if (runsAsAJob) {
+  const { jobId } = runsAsAJob
+  writeCallLog(launchCwd)
+  process.stdout.write(
+    `Error: That session is running in the background (${jobId}). Run \`claude attach ${jobId}\` to open it, or \`claude stop ${jobId}\` first to resume it here.\r\n`
+  )
+  process.exit(1)
+}
+
+const attachedScreens = new Set()
+if (jobDir) {
+  let drawn = ''
+  process.stdout.write = (text) => {
+    drawn += text
+    for (const screen of attachedScreens) screen.write(text)
+    return true
+  }
+  const screenSocket = screenOf(path.basename(jobDir))
+  require('net')
+    .createServer((screen) => {
+      screen.write(drawn)
+      attachedScreens.add(screen)
+      screen.setEncoding('utf8')
+      screen.on('data', (keys) => takeKeys(keys))
+      screen.on('error', () => undefined)
+      screen.on('close', () => attachedScreens.delete(screen))
+    })
+    .listen(screenSocket)
+  process.on('exit', () => fs.rmSync(screenSocket, { force: true }))
+}
+
 try {
   const raw = fs.readFileSync(path.join(home, 'fake-claude-exit'), 'utf8').trim()
   writeCallLog(launchCwd)
@@ -250,7 +335,7 @@ const resumeId = argVal('--resume')
 let transcript =
   (resumeId && existingTranscript(resumeId)) || path.join(projDir, sessionId + '.jsonl')
 
-writeCallLog(cwd)
+if (!jobDir) writeCallLog(cwd)
 
 function delayMs() {
   try {
@@ -367,6 +452,11 @@ function showWhatTheOtherStartHooksSay(source) {
 }
 function fireHook(event, payload) {
   if (event === 'start') showWhatTheOtherStartHooksSay(payload.source)
+  if (event === 'prompt') {
+    jobPromptedAt = Date.now()
+    jobSays('busy')
+  }
+  if (event === 'stop') jobSays('idle')
   const cmd = hooks?.[EVENT_KEY[event]]?.[0]?.hooks?.[0]?.command
   if (!cmd) return ''
   // CC§1
@@ -554,6 +644,25 @@ function noStatus() {
   return fs.existsSync(path.join(home, 'fake-claude-no-status'))
 }
 
+// CC§5
+let jobStatus = 'idle'
+let jobStatusUpdatedAt
+let jobPromptedAt
+function jobSays(status, needs) {
+  if (!jobDir) return
+  if (status !== jobStatus) jobStatusUpdatedAt = Date.now()
+  jobStatus = status
+  const file = path.join(jobDir, 'state.json')
+  const { forkParentSessionId } = JSON.parse(fs.readFileSync(file, 'utf8'))
+  fs.writeFileSync(file, JSON.stringify({ forkParentSessionId, needs }))
+  registerPeer()
+}
+const JOB_STATUS_OF = { working: 'busy', idle: 'idle', blocked: 'waiting' }
+function jobSaysWhatItsScreenReports(body) {
+  const [, state, msg] = /^state=(\w+)(?:.*:msg=(\S+))?/.exec(body)
+  jobSays(JOB_STATUS_OF[state], msg && Buffer.from(msg, 'base64').toString('utf8'))
+}
+
 // CC§2
 function lazyTranscript() {
   return !resumeId && fs.existsSync(path.join(home, 'fake-claude-lazy'))
@@ -610,7 +719,7 @@ function startupTurn() {
     transcript_path: transcript,
     cwd: startCwd,
     hook_event_name: 'SessionStart',
-    source: 'startup'
+    source: jobDir ? 'fork' : 'startup'
   })
   // CC§9
   const launchName = argVal('--name')
@@ -632,6 +741,8 @@ function startupTurn() {
     process.stdout.write(`\r\n[fake-claude] session ${sessionId} ready in ${cwd}\r\n> `)
     return
   }
+
+  if (jobDir) return
 
   const noteRel = 'NOTES.md'
   const noteBody = '# Session notes\n\nWritten by the fake claude session for the E2E run.\n'
@@ -895,7 +1006,7 @@ function startAsClaudeWritesIt() {
 const startedAt = Date.now()
 function registerPeer(sessionSince) {
   const procStart = startAsClaudeWritesIt()
-  const name = argVal('--name')
+  const name = jobDir ? sessionTitle() : argVal('--name')
   fs.mkdirSync(path.dirname(peerEntry), { recursive: true })
   fs.writeFileSync(
     peerEntry,
@@ -904,9 +1015,18 @@ function registerPeer(sessionSince) {
       sessionId,
       procStart,
       messagingSocketPath: peerSocket,
-      tmux: tmuxPane(),
       startedAt,
       sessionSince,
+      ...(jobDir
+        ? {
+            kind: 'bg',
+            jobId: path.basename(jobDir),
+            cwd,
+            status: jobStatus,
+            statusUpdatedAt: jobStatusUpdatedAt,
+            promptedAt: jobPromptedAt
+          }
+        : { tmux: tmuxPane() }),
       ...(name ? { name } : {})
     })
   )
@@ -1091,18 +1211,20 @@ const STATUS_REPLY = /\x1b\]7501;\?[^\x07\x1b]*(?:\x07|\x1b\\)/
 const statusQueried = !!process.env.KOLOFT_FAKE_PROGRAM_STATUS && process.stdin.isTTY
 let reportsState = false
 const reportState = (body) => {
+  jobSaysWhatItsScreenReports(body)
   if (reportsState) process.stdout.write(`\x1b]7501;${body}:app=claude-code\x07`)
 }
 if (statusQueried) process.stdout.write('\x1b]7501;?\x07')
-process.stdin.setEncoding('utf8')
-process.stdin.on('data', (chunk) => {
-  if (statusQueried && STATUS_REPLY.test(chunk)) {
-    reportsState = true
-    chunk = chunk.replace(STATUS_REPLY, '')
-  }
-  takeKeys(chunk)
-})
-process.stdin.on('end', () => shutdown('other'))
+if (!jobDir) process.stdin.setEncoding('utf8')
+if (!jobDir)
+  process.stdin.on('data', (chunk) => {
+    if (statusQueried && STATUS_REPLY.test(chunk)) {
+      reportsState = true
+      chunk = chunk.replace(STATUS_REPLY, '')
+    }
+    takeKeys(chunk)
+  })
+if (!jobDir) process.stdin.on('end', () => shutdown('other'))
 const ESC_ALONE = '\x1b'
 const INTERRUPTED = Symbol('interrupted')
 // CC§1
@@ -1474,6 +1596,7 @@ function handleLine(line, peerMessage) {
     sessionId = require('crypto').randomUUID()
     transcript = path.join(projDir, sessionId + '.jsonl')
     fs.writeFileSync(transcript, '')
+    jobPromptedAt = undefined
     registerPeer(Date.now())
     fireHook('start', {
       session_id: sessionId,
@@ -1483,6 +1606,50 @@ function handleLine(line, peerMessage) {
       source: 'clear'
     })
     process.stdout.write(`\r\n[fake-claude] cleared -> session ${sessionId}\r\n> `)
+    return
+  }
+  // CC§5
+  if (text === '/fork' || text.startsWith('/fork ')) {
+    if (argv.includes('--append-system-prompt-file')) {
+      process.stdout.write(
+        `\r\nCan't fork: this session was started with launch flags a copy would not get\r\n> `
+      )
+      return
+    }
+    const words = text.slice('/fork '.length).trim()
+    const copyId = require('crypto').randomUUID()
+    const jobId = copyId.slice(0, 8)
+    const itsJobDir = path.join(home, '.claude', 'jobs', jobId)
+    fs.mkdirSync(itsJobDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(itsJobDir, 'state.json'),
+      JSON.stringify({
+        forkParentSessionId: sessionId,
+        needs: words ? undefined : 'send a prompt to start'
+      })
+    )
+    fs.mkdirSync(slugDir(cwd), { recursive: true })
+    const itsTitle = { type: 'ai-title', aiTitle: `${sessionTitle()} ⑂ ${words}`.trim() }
+    const copied = fs
+      .readFileSync(transcript, 'utf8')
+      .split('\n')
+      .filter((record) => !record.includes('"type":"ai-title"'))
+    fs.writeFileSync(
+      path.join(slugDir(cwd), copyId + '.jsonl'),
+      [JSON.stringify(itsTitle), ...copied].join('\n')
+    )
+    const outlivesThisProcess = '"$@" </dev/null >/dev/null 2>&1 &'
+    cp.spawnSync(
+      '/bin/sh',
+      [
+        ...['-c', outlivesThisProcess, 'sh', process.execPath, process.argv[1]],
+        ...(settingsPath ? ['--settings', settingsPath] : []),
+        ...['--session-id', copyId],
+        ...(words ? ['--', words] : [])
+      ],
+      { cwd, detached: true, stdio: 'ignore', env: { ...process.env, CLAUDE_JOB_DIR: itsJobDir } }
+    )
+    process.stdout.write(`\r\n[fake-claude] forked -> ${jobId}\r\n> `)
     return
   }
   // CC§5
@@ -1769,7 +1936,8 @@ function handleLine(line, peerMessage) {
     return
   }
   // CC§8
-  if (text === '/bg-reported') {
+  const reportedWork = /^\/bg-reported(?: (.+))?$/.exec(text)
+  if (reportedWork) {
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit' })
     const meta = usageMeta()
     append([
@@ -1798,7 +1966,7 @@ function handleLine(line, peerMessage) {
         { id: 'arep_e2e', type: 'subagent', status: 'running', description: 'reported work' }
       ]
     })
-    setTimeout(() => {
+    const reportItOver = () => {
       const done = usageMeta()
       append([
         {
@@ -1818,7 +1986,10 @@ function handleLine(line, peerMessage) {
       ])
       fireHook('stop', { hook_event_name: 'Stop', background_tasks: [] })
       process.stdout.write('[fake-claude] bg-reported finished\r\n> ')
-    }, reportedBackgroundMs())
+    }
+    const [, endsOnceThere] = reportedWork
+    if (endsOnceThere) void untilExists(endsOnceThere).then(reportItOver)
+    else setTimeout(reportItOver, reportedBackgroundMs())
     process.stdout.write('[fake-claude] bg-reported running\r\n> ')
     return
   }
@@ -2459,6 +2630,14 @@ function handleLine(line, peerMessage) {
       ]
     })
     const thisDialog = dialogKey
+    // CC§14
+    setTimeout(() => {
+      if (dialogKey === thisDialog)
+        fireHook('notify', {
+          hook_event_name: 'Notification',
+          message: `Claude needs your permission to use ${name}`
+        })
+    }, NOTIFICATION_TRAILS_AN_UNANSWERED_DIALOG_MS)
     const first = await Promise.race([
       fireWaitingHook('ask', {
         transcript_path: transcript,
@@ -2495,14 +2674,6 @@ function handleLine(line, peerMessage) {
     else if (decision.behavior === 'deny') picked = `Denied: ${decision.message}`
     else {
       process.stdout.write('[fake-claude] dialog on screen: press a key\r\n')
-      // CC§14
-      setTimeout(() => {
-        if (dialogKey === thisDialog)
-          fireHook('notify', {
-            hook_event_name: 'Notification',
-            message: `Claude needs your permission to use ${name}`
-          })
-      }, NOTIFICATION_TRAILS_AN_UNANSWERED_DIALOG_MS)
       const pressed = await key
       if (pressed === INTERRUPTED) return interruptTheTurn({ rejectedToolUseId: toolUseId })
       picked = await keyed(pressed)

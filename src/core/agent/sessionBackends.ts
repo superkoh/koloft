@@ -29,6 +29,7 @@ import { identityOf, notLoadedLine, sourceOf, SESSION_BACKENDS } from '@shared/s
 import { hostOf } from '@shared/remoteKey'
 import { firstFreeName, isValidWorktreeName } from '@shared/worktreeName'
 import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
+import { NOT_IN_THE_BACKGROUND } from '@shared/backgroundItem'
 import type { TabEnded } from '../moment'
 import type { TranscriptPlaces } from '../transcriptPlaces'
 import { rowsOfEveryAgent, type RowsOfEveryAgent, type SessionRowsSource } from './sessionRows'
@@ -149,6 +150,7 @@ export interface SessionBackend extends SessionRowsSource, SessionMessages, Agen
   goneFromTheMachine(host: string, key: string): boolean
   showsAPanel(tabId: string, screen?: string[]): Promise<boolean | undefined>
   stopBackground(tabId: string, itemId: string): Promise<string | null>
+  stopInBackground(key: string): Promise<string | null>
 }
 
 export interface MachineReach {
@@ -178,6 +180,7 @@ const CLEAN_EXIT_HIDES_A_LATER_EXIT_MS = 30_000
 export class SessionBackends {
   private adapters = new Map<BackendId, SessionBackend>()
   private cleanExitAt = new Map<string, number>()
+  private resuming = new Map<string, Promise<SessionResumeResult>>()
   private questionsAsked = 0
   private agentsAtQuit: 'not asked to end' | 'ending' | 'ended' = 'not asked to end'
   isKoloftsOwnSession: (tabOrSessionId: string) => boolean = () => false
@@ -318,12 +321,21 @@ export class SessionBackends {
     return !this.ownerWantsWhatIsNextAsked() || (!!sessionId && this.endsItsTurnsQuietly(sessionId))
   }
 
+  resumeUnderWay(sessionId: string): Promise<SessionResumeResult> | undefined {
+    return this.resuming.get(sessionId)
+  }
+
   resume(request: SessionResumeRequest): Promise<SessionResumeResult> {
-    const quietTurnEnds = request.quietTurnEnds || this.isToldToEndQuietly(request.sessionId)
-    return (
-      this.ownerOfSession(request.sessionId)?.resume({ ...request, quietTurnEnds }) ??
-      Promise.resolve({ ok: false, code: 'invalid-args' })
-    )
+    const { sessionId } = request
+    const owner = this.ownerOfSession(sessionId)
+    if (!owner) return Promise.resolve({ ok: false, code: 'invalid-args' })
+    const quietTurnEnds = request.quietTurnEnds || this.isToldToEndQuietly(sessionId)
+    const resumed = owner.resume({ ...request, quietTurnEnds })
+    if (this.resuming.has(sessionId)) return resumed
+    this.resuming.set(sessionId, resumed)
+    const over = (): void => void this.resuming.delete(sessionId)
+    void resumed.then(over, over)
+    return resumed
   }
 
   archive(key: string): boolean {
@@ -374,6 +386,10 @@ export class SessionBackends {
     return owner
       ? owner.stopBackground(tabId, itemId)
       : Promise.resolve('That session is no longer open.')
+  }
+
+  stopInBackground(key: string): Promise<string | null> {
+    return this.ownerOfSession(key)?.stopInBackground(key) ?? Promise.resolve(NOT_IN_THE_BACKGROUND)
   }
 
   availability(

@@ -233,26 +233,28 @@ for (const remote of [false, true]) {
   })
 }
 
-for (const remote of [false, true]) {
-  const where = remote ? 'remote ' : ''
+const KINDS_THAT_SAY_THE_MODEL_IS_BUSY = EVERY_TAB_KIND_BUT_LOCAL_CLAUDE.filter(
+  ({ backend }) => backend !== 'claude'
+)
+
+for (const kind of KINDS_THAT_SAY_THE_MODEL_IS_BUSY) {
+  const { backend, remote } = kind
   const timeout = remote ? 60_000 : 15_000
 
-  // CODEX§45
-  test(`a ${where}Codex turn waiting on a model at capacity says so on its row and in a toast, and the row line goes once the turn answers`, async ({
+  // CODEX§45 AGY§22
+  test(`a ${kindName(kind)} turn waiting on a model at capacity says so on its row and in a toast, and the row line goes once the turn answers`, async ({
     env
   }) => {
     if (remote) test.setTimeout(A_REMOTE_CASE_STARTS_ITS_TAB_AND_HOLDS_ITS_TURNS_WITHIN_MS)
-    if (remote) {
-      installFakeRemote(env)
-      installCodexOnFakeRemote(env)
-    } else installCodex(env)
+    if (remote) installFakeRemote(env)
+    kind.install(env)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
-      const row = await startCodexTab(page, env, remote)
+      const row = await (backend === 'agy' ? startAgyTab : startCodexTab)(page, env, remote)
       fs.writeFileSync(
-        path.join(agentHome(env, remote), 'fake-codex-busy-ms'),
+        path.join(agentHome(env, remote), `fake-${backend}-busy-ms`),
         String(
           remote
             ? A_BUSY_MODEL_TURN_OUTLASTS_A_REMOTE_ROW_PULL_MS

@@ -77,8 +77,9 @@ import {
 } from '../../src/main/accounts'
 import { sealedRead, sealedWrite } from '../../src/main/sealedSecrets'
 import { gitKeychainService, keychainService } from '../../src/shared/types'
+import { folderGoneAfterTheFile } from './helpers/tempFolder'
 
-const userData = app.getPath('userData')
+const userData = folderGoneAfterTheFile(app.getPath('userData'))
 const sealedFolder = path.join(userData, 'sealed-secrets')
 const OAUTH = keychainService('koloft', 'oauth')
 const olderEntry = (name: string): string | undefined => store.legacy.get(`${OAUTH}|${name}`)

@@ -133,6 +133,7 @@ interface Conducting {
   ready?: (tabId: string, turnEnded: boolean, ms: number) => boolean | Promise<boolean>
   bound?: (tabId: string, ms: number) => boolean
   bypass?: string[]
+  cannotStopInBackground?: string
   answer?: (
     tabId: string,
     reply: string,
@@ -161,6 +162,8 @@ interface Conducting {
   answeringDiscord?: string[]
   asksANudgesQuestion?: string[]
   unreachable?: string[]
+  goesIn?: (tabId: string) => Promise<void>
+  resumed?: Promise<void>
   ownersModelSettingRefuses?: string
 }
 
@@ -208,6 +211,7 @@ function harness(
   pressed: { tabId: string; keys: string[] }[]
   resumed: string[]
   stopped: string[]
+  stoppedInBackground: string[]
   questionsClosed: string[]
   closedFrom: ModeClass[]
   leftWithoutItsQuestion: string[]
@@ -237,6 +241,7 @@ function harness(
   const pressed: { tabId: string; keys: string[] }[] = []
   const resumed: string[] = []
   const stopped: string[] = []
+  const stoppedInBackground: string[] = []
   const questionsClosed: string[] = []
   const closedFrom: ModeClass[] = []
   const leftWithoutItsQuestion: string[] = []
@@ -365,6 +370,7 @@ function harness(
           : null,
       resume: async (r) => {
         resumed.push(r.id)
+        await conducting.resumed
         return `${r.id}-tab`
       },
       ready: async (tabId, ms, turnEnded) => conducting.ready?.(tabId, turnEnded, ms) ?? true,
@@ -383,21 +389,28 @@ function harness(
       ...everyAgentsMessages({
         sendLine: async (tabId, line) => {
           if (conducting.unreachable?.includes(tabId)) throw new Error('no message socket')
+          await conducting.goesIn?.(tabId)
           lines.push({ tabId, line })
         },
         queue: async (tabId, text, clientId) => {
+          await conducting.goesIn?.(tabId)
           queued.push({ tabId, text, clientId })
         },
         throughItsApi: async () => false,
         noteKoloftSent: async (tabId, note) => void noted.push({ tabId, note })
       }),
       press: async (tabId, keys) => {
+        await conducting.goesIn?.(tabId)
         pressed.push({ tabId, keys })
       },
       opensAsOnlyKoloftSends,
       modeOf: (tabId) => (conducting.bypass?.includes(tabId) ? 'bypass' : 'prompting'),
       stop: (tabId) => {
         stopped.push(tabId)
+      },
+      stopInBackground: async (id) => {
+        stoppedInBackground.push(id)
+        return conducting.cannotStopInBackground ?? null
       },
       answer: async (tabId, reply, { byASession, sayAsItsOwnMessage, askId }) => {
         if (!askId && !conducting.answer) return SHOWS_NO_DIALOG
@@ -467,6 +480,7 @@ function harness(
     pressed,
     resumed,
     stopped,
+    stoppedInBackground,
     questionsClosed,
     closedFrom,
     leftWithoutItsQuestion,
@@ -3940,6 +3954,157 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     )
   })
 
+  describe('a message to a session that is already being opened', () => {
+    const THE_FIRST_GOES_IN_AFTER_MS = 30
+    const slowToOpen = (): Pick<Required<Conducting>, 'ready' | 'bound' | 'goesIn'> & {
+      opened: () => void
+      neverOpens: () => void
+    } => {
+      let isOpen = false
+      let settle!: (open: boolean) => void
+      const opening = new Promise<boolean>((done) => (settle = done))
+      let wentIn = 0
+      return {
+        ready: (_tab, _turnEnded, ms) => isOpen || (ms > 0 && opening),
+        bound: () => isOpen,
+        goesIn: async () => {
+          if (!isOpen) throw new Error('that session takes no messages yet')
+          if (wentIn++ === 0)
+            await new Promise((done) => setTimeout(done, THE_FIRST_GOES_IN_AFTER_MS))
+        },
+        opened: () => {
+          isOpen = true
+          settle(true)
+        },
+        neverOpens: () => settle(false)
+      }
+    }
+    const arrived = ({
+      lines,
+      queued,
+      pressed
+    }: ReturnType<typeof harness>): (string | undefined)[] =>
+      [
+        ...lines.map((l) => l.line),
+        ...queued.map((q) => q.text),
+        ...pressed.map((p) => p.keys[0])
+      ].map((said) => /message \d/.exec(said)?.[0])
+    const closedButler = (
+      backend: BackendId
+    ): { conductors: Record<string, Target>; opens: () => number } => {
+      let opens = 0
+      const open = async (): Promise<string> => {
+        opens++
+        conductors['cond-id'] = conductorTarget({ backend, open })
+        return 'butler'
+      }
+      const conductors = { 'cond-id': conductorTarget({ backend, tabId: undefined, open }) }
+      return { conductors, opens: () => opens }
+    }
+
+    it.each(SESSION_BACKENDS)(
+      'waits, when it is for a butler that runs on %s, till the butler is open: the butler is opened once, every message arrives once and in the order it was sent, one sent as it gets open too, and an open butler is answered at once again; a message counts as on its way to the butler all the while it waits, and no longer once it arrived',
+      async (backend) => {
+        const { opened, neverOpens: _, ...tab } = slowToOpen()
+        const { conductors, opens } = closedButler(backend)
+        const h = harness(live, {}, [], conducting({ ...tab, conductors }))
+        const send = async (text: string): Promise<string> =>
+          (await h.verb(['send', 'cond-id', text], from('fix'))).text
+        for (const text of ['message 1', 'message 2', 'message 3']) {
+          expect(await send(text)).toBe('Will deliver when Alfred is ready.')
+          expect(h.aMessageIsOnItsWay('butler')).toBe(true)
+        }
+        expect(arrived(h)).toEqual([])
+        opened()
+        await send('message 4')
+        await vi.waitFor(() =>
+          expect(arrived(h)).toEqual(['message 1', 'message 2', 'message 3', 'message 4'])
+        )
+        expect(await send('message 5')).toMatch(/^(Sent to|Typed into) Alfred\.$/)
+        expect(arrived(h).slice(4)).toEqual(['message 5'])
+        expect(h.aMessageIsOnItsWay('butler')).toBe(false)
+        expect(h.undelivered).toEqual([])
+        expect(opens()).toBe(1)
+      }
+    )
+
+    it.each([
+      { named: 'its tab id', refs: ['old-id-tab', 'old-id-tab', 'old-id-tab'] },
+      {
+        named: 'its tab id and its session id in turn',
+        refs: ['old-id-tab', 'old-id', 'old-id-tab', 'old-id']
+      }
+    ])(
+      'waits for a Claude tab the owner opened a moment ago, which has no session id yet, when it is named by $named, and every message arrives once and in the order it was sent',
+      async ({ refs }) => {
+        const { opened, neverOpens: _, ...tab } = slowToOpen()
+        const clicked = session('old-id-tab', 'claude', { sessionId: '', title: 'New session' })
+        const h = harness([...live, clicked], {}, [], conducting(tab))
+        const texts = refs.map((_ref, i) => `message ${i + 1}`)
+        for (const [i, ref] of refs.entries())
+          expect((await h.verb(['send', ref, texts[i]], from('cx'))).text).toMatch(
+            /^Will deliver when .+ is ready\.$/
+          )
+        expect(h.lines).toEqual([])
+        clicked.sessionId = 'old-id'
+        opened()
+        await vi.waitFor(() => expect(arrived(h)).toHaveLength(refs.length))
+        expect(arrived(h)).toEqual(texts)
+        expect(h.lines.map((l) => l.tabId)).toEqual(refs.map(() => 'old-id-tab'))
+        expect(h.undelivered).toEqual([])
+      }
+    )
+
+    it('is not overtaken, when it was sent by session id while Koloft still looked for the tab, by one sent once that tab shows and already takes messages', async () => {
+      let tabFound!: () => void
+      const resumed = new Promise<void>((done) => (tabFound = done))
+      const sessions = [...live]
+      const h = harness(sessions, {}, [], conducting({ resumed }))
+      const send = async (text: string): Promise<string> =>
+        (await h.verb(['send', 'old-id', text], from('cx'))).text
+      expect(await send('message 1')).toBe('Will deliver when old-work is ready.')
+      sessions.push(session('old-id-tab', 'claude', { sessionId: 'old-id', title: 'old-work' }))
+      await send('message 2')
+      expect(arrived(h)).toEqual([])
+      tabFound()
+      await vi.waitFor(() => expect(arrived(h)).toEqual(['message 1', 'message 2']))
+      expect(h.resumed).toEqual(['old-id'])
+    })
+
+    it('is refused at once when the Claude tab it names by tab id ended before it had a session id', async () => {
+      const ended = session('ended-tab', 'claude', { sessionId: '', alive: false })
+      const h = harness(
+        [...live, ended],
+        {},
+        [],
+        conducting({ ready: () => false, bound: () => false, unreachable: ['ended-tab'] })
+      )
+      await expect(h.verb(['send', 'ended-tab', 'hi'], from('cx'))).rejects.toThrow(
+        'no message socket'
+      )
+      expect(h.undelivered).toEqual([])
+    })
+
+    it('is reported to its sender, each message once, and no longer counts as on its way, when the session never gets open', async () => {
+      const { opened: _, neverOpens, ...tab } = slowToOpen()
+      const h = harness(live, {}, [], conducting({ ...tab, ...closedButler('claude') }))
+      for (const text of ['message 1', 'message 2'])
+        expect((await h.verb(['send', 'cond-id', text], from('fix'))).text).toBe(
+          'Will deliver when Alfred is ready.'
+        )
+      expect(h.aMessageIsOnItsWay('butler')).toBe(true)
+      neverOpens()
+      const told = {
+        callerTab: 'fix',
+        name: 'Alfred',
+        why: expect.stringContaining('not get ready')
+      }
+      await vi.waitFor(() => expect(h.undelivered).toEqual([told, told]))
+      expect(h.aMessageIsOnItsWay('butler')).toBe(false)
+      expect(h.lines).toEqual([])
+    })
+  })
+
   it('answer hands the reply to the dialog the session shows and touches it; a closed session, the caller itself and a session with no dialog are refused, and an open session Koloft cannot answer is refused with how to see its screen and press its keys; whichever session asks, Koloft leaves the butler’s own way to answer out of that refusal, as the reply already says how to press them', async () => {
     const h = harness(
       live,
@@ -4315,8 +4480,23 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(ran).toEqual([])
   })
 
+  // CC§5
+  it('a copy that runs in the background with no tab open is listed by what it does there, never as closed', async () => {
+    for (const [status, words] of [
+      ['working', 'working'],
+      ['approval', 'asking the owner a question'],
+      ['waiting', 'finished its turn']
+    ] as const) {
+      const copy = row('copy', { title: '⑂ try it', inBackground: { status } })
+      const listed = [...rows, ...sidebar([[OTHER_WS, [copy]]])]
+      const { verb } = harness(live, {}, [], conducting({ sidebar: listed }))
+      const { text } = await verb(['list'], from('butler'))
+      expect(text.split('\n').find((line) => line.startsWith('⑂ try it'))).toContain(`· ${words} ·`)
+    }
+  })
+
   // CODEX§21
-  it('a conversation a tab moved away from while it works is listed as working or asking, never as closed, and an answer to it is refused, saying its tab shows another session, and reaches no dialog', async () => {
+  it('a conversation a tab moved away from while it works is listed as working or asking, never as closed, and an answer to it is refused, saying no tab shows it, and reaches no dialog', async () => {
     const LEFT = 'codex:local:left'
     const listed = [
       ...rows,
@@ -4341,7 +4521,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     const h = withLeft('approval')
     const refused = await h.verb(['answer', 'left-fix', 'yes'], from('butler'))
     expect(refused.exit).not.toBe(0)
-    expect(refused.text).toContain('its tab shows another session now')
+    expect(refused.text).toContain('no tab shows it now')
     expect(h.answers).toEqual([])
   })
 
@@ -4700,6 +4880,29 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
       expect((await verb(['stop', ref], from('butler'))).text).toContain(THAT_IS_YOU)
     expect((await verb(['stop', 'old-work'], from('butler'))).text).toContain('is not open')
     expect(stopped).toEqual(['fix'])
+  })
+
+  // CC§5
+  it('stop ends a copy that runs in the background itself, not only the tab open on it, with or without a tab, and says why when it could not', async () => {
+    const copy = row('copy', { title: 'try-it', inBackground: { status: 'working' } })
+    const listed = [...rows, ...sidebar([[OTHER_WS, [copy]]])]
+    const itsTab = session('cp', 'claude', { sessionId: 'copy', title: 'try-it' })
+    const stopIt = ['stop', 'try-it']
+    for (const open of [live, [...live, itsTab]]) {
+      const h = harness(open, {}, [], conducting({ sidebar: listed }))
+      expect(await h.verb(stopIt, from('butler'))).toMatchObject({
+        exit: 0,
+        text: expect.stringContaining('Stopped try-it')
+      })
+      expect(h.stoppedInBackground).toEqual(['copy'])
+      expect(h.stopped).toEqual([])
+
+      const cannotStopInBackground = 'Koloft could not stop this session.'
+      const fails = harness(open, {}, [], conducting({ sidebar: listed, cannotStopInBackground }))
+      const refusal = await fails.verb(stopIt, from('butler'))
+      expect(refusal.exit).not.toBe(0)
+      expect(refusal.text).toContain(cannotStopInBackground)
+    }
   })
 
   const WAITS_LONG_ENOUGH_FOR_A_MESSAGE_MS = 60_000
