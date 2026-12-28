@@ -142,6 +142,7 @@ export class ClaudeProgram {
     if (this.couldNotTell) return THE_PERSONS_OWN
     const { available, reason } = await this.program.availabilityForATab()
     if (this.couldNotTell) return THE_PERSONS_OWN
+    if (!available) this.program.forgetAvailability()
     if (!available) throw new Error(reason)
     this.program.startsATab()()
     const copy = await this.theCopyIn(folder)
