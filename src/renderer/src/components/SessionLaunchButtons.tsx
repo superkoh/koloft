@@ -23,7 +23,7 @@ import {
   noAccountLine,
   noUsableAccountLead
 } from '@shared/accountUsage'
-import type { BackendId, CreateTabOptions, HostId } from '@shared/types'
+import { START_CALLED_OFF, type BackendId, type CreateTabOptions, type HostId } from '@shared/types'
 import { firstHot, type AgentChoice } from '../agentChoice'
 import { launchErrorMessage } from '../agentUi'
 import { isComposing } from '../keys'
@@ -123,7 +123,7 @@ export function useSessionLaunch(host: HostId, onStart: StartSession, onClose: (
     } catch (e) {
       if (!live.current) return
       if (e instanceof NoticeShown) onClose()
-      else setError(launchErrorMessage(e))
+      else if (launchErrorMessage(e) !== START_CALLED_OFF) setError(launchErrorMessage(e))
     } finally {
       submitting.current = false
       if (live.current) setStartingAs(null)

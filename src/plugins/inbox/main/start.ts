@@ -1,14 +1,14 @@
 import type { PluginStart, StopOnQuit } from '@core/pluginStart'
 import type { InboxSnapshot } from '@shared/inbox'
-import type { HighCardNotice, InboxService, StartSessionOutcome, StartSessionRequest } from '../api'
+import type { HighCardNotice, InboxService } from '../api'
 import { pushChanged, pushFocus, registerChannels } from './channels'
-import { Inbox } from './inbox'
+import { Inbox, type InboxHost } from './inbox'
 import { flushInbox, loadInbox, saveInbox } from './inboxFile'
 import { followSessionBounds } from './sessionHooks'
 
 export interface InboxStartDeps {
   now(): number
-  startSession(request: StartSessionRequest): Promise<StartSessionOutcome>
+  startSession: InboxHost['startSession']
   notifyHighCard(notice: HighCardNotice): void
   onChanged(snapshot: InboxSnapshot): void
   quitting(): boolean

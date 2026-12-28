@@ -254,7 +254,10 @@ export function namedWithNoVersion(
   return { id: label, display_name: label, effort }
 }
 
+let koloftFoundTheApi = (): void => {}
+
 export async function boundTab(): Promise<string> {
+  const found = new Promise<void>((resolve) => (koloftFoundTheApi = resolve))
   const { id } = await launch()
   title(id, {
     conversation_id: A,
@@ -263,6 +266,7 @@ export async function boundTab(): Promise<string> {
   })
   say(id, state('idle'))
   expect(sessions.list()[0]?.nativeSessionId).toBe(A)
+  if (fake.apiAnswers) await found
   return id
 }
 
@@ -330,8 +334,10 @@ export function useAgySessions(): void {
           return res.end('down')
         }
         const method = req.url!.slice(SERVICE.length)
-        if (method === 'StreamAgentStateUpdates')
+        if (method === 'StreamAgentStateUpdates') {
+          koloftFoundTheApi()
           return fake.streamHandler ? fake.streamHandler(res) : res.end()
+        }
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
         apiCalls.push({ method, body })
         if (method === 'GetCascadeTrajectory') await fake.trajectoryHeldUntil
