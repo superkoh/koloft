@@ -3,7 +3,6 @@ import { IconPlus } from '@renderer/icons'
 import { butlerTitle } from '@plugins/butler/windowApi'
 import { channelLabel, setUpWith } from '../shared/channels'
 import { ageLabel } from '@shared/freshnessOps'
-import { START_CALLED_OFF } from '@shared/types'
 import { useStore } from '@renderer/store'
 import { useNeverSetUp, usePluginStates } from '@renderer/pluginSwitches'
 import { plugin } from '../plugin'
@@ -23,8 +22,7 @@ export function DiscordPane(): JSX.Element | null {
   const on = usePluginStates()[plugin.id].on
 
   const setUpWithButler = async (): Promise<void> => {
-    const error = await setUpDiscordWithButler()
-    setAssistError(error && error !== START_CALLED_OFF ? error : '')
+    setAssistError((await setUpDiscordWithButler()) ?? '')
   }
 
   if (!loaded) return null

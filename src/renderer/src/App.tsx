@@ -1275,6 +1275,8 @@ export default function App(): JSX.Element {
     if (pluginRoute) {
       tellPicturesNotSent(pictures.length)
       void pluginRoute.run(prompt).then((error) => {
+        if (error === START_CALLED_OFF)
+          return pickWorkspaceForTyped({ prompt, title: '', pictures }, backend)
         if (error) showToast(error)
       })
       return

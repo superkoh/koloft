@@ -476,7 +476,10 @@ export interface SessionVerbDeps extends Pick<
   installedBackends(): Promise<BackendAvailability[]>
   pickFor(backend: BackendId, named: OwnPick, from: PickedFrom): Promise<SessionPick>
   launch(options: CreateTabOptions & { kind: BackendId }): Promise<string | null>
-  launchForTheOwner(options: CreateTabOptions & { kind: BackendId }): Promise<string | null>
+  launchForTheOwner(
+    options: CreateTabOptions & { kind: BackendId },
+    stillWanted: () => boolean
+  ): Promise<string | null>
   assist: Assist<SessionsAssistJobId>
   startedSessions: StartedSessions
   closable(): ClosableSession[]
@@ -1288,7 +1291,8 @@ export function sessionVerb(
   mayNotHaveArrived(tabId: string, message: string, why: string): void
   startFromInbox(
     spec: StartSessionRequest,
-    permission: 'bypass' | 'default'
+    permission: 'bypass' | 'default',
+    stillWanted?: () => boolean
   ): Promise<StartSessionOutcome>
 } {
   const opening = new Map<string, Promise<string | null>>()
@@ -2192,7 +2196,8 @@ export function sessionVerb(
 
   const startFromInbox = async (
     spec: StartSessionRequest,
-    permission: 'bypass' | 'default'
+    permission: 'bypass' | 'default',
+    stillWanted: () => boolean = () => true
   ): Promise<StartSessionOutcome> => {
     if (spec.worktree && !isValidWorktreeName(spec.worktree))
       return {
@@ -2218,19 +2223,22 @@ export function sessionVerb(
           ? (tree = await names.worktree(place.parentWorkspace, spec.worktree)).name
           : undefined
       tabId = await d
-        .launchForTheOwner({
-          kind: backend,
-          cwd: place.cwd,
-          name: held?.name,
-          worktree,
-          anyFreeWorktreeName: !!tree,
-          model: spec.model,
-          permission,
-          // ADR-0026
-          trustFolder: !worktree && place.isPinned,
-          firstPrompt: spec.task,
-          startedFor: spec.startedFor
-        })
+        .launchForTheOwner(
+          {
+            kind: backend,
+            cwd: place.cwd,
+            name: held?.name,
+            worktree,
+            anyFreeWorktreeName: !!tree,
+            model: spec.model,
+            permission,
+            // ADR-0026
+            trustFolder: !worktree && place.isPinned,
+            firstPrompt: spec.task,
+            startedFor: spec.startedFor
+          },
+          stillWanted
+        )
         .catch((error) => {
           launchError = errorText(error)
           return null

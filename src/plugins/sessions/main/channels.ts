@@ -148,8 +148,12 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
   })
   ipc.handle(CHANNELS.resume, async (req: SessionResumeRequest) => {
     if (typeof req?.sessionId !== 'string') return { ok: false, code: 'invalid-args' }
-    if (req.byHand && !(await deps.mayResumeByHand(req.sessionId)))
-      return { ok: false, code: 'called-off' }
+    try {
+      if (req.byHand && !(await deps.mayResumeByHand(req.sessionId)))
+        return { ok: false, code: 'called-off' }
+    } catch (error) {
+      return { ok: false, code: 'backend', message: errorText(error) }
+    }
     const res = await backends.resume(req)
     if (res.ok && typeof req.firstPrompt === 'string' && req.firstPrompt)
       deps.afterResumeFirstPrompt(res.id, req.firstPrompt)

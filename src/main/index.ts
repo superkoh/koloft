@@ -1365,11 +1365,11 @@ function openWhatTheNotificationIsAbout(event: AttentionEvent): void {
   const row = rowOfKey(event.sessionId)
   if (!row) return
   void (async () => {
-    if (!(await mayStartByHand(row.backendId, workspaceMgr?.workspaceOf(row.id)))) return
+    if (!(await mayReopenByHand(row.id))) return
     const opened = await resumeRow(row, { rebuildGoneWorktree: false })
     if (opened.ok) pushToSessions.activateTab(opened.tabId)
     else sendToRenderer(CH.toast.show, opened.error)
-  })()
+  })().catch((error: unknown) => sendToRenderer(CH.toast.show, errorText(error)))
 }
 
 interface OsNotification {
@@ -2318,13 +2318,14 @@ const sessionDeps: SessionVerbDeps = {
     const title = options.name ?? BACKEND_LABEL[options.kind]
     return launchQuietTab(options, title, { launch: options })
   },
-  launchForTheOwner: async (options) => {
+  launchForTheOwner: async (options, stillWanted) => {
     const own = await ownersLaunch(options)
     if ('notice' in own) {
       showLaunchNotice(own.notice)
       throw new Error(own.notice.text)
     }
-    if (!(await mayStartByHand(options.kind, options.cwd))) throw new Error(START_CALLED_OFF)
+    if (!(await mayStartByHand(options.kind, options.cwd)) || !stillWanted())
+      throw new Error(START_CALLED_OFF)
     const title = options.name ?? BACKEND_LABEL[options.kind]
     const answered = { permission: ownersPermission(), kind: options.kind }
     return launchQuietTab({ ...own, ...answered }, title, { launch: { ...options, ...answered } })
@@ -2423,8 +2424,8 @@ const sessionDeps: SessionVerbDeps = {
 
 const inboxDeps: PluginStartDeps['inbox'] = {
   now: () => Date.now(),
-  startSession: async (request) => {
-    const started = await sessionCommand.startFromInbox(request, ownersPermission())
+  startSession: async (request, stillWanted) => {
+    const started = await sessionCommand.startFromInbox(request, ownersPermission(), stillWanted)
     if (!started.ok) return started
     const bound = sessionOfTab(started.sessionRef)?.sessionId
     return bound ? { ...started, sessionRef: bound } : started
@@ -5812,15 +5813,15 @@ function mayStartByHand(agent: BackendId, folder = ''): Promise<boolean> {
   return skipAsksQuestion.mayStart(agent, async () => {
     if (sessionBackends.noUsableAccount(agent)) return false
     const remote = parseRemoteKey(folder)
-    if (!remote) return true
-    return hosts
-      .machine(remote.host)
-      .reachOrThrow()
-      .then(
-        () => true,
-        () => false
-      )
+    if (remote) await hosts.machine(remote.host).reachOrThrow()
+    return true
   })
+}
+
+async function mayReopenByHand(id: string): Promise<boolean> {
+  const agent = identityOf(id)?.backendId
+  if (!agent || rowOfKey(id)?.running) return true
+  return mayStartByHand(agent, workspaceMgr?.workspaceOf(id))
 }
 
 async function mayOpenTheButlerByHand(o: {
@@ -6484,10 +6485,7 @@ const startedPlugins: PluginsStarted = startPlugins(
           await tabStopEnded(id)
         },
         installed: installedBackends,
-        mayResumeByHand: async (id) => {
-          const agent = identityOf(id)?.backendId
-          return !agent || mayStartByHand(agent, workspaceMgr?.workspaceOf(id))
-        },
+        mayResumeByHand: mayReopenByHand,
         installTool,
         list: allSessions,
         staysOpenInATab,
