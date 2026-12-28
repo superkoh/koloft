@@ -1,7 +1,9 @@
 import fs from 'fs'
+import http from 'http'
 import os from 'os'
 import path from 'path'
 import { afterEach } from 'vitest'
+import { WebSocketServer, type WebSocket } from 'ws'
 import {
   ENSURE_CODEX_FILE,
   type MachineUpstreamOptions
@@ -18,6 +20,35 @@ export const LONGER_THAN_ANY_OTHER_ANSWER_MS = 60_000
 export type Frame = Record<string, unknown>
 
 export const stops: (() => Promise<void> | void)[] = []
+
+export async function machineServer(): Promise<{
+  sock: string
+  got: Frame[]
+  send(frame: Frame): void
+  close(): void
+}> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-'))
+  const sock = path.join(dir, 's.sock')
+  const got: Frame[] = []
+  let peer: WebSocket | undefined
+  const server = http.createServer()
+  const wss = new WebSocketServer({ server })
+  wss.on('connection', (ws) => {
+    peer = ws
+    ws.on('message', (data) => got.push(JSON.parse(String(data)) as Frame))
+  })
+  await new Promise<void>((resolve) => server.listen(sock, resolve))
+  return {
+    sock,
+    got,
+    send: (frame) => peer!.send(JSON.stringify(frame)),
+    close: () => {
+      wss.close()
+      server.close()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
+}
 
 export function useCodexMachines(): void {
   afterEach(async () => {

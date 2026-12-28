@@ -34,7 +34,10 @@ export interface TerminalSignInDeps {
   viewKey(name: string, kind: AccountKind): string
   forgetAccount(name: string, kind: AccountKind): void
   noteHomeAccount(name: string, kind: SignInFolderKind): void
-  homeShellTab(launchCommand: string): { tabId: string; cwd: string }
+  homeShellTab(
+    launchCommand: string,
+    envSetForThisTab?: Record<string, string>
+  ): { tabId: string; cwd: string }
   installCommand(backend: BackendId): string
   installStarted(backend: BackendId, install: RunningInstall): void
   installTabOf(backend: BackendId): InstallTab | null
@@ -42,6 +45,9 @@ export interface TerminalSignInDeps {
   heldSignInFailure(): SignInProgress | null
   forgetHeldSignInFailure(): void
 }
+
+const KEY_HANDED_TO_THE_TAB = 'KOLOFT_SIGN_IN_KEY'
+const FISH_UNSETS = 'set -e'
 
 export function terminalSignInsOf(deps: TerminalSignInDeps) {
   const {
@@ -100,27 +106,39 @@ export function terminalSignInsOf(deps: TerminalSignInDeps) {
       return { ok: false, error: 'keychain' }
     if (heldSignInFailure()) forgetHeldSignInFailure()
     const login = await own.homeLogin(name)
+    if (again && !findAccount(name, kind)) return { ok: false, error: 'invalid-name' }
     const installingSince = login.binary ? null : installTabOf(backend)
     if (installingSince) return runningInstallBroughtForward(installingSince)
     noteHomeAccount(name, kind)
+    const { key } = login
     const envChanges = [
-      ...[A_PLAIN_SHELL_ENV, ...login.envThatWouldSignItInAsAnotherAccount].map((k) => `-u ${k}`),
+      ...[A_PLAIN_SHELL_ENV, ...login.envThatWouldSignItInAsAnotherAccount]
+        .filter((k) => k !== key?.env)
+        .map((k) => `-u ${k}`),
       ...Object.entries(login.env).map(([k, val]) => `${k}=${shq(val)}`)
     ]
     const args = (login.args ?? ['login']).map(shq).join(' ')
     // PLATFORM§63
-    const signIn = (quotedBinary: string): string =>
-      `exec env ${envChanges.join(' ')} ${quotedBinary} ${args}`
+    const signIn = (quotedBinary: string): string => {
+      const run = `exec env ${envChanges.join(' ')} ${quotedBinary} ${args}`
+      if (!key) return run
+      const takeTheKey = `export ${key.env}="$${KEY_HANDED_TO_THE_TAB}"; unset ${KEY_HANDED_TO_THE_TAB}`
+      return `exec /bin/sh -c ${shq(`${takeTheKey}; ${run}`)}`
+    }
+    const installAndSignIn = (): string => {
+      const line = installThen(
+        backend,
+        installCommand(backend),
+        signIn,
+        process.env.KOLOFT_TEST_TOOL_INSTALLER
+      )
+      return key
+        ? `env -u ${KEY_HANDED_TO_THE_TAB} ${line}; unset ${KEY_HANDED_TO_THE_TAB} 2>/dev/null || ${FISH_UNSETS} ${KEY_HANDED_TO_THE_TAB}`
+        : line
+    }
     const tab = homeShellTab(
-      `${MARK_OUTPUT_START}; ` +
-        (login.binary
-          ? signIn(shq(login.binary))
-          : installThen(
-              backend,
-              installCommand(backend),
-              signIn,
-              process.env.KOLOFT_TEST_TOOL_INSTALLER
-            ))
+      `${MARK_OUTPUT_START}; ${login.binary ? signIn(shq(login.binary)) : installAndSignIn()}`,
+      key && { [KEY_HANDED_TO_THE_TAB]: key.value }
     )
     signInPtys.set(tab.tabId, {
       kind,

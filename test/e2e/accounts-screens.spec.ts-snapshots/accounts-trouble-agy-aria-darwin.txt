@@ -11,6 +11,13 @@
 - button "Delete account":
   - img
 - text: Gemini Models · 7d 100% Gemini Models · 5h 65% Gemini Models · 7d resets 3-6 09:30
+- switch "In the pool" [checked]
+- text: half-set API KEY UNVERIFIED
+- button "Sign in again"
+- button "Replace key"
+- button "Delete account":
+  - img
+- text: Not signed in — use Sign in again
 - button "Sign in with Google":
   - img
   - text: Sign in with Google

@@ -2,6 +2,7 @@ import { app } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import type { AgentShimScript } from '@core/agent/agentsMain'
+import { A_BACKGROUND_COPY_RUNS_THIS } from '@core/agent/registry'
 import { KOLOFT_IS_RUNNING, OPEN_SHIM_HEAD, OPEN_SHIM_TARGET } from './openShimScript'
 import { buildSharedFolderAgentShim, type WriteSudoShims } from './agentShim'
 import { removeSecretsLeftInPicks } from './pickRequests'
@@ -21,6 +22,7 @@ export interface ShimPaths {
 const OPEN_SHIM_SCRIPT = `${OPEN_SHIM_HEAD}
 [ -n "$KOLOFT_TAB_ID" ] && [ -n "$KOLOFT_OPEN_DIR" ] || passthrough "$@"
 ${KOLOFT_IS_RUNNING} || passthrough "$@"
+if ${A_BACKGROUND_COPY_RUNS_THIS}; then passthrough "$@"; fi
 ${OPEN_SHIM_TARGET}
 mkdir -p "$KOLOFT_OPEN_DIR" 2>/dev/null || passthrough "$@"
 write_drop "$KOLOFT_OPEN_DIR" "$KOLOFT_TAB_ID" || passthrough "$@"

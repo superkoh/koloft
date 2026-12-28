@@ -23,7 +23,7 @@ export interface SessionKind {
   ws: string
   install: (env: E2EEnv) => void
   start: (page: Page, env: E2EEnv) => Promise<void>
-  launches: (env: E2EEnv) => { pid: number; cwd: string }[]
+  launches: (env: E2EEnv) => { pid: number; cwd: string; argv: string[] }[]
 }
 
 export const EVERY_KIND_OF_TAB: SessionKind[] = [

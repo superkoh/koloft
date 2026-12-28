@@ -1,4 +1,10 @@
-import type { BackendId, BackendSessionRow, DiscoveredFolder, SessionRow } from '@shared/types'
+import type {
+  BackendId,
+  BackendSessionRow,
+  DiscoveredFolder,
+  InBackground,
+  SessionRow
+} from '@shared/types'
 import { identityOf, sourceOf } from '@shared/sessionBackend'
 
 export interface WorkspacePlace {
@@ -35,6 +41,8 @@ export interface RowsPass {
 export interface WhereASessionIs {
   dir?: string
   worktree?: string
+  parentId?: string
+  inBackground?: InBackground
 }
 
 export type WhereNow = (row: BackendSessionRow) => WhereASessionIs

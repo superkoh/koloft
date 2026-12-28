@@ -1,0 +1,6 @@
+- text: Replace key byok
+- textbox "Account name (e.g. personal)": byok
+- textbox "sk-proj-… (OpenAI API key)"
+- button "Cancel"
+- button "Save" [disabled]
+- text: "Koloft hands the key to codex login, which keeps it in this account’s own sign-in folder; Koloft itself never echoes or stores it. Codex does not check the key here: a wrong one shows as signed in and fails at the first message a session sends. The new key replaces the old one; this row keeps its place and its enabled state, and the sessions that ran on it stay in your history. New sessions use the new key; one already running may keep the old key until it restarts."

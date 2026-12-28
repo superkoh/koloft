@@ -2578,7 +2578,7 @@ the removal if Koloft quits first.
     Permissions question first and refused the same way after "Yes, I accept"; while that
     question was open a second registry entry (`kind: "interactive"`) held the id. In no
     case did two processes run the conversation. So a Koloft tab, which always passes
-    `--settings`, does not join a background copy: it ends with that line.
+    `--settings` to a resume, opens a running copy with `claude attach <jobId>`.
   - `claude attach <jobId>` and `claude --settings <file> attach <jobId>` both joined it, and
     a prompt typed there ran in the copy (UserPromptSubmit and Stop under the copy's id).
     Ctrl+C twice, or `/exit`, in the attached view led to the agents view, not out of the
@@ -2617,12 +2617,62 @@ the removal if Koloft quits first.
   - `claude stop <jobId>` with a `claude attach <jobId>` open in another pty ended both: the
     attached process printed "Session <jobId> has exited." and was gone within 4 s;
     `state.json` stayed, with `state: "stopped"`, and the registry file went.
+- **`CLAUDE_JOB_DIR` tells a copy's hooks from the window's; what else a copy does.**
+  2026-12-28, CC 2.1.358 linux-arm64, the e2e SSH lab image (Docker, `--network none`), a
+  stand-in Messages API, an `apiKeyHelper` key, one run each:
+  - A copy's hooks, SessionStart `fork` first, ran with
+    `CLAUDE_JOB_DIR=~/.claude/jobs/<jobId>`, and `state.json` there held
+    `forkParentSessionId` already. The hooks of the window, of a `/branch` and of a stopped
+    copy resumed with `--resume` had no such variable. With Koloft's own hook script on both,
+    a copy that ran a prompt and asked for a yes changed no file of the window's tab, and the
+    window's next question was handed out as before.
+  - A copy's Bash command had `CLAUDE_JOB_DIR` too and its own id in `CLAUDE_CODE_SESSION_ID`,
+    but the window's own variables (`KOLOFT_TAB_ID`) unchanged; the window's Bash command had
+    no `CLAUDE_JOB_DIR`. Seen again with macOS Claude Code in a Koloft tab, and over SSH.
+  - `/clear` in an attached copy kept the `jobId` and `forkParentSessionId`, gave the registry
+    entry a new `sessionId` and fired SessionEnd, then SessionStart `clear`, through the
+    window's hook command.
+  - A plan waiting for a yes: registry `status: "waiting"`, `needs: "approve plan"`.
+  - The copy's title and its tool calls are in its own transcript, so both are there after a
+    stop. The title is `<the window's title> ⑂ <prompt>`, `⑂ <prompt>` when the window has
+    none, and `<the window's title> ⑂` after a bare `/fork`. A window named with `--name`
+    counts as titled, and the copy does not get the flag. A bare `/fork` had a transcript
+    within 4 s.
+  - `claude attach <jobId>` of a stopped copy started it again ("Waking session…"). `claude
+    stop <jobId>` a second time exited 0. Neither needed a sign-in.
+  - `/branch` stays in the window's process: SessionEnd `resume` for the old id, SessionStart
+    `fork` with the new id and a `session_title` ending in "(Branch)"; the registry entry stays
+    `interactive` with the new `sessionId`.
+  - A copy runs the window's status line command too, with the same words, before anybody
+    attached to it as well, with `CLAUDE_JOB_DIR` set and its own `session_id` on stdin.
+  - Every prompt moved the copy's `promptedAt` in the registry, and every change of its status
+    moved `statusUpdatedAt`; a second reading of the same idle copy had both unchanged.
+  - In a window with `--permission-mode bypassPermissions` the flag is in the copy's
+    `respawnFlags`, and the copy skips the checks too, but only where the person's own Claude
+    Code settings say yes. With `skipDangerousModePermissionPrompt: true` in the window's
+    `--settings` file alone, the copy asked, under "Bypass permissions was requested at launch
+    and ignored · if that was you, ~/.claude/settings.json needs …". The mode it really runs
+    in is `permissionMode` on the prompts in its transcript.
+  - `claude attach` from another folder joined a copy whose own folder was deleted, and it
+    answered the next prompt.
+  - Not looked at: that a restart of the computer ends every copy.
+- **`/fork` is refused in a window started with `--append-system-prompt-file`.** Same day,
+  binary and image, one run per flag, `--settings <file>` on all: that flag alone brought
+  "Can't fork: this session was started with launch flags (safe or bare mode, a custom system
+  prompt, a tool allowlist, or restricted settings) that the copy wouldn't inherit …" and no
+  copy. `--append-system-prompt <text>`, `--plugin-dir <dir>`, `permissions.allow` in the
+  settings file and `--dangerously-skip-permissions`, each alone, forked. The copy is started
+  with the inline text again (`respawnFlags` in its `state.json`); of two
+  `--append-system-prompt` only the last was there. So Koloft passes its own prompt and the
+  owner's text as one inline text. Not measured: since which version it refuses.
 
 Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the
 background-move and background-job bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
 above. Koloft dependents: the fork gate and session_id
 extraction in `src/plugins/sessions/main/hooks.ts`'s injected script (marked `CC§5`);
-`src/main/hookRouting.ts`, where a tab follows `continued-in` or leaves a start that
+`src/agents/claude/main/backgroundCopies.ts`, which lists the copies, `backgroundJobs.ts`
+beside it, which stops one, and `claudeHooks.ts`, whose script keeps a copy's hooks off the
+window's tab; `src/main/hookRouting.ts`, where a tab follows `continued-in` or leaves a start that
 never wrote a transcript; `src/agents/claude/main/claudeLaunch.ts`, where a tab on
 another machine removes its owner text once read and leaves its settings file there;
 `removeUnusedPromptFiles` in `src/main/agentPlugin.ts`, which keeps a prompt file for a
@@ -9689,6 +9739,35 @@ normal streamed reply for the control. One run per line.
   2.1.293 wrote a `turn_duration` after it, 2.1.337 did not.
 - Not probed: a subscription account's usage limit (an OAuth login, not an API key), a
   claude behind tmux, and a subagent run in the foreground.
+- **While Claude retries, only its screen and its debug log say why.** 2026-12-28, CC
+  2.1.358, darwin-arm64, and linux-arm64 (`npm pack`, the e2e SSH lab image, `--network
+  none`, a non-root user), the TUI method of this section with a hook on ten events and a
+  `statusLine`, every file under the throwaway `HOME` watched every 0.05 s; a stand-in that
+  failed the first 3 to 5 requests with a 529 `overloaded_error`, a 500, a 429 or a closed
+  connection and then answered. One run per case.
+  - The screen, with a made-up `CLAUDE_CODE_OAUTH_TOKEN`: "API error · retrying in …s ·
+    attempt 1/10" for the first two tries, whatever failed, and from the third "529
+    Overloaded · retrying in …s · attempt 3/10" (or "429 …").
+  - Between `UserPromptSubmit` and the turn's end no hook fires, the status line is not
+    run, OSC 7501 stays `working` with no `msg`, and `sessions/<pid>.json` is not written.
+  - The transcript gets one `api-request` record per try, 0.1 to 0.2 s after it, with the same
+    keys for a 529, a 500, a 429 and a closed connection; it does not say that the try
+    before it failed, or why. No `system` record is written for a retry.
+  - With an `apiKeyHelper` key a third 529 in a row ends the turn within 2 s ("Repeated
+    529 Overloaded errors. The API is at capacity …"); with the OAuth token five were
+    waited out.
+  - A hooks module (`--plugin-dir`) gets one `turn.step` chunk per try, `{"kind":"engine",
+    "ref":N}`, with nothing to tell a 529 from another failure; `$.session.messages()`
+    holds only the prompt, and the `Spinner` props carry the word, not the retry line.
+  - Telemetry (`CLAUDE_CODE_ENABLE_TELEMETRY=1`, logs to a local OTLP endpoint) sent
+    nothing for the failed tries.
+  - `--debug-file <f>` writes `[ERROR] API error (attempt 1/11): 529 529
+    {"type":"error","error":{"type":"overloaded_error",…}}` at each failed try, and with
+    `CLAUDE_CODE_DEBUG_LOG_LEVEL=error` little else; but every such session then opens with
+    "Debug mode enabled · logging to <f>" on its screen.
+
+  Koloft dependent: none; a Claude row stays `working` until the turn answers or fails,
+  where a Codex or Antigravity row says that the model is at capacity.
 - **On 2.1.346 a 403 that is not about the login loses "Failed to authenticate." in
   `last_assistant_message`; `error` stays `authentication_failed`.** 2026-12-12, CC
   2.1.346 beside 2.1.345, darwin-arm64, `claude -p hello` with a `StopFailure` logging

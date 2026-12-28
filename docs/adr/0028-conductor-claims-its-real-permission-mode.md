@@ -13,7 +13,10 @@ the session that started it. A mismatch is held, the way two Claude sessions mes
 each other are held. So that a session's report back is not held, a session that
 `koloft session new` starts is launched with its starter's own class (the owner's choice
 for the starter), whether the starter is a conductor or not: a Codex session started by a
-bypass Claude conductor runs with approvals and the sandbox off.
+bypass Claude conductor runs with approvals and the sandbox off. A job the owner hands to
+the butler from the Mac (⌘P, setting up Discord) is the exception: its helper follows the
+owner's own setting, as they may have just chosen to be asked. A butler that still skips
+asks is then held when it writes to that helper, which is what the hold is for.
 **Rejected**: always claiming `bypass` so every message is delivered. It would let a
 conductor that asks before each command push work into a session that never asks, which
 is the escalation Claude's hold exists to stop.

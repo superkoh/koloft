@@ -97,6 +97,7 @@ export const CH = {
   accounts: {
     list: 'accounts:list',
     add: 'accounts:add',
+    replaceKey: 'accounts:replace-key',
     remove: 'accounts:remove',
     toggle: 'accounts:toggle',
     probe: 'accounts:probe',
@@ -159,6 +160,13 @@ export const CH = {
   },
   webgl: {
     repair: 'webgl:repair'
+  },
+  skipAsks: {
+    mayStart: 'skipAsks:may-start',
+    askedAbout: 'skipAsks:asked-about',
+    question: 'skipAsks:question',
+    answer: 'skipAsks:answer',
+    callOff: 'skipAsks:call-off'
   },
   writeAsks: {
     list: 'writeAsks:list',

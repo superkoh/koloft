@@ -10,11 +10,11 @@ import {
   SHARED_FILES,
   SHARED_FOLDERS,
   THEMES,
-  BEFORE_SHARED,
   SKILL_FILE,
   SKILLS_LIST,
   type OwnersSkills
 } from './agyAccounts'
+import { BEFORE_SHARED } from '../../kit/main/accountFolder'
 import { AGY_COST_ENV, AGY_LOG_ENV, AGY_LOG_POINTER_SUFFIX, AGY_START_ENV } from './agyHooks'
 import { NOTICE_ENV, remoteNoticeFile } from '../../../main/hookFiles'
 import { type StandingInstructions } from '../../../main/standingInstructions'
