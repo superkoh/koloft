@@ -301,12 +301,12 @@
             <code>ok, go ahead</code>. A lone <code>1</code> means yes too. A yes with more after
             it, like <code>yes, do it</code>, is a no. Capitals do not matter, nor does a
             <code>.</code>, a comma, a <code>~</code> or some <code>!</code> at the end. Any other
-            words are a no too, and the session gets them as what to do instead. A Codex ask to use
+            words are a no too, and the session gets them as what to do instead. If Koloft could not
+            pass those words on, it says
+            <code>Koloft said no for you, but did not send your words: …</code>. A Codex ask to use
             a tool can come as a question with numbered options instead: there, a number picks that
-            option. If Koloft could not pass them on, it says
-            <code>Koloft said no for you, but did not send your words: …</code>.
-            <code>koloft session answer</code> says the question is answered only once the session
-            took the answer; if not, it says so, like
+            option. <code>koloft session answer</code> says the question is answered only once the
+            session took the answer; if not, it says so, like
             <code>Koloft sent your answer, but the session still waits for it.</code> Each question
             has a short code, which <code>koloft session screen</code> shows below the question, and
             an answer must carry it, like
