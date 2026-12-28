@@ -36,7 +36,7 @@ export interface UsageDay {
 const tokensOf = (r: UsageRow): number => r.inTok + r.outTok + r.cacheReadTok + r.cacheWriteTok
 
 function costOf(r: UsageRow): number | null {
-  const pricing = resolvePricing(r.model)
+  const pricing = resolvePricing(r.model, r.day)
   return pricing ? costUsdOf(pricing, r) + r.surchargeUsd : null
 }
 

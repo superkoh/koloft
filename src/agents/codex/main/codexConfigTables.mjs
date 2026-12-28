@@ -12,8 +12,15 @@ export function tableEnd(lines, start) {
   return end
 }
 
+const HEADER_BEFORE_A_COMMENT = /^\[(?:"(?:[^"\\]|\\.)*"|'[^']*'|[\w. \t-])*\](?=\s*#)/
+
+export function withoutHeaderComment(line) {
+  const trimmed = line.trim()
+  return HEADER_BEFORE_A_COMMENT.exec(trimmed)?.[0] ?? trimmed
+}
+
 function tableAt(lines, header) {
-  const start = lines.findIndex((line) => line.trim() === header)
+  const start = lines.findIndex((line) => withoutHeaderComment(line) === header)
   return start < 0 ? undefined : { start, end: tableEnd(lines, start) }
 }
 
@@ -36,7 +43,7 @@ function withTableLine(text, header, line, keyOfLine) {
   const at = tableAt(lines, header)
   if (!at) return appendTable(text, `${header}\n${line}\n`)
   const body = lines.slice(at.start + 1, at.end).filter((l) => !keyOfLine.test(l))
-  lines.splice(at.start, at.end - at.start, header, line, ...body)
+  lines.splice(at.start + 1, at.end - at.start - 1, line, ...body)
   return lines.join(lineEndOf(text))
 }
 

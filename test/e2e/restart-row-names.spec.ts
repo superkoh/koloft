@@ -12,6 +12,7 @@ import {
   launchWithRemote,
   machineHome,
   OTHER_AGENTS_ON_THE_MACHINE,
+  REMOTE_HOST,
   REMOTE_WS_NAME
 } from './helpers/remote'
 import {
@@ -127,12 +128,13 @@ for (const backend of Object.keys(SIGN_IN_FOLDER_OF) as SignInBackend[]) {
       else env.launchEnv[COMMAND_ENV[backend]] = path.join(env.fakeBin, 'no-such-agent')
       fs.writeFileSync(openTabsFile(env), savedOpenTabs)
 
+      const reason = remote ? `${REMOTE_HOST} cannot be reached\\.\\s*$` : ''
       const { app, page } = await launch(env)
       try {
         await expect(
           page
             .locator('.toast-msg')
-            .filter({ hasText: new RegExp(`^\\s*Could not start “${named.name}” — `) })
+            .filter({ hasText: new RegExp(`^\\s*Could not start “${named.name}” — ${reason}`) })
         ).toBeVisible({ timeout: 90_000 })
         await waitBooted(page)
         await expect(title(page)).toHaveText(named.name, { timeout: 30_000 })

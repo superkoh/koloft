@@ -3,7 +3,6 @@ import type { AskPayload } from '@shared/sessionEvent'
 import type { AgentAsks, AnswerKeys } from '../../../src/core/agent/ask'
 import { ClaudeAsks } from '../../../src/agents/claude/main/claudeAsks'
 import { CODEX_ANSWER_KEYS } from '../../../src/agents/codex/main/codexAsk'
-import { AGY_ANSWER_KEYS } from '../../../src/agents/agy/main/backend'
 import {
   storedAgentAsks,
   type AnsweredInPlace,
@@ -43,6 +42,12 @@ export interface AgentSide {
   pendingQuestion(tabId: string): CodexQuestion | undefined
   answerInPlace(tabId: string, reply: string): Promise<SentInPlace | false>
   showsDialogsClosing(tabId: string): boolean
+  screen(tabId: string): Promise<string[] | undefined>
+  couldNotBringTheDraftBack(tabId: string): void
+  waitsForApproval(tabId: string): void
+  queueDrained(tabId: string): boolean
+  onThisMac(tabId: string): boolean
+  hearsAllAskedSoFar(tabId: string): Promise<boolean>
 }
 
 const takenInPlace = (sent: SentInPlace): AnsweredInPlace => ({
@@ -57,23 +62,35 @@ export function agentsAsking(
   agents: AgentsWithAsks
   given(tabId: string, payload: AskPayload, hook?: string): void
   askMayHaveChanged(tabId: string): void
+  claude: ClaudeAsks
 } {
   const side: AgentSide = {
     pendingApproval: () => undefined,
     pendingQuestion: () => undefined,
     answerInPlace: async () => false,
     showsDialogsClosing: () => false,
+    screen: async () => [],
+    couldNotBringTheDraftBack: () => {},
+    waitsForApproval: () => {},
+    queueDrained: () => true,
+    onThisMac: () => true,
+    hearsAllAskedSoFar: async () => true,
     ...more
   }
   const claude = new ClaudeAsks({
     regDir: () => regDir,
     permissionClass: () => 'prompting',
     showsDialogsClosing: (t) => side.showsDialogsClosing(t),
-    onThisMac: () => true,
-    onScreenNoSoonerThan: () => Date.now()
+    onThisMac: (t) => side.onThisMac(t),
+    hearsAllAskedSoFar: (t) => side.hearsAllAskedSoFar(t),
+    onScreenNoSoonerThan: () => Date.now(),
+    asksInTheBrowser: () => {},
+    waitsForApproval: (t) => side.waitsForApproval(t),
+    screen: (t) => side.screen(t),
+    couldNotBringTheDraftBack: (t) => side.couldNotBringTheDraftBack(t)
   })
   const watchers = new Set<(tabId: string) => void>()
-  const storedAgent = (id: BackendId, keys: AnswerKeys): AgentAsks =>
+  const storedAgent = (id: BackendId, keys?: AnswerKeys): AgentAsks =>
     storedAgentAsks({
       watchAsks: (mayHaveChanged) => {
         const watch = (t: string): void => {
@@ -99,7 +116,7 @@ export function agentsAsking(
   const byAgent: Record<BackendId, AgentWithAsks> = {
     claude: Object.assign(claude, { id: 'claude' as const }),
     codex: { ...storedAgent('codex', CODEX_ANSWER_KEYS), id: 'codex' },
-    agy: { ...storedAgent('agy', AGY_ANSWER_KEYS), id: 'agy' }
+    agy: { ...storedAgent('agy'), id: 'agy' }
   }
   return {
     agents: {
@@ -108,9 +125,10 @@ export function agentsAsking(
         return backend && byAgent[backend]
       },
       everyAgent: () => Object.values(byAgent),
-      queueDrained: () => true
+      queueDrained: (t) => side.queueDrained(t)
     },
     given: (tabId, payload, hook) => claude.onAsk(tabId, payload, hook),
-    askMayHaveChanged: (tabId) => watchers.forEach((watch) => watch(tabId))
+    askMayHaveChanged: (tabId) => watchers.forEach((watch) => watch(tabId)),
+    claude
   }
 }

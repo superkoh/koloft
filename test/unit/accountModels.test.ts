@@ -204,7 +204,7 @@ describe('the model list of each account a start checks its model against', () =
     expect(o.asked).toEqual(['agy google', 'agy google', 'agy google'])
   })
 
-  it('is given up on after five seconds when a read hangs, the account’s last good list standing in, so one stuck account holds no start up longer', async () => {
+  it('is given up on after five seconds when a read hangs, for one account a session is opened again on as for all, the account’s last good list standing in, so one stuck account holds no start up longer', async () => {
     vi.useFakeTimers()
     const good = [listed('gpt-6.1-sol', 'low')]
     const o = owner(
@@ -212,7 +212,9 @@ describe('the model list of each account a start checks its model against', () =
       { stuck: good, never: 'hangs' }
     )
     const first = o.models.ofEachAccount('codex', false)
+    const theOneThatHangs = o.models.ofOneAccount('codex', 'never')
     await vi.advanceTimersByTimeAsync(A_START_GIVES_UP_ON_A_READ_AFTER_MS)
+    expect(await theOneThatHangs).toBeUndefined()
     expect(await first).toEqual([
       { account: 'stuck', listed: good },
       { account: 'never', listed: undefined }
@@ -224,11 +226,14 @@ describe('the model list of each account a start checks its model against', () =
     void o.models.ofEachAccount('codex', false).then((lists) => (answered = lists))
     await vi.advanceTimersByTimeAsync(A_START_GIVES_UP_ON_A_READ_AFTER_MS - 1)
     expect(answered).toBeUndefined()
+    const theOneNowStuck = o.models.ofOneAccount('codex', 'stuck')
     await vi.advanceTimersByTimeAsync(1)
     expect(answered).toEqual([
       { account: 'stuck', listed: good },
       { account: 'never', listed: undefined }
     ])
+    await vi.advanceTimersByTimeAsync(A_START_GIVES_UP_ON_A_READ_AFTER_MS)
+    expect(await theOneNowStuck).toEqual(good)
   })
 
   it('is, for an Assist job, the list last read at once when some account has one, an account with none read in the background', async () => {

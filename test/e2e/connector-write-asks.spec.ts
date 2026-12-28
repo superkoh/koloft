@@ -26,7 +26,19 @@ import {
   remoteKey,
   sshCommands
 } from './helpers/remote'
-import { startFakeDiscord, type FakeDiscord, type FakePost } from './helpers/fakeDiscord'
+import { startFakeDiscord } from './helpers/fakeDiscord'
+import {
+  A_LOST_LINE_IS_TYPED_AGAIN_AFTER_MS,
+  ASK_APPEARS_MS,
+  STARTS_AND_ANSWERS_MS,
+  discordCardsFor,
+  expectCardEnded,
+  pressCard,
+  seedDiscordBinding,
+  waitDiscordCard,
+  writeDialogs as dialogsOf,
+  writeLineTo
+} from './helpers/writeAsks'
 import { WRITE_DECLINED_REFUSAL, type ConnectorStoreFile } from '../../src/core/connector'
 import { TEST_CONNECTOR_ID } from '../../src/main/connectors/testConnector'
 import {
@@ -39,14 +51,9 @@ import {
 test.setTimeout(240_000)
 test.afterEach(({ env }) => killFakeRemote(env))
 
-const OWNER = { id: '555', username: 'letian' }
-const CHANNEL = '222'
 const ACCOUNT_ID = 'test-acc-1'
 const ACCOUNT_LABEL = 'work@acme.com'
-const ASK_APPEARS_MS = 20_000
-const STARTS_AND_ANSWERS_MS = 90_000
 const NO_CARD_WINDOW_MS = 3000
-const A_LOST_LINE_IS_TYPED_AGAIN_AFTER_MS = 10_000
 
 interface SentRecord {
   connectorId: string
@@ -100,14 +107,10 @@ function sentRecords(logFile: string): SentRecord[] {
     .map((line) => JSON.parse(line) as SentRecord)
 }
 
-const writeDialogs = (page: Page): Locator =>
-  page.getByRole('dialog', { name: 'Confirm external write: Test Service' })
+const writeDialogs = (page: Page): Locator => dialogsOf(page, 'Test Service')
 
 const tabIdOf = async (page: Page, wsName: string): Promise<string> =>
   (await wsRows(page, wsName).first().getAttribute('data-tab-id'))!
-
-const writeLineTo = (page: Page, tabId: string, line: string): Promise<void> =>
-  page.evaluate(([t, l]) => window.api.terminal.write(t, l + '\r'), [tabId, line])
 
 async function startRemoteAgyBesideALocalOne(page: Page): Promise<string> {
   const remoteTabIds = (): Promise<string[]> =>
@@ -144,48 +147,6 @@ function stopRemoteShim(env: E2EEnv, pid: number, signal: NodeJS.Signals): void 
   // PLATFORM§3
   expect(cmd.stdout).toContain(env.home)
   process.kill(pid, signal)
-}
-
-function seedDiscordBinding(env: E2EEnv): void {
-  seedSettings(env, {
-    hintsOff: true,
-    skipPermissions: true,
-    assist: { backend: 'claude' },
-    discord: {
-      userId: OWNER.id,
-      userName: OWNER.username,
-      channel: { guildId: '111', channelId: CHANNEL, name: 'koloft-all' }
-    }
-  })
-}
-
-const discordCardsFor = (fake: FakeDiscord, needle: string): FakePost[] =>
-  fake.posted.filter((p) => p.channelId === CHANNEL && p.content.includes(needle))
-
-async function waitDiscordCard(fake: FakeDiscord, needle: string): Promise<FakePost> {
-  await expect
-    .poll(() => discordCardsFor(fake, needle).length, { timeout: STARTS_AND_ANSWERS_MS })
-    .toBe(1)
-  return discordCardsFor(fake, needle)[0]
-}
-
-const cardEditText = (fake: FakeDiscord, card: FakePost): string =>
-  fake.edits
-    .filter((e) => e.id === card.id)
-    .map((e) => e.content)
-    .join('\n')
-
-async function expectCardEnded(fake: FakeDiscord, card: FakePost, footer: string): Promise<void> {
-  await expect.poll(() => cardEditText(fake, card)).toContain(`-# ${footer}`)
-  expect(fake.edits.filter((e) => e.id === card.id).at(-1)?.buttons ?? []).toEqual([])
-}
-
-function pressCard(fake: FakeDiscord, card: FakePost, label: string): void {
-  fake.press(
-    OWNER,
-    card.buttons!.find((b) => b.label === label)!,
-    card.channelId
-  )
 }
 
 test.describe('connector external-write confirmations (WriteAsks)', () => {

@@ -1,5 +1,4 @@
 import { describe, it, expect, vi } from 'vitest'
-import type { ToolShellsOnMachine } from '../../src/agents/claude/main/machineToolShells'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -10,6 +9,7 @@ vi.mock('electron', async () => {
 })
 
 import {
+  HOLD_MS,
   SILENCE_MS,
   SCAN_MS,
   RESUME_MS,
@@ -30,6 +30,8 @@ import {
   agentTaskId,
   spawnRec,
   shellAckRec,
+  shellEndedRec,
+  taskStopRec,
   attachNotifRec,
   interruptRec,
   subagentRec,
@@ -46,7 +48,13 @@ import {
   parked,
   useRunStateTrackers,
   ONLY_WAITS_MS,
-  SERVER_QUIET_MS
+  SERVER_QUIET_MS,
+  BUILD_THEN_EXEC_TO_A_FILE,
+  LEFT_BY_THE_TURN,
+  claudeWrites,
+  heartbeats,
+  remoteTabWithAShell,
+  tabWithACommand
 } from './helpers/sessionStatusBackground'
 
 useRunStateTrackers()
@@ -175,26 +183,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
     expect(parked(tracker, 'tabL18r')).toBeUndefined()
   }, 12_000)
 
-  async function remoteTabWithAShell(tabId: string, command: string): Promise<SessionTracker> {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    tracker.track(tabId, cwd, { host: 'devbox', projectsRoot, tmuxName: 'k-' + SID })
-    const file = writeJsonl(cwd, SID, initialLines(cwd))
-    tracker.bindSession(tabId, file, SID, cwd)
-    await waitFor(tracker, (s) => s.tabId === tabId && s.title === 'do some work')
-    appendJsonl(file, [commandUseRec('toolu_r', cwd, command), shellAckRec('toolu_r', cwd)])
-    return tracker
-  }
-
-  function heartbeats(tracker: SessionTracker, says: () => ToolShellsOnMachine | null): () => void {
-    const beat = setInterval(
-      () => tracker.toolShellsOnMachineSaid('devbox', says(), Date.now()),
-      PROCS_SCAN_MS / 2
-    )
-    return () => clearInterval(beat)
-  }
-
-  it("on a remote tab, a reported shell the machine's heartbeat keeps finding holds working past the silence cap, a heartbeat taken before the turn ended does not end it, and the dot rests once a heartbeat no longer finds it", async () => {
+  it("on a remote tab, a reported shell the machine's heartbeat keeps finding holds working past the silence cap, a heartbeat taken before the turn ended does not end it, and the dot rests once Claude says it ended", async () => {
     const tracker = await remoteTabWithAShell('tabR1', 'npm test')
     tracker.toolShellsOnMachineSaid('devbox', machineSaid([]), Date.now())
     await sleep(5)
@@ -210,6 +199,7 @@ describe('run-state from the typed task list: each task judged by what it is, an
         { id: 'btoolu_r', kind: 'command', label: 'npm test', state: 'working', stoppable: true }
       ])
       running = false
+      claudeWrites(tracker, 'tabR1', shellEndedRec('toolu_r'))
       await waitFor(tracker, (s) => s.tabId === 'tabR1' && s.status === 'waiting', 6000)
       expect(parked(tracker, 'tabR1')).toBeUndefined()
     } finally {
@@ -321,6 +311,316 @@ describe('run-state from the typed task list: each task judged by what it is, an
     }
   }, 12_000)
 
+  it('on a remote tab Koloft attached to again after a restart, a task the last turn before it listed and the machine still finds running holds the tab as working, as the stop that listed it did', async () => {
+    const tracker = await remoteTabWithAShell('tabRA1', 'npm test')
+    const stop = heartbeats(tracker, () => machineSaid([machineShell('btoolu_r')]))
+    try {
+      await sleep(PROCS_SCAN_MS)
+      await tracker.rememberTasksItsLastTurnLeft('tabRA1', [{ id: 'btoolu_r', type: 'shell' }])
+      expect(status(tracker, 'tabRA1')).toBe('working')
+      expect(parked(tracker, 'tabRA1')).toEqual([
+        { id: 'btoolu_r', kind: 'command', label: 'npm test', state: 'working', stoppable: true }
+      ])
+    } finally {
+      stop()
+    }
+  })
+
+  it('on a remote tab Koloft attached to again after a restart, a task the last turn before it listed that Claude has since said ended does not hold the tab', async () => {
+    const tracker = await remoteTabWithAShell('tabRA2', 'npm test')
+    claudeWrites(tracker, 'tabRA2', shellEndedRec('toolu_r'))
+    tracker.toolShellsOnMachineSaid('devbox', machineSaid([]), Date.now())
+    await tracker.rememberTasksItsLastTurnLeft('tabRA2', [{ id: 'btoolu_r', type: 'shell' }])
+    expect(status(tracker, 'tabRA2')).toBe('waiting')
+    expect(parked(tracker, 'tabRA2')).toBeUndefined()
+  })
+
+  it('on this Mac, a quiet command the session was told to check and kept holds the turn that ends while the processes cannot be read, and is parked again once they can', async () => {
+    let readable = true
+    const { tracker } = await tabWithACommand('tabKeptBlind', 'this Mac', () =>
+      readable ? [machineShell('btoolu_r')] : null
+    )
+    tracker.setStatus('tabKeptBlind', 'working')
+    await tracker.reportTurnEnd('tabKeptBlind', LEFT_BY_THE_TURN)
+    runtimeOf(tracker).toldToCheck('tabKeptBlind', ['btoolu_r'])
+    await waitFor(tracker, (s) => s.tabId === 'tabKeptBlind' && s.status === 'waiting', 6000)
+    readable = false
+    tracker.setStatus('tabKeptBlind', 'working')
+    await tracker.reportTurnEnd('tabKeptBlind', LEFT_BY_THE_TURN)
+    expect(status(tracker, 'tabKeptBlind')).toBe('working')
+    readable = true
+    await waitFor(tracker, (s) => s.tabId === 'tabKeptBlind' && s.status === 'waiting', 6000)
+    expect(parked(tracker, 'tabKeptBlind')).toMatchObject([{ id: 'btoolu_r', kind: 'waiter' }])
+  }, 15_000)
+
+  for (const where of ['this Mac', 'another machine'] as const) {
+    it.each([
+      [
+        'killed in its /tasks menu, with no turn after',
+        (tracker: SessionTracker, tabId: string) =>
+          claudeWrites(tracker, tabId, shellEndedRec('toolu_r', 'killed')),
+        'k'
+      ],
+      [
+        'stopped by its own TaskStop, which sends no notification',
+        (tracker: SessionTracker, tabId: string) =>
+          claudeWrites(tracker, tabId, taskStopRec('toolu_r', '/ws', BUILD_THEN_EXEC_TO_A_FILE)),
+        's'
+      ],
+      [
+        'stopped by the TaskStop of a helper, which only the transcript of the helper tells',
+        (tracker: SessionTracker, tabId: string) =>
+          writeSubagentJsonl(tracker.infoOf(tabId)!.cwd, SID, 'agent-helper.jsonl', [
+            taskStopRec('toolu_r', '/ws', BUILD_THEN_EXEC_TO_A_FILE)
+          ]),
+        'h'
+      ]
+    ])(
+      `on ${where}, a command that sends its output to a file with exec, so that no process shows it any more, holds working past the silence cap, listed as running, until Claude says it was %s`,
+      async (_, claudeSaysSo, id) => {
+        const tabId = `tabX${where}${id}`
+        let building = true
+        const { tracker, stop } = await tabWithACommand(tabId, where, () =>
+          building ? [machineShell('btoolu_r')] : []
+        )
+        try {
+          tracker.setStatus(tabId, 'working')
+          await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+          const edges: string[] = []
+          runtimeOf(tracker).on('status', (e: { next: string }) => edges.push(e.next))
+          building = false
+          await sleep(SILENCE_MS + SCAN_MS * 4)
+          expect(edges).toEqual([])
+          expect(status(tracker, tabId)).toBe('working')
+          expect(parked(tracker, tabId)).toEqual([
+            {
+              id: 'btoolu_r',
+              kind: 'command',
+              label: BUILD_THEN_EXEC_TO_A_FILE,
+              state: 'working'
+            }
+          ])
+          claudeSaysSo(tracker, tabId)
+          await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', SILENCE_MS)
+          expect(parked(tracker, tabId)).toBeUndefined()
+        } finally {
+          stop()
+        }
+      },
+      12_000
+    )
+
+    it(`on ${where}, a command the session was told to check and kept stays parked as waiting once its process can no longer be found, until Claude says it ended`, async () => {
+      const tabId = `tabKept${where}`
+      let waiting = true
+      const { tracker, stop } = await tabWithACommand(tabId, where, () =>
+        waiting ? [machineShell('btoolu_r')] : []
+      )
+      try {
+        tracker.setStatus(tabId, 'working')
+        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+        runtimeOf(tracker).toldToCheck(tabId, ['btoolu_r'])
+        await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', 6000)
+        waiting = false
+        await sleep(SCAN_MS * 2)
+        const keptWaiting = [{ id: 'btoolu_r', kind: 'waiter', state: 'waiting' }]
+        expect(parked(tracker, tabId)).toMatchObject(keptWaiting)
+        tracker.setStatus(tabId, 'working')
+        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+        expect(status(tracker, tabId)).toBe('waiting')
+        expect(parked(tracker, tabId)).toMatchObject(keptWaiting)
+        claudeWrites(tracker, tabId, shellEndedRec('toolu_r'))
+        await waitFor(tracker, (s) => s.tabId === tabId && !s.background, 6000)
+      } finally {
+        stop()
+      }
+    }, 15_000)
+
+    it(`on ${where}, a command the session was told to check, that went back to work, stays on working through one look at the processes that fails and once its process can no longer be found, until Claude says it ended`, async () => {
+      const tabId = `tabKeptWorks${where}`
+      let phase: 'quiet' | 'works' | 'unseen' | 'gone' = 'quiet'
+      let cpuMs = 0
+      const { tracker, stop } = await tabWithACommand(tabId, where, () => {
+        if (phase === 'unseen') return null
+        if (phase === 'works') cpuMs += 1_000
+        return phase === 'gone'
+          ? []
+          : [machineShell('btoolu_r', { cpuMsByPid: new Map([[1, cpuMs]]) })]
+      })
+      try {
+        tracker.setStatus(tabId, 'working')
+        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+        runtimeOf(tracker).toldToCheck(tabId, ['btoolu_r'])
+        await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', 6000)
+        phase = 'works'
+        await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'working', 6000)
+        const edges: string[] = []
+        runtimeOf(tracker).on('status', (e: { next: string }) => edges.push(e.next))
+        phase = 'unseen'
+        await sleep(SCAN_MS * 2)
+        expect(edges).toEqual([])
+        phase = 'gone'
+        await sleep(SILENCE_MS + SCAN_MS * 2)
+        expect(edges).toEqual([])
+        expect(parked(tracker, tabId)).toMatchObject([
+          { id: 'btoolu_r', kind: 'command', state: 'working' }
+        ])
+        claudeWrites(tracker, tabId, shellEndedRec('toolu_r'))
+        await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', 6000)
+      } finally {
+        stop()
+      }
+    }, 20_000)
+
+    it.each([
+      ['no process shows', () => []],
+      ['its process shows', () => [machineShell('btoolu_r')]]
+    ])(
+      `on ${where}, past the silence cap, one look at the processes that fails does not rest a tab whose command %s; a long time without a look does, and the first look after it brings back working and the command`,
+      async (what, seen) => {
+        const tabId = `tabBlind${where}${what}`
+        let looksThatFail = 0
+        const { tracker, stop } = await tabWithACommand(tabId, where, () =>
+          looksThatFail-- > 0 ? null : seen()
+        )
+        try {
+          tracker.setStatus(tabId, 'working')
+          await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+          const edges: string[] = []
+          runtimeOf(tracker).on('status', (e: { next: string }) => edges.push(e.next))
+          await sleep(SILENCE_MS + SCAN_MS * 2)
+          looksThatFail = 1
+          await sleep(SCAN_MS * 3)
+          expect(edges).toEqual([])
+          looksThatFail = Infinity
+          await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', 8000)
+          looksThatFail = 0
+          await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'working', 4000)
+          expect(parked(tracker, tabId)).toMatchObject([
+            { id: 'btoolu_r', kind: 'command', state: 'working' }
+          ])
+        } finally {
+          stop()
+        }
+      },
+      20_000
+    )
+
+    it(`on ${where}, a tab rested by a long time without a look at the processes stays at rest once they can be seen again when Claude said meanwhile that the command ended`, async () => {
+      const tabId = `tabBlindEnded${where}`
+      let blind = false
+      const { tracker, stop } = await tabWithACommand(tabId, where, () => (blind ? null : []))
+      try {
+        tracker.setStatus(tabId, 'working')
+        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+        blind = true
+        await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', 8000)
+        claudeWrites(tracker, tabId, shellEndedRec('toolu_r'))
+        const edges: string[] = []
+        runtimeOf(tracker).on('status', (e: { next: string }) => edges.push(e.next))
+        blind = false
+        await sleep(SCAN_MS * 4)
+        expect(edges).not.toContain('working')
+        expect(parked(tracker, tabId)).toBeUndefined()
+      } finally {
+        stop()
+      }
+    }, 15_000)
+
+    it(`on ${where}, a parked server that ends does not bring the tab back to working in the moment before Claude says it ended`, async () => {
+      const tabId = `tabServerEnds${where}`
+      let up = true
+      const { tracker, stop } = await tabWithACommand(tabId, where, () =>
+        up ? [machineShell('btoolu_r', { listening: true })] : []
+      )
+      try {
+        tracker.setStatus(tabId, 'working')
+        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+        await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting', 6000)
+        const edges: string[] = []
+        runtimeOf(tracker).on('status', (e: { next: string }) => edges.push(e.next))
+        up = false
+        await sleep(SCAN_MS * 2)
+        claudeWrites(tracker, tabId, shellEndedRec('toolu_r', 'killed'))
+        await waitFor(tracker, (s) => s.tabId === tabId && !s.background, 6000)
+        expect(edges).not.toContain('working')
+      } finally {
+        stop()
+      }
+    }, 15_000)
+
+    it(`on ${where}, a Stop whose list still names a command Claude already said ended does not hold the tab`, async () => {
+      const tabId = `tabLate${where}`
+      const { tracker, stop } = await tabWithACommand(tabId, where, () => [])
+      try {
+        tracker.setStatus(tabId, 'working')
+        claudeWrites(tracker, tabId, shellEndedRec('toolu_r'))
+        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+        expect(status(tracker, tabId)).toBe('waiting')
+        expect(parked(tracker, tabId)).toBeUndefined()
+      } finally {
+        stop()
+      }
+    })
+
+    it(`on ${where}, a Stop press that stopped nothing, the command having just replaced itself with exec, does not rest the tab: it stays listed as running`, async () => {
+      const tabId = `tabMissed${where}`
+      let building = true
+      const { tracker, stop } = await tabWithACommand(tabId, where, () =>
+        building ? [machineShell('btoolu_r')] : []
+      )
+      try {
+        tracker.setStatus(tabId, 'working')
+        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+        await sleep(HOLD_MS + SCAN_MS * 2)
+        const edges: string[] = []
+        runtimeOf(tracker).on('status', (e: { next: string }) => edges.push(e.next))
+        building = false
+        tracker.shellGone(tabId, 'btoolu_r', false)
+        await sleep(SCAN_MS * 4)
+        expect(edges).toEqual([])
+        expect(parked(tracker, tabId)).toMatchObject([{ id: 'btoolu_r', state: 'working' }])
+      } finally {
+        stop()
+      }
+    }, 12_000)
+
+    it(`on ${where}, a command Koloft itself stopped is gone from the tab at once and stays gone, though Claude has not said yet that it ended`, async () => {
+      const tabId = `tabStop${where}`
+      let running = true
+      const { tracker, stop } = await tabWithACommand(tabId, where, () =>
+        running ? [machineShell('btoolu_r')] : []
+      )
+      try {
+        tracker.setStatus(tabId, 'working')
+        await tracker.reportTurnEnd(tabId, LEFT_BY_THE_TURN)
+        await sleep(HOLD_MS + SCAN_MS * 2)
+        expect(status(tracker, tabId)).toBe('working')
+        const edges: string[] = []
+        runtimeOf(tracker).on('status', (e: { next: string }) => edges.push(e.next))
+        running = false
+        tracker.shellGone(tabId, 'btoolu_r', true)
+        expect(status(tracker, tabId)).toBe('waiting')
+        expect(parked(tracker, tabId)).toBeUndefined()
+        await sleep(SCAN_MS * 4)
+        expect(edges).not.toContain('working')
+        expect(parked(tracker, tabId)).toBeUndefined()
+      } finally {
+        stop()
+      }
+    }, 12_000)
+  }
+
+  it('on a remote tab Koloft attached to again after a restart, a turn that starts while the tasks the last turn before it listed are looked at stays running', async () => {
+    const tracker = await remoteTabWithAShell('tabRA3', 'npm test')
+    const remembering = tracker.rememberTasksItsLastTurnLeft('tabRA3', [
+      { id: 'd1', type: 'dream' }
+    ])
+    tracker.receive('tabRA3', sessionEventFromHook('prompt')!)
+    await remembering
+    expect(status(tracker, 'tabRA3')).toBe('working')
+  })
+
   it('a fresh teammate spawn counts as activity before its transcript exists', async () => {
     const cwd = makeWorkspace()
     const tracker = newTracker()
@@ -423,20 +723,8 @@ describe('run-state from the typed task list: each task judged by what it is, an
     await sleep(SCAN_MS + 200)
     expect(status(tracker, 'tabL13')).toBe('working')
     stageProcs(tracker, {})
+    appendJsonl(file, [shellEndedRec('toolu_esc')])
     await waitFor(tracker, (s) => s.tabId === 'tabL13' && s.status === 'waiting', 6000)
-  }, 10_000)
-
-  it('a session boundary (/clear, /resume) drops the previous list and its badge', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, 'tabL14', cwd, initialLines(cwd))
-    tracker.setStatus('tabL14', 'working')
-    stageProcs(tracker, { bsrv: { listening: true } })
-    await tracker.reportTurnEnd('tabL14', [{ id: 'bsrv', type: 'shell' }])
-    await waitFor(tracker, (s) => s.tabId === 'tabL14' && !!s.background, 6000)
-    tracker.bindSession('tabL14', file, SID, cwd, '', 'clear')
-    expect(parked(tracker, 'tabL14')).toBeUndefined()
-    expect(status(tracker, 'tabL14')).toBe('waiting')
   }, 10_000)
 
   it("an Esc judges the shells of the interrupted turn on a FRESH OS view, not the previous turn's", async () => {
@@ -458,7 +746,11 @@ describe('run-state from the typed task list: each task judged by what it is, an
     ])
     await sleep(SCAN_MS + 200)
     expect(status(tracker, 'tabL15')).toBe('working')
+    expect(parked(tracker, 'tabL15')).toEqual([
+      { id: 'btoolu_new', kind: 'command', label: 'npm run e2e', state: 'working', stoppable: true }
+    ])
     stageProcs(tracker, {})
+    appendJsonl(file, [shellEndedRec('toolu_new')])
     await waitFor(tracker, (s) => s.tabId === 'tabL15' && s.status === 'waiting', 6000)
   }, 10_000)
 })

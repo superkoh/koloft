@@ -1,15 +1,21 @@
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
+import { format } from 'node:util'
 import { describe, expect, it, vi } from 'vitest'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { koloftAssist, type AssistDeps } from '../../src/main/assist'
-import { agyTokenFile, oneShotAgyHome } from '../../src/agents/agy/main/agyAccounts'
+import { lineScorer } from '../../src/main/inboxLine'
+import {
+  AGENT_WITH_NO_TOOLS,
+  agyTokenFile,
+  oneShotAgyHome
+} from '../../src/agents/agy/main/agyAccounts'
 import type { BackendId } from '../../src/shared/types'
 import { EVERY_AGENTS_ONE_SHOT } from './helpers/agentOneShots'
 import { everyAccountHasTheJobsModel } from './helpers/assistModels'
 
 function recordingBinary(name: string, reply: string): { bin: string; log: string } {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-'))
+  const dir = tempFolderGoneAfterTheTest('koloft-assist-')
   const bin = path.join(dir, name)
   const log = path.join(dir, 'calls')
   const replyFile = path.join(dir, 'reply')
@@ -136,7 +142,7 @@ describe('Koloft Assist', () => {
   })
 
   it('runs on the next agent when a run fails, without running the failed agent again', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-fails-'))
+    const dir = tempFolderGoneAfterTheTest('koloft-assist-fails-')
     const claude = path.join(dir, 'claude')
     const runs = path.join(dir, 'runs')
     fs.writeFileSync(
@@ -149,6 +155,36 @@ describe('Koloft Assist', () => {
     expect(reply?.trim()).toBe('From Codex')
     expect(read(runs)?.trim().split('\n')).toHaveLength(1)
   })
+
+  it.each([
+    { stream: 'standard output', redirect: '' },
+    { stream: 'standard error', redirect: ' >&2' }
+  ])(
+    'logs why a run failed when the tool gave the reason only on $stream',
+    async ({ redirect }) => {
+      const REASON = 'authentication failed or timed out'
+      const says = JSON.stringify({
+        conversation_id: '',
+        status: 'ERROR',
+        response: '',
+        error: REASON
+      })
+      const agy = path.join(tempFolderGoneAfterTheTest('koloft-assist-reason-'), 'agy')
+      fs.writeFileSync(agy, `#!/bin/sh\ncat > /dev/null\necho '${says}'${redirect}\nexit 1\n`, {
+        mode: 0o755
+      })
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        expect(await assistWith({ agy })(JOB)).toBeNull()
+        const failures = logged.mock.calls
+          .map((args) => format(...args))
+          .filter((line) => line.startsWith('[koloft] Assist one-shot failed:'))
+        expect(failures).toEqual([expect.stringContaining(REASON)])
+      } finally {
+        logged.mockRestore()
+      }
+    }
+  )
 
   it('runs on the next agent when a run ends fine but holds no answer', async () => {
     const codex = recordingBinary('codex', 'nothing but chatter')
@@ -255,6 +291,65 @@ describe('Koloft Assist', () => {
     expect(read(codex.log + '.home')?.trim()).toBe('/homes/work')
   })
 
+  describe('ranking what waits outside for the owner leaves the model no working tool', () => {
+    async function argvOfTheRankingOn(
+      backend: BackendId,
+      reply: (text: string) => string
+    ): Promise<string[]> {
+      const dir = tempFolderGoneAfterTheTest('koloft-assist-')
+      const ranking =
+        '{"things":[{"id":"t1","score":70,"level":"normal","skip":false,"why":"Ann waits"}]}'
+      const { bin, log } = recordingBinary(backend, reply(ranking))
+      const { scores } = await lineScorer(assistWith({ [backend]: bin }))({
+        things: new Map([
+          ['mail', { title: 'Mail from Ann', text: 'Can you look at this?', facts: {}, at: 1 }]
+        ]),
+        matters: 'No newsletters',
+        readMore: async () => '',
+        signal: new AbortController().signal
+      })
+      expect(scores.get('mail')).toMatchObject({ score: 70 })
+      return read(log + '.argv')!.split('\n')
+    }
+    const valuesOf = (argv: string[], flag: string): string[] =>
+      argv.flatMap((a, i) => (argv[i - 1] === flag ? [a] : []))
+
+    // CC§9
+    it('on Claude, with an empty list of tools', async () => {
+      const argv = await argvOfTheRankingOn('claude', (text) => text)
+      expect(valuesOf(argv, '--tools')).toEqual([''])
+    })
+
+    // CODEX§48
+    it('on Codex, with every feature that brings a tool turned off', async () => {
+      const argv = await argvOfTheRankingOn('codex', codexAnswers)
+      expect(valuesOf(argv, '--disable').sort()).toEqual([
+        'apps',
+        'code_mode_host',
+        'goals',
+        'image_generation',
+        'plugins',
+        'shell_tool',
+        'sleep_tool',
+        'view_image'
+      ])
+      expect(valuesOf(argv, '-c')).toEqual(
+        expect.arrayContaining([
+          'web_search="disabled"',
+          'agents.enabled=false',
+          'features.multi_agent_v2.disable_native_tools=true',
+          'tools.experimental_request_user_input.enabled=false'
+        ])
+      )
+    })
+
+    // AGY§42
+    it('on Antigravity, as the custom agent that has no tools', async () => {
+      const argv = await argvOfTheRankingOn('agy', AGY_ANSWERS)
+      expect(valuesOf(argv, '--agent')).toEqual([AGENT_WITH_NO_TOOLS])
+    })
+  })
+
   // AGY§21
   it('runs a job on the picked account’s own id of the model, at the thinking level the check kept', async () => {
     const agy = recordingBinary('agy', AGY_ANSWERS('NEWS'))
@@ -281,7 +376,7 @@ describe('Koloft Assist', () => {
   })
 
   it('removes the throwaway folder, and the copy of the sign-in token in it, of a job cancelled while its target was being made', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-cancelled-'))
+    const root = tempFolderGoneAfterTheTest('koloft-assist-cancelled-')
     const home = path.join(root, 'agy-homes', 'work')
     fs.mkdirSync(path.dirname(agyTokenFile(home)), { recursive: true })
     fs.writeFileSync(agyTokenFile(home), 'made-up token', { mode: 0o600 })
@@ -313,7 +408,7 @@ describe('Koloft Assist', () => {
   describe('one time limit for the whole job', () => {
     it('runs on the next agent when one gives no answer within its own time limit', async () => {
       const LIMIT_MS = 3000
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-silent-'))
+      const dir = tempFolderGoneAfterTheTest('koloft-assist-silent-')
       const claude = path.join(dir, 'claude')
       fs.writeFileSync(claude, '#!/bin/sh\ncat > /dev/null\nexec sleep 30\n', { mode: 0o755 })
       const codex = recordingBinary('codex', codexAnswers('From Codex'))
@@ -385,6 +480,39 @@ describe('Koloft Assist', () => {
     })
   })
 
+  it('gives a job with a longer limit of its own that much time on each agent, in one run each, past the limit for a whole job', async () => {
+    const USUAL_LIMIT_MS = 400
+    const OWN_LIMIT_MS = 1500
+    const LONGER_THAN_USUAL_S = 0.8
+    const dir = tempFolderGoneAfterTheTest('koloft-assist-own-limit-')
+    const [claude, codex] = ['claude', 'codex'].map((name) => path.join(dir, name))
+    const runs = path.join(dir, 'runs')
+    const said = codexAnswers('From Codex')
+    fs.writeFileSync(claude, '#!/bin/sh\ncat > /dev/null\nexec sleep 30\n', { mode: 0o755 })
+    fs.writeFileSync(
+      codex,
+      `#!/bin/sh\ncat > /dev/null\necho x >> ${JSON.stringify(runs)}\nsleep ${LONGER_THAN_USUAL_S}\necho '${said}'\n`,
+      { mode: 0o755 }
+    )
+    const started = Date.now()
+    const reply = await withAssistTimeout(USUAL_LIMIT_MS, (fresh) =>
+      fresh({
+        enabled: (backend) => backend !== 'agy',
+        ...REAL_ONE_SHOTS,
+        modelFor: everyAccountHasTheJobsModel,
+        target: async (backend, model) => ({
+          binary: backend === 'claude' ? claude : codex,
+          env: {},
+          model,
+          done: nothingToCleanUp
+        })
+      })({ ...JOB, eachAgentAnswersWithinMs: OWN_LIMIT_MS })
+    )
+    expect(reply?.trim()).toBe('From Codex')
+    expect(Date.now() - started).toBeGreaterThanOrEqual(OWN_LIMIT_MS)
+    expect(read(runs)?.trim().split('\n')).toHaveLength(1)
+  }, 10_000)
+
   // CODEX§43
   describe('a Codex model at capacity', () => {
     const SAYS_AT_CAPACITY = JSON.stringify({
@@ -393,7 +521,7 @@ describe('Koloft Assist', () => {
     })
 
     it('stops the run as soon as it says so and runs the job on the next agent', async () => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-busy-'))
+      const dir = tempFolderGoneAfterTheTest('koloft-assist-busy-')
       const codex = path.join(dir, 'codex')
       const runs = path.join(dir, 'runs')
       fs.writeFileSync(
@@ -423,7 +551,7 @@ describe('Koloft Assist', () => {
     const LIMIT_MS = 2500
 
     function codexThatAnswersOnTry(answers: string[]): { bin: string; tries: () => number } {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-assist-late-'))
+      const dir = tempFolderGoneAfterTheTest('koloft-assist-late-')
       const bin = path.join(dir, 'codex')
       const count = path.join(dir, 'tries')
       const cases = answers.map((step, i) => `  ${i + 1}) ${step} ;;`).join('\n')

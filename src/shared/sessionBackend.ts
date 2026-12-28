@@ -47,6 +47,10 @@ export function turnedOffLine(backend: BackendId): string {
   return turnedOffLead(backend) + settingsPaneName('sessions')
 }
 
+export function notLoadedLine(backend: BackendId): string {
+  return `${BACKEND_LABEL[backend]} session data could not be loaded; see ${settingsPaneName('sessions')}.`
+}
+
 export function backendsFrom(preferred: BackendId): BackendId[] {
   return [preferred, ...SESSION_BACKENDS.filter((b) => b !== preferred)]
 }
@@ -64,6 +68,18 @@ export function shortProductList(backends: readonly BackendId[], joiner: 'or' | 
     joiner
   )
 }
+
+export function whoseTabCanAskForASignIn(): string {
+  return shortProductList(
+    SESSION_BACKENDS.filter(
+      (b) => !agentManifest(b).flags.itsTabOnAnotherMachineOpensOnlyOnceItsSettingsThereAreRead
+    ),
+    'or'
+  )
+}
+
+export const signInFirstNotice = (machine: string): string =>
+  `Sign in to ${machine} first: start a new ${whoseTabCanAskForASignIn()} session there, sign in in its tab, then open this one again.`
 
 export function statusUnavailable(session?: Pick<SessionInfo, 'details'>): boolean {
   return session?.details?.observation === 'degraded'
@@ -94,10 +110,6 @@ export function backendAvailable(list: BackendAvailability[], id: BackendId): bo
 
 export function shownAsInstalled(list: BackendAvailability[] | null, id: BackendId): boolean {
   return list ? backendAvailable(list, id) : id === AGENT_PICKED_ON_FIRST_OPEN
-}
-
-export function aMessageDuringATurnWaitsForItsOwnTurn(backend: BackendId): boolean {
-  return agentManifest(backend).flags.aMessageSentDuringATurnWaitsForATurnOfItsOwn
 }
 
 export function talksWithItsOwnTool(backend: BackendId): boolean {

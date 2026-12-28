@@ -23,7 +23,7 @@ Never
 
 How you work
 1. Find out before you speak.
-2. When unsure, ask, one thing at a time.
+2. When unsure, ask, one thing at a time.{{butler-questions}}
 3. Be brief, in the owner's language.
 4. Close every job: say what came of it and what is left.
 
@@ -59,7 +59,7 @@ This session is not {{butler-name}} itself: {{butler-name}} started you in its o
   },
   {
     slot: 'butler-plugins-changed',
-    text: 'The owner changed Settings ▸ Plugins after this conversation began: {{plugins-now}}. A plugin that is off takes away its commands and what your instructions say about it; run koloft help to see what you can use now.{{lines-gained}} There is nothing to answer now.'
+    text: 'The owner changed a switch in Settings after this conversation began: {{plugins-now}}. A plugin that is off takes away its commands and what your instructions say about it; run koloft help to see what you can use now.{{lines-gained}} There is nothing to answer now.'
   },
   {
     slot: 'butler-lines-gained',

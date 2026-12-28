@@ -73,6 +73,9 @@
 .cv-undrawn {
   height: calc(var(--rows) * var(--cv-diff-row-h));
 }
+.cv-undrawn-code {
+  white-space: pre;
+}
 .cv-blk + .cv-blk {
   border-top: 1px solid var(--line);
 }

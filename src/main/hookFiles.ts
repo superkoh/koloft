@@ -14,8 +14,21 @@ export const SENT_WORDS_SUFFIX = '.discord-said'
 export const SENT_IDS_SUFFIX = '.discord-ids'
 
 export const HANDED_OVER_TASK_COMES_FIRST = '.task-first'
+export const SAID_TO_THE_STARTER = '.said-to-the-starter'
 
 export const STATUS_LOG_SUFFIX = '.status.jsonl'
+
+export const READ_ITS_TMUX_SESSION_INTO_TM = `tm=""
+if [ "$KOLOFT_TMUX_FOLLOW" = "1" ] && [ -n "$TMUX" ]; then
+  tm="$(tmux display-message -p -t "$TMUX_PANE" '#S' 2>/dev/null | tr -d '"\\\\[:cntrl:]')"
+fi`
+
+export const LEVEL_CHANGED_EVENT = 'level'
+export const LEVEL_SHOWN_SUFFIX = '.level'
+
+export function levelShownFile(regDir: string, tabId: string): string {
+  return path.join(regDir, `${tabId}${LEVEL_SHOWN_SUFFIX}`)
+}
 
 export function statusLogOf(regDir: string, tabId: string): string {
   return path.join(regDir, `${tabId}${STATUS_LOG_SUFFIX}`)
@@ -32,7 +45,11 @@ export function seedOwnerWords(said: string, ownerWords: string): void {
 
 // ADR-0031
 export function handedOverOwnerWordsFiles(ownerWords: string): Record<string, string> {
-  return { '': quotedOwnerWords(ownerWords), [HANDED_OVER_TASK_COMES_FIRST]: '' }
+  return {
+    '': quotedOwnerWords(ownerWords),
+    [HANDED_OVER_TASK_COMES_FIRST]: '',
+    [SAID_TO_THE_STARTER]: ''
+  }
 }
 
 // ADR-0031

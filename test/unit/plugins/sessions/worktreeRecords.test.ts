@@ -168,6 +168,7 @@ describe('what each agent says about worktrees', () => {
     const agy = agySessionsIn(world, pty, { machine })
     const probes: ResumeProbes = {
       dirExists: () => true,
+      halfMade: async () => false,
       occupantOf: () => null,
       branchExists: async () => false,
       headAt: async () => null

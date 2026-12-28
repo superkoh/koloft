@@ -14,6 +14,7 @@ beforeAll(async () => {
   fake.setAccess('tok-bob', 'o/pushable', 'push')
   fake.setAccess('tok-bob', 'o/readonly', 'read')
   fake.setAccess('tok-bob', 'acme/locked', 'org-blocked')
+  fake.setAccess('tok-bob', 'acme/single-sign-on', 'org-wants-sso')
   process.env.KOLOFT_GITHUB_API_URL = fake.url
   api = await import('../../src/main/githubApi')
 })
@@ -67,6 +68,14 @@ describe('pushAccess', () => {
       org: 'acme'
     })
   })
+
+  it('a 403 about SAML enforcement is the organization that owns the repository asking for its single sign-on', async () => {
+    expect(await api.pushAccess('tok-bob', 'acme', 'single-sign-on')).toEqual({
+      kind: 'org-blocked',
+      org: 'acme',
+      sso: true
+    })
+  })
 })
 
 describe('unreachable GitHub', () => {
@@ -78,5 +87,19 @@ describe('unreachable GitHub', () => {
     process.env.KOLOFT_GITHUB_API_URL = before
     expect(await offline.whoami('tok-bob')).toEqual({ ok: false, error: 'offline' })
     expect(await offline.pushAccess('tok-bob', 'o', 'pushable')).toEqual({ kind: 'offline' })
+  })
+
+  it('an answer cut off in the middle says nothing about who can push: it reads as offline', async () => {
+    const cutsOff = http.createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': '500' })
+      res.write('{"permissions":{"push":tr', () => res.destroy())
+    })
+    await new Promise<void>((r) => cutsOff.listen(0, '127.0.0.1', r))
+    const base = `http://127.0.0.1:${(cutsOff.address() as AddressInfo).port}`
+    try {
+      expect(await api.pushAccess('tok-bob', 'o', 'pushable', base)).toEqual({ kind: 'offline' })
+    } finally {
+      await new Promise((r) => cutsOff.close(r))
+    }
   })
 })

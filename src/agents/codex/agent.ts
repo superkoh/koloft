@@ -1,10 +1,11 @@
 import type { AgentManifest } from '@core/agent/manifest'
 import { CRON_EFFORTS } from '@shared/efforts'
-import { EMPTY_THE_BOX, ESC } from '@shared/lineEditKeys'
+import { ARROW_RIGHT, EMPTY_THE_BOX, ESC } from '@shared/lineEditKeys'
 import { SLOT_ADDITIONS, SLOT_FILLS } from './prompts/text'
 import { codexComposerDraft, codexRefusedTheCommandLeftInItsComposer } from './shared/inputBox'
 import { codexPriceOf } from './shared/codexPrices'
 import { permissionFlags, PERMISSIONS } from './shared/permissions'
+import { codexStatusReportPage } from './shared/statusReport'
 
 // CODEX§21
 const CLOSE_PAGER = 'q'
@@ -18,8 +19,6 @@ export const agent = {
   command: 'codex',
   // CODEX§15
   signInCommand: 'codex login',
-  // CODEX§22
-  installCommand: 'curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh',
   nodePackageFolderNames: ['codex'],
   wordsThatNameMe: {
     anyCase: ['codex', 'openai', 'gpt'],
@@ -87,7 +86,8 @@ export const agent = {
   // CODEX§15
   smallJobModels: {
     smallAndQuick: { model: 'gpt-6-luna', effort: 'low' },
-    picksFromAList: { model: 'gpt-6.1-sol', effort: 'low' }
+    picksFromAList: { model: 'gpt-6.1-sol', effort: 'low' },
+    ranksForTheOwner: { model: 'gpt-6.2-sol', effort: 'medium' }
   },
   ownSettings: {},
   slotFills: SLOT_FILLS,
@@ -97,6 +97,13 @@ export const agent = {
     clearALeftoverCommand: [EMPTY_THE_BOX],
     makeEnterRunTheTypedText: [ESC],
     backToAnEmptyBox: [ESC, CLOSE_PAGER, EMPTY_THE_BOX]
+  },
+  // CODEX§21
+  reportInPages: {
+    openedBy: '/status',
+    nextPageKey: ARROW_RIGHT,
+    closeKey: ESC,
+    pageOn: codexStatusReportPage
   },
   howToStopItsBackgroundTasks: 'Stop these tasks in the Codex session to free the resources.',
   // CODEX§11
@@ -111,8 +118,6 @@ export const agent = {
     sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool: false,
     // CODEX§17
     mightNotTakeAMessageWhileItsTurnRuns: false,
-    // CODEX§17
-    aMessageSentDuringATurnWaitsForATurnOfItsOwn: true,
     // CODEX§12
     commandsItRunsCanHaveATerminalOfTheirOwn: true,
     // CODEX§12
@@ -134,6 +139,7 @@ export const agent = {
     aMouseClickCanAnswerItsDialog: false,
     // ADR-0039 CODEX§16
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: true,
+    itsTabOnAnotherMachineOpensOnlyOnceItsSettingsThereAreRead: false,
     // CODEX§15
     aOneShotRunSometimesAnswersLate: true,
     // CODEX§26

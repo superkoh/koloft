@@ -24,6 +24,8 @@ import {
   type InboxCounts,
   type InboxLevel,
   type InboxLink,
+  type InboxOption,
+  type InboxPlace,
   type InboxSort,
   type InboxState
 } from '@shared/inbox'
@@ -44,7 +46,7 @@ const TAB_NAME: Record<InboxState, string> = {
 }
 const LEVEL_NAME: Record<InboxLevel, string> = { high: 'High', normal: 'Normal', low: 'Low' }
 const SORTS: [InboxSort, string, string][] = [
-  ['priority', 'Priority', 'High first, then oldest first'],
+  ['priority', 'Priority', 'Most important first'],
   ['newest', 'Newest', 'Newest first'],
   ['oldest', 'Oldest', 'Oldest first']
 ]
@@ -112,8 +114,14 @@ async function openSessionRef(ref: string): Promise<void> {
   if (!openRowOfSession(ref)) st.showToast('That session is not in the sidebar any more.')
 }
 
+function hasAWorkspaceOn(machine: string): boolean {
+  return useStore.getState().workspaceRows.some((r) => r.workspace.remote?.host === machine)
+}
+
 function openLink(l: InboxLink): void {
   if (l.to.type === 'browser') window.api.browser.openExternal(l.to.url)
+  else if (l.to.type === 'settings' && l.to.machine && hasAWorkspaceOn(l.to.machine))
+    useStore.getState().openGitAccounts(undefined, l.to.machine)
   else if (l.to.type === 'settings') useStore.getState().openSettingsPane(l.to.pane)
   else if (l.to.type === 'model-setting') useStore.getState().openModelSetting(l.to.setting)
   else void openSessionRef(l.to.session)
@@ -135,7 +143,7 @@ function byText(card: InboxCard): string {
 }
 
 function tagOf(card: InboxCard): string {
-  return [card.sourceName, ...Object.values(card.where)].join(' · ')
+  return [card.sourceName, ...Object.values(card.where), card.item].filter(Boolean).join(' · ')
 }
 
 function waitingLine({ badge, high, byState }: InboxCounts): string {
@@ -199,6 +207,13 @@ export function InboxRow(): JSX.Element {
   )
 }
 
+const isAnswered = (answer: ChoiceAnswer | string): boolean =>
+  typeof answer === 'string'
+    ? !!answer
+    : Object.values(answer).some((a) => (Array.isArray(a) ? a.length > 0 : !!a.own))
+
+const sinceItCameIn = ({ id, stateSince }: InboxCard): string => `${id} ${stateSince}`
+
 export function InboxPage(): JSX.Element {
   const snapshot = useStore((s) => s.inbox)
   const sessions = useStore((s) => s.sessions)
@@ -255,9 +270,11 @@ export function InboxPage(): JSX.Element {
       counts: inboxCounts(snapshot.cards, at),
       facets: facetsOf(snapshot.cards, tab, at),
       list: cardsIn(snapshot.cards, tab, { source, where, sort }, at),
-      keys: whereKeys(snapshot.cards)
+      keys: whereKeys(snapshot.cards, at)
     }
   }, [snapshot.cards, tab, filters, sort, minute])
+  const above = snapshot.words.flatMap((w) => w.above ?? [])
+  const below = snapshot.words.flatMap((w) => w.below ?? [])
   const picked = list.find((c) => c.id === openId[tab]) ?? list[0]
 
   useLayoutEffect(() => {
@@ -288,11 +305,22 @@ export function InboxPage(): JSX.Element {
     seen.current = after
   }, [snapshot, tab, filters, sort, openId])
 
-  const answersOf = (id: string): InboxAnswers => answers[id] ?? {}
-  const setAnswer = (cardId: string, block: string, value: ChoiceAnswer | string): void =>
-    setAnswers((a) => ({ ...a, [cardId]: { ...a[cardId], [block]: value } }))
+  const answersOf = (card: InboxCard): InboxAnswers => answers[sinceItCameIn(card)] ?? {}
+  const setAnswer = (card: InboxCard, block: string, value: ChoiceAnswer | string): void => {
+    const key = sinceItCameIn(card)
+    setAnswers((a) => ({ ...a, [key]: { ...a[key], [block]: value } }))
+  }
 
-  const press = (card: InboxCard, action: InboxAction, given = answersOf(card.id)): void => {
+  const answering = snapshot.cards
+    .filter((c) => c.state === 'needs-you' && Object.values(answersOf(c)).some(isAnswered))
+    .map((c) => c.id)
+    .join(' ')
+  useEffect(() => {
+    window.api.inbox.answering(answering ? answering.split(' ') : [])
+  }, [answering])
+  useEffect(() => () => window.api.inbox.answering([]), [])
+
+  const press = (card: InboxCard, action: InboxAction, given = answersOf(card)): void => {
     setMenu(null)
     setOpenId((o) => ({ ...o, [tab]: card.id }))
     window.api.inbox.press(card.id, action.id, given)
@@ -305,7 +333,7 @@ export function InboxPage(): JSX.Element {
     option: string,
     multi: boolean
   ): void => {
-    const given = answersOf(card.id)
+    const given = answersOf(card)
     const cur = (given[block] as ChoiceAnswer | undefined) ?? {}
     const was = Array.isArray(cur[q]) ? (cur[q] as string[]) : []
     const next: ChoiceAnswer = {
@@ -316,7 +344,7 @@ export function InboxPage(): JSX.Element {
           : [...was, option]
         : [option]
     }
-    setAnswer(card.id, block, next)
+    setAnswer(card, block, next)
     const auto = pickToPress(card)
     if (auto && auto.block === block) press(card, auto.action, { ...given, [block]: next })
   }
@@ -334,7 +362,12 @@ export function InboxPage(): JSX.Element {
     const i = list.indexOf(picked)
     if (e.key === 'ArrowDown' && list[i + 1]) setOpenId((o) => ({ ...o, [tab]: list[i + 1].id }))
     else if (e.key === 'ArrowUp' && list[i - 1]) setOpenId((o) => ({ ...o, [tab]: list[i - 1].id }))
-    else if (['1', '2', '3'].includes(e.key) && !picked.press && ready.has(picked.source)) {
+    else if (
+      ['1', '2', '3'].includes(e.key) &&
+      !picked.press &&
+      !picked.askingWhere &&
+      ready.has(picked.source)
+    ) {
       const n = Number(e.key) - 1
       const auto = pickToPress(picked)
       if (auto) {
@@ -343,7 +376,7 @@ export function InboxPage(): JSX.Element {
       } else {
         const { out } = ordered(picked, visibleActions(picked))
         const a = out[n]
-        if (a && answersComplete(picked, a, answersOf(picked.id))) press(picked, a)
+        if (a && answersComplete(picked, a, answersOf(picked))) press(picked, a)
       }
     } else return
     e.preventDefault()
@@ -499,6 +532,9 @@ export function InboxPage(): JSX.Element {
             </>
           ) : (
             <>
+              {above.map((text) => (
+                <LineNote key={text} text={text} />
+              ))}
               {list.map((c) => (
                 <Card
                   key={c.id}
@@ -506,16 +542,19 @@ export function InboxPage(): JSX.Element {
                   open={c.id === picked?.id}
                   ready={ready.has(c.source)}
                   now={now}
-                  answers={answersOf(c.id)}
+                  answers={answersOf(c)}
                   menu={menu}
                   setMenu={setMenu}
                   onOpen={() => setOpenId((o) => ({ ...o, [tab]: c.id }))}
                   onPress={(a) => press(c, a)}
                   onPick={(b, q, o, multi) => pick(c, b, q, o, multi)}
-                  onAnswer={(b, v) => setAnswer(c.id, b, v)}
+                  onAnswer={(b, v) => setAnswer(c, b, v)}
                 />
               ))}
-              {!list.length && <p className="ibx-quiet">All clear.</p>}
+              {below.map((text) => (
+                <LineNote key={text} text={text} />
+              ))}
+              {!list.length && !above.length && <p className="ibx-quiet">All clear.</p>}
             </>
           )}
         </div>
@@ -581,14 +620,18 @@ function Head({ card }: { card: InboxCard }): JSX.Element {
   )
 }
 
+function LineNote({ text }: { text: string }): JSX.Element {
+  return (
+    <div className="ibx-note">
+      <span className="m">…</span>
+      <span>{text}</span>
+    </div>
+  )
+}
+
 function Note({ card, ready }: { card: InboxCard; ready: boolean }): JSX.Element | null {
   if (!ready)
-    return (
-      <div className="ibx-note">
-        <span className="m">…</span>
-        <span>This source is not ready yet — the buttons come back once it is</span>
-      </div>
-    )
+    return <LineNote text="This source is not ready yet — the buttons come back once it is" />
   const n = card.note
   if (!n) return null
   return (
@@ -601,6 +644,102 @@ function Note({ card, ready }: { card: InboxCard; ready: boolean }): JSX.Element
         <button onClick={() => window.api.inbox.retry(card.id)}>Try again ›</button>
       )}
     </div>
+  )
+}
+
+function Choice({
+  option,
+  multi,
+  on,
+  recommended,
+  disabled,
+  onClick
+}: {
+  option: Omit<InboxOption, 'id'>
+  multi?: boolean
+  on: boolean
+  recommended?: boolean
+  disabled: boolean
+  onClick: () => void
+}): JSX.Element {
+  return (
+    <button
+      className={'ibx-choice' + (multi ? ' multi' : '') + (on ? ' on' : '')}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <span className="ibx-choice-text">
+        {option.label}
+        {option.detail && <i>{option.detail}</i>}
+      </span>
+      {recommended && <span className="rec">recommended</span>}
+    </button>
+  )
+}
+
+function AskWhere({
+  cardId,
+  places,
+  ready,
+  when,
+  links
+}: {
+  cardId: string
+  places: InboxPlace[]
+  ready: boolean
+  when: JSX.Element
+  links: JSX.Element | false
+}): JSX.Element {
+  const [workspace, setWorkspace] = useState(places.length === 1 ? places[0].workspace : null)
+  const [ticked, setTicked] = useState(false)
+  const place = places.find((p) => p.workspace === workspace)
+  return (
+    <>
+      <div className="ibx-blk">
+        <div className="ibx-q">Start the session in which workspace?</div>
+        <div className="ibx-opts ibx-places">
+          {places.map((p) => (
+            <Choice
+              key={p.workspace}
+              option={{ label: p.name, detail: p.detail }}
+              on={p === place}
+              disabled={!ready}
+              onClick={() => {
+                setWorkspace(p.workspace)
+                setTicked(false)
+              }}
+            />
+          ))}
+        </div>
+      </div>
+      {place?.tick && (
+        <div className="ibx-blk ibx-opts">
+          <Choice
+            option={place.tick}
+            multi
+            on={ticked}
+            disabled={!ready}
+            onClick={() => setTicked(!ticked)}
+          />
+        </div>
+      )}
+      <div className="ibx-foot">
+        {when}
+        <div className="ibx-acts">
+          {links}
+          <button className="ibx-btn" onClick={() => window.api.inbox.cancelWhere(cardId)}>
+            Cancel
+          </button>
+          <button
+            className="ibx-btn main"
+            disabled={!ready || !place}
+            onClick={() => place && window.api.inbox.startIn(cardId, place.workspace, ticked)}
+          >
+            Start
+          </button>
+        </div>
+      </div>
+    </>
   )
 }
 
@@ -673,22 +812,15 @@ function Block({
             </div>
             <div className="ibx-opts">
               {q.options.map((o) => (
-                <button
+                <Choice
                   key={o.id}
-                  className={
-                    'ibx-choice' +
-                    (q.multi ? ' multi' : '') +
-                    (Array.isArray(a) && a.includes(o.id) ? ' on' : '')
-                  }
+                  option={o}
+                  multi={q.multi}
+                  on={Array.isArray(a) && a.includes(o.id)}
+                  recommended={q.recommended === o.id}
                   disabled={busy}
                   onClick={() => onPick(b.id, q.id, o.id, q.multi)}
-                >
-                  <span className="ibx-choice-text">
-                    {o.label}
-                    {o.detail && <i>{o.detail}</i>}
-                  </span>
-                  {q.recommended === o.id && <span className="rec">recommended</span>}
-                </button>
+                />
               ))}
               {q.ownAnswer && (
                 <input
@@ -773,7 +905,7 @@ function Card({
 
   if (!open) {
     const first = out[0]
-    const needsOpen = !first || !!first.takes?.length
+    const needsOpen = !first || !!first.takes?.length || !!card.askingWhere
     const openUnlessInActs = (e: MouseEvent): void => {
       if (!actsRow.current?.contains(e.target as Node)) onOpen()
     }
@@ -798,7 +930,7 @@ function Card({
     )
   }
 
-  const busy = !!p || !ready
+  const busy = !!p || !ready || !!card.askingWhere
   const links = card.links.length > 0 && (
     <span className="ibx-links">
       {card.links.map((l, i) => (
@@ -884,10 +1016,20 @@ function Card({
           </div>
         )}
       </div>
-      <div className="ibx-foot">
-        {when}
-        {row}
-      </div>
+      {card.askingWhere ? (
+        <AskWhere
+          cardId={card.id}
+          places={card.askingWhere}
+          ready={ready}
+          when={when}
+          links={links}
+        />
+      ) : (
+        <div className="ibx-foot">
+          {when}
+          {row}
+        </div>
+      )}
     </div>
   )
 }

@@ -1,13 +1,22 @@
+import type { ProjectSettingsAnswers } from '@core/projectSettings'
 import type { SessionRoute } from './sessionRoute'
 import { turnErrorLine } from './turns'
 import type { TokenCounts } from './pricing'
 import type { PluginSettingValues } from '@plugins/settings'
 import type { InstructionsVersion } from '@core/ownerInstructions'
-import type { ConnectorsSnapshot, WriteAskView } from '@core/connector'
+import type {
+  ConnectorPasteAskView,
+  ConnectorSecretSubmitResult,
+  ConnectorSetupMeta,
+  ConnectorSetupMode,
+  ConnectorSetupStartResult,
+  ConnectorsSnapshot,
+  WriteAskView
+} from '@core/connector'
 import type { CronEffort } from './efforts'
+import { DEFAULT_INBOX_SETTINGS, type InboxSettings } from './inboxSettings'
 import type { ModelChoices } from './modelNames'
-import type { LaunchNotice } from './pickAgain'
-import type { ShowCategoryShortcut } from './workbenchCategories'
+import type { LaunchNotice, Notice } from './pickAgain'
 import {
   ACCOUNT_KIND_IDS,
   AGENT_IDS,
@@ -106,6 +115,7 @@ export interface GitAccount {
   gcmNamespace?: string
   default: boolean
   status: AccountStatus
+  expiredAt?: number
   addedAt: number
 }
 
@@ -125,6 +135,7 @@ export interface GitMachine {
   accounts: GitAccount[]
   picks: GitRepoPick[]
   dismissed: string[]
+  leftoverKeys?: string[]
 }
 
 export interface GitAccountView extends GitAccount {
@@ -151,6 +162,7 @@ export interface GitTokenAdd {
   token: string
   username?: string
   machine?: string
+  again?: string
 }
 
 export type GitTokenAddResult =
@@ -160,7 +172,7 @@ export type GitTokenAddResult =
       error: 'rejected' | 'offline' | 'failed' | 'missing-scope' | 'bad-url'
       scope?: string
     }
-  | { ok: false; error: 'machine'; message: string }
+  | { ok: false; error: 'machine' | 'other-account'; message: string }
 
 export type GitAccountRemoveResult = { ok: true } | { ok: false; problem: string }
 
@@ -176,7 +188,7 @@ export type GitAccountSuggestion =
       reason: GitClueReason
     }
   | { kind: 'only-one-can-push' | 'default-can-push'; host: string; login: string }
-  | { kind: 'org-blocked'; host: string; login: string; org: string }
+  | { kind: 'org-blocked'; host: string; login: string; org: string; sso?: true }
 
 export interface WorkspaceGitAccount {
   id: string
@@ -187,6 +199,7 @@ export interface WorkspaceGitAccount {
   status: AccountStatus
   sharedWith: string[]
   pushBlockedByOrg?: string
+  pushNeedsSso?: true
   ssh?: WorkspaceGitSsh
 }
 
@@ -388,7 +401,9 @@ export interface AppSettings {
   gitPicks: GitRepoPick[]
   gitSuggestionsDismissed: string[]
   gitMachines: Record<string, GitMachine>
+  inbox: InboxSettings
   sessionDefaults: Record<string, SessionDefaults>
+  projectSettingsAnswers: ProjectSettingsAnswers
   koloftPicks: Partial<Record<BackendId, OwnPick>>
   everyWorkspaceInstructions: InstructionsVersion[]
 }
@@ -499,7 +514,9 @@ export const APP_DEFAULT_SETTINGS: AppSettings = {
   gitPicks: [],
   gitSuggestionsDismissed: [],
   gitMachines: {},
+  inbox: DEFAULT_INBOX_SETTINGS,
   sessionDefaults: {},
+  projectSettingsAnswers: {},
   koloftPicks: {},
   everyWorkspaceInstructions: []
 }
@@ -541,6 +558,7 @@ export interface BackendAvailability {
   reason?: string
   version?: string
   verified?: boolean
+  isKoloftsCopy?: boolean
 }
 
 export type LaunchPermission = 'default' | 'acceptEdits' | 'bypass'
@@ -561,6 +579,7 @@ export interface CreateTabOptions {
   effort?: CronEffort
   modelOnAccounts?: ModelOnAccounts
   firstPrompt?: string
+  besideFirstPrompt?: string
   name?: string
   // ADR-0026
   scheduled?: boolean
@@ -572,6 +591,8 @@ export interface CreateTabOptions {
   conductor?: boolean
   quietTurnEnds?: boolean
   trustFolder?: boolean
+  startedFor?: string
+  picksUpFrom?: string
 }
 
 export type ModelOnAccounts = Record<string, string>
@@ -629,6 +650,7 @@ export interface PreviewItem {
   added?: number
   removed?: number
   wroteAt?: number
+  onlyInHistory?: true
 }
 
 export type GitFileStatus = 'modified' | 'added' | 'deleted' | 'untracked' | 'renamed' | 'conflict'
@@ -774,6 +796,8 @@ export const ATTENTION_REASON: Record<AttentionKind, string> = {
 
 export const ASKED_BEFORE_IT_STOPPED_REASON = 'was asking you when it stopped'
 
+export const MODEL_AT_CAPACITY = 'The model is at capacity, you can pick another one'
+
 export function attentionReason(e: Pick<AttentionEvent, 'kind' | 'wasAsking' | 'error'>): string {
   if (e.wasAsking) return ASKED_BEFORE_IT_STOPPED_REASON
   if (e.kind === 'turn-failed') {
@@ -815,6 +839,16 @@ export interface BackgroundItem {
   ageMs?: number
   quietMs?: number
   stoppable?: boolean
+}
+
+export type WorkInHand = 'working' | 'approval' | 'background'
+
+export interface QuitQuestion {
+  sessions: { title: string; work: WorkInHand }[]
+  terminals: string[]
+  stopEitherWay: string[]
+  remoteSessionsOpen: boolean
+  someNotBackYet: boolean
 }
 
 export interface SessionUsage {
@@ -865,17 +899,37 @@ export interface BackendSessionInfo {
   lastWritten?: string
   liveWrites?: number
   lastAction?: string
+  asksInTheBrowser?: string
+  modelBusy?: boolean
   account?: string
   pickedAccount?: string
   pickedAccountKind?: AccountKind
+  ownPick?: OwnPick
   // CC§2
   scratchpadDir?: string
   alive: boolean
   // ADR-0025
   remote?: { host: string }
+  runsOnWithoutKoloft?: boolean
   status?: SessionStatus
+  unseen?: UnseenTurn[]
   usage?: SessionUsage
   updatedAt: number
+}
+
+export interface UnseenTurn {
+  sessionId: string
+  title: string
+  status: 'working' | 'approval'
+}
+
+export function unseenTurnOf(
+  sessions: readonly Pick<BackendSessionInfo, 'unseen'>[],
+  sessionId: string
+): UnseenTurn | undefined {
+  for (const s of sessions)
+    for (const turn of s.unseen ?? []) if (turn.sessionId === sessionId) return turn
+  return undefined
 }
 
 export interface DocVerdict {
@@ -944,6 +998,24 @@ export interface BrowserOpenRequest {
   url: string
   source: 'agent' | 'user'
   osFallback?: string
+  popup?: number
+}
+
+export type PopupShown = 'in-its-tab' | 'under-something' | 'off-screen'
+
+export interface PopupState {
+  url: string
+  loading: boolean
+  canBack: boolean
+  canForward: boolean
+  opener: number
+}
+
+export interface PopupEvent {
+  guestId: number
+  type: string
+  detail: object
+  state: PopupState
 }
 
 export const BROWSER_PARTITION = 'persist:koloft-browser'
@@ -1085,10 +1157,11 @@ export interface BrowserStripTarget {
 
 export interface BrowserCdpOp {
   opId: string
-  kind: 'mount' | 'create' | 'close' | 'stage'
+  kind: 'mount' | 'create' | 'close' | 'stage' | 'report'
   sessionId: string
   targetId?: string
   url?: string
+  popup?: number
 }
 
 export interface BrowserCdpOpResult {
@@ -1135,9 +1208,7 @@ export type BrowserCommand =
   | 'browser-devtools'
   | 'toggle-focus-mode'
 
-export type { ShowCategoryShortcut }
-
-export type WorkbenchShortcut = 'cycle-next' | 'cycle-prev' | ShowCategoryShortcut
+export type WorkbenchShortcut = 'cycle-next' | 'cycle-prev'
 
 export type WindowCommand =
   'window-devtools' | 'window-zoom-in' | 'window-zoom-out' | 'window-zoom-reset'
@@ -1197,10 +1268,11 @@ export interface CoreApi {
   home: string
   // PLATFORM§5
   app: {
-    onQuitRequested(cb: () => void): () => void
-    approveQuit(): void
+    onQuitRequested(cb: (question?: QuitQuestion) => void): () => void
+    approveQuit(sessionsRunOn?: boolean): void
     holdQuit(): void
     declineQuit(): void
+    openLoginItems(): void
   }
   terminal: {
     create(opts: CreateTabOptions): Promise<TabCreateAnswer>
@@ -1218,6 +1290,7 @@ export interface CoreApi {
     onProcessTitle(cb: (t: TerminalProcessTitle) => void): () => void
     onCwd(cb: (c: TerminalCwd) => void): () => void
     onSpawned(cb: (t: SpawnedTab) => void): () => void
+    onShellBack(cb: (shell: ShellTabBack) => void): () => void
     onScreenRequest(cb: (r: ScreenRequest) => void): () => void
     answerScreen(a: ScreenAnswer): void
     logUnexpectedExit(s: UnexpectedExitScreen): void
@@ -1227,6 +1300,7 @@ export interface CoreApi {
     moved(oldTabId: string, newTabId: string): void
     onKilledByMain(cb: (tabId: string) => void): () => void
     onSlept(cb: (tabId: string) => void): () => void
+    onPromptBeforeBind(cb: (tabId: string, shown: boolean) => void): () => void
   }
   sessionScreenAtLoad: ScreenSize | null
   browserTabCap: number
@@ -1292,7 +1366,12 @@ export interface CoreApi {
   gitAccounts: {
     list(): Promise<GitAccountView[]>
     onUpdate(cb: (accounts: GitAccountView[]) => void): () => void
-    loginStart(platform: GitPlatform, url: string, machine?: string): Promise<GitLoginStart>
+    loginStart(
+      platform: GitPlatform,
+      url: string,
+      machine?: string,
+      again?: string
+    ): Promise<GitLoginStart>
     loginCancel(): void
     loginBrowser(): void
     onLoginProgress(cb: (p: GitLoginProgress) => void): () => void
@@ -1354,7 +1433,7 @@ export interface CoreApi {
   }
   toast: {
     onShow(cb: (text: string) => void): () => void
-    onNotice(cb: (notice: LaunchNotice) => void): () => void
+    onNotice(cb: (notice: Notice) => void): () => void
   }
   machine: {
     onState(cb: (s: MachineState) => void): () => void
@@ -1378,6 +1457,23 @@ export interface CoreApi {
     check(): Promise<void>
     setBinding(workspace: string, connectorId: string, accountId: string | null): Promise<boolean>
     workspaceBindings(workspace: string): Promise<Record<string, string>>
+    startSetup(input: {
+      connectorId: string
+      mode: ConnectorSetupMode
+      targetAccountId?: string
+    }): Promise<ConnectorSetupStartResult>
+    submitSecret(input: {
+      connectorId: string
+      mode: ConnectorSetupMode
+      targetAccountId?: string
+      rawSecret: string
+    }): Promise<ConnectorSecretSubmitResult>
+    listSetupSessions(): Promise<ConnectorSetupMeta[]>
+    onSetupSessions(cb: (sessions: ConnectorSetupMeta[]) => void): () => void
+    listPasteAsks(): Promise<ConnectorPasteAskView[]>
+    onPasteAsks(cb: (asks: ConnectorPasteAskView[]) => void): () => void
+    submitPasteAsk(askId: string, rawSecret: string): Promise<ConnectorSecretSubmitResult>
+    cancelPasteAsk(askId: string): void
   }
 }
 
@@ -1405,11 +1501,20 @@ export interface CronJob {
   enabled: boolean
   createdAt: number
   waitFrom?: number
+  leftTheList?: true
   history: HistoryLine[]
 }
 
 export type HistoryState =
-  'closed' | 'quit' | 'finished' | 'failed' | 'ended' | 'skipped' | 'missed'
+  | 'closed'
+  | 'slept'
+  | 'slept-unfinished'
+  | 'quit'
+  | 'finished'
+  | 'failed'
+  | 'ended'
+  | 'skipped'
+  | 'missed'
 
 export interface HistoryLine {
   dueAt: number
@@ -1423,8 +1528,10 @@ export interface HistoryLine {
   removed?: true
   kept?: string
   liveState?: 'running' | 'done' | 'failed'
+  startingInTab?: string
   error?: string
   letTheNextRunGo?: true
+  wasDone?: true
   sessionsItStartedOpen?: number
   runsStillWaiting?: number
 }
@@ -1451,6 +1558,7 @@ export interface LiveRun {
   sessionsItStartedOpen?: number
   waitsOn?: string
   letTheNextRunGo?: true
+  wasDone?: true
   note?: string
 }
 
@@ -1504,16 +1612,17 @@ export interface SessionAuxState {
   browser?: SessionBrowserState
 }
 
-export type WorkbenchTabKind = 'changes' | 'files' | 'web' | 'file' | 'terminal'
+export type WorkbenchTabKind = 'files' | 'web' | 'file' | 'terminal'
 
 export type ArtifactView = 'render' | 'diff' | 'source'
 
 export interface PersistedTab {
-  kind: Exclude<WorkbenchTabKind, 'changes' | 'files' | 'terminal'>
+  kind: Exclude<WorkbenchTabKind, 'files' | 'terminal'>
   title: string
   url?: string
   path?: string
   view?: ArtifactView
+  openedByAgent?: true
 }
 
 export interface SessionWorkbenchState {
@@ -1595,6 +1704,7 @@ export interface SessionSearchHit {
 export interface SessionSearchHits {
   searchId: number
   hits: SessionSearchHit[]
+  onlyMachinesLeft: boolean
   done: boolean
 }
 
@@ -1638,6 +1748,7 @@ export interface WorkspaceRows {
     plugins?: Readonly<Record<string, unknown>>
     gitAccount?: WorkspaceGitAccount
     gitPickable?: boolean
+    answeredAboutItsSettings?: boolean
     remote?: { host: string; path: string; connected: boolean; problem?: string }
     claim?: WorkspaceClaim
   }
@@ -1685,11 +1796,14 @@ export interface SessionResumeRequest {
   firstPrompt?: string
 }
 
+export const UNREACHABLE_NOTICE =
+  "This session's machine cannot be reached — try again once it is back."
+
 export type ResumeFailure = 'cwd-missing' | 'invalid-args' | 'rebuild-failed'
 
 export type SessionResumeResult =
   | { ok: true; id: string; cwd: string; kind?: TabKind }
-  | { ok: false; code: ResumeFailure }
+  | { ok: false; code: ResumeFailure; reason?: string }
   | { ok: false; code: 'backend'; message: string }
 
 export type ResumePlan =
@@ -1708,6 +1822,10 @@ export type ResumePlan =
       worktreeName: string
       occupiedBy: string
       resumeCwd: string
-      renamedName: string
+      renamedName?: string
     }
-  | { action: 'unavailable'; reason: 'no-cwd' | 'not-found' | 'running' }
+  | {
+      action: 'unavailable'
+      reason:
+        'no-cwd' | 'not-found' | 'running' | 'unreachable' | 'sign-in-first' | 'agent-not-loaded'
+    }

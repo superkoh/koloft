@@ -1,6 +1,7 @@
 import type { SessionInfo } from '@shared/types'
 import type { SentNote, SessionMessages } from '@core/agent/sessionBackends'
 import { writeToMachineSocket } from '../../../main/remote/ssh'
+import { messageIdPrefix } from '../../kit/main/messageIds'
 import { MESSAGE_SOCKET_SHOWS_WITHIN_MS, crossSessionLine } from './crossSessionMessage'
 
 export interface MessageSocketDeps {
@@ -21,37 +22,26 @@ export interface MessageSocketDeps {
   ): Promise<string | null>
 }
 
-export function messageSocket(
-  d: MessageSocketDeps
-): (tabId: string, line: string, ms: number) => Promise<void> {
-  const {
-    remoteControlDir,
-    sessionOfTab,
-    liveClaudeRegistryOn,
-    whenMessagingSocket,
-    whenMessagingSocketOnMachine
-  } = d
+export type WriteLine = (line: string) => Promise<void>
 
-  // CC§13
-  async function sendPeerLine(tabId: string, line: string, ms: number): Promise<void> {
-    const sessionId = sessionOfTab(tabId)?.sessionId
-    const host = d.tracker.remoteOf(tabId)?.host
-    if (!sessionId) throw new Error(NO_MESSAGE_SOCKET)
-    if (!host) {
-      const socket = await whenMessagingSocket(sessionId, ms)
-      if (!socket) throw new Error(NO_MESSAGE_SOCKET)
-      return d.writeLineInTurn(socket, line)
-    }
-    const socket = await whenMessagingSocketOnMachine(sessionId, ms, () =>
-      liveClaudeRegistryOn(host)
+// CC§13
+export async function messageSocketOf(
+  d: MessageSocketDeps,
+  tabId: string,
+  ms: number
+): Promise<WriteLine> {
+  const sessionId = d.sessionOfTab(tabId)?.sessionId
+  const host = d.tracker.remoteOf(tabId)?.host
+  if (!sessionId) throw new Error(NO_MESSAGE_SOCKET)
+  const socket = host
+    ? await d.whenMessagingSocketOnMachine(sessionId, ms, () => d.liveClaudeRegistryOn(host))
+    : await d.whenMessagingSocket(sessionId, ms)
+  if (!socket) throw new Error(NO_MESSAGE_SOCKET)
+  if (!host) return (line) => d.writeLineInTurn(socket, line)
+  return (line) =>
+    d.writeLineInTurn(`${host}:${socket}`, line, (l) =>
+      writeToMachineSocket(host, socket, l, { controlDir: d.remoteControlDir })
     )
-    if (!socket) throw new Error(NO_MESSAGE_SOCKET)
-    await d.writeLineInTurn(`${host}:${socket}`, line, (l) =>
-      writeToMachineSocket(host, socket, l, { controlDir: remoteControlDir })
-    )
-  }
-
-  return sendPeerLine
 }
 
 export interface ClaudeMessageDeps {
@@ -65,8 +55,10 @@ export function claudeMessages(d: ClaudeMessageDeps): SessionMessages {
   return {
     send: async (tabId, m) => {
       const handedOver = 'handedOverAs' in m
-      const id = handedOver ? m.handedOverAs : `koloft-${m.sentBy}-${++lined}`
       // ADR-0028
+      const id = handedOver
+        ? m.handedOverAs
+        : `${messageIdPrefix(m.koloftWroteTheOpening)}${m.sentBy}-${++lined}`
       if (m.koloftWroteTheOpening) await d.noteKoloftSent(tabId, { id })
       await sendPeerLine(
         tabId,

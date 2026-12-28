@@ -17,7 +17,7 @@ import {
 function tokenFromKeychain(): string {
   const account = process.env.KOLOFT_SMOKE_ACCOUNT
   if (!account) return ''
-  const service = process.env.KOLOFT_SMOKE_KEYCHAIN_SERVICE ?? 'koloft-claude-oauth'
+  const service = process.env.KOLOFT_SMOKE_KEYCHAIN_SERVICE ?? 'test-koloft-claude-oauth'
   try {
     return execFileSync('security', ['find-generic-password', '-s', service, '-a', account, '-w'], {
       encoding: 'utf8',
@@ -34,7 +34,7 @@ const HAVE_REAL = !!REAL_CLAUDE && !!TOKEN && fs.existsSync(REAL_CLAUDE)
 
 test.skip(
   !HAVE_REAL,
-  'cron real smoke: set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and either KOLOFT_SMOKE_OAUTH_TOKEN (an OAuth token) or KOLOFT_SMOKE_ACCOUNT (a Settings ▸ Accounts name, read off the Keychain) — it spends a few cents of real money'
+  'cron real smoke: set KOLOFT_SMOKE_CLAUDE (absolute path of a real claude binary) and either KOLOFT_SMOKE_OAUTH_TOKEN (an OAuth token) or KOLOFT_SMOKE_ACCOUNT (the account of the test-only Keychain entry test-koloft-claude-oauth) — it spends a few cents of real money'
 )
 
 const NO_RETRY_SINCE_EVERY_RUN_SPENDS_REAL_MONEY = 0

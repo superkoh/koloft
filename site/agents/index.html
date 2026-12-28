@@ -226,8 +226,10 @@
             this, on your Mac and in a <a href="../remote/">remote folder</a>.
           </li>
           <li>
-            <code>koloft session read</code> — print what a session said in its last turns, open or
-            closed
+            <code>koloft session read</code> — print the last turns of a session, open or closed:
+            your messages, the questions it asked with your answers, and its replies. When an open
+            session is waiting for your answer, its screen comes too, so you see what it asks and
+            the words just above it
           </li>
           <li id="session-send">
             <code>koloft session send</code> — Codex: message another Codex session (a Claude
@@ -236,15 +238,15 @@
             closed, Koloft starts it again first. The report arrives marked
             <code class="nowrap">(From the session "…", id …:)</code>. When a session that
             <code class="nowrap">session new</code> started ends its first turn without reporting,
-            Koloft hands its reply to the starter by itself, the same way. Its later turns go back
-            too, as long as the starter is still running. If it has already sent its own
-            <code class="nowrap">session send</code> report to the starter by then, Koloft does not
-            hand that turn's reply over as well. While the starter is running, such a turn is the
-            starter's to ask you about, so the started session's row gets no mark. Once you type a
-            message of your own into its tab after a turn has ended, its turns are its own again
-            until its starter writes to it or it reports to its starter; in that time a finished
-            turn leaves its <a href="../sessions/#red-dots">ring</a>. Answering a question it asks
-            does not count.
+            Koloft itself hands the starter the last thing that session wrote in that turn, the same
+            way. Its later turns go back too, as long as the starter is still running. If it has
+            already sent its own <code class="nowrap">session send</code> report to the starter by
+            then, Koloft does not hand that turn's reply over as well. While the starter is running,
+            such a turn is the starter's to ask you about, so the started session's row gets no
+            mark. Once you type a message of your own into its tab after a turn has ended, its turns
+            are its own again until its starter writes to it or it reports to its starter; in that
+            time a finished turn leaves its <a href="../sessions/#red-dots">ring</a>. Answering a
+            question it asks does not count.
           </li>
           <li id="session-close">
             <code>koloft session close</code> — close itself, or any session started under it with
@@ -258,11 +260,17 @@
             another machine, open or ended (an open one is ended first). Your butler is refused, and
             so is a session on another machine that Koloft cannot reach right now. For a session on
             another machine, Koloft checks its worktree on that machine, and if its agent is still
-            running there once the session is ended, Koloft keeps the session and says so. Koloft
-            says no, and lists what is left, while:
+            running there once the session is ended, Koloft keeps the session and says so. When a
+            session closes another one, the command answers once that one is really closed, or says
+            why it is not. If that takes more than about 45 seconds, it says so, and a message
+            follows when the close ends. Koloft says no, and lists what is left, while:
             <ul class="dash">
               <li>its Workbench has unsaved edits</li>
               <li>a Codex session asked you a question nobody answered</li>
+              <li>
+                a Codex session you <a href="../sessions/#codex-left">left while it worked</a> is
+                still working in the same tab
+              </li>
               <li>a file in its worktree is not committed</li>
               <li>
                 a commit in its worktree is on no other branch and not on the remote
@@ -296,8 +304,11 @@
             instead. If Koloft could not pass them on, it says
             <code>Koloft said no for you, but did not send your words: …</code>.
             <code>koloft session answer</code> says the question is answered only once the session
-            took the answer; if not, it says
-            <code>Koloft sent your answer, but the session still waits for it.</code>
+            took the answer; if not, it says so, like
+            <code>Koloft sent your answer, but the session still waits for it.</code> After a
+            session looks at another one with <code>screen</code>, its answer counts only for the
+            question it saw there. If that question is gone by then, nothing is answered, and it is
+            told to look again
           </li>
           <li>
             <code>koloft session command</code> — run one slash command (like <code>/compact</code>)
@@ -340,6 +351,15 @@
           Each command prints its answer, so the agent sees what happened. The agent runs
           <code>koloft help</code> for the rest.
         </p>
+        <p>
+          Your <a href="../accounts/#butler">butler</a>, Koloft's own AI that you talk to from the
+          sidebar or from Discord, uses the same commands. What only it and its helpers do with
+          them, like listing every folder's sessions or passing on your words in « », is told to
+          them in their own prompt, not in the guide every session reads. Only it, with a Discord
+          channel bound, can use <code>koloft discord send</code> and <code>shot</code> to send you
+          files or a picture of a page. See
+          <a href="../accounts/#what-it-can-do">what your butler can do</a>.
+        </p>
         <h3 id="inbox">Inbox cards</h3>
         <p>
           A session can put up a card in your <a href="../sessions/#inbox">Inbox</a> for something
@@ -370,8 +390,11 @@
         <ul class="dash">
           <li>
             <code>koloft gh</code> — run one of <code>gh</code>'s own commands (<code>gh</code> is
-            GitHub's command-line tool) with the GitHub account Koloft picked for the folder, in the
-            session's own folder, and print what it said. Refused: <code>gh auth</code>,
+            GitHub's command-line tool) with the GitHub or GitHub Enterprise account
+            <a href="../accounts/#git-accounts">picked for the folder</a>, in the session's own
+            folder, and print what it said. It never uses the sign-in <code>gh</code> itself has on
+            your Mac: with no account picked, or one that expired, it does not run and says what to
+            do. Your butler can also name one of your accounts. Refused: <code>gh auth</code>,
             <code>alias</code>, <code>extension</code>, <code>config</code> and
             <code>copilot</code>, aliases and extensions, a <code>--jq</code> filter that reads the
             environment, and a <code>--</code>, since each could reach the GitHub sign-in. Your
@@ -380,14 +403,46 @@
             English
           </li>
         </ul>
+        <h3 id="gh-asks">GitHub commands Koloft asks you about first</h3>
         <p>
-          Your <a href="../accounts/#butler">butler</a>, Koloft's own AI that you talk to from the
-          sidebar or from Discord, uses the same commands. What only it and its helpers do with
-          them, like listing every folder's sessions or passing on your words in « », is told to
-          them in their own prompt, not in the guide every session reads. Only it, with a Discord
-          channel bound, can use <code>koloft discord send</code> and <code>shot</code> to send you
-          files or a picture of a page. See
-          <a href="../accounts/#what-it-can-do">what your butler can do</a>.
+          Some GitHub commands are hard to undo. Before a session runs one of these, with
+          <code>koloft gh</code> or with plain <code>gh</code>,
+          <mark class="hl">Koloft asks you first</mark>:
+        </p>
+        <ul class="dash">
+          <li>delete a repository, or make it public or private</li>
+          <li>
+            set or delete a secret or a variable (values a repository keeps for its automatic jobs).
+            <code>koloft gh</code> takes no typed value for one; plain <code>gh</code> does
+          </li>
+          <li>add or delete a key</li>
+          <li>delete an issue, a release or a project board</li>
+        </ul>
+        <p>
+          A box titled <code>Confirm external write</code> opens over the session's terminal. It
+          says which session asks, the account, the action and the repository.
+          <code>Allow</code> and the command runs. <code>Decline</code>, or no answer in 10 minutes,
+          and nothing runs. While you are away, the question can come to
+          <a href="../discord/#yes-no-cards">Discord</a> too. Every agent gets this, on your Mac and
+          in a remote folder.
+        </p>
+        <p>It is there to catch a slip, not to lock anything:</p>
+        <ul class="dash">
+          <li>an agent that goes around Koloft's <code>gh</code> is not stopped</li>
+          <li>
+            Koloft can miss a <code>gh api</code> command (a raw call to GitHub) that takes what it
+            sends from a file or from another program, since Koloft does not read that. Such a call
+            can make a repository public, or delete an issue or a project board, with no question
+          </li>
+          <li>
+            Koloft does not ask about other <code>gh</code> commands, such as merging a pull request
+            or deleting a branch, nor about what you type yourself in a Workbench shell
+          </li>
+          <li>with "Let agents use Koloft" off, Koloft does not ask</li>
+        </ul>
+        <p>
+          While Koloft is closed, it cannot ask you, so a session that kept running cannot run one
+          of the commands Koloft asks about first.
         </p>
 
         <h2 id="plugins">Settings ▸ Plugins</h2>
@@ -406,7 +461,7 @@
                 height="985"
               />
               <img
-                src="../img/i-settings-plugins2.webp"
+                src="../img/i-settings-plugins3.webp"
                 width="1322"
                 height="687"
                 loading="lazy"
@@ -442,8 +497,11 @@
           <li>
             GitHub off: the GitHub button leaves the Workbench, the open issue and pull request
             counts leave the sidebar and the <a href="../sessions/#git-panel">git panel</a>, the
-            <kbd>⇧⌘N</kbd> dialog lists no issues or pull requests, and <code>koloft gh</code> is
-            refused. The branch button, with <code>Commit…</code> and <code>Push</code>, stays
+            <kbd>⇧⌘N</kbd> dialog lists no issues or pull requests,
+            <a href="../sessions/#github-cards">GitHub cards</a> leave the Inbox,
+            <code>koloft gh</code> is refused, and Koloft no longer
+            <a href="#gh-asks">asks you first</a> about a plain <code>gh</code> command. The branch
+            button, with <code>Commit…</code> and <code>Push</code>, stays
           </li>
           <li>
             Todo needs GitHub, so turning GitHub off turns Todo off too. Then the refusal reads
@@ -569,8 +627,9 @@
                 <td>
                   It just drives. Koloft asks nothing; the switch is its one control. On this Mac,
                   the Playwright MCP tools of Claude Code, Codex and Antigravity sessions run
-                  without asking (see above); any other question about allowing a tool is the
-                  agent's own.
+                  without asking (see above), and so do those of Claude Code on a
+                  <a href="#remote-browser">remote folder</a>; any other question about allowing a
+                  tool is the agent's own.
                 </td>
               </tr>
               <tr>
@@ -613,11 +672,17 @@
         <p>
           A Claude Code, Codex or Antigravity session on a
           <a href="../remote/">remote folder</a> can drive its web tabs too, through Koloft's own
-          ssh link to that machine. There it works only through <code>playwright-cli</code>, not
-          Playwright MCP tools. Koloft puts <code>playwright-cli</code> on the machine with
-          <code>npm</code> (Node's package tool) the first time a session there runs it (see
+          ssh link to that machine. There, each of them does it through <code>playwright-cli</code>.
+          Koloft puts <code>playwright-cli</code> on the machine with <code>npm</code> (Node's
+          package tool) the first time a session there runs it (see
           <a href="../remote/#installs">what Koloft installs there</a>), and it finds the address on
           its own each time it runs.
+        </p>
+        <p>
+          A Claude Code session can also use a Playwright MCP server you set up on that machine:
+          with the switch on when the session starts, and Node on that machine, its tools open tabs
+          in Koloft and run without asking first. The Playwright MCP tools of Codex and Antigravity
+          sessions there cannot reach the web tabs.
         </p>
         <ul class="dash">
           <li>
@@ -637,7 +702,9 @@
             With the switch off, while Koloft is not connected to the machine, or when the machine's
             ssh server does not allow port forwarding, <code>playwright-cli</code> cannot reach the
             web tabs and usually prints a line naming these possible causes. An
-            <code>open</code> then tries to start a browser on that machine instead.
+            <code>open</code> then tries to start a browser on that machine instead. If a Claude
+            Code session started with the switch on, its Playwright MCP tools fail then too, most
+            times with a line that says why.
           </li>
           <li>
             Codex can run commands in a sandbox there too. When a Codex session starts there with

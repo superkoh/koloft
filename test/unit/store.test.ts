@@ -9,11 +9,14 @@ import {
   openInterceptedFile,
   markRestoreLaunch,
   consumeRestoreExit,
+  notePromptBeforeBind,
   removeWorkspaceForGood,
   launchAndAddTab,
   NoticeShown
 } from '../../src/renderer/src/store'
+import { welcomeTarget } from '../../src/renderer/src/sessionRows'
 import type { LaunchNotice, SettingToOpen } from '@shared/pickAgain'
+import { openerLabel } from '@shared/pickAgain'
 import {
   allEditTabs,
   beginEdit,
@@ -22,7 +25,6 @@ import {
   setText
 } from '../../src/renderer/src/editRegistry'
 import {
-  CHANGES_TAB_ID,
   FILES_TAB_ID,
   activateTab,
   emptyTabSet,
@@ -620,8 +622,8 @@ describe('store: opening a terminal tab', () => {
       termFocus: { ptyId: '', n: 0 }
     })
     useStore.getState().openTerminalTab('t1')
-    await vi.waitFor(() => expect(useStore.getState().workbench.t1?.tabs).toHaveLength(3))
-    const tab = useStore.getState().workbench.t1!.tabs[2]
+    await vi.waitFor(() => expect(useStore.getState().workbench.t1?.tabs).toHaveLength(2))
+    const tab = useStore.getState().workbench.t1!.tabs[1]
     expect(tab.kind).toBe('terminal')
     expect(tab.id).toBe('pty1')
     expect(tab.title).toBe('zsh')
@@ -643,7 +645,7 @@ describe('store: opening a terminal tab', () => {
     useStore.getState().openTerminalTab('t1')
     await vi.waitFor(() => expect(useStore.getState().toast).toBeTruthy())
     expect(useStore.getState().toast).toContain('Could not open a terminal')
-    expect(useStore.getState().workbench.t1?.tabs).toHaveLength(2)
+    expect(useStore.getState().workbench.t1?.tabs).toHaveLength(1)
   })
 
   it('says where the shell landed when the tab’s root has vanished, and still opens it', async () => {
@@ -660,7 +662,7 @@ describe('store: opening a terminal tab', () => {
 
     await vi.waitFor(() => expect(useStore.getState().toast).toBeTruthy())
     expect(useStore.getState().toast).toBe('Folder is gone — terminal opened in /elsewhere')
-    expect(useStore.getState().workbench.t1?.tabs[2].cwd).toBe('/elsewhere')
+    expect(useStore.getState().workbench.t1?.tabs[1].cwd).toBe('/elsewhere')
   })
 
   it('refuses the ninth with the cap notice before spawning anything', async () => {
@@ -690,7 +692,7 @@ describe('store: opening a file expands the session Workbench onto `files` (FR-5
       workbenchFetched: {}
     })
     s.setWorkbenchState(SID, { open, tabs: [{ kind: 'web', title: 'A', url: 'http://x/a' }] })
-    const web = useStore.getState().workbench[SID].tabs[2].id
+    const web = useStore.getState().workbench[SID].tabs[1].id
     s.updateWorkbenchTabs(SID, (prev) => activateTab(prev, web))
   }
 
@@ -804,6 +806,17 @@ describe('store: a start refused for its model shows a notice that stays, with a
     expect(useStore.getState().toast).toBeNull()
     useStore.getState().showToast('Folder is gone')
     expect(useStore.getState().toast).toBe('Folder is gone')
+  })
+
+  it('about what macOS stopped, its button names System Settings, opens the page there, not a page of Koloft’s, and closes the notice', () => {
+    const openLoginItems = vi.fn()
+    ;(globalThis as { window?: unknown }).window = { api: { app: { openLoginItems } } }
+    const opens = { at: 'login-items' } as const
+    useStore.getState().showNotice({ text: 'x', opens })
+    expect(openerLabel(opens)).toBe('Open System Settings')
+    useStore.getState().openModelSetting(opens)
+    expect(openLoginItems).toHaveBeenCalledTimes(1)
+    expect(useStore.getState()).toMatchObject({ notice: null, settingsOpen: false })
   })
 
   it('Pick again closes the notice and opens the layer that set the model', () => {
@@ -952,11 +965,11 @@ describe('store: a shell main kept through a window reload comes back to its tab
   it('joins the strip beside the restored file tabs once the panel state is read, named as main named it, without taking the panel', async () => {
     useStore.getState().adoptTerminalTab(shell('kept1'))
     readPanel({ open: true, tabs: [{ kind: 'file', title: 'a.md', path: '/w/a.md' }] })
-    await vi.waitFor(() => expect(strip()).toHaveLength(4))
+    await vi.waitFor(() => expect(strip()).toHaveLength(3))
     const set = useStore.getState().workbench.t1!
     expect(set.tabs.find((t) => t.id === 'kept1')).toMatchObject({ title: 'vim', cwd: '/w/sub' })
     expect(set.tabs.some((t) => t.kind === 'file')).toBe(true)
-    expect(set.activeId).toBe(CHANGES_TAB_ID)
+    expect(set.activeId).toBe(FILES_TAB_ID)
     expect(rec.killed).toEqual([])
   })
 
@@ -974,10 +987,7 @@ describe('store: a shell main kept through a window reload comes back to its tab
     expect(useStore.getState().terminalExited('kept3')).toBe(true)
     readPanel({ open: true, tabs: [] })
     await vi.waitFor(() => expect(useStore.getState().workbenchFetched.t1).toBe(true))
-    expect(strip()).toEqual([
-      { id: CHANGES_TAB_ID, kind: 'changes' },
-      { id: FILES_TAB_ID, kind: 'files' }
-    ])
+    expect(strip()).toEqual([{ id: FILES_TAB_ID, kind: 'files' }])
   })
 
   it('follows its tab to the new id when a new launch of the same session takes the tab over while it waits, and is killed with it there', async () => {
@@ -1099,6 +1109,140 @@ describe('selectWorkspace: a session tab and a workspace head are one selection'
     expect(useStore.getState().selectedWs).toBeNull()
     expect(useStore.getState().resumeLaunch?.id).toBe('sess-cold')
   })
+
+  it('closes a page that covers the middle, like the Inbox, so the picked folder shows', () => {
+    useStore.setState({ centrePage: 'page' })
+    useStore.getState().selectWorkspace('/w/b')
+    expect(useStore.getState().centrePage).toBeNull()
+  })
+})
+
+describe('a folder the person added by hand is picked when it turns up in the list', () => {
+  const list = (...paths: string[]): void =>
+    useStore.getState().setWorkspaceRows(
+      paths.map((path) => ({
+        workspace: { path, missing: false, isGit: true, hasHistory: false },
+        rows: []
+      }))
+    )
+  const shown = (): { inTheMiddle: string | undefined; picked: string | null } => {
+    const { workspaceRows, lastWsPath, selectedWs } = useStore.getState()
+    return {
+      inTheMiddle: welcomeTarget(workspaceRows, lastWsPath)?.workspace.path,
+      picked: selectedWs
+    }
+  }
+  const showing = (path: string): ReturnType<typeof shown> => ({ inTheMiddle: path, picked: path })
+
+  beforeEach(() => {
+    useStore.setState({ resumeLaunch: null, centrePage: null })
+    list('/w/a', '/w/b')
+    useStore.getState().selectWorkspace('/w/b')
+  })
+
+  it('the old folder stays until the new one is listed, then the new one shows, with no other folder in between', () => {
+    const middle: (string | undefined)[] = []
+    const stop = useStore.subscribe(() => middle.push(shown().inTheMiddle))
+
+    useStore.getState().selectAddedWorkspace('/w/new')
+    list('/w/a', '/w/b')
+    expect(shown()).toEqual(showing('/w/b'))
+
+    list('/w/a', '/w/b', '/w/new')
+    stop()
+    expect(shown()).toEqual(showing('/w/new'))
+    expect(middle.filter((path, i) => path !== middle[i - 1])).toEqual(['/w/b', '/w/new'])
+  })
+
+  it('shows at once when the list had it before the add was answered', () => {
+    list('/w/a', '/w/b', '/w/new')
+    expect(shown()).toEqual(showing('/w/b'))
+
+    useStore.getState().selectAddedWorkspace('/w/new')
+    expect(shown()).toEqual(showing('/w/new'))
+  })
+
+  it('with a session on screen, or one being resumed, nothing moves, whether the list or the answer to the add comes first', () => {
+    const s = useStore.getState()
+    const addBothWaysRound = (answeredFirst: string, listedFirst: string): void => {
+      const before = useStore.getState().workspaceRows.map((w) => w.workspace.path)
+      s.selectAddedWorkspace(answeredFirst)
+      list(...before, answeredFirst, listedFirst)
+      s.selectAddedWorkspace(listedFirst)
+    }
+    s.addTab({ id: 'add-on-screen', kind: 'claude', title: 'S', cwd: '/w/a', alive: true })
+    addBothWaysRound('/w/new', '/w/new-2')
+    expect(useStore.getState().activeTabId).toBe('add-on-screen')
+    expect(shown().picked).toBeNull()
+
+    s.selectWorkspace('/w/b')
+    s.setResumeLaunch({ id: 'sess-cold', title: 'old session' })
+    addBothWaysRound('/w/new-3', '/w/new-4')
+    expect(useStore.getState().resumeLaunch?.id).toBe('sess-cold')
+    expect(shown().picked).toBeNull()
+  })
+
+  it('a folder picked, a session opened or a session resumed before it is listed wins, and stays', () => {
+    const s = useStore.getState()
+    s.selectAddedWorkspace('/w/new')
+    s.selectWorkspace('/w/a')
+    list('/w/a', '/w/b', '/w/new')
+    expect(shown()).toEqual(showing('/w/a'))
+
+    s.selectAddedWorkspace('/w/new-2')
+    s.addTab({ id: 'add-then-open', kind: 'claude', title: 'S', cwd: '/w/a', alive: true })
+    list('/w/a', '/w/b', '/w/new', '/w/new-2')
+    expect(useStore.getState().activeTabId).toBe('add-then-open')
+    expect(shown().picked).toBeNull()
+
+    s.selectWorkspace('/w/b')
+    s.selectAddedWorkspace('/w/new-3')
+    s.setResumeLaunch({ id: 'sess-cold', title: 'old session' })
+    list('/w/a', '/w/b', '/w/new', '/w/new-2', '/w/new-3')
+    expect(useStore.getState().resumeLaunch?.id).toBe('sess-cold')
+    expect(shown().picked).toBeNull()
+  })
+
+  it('the Inbox opened before it is listed stays on screen, with the old folder still picked under it', () => {
+    useStore.getState().selectAddedWorkspace('/w/new')
+    useStore.getState().setCentrePage('page')
+    list('/w/a', '/w/b', '/w/new')
+    expect(useStore.getState().centrePage).toBe('page')
+    expect(shown()).toEqual(showing('/w/b'))
+  })
+
+  it('a folder that turns up without being added by hand moves nothing, neither while an added one is awaited nor after it showed', () => {
+    useStore.getState().selectAddedWorkspace('/w/new')
+    list('/w/a', '/w/b', '/w/by-an-agent')
+    expect(shown()).toEqual(showing('/w/b'))
+
+    list('/w/a', '/w/b', '/w/by-an-agent', '/w/new')
+    expect(shown()).toEqual(showing('/w/new'))
+
+    useStore.getState().selectWorkspace('/w/b')
+    list('/w/a', '/w/b', '/w/by-an-agent', '/w/new', '/w/by-an-agent-2')
+    expect(shown()).toEqual(showing('/w/b'))
+  })
+
+  it('added while the Inbox covers the middle, it shows in place of the Inbox', () => {
+    useStore.getState().setCentrePage('page')
+    useStore.getState().selectAddedWorkspace('/w/new')
+    list('/w/a', '/w/b', '/w/new')
+    expect(shown()).toEqual(showing('/w/new'))
+    expect(useStore.getState().centrePage).toBeNull()
+  })
+
+  it('added while the Inbox covers an open session tab, it moves nothing: the Inbox stays, and the session under it', () => {
+    const s = useStore.getState()
+    s.addTab({ id: 'add-under-inbox', kind: 'claude', title: 'S', cwd: '/w/a', alive: true })
+    s.setCentrePage('page')
+    s.selectAddedWorkspace('/w/new')
+    list('/w/a', '/w/b', '/w/new', '/w/new-2')
+    s.selectAddedWorkspace('/w/new-2')
+    expect(useStore.getState().centrePage).toBe('page')
+    expect(useStore.getState().activeTabId).toBe('add-under-inbox')
+    expect(shown().picked).toBeNull()
+  })
 })
 
 describe('activateTab: a tab main started but has not announced yet', () => {
@@ -1171,6 +1315,27 @@ describe('closing the session on screen selects the row of the workspace it was 
       expect(picked()).toEqual({ selectedWs: '/w/a', activeTabId: null })
       expect(useStore.getState().lastWsPath).toBe('/w/a')
     })
+
+  it('selects the workspace of a session at its prompt with no conversation yet, found by its folder, and not while it is still starting or asking a question before it', () => {
+    useStore.setState({ workspaceRows: [workspace('/w/other'), workspace('/w/a')] })
+    const s = useStore.getState()
+    s.addTab({ id: 'prompt-left', kind: 'claude', title: 'S', cwd: '/w/other', alive: true })
+    s.setSessions([session('prompt-left')])
+    s.addTab({ id: 'starting', kind: 'agy', title: 'S', cwd: '/w/a/sub', alive: true })
+    useStore.getState().removeTab('starting')
+    expect(picked()).toEqual({ selectedWs: null, activeTabId: 'prompt-left' })
+
+    s.addTab({ id: 'asking', kind: 'agy', title: 'S', cwd: '/w/a/sub', alive: true })
+    notePromptBeforeBind('asking', true)
+    notePromptBeforeBind('asking', false)
+    useStore.getState().removeTab('asking')
+    expect(picked()).toEqual({ selectedWs: null, activeTabId: 'prompt-left' })
+
+    s.addTab({ id: 'at-prompt', kind: 'agy', title: 'S', cwd: '/w/a/sub', alive: true })
+    notePromptBeforeBind('at-prompt', true)
+    useStore.getState().removeTab('at-prompt')
+    expect(picked()).toEqual({ selectedWs: '/w/a', activeTabId: null })
+  })
 
   it('selects the workspace of a session that ended, and whose row went from the list, before its terminal exited', () => {
     useStore.setState({ workspaceRows: [workspace('/w/a', ['sid-end-first'])] })

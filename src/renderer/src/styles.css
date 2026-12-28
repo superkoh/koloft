@@ -1009,7 +1009,8 @@ body:has(> .modal-backdrop:not(.in-session)) > .wl-aside *::after {
   color: var(--fg);
 }
 .field input,
-.field select {
+.field select,
+.hist select {
   background: var(--bg-0);
   color: var(--fg);
   border: 1px solid var(--line-2);
@@ -1022,7 +1023,8 @@ body:has(> .modal-backdrop:not(.in-session)) > .wl-aside *::after {
     box-shadow 0.15s var(--ease);
 }
 .field input:focus,
-.field select:focus {
+.field select:focus,
+.hist select:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
@@ -1173,6 +1175,30 @@ body:has(> .modal-backdrop:not(.in-session)) > .wl-aside *::after {
 .modal.write-ask-card {
   width: min(540px, 100%);
   flex-shrink: 0;
+}
+.connector-setup-bar {
+  gap: 10px;
+}
+.connector-setup-bar .wb-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.connector-dropzone {
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r-sm);
+  padding: 10px 12px;
+  background: var(--bg-2);
+}
+.connector-dropzone.over {
+  border-color: var(--accent);
+  background: var(--bg-3);
+}
+.connector-dropzone-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 .write-ask-title {
   display: inline-flex;
@@ -1418,6 +1444,13 @@ body:has(> .modal-backdrop:not(.in-session)) > .wl-aside *::after {
 }
 .set-input:focus {
   border-color: var(--accent-line);
+}
+textarea.set-input {
+  resize: vertical;
+}
+.set-input.set-count {
+  width: 70px;
+  text-align: right;
 }
 
 input.switch {

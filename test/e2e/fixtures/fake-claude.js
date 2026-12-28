@@ -56,11 +56,17 @@ if (argv[0] === '-p' && !typedInATerminal) {
     JSON.stringify({ argv, account: accountEnv() }) + '\n'
   )
   const assistReply = path.join(sentinelHome, 'fake-claude-assist-reply')
-  if (fs.existsSync(assistReply)) {
+  const assistReplies = path.join(sentinelHome, 'fake-claude-assist-replies.json')
+  if (fs.existsSync(assistReply) || fs.existsSync(assistReplies)) {
     fs.appendFileSync(path.join(sentinelHome, 'fake-claude-assist-asked.txt'), input + '\n')
     const waitMsFile = path.join(sentinelHome, 'fake-claude-assist-ms')
     if (fs.existsSync(waitMsFile)) sleepBlockingMs(Number(fs.readFileSync(waitMsFile, 'utf8')))
-    process.stdout.write(fs.readFileSync(assistReply, 'utf8'))
+    const replyToThis = fs.existsSync(assistReplies)
+      ? Object.entries(JSON.parse(fs.readFileSync(assistReplies, 'utf8'))).find(([words]) =>
+          input.includes(words)
+        )?.[1]
+      : fs.readFileSync(assistReply, 'utf8')
+    process.stdout.write(replyToThis ?? '')
     process.exit(0)
   }
   const WRITTEN_LIST = 'Files the agent wrote this turn:\n'
@@ -127,6 +133,7 @@ function writeCallLog(effCwd) {
       callLog,
       JSON.stringify({
         pid: process.pid,
+        program: process.argv[1],
         argv: rawArgv,
         cwd: launchCwd,
         effectiveCwd: effCwd,
@@ -272,6 +279,10 @@ function busyTicks() {
   return BUSY_TICKS_BY_DEFAULT
 }
 
+function itsBusyTurnIsToldToEnd() {
+  return fs.existsSync(path.join(home, `fake-claude-busy-over-${sessionId}`))
+}
+
 function nextFreshLaunchTitleFromFile() {
   if (argVal('--resume') || launchedInTheButlersFolder) return null
   const f = path.join(home, 'fake-claude-next-title')
@@ -323,10 +334,13 @@ const EVENT_KEY = {
   prompt: 'UserPromptSubmit',
   stop: 'Stop',
   stopFailure: 'StopFailure',
+  interrupt: 'Interrupt',
   notify: 'Notification',
   ask: 'PermissionRequest',
   compacting: 'PreCompact'
 }
+// CC§13
+const envOfAToolHook = () => ({ ...process.env, CLAUDE_CODE_MESSAGING_SOCKET: peerSocket })
 function fireToolHooks(event, payload) {
   for (const group of hooks?.[event] ?? []) {
     if (group.matcher !== '*' && group.matcher !== payload.tool_name) continue
@@ -334,12 +348,25 @@ function fireToolHooks(event, payload) {
       try {
         cp.execSync(hook.command, {
           input: JSON.stringify({ session_id: sessionId, ...payload }),
-          stdio: ['pipe', 'ignore', 'ignore']
+          stdio: ['pipe', 'ignore', 'ignore'],
+          env: envOfAToolHook()
         })
       } catch {}
   }
 }
+// CC§44
+function showWhatTheOtherStartHooksSay(source) {
+  for (const { matcher, hooks: started } of (hooks?.SessionStart ?? []).slice(1)) {
+    if (!new RegExp(`^(${matcher || '.*'})$`).test(source)) continue
+    for (const { command } of started)
+      try {
+        const { systemMessage } = JSON.parse(cp.execSync(command, { encoding: 'utf8' }))
+        if (systemMessage) process.stdout.write(`\r\n${systemMessage}\r\n`)
+      } catch {}
+  }
+}
 function fireHook(event, payload) {
+  if (event === 'start') showWhatTheOtherStartHooksSay(payload.source)
   const cmd = hooks?.[EVENT_KEY[event]]?.[0]?.hooks?.[0]?.command
   if (!cmd) return ''
   // CC§1
@@ -385,8 +412,12 @@ function keepGoingIfStopped(out, payload) {
   fireHook('stop', { ...payload, stop_hook_active: true })
 }
 
+// CC§2
+const ALWAYS_HAS_A_TIME = new Set(['user', 'assistant', 'attachment'])
 function append(lines) {
-  fs.appendFileSync(transcript, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+  const timestamp = new Date().toISOString()
+  const timed = lines.map((l) => (ALWAYS_HAS_A_TIME.has(l.type) ? { timestamp, ...l } : l))
+  fs.appendFileSync(transcript, timed.map((l) => JSON.stringify(l)).join('\n') + '\n')
 }
 
 function git(args, at) {
@@ -426,6 +457,20 @@ function promptCacheAfterTheLastReply() {
   }
 }
 
+// CC§3
+const LEVEL_WHEN_NONE_IS_NAMED = 'xhigh'
+const LEVELS_THE_KEYS_REACH = ['low', 'medium', 'high', 'xhigh']
+let level = argVal('--effort') || LEVEL_WHEN_NONE_IS_NAMED
+function setLevel(next) {
+  if (next === level) return
+  level = next
+  renderStatuslineWithoutBlockingSessionStart()
+}
+function moveLevel(by) {
+  const at = LEVELS_THE_KEYS_REACH.indexOf(level)
+  if (at >= 0) setLevel(LEVELS_THE_KEYS_REACH[at + by] ?? level)
+}
+
 // CC§6 PLATFORM§36
 function renderStatuslineWithoutBlockingSessionStart() {
   if (!statusLine || statusLine.type !== 'command' || !statusLine.command) return
@@ -435,7 +480,7 @@ function renderStatuslineWithoutBlockingSessionStart() {
     transcript_path: transcript,
     cwd,
     model: { id: PRICED_MODEL_ID, display_name: 'Opus 4.8' },
-    effort: { level: 'xhigh' },
+    effort: { level },
     workspace: { current_dir: cwd, project_dir: cwd, added_dirs: [] },
     version: FAKE_CLAUDE_VERSION,
     cost: {
@@ -476,7 +521,7 @@ function renderStatuslineWithoutBlockingSessionStart() {
         } catch {}
       }
     )
-    child.stdin.write(JSON.stringify(payload))
+    child.stdin.write(JSON.stringify(payload) + '\n')
     child.stdin.end()
   } catch {}
 }
@@ -639,6 +684,39 @@ function startAfterDelay() {
   }
 }
 
+// CC§14
+function messageBoxDrawnUnderTheOutput(fixture) {
+  const print = process.stdout.write.bind(process.stdout)
+  let rowsDrawn = 0
+  const erase = () => {
+    if (rowsDrawn) print(`\r\x1b[${rowsDrawn - 1}A\x1b[J`)
+  }
+  const draw = () => {
+    const rows = box.rows()
+    rowsDrawn = rows.length
+    print(rows.join('\r\n'))
+  }
+  const box = require(fixture)({
+    changed: () => {
+      erase()
+      draw()
+    },
+    sent: (line) => send(line)
+  })
+  process.stdout.write = (text) => {
+    if (text.startsWith('\x1b')) return print(text)
+    erase()
+    print(text.replace(/(?:\r\n)?(?:> )?$/, '\r\n'))
+    draw()
+    return true
+  }
+  return box
+}
+const messageBoxFile = path.join(home, 'fake-claude-message-box')
+const messageBox = fs.existsSync(messageBoxFile)
+  ? messageBoxDrawnUnderTheOutput(fs.readFileSync(messageBoxFile, 'utf8').trim())
+  : undefined
+
 // CC§12
 if (process.stdin.isTTY) process.stdin.setRawMode(true)
 // PLATFORM§35
@@ -681,29 +759,31 @@ if (resumeId && asksTrustFor(trustQuestion))
   setImmediate(() => void askTrustThenStart(trustQuestion))
 else startAfterDelay()
 
-let waitingHook = null
+const waitingHooks = new Set()
+const endWaitingHooks = () => waitingHooks.forEach((hook) => hook.kill('SIGTERM'))
 // CC§14
-function fireWaitingHook(event, payload) {
+function fireWaitingHook(event, payload, started = () => {}) {
   const cmd = hooks?.[EVENT_KEY[event]]?.[0]?.hooks?.[0]?.command
   if (!cmd) return Promise.resolve('')
   return new Promise((resolve) => {
     const child = cp.spawn('/bin/sh', ['-c', cmd], { stdio: ['pipe', 'pipe', 'ignore'] })
-    waitingHook = child
+    waitingHooks.add(child)
+    started(child)
     let out = ''
     child.stdout.on('data', (c) => (out += c))
     child.on('error', () => resolve(''))
     child.on('close', () => {
-      if (waitingHook === child) waitingHook = null
+      waitingHooks.delete(child)
       resolve(out)
     })
-    child.stdin.end(JSON.stringify({ ...payload, session_id: sessionId }))
+    child.stdin.end(JSON.stringify({ session_id: sessionId, ...payload }))
   })
 }
 
 const CRASH_AFTER_SESSION_END_MS = 1500
 
 function shutdown(reason) {
-  waitingHook?.kill('SIGTERM')
+  endWaitingHooks()
   fireHook('end', { session_id: sessionId, transcript_path: transcript, cwd, reason })
   const crashFile = path.join(home, 'fake-claude-crash-after-end')
   let crashCode
@@ -812,7 +892,8 @@ function startAsClaudeWritesIt() {
     .toString()
     .trim()
 }
-function registerPeer() {
+const startedAt = Date.now()
+function registerPeer(sessionSince) {
   const procStart = startAsClaudeWritesIt()
   const name = argVal('--name')
   fs.mkdirSync(path.dirname(peerEntry), { recursive: true })
@@ -824,6 +905,8 @@ function registerPeer() {
       procStart,
       messagingSocketPath: peerSocket,
       tmux: tmuxPane(),
+      startedAt,
+      sessionSince,
       ...(name ? { name } : {})
     })
   )
@@ -881,17 +964,33 @@ function lastPlanAsked() {
     .at(-1)
 }
 let turnHeld = false
-let questionOnScreen = false
-const waitedOnTheQuestion = []
+let dialogOnScreen = false
+const waitedOnTheDialog = []
 const SAID_BY_KOLOFT = '(From Koloft:) '
 const DISCORD_LINE = '[Discord] '
 const backgroundStillRunning = new Map()
+let stopTheShellInTheTasksMenu = () => {}
 // CC§13
 const SHORTEST_REPLY_AFTER_A_SEND_MS = 700
+// CC§13
+function appendToTheQueueLog(operation, more) {
+  append([
+    {
+      type: 'queue-operation',
+      operation,
+      timestamp: new Date().toISOString(),
+      sessionId,
+      ...more
+    }
+  ])
+}
+const takeFromTheQueue = (content) =>
+  appendToTheQueueLog('remove', { reason: 'absorbed_mid_turn', content })
 // CC§13 CC§14
 function peerTurn(content) {
-  if (questionOnScreen) return void waitedOnTheQuestion.push(content)
+  if (dialogOnScreen) return void waitedOnTheDialog.push(content)
   if (turnHeld) {
+    takeFromTheQueue(content)
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit', prompt: content })
     append([
       {
@@ -905,11 +1004,19 @@ function peerTurn(content) {
     return
   }
   const plan = content.includes(ASKED_FOR_THE_PLAN_AGAIN) ? lastPlanAsked() : undefined
-  if (plan !== undefined) return handleLine(`/plan ${plan}`)
-  const asksWhenKoloftSpeaks = path.join(home, 'fake-claude-asks-when-koloft-speaks')
+  if (plan !== undefined) {
+    takeFromTheQueue(content)
+    return handleLine(`/plan ${plan}`)
+  }
+  const forAnySession = path.join(home, 'fake-claude-asks-when-koloft-speaks')
+  const forThisSession = `${forAnySession}-${sessionId}`
+  const asksWhenKoloftSpeaks = fs.existsSync(forThisSession) ? forThisSession : forAnySession
   const koloftSpeaks = content.includes(SAID_BY_KOLOFT) || content.includes(DISCORD_LINE)
-  if (koloftSpeaks && fs.existsSync(asksWhenKoloftSpeaks))
+  if (koloftSpeaks && fs.existsSync(asksWhenKoloftSpeaks)) {
+    takeFromTheQueue(content)
     return handleLine(fs.readFileSync(asksWhenKoloftSpeaks, 'utf8').trim(), content)
+  }
+  appendToTheQueueLog('dequeue')
   const context = hookContext(
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit', prompt: content })
   )
@@ -962,16 +1069,21 @@ require('net')
     c.on('end', () => {
       c.end()
       fs.appendFileSync(path.join(home, 'fake-claude-peer.jsonl'), got)
-      for (const line of got.split('\n').filter(Boolean)) peerTurn(JSON.parse(line).message.content)
+      for (const line of got.split('\n').filter(Boolean)) {
+        const { content } = JSON.parse(line).message
+        appendToTheQueueLog('enqueue', { content })
+        peerTurn(content)
+      }
     })
   })
-  .listen(peerSocket, registerPeer)
+  .listen(peerSocket, () => registerPeer())
 process.on('exit', () => {
   fs.rmSync(peerEntry, { force: true })
   fs.rmSync(peerSocket, { force: true })
 })
 
 const NOTIFICATION_TRAILS_AN_UNANSWERED_DIALOG_MS = 6000
+const A_MOVE_ASKS_LONG_ENOUGH_FOR_KOLOFT_TO_SHOW_IT_MS = 300
 let dialogKey = null
 const ESC = /\x1b/g
 // CC§12
@@ -993,12 +1105,26 @@ process.stdin.on('data', (chunk) => {
 process.stdin.on('end', () => shutdown('other'))
 const ESC_ALONE = '\x1b'
 const INTERRUPTED = Symbol('interrupted')
+// CC§1
+function escStoppedTheTurn(promptId, reason = 'stop') {
+  fireHook('interrupt', {
+    transcript_path: transcript,
+    cwd,
+    prompt_id: promptId,
+    hook_event_name: 'Interrupt',
+    source: 'user',
+    reason,
+    via: 'terminal'
+  })
+  process.stdout.write('[fake-claude] Interrupted · What should Claude do instead?\r\n> ')
+}
 // CC§2 CC§13 CC§14
-function interruptTheTurn(rejectedToolUseId) {
+function interruptTheTurn({ rejectedToolUseId, promptId = require('crypto').randomUUID() }) {
   const at = new Date().toISOString()
   const said = (content) => ({
     type: 'user',
     timestamp: at,
+    promptId,
     message: { role: 'user', content },
     cwd
   })
@@ -1018,12 +1144,12 @@ function interruptTheTurn(rejectedToolUseId) {
         ]
       : [said([{ type: 'text', text: '[Request interrupted by user]' }])]
   )
-  process.stdout.write('[fake-claude] Interrupted · What should Claude do instead?\r\n> ')
+  escStoppedTheTurn(promptId, rejectedToolUseId ? 'permission_denied' : 'stop')
 }
 // CC§13 CC§14
 function keysOnTheDialog(
   answerOnceDone,
-  { shownState = 'state=blocked:kind=permission', escEndsTheTurn = false } = {}
+  { shownState = 'state=blocked:kind=permission', escEndsTheTurn = false, rows = [] } = {}
 ) {
   return new Promise((resolve) => {
     reportState(shownState)
@@ -1033,12 +1159,98 @@ function keysOnTheDialog(
       const answer = escEndsTheTurn && key === ESC_ALONE ? INTERRUPTED : answerOnceDone(key)
       if (answer === undefined) return
       dialogKey = null
+      messageBox?.closeDialog()
       reportState(answer === INTERRUPTED ? 'state=idle' : 'state=working')
       resolve(answer)
     }
+    messageBox?.openDialog({ rows, takeKeys: (keys) => dialogKey(keys) })
   })
 }
 const keyOnTheDialog = () => keysOnTheDialog((key) => key)
+function takeWhatWaitedOnTheDialog() {
+  dialogOnScreen = false
+  for (const content of waitedOnTheDialog.splice(0)) peerTurn(content)
+}
+// CC§14
+const HOOKS_OF_ONE_REPLY_COME_APART_MS = 20
+const A_MAIN_ASK_DRAWS_BEFORE_ITS_HOOK_MS = 30
+// CC§14
+function askAllAtOnce(asks, over) {
+  let waiting = asks
+  let shown
+  let first
+  const notifyWhileItWaits = (a) =>
+    setTimeout(() => {
+      if (shown === a)
+        fireHook('notify', {
+          hook_event_name: 'Notification',
+          message: `Claude needs your permission to use ${a.tool}`
+        })
+    }, NOTIFICATION_TRAILS_AN_UNANSWERED_DIALOG_MS)
+  const draw = (stateAfterTheLast) => {
+    const before = shown
+    shown = waiting.find((a) => a === before) ?? waiting.find((a) => a.mayDraw)
+    if (shown === before) return
+    if (!shown) {
+      dialogKey = null
+      reportState(`state=${stateAfterTheLast}`)
+      return takeWhatWaitedOnTheDialog()
+    }
+    if (!first) notifyWhileItWaits((first = shown))
+    dialogKey = press
+    dialogOnScreen = true
+    process.stdout.write(`[fake-claude] dialog on screen: ${shown.words}\r\n`)
+    if (shown.words !== before?.words)
+      reportState(
+        `state=blocked:kind=permission:msg=${Buffer.from(shown.words).toString('base64')}`
+      )
+  }
+  const end = (ended, ran) => {
+    waiting = waiting.filter((a) => !ended.includes(a))
+    for (const a of ended) {
+      if (!ran) a.hook?.kill('SIGTERM')
+      else if (a.input.command)
+        cp.spawnSync('/bin/sh', ['-c', a.input.command], { cwd, stdio: 'ignore' })
+      process.stdout.write(`[fake-claude] ${ran ? 'Ran' : 'Denied'}: ${a.subject}\r\n`)
+    }
+    draw(ran ? 'working' : 'idle')
+    over(ended, ran, waiting)
+  }
+  const press = (key) => {
+    if (key[0] === '1') end([shown], true)
+    else if (key === ESC_ALONE)
+      end(shown.agentId ? [shown] : waiting.filter((a) => !a.agentId), false)
+  }
+  const fire = async (a) => {
+    if (!waiting.includes(a)) return
+    const out = await fireWaitingHook(
+      'ask',
+      {
+        hook_event_name: 'PermissionRequest',
+        tool_name: a.tool,
+        tool_input: a.input,
+        ...(a.agentId && { agent_id: a.agentId })
+      },
+      (hook) => (a.hook = hook)
+    )
+    if (!waiting.includes(a)) return
+    let decision
+    try {
+      decision = JSON.parse(out).hookSpecificOutput.decision
+    } catch {}
+    if (decision) return end([a], decision.behavior === 'allow')
+    a.mayDraw = true
+    draw()
+  }
+  for (const a of asks) a.mayDraw = !a.agentId
+  draw()
+  asks.forEach((a, i) =>
+    setTimeout(
+      () => void fire(a),
+      A_MAIN_ASK_DRAWS_BEFORE_ITS_HOOK_MS + i * HOOKS_OF_ONE_REPLY_COME_APART_MS
+    )
+  )
+}
 const untilExists = (file) =>
   new Promise((resolve) => {
     const tick = setInterval(() => {
@@ -1074,7 +1286,7 @@ function questionDialogKeys(questions) {
           ...(s.words && !s.wordsUnticked ? [s.words] : [])
         ].join(', ')
       : s.words || q.labels[s.pick - 1]
-  const answers = () => questions.map((q, i) => answerOf(q, state[i])).join(', ')
+  const answers = () => questions.map((q, i) => answerOf(q, state[i]))
   const press = (key) => {
     const q = questions[at]
     const s = state[at]
@@ -1146,6 +1358,8 @@ const ERASE_KEYS = ['\x7f', '\b']
 const CLEAR_THE_LINE = '\x15'
 const CTRL_C = '\x03'
 const CTRL_D = '\x04'
+// CC§3
+const KEYS_THAT_MOVE_THE_LEVEL = { '\x1b[1;2A': 1, '\x1b[1;2B': -1 }
 const SECOND_QUIT_PRESS_WITHIN_MS = 800
 let typed = ''
 let pasting = false
@@ -1164,6 +1378,7 @@ const send = (line) =>
   linesSentBeforeTheStart ? linesSentBeforeTheStart.push(line) : handleLine(line)
 // CC§12 CC§18
 function takeKeys(chunk) {
+  if (messageBox) return messageBox.press(chunk)
   let rest = unread + chunk
   unread = ''
   while (rest) {
@@ -1179,7 +1394,9 @@ function takeKeys(chunk) {
       break
     }
     if (rest[0] === ESC_ALONE && !pasting) {
-      rest = rest.slice(rest.match(ESCAPE_SEQUENCE)[0].length)
+      const [sequence] = rest.match(ESCAPE_SEQUENCE)
+      if (sequence in KEYS_THAT_MOVE_THE_LEVEL) moveLevel(KEYS_THAT_MOVE_THE_LEVEL[sequence])
+      rest = rest.slice(sequence.length)
       continue
     }
     const key = String.fromCodePoint(rest.codePointAt(0))
@@ -1257,7 +1474,7 @@ function handleLine(line, peerMessage) {
     sessionId = require('crypto').randomUUID()
     transcript = path.join(projDir, sessionId + '.jsonl')
     fs.writeFileSync(transcript, '')
-    registerPeer()
+    registerPeer(Date.now())
     fireHook('start', {
       session_id: sessionId,
       transcript_path: transcript,
@@ -1366,6 +1583,56 @@ function handleLine(line, peerMessage) {
     process.stdout.write(`\r\n[fake-claude] compacted while idle\r\n> `)
     return
   }
+  // CC§3
+  if (text.startsWith('/effort ')) {
+    const asked = text.slice('/effort '.length).trim()
+    const kept = asked === 'max' ? 'this session only' : 'saved as your default for new sessions'
+    const said =
+      asked === 'auto' ? 'Effort level set to auto' : `Set effort level to ${asked} (${kept})`
+    append([
+      {
+        type: 'user',
+        timestamp: new Date().toISOString(),
+        message: {
+          role: 'user',
+          content: `<local-command-stdout>${said}</local-command-stdout>`
+        },
+        cwd
+      }
+    ])
+    setLevel(asked === 'auto' ? LEVEL_WHEN_NONE_IS_NAMED : asked)
+    process.stdout.write(`\r\n[fake-claude] ${said}\r\n> `)
+    return
+  }
+  // CC§2 CC§9
+  if (text.startsWith('/rename ')) {
+    const name = text.slice('/rename '.length).trim()
+    append([
+      { type: 'custom-title', customTitle: name, sessionId },
+      { type: 'agent-name', agentName: name, sessionId },
+      ...(resolvedTitle ? [{ type: 'ai-title', aiTitle: resolvedTitle }] : [])
+    ])
+    process.stdout.write(`\r\n[fake-claude] renamed to: ${name}\r\n> `)
+    return
+  }
+  // CC§2 CC§17
+  if (/^\/nosuch(\s|$)/.test(text)) {
+    const refused = [
+      'Unknown command: /nosuch',
+      `Args from unknown skill: ${text.slice('/nosuch'.length).trim()}`
+    ]
+    append(
+      refused.map((content) => ({
+        type: 'system',
+        subtype: 'informational',
+        level: 'warning',
+        content,
+        cwd
+      }))
+    )
+    process.stdout.write(`[fake-claude] ${refused[0]}\r\n> `)
+    return
+  }
   // CC§2
   if (text === '/context') {
     append([
@@ -1393,6 +1660,7 @@ function handleLine(line, peerMessage) {
     sessionId = target
     transcript = path.join(projDir, sessionId + '.jsonl')
     if (!fs.existsSync(transcript)) fs.writeFileSync(transcript, '')
+    registerPeer(Date.now())
     fireHook('start', {
       session_id: sessionId,
       transcript_path: transcript,
@@ -1515,7 +1783,10 @@ function handleLine(line, peerMessage) {
           role: 'assistant',
           id: meta.id,
           model: meta.model,
-          content: [{ type: 'text', text: 'kicked it off' }],
+          content: [
+            { type: 'tool_use', name: 'Agent', input: { prompt: 'reported work' } },
+            { type: 'text', text: 'kicked it off' }
+          ],
           usage: meta.usage
         },
         cwd
@@ -1653,9 +1924,17 @@ function handleLine(line, peerMessage) {
     return
   }
   // CC§8
-  if (text === '/bg-shell') {
+  if (text === '/tasks x') return stopTheShellInTheTasksMenu()
+  // CC§8
+  if (text === '/bg-shell' || text === '/bg-shell exec to a file') {
+    const seconds = reportedBackgroundMs() / 1000
+    const sleeps = `sleep ${seconds}`
+    const runs = text === '/bg-shell' ? sleeps : `exec ${sleeps} > run.log 2>&1`
+    const command = text === '/bg-shell' ? 'npm test' : runs
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit' })
     const shToolUseId = 'toolu_shell_e2e'
+    const { randomInt } = require('crypto')
+    const shTaskId = 'b' + Array.from({ length: 8 }, () => randomInt(36).toString(36)).join('')
     const meta = usageMeta()
     append([
       { type: 'user', message: { role: 'user', content: text }, cwd },
@@ -1668,9 +1947,7 @@ function handleLine(line, peerMessage) {
           role: 'assistant',
           id: meta.id,
           model: meta.model,
-          content: [
-            { type: 'tool_use', id: shToolUseId, name: 'Bash', input: { command: 'npm test' } }
-          ],
+          content: [{ type: 'tool_use', id: shToolUseId, name: 'Bash', input: { command } }],
           usage: meta.usage
         },
         cwd
@@ -1682,7 +1959,7 @@ function handleLine(line, peerMessage) {
           stdout: '',
           stderr: '',
           interrupted: false,
-          backgroundTaskId: 'bash_e2e',
+          backgroundTaskId: shTaskId,
           timedOutAfterMs: 120000
         },
         message: {
@@ -1691,7 +1968,7 @@ function handleLine(line, peerMessage) {
             {
               type: 'tool_result',
               tool_use_id: shToolUseId,
-              content: 'Command timed out and was moved to the background (ID: bash_e2e).'
+              content: `Command timed out and was moved to the background (ID: ${shTaskId}).`
             }
           ]
         },
@@ -1701,25 +1978,34 @@ function handleLine(line, peerMessage) {
     // CC§8
     const tasksDir = path.join(home, '.claude-tmp', sessionId, 'tasks')
     fs.mkdirSync(tasksDir, { recursive: true })
-    const outputFd = fs.openSync(path.join(tasksDir, 'bash_e2e.output'), 'a')
-    const seconds = reportedBackgroundMs() / 1000
-    const toolShell = cp.spawn(
-      '/bin/sh',
-      ['-c', `snap=shell-snapshots; eval "sleep ${seconds}"; true`],
-      { stdio: ['ignore', outputFd, 'ignore'], detached: true }
-    )
+    const outputFd = fs.openSync(path.join(tasksDir, `${shTaskId}.output`), 'a')
+    const toolShell = cp.spawn('/bin/sh', ['-c', `snap=shell-snapshots; eval "${runs}"; true`], {
+      stdio: ['ignore', outputFd, 'ignore'],
+      detached: true
+    })
     fs.closeSync(outputFd)
     process.on('exit', () => {
       try {
         process.kill(-toolShell.pid)
       } catch {}
     })
-    const listed = { id: 'bash_e2e', type: 'shell', status: 'running', description: 'npm test' }
+    const listed = { id: shTaskId, type: 'shell', status: 'running', description: command }
     backgroundStillRunning.set(listed.id, listed)
     fireHook('stop', { hook_event_name: 'Stop', background_tasks: [listed] })
 
+    let stoppedInTheTasksMenu = false
+    stopTheShellInTheTasksMenu = () => {
+      stoppedInTheTasksMenu = true
+      process.kill(-toolShell.pid)
+    }
     toolShell.on('exit', () => {
       backgroundStillRunning.delete(listed.id)
+      if (stoppedInTheTasksMenu) {
+        appendToTheQueueLog('enqueue', {
+          content: taskNotification(listed.id, shToolUseId, 'killed', `${command} was stopped`)
+        })
+        return
+      }
       const done = usageMeta()
       append([
         {
@@ -1728,7 +2014,7 @@ function handleLine(line, peerMessage) {
           attachment: {
             type: 'queued_command',
             prompt: taskNotification(
-              'bash_e2e',
+              shTaskId,
               shToolUseId,
               'completed',
               'Background command completed'
@@ -1965,7 +2251,7 @@ function handleLine(line, peerMessage) {
     const busy = setInterval(() => {
       ticks += 1
       process.stdout.write(`[fake-claude] busy ${ticks}\r\n`)
-      if (ticks >= lastTick) {
+      if (ticks >= lastTick || itsBusyTurnIsToldToEnd()) {
         clearInterval(busy)
         const meta = usageMeta()
         append([
@@ -2030,10 +2316,11 @@ function handleLine(line, peerMessage) {
     }, BUSY_TICK_MS)
     return
   }
-  // CC§13
-  if (text === '/hold') {
+  // CC§1 CC§13
+  if (text === '/hold' || text === '/hold-before-any-text') {
+    const promptId = require('crypto').randomUUID()
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit' })
-    append([{ type: 'user', message: { role: 'user', content: text }, cwd }])
+    append([{ type: 'user', promptId, message: { role: 'user', content: text }, cwd }])
     process.stdout.write('[fake-claude] holding the turn until Esc\r\n')
     turnHeld = true
     return void keysOnTheDialog(() => undefined, {
@@ -2041,7 +2328,8 @@ function handleLine(line, peerMessage) {
       escEndsTheTurn: true
     }).then(() => {
       turnHeld = false
-      interruptTheTurn()
+      if (text === '/hold') interruptTheTurn({ promptId })
+      else escStoppedTheTurn(promptId)
     })
   }
   if (text.startsWith('/answer ')) {
@@ -2088,7 +2376,10 @@ function handleLine(line, peerMessage) {
         timestamp: new Date().toISOString(),
         message: {
           role: 'assistant',
-          content: [{ type: 'text', text: prompt ? 'Wakeup scheduled' : 'Loop stopped' }]
+          content: [
+            { type: 'tool_use', name: 'ScheduleWakeup', input: { prompt } },
+            { type: 'text', text: prompt ? 'Wakeup scheduled' : 'Loop stopped' }
+          ]
         },
         cwd
       }
@@ -2104,17 +2395,29 @@ function handleLine(line, peerMessage) {
     return
   }
   // CC§14
-  const ask = async (name, ...asked) => {
-    if (name !== 'AskUserQuestion') return askOnce(name, ...asked)
-    questionOnScreen = true
+  const ask = async (...asked) => {
+    dialogOnScreen = true
     try {
-      return await askOnce(name, ...asked)
+      return await askOnce(...asked)
     } finally {
-      questionOnScreen = false
-      for (const content of waitedOnTheQuestion.splice(0)) peerTurn(content)
+      takeWhatWaitedOnTheDialog()
     }
   }
-  const askOnce = async (name, input, allowed, keyed, dialogKeys = (key) => key) => {
+  const askOnce = async (
+    name,
+    input,
+    allowed,
+    keyed,
+    dialogKeys = (key) => key,
+    toolUseResult = () => undefined,
+    {
+      call = { name, input },
+      beforeItsStop = async () => {},
+      shownState,
+      suggestions,
+      asksForAtLeastMs = 0
+    } = {}
+  ) => {
     const toolUseId = `toolu_ask_${Date.now()}`
     fireHook('prompt', {
       hook_event_name: 'UserPromptSubmit',
@@ -2138,22 +2441,37 @@ function handleLine(line, peerMessage) {
         timestamp: new Date().toISOString(),
         message: {
           role: 'assistant',
-          content: [{ type: 'tool_use', id: toolUseId, name, input }]
+          content: [{ type: 'tool_use', id: toolUseId, ...call }]
         },
         cwd
       }
     ])
     process.stdout.write(`[fake-claude] asking: ${name}\r\n`)
+    const askedLongEnough = new Promise((over) => setTimeout(over, asksForAtLeastMs))
     const key = keysOnTheDialog(dialogKeys, {
-      escEndsTheTurn: name === 'Bash' || name === 'AskUserQuestion'
+      shownState,
+      escEndsTheTurn: name === 'Bash' || name === 'AskUserQuestion',
+      rows: [
+        input.questions?.[0].question ?? input.command ?? input.plan,
+        ...(input.questions?.[0].options.map((o) => o.label) ?? ['Yes', 'No']).map(
+          (label, i) => `${i + 1}. ${label}`
+        )
+      ]
     })
     const thisDialog = dialogKey
     const first = await Promise.race([
       fireWaitingHook('ask', {
+        transcript_path: transcript,
+        cwd,
+        permission_mode: argVal('--permission-mode') || 'default',
         hook_event_name: 'PermissionRequest',
         tool_name: name,
-        tool_input: input
-      }).then((out) => ({ out })),
+        tool_input: input,
+        permission_suggestions: suggestions
+      }).then(async (out) => {
+        await askedLongEnough
+        return { out }
+      }),
       key.then((pressed) => ({ pressed }))
     ])
     let decision = {}
@@ -2163,14 +2481,15 @@ function handleLine(line, peerMessage) {
     const hookAnswered = decision.behavior === 'allow' || decision.behavior === 'deny'
     if (hookAnswered && dialogKey === thisDialog) {
       dialogKey = null
+      messageBox?.closeDialog()
       reportState('state=working')
     }
     let picked
     if ('pressed' in first) {
       // CC§14
       const aNo = first.pressed === INTERRUPTED || (name === 'Bash' && first.pressed !== '1')
-      if (aNo) waitingHook?.kill('SIGTERM')
-      if (first.pressed === INTERRUPTED) return interruptTheTurn(toolUseId)
+      if (aNo) endWaitingHooks()
+      if (first.pressed === INTERRUPTED) return interruptTheTurn({ rejectedToolUseId: toolUseId })
       picked = await keyed(first.pressed)
     } else if (decision.behavior === 'allow') picked = allowed(decision.updatedInput)
     else if (decision.behavior === 'deny') picked = `Denied: ${decision.message}`
@@ -2185,7 +2504,7 @@ function handleLine(line, peerMessage) {
           })
       }, NOTIFICATION_TRAILS_AN_UNANSWERED_DIALOG_MS)
       const pressed = await key
-      if (pressed === INTERRUPTED) return interruptTheTurn(toolUseId)
+      if (pressed === INTERRUPTED) return interruptTheTurn({ rejectedToolUseId: toolUseId })
       picked = await keyed(pressed)
     }
     append([
@@ -2196,6 +2515,7 @@ function handleLine(line, peerMessage) {
           role: 'user',
           content: [{ type: 'tool_result', tool_use_id: toolUseId, content: picked }]
         },
+        toolUseResult: toolUseResult(),
         cwd
       },
       {
@@ -2205,6 +2525,7 @@ function handleLine(line, peerMessage) {
         cwd
       }
     ])
+    await beforeItsStop()
     fireHook('stop', { hook_event_name: 'Stop' })
     process.stdout.write(`[fake-claude] ${picked}\r\n> `)
   }
@@ -2225,27 +2546,83 @@ function handleLine(line, peerMessage) {
         multiSelect: q.multiSelect
       }))
     }
-    const pickedText = (answer) => `Picked: ${answer}`
+    let answers
+    const picked = (given) => {
+      answers = given
+      return `Picked: ${Object.values(given).join(', ')}`
+    }
     return ask(
       'AskUserQuestion',
       input,
-      (updated) => pickedText(Object.values(updated.answers).join(', ')),
-      pickedText,
-      questionDialogKeys(questions)
+      (updated) => picked(updated.answers),
+      (given) => picked(Object.fromEntries(questions.map((q, i) => [q.question, given[i]]))),
+      questionDialogKeys(questions),
+      () => answers && { ...input, answers, annotations: {} }
+    )
+  }
+  // CC§8
+  if (text.startsWith('/mcp-sign-in ')) {
+    const server = text.slice('/mcp-sign-in '.length)
+    const question = `MCP server "${server}" needs you to sign in to use this tool. Sign in now?`
+    const labels = ['Not now', 'Sign in with browser']
+    const signedIn = async ([label]) => {
+      if (label === labels[0]) return 'Not signed in'
+      dialogOnScreen = false
+      await untilExists(path.join(home, 'go-signed-in'))
+      return 'Signed in and searched'
+    }
+    return ask(
+      'AskUserQuestion',
+      {
+        questions: [{ question, header: 'MCP', options: labels.map((label) => ({ label })) }],
+        metadata: { source: 'mcp_step_up_reauth' }
+      },
+      () => 'Answered by its hook',
+      signedIn,
+      questionDialogKeys([{ question, labels, multiSelect: false }]),
+      () => undefined,
+      {
+        call: { name: `mcp__${server}__search`, input: {} },
+        beforeItsStop: () => untilExists(path.join(home, 'go-stop'))
+      }
     )
   }
   if (text.startsWith('/bash ')) {
     const command = text.slice('/bash '.length)
+    const moves = command.startsWith('mv ')
     const ran = `Ran: ${command}`
-    const runs = async () => {
-      if (command.startsWith('slow ')) await untilExists(path.join(home, 'go-run'))
+    const allowed = () => {
+      if (moves) cp.execFileSync('/bin/sh', ['-c', command], { cwd })
       return ran
+    }
+    const runs = async () => {
+      if (command.startsWith('slow ')) {
+        dialogOnScreen = false
+        process.stdout.write(`[fake-claude] running: ${command}\r\n`)
+        await untilExists(path.join(home, 'go-run'))
+      }
+      return allowed()
     }
     return ask(
       'Bash',
       { command, description: 'A command' },
-      () => ran,
-      (key) => (key === '1' ? runs() : `Denied: key ${JSON.stringify(key)}`)
+      allowed,
+      (key) => (key === '1' ? runs() : `Denied: key ${JSON.stringify(key)}`),
+      undefined,
+      undefined,
+      // CC§14
+      {
+        shownState: `state=blocked:kind=permission:msg=${Buffer.from(`approve Bash: ${command}`).toString('base64')}`,
+        suggestions: [
+          {
+            type: 'addRules',
+            rules: [{ toolName: 'Bash', ruleContent: command }],
+            behavior: 'allow',
+            destination: 'localSettings'
+          }
+        ],
+        asksForAtLeastMs: moves ? A_MOVE_ASKS_LONG_ENOUGH_FOR_KOLOFT_TO_SHOW_IT_MS : 0
+      }
     )
   }
   if (text.startsWith('/plan ')) {
@@ -2253,6 +2630,88 @@ function handleLine(line, peerMessage) {
     return ask('ExitPlanMode', { plan: text.slice('/plan '.length) }, approved, approved, (key) =>
       key.includes(BACK_A_TAB) ? key : undefined
     )
+  }
+  // CC§8 CC§14
+  if (text.startsWith('/helpers ')) {
+    const asks = text
+      .slice('/helpers '.length)
+      .split('||')
+      .map((command, i) => ({
+        tool: 'Bash',
+        input: { command, description: 'A command' },
+        subject: command,
+        words: `approve Bash: ${command}`,
+        agentId: `ahelper${i + 1}_e2e`
+      }))
+    for (const { agentId: id, subject: description } of asks)
+      backgroundStillRunning.set(id, { id, type: 'subagent', status: 'running', description })
+    const stop = () =>
+      fireHook('stop', {
+        hook_event_name: 'Stop',
+        background_tasks: [...backgroundStillRunning.values()]
+      })
+    fireHook('prompt', { hook_event_name: 'UserPromptSubmit' })
+    append([
+      { type: 'user', message: { role: 'user', content: text }, cwd },
+      {
+        type: 'assistant',
+        message: { role: 'assistant', content: [{ type: 'text', text: 'Started the helpers' }] },
+        cwd
+      }
+    ])
+    stop()
+    return askAllAtOnce(asks, ([{ agentId, subject }]) => {
+      backgroundStillRunning.delete(agentId)
+      fireHook('prompt', {
+        hook_event_name: 'UserPromptSubmit',
+        prompt: taskNotification(agentId, `toolu_${agentId}`, 'completed', subject)
+      })
+      stop()
+    })
+  }
+  // CC§14
+  if (text.startsWith('/reads ')) {
+    const asks = text
+      .slice('/reads '.length)
+      .split('||')
+      .map((file, i) => ({
+        tool: 'Read',
+        input: { file_path: file },
+        subject: file,
+        words: `approve Read: ${file}`,
+        toolUseId: `toolu_read_${Date.now()}_${i}`
+      }))
+    fireHook('prompt', { hook_event_name: 'UserPromptSubmit' })
+    append([
+      { type: 'user', message: { role: 'user', content: text }, cwd },
+      {
+        type: 'assistant',
+        message: {
+          role: 'assistant',
+          content: asks.map(({ tool: name, input, toolUseId: id }) => ({
+            type: 'tool_use',
+            id,
+            name,
+            input
+          }))
+        },
+        cwd
+      }
+    ])
+    return askAllAtOnce(asks, ([{ toolUseId }], ran, waiting) => {
+      if (!ran) return interruptTheTurn({ rejectedToolUseId: toolUseId })
+      append([
+        {
+          type: 'user',
+          message: {
+            role: 'user',
+            content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'read' }]
+          },
+          cwd
+        }
+      ])
+      if (!waiting.length) fireHook('stop', { hook_event_name: 'Stop' })
+    })
   }
   if (text === '/need-approval') {
     fireHook('notify', {

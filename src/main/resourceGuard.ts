@@ -3,7 +3,7 @@ import { MachineRoom, READ_THE_MACHINE_EVERY_MS, type MachineRoomDeps } from './
 import { toolsOf, treesByTab, withDescendants, type TaggedProcess } from './machineTrees'
 
 export interface ResourceGuardDeps extends MachineRoomDeps {
-  koloftPid: number
+  koloftPids(): (number | undefined)[]
   agentTabsOnThisMac(): string[]
   lookedAt(): string | null
   changed(state: MachineState): void
@@ -86,6 +86,18 @@ export class ResourceGuard {
     }, undefined)
   }
 
+  // ADR-0062
+  liftWhatRanOnWithoutKoloft(tabs: string[]): void {
+    void this.inTurn(async () => {
+      const trees = treesByTab(await this.d.readTrees())
+      const tools = tabs.flatMap((tab) => toolsOf(trees.get(tab) ?? [], this.d.koloftPids()))
+      await this.setEach(
+        tools.map((p) => p.pid),
+        false
+      )
+    }, undefined)
+  }
+
   liftAllBeforeQuitting(): void {
     this.quitting = true
     clearInterval(this.timer)
@@ -143,10 +155,10 @@ export class ResourceGuard {
       for (const [pid, started] of this.lowered.get(tab) ?? []) {
         const p = byPid.get(pid)
         if (p?.started !== started) continue
-        if (toolsOf([p], this.d.koloftPid).length) now.set(pid, started)
+        if (toolsOf([p], this.d.koloftPids()).length) now.set(pid, started)
         else becameAnAgent.push(pid)
       }
-      for (const p of toolsOf(trees.get(tab) ?? [], this.d.koloftPid)) {
+      for (const p of toolsOf(trees.get(tab) ?? [], this.d.koloftPids())) {
         if (!now.has(p.pid)) newlyLowered.push(p.pid)
         now.set(p.pid, p.started)
       }

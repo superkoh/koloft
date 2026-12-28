@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   codexRefusedTheCommandLeftInItsComposer,
+  codexShowsAnAsk,
   codexShowsAPanel,
   codexShowsAPanelOnItsScreen
 } from '../../src/agents/codex/shared/inputBox'
@@ -71,15 +72,44 @@ describe('Codex shows a panel: the closing key a menu, list or pager names under
     ).toBe(true)
   })
 
-  it('reads the tab’s screen only when it was not handed one, and cannot say when the screen cannot be read', async () => {
+  it('sees the /status report in a tab under 51 columns, whose last row names esc without what it does, also with a field picked; the same rows quoted in a reply above the composer are not a panel', () => {
+    const report = (picked: ' ' | '›', keys: string): string[] => [
+      '• PONG',
+      '',
+      '  >_ Session status                     v0.180.0',
+      '',
+      '   Overview   Configuration   Session',
+      '',
+      '  Model:            GPT-6 Luna (reasoning',
+      '                    medium)',
+      `${picked} Context window:   100% left (1.23K used /`,
+      '                    258K)',
+      '',
+      keys,
+      ''
+    ]
+    const opened = report(' ', '  ←→  ↑/↓/j/k  c all  esc')
+    expect(codexShowsAPanel(opened)).toBe(true)
+    expect(codexShowsAPanel(report('›', '  ←→  ↑/↓/j/k  enter copy  c all  esc'))).toBe(true)
+    expect(codexShowsAPanel([...opened, ...COMPOSER])).toBeUndefined()
+  })
+
+  it('reads the tab’s screen only when it was not handed one, cannot say when the screen cannot be read, and takes an ask box nobody waits for as a panel', async () => {
     const PICKER = ['› 1. GPT-6.1-Sol (current)', '  enter select · esc back']
+    const DEAD_BOX = ['› 1. Yes, proceed (y)', '  Press enter to confirm or esc to cancel']
     let shown: string[] | undefined = PICKER
     const reads: string[] = []
-    const showsAPanel = codexShowsAPanelOnItsScreen(async (tabId) => (reads.push(tabId), shown))
+    const showsAPanel = codexShowsAPanelOnItsScreen(
+      async (tabId) => (reads.push(tabId), shown),
+      (tabId, lines) => tabId === 'tab-with-a-dead-box' && lines === DEAD_BOX
+    )
     expect(await showsAPanel('tab-1', COMPOSER)).toBeUndefined()
     expect(reads).toEqual([])
     expect(await showsAPanel('tab-1')).toBe(true)
     expect(reads).toEqual(['tab-1'])
+    shown = DEAD_BOX
+    expect(await showsAPanel('tab-with-a-dead-box')).toBe(true)
+    expect(await showsAPanel('tab-1')).toBeUndefined()
     shown = undefined
     expect(await showsAPanel('tab-1')).toBeUndefined()
   })
@@ -106,6 +136,33 @@ describe('Codex shows a panel: the closing key a menu, list or pager names under
         ''
       ])
     ).toBe(true)
+  })
+})
+
+// CODEX§49
+describe('Codex shows the box of an ask: the line of its keys under its last › row', () => {
+  const box = (...keys: string[]): string[] => [
+    '  Would you like to run the following command?',
+    '› 1. Yes, proceed (y)',
+    '  2. No, and tell Codex what to do differently (esc)',
+    '',
+    ...keys
+  ]
+
+  it.each([
+    ['a command, a file or a permission', '  Press enter to confirm or esc to cancel'],
+    ['a tool approval or a form', '  enter to submit | esc to cancel'],
+    ['a form that F6 declines', '  enter to submit | f6 to decline | esc to cancel'],
+    ['a question', '  tab to add notes | enter to submit answer | esc to interrupt']
+  ])('sees the box of %s, and no longer once the composer is back under it', (_what, keys) => {
+    expect(codexShowsAnAsk(box(keys))).toBe(true)
+    expect(codexShowsAnAsk([...box(keys), '', ...COMPOSER])).toBe(false)
+  })
+
+  it('takes neither a menu, nor the composer, nor a screen it cannot read for one', () => {
+    expect(codexShowsAnAsk(['› 1. GPT-6.1-Sol (current)', '  enter select · esc back'])).toBe(false)
+    expect(codexShowsAnAsk(COMPOSER)).toBe(false)
+    expect(codexShowsAnAsk([])).toBe(false)
   })
 })
 

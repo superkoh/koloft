@@ -1,4 +1,6 @@
+import type { ChildProcess } from 'child_process'
 import type { BytesResult } from '../remote/ssh'
+import type { StandingInstructions } from '../standingInstructions'
 
 export interface RunOnMachineOptions {
   timeoutMs?: number
@@ -20,6 +22,7 @@ export interface TabContent {
   env?: Record<string, string>
   portOffset?: number
   ownerWords?: string
+  standing?: StandingInstructions
   loginPath?: string
   program: TabProgram
 }
@@ -45,9 +48,10 @@ export interface Machine {
   ready(): Promise<void>
   run(cmd: string, opts?: RunOnMachineOptions): Promise<BytesResult>
   sh(script: string, args: string[], opts?: RunOnMachineOptions): Promise<BytesResult>
-  runScript(script: string, args: string[]): Promise<string | null>
+  runScript(script: string, args: string[], timeoutMs?: number): Promise<string | null>
   reachOrThrow(): Promise<void>
   sshArgs(background: boolean): string[]
+  noteRoomWhenItEnds(backgroundSsh: ChildProcess): void
   loginPath(): Promise<string>
   packageName(): string
   tabFiles(tabId: string): { dir: string; pushedLine(): string }

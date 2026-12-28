@@ -60,6 +60,18 @@ describe('usageModel', () => {
     expect(line.costUsd).toBe(4.5)
   })
 
+  // AGY§21
+  it("prices each row by the row's own day, so a Gemini Flash session used on both sides of 2027-01-01 shows the old price for the days before and the new one from then on", () => {
+    const onFlash = { backend: 'agy', model: 'gemini-3.8-flash' } as const
+    const rows = [row({ ...onFlash, day: '2026-12-31' }), row({ ...onFlash, day: '2027-01-01' })]
+    const drawn = chartDays(rows, '7d', new Date(2027, 0, 2, 10))
+    expect(drawn.filter((d) => d.costUsd).map((d) => [d.day, d.costUsd])).toEqual([
+      ['2026-12-31', 0.75],
+      ['2027-01-01', 1.5]
+    ])
+    expect(grouped(rows, 'session').map((l) => l.costUsd)).toEqual([2.25])
+  })
+
   it('marks a line whose every model has no price, and counts its tokens', () => {
     const lines = grouped(
       [row({ model: 'unknown-model', backend: 'agy', sessionId: 'm1' }), row({})],

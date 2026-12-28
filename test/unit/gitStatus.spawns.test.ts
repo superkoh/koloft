@@ -3,8 +3,19 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import { execFileSync } from 'child_process'
-import { gitFileDiff, gitFileDiffFull, gitNumstat, gitStatus } from '../../src/main/gitStatus'
-import { filterGitSpawns, parseGitSpawns, type GitSpawn } from '../e2e/helpers/gitSpawnLog'
+import {
+  gitDiff,
+  gitFileDiff,
+  gitFileDiffFull,
+  gitNumstat,
+  gitStatus
+} from '../../src/main/gitStatus'
+import {
+  filterGitSpawns,
+  isAggregateDiff,
+  parseGitSpawns,
+  type GitSpawn
+} from '../e2e/helpers/gitSpawnLog'
 import { gitOnPath, realGit, recordArgv, restorePath, seedRepo } from './helpers/gitShim'
 
 let tmp: string
@@ -168,6 +179,23 @@ describe('the toplevel cache', () => {
     expect(filterGitSpawns(spawns(), { argv: (a) => a.includes('--show-toplevel') })).toHaveLength(
       0
     )
+  })
+})
+
+describe('isAggregateDiff over the git calls the Workbench really makes', () => {
+  it('counts the one diff of the whole change set, and neither its status, its line counts nor one file’s diff', async () => {
+    const base = git('rev-parse', 'HEAD')
+    recordingGitOnPath()
+    resetLog()
+    await gitDiff(repo, base)
+    expect(filterGitSpawns(spawns(), { root: repo, argv: isAggregateDiff })).toHaveLength(1)
+
+    resetLog()
+    await gitStatus(repo, base)
+    await gitNumstat(repo, base)
+    await gitFileDiff(path.join(repo, 'tracked.txt'), base)
+    expect(filterGitSpawns(spawns(), { subcommand: 'diff' }).length).toBeGreaterThanOrEqual(3)
+    expect(filterGitSpawns(spawns(), { argv: isAggregateDiff })).toEqual([])
   })
 })
 

@@ -19,6 +19,10 @@ export function cannotHoldRefusal(cannotHold: string): string {
   return `the message cannot hold the text ${spelledApart(cannotHold)} (shown here with a space after its first character).`
 }
 
+export function codeBlock(lines: string[]): string {
+  return `\`\`\`\n${lines.join('\n')}\n\`\`\``
+}
+
 export function withoutBlankEdges(lines: string[]): string[] {
   const kept = [...lines]
   while (kept.length && !kept[kept.length - 1].trim()) kept.pop()

@@ -92,8 +92,8 @@
           to one of them (the welcome screen "One sign-in. Koloft does the rest."). It picks the
           agent you used last. If you never used one, it picks your default agent, or, when that one
           is not on this Mac, the first switched-on agent that is. A row of buttons, one for each
-          agent switched on in Settings ▸ Sessions, lets you pick another. The account is named
-          after the agent, like
+          agent switched on in Settings ▸ Sessions, lets you pick another; the one you pick becomes
+          your default agent for new sessions. The account is named after the agent, like
           <code>Codex</code>. An account that needs signing in again is signed in again, not added
           twice. Claude's Sign in installs Claude Code first when this Mac has none, then opens your
           browser. Sign in to Codex and Antigravity's Sign in with Google install the tool first
@@ -131,11 +131,26 @@
           Code or Antigravity session Koloft starts on one of your accounts runs without asking for
           permission, here or on a machine. So does a new Codex session. It starts with
           <code class="nowrap">-a never -s danger-full-access</code>: it never asks for permission
-          (Codex's own trust question for a folder it has not seen still comes first), and it runs
-          outside Codex's sandbox (the box Codex runs commands in), so it may write anywhere and use
-          the network. With the switch off, a Codex session follows Codex's own approval settings. A
-          Codex session you resume keeps what it started with. A permission setting given to one
-          launch (a scheduled job's, say) still wins.
+          (Codex can still first ask whether you trust the folder, for example when the project has
+          a <code>.codex</code> folder that Codex does not use yet), and it runs outside Codex's
+          sandbox (the box Codex runs commands in), so it may write anywhere and use the network.
+        </p>
+        <p>
+          In a folder you added to the sidebar, on your Mac or on another machine, a Codex session
+          usually starts without asking whether you trust the folder: adding it was your yes. Koloft
+          does not pass on that yes for a folder your Codex settings call <code>untrusted</code>, or
+          for a project whose own <a href="#codex-project">Codex settings</a> still wait for your
+          answer.
+        </p>
+        <p>
+          With the switch off, a new Codex session follows your own Codex settings
+          (<code>~/.codex/config.toml</code>). What a project's Codex settings may change is
+          <a href="#codex-project">below</a>. For a remote folder, see
+          <a href="../remote/#codex-permissions">the remote page</a>. A Codex session you resume
+          usually keeps what it started with. Your <a href="#butler">butler</a> on Codex does not:
+          after you change the switch, it starts a new conversation the next time it opens, and a
+          message says why. A permission setting given to one launch (a scheduled job's, say) still
+          wins.
         </p>
 
         <h2>Claude</h2>
@@ -204,17 +219,21 @@
             Claude account can be read, Koloft picks the next one in order
           </li>
           <li>
-            a session that starts again (you click its row, restart it, or quit and reopen Koloft)
-            stays on the account it ran on, whatever the agent. It moves to another account only
-            when one of that account's limits (5 hours, 7 days) is past 95%, or that account is
-            being told to wait (rate-limited). A Claude API key or custom endpoint is not kept this
-            way.
+            a session that starts again (you click its row, restart it, or open Koloft again after
+            it was stopped) stays on the account it ran on, whatever the agent. It moves to another
+            account only when one of that account's limits (5 hours, 7 days) is past 95%, or that
+            account is being told to wait (rate-limited). A Claude API key or custom endpoint is not
+            kept this way.
           </li>
         </ul>
 
         <h3>Good to know</h3>
         <ul class="dash">
-          <li>tokens and keys are kept in the macOS Keychain</li>
+          <li>
+            tokens and keys are locked (encrypted) by Koloft and kept in its own folder on your Mac;
+            the key that unlocks them is kept in the macOS Keychain. Ones an older Koloft kept in
+            the Keychain itself move over on their own when Koloft starts, and you stay signed in
+          </li>
           <li>
             the little bars at the bottom of the sidebar show how much room your Claude, Codex and
             Antigravity (signed in with Google) accounts have left. Hover them for the
@@ -256,7 +275,8 @@
           Mac has no <code>codex</code> yet, the dialog says so and the same tab runs its official
           installer first, then signs in. Or <code>Paste API key</code>: Koloft hands an OpenAI API
           key to <code>codex login --with-api-key</code>, which keeps it in the new account's own
-          folder. New Codex sessions pick a sign-in the way Claude sessions do with "Prefer accounts
+          folder. Delete the account, and Koloft deletes that key too; the account's past sessions
+          stay. New Codex sessions pick a sign-in the way Claude sessions do with "Prefer accounts
           with fable allowance" off (see <a href="#how-it-picks">how it picks</a>): the one that has
           used the least of its week wins, and one at its limit or past 90% of its 5 hours is passed
           over. If every sign-in with a reading is passed over, one with no reading yet (one just
@@ -274,6 +294,44 @@
           reset and reads the account's limits again.
         </p>
 
+        <h3 id="codex-project">A project with Codex settings of its own</h3>
+        <p>
+          A project can bring Codex settings in a <code>.codex</code> folder. Some of them let Codex
+          do more, such as rules for commands that run without asking, programs it starts, more
+          folders it may write in, or fewer limits than your own settings. With
+          <code>Skip permission prompts</code> off,
+          <mark class="hl">those count only after you say yes</mark>. This is for Codex alone, on
+          your Mac and in a remote folder.
+        </p>
+        <ul class="dash">
+          <li>
+            Codex starts at once without them, and a box over its tab asks
+            <code>Use this project's Codex settings?</code> It lists each one, with two buttons:
+            <code>Start without them</code> and <code>Use them</code>. While you are away, the
+            question can come to <a href="../discord/#yes-no-cards">Discord</a> too
+          </li>
+          <li>
+            Until you say yes, Codex also leaves out the project's model, since it takes a
+            <code>.codex</code> folder whole or not at all. Koloft still hands it the project's
+            <code>AGENTS.md</code>
+          </li>
+          <li>
+            Say yes, and the session usually starts again at once, in the same conversation, with
+            them. When it cannot (Codex is busy, say), they count from the session's next start
+          </li>
+          <li>
+            Say no (or press <kbd>Esc</kbd>), and Codex goes on without them. In a folder Codex does
+            not trust yet, the session can start again once, to go by your own settings
+          </li>
+          <li>
+            You are asked once per project. When the project later brings a new setting of this
+            kind, or changes one, Koloft asks about that
+          </li>
+          <li>
+            To change your answer, right-click the folder ▸ <code>Project's settings…</code>. It is
+            there once you have answered
+          </li>
+        </ul>
         <h2>Antigravity</h2>
         <p>
           Antigravity CLI (<code>agy</code>; CLI means command-line tool) is Google's agent, the one
@@ -281,14 +339,15 @@
           <code>Sign in with Google</code> runs <code>agy</code> in a terminal tab: you sign in,
           pick a colour scheme, answer Google's Terms screen and type <code>/exit</code>. Each
           account keeps its sign-in in its own folder, never in the login Keychain; your Antigravity
-          conversations, rules, plugins and MCP servers (boxes of tools an agent can call) are
-          shared by every account. Every Antigravity tab, on your Mac or on another machine, also
-          sees the skills you keep in that machine's <code>~/.gemini/config/skills</code>. Or
-          <code>Paste Gemini API key</code>: the key goes into your Keychain and is handed to
-          <code>agy</code> when a session starts. Saving it opens <code>agy</code> in a terminal tab
-          once: pick a colour scheme, answer Google's Terms screen, type <code>/exit</code>, and the
-          account is ready. An account signed in with Google shows how much of its
-          <code>5h</code> and <code>7d</code> allowance is used, in Settings and in the
+          conversations, rules, plugins, the colour themes you made and MCP servers (boxes of tools
+          an agent can call) are shared by every account. Every Antigravity tab, on your Mac or on
+          another machine, also sees the skills you keep in that machine's
+          <code>~/.gemini/config/skills</code>. Or <code>Paste Gemini API key</code>: Koloft locks
+          the key away like your other tokens and hands it to <code>agy</code> when a session
+          starts. Saving it opens <code>agy</code> in a terminal tab once: pick a colour scheme,
+          answer Google's Terms screen, type <code>/exit</code>, and the account is ready. An
+          account signed in with Google shows how much of its <code>5h</code> and
+          <code>7d</code> allowance is used, in Settings and in the
           <code>Account usage</code> panel. New Antigravity sessions pick their account the way
           Codex sessions do, with one difference: Google counts Gemini models apart from Claude and
           GPT models, so Koloft looks only at the part the session's model uses (a session with no
@@ -335,7 +394,7 @@
                 height="1078"
               />
               <img
-                src="../img/w-settings-usage3.webp"
+                src="../img/w-settings-usage4.webp"
                 width="1322"
                 height="808"
                 loading="lazy"
@@ -361,26 +420,27 @@
           <li>
             It counts Claude Code, Codex and Antigravity sessions, on this Mac and in your
             <a href="../remote/">remote folders</a>, from the files each agent already keeps, so
-            days from before you updated Koloft count too. A Claude Code session counts only in a
-            folder that is in Koloft's sidebar.
+            days from before you updated Koloft count too.
           </li>
           <li>
             A model Koloft has no price for shows its tokens and
             <code>no price</code>.
           </li>
           <li>
-            A Codex or Antigravity session in a folder that is not in the sidebar still counts,
-            under its project's name when Koloft knows where it ran, and under
-            <code>Other</code> when it does not.
+            A session in a folder of this Mac that is not in the sidebar still counts. It goes under
+            <code>Other</code>, or, for Codex and Antigravity, under its project's name when Koloft
+            knows where it ran.
           </li>
+          <li>On another machine, Claude Code counts only in the folders you added.</li>
         </ul>
 
         <h2 id="assist">Assist and your butler</h2>
         <p>
           <mark class="hl">Assist</mark> is Koloft's own AI. It does small jobs for Koloft, and it
           is always on. Your butler, the AI you talk to, runs on it too. It runs on your accounts.
-          Each Assist job costs a little of the plan or API balance of the account it runs on: about
-          a cent or less. There is nothing to set up for the small jobs.
+          Each small job costs a little of the plan or API balance of the account it runs on: about
+          a cent or less for most. Putting GitHub things in order can cost more: on Claude and Codex
+          it uses a bigger model. There is nothing to set up for the small jobs.
         </p>
         <p>The small jobs:</p>
         <ul class="dash">
@@ -400,13 +460,18 @@
             <code>Route what you type in ⌘P</code>: which folder, session or feature your words are
             for (see <a href="../sessions/#find">find any session</a>)
           </li>
+          <li>
+            Put the GitHub issues and pull requests that wait for you in order, only once you turn a
+            GitHub account on in Settings ▸ Inbox (see
+            <a href="../sessions/#github-cards">the Inbox</a>)
+          </li>
         </ul>
         <p>
           Settings ▸ Assist has one row: your butler, with its pick (<code>Default</code> until you
           pick something). Click it to open Settings ▸ Plugins ▸ Butler (see
           <a href="#butler">your butler</a>).
         </p>
-        <p>Each small job runs on a small, quick model, the same every time:</p>
+        <p>Each small job always runs on the same model:</p>
         <div class="typed-table stacked">
           <table>
             <thead>
@@ -414,6 +479,7 @@
                 <th>agent</th>
                 <th>most jobs</th>
                 <th>⌘P</th>
+                <th>Inbox order</th>
               </tr>
             </thead>
             <tbody>
@@ -421,14 +487,17 @@
                 <td>Claude</td>
                 <td>Haiku</td>
                 <td>Sonnet, Low</td>
+                <td>Opus, Low</td>
               </tr>
               <tr>
                 <td>Codex</td>
                 <td>Luna, Low</td>
                 <td>Sol, Low</td>
+                <td>Sol, Medium</td>
               </tr>
               <tr>
                 <td>Antigravity</td>
+                <td>Hydrogen, Low</td>
                 <td>Hydrogen, Low</td>
                 <td>Hydrogen, Low</td>
               </tr>
@@ -452,20 +521,25 @@
           </li>
           <li>
             each agent gets about 15 seconds to answer. If it fails or is too slow, the job tries
-            the next one. After 30 seconds in all, the job stops trying
+            the next one. After 30 seconds in all, the job stops trying. Putting GitHub things in
+            order may take longer: about a minute for each agent
           </li>
-          <li>you never see a note about it</li>
+          <li>
+            you see no note about it, with one exception: while new GitHub things have no place in
+            the order yet, the Inbox says so, like <code>3 new things not ranked yet</code>
+          </li>
           <li>
             when no answer comes, the job goes on its own way: the session is named after the first
             line of its task; the handover note stays in English; the card lists every doc the agent
             wrote; and in
-            <kbd>⌘P</kbd> your words go to a helper of your butler
+            <kbd>⌘P</kbd> your words go to a helper of your butler. New GitHub things stay out of
+            the Inbox until an answer comes
           </li>
           <li>
             when none of your accounts can run Assist (each is turned off or not working, or its
             agent is off in Settings ▸ Sessions), the <kbd>⌘P</kbd> button still reads
             <code>Ask AI</code>, but ⏎ opens the folder picker with your words kept (unless you
-            named a folder with @)
+            named a folder with @), and no new GitHub cards come into the Inbox
           </li>
         </ul>
 
@@ -604,7 +678,9 @@
           <li>
             use GitHub with <code>koloft gh</code>, naming the repository each time (see
             <a href="../agents/#gh">what <code>koloft gh</code> refuses</a>); a plain
-            <code>gh</code> in its own folder works as <code>koloft gh</code>
+            <code>gh</code> in its own folder works as <code>koloft gh</code>. It runs as the
+            account picked for the folder that holds that repository, or else as your default one.
+            Tell your butler to use another of your accounts, and it can name that one
           </li>
           <li>
             send you files and pictures of pages on <a href="../discord/">Discord</a> (not
@@ -646,10 +722,16 @@
           you add accounts for GitHub, GitHub Enterprise, GitLab, Bitbucket, Azure DevOps, Gitea /
           Forgejo / Codeberg, or any other git server, and
           <mark class="hl">pick one per repository</mark>. The <code>Open Connectors</code> button
-          in Settings ▸ Accounts takes you there. Every Claude Code and Codex session in a folder
-          with a pick pushes and fetches as that account; on GitHub and GitHub Enterprise,
-          <code>gh</code> (GitHub's command-line tool) runs as it too. Koloft never touches your own
-          git and gh setup: a folder with no pick, and every session in it, keeps using it.
+          in Settings ▸ Accounts takes you there. Every session in a folder with a pick pushes and
+          fetches as that account; on GitHub and GitHub Enterprise, <code>gh</code> (GitHub's
+          command-line tool) runs as it too. With such a pick, <code>gh</code> does not fall back on
+          your computer's own sign-in for another GitHub server: a command for that other server
+          fails, with words like <code>Bad credentials (HTTP 401)</code>. Koloft never touches your
+          own git and gh setup: a folder with no pick, and every session in it, keeps using it. The
+          one exception is <a href="../agents/#gh"><code>koloft gh</code></a
+          >, the command Koloft gives your sessions for GitHub: it needs a pick. A GitHub account
+          can also bring the issues and pull requests that wait for you into your
+          <a href="../sessions/#github-cards">Inbox</a>.
         </p>
         <h3>Adding one</h3>
         <p>Click Add account and pick the host:</p>
@@ -674,13 +756,21 @@
           <li>Other server: its address, your username there and a token, kept without checking</li>
         </ul>
         <p>
-          An account for this Mac is kept on this Mac only, in the Keychain like your other tokens.
-          An account for another machine stays on that machine (see
-          <a href="#machine-accounts">On another machine</a>). Its row says how many folders use it;
-          their names show when you click Remove. <code>Make default</code> makes it the first
-          choice when a folder on that host picks one; <code>Remove</code> takes it off this Mac,
-          and its folders go back to your own setup. When the server turns its token down, the row
-          says <code>NEEDS SIGN-IN AGAIN</code>.
+          An account for this Mac is kept on this Mac only. A token you paste, or one from GitHub's
+          one-time code, is locked like your other tokens; an account you signed in to in your
+          browser is kept in the macOS Keychain. An account for another machine stays on that
+          machine (see
+          <a href="#machine-accounts">On another machine</a>).
+        </p>
+        <p>
+          An account's row says how many folders use it; their names show when you click Remove.
+          <code>Make default</code> makes it the first choice when a folder on that host picks one;
+          <code>Remove</code> takes it off this Mac, and its folders go back to your own setup. When
+          the server turns its token down, the row says <code>NEEDS SIGN-IN AGAIN</code> and has a
+          <code>Sign in again</code> button. A card such as
+          <code>GitHub account expired: bob</code> also comes into your
+          <a href="../sessions/#inbox">Inbox</a>. If you sign in again as someone else, Koloft says
+          so and changes nothing.
         </p>
         <h3>Picking one per folder</h3>
         <p>
@@ -704,6 +794,12 @@
             <code>The repository address names bob — use bob?</code> with a Use bob button, or
             <code>This repository was used with alice, who is not in Koloft yet. Add alice?</code>
             with an Add alice button. Click Not now and it does not ask again
+          </li>
+          <li>
+            when you pick a GitHub account and Koloft sees that the repository's organization blocks
+            it, the panel names the organization and says what to do. Either the organization has
+            not approved GitHub CLI (<code>gh</code>, GitHub's command-line tool), or it asks for
+            its single sign-on (its own sign-in page)
           </li>
           <li>
             <code>gh auth login</code> in a session in a picked GitHub folder says to manage the
@@ -766,9 +862,15 @@
             >
           </li>
           <li>
-            Koloft does not check on a machine whether an account can push to the folder's
-            repository, so it picks or suggests one from the folder's address and git setup alone,
-            and never warns that an organization blocks the push
+            Koloft asks the git server from the machine itself whether an account can push and
+            whether its sign-in still works. That needs <code>curl</code> or GNU
+            <code>wget</code> there. When it cannot ask, it picks or suggests an account from the
+            folder's address and git setup alone
+          </li>
+          <li>
+            when an account there must be signed in again, its Inbox card names the machine, like
+            <code>GitHub account expired: bob on dev@build-box</code>. The card comes only while a
+            folder on that machine is in the list
           </li>
           <li>
             if Koloft cannot reach the machine when you click <code>Remove</code>, the account stays

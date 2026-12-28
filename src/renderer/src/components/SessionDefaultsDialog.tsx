@@ -35,7 +35,7 @@ const PROJECT_FILE_MAY_WIN = `Where the project's own ${inWords(INSTRUCTION_FILE
 
 // CC§23 CODEX§17 AGY§12 AGY§17
 const whenItCounts = (butler: string): string =>
-  `Every session started from now on in this workspace, or in another copy of the same repository, follows this. A resumed conversation keeps the text it started with until it next compacts. ${butler} does not get it.`
+  `Every session started from now on in this workspace, or in another copy of the same repository, follows this. A session opened again follows it from its next turn. ${butler} does not get it.`
 
 const modelHint = (backend: BackendId, koloft: OwnPick | undefined): string =>
   koloft?.model

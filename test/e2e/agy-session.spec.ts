@@ -2,6 +2,10 @@ import fs from 'fs'
 import path from 'path'
 import { execFileSync, spawn, type ChildProcess } from 'child_process'
 import { ONLY_WAITING_CHECKED_EVERY_MS } from '../../src/plugins/sessions/main/onlyWaiting'
+import {
+  ONLY_IN_THE_TERMINAL,
+  STARTED_IN_THE_TERMINAL
+} from '../../src/plugins/sessions/main/sessionAsks'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import {
   test,
@@ -11,7 +15,9 @@ import {
   ownerWatchesTheWindow,
   quitAndClose
 } from './helpers/app'
-import { koloftInSession } from './helpers/remoteTab'
+import { answerAsItsScreenSays, howTheButlerAnswers, howToAnswer } from './helpers/answerByCode'
+import { koloftInSession, koloftRunIn, typeIn } from './helpers/remoteTab'
+import { asksOpenAtOnceAreEachNamedAndAnswered, rowNamesTheAsk } from './helpers/agyAsksAtOnce'
 import {
   E2E_AGY_ACCOUNT,
   UNPACKAGED_BUILD_AGY_SVC,
@@ -68,8 +74,15 @@ import {
   wsGroup,
   wsRows
 } from './helpers/p1'
+import {
+  aClaudeTabToSendFrom,
+  aMessageWaitsForATurnOnlyEscEnds,
+  messagesRunAtOnceAfterAnEscAndTheStoppedTurnNeverAgain,
+  noneOfItRan,
+  type AgyTabWithASender
+} from './helpers/agyUnread'
 import { startFakeDiscord, type FakeDiscord } from './helpers/fakeDiscord'
-import { showCategory, WORKBENCH, workbenchIcon, workbenchPanel } from './helpers/workbench'
+import { WORKBENCH, workbenchIcon, workbenchPanel } from './helpers/workbench'
 
 test.setTimeout(120_000)
 
@@ -89,8 +102,9 @@ const A_TURN_LONG_ENOUGH_TO_SEE_THE_MARK_GO_MS = '10000'
 const THE_FORM_DRAWS_ITS_TRUST_ANSWER_MS = 500
 const OUTSIDE_FILE_WORD = 'zebra-quilt-41'
 const COMMAND_OUTLASTING_ITS_TURN = 'sleep 6'
+const A_CLICK_OF_THE_LEFT_BUTTON = '\x1b[<0;5;21M\x1b[<0;5;21m'
 const A_LATE_ROW_UPDATE_HAS_LANDED_MS = 2000
-const ASKS_NAMED_ALIKE_SINCE = '1.5.24'
+const OPENS_SEVERAL_ASKS_AT_ONCE = '1.6.4'
 const ONLY_ANTIGRAVITY_ON = {
   sessionMethods: { defaultBackend: 'agy', enabled: { claude: false, codex: false, agy: true } }
 }
@@ -162,6 +176,15 @@ async function boundAgy(page: Page): Promise<{ tabId: string; id: string }> {
   return found!
 }
 
+async function anAgyTabBesideAClaudeOne(page: Page, env: E2EEnv): Promise<AgyTabWithASender> {
+  const senderTab = await aClaudeTabToSendFrom(page)
+  await startAgy(page, env)
+  await runIn(page, centerTerm(page), 'first turn')
+  const { tabId, id } = await agyConversationOnceFirstTurnEnded(page)
+  await expect(agyRows(page)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+  return { page, env, home: env.home, agyTab: tabId, agyId: id, senderTab }
+}
+
 function lockHolders(lock: string): string {
   try {
     return execFileSync('lsof', ['-t', lock]).toString().trim()
@@ -200,7 +223,13 @@ async function showChanges(page: Page): Promise<void> {
     await workbenchIcon(page).click()
     await expect(panel).toBeVisible({ timeout: 20_000 })
   }
-  await showCategory(page, 'changes')
+  const pinned = page.locator(WORKBENCH.tabFiles)
+  if (!(await pinned.getAttribute('class'))?.split(/\s+/).includes('on')) await pinned.click()
+  const changes = page
+    .locator(`${WORKBENCH.kindBar} .seg[aria-label="Files view"] button`)
+    .filter({ hasText: 'Changes' })
+  await expect(changes).toBeVisible({ timeout: 20_000 })
+  if ((await changes.getAttribute('aria-pressed')) !== 'true') await changes.click()
 }
 
 function shownPaths(page: Page): Promise<string[]> {
@@ -446,7 +475,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await expect(agyRows(page).locator('.ws-tab-act')).toHaveText('Wants to edit: agy-notes.txt')
       expect(fs.existsSync(target)).toBe(false)
 
-      fake.say(OWNER, `/koloft session answer ${id} yes`)
+      fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, id)} yes`)
       await expect
         .poll(() => (fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : ''), {
           timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
@@ -519,7 +548,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
         )
         await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
         await expect(row.locator('.ws-tab-act')).toHaveText('Wants to read: agy-outside.txt')
-        expect(await koloftInSession(page, helperTab, `session answer ${id} ${verdict}`)).toBe('0')
+        expect(await answerAsItsScreenSays(page, helperTab, id, verdict)).toBe('0')
         await expect
           .poll(answers)
           .toContainEqual(expect.objectContaining({ permission: { allow } }))
@@ -539,11 +568,66 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     }
   })
 
-  // AGY§14 AGY§26
-  test('on agy 1.5.24, whose asks to create and to edit a file send the same status message, answering no with koloft session answer while agy’s local API refuses the answer still says no by keys: a file outside the workspace is not made though that ask’s second choice is “always allow”, an edit leaves the file as it was, and a command does not run', async ({
+  // AGY§14 AGY§43
+  test('a question the owner clicked into with the mouse in an Antigravity tab is left to them: koloft session answer says so and picks nothing, and their own key still answers it', async ({
     env
   }) => {
-    fs.writeFileSync(path.join(env.home, 'fake-agy-version'), ASKS_NAMED_ALIKE_SINCE)
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-b')
+      const helperTab = (await wsRows(page, 'ws-b').first().getAttribute('data-tab-id'))!
+
+      await startAgy(page, env)
+      await runIn(page, centerTerm(page), 'first turn')
+      const { tabId, id } = await agyConversationOnceFirstTurnEnded(page)
+      const type = (keys: string): Promise<void> =>
+        page.evaluate(([t, k]) => window.api.terminal.write(t, k), [tabId, keys])
+      await type('/ask Which colour?|Red|Green\r')
+      await expect(agyRows(page)).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+      await expect(agyRows(page).locator('.ws-tab-act')).toHaveText('Asks: Which colour?')
+
+      await type(A_CLICK_OF_THE_LEFT_BUTTON)
+      await answerAsItsScreenSays(page, helperTab, id, 'Red')
+      expect((await terminalText(page, helperTab)).replace(/\s+/g, '')).toContain(
+        STARTED_IN_THE_TERMINAL.replace(/\s+/g, '')
+      )
+      await type('2')
+      await expect.poll(() => terminalText(page, tabId)).toContain('Picked: Green')
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§10 AGY§16
+  test('several asks agy opens at once are answered one by one from another session: the row names the one in the box on the screen, whichever hook came last, and a yes runs that one alone; a yes with no code, with the code of one already answered, or with the code of one the owner answered in the terminal meanwhile, runs nothing, while the next stays named and the command the refusal shows answers it; words in place of a yes reach the model as a no; a subagent’s ask is named once the main agent asks nothing; and two commands that are the same each take their own yes', async ({
+    env
+  }) => {
+    fs.writeFileSync(path.join(env.home, 'fake-agy-version'), OPENS_SEVERAL_ASKS_AT_ONCE)
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await asksOpenAtOnceAreEachNamedAndAnswered(
+        await anAgyTabBesideAClaudeOne(page, env),
+        env.workspaces.a
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§14 AGY§16
+  test('while agy’s local API takes no answer, koloft session answer presses no key in its place: it says nothing was answered and to answer in the terminal, nothing runs and no file is touched, and each ask to write, edit, run or pick stays open and named until the owner answers it there', async ({
+    env
+  }) => {
     fs.writeFileSync(path.join(env.home, 'fake-agy-api-answers-fail'), '')
     installAgy(env)
     trustInAgy(env, env.workspaces.a)
@@ -566,32 +650,60 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const { tabId, id } = await agyConversationOnceFirstTurnEnded(page)
       const row = agyRows(page)
       await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
-      const refused = (): unknown[] =>
-        apiCalls(env)
-          .filter((c) => c.method === 'HandleCascadeUserInteraction')
-          .map((c) => (c.body as { interaction?: unknown }).interaction)
-
-      const asks = [
-        '/write ../agy-outside-new.txt',
-        '/edit agy-edit-me.txt',
-        '/bash touch agy-ran.txt'
-      ]
-      for (const [i, line] of asks.entries()) {
-        await page.evaluate(([t, l]) => window.api.terminal.write(t, `${l}\r`), [tabId, line])
-        await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
-        expect(await koloftInSession(page, helperTab, `session answer ${id} no`)).toBe('0')
-        await expect.poll(() => refused().length).toBe(i + 1)
-        await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      const nothingDone = (): void => {
+        expect(fs.existsSync(outside)).toBe(false)
+        expect(fs.readFileSync(edited, 'utf8')).toBe('kept as it was\n')
+        expect(fs.existsSync(ran)).toBe(false)
       }
-      expect(refused()).toEqual(
-        asks.map(() => expect.objectContaining({ permission: { allow: false } }))
-      )
-      expect(fs.existsSync(outside)).toBe(false)
-      expect(fs.readFileSync(edited, 'utf8')).toBe('kept as it was\n')
-      expect(fs.existsSync(ran)).toBe(false)
-      const screen = await terminalText(page, tabId)
-      expect(screen.split('Interrupted').length - 1).toBe(asks.length)
-      expect(screen).not.toContain('Denied:')
+
+      for (const { line, named, reply, ownersKey, ends } of [
+        {
+          line: '/write ../agy-outside-new.txt',
+          named: 'Wants to edit: agy-outside-new.txt',
+          reply: 'yes',
+          ownersKey: '3',
+          ends: 'User declined the tool call'
+        },
+        {
+          line: '/edit agy-edit-me.txt',
+          named: 'Wants to edit: agy-edit-me.txt',
+          reply: 'yes',
+          ownersKey: '2',
+          ends: 'User declined the tool call'
+        },
+        {
+          line: '/bash touch agy-ran.txt',
+          named: 'Wants to run: touch agy-ran.txt',
+          reply: 'yes',
+          ownersKey: '4',
+          ends: 'User declined the tool call'
+        },
+        {
+          line: '/ask Which colour?|Red|Green',
+          named: 'Asks: Which colour?',
+          reply: 'Red',
+          ownersKey: '2',
+          ends: 'Picked: Green'
+        }
+      ]) {
+        const tab = { page, agyTab: tabId, agyId: id, senderTab: helperTab }
+        const before = (await terminalText(page, tabId)).length
+        const since = async (): Promise<string> => (await terminalText(page, tabId)).slice(before)
+        await typeIn(page, tabId, `${line}\r`)
+        await rowNamesTheAsk(tab, named)
+        const how = await howToAnswer(page, helperTab, id)
+        const { exit, said } = await koloftRunIn(page, helperTab, `${how} ${reply}`)
+        expect(exit).toBe('1')
+        expect(said).toContain(ONLY_IN_THE_TERMINAL.replace(/\s+/g, ''))
+        await page.waitForTimeout(A_LATE_ROW_UPDATE_HAS_LANDED_MS)
+        await rowNamesTheAsk(tab, named)
+        nothingDone()
+        expect(await since()).not.toMatch(/Interrupted|Picked|Denied|Wrote|Edited|Ran:/)
+        await typeIn(page, tabId, ownersKey)
+        await expect.poll(since).toContain(ends)
+        await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+        nothingDone()
+      }
     } finally {
       await quitAndClose(app)
     }
@@ -637,6 +749,65 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await quitAndClose(app)
     }
   })
+
+  // AGY§16
+  test('when the owner stops an Antigravity turn with Esc, while it works or waits for an approval, the messages another session sent it meanwhile run at once with nobody typing: each once, in order, those waiting together in one turn with one reply; stopped again, that turn makes way for the message that came during it, and with none left nothing runs, the stopped turn least of all', async ({
+    env
+  }) => {
+    installAgy(env)
+    trustInAgy(env, env.workspaces.a)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await messagesRunAtOnceAfterAnEscAndTheStoppedTurnNeverAgain(
+        await anAgyTabBesideAClaudeOne(page, env)
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§16
+  for (const { ended, end } of [
+    {
+      ended: 'closed with ⌘W',
+      end: async (app: ElectronApplication, { page }: AgyTabWithASender) => {
+        await sendShortcut(app, 'shortcut:close-tab')
+        await page
+          .locator('.lifecycle-modal')
+          .getByRole('button', { name: 'Close', exact: true })
+          .click()
+      }
+    },
+    {
+      ended: 'stopped with koloft session stop',
+      end: async (_app: ElectronApplication, { page, senderTab, agyId }: AgyTabWithASender) =>
+        expect(await koloftInSession(page, senderTab, `session stop ${agyId}`)).toBe('0')
+    }
+  ])
+    test(`an Antigravity tab ${ended} in the middle of a turn, with a message waiting for that turn, starts nothing on its way out`, async ({
+      env
+    }) => {
+      installAgy(env)
+      trustInAgy(env, env.workspaces.a)
+      seedSettings(env, { hintsOff: true })
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const tab = await anAgyTabBesideAClaudeOne(page, env)
+        const [{ pid }] = sessionCalls(env)
+        await aMessageWaitsForATurnOnlyEscEnds(tab)
+        await end(app, tab)
+        await expect.poll(() => processAlive(pid), { timeout: 30_000 }).toBe(false)
+        await expect(agyRows(page)).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+        noneOfItRan(tab)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
 
   // AGY§16
   test('a session that agy starts with koloft session new naming a model no account has starts nothing, and the refusal says to tell the owner, not to pick another; one started with --name and no model keeps that name as its row title, and Koloft renames the conversation in agy to it through agy’s local API; it reports back with koloft session send: the message reaches agy through its local API, marked with who sent it, and agy answers it', async ({
@@ -1491,7 +1662,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     }
   })
 
-  test('deleting an Antigravity API key account takes its key out of the Keychain: a delete the Keychain refuses keeps the row with a line saying so, Delete again removes both, and a Google sign-in under the same name then opens agy with no Gemini key and no API key route', async ({
+  test('deleting an Antigravity API key account takes its key out of the Keychain: the question says the API key goes and the sign-in folder stays, a delete the Keychain refuses keeps the row with a line saying so, Delete again removes both, and a Google sign-in under the same name then opens agy with no Gemini key and no API key route', async ({
     env
   }) => {
     installAgy(env)
@@ -1518,9 +1689,12 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       fs.chmodSync(env.keychainFile, 0o400)
       try {
         await row.locator('.acct-x').click()
+        await expect(row.locator('.acct-confirm')).toContainText(
+          /Delete e2e-agy and its API key\?.*sign-in folder stays on disk/
+        )
         await row.locator('.acct-confirm button', { hasText: 'Delete' }).click()
         await expect(row.locator('.acct-confirm .acct-login-state.bad')).toContainText(
-          'Koloft could not remove its Keychain credential, so the account is kept.'
+          'Koloft could not remove its credential from this Mac, so the account is kept.'
         )
       } finally {
         fs.chmodSync(env.keychainFile, 0o600)

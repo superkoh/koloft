@@ -1,6 +1,7 @@
 import { answered, refused, type AgentReply, type Parsed } from '@core/command'
+import { releaseLock, takeLock } from '@core/instanceLock'
 import type { MadeLater, SessionStarted } from '@core/moment'
-import type { BuildLater, PluginStart } from '@core/pluginStart'
+import type { BuildLater, PluginStart, StopOnQuit } from '@core/pluginStart'
 import type { PlacedRow, Recipient, SlashCommands } from '@plugins/sessions/api'
 import { DISCORD_OFF } from '../shared/types'
 import { AwayRooms, LOOKED_AGAIN_AFTER_MS, quoteOf, type AwayRoomsDeps } from './awayRooms'
@@ -11,7 +12,6 @@ import { accentOf, inboxHighCard, type InboxHighCardAlert } from './cards'
 import { pushStatus, registerChannels, type ChannelDeps } from './channels'
 import { copyEachOpenedFile } from './copyOnOpen'
 import { registerDiscordCommand } from './discordVerb'
-import { releaseLock, takeLock } from './instanceLock'
 import {
   INSTRUCTIONS_ID_PREFIX,
   InstructionCards,
@@ -71,6 +71,7 @@ export interface DiscordStartDeps {
   syncAnswerable(): void
   rowsChanged(): void
   tabIds(): string[]
+  sessionsThatRanOnAreBack: Promise<void>
   askAHelper: (prompt: string, ownerWords: string) => ReturnType<ChannelDeps['setUpWithButler']>
   pages(tabId: string): GuestPage[]
   relayAttached(tabId: string): boolean
@@ -128,6 +129,13 @@ export const start: PluginStart<
       Omit<RelayDeps, 'destinationOf' | 'channels' | 'lobbyLink'>,
       DiscordRelay
     >
+    discordBinding: MadeLater<DiscordBinding>
+    discordRelay: MadeLater<DiscordRelay>
+    discordRooms: MadeLater<Rooms>
+    awayRooms: MadeLater<AwayRooms>
+    instructionCards: MadeLater<InstructionCards>
+    writeCards: MadeLater<WriteCards>
+    stopDiscordLink: StopOnQuit
     discordOn: typeof discordOn
     startDiscord(): Promise<void>
     followDiscordSwitch(): void
@@ -196,7 +204,7 @@ export const start: PluginStart<
     d.rowsChanged()
     d.syncAnswerable()
     if (discordRunning) {
-      void discordEnding.then(() => {
+      void Promise.all([discordEnding, d.sessionsThatRanOnAreBack]).then(() => {
         if (discordRunning) void link.connect()
       })
       return
@@ -427,11 +435,12 @@ export const start: PluginStart<
   registerDiscordCommand(commands, {
     channelOf: (tabId) => binding?.channelOfTab(tabId),
     quiet: (tabId) => !!relay && !relay.reaches(tabId),
-    send: async (channelId, files, text) => {
+    send: async (channelId, files, text, tabId) => {
       if (!relay) throw new Error(d.stillStarting)
-      await relay.send(channelId, files, text)
+      await relay.send(tabId, channelId, files, text)
     },
     shoot: shootPage,
+    cardsWaitFor: (tabId, channelId, sent) => relay?.cardsWaitFor(tabId, channelId, sent),
     status: () => setupStatusText(discordLink?.status() ?? DISCORD_OFF, binding?.settings() ?? {}),
     tokenFromPage: (tabId) =>
       saveTokenFromPage(d.pages(tabId), d.relayAttached(tabId), saveDiscordToken),
@@ -587,6 +596,13 @@ export const start: PluginStart<
           return lobby && roomLink(lobby.channelId)
         }
       })),
+    discordBinding: () => binding,
+    discordRelay: relayBuilt,
+    discordRooms: roomsBuilt,
+    awayRooms: () => awayRooms,
+    instructionCards: () => instructionCards,
+    writeCards: () => writeCards,
+    stopDiscordLink: () => discordLink?.stop(),
     discordOn,
     startDiscord,
     followDiscordSwitch,

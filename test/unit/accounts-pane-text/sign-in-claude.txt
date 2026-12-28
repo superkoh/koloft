@@ -20,7 +20,7 @@
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Sign in</button>
 </div>
-<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, the token goes straight into your Keychain and the account joins the pool: no copy-paste, and you never leave this panel.</span>
+<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, Koloft locks the token and keeps it on this Mac, and the account joins the pool: no copy-paste, and you never leave this panel.</span>
 </div>
 
 === starting, then refused: invalid-name ===
@@ -30,7 +30,7 @@
 <div class="acct-add-actions">
 <button class="mini">Cancel sign-in</button>
 </div>
-<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, the token goes straight into your Keychain and the account joins the pool: no copy-paste, and you never leave this panel.</span>
+<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, Koloft locks the token and keeps it on this Mac, and the account joins the pool: no copy-paste, and you never leave this panel.</span>
 </div>
 sign-in asked: oauth "fresh"
 
@@ -43,7 +43,7 @@ sign-in asked: oauth "fresh"
 <button class="mini">Cancel</button>
 <button class="mini">Sign in</button>
 </div>
-<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, the token goes straight into your Keychain and the account joins the pool: no copy-paste, and you never leave this panel.</span>
+<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, Koloft locks the token and keeps it on this Mac, and the account joins the pool: no copy-paste, and you never leave this panel.</span>
 </div>
 
 === starting, then refused: duplicate ===
@@ -53,7 +53,7 @@ sign-in asked: oauth "fresh"
 <div class="acct-add-actions">
 <button class="mini">Cancel sign-in</button>
 </div>
-<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, the token goes straight into your Keychain and the account joins the pool: no copy-paste, and you never leave this panel.</span>
+<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, Koloft locks the token and keeps it on this Mac, and the account joins the pool: no copy-paste, and you never leave this panel.</span>
 </div>
 sign-in asked: oauth "fresh"
 
@@ -66,7 +66,7 @@ sign-in asked: oauth "fresh"
 <button class="mini">Cancel</button>
 <button class="mini">Sign in</button>
 </div>
-<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, the token goes straight into your Keychain and the account joins the pool: no copy-paste, and you never leave this panel.</span>
+<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, Koloft locks the token and keeps it on this Mac, and the account joins the pool: no copy-paste, and you never leave this panel.</span>
 </div>
 
 === starting, then refused: keychain ===
@@ -76,7 +76,7 @@ sign-in asked: oauth "fresh"
 <div class="acct-add-actions">
 <button class="mini">Cancel sign-in</button>
 </div>
-<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, the token goes straight into your Keychain and the account joins the pool: no copy-paste, and you never leave this panel.</span>
+<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, Koloft locks the token and keeps it on this Mac, and the account joins the pool: no copy-paste, and you never leave this panel.</span>
 </div>
 sign-in asked: oauth "fresh"
 
@@ -89,7 +89,7 @@ sign-in asked: oauth "fresh"
 <button class="mini">Cancel</button>
 <button class="mini">Sign in</button>
 </div>
-<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, the token goes straight into your Keychain and the account joins the pool: no copy-paste, and you never leave this panel.</span>
+<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, Koloft locks the token and keeps it on this Mac, and the account joins the pool: no copy-paste, and you never leave this panel.</span>
 </div>
 
 === starting, then refused: unknown ===
@@ -99,7 +99,7 @@ sign-in asked: oauth "fresh"
 <div class="acct-add-actions">
 <button class="mini">Cancel sign-in</button>
 </div>
-<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, the token goes straight into your Keychain and the account joins the pool: no copy-paste, and you never leave this panel.</span>
+<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, Koloft locks the token and keeps it on this Mac, and the account joins the pool: no copy-paste, and you never leave this panel.</span>
 </div>
 sign-in asked: oauth "fresh"
 
@@ -112,7 +112,7 @@ sign-in asked: oauth "fresh"
 <button class="mini">Cancel</button>
 <button class="mini">Sign in</button>
 </div>
-<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, the token goes straight into your Keychain and the account joins the pool: no copy-paste, and you never leave this panel.</span>
+<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, Koloft locks the token and keeps it on this Mac, and the account joins the pool: no copy-paste, and you never leave this panel.</span>
 </div>
 
 === started ===
@@ -122,7 +122,7 @@ sign-in asked: oauth "fresh"
 <div class="acct-add-actions">
 <button class="mini">Cancel sign-in</button>
 </div>
-<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, the token goes straight into your Keychain and the account joins the pool: no copy-paste, and you never leave this panel.</span>
+<span class="field-hint">Koloft runs the official <code>claude setup-token</code> in the <b>background</b> — no terminal tab. Once you authorize in the browser, Koloft locks the token and keeps it on this Mac, and the account joins the pool: no copy-paste, and you never leave this panel.</span>
 </div>
 sign-in asked: oauth "fresh"
 

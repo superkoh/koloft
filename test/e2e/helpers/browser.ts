@@ -11,14 +11,14 @@ import {
 import { expect } from './app'
 import { centerTerm, readCalls, runIn } from './p1'
 import type { E2EEnv } from './env'
+import { BROWSER_PARTITION } from '../../../src/shared/types'
 
 export const BROWSER = {
   surface: '.wb-panel',
   tabStrip: '.wb-panel .wb-tabs',
   tab: '.wb-panel .wb-tab',
   tabOpen: '.wb-panel .wb-tab:not(.pinned)',
-  railChanges: '.wb-panel .wb-rb[data-category="changes"]',
-  railWeb: '.wb-panel .wb-rb[data-category="web"]',
+  tabPinned: '.wb-panel .wb-tab.pinned',
   tabLabel: '.lb',
   tabActive: '.wb-panel .wb-tab.on',
   tabAgent: '.wb-panel .wb-tab.agent',
@@ -160,8 +160,8 @@ export function openTabs(page: Page): Locator {
   return page.locator(BROWSER.tabOpen)
 }
 
-export function changesButton(page: Page): Locator {
-  return page.locator(BROWSER.railChanges)
+export function pinnedTab(page: Page): Locator {
+  return page.locator(BROWSER.tabPinned)
 }
 
 export async function activeKind(page: Page): Promise<string | null> {
@@ -185,40 +185,24 @@ export async function activeSurface(page: Page): Promise<string | null> {
   return el.getAttribute('data-surface')
 }
 
-// PLATFORM§9
-async function columnOff(page: Page): Promise<boolean> {
-  const col = page.locator('.wb-col')
-  return (
-    (await col.count()) === 0 || (await col.first().evaluate((el) => el.classList.contains('off')))
-  )
-}
-
 export async function openBrowser(page: Page): Promise<void> {
-  if ((await browserSurface(page).isVisible()) && !(await columnOff(page))) return
+  if (await browserSurface(page).isVisible()) return
   await globeIcon(page).click()
   await expect(browserSurface(page)).toBeVisible({ timeout: 20_000 })
-  await expect.poll(() => columnOff(page), { timeout: 20_000 }).toBe(false)
 }
 
 export async function closeBrowser(page: Page): Promise<void> {
-  if (await columnOff(page)) return
+  const col = page.locator('.wb-col')
+  const columnOff = async (): Promise<boolean> =>
+    (await col.count()) === 0 || (await col.first().evaluate((el) => el.classList.contains('off')))
+  if (await columnOff()) return
   await globeIcon(page).click()
-  await expect.poll(() => columnOff(page), { timeout: 20_000 }).toBe(true)
-}
-
-export async function showWebCategoryOpenedItsFirstTab(page: Page): Promise<boolean> {
-  const panel = page.locator(BROWSER.surface).first()
-  if ((await panel.getAttribute('data-category')) === 'web') return false
-  await page.locator(BROWSER.railWeb).click()
-  await expect(panel).toHaveAttribute('data-category', 'web', { timeout: 20_000 })
-  return (await openTabs(page).count()) === 1 && (await addressValue(page)) === ''
+  await expect.poll(columnOff, { timeout: 20_000 }).toBe(true)
 }
 
 export async function newWebTab(page: Page): Promise<void> {
-  if (await showWebCategoryOpenedItsFirstTab(page)) return
   await page.locator(BROWSER.newTab).click()
-  const item = page.locator(`${BROWSER.newMenu} .mi`, { hasText: 'New web tab' })
-  if (await item.isVisible()) await item.click()
+  await page.locator(`${BROWSER.newMenu} .mi`, { hasText: 'New web tab' }).click()
 }
 
 export function addressField(page: Page): Locator {
@@ -282,6 +266,37 @@ export async function guestByUrl(
   }
 }
 
+export async function guestByTitle(app: ElectronApplication, title: string): Promise<Page> {
+  let found: Page | undefined
+  await expect
+    .poll(
+      async () => {
+        for (const guest of guestPages(app))
+          if ((await guest.title().catch(() => '')) === title) found = guest
+        return !!found
+      },
+      { timeout: 20_000, message: `no guest page titled ${title}` }
+    )
+    .toBe(true)
+  return found!
+}
+
+export async function pickFromNativeMenus(
+  app: ElectronApplication,
+  label: string
+): Promise<() => Promise<string[]>> {
+  await app.evaluate(({ Menu }, wanted) => {
+    const shown = globalThis as unknown as { lastNativeMenu: string[] }
+    shown.lastNativeMenu = []
+    Menu.prototype.popup = function () {
+      shown.lastNativeMenu = this.items.map((item) => item.label)
+      this.items.find((item) => item.label === wanted)?.click()
+    }
+  }, label)
+  return () =>
+    app.evaluate(() => (globalThis as unknown as { lastNativeMenu: string[] }).lastNativeMenu)
+}
+
 // PLATFORM§18
 export async function guestType(guest: Page, selector: string, text: string): Promise<void> {
   const field = guest.locator(selector)
@@ -327,6 +342,60 @@ export async function guestContents(app: ElectronApplication): Promise<GuestCont
         crashed: w.isCrashed()
       }))
   )
+}
+
+export async function popupPages(app: ElectronApplication): Promise<string[]> {
+  return app.evaluate(
+    ({ webContents, session }, partition) =>
+      webContents
+        .getAllWebContents()
+        .filter((w) => w.getType() === 'window' && w.session === session.fromPartition(partition))
+        .map((w) => w.getTitle() || w.getURL()),
+    BROWSER_PARTITION
+  )
+}
+
+interface Box {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+// PLATFORM§8
+export async function popupDrawnAt(app: ElectronApplication, title: string): Promise<Box | null> {
+  return app.evaluate(({ BrowserWindow }, wanted) => {
+    const KEPT_IN_THE_WINDOW_PX = 1
+    for (const win of BrowserWindow.getAllWindows()) {
+      const [width, height] = win.getContentSize()
+      for (const view of win.contentView.children as Electron.WebContentsView[]) {
+        if (view.webContents?.getTitle() !== wanted) continue
+        const box = view.getBounds()
+        if (width - box.x > KEPT_IN_THE_WINDOW_PX && height - box.y > KEPT_IN_THE_WINDOW_PX)
+          return box
+      }
+    }
+    return null
+  }, title)
+}
+
+export async function mouseAwayFromHoverTips(page: Page): Promise<void> {
+  await page.mouse.move(1, 1)
+}
+
+export async function expectPopupFillsItsTab(
+  app: ElectronApplication,
+  page: Page,
+  title: string
+): Promise<void> {
+  await mouseAwayFromHoverTips(page)
+  await expect(async () => {
+    const tab = (await page.locator('.wb-panel div.bguest:visible').boundingBox())!
+    const drawn = await popupDrawnAt(app, title)
+    expect(drawn).not.toBeNull()
+    for (const side of ['x', 'y', 'width', 'height'] as const)
+      expect(Math.abs(drawn![side] - tab[side]), side).toBeLessThanOrEqual(1)
+  }).toPass({ timeout: 20_000 })
 }
 
 export async function crashGuest(app: ElectronApplication, urlPart: string): Promise<void> {

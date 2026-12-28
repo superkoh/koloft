@@ -1,6 +1,6 @@
 import { webContents, type WebContents } from 'electron'
 import type { BrowserPagesInUse } from '@shared/types'
-import { isWorkbenchPage, type WebPages } from './webPages'
+import type { WebPages } from './webPages'
 
 export interface PageHeldElsewhere {
   tabId: string
@@ -18,7 +18,11 @@ export interface PagesInUseDeps {
 }
 
 export function pagesInUse(d: PagesInUseDeps): BrowserPagesInUse {
-  const guestIds = new Set<number>([...d.held(), ...d.modalPages()])
+  const guestIds = new Set<number>([
+    ...d.held(),
+    ...d.modalPages(),
+    ...d.pages.pagesTiedToAPopupTab()
+  ])
   const owners = new Set<string>()
   const keepOwnerOf = (page: WebContents): void => {
     guestIds.add(page.id)
@@ -31,7 +35,7 @@ export function pagesInUse(d: PagesInUseDeps): BrowserPagesInUse {
     if (ask.guestId !== undefined) guestIds.add(ask.guestId)
   }
   for (const page of webContents.getAllWebContents()) {
-    if (page.isDestroyed() || !isWorkbenchPage(page)) continue
+    if (page.isDestroyed() || !d.pages.isTabPage(page)) continue
     const owner = d.pages.ownerOf(page)
     if (owner && d.ownerDriven(owner)) owners.add(owner)
     if (

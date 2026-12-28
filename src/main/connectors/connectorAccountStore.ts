@@ -160,7 +160,11 @@ export class ConnectorAccountStore {
   private readonly now: () => number
   private readonly newId: () => string
   private loaded = false
-  private data: ConnectorStoreFile = { version: 1, accounts: [], bindings: {} }
+  private data: ConnectorStoreFile = {
+    version: 1,
+    accounts: [],
+    bindings: {}
+  }
   private readonly offlineIds = new Set<string>()
 
   constructor(private readonly deps: ConnectorAccountStoreDeps) {

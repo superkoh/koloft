@@ -3,7 +3,16 @@ import os from 'os'
 import path from 'path'
 import readline from 'readline'
 import { fileURLToPath } from 'url'
-import { ReplyTails, type SaidLine, type Turn } from '@shared/turns'
+import {
+  ReplyTails,
+  type AskedLine,
+  type SaidLine,
+  type Turn,
+  type TurnInOrder,
+  type TurnLine
+} from '@shared/turns'
+import { localDayKey } from '@shared/usageFormat'
+import { labelsOf } from '@core/agent/ask'
 import { AGY_LOGS_FOLDER } from '../shared/agyBrain'
 import { nonEmptyString, record } from '@core/unknownValue'
 import { readAppendedLines, type AppendCursor } from '../../../main/appendedLines'
@@ -11,6 +20,10 @@ import type { HistoryStore } from '../../../main/historyWatch'
 import type { HistoryEntry } from '@agents/kit/main/storedSessions'
 
 export const AGY_APP_DIR = 'antigravity-cli'
+
+const ASK_QUESTION = 'ask_question'
+// AGY§14
+const SKIPPED = 'User Skipped'
 
 // AGY§4
 export function ownersGeminiDir(env: NodeJS.ProcessEnv): string {
@@ -30,6 +43,14 @@ export function agyBrain(geminiDir: string): string {
 // AGY§8
 export function agyTranscript(geminiDir: string, conversationId: string): string {
   return path.join(agyBrain(geminiDir), conversationId, AGY_LOGS_FOLDER, 'logs', 'transcript.jsonl')
+}
+
+// AGY§16
+export function hasUnreadUserMessage(geminiDir: string, conversationId: string): boolean {
+  const dir = path.join(agyBrain(geminiDir), conversationId, AGY_LOGS_FOLDER, 'messages')
+  const senderOf = (id: string): unknown =>
+    record(JSON.parse(fs.readFileSync(path.join(dir, `${id}.json`), 'utf8'))).sender
+  return fs.readdirSync(path.join(dir, 'undelivered')).some((id) => senderOf(id) === 'user')
 }
 
 export const conversationDb = (geminiDir: string, id: string): string =>
@@ -172,13 +193,7 @@ function timeOf(value: unknown): number | undefined {
 }
 
 function firstFolder(uris: unknown): string | undefined {
-  let list: unknown
-  try {
-    list = typeof uris === 'string' ? JSON.parse(uris) : uris
-  } catch {
-    return undefined
-  }
-  const first = Array.isArray(list) ? list.find((u) => typeof u === 'string') : undefined
+  const first = parsedList(uris).find((u) => typeof u === 'string')
   if (!first) return undefined
   try {
     return first.startsWith('file:') ? fileURLToPath(first) : first
@@ -317,7 +332,7 @@ export function historyEntries(rows: SummaryRow[]): HistoryEntry[] {
 // AGY§8
 export const AGY_LIST_JS = `import fs from 'fs'
 import { DatabaseSync } from 'node:sqlite'
-const [dir, sql] = process.argv.slice(2)
+const [dir, sql] = process.argv.slice(1)
 const db = dir + '/conversation_summaries.db'
 let rows = []
 if (fs.existsSync(db)) {
@@ -371,6 +386,7 @@ export interface TranscriptStep {
   outputTokens: number
   cacheReadTokens: number
   toolCalls: unknown
+  model: string
 }
 
 export function stepOf(line: string): TranscriptStep | undefined {
@@ -392,7 +408,8 @@ export function stepOf(line: string): TranscriptStep | undefined {
     inputTokens: num(r.input_tokens),
     outputTokens: num(r.output_tokens),
     cacheReadTokens: num(r.cache_read_tokens),
-    toolCalls: r.tool_calls
+    toolCalls: r.tool_calls,
+    model: typeof r.model === 'string' ? r.model : ''
   }
 }
 
@@ -427,6 +444,63 @@ export async function readAgyTurns(file: string, n: number): Promise<Turn[]> {
   return turns.slice(-n)
 }
 
+// AGY§8 AGY§14
+export async function readAgyTurnsInOrder(file: string, n: number): Promise<TurnInOrder[]> {
+  const turns: Turn[] = []
+  const linesOf: TurnLine[][] = []
+  let unanswered: (AskedLine | undefined)[] = []
+  await eachTranscriptStep(file, (step) => {
+    addToTurns(turns, step)
+    if (step.type === 'GENERIC') {
+      const answers = answersIn(step)
+      unanswered.shift()?.questions.forEach((q, i) => (q.answer = answers[i]))
+      return
+    }
+    const asked: typeof unanswered = []
+    if (step.type === 'PLANNER_RESPONSE') {
+      const calls = Array.isArray(step.toolCalls) ? step.toolCalls : []
+      asked.push(...calls.map((call) => askedIn(call, step.at)))
+      unanswered = [...asked]
+    }
+    if (!turns.length) return
+    const lines = (linesOf[turns.length - 1] ??= [])
+    lines.push(...[saidOf(step), ...asked].filter((line) => line !== undefined))
+  })
+  return turns
+    .map(({ cutShort, error }, i) => ({ cutShort, error, lines: linesOf[i] ?? [] }))
+    .slice(-n)
+}
+
+// AGY§14
+function askedIn(call: unknown, at: number): AskedLine | undefined {
+  const { name, args } = record(call)
+  if (name !== ASK_QUESTION) return undefined
+  const questions = parsedList(record(args).questions)
+    .map(record)
+    .map((q) => ({ question: String(q.question), options: labelsOf(q.options) }))
+  return questions.length ? { who: 'question', questions, at } : undefined
+}
+
+function parsedList(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value
+  try {
+    const list: unknown = JSON.parse(String(value))
+    return Array.isArray(list) ? list : []
+  } catch {
+    return []
+  }
+}
+
+// AGY§14
+function answersIn(step: TranscriptStep): (string | undefined)[] {
+  if (step.status !== 'DONE') return []
+  return step.content
+    .split(/^A\d+: /m)
+    .slice(1)
+    .map((answer) => answer.trim())
+    .map((answer) => (answer === SKIPPED ? undefined : nonEmptyString(answer)))
+}
+
 function addToTurns(turns: Turn[], step: TranscriptStep, tails?: ReplyTails): void {
   const said = saidOf(step)
   if (said) {
@@ -444,7 +518,9 @@ function addToTurns(turns: Turn[], step: TranscriptStep, tails?: ReplyTails): vo
     step.type === 'PLANNER_RESPONSE' && Array.isArray(step.toolCalls) && step.toolCalls.length > 0
   if (hasToolCalls || step.type === 'GENERIC') {
     const open = turns[turns.length - 1]
-    if (open) tails?.toolUsed(open)
+    if (!open) return
+    open.usedATool = true
+    tails?.toolUsed(open)
   }
 }
 
@@ -537,13 +613,27 @@ export interface TokenTotals {
   cacheRead: number
 }
 
+export interface TokensOfAModelOnADay extends TokenTotals {
+  model: string
+  day: string
+}
+
 export interface TurnsAndTokens {
   turns: Turn[]
   tokens: TokenTotals
+  tokensByModelAndDay: TokensOfAModelOnADay[]
 }
 
-const ASK_QUESTION = 'ask_question'
-const TIMESTAMP_LINE = /^(?:Created|Completed) At: /
+const noTokens = (): TokenTotals => ({ input: 0, output: 0, cacheRead: 0 })
+
+function addTokens(to: TokenTotals, more: TokenTotals): TokenTotals {
+  to.input += more.input
+  to.output += more.output
+  to.cacheRead += more.cacheRead
+  return to
+}
+
+const LINE_ABOVE_THE_ANSWERS = /^(?:Created At|Completed At|Duration): /
 const CANCELLED_QUESTION_ERROR = 'user cancelled ask_question'
 
 // AGY§14
@@ -552,22 +642,24 @@ function questionWasSkipped(step: TranscriptStep): boolean {
   if (step.status !== 'DONE') return false
   const lines = step.content.split('\n')
   let i = 0
-  while (i < lines.length && TIMESTAMP_LINE.test(lines[i])) i++
+  while (i < lines.length && LINE_ABOVE_THE_ANSWERS.test(lines[i])) i++
   const answers = lines.slice(i)
-  return answers.length > 0 && answers.every((line, n) => line === `A${n + 1}: User Skipped`)
+  return answers.length > 0 && answers.every((line, n) => line === `A${n + 1}: ${SKIPPED}`)
 }
 
 // AGY§8 AGY§14
 export class TranscriptFollower {
   private cursor: AppendCursor = { offset: 0, tail: [] }
   private turns: Turn[] = []
-  private tokens: TokenTotals = { input: 0, output: 0, cacheRead: 0 }
+  private tokensByModelAndDay = new Map<string, TokensOfAModelOnADay>()
   private toldReply = new WeakMap<Turn, string>()
   private tails = new ReplyTails()
   private snapshotLastReplies = new WeakMap<Turn, string>()
   private pendingTools: string[] = []
   private pendingToolIndex = 0
   private historyUnread: boolean
+  private readAsHistory: Turn[] = []
+  private toTellAgain?: Turn
   private reading: Promise<unknown>
 
   constructor(
@@ -590,15 +682,23 @@ export class TranscriptFollower {
     return this.snapshotLastReplies.get(turn) ?? ''
   }
 
+  tellATurnReadAsHistoryAgain(turnsAfterIt: number): void {
+    this.reading = this.reading.then(() => {
+      this.toTellAgain = this.readAsHistory.at(-1 - turnsAfterIt)
+      this.readAsHistory = []
+      if (this.toTellAgain) this.toldReply.delete(this.toTellAgain)
+    })
+  }
+
   private async readWhatWasAdded(asHistory: boolean, onlyEnded = false): Promise<TurnsAndTokens> {
-    const unreadable = { turns: [], tokens: { ...this.tokens } }
+    const unreadable = { turns: [], ...this.tokensSoFar() }
     const size = (await fs.promises.stat(this.file).catch(() => undefined))?.size
     if (size === undefined || (asHistory && size === 0)) return unreadable
     let endedTurnsAreHistory = this.historyUnread
     if (size < this.cursor.offset) {
       this.cursor = { offset: 0, tail: [] }
       this.turns = []
-      this.tokens = { input: 0, output: 0, cacheRead: 0 }
+      this.tokensByModelAndDay.clear()
       this.pendingTools = []
       this.pendingToolIndex = 0
       endedTurnsAreHistory = true
@@ -623,8 +723,11 @@ export class TranscriptFollower {
     const [last] = this.turns
     const history = [...(endedTurnsAreHistory ? ended : []), ...(asHistory ? this.turns : [])]
     for (const turn of history) this.toldReply.set(turn, turn.reply)
+    if (asHistory) this.readAsHistory = history
     this.historyUnread = false
     const due = onlyEnded ? ended : last ? [...ended, last] : ended
+    if (this.toTellAgain && !due.includes(this.toTellAgain)) due.unshift(this.toTellAgain)
+    this.toTellAgain = undefined
     const turns = due.filter((turn) => this.toldReply.get(turn) !== turn.reply)
     for (const turn of turns) this.toldReply.set(turn, turn.reply)
     const snapshots = turns.map((turn) => {
@@ -635,7 +738,14 @@ export class TranscriptFollower {
     })
     return {
       turns: snapshots,
-      tokens: { ...this.tokens }
+      ...this.tokensSoFar()
+    }
+  }
+
+  private tokensSoFar(): Omit<TurnsAndTokens, 'turns'> {
+    return {
+      tokens: [...this.tokensByModelAndDay.values()].reduce(addTokens, noTokens()),
+      tokensByModelAndDay: structuredClone([...this.tokensByModelAndDay.values()])
     }
   }
 
@@ -659,8 +769,15 @@ export class TranscriptFollower {
     addToTurns(this.turns, step, this.tails)
     if (this.turns.length > 1) ended.push(...this.turns.splice(0, 1))
     if (step.type !== 'PLANNER_RESPONSE') return
-    this.tokens.input += step.inputTokens
-    this.tokens.output += step.outputTokens
-    this.tokens.cacheRead += step.cacheReadTokens
+    const { model } = step
+    const day = localDayKey(step.at)
+    const key = `${day}\n${model}`
+    const sums = this.tokensByModelAndDay.get(key) ?? { ...noTokens(), model, day }
+    this.tokensByModelAndDay.set(key, sums)
+    addTokens(sums, {
+      input: step.inputTokens,
+      output: step.outputTokens,
+      cacheRead: step.cacheReadTokens
+    })
   }
 }

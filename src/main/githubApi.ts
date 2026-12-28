@@ -10,7 +10,7 @@ export type PushAccess =
   | { kind: 'push'; allowed: boolean }
   | { kind: 'none' }
   | { kind: 'expired' }
-  | { kind: 'org-blocked'; org: string }
+  | { kind: 'org-blocked'; org: string; sso?: true }
   | { kind: 'offline' }
 
 export function unreachable(e: unknown): boolean {
@@ -62,8 +62,27 @@ export async function whoami(token: string, apiBase = GITHUB_API_URL): Promise<W
 
 const ORG_RESTRICTED = /OAuth App access restrictions/i
 const ORG_NAMED = /the `([^`]+)` organization/
+const ORG_WANTS_SSO = /organization SAML enforcement/i
 
 // PLATFORM§32
+export function pushAccessSaid(status: number, body: unknown, owner: string): PushAccess {
+  const said = body as { message?: unknown; permissions?: { push?: unknown } } | null
+  if (status === 401) return { kind: 'expired' }
+  if (status === 404) return { kind: 'none' }
+  if (status === 403) {
+    const message = String(said?.message ?? '')
+    if (ORG_RESTRICTED.test(message))
+      return { kind: 'org-blocked', org: ORG_NAMED.exec(message)?.[1] ?? owner }
+    if (ORG_WANTS_SSO.test(message)) return { kind: 'org-blocked', org: owner, sso: true }
+  }
+  if (status !== 200 || !said) return { kind: 'offline' }
+  return { kind: 'push', allowed: said.permissions?.push === true }
+}
+
+export function repoRoute(owner: string, repo: string): string {
+  return `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`
+}
+
 export async function pushAccess(
   token: string,
   owner: string,
@@ -71,22 +90,8 @@ export async function pushAccess(
   apiBase = GITHUB_API_URL
 ): Promise<PushAccess> {
   try {
-    const res = await apiGet(
-      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
-      token,
-      apiBase
-    )
-    if (res.status === 401) return { kind: 'expired' }
-    if (res.status === 404) return { kind: 'none' }
-    if (res.status === 403) {
-      const message = String(((await res.json()) as { message?: unknown }).message ?? '')
-      if (ORG_RESTRICTED.test(message))
-        return { kind: 'org-blocked', org: ORG_NAMED.exec(message)?.[1] ?? owner }
-      return { kind: 'offline' }
-    }
-    if (!res.ok) return { kind: 'offline' }
-    const body = (await res.json()) as { permissions?: { push?: unknown } }
-    return { kind: 'push', allowed: body.permissions?.push === true }
+    const res = await apiGet(repoRoute(owner, repo), token, apiBase)
+    return pushAccessSaid(res.status, await res.json().catch(() => null), owner)
   } catch {
     return { kind: 'offline' }
   }

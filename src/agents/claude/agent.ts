@@ -4,6 +4,7 @@ import { ESC } from '@shared/lineEditKeys'
 import { SLOT_ADDITIONS, SLOT_FILLS } from './prompts/text'
 import { inputBoxDraft } from './shared/inputBox'
 import { claudePriceOf } from './shared/claudePrices'
+import { WITH_THE_INTERRUPT_HOOK } from './shared/interruptHookSettings'
 
 export const agent = {
   id: 'claude',
@@ -14,8 +15,6 @@ export const agent = {
   command: 'claude',
   // CC§7
   signInCommand: 'claude setup-token',
-  // CC§10
-  installCommand: 'curl -fsSL https://claude.ai/install.sh | bash',
   nodePackageFolderNames: ['claude-code'],
   wordsThatNameMe: {
     anyCase: ['claude', 'anthropic', 'fable', 'opus', 'sonnet', 'haiku', 'sk-ant'],
@@ -51,12 +50,12 @@ export const agent = {
   // CC§30
   instructionFolders: ['.claude/rules'],
   // CC§9
-  trustQuestion: 'Quick safety check: Is this a project you created or one you trust?',
+  trustQuestion: 'Trust this folder?',
   // CC§13
   textItsMessagesCannotHold: '</cross-session-message>',
   ownLogFolderNames: [],
   // CC§5
-  tabFilesItsLaterProcessesRead: ['.json'],
+  tabFilesItsLaterProcessesRead: ['.json', WITH_THE_INTERRUPT_HOOK],
   // CC§2
   atTopOfSessionFolder: {
     internalNames: ['tasks'],
@@ -77,11 +76,11 @@ export const agent = {
     { id: 'fable', label: 'Fable' }
   ],
   brandWordStartingItsModelIds: 'claude',
-  pickEveryAccountRunsBelowItsCostlierOwnDefault: { model: 'opus', effort: 'high' },
   // CC§9
   smallJobModels: {
     smallAndQuick: { model: 'haiku' },
-    picksFromAList: { model: 'sonnet', effort: 'low' }
+    picksFromAList: { model: 'sonnet', effort: 'low' },
+    ranksForTheOwner: { model: 'opus', effort: 'low' }
   },
   ownSettings: { fablePriority: { default: true, keptOnReset: true } },
   slotFills: SLOT_FILLS,
@@ -108,8 +107,6 @@ export const agent = {
     sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool: true,
     // CC§13
     mightNotTakeAMessageWhileItsTurnRuns: false,
-    // CC§13
-    aMessageSentDuringATurnWaitsForATurnOfItsOwn: false,
     // PLATFORM§58
     commandsItRunsCanHaveATerminalOfTheirOwn: false,
     // PLATFORM§58
@@ -131,6 +128,7 @@ export const agent = {
     // CC§14
     aMouseClickCanAnswerItsDialog: true,
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: false,
+    itsTabOnAnotherMachineOpensOnlyOnceItsSettingsThereAreRead: false,
     // CC§9
     aOneShotRunSometimesAnswersLate: false,
     // CC§32

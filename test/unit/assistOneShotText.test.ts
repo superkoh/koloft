@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { koloftAssist } from '../../src/main/assist'
 import { readAgyModels } from '../../src/agents/agy/main/agyAccounts'
 import { ASSIST_JOBS } from '../../src/core/assistJobs'
@@ -15,6 +16,7 @@ const PINNED = './assist-one-shot-text'
 const ONE_SHOT_FOLDER_ARG = '--gemini_dir=/fixture/one-shot'
 const SYSTEM = 'You write short titles.\nOne line only.'
 const PROMPT = 'Task:\nfix the login crash\n\nand the logout one'
+const JOBS_THAT_ASK_FOR_NO_TOOLS: AssistRowId[] = ['inbox-feed']
 const ENV_KEYS = ['PIN_ACCOUNT', 'PIN_KEPT']
 
 const envOf = (id: AgentId): NodeJS.ProcessEnv => ({
@@ -39,7 +41,7 @@ interface Fake {
 const splitOnNul = (text: string): string[] => text.split('\0').slice(0, -1)
 
 function fakeProgram(name: AgentId, reply: string): Fake {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-one-shot-text-'))
+  const dir = tempFolderGoneAfterTheTest('koloft-one-shot-text-')
   const bin = path.join(dir, name)
   const runsDir = path.join(dir, 'runs')
   fs.mkdirSync(runsDir)
@@ -127,7 +129,12 @@ async function assistOn(
             done: () => {}
           }
         : null
-  })({ row, system: SYSTEM, prompt: PROMPT })
+  })({
+    row,
+    system: SYSTEM,
+    prompt: PROMPT,
+    ...(JOBS_THAT_ASK_FOR_NO_TOOLS.includes(row) && { noTools: true })
+  })
   return shown(fake.runs(), answer)
 }
 

@@ -48,7 +48,8 @@ export function sanitizeTab(raw: unknown): PersistedTab | null {
   const title = typeof raw.title === 'string' ? raw.title : ''
   if (raw.kind === 'web') {
     const url = str(raw.url)
-    return url ? { kind: 'web', title, url } : null
+    if (!url) return null
+    return { kind: 'web', title, url, ...(raw.openedByAgent === true && { openedByAgent: true }) }
   }
   if (raw.kind === 'file') {
     const path = str(raw.path)

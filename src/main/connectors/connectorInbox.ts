@@ -36,6 +36,32 @@ export function connectorExpiredCardKey(
   return `${connectorId}:${accountId}:${authEpoch}`
 }
 
+export function expiredAccountCard(
+  key: string,
+  service: string,
+  account: string,
+  machine?: string
+): InboxCardInput {
+  return {
+    key,
+    level: 'high',
+    title: `${service} account expired: ${account}${machine ? ` on ${machine}` : ''}`,
+    blocks: [
+      {
+        type: 'text',
+        text: 'Reconnect this account in Settings ▸ Connectors to resume access.'
+      }
+    ],
+    actions: [],
+    links: [
+      {
+        label: 'Open Connectors',
+        to: { type: 'settings', pane: 'connectors', ...(machine && { machine }) }
+      }
+    ]
+  }
+}
+
 export interface ConnectorInboxBridgeDeps {
   inbox: ConnectorInboxService
   registry: ConnectorRegistry
@@ -43,6 +69,8 @@ export interface ConnectorInboxBridgeDeps {
   secrets: ConnectorSecretStore
   plugins: readonly PluginManifest[]
   onChanged?: (snapshot: ConnectorsSnapshot) => void
+  onAccountsChanged?: () => void
+  onReconnected?: () => void
 }
 
 export class ConnectorInboxBridge {
@@ -58,25 +86,18 @@ export class ConnectorInboxBridge {
     this.deps.onChanged?.(this.snapshot())
   }
 
+  notifyChanged(): void {
+    this.emitChanged()
+  }
+
   isRemoving(accountId: string): boolean {
     return this.removingIds.has(accountId)
   }
 
   notifyExpired(account: ConnectorAccountMeta): void {
     const connectorName = this.deps.registry.get(account.connectorId)?.name ?? account.connectorId
-    this.handle.post({
-      key: connectorExpiredCardKey(account.connectorId, account.id, account.authEpoch),
-      level: 'high',
-      title: `${connectorName} account expired: ${account.label}`,
-      blocks: [
-        {
-          type: 'text',
-          text: 'Reconnect this account in Settings ▸ Connectors to resume access.'
-        }
-      ],
-      actions: [],
-      links: [{ label: 'Open Connectors', to: { type: 'settings', pane: 'connectors' } }]
-    })
+    const key = connectorExpiredCardKey(account.connectorId, account.id, account.authEpoch)
+    this.handle.post(expiredAccountCard(key, connectorName, account.label))
   }
 
   reconcileStillExpired(account: ConnectorAccountMeta): void {
@@ -131,7 +152,10 @@ export class ConnectorInboxBridge {
     if (!current) return undefined
     this.withdrawExpiredCard(current, 'Reconnected')
     const updated = this.deps.accounts.markReconnected(accountId, patch)
-    if (updated) this.emitChanged()
+    if (updated) {
+      this.emitChanged()
+      this.deps.onReconnected?.()
+    }
     return updated
   }
 
@@ -151,14 +175,17 @@ export class ConnectorInboxBridge {
           return {
             ok: false,
             problem:
-              'Koloft could not remove its Keychain credential, so the account is kept. Remove again to retry.'
+              'Koloft could not remove its credential from this Mac, so the account is kept. Remove again to retry.'
           }
         }
+      } else {
+        await this.deps.secrets.deleteSecret(existing.connectorId, existing.id).catch(() => false)
       }
       const { removed } = this.deps.accounts.removeAccount(accountId)
       if (removed) {
         this.withdrawExpiredCard(removed, 'Account removed')
         this.emitChanged()
+        this.deps.onAccountsChanged?.()
       }
       return { ok: true }
     } finally {
@@ -218,6 +245,8 @@ export class ConnectorInboxBridge {
         verb: def.verb,
         mandatory: manifest?.mandatory ?? false,
         needs: manifest?.needs ?? [],
+        supportsGuidedSetup: Boolean(def.setup),
+        ...(def.setup?.paste && { paste: { ...def.setup.paste } }),
         accounts
       }
     })
@@ -233,6 +262,7 @@ export class ConnectorInboxBridge {
     | 'onExpired'
     | 'onStillExpired'
     | 'onBeforeReconnected'
+    | 'onReconnected'
     | 'onSweepDone'
     | 'onChanged'
   > {
@@ -243,6 +273,7 @@ export class ConnectorInboxBridge {
       onBeforeReconnected: (account) => {
         this.withdrawExpiredCard(account, 'Reconnected')
       },
+      onReconnected: () => this.deps.onReconnected?.(),
       onSweepDone: () => this.notifySweepDone(),
       onChanged: () => this.emitChanged()
     }

@@ -3,9 +3,6 @@ const fs = require('fs')
 const path = require('path')
 
 const home = process.env.KOLOFT_FAKE_GCM_HOME || process.env.HOME
-const plaintext =
-  process.env.GCM_CREDENTIAL_STORE === 'plaintext' && process.env.GCM_PLAINTEXT_STORE_PATH
-const storeFile = path.join(plaintext || home, 'fake-gcm-store.json')
 const POLL_MS = 50
 const op = process.argv[2]
 if (op === '--version') {
@@ -14,13 +11,24 @@ if (op === '--version') {
 }
 const namespace = process.env.GCM_NAMESPACE || ''
 
-function readStore() {
-  if (plaintext) fs.mkdirSync(plaintext, { recursive: true, mode: 0o700 })
+function readJson(file) {
   try {
-    return JSON.parse(fs.readFileSync(storeFile, 'utf8'))
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
   } catch {
-    return {}
+    return undefined
   }
+}
+
+// PLATFORM§55
+const folder = path.join(process.env.GCM_PLAINTEXT_STORE_PATH, namespace)
+const file = path.join(folder, 'fake-gcm-credential.json')
+const store = {
+  read: () => readJson(file),
+  keep: (cred) => {
+    fs.mkdirSync(folder, { recursive: true, mode: 0o700 })
+    fs.writeFileSync(file, JSON.stringify(cred, null, 2))
+  },
+  drop: () => fs.rmSync(file, { force: true })
 }
 
 function fields(text) {
@@ -54,20 +62,16 @@ process.stdin.on('end', () => {
       }
     }) + '\n'
   )
-  const store = readStore()
-  const save = () => fs.writeFileSync(storeFile, JSON.stringify(store, null, 2))
   if (op === 'store') {
-    store[namespace] = { username: req.username, password: req.password }
-    save()
+    store.keep({ username: req.username, password: req.password })
     return process.exit(0)
   }
   if (op === 'erase') {
-    delete store[namespace]
-    save()
+    store.drop()
     return process.exit(0)
   }
   if (!interactive) {
-    const found = store[namespace]
+    const found = store.read()
     if (!found) {
       process.stderr.write('fatal: Cannot prompt because user interactivity has been disabled.\n')
       return process.exit(1)
@@ -85,8 +89,7 @@ process.stdin.on('end', () => {
     clearInterval(wait)
     const cred = JSON.parse(fs.readFileSync(approved, 'utf8'))
     fs.rmSync(approved)
-    store[namespace] = cred
-    save()
+    store.keep(cred)
     process.stdout.write(
       `protocol=${req.protocol}\nhost=${req.host}\nusername=${cred.username}\npassword=${cred.password}\n`
     )

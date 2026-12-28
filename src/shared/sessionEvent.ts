@@ -5,18 +5,19 @@ import type { Turn } from './turns'
 export interface ReportedTask {
   id: string
   type: string
-  since?: number
 }
 
 // CC§14
 export interface AskPayload {
   tool_name?: string
   tool_input?: Record<string, unknown>
+  agent_id?: string
+  cwd?: string
 }
 
 export type SessionEvent =
   | { type: 'asked'; ask: AskPayload }
-  | { type: 'prompt' }
+  | { type: 'prompt'; beganBeforeThisRun?: boolean }
   | { type: 'compacting'; trigger?: 'auto' | 'manual' }
   | { type: 'compacted' }
   | { type: 'stop'; reported?: ReportedTask[]; failed?: string }
@@ -31,6 +32,16 @@ export type SessionEvent =
   | { type: 'exited'; clean: boolean; title?: string; sessionId?: string }
   | { type: 'turn-ended'; turn: Turn; lastReply?: string; endedAfterTheNextBegan?: boolean }
   | { type: 'did'; what: string | undefined }
+  | { type: 'prompt-before-bind'; shown: boolean }
+  | {
+      type: 'unseen-turn'
+      key: string
+      title?: string
+      turn: 'working' | 'approval' | 'ended' | 'gone'
+      asked?: string
+      failed?: string
+    }
+  | { type: 'model-busy'; busy: boolean; tell: boolean }
   | {
       type: 'files-changed'
       files: PreviewItem[]

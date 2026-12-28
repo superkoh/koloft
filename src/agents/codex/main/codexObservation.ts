@@ -1,3 +1,4 @@
+import type { LimitsOfAThread } from './codexProjectSettings'
 import { PLAN_READY, type BackgroundItem } from '@shared/types'
 import { codexEditTarget, codexItemDid, codexTaskName } from './codexItemDid'
 import type { SessionEvent } from '@shared/sessionEvent'
@@ -15,19 +16,40 @@ import {
   type FileAcc
 } from '../../../main/touchedFiles'
 import { TAB_OPEN_SHIM_SENT } from '../../../main/openShimScript'
-import type { CodexFrameHead } from './codexTransport'
-import { TurnLog, turnErrorLine, type SaidLine, type TurnCutShort } from '@shared/turns'
+import type { CodexFrameHead, ReadFrame, TurnOfAReplacedServer } from './codexTransport'
+import {
+  TurnLog,
+  turnErrorLine,
+  type SaidLine,
+  type TurnCutShort,
+  type Turn as TalkTurn
+} from '@shared/turns'
 import type { Question } from '@core/agent/ask'
-import type { StoredApproval, StoredQuestion } from '@agents/kit/main/keyAnswers'
-import { codexQuestionOf } from './codexAsk'
+import type { StoredAsk } from '@agents/kit/main/keyAnswers'
+import { codexAnswerById, codexQuestionOf, type AnswerById } from './codexAsk'
+import { WORDS_OF_A_MODEL_AT_CAPACITY } from './codexCatalog'
+import type { TurnsLeftRunning } from './turnsLeftRunning'
+import { UnseenTurns, type AskOfThread, type UnseenTurnNews } from './unseenTurns'
+import { AsksInLine, type AskId, type ReadableAsk, type WaitingAsk } from './asksInLine'
 
-export function jsonRecord(value: unknown): Record<string, unknown> {
-  if (typeof value !== 'string') return record(value)
-  try {
-    return record(JSON.parse(value))
-  } catch {
-    return {}
-  }
+// CODEX§45
+function saysTheModelIsAtCapacity(error: Record<string, unknown>): boolean {
+  return (
+    error.codexErrorInfo === 'serverOverloaded' ||
+    (typeof error.additionalDetails === 'string' &&
+      error.additionalDetails.includes(WORDS_OF_A_MODEL_AT_CAPACITY))
+  )
+}
+
+function turnMovedOn(method: string, item: Record<string, unknown>): boolean {
+  return (
+    ((method === 'item/started' || method === 'item/completed') && item.type !== 'userMessage') ||
+    method === 'error' ||
+    method === 'thread/tokenUsage/updated' ||
+    method === 'turn/started' ||
+    method === 'turn/completed' ||
+    asksTheOwner(method)
+  )
 }
 
 export interface CodexThread {
@@ -37,6 +59,7 @@ export interface CodexThread {
   preview?: string
   createdAt?: number
   updatedAt?: number
+  forkedFromId?: string | null
   path?: string | null
   ephemeral?: boolean
   parentThreadId?: string | null
@@ -71,10 +94,25 @@ export function userThread(value: unknown): CodexThread | null {
   return t as unknown as CodexThread
 }
 
+export interface ThreadOpened {
+  type: 'bound'
+  thread: CodexThread
+  change: 'replace' | 'switch'
+  approver?: string
+  approverIsTheirPick: boolean
+  limits: LimitsOfAThread
+  forkedNowFrom?: string | null
+}
+
+// CODEX§49
+const OPENS_A_HELPER = '/subagents'
+
 export type CodexEvent =
-  | Exclude<SessionEvent, { type: 'bound' }>
-  | { type: 'bound'; thread: CodexThread; change: 'replace' | 'switch' }
+  | Exclude<SessionEvent, { type: 'bound' | 'unseen-turn' }>
+  | ThreadOpened
   | { type: 'turn-failed'; message: string }
+  | { type: 'left-turn'; threadId: string; news: UnseenTurnNews }
+  | { type: 'interrupted'; threadId: string }
 
 const TURN_EVENT: Record<Turn, CodexEvent> = {
   working: { type: 'prompt' },
@@ -88,6 +126,20 @@ const TURN_CUT_SHORT: Record<string, TurnCutShort | undefined> = {
   interrupted: 'interrupted'
 }
 
+// CODEX§16
+const RAN_TO_ITS_END = ['completed', 'failed']
+
+function failedWithNoWords(turn: Record<string, unknown>): TalkTurn {
+  const error = turnErrorLine(nonEmptyString(record(turn.error).message))
+  return {
+    said: [],
+    reply: '',
+    at: typeof turn.completedAt === 'number' ? turn.completedAt * 1000 : Date.now(),
+    cutShort: 'failed',
+    ...(error && { error })
+  }
+}
+
 function patchDelta(kind: unknown, diff: string): { added: number; removed: number } {
   const lines = diff.split('\n')
   if (lines[lines.length - 1] === '') lines.pop()
@@ -98,8 +150,18 @@ function patchDelta(kind: unknown, diff: string): { added: number; removed: numb
   }
 }
 
-// CODEX§19
+const itemIds = new WeakMap<SaidLine, string>()
+
+export const itemIdOf = (line: SaidLine): string | undefined => itemIds.get(line)
+
 function codexTurnLine(item: Record<string, unknown>, at: number): SaidLine | null {
+  const line = saidInItem(item, at)
+  if (line && typeof item.id === 'string') itemIds.set(line, item.id)
+  return line
+}
+
+// CODEX§19
+function saidInItem(item: Record<string, unknown>, at: number): SaidLine | null {
   if (item.type === 'agentMessage' && typeof item.text === 'string' && item.text.trim())
     return { who: 'assistant', text: item.text.trim(), at }
   if (item.type !== 'userMessage' || !Array.isArray(item.content)) return null
@@ -142,6 +204,7 @@ export function codexTurns(turns: unknown): TurnLog {
     for (const item of Array.isArray(turn.items) ? turn.items.map(record) : []) {
       const line = codexTurnLine(item, at)
       if (line) log.add(line, true)
+      else if (isCodexToolStart(item)) log.toolUsed()
     }
     const open = log.open()
     if (open) {
@@ -188,7 +251,13 @@ function openTarget(command: string, cwd: unknown): string | null {
 }
 
 const THREAD_OPENERS = ['thread/start', 'thread/resume', 'thread/fork']
-const CLIENT_METHODS_OBSERVED = [...THREAD_OPENERS, 'thread/unsubscribe', 'turn/start']
+const CLIENT_METHODS_OBSERVED = [
+  ...THREAD_OPENERS,
+  'thread/unsubscribe',
+  'thread/settings/update',
+  'turn/start',
+  'turn/steer'
+]
 const SERVER_METHODS_OBSERVED = [
   'item/started',
   'item/completed',
@@ -197,6 +266,8 @@ const SERVER_METHODS_OBSERVED = [
   'turn/completed',
   'thread/name/updated',
   'thread/tokenUsage/updated',
+  'thread/closed',
+  'serverRequest/resolved',
   'error'
 ]
 
@@ -211,6 +282,25 @@ function asksTheOwner(method: string): boolean {
     method === 'item/tool/requestUserInput' ||
     method === 'mcpServer/elicitation/request'
   )
+}
+
+const isApproval = ({ method }: Pick<WaitingAsk, 'method'>): boolean =>
+  method.endsWith('/requestApproval')
+
+function storedAskOf(
+  id: AskId,
+  p: Record<string, unknown>,
+  method: string,
+  file?: string
+): StoredAsk {
+  const question = codexQuestionOf(method, p)
+  if (question) return { id, ...question, shownBy: Date.now() }
+  return {
+    id,
+    ...(typeof p.command === 'string' ? { command: p.command } : {}),
+    ...(file ? { file } : {}),
+    ...(typeof p.reason === 'string' ? { reason: p.reason } : {})
+  }
 }
 
 function noAnswers(result: unknown): boolean {
@@ -250,6 +340,7 @@ function tokenCountsOf(t: WireTokens): TokenCounts {
 }
 
 export interface QueuedByKoloft {
+  clientId: string
   text: string
   sentAgain: boolean
   started: boolean
@@ -266,17 +357,21 @@ interface Activity extends BackgroundItem {
 export class CodexObservation {
   private requests = new Map<
     string | number,
-    { method: string; generation: number; threadId?: string; cwd?: string }
+    {
+      method: string
+      generation: number
+      threadId?: string
+      cwd?: string
+      namesTheirPick?: boolean
+    }
   >()
-  private approvals = new Map<string | number, string>()
-  private approvalThreads = new Map<string | number, string>()
-  private approvalAsks = new Map<
-    string | number,
-    { command?: string; reason?: string; question?: { questions: Question[]; shownBy: number } }
-  >()
+  private serversReplaced = 0
+  private asks = new AsksInLine()
+  private theScreenReconnected: boolean
   private generation = 0
   private threadId?: string
   private liveTurns = new Set<string>()
+  private turnsStarted = 0
   private model?: string
   private pricedThrough = 0
   private longContextSurchargeUsd = 0
@@ -296,17 +391,32 @@ export class CodexObservation {
   private lastWritten?: string
   private liveWrites = 0
   private planReady = false
+  private waitsOnABusyModel = false
+  private toldBusyInTurn?: string
   private editing = new Map<string, string>()
   private startedToolItems = new Set<string>()
   private queuedByKoloft = new Map<string, QueuedByKoloft>()
+  private steersNotReadYet = new Set<string>()
   private serverWasReplaced = false
+  private endedUnseen = new Map<string, string>()
+  private unseen = new UnseenTurns((threadId, news) =>
+    this.emit({ type: 'left-turn', threadId, news })
+  )
   unsubscribed = false
+  approverPickedInThisTab?: string
   turns = new TurnLog()
 
   constructor(
     private emit: (event: CodexEvent) => void,
-    private takeShellWrites: () => Promise<string[]> = async () => []
-  ) {}
+    private takeShellWrites: () => Promise<string[]> = async () => [],
+    private leftRunning?: {
+      turns: TurnsLeftRunning
+      readTurns: (threadId: string) => Promise<unknown>
+    },
+    itsScreenRanBefore = false
+  ) {
+    this.theScreenReconnected = itsScreenRanBefore
+  }
 
   private async noteShellWrites(): Promise<void> {
     const thread = this.threadId
@@ -320,7 +430,7 @@ export class CodexObservation {
 
   // CODEX§17
   queuedMessage(clientId: string, text: string, sentAgain = false): void {
-    this.queuedByKoloft.set(clientId, { text, sentAgain, started: false })
+    this.queuedByKoloft.set(clientId, { clientId, text, sentAgain, started: false })
   }
 
   queueRefused(clientId: string): void {
@@ -330,6 +440,57 @@ export class CodexObservation {
   queueDrained(): boolean {
     for (const sent of this.queuedByKoloft.values()) if (!sent.started) return false
     return true
+  }
+
+  threadOnScreen(): string | undefined {
+    return this.threadId
+  }
+
+  // CODEX§21
+  holds(threadId: string): boolean {
+    return this.roots.has(threadId)
+  }
+
+  hasAHelperAtWork(threadId: string): boolean {
+    return [...this.activities.values()].some(
+      (a) => a.root === threadId && a.kind === 'agent' && a.state === 'working'
+    )
+  }
+
+  unseenNow(): { threadId: string; asks: boolean }[] {
+    return this.unseen.now()
+  }
+
+  // CODEX§21
+  stillLoaded(threadIds: readonly unknown[]): void {
+    for (const root of [...this.roots])
+      if (root !== this.threadId && !threadIds.includes(root)) this.roots.delete(root)
+    this.unseen.allGoneBut(threadIds)
+  }
+
+  // CODEX§21
+  foundLoaded(value: unknown): boolean {
+    const thread = userThread(value)
+    if (!thread || thread.id === this.threadId) return false
+    this.roots.add(thread.id)
+    const { type } = record(thread.status)
+    if (type === 'active') {
+      if (!this.unseen.runs(thread.id)) this.unseen.started(thread.id)
+      return true
+    }
+    const turnId = this.leftRunning?.turns.of(thread.id)
+    if (turnId && this.unseen.runs(thread.id)) this.endedWhileUnseen(thread.id, turnId)
+    this.unseen.ended(thread.id, type === 'systemError' ? '' : undefined)
+    return false
+  }
+
+  private endedWhileUnseen(threadId: string, turnId: string): void {
+    this.leftRunning?.turns.forget(threadId, turnId)
+    this.endedUnseen.set(threadId, turnId)
+  }
+
+  waitsForTheOwner(): boolean {
+    return this.publishedTurn === 'approval' || this.publishedTurn === 'input'
   }
 
   turnRunning(): boolean {
@@ -343,6 +504,42 @@ export class CodexObservation {
       : undefined
   }
 
+  // CODEX§47
+  commandsStillRunning(threadId: string, entries: unknown[]): void {
+    let changed = false
+    const listedEntries = entries.map(record)
+    const keyOf = (itemId: unknown): string => `command:${threadId}:${String(itemId)}`
+    const listed = new Set(listedEntries.map((entry) => keyOf(entry.itemId)))
+    for (const [key, activity] of this.activities)
+      if (
+        activity.kind === 'command' &&
+        activity.owner === threadId &&
+        activity.visible &&
+        activity.state === 'unknown' &&
+        !listed.has(key)
+      ) {
+        this.activities.delete(key)
+        changed = true
+      }
+    for (const entry of listedEntries) {
+      const key = keyOf(entry.itemId)
+      if (typeof entry.itemId !== 'string' || this.activities.has(key)) continue
+      this.activities.set(key, {
+        id: key,
+        kind: 'command',
+        label:
+          typeof entry.command === 'string' ? entry.command.slice(0, 160) : 'Background command',
+        state: 'unknown',
+        owner: threadId,
+        root: threadId,
+        visible: true,
+        processId: typeof entry.processId === 'string' ? entry.processId : undefined
+      })
+      changed = true
+    }
+    if (changed) this.publishActivity()
+  }
+
   processEnded(itemId: string): void {
     if (this.activities.delete(itemId)) this.publishActivity()
   }
@@ -350,53 +547,145 @@ export class CodexObservation {
   // CODEX§34
   screenLeft(): void {
     this.requests.clear()
+    this.asks.screenLeft()
+    this.theScreenReconnected = true
   }
 
-  serverReplaced(): void {
-    this.serverWasReplaced = true
-    this.forgetRunningTurns()
+  // CODEX§34
+  serverReplaced(itsTurn: TurnOfAReplacedServer): void {
+    this.serversReplaced++
     this.activities.clear()
     this.childRoots.clear()
     this.childTurns.clear()
-    const cutOff = this.turns.open()
-    if (cutOff) this.turns.end(cutOff)
+    this.asks.serverReplaced()
+    this.stillLoaded([])
+    if (itsTurn === 'may have ended') {
+      this.takeStartedOnes()
+      if (this.asks.all().length || this.waitingForInput) this.mainTurn = 'working'
+      this.forgetRequests()
+    } else {
+      this.forgetStartedOnesOfEarlierTurns()
+      this.serverWasReplaced ||= itsTurn === 'cut off'
+      this.forgetRunningTurns()
+      const cutOff = this.turns.open()
+      if (cutOff) this.turns.end(cutOff)
+    }
     this.publishActivity()
   }
 
   takeQueuedCutOffByAReplacedServer(): QueuedByKoloft[] {
     if (!this.serverWasReplaced) return []
     this.serverWasReplaced = false
-    const cutOff: QueuedByKoloft[] = []
-    for (const [clientId, sent] of this.queuedByKoloft) {
-      if (!sent.started) continue
-      this.queuedByKoloft.delete(clientId)
-      cutOff.push(sent)
-    }
-    return cutOff
+    return this.takeStartedOnes()
+  }
+
+  private takeStartedOnes(): QueuedByKoloft[] {
+    const started = [...this.queuedByKoloft.values()].filter((sent) => sent.started)
+    for (const { clientId } of started) this.queuedByKoloft.delete(clientId)
+    return started
+  }
+
+  private forgetStartedOnesOfEarlierTurns(): void {
+    const lastTurn = [...this.liveTurns].at(-1)
+    if (!lastTurn) return
+    for (const [clientId, { started, turnId }] of this.queuedByKoloft)
+      if (started && turnId && turnId !== lastTurn) this.queuedByKoloft.delete(clientId)
+  }
+
+  private forgetRequests(): void {
+    this.asks.clear()
+    this.waitingForInput = false
   }
 
   private forgetRunningTurns(): void {
     this.liveTurns.clear()
-    this.approvals.clear()
-    this.approvalThreads.clear()
-    this.approvalAsks.clear()
+    this.forgetRequests()
     this.editing.clear()
-    this.waitingForInput = false
     this.lastTurnError = undefined
     this.pendingStopFailed = undefined
     this.mainTurn = 'ended'
+    this.endABusyModelWait()
   }
 
-  // CODEX§3
-  openApproval(): StoredApproval | undefined {
-    for (const [id, method] of this.approvals)
-      if (method.endsWith('/requestApproval')) return { id, ...this.approvalAsks.get(id) }
-    return undefined
+  // CODEX§34
+  private idOutside(requestId: AskId): AskId {
+    return this.serversReplaced ? `${this.serversReplaced}:${requestId}` : requestId
+  }
+
+  askInLine(): ReadableAsk | undefined {
+    return this.asks.named()
+  }
+
+  // CODEX§49
+  openAsk(): StoredAsk | undefined {
+    const ask = this.askInLine()
+    if (!ask) return undefined
+    return this.asks.comesOnceItsHelperIsOpened(ask)
+      ? { ...ask.named, itsBoxComesAfter: OPENS_A_HELPER }
+      : ask.named
   }
 
   // CODEX§3
   asksStill(id: string): boolean {
-    return [...this.approvals.keys()].some((open) => String(open) === id)
+    return this.asks.all().some((ask) => String(this.idOutside(ask.id)) === id)
+  }
+
+  // CODEX§49
+  holdBack({ head, parse }: ReadFrame, forTheScreen: Buffer): boolean {
+    return (
+      head.method !== undefined &&
+      asksTheOwner(head.method) &&
+      this.asks.hold(parse().id as AskId, forTheScreen)
+    )
+  }
+
+  takeAsksForTheScreen(): Buffer[] {
+    return this.asks.takeForTheScreen()
+  }
+
+  itsBoxIsDue(id: AskId): boolean {
+    return this.asks.itsBoxIsDue(id)
+  }
+
+  onlyItsBoxCanBeUp(id: AskId): boolean {
+    return this.asks.onlyItsBoxCanBeUp(id)
+  }
+
+  noBoxIsUp(): void {
+    this.asks.noBoxIsUp()
+  }
+
+  aBoxUpNowIsTheOneJustAnswered(): boolean {
+    return this.asks.aBoxUpNowIsTheOneJustAnswered()
+  }
+
+  noAskWaits(): boolean {
+    return this.asks.noneWaits()
+  }
+
+  anotherAskWaitsToo(): boolean {
+    return this.asks.all().length > 1
+  }
+
+  // CODEX§49
+  forgetAsksNotAskedAgain(lineCameBackAt: number): void {
+    if (this.asks.forgetWhatWasNotAskedAgain(lineCameBackAt)) this.anAskIsOver()
+  }
+
+  itsAnswerDidNotGo(id: AskId): void {
+    this.asks.itsAnswerDidNotGo(id)
+  }
+
+  itsAnswerIsOnItsWay(id: AskId): boolean {
+    return this.asks.itsAnswerIsOnItsWay(id)
+  }
+
+  // CODEX§49
+  answerById(id: AskId, reply: Parameters<typeof codexAnswerById>[1]): AnswerById | undefined {
+    const ask = this.asks.get(id)
+    const answer = ask && codexAnswerById(ask, reply)
+    if (answer) this.asks.answeredById(id)
+    return answer
   }
 
   // CODEX§20
@@ -404,13 +693,27 @@ export class CodexObservation {
     return this.unanswered
   }
 
-  // CODEX§20
-  openQuestion(): StoredQuestion | undefined {
-    for (const id of this.approvals.keys()) {
-      const question = this.approvalAsks.get(id)?.question
-      if (question) return { id, ...question }
+  // CODEX§49
+  helpersToTakeUp(loaded: readonly unknown[]): string[] {
+    const root = this.threadId
+    if (!root) return []
+    const threads = loaded.map(record)
+    const found: Record<string, unknown>[] = []
+    for (let known = -1; known !== found.length;) {
+      known = found.length
+      for (const thread of threads) {
+        const { id, parentThreadId: parent } = thread
+        if (typeof id !== 'string' || typeof parent !== 'string' || found.includes(thread)) continue
+        if (parent !== root && this.childRoots.get(parent) !== root) continue
+        this.childRoots.set(id, root)
+        if (this.theScreenReconnected) this.asks.theScreenMustOpenFirst(id)
+        found.push(thread)
+      }
     }
-    return undefined
+    this.theScreenReconnected = false
+    return found
+      .filter((thread) => record(thread.status).type === 'active')
+      .map((thread) => String(thread.id))
   }
 
   private printMayBeNoted(id: string, now: number): boolean {
@@ -435,7 +738,7 @@ export class CodexObservation {
         : SERVER_METHODS_OBSERVED.includes(method) || asksTheOwner(method)
     return (
       replyTo !== undefined &&
-      (direction === 'client' ? this.approvals : this.requests).has(replyTo)
+      (direction === 'client' ? this.asks.knows(replyTo) : this.requests.has(replyTo))
     )
   }
 
@@ -452,7 +755,9 @@ export class CodexObservation {
         this.requests.set(id, {
           method,
           generation: ++this.generation,
-          cwd: typeof p.cwd === 'string' && path.isAbsolute(p.cwd) ? p.cwd : undefined
+          cwd: typeof p.cwd === 'string' && path.isAbsolute(p.cwd) ? p.cwd : undefined,
+          namesTheirPick:
+            p.approvalsReviewer != null && p.approvalsReviewer === this.approverPickedInThisTab
         })
       }
       if (id !== undefined && method === 'thread/unsubscribe' && p.threadId === this.threadId) {
@@ -460,18 +765,18 @@ export class CodexObservation {
         this.requests.set(id, { method, generation: this.generation, threadId: this.threadId })
       }
       if (method === 'turn/start' && p.threadId === this.threadId) this.unsubscribed = false
+      // CODEX§17
+      if (method === 'turn/steer' && typeof p.clientUserMessageId === 'string')
+        this.steersNotReadYet.add(p.clientUserMessageId)
+      // CODEX§11
+      if (method === 'thread/settings/update')
+        this.approverPickedInThisTab =
+          nonEmptyString(p.approvalsReviewer) ?? this.approverPickedInThisTab
       if (id !== undefined && !method) {
         // CODEX§20
-        if (this.approvals.get(id) === 'item/tool/requestUserInput')
+        if (this.asks.get(id)?.method === 'item/tool/requestUserInput')
           this.unanswered = noAnswers(f.result)
-        this.approvals.delete(id)
-        this.approvalThreads.delete(id)
-        this.approvalAsks.delete(id)
-        if (!this.approvals.size) {
-          this.waitingForInput = false
-          this.mainTurn = this.liveTurns.size ? 'working' : 'ended'
-        }
-        this.publishActivity()
+        if (this.asks.answeredOnTheScreen(id)) this.anAskIsOver()
       }
       return
     }
@@ -479,6 +784,13 @@ export class CodexObservation {
       const req = this.requests.get(id)
       if (!req) return
       this.requests.delete(id)
+      const { id: opened, parentThreadId } = record(record(f.result).thread)
+      // CODEX§49
+      if (typeof opened === 'string' && typeof parentThreadId === 'string') {
+        this.asks.theScreenOpened(opened)
+        this.publishActivity()
+        return
+      }
       if (req.generation !== this.generation) return
       if (req.method === 'thread/unsubscribe') {
         this.unsubscribed =
@@ -497,7 +809,16 @@ export class CodexObservation {
       }
       // CODEX§34
       const reopened = thread.id === this.threadId
+      const endedWhileTheScreenWasAway =
+        reopened && record(thread.status).type !== 'active' && this.liveTurns.size > 0
+      if (endedWhileTheScreenWasAway) this.liveTurns.clear()
+      const asksLeft = this.asksOnScreen()
+      const leftAtWork =
+        !reopened && (this.liveTurns.size || asksLeft.length) ? this.threadId : undefined
       if (!reopened) {
+        this.unseen.backOnScreen(thread.id)
+        if (leftAtWork) this.unseen.leftBehind(leftAtWork, this.liveTurns, asksLeft)
+        this.asks.leftTheConversation()
         this.unanswered = false
         this.serverWasReplaced = false
         this.queuedByKoloft.clear()
@@ -510,6 +831,7 @@ export class CodexObservation {
         this.pricedThrough = this.longContextSurchargeUsd = 0
       }
       this.threadId = thread.id
+      this.asks.theScreenOpened(thread.id)
       this.roots.add(thread.id)
       this.unsubscribed = false
       this.publishedTurn = undefined
@@ -521,27 +843,70 @@ export class CodexObservation {
       this.emit({
         type: 'bound',
         thread: { ...thread, cwd, model: this.model },
-        change: req.method === 'thread/start' ? 'replace' : 'switch'
+        change: req.method === 'thread/start' ? 'replace' : 'switch',
+        approver: nonEmptyString(result.approvalsReviewer),
+        approverIsTheirPick: !!req.namesTheirPick,
+        limits: { approvalPolicy: result.approvalPolicy, sandbox: result.sandbox },
+        forkedNowFrom: req.method === 'thread/fork' ? thread.forkedFromId : undefined
       })
+      if (leftAtWork) this.unseen.tellNow(leftAtWork)
       if (reopened) this.publishFiles()
       else {
         this.seedFilesFromHistory(record(result.thread))
-        this.turns = codexTurns(record(result.thread).turns)
+        const turns = record(result.thread).turns
+        this.turns = codexTurns(turns)
+        const running = (Array.isArray(turns) ? turns.map(record) : []).find(
+          (t) => t.status === 'inProgress' && typeof t.id === 'string'
+        )
+        const runningId = running ? String(running.id) : this.leftRunning?.turns.of(thread.id)
+        if (runningId && record(thread.status).type === 'active') this.liveTurns.add(runningId)
       }
       this.status(thread.status)
+      if (!reopened || endedWhileTheScreenWasAway)
+        void this.tellTheTurnThatEndedUnwatched(thread.id)
       return
     }
+    // CODEX§49
+    if (method === 'serverRequest/resolved' && this.asks.over(p.requestId as AskId, this.threadId))
+      return this.anAskIsOver()
+    if (
+      (method === 'turn/completed' || method === 'thread/closed') &&
+      typeof p.threadId === 'string' &&
+      p.threadId !== this.threadId &&
+      this.asks.threadOver(p.threadId, this.threadId)
+    )
+      this.anAskIsOver()
     this.observeActivity(method, p)
-    const ownedChild =
-      typeof p.threadId === 'string' && this.childRoots.get(p.threadId) === this.threadId
-    if (!this.threadId || (p.threadId !== this.threadId && !ownedChild)) return
+    const root = typeof p.threadId === 'string' ? this.rootOf(p.threadId) : undefined
+    if (root !== undefined && root !== this.threadId) {
+      const turnId = record(p.turn).id
+      if (p.threadId === root && typeof turnId === 'string') {
+        if (method === 'turn/started') this.leftRunning?.turns.started(root, turnId)
+        if (method === 'turn/completed') this.endedWhileUnseen(root, turnId)
+      }
+      if (method === 'thread/closed' && p.threadId === root) this.roots.delete(root)
+      if (id !== undefined && method && asksTheOwner(method)) {
+        this.asks.askedInAnotherConversation(id)
+        this.unseen.asked(root, String(p.threadId), storedAskOf(this.idOutside(id), p, method))
+      } else if (method === 'serverRequest/resolved')
+        this.unseen.answered(root, this.idOutside(p.requestId as AskId))
+      else this.unseen.receive(root, method, p)
+      return
+    }
+    const ownedChild = root !== undefined && p.threadId !== root
+    if (!this.threadId || (p.threadId !== this.threadId && !ownedChild)) {
+      if (id !== undefined) this.asks.askedInAnotherConversation(id)
+      return
+    }
     const item = record(p.item)
+    if (!ownedChild) this.noteABusyModel(method, p, item)
     // CODEX§17
     if (
       (method === 'item/started' || method === 'item/completed') &&
       item.type === 'userMessage' &&
       typeof item.clientId === 'string'
     ) {
+      this.steersNotReadYet.delete(item.clientId)
       const sent = this.queuedByKoloft.get(item.clientId)
       if (sent) {
         sent.started = true
@@ -560,6 +925,7 @@ export class CodexObservation {
       if (typeof item.id === 'string') this.startedToolItems.add(item.id)
     }
     if (method === 'item/completed') {
+      if (typeof item.id === 'string') this.editing.delete(item.id)
       if (this.noteFiles(item, true)) this.publishFiles()
       if (item.type === 'commandExecution') void this.noteShellWrites()
       this.observeOpen(item)
@@ -574,25 +940,19 @@ export class CodexObservation {
     }
     // CODEX§3
     if (id !== undefined && method && asksTheOwner(method)) {
-      this.approvals.set(id, method)
-      this.approvalThreads.set(id, p.threadId as string)
-      const question = codexQuestionOf(method, p)
       const file = typeof p.itemId === 'string' ? this.editing.get(p.itemId) : undefined
-      this.approvalAsks.set(id, {
-        ...(typeof p.command === 'string' ? { command: p.command } : {}),
-        ...(file ? { file } : {}),
-        ...(typeof p.reason === 'string' ? { reason: p.reason } : {}),
-        ...(question ? { question: { ...question, shownBy: Date.now() } } : {})
-      })
-      this.mainTurn = method.endsWith('/requestApproval') ? 'approval' : 'input'
+      const threadId = p.threadId as string
+      const stored = storedAskOf(this.idOutside(id), p, method, file)
+      const named = isApproval({ method }) || 'questions' in stored ? stored : undefined
+      this.asks.asked({ id, method, threadId, params: p, named })
+      this.mainTurn = isApproval({ method }) ? 'approval' : 'input'
       this.publishActivity()
-    } else if (ownedChild) {
-      return
     } else if (method === 'item/started') {
       const file = codexEditTarget(item)
       if (file && typeof item.id === 'string') this.editing.set(item.id, file)
+    } else if (ownedChild) {
+      return
     } else if (method === 'item/completed') {
-      if (typeof item.id === 'string') this.editing.delete(item.id)
       const did =
         item.type === 'plan' ? PLAN_READY : itemFinished(item) ? codexItemDid(item) : undefined
       if (!did) return
@@ -602,7 +962,12 @@ export class CodexObservation {
       this.status(p.status)
     } else if (method === 'turn/started') {
       const turn = record(p.turn)
-      if (typeof turn.id === 'string') this.liveTurns.add(turn.id)
+      this.turnsStarted++
+      this.steersNotReadYet.clear()
+      if (typeof turn.id === 'string') {
+        this.liveTurns.add(turn.id)
+        this.leftRunning?.turns.started(this.threadId, turn.id)
+      }
       this.waitingForInput = false
       this.unanswered = false
       this.lastTurnError = undefined
@@ -620,15 +985,15 @@ export class CodexObservation {
           if (sent.started && (sent.turnId ?? turn.id) === turn.id)
             this.queuedByKoloft.delete(clientId)
       const fresh = typeof turn.id === 'string' && this.liveTurns.delete(turn.id)
-      if (!fresh) return
-      void this.noteShellWrites()
-      for (const [id, owner] of this.approvalThreads) {
-        if (owner === this.threadId) {
-          this.approvals.delete(id)
-          this.approvalThreads.delete(id)
-          this.approvalAsks.delete(id)
-        }
+      if (!fresh) {
+        if (typeof turn.id === 'string') this.leftRunning?.turns.forget(this.threadId, turn.id)
+        return
       }
+      const stillLive = [...this.liveTurns].at(-1)
+      if (stillLive) this.leftRunning?.turns.started(this.threadId, stillLive)
+      else this.leftRunning?.turns.over(this.threadId)
+      void this.noteShellWrites()
+      this.asks.threadOver(this.threadId, this.threadId)
       this.waitingForInput = false
       this.markBackgroundCommands(this.threadId)
       // CODEX§3 CODEX§39
@@ -667,6 +1032,10 @@ export class CodexObservation {
             ...(turnError && { error: turnError })
           }
         })
+      // CODEX§17
+      const theScreenStartsTheNextTurn = this.steersNotReadYet.size > 0
+      if (cutShort === 'interrupted' && !theScreenStartsTheNextTurn)
+        this.emit({ type: 'interrupted', threadId: this.threadId })
     } else if (method === 'thread/name/updated' && typeof p.threadName === 'string') {
       this.emit({ type: 'title', title: p.threadName })
     } else if (method === 'thread/tokenUsage/updated') {
@@ -706,6 +1075,82 @@ export class CodexObservation {
     }
   }
 
+  private anAskIsOver(): void {
+    if (!this.asks.all().length) {
+      this.waitingForInput = false
+      this.mainTurn = this.liveTurns.size ? 'working' : 'ended'
+    }
+    this.publishActivity()
+  }
+
+  private asksOnScreen(): AskOfThread[] {
+    return this.asks.all().map(({ id, threadId, params, method, named }) => ({
+      threadId,
+      ask: named ?? storedAskOf(this.idOutside(id), params, method)
+    }))
+  }
+
+  private rootOf(threadId: string): string | undefined {
+    return this.roots.has(threadId) ? threadId : this.childRoots.get(threadId)
+  }
+
+  // CODEX§45
+  private noteABusyModel(
+    method: string | undefined,
+    p: Record<string, unknown>,
+    item: Record<string, unknown>
+  ): void {
+    if (!method) return
+    if (method === 'error' && p.willRetry === true) {
+      if (this.waitsOnABusyModel || !saysTheModelIsAtCapacity(record(p.error))) return
+      this.waitsOnABusyModel = true
+      const turnId = typeof p.turnId === 'string' ? p.turnId : undefined
+      const tell = turnId === undefined || this.toldBusyInTurn !== turnId
+      this.toldBusyInTurn = turnId
+      return this.emit({ type: 'model-busy', busy: true, tell })
+    }
+    if (turnMovedOn(method, item)) this.endABusyModelWait()
+  }
+
+  private endABusyModelWait(): void {
+    if (!this.waitsOnABusyModel) return
+    this.waitsOnABusyModel = false
+    this.emit({ type: 'model-busy', busy: false, tell: false })
+  }
+
+  // CODEX§16
+  private async tellTheTurnThatEndedUnwatched(threadId: string): Promise<void> {
+    const left = this.leftRunning
+    const told = this.endedUnseen.get(threadId)
+    this.endedUnseen.delete(threadId)
+    const turnId = left?.turns.of(threadId) ?? told
+    if (!left || !turnId) return
+    const startedBeforeTheRead = this.turnsStarted
+    const turns = await left.readTurns(threadId).catch(() => undefined)
+    if (!Array.isArray(turns) || threadId !== this.threadId) return
+    const found = turns.map(record).find((t) => t.id === turnId)
+    if (found?.status === 'inProgress') return
+    left.turns.forget(threadId, turnId)
+    if (!found || !RAN_TO_ITS_END.includes(String(found.status))) return
+    if (this.turnsStarted !== startedBeforeTheRead || this.publishedTurn !== 'ended') return
+    const log = codexTurns([found])
+    const turn =
+      log.last(1)[0] ?? (found.status === 'failed' ? failedWithNoWords(found) : undefined)
+    if (!turn) return
+    const lastReply = log.lastReply(turn)
+    if (turnId !== told) {
+      this.emit({ type: 'prompt' })
+      this.emit(
+        turn.cutShort === 'failed' ? { type: 'stop', failed: turn.error ?? '' } : { type: 'stop' }
+      )
+    }
+    this.emit({
+      type: 'turn-ended',
+      turn: { ...turn, said: [...turn.said] },
+      ...(lastReply !== turn.reply && { lastReply })
+    })
+  }
+
   // CODEX§12
   private seedFilesFromHistory(thread: Record<string, unknown>): void {
     for (const turn of Array.isArray(thread.turns) ? thread.turns.map(record) : []) {
@@ -730,7 +1175,7 @@ export class CodexObservation {
           kind.type,
           typeof change.diff === 'string' ? change.diff : ''
         )
-        noteWrite(this.touched, target, added, removed, Date.now())
+        noteWrite(this.touched, target, added, removed, Date.now(), !live)
         this.lastTouched = this.lastWritten = target
         changed = true
       }
@@ -780,12 +1225,9 @@ export class CodexObservation {
     const s = record(raw),
       flags = Array.isArray(s.activeFlags) ? s.activeFlags : []
     this.waitingForInput = flags.includes('waitingOnUserInput')
-    if (
-      [...this.approvals.values()].some((method) => method.endsWith('/requestApproval')) ||
-      flags.includes('waitingOnApproval')
-    )
+    if (this.asks.all().some(isApproval) || flags.includes('waitingOnApproval'))
       this.mainTurn = 'approval'
-    else if (this.approvals.size || flags.includes('waitingOnUserInput')) this.mainTurn = 'input'
+    else if (this.asks.all().length || flags.includes('waitingOnUserInput')) this.mainTurn = 'input'
     else if (s.type === 'active') this.mainTurn = 'working'
     else if (s.type === 'idle' || s.type === 'notLoaded' || s.type === 'systemError')
       this.mainTurn = 'ended'
@@ -806,10 +1248,9 @@ export class CodexObservation {
     const owner = typeof params.threadId === 'string' ? params.threadId : undefined
     if (!owner) return
     const item = record(params.item)
-    const root = this.roots.has(owner)
-      ? owner
-      : (this.childRoots.get(owner) ??
-        this.activities.get(`command:${owner}:${String(item.id ?? params.itemId)}`)?.root)
+    const root =
+      this.rootOf(owner) ??
+      this.activities.get(`command:${owner}:${String(item.id ?? params.itemId)}`)?.root
     if (!root) return
     let changed = false
     if (
@@ -831,8 +1272,7 @@ export class CodexObservation {
           if (closed)
             for (const activity of this.activities.values())
               if (activity.owner === id) this.activities.delete(activity.id)
-          this.childRoots.delete(id)
-          this.childTurns.delete(id)
+          this.helperOver(id, root)
         } else {
           const state =
             status === 'running' || status === 'pendingInit'
@@ -875,8 +1315,7 @@ export class CodexObservation {
         changed = true
       } else if (item.kind === 'completed' || item.kind === 'interrupted') {
         if (item.kind === 'completed') this.markBackgroundCommands(id)
-        this.childRoots.delete(id)
-        this.childTurns.delete(id)
+        this.helperOver(id, root)
         changed = this.activities.delete(key)
       }
     } else if (
@@ -948,6 +1387,12 @@ export class CodexObservation {
     if (changed && root === this.threadId) this.publishActivity()
   }
 
+  private helperOver(threadId: string, root: string): void {
+    this.childRoots.delete(threadId)
+    this.childTurns.delete(threadId)
+    this.unseen.helperOver(root, threadId)
+  }
+
   private publishActivity(): void {
     const items = [...this.activities.values()]
       .filter((item) => item.root === this.threadId && item.visible)
@@ -959,11 +1404,9 @@ export class CodexObservation {
         ...(processId && { stoppable: true })
       }))
     this.emit({ type: 'background-changed', items })
-    const turn: Turn = [...this.approvals.values()].some((method) =>
-      method.endsWith('/requestApproval')
-    )
+    const turn: Turn = this.asks.all().some(isApproval)
       ? 'approval'
-      : this.approvals.size || this.waitingForInput
+      : this.asks.all().length || this.waitingForInput
         ? 'input'
         : this.mainTurn === 'approval'
           ? 'approval'

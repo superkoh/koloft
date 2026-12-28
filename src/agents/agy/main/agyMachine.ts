@@ -1,6 +1,15 @@
 import type { Machine } from '../../../main/host/machine'
-import { needsSignIn, problemOf, sshLinkBroke } from '../../../main/remote/ssh'
-import { backgroundTasksIn, type AgyBackgroundTask } from './agyApi'
+import { needsSignIn, problemOf, sshLinkBroke, WantsSignIn } from '../../../main/remote/ssh'
+import { record } from '@core/unknownValue'
+import {
+  backgroundTasksIn,
+  interactionBody,
+  pendingOf,
+  type ReadScreen,
+  type AgyBackgroundTask,
+  type InteractionReply,
+  type PendingInteraction
+} from './agyApi'
 import { parseAnnotationTitle, type SummaryRow } from './agyStore'
 import {
   AGY_HELD_ELSEWHERE_EXIT,
@@ -32,18 +41,23 @@ export async function agyHeldElsewhere(machine: Machine, conversationId: string)
   return (await machine.run(agyHeldCmd(conversationId))).code === AGY_HELD_ELSEWHERE_EXIT
 }
 
-async function callAgyApi(
+async function outputOfAgyApi(
   machine: Machine,
   tmuxName: string,
   conversationId: string,
   action: AgyApiAction,
   text: string
-): Promise<boolean> {
+): Promise<string> {
   const r = await machine.run(agyApiCmd(tmuxName, conversationId, action), {
     input: Buffer.from(text),
     timeoutMs: AGY_SEND_SSH_OUTLASTS_THE_SCRIPT_MS
   })
-  return r.code === 0
+  if (r.code !== 0) throw new Error(`its API on ${machine.name} did not take it: ${problemOf(r)}`)
+  return r.stdout.toString('utf8')
+}
+
+export async function callAgyApi(...call: Parameters<typeof outputOfAgyApi>): Promise<void> {
+  await outputOfAgyApi(...call)
 }
 
 export const agySend = (
@@ -51,22 +65,21 @@ export const agySend = (
   tmuxName: string,
   conversationId: string,
   text: string
-): Promise<boolean> => callAgyApi(machine, tmuxName, conversationId, 'send', text)
+): Promise<void> => callAgyApi(machine, tmuxName, conversationId, 'send', text)
 
 export const agyRename = (
   machine: Machine,
   tmuxName: string,
   conversationId: string,
   title: string
-): Promise<boolean> => callAgyApi(machine, tmuxName, conversationId, 'rename', title)
+): Promise<void> => callAgyApi(machine, tmuxName, conversationId, 'rename', title)
 
 export const agyCancelStep = (
   machine: Machine,
   tmuxName: string,
   conversationId: string,
   stepIndex: number
-): Promise<boolean> =>
-  callAgyApi(machine, tmuxName, conversationId, 'cancel-step', String(stepIndex))
+): Promise<void> => callAgyApi(machine, tmuxName, conversationId, 'cancel-step', String(stepIndex))
 
 // AGY§13
 export async function agyBackgroundTasks(
@@ -74,14 +87,43 @@ export async function agyBackgroundTasks(
   tmuxName: string,
   conversationId: string
 ): Promise<AgyBackgroundTask[]> {
-  const r = await machine.run(agyApiCmd(tmuxName, conversationId, 'tasks'), {
-    input: Buffer.alloc(0),
-    timeoutMs: AGY_SEND_SSH_OUTLASTS_THE_SCRIPT_MS
-  })
-  if (r.code !== 0) throw new Error(problemOf(r))
-  const lastLine = r.stdout.toString('utf8').trim().split('\n').pop() ?? ''
-  return backgroundTasksIn(JSON.parse(lastLine), conversationId)
+  const reply = await askAgyApi(machine, tmuxName, conversationId, 'tasks', '')
+  return backgroundTasksIn(reply, conversationId)
 }
+
+async function askAgyApi(...call: Parameters<typeof outputOfAgyApi>): Promise<unknown> {
+  return JSON.parse((await outputOfAgyApi(...call)).trim().split('\n').pop() ?? '')
+}
+
+// AGY§16 AGY§29
+export async function agyPendingAsk(
+  machine: Machine,
+  tmuxName: string,
+  conversationId: string,
+  subagents: string[],
+  readScreen: ReadScreen
+): Promise<PendingInteraction | undefined> {
+  const ids = JSON.stringify(subagents)
+  const read = record(await askAgyApi(machine, tmuxName, conversationId, 'read-ask', ids))
+  const clockIsAheadByMs = typeof read.now === 'number' ? read.now - Date.now() : 0
+  const id = String(read.conversationId)
+  return pendingOf(id, record(read.trajectory), readScreen, clockIsAheadByMs)
+}
+
+// AGY§16 AGY§29
+export const agyReply = (
+  machine: Machine,
+  tmuxName: string,
+  pending: PendingInteraction,
+  reply: InteractionReply
+): Promise<void> =>
+  callAgyApi(
+    machine,
+    tmuxName,
+    pending.conversationId,
+    'reply',
+    JSON.stringify(interactionBody(pending, reply))
+  )
 
 export async function agyConversationTitle(
   machine: Machine,
@@ -102,7 +144,8 @@ export async function agyConversationTitle(
 export class AgyMachineOutOfReach extends Error {}
 
 export async function agyConversations(machine: Machine): Promise<SummaryRow[]> {
-  const r = await machine.run(listAgyCmd(machine.packageName()))
+  const r = await machine.run(listAgyCmd())
+  if (needsSignIn(r)) throw new WantsSignIn(problemOf(r))
   if (sshLinkBroke(r)) throw new AgyMachineOutOfReach(problemOf(r))
   if (r.code !== 0) throw new Error(problemOf(r))
   const rows: unknown = JSON.parse(r.stdout.toString('utf8') || '[]')
@@ -127,6 +170,7 @@ export async function launchAgy(machine: Machine, spec: AgyMachineLaunch): Promi
         cwd: machine.bare(spec.cwd),
         env: attach ? undefined : spec.env,
         portOffset: spec.portOffset,
+        standing: spec.standing,
         loginPath,
         program: attach ? { ...spec.program, files: {} } : spec.program
       })

@@ -13,6 +13,7 @@ export interface PageDialogsDeps {
   push(channel: string, ...args: unknown[]): boolean
   isOverlay(page: WebContents): boolean
   ownerOf(page: WebContents): string | undefined
+  tabPageBehind(page: WebContents): WebContents
 }
 
 export class PageDialogs {
@@ -34,7 +35,7 @@ export class PageDialogs {
   }
 
   private dialogUpOn(page: WebContents): boolean {
-    return this.modalPages().includes(page.id)
+    return this.modalPages().includes(this.d.tabPageBehind(page).id)
   }
 
   private dropWhenGone(
@@ -62,8 +63,9 @@ export class PageDialogs {
   }
 
   private shownWhere(page: WebContents): { guestId: number; overlay: boolean; onPage: boolean } {
-    const overlay = this.d.isOverlay(page)
-    return { guestId: page.id, overlay, onPage: !overlay && !!this.d.ownerOf(page) }
+    const drawnOn = this.d.tabPageBehind(page)
+    const overlay = this.d.isOverlay(drawnOn)
+    return { guestId: drawnOn.id, overlay, onPage: !overlay && !!this.d.ownerOf(drawnOn) }
   }
 
   // PLATFORM§12
@@ -76,7 +78,7 @@ export class PageDialogs {
       const id = crypto.randomUUID()
       const stopWatching = this.dropWhenGone(contents, this.pendingAuth, id, () => {})
       this.pendingAuth.set(id, {
-        page: contents.id,
+        page: this.d.tabPageBehind(contents).id,
         respond: (username, password) => {
           stopWatching()
           callback(username, password)
@@ -144,7 +146,7 @@ export class PageDialogs {
       e.returnValue = cancel
     })
     this.pendingJsDialogs.set(id, {
-      page: e.sender.id,
+      page: this.d.tabPageBehind(e.sender).id,
       respond: (answer) => {
         stopWatching()
         e.returnValue = answer

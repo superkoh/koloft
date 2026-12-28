@@ -3,7 +3,17 @@ import path from 'path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { installAgy, installCodex, seedSettings, trustInAgy, type E2EEnv } from './helpers/env'
+import { codexCalls } from './helpers/codex'
 import {
+  bringsItsOwnCodexSettings,
+  ITS_SERVER,
+  projectQuestion,
+  startCodexInAProject,
+  serversTheScreenJoins,
+  startedWithoutTheProject
+} from './helpers/projectSettings'
+import {
+  clickAppMenuItem,
   closeActiveTab,
   settingsOnDisk,
   startSessionIn,
@@ -43,6 +53,10 @@ import {
   STOPPED_WAITING
 } from '../../src/plugins/discord/main/instructionCards'
 import { SESSION_CLOSED } from '../../src/plugins/discord/main/buttons'
+import {
+  USE_THEM,
+  usesThemFromItsNextStart
+} from '../../src/plugins/sessions/shared/projectSettingsAsk'
 import { INSTRUCTIONS_CHANGED_MEANWHILE } from '../../src/plugins/sessions/shared/instructionAsks'
 
 test.setTimeout(240_000)
@@ -175,6 +189,43 @@ const withOneSession = (env: E2EEnv, body: Body): Promise<void> =>
     await startSessionIn(page, 'ws-a')
     await body(page, fake, app)
   })
+
+// ADR-0069
+test('a Codex tab in a project whose own .codex folder starts a program asks on a card while the owner is away; “Use them” there closes the question at the Mac, leaves the running Codex as it is and says the settings count from the next start, and the next start has them', async ({
+  env
+}) => {
+  seedBinding(env, { skipPermissions: false })
+  installCodex(env)
+  const folder = env.workspaces.a
+  bringsItsOwnCodexSettings(folder)
+  const withoutTheProject = (): boolean[] =>
+    serversTheScreenJoins(env).map((server) => startedWithoutTheProject(server, folder))
+  await withDiscord(env, async (page, fake, app) => {
+    await startCodexInAProject(
+      { page, wsName: 'ws-a', screens: () => codexCalls(env) },
+      'st-approval'
+    )
+    const itsCards = (): FakePost[] =>
+      fake.posted.filter((p) => p.content.includes("Use this project's Codex settings?"))
+    await expect.poll(() => itsCards().length, { timeout: STARTS_AND_ANSWERS_MS }).toBe(1)
+    const [card] = itsCards()
+    expect(card.channelId).toBe(CHANNEL)
+    expect(card.content.split('\n')[0]).toContain('ws-a')
+    expect(card.content).toContain('ws-a brings settings')
+    expect(card.content).toContain(ITS_SERVER)
+    await expect(projectQuestion(page)).toBeVisible()
+
+    press(fake, card, USE_THEM)
+    await endsAs(fake, card, `✅ ${usesThemFromItsNextStart('codex')}`)
+    await expect(projectQuestion(page)).toHaveCount(0)
+    expect(withoutTheProject()).toEqual([true])
+
+    await clickAppMenuItem(app, page, 'restart-session')
+    await expect.poll(() => codexCalls(env).length, { timeout: STARTS_AND_ANSWERS_MS }).toBe(2)
+    expect(withoutTheProject()).toEqual([true, false])
+    await expect(projectQuestion(page)).toHaveCount(0)
+  })
+})
 
 test.describe('Discord: the owner agrees on the phone to an agent’s proposed change to the Instructions', () => {
   test('on this Mac, a Claude Code, Codex and Antigravity session with no room each post their change to the butler’s channel, naming the session and its workspace; Don’t change writes nothing, Change them writes the line, and the box at the Mac goes either way', async ({

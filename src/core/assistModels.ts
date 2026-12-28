@@ -9,6 +9,8 @@ export interface AssistJob<Id extends AssistRowId = AssistRowId> {
   row: Id
   system: string
   prompt: string
+  noTools?: true
+  eachAgentAnswersWithinMs?: number
   signal?: AbortSignal
 }
 

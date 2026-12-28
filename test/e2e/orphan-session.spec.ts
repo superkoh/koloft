@@ -12,6 +12,7 @@ import {
   openMenu,
   processAlive,
   resumedId,
+  sendShortcut,
   startSessionIn,
   waitBooted,
   waitForCalls,
@@ -125,6 +126,44 @@ test.describe("Session unreachable → Force Close: the fallback when a reload f
       await app.close().catch(() => {})
     }
   })
+})
+
+const macOSRefusesToEndProcesses = (app: ElectronApplication): Promise<void> =>
+  app.evaluate(() => {
+    const kill = process.kill.bind(process)
+    process.kill = (pid, signal) => {
+      if (signal === 'SIGTERM' || signal === 'SIGKILL')
+        throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' })
+      return kill(pid, signal)
+    }
+  })
+
+test('a local Codex session that goes on because closing its tab could not stop it still gets the box when its row is clicked', async ({
+  env
+}) => {
+  test.setTimeout(180_000)
+  const codex = EVERY_KIND_OF_TAB.find((k) => k.name === 'local Codex')!
+  seedSettings(env, { hintsOff: true })
+  codex.install(env)
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await codex.start(page, env)
+    const row = wsRows(page, codex.ws).first()
+
+    await macOSRefusesToEndProcesses(app)
+    await sendShortcut(app, 'shortcut:close-tab')
+    await expect(page.locator('.toast', { hasText: 'kill EPERM' })).toBeVisible({ timeout: 30_000 })
+    await row.click()
+
+    await expect(page.locator('.modal', { hasText: 'Session unreachable' })).toBeVisible({
+      timeout: 15_000
+    })
+    expect(codex.launches(env)).toHaveLength(1)
+  } finally {
+    await quitAndClose(app)
+  }
 })
 
 const OTHER_KIND_CASE_MS = 240_000

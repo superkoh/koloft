@@ -196,6 +196,11 @@ export class CdpProtocol {
         await this.backend.close(t.targetId)
         return { success: true }
       }
+      // PLATFORM§17
+      case 'Target.attachToBrowserTarget':
+        throw new Error(
+          "newCDPSession and newBrowserCDPSession are not supported on a Koloft Workbench page; use Playwright's own page methods instead, such as page.evaluate, page.route or page.on('response')"
+        )
       default:
         throw new Error(`'${method}' is not supported by the Koloft relay`)
     }

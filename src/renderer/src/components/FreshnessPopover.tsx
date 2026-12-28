@@ -112,7 +112,10 @@ function useGitAccountView(
         text: `${acct.login} needs to sign in again — pushes and gh calls fail until then.`
       })
     if (acct.pushBlockedByOrg)
-      notes.push({ warn: true, text: orgBlockedText(acct.pushBlockedByOrg, acct.login) })
+      notes.push({
+        warn: true,
+        text: orgBlockedText(acct.pushBlockedByOrg, acct.login, acct.pushNeedsSso)
+      })
     if (acct.ssh?.kind === 'https-refused')
       notes.push({
         warn: true,
@@ -536,6 +539,7 @@ export function FreshnessPopover({
       {confirm !== null && (
         <PullConfirm
           count={confirm}
+          pullStillApplies={eligible && !offline}
           onCancel={() => setConfirm(null)}
           onConfirm={() => void doPull()}
         />

@@ -7,7 +7,7 @@
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Save</button>
 </div>
-<span class="field-hint">The key goes into your Keychain and is handed to agy when a session starts. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.</span>
+<span class="field-hint">Koloft locks the key, keeps it on this Mac and hands it to agy when a session starts. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.</span>
 </div>
 
 === filled ===
@@ -19,7 +19,7 @@
 <button class="mini">Cancel</button>
 <button class="mini">Save</button>
 </div>
-<span class="field-hint">The key goes into your Keychain and is handed to agy when a session starts. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.</span>
+<span class="field-hint">Koloft locks the key, keeps it on this Mac and hands it to agy when a session starts. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.</span>
 </div>
 
 === busy ===
@@ -31,7 +31,7 @@
 <button class="mini" disabled="">Cancel</button>
 <button class="mini" disabled="">Saving…</button>
 </div>
-<span class="field-hint">The key goes into your Keychain and is handed to agy when a session starts. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.</span>
+<span class="field-hint">Koloft locks the key, keeps it on this Mac and hands it to agy when a session starts. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.</span>
 </div>
 added: agy-home "acct" with a secret of 11 characters
 
@@ -45,7 +45,7 @@ added: agy-home "acct" with a secret of 11 characters
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Save</button>
 </div>
-<span class="field-hint">The key goes into your Keychain and is handed to agy when a session starts. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.</span>
+<span class="field-hint">Koloft locks the key, keeps it on this Mac and hands it to agy when a session starts. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.</span>
 </div>
 
 === refused: duplicate ===
@@ -58,7 +58,7 @@ added: agy-home "acct" with a secret of 11 characters
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Save</button>
 </div>
-<span class="field-hint">The key goes into your Keychain and is handed to agy when a session starts. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.</span>
+<span class="field-hint">Koloft locks the key, keeps it on this Mac and hands it to agy when a session starts. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.</span>
 </div>
 added: agy-home "acct" with a secret of 11 characters
 
@@ -72,7 +72,7 @@ added: agy-home "acct" with a secret of 11 characters
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Save</button>
 </div>
-<span class="field-hint">The key goes into your Keychain and is handed to agy when a session starts. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.</span>
+<span class="field-hint">Koloft locks the key, keeps it on this Mac and hands it to agy when a session starts. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.</span>
 </div>
 added: agy-home "acct" with a secret of 11 characters
 
@@ -86,7 +86,7 @@ added: agy-home "acct" with a secret of 11 characters
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Save</button>
 </div>
-<span class="field-hint">The key goes into your Keychain and is handed to agy when a session starts. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.</span>
+<span class="field-hint">Koloft locks the key, keeps it on this Mac and hands it to agy when a session starts. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.</span>
 </div>
 added: agy-home "acct" with a secret of 11 characters
 
@@ -100,7 +100,7 @@ added: agy-home "acct" with a secret of 11 characters
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Save</button>
 </div>
-<span class="field-hint">The key goes into your Keychain and is handed to agy when a session starts. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.</span>
+<span class="field-hint">Koloft locks the key, keeps it on this Mac and hands it to agy when a session starts. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.</span>
 </div>
 added: agy-home "acct" with a secret of 11 characters
 sign-in asked: agy-home "acct" again
@@ -114,7 +114,7 @@ sign-in asked: agy-home "acct" again
 <button class="mini">Cancel</button>
 <button class="mini" disabled="">Save</button>
 </div>
-<span class="field-hint">The key goes into your Keychain and is handed to agy when a session starts. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.</span>
+<span class="field-hint">Koloft locks the key, keeps it on this Mac and hands it to agy when a session starts. Saving opens agy in a terminal tab once: pick a colour scheme and answer Google’s Terms screen there, then type /exit, and the account is ready.</span>
 </div>
 added: agy-home "acct" with a secret of 11 characters
 sign-in asked: agy-home "acct" again

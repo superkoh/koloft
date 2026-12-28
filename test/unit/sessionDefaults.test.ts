@@ -140,11 +140,43 @@ describe('where a workspace’s session defaults are kept', () => {
     expect(both.saved()).toEqual({ '/work/app': forFolder, 'octo/app': forRepo })
   })
 
-  it('asks nothing at all while no workspace has defaults', async () => {
+  it('at a launch waits until the machine answers and then asks for the repository afresh, so a “no repository” remembered while the link was down does not hide what was saved for that repository; a machine out of reach gives none', async () => {
+    const forRepo: SessionDefaults = { picks: { codex: { model: 'sol' } } }
+    const WORKSPACE = 'ssh://box/srv/api'
+    let answers = (): void => {}
+    let refuses = (_why: Error): void => {}
+    let linkIsUp = false
+    const store = projectDefaults({
+      rootOf: (dir) => dir,
+      reachable: () =>
+        new Promise<void>((resolve, reject) => {
+          answers = resolve
+          refuses = reject
+        }),
+      repoOf: async (_root, fresh) => (fresh && linkIsUp ? 'octo/app' : null),
+      saved: () => ({ 'octo/app': forRepo }),
+      save: () => {},
+      now: () => 0
+    })
+    expect(await store.of(WORKSPACE)).toBeUndefined()
+
+    const outOfReach = store.onceItsMachineAnswers(WORKSPACE)
+    refuses(new Error('down'))
+    expect(await outOfReach).toBeUndefined()
+
+    const launch = store.onceItsMachineAnswers(WORKSPACE)
+    linkIsUp = true
+    answers()
+    expect(await launch).toEqual(forRepo)
+  })
+
+  it('asks nothing at all, not even whether the machine answers, while no workspace has defaults', async () => {
     let lookups = 0
     const store = projectDefaults({
       rootOf: (dir) => dir,
-      reachable: async () => {},
+      reachable: async () => {
+        lookups++
+      },
       repoOf: async () => {
         lookups++
         return null
@@ -154,6 +186,7 @@ describe('where a workspace’s session defaults are kept', () => {
       now: () => 0
     })
     expect(await store.of('/work/app')).toBeUndefined()
+    expect(await store.onceItsMachineAnswers('/work/app')).toBeUndefined()
     expect(lookups).toBe(0)
   })
 

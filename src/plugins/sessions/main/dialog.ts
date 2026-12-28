@@ -1,6 +1,7 @@
 import type { AskWhat, PendingAsk, Question } from '@core/agent/ask'
 
 import {
+  AN_ASK_IS_READY_FOR_KEYS_WITHIN_MS,
   A_TAKEN_ANSWER_SHOWS_WITHIN_MS,
   PLAN_IS_IN_ITS_SESSION,
   questionText
@@ -9,7 +10,9 @@ import {
 export { A_TAKEN_ANSWER_SHOWS_WITHIN_MS, PLAN_IS_IN_ITS_SESSION }
 export const THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS = A_TAKEN_ANSWER_SHOWS_WITHIN_MS
 export const A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS =
-  A_TAKEN_ANSWER_SHOWS_WITHIN_MS + THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS
+  AN_ASK_IS_READY_FOR_KEYS_WITHIN_MS +
+  A_TAKEN_ANSWER_SHOWS_WITHIN_MS +
+  THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS
 
 const REPLY_YES_OR_SAY_WHAT_TO_CHANGE = 'Reply yes to approve, or say what to change.'
 const REPLY_YES_OR_SAY_WHAT_INSTEAD = 'Reply yes or no, or say what to do instead.'

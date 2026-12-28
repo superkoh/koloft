@@ -17,10 +17,12 @@ function hostOf(url: string): string | null {
 }
 
 // PLATFORM§8
-type SignInWindowOptions = Electron.BrowserWindowConstructorOptions & { webContents?: WebContents }
+export type PopupWindowOptions = Electron.BrowserWindowConstructorOptions & {
+  webContents?: WebContents
+}
 
 export function openSignInWindow(
-  options: SignInWindowOptions,
+  options: PopupWindowOptions,
   show: boolean
 ): { host: BrowserWindow; page: WebContents } {
   const width = options.width ?? BROWSER_WINDOW_DEFAULT_SIZE.width

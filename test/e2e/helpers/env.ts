@@ -35,6 +35,8 @@ const SPEC_OPT_IN_PANEL_EXPANDED_NOT_SHIPPED_DEFAULT = { defaultOpen: true }
 const FAKE_MIC_AND_CAMERA_BEHIND_THE_PERMISSION_PROMPT = '--use-fake-device-for-media-stream'
 // PLATFORM§85
 const NO_HARDWARE_VIDEO_DECODE_WHOSE_VM_DRIVER_LEAKS = '--disable-accelerated-video-decode'
+// PLATFORM§88
+const DRAWN_IN_SRGB_WHATEVER_THE_DISPLAY_PROFILE = '--force-color-profile=srgb'
 
 const NO_STOPPED_SESSION_IS_NUDGED_WITHIN_A_TEST_MS = 24 * 60 * 60 * 1000
 
@@ -110,21 +112,13 @@ export function setupE2EEnv(): E2EEnv {
     })
   )
   fs.mkdirSync(path.join(home, '.claude'), { recursive: true })
-  const fakeSecuritySrc =
-    `#!/usr/bin/env bash\n` +
-    `acct=""; svc=""; prev=""\n` +
-    `for a in "$@"; do\n` +
-    `  [ "$prev" = "-a" ] && acct="$a"\n` +
-    `  [ "$prev" = "-s" ] && svc="$a"\n` +
-    `  prev="$a"\n` +
-    `done\n` +
-    `node -e 'const fs=require("fs");try{const d=JSON.parse(fs.readFileSync(process.env.KOLOFT_KEYCHAIN_FILE,"utf8"));const t=(d[process.argv[1]]||{})[process.argv[2]];if(t){process.stdout.write(t);process.exit(0)}}catch(e){};process.exit(44)' "$svc" "$acct"\n`
+  const securityThatFindsNothing = `#!/bin/sh\nexit 44\n`
   fs.mkdirSync(shimDir, { recursive: true })
   // PLATFORM§2
   const dirsAheadOfRealSecurityInEitherPathShape = [fakeBin, shimDir]
   for (const dir of dirsAheadOfRealSecurityInEitherPathShape) {
     const f = path.join(dir, 'security')
-    fs.writeFileSync(f, fakeSecuritySrc, { mode: 0o755 })
+    fs.writeFileSync(f, securityThatFindsNothing, { mode: 0o755 })
     fs.chmodSync(f, 0o755)
   }
 
@@ -232,7 +226,8 @@ export function setupE2EEnv(): E2EEnv {
     gitCalls: path.join(home, 'git-calls.txt'),
     extraArgs: [
       FAKE_MIC_AND_CAMERA_BEHIND_THE_PERMISSION_PROMPT,
-      NO_HARDWARE_VIDEO_DECODE_WHOSE_VM_DRIVER_LEAKS
+      NO_HARDWARE_VIDEO_DECODE_WHOSE_VM_DRIVER_LEAKS,
+      DRAWN_IN_SRGB_WHATEVER_THE_DISPLAY_PROFILE
     ],
     claudeCalls: path.join(home, 'fake-claude-calls.jsonl'),
     wrapperCalls: path.join(home, 'wrapper-calls.txt'),
@@ -250,13 +245,17 @@ export function setupE2EEnv(): E2EEnv {
   }
 }
 
-function thisProcessAndItsParents(): Set<number> {
-  const parentOf = new Map(
+function parentsByPid(): Map<number, number> {
+  return new Map(
     execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' })
       .trim()
       .split('\n')
       .map((line) => line.trim().split(/\s+/).map(Number) as [number, number])
   )
+}
+
+function thisProcessAndItsParents(): Set<number> {
+  const parentOf = parentsByPid()
   const chain = new Set<number>()
   for (let pid: number | undefined = process.pid; pid && !chain.has(pid); pid = parentOf.get(pid))
     chain.add(pid)
@@ -278,8 +277,15 @@ export function processesNaming(pathFragment: string): number[] {
   }
 }
 
+function withWhatTheyStarted(pids: number[]): Set<number> {
+  const all = new Set(pids)
+  const parents = [...parentsByPid()]
+  for (const parent of all) for (const [pid, ppid] of parents) if (ppid === parent) all.add(pid)
+  return all
+}
+
 export function killEveryProcessNaming(pathFragment: string): void {
-  for (const pid of processesNaming(pathFragment)) {
+  for (const pid of withWhatTheyStarted(processesNaming(pathFragment))) {
     try {
       process.kill(pid, 'SIGKILL')
     } catch {}
@@ -331,6 +337,18 @@ export function installCodexWithNoAccount(env: E2EEnv): void {
 export function installCodex(env: E2EEnv, authJson = '{}'): void {
   installCodexWithNoAccount(env)
   addCodexAccount(env, authJson)
+}
+
+export function codexTrustsWorkspaceA(env: E2EEnv): void {
+  fs.mkdirSync(path.join(env.home, '.codex'), { recursive: true })
+  fs.writeFileSync(
+    path.join(env.home, '.codex', 'config.toml'),
+    `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]\ntrust_level = "trusted"\n`
+  )
+}
+
+export function codexAsksTrustInAFolderNobodyAnsweredFor(env: E2EEnv): void {
+  fs.writeFileSync(path.join(env.home, 'fake-codex-asks-trust'), '')
 }
 
 export function installAgyWithNoAccount(env: E2EEnv): void {
@@ -396,6 +414,7 @@ export function addAgyAccount(env: E2EEnv, name = E2E_AGY_ACCOUNT): void {
 
 export interface AgyCall {
   pid: number
+  program: string
   argv: string[]
   cwd: string
   cols: number | null
@@ -595,6 +614,7 @@ export function installFakeGh(
     exitCode?: number
     issues?: FakeGhItem[]
     prs?: FakeGhItem[]
+    questionsGoTo?: string
   }
 ): void {
   const checks = path.join(env.home, 'fake-gh-checks.json')
@@ -609,11 +629,14 @@ export function installFakeGh(
     path.join(env.fakeBin, 'gh'),
     `#!/bin/sh\n` +
       `printf '%s\\n' "$*" >> ${JSON.stringify(path.join(env.home, 'fake-gh-calls.txt'))}\n` +
-      `printf 'GH_TOKEN=%s GH_ENTERPRISE_TOKEN=%s GH_HOST=%s\\n' "$GH_TOKEN" "$GH_ENTERPRISE_TOKEN" "$GH_HOST" >> ${JSON.stringify(fakeGhEnvFile(env))}\n` +
+      `printf 'GH_TOKEN=%s GH_ENTERPRISE_TOKEN=%s GH_HOST=%s args=%s\\n' "$GH_TOKEN" "$GH_ENTERPRISE_TOKEN" "$GH_HOST" "$*" >> ${JSON.stringify(fakeGhEnvFile(env))}\n` +
       (answer.exitCode
         ? `echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit ${answer.exitCode}\n`
         : '') +
       `case "$1 $2" in\n` +
+      (answer.questionsGoTo
+        ? `  "api graphql") exec curl -s -i --noproxy '*' -H "X-Token: $GH_TOKEN" --data-binary "$5" ${JSON.stringify(answer.questionsGoTo)};;\n`
+        : '') +
       `  "pr checks") cat ${JSON.stringify(checks)}; exit 0;;\n` +
       `  "run view") cat ${JSON.stringify(log)}; exit 0;;\n` +
       `  "issue list") cat ${JSON.stringify(issues)}; exit 0;;\n` +

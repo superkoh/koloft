@@ -2,6 +2,7 @@ export {
   butlerRole,
   butlerHelperRole,
   GUIDE_MOVED_NEWS,
+  HOW_TO_ASK_NEWS,
   helperRoleOf,
   pluginsChangedNews
 } from './prompts/role'

@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'child_process'
+import { execFile, spawn, type ChildProcess } from 'child_process'
 import fs from 'fs'
 import readline from 'readline'
 import { pipeline, Transform, type Readable, type TransformCallback } from 'stream'
@@ -59,17 +59,24 @@ export function sshLinkBroke(r: { code: number | null }): boolean {
   return r.code === null || r.code === SSH_LINK_BROKE_EXIT
 }
 
+// PLATFORM§34
+function saidByTheFullMasterItLeft<R extends { code: number | null; stderr: string }>(r: R): R {
+  return needsSignIn(r) ? { ...r, stderr: `${MASTER_FULL}\n${r.stderr}` } : r
+}
+
 // PLATFORM§33
 function noteMasterRoom<R extends { code: number | null; stderr: string }>(
   host: string,
   movesAtStart: number,
-  r: R
+  r: R,
+  endedByKoloft = false
 ): R {
-  if (movesOf(host) !== movesAtStart) return r
+  const said = onSpill(movesAtStart) ? saidByTheFullMasterItLeft(r) : r
+  if (movesOf(host) !== movesAtStart) return said
   const moveToSpill = !onSpill(movesAtStart) && refusedByAFullMaster(r)
-  const moveBack = onSpill(movesAtStart) && r.code === SSH_LINK_BROKE_EXIT
+  const moveBack = onSpill(movesAtStart) && r.code === SSH_LINK_BROKE_EXIT && !endedByKoloft
   if (moveToSpill || moveBack) connectionMovesOfHost.set(host, movesAtStart + 1)
-  return r
+  return said
 }
 
 const NEEDS_SOMEONE_TO_SIGN_IN =
@@ -77,19 +84,35 @@ const NEEDS_SOMEONE_TO_SIGN_IN =
 // PLATFORM§34
 const SHELL_PRINTS_AT_LOGIN = /unexpected tag|protocol version mismatch|is your shell clean/i
 
-export function needsSignIn(r: { code: number | null; stderr: string }): boolean {
+function aTabCouldSignIn(r: { code: number | null; stderr: string }): boolean {
   return r.code === SSH_LINK_BROKE_EXIT && NEEDS_SOMEONE_TO_SIGN_IN.test(r.stderr)
+}
+
+// PLATFORM§33
+export function needsSignIn(r: { code: number | null; stderr: string }): boolean {
+  return aTabCouldSignIn(r) && !refusedByAFullMaster(r)
+}
+
+export function gaveNoAnswer(r: { code: number | null; stderr: string }): boolean {
+  return sshLinkBroke(r) && !aTabCouldSignIn(r)
 }
 
 export function machineOutOfReach(r: { code: number | null; stderr: string }): boolean {
   return r.code === SSH_LINK_BROKE_EXIT && !needsSignIn(r) && !refusedByAFullMaster(r)
 }
 
+export class WantsSignIn extends Error {}
+
+const NO_RSYNC_THERE =
+  /\brsync: (command |inaccessible or )?not found|(command not found|unknown command): rsync\b/i
+
 export function problemOf(r: { code: number | null; stderr: string }): string {
   if (refusedByAFullMaster(r))
     return 'Too many tabs share one connection to this machine (its sshd MaxSessions) — close some, or raise MaxSessions there'
   if (SHELL_PRINTS_AT_LOGIN.test(r.stderr))
     return "This machine's shell prints text when it starts (see ~/.bashrc there); session sync needs it to print nothing"
+  if (NO_RSYNC_THERE.test(r.stderr))
+    return 'This machine has no rsync; start a session there to install it, or install it there yourself'
   const last = r.stderr
     .split('\n')
     .map((l) => l.trim())
@@ -216,18 +239,33 @@ export function runSshBytes(
   opts: { controlDir: string; timeoutMs?: number; input?: Buffer; maxBuffer?: number }
 ): Promise<BytesResult> {
   const sent = markedFirst(remoteCmd)
+  const { onTheLine, input } = fittingTheSharedConnection(sent, opts.input)
   const movesAtStart = movesOf(host)
   const args = [
-    ...(opts.input ? [] : ['-n']),
+    ...(input ? [] : ['-n']),
     ...backgroundOptions(host, opts.controlDir),
     host,
-    sent
+    onTheLine
   ]
   return runBytes('ssh', args, {
     timeoutMs: opts.timeoutMs ?? 10_000,
     maxBuffer: opts.maxBuffer ?? 64 * 1024 * 1024,
-    input: opts.input
+    input
   }).then((r) => noteMasterRoom(host, movesAtStart, { ...r, stdout: answerOf(sent, r.stdout) }))
+}
+
+const HALF_OF_WHAT_THE_SHARED_CONNECTION_TAKES_AT_ONCE = 4096
+const RUN_THE_FIRST_LINE_OF_THE_INPUT = `sh -c 'IFS= read -r c && eval "$c"'`
+
+// PLATFORM§33
+function fittingTheSharedConnection(
+  oneLineCmd: string,
+  input: Buffer | undefined
+): { onTheLine: string; input: Buffer | undefined } {
+  if (Buffer.byteLength(oneLineCmd) <= HALF_OF_WHAT_THE_SHARED_CONNECTION_TAKES_AT_ONCE)
+    return { onTheLine: oneLineCmd, input }
+  const cmdFirst = Buffer.concat([Buffer.from(`${oneLineCmd}\n`), input ?? Buffer.alloc(0)])
+  return { onTheLine: RUN_THE_FIRST_LINE_OF_THE_INPUT, input: cmdFirst }
 }
 
 // PLATFORM§33
@@ -245,25 +283,44 @@ export function listenOverSsh(
   onEnd: () => void
 ): () => void {
   const sent = markedFirst(remoteCmd)
-  const movesAtStart = movesOf(host)
   const child = spawn('ssh', ['-n', ...backgroundOptions(host, opts.controlDir), host, sent], {
     stdio: ['ignore', 'pipe', 'pipe']
   })
-  let stderr = ''
+  noteMasterRoomWhenItEnds(host, child)
   let answering = false
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
     if (answering) onLine(line)
     else answering = line.endsWith(ANSWER_STARTS)
   })
-  child.stderr
-    .setEncoding('utf8')
-    .on('data', (chunk: string) => (stderr = (stderr + chunk).slice(-STDERR_TAIL_KEPT)))
   child.on('error', () => {})
-  child.on('close', (code) => {
-    noteMasterRoom(host, movesAtStart, { code, stderr })
-    onEnd()
+  child.on('close', onEnd)
+  return () => {
+    markEndedByKoloft(child)
+    child.kill()
+  }
+}
+
+const endedByKoloft = new WeakSet<ChildProcess>()
+
+// PLATFORM§33
+export function markEndedByKoloft(ssh: ChildProcess): void {
+  const stillRunning =
+    ssh.exitCode === null && ssh.signalCode === null && !ssh.stdout?.readableEnded
+  if (stillRunning) endedByKoloft.add(ssh)
+}
+
+// PLATFORM§33
+export function noteMasterRoomWhenItEnds(host: string, child: ChildProcess): void {
+  const movesAtStart = movesOf(host)
+  if (child.spawnargs.some((a) => a.endsWith(`/${SPILL_MASTER}`)) !== onSpill(movesAtStart)) return
+  let stderr = ''
+  child.stderr?.on('data', (chunk: Buffer) => {
+    stderr = (stderr + chunk.toString('utf8')).slice(-STDERR_TAIL_KEPT)
+    if (refusedByAFullMaster({ stderr })) noteMasterRoom(host, movesAtStart, { code: null, stderr })
   })
-  return () => child.kill()
+  child.on('close', (code) =>
+    noteMasterRoom(host, movesAtStart, { code, stderr }, endedByKoloft.has(child))
+  )
 }
 
 // PLATFORM§33 CC§13
@@ -283,6 +340,8 @@ export async function writeToMachineSocket(
       `the session on ${host} did not take the message (${r.stderr.trim() || `ssh exited with ${r.code}`}).`
     )
 }
+
+export const A_COPY_IS_STOPPED_AFTER_MS = 12_000
 
 // PLATFORM§34
 export function rsyncPull(
@@ -305,6 +364,6 @@ export function rsyncPull(
       `${host}:${remoteDir}/`,
       `${localDir}/`
     ],
-    opts.timeoutMs ?? 12_000
+    opts.timeoutMs ?? A_COPY_IS_STOPPED_AFTER_MS
   ).then((r) => noteMasterRoom(host, movesAtStart, r))
 }

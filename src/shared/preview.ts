@@ -88,6 +88,15 @@ export function stateAfterReadError(message: string, firstRead: boolean): ReadEr
   return firstRead ? 'error' : null
 }
 
+export type PreviewProblem = 'missing' | 'tooLarge' | 'unreachable' | 'error'
+
+export function previewProblemOf(message: string): PreviewProblem {
+  if (message.includes('KOLOFT_TOO_LARGE')) return 'tooLarge'
+  if (message.includes('KOLOFT_UNREACHABLE')) return 'unreachable'
+  if (/KOLOFT_GONE|KOLOFT_NOT_FILE|ENOENT|ENOTDIR|EISDIR/.test(message)) return 'missing'
+  return 'error'
+}
+
 export const VIEWABLE_EXTENSIONS: readonly string[] = [
   ...PREVIEW_EXTENSIONS,
   ...WEB_PAGE_EXTENSIONS

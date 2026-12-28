@@ -16,6 +16,7 @@ export const CH = {
     processTitle: 'terminal:processTitle',
     cwd: 'terminal:cwd',
     spawned: 'terminal:spawned',
+    shellBack: 'terminal:shell-back',
     screen: 'terminal:screen',
     screenDone: 'terminal:screen-done',
     unexpectedExit: 'terminal:unexpected-exit'
@@ -27,6 +28,7 @@ export const CH = {
     quitApproved: 'app:quit-approved',
     quitHeld: 'app:quit-held',
     quitDeclined: 'app:quit-declined',
+    openLoginItems: 'app:open-login-items',
     version: 'app:version'
   },
   tabs: {
@@ -35,7 +37,8 @@ export const CH = {
   },
   tab: {
     killedByMain: 'tab:killedByMain',
-    slept: 'tab:slept'
+    slept: 'tab:slept',
+    promptBeforeBind: 'tab:promptBeforeBind'
   },
   usage: {
     read: 'usage:read',
@@ -170,7 +173,15 @@ export const CH = {
     remove: 'connectors:remove',
     check: 'connectors:check',
     setBinding: 'connectors:set-binding',
-    workspaceBindings: 'connectors:workspace-bindings'
+    workspaceBindings: 'connectors:workspace-bindings',
+    startSetup: 'connectors:start-setup',
+    submitSecret: 'connectors:submit-secret',
+    listSetupSessions: 'connectors:setup-sessions-list',
+    setupSessions: 'connectors:setup-sessions',
+    listPasteAsks: 'connectors:paste-asks-list',
+    pasteAsks: 'connectors:paste-asks',
+    submitPasteAsk: 'connectors:submit-paste-ask',
+    cancelPasteAsk: 'connectors:cancel-paste-ask'
   }
 } as const
 

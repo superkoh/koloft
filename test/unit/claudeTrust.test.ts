@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import {
   acceptClaudeTrust,
   claudeProjectKey,
@@ -194,7 +195,7 @@ describe('acceptClaudeTrust', () => {
 // CC§10
 describe('markClaudeOnboarded', () => {
   const claudeJson = (): string =>
-    path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-onboarded-')), '.claude.json')
+    path.join(tempFolderGoneAfterTheTest('koloft-onboarded-'), '.claude.json')
 
   it('marks the first-run page done, creating the file when missing and keeping every other key', () => {
     const missing = claudeJson()

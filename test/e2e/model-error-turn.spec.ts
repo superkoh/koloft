@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { Locator, Page } from '@playwright/test'
-import type { AttentionEvent } from '../../src/shared/types'
+import { MODEL_AT_CAPACITY, type AttentionEvent } from '../../src/shared/types'
 import {
   test,
   expect,
@@ -65,6 +65,8 @@ const CODEX_RETRIES_BEFORE_IT_FAILS = 2
 const A_RETRIED_TURN_OUTLASTS_A_NO_TOAST_WINDOW_AFTER_EACH_RETRY_MS = 12_000
 const A_LOCAL_TURN_SHOWS_WORKING_BEFORE_IT_ENDS_MS = 3_000
 const A_TURN_OUTLASTS_A_REMOTE_ROW_PULL_MS = 12_000
+const A_BUSY_MODEL_TURN_SHOWS_ITS_LINE_BEFORE_IT_ANSWERS_MS = 12_000
+const A_BUSY_MODEL_TURN_OUTLASTS_A_REMOTE_ROW_PULL_MS = 30_000
 const A_REMOTE_CASE_STARTS_ITS_TAB_AND_HOLDS_ITS_TURNS_WITHIN_MS = 240_000
 const A_LOCAL_CASE_STARTS_THREE_TABS_AND_WAITS_OUT_A_SLEEP_WITHIN_MS = 120_000
 const A_FAILING_TURN_OUTLASTS_TWO_LOCAL_STARTS_MS = 15_000
@@ -224,6 +226,47 @@ for (const remote of [false, true]) {
       await expect(row).toHaveClass(/\bst-working\b/, { timeout })
       await expect(row).not.toHaveClass(/\bfailed\b/, { timeout })
       await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 2 * timeout })
+      await expect(row).not.toHaveClass(/\bfailed\b/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+}
+
+for (const remote of [false, true]) {
+  const where = remote ? 'remote ' : ''
+  const timeout = remote ? 60_000 : 15_000
+
+  // CODEX§45
+  test(`a ${where}Codex turn waiting on a model at capacity says so on its row and in a toast, and the row line goes once the turn answers`, async ({
+    env
+  }) => {
+    if (remote) test.setTimeout(A_REMOTE_CASE_STARTS_ITS_TAB_AND_HOLDS_ITS_TURNS_WITHIN_MS)
+    if (remote) {
+      installFakeRemote(env)
+      installCodexOnFakeRemote(env)
+    } else installCodex(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const row = await startCodexTab(page, env, remote)
+      fs.writeFileSync(
+        path.join(agentHome(env, remote), 'fake-codex-busy-ms'),
+        String(
+          remote
+            ? A_BUSY_MODEL_TURN_OUTLASTS_A_REMOTE_ROW_PULL_MS
+            : A_BUSY_MODEL_TURN_SHOWS_ITS_LINE_BEFORE_IT_ANSWERS_MS
+        )
+      )
+
+      await runIn(page, centerTerm(page), '/model-busy')
+      await expect(page.locator('.toast', { hasText: MODEL_AT_CAPACITY })).toBeVisible({
+        timeout
+      })
+      await expect(row.locator('.ws-tab-act')).toHaveText(MODEL_AT_CAPACITY, { timeout })
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 2 * timeout })
+      await expect(row.locator('.ws-tab-act', { hasText: MODEL_AT_CAPACITY })).toHaveCount(0)
       await expect(row).not.toHaveClass(/\bfailed\b/)
     } finally {
       await quitAndClose(app)

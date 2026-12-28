@@ -49,7 +49,8 @@ function runOnce(
             '[koloft] Assist one-shot failed:',
             target.binary,
             err.code ?? err.signal,
-            stderr.slice(-2000)
+            stderr.slice(-2000),
+            stdout.slice(-2000)
           )
         }
         resolve(err || atCapacity ? null : stdout)
@@ -102,7 +103,8 @@ const WORTH_ANOTHER_RUN_MS = 2_000
 
 export function koloftAssist(deps: AssistDeps): Assist {
   return async (job) => {
-    const deadline = Date.now() + ASSIST_ANSWERS_WITHIN_MS
+    const ownLimitMs = job.eachAgentAnswersWithinMs
+    const deadline = ownLimitMs ? Infinity : Date.now() + ASSIST_ANSWERS_WITHIN_MS
     for (const backend of SESSION_BACKENDS) {
       if (oneShotsEnded() || job.signal?.aborted) return null
       if (deadline - Date.now() < WORTH_ANOTHER_RUN_MS) return null
@@ -129,7 +131,11 @@ export function koloftAssist(deps: AssistDeps): Assist {
       const run: OneRun = (signal, timeoutMs) =>
         runOnce(
           target,
-          [...(target.args ?? []), ...shot.argv(job, theAccountHas)],
+          [
+            ...(target.args ?? []),
+            ...shot.argv(job, theAccountHas),
+            ...(job.noTools ? shot.argsThatTurnEveryToolOff : [])
+          ],
           shot.stdin(job),
           signal,
           timeoutMs,
@@ -141,12 +147,13 @@ export function koloftAssist(deps: AssistDeps): Assist {
         return null
       }
       const late =
+        !ownLimitMs &&
         agentManifest(backend).flags.aOneShotRunSometimesAnswersLate &&
         leftMs >= ASSIST_TIMEOUT_MS + WORTH_ANOTHER_RUN_MS
       const out = await (
         late
           ? withASecondTryWhenLate(run, job.signal, leftMs)
-          : run(job.signal, Math.min(ASSIST_TIMEOUT_MS, leftMs))
+          : run(job.signal, Math.min(ownLimitMs ?? ASSIST_TIMEOUT_MS, leftMs))
       ).finally(() => target.done())
       const answer = out === null ? null : shot.answerFrom(out)
       if (answer !== null) return answer

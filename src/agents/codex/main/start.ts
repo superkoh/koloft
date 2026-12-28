@@ -13,11 +13,13 @@ import { codexSearch, codexUsage } from './codexUsage'
 import { CODEX_HISTORY_STORE, CodexSessions } from './codexSessions'
 import { writeCodexReplyLanguageScript } from './codexHooks'
 import { codexBackend } from './backend'
+import { codexVersionsNow } from './codexRuntime'
+import { codexInstallCommand } from '../shared/codexMinimum'
 
 const leavesNothingToCleanUp = (): void => {}
 
 export const start: StartAgent = (koloft) => {
-  const { userData } = koloft
+  const { userData, testedVersions } = koloft
   let sessions: CodexSessions | null = null
   let replyLanguageScript = ''
   const sharedConfig = (): string => codexConfigFile(sessions?.defaultEnv)
@@ -27,10 +29,15 @@ export const start: StartAgent = (koloft) => {
     codexSessions: () => sessions
   })
   const { pickCodexHome } = accounts
+  testedVersions.afterEachRead(
+    (listChanged) => void sessions?.followTheTestedVersions(listChanged, koloft.isTurnedOn('codex'))
+  )
 
   return {
     main: {
       id: 'codex',
+      // CODEX§22
+      installCommand: () => codexInstallCommand(codexVersionsNow(testedVersions).wanted),
       oneShotTarget: async (model, onAccounts) => {
         const picked = pickCodexHome(undefined, onAccounts)
         if (!picked || !sessions || !(await sessions.availability()).available) return null
@@ -55,15 +62,14 @@ export const start: StartAgent = (koloft) => {
         () => userData
       ),
       search: codexSearch(() => sessions),
-      terminalSaid: () => {},
+      terminalSaid: (tabId, data) => sessions?.terminalSaid(tabId, data),
       terminalEnded: () => {},
-      hookSettingsInAnyTab: () => undefined,
       machineChanged: () => {},
       heartbeatAnswered: relistWhenSessionNamesChange({
         heartbeat: codexThreadNamesHeartbeat,
         settleMs: CODEX_HISTORY_STORE.settleMs,
-        relist: async (host, firstAnswer) =>
-          (await sessions?.relistMachine(host, firstAnswer)) ?? true
+        relist: async (host, firstAnswer, namesAreThere) =>
+          ((await sessions?.relistMachine(host, { firstAnswer, namesAreThere })) ?? true) === true
       })
     },
     appReady: ({ hookDir }) => {
@@ -73,6 +79,11 @@ export const start: StartAgent = (koloft) => {
       const { machines } = k
       const built = new CodexSessions(path.join(userData, 'sessions.json'), {
         ...k.stored,
+        changed: () => {
+          k.stored.changed()
+          sessions?.noteFactsForTheNextKoloft()
+        },
+        screenLines: k.screenLines,
         machine: {
           instance: codexMachineInstance(userData),
           machine: machines.machine,
@@ -84,15 +95,19 @@ export const start: StartAgent = (koloft) => {
         leftWorktree: (resource) => k.removeUntouchedWorktree('codex', resource),
         pickHome: pickCodexHome,
         homeOf: (sessionId) => {
-          const name = koloft.homeAccounts.sessionAccounts()?.of('codex', sessionId)
+          const name = koloft.homeAccounts.sessionAccounts()?.of('codex', sessionId)?.name
           return name && codexHomeOf(userData, name)
         },
         assistOf: k.assistOf,
+        projectSettings: k.projectSettings,
+        standingTextOf: k.standingTextOf,
         skipPermissions: k.skipPermissions,
         replyLanguageScript: () => replyLanguageScript,
         builtInStatusLine: () => !!k.builtInStatusLine(),
         browserEndpoint: k.browserEndpoint,
         openShimRoot: path.join(userData, 'codex-open'),
+        userData,
+        testedVersions,
         playwrightBin: k.playwrightBin,
         startToolShim: k.startToolShim,
         fallbackBin: k.fallbackBin,

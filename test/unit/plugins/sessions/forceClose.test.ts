@@ -53,6 +53,33 @@ describe('Force Close answers whether the owner was already told why it failed',
   })
 })
 
+describe('a click that opens a session', () => {
+  it('waits until a close of that session still under way is over before it asks how to open it', async () => {
+    const handlers = new Map<string, (...args: never[]) => unknown>()
+    const ipc: MainIpc = {
+      handle: (channel, handler) => void handlers.set(channel, handler),
+      on: () => {},
+      onEvent: () => {},
+      push: () => true
+    }
+    let folderThere = true
+    let closeEnds!: () => void
+    const close = new Promise<void>((resolve) => (closeEnds = resolve)).then(() => {
+      folderThere = false
+    })
+    registerChannels(ipc, {
+      backends: { resumePlan: async () => ({ action: folderThere ? 'direct' : 'rebuild' }) },
+      listedAndNotClosing: (id: string) => (id === 's1' ? close : Promise.resolve())
+    } as unknown as Parameters<typeof registerChannels>[1])
+    const plan = handlers.get(CHANNELS.resumePlan) as (id: string) => Promise<unknown>
+
+    const planned = plan('s1')
+    expect(await plan('s2')).toEqual({ action: 'direct' })
+    closeEnds()
+    expect(await planned).toEqual({ action: 'rebuild' })
+  })
+})
+
 describe('sessions:resume firstPrompt and attention:clear channels', () => {
   function setupChannels(resumeResult: unknown) {
     const handlers = new Map<string, (...args: never[]) => unknown>()

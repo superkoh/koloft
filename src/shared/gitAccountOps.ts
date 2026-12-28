@@ -7,6 +7,7 @@ import {
   type GitRepoPick,
   type GitSshKeyState
 } from './types'
+import { stringsIn } from './workbenchState'
 
 export const GITHUB_DOT_COM = 'https://github.com'
 export const GIT_LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9._@+-]{0,99}$/
@@ -156,6 +157,9 @@ export function sanitizeGitAccounts(raw: unknown): GitAccount[] {
         /^[A-Za-z0-9-]+$/.test(a.gcmNamespace) && { gcmNamespace: a.gcmNamespace }),
       default: a.default === true,
       status: a.status === 'expired' || a.status === 'unverified' ? a.status : 'ok',
+      ...(a.status === 'expired' && {
+        expiredAt: typeof a.expiredAt === 'number' ? a.expiredAt : 0
+      }),
       addedAt: typeof a.addedAt === 'number' ? a.addedAt : 0
     })
   }
@@ -206,6 +210,8 @@ export function sanitizeGitPicks(raw: unknown, accounts: GitAccount[]): GitRepoP
   return out
 }
 
+const MACHINE_KEY_PATH = /^(secrets|gcm-store)\/(?!\.\.?$)[a-zA-Z0-9._@+-]+$/
+
 export function sanitizeGitMachines(raw: unknown): Record<string, GitMachine> {
   if (!raw || typeof raw !== 'object') return {}
   const out: Record<string, GitMachine> = {}
@@ -217,7 +223,10 @@ export function sanitizeGitMachines(raw: unknown): Record<string, GitMachine> {
       picks: sanitizeGitPicks(m.picks, accounts).map(({ repo, account }) => ({ repo, account })),
       dismissed: Array.isArray(m.dismissed)
         ? m.dismissed.filter((r): r is string => typeof r === 'string')
-        : []
+        : [],
+      ...(m.leftoverKeys && {
+        leftoverKeys: stringsIn(m.leftoverKeys).filter((k) => MACHINE_KEY_PATH.test(k))
+      })
     }
   }
   return out

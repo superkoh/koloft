@@ -18,6 +18,7 @@ export interface AccountModelsDeps {
 export interface AccountModels {
   choices(backend: BackendId, waitForTheAccounts: boolean): Promise<ModelChoices>
   ofEachAccount(backend: BackendId, lastReadWillDo: boolean): Promise<ListOfAnAccount[]>
+  ofOneAccount(backend: BackendId, account: string): Promise<ListedModel[] | undefined>
 }
 
 export function accountModels(deps: AccountModelsDeps): AccountModels {
@@ -40,14 +41,20 @@ export function accountModels(deps: AccountModelsDeps): AccountModels {
     return listed
   }
 
-  const readWithin = (backend: BackendId, account: string): Promise<ListedModel[] | undefined> =>
-    within(
+  async function freshOrLastRead(
+    backend: BackendId,
+    account: string
+  ): Promise<ListedModel[] | undefined> {
+    const fresh = await within(
       read(backend, account),
       A_START_WAITS_FOR_THE_ACCOUNTS_MODEL_LISTS_MS,
       'the model list'
     ).catch(() => undefined)
+    return fresh?.length ? fresh : lastRead.get(keyOf(backend, account))
+  }
 
   return {
+    ofOneAccount: freshOrLastRead,
     async choices(backend, waitForTheAccounts) {
       const names = usableNames(backend)
       if (!names.length) return { notListed: 'no account' }
@@ -69,8 +76,7 @@ export function accountModels(deps: AccountModelsDeps): AccountModels {
             void read(backend, account)
             return { account, listed: last[i] }
           }
-          const fresh = await readWithin(backend, account)
-          return { account, listed: fresh?.length ? fresh : last[i] }
+          return { account, listed: await freshOrLastRead(backend, account) }
         })
       )
     }

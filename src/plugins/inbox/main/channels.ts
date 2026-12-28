@@ -1,12 +1,16 @@
 import type { MainIpc } from '@core/ipc'
 import { errorText } from '@core/errorText'
 import type { InboxAnswers, InboxSnapshot } from '@shared/inbox'
+import { stringsIn } from '@shared/workbenchState'
 import { CHANNELS } from '../shared/ipc'
 
 export interface Cards {
   snapshot(): InboxSnapshot
   press(cardId: string, actionId: string, answers: InboxAnswers): void
+  startIn(cardId: string, workspace: string, ticked: boolean): void
+  cancelWhere(cardId: string): void
   retry(cardId: string): void
+  answering(cardIds: string[]): void
   dismiss(cardId: string): void
   clearNotes(): void
 }
@@ -37,6 +41,16 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     })
   )
   ipc.on(
+    CHANNELS.startIn,
+    onCard((id, workspace, ticked) => {
+      if (typeof workspace === 'string') cards.startIn(id, workspace, ticked === true)
+    })
+  )
+  ipc.on(
+    CHANNELS.cancelWhere,
+    onCard((id) => cards.cancelWhere(id))
+  )
+  ipc.on(
     CHANNELS.retry,
     onCard((id) => cards.retry(id))
   )
@@ -44,6 +58,7 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     CHANNELS.dismiss,
     onCard((id) => cards.dismiss(id))
   )
+  ipc.on(CHANNELS.answering, (ids: unknown) => cards.answering(stringsIn(ids)))
   ipc.on(CHANNELS.clearNotes, () => cards.clearNotes())
 }
 

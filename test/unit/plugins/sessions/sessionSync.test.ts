@@ -151,6 +151,35 @@ describe('telling open sessions what changed around them', () => {
     expect(got).toHaveLength(2)
   })
 
+  it('files a resumed session changed before that arrive in the same look as its first new write are not told, only the new one is; one of them it writes again later is', async () => {
+    const { sync, got } = rig({ '/r/a': 'repo', '/r/b': 'repo' })
+    const b = session(
+      'b',
+      '/r/b',
+      [
+        ['/r/b/old.ts', 5],
+        ['/r/b/new.ts', 5]
+      ],
+      1
+    )
+    const resumed = (oldWroteAt: number, live: number, onlyInHistory?: true): SyncSession => {
+      const s = session('a', '/r/a', [['/r/a/new.ts', 10]], live)
+      const old = { src: '/r/a/old.ts', label: 'old.ts', access: 'wrote' as const }
+      return { ...s, files: [{ ...old, wroteAt: oldWroteAt, onlyInHistory }, ...s.files!] }
+    }
+    await sync.observe([session('a', '/r/a'), session('b', '/r/b')])
+    await sync.observe([session('a', '/r/a'), b])
+    await sync.observe([resumed(2, 1, true), b])
+    await settled()
+    expect(got.map((g) => g.tabId)).toEqual(['b', 'a'])
+    for (const { text } of got) expect(text).toContain('changed files you changed too: new.ts. ')
+
+    await sync.observe([resumed(20, 2), b])
+    await settled()
+    expect(got.slice(2).map((g) => g.tabId)).toEqual(['b', 'a'])
+    for (const { text } of got.slice(2)) expect(text).toContain('old.ts')
+  })
+
   it('two sessions in one folder are told to read the file again before editing it', async () => {
     const { sync, got } = rig({ '/r': 'repo' })
     await sync.observe([session('a', '/r'), session('b', '/r')])

@@ -114,6 +114,13 @@ export function asksTheTerminal(data: string): boolean {
 }
 
 const EVERY_QUESTION_FOR_THE_TERMINAL = new RegExp(QUESTION_FOR_THE_TERMINAL.source, 'g')
+function afterTheLastQuestion(text: string): string {
+  let end = 0
+  for (const question of text.matchAll(EVERY_QUESTION_FOR_THE_TERMINAL))
+    end = question.index + question[0].length
+  return text.slice(end)
+}
+
 const EVERY_WHOLE_SETTINGS_QUESTION = /\x1bP[$+]q[^\x1b]*(?:\x1b\\)?/g
 
 export const SHELL_TEXT_KEPT_FOR_A_RELOAD_MAX = 256 * 1024
@@ -240,11 +247,8 @@ export class TerminalOutput {
     if (offScreen) {
       const kept = QUESTION_START_KEPT_FROM_THE_LAST_READ
       const asks = asksTheTerminal(tab.readTail + data.slice(0, kept)) || asksTheTerminal(data)
-      tab.readTail = asks
-        ? ''
-        : data.length >= kept
-          ? data.slice(-kept)
-          : (tab.readTail + data).slice(-kept)
+      const read = tab.readTail + data
+      tab.readTail = (asks ? afterTheLastQuestion(read) : read).slice(-kept)
       if (asks || tab.units >= FLOW_SLICE_UTF16_UNITS) return this.restart(id, true)
     }
     if (tab.timer) return

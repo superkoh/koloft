@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import fs from 'fs'
 import net from 'net'
-import os from 'os'
 import path from 'path'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import {
   PageForwards,
   macPortFree,
@@ -14,6 +14,8 @@ import type { RunResult } from '../../src/main/remote/ssh'
 const HOST = 'devbox'
 const PAGE_A = 11
 const PAGE_B = 12
+const POPUP_OF_A = 13
+const POPUP_OF_B = 14
 const ok = (stderr = ''): RunResult => ({ code: 0, stdout: '', stderr })
 const PORT_TAKEN: RunResult = { code: 255, stdout: '', stderr: 'Port forwarding failed' }
 const NO_MASTER: RunResult = {
@@ -42,7 +44,7 @@ const takenOnMac = (port: number): boolean =>
   [...m.heldByOthers, ...[...m.live].map(keyOf)].some((k) => k.endsWith(` ${port}`))
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-page-forward-'))
+  dir = tempFolderGoneAfterTheTest('koloft-page-forward-')
   m = {
     pid: '4242',
     live: new Set(),
@@ -127,6 +129,20 @@ describe('PageForwards', () => {
     await expect.poll(() => m.live.size).toBe(0)
     for (const spec of pageForwardSpecs(5173, 5173)) expect(m.ops).toContain(`-O cancel -L ${spec}`)
     expect(fs.existsSync(deps.forwardFile(HOST))).toBe(false)
+  })
+
+  it('a popup counts as using its page’s forwards from the moment it opens, though it asks for nothing itself, and holds them open once that page is gone; a popup of a page that uses none gets none', async () => {
+    const f = new PageForwards(deps)
+    await f.macPortFor(HOST, 5173, PAGE_A, true)
+    f.shareWithPopup(POPUP_OF_A, PAGE_A)
+    f.shareWithPopup(POPUP_OF_B, PAGE_B)
+    expect(f.carries(POPUP_OF_A, 5173)).toBe(true)
+    expect(f.carries(POPUP_OF_B, 5173)).toBe(false)
+    f.pageGone(PAGE_A)
+    await f.checkMaster(HOST)
+    expect([...m.live]).toEqual(pageForwardSpecs(5173, 5173))
+    f.pageGone(POPUP_OF_A)
+    await expect.poll(() => m.live.size).toBe(0)
   })
 
   it('forgets its forwards once a check finds the ssh connection replaced, since the old one took them with it, and adds them again on the next request', async () => {

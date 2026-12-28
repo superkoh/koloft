@@ -11,7 +11,7 @@ const SLOTS_EACH_AGENT_FILLS = PLUGINS.flatMap((p) => p.slotsEachAgentFills ?? [
 const SLOTS_ANY_AGENT_ADDS_TO = PLUGINS.flatMap((p) => p.slotsAnyAgentAddsTo ?? [])
 const BLOCKS = PLUGINS.flatMap((p) => p.text ?? [])
 const BLOCKS_PICKED_BY_A_FLAG = BLOCKS.filter((block) => block.whenAgentFlag)
-const VALUES_ONLY_A_SESSIONS_PROMPT_IS_GIVEN = ['question-tool']
+const VALUES_ABOUT_THE_AGENT_READING = ['question-tool']
 const NO_AGENT: PromptContext = {}
 const THE_BUTLERS_ROLE: PromptContext = {
   values: { 'butler-name': 'Alfred' },
@@ -62,7 +62,7 @@ describe('the slots a plugin leaves for each agent to fill', () => {
     ['on', () => {}],
     ['off', turnEveryOptionalPluginOff]
   ])(
-    'a text put together for no agent, the butler’s role with its name and facts included, cannot take what belongs to the agent reading it: a slot each agent fills, a block picked by an agent’s flag, or a value only a session’s prompt is given, with every optional plugin %s',
+    'a text put together for no agent, the butler’s role with its name and facts included, cannot take what belongs to the agent reading it: a slot each agent fills, a block picked by an agent’s flag, or a value about that agent, with every optional plugin %s',
     (_, setPlugins) => {
       setPlugins()
       for (const reader of [NO_AGENT, THE_BUTLERS_ROLE]) {
@@ -71,18 +71,18 @@ describe('the slots a plugin leaves for each agent to fill', () => {
         expect(BLOCKS_PICKED_BY_A_FLAG).not.toEqual([])
         for (const { slot } of BLOCKS_PICKED_BY_A_FLAG)
           expect(() => composePrompt(slot, reader), slot).toThrow('no agent was given')
-        for (const value of VALUES_ONLY_A_SESSIONS_PROMPT_IS_GIVEN)
+        for (const value of VALUES_ABOUT_THE_AGENT_READING)
           expect(() => fillSlots(`{{${value}}}`, reader), value).toThrow('no value was given')
       }
     }
   )
 
-  it('the values only a session’s prompt is given are written in the text some agent reads, so the case above is about real names', () => {
+  it('the values about the agent reading are written in the text some agent reads, so the case above is about real names', () => {
     const written = [
       ...BLOCKS.map((block) => block.text),
       ...AGENT_MANIFESTS.flatMap((agent) => Object.values(agent.slotFills))
     ].join('')
-    for (const value of VALUES_ONLY_A_SESSIONS_PROMPT_IS_GIVEN)
+    for (const value of VALUES_ABOUT_THE_AGENT_READING)
       expect(written, value).toContain(`{{${value}}}`)
   })
 })

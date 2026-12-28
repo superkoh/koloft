@@ -57,6 +57,7 @@ export interface ButlerDeps {
   liveTabFor(backend: BackendId, key: string): string | undefined
   runningElsewhere(backend: BackendId, key: string): Promise<boolean>
   transcriptExists(backend: BackendId, key: string): Promise<boolean>
+  keepsOldPermission(key: string): boolean
   start(launch: ButlerLaunch): Promise<string | null>
   resume(launch: ButlerLaunch & { key: string }): Promise<string | null>
   kill(tabId: string): void
@@ -122,6 +123,7 @@ export class Butler {
   private deadlines = new Map<string, ReturnType<typeof setTimeout>>()
   private waitingForWords: string | undefined
   private launchedWith: PromptState | undefined
+  private newsItsProcessLacks: readonly OldConversationNews[] = []
   private noticeOnItsWay = false
   private heldTellFor: string | undefined
 
@@ -246,29 +248,31 @@ export class Butler {
     }
     const last = this.session.lastSessionKey
     const sameAgent = last !== undefined && identityOf(last)?.backendId === launch.backend
+    const live = sameAgent ? this.d.liveTabFor(launch.backend, last) : undefined
+    if (live && last && this.d.tabAlive(live)) {
+      this.takeOver(live, last)
+      return { ok: true, tabId: live }
+    }
     // CC§3 CODEX§11
     const carried = this.session.carried
     const keepsWhatItNoLongerNames =
       sameAgent && ((!!carried?.model && !launch.model) || (!!carried?.effort && !launch.effort))
-    const key = keepsWhatItNoLongerNames ? undefined : last
+    const keepsOldPermission = sameAgent && this.d.keepsOldPermission(last)
+    const key = keepsWhatItNoLongerNames || keepsOldPermission ? undefined : last
     const resumable = key !== undefined && sameAgent
     const says = keepsWhatItNoLongerNames
       ? `${launch.title} goes back to ${BACKEND_LABEL[launch.backend]}’s own model or thinking, so it starts a new conversation.`
-      : last !== undefined && !resumable
-        ? `${launch.title} now runs on ${BACKEND_LABEL[launch.backend]}, so it starts a new conversation.`
-        : choice.because
+      : keepsOldPermission
+        ? `${launch.title}’s old conversation on ${BACKEND_LABEL[launch.backend]} would not follow the changed Skip permission prompts setting, so it starts a new conversation.`
+        : last !== undefined && !resumable
+          ? `${launch.title} now runs on ${BACKEND_LABEL[launch.backend]}, so it starts a new conversation.`
+          : choice.because
     if (says) this.d.toast(says)
     let tabId: string | null
     let started = false
     const launchedWith = this.knownNow()
     try {
       if (resumable) {
-        const live = this.d.liveTabFor(launch.backend, key)
-        if (live) {
-          this.resident = live
-          this.launchedWith = undefined
-          return { ok: true, tabId: live }
-        }
         if (await this.d.runningElsewhere(launch.backend, key))
           return refusal(`${launch.title} is already running in another ${launch.backend} process.`)
       }
@@ -295,6 +299,7 @@ export class Butler {
     }))
     this.resident = tabId
     this.launchedWith = launchedWith
+    this.newsItsProcessLacks = []
     if (!started && key !== undefined) this.tellWhatChanged(key)
     // AGY§8
     if (started && !firstPrompt && conversationAtFirstPrompt(launch.backend))
@@ -308,6 +313,19 @@ export class Butler {
     this.waitingForWords = undefined
     this.armDeadline(tabId, this.d.butler().name)
     return true
+  }
+
+  private untoldTo(key: string): OldConversationNews[] {
+    const agent = identityOf(key)!.backendId
+    return this.d.news.filter(
+      ({ knownBy, on }) => on(agent) && !this.session[knownBy]?.includes(key)
+    )
+  }
+
+  private takeOver(tabId: string, key: string): void {
+    this.resident = tabId
+    this.launchedWith = undefined
+    this.newsItsProcessLacks = this.untoldTo(key)
   }
 
   private knownNow(): PromptState {
@@ -331,10 +349,8 @@ export class Butler {
     const factsGained = now.facts.filter((fact) => !was.facts.includes(fact))
     const factsDropped = was.facts.filter((fact) => !now.facts.includes(fact))
     const linesGone = butlerLinesGained(name, agent, now, { on: now.on, facts: was.facts })
-    const untoldNews = this.d.news.filter(
-      ({ knownBy, on }) => on() && !this.session[knownBy]?.includes(key)
-    )
-    const newsTexts = untoldNews.map(({ text }) => text())
+    const untoldNews = this.untoldTo(key)
+    const newsTexts = untoldNews.map(({ text }) => text(agent))
     const lines = butlerLinesGained(name, agent, was, now).filter(
       (line) => !newsTexts.some((text) => text.includes(line.trim()))
     )
@@ -439,10 +455,10 @@ export class Butler {
   onBound(tabId: string, key: string): void {
     if (tabId !== this.resident) {
       if (this.session.lastSessionKey !== key || this.liveTab()) return
-      this.resident = tabId
-      this.launchedWith = undefined
+      this.takeOver(tabId, key)
     }
     this.forgetTab(tabId)
+    const agent = identityOf(key)!.backendId
     this.changeSession((s) => {
       const pluginsSeen =
         s.pluginsSeen?.key === key
@@ -457,7 +473,7 @@ export class Butler {
             pluginsSeen,
             ...knowing(
               s,
-              this.d.news.filter(({ on }) => on()),
+              this.d.news.filter((n) => n.on(agent) && !this.newsItsProcessLacks.includes(n)),
               key
             )
           }

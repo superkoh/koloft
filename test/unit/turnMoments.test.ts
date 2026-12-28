@@ -5,7 +5,8 @@ import {
   TAB_EXITED,
   SESSION_BOUND,
   TURN_ENDED,
-  TURN_STARTED
+  TURN_STARTED,
+  MODEL_BUSY
 } from '../../src/core/moment'
 import { knowPluginStates } from '../../src/core/switches'
 import type { Turn } from '../../src/shared/turns'
@@ -64,6 +65,7 @@ function wired(
       onBound: say('cron.onBound'),
       onPtyExit: () => {},
       onStatus: () => {},
+      onTurnEnded: ({ tabId }) => say('cron.onTurnEnded')(tabId),
       runStartedIn: () => false
     }),
     () => {}
@@ -75,7 +77,9 @@ function wired(
       turnEnded: (tabId, _turn, onlyAnsweredANudge) =>
         say('relay.turnEnded')(tabId, onlyAnsweredANudge),
       stoppedAsking: () => {},
-      askedAtItsState: () => {}
+      cameToRest: () => {},
+      askedAtItsState: () => {},
+      modelBusy: say('relay.modelBusy')
     }),
     typing: () => ({ refresh: say('typing.refresh') }),
     rooms: () => ({
@@ -91,7 +95,7 @@ function wired(
 }
 
 describe('what each plugin does when a turn starts or ends, a question is asked or a session binds', () => {
-  it('a finished turn reaches slash commands, who waits on its reply and the docs pick before Discord, which is told when it only answered Koloft’s nudge', () => {
+  it('a finished turn reaches slash commands, who waits on its reply, the docs pick and scheduled runs before Discord, which is told when it only answered Koloft’s nudge', () => {
     for (const onlyAnsweredANudge of [false, true]) {
       const { moments, calls } = wired()
       void moments.announce(TURN_ENDED, { tabId: 't1', turn, onlyAnsweredANudge })
@@ -99,6 +103,7 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
         'slash.turnEnded t1',
         'replies.turnEnded t1',
         'docs.turnEnded t1',
+        'cron.onTurnEnded t1',
         `relay.turnEnded t1 ${onlyAnsweredANudge}`
       ])
     }
@@ -144,6 +149,12 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
     const { moments, calls } = wired()
     void moments.announce(TURN_STARTED, 't1')
     expect(calls).toEqual(['relay.turnStarted t1', 'typing.refresh t1'])
+  })
+
+  it('a turn waiting on a busy model tells Discord', () => {
+    const { moments, calls } = wired()
+    void moments.announce(MODEL_BUSY, 't1')
+    expect(calls).toEqual(['relay.modelBusy t1'])
   })
 
   it('Discord hears that a tab started over, and nothing else of a bind tells it so', async () => {
@@ -237,6 +248,7 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
       'slash.turnEnded t1',
       'replies.turnEnded t1 All done.',
       'docs.turnEnded t1',
+      'cron.onTurnEnded t1',
       'relay.turnEnded t1 false'
     ])
   })

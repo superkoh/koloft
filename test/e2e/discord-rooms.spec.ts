@@ -13,12 +13,14 @@ import {
 import {
   centerTerm,
   newSessionInWith,
+  REPLY_HANDED_OVER_BUT_IT_ECHOES_A_TAG,
   runIn,
   startSessionIn,
   terminalText,
   waitBooted,
   waitConductorStarted,
   waitRemoteFakeClaudeStartupTurnsEnded,
+  wsRows,
   type AgentName
 } from './helpers/p1'
 import {
@@ -27,6 +29,7 @@ import {
   type FakePost,
   type FakeThread
 } from './helpers/fakeDiscord'
+import { fakeCodexLog, type CodexWireLine } from './helpers/codex'
 import { FAILING_TURN, failingTurnShowsWorkingMs, holdTheFailingTurn } from './helpers/failingTurn'
 import {
   addRemoteWorkspace,
@@ -35,6 +38,7 @@ import {
   installFakeRemote,
   installRemoteAgy,
   killFakeRemote,
+  machineCodexLog,
   machineHome,
   mirrorProjectsRoot,
   promptContextsOnTheMachine,
@@ -43,6 +47,9 @@ import {
 } from './helpers/remote'
 import type { BackendId, SessionInfo } from '../../src/shared/types'
 import { agentSessionId, identityOf } from '../../src/shared/sessionBackend'
+import { agentManifest } from '../../src/core/agent/registry'
+import { nudgeWords } from '../../src/plugins/sessions/main/stoppedNudge'
+import { NO_TAKEN_WORDS_NOT_SENT } from '../../src/plugins/sessions/main/dialog'
 import { CLOSED_IN_ROOM, STARTED_OVER_IN_ROOM } from '../../src/plugins/discord/main/rooms'
 import { NOT_FROM_THE_RELAY } from '../../src/plugins/discord/shared/hookRules'
 import { NOT_SENT_BY_KOLOFT } from '../../src/plugins/sessions/shared/hookRules'
@@ -52,6 +59,7 @@ test.setTimeout(180_000)
 const OWNER = { id: '555', username: 'letian' }
 const CHANNEL = '222'
 const STARTS_AND_ANSWERS_MS = 90_000
+const A_QUESTION_STILL_OWED_IS_ASKED_ON_OPENING_WITHIN_MS = 10_000
 const ONE_DAY_MINUTES = 1440
 const DISCORD_NO_PUSH_FLAG = 1 << 12
 const AGENT_NAME: Record<BackendId, AgentName> = {
@@ -212,6 +220,20 @@ async function withTheButlerAndARemoteWorkspace(
     killFakeRemote(env)
   }
 }
+
+const promptsQueued = (wire: CodexWireLine[]): string[] =>
+  wire.flatMap(({ frame }) =>
+    frame.method === 'thread/queue/add'
+      ? (frame.params as unknown as { input: { text: string }[] }).input.map((part) => part.text)
+      : []
+  )
+
+const promptsRun = (wire: CodexWireLine[]): string[] =>
+  wire.flatMap(({ frame }) =>
+    frame.method === 'item/completed' && frame.params?.item?.type === 'userMessage'
+      ? (frame.params.item as { content: { text: string }[] }).content.map((part) => part.text)
+      : []
+  )
 
 const LOCAL: { backend: BackendId; install: (env: E2EEnv) => void }[] = [
   { backend: 'claude', install: () => {} },
@@ -514,6 +536,147 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
           .poll(() => inRoom(fake, room.id).join('\n'), { timeout: STARTS_AND_ANSWERS_MS })
           .toMatch(new RegExp(`⚠ Turn failed: .*${asLiteralRegex(failing.reason)}`))
       })
+    })
+
+  // CODEX§3 CODEX§17
+  for (const { install, remote } of [
+    { install: installCodex, remote: false },
+    { install: installCodexOnFakeRemote, remote: true }
+  ])
+    test(`other words the owner writes in the room of a Codex session ${remote ? 'on another machine' : 'at the Mac'} to its approval, while a message from the butler already waits there, reach it behind that message and run once after it, their reply comes back in the room, and the room is never told they were not sent`, async ({
+      env
+    }) => {
+      if (remote) test.setTimeout(300_000)
+      install(env)
+      const ws = remote ? REMOTE_WS_NAME : 'ws-a'
+      await (remote ? withTheButlerAndARemoteWorkspace : withTheButler)(env, async (page, fake) => {
+        const within = { timeout: STARTS_AND_ANSWERS_MS }
+        await newSessionInWith(page, ws, 'Codex')
+        const { sessionId } = await sessionOf(page, 'codex')
+        await expect
+          .poll(async () => (await sessionOf(page, 'codex')).status, within)
+          .toBe('waiting')
+        fake.say(OWNER, `/koloft discord thread open ${sessionId}`)
+        const room = await theRoom(fake)
+        const roomSays = (words: string) => () =>
+          inRoom(fake, room.id).some((p) => p.includes(words))
+        await expect.poll(roomSays('where it is'), within).toBe(true)
+        const wire = (): CodexWireLine[] =>
+          remote
+            ? machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+            : fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+        const before = promptsRun(wire()).length
+        const run = (): string[] => promptsRun(wire()).slice(before)
+
+        fake.say(OWNER, 'approve it', { channelId: room.id })
+        await expect.poll(roomSays('Codex asks to run'), within).toBe(true)
+        fake.say(OWNER, `/koloft session send ${sessionId} hold on`)
+        const endsInHoldOn = expect.stringMatching(/ hold on$/)
+        await expect.poll(() => promptsQueued(wire()).at(-1), within).toEqual(endsInHoldOn)
+        fake.say(OWNER, 'use pnpm instead', { channelId: room.id })
+        await expect
+          .poll(() => promptsQueued(wire()).at(-1), within)
+          .toBe('[Discord] use pnpm instead')
+        await expect.poll(run, within).toEqual(['[Discord] approve it', endsInHoldOn])
+
+        fake.say(OWNER, `/koloft session keys ${sessionId} esc`)
+        await expect
+          .poll(roomSays('Codex fixture answered: [Discord] use pnpm instead'), within)
+          .toBe(true)
+        expect(run()).toEqual(['[Discord] approve it', endsInHoldOn, '[Discord] use pnpm instead'])
+        expect(roomSays(NO_TAKEN_WORDS_NOT_SENT)()).toBe(false)
+      })
+    })
+
+  for (const { who, words, saidInTheRoom, stillOwed } of [
+    {
+      who: 'a message the butler sends it leaves that question marked, and it is asked again once the owner opens the tab',
+      words: 'check the docs',
+      saidInTheRoom: false,
+      stillOwed: true
+    },
+    {
+      who: 'the owner’s own words in its room let that question go, and it is not asked again once the owner opens the tab',
+      words: 'never mind the question',
+      saidInTheRoom: true,
+      stillOwed: false
+    }
+  ])
+    test(`a session that was asking a question when Koloft quit, back in a tab the owner is not at: ${who}`, async ({
+      env
+    }) => {
+      seedButler(env)
+      const fake = await startFakeDiscord(env)
+      let sessionId = ''
+      let room: FakeThread
+      const markOf = async (page: Page) =>
+        (await pendingAttention(page)).find((e) => e.sessionId === sessionId)
+      const first = await connected(env, fake)
+      try {
+        const { page } = first
+        await startSessionIn(page, 'ws-a')
+        const session = await sessionOf(page, 'claude')
+        sessionId = session.sessionId
+        await itsTurnHasEnded(page, sessionId)
+        fake.say(OWNER, `/koloft discord thread open ${sessionId}`)
+        room = await theRoom(fake)
+        await page.evaluate(
+          (id) => window.api.terminal.write(id, '/ask Ship it?|Yes|No\r'),
+          session.tabId
+        )
+        await expect
+          .poll(async () => (await markOf(page))?.questionInFull, {
+            timeout: STARTS_AND_ANSWERS_MS
+          })
+          .toContain('Ship it?')
+        await startSessionIn(page, 'ws-b')
+      } finally {
+        await quitAndClose(first.app)
+      }
+
+      fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), '')
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await expect.poll(() => fake.identifies, { timeout: STARTS_AND_ANSWERS_MS }).toBe(2)
+        const row = wsRows(page, 'ws-a').first()
+        await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: STARTS_AND_ANSWERS_MS })
+        const owed = { wasAsking: true, questionInFull: expect.stringContaining('Ship it?') }
+        expect(await markOf(page)).toMatchObject(owed)
+
+        if (saidInTheRoom) fake.say(OWNER, words, { channelId: room.id })
+        else fake.say(OWNER, `/koloft session send ${sessionId} ${words}`)
+        const peerLog = path.join(env.home, 'fake-claude-peer.jsonl')
+        const peerMessagesSoFar = (): string =>
+          fs.existsSync(peerLog) ? fs.readFileSync(peerLog, 'utf8') : ''
+        const itsTurnIsOver = (): boolean =>
+          saidInTheRoom
+            ? inRoom(fake, room.id).some((p) => p.includes(words))
+            : inLobby(fake).some((p) => p.includes(REPLY_HANDED_OVER_BUT_IT_ECHOES_A_TAG))
+        await expect.poll(itsTurnIsOver, { timeout: STARTS_AND_ANSWERS_MS }).toBe(true)
+        await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: STARTS_AND_ANSWERS_MS })
+
+        if (stillOwed) expect(await markOf(page)).toMatchObject(owed)
+        else await expect.poll(async () => (await markOf(page))?.wasAsking).toBeUndefined()
+
+        const timesToldToAskAgain = (): number =>
+          peerMessagesSoFar().split(
+            nudgeWords({ ask: 'again' }, agentManifest('claude').questionToolName)
+          ).length - 1
+        expect(timesToldToAskAgain()).toBe(0)
+        await row.click()
+        await expect(row).toHaveClass(/\bactive\b/)
+        if (stillOwed)
+          await expect.poll(timesToldToAskAgain, { timeout: STARTS_AND_ANSWERS_MS }).toBe(1)
+        else {
+          await page.waitForTimeout(A_QUESTION_STILL_OWED_IS_ASKED_ON_OPENING_WITHIN_MS)
+          expect(timesToldToAskAgain()).toBe(0)
+        }
+      } finally {
+        await quitAndClose(app)
+        await fake.close()
+      }
     })
 
   test('the butler opens the room of a session started at the Mac with koloft discord thread open, and prints its link; a helper in its own folder gets none', async ({

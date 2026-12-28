@@ -3,6 +3,7 @@ import path from 'path'
 import { writeWholeBeforeVisible } from '../jsonDrops'
 import { remoteShCommand } from './install'
 import { REMOTE_TABS_DIR, remoteBrowserAddressFile } from './paths'
+import { earlierTabIdsSpeakingFor } from '../tabPass'
 import type { RunResult } from './ssh'
 
 export function machineAddress(endpoint: string, machinePort: number): string {
@@ -143,7 +144,12 @@ export class BrowserTunnels {
       forward
         ? tabs.flatMap((t) => {
             const endpoint = endpointOf(t)
-            return endpoint ? [[t.tabId, machineAddress(endpoint, forward.port)] as const] : []
+            if (!endpoint) return []
+            const address = machineAddress(endpoint, forward.port)
+            // ADR-0039
+            return [t.tabId, ...earlierTabIdsSpeakingFor(t.tabId)].map(
+              (id) => [id, address] as const
+            )
           })
         : []
     )

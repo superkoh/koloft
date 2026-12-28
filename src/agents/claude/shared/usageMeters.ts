@@ -6,6 +6,7 @@ import {
   hardLimited,
   meterLevel,
   oldestAt,
+  resetElapsed,
   usableAccounts,
   windowTone,
   type MeterLevel,
@@ -134,6 +135,7 @@ export function poolSnapshot(members: AccountView[], nowMs: number): PoolSnapsho
 
 export function sublineFor(win: '5h' | '7d' | 'oi', u: UsageSnapshot, nowSec: number): Subline {
   if (win === 'oi') {
+    if (resetElapsed(u.roi, nowSec)) return { kind: 'due', epoch: u.roi, tone: 'faint' }
     if (fableExhausted(u)) return { kind: 'spent', epoch: u.roi, tone: 'faint' }
     return u.roi > 0
       ? { kind: 'time', epoch: u.roi, tone: 'faint' }
@@ -144,7 +146,7 @@ export function sublineFor(win: '5h' | '7d' | 'oi', u: UsageSnapshot, nowSec: nu
   switch (windowTone(s, r, nowSec)) {
     case 'ok':
       return r > 0
-        ? { kind: 'time', epoch: r, tone: 'faint' }
+        ? { kind: resetElapsed(r, nowSec) ? 'due' : 'time', epoch: r, tone: 'faint' }
         : { kind: 'none', epoch: 0, tone: 'faint' }
     case 'soon':
       return { kind: 'back', epoch: r, tone: 'amber' }

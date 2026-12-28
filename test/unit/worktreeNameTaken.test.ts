@@ -22,13 +22,19 @@ function repo(): string {
   run('worktree', 'add', '-q', '-b', 'worktree-left', '.claude/worktrees/left')
   fs.rmSync(path.join(root, '.claude/worktrees/left'), { recursive: true })
   run('worktree', 'prune')
+  for (const name of ['renamed', 'renamed-locked']) {
+    run('worktree', 'add', '-q', '-b', `worktree-${name}`, `.claude/worktrees/${name}`)
+    run('branch', '-m', `worktree-${name}`, `fix/${name}`)
+    if (name === 'renamed-locked') run('worktree', 'lock', `.claude/worktrees/${name}`)
+    fs.rmSync(path.join(root, '.claude/worktrees', name), { recursive: true })
+  }
   fs.mkdirSync(path.join(root, '.claude/worktrees/plain-folder'), { recursive: true })
   return root
 }
 
 describe('worktreeNameTaken (the one check every launch path asks before it picks a worktree name)', () => {
-  // CC§3
-  it('counts a name taken by its folder, by a branch left after its folder was removed, or by a record or a folder being prepared, and nothing else', async () => {
+  // CC§3 PLATFORM§30
+  it('counts a name taken by its folder, by a branch left after its folder was removed, by a gone folder git holds locked though its branch was renamed, or by a record or a folder being prepared, and nothing else', async () => {
     const root = repo()
     const held = `${root}/.claude/worktrees/recorded`
     const probes = {
@@ -40,7 +46,9 @@ describe('worktreeNameTaken (the one check every launch path asks before it pick
     try {
       expect(await taken('left')).toBe(true)
       expect(await taken('plain-folder')).toBe(true)
+      expect(await taken('renamed-locked')).toBe(true)
       expect(await taken('recorded')).toBe(true)
+      expect(await taken('renamed')).toBe(false)
       expect(await taken('fresh')).toBe(false)
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
@@ -53,8 +61,13 @@ describe('firstFreeName', () => {
     const taken = new Set(['a', 'a-2'])
     expect(await firstFreeName('a', (n) => taken.has(n))).toBe('a-3')
     const long = 'x'.repeat(63)
-    const next = await firstFreeName(long, (n) => n === long)
-    expect(next).toBe(`${'x'.repeat(62)}-2`)
-    expect(isValidWorktreeName(next)).toBe(true)
+    const shortened = `${'x'.repeat(62)}-2`
+    expect(await firstFreeName(long, (n) => n === long)).toBe(shortened)
+    expect(isValidWorktreeName(shortened)).toBe(true)
+  })
+
+  it('gives the last numbered copy, -99, when it alone is free, and refuses with one line naming the wished name when that is taken too', async () => {
+    expect(await firstFreeName('a', (n) => n !== 'a-99')).toBe('a-99')
+    await expect(firstFreeName('a', () => true)).rejects.toThrow(/^No free .*"a".*$/)
   })
 })

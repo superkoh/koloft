@@ -34,9 +34,10 @@ import {
   type ReleaseNotes,
   type UpdateCheckResult,
   type WorkspaceRows,
-  type BackendId
+  type BackendId,
+  type QuitQuestion
 } from '@shared/types'
-import type { LaunchNotice, ModelSetting, SettingToOpen } from '@shared/pickAgain'
+import type { ModelSetting, Notice } from '@shared/pickAgain'
 import { BUTLER_PANE } from './components/settings/settingsNav'
 import { basename } from '@shared/preview'
 import { resolveOnHost } from '@shared/remoteKey'
@@ -54,9 +55,9 @@ import {
   workspaceOfRow
 } from './sessionRows'
 import { inRoot } from './browseModel'
+import { tabsWithAPopupOpen } from './guestElements'
 import {
   activateTab as activateWbTab,
-  CHANGES_TAB_ID,
   closeTab as closeWbTab,
   cwdFallbackNotice,
   emptyTabSet,
@@ -64,6 +65,7 @@ import {
   KIND_TAB_CAP,
   openTab,
   persistTabs,
+  popupsIn,
   restoreTabSet,
   retitleTab,
   tabLabel,
@@ -162,7 +164,7 @@ interface AppState {
   claimedWorkspaces: WorkspaceRows[]
   toast: string | null
   toastReveal: string | null
-  notice: LaunchNotice | null
+  notice: Notice | null
   pickAgain: ModelSetting | null
   sessionDefaultsOf: { wsPath: string; backend?: BackendId } | null
   workbenchOpen: Record<string, boolean>
@@ -191,6 +193,7 @@ interface AppState {
     tabId: string
     title: string
     status: 'working' | 'approval'
+    also?: string[]
     unsaved?: {
       files: string[]
       discard(): void
@@ -198,6 +201,7 @@ interface AppState {
     }
   } | null
   fullClose: (FullCloseTarget & { left: string[] | null }) | null
+  quitAsked: (QuitQuestion & { beforeQuitting?: () => void }) | null
   unsavedPrompt: {
     files: string[]
     lost?: number
@@ -222,7 +226,7 @@ interface AppState {
 
   activateTab: (id: string) => void
   revealTab: (id: string) => void
-  restartActiveSession: () => void
+  restartActiveSession: (saidIfItMustWait?: string) => void
 
   setSessions: (s: SessionInfo[]) => void
   setLeftovers: (l: Record<string, LeftoverProcess[]>) => void
@@ -255,9 +259,9 @@ interface AppState {
   setWorkspaceRows: (rows: WorkspaceRows[]) => void
   showToast: (msg: string, reveal?: string) => void
   dismissToast: () => void
-  showNotice: (notice: LaunchNotice) => void
+  showNotice: (notice: Notice) => void
   dismissNotice: () => void
-  openModelSetting: (opens: SettingToOpen) => void
+  openModelSetting: (opens: NonNullable<Notice['opens']>) => void
   pickedAgain: () => void
   setSessionDefaultsOf: (of: AppState['sessionDefaultsOf']) => void
   setResumeDialog: (d: ResumeDialogState | null) => void
@@ -265,6 +269,7 @@ interface AppState {
   setCloseConfirm: (c: AppState['closeConfirm']) => void
   setFullClose: (c: AppState['fullClose']) => void
   setUnsavedPrompt: (p: AppState['unsavedPrompt']) => void
+  setQuitAsked: (question: AppState['quitAsked']) => void
   setOrphanConfirm: (rowId: string | null) => void
 
   ensureWorkbench: (tabId: string) => Promise<void>
@@ -283,6 +288,7 @@ interface AppState {
       fromShim?: boolean
       sourceTabId?: string
       sourcePath?: string
+      popup?: number
     }
   ) => void
   setWorkbenchFull: (on: boolean) => void
@@ -291,15 +297,16 @@ interface AppState {
   closeOverlay: () => void
   setOverlayDialog: (d: BrowserJsDialog | BrowserAuthChallenge | null) => void
   setCdpAttached: (sessionId: string, targetIds: string[]) => void
-  openCdpTab: (tabId: string, url: string) => Promise<string | null>
+  openCdpTab: (tabId: string, url: string, popup?: number) => Promise<string | null>
   followAgentBrowser: (tabId: string) => void
   setLastWsPath: (p: string) => void
   selectWorkspace: (path: string) => void
+  selectAddedWorkspace: (path: string) => void
 
   focusPanelTerm: (ptyId: string) => void
 
   setPartShown: (part: string, on: boolean) => void
-  openTerminalTab: (tabId: string, unlessOneIsOpening?: boolean) => void
+  openTerminalTab: (tabId: string) => void
   adoptTerminalTab: (shell: ShellTabBack) => void
   closeTerminalTab: (ptyId: string) => void
   terminalExited: (ptyId: string) => boolean
@@ -315,9 +322,10 @@ export function tabEvictedNotice(title: string): string {
   return `Closed ${title} — ${KIND_TAB_CAP} tabs is this session's limit per kind`
 }
 
-const shellOpeningFor = new Set<string>()
 const everBoundSession = new Set<string>()
 const lastSessionId = new Map<string, string>()
+const lastSessionFolder = new Map<string, string>()
+const promptShownBeforeBind = new Set<string>()
 const watchedSessionEndedIn = new Set<string>()
 const agentBeforeSessionEnded = new Map<
   string,
@@ -393,6 +401,11 @@ function rowOfTab(
   }
 }
 
+export function notePromptBeforeBind(tabId: string, shown: boolean): void {
+  if (shown) promptShownBeforeBind.add(tabId)
+  else promptShownBeforeBind.delete(tabId)
+}
+
 export function tabEverBound(tabId: string): boolean {
   return lastSessionId.has(tabId)
 }
@@ -441,7 +454,7 @@ function workspaceToLandOn(s: AppState, tabId: string): string | null {
     s.activeTabId === tabId &&
     !s.centrePage &&
     (isSessionKind(leaving?.kind) || watchedSessionEndedIn.has(tabId)) &&
-    !!(leaving?.sessionId || lastSessionId.get(tabId))
+    !!(leaving?.sessionId || lastSessionId.get(tabId) || promptShownBeforeBind.has(tabId))
   if (!watched || !leaving) return null
   const agent = tabAsItsAgent(leaving)
   const wsPath =
@@ -548,6 +561,8 @@ function tabStateMoved(oldId: string, newId: string, sessionId?: string): void {
   window.api.tabs.moved(oldId, newId)
   everBoundSession.delete(oldId)
   lastSessionId.delete(oldId)
+  lastSessionFolder.delete(oldId)
+  promptShownBeforeBind.delete(oldId)
   watchedSessionEndedIn.delete(oldId)
   workspaceLastHolding.delete(oldId)
   agentBeforeSessionEnded.delete(oldId)
@@ -723,17 +738,18 @@ function workbenchAllowed(
   return hasWorkbench(s.tabs.find((t) => t.id === tabId))
 }
 
-function whenWorkbenchFetched(tabId: string, fn: () => void): void {
+function whenWorkbenchFetched(tabId: string, fn: () => void, never?: () => void): void {
   const s = useStore.getState()
-  if (!workbenchAllowed(s, tabId)) return
+  if (!workbenchAllowed(s, tabId)) return never?.()
   if (s.workbenchFetched[tabId]) return fn()
   if (!workbenchStoreKey(s, tabId)) return parkWorkbench(tabId, fn)
   void s
     .ensureWorkbench(tabId)
     .catch(() => useStore.getState().ensureWorkbench(tabId))
-    .then(fn, () =>
+    .then(fn, () => {
+      never?.()
       useStore.getState().showToast('Could not read this session’s panel state — try again.')
-    )
+    })
 }
 
 function writeWorkbench(tabId: string, s: AppState): void {
@@ -750,6 +766,10 @@ function persistWorkbench(tabId: string): void {
 }
 
 let activateOnceSpawned: string | null = null
+let selectOnceListed: string | null = null
+
+const isListed = (rows: WorkspaceRows[], path: string | null): boolean =>
+  rows.some((w) => w.workspace.path === path)
 
 function landInWorkbench(tabId: string, wbTabId: string): void {
   const s = useStore.getState()
@@ -770,7 +790,7 @@ export const useStore = create<AppState>((set, get) => ({
   attention: [],
   instructionAsks: [],
   pageAsks: [],
-  inbox: { cards: [], ready: [] },
+  inbox: { cards: [], ready: [], words: [] },
   centrePage: null,
   revealRow: null,
   settings: DEFAULT_SETTINGS,
@@ -821,13 +841,17 @@ export const useStore = create<AppState>((set, get) => ({
   fullClose: null,
   machine: null,
   unsavedPrompt: null,
+  quitAsked: null,
   orphanConfirm: null,
 
   addTab: (t) => {
     activateOnceSpawned = null
     const closed = closedTabOfSameSession(get(), t)
     if (closed) return takeOverTab(closed, t, true)
-    set((s) => ({ tabs: [...s.tabs, t], ...shownTab(t.id) }))
+    set((s) => ({
+      tabs: s.tabs.some((x) => x.id === t.id) ? s.tabs : [...s.tabs, t],
+      ...shownTab(t.id)
+    }))
   },
   addTabQuiet: (t) => {
     const awaited = activateOnceSpawned === t.id
@@ -886,6 +910,8 @@ export const useStore = create<AppState>((set, get) => ({
     set((s) => {
       everBoundSession.delete(id)
       lastSessionId.delete(id)
+      lastSessionFolder.delete(id)
+      promptShownBeforeBind.delete(id)
       watchedSessionEndedIn.delete(id)
       workspaceLastHolding.delete(id)
       agentBeforeSessionEnded.delete(id)
@@ -987,7 +1013,7 @@ export const useStore = create<AppState>((set, get) => ({
   },
   revealTab: (id) => set({ revealRow: { tabId: id } }),
 
-  restartActiveSession: () => {
+  restartActiveSession: (saidIfItMustWait) => {
     const { tabs, activeTabId, sessions } = get()
     const tab = tabs.find((t) => t.id === activeTabId)
     if (!tab) return
@@ -1022,18 +1048,34 @@ export const useStore = create<AppState>((set, get) => ({
       restarting.add(res.id)
       setTimeout(() => restarting.delete(res.id), RESTART_COOLDOWN_MS)
     }
+    const noLongerRuns = (): void =>
+      set((s) => ({
+        tabs: s.tabs.map((x) =>
+          x.id === oldId ? { ...x, alive: false, respawning: undefined } : x
+        )
+      }))
     const relaunch = (launch: CreateTabOptions): void => {
       restarting.add(oldId)
+      if (!tab.ended) {
+        restartedPtys.add(oldId)
+        set((s) => ({
+          tabs: s.tabs.map((x) => (x.id === oldId ? { ...x, respawning: true as const } : x))
+        }))
+      }
       window.api.terminal.kill(oldId, true)
       void window.api.terminal
         .create(launch)
         .then((res) => {
+          if (!res.ok) noLongerRuns()
           if (!res.ok && res.code === 'model') return get().showNotice(res.notice)
           if (!res.ok) return get().showToast(RELAUNCH_REFUSED_NOTICE)
           if (!get().tabs.some((x) => x.id === oldId)) return window.api.terminal.kill(res.id)
           swapTo(res, { sessionId: undefined })
         })
-        .catch((e) => get().showToast(ipcErrorText(e)))
+        .catch((e) => {
+          noLongerRuns()
+          get().showToast(ipcErrorText(e))
+        })
         .finally(() => restarting.delete(oldId))
     }
     const begin = async (resumeId: string, cwd: string, live: boolean): Promise<void> => {
@@ -1054,6 +1096,8 @@ export const useStore = create<AppState>((set, get) => ({
       if (!hasTranscript || !backend) {
         restarting.delete(oldId)
         if (tab.ended && tab.launch) return relaunch(tab.launch)
+        if (saidIfItMustWait && tab.launch)
+          return tab.launch.firstPrompt ? get().showToast(saidIfItMustWait) : relaunch(tab.launch)
         sayNoConversation(live)
         return
       }
@@ -1070,7 +1114,9 @@ export const useStore = create<AppState>((set, get) => ({
       const title = sess?.title ?? tab.title
       set((s) => ({
         tabs: s.tabs.map((x) =>
-          x.id === oldId ? { ...x, title, ...(live ? { respawning: true as const } : {}) } : x
+          x.id === oldId
+            ? { ...x, title, sessionId: resumeId, ...(live ? { respawning: true as const } : {}) }
+            : x
         )
       }))
       window.api.terminal.kill(oldId, true)
@@ -1078,11 +1124,7 @@ export const useStore = create<AppState>((set, get) => ({
         if (!get().tabs.some((x) => x.id === oldId)) return
         lastSessionId.set(oldId, resumeId)
         if (why) get().showToast(why)
-        set((s) => ({
-          tabs: s.tabs.map((x) =>
-            x.id === oldId ? { ...x, alive: false, respawning: undefined } : x
-          )
-        }))
+        noLongerRuns()
       }
       const firstPrompt = tab.ended?.unexpected === true ? CARRY_ON : undefined
       void window.api.sessions
@@ -1090,13 +1132,14 @@ export const useStore = create<AppState>((set, get) => ({
         .then((res) => {
           if (!res.ok) {
             const main =
-              res.code === 'rebuild-failed' ? workspaceOfRow(get().workspaceRows, resumeId) : null
+              res.code === 'rebuild-failed' && workspaceOfRow(get().workspaceRows, resumeId)
             if (!main) return failed(resumeFailureMessage(res))
             get().setResumeDialog({
               kind: 'escape',
               target: { backendId: backend, id: resumeId, title },
               worktreeName: basename(cwd),
-              cwd: main
+              cwd: main,
+              reason: res.reason
             })
             return failed()
           }
@@ -1109,8 +1152,8 @@ export const useStore = create<AppState>((set, get) => ({
         .catch(() => failed('Resume failed'))
         .finally(() => restarting.delete(oldId))
     }
-    if (sessionId) return void begin(sessionId, sess?.treeRoot ?? tab.cwd, liveAgent)
-    if (tab.ended && tab.launch) return relaunch(tab.launch)
+    if (sessionId) return void begin(sessionId, lastSessionFolder.get(oldId) ?? tab.cwd, liveAgent)
+    if ((tab.ended || saidIfItMustWait) && tab.launch) return relaunch(tab.launch)
     restarting.add(oldId)
     void window.api.sessions
       .list()
@@ -1134,6 +1177,7 @@ export const useStore = create<AppState>((set, get) => ({
         agentBeforeSessionEnded.delete(id)
       }
       for (const x of sessions) {
+        lastSessionFolder.set(x.tabId, x.treeRoot)
         if (!x.sessionId) continue
         lastSessionId.set(x.tabId, x.sessionId)
         restoreLaunches.delete(x.tabId)
@@ -1150,6 +1194,11 @@ export const useStore = create<AppState>((set, get) => ({
             ...(woken ? { ghost: undefined, wakeOverdue: undefined } : {}),
             ...(bound ? { resuming: undefined } : {})
           }
+        }
+        const itsSession = t.sessionId && sessions.find((x) => x.tabId === t.id)?.sessionId
+        if (itsSession && itsSession !== t.sessionId) {
+          changed = true
+          return { ...t, sessionId: itsSession }
         }
         if (
           isSessionKind(t.kind) &&
@@ -1188,7 +1237,10 @@ export const useStore = create<AppState>((set, get) => ({
   setInstructionAsks: (instructionAsks) => set({ instructionAsks }),
   setPageAsks: (pageAsks) => set({ pageAsks }),
   setInbox: (inbox) => set({ inbox }),
-  setCentrePage: (centrePage) => set({ centrePage }),
+  setCentrePage: (centrePage) => {
+    selectOnceListed = null
+    set({ centrePage })
+  },
   setSettings: (settings) => set({ settings }),
   setSettingsOpen: (settingsOpen) =>
     set((s) =>
@@ -1264,9 +1316,7 @@ export const useStore = create<AppState>((set, get) => ({
         all.filter((w) => !claimed.has(w))
       )
       const claimedWorkspaces = keepUnchangedWorkspaces(s.claimedWorkspaces, [...claimed])
-      const selectedWs = workspaceRows.some((w) => w.workspace.path === s.selectedWs)
-        ? s.selectedWs
-        : null
+      const selectedWs = isListed(workspaceRows, s.selectedWs) ? s.selectedWs : null
       if (
         gone.length === 0 &&
         workspaceRows === s.workspaceRows &&
@@ -1281,6 +1331,8 @@ export const useStore = create<AppState>((set, get) => ({
         selectedWs
       }
     })
+    if (selectOnceListed && isListed(get().workspaceRows, selectOnceListed))
+      get().selectWorkspace(selectOnceListed)
   },
   showToast: (msg, reveal) => {
     if (msg === get().notice?.text) return
@@ -1300,6 +1352,7 @@ export const useStore = create<AppState>((set, get) => ({
   dismissNotice: () => set({ notice: null }),
   openModelSetting: (opens) => {
     set({ notice: null })
+    if (opens.at === 'login-items') return window.api.app.openLoginItems()
     if (opens.at === 'accounts') return get().openSettingsPane('accounts')
     if (opens.at === 'workspace')
       return set({ sessionDefaultsOf: { wsPath: opens.workspace, backend: opens.backend } })
@@ -1314,6 +1367,7 @@ export const useStore = create<AppState>((set, get) => ({
   setCloseConfirm: (closeConfirm) => set({ closeConfirm }),
   setFullClose: (fullClose) => set({ fullClose }),
   setUnsavedPrompt: (unsavedPrompt) => set({ unsavedPrompt }),
+  setQuitAsked: (quitAsked) => set({ quitAsked }),
   setOrphanConfirm: (orphanConfirm) => set({ orphanConfirm }),
 
   ensureWorkbench: (tabId) => {
@@ -1356,31 +1410,40 @@ export const useStore = create<AppState>((set, get) => ({
       if (!samePersistedTabs(prev, next)) persistWorkbench(tabId)
       after?.()
     }),
-  openWorkbenchTarget: (tabId, opts) =>
-    whenWorkbenchFetched(tabId, () => {
-      const s = get()
-      const base = s.workbench[tabId] ?? emptyTabSet()
-      const r = openTab(base, {
-        kind: 'web',
-        ...opts,
-        openedByAgent: opts.fromShim,
-        agentOpenedAt: opts.fromShim ? Date.now() : undefined
-      })
-      set((st) => ({ workbench: { ...st.workbench, [tabId]: r.set } }))
-      persistWorkbench(tabId)
-      if (r.evicted) s.showToast(tabEvictedNotice(tabLabel(r.set, r.evicted)))
-      if (opts.source !== 'user') {
-        if (!opts.fromShim) return
-        set((st) => ({
-          agentOpen: {
-            ownerTabId: tabId,
-            tabId: r.tabId,
-            nonce: (st.agentOpen?.nonce ?? 0) + 1
-          }
-        }))
-      }
-      landInWorkbench(tabId, r.tabId)
-    }),
+  openWorkbenchTarget: (tabId, opts) => {
+    const noTabForIt = (): void => {
+      if (opts.popup !== undefined) void window.api.browser.callPopup(opts.popup, 'close')
+    }
+    whenWorkbenchFetched(
+      tabId,
+      () => {
+        const s = get()
+        const base = s.workbench[tabId] ?? emptyTabSet()
+        const r = openTab(base, {
+          kind: 'web',
+          ...opts,
+          popupOpeners: tabsWithAPopupOpen(),
+          openedByAgent: opts.fromShim,
+          agentOpenedAt: opts.fromShim ? Date.now() : undefined
+        })
+        set((st) => ({ workbench: { ...st.workbench, [tabId]: r.set } }))
+        persistWorkbench(tabId)
+        if (r.evicted) s.showToast(tabEvictedNotice(tabLabel(r.set, r.evicted)))
+        if (opts.source !== 'user') {
+          if (!opts.fromShim) return
+          set((st) => ({
+            agentOpen: {
+              ownerTabId: tabId,
+              tabId: r.tabId,
+              nonce: (st.agentOpen?.nonce ?? 0) + 1
+            }
+          }))
+        }
+        landInWorkbench(tabId, r.tabId)
+      },
+      noTabForIt
+    )
+  },
   setWorkbenchFull: (workbenchFull) => {
     if (workbenchFull && !workbenchAllowed(get(), panelTabId(get()))) return
     set({ workbenchFull })
@@ -1396,7 +1459,7 @@ export const useStore = create<AppState>((set, get) => ({
   setOverlayDialog: (overlayDialog) => set({ overlayDialog }),
   setCdpAttached: (sessionId, targetIds) =>
     set((s) => ({ cdpAttached: { ...s.cdpAttached, [sessionId]: targetIds } })),
-  openCdpTab: async (tabId, url) => {
+  openCdpTab: async (tabId, url, popup) => {
     await get().ensureWorkbench(tabId)
     const s = get()
     const sid = boundSessionId(s, tabId)
@@ -1405,6 +1468,8 @@ export const useStore = create<AppState>((set, get) => ({
       url,
       source: 'cdp',
       openedByAgent: true,
+      popup,
+      popupOpeners: tabsWithAPopupOpen(),
       pinned: new Set((sid && s.cdpAttached[sid]) || [])
     })
     if (r.refused) return null
@@ -1419,14 +1484,23 @@ export const useStore = create<AppState>((set, get) => ({
     get().setWorkbenchOpen(tabId, true)
   },
   setLastWsPath: (lastWsPath) => set({ lastWsPath }),
-  selectWorkspace: (path) =>
+  selectWorkspace: (path) => {
+    selectOnceListed = null
     set({
       selectedWs: path,
       activeTabId: null,
       lastWsPath: path,
       resumeLaunch: null,
+      centrePage: null,
       workbenchFull: false
-    }),
+    })
+  },
+  selectAddedWorkspace: (path) => {
+    const s = get()
+    if (s.activeTabId || s.resumeLaunch) return
+    if (isListed(s.workspaceRows, path)) s.selectWorkspace(path)
+    else selectOnceListed = path
+  },
 
   focusPanelTerm: (ptyId) => set((st) => ({ termFocus: { ptyId, n: st.termFocus.n + 1 } })),
   // PLATFORM§25
@@ -1435,9 +1509,8 @@ export const useStore = create<AppState>((set, get) => ({
       set({ partsShown: { ...get().partsShown, [part]: on } })
   },
 
-  openTerminalTab: (tabId, unlessOneIsOpening = false) =>
+  openTerminalTab: (tabId) =>
     whenWorkbenchFetched(tabId, () => {
-      if (unlessOneIsOpening && shellOpeningFor.has(tabId)) return
       const st = get()
       const base = st.workbench[tabId] ?? emptyTabSet()
       if (base.tabs.filter((t) => t.kind === 'terminal').length >= KIND_TAB_CAP) {
@@ -1450,7 +1523,6 @@ export const useStore = create<AppState>((set, get) => ({
         st.sessions.find((x) => x.tabId === tabId)?.treeRoot,
         undefined
       )
-      shellOpeningFor.add(tabId)
       void window.api.terminal
         .create({ kind: 'shell', cwd: cwd ?? window.api.home, util: true, ownerTabId: tabId })
         .then((res) => {
@@ -1481,7 +1553,6 @@ export const useStore = create<AppState>((set, get) => ({
           get().focusPanelTerm(res.id)
         })
         .catch(() => get().showToast(TERM_SPAWN_FAILED_NOTICE))
-        .finally(() => shellOpeningFor.delete(tabId))
     }),
 
   adoptTerminalTab: (shell) => {
@@ -1672,8 +1743,7 @@ export function consumeRestoreExit(ptyId: string): boolean {
 
 function revealFiles(tabId: string, view: FilesTab): void {
   const s = useStore.getState()
-  const pinned = view === 'changes' ? CHANGES_TAB_ID : FILES_TAB_ID
-  s.updateWorkbenchTabs(tabId, (prev) => activateWbTab(prev, pinned))
+  s.updateWorkbenchTabs(tabId, (prev) => activateWbTab(prev, FILES_TAB_ID))
   if (!s.workbenchOpen[tabId]) s.setWorkbenchOpen(tabId, true)
   useStore.setState((st) => ({
     filesReveal: {
@@ -1741,7 +1811,17 @@ useStore.subscribe((state, prev) => {
     }))
 })
 
+useStore.subscribe((state, prev) => {
+  if (state.workbench === prev.workbench) return
+  const before = popupsIn(prev.workbench)
+  if (!before.size) return
+  const open = popupsIn(state.workbench)
+  for (const popup of before)
+    if (!open.has(popup)) void window.api.browser.callPopup(popup, 'close')
+})
+
 useStore.subscribe((state) => {
-  if ((state.activeTabId || state.resumeLaunch) && state.selectedWs)
-    useStore.setState({ selectedWs: null })
+  if (!state.activeTabId && !state.resumeLaunch) return
+  selectOnceListed = null
+  if (state.selectedWs) useStore.setState({ selectedWs: null })
 })

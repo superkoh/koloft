@@ -372,3 +372,59 @@ describe('ConnectorInboxBridge + Inbox + ConnectorAccountChecks', () => {
     expect(await removing).toEqual({ ok: true })
   })
 })
+
+describe('who feeds the Inbox from the connected accounts', () => {
+  it('hears at once that an account was removed, or that an expired one works again, by a new sign-in or by a check', async () => {
+    const plugins = [makeManifest('mail-svc', 'Mail Service', 'mail')]
+    let health: ConnectorHealthResult = 'ok'
+    const registry = new ConnectorRegistry(plugins)
+    registry.register(makeDef('mail-svc', 'Mail Service', 'mail', async () => health))
+    const accounts = new ConnectorAccountStore({ file: () => path.join(tmpDir, 'connectors.json') })
+    accounts.addAccount({
+      id: 'm1',
+      connectorId: 'mail-svc',
+      identityKey: 'm1@acme.test',
+      label: 'm1'
+    })
+    const { store: secrets } = memorySecrets()
+    const told: string[] = []
+    const bridge = new ConnectorInboxBridge({
+      inbox: new Inbox({
+        now: Date.now,
+        startSession: async () => ({ ok: false, why: 'unused' }),
+        notifyHighCard: () => {},
+        changed: () => {}
+      }),
+      registry,
+      accounts,
+      secrets,
+      plugins,
+      onAccountsChanged: () => told.push('accounts changed'),
+      onReconnected: () => told.push('works again')
+    })
+    const checks = new ConnectorAccountChecks({
+      registry,
+      accounts,
+      secrets,
+      isPluginOn: () => true,
+      sameAccountGapMs: 0,
+      ...bridge.checkCallbacks()
+    })
+    const checkFinds = async (result: ConnectorHealthResult): Promise<void> => {
+      health = result
+      await checks.checkOne('m1', { force: true })
+    }
+
+    await checkFinds('expired')
+    expect(told).toEqual([])
+    await checkFinds('ok')
+    expect(told.splice(0)).toEqual(['works again'])
+
+    await checkFinds('expired')
+    bridge.reconnectAccount('m1')
+    expect(told.splice(0)).toEqual(['works again'])
+
+    await bridge.removeAccount('m1')
+    expect(told).toEqual(['accounts changed'])
+  })
+})

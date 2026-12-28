@@ -4,6 +4,7 @@ import { spawnSync } from 'child_process'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import {
   test,
+  everyDialogAndToastFromNowOn,
   expect,
   expectNoToastAtAnyMomentOfAWindow,
   launchApp,
@@ -32,6 +33,7 @@ import {
   notesOnDisk,
   notesPath,
   openMenu,
+  openWorktreeSession,
   processAlive,
   readAllCalls,
   runIn,
@@ -49,8 +51,10 @@ import {
   waitStartupTurnOver,
   wsRows
 } from './helpers/p1'
+import { codexCalls } from './helpers/codex'
 import { startFakeDiscord } from './helpers/fakeDiscord'
-import { closeSettings, openPluginPage, openSettings } from './helpers/extensions'
+import { runGit, setupGitFixture } from './helpers/gitFixture'
+import { closeSettings, EXT, openPluginPage, openSettings } from './helpers/extensions'
 import {
   installFakeRemote,
   killFakeRemote,
@@ -68,7 +72,7 @@ const NOT_ON_DISCORD = 'not on Discord'
 const NOT_PINNED = 'koloft: pin this workspace in the sidebar first.'
 const BUTLER_ROLE_OPENS = "You are Alfred, the owner's butler in Koloft"
 const ROWS_RESCAN_AND_PUSH_SETTLE_MS = 1500
-const KOLOFT_SHIM_WAITS_UP_TO_10S_PLUS_ROOM_MS = 30_000
+const KOLOFT_SHIM_WAITS_UP_TO_60S_ON_A_CLOSE_PLUS_ROOM_MS = 80_000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 const SHORT_BIND_DEADLINE_MS = 5_000
@@ -184,7 +188,9 @@ async function koloftRun(page: Page, args: string): Promise<{ text: string; exit
   const exits = async (): Promise<number> => (await shownTermText(page)).split(exitLine).length
   const before = await exits()
   await runIn(page, centerTerm(page), `/koloft ${args}`)
-  await expect.poll(exits, { timeout: KOLOFT_SHIM_WAITS_UP_TO_10S_PLUS_ROOM_MS }).toBe(before + 1)
+  await expect
+    .poll(exits, { timeout: KOLOFT_SHIM_WAITS_UP_TO_60S_ON_A_CLOSE_PLUS_ROOM_MS })
+    .toBe(before + 1)
   const parts = (await shownTermText(page)).split(exitLine)
   return { text: parts[parts.length - 2], exit: parseInt(parts[parts.length - 1], 10) }
 }
@@ -543,6 +549,64 @@ test.describe('The butler: one global session at the top of the sessions list, k
     }
   })
 
+  // CODEX§11
+  test('a Codex butler closed, then opened after Skip permission prompts was turned off in Settings ▸ Accounts, starts a new conversation without the flags that skip asks, and a toast says why; closed and opened again with the setting left alone, it resumes that new conversation and says nothing', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    installCodex(env)
+    const { app, page, close } = await launched(env, {
+      assist: { backend: 'codex' },
+      skipPermissions: true
+    })
+    const closeButlerOnceItsTurnIsOver = async (): Promise<void> => {
+      await expect.poll(() => shownTermText(page), { timeout: 60_000 }).toContain('Codex done')
+      await page.waitForTimeout(ROWS_RESCAN_AND_PUSH_SETTLE_MS)
+      await expect(butlerRow(page)).toHaveClass(/st-waiting/)
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect(butlerRow(page)).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+    }
+    try {
+      await openButler(page)
+      await closeButlerOnceItsTurnIsOver()
+      const [first] = codexCalls(env)
+      expect(first.argv).toContain('danger-full-access')
+
+      await openSettings(page)
+      await page.locator(EXT.nav, { hasText: 'Accounts' }).click()
+      await page
+        .locator('.set-row', { hasText: 'Skip permission prompts' })
+        .getByRole('switch')
+        .uncheck()
+      await expect.poll(() => settingsOnDisk(env).skipPermissions).toBe(false)
+      await closeSettings(page)
+
+      await butlerRow(page).click()
+      await expect(
+        page.locator('.toast-msg', {
+          hasText: 'would not follow the changed Skip permission prompts setting'
+        })
+      ).toBeVisible({ timeout: 30_000 })
+      await expect.poll(() => codexCalls(env).length, { timeout: 60_000 }).toBe(2)
+      const second = codexCalls(env)[1]
+      expect(second.method).toBe('thread/start')
+      expect(second.sessionId).not.toBe(first.sessionId)
+      expect(second.argv).not.toContain('danger-full-access')
+      await closeButlerOnceItsTurnIsOver()
+
+      await expect(page.locator('.toast')).toHaveCount(0, { timeout: 20_000 })
+      await butlerRow(page).click()
+      await expectNoToastAtAnyMomentOfAWindow(page)
+      await expect.poll(() => codexCalls(env).length, { timeout: 60_000 }).toBe(3)
+      expect(codexCalls(env)[2]).toMatchObject({
+        method: 'thread/resume',
+        sessionId: second.sessionId
+      })
+    } finally {
+      await close()
+    }
+  })
+
   // AGY§8
   test('an Antigravity butler opened from the sidebar with nothing to say stays open past the start deadline, and its first message binds it', async ({
     env
@@ -800,18 +864,67 @@ test.describe('The butler: one global session at the top of the sessions list, k
       await expect(wsRows(page, 'ws-b')).toHaveClass(/cold/)
 
       await openButler(page)
-      expect(await koloftSays(page, `session close ${claudeId}`)).toContain('now')
+      const closed = async (ref: string): Promise<void> => {
+        const { exit, text } = await koloftRun(page, `session close ${ref}`)
+        expect(exit).toBe(0)
+        expect(text).toContain('Closed "')
+      }
+      await closed(claudeId)
       await expect(wsRows(page, 'ws-a')).toHaveCount(0)
-      expect(await koloftSays(page, `session close ${codexId}`)).toContain('now')
+      await closed(codexId)
       await expect(wsRows(page, 'ws-b')).toHaveCount(0)
 
-      expect(await koloftSays(page, "session close 'Yesterday on the build machine'")).toContain(
-        'Closing "Yesterday on the build machine" now'
-      )
+      await closed("'Yesterday on the build machine'")
       await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(0)
     } finally {
       await close()
       killFakeRemote(env)
+    }
+  })
+
+  test('a close the butler asks for that git cannot finish is refused in its answer and shown to the owner in a toast, and does not reach the butler again as a [Koloft] message; once the folder is gone, closing again is answered as closed', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const fx = setupGitFixture(env)
+    fs.appendFileSync(path.join(fx.clone, '.git', 'info', 'exclude'), 'node_modules/\nNOTES.md\n')
+    const { page, close } = await launched(env)
+    const readOnly = path.join(fx.clone, '.claude', 'worktrees', 'kid', 'node_modules', 'ro')
+    try {
+      const dlg = await openWorktreeSession(page, 'repo')
+      await dlg.getByRole('textbox').click()
+      await page.keyboard.type('kid')
+      await page.keyboard.press('Enter')
+      const row = wsRows(page, 'repo')
+      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+      const kidId = (await waitForAllCalls(env, 1))[0].sessionId
+      fs.mkdirSync(readOnly, { recursive: true })
+      fs.writeFileSync(path.join(readOnly, 'pkg.js'), 'ignored')
+      fs.chmodSync(readOnly, 0o555)
+      await openButler(page)
+      const shown = await everyDialogAndToastFromNowOn(page)
+
+      const refused = await koloftRun(page, `session close ${kidId}`)
+      expect(refused.exit).toBe(1)
+      const why = refused.text.replace(/\s/g, '')
+      expect(why).toContain('Koloftcouldnotfinishclosing')
+      expect(why).toContain('Permissiondenied')
+      await expect
+        .poll(async () => (await shown()).join('\n'))
+        .toContain('Koloft could not finish closing')
+      await expect(row).toHaveCount(1, { timeout: 30_000 })
+
+      fs.chmodSync(readOnly, 0o755)
+      fs.rmSync(path.join(fx.clone, '.claude', 'worktrees', 'kid'), { recursive: true })
+      runGit(fx.clone, 'branch', '-D', 'worktree-kid')
+      const closed = await koloftRun(page, `session close ${kidId}`)
+      expect(closed.exit).toBe(0)
+      expect(closed.text).toContain('Closed "')
+      await expect(row).toHaveCount(0, { timeout: 30_000 })
+      expect(peerLines(env)).not.toContain('could not finish closing')
+    } finally {
+      if (fs.existsSync(readOnly)) fs.chmodSync(readOnly, 0o755)
+      await close()
     }
   })
 

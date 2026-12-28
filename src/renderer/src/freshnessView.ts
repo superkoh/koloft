@@ -111,11 +111,13 @@ export function suggestionText(s: GitAccountSuggestion): string | null {
     case 'default-can-push':
       return `Several accounts can push here — use your default, ${s.login}?`
     case 'org-blocked':
-      return orgBlockedText(s.org, s.login)
+      return orgBlockedText(s.org, s.login, s.sso)
   }
 }
 
-export function orgBlockedText(org: string, login: string): string {
+export function orgBlockedText(org: string, login: string, sso?: true): string {
+  if (sso)
+    return `${org} asks for its single sign-on before ${login} can reach its repositories. Sign in to ${org} on GitHub in your browser, then sign in to ${login} again in Koloft, or use a token that ${org} has authorized.`
   return `${org} only lets apps it has approved reach its repositories. Ask an owner of ${org} to approve GitHub CLI, or use a token for ${login}.`
 }
 

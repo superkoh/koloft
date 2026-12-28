@@ -148,6 +148,21 @@ describe('every tool event of each agent and the line it puts on the row, word f
       'Started a helper: helper'
     ],
     [
+      'a finished MCP tool call, named by its tool alone as a Claude Code row names one',
+      {
+        type: 'mcpToolCall',
+        id: 'm1',
+        server: 'github',
+        tool: 'create_issue',
+        arguments: { title: 'x' },
+        status: 'completed',
+        result: { content: [], structuredContent: null },
+        error: null,
+        durationMs: 12
+      },
+      'Used create_issue'
+    ],
+    [
       'a sub-agent that finished',
       { type: 'subAgentActivity', kind: 'completed', agentPath: '/root/lint_checker' },
       undefined
