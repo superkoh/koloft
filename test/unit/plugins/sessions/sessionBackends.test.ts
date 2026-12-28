@@ -348,31 +348,45 @@ describe('session backend boundary', () => {
   })
 
   it.each(SESSION_BACKENDS)(
-    'a %s session asked to open again while it is already being opened again is opened once and both get its one tab, and once that is over, failed or not, it can be opened again',
+    'a %s session that is being opened again shows that opening as under way until it ends, well or not; a second request meanwhile reaches the agent as the owner chose it, gets its own result and leaves the one under way alone',
     async (backend) => {
       const registry = new SessionBackends(lifecycle())
       const openings: PromiseWithResolvers<SessionResumeResult>[] = []
-      const resume = vi.fn(() => {
+      const resume = vi.fn((_: SessionResumeRequest) => {
         openings.push(Promise.withResolvers())
         return openings.at(-1)!.promise
       })
       registry.register({ ...stubBackend(backend), resume })
-      const key = (nativeSessionId: string): string =>
-        sessionKey({ backendId: backend, sourceId: 'local', nativeSessionId })
-      const open = (id: string) => registry.resume({ sessionId: key(id), cwd: '/repo' })
+      const sessionId = sessionKey({
+        backendId: backend,
+        sourceId: 'local',
+        nativeSessionId: 'one'
+      })
+      const chosen = { sessionId, cwd: '/repo/main', mode: 'main' as const }
+      const tab = (id: string) => ({ ok: true as const, id, cwd: '/repo' })
 
-      const failing = [open('one'), open('one')]
-      const other = open('another')
-      expect(resume).toHaveBeenCalledTimes(2)
-      openings[0].reject(new Error('no account'))
-      for (const asked of failing) await expect(asked).rejects.toThrow('no account')
-      openings[1].resolve({ ok: true, id: 'other-tab', cwd: '/repo' })
-      await expect(other).resolves.toMatchObject({ id: 'other-tab' })
+      for (const ending of ['opened', 'failed']) {
+        openings.length = 0
+        expect(registry.resumeUnderWay(sessionId)).toBeUndefined()
+        const first = registry.resume({ sessionId, cwd: '/repo', mode: 'direct' })
+        const underWay = registry.resumeUnderWay(sessionId)
+        const second = registry.resume(chosen)
+        expect(openings).toHaveLength(2)
+        expect(resume.mock.lastCall![0]).toMatchObject(chosen)
 
-      const again = [open('one'), open('one')]
-      expect(resume).toHaveBeenCalledTimes(3)
-      openings[2].resolve({ ok: true, id: 'tab', cwd: '/repo' })
-      await expect(Promise.all(again)).resolves.toMatchObject([{ id: 'tab' }, { id: 'tab' }])
+        openings[1].resolve(tab('second-tab'))
+        await expect(second).resolves.toEqual(tab('second-tab'))
+        expect(registry.resumeUnderWay(sessionId)).toBe(underWay)
+
+        if (ending === 'opened') openings[0].resolve(tab('first-tab'))
+        else openings[0].reject(new Error('no account'))
+        const [ofFirst, followed] = await Promise.allSettled([first, underWay])
+        expect(ofFirst).toMatchObject(
+          ending === 'opened' ? { value: tab('first-tab') } : { reason: new Error('no account') }
+        )
+        expect(followed).toEqual(ofFirst)
+      }
+      expect(registry.resumeUnderWay(sessionId)).toBeUndefined()
     }
   )
 
