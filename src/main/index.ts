@@ -2392,6 +2392,8 @@ const sessionDeps: SessionVerbDeps = {
   ready: tabTypable,
   bound: tabBound,
   asking: asksTheOwner,
+  asleep: (sessionId) =>
+    sleepers.tabOf(sessionId) ? { stillAsks: attention.sessionHasAsk(sessionId) } : undefined,
   failedTurn: (tabId) => runtime.failedTurn(tabId),
   closeTheQuestionOfANudge,
   nothingCameAfterItsQuestionClosed: (tabId) => nudge.leftWithoutItsQuestion(tabId),

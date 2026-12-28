@@ -705,7 +705,7 @@ interface Tracked {
   couldLookAt: number
   restedWhileItCouldNotLook: boolean
   procsPromise?: Promise<void>
-  toolShellsOnMachine?: string[]
+  toolShellsOnMachine: string[]
   machineAnsweredAt: number
   lastInterruptTs: number
   promptIdsRead: string[]
@@ -870,6 +870,7 @@ export class SessionTracker extends EventEmitter<{
       procsAt: 0,
       couldLookAt: 0,
       restedWhileItCouldNotLook: false,
+      toolShellsOnMachine: [],
       machineAnsweredAt: 0,
       lastInterruptTs: 0,
       promptIdsRead: [],
@@ -1081,7 +1082,7 @@ export class SessionTracker extends EventEmitter<{
     const t = this.tracked.get(tabId)
     if (!t) return false
     if (this.leftBehind?.(t.info.sessionId)) return true
-    if (t.remote) return false
+    if (t.remote) return t.toolShellsOnMachine.length > 0
     const root = this.pidOf?.(tabId)
     const sessionId = t.info.sessionId
     if (!root || !sessionId) return true
@@ -1386,7 +1387,12 @@ export class SessionTracker extends EventEmitter<{
     let observed = false
     let trusted = false
     const reportedIds = new Set(t.reported.map((x) => x.id))
-    const toolShells = t.remote ? (t.toolShellsOnMachine ?? []) : [...(procs?.shells.keys() ?? [])]
+    const machineAnswerIsTrusted = now - t.machineAnsweredAt < MACHINE_ANSWER_TRUSTED_FOR_MS
+    const toolShells = t.remote
+      ? machineAnswerIsTrusted
+        ? t.toolShellsOnMachine
+        : []
+      : [...(procs?.shells.keys() ?? [])]
     const toolCallInFlight = toolShells.some((id) => !reportedIds.has(id))
     const agentsFresh = now - Math.max(t.lastBgActivityTs, t.reportedAt) < BG_SILENCE_MAX_MS
     const teammatesFresh = now - t.teammateActiveMs < TEAMMATE_QUIET_MS
@@ -1504,7 +1510,6 @@ export class SessionTracker extends EventEmitter<{
         t.procs = null
         t.shellActivity.clear()
       }
-      if (now - t.machineAnsweredAt >= MACHINE_ANSWER_TRUSTED_FOR_MS) t.toolShellsOnMachine = []
       return
     }
     const observable = (x: ReportedTask): boolean =>
@@ -1764,7 +1769,7 @@ export class SessionTracker extends EventEmitter<{
     if (!t) return
     if (stoppedByKoloft) t.ledger.noteEnded([taskId])
     t.procs?.shells.delete(taskId)
-    t.toolShellsOnMachine = t.toolShellsOnMachine?.filter((id) => id !== taskId)
+    t.toolShellsOnMachine = t.toolShellsOnMachine.filter((id) => id !== taskId)
     this.setBackgroundItems(t, t.info.background?.filter((item) => item.id !== taskId) ?? [])
     this.reconcileBackground(t)
   }

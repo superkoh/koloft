@@ -1,10 +1,11 @@
+import { spawnSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { agentManifest } from '../../src/core/agent/registry'
 import { nudgeWords, type Nudge } from '../../src/plugins/sessions/main/stoppedNudge'
 import { NOT_SENT_BY_KOLOFT } from '../../src/plugins/sessions/shared/hookRules'
-import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
+import { SESSION_BACKENDS, identityOf } from '../../src/shared/sessionBackend'
 import { ATTENTION_REASON, type BackendId } from '../../src/shared/types'
 import {
   test,
@@ -24,6 +25,7 @@ import {
   hookContextsIn,
   koloftMessagesIn,
   newSessionInWith,
+  pidsStillWritingTheBackgroundCommand,
   processAlive,
   readCalls,
   resumedId,
@@ -52,6 +54,7 @@ import {
   installOnTheMachine,
   kindName,
   koloftInSession,
+  koloftRunIn,
   startRemoteTab,
   type TabKind
 } from './helpers/remoteTab'
@@ -234,6 +237,8 @@ async function isNudgedAgainAfterAnAnswerButNotAfterEsc(
 
 const WAITING_TO_IDLE_MS = 1_000
 const ASKING_TO_ASLEEP_MS = 8_000
+const TWO_SLEEP_CYCLES_MS = 2 * ASKING_TO_ASLEEP_MS
+const A_COMMAND_OUTLASTING_THE_CASE_MS = 600_000
 const RED_DOT = '.ws-tab-unread:not(.just-done)'
 const WHAT_IT_ASKS_WHEN_KOLOFT_SPEAKS: Record<BackendId, string> = {
   claude: '/ask Next step?|Go on|Close it',
@@ -298,9 +303,10 @@ async function stillAsksWithItsRedDot(page: Page, ws: string, sessionId: string)
 async function asksItsOwnQuestion(
   page: Page,
   tabId: string,
-  backend: BackendId
+  backend: BackendId,
+  line = WHAT_IT_ASKS_WHEN_KOLOFT_SPEAKS[backend]
 ): Promise<{ sessionId: string; question: string }> {
-  await typeInto(page, tabId, WHAT_IT_ASKS_WHEN_KOLOFT_SPEAKS[backend] + '\r')
+  await typeInto(page, tabId, line + '\r')
   const mark = () => markOfTab(page, tabId)
   await expect.poll(async () => (await mark())?.questionInFull, { timeout: 90_000 }).toBeTruthy()
   const { sessionId, questionInFull } = (await mark())!
@@ -320,6 +326,28 @@ async function stillAsksItsOwnQuestion(
     questionInFull: question
   })
   expect((await markOfSession(page, sessionId))?.questionOfANudge).toBeUndefined()
+}
+
+async function staysAwakeUntilItsCommandEnds(
+  page: Page,
+  home: string,
+  sessionId: string
+): Promise<void> {
+  await page.waitForTimeout(TWO_SLEEP_CYCLES_MS)
+  expect((await markOfSession(page, sessionId))?.kind).toBe('approval')
+  const pids = pidsStillWritingTheBackgroundCommand(home)
+  expect(pids).not.toBe('')
+  spawnSync('kill', pids.split('\n'))
+}
+
+async function isListedAsAsleepAndAsking(
+  page: Page,
+  readerTab: string,
+  sessionId: string
+): Promise<void> {
+  const { said } = await koloftRunIn(page, readerTab, `session list --workspace ${REMOTE_WS_NAME}`)
+  expect(said).toContain('asleep,stillaskingtheowneraquestion')
+  expect(said).toContain(`koloftsessionresume${identityOf(sessionId)!.nativeSessionId}`)
 }
 
 const whatItWasTold = (home: string, backend: BackendId): string =>
@@ -1405,7 +1433,7 @@ test.describe(() => {
     })
 
   for (const backend of SESSION_BACKENDS)
-    test(`a ${backend} session on another machine left with a question of its own goes to sleep there keeping its red dot and that question, and opening it hands it that question to ask again`, async ({
+    test(`a ${backend} session on another machine left with a question of its own goes to sleep there${backend === 'claude' ? ', once a background command it left running in the same turn has ended,' : ''} keeping its red dot and that question, reads as asleep and still asking in another session’s koloft session list, and opening it hands it that question to ask again`, async ({
       env
     }) => {
       sleepsSoonFromAQuestion(env)
@@ -1414,13 +1442,28 @@ test.describe(() => {
       try {
         fs.writeFileSync(path.join(machineHome(env), 'fake-claude-resume-runs-no-turn'), '')
         const tabId = await startRemoteTab(page, env, backend)
-        const { sessionId, question } = await asksItsOwnQuestion(page, tabId, backend)
+        const leavesACommandRunning = backend === 'claude'
+        fs.writeFileSync(
+          path.join(machineHome(env), 'fake-claude-bg-ms'),
+          String(A_COMMAND_OUTLASTING_THE_CASE_MS)
+        )
+        const asks = WHAT_IT_ASKS_WHEN_KOLOFT_SPEAKS[backend]
+        const { sessionId, question } = await asksItsOwnQuestion(
+          page,
+          tabId,
+          backend,
+          leavesACommandRunning ? `/bg-shell ${asks}` : asks
+        )
         asksWhenKoloftSpeaks(machineHome(env), backend)
         await startSessionIn(page, 'ws-a', backend === 'claude' ? {} : { method: 'Claude' })
-        await wsRows(page, 'ws-a').first().click()
+        const front = wsRows(page, 'ws-a').first()
+        await front.click()
 
+        if (leavesACommandRunning)
+          await staysAwakeUntilItsCommandEnds(page, machineHome(env), sessionId)
         await expect.poll(() => savedAsleep(env, sessionId), { timeout: 90_000 }).toBe(true)
         await stillAsksItsOwnQuestion(page, REMOTE_WS_NAME, sessionId, question)
+        await isListedAsAsleepAndAsking(page, (await front.getAttribute('data-tab-id'))!, sessionId)
         await opensAndIsAskedAgain(page, REMOTE_WS_NAME, sessionId, () =>
           timesToldToAskAgain(backend, machineHome(env))
         )
@@ -1957,8 +2000,6 @@ test.describe(() => {
 })
 
 const rowByTab = (page: Page, tabId: string) => page.locator(`.ws .ws-tab[data-tab-id="${tabId}"]`)
-
-const TWO_SLEEP_CYCLES_MS = 2 * ASKING_TO_ASLEEP_MS
 
 test.describe(() => {
   test.setTimeout(A_LOCAL_CASE_TAKES_MS)

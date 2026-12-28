@@ -1382,6 +1382,17 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     background, before an Esc 0.6 s or 1.6 s after the `1` (2 runs). An Esc inside a
     3000 ms `WaitMsBeforeAsync` killed the command: no process, no `task_count`, no
     `PostToolUse`, no `Stop` (1 run).
+- **In one reply, a background command followed by a question: the question opens while the
+  command runs, and no hook between them says the command ran.** Measured 2026-12-28, agy
+  1.5.10 linux-arm64, Docker `--network none`, the TUI in tmux with
+  `--dangerously-skip-permissions`, a stand-in Gemini server whose first reply held
+  `run_command {CommandLine: "perl -e 'sleep 30'", WaitMsBeforeAsync: 500}` and
+  `ask_question`, every hook logged; 1 run. The command's `PreToolUse`, 0.5 s later the
+  question's `PreToolUse` and "Question 1/1" on screen, `ps` still showing the command; no
+  `PreInvocation` between them. When the command ended, its `PostToolUse`, the question still
+  open. So a command with no `PostToolUse` yet, when a question's `PreToolUse` comes, runs in
+  the background. Koloft dependent: a tab left with a question goes to sleep only when nothing
+  runs behind it.
 - **A picture path in the prompt is opened and read as a picture.** Measured 2026-11-14,
   agy 1.5.9 on macOS with a real signed-in account (a copy of the sign-in file in a
   `--gemini_dir` of its own, `WSL_INTEROP=koloft`), `agy -p … --output-format json`, 1 run

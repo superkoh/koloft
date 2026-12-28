@@ -559,11 +559,12 @@ describe('attention — marks outlive a Koloft restart', () => {
     expect(t.list().map((e) => e.sessionId)).toEqual(['sid-1', 'sid-2', 'sid-3'])
   })
 
-  it('a session that was asking still counts as asking, with the sentence it asked, though its prompt may have died with the process; news stays news, seen or not as it was', () => {
+  it('a session that was asking still counts as asking, with the sentence it asked, though its prompt may have died with the process, and is found by its session, whose tab id is a new one now; news stays news, seen or not as it was', () => {
     const { t } = makeTracker(lastRun)
     const [news, asked, seen] = t.list()
     expect(asked).toMatchObject({ kind: 'turn-done', wasAsking: true, asked: 'Which fix?' })
     expect(sessionsAskingTheOwner(t.list())).toEqual([asked])
+    expect(['sid-1', 'sid-2', 'sid-3'].filter((id) => t.sessionHasAsk(id))).toEqual(['sid-2'])
     expect(isUnseenNews(news)).toBe(true)
     expect(isUnseenNews(seen)).toBe(false)
   })

@@ -441,6 +441,24 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     expect(sessions.list()[0].background).toBeUndefined()
   })
 
+  // AGY§13
+  it('lists a command left running in the background by the reply that also asks a question, so the tab is kept awake, until that command ends with the question still open', async () => {
+    const id = await boundTab()
+    const question = {
+      name: 'ask_question',
+      args: { questions: [{ question: 'Which colour?', options: ['Red', 'Green'] }] }
+    }
+    hook(id, 'PreToolUse', { toolCall: command('sleep 30'), stepIdx: 2 })
+    hook(id, 'PreToolUse', { toolCall: question, stepIdx: 3 })
+    await vi.waitFor(() =>
+      expect(sessions.list()[0].background).toEqual([
+        expect.objectContaining({ kind: 'command', label: 'sleep 30' })
+      ])
+    )
+    hook(id, 'PostToolUse', { toolCall: command('sleep 30'), stepIdx: 2 })
+    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
+  })
+
   it('preserves async invoke_subagent attribution and label when PostToolUse arrives before SessionStart', async () => {
     const id = await boundTab()
     hook(id, 'PreInvocation', { invocationNum: 0 })

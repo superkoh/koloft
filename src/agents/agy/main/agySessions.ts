@@ -1988,23 +1988,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const myCommands = commandsOf(run, conversationId)
     const mySchedules = schedulesOf(run, conversationId)
     if (input.invocationNum !== 0) {
-      let revealed = false
-      for (const [, command] of myCommands) {
-        command.ran = true
-        if (!command.shown) {
-          command.shown = true
-          revealed = true
-        }
-      }
-      for (const [, schedule] of mySchedules) {
-        schedule.ran = true
-        if (!schedule.shown) {
-          schedule.shown = true
-          revealed = true
-        }
-      }
-      this.syncWakeupPending(run)
-      if (revealed && !replaying) this.publishBackground(run)
+      this.showTasksThatRan(run, conversationId, replaying)
     } else {
       const declinedCommands = myCommands
         .filter(([, command]) => !command.ran && !command.shown)
@@ -2016,6 +2000,22 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       const dropped = this.dropTasks(run, declinedCommands, declinedSchedules, replaying)
       if (spawnDropped && !dropped && !replaying) this.publishBackground(run)
     }
+  }
+
+  private showTasksThatRan(run: AgyRun, conversationId: string, replaying: boolean): void {
+    let revealed = false
+    for (const [, task] of [
+      ...commandsOf(run, conversationId),
+      ...schedulesOf(run, conversationId)
+    ]) {
+      task.ran = true
+      if (!task.shown) {
+        task.shown = true
+        revealed = true
+      }
+    }
+    this.syncWakeupPending(run)
+    if (revealed && !replaying) this.publishBackground(run)
   }
 
   private dropTasks(
@@ -3138,6 +3138,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       conversationId === activeMainId ||
       this.isAttributedChild(run, hook, activeMainId)
     if (event === 'PostToolUse') run.endedSinceAsked?.add(taskId)
+    // AGY§13
+    if (event === 'PreToolUse' && name === 'ask_question' && belongs)
+      return this.showTasksThatRan(run, conversationId, replaying)
     if (name === 'run_command') {
       if (event === 'PreToolUse' && belongs) {
         const label =
