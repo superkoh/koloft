@@ -39,7 +39,7 @@ import {
   remoteKey,
   REMOTE_WS_NAME
 } from './helpers/remote'
-import { typeIn } from './helpers/remoteTab'
+import { koloftRunIn, typeIn } from './helpers/remoteTab'
 import { WELCOME_PAGE } from './helpers/workbench'
 
 const LOCAL_CASE_TAKES_MS = 240_000
@@ -207,6 +207,52 @@ for (const remote of [false, true]) {
       await expect.poll(() => resumesOf(env, job.sessionId), within).toBe(1)
       await expect(copy).toHaveClass(/\bst-waiting\b/, within)
       expect(attachesTo(env, job.jobId)).toBe(1)
+    } finally {
+      await quitAndClose(app)
+      if (remote) killFakeRemote(env)
+    }
+  })
+}
+
+for (const remote of [false, true]) {
+  // CC§5 ADR-0052
+  test(`koloft session close run by a /fork copy ${remote ? 'on a machine over SSH ' : ''}does nothing and says why, and the tab the copy was made in stays open; the same command run by the session of that tab closes it`, async ({
+    env
+  }) => {
+    test.setTimeout(remote ? REMOTE_CASE_TAKES_MS : LOCAL_CASE_TAKES_MS)
+    seedSettings(env, { hintsOff: true })
+    if (remote) installFakeRemote(env)
+    const ws = remote ? REMOTE_WS_NAME : 'ws-a'
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      if (remote) await addRemoteWorkspace(page, env)
+      await startSessionIn(page, ws, { remote })
+      await waitStartupTurnOver(page, ws)
+      const parentTab = await tabOf(wsRows(page, ws).first())
+      const parent = page.locator(`.ws-tab[data-tab-id="${parentTab}"]`)
+      const parentId = await boundSessionId(page, parentTab)
+
+      await runIn(page, centerTerm(page), '/fork try it with a cookie')
+      const copy = wsRows(page, ws).and(page.locator(COPIES))
+      await expect(copy).toHaveClass(/\bst-waiting\b/, within)
+      await switchToRow(page, copy)
+      const copyTab = await tabOf(copy)
+      await expect.poll(() => terminalText(page, copyTab), within).toContain('try it with a cookie')
+      const refused = await koloftRunIn(page, copyTab, 'session close')
+      expect(refused.said).toContain('acopythatrunsinthebackground')
+      expect(refused.said).toContain('Nothingwasdone')
+      expect(refused.exit).toBe('1')
+      await expect(parent).toHaveClass(/\bst-waiting\b/)
+      expect(await boundSessionId(page, parentTab)).toBe(parentId)
+      await typeIn(page, parentTab, 'still there\r')
+      await expect
+        .poll(() => terminalText(page, parentTab), within)
+        .toContain('handled: still there')
+
+      await typeIn(page, parentTab, '/koloft session close\r')
+      await expect(parent).toHaveCount(0, within)
     } finally {
       await quitAndClose(app)
       if (remote) killFakeRemote(env)

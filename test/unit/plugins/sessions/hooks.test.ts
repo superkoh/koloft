@@ -43,6 +43,7 @@ import {
   TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER,
   writeStandingFiles
 } from '../../../../src/main/standingInstructions'
+import { envOfABackgroundJob } from '../../helpers/backgroundJob'
 import { setupHookScripts } from '../../helpers/hookScripts'
 import { envOutsideATab } from '../../helpers/envOutsideATab'
 import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
@@ -1990,11 +1991,6 @@ esac
       ['stop', { stop_hook_active: false }],
       ['end', { reason: 'clear' }]
     ]
-    const jobFolder = (state: object): Record<string, string> => {
-      const dir = tempFolderGoneAfterTheTest('koloft-hook-job-')
-      fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state, null, 2))
-      return { CLAUDE_JOB_DIR: dir }
-    }
     const tabFiles = (): Record<string, string> =>
       Object.fromEntries(
         fs.readdirSync(regDir).map((f) => [f, fs.readFileSync(path.join(regDir, f), 'utf8')])
@@ -2008,7 +2004,7 @@ esac
     }
 
     it('takes no notice, handover or question from that tab and changes none of its files, whatever its hooks report, a /clear in it too; the tab gets its notice at its own next stop', () => {
-      const itsJob = jobFolder({ forkParentSessionId: 'sess-window' })
+      const itsJob = envOfABackgroundJob({ forkParentSessionId: 'sess-window' })
       koloftsTabWaitsWithANotice()
       const before = tabFiles()
 
@@ -2031,7 +2027,7 @@ esac
 
     // ADR-0028 CC§13
     it('takes a message Koloft sent to the tab that shows it for real, and flags one with an id Koloft never noted; a session that is no copy still flags an id noted for another tab', () => {
-      const itsJob = jobFolder({ forkParentSessionId: 'sess-window' })
+      const itsJob = envOfABackgroundJob({ forkParentSessionId: 'sess-window' })
       fs.writeFileSync(path.join(regDir, `${TAB}.discord-ids`), 'koloft-session-1\n')
       fs.writeFileSync(path.join(regDir, 'tabShowsTheCopy.discord-ids'), 'koloft-session-2\n')
       const told = (id: string, env?: Record<string, string>): string =>
@@ -2061,7 +2057,7 @@ esac
         input: JSON.stringify({ session_id: THE_COPY, source: 'clear' }),
         encoding: 'utf8',
         env: {
-          ...hookEnv(jobFolder({ forkParentSessionId: 'sess-window' })),
+          ...hookEnv(envOfABackgroundJob({ forkParentSessionId: 'sess-window' })),
           HOME: bin,
           KOLOFT_TMUX_FOLLOW: '1',
           TMUX: '/tmp/s,1,0',
@@ -2075,7 +2071,7 @@ esac
     })
 
     it('is told apart from a conversation the owner moved to the background with ← or /background, whose hooks still report for its tab', () => {
-      const moved = jobFolder({ state: 'running' })
+      const moved = envOfABackgroundJob({ state: 'running' })
       fire(TAB, 'start', { session_id: 'sess-moved', source: 'startup' }, moved)
       fire(TAB, 'stop', { session_id: 'sess-moved' }, moved)
       expect(readReg(`${TAB}.json`).sessionId).toBe('sess-moved')

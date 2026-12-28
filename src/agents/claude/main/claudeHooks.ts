@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { agent } from '../agent'
 import type { StatusLineSetting } from '../../../main/statuslineParts'
 import { shq } from '@shared/shellQuote'
 import {
@@ -73,8 +74,7 @@ export const TURN_STOPPED_EVENT = 'stopped'
 const ASK_WAITS_UP_TO_AN_HOUR_S = 3600
 const ASK_GIVES_UP_A_MINUTE_BEFORE_CLAUDE_ENDS_IT_S = ASK_WAITS_UP_TO_AN_HOUR_S - 60
 
-// CC§5
-const IN_A_BACKGROUND_COPY = `[ -n "$CLAUDE_JOB_DIR" ] && grep -q '"forkParentSessionId"' "$CLAUDE_JOB_DIR/state.json" 2>/dev/null`
+const IN_A_BACKGROUND_COPY = agent.shellTestThatABackgroundCopyRunsTheCommand
 
 // CC§1 CC§8
 export const HOOK_SCRIPT = `#!/usr/bin/env bash

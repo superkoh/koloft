@@ -2626,6 +2626,9 @@ the removal if Koloft quits first.
     copy resumed with `--resume` had no such variable. With Koloft's own hook script on both,
     a copy that ran a prompt and asked for a yes changed no file of the window's tab, and the
     window's next question was handed out as before.
+  - A copy's Bash command had `CLAUDE_JOB_DIR` too and its own id in `CLAUDE_CODE_SESSION_ID`,
+    but the window's own variables (`KOLOFT_TAB_ID`) unchanged; the window's Bash command had
+    no `CLAUDE_JOB_DIR`. Seen again with macOS Claude Code in a Koloft tab, and over SSH.
   - `/clear` in an attached copy kept the `jobId` and `forkParentSessionId`, gave the registry
     entry a new `sessionId` and fired SessionEnd, then SessionStart `clear`, through the
     window's hook command.
