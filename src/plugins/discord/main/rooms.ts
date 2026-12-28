@@ -44,6 +44,7 @@ export const roomLink = (threadId: string): string => `<#${threadId}>`
 
 export class Rooms {
   private keyOfTab = new Map<string, string>()
+  private besideABranch = new Map<string, Set<string>>()
   private unbound = new Map<string, SessionRoom>()
   private opening = new Map<string, Promise<string>>()
 
@@ -151,7 +152,9 @@ export class Rooms {
       return
     }
     const carried = before ? this.ofKey(before) : undefined
-    if (carried && branched) {
+    const besideABranch = this.besideABranch.get(tabId) ?? new Set()
+    if (before && carried && (branched || besideABranch.has(key))) {
+      this.besideABranch.set(tabId, besideABranch.add(before))
       const keys = [...carried.keys.filter((k) => k !== before), key]
       return this.change(carried.threadId, { keys })
     }
@@ -205,6 +208,7 @@ export class Rooms {
 
   forget(tabId: string): void {
     this.keyOfTab.delete(tabId)
+    this.besideABranch.delete(tabId)
     this.unbound.delete(tabId)
   }
 }
