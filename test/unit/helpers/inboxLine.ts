@@ -431,8 +431,8 @@ export class Koloft {
       isPluginOn,
       isRemoving: (accountId) => this.bridge.isRemoving(accountId),
       checkOne: (accountId, checkOpts) => this.checks.checkOne(accountId, checkOpts),
-      setBinding: (workspace, connector, account) =>
-        this.bridge.setBinding(workspace, connector, account)
+      assignAccount: (workspace, connector, account) =>
+        this.bridge.assignAccount(workspace, connector, account, true)
     })
     if (service && !opts.withoutTheService)
       this.line.register({
@@ -508,11 +508,11 @@ export class Koloft {
   }
 
   giveWorkspace(workspace: string, accountId: string): void {
-    this.bridge.setBinding(workspace, SERVICE, accountId)
+    this.bridge.assignAccount(workspace, SERVICE, accountId, true)
   }
 
-  accountUsedIn(workspace: string): string | undefined {
-    return this.accounts.getBinding(workspace, SERVICE)
+  accountsUsedIn(workspace: string): string[] {
+    return this.accounts.accountsIn(workspace, SERVICE)
   }
 
   waiting(): InboxCard[] {
