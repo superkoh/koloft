@@ -2630,14 +2630,25 @@ the removal if Koloft quits first.
     entry a new `sessionId` and fired SessionEnd, then SessionStart `clear`, through the
     window's hook command.
   - A plan waiting for a yes: registry `status: "waiting"`, `needs: "approve plan"`.
-  - The copy's title (`⑂ …`) and its tool calls are in its own transcript, so both are there
-    after a stop. A bare `/fork` had a transcript within 4 s and took the window's title.
+  - The copy's title and its tool calls are in its own transcript, so both are there after a
+    stop. The title is `<the window's title> ⑂ <prompt>`, `⑂ <prompt>` when the window has
+    none, and `<the window's title> ⑂` after a bare `/fork`. A bare `/fork` had a transcript
+    within 4 s.
   - `claude attach <jobId>` of a stopped copy started it again ("Waking session…"). `claude
     stop <jobId>` a second time exited 0. Neither needed a sign-in.
   - `/branch` stays in the window's process: SessionEnd `resume` for the old id, SessionStart
     `fork` with the new id and a `session_title` ending in "(Branch)"; the registry entry stays
     `interactive` with the new `sessionId`.
   - Not looked at: that a restart of the computer ends every copy.
+- **`/fork` is refused in a window started with `--append-system-prompt-file`.** Same day,
+  binary and image, one run per flag, `--settings <file>` on all: that flag alone brought
+  "Can't fork: this session was started with launch flags (safe or bare mode, a custom system
+  prompt, a tool allowlist, or restricted settings) that the copy wouldn't inherit …" and no
+  copy. `--append-system-prompt <text>`, `--plugin-dir <dir>`, `permissions.allow` in the
+  settings file and `--dangerously-skip-permissions`, each alone, forked. The copy is started
+  with the inline text again (`respawnFlags` in its `state.json`); of two
+  `--append-system-prompt` only the last was there. So Koloft passes its own prompt and the
+  owner's text as one inline text. Not measured: since which version it refuses.
 
 Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the
 background-move and background-job bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
