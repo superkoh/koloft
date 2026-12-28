@@ -41,7 +41,6 @@ const ONE_ACCOUNT: ConnectorStoreFile = {
       connectorId: TEST_CONNECTOR_ID,
       identityKey: 'work@acme.test',
       label: 'work@acme.test',
-      isDefault: true,
       status: 'ok',
       offline: false,
       authEpoch: 1,
@@ -52,15 +51,21 @@ const ONE_ACCOUNT: ConnectorStoreFile = {
   bindings: {}
 }
 
-async function assign(page: Page, workspace: string, accountId: string | null): Promise<void> {
+async function assign(page: Page, workspace: string, accountId: string): Promise<void> {
   expect(
-    await page.evaluate(([ws, id, acc]) => window.api.connectors.setBinding(ws, id, acc), [
+    await page.evaluate(([ws, id, acc]) => window.api.connectors.assignAccount(ws, id, acc, true), [
       workspace,
       TEST_CONNECTOR_ID,
       accountId
     ] as const)
   ).toBe(true)
 }
+
+const assignNone = (page: Page, workspace: string): Promise<void> =>
+  page.evaluate(([ws, id]) => window.api.connectors.assignNoAccount(ws, id), [
+    workspace,
+    TEST_CONNECTOR_ID
+  ] as const)
 
 const promptOf = (call: ClaudeCall): string => call.argv.join('\n')
 
@@ -157,7 +162,7 @@ test.describe('A workspace with a connector account assigned tells every session
       await expect.poll(() => readAllCalls(env).length, { timeout: 60_000 }).toBe(beforeButler + 1)
       expect(promptOf(readAllCalls(env)[beforeButler])).not.toContain(TOLD_START)
 
-      await assign(page, env.workspaces.a, null)
+      await assignNone(page, env.workspaces.a)
       expect(promptOf(await claudeIn(env, page, 'ws-a'))).not.toContain(TOLD_START)
     } finally {
       await quitAndClose(app)
@@ -207,7 +212,7 @@ test.describe('A workspace with a connector account assigned tells every session
       await expect.poll(() => agy().length, { timeout: 60_000 }).toBe(1)
       expect(agy()[0]).toContain(TOLD)
 
-      await assign(page, remoteKey(env), null)
+      await assignNone(page, remoteKey(env))
       expect(promptOf(await claudeIn(env, page, REMOTE_WS_NAME))).not.toContain(TOLD_START)
     } finally {
       await quitAndClose(app)

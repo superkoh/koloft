@@ -22,6 +22,10 @@ export function noWorkspaceAccountMessage(connectorName: string): string {
   return `koloft: no ${connectorName} account assigned to this workspace. Assign one in the workspace menu or Settings ▸ Connectors.`
 }
 
+function noAccountsConnectedMessage(connectorName: string): string {
+  return `koloft: no ${connectorName} accounts are connected. Add one in Settings ▸ Connectors.`
+}
+
 export function accountExpiredMessage(connectorName: string, accountLabel: string): string {
   return `koloft: ${connectorName} account "${accountLabel}" has expired. Reconnect it in Settings ▸ Connectors.`
 }
@@ -68,8 +72,8 @@ export function extractAccountFlag(args: readonly string[]): Parsed<ExtractedAcc
 
 export type AccountToChoose = Pick<
   ConnectorAccountMeta,
-  'id' | 'connectorId' | 'label' | 'isDefault' | 'status' | 'offline'
->
+  'id' | 'connectorId' | 'label' | 'status' | 'offline'
+> & { isDefault?: boolean }
 
 function findByRef<A extends AccountToChoose>(
   accounts: readonly A[],
@@ -97,11 +101,8 @@ export interface ResolveConnectorAccountInput<A extends AccountToChoose = Connec
   connectorId: string
   connectorName: string
   verb: string
-  isButler: boolean
-  workspaceKey: string
   accountRef?: string
   accounts: readonly A[]
-  bindings: Readonly<Record<string, Readonly<Record<string, string>>>>
   guessedAccount?: A
 }
 
@@ -109,18 +110,6 @@ export function resolveConnectorAccount<A extends AccountToChoose>(
   input: ResolveConnectorAccountInput<A>
 ): Parsed<A> {
   const serviceAccounts = input.accounts.filter((a) => a.connectorId === input.connectorId)
-  if (!input.isButler) {
-    if (input.accountRef !== undefined) return fail(accountFlagRefusedMessage(input.connectorName))
-    const boundId = input.bindings[input.workspaceKey]?.[input.connectorId]
-    if (boundId) {
-      const bound = serviceAccounts.find((a) => a.id === boundId)
-      if (bound) return { ok: true, value: bound }
-    }
-    if (input.guessedAccount && input.guessedAccount.connectorId === input.connectorId)
-      return { ok: true, value: input.guessedAccount }
-    return fail(noWorkspaceAccountMessage(input.connectorName))
-  }
-
   if (input.accountRef !== undefined) {
     return findByRef(serviceAccounts, input.accountRef, input.connectorName, input.verb)
   }
@@ -132,13 +121,40 @@ export function resolveConnectorAccount<A extends AccountToChoose>(
   const fallback = serviceAccounts.find((a) => a.isDefault)
   if (fallback) return { ok: true, value: fallback }
 
-  if (serviceAccounts.length === 0) {
-    return fail(
-      `koloft: no ${input.connectorName} accounts are connected. Add one in Settings ▸ Connectors.`
-    )
-  }
+  if (serviceAccounts.length === 0) return fail(noAccountsConnectedMessage(input.connectorName))
   return fail(
     `koloft: no default ${input.connectorName} account is set. Pass --account <label|id> or set a default in Settings ▸ Connectors.`
+  )
+}
+
+export interface PickConnectorAccountInput {
+  connectorName: string
+  verb: string
+  isButler: boolean
+  accountRef?: string
+  allowedAccounts: readonly ConnectorAccountMeta[]
+}
+
+export function pickConnectorAccount({
+  connectorName,
+  verb,
+  isButler,
+  accountRef,
+  allowedAccounts
+}: PickConnectorAccountInput): Parsed<ConnectorAccountMeta> {
+  if (allowedAccounts.length === 0)
+    return fail(
+      isButler
+        ? noAccountsConnectedMessage(connectorName)
+        : noWorkspaceAccountMessage(connectorName)
+    )
+  if (accountRef !== undefined) return findByRef(allowedAccounts, accountRef, connectorName, verb)
+  if (allowedAccounts.length === 1) return { ok: true, value: allowedAccounts[0] }
+  return fail(
+    [
+      `koloft: ${isButler ? `several ${connectorName} accounts are connected` : `this workspace uses several ${connectorName} accounts`}. Say which one with --account <label|id>:`,
+      formatAccountsList(connectorName, allowedAccounts)
+    ].join('\n')
   )
 }
 

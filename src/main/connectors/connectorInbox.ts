@@ -1,4 +1,5 @@
 import type {
+  AccountIdsByConnector,
   ConnectorAccountMeta,
   ConnectorAccountView,
   ConnectorServiceView,
@@ -193,25 +194,31 @@ export class ConnectorInboxBridge {
     }
   }
 
-  makeDefault(connectorId: string, accountId: string): boolean {
-    const ok = this.deps.accounts.setDefaultAccount(connectorId, accountId)
-    if (ok) this.emitChanged()
-    return ok
-  }
-
-  setBinding(workspace: string, connectorId: string, accountId: string | null): boolean {
-    if (accountId === null) {
-      const cleared = this.deps.accounts.clearBinding(workspace, connectorId)
-      if (cleared) this.emitChanged()
-      return true
-    }
+  assignAccount(
+    workspace: string,
+    connectorId: string,
+    accountId: string,
+    assigned: boolean
+  ): boolean {
+    const others = this.deps.accounts
+      .accountsIn(workspace, connectorId)
+      .filter((id) => id !== accountId)
     try {
-      this.deps.accounts.setBinding(workspace, connectorId, accountId)
-      this.emitChanged()
-      return true
+      this.deps.accounts.setAccountsIn(
+        workspace,
+        connectorId,
+        assigned ? [...others, accountId] : others
+      )
     } catch {
       return false
     }
+    this.emitChanged()
+    return true
+  }
+
+  assignNoAccount(workspace: string, connectorId: string): void {
+    this.deps.accounts.setAccountsIn(workspace, connectorId, [])
+    this.emitChanged()
   }
 
   removeWorkspaceBindings(workspace: string): boolean {
@@ -220,7 +227,7 @@ export class ConnectorInboxBridge {
     return removed
   }
 
-  workspaceBindings(workspace: string): Record<string, string> {
+  workspaceBindings(workspace: string): AccountIdsByConnector {
     return this.deps.accounts.getBindingsForWorkspace(workspace)
   }
 
@@ -233,7 +240,6 @@ export class ConnectorInboxBridge {
           id: account.id,
           connectorId: account.connectorId,
           label: account.label,
-          isDefault: account.isDefault,
           status: account.status,
           offline: account.offline,
           usedBy: this.deps.accounts.workspacesUsingAccount(account.id)

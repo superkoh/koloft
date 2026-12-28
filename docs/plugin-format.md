@@ -1006,6 +1006,10 @@ export const start: PluginStart<
   A start that gives back an `inboxSource` (a `LineSource` from `src/core/inboxLine.ts`: a feed,
   its accounts and how often to look) feeds the Inbox with it; the plugin's settings for that go
   in the window's `inbox-settings` slot.
+  A start that gives back a `connector` (a `ConnectorDefinition` from `src/core/connector/`) hands
+  the app an outside service: the app registers it and its command, keeps its accounts, and picks
+  the one a session may use. Its manifest says `kind: 'connector'` and `waitsForOwner` on that
+  command. No plugin does so today.
   GitHub's start gives back its `GithubMain`, whose `followSwitch` and `sweepNow` the app
   calls, and whose `inboxSource` brings in issues and pull requests. Sessions core's gives back `tookTheTurn`, which the app reads
   to tell the attention marks who took a turn. It gives back two parts it builds first, as the app loads, because
