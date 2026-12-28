@@ -24,7 +24,7 @@ const DAY = 24 * 3600 * 1000
 
 function harness(
   opts: {
-    startSession?: (req: StartSessionRequest) => Promise<StartSessionOutcome>
+    startSession?: InboxHost['startSession']
     saved?: ReturnType<Inbox['savedState']> | null
     now?: number
   } = {}
@@ -304,6 +304,22 @@ describe('Inbox core (two states, InboxService, settled tombstones)', () => {
     expect(started).toHaveLength(0)
     expect(h.inbox.all()[0].state).toBe('closed')
     expect(h.inbox.all()[0].outcome).toBe('withdrawn')
+  })
+
+  it('a start still waiting for the owner’s answer about skipping permission asks is no longer wanted once its card closes', () => {
+    let stillWanted: () => boolean = () => false
+    const h = harness({
+      startSession: (_req, wanted) => {
+        stillWanted = wanted
+        return new Promise(() => {})
+      }
+    })
+    const src = h.inbox.register({ id: 'github', name: 'GitHub' })
+    src.post(sampleCard())
+    h.inbox.press('c1', 'review', {})
+    expect(stillWanted()).toBe(true)
+    src.withdraw('pr-1', 'Closed upstream')
+    expect(stillWanted()).toBe(false)
   })
 
   it('a pick-any answer counts and sends only the options still on the card', async () => {
@@ -767,10 +783,10 @@ describe('a source that offers workspaces for the new session', () => {
     const events: string[] = []
     const h = harness({
       saved: opts.saved,
-      startSession: async (req) => {
+      startSession: async (req, stillWanted) => {
         events.push(`started in ${req.workspace}: ${req.task.split('\n')[1]}`)
         return opts.startSession
-          ? opts.startSession(req)
+          ? opts.startSession(req, stillWanted)
           : { ok: true, sessionRef: 'tab-1', title: 'Review PR #1' }
       }
     })
