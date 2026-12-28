@@ -708,6 +708,7 @@ interface Tracked {
   machineAnsweredAt: number
   lastInterruptTs: number
   promptIdsRead: string[]
+  promptIdsStoppedWithEsc: Set<string>
   aLineCameDuringTheTurn: boolean
   itsMachineSaysItWasAskedAt?: number
   lastPromptReadAt: number
@@ -871,6 +872,7 @@ export class SessionTracker extends EventEmitter<{
       machineAnsweredAt: 0,
       lastInterruptTs: 0,
       promptIdsRead: [],
+      promptIdsStoppedWithEsc: new Set(),
       aLineCameDuringTheTurn: false,
       lastPromptReadAt: 0,
       levelsShown: [],
@@ -1924,6 +1926,7 @@ export class SessionTracker extends EventEmitter<{
     t.lastMainActivityTs = 0
     t.lastInterruptTs = 0
     t.promptIdsRead = []
+    t.promptIdsStoppedWithEsc = new Set()
     t.stoppedByItsHook = undefined
     t.turns = new TurnLog()
     t.replyDone = false
@@ -2304,6 +2307,11 @@ export class SessionTracker extends EventEmitter<{
     this.applyStatus(t, 'ended', this.judgeReported(t))
   }
 
+  // CC§2
+  readItsEscBefore(tabId: string, promptId: string): boolean {
+    return !!this.tracked.get(tabId)?.promptIdsStoppedWithEsc.has(promptId)
+  }
+
   // CC§1 CC§2
   async turnWasStopped(tabId: string, promptId = ''): Promise<void> {
     const t = this.tracked.get(tabId)
@@ -2528,8 +2536,10 @@ export class SessionTracker extends EventEmitter<{
     const recTs = Math.min(Date.parse(obj.timestamp ?? ''), Date.now())
     const mainThread = obj.isSidechain !== true
     const { promptId } = obj
-    if (promptId && promptId !== t.promptIdsRead.at(-1) && opensATurnClaudeAnswers(obj))
-      t.promptIdsRead.push(promptId)
+    if (promptId && opensATurnClaudeAnswers(obj)) {
+      t.promptIdsStoppedWithEsc.delete(promptId)
+      if (promptId !== t.promptIdsRead.at(-1)) t.promptIdsRead.push(promptId)
+    }
     if (isFinite(recTs)) {
       if (!mainThread) {
         if (recTs > t.lastBgActivityTs) t.lastBgActivityTs = recTs
@@ -2627,6 +2637,7 @@ export class SessionTracker extends EventEmitter<{
           const at = isFinite(recTs) ? recTs : Date.now()
           if (at > t.lastInterruptTs) t.lastInterruptTs = at
           t.turnStoppedWithEsc = t.turns.open()
+          if (obj.promptId) t.promptIdsStoppedWithEsc.add(obj.promptId)
           return this.anotherTurnBeganSinceItsHook(t, obj.promptId) ? null : 'interrupt'
         }
         return null
