@@ -33,16 +33,15 @@ export class AgyBusyModel {
     else readFrom(0)
   }
 
-  look(turn: string | undefined): void {
+  look(turnRuns: boolean): void {
     this.newest = undefined
     this.transcript?.read()
-    if (turn === 'ended') return this.turnEnded()
     if (this.newest === undefined) {
       const quietFor = Date.now() - (this.busyAsOf ?? Date.now())
       if (quietFor > A_TRY_THAT_FAILED_IS_TOLD_WITHIN_MS) this.waitIsOver()
       return
     }
-    if (turn !== 'working' || !saysTheModelIsAtCapacity(this.newest)) return this.waitIsOver()
+    if (!turnRuns || !saysTheModelIsAtCapacity(this.newest)) return this.waitIsOver()
     const waitedAlready = this.busyAsOf !== undefined
     this.busyAsOf = Date.now()
     if (waitedAlready) return

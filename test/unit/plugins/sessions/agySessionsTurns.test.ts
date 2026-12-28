@@ -1555,7 +1555,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       id: string
       turnStarts: () => void
       writes: (...steps: StepFixture[]) => void
-      looksAfter: (ms: number) => void
+      looksAfter: (ms: number) => Promise<void>
     }
     const onlyWhatTheLooksRead = (): void => {
       vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
@@ -1564,7 +1564,9 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       id,
       turnStarts: () => say(id, state('working')),
       writes: (...steps) => appendConversation(gemini, A, steps),
-      looksAfter: (ms) => vi.advanceTimersByTime(ms)
+      looksAfter: async (ms) => {
+        await vi.advanceTimersByTimeAsync(ms)
+      }
     })
     async function localTab(before: StepFixture[] = []): Promise<Tab> {
       onlyWhatTheLooksRead()
@@ -1582,8 +1584,16 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       onlyWhatTheLooksRead()
       const mirroredGemini = path.join(home, 'mirror-gemini')
       const sessionId = agySessionKey(A, 'devbox')
-      if (before.length) {
-        appendConversation(mirroredGemini, A, before)
+      const waitForTheNextPull: (() => void)[] = []
+      sessions['deps'].remote.nextPull = () =>
+        new Promise((pulled) => waitForTheNextPull.push(pulled))
+      const pullEnds = async (): Promise<void> => {
+        const waited = waitForTheNextPull.splice(0)
+        sessions.mirrorPulled('devbox')
+        waited.forEach((pulled) => pulled())
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      if (before.length)
         sessions.store.upsertMember({
           id: A,
           key: sessionId,
@@ -1593,31 +1603,61 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
           createdAt: 1,
           updatedAt: 1
         })
-      }
       const { id } = before.length
         ? await sessions.resume({ sessionId, cwd: REMOTE_WS })
         : await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
-      const theTabsLog = path.join(mirror, `${id}.agy.jsonl`)
+      const logSays = (line: unknown): void =>
+        fs.appendFileSync(path.join(mirror, `${id}.agy.jsonl`), JSON.stringify(line) + '\n')
+      logSays({ conversation_id: A, agent_state: 'working' })
+      await pullEnds()
+      if (before.length) appendConversation(mirroredGemini, A, before)
       return {
         id,
-        turnStarts: () =>
-          fs.appendFileSync(
-            theTabsLog,
-            [
-              { conversation_id: A, agent_state: 'working' },
-              { event: 'PreInvocation', input: { conversationId: A } }
-            ]
-              .map((line) => JSON.stringify(line) + '\n')
-              .join('')
-          ),
+        turnStarts: () => logSays({ event: 'PreInvocation', input: { conversationId: A } }),
         writes: (...steps) => appendConversation(mirroredGemini, A, steps),
-        looksAfter: (ms) => {
-          vi.advanceTimersByTime(ms)
-          sessions.mirrorPulled('devbox')
+        looksAfter: async (ms) => {
+          await vi.advanceTimersByTimeAsync(ms)
+          await pullEnds()
         }
       }
     }
     const told = (): SessionEvent[] => events('model-busy')
+    async function localTabWithAStream(): Promise<Tab & { streams: (update: object) => void }> {
+      fake.apiAnswers = true
+      let pushStream: ((msg: unknown) => void) | undefined
+      fake.streamHandler = (res) => {
+        res.writeHead(200, { 'content-type': 'application/connect+json' })
+        pushStream = (msg) => res.write(streamFrame(msg))
+      }
+      const tab = await localTab()
+      await vi.waitFor(() => expect(pushStream).toBeDefined())
+      return {
+        ...tab,
+        streams: (update) => pushStream!({ update: { conversationId: A, ...update } })
+      }
+    }
+    const daemonsOnTheStream = {
+      backgroundTasks: [
+        {
+          taskSnapshot: {
+            taskId: `${A}/task-9`,
+            toolName: 'run_command',
+            description: 'vite dev',
+            isDaemon: true
+          }
+        }
+      ]
+    }
+    const streamedStep = (type: string, status: string): object => ({
+      status: 'CASCADE_RUN_STATUS_RUNNING',
+      executorLoopStatus: 'CASCADE_RUN_STATUS_RUNNING',
+      mainTrajectoryUpdate: {
+        stepsUpdate: {
+          indices: [2],
+          steps: [{ type: `CORTEX_STEP_TYPE_${type}`, status: `CORTEX_STEP_STATUS_${status}` }]
+        }
+      }
+    })
 
     afterEach(() => vi.useRealTimers())
 
@@ -1639,7 +1679,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       const { turnStarts, writes, looksAfter } = await localTab()
       turnStarts()
       writes(busyTry)
-      looksAfter(A_LOOK_COMES_WITHIN_MS)
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
       expect(told()).toEqual([WAITS])
       expect(sessions.list()[0].modelBusy).toBe(true)
     })
@@ -1670,10 +1710,10 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       const { turnStarts, writes, looksAfter } = await localTab()
       turnStarts()
       writes(otherTry)
-      looksAfter(A_LOOK_COMES_WITHIN_MS)
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
       expect(told()).toEqual([])
       writes(BUSY_TRY)
-      looksAfter(A_LOOK_COMES_WITHIN_MS)
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
       expect(told()).toEqual([WAITS])
     })
 
@@ -1687,14 +1727,14 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
         turnStarts()
         for (let tries = 0; tries < SEVERAL_TRIES; tries++) {
           writes(BUSY_TRY)
-          looksAfter(TRIES_ARE_AT_MOST_APART_MS)
+          await looksAfter(TRIES_ARE_AT_MOST_APART_MS)
         }
         expect(told()).toEqual([WAITS])
         writes(ANSWER)
-        looksAfter(A_LOOK_COMES_WITHIN_MS)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
         expect(told()).toEqual([WAITS, IS_OVER])
         writes(BUSY_TRY)
-        looksAfter(A_LOOK_COMES_WITHIN_MS)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
         expect(told()).toEqual([WAITS, IS_OVER, WAITS_AGAIN])
       }
     )
@@ -1703,13 +1743,55 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       const { turnStarts, writes, looksAfter } = await localTab()
       turnStarts()
       writes(BUSY_TRY)
-      looksAfter(A_LOOK_COMES_WITHIN_MS)
-      looksAfter(A_WAIT_WITH_NO_NEWS_IS_OVER_WITHIN_MS)
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
+      await looksAfter(A_WAIT_WITH_NO_NEWS_IS_OVER_WITHIN_MS)
       expect(told()).toEqual([WAITS, IS_OVER])
       writes(BUSY_TRY)
-      looksAfter(A_LOOK_COMES_WITHIN_MS)
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
       expect(told()).toEqual([WAITS, IS_OVER, WAITS_AGAIN])
     })
+
+    // AGY§16
+    it('is over on this Mac as soon as the stream shows the model answering, before the transcript has the answer; a failed try on the stream does not end it', async () => {
+      const { id, turnStarts, writes, looksAfter, streams } = await localTabWithAStream()
+      turnStarts()
+      writes(BUSY_TRY)
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
+      streams({
+        ...streamedStep('ERROR_MESSAGE', 'DONE'),
+        backgroundTasksUpdate: { totalLength: 1, ...daemonsOnTheStream }
+      })
+      await vi.waitFor(() => expect(sessions.list()[0].background).toHaveLength(1))
+      expect(told()).toEqual([WAITS])
+      streams(streamedStep('PLANNER_RESPONSE', 'GENERATING'))
+      await vi.waitFor(() => expect(told()).toEqual([WAITS, IS_OVER]))
+      expect(runtime.statusOf(id)).toBe('working')
+    })
+
+    // AGY§16
+    it.each([
+      ['a while later', A_LOOK_COMES_WITHIN_MS],
+      ['at once', 0]
+    ])(
+      'is told again in the turn that starts %s after one that ended with a command still running, which only the stream tells',
+      async (_when, betweenTurnsMs) => {
+        const { id, turnStarts, writes, looksAfter, streams } = await localTabWithAStream()
+        turnStarts()
+        streams({ status: 'CASCADE_RUN_STATUS_RUNNING' })
+        writes(BUSY_TRY)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
+        writes(ANSWER)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
+        expect(told()).toEqual([WAITS, IS_OVER])
+        streams({ status: 'CASCADE_RUN_STATUS_IDLE' })
+        await vi.waitFor(() => expect(runtime.statusOf(id)).toBe('waiting'))
+        await looksAfter(betweenTurnsMs)
+        turnStarts()
+        writes(BUSY_TRY)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
+        expect(told()).toEqual([WAITS, IS_OVER, WAITS])
+      }
+    )
 
     it.each([
       ['answers', state('done')],
@@ -1721,14 +1803,14 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
         const { id, turnStarts, writes, looksAfter } = await localTab()
         turnStarts()
         writes(BUSY_TRY)
-        looksAfter(A_LOOK_COMES_WITHIN_MS)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
         say(id, turnEnds)
         expect(told()).toEqual([WAITS, IS_OVER])
         turnStarts()
-        looksAfter(A_LOOK_COMES_WITHIN_MS)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
         expect(told()).toEqual([WAITS, IS_OVER])
         writes(BUSY_TRY)
-        looksAfter(A_LOOK_COMES_WITHIN_MS)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
         expect(told()).toEqual([WAITS, IS_OVER, WAITS])
       }
     )
@@ -1737,12 +1819,12 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       const { id, turnStarts, writes, looksAfter } = await localTab()
       turnStarts()
       writes(BUSY_TRY)
-      looksAfter(A_LOOK_COMES_WITHIN_MS)
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
       writes({ type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: {} }] })
       say(id, state('blocked', `:kind=permission:msg=${b64('Approve RunCommand: npm test')}`))
-      looksAfter(A_LOOK_COMES_WITHIN_MS)
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
       say(id, state('working'))
-      looksAfter(A_LOOK_COMES_WITHIN_MS)
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
       expect(told()).toEqual([WAITS, IS_OVER])
     })
 
@@ -1757,10 +1839,10 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
           BUSY_TRY
         ])
         turnStarts()
-        looksAfter(A_LOOK_COMES_WITHIN_MS)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
         expect(told()).toEqual([])
         writes(BUSY_TRY)
-        looksAfter(A_LOOK_COMES_WITHIN_MS)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
         expect(told()).toEqual([WAITS])
       }
     )

@@ -2109,7 +2109,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   }
 
   private lookForABusyModel(run: AgyRun): void {
-    run.busyModel?.look(this.deps.runtime.turn(run.tabId))
+    run.busyModel?.look(this.deps.runtime.turn(run.tabId) === 'working')
   }
 
   private takeUpTheLogFromBeforeThisRun(run: AgyRun): void {
@@ -3780,10 +3780,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         if (!run.waiting?.plan) {
           const turn = this.deps.runtime.turn(run.tabId)
           if (turn === 'working' || turn === 'approval' || turn === 'input')
-            this.deps.events(run.tabId, {
-              type: 'stop',
-              ...(run.stopError !== undefined && { failed: run.stopError })
-            })
+            this.stopTheStreamShows(run)
         }
       } else if (streamBusy && idleNow) {
         run.mainTurnActive = false
@@ -3809,14 +3806,19 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           (turn === 'working' || turn === 'approval' || turn === 'input')
         ) {
           run.stoppedWithWorkLeft = turn === 'working' && run.terminalState === 'working'
-          this.deps.events(run.tabId, {
-            type: 'stop',
-            ...(run.stopError !== undefined && { failed: run.stopError })
-          })
+          this.stopTheStreamShows(run)
         }
       }
     })
     run.stream = { conversationId: id, close: stream.close }
+  }
+
+  private stopTheStreamShows(run: AgyRun): void {
+    run.busyModel?.turnEnded()
+    this.deps.events(run.tabId, {
+      type: 'stop',
+      ...(run.stopError !== undefined && { failed: run.stopError })
+    })
   }
 
   private endCompaction(run: AgyRun): void {

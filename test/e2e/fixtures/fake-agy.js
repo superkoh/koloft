@@ -1102,6 +1102,14 @@ async function waitForTheModel(turn) {
     })
   }
   await pause(betweenTries)
+  streamPush(turn.conv, {
+    mainTrajectoryUpdate: {
+      stepsUpdate: {
+        indices: [turn.conv.apiCount],
+        steps: [{ type: STEP_TYPES.PLANNER_RESPONSE, status: 'CORTEX_STEP_STATUS_GENERATING' }]
+      }
+    }
+  })
 }
 async function modelCall(turn, response = {}) {
   const c = turn.conv
