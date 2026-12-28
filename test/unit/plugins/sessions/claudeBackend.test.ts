@@ -230,7 +230,8 @@ function machineBackend(
       theTurnOpenAtTheCatchUpGoesOn: () => {},
       itsStartIsFromBeforeThisRun: () => {},
       asksInTheBrowser: () => {},
-      list: () => Object.keys(tabs).map((tabId) => ({ tabId, alive: true }))
+      list: () =>
+        Object.keys(tabs).map((tabId) => ({ tabId, alive: true, sessionId: boundTo.get(tabId) }))
     },
     hosts: { machine: () => ({ tmux: { rename: async () => false } }) },
     remoteTargets: () => [{ host: 'devbox', paths: [] }],
@@ -793,6 +794,27 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
       timeout: 5000
     })
     expect(m.boundTo.get('pty-a')).toBe('sid-moved')
+  })
+
+  // CC§5
+  it('goes on reporting a conversation its tab had followed to a new session id before Koloft quit, whose lines name no tmux session: no ended turn again, the turn left open once, and what comes after live', async () => {
+    const m = machineBackend()
+    m.closeTab('pty-a')
+    m.attachAnotherTab(A_TAB_ATTACHED_LATER, 'k-sid-moved', 'sid-moved')
+    m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      ...endedTurn('sid-of-pty-a', 'stop'),
+      lastRun('prompt', 'sid-moved', { tmux: '' }),
+      lastRun('stop', 'sid-moved', { tmux: '' }),
+      lastRun('prompt', 'sid-moved', { tmux: '' })
+    ])
+    const turns = (): string[] => turnsOf(m.events, A_TAB_ATTACHED_LATER)
+    await vi.waitFor(() => expect(turns()).toEqual(['prompt']), { timeout: 5000 })
+    m.appendLog('pty-gone.status.jsonl', [
+      lastRun('stop', 'sid-moved', { tmux: '' }),
+      lastRun('prompt', 'sid-moved', { tmux: '' })
+    ])
+    await vi.waitFor(() => expect(turns()).toEqual(['prompt', 'stop', 'prompt']), { timeout: 5000 })
   })
 
   // CC§5

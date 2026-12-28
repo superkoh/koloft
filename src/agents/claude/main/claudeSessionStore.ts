@@ -154,16 +154,18 @@ async function readJsonlHeadMeta(
   }
 }
 
-async function readJsonlTailLines(file: string, untilItHolds: RegExp[]): Promise<string[]> {
+async function readJsonlTailLines(
+  file: string,
+  untilItHolds: RegExp[]
+): Promise<string[] | undefined> {
   try {
-    const read = await readFromTheEnd(file, (lines, wholeFile) =>
+    return await readFromTheEnd(file, (lines, wholeFile) =>
       wholeFile || untilItHolds.every((record) => lines.some((l) => record.test(l)))
         ? lines
         : undefined
     )
-    return read ?? []
   } catch {
-    return []
+    return undefined
   }
 }
 
@@ -491,13 +493,15 @@ export class ClaudeSessionStore implements SessionRowsSource {
                 bucketDirById.set(f.id, dir)
                 transcriptFileById.set(f.id, path.join(root, slug, f.id + '.jsonl'))
                 const meta = disk.meta.get(path.join(slug, f.id))
-                const goesOnIn =
-                  meta?.continuedIn && disk.meta.get(path.join(slug, meta.continuedIn))
+                const goesOnInAnother =
+                  !!meta?.continuedIn &&
+                  [...disk.meta].some(
+                    ([at, other]) =>
+                      path.basename(at) === meta.continuedIn && !other.holdsNoConversation
+                  )
                 listedOnlyIfKeptOrRunning.set(
                   f.id,
-                  !!meta?.startedByAnotherSession ||
-                    !!meta?.holdsNoConversation ||
-                    (!!goesOnIn && !goesOnIn.holdsNoConversation)
+                  !!meta?.startedByAnotherSession || !!meta?.holdsNoConversation || goesOnInAnother
                 )
               }
             }
@@ -826,7 +830,9 @@ export class ClaudeSessionStore implements SessionRowsSource {
     const head = this.headScans.get(file)
     const prev = head?.tail
     if (prev && st && sameStamp(prev, st)) return prev.tail
-    const tail = extractJsonlTail(await readJsonlTailLines(file, untilItHolds))
+    const lines = await readJsonlTailLines(file, untilItHolds)
+    if (!lines) return {}
+    const tail = extractJsonlTail(lines)
     if (head && st) {
       head.tail = { ...st, tail }
       this.headScansChanged = true

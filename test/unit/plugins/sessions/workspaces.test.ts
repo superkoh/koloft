@@ -489,28 +489,33 @@ describe('WorkspaceManager: cold-row title parity with the live tracker', () => 
     )
   })
 
+  const ITS_FIRST_MESSAGE = 'could you have a look at this'
   // CC§2
-  it('names a closed session by its title, not its first message, in the sidebar, in search and in the restore list, though Claude Code first wrote that title past the head scan', async () => {
+  function writeATitlePastTheHeadScan(id: string, aiTitle: string): void {
     const REQUEST_SHAPE_PAST_THE_HEAD_SCAN = 'x'.repeat(260 * 1024)
     const dir = path.join(projectsRoot, encodeCwd(repo))
     fs.mkdirSync(dir, { recursive: true })
-    for (const id of ['kept', 'closed'])
-      fs.writeFileSync(
-        path.join(dir, id + '.jsonl'),
-        [
-          {
-            type: 'user',
-            cwd: repo,
-            timestamp: '2026-12-28T11:00:00.000Z',
-            message: { role: 'user', content: 'could you have a look at this' },
-            sessionId: id
-          },
-          { type: 'api-request-shape', shape: REQUEST_SHAPE_PAST_THE_HEAD_SCAN, sessionId: id },
-          { type: 'ai-title', aiTitle: 'Fix the login form', sessionId: id }
-        ]
-          .map((r) => JSON.stringify(r))
-          .join('\n') + '\n'
-      )
+    fs.writeFileSync(
+      path.join(dir, id + '.jsonl'),
+      [
+        {
+          type: 'user',
+          cwd: repo,
+          timestamp: '2026-12-28T11:00:00.000Z',
+          message: { role: 'user', content: ITS_FIRST_MESSAGE },
+          sessionId: id
+        },
+        { type: 'api-request-shape', shape: REQUEST_SHAPE_PAST_THE_HEAD_SCAN, sessionId: id },
+        { type: 'ai-title', aiTitle, sessionId: id }
+      ]
+        .map((r) => JSON.stringify(r))
+        .join('\n') + '\n'
+    )
+  }
+
+  it('names a closed session by its title, not its first message, in the sidebar, in search and in the restore list, though Claude Code first wrote that title past the head scan', async () => {
+    writeATitlePastTheHeadScan('kept', 'Fix the login form')
+    writeATitlePastTheHeadScan('closed', 'Fix the login form')
     own('kept')
     startRows()
     await mgr.firstScan
@@ -518,6 +523,29 @@ describe('WorkspaceManager: cold-row title parity with the live tracker', () => 
     expect(latest(repo).rows.map((r) => r.title)).toEqual(itsTitle)
     expect(claude.historyRows(repo).map((r) => r.title)).toEqual(itsTitle)
     expect(claude.searchableRows().map((c) => c.row.title)).toEqual([...itsTitle, ...itsTitle])
+  })
+
+  it('finds that title at the next scan of the unchanged transcript when its end could not be opened once', async () => {
+    writeATitlePastTheHeadScan('kept', 'Fix the login form')
+    own('kept')
+    const realOpen = fs.promises.open.bind(fs.promises)
+    let openings = 0
+    const spy = vi.spyOn(fs.promises, 'open').mockImplementation(async (file, ...how) => {
+      const isItsEnd = String(file).endsWith('kept.jsonl') && ++openings === 2
+      if (isItsEnd) throw Object.assign(new Error('too many open files'), { code: 'EMFILE' })
+      return realOpen(file, ...how)
+    })
+    try {
+      startRows()
+      await mgr.firstScan
+      expect(latest(repo).rows.map((r) => r.title)).toEqual([ITS_FIRST_MESSAGE])
+      mgr.refresh()
+      await vi.waitFor(() =>
+        expect(latest(repo).rows.map((r) => r.title)).toEqual(['Fix the login form'])
+      )
+    } finally {
+      spy.mockRestore()
+    }
   })
 })
 
@@ -2143,7 +2171,7 @@ describe('remote workspace: reading the mirror', () => {
   })
 
   // CC§5
-  it('a closed conversation Claude Code moved to a new session id is offered to restore and to search once, here and on a machine: under its old id while the new transcript holds its title alone, and under the new one once the conversation is in it; the old one is offered again too once somebody went on in it', async () => {
+  it('a closed conversation Claude Code moved to a new session id is offered to restore and to search once, here and on a machine: under its old id while the new transcript holds its title alone, and under the new one once the conversation is in it, also after that transcript moved to a worktree’s folder; the old one is offered again too once somebody went on in it', async () => {
     writeJsonl(repo, 'old-here')
     writeMirrorJsonl('old-there')
     const places = [
@@ -2167,7 +2195,10 @@ describe('remote workspace: reading the mirror', () => {
     }
     const restorable = (): string[][] =>
       places.map(({ ws }) => claude.historyRows(ws).map((r) => r.id))
-    mgr = remoteMgr()
+    const worktreeThere = `${RPATH}/.claude/worktrees/feature`
+    mgr = remoteMgr({
+      remoteGit: () => ({ isGit: true, worktrees: [{ dir: RPATH }, { dir: worktreeThere }] })
+    })
     startRows()
     await mgr.firstScan
     expect(restorable()).toEqual([['old-here'], ['old-there']])
@@ -2182,6 +2213,16 @@ describe('remote workspace: reading the mirror', () => {
     }
     aPersonGoesOnIn('moved')
     await vi.waitFor(() => expect(searchable()).toEqual(['moved-here', 'moved-there']))
+    expect(restorable()).toEqual([['moved-here'], ['moved-there']])
+
+    const inTheWorktreesFolder = mirrorJsonlPath('moved-there', worktreeThere)
+    fs.mkdirSync(path.dirname(inTheWorktreesFolder), { recursive: true })
+    fs.renameSync(mirrorJsonlPath('moved-there'), inTheWorktreesFolder)
+    mgr.onRemoteChanged()
+    await vi.waitFor(() =>
+      expect(claude.transcriptFileOf('moved-there')).toBe(inTheWorktreesFolder)
+    )
+    expect(searchable()).toEqual(['moved-here', 'moved-there'])
     expect(restorable()).toEqual([['moved-here'], ['moved-there']])
 
     aPersonGoesOnIn('old')

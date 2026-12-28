@@ -447,7 +447,7 @@ export class ClaudeBackend implements SessionBackend {
     string,
     { upTo: number; beforeThisRun: number; reports: StatusLine[]; readBeforeThisRun: number }
   >()
-  private statusLogWriters = new Map<string, Pick<StatusLine, 'tabId' | 'tmux'>>()
+  private statusLogWriters = new Map<string, Pick<StatusLine, 'tabId' | 'tmux' | 'sessionId'>>()
   private statusLogCaughtUpFor = new Map<string, string>()
   private statusLogSizeWhenItsTabAttached = new Map<string, number>()
   private statusLogSizeWhenKoloftLeft = new Map<string, number>()
@@ -1510,7 +1510,10 @@ export class ClaudeBackend implements SessionBackend {
         }
       })
       const last = reports.at(-1)
-      if (last) this.statusLogWriters.set(full, { tabId: last.tabId, tmux: last.tmux })
+      if (last) {
+        const { tabId, tmux, sessionId } = last
+        this.statusLogWriters.set(full, { tabId, tmux, sessionId })
+      }
       if (!held) {
         // CC§5
         const takenBackBy = this.statusLogCaughtUpFor.get(full)
@@ -1631,10 +1634,27 @@ export class ClaudeBackend implements SessionBackend {
         .then((began) => (began ? readTheOpenTurnAgain() : rememberTheTasksLeft()))
   }
 
-  private liveTabFor(report: { tabId?: string; tmux?: string }): string | undefined {
+  private liveTabFor(report: Pick<StatusLine, 'tabId' | 'tmux' | 'sessionId'>): string | undefined {
     if (report.tabId && this.d.pty.get(report.tabId)) return report.tabId
-    const tab = report.tmux ? this.tabRunningTmux(report.tmux) : undefined
+    // CC§5
+    const tab = report.tmux
+      ? this.tabRunningTmux(report.tmux)
+      : this.remoteTabHolding(report.sessionId)
     return tab && attachedToAnAgentThatKeptRunning(tab) ? tab : undefined
+  }
+
+  private remoteTabHolding(sessionId: string | undefined): string | undefined {
+    const { pty, tracker } = this.d
+    return tracker
+      .list()
+      .find(
+        (s) =>
+          s.alive &&
+          !!sessionId &&
+          s.sessionId === sessionId &&
+          !!tracker.remoteOf(s.tabId) &&
+          !!pty.get(s.tabId)
+      )?.tabId
   }
 
   tabOfTmuxSession(host: string, name: string): string | undefined {
