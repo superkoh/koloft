@@ -98,6 +98,7 @@ import {
 import { readJson } from '../../../main/jsonDrops'
 import type { StatuslinePaths } from '../../../main/statuslineParts'
 import { setupAgyStatusline } from './agyStatusline'
+import { AgyBusyModel } from './agyBusyModel'
 import { LineTail } from '../../../main/lineTail'
 import { bracketedPaste } from '@core/typeKeys'
 import { sleep } from '@core/sleep'
@@ -381,6 +382,7 @@ interface AgyRun extends StoredRun {
   terminalTurnStarts?: number
   compacting?: { shown: boolean; timer?: ReturnType<typeof setTimeout> }
   transcript?: TranscriptFollower
+  busyModel?: AgyBusyModel
   writeStepsListed?: Set<number>
   lastLiveWrite?: string
 }
@@ -1687,6 +1689,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     for (const run of this.runs.values()) {
       if (run.explicitStop || run.remote) continue
       run.log.read()
+      this.lookForABusyModel(run)
       if (
         [...(run.commands?.values() ?? [])].some(
           (c) => c.shown && c.item.kind === 'server' && c.startTime !== undefined
@@ -2101,7 +2104,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       if (run.remote?.host !== host || run.explicitStop) continue
       if (run.logFromBeforeThisRunNotTakenUp && run.info) this.takeUpTheLogFromBeforeThisRun(run)
       run.log.read()
+      this.lookForABusyModel(run)
     }
+  }
+
+  private lookForABusyModel(run: AgyRun): void {
+    run.busyModel?.look(this.deps.runtime.turn(run.tabId) === 'working')
   }
 
   private takeUpTheLogFromBeforeThisRun(run: AgyRun): void {
@@ -2663,9 +2671,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       : run.remote
         ? this.deps.remote.nextPull(run.remote.host)
         : Promise.resolve()
-    run.transcript = new TranscriptFollower(
-      agyTranscript(this.geminiOf(run.cwd), conversationId),
-      historyReadable
+    const transcript = agyTranscript(this.geminiOf(run.cwd), conversationId)
+    run.transcript = new TranscriptFollower(transcript, historyReadable)
+    run.busyModel = new AgyBusyModel(transcript, resumed, (busy, tell) =>
+      this.deps.events(run.tabId, { type: 'model-busy', busy, tell })
     )
     this.bind(run, known ?? { id: conversationId, cwd: run.cwd }, switched ? 'switch' : 'replace')
     if (historyReadable)
@@ -3371,6 +3380,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.signInBlocks = status.state === 'blocked' && status.kind === 'auth'
     run.stoppedWithWorkLeft = false
     if (status.state === 'idle' || status.state === 'error') run.mainTurnActive = false
+    if (status.state !== 'working' && status.state !== 'blocked') run.busyModel?.turnEnded()
     if (status.state === 'working') {
       run.exitedAskToIdle = false
       run.stopError = undefined
