@@ -1,3 +1,4 @@
+import { record } from '@core/unknownValue'
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'child_process'
 import { createHash, randomBytes, randomUUID } from 'crypto'
 import { once } from 'events'
@@ -55,11 +56,19 @@ export interface KeptServer {
   server: ListeningServerFacts
 }
 
+export type BeforeAThreadOpens = (
+  method: string,
+  params: Record<string, unknown>
+) => Promise<Record<string, unknown>>
+
 export interface CodexTransportOptions extends CodexProcessOptions {
   upstream?: CodexUpstreamFactory
+  beforeAThreadOpens?: BeforeAThreadOpens
   outlivesKoloft?: true | KeptServer
   skillRoots?: string[]
   onFrame(direction: 'client' | 'server', frame: CodexFrame): void
+  holdBack?(read: ReadFrame, forTheScreen: Buffer): boolean
+  takeHeldFrames?(): Buffer[]
   observes?(direction: 'client' | 'server', head: CodexFrameHead): boolean
   onDisconnect?(): void
   onServerReplaced?(itsTurn: TurnOfAReplacedServer): void
@@ -169,7 +178,9 @@ function watchProcesses(observer: (rows: ProcessRow[]) => void): () => void {
     const sample = async (): Promise<void> => {
       const watchingWhenTheLookBegan = [...processObservers]
       const table = await sharedProcessTable.eachRound(PROCESS_SAMPLE_MS)
-      if (table) for (const receive of watchingWhenTheLookBegan) receive(table.rows)
+      if (table)
+        for (const receive of watchingWhenTheLookBegan)
+          if (processObservers.has(receive)) receive(table.rows)
       if (processObservers.size)
         setTimeout(() => {
           void sample()
@@ -188,6 +199,16 @@ function signal(pid: number, value: NodeJS.Signals): void {
     process.kill(pid, value)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+  }
+}
+
+// PLATFORM§91
+function groupHasOneToSignal(group: number): boolean {
+  try {
+    process.kill(-group, 0)
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -217,9 +238,9 @@ class OwnedTree {
 
   // CODEX§5 PLATFORM§91
   async stop(endInput: () => void): Promise<void> {
-    this.unwatch?.()
     const root = this.root
-    const before = await sharedProcessTable.startedByNow()
+    const before = await sharedProcessTable.startedNow()
+    this.unwatch?.()
     const ownedBefore = before ? this.ownedProcesses(before.rows) : []
     let outsideTheGroup = outsideGroup(root, ownedBefore)
     let groupLastSeen = ownedBefore.some((row) => row.pgid === root)
@@ -228,7 +249,7 @@ class OwnedTree {
     const termed = new Set<number>()
     for (let round = 0; round <= LAST_STOP_ROUND; round++) {
       let termedNow = false
-      if (this.takesItsGroup && (!this.exited() || groupLastSeen) && pidAlive(-root)) {
+      if (this.takesItsGroup && (!this.exited() || groupLastSeen) && groupHasOneToSignal(root)) {
         signal(-root, round === 0 ? 'SIGTERM' : 'SIGKILL')
         termedNow ||= round === 0
       }
@@ -239,7 +260,7 @@ class OwnedTree {
       }
       const ended = (): boolean =>
         this.exited() &&
-        (!this.takesItsGroup || !pidAlive(-root)) &&
+        (!this.takesItsGroup || !groupHasOneToSignal(root)) &&
         !outsideTheGroup.some(pidAlive)
       const deadline = Date.now() + (termedNow ? SIGTERM_GRACE_MS : SIGKILL_GRACE_MS)
       while (!ended() && Date.now() < deadline) await sleep(40)
@@ -688,6 +709,8 @@ export interface CodexTransport {
   kept(): KeptServer | undefined
   stop(): Promise<void>
   request(method: string, params: unknown, timeoutMs?: number): Promise<unknown>
+  answer(id: string | number, result: unknown): void
+  letHeldFramesGo(): void
 }
 
 export async function createCodexTransport(
@@ -782,6 +805,34 @@ export async function createCodexTransport(
           return listening
         }
       : (frame, failure) => new CodexProcess(options, frame, failure))
+  const toTheScreen = (raw: Buffer): void => {
+    if (client?.readyState === WebSocket.OPEN) {
+      // CODEX§1
+      if (client.bufferedAmount === 0) tuiTookAFrameAt = performance.now()
+      else if (
+        client.bufferedAmount > upstream.limit * 2 &&
+        performance.now() - tuiTookAFrameAt > TUI_STALLED_AFTER_MS
+      )
+        throw new Error(
+          `the Codex TUI took none of its output for ${TUI_STALLED_AFTER_MS / 1000} s while more than the size limit waited for it`
+        )
+      const to = client
+      to.send(raw, { binary: false }, (error) => {
+        if (error) to.terminate()
+        else tuiTookAFrameAt = performance.now()
+      })
+    } else if (!accepted) {
+      pendingBytes += raw.length
+      if (pendingBytes > upstream.limit * 2)
+        throw new Error('Codex output queue exceeds the size limit')
+      pending.push(raw)
+    }
+  }
+  // CODEX§49
+  const heldFramesToTheScreen = (): void => {
+    if (accepted && client?.readyState !== WebSocket.OPEN) return
+    options.takeHeldFrames?.().forEach(toTheScreen)
+  }
   const startUpstream = (): CodexUpstream => {
     const started: CodexUpstream = upstreamOf(
       (read) => {
@@ -794,27 +845,8 @@ export async function createCodexTransport(
         }
         const raw = questionThatWaitsForTheOwner(read)
         observe('server', read)
-        if (client?.readyState === WebSocket.OPEN) {
-          // CODEX§1
-          if (client.bufferedAmount === 0) tuiTookAFrameAt = performance.now()
-          else if (
-            client.bufferedAmount > upstream.limit * 2 &&
-            performance.now() - tuiTookAFrameAt > TUI_STALLED_AFTER_MS
-          )
-            throw new Error(
-              `the Codex TUI took none of its output for ${TUI_STALLED_AFTER_MS / 1000} s while more than the size limit waited for it`
-            )
-          const to = client
-          to.send(raw, { binary: false }, (error) => {
-            if (error) to.terminate()
-            else tuiTookAFrameAt = performance.now()
-          })
-        } else if (!accepted) {
-          pendingBytes += raw.length
-          if (pendingBytes > upstream.limit * 2)
-            throw new Error('Codex output queue exceeds the size limit')
-          pending.push(raw)
-        }
+        if (!options.holdBack?.(read, raw)) toTheScreen(raw)
+        heldFramesToTheScreen()
       },
       (error) => {
         if (started !== upstream) return
@@ -881,19 +913,39 @@ export async function createCodexTransport(
         console.error(`[koloft] Codex screen connection to ${directory} failed: ${error.message}`)
         report(error)
       })
-      ws.on('message', (bytes, binary) => {
+      let waitBehindAThreadThatOpens: Buffer[] | undefined
+      const hear = (raw: Buffer): void => {
+        if (waitBehindAThreadThatOpens) waitBehindAThreadThatOpens.push(raw)
+        else heard(raw)
+      }
+      const heard = (raw: Buffer, changed?: Record<string, unknown>): void => {
         if (client !== ws) return
         try {
-          if (binary) throw new Error('Codex protocol requires text frames')
-          const raw = bytes as Buffer
           const read = readFrame(raw)
           if (!read) return
           const { method } = read.head
           if (method === 'initialize') serverMetAScreen = true
-          const line = raw.includes(NEWLINE) ? JSON.stringify(read.parse()) : raw
+          if (!changed && options.beforeAThreadOpens && OPENS_A_THREAD.includes(String(method))) {
+            const behind: Buffer[] = (waitBehindAThreadThatOpens = [])
+            void options
+              .beforeAThreadOpens(String(method), record(read.parse().params))
+              .then((params) => heard(raw, { ...read.parse(), params }))
+              .catch((error) => fail(asError(error)))
+              .finally(() => {
+                waitBehindAThreadThatOpens = undefined
+                behind.forEach(hear)
+              })
+            return
+          }
+          const line = changed
+            ? JSON.stringify(changed)
+            : raw.includes(NEWLINE)
+              ? JSON.stringify(read.parse())
+              : raw
           observe('client', read)
           // CODEX§1
           upstream.write(line)
+          heldFramesToTheScreen()
           // CODEX§17
           if (method === 'initialized' && options.skillRoots)
             request('skills/extraRoots/set', { extraRoots: options.skillRoots }).catch((err) =>
@@ -902,6 +954,11 @@ export async function createCodexTransport(
         } catch (error) {
           fail(asError(error))
         }
+      }
+      ws.on('message', (bytes, binary) => {
+        if (client !== ws) return
+        if (binary) return fail(new Error('Codex protocol requires text frames'))
+        hear(bytes as Buffer)
       })
       ws.on('close', (code, reason) => {
         console.error(
@@ -936,12 +993,24 @@ export async function createCodexTransport(
       const server = listening?.serverFacts()
       return server && { relayDir: directory, server }
     }
-    return { url: `unix://${socketPath}`, relayDir: directory, kept, stop, request }
+    const answer = (id: string | number, result: unknown): void =>
+      upstream.write(JSON.stringify({ id, result }))
+    return {
+      url: `unix://${socketPath}`,
+      relayDir: directory,
+      kept,
+      stop,
+      request,
+      answer,
+      letHeldFramesGo: heldFramesToTheScreen
+    }
   } catch (error) {
     await stop().catch(report)
     throw error
   }
 }
+
+const OPENS_A_THREAD = ['thread/start', 'thread/resume', 'thread/fork']
 
 const METHODS_A_SIDE_CONNECTION_MAY_SEND_NEVER_A_TURN = [
   'thread/list',
@@ -960,7 +1029,10 @@ const METHODS_A_SIDE_CONNECTION_MAY_SEND_NEVER_A_TURN = [
   'model/list',
   'config/read',
   // CODEX§27
-  'hooks/list'
+  'hooks/list',
+  // CODEX§11
+  'fs/readDirectory',
+  'fs/readFile'
 ]
 
 export class CodexRpc {
@@ -1014,9 +1086,9 @@ export class CodexRpc {
   }
 
   // CODEX§15
-  async loadThreadIntoThisHome(threadId: string): Promise<void> {
+  async loadThreadIntoThisHome(threadId: string, held: Record<string, unknown>): Promise<unknown> {
     await this.initialized
-    await this.send('thread/resume', { threadId })
+    return this.send('thread/resume', { threadId, ...held })
   }
 
   private send(method: string, params: unknown): Promise<unknown> {

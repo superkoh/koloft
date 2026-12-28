@@ -17,15 +17,20 @@ vi.mock('electron', async () => {
 const codex = vi.hoisted(() => ({
   transports: [] as { sessionEnv?: Record<string, string>; configOverrides?: string[] }[]
 }))
-vi.mock('../../src/agents/codex/main/codexRuntime', () => ({
-  resolveCodexRuntime: async () => ({
-    binary: '/fixture/codex',
-    env: {},
-    version: '999.0.0',
-    verified: true
-  }),
-  updateCodex: async () => {}
-}))
+vi.mock('../../src/agents/codex/main/codexRuntime', async (importOriginal) => {
+  const { cliThatNeedsNoUpdate } = await import('./helpers/cliRuntimeStandIn')
+  return {
+    ...(await importOriginal<object>()),
+    codexOwnCopy: () =>
+      cliThatNeedsNoUpdate(async () => ({
+        binary: '/fixture/codex',
+        env: {},
+        version: '999.0.0',
+        verified: true,
+        isKoloftsCopy: false
+      }))
+  }
+})
 vi.mock('../../src/agents/codex/main/codexTransport', () => ({
   SERVER_PID_FILE: 'server.pid',
   createCodexTransport: async (options: (typeof codex.transports)[number]) => {
@@ -92,6 +97,9 @@ import { SessionRuntime } from '../../src/core/agent/sessionRuntime'
 import type { TreeIo } from '../../src/main/sessionWorktrees'
 import { worktreesOfOneAgent } from './helpers/worktreesOfOneAgent'
 import { STORED_SESSIONS_UNWIRED } from './helpers/storedSessionsUnwired'
+import { THE_OWNER_AGREED_TO_EVERY_PROJECT } from './helpers/projectSettingsAnswers'
+import { NO_VERSION_LIST } from './helpers/noVersionList'
+import { claudeProgramWithNoVersionList } from './helpers/claudeProgramWithNoVersionList'
 
 const execFileAsync = promisify(execFile)
 const TAB = 'pty-t1'
@@ -140,12 +148,13 @@ async function claudeTab(
   let handed = ''
   let conductor: boolean | undefined
   let allowKoloft: boolean | undefined
+  const program = claudeProgramWithNoVersionList(userData)
   const backend = new ClaudeBackend({
     pty: {
       create: (args: Parameters<ClaudeBackendDeps['pty']['create']>[0]) => {
         const command =
           typeof args.launchCommand === 'function' ? args.launchCommand(TAB) : args.launchCommand
-        if (args.koloftShim) args.koloftShim.hookSettings(TAB)
+        if (typeof args.koloftShim === 'object') args.koloftShim.hookSettings(TAB)
         handed = `${command}\n${JSON.stringify({
           conductor,
           allowKoloft,
@@ -182,7 +191,9 @@ async function claudeTab(
           }
         })
     ),
+    program,
     launchHere: {
+      claudeIn: (folder: string) => program.forATabIn(folder),
       writeConductorMarker: (tabId: string, role: string) =>
         writeConductorMarker(regDir, tabId, role),
       handOverOwnerWords: (tabId: string, words: string) =>
@@ -296,9 +307,12 @@ async function codexTab(cwd: string, spec: Partial<CreateTabOptions>): Promise<s
     assistOf: () => undefined,
     replyLanguageScript: () => '/koloft/codex-reply-language.sh',
     screenLines: async () => undefined,
+    ...THE_OWNER_AGREED_TO_EVERY_PROJECT,
     builtInStatusLine: () => true,
-    browserEndpoint: () => '',
+    browserEndpoint: async () => '',
     openShimRoot: path.join(home, 'codex-open'),
+    userData: path.join(home, 'userData'),
+    testedVersions: NO_VERSION_LIST,
     playwrightBin: path.join(home, 'commands', 'bin'),
     startToolShim,
     docsSkillsFolder: () => '/koloft/docs-plugin/skills',
@@ -337,7 +351,7 @@ type Landing = { handed: string[]; dropped?: string[] } | { takesNothing: string
 
 type LaunchFeature = Exclude<
   keyof ClaudeLaunch,
-  'root' | 'cwd' | 'fallbackCwd' | 'resumeSessionId' | 'workspaceParts'
+  'root' | 'cwd' | 'fallbackCwd' | 'resumeSessionId' | 'workspaceParts' | 'scheduled'
 >
 
 const CONDUCTORS_RUN_ON_THIS_MAC: Landing = {

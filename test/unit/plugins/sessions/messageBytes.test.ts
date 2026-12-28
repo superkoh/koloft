@@ -16,17 +16,12 @@ vi.mock('electron', async () => {
 
 afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
 
-vi.mock('../../../../src/main/cliRuntime', () => ({
-  resolveCliRuntime: async (spec: {
-    command: string
-    environment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
-  }) => ({
-    binary: `/fixture/${spec.command}`,
-    env: spec.environment({ ...process.env }),
-    version: '999.0.0',
-    verified: true
-  })
-}))
+vi.mock('../../../../src/main/cliRuntime', async (importOriginal) =>
+  (await import('../../helpers/cliRuntimeStandIn')).everyCliIsAStandIn(
+    await importOriginal(),
+    () => ({ ...process.env })
+  )
+)
 
 const appServer = vi.hoisted(() => ({
   transports: [] as { onFrame: (side: string, frame: unknown) => void }[],
@@ -615,6 +610,8 @@ async function stage(kind: Kind): Promise<Stage> {
       closable: () => [],
       whatIsLeft: async () => [],
       closeSoon: () => {},
+      closeNow: async () => [],
+      answerReaches: async () => true,
       overseer: {
         is: (tab) => tab === BUTLER_TAB,
         peerName: () => BUTLER_SESSION,
@@ -673,6 +670,7 @@ async function stage(kind: Kind): Promise<Stage> {
       undelivered: (_callerTab, t, why) => void undelivered.push(`to ${t.name}: ${why}`),
       command: async () => '',
       screen: async () => ({ error: 'no screen' }),
+      waitingAsk: async () => undefined,
       rowNote: () => undefined,
       announceStarting: async () => [],
       announceStarted: async () => [],

@@ -12,14 +12,30 @@ import {
   CDP_MOUNT_ATTACH_MS,
   CDP_MOUNT_SETTLE_MS
 } from '@shared/cdpBudget'
-import type { BrowserCdpOp, BrowserCdpOpResult } from '@shared/types'
+import type { BrowserCdpOp, BrowserCdpOpResult, BrowserStripTarget } from '@shared/types'
 import { boundSessionId, useStore } from '../store'
 import type { GuestElement } from './BrowserGuest'
-import { cdpVisibleTabs, type WorkbenchTab, type WorkbenchTabSet } from './workbenchTabs'
+import {
+  cdpVisibleTabs,
+  emptyTabSet,
+  type WorkbenchTab,
+  type WorkbenchTabSet
+} from './workbenchTabs'
 import { guestId } from '../guestElements'
 import { guestLoading } from './WorkbenchWebGuests'
 
 const CAPTURE_AFTER_PAINT_MS = 90
+
+const cdpTargets = (
+  set: WorkbenchTabSet,
+  guestIdOf: (tabId: string) => number
+): BrowserStripTarget[] =>
+  cdpVisibleTabs(set).map((t) => ({
+    targetId: t.id,
+    url: t.url ?? '',
+    title: t.title,
+    guestId: guestIdOf(t.id) || null
+  }))
 
 export function useStripReport(
   states: Record<string, WorkbenchTabSet>,
@@ -36,12 +52,7 @@ export function useStripReport(
     for (const [owner, s] of Object.entries(states)) {
       const sid = boundSessionId(st, owner)
       if (!sid) continue
-      const targets = cdpVisibleTabs(s).map((t) => ({
-        targetId: t.id,
-        url: t.url ?? '',
-        title: t.title,
-        guestId: guestIdOf(t.id) || null
-      }))
+      const targets = cdpTargets(s, guestIdOf)
       const json = JSON.stringify(targets)
       if (lastReport.current.get(sid) === json) continue
       lastReport.current.set(sid, json)
@@ -183,7 +194,18 @@ export function useCdpOps({
         continue
       }
 
-      if (op.kind === 'mount' && op.targetId) {
+      if (op.kind === 'report') {
+        void useStore
+          .getState()
+          .ensureWorkbench(opOwner)
+          .then(() => {
+            const set = useStore.getState().workbench[opOwner] ?? emptyTabSet()
+            const targets = cdpTargets(set, (id) => guestId(els.current.get(id)))
+            window.api.browserControl.reportStrip(op.sessionId, targets)
+            finish({ ok: true })
+          })
+          .catch(fail)
+      } else if (op.kind === 'mount' && op.targetId) {
         mountTab(opOwner, op.targetId).then(
           (gid) => finish({ ok: true, targetId: op.targetId, guestId: gid }),
           fail

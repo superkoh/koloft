@@ -8,6 +8,7 @@ import { shq } from '../../../src/shared/shellQuote'
 import { addKeychainEntry, seedSettings, type E2EEnv } from './env'
 import { portFreeOnTheMac } from './fixtureServer'
 import { writeExec } from './remote'
+import { recordingGh } from './writeAsks'
 
 const FIXTURES = path.join(__dirname, '..', 'fixtures')
 const IMAGE_SOURCES = ['sshd.Dockerfile', 'sshd-entrypoint.sh', 'fake-claude.js']
@@ -477,6 +478,43 @@ export function fakeClaudeOnTheNoNodeMachineNeedsNoNodeAsTheRealOne(lab: SshLab)
   )
 }
 
+export const OLD_SESSIONS_ON_TARGET = 120
+const OLD_SESSION_IDS_SORT_FIRST = '00000000-0000-4000-8000-'
+const RANDOM_BYTES_IN_EACH_OLD_SESSION = 3_000_000
+const COPIES_FROM_TARGET_KB_PER_S = 2500
+
+// PLATFORM§34
+export function giveTargetOldSessionsThatTakeManyCopies(
+  lab: SshLab,
+  transcriptOf: (sessionId: string) => string
+): void {
+  runOnTargetAsRoot(
+    lab,
+    `mv /usr/bin/rsync /usr/bin/rsync.real && printf '#!/bin/sh\\nserver="$1"; shift\\nexec /usr/bin/rsync.real "$server" --bwlimit=${COPIES_FROM_TARGET_KB_PER_S} "$@"\\n' > /usr/bin/rsync && chmod 755 /usr/bin/rsync`
+  )
+  const transcripts = Array.from({ length: OLD_SESSIONS_ON_TARGET }, (_, i) =>
+    transcriptOf(`${OLD_SESSION_IDS_SORT_FIRST}${String(i).padStart(12, '0')}`)
+  )
+  runOnTarget(
+    lab,
+    'kuser',
+    [
+      'set -e',
+      `{ printf '{"type":"old","text":"'; head -c ${RANDOM_BYTES_IN_EACH_OLD_SESSION} /dev/urandom | base64 -w 0; printf '"}\\n'; } > /tmp/old-session`,
+      ...transcripts.flatMap((file) => [
+        `mkdir -p ${path.posix.dirname(file)}`,
+        `cp /tmp/old-session ${file}`
+      ])
+    ].join('\n')
+  )
+}
+
+export function oldSessionsCopiedFromTarget(env: E2EEnv): number {
+  return fs
+    .readdirSync(path.join(env.userData, 'remote'), { recursive: true, encoding: 'utf8' })
+    .filter((f) => f.endsWith('.jsonl') && f.includes(OLD_SESSION_IDS_SORT_FIRST)).length
+}
+
 export function installCurlThatNeverAnswersOnTarget(lab: SshLab): void {
   runOnTargetAsRoot(
     lab,
@@ -487,6 +525,14 @@ export function installCurlThatNeverAnswersOnTarget(lab: SshLab): void {
 export function installOnTarget(lab: SshLab, file: string, at: string): void {
   dk(['cp', file, `${lab.target}:${at}`])
   dk(labExec(lab.target, ['chmod', '755', at]))
+}
+
+const GH_THE_LAB_MACHINE_HAS = '/usr/local/bin/gh'
+
+export function installRecordingGhOnTarget(env: E2EEnv, lab: SshLab): void {
+  const script = path.join(env.home, 'gh-for-the-machine')
+  writeExec(script, recordingGh('/tmp').script)
+  installOnTarget(lab, script, GH_THE_LAB_MACHINE_HAS)
 }
 
 export function installFakeCodexOnTarget(lab: SshLab): void {
@@ -533,6 +579,33 @@ export function startFakeResponsesOnTarget(
       ['node', at, String(FAKE_RESPONSES_PORT), command, log, ...thenCommands],
       ['-d', '-u', 'kuser']
     )
+  )
+}
+
+export const FAKE_MESSAGES_PORT = 8092
+
+export function startFakeMessagesOnTarget(lab: SshLab, log: string, commands: string[]): void {
+  const at = '/usr/local/lib/fake-messages-running-commands.js'
+  dk(['cp', path.join(FIXTURES, 'fake-messages-running-commands.js'), `${lab.target}:${at}`])
+  dk(
+    labExec(
+      lab.target,
+      ['node', at, String(FAKE_MESSAGES_PORT), log, ...commands],
+      ['-d', '-u', 'kuser']
+    )
+  )
+}
+
+export function codexConversationOnTarget(
+  lab: SshLab,
+  { prompt, approver = '' }: { prompt: string; approver?: string }
+): string {
+  const at = '/usr/local/lib/codex-conversation.js'
+  dk(['cp', path.join(FIXTURES, 'codex-conversation.js'), `${lab.target}:${at}`])
+  return runOnTarget(
+    lab,
+    'kuser',
+    `cd proj && PATH="$HOME/.koloft/codex-cli/bin:$PATH" CODEX_HOME="$HOME/.koloft/codex-home" node ${at} codex "$HOME/proj" '${prompt}' '${approver}'`
   )
 }
 
@@ -625,7 +698,7 @@ function claudeTokenFromKeychain(): string {
   }
 }
 
-const LINUX_CLAUDE = process.env.KOLOFT_SMOKE_CLAUDE_LINUX ?? ''
+export const LINUX_CLAUDE = process.env.KOLOFT_SMOKE_CLAUDE_LINUX ?? ''
 const CLAUDE_TOKEN = process.env.KOLOFT_SMOKE_OAUTH_TOKEN || claudeTokenFromKeychain()
 export const HAVE_LINUX_CLAUDE_BINARY = fs.existsSync(LINUX_CLAUDE)
 export const NEEDS_LINUX_CLAUDE_BINARY =
@@ -676,7 +749,6 @@ export function useRealClaudeOnTheMachine(
   fs.writeFileSync(env.keychainFile, JSON.stringify(keychain))
 }
 
-const FAKE_MESSAGES_PORT = 8092
 const PLAYWRIGHT_MCP = '@playwright/mcp@0.0.88'
 export const PLAYWRIGHT_MCP_THE_OWNER_ADDED = {
   playwright: { command: 'playwright-mcp', args: [] as string[] }

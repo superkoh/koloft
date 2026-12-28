@@ -16,10 +16,12 @@ export { resolveWorkspace } from './placedRows'
 export {
   anotherSessionIn,
   closingTree,
+  commitsOnlyAGoneTreeHolds,
   leftText,
   machineUnreachable,
   removeTree,
   stillOpenIn,
+  tidyBranchesOfAGoneTree,
   tidyTree,
   whatIsLeft
 } from './sessionClose'

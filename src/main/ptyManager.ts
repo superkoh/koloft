@@ -18,6 +18,7 @@ import { OWNING_TAB_ENV } from './owningTabEnv'
 import { OscCwdParser } from './oscCwd'
 import { dropPass, passOf, TAB_PASS_ENV, takeBackPass } from './tabPass'
 import { userShell } from './userShell'
+import { RECONNECT_NOTICE, TypedIntoADyingLine } from './remote/typedIntoADyingLine'
 import {
   onlyTheTerminalsOwnAnswers,
   pasteFor,
@@ -77,6 +78,8 @@ function noteOf(h: Omit<PtyHandle, 'proc'>): string {
   return JSON.stringify({ ...noted, pass: passOf(id) })
 }
 
+export const A_PLAIN_SHELL_ENV = 'KOLOFT_UTIL'
+
 interface CreateArgs {
   id?: string
   executable?: string
@@ -84,7 +87,7 @@ interface CreateArgs {
   aboveItsTools?: boolean
   processEnv?: NodeJS.ProcessEnv
   envSetForThisTab?: Record<string, string>
-  koloftShim: false | { hookSettings(tabId: string): string | undefined }
+  koloftShim: boolean | { hookSettings(tabId: string): string | undefined }
   finishEnv?: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv
   kind: TabKind
   cwd: string
@@ -215,9 +218,11 @@ export class PtyManager extends EventEmitter {
   private timesReached = new WeakMap<PtyHandle, number>()
   private reachedAt = new WeakMap<PtyHandle, number>()
   private linesToType = new WeakMap<PtyHandle, LinesToType>()
+  private linesToMachines = new WeakMap<PtyHandle, TypedIntoADyingLine>()
   private counter = 0
   private runPart = randomRunPart()
   endsWithKoloft: (tabId: string) => boolean = () => false
+  screenOf: (tabId: string) => Promise<string[] | undefined> = async () => undefined
 
   constructor(private readonly terminals: Terminals) {
     super()
@@ -255,7 +260,7 @@ export class PtyManager extends EventEmitter {
         misleadsWhatStartsInsideAnAgentsSession(key) ||
         key === 'KOLOFT_NOTICE' ||
         key === 'TERM_SESSION_ID' ||
-        key === 'KOLOFT_UTIL' ||
+        key === A_PLAIN_SHELL_ENV ||
         key === 'KOLOFT_AUX' ||
         key === 'KOLOFT_AUX_TITLE' ||
         key === 'KOLOFT_SESSION_DIR' ||
@@ -281,20 +286,21 @@ export class PtyManager extends EventEmitter {
         delete env[key]
       }
     }
-    if (args.util) env.KOLOFT_UTIL = '1'
+    const refusesAgents = args.kind === 'shell'
+    if (refusesAgents) env[A_PLAIN_SHELL_ENV] = '1'
     if (args.util && args.ownerTabId && this.ptys.has(args.ownerTabId))
       env[OWNING_TAB_ENV] = args.ownerTabId
-    if (this.regDir && !args.util) env.KOLOFT_SESSION_DIR = this.regDir
+    if (this.regDir && !refusesAgents) env.KOLOFT_SESSION_DIR = this.regDir
     if (this.openDir) env.KOLOFT_OPEN_DIR = this.openDir
     if (this.pickDir) env.KOLOFT_PICK_DIR = this.pickDir
-    if (this.cdpDir && !args.util) env.KOLOFT_CDP_DIR = this.cdpDir
+    if (this.cdpDir && !refusesAgents) env.KOLOFT_CDP_DIR = this.cdpDir
     if (this.agentDir && args.koloftShim) env.KOLOFT_AGENT_DIR = this.agentDir
     if (process.env.KOLOFT_TEST_BACKGROUND !== '1') delete env.KOLOFT_KEYCHAIN_FILE
     const koloftPidFile = this.terminals.holderFile()
     if (koloftPidFile) env[KOLOFT_PID_FILE_ENV] = koloftPidFile
     env[TAB_PASS_ENV] = passOf(id)
     const hookSettings =
-      args.util || !args.koloftShim ? undefined : args.koloftShim.hookSettings(id)
+      typeof args.koloftShim === 'object' ? args.koloftShim.hookSettings(id) : undefined
     if (hookSettings) env.KOLOFT_HOOK_SETTINGS = hookSettings
     if (this.shimDir && !isWin && args.koloftShim)
       env.PATH = `${this.shimDir}:${process.env.PATH ?? ''}`
@@ -365,6 +371,7 @@ export class PtyManager extends EventEmitter {
 
     const handle: PtyHandle = { ...about, proc }
     this.ptys.set(id, handle)
+    this.emit('opened')
 
     const sourcedFiles: string[] = []
     const shortEnoughToType = (command: string): string => {
@@ -375,9 +382,11 @@ export class PtyManager extends EventEmitter {
       return `. ${shq(file)}`
     }
     let toType: string
+    let reconnects: boolean | undefined
     try {
       const launchCommand =
         typeof args.launchCommand === 'function' ? args.launchCommand(id) : args.launchCommand
+      reconnects = launchCommand?.includes(RECONNECT_NOTICE)
       toType = [args.setupCommand, launchCommand]
         .filter((command): command is string => !!command)
         .map((command) => shortEnoughToType(command) + '\r')
@@ -395,7 +404,7 @@ export class PtyManager extends EventEmitter {
     }, toType)
     this.linesToType.set(handle, lines)
 
-    this.follow(handle, lines, args.banner)
+    this.follow(handle, lines, args.banner, reconnects)
     proc.onExit(() => {
       for (const file of sourcedFiles) fs.rm(file, { force: true }, () => {})
     })
@@ -430,19 +439,30 @@ export class PtyManager extends EventEmitter {
     if (handle.outlivesKoloft && handle.alive) handle.proc.noteIs(noteOf(handle))
   }
 
-  private follow(handle: PtyHandle, lines?: LinesToType, firstLine?: string): void {
+  private follow(
+    handle: PtyHandle,
+    lines?: LinesToType,
+    firstLine?: string,
+    reconnects?: boolean
+  ): void {
     const { id, proc } = handle
     const cwdParser = handle.util && !handle.utilMachine ? new OscCwdParser() : undefined
     let banner = firstLine ? `${firstLine}\r\n` : ''
-    proc.onData((output) => {
+    const show = (output: string): void => {
       const data = banner + output
       banner = ''
       lines?.shellSaid(data)
       this.emit('data', { id, data })
       const cwd = cwdParser?.push(data)
       if (cwd) this.noticeCwd(handle, cwd)
-    })
+    }
+    const toMachine = reconnects
+      ? new TypedIntoADyingLine(() => this.screenOf(id), show)
+      : undefined
+    if (toMachine) this.linesToMachines.set(handle, toMachine)
+    proc.onData((output) => (toMachine ? toMachine.said(output) : show(output)))
     proc.onExit(({ exitCode, signal }) => {
+      toMachine?.ended()
       handle.alive = false
       this.wakeReady(id)
       this.emit('exit', { id, exitCode, signal, endedByKoloft: this.ptys.get(id) !== handle })
@@ -474,8 +494,19 @@ export class PtyManager extends EventEmitter {
   write(id: string, data: string): void {
     const handle = this.ptys.get(id)
     if (!handle) return
+    this.linesToMachines.get(handle)?.typed(data)
     if (!this.linesToType.get(handle)?.held(data)) handle.proc.write(data)
     if (withoutMouseAndFocusReports(data)) this.emit('typed', id)
+  }
+
+  showWhatIsHeldBack(id: string): void {
+    const handle = this.ptys.get(id)
+    if (handle) this.linesToMachines.get(handle)?.showWhatIsHeldBack()
+  }
+
+  screenListsWhatWasTyped(id: string): boolean {
+    const handle = this.ptys.get(id)
+    return !!handle && !!this.linesToMachines.get(handle)?.listed
   }
 
   exclusive<T>(id: string, typing: () => Promise<T>): Promise<T> {

@@ -4,8 +4,7 @@ import { runsItsProgramOnThisMac } from '@shared/sessionBackend'
 import type { SessionBackend } from '@core/agent/sessionBackends'
 import type { AgentAsks } from '@core/agent/ask'
 import { hostOfKey, type HistoryEntry, type StoredRun, type StoredSessions } from './storedSessions'
-import { planResume, ResumeRefused, type ResumeProbes } from '../../../main/resumePlan'
-import { errorText } from '@core/errorText'
+import { planResume, resumeFailed, type ResumeProbes } from '../../../main/resumePlan'
 import { rowsKeptInMemory } from './rowsKeptInMemory'
 
 export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
@@ -15,6 +14,8 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     SessionBackend,
     | 'accountUsable'
     | 'trustsFolder'
+    | 'projectSettingsIn'
+    | 'toldBesidesTheWorkspace'
     | 'turns'
     | 'peerNames'
     | 'runningElsewhere'
@@ -48,8 +49,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
       try {
         return { ok: true, kind: sessions.id, ...(await sessions.resume(req)) }
       } catch (error) {
-        if (error instanceof ResumeRefused) return { ok: false, code: error.code }
-        return { ok: false, code: 'backend', message: errorText(error) }
+        return resumeFailed(error)
       }
     },
     resumePlan: async (key): Promise<ResumePlan> => {
@@ -59,8 +59,10 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
       if (!sessions.findRow(key)) {
         const host = hostOfKey(key)
         if (!host) await sessions.refreshHistory()
-        else if (!(await sessions.relistMachine(host)))
-          return { action: 'unavailable', reason: 'unreachable' }
+        else {
+          const listed = await sessions.relistMachine(host)
+          if (listed !== true) return { action: 'unavailable', reason: listed }
+        }
       }
       const row = sessions.findRow(key)
       const onMachine = !!row && isRemoteKey(row.cwd)
@@ -79,6 +81,7 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
     worktreeRecords: sessions.worktrees.records,
     transcriptExists: (key) => sessions.transcriptExists(key),
     transcriptPlaces: (key) => sessions.transcriptPlaces(key),
+    permissionAResumeKeeps: (key) => sessions.permissionAResumeKeeps(key),
     observe: (tabId, event) => sessions.observe(tabId, event),
     occupantOf: (dir) => sessions.occupantOf(dir),
     workStillRunning: async (tabId) => {

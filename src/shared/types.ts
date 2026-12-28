@@ -1,20 +1,20 @@
+import type { ProjectSettingsAnswers } from '@core/projectSettings'
 import type { SessionRoute } from './sessionRoute'
 import { turnErrorLine } from './turns'
 import type { TokenCounts } from './pricing'
 import type { PluginSettingValues } from '@plugins/settings'
 import type { InstructionsVersion } from '@core/ownerInstructions'
 import type {
-  AccountInboxSetting,
   ConnectorPasteAskView,
   ConnectorSecretSubmitResult,
   ConnectorSetupMeta,
   ConnectorSetupMode,
   ConnectorSetupStartResult,
   ConnectorsSnapshot,
-  InboxEveryMin,
   WriteAskView
 } from '@core/connector'
 import type { CronEffort } from './efforts'
+import { DEFAULT_INBOX_SETTINGS, type InboxSettings } from './inboxSettings'
 import type { ModelChoices } from './modelNames'
 import type { LaunchNotice, Notice } from './pickAgain'
 import {
@@ -135,6 +135,7 @@ export interface GitMachine {
   accounts: GitAccount[]
   picks: GitRepoPick[]
   dismissed: string[]
+  leftoverKeys?: string[]
 }
 
 export interface GitAccountView extends GitAccount {
@@ -400,7 +401,9 @@ export interface AppSettings {
   gitPicks: GitRepoPick[]
   gitSuggestionsDismissed: string[]
   gitMachines: Record<string, GitMachine>
+  inbox: InboxSettings
   sessionDefaults: Record<string, SessionDefaults>
+  projectSettingsAnswers: ProjectSettingsAnswers
   koloftPicks: Partial<Record<BackendId, OwnPick>>
   everyWorkspaceInstructions: InstructionsVersion[]
 }
@@ -511,7 +514,9 @@ export const APP_DEFAULT_SETTINGS: AppSettings = {
   gitPicks: [],
   gitSuggestionsDismissed: [],
   gitMachines: {},
+  inbox: DEFAULT_INBOX_SETTINGS,
   sessionDefaults: {},
+  projectSettingsAnswers: {},
   koloftPicks: {},
   everyWorkspaceInstructions: []
 }
@@ -553,6 +558,7 @@ export interface BackendAvailability {
   reason?: string
   version?: string
   verified?: boolean
+  isKoloftsCopy?: boolean
 }
 
 export type LaunchPermission = 'default' | 'acceptEdits' | 'bypass'
@@ -585,6 +591,8 @@ export interface CreateTabOptions {
   conductor?: boolean
   quietTurnEnds?: boolean
   trustFolder?: boolean
+  startedFor?: string
+  picksUpFrom?: string
 }
 
 export type ModelOnAccounts = Record<string, string>
@@ -891,6 +899,7 @@ export interface BackendSessionInfo {
   lastWritten?: string
   liveWrites?: number
   lastAction?: string
+  asksInTheBrowser?: string
   modelBusy?: boolean
   account?: string
   pickedAccount?: string
@@ -1148,7 +1157,7 @@ export interface BrowserStripTarget {
 
 export interface BrowserCdpOp {
   opId: string
-  kind: 'mount' | 'create' | 'close' | 'stage'
+  kind: 'mount' | 'create' | 'close' | 'stage' | 'report'
   sessionId: string
   targetId?: string
   url?: string
@@ -1448,8 +1457,6 @@ export interface CoreApi {
     check(): Promise<void>
     setBinding(workspace: string, connectorId: string, accountId: string | null): Promise<boolean>
     workspaceBindings(workspace: string): Promise<Record<string, string>>
-    setInbox(accountId: string, setting: Partial<AccountInboxSetting>): Promise<boolean>
-    setInboxEveryMin(connectorId: string, everyMin: InboxEveryMin): Promise<void>
     startSetup(input: {
       connectorId: string
       mode: ConnectorSetupMode
@@ -1499,7 +1506,15 @@ export interface CronJob {
 }
 
 export type HistoryState =
-  'closed' | 'quit' | 'finished' | 'failed' | 'ended' | 'skipped' | 'missed'
+  | 'closed'
+  | 'slept'
+  | 'slept-unfinished'
+  | 'quit'
+  | 'finished'
+  | 'failed'
+  | 'ended'
+  | 'skipped'
+  | 'missed'
 
 export interface HistoryLine {
   dueAt: number
@@ -1516,6 +1531,7 @@ export interface HistoryLine {
   startingInTab?: string
   error?: string
   letTheNextRunGo?: true
+  wasDone?: true
   sessionsItStartedOpen?: number
   runsStillWaiting?: number
 }
@@ -1542,6 +1558,7 @@ export interface LiveRun {
   sessionsItStartedOpen?: number
   waitsOn?: string
   letTheNextRunGo?: true
+  wasDone?: true
   note?: string
 }
 
@@ -1687,6 +1704,7 @@ export interface SessionSearchHit {
 export interface SessionSearchHits {
   searchId: number
   hits: SessionSearchHit[]
+  onlyMachinesLeft: boolean
   done: boolean
 }
 
@@ -1730,6 +1748,7 @@ export interface WorkspaceRows {
     plugins?: Readonly<Record<string, unknown>>
     gitAccount?: WorkspaceGitAccount
     gitPickable?: boolean
+    answeredAboutItsSettings?: boolean
     remote?: { host: string; path: string; connected: boolean; problem?: string }
     claim?: WorkspaceClaim
   }
@@ -1784,7 +1803,7 @@ export type ResumeFailure = 'cwd-missing' | 'invalid-args' | 'rebuild-failed'
 
 export type SessionResumeResult =
   | { ok: true; id: string; cwd: string; kind?: TabKind }
-  | { ok: false; code: ResumeFailure }
+  | { ok: false; code: ResumeFailure; reason?: string }
   | { ok: false; code: 'backend'; message: string }
 
 export type ResumePlan =
@@ -1807,5 +1826,6 @@ export type ResumePlan =
     }
   | {
       action: 'unavailable'
-      reason: 'no-cwd' | 'not-found' | 'running' | 'unreachable' | 'agent-not-loaded'
+      reason:
+        'no-cwd' | 'not-found' | 'running' | 'unreachable' | 'sign-in-first' | 'agent-not-loaded'
     }

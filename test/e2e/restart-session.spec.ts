@@ -2,7 +2,15 @@ import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
-import { test, expect, launchApp, quitAndClose, runInTerminal, triggerRestart } from './helpers/app'
+import {
+  test,
+  expect,
+  everyDialogAndToastFromNowOn,
+  launchApp,
+  quitAndClose,
+  runInTerminal,
+  triggerRestart
+} from './helpers/app'
 import {
   agySessionCalls,
   E2E_CLAUDE_ACCOUNT,
@@ -22,6 +30,7 @@ import {
   gitRepoWithAnIncludedEnv,
   gitWorktreeAdd,
   INCLUDED_ENV,
+  killSession,
   newSessionInWith,
   openMenu,
   openWorktreeSession,
@@ -57,6 +66,7 @@ import {
   turnOffItsOnlyAccountRestartAndSeeWhy,
   untilTheActiveTabsTranscriptIsWritten
 } from './helpers/restartNoAccount'
+import { EVERY_KIND_OF_TAB, aliveSessions } from './helpers/sessionKinds'
 import { WORKBENCH, showBrowse } from './helpers/workbench'
 import { barePath } from '../../src/shared/remoteKey'
 import { BACKEND_LABEL } from '../../src/shared/sessionBackend'
@@ -71,6 +81,7 @@ const TITLE_SAMPLE_INTERVAL_MS = 150
 // PLATFORM§59
 const TASKPOLICY_FOUND_NO_PROGRAM_TOAST = 'exit code 66'
 const RESTART_COOLDOWN_OUTLASTED_MS = 1500
+const CLICKS_MANY_TIMES_WITHIN_ONE_RESTART_MS = 30
 
 function hasMalformedResume(calls: ClaudeCall[]): boolean {
   return calls.some((c) => {
@@ -210,11 +221,18 @@ async function startWorktreeSession(
 }
 
 const REBUILD_REFUSED_WITHIN_MS = 60_000
+const KOLOFT_FOUND_IT_LOCKED = /^The missing worktree is locked; unlock it before rebuilding$/
+const WHY_A_LOCKED_WORKTREE_IS_NOT_REBUILT: Record<TabKind['backend'], RegExp> = {
+  claude: /^fatal: '.*\/locked' is a missing but locked worktree/,
+  codex: KOLOFT_FOUND_IT_LOCKED,
+  agy: KOLOFT_FOUND_IT_LOCKED
+}
 const RESUME_IN_MAIN_VIAS = ['the restart', 'its row, after cancelling the restart'] as const
 
 async function lockAndDeleteTheWorktreeThenResumeInMain(
   app: ElectronApplication,
   page: Page,
+  backend: TabKind['backend'],
   repo: string,
   wtDir: string,
   row: Locator,
@@ -224,10 +242,14 @@ async function lockAndDeleteTheWorktreeThenResumeInMain(
   fs.rmSync(wtDir, { recursive: true, force: true })
   await triggerRestart(app)
   const escape = page.locator('.modal.lifecycle-modal')
-  const escapeShows = (): Promise<void> =>
-    expect(escape.locator('.modal-header')).toHaveText('Could not rebuild the worktree', {
+  const escapeShows = async (): Promise<void> => {
+    await expect(escape.locator('.modal-header')).toHaveText('Could not rebuild the worktree', {
       timeout: REBUILD_REFUSED_WITHIN_MS
     })
+    await expect(escape.locator('.ev-row .ev-text')).toHaveText(
+      WHY_A_LOCKED_WORKTREE_IS_NOT_REBUILT[backend]
+    )
+  }
   await escapeShows()
   if (via === 'its row, after cancelling the restart') {
     await escape.getByRole('button', { name: 'Cancel' }).click()
@@ -388,6 +410,19 @@ async function startRemoteClaudeInAWorktreeKoloftHasNoRecordOf(
   const row = wsRows(page, wsName)
   await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 120_000 })
   return { row, sessionId: await untilTheActiveTabsTranscriptIsWritten(page), wtDir }
+}
+
+async function sessionsToldToTheWindowFromNowOn(
+  page: Page
+): Promise<() => Promise<string[] | undefined>> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __sessionsToldLast?: string[] }
+    window.api.sessions.onUpdate((told) => {
+      w.__sessionsToldLast = told.map((s) => s.tabId)
+    })
+  })
+  return () =>
+    page.evaluate(() => (window as unknown as { __sessionsToldLast?: string[] }).__sessionsToldLast)
 }
 
 const SAVED_SESSIONS_FILE = { codex: 'sessions.json', agy: 'agy-sessions.json' }
@@ -726,6 +761,49 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
       await expect(page.locator('.term-wrap:visible .xterm')).not.toContainText('fatal:')
     })
 
+    for (const kind of EVERY_KIND_OF_TAB.filter((k) => !k.remote))
+      test(`clicking the row of a ${kind.name} session started fresh, all the while it restarts, stays on its tab and starts one new agent, not two`, async ({
+        env
+      }) => {
+        test.setTimeout(180_000)
+        kind.install(env)
+        seedSettings(env, { hintsOff: true })
+        const { app, page } = await launch(env)
+        try {
+          await waitBooted(page)
+          await kind.start(page, env)
+          const sessionId = await untilTheActiveTabsTranscriptIsWritten(page)
+          const [{ tabId: oldTab }] = await aliveSessions(page)
+          const dialogsAndToasts = await everyDialogAndToastFromNowOn(page)
+
+          const clicking = await page.evaluate(
+            (every) =>
+              window.setInterval(
+                () => document.querySelector<HTMLElement>('.ws .ws-tab')?.click(),
+                every
+              ),
+            CLICKS_MANY_TIMES_WITHIN_ONE_RESTART_MS
+          )
+          await triggerRestart(app)
+          await expect
+            .poll(
+              async () => (await aliveSessions(page)).map((s) => [s.sessionId, s.tabId === oldTab]),
+              { timeout: 60_000 }
+            )
+            .toEqual([[sessionId, false]])
+          await page.evaluate((timer) => window.clearInterval(timer), clicking)
+          await page.waitForTimeout(SECOND_RESTART_WOULD_LAND_WITHIN_MS)
+
+          expect(kind.launches(env)).toHaveLength(2)
+          expect(await aliveSessions(page)).toHaveLength(1)
+          await expect(wsRows(page, kind.ws)).toHaveClass(/\bactive\b/)
+          await expect(centerTerm(page)).toBeVisible()
+          expect(await dialogsAndToasts()).toEqual([])
+        } finally {
+          await quitAndClose(app)
+        }
+      })
+
     test('T11: restarting one session leaves a sibling session untouched', async ({
       app,
       page,
@@ -940,7 +1018,7 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
     }
 
     for (const via of RESUME_IN_MAIN_VIAS) {
-      test(`T18: when the deleted worktree cannot be rebuilt, "Resume in main without isolation" from ${via} resumes the same session in the same tab, leaving no dead one beside it`, async ({
+      test(`T18: when the deleted worktree cannot be rebuilt, the dialog says why, and its "Resume in main without isolation" from ${via} resumes the same session in the same tab, leaving no dead one beside it`, async ({
         env
       }) => {
         test.setTimeout(180_000)
@@ -950,7 +1028,7 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
           const { row, first, wtDir } = await startWorktreeSession(page, env, 'locked')
           expect(await termIds(page)).toHaveLength(1)
 
-          await lockAndDeleteTheWorktreeThenResumeInMain(app, page, ws, wtDir, row, via)
+          await lockAndDeleteTheWorktreeThenResumeInMain(app, page, 'claude', ws, wtDir, row, via)
 
           const calls = await waitForCalls(env, 2, 60_000)
           expect(resumedId(calls[1])).toBe(first.sessionId)
@@ -968,7 +1046,7 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
       test.afterEach(({ env }) => killFakeRemote(env))
       for (const kind of EVERY_TAB_KIND_BUT_LOCAL_CLAUDE)
         for (const via of RESUME_IN_MAIN_VIAS) {
-          test(`T18: in a ${kindName(kind)} tab, when the deleted worktree cannot be rebuilt, "Resume in main without isolation" from ${via} resumes the same session in the same tab, leaving no dead one beside it`, async ({
+          test(`T18: in a ${kindName(kind)} tab, when the deleted worktree cannot be rebuilt, the dialog says why, and its "Resume in main without isolation" from ${via} resumes the same session in the same tab, leaving no dead one beside it`, async ({
             env
           }) => {
             test.setTimeout(300_000)
@@ -986,7 +1064,15 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
               )
               expect(await termIds(page)).toHaveLength(1)
 
-              await lockAndDeleteTheWorktreeThenResumeInMain(app, page, repo, wtDir, row, via)
+              await lockAndDeleteTheWorktreeThenResumeInMain(
+                app,
+                page,
+                kind.backend,
+                repo,
+                wtDir,
+                row,
+                via
+              )
 
               await expect
                 .poll(() => liveSessionInTheRows(page, row), { timeout: 60_000 })
@@ -1151,6 +1237,38 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
           expect(resumedId(calls[1])).toBe(sessionId)
           expect(fs.realpathSync(calls[1].cwd)).toBe(fs.realpathSync(wtDir))
           expectARealWorktreeWithItsWorkKept(wtDir)
+          await expect(row).toHaveCount(1)
+        } finally {
+          await quitAndClose(app)
+        }
+      })
+
+      test('restarting (⇧⌘R) a remote Claude Code session opened from its row, after its claude was killed on the machine, resumes the same session in its worktree folder, not in the main checkout', async ({
+        env
+      }) => {
+        const repo = gitRepoWhoseWorktreesGetAnEnv(remoteDir(env))
+        const { app, page } = await launchWithRemote(env)
+        try {
+          const { row, sessionId, wtDir } = await startRemoteClaudeInAWorktreeKoloftHasNoRecordOf(
+            page,
+            env,
+            repo,
+            'made-by-hand'
+          )
+          await closeItsTab(app, page, row)
+          await clickUntilItRuns(page, row, sessionId)
+          const [, openedFromItsRow] = await waitForCalls(env, 2)
+          expect(fs.realpathSync(openedFromItsRow.cwd)).toBe(wtDir)
+
+          const sessionsTheWindowKnows = await sessionsToldToTheWindowFromNowOn(page)
+          killSession(openedFromItsRow.pid, env)
+          await expect(row.locator('.ws-tab-sub')).toHaveText(ENDED_ROW_NOTE, { timeout: 60_000 })
+          await expect.poll(sessionsTheWindowKnows, { timeout: 60_000 }).toEqual([])
+          await triggerRestart(app)
+
+          const calls = await waitForCalls(env, 3, 90_000)
+          expect(resumedId(calls[2])).toBe(sessionId)
+          expect(fs.realpathSync(calls[2].cwd)).toBe(wtDir)
           await expect(row).toHaveCount(1)
         } finally {
           await quitAndClose(app)

@@ -19,6 +19,7 @@ import {
   wsRows
 } from './helpers/p1'
 import { startFakeDiscord, type FakeDiscord, type FakeThread } from './helpers/fakeDiscord'
+import { withBobSignedIn } from './helpers/githubAccounts'
 import { BACKEND_LABEL } from '../../src/shared/sessionBackend'
 import type { BackendId, SessionInfo } from '../../src/shared/types'
 import { BUTLER_OFF_ITS_AGENT_LOG } from '../../src/shared/butlerStart'
@@ -477,9 +478,11 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
     test.setTimeout(A_REAL_MODEL_TURN_MS + 120_000)
     const fake = await realClaudeConductor(env)
     const log = fakeGhSaysMerged(env)
-    await withConductor(env, fake, async () => {
-      await checksGithubItself(fake, log)
-    })
+    await withBobSignedIn(env, () =>
+      withConductor(env, fake, async () => {
+        await checksGithubItself(fake, log)
+      })
+    )
   })
 
   // ADR-0029
@@ -490,9 +493,11 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
     test.setTimeout(A_REAL_MODEL_TURN_MS + 120_000)
     const fake = await realClaudeConductor(env)
     const log = fakeGhOpensIssue(env)
-    await withConductor(env, fake, async () => {
-      await opensAnIssueItself(fake, log)
-    })
+    await withBobSignedIn(env, () =>
+      withConductor(env, fake, async () => {
+        await opensAnIssueItself(fake, log)
+      })
+    )
   })
 
   // ADR-0029
@@ -815,9 +820,11 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
     useRealCodex(env)
     const log = fakeGhSaysMerged(env)
     const fake = await startFakeDiscord(env)
-    await withConductor(env, fake, async () => {
-      await checksGithubItself(fake, log)
-    })
+    await withBobSignedIn(env, () =>
+      withConductor(env, fake, async () => {
+        await checksGithubItself(fake, log)
+      })
+    )
   })
 
   // ADR-0029
@@ -830,9 +837,11 @@ test.describe('Discord conductors on the REAL claude and codex, with a fake Disc
     useRealCodex(env)
     const log = fakeGhOpensIssue(env)
     const fake = await startFakeDiscord(env)
-    await withConductor(env, fake, async () => {
-      await opensAnIssueItself(fake, log)
-    })
+    await withBobSignedIn(env, () =>
+      withConductor(env, fake, async () => {
+        await opensAnIssueItself(fake, log)
+      })
+    )
   })
 
   test('a real Codex conductor asked in plain words to drop an ended session closes it without resuming it', async ({

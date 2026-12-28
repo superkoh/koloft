@@ -13,17 +13,12 @@ vi.mock('electron', async () => {
 
 afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
 
-vi.mock('../../../../src/main/cliRuntime', () => ({
-  resolveCliRuntime: async (spec: {
-    command: string
-    environment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
-  }) => ({
-    binary: `/fixture/${spec.command}`,
-    env: spec.environment({ ...process.env }),
-    version: '999.0.0',
-    verified: true
-  })
-}))
+vi.mock('../../../../src/main/cliRuntime', async (importOriginal) =>
+  (await import('../../helpers/cliRuntimeStandIn')).everyCliIsAStandIn(
+    await importOriginal(),
+    () => ({ ...process.env })
+  )
+)
 
 const appServer = vi.hoisted(() => ({ started: [] as unknown[] }))
 vi.mock('../../../../src/agents/codex/main/codexTransport', async (importOriginal) => {
@@ -88,7 +83,8 @@ const MARKS = [
   STARTERS_WORDS,
   CALLERS_OWN_WORDS,
   '长长长',
-  'task-first'
+  'task-first',
+  'said-to-the-starter'
 ]
 const PICKED = ['--model', 'any', '--effort', 'low']
 const NO_RESUME_IS_PLANNED_HERE = {} as ResumeProbes
@@ -295,6 +291,8 @@ async function bench(scene: Scene): Promise<Bench> {
       closable: () => [],
       whatIsLeft: async () => [],
       closeSoon: () => {},
+      closeNow: async () => [],
+      answerReaches: async () => true,
       overseer: {
         is: (tab) => tab === BUTLER_TAB,
         peerName: () => butlerTarget?.key ?? '',
@@ -347,6 +345,7 @@ async function bench(scene: Scene): Promise<Bench> {
       undelivered: () => {},
       command: async () => '',
       screen: async () => ({ error: 'no screen' }),
+      waitingAsk: async () => undefined,
       rowNote: () => undefined,
       announceStarting: async () => [],
       announceStarted: async () => [],

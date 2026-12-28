@@ -26,6 +26,15 @@ import { AgySessions } from '../../src/agents/agy/main/agySessions'
 import { start } from '../../src/agents/agy/main/start'
 import type { KoloftForAgents, KoloftSessions } from '../../src/main/agentServices'
 import { AGY_NOT_INSTALLED } from '../../src/agents/agy/shared/agyInstaller'
+import {
+  bothSidesHoldThemes,
+  THE_PERSONS_FOLDER_IS,
+  THEMES_STAY_AS_THEY_ARE_WHEN,
+  themesFoldersIn,
+  themesMadeInATab,
+  themesNow
+} from './helpers/agyThemes'
+import { NO_VERSION_LIST } from './helpers/noVersionList'
 
 let root: string
 let home: string
@@ -55,6 +64,7 @@ const SHARED_FOLDERS = [
   'antigravity-cli/brain',
   'antigravity-cli/annotations',
   'antigravity-cli/presence',
+  'antigravity-cli/themes',
   'config/projects',
   'config/rules',
   'config/plugins',
@@ -89,6 +99,32 @@ describe("prepareAgyHome (an account's folder shares the owner's conversations, 
     expect(fs.readlinkSync(brain)).toBe(path.join(owners, 'antigravity-cli', 'brain'))
     expect(fs.lstatSync(conversations).ino).toBe(before)
   })
+
+  const themes = () => themesFoldersIn(home, owners, path.join(root, 'dotfiles'))
+
+  // AGY§4
+  it.each(THE_PERSONS_FOLDER_IS)(
+    "copies the color themes an account's folder already holds to the person's own (%s), a linked one as the file it leads to, where one of the same name stays as it is; keeps the whole old folder as themes.before-shared; and a later start changes nothing more",
+    (_, isALink) => {
+      const shared = bothSidesHoldThemes(themes(), isALink)
+      for (const start of ['first', 'later']) {
+        prepareAgyHome(home, owners)
+        expect(themesNow(themes()), start).toEqual(shared)
+      }
+    }
+  )
+
+  // AGY§4
+  it.each(THEMES_STAY_AS_THEY_ARE_WHEN)(
+    "sets the account's folder up with its color themes and the person's own left as they were when %s",
+    (_, inTheWay) => {
+      themesMadeInATab(themes())
+      inTheWay(themes())
+      const before = themesNow(themes())
+      prepareAgyHome(home, owners)
+      expect(themesNow(themes())).toEqual(before)
+    }
+  )
 })
 
 describe("mergeAgySettings (agy's settings.json in an account's folder, AGY§4 AGY§5 AGY§11)", () => {
@@ -115,6 +151,13 @@ describe("mergeAgySettings (agy's settings.json in an account's folder, AGY§4 A
     expect(readJson(settingsOf(home))).toEqual({
       altScreenMode: 'always',
       colorScheme: 'dark',
+      koloftCopiedFromTheUsers: [
+        'colorScheme',
+        'title',
+        'statusLine',
+        'modelProvider',
+        'trustedWorkspaces'
+      ],
       koloftPermissionsNotTheUsers: {},
       title: { type: 'command', command: '/bin/sh "/k/koloft-agy-title"' },
       statusLine: { type: 'command', command: '/k/status', stack_with_default: true },
@@ -129,6 +172,20 @@ describe("mergeAgySettings (agy's settings.json in an account's folder, AGY§4 A
       statusLine: { type: 'command', command: '/owner/status' },
       modelProvider: 'gemini'
     })
+  })
+
+  // AGY§43
+  it('drops a setting the owner takes out of ~/.gemini at the next launch, and keeps at every later launch one they made only in a Koloft tab', () => {
+    writeJson(settingsOf(owners), { colorScheme: 'dark', toolPermission: 'strict' })
+    mergeAgySettings(home, owners, koloft)
+    writeJson(settingsOf(home), { ...readJson(settingsOf(home)), madeInATab: 'on' })
+    mergeAgySettings(home, owners, koloft)
+    writeJson(settingsOf(owners), { colorScheme: 'dark' })
+    mergeAgySettings(home, owners, koloft)
+    mergeAgySettings(home, owners, koloft)
+    const now = readJson(settingsOf(home))
+    expect(now).toMatchObject({ colorScheme: 'dark', madeInATab: 'on' })
+    expect(now).not.toHaveProperty('toolPermission')
   })
 
   // AGY§26
@@ -940,6 +997,7 @@ describe('pickAgyHome (starting an Antigravity session)', () => {
     const { deps } = launcher(...blockedNextAndFuller())
     const agy = start({
       userData: userData(),
+      testedVersions: NO_VERSION_LIST,
       homeAccounts: deps,
       keychainRead: deps.keychainRead,
       keychainWrite: deps.keychainWrite,

@@ -10,6 +10,7 @@ import { ofEachAgent } from '@core/agent/registry'
 import {
   coversTerminalWhileResuming,
   hasWorkbench,
+  ipcErrorText,
   isSessionKind,
   launchErrorMessage,
   type SessionBackend
@@ -123,7 +124,14 @@ import { openSessionRow, visitAndReveal, visitNextAsking, visitTab } from './ses
 import { adoptionIsSettled, adoptionSettled, markAdoptionSettled, preAdoptExits } from './adoption'
 import { CloseSessionDialog, FullCloseDialog, QuitDialog } from './components/CloseSessionDialog'
 import { useOverTerminal, useWatchOwnerAsks } from './ownerAsks'
-import { instructionAskOf, InstructionsAskDialog } from './components/InstructionsChange'
+import {
+  instructionAskOf,
+  InstructionsAskDialog,
+  WorkspaceProjectSettingsDialog
+} from './components/InstructionsChange'
+import { startAgainWithTheAnswer } from './projectSettings'
+import { noSettingsToAskAbout } from '@plugins/sessions/shared/projectSettingsAsk'
+import type { ProjectSettingsAskView } from '@plugins/sessions/shared/projectSettingsAsk'
 import { fillsOf, fillsOfOnOrOff, OpenCentrePage, PartsAt, useShowsGlobalNote } from './pluginUi'
 import {
   PALETTE_HAND_OFF,
@@ -179,6 +187,7 @@ import { NewProjectDialog, type ProjectSeed } from './components/NewProjectDialo
 import type { PendingStart, TypedStart } from './newSession'
 import { pendingOptions, projectOptions, projectParentKey } from './aiStart'
 import type { PaletteAction } from './palette'
+import { tellPicturesNotSent } from './picturesNotSent'
 import {
   PALETTE_FEATURES,
   type CorePaletteAction,
@@ -273,6 +282,7 @@ export default function App(): JSX.Element {
   }
   const [shown, setShown] = useState({ id: activeTabId, gen: 0 })
   const [paintedGen, setPaintedGen] = useState(0)
+  const [workbenchReadGen, setWorkbenchReadGen] = useState(0)
   const wokeInPlace = !!shown.id && tabs.some((t) => t.id === activeTabId && t.ghost === shown.id)
   useEffect(() => {
     if (shown.gen === switchGen) return
@@ -290,8 +300,9 @@ export default function App(): JSX.Element {
       cancelAnimationFrame(inner)
     }
   }, [activeTabId, switchGen, shown.gen, wokeInPlace])
+  const switchLanded = shown.gen === switchGen
   const switching =
-    activeTabId !== null && !wokeInPlace && (shown.gen !== switchGen || paintedGen !== switchGen)
+    activeTabId !== null && !wokeInPlace && (!switchLanded || paintedGen !== switchGen)
   const workbenchWidth = useStore((s) => s.workbenchWidth)
   const workbenchWidths = useStore((s) => s.workbenchWidths)
   const workbench = useStore((s) => s.workbench)
@@ -321,6 +332,17 @@ export default function App(): JSX.Element {
   const asksWhatIsNext = useStore((s) => s.settings.sessionsAskWhatIsNext)
   const overTerminalOf = useOverTerminal()
   const instructionAsks = useStore((s) => s.instructionAsks)
+  const [projectSettingsAsks, setProjectSettingsAsks] = useState<ProjectSettingsAskView[]>([])
+  const openProjectSettings = async (wsPath: string): Promise<void> => {
+    const { showToast } = useStore.getState()
+    try {
+      const asks = await window.api.projectSettings.read(wsPath)
+      if (asks.length) setProjectSettingsAsks(asks)
+      else showToast(noSettingsToAskAbout)
+    } catch (error) {
+      showToast(ipcErrorText(error))
+    }
+  }
   const centrePage = useStore((s) => s.centrePage)
   const setWorkbenchWidth = useStore((s) => s.setWorkbenchWidth)
   const setTabWorkbenchWidth = useStore((s) => s.setTabWorkbenchWidth)
@@ -376,6 +398,11 @@ export default function App(): JSX.Element {
     if (st.activeTabId) setTuiFocus((n) => n + 1)
     else (document.querySelector('.w-empty') as HTMLElement | null)?.focus()
   }, [])
+
+  const focusTheSessionOnScreen = useCallback((): void => {
+    const { workbenchFull, centrePage } = useStore.getState()
+    if (!workbenchFull && !centrePage) returnFocus()
+  }, [returnFocus])
 
   const toggleWorkbench = useCallback((): void => {
     const st = useStore.getState()
@@ -851,23 +878,30 @@ export default function App(): JSX.Element {
     return window.api.workspace.onRows(take)
   }, [setWorkspaceRows])
 
+  const showAddedWorkspace = useCallback(
+    (path: string): void => {
+      setSidebarHidden(false)
+      useStore.getState().selectAddedWorkspace(path)
+    },
+    [setSidebarHidden]
+  )
   const addWorkspace = useCallback(async (): Promise<boolean> => {
     const picked = await window.api.workspace.pickFolder()
     if (!picked) return false
     const r = await window.api.workspace.add(picked)
     if (r.code === 'rejected-worktree') showToast('Pick the repo root instead')
     else if (r.code === 'not-found') showToast('That folder does not exist')
-    else if (r.code === 'added') setSidebarHidden(false)
+    else if (r.code === 'added') showAddedWorkspace(r.path)
     return r.code === 'added' || r.code === 'exists'
-  }, [showToast, setSidebarHidden])
+  }, [showToast, showAddedWorkspace])
   const addRemoteWorkspace = useCallback(
     async (key: string): Promise<void> => {
       setRemoteDialog(false)
       const r = await window.api.workspace.add(key)
       if (r.code === 'exists') showToast('Already added')
-      else if (r.code === 'added') setSidebarHidden(false)
+      else if (r.code === 'added') showAddedWorkspace(r.path)
     },
-    [showToast, setSidebarHidden]
+    [showToast, showAddedWorkspace]
   )
   useEffect(() => window.api.shortcuts.onAddWorkspace(() => void addWorkspace()), [addWorkspace])
   useEffect(() => {
@@ -1226,6 +1260,7 @@ export default function App(): JSX.Element {
     }
     const pluginRoute = route && fillsOfOnOrOff(PALETTE_ROUTE).find((r) => r.kind === route.kind)
     if (pluginRoute) {
+      tellPicturesNotSent(pictures.length)
       void pluginRoute.run(prompt).then((error) => {
         if (error) showToast(error)
       })
@@ -1254,6 +1289,7 @@ export default function App(): JSX.Element {
       })
     }
     if (route?.kind === 'feature') {
+      tellPicturesNotSent(pictures.length)
       paletteActions()
         .find((a) => a.key === route.key)
         ?.run()
@@ -1263,8 +1299,10 @@ export default function App(): JSX.Element {
       const row = workspaceRows
         .find((w) => w.workspace.path === route.path)
         ?.rows.find((r) => r.id === route.id)
-      if (row) openSessionRow(row, route.path)
-      else handOff(route.title, null)
+      if (row) {
+        tellPicturesNotSent(pictures.length)
+        openSessionRow(row, route.path)
+      } else handOff(route.title, null)
       return
     }
     if (route?.kind === 'assist') {
@@ -1406,6 +1444,7 @@ export default function App(): JSX.Element {
 
   const panelOpen = panelIsOpen({ workbenchOpen }, panelTab)
   const panelFull = panelOpen && workbenchFull
+  if (panelFull && switchLanded && workbenchReadGen !== switchGen) setWorkbenchReadGen(switchGen)
   const panelShown = panelOpen || panelFull
   // ADR-0011
   const [panelVisible, setPanelVisible] = useState({ on: panelShown, tab: panelTab })
@@ -1654,6 +1693,7 @@ export default function App(): JSX.Element {
             onNewWorktreeSession={newWorktreeSessionIn}
             onRestoreSession={setRestoreWs}
             onSessionDefaults={(wsPath) => useStore.getState().setSessionDefaultsOf({ wsPath })}
+            onProjectSettings={(wsPath) => void openProjectSettings(wsPath)}
             onWorkspaceConnectors={setConnectorsWs}
           />
           {updateOffer && (
@@ -1775,7 +1815,7 @@ export default function App(): JSX.Element {
                           {activeTab?.title ?? activeConnectorSetup.connectorName}
                         </span>
                         <span className="acct-note">
-                          Guided setup · credentials go straight to Keychain
+                          Guided setup · Koloft locks the credential
                         </span>
                       </>
                     )}
@@ -1862,6 +1902,7 @@ export default function App(): JSX.Element {
                           key={instructionAsk.id}
                           ask={instructionAsk}
                           shown={t.id === shown.id}
+                          answered={(agreed) => startAgainWithTheAnswer(instructionAsk, agreed)}
                         />
                       )}
                     </div>
@@ -2004,7 +2045,7 @@ export default function App(): JSX.Element {
                 onCdpDone={dropCdpOp}
                 onCdpCreate={createCdpTab}
               />
-              {switching && !staged && activeTab && (
+              {switching && workbenchReadGen !== switchGen && !staged && activeTab && (
                 <ResumingMask
                   title={activeSessionTitle ?? activeTab.title}
                   label="Loading session…"
@@ -2068,6 +2109,7 @@ export default function App(): JSX.Element {
             <CommandPalette
               actions={paletteActions()}
               onClose={closePalette}
+              onKeysHaveNoPlace={focusTheSessionOnScreen}
               onRouted={paletteRouted}
               onOpenHit={openSearchHit}
               choices={{ local: paletteChoice('local'), ssh: paletteChoice('ssh') }}
@@ -2119,6 +2161,12 @@ export default function App(): JSX.Element {
               wsPath={defaultsOf.wsPath}
               backend={defaultsOf.backend}
               onClose={() => useStore.getState().setSessionDefaultsOf(null)}
+            />
+          )}
+          {projectSettingsAsks.length > 0 && (
+            <WorkspaceProjectSettingsDialog
+              asks={projectSettingsAsks}
+              onDone={() => setProjectSettingsAsks([])}
             />
           )}
           {connectorsWs && (

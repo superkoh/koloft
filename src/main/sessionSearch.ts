@@ -23,17 +23,20 @@ export class SessionSearch {
     let live = true
     let queued: SessionSearchHit[] = []
     let timer: ReturnType<typeof setTimeout> | undefined
+    let onlyMachinesLeft = false
     const flush = (done: boolean): void => {
       clearTimeout(timer)
       timer = undefined
       if (!live) return
-      this.deps.send({ searchId, hits: queued, done })
+      this.deps.send({ searchId, hits: queued, onlyMachinesLeft, done })
       queued = []
     }
+    const flushSoon = (): void => {
+      if (live) timer ??= setTimeout(() => flush(false), HITS_BATCH_MS)
+    }
     const found = (hit: SessionSearchHit): void => {
-      if (!live) return
       queued.push(hit)
-      timer ??= setTimeout(() => flush(false), HITS_BATCH_MS)
+      flushSoon()
     }
 
     const unread = new Map<string, SearchCandidate>()
@@ -73,6 +76,12 @@ export class SessionSearch {
       clearTimeout(timer)
       stop.abort()
     }
-    void Promise.allSettled([...snippets.map((s) => s.streamed), said]).then(() => flush(true))
+    const machinesAnswered = Promise.allSettled(snippets.map((s) => s.machinesAnswered))
+    void Promise.allSettled([...snippets.map((s) => s.streamed), said]).then(async () => {
+      onlyMachinesLeft = true
+      flushSoon()
+      await machinesAnswered
+      flush(true)
+    })
   }
 }

@@ -5,6 +5,7 @@ import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { installAgentFor, seedSettings, type E2EEnv } from './helpers/env'
 import {
   centerTerm,
+  layoutOnDisk,
   newSessionInWith,
   runIn,
   sendShortcut,
@@ -81,12 +82,26 @@ test.describe('one agent whose saved session data is broken does not take the ot
   for (const broken of AGENTS) {
     const store = broken.store
     if (!store) continue
-    test(`with ${store.file} unreadable, Settings ▸ Sessions says ${broken.name}'s session data could not be loaded, the file is left as it was through quit, and Claude and the third agent still start sessions that bind`, async ({
+    test(`with ${store.file} unreadable, Settings ▸ Sessions says ${broken.name}'s session data could not be loaded, the file is left as it was through quit, its sessions keep their Keep running mark and Workbench layout, and Claude and the third agent still start sessions that bind`, async ({
       env
     }) => {
       installAllThree(env)
       const file = path.join(env.userData, store.file)
       fs.writeFileSync(file, NOT_JSON)
+      const ofTheBrokenAgent = `${broken.id}:local:00000000-0000-4000-8000-000000000001`
+      const claudeNoLongerKeeps = '00000000-0000-4000-8000-000000000002'
+      const workbench = {
+        open: false,
+        tabs: [{ kind: 'web', title: 'app', url: 'http://localhost:5173/' }]
+      }
+      fs.writeFileSync(
+        path.join(env.userData, 'layout.json'),
+        JSON.stringify({
+          ...layoutOnDisk(env),
+          resident: [ofTheBrokenAgent, claudeNoLongerKeeps],
+          panels: { [ofTheBrokenAgent]: workbench, [claudeNoLongerKeeps]: workbench }
+        })
+      )
       const app = await launchApp(env)
       try {
         const page = await app.firstWindow()
@@ -107,6 +122,10 @@ test.describe('one agent whose saved session data is broken does not take the ot
         await quitAndClose(app)
       }
       expect(fs.readFileSync(file, 'utf8')).toBe(NOT_JSON)
+      const saved = layoutOnDisk(env)
+      expect(saved.panels).not.toHaveProperty(claudeNoLongerKeeps)
+      expect(saved.resident).toEqual([ofTheBrokenAgent])
+      expect(saved.panels?.[ofTheBrokenAgent]).toEqual(workbench)
     })
 
     test(`with ${store.file} unreadable, a ${broken.name} tab that was awake when Koloft quit is named in a toast as Koloft opens, and the bell goes to one that fell asleep asking; both say ${broken.name}'s session data could not be loaded and point at Settings ▸ Sessions`, async ({

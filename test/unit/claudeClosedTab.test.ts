@@ -14,7 +14,9 @@ vi.mock('electron', async () => {
 
 const SID = '5d0e8f0c-0a51-4d1f-9a43-3a3c3f1f9b6e'
 const TAB = 'pty-closed-1'
-const OLD_CLAUDE_LEAVES_AFTER_MS = 300
+// CC§11
+const A_SLOW_HOOK_ON_A_BUSY_MAC_KEEPS_THE_OLD_CLAUDE_MS = 3000
+const SLOW_LEAVE_CASE_MS = 20_000
 
 let home: string
 let ClaudeBackend: typeof import('../../src/agents/claude/main/backend').ClaudeBackend
@@ -78,13 +80,18 @@ async function timed<T>(work: Promise<T>): Promise<{ value: T; ms: number }> {
 
 // CC§11
 describe('a Claude session whose tab Koloft has just closed', () => {
-  it('is not running elsewhere once its old claude leaves a moment after the close, so a report sent right then resumes it', async () => {
-    const old = oldClaudeHolding(SID)
-    const backend = backendWithTab()
-    backend.stop(TAB)
-    setTimeout(() => old.kill('SIGKILL'), OLD_CLAUDE_LEAVES_AFTER_MS)
-    expect(await backend.runningElsewhere(SID)).toBe(false)
-  })
+  it(
+    'is not running elsewhere, told only once its old claude has left, even one a slow SessionEnd hook and a busy Mac hold for seconds, so a click or a report sent right then resumes it',
+    { timeout: SLOW_LEAVE_CASE_MS },
+    async () => {
+      const old = oldClaudeHolding(SID)
+      const backend = backendWithTab()
+      backend.stop(TAB)
+      setTimeout(() => old.kill('SIGKILL'), A_SLOW_HOOK_ON_A_BUSY_MAC_KEEPS_THE_OLD_CLAUDE_MS)
+      const elsewhere = await backend.runningElsewhere(SID)
+      expect({ elsewhere, oldHasLeft: old.killed }).toEqual({ elsewhere: false, oldHasLeft: true })
+    }
+  )
 
   it('a session Koloft never closed is running elsewhere at once, with no wait', async () => {
     oldClaudeHolding(SID)

@@ -84,6 +84,7 @@ export interface WorkspaceManagerDeps {
   sessionsRunningOnTheMachine?(wsPath: string): string[]
   endOnTheMachine?(host: string, sessionKey: string): void
   hiddenRow?(id: string): boolean
+  answeredAboutItsSettings?(wsPath: string): boolean
   parentOf?(rowId: string): string | undefined
   conductorsRoot?: string
   scratchRoots?: readonly string[]
@@ -91,8 +92,8 @@ export interface WorkspaceManagerDeps {
 }
 
 // PLATFORM§1
-function gitWorktreeEntries(root: string): Promise<WorktreeEntry[]> {
-  return new Promise((resolve) => {
+async function gitWorktreeEntries(root: string): Promise<WorktreeEntry[]> {
+  const entries = await new Promise<WorktreeEntry[]>((resolve) => {
     execFile(
       'git',
       ['-C', root, 'worktree', 'list', '--porcelain'],
@@ -100,6 +101,7 @@ function gitWorktreeEntries(root: string): Promise<WorktreeEntry[]> {
       (err, stdout) => resolve(err ? [] : parseWorktreeEntries(stdout))
     )
   })
+  return Promise.all(entries.map(async (e) => ({ ...e, gone: !(await dirExists(e.dir)) })))
 }
 
 const NO_LINKED_WORKTREES_STAMP = 0
@@ -276,7 +278,7 @@ export class WorkspaceManager {
   async worktrees(wsPath: string): Promise<WorktreeInfo[]> {
     const root = this.scope(wsPath).scanPath
     return (await this.worktreeEntries(wsPath))
-      .filter((e) => e.dir !== root)
+      .filter((e) => e.dir !== root && !e.gone)
       .map((e) => ({ name: path.basename(e.dir), dir: e.dir, branch: e.branch }))
   }
 
@@ -674,7 +676,11 @@ export class WorkspaceManager {
   }
 
   private dropWhatNoAgentKeeps(): void {
-    const kept = this.deps.agents.members()
+    const remembered = [...Object.keys(this.layout.panels), ...this.residentIds()]
+    const kept = new Set([
+      ...this.deps.agents.members(),
+      ...remembered.filter((id) => this.deps.agents.agentDidNotLoad(id))
+    ])
     const gc = gcSessions(this.layout.panels, kept)
     const resident = this.residentIds().filter((id) => kept.has(id))
     if (gc.changed || this.membersPruned || resident.length !== this.residentIds().length) {
@@ -706,7 +712,8 @@ export class WorkspaceManager {
         freshness: this.deps.freshness?.(e.workspace.path),
         plugins: this.deps.pluginData?.(e.workspace.path),
         gitAccount: this.deps.gitAccount?.(e.workspace.path),
-        ...(this.deps.gitPickable?.(e.workspace.path) && { gitPickable: true })
+        ...(this.deps.gitPickable?.(e.workspace.path) && { gitPickable: true }),
+        answeredAboutItsSettings: this.deps.answeredAboutItsSettings?.(e.workspace.path)
       },
       rows: e.rows.map((r) => {
         const where = whereNow(r)

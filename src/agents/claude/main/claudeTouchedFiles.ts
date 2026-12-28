@@ -14,6 +14,10 @@ export function toolFilePath(input: unknown): string | null {
   return typeof p === 'string' && p.length ? p : null
 }
 
+export const asInAToolName = (text = ''): string => text.replace(/[^a-zA-Z0-9-]+/g, '_')
+
+export const mcpServerOf = (tool: string): string | undefined => /^mcp__(.+?)__/.exec(tool)?.[1]
+
 export const withoutMcpServer = (tool: string): string => tool.replace(/^mcp__.+?__/, '')
 
 function countLines(s: unknown): number {

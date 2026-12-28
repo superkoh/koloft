@@ -1,7 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UsageCache, type AgentWithUsage } from '../../src/main/usageCache'
 import type { ScannedFile, UsageFile } from '../../src/core/agent/usage'
 import { scanClaudeCalls } from '../../src/agents/claude/main/usageWorkerScan'
@@ -52,7 +52,10 @@ function agentsPlacingByThisTest(): AgentWithUsage[] {
   return [
     {
       id: 'claude',
-      usage: claudeUsage(() => ({ transcriptFiles: () => [], sessionPlaces: () => places }))
+      usage: claudeUsage(
+        () => ({ transcriptFiles: () => [], sessionPlaces: () => places }),
+        path.join(dir, 'projects')
+      )
     },
     { id: 'codex', usage: storedSessionsUsage(stored, async () => []) },
     { id: 'agy', usage: storedSessionsUsage(stored, async () => []) }
@@ -73,6 +76,26 @@ function cache(): UsageCache {
 function finish(run: Run, recordsByFile: Record<string, UsageRecord[]>): void {
   for (const [file, records] of Object.entries(recordsByFile)) run.scanned({ file, records })
   run.ended()
+}
+
+const BIG_HISTORY = { files: 400, callsInEach: 500 }
+
+function bigTranscript(nth: number): ReturnType<typeof scanClaudeCalls> {
+  return scanClaudeCalls(
+    Array.from({ length: BIG_HISTORY.callsInEach }, (_, i) =>
+      JSON.stringify({
+        type: 'assistant',
+        sessionId: `s${nth}`,
+        requestId: 'req',
+        timestamp: '2026-10-24T09:00:00.000Z',
+        message: {
+          id: i ? `msg_${nth}_${i}` : 'msg_copied_into_every_transcript',
+          model: 'claude-sonnet-5-5',
+          usage: { input_tokens: 1, output_tokens: 1 }
+        }
+      })
+    ).join('\n')
+  )
 }
 
 const A = '/p/ws/a.jsonl'
@@ -191,8 +214,64 @@ describe('UsageCache', () => {
     expect(runs).toHaveLength(1)
     expect(during).toMatchObject({ reading: true, rows: [{ sessionId: 'a' }] })
     finish(runs[0], { [B]: [] })
-    expect(changes).toBe(1)
+    await vi.waitFor(() => expect(changes).toBe(1))
     expect((await usage.read()).reading).toBe(false)
+  })
+
+  it('counts a very big history while other work gets its turns, and gives every read asked for meanwhile a whole answer, each call once, the last told being the finished one', async () => {
+    const agents = agentsPlacingByThisTest()
+    const told: { by: string; reading: boolean; calls: number }[] = []
+    const callsIn = (read: UsageRead): number => read.rows.reduce((sum, r) => sum + r.outTok, 0)
+    const tell = (by: string) => (read: UsageRead) =>
+      void told.push({ by, reading: read.reading, calls: callsIn(read) })
+    const files = Array.from({ length: BIG_HISTORY.files }, (_, i) => `/p/ws/big-${i}.jsonl`)
+    const usage = new UsageCache({
+      cacheFile: () => path.join(dir, 'usage-cache.json'),
+      listFiles: async () => files.map((file) => ({ file, backend: 'claude', workspace: '' })),
+      stat: async () => ({ mtimeMs: 1, size: 1 }),
+      scan: (files, scanned, ended) => void runs.push({ files, scanned, ended }),
+      agents: () => agents,
+      changed: tell('pushed')
+    })
+    const post = (from: number, to: number): void => {
+      for (let i = from; i < to; i++)
+        runs[0].scanned({
+          file: files[i],
+          records: [],
+          claudeCalls: bigTranscript(i),
+          bornAt: new Date(Date.UTC(2026, 9, 24) + i * 1000).toISOString()
+        })
+    }
+    const half = files.length / 2
+    const callsOnceIn = (transcripts: number): number =>
+      1 + transcripts * (BIG_HISTORY.callsInEach - 1)
+    await usage.read()
+    post(0, half)
+
+    let turnsOfOtherWork = 0
+    let counting = true
+    const otherWork = (): void => {
+      if (!counting) return
+      turnsOfOtherWork++
+      setImmediate(otherWork)
+    }
+    const early = [usage.read().then(tell('early')), usage.read().then(tell('early'))]
+    setImmediate(otherWork)
+    await Promise.all(early)
+    counting = false
+    post(half, files.length)
+    const late = usage.read().then(tell('late'))
+    runs[0].ended()
+    await late
+    await vi.waitFor(() => expect(told).toHaveLength(4))
+
+    expect(told).toEqual([
+      { by: 'early', reading: true, calls: callsOnceIn(half) },
+      { by: 'early', reading: true, calls: callsOnceIn(half) },
+      { by: 'late', reading: false, calls: callsOnceIn(files.length) },
+      { by: 'pushed', reading: false, calls: callsOnceIn(files.length) }
+    ])
+    expect(turnsOfOtherWork).toBeGreaterThan(2)
   })
 
   it('tells the page a read ended, with what it found, even when no file needed reading', async () => {

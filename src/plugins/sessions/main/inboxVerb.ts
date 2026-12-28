@@ -5,7 +5,8 @@ import {
   InboxError,
   isState,
   type InboxAction,
-  type InboxCardInput
+  type InboxCardInput,
+  type InboxLink
 } from '@shared/inbox'
 import { parseRemoteKey } from '@shared/remoteKey'
 import { scopeName } from '@shared/scope'
@@ -105,6 +106,13 @@ function withDefaultWorkspace(
   })
 }
 
+function linksNamingNoMachine(rawLinks: unknown): InboxLink[] | undefined {
+  if (!Array.isArray(rawLinks)) return undefined
+  return rawLinks.map((l) =>
+    l?.to && typeof l.to === 'object' ? { ...l, to: { ...l.to, machine: undefined } } : l
+  )
+}
+
 function warned(text: string, warnings: string[]): AgentReply {
   return answered(warnings.length ? `${text}\nNote: ${warnings.join('; ')}.` : text)
 }
@@ -148,11 +156,13 @@ export function inboxVerb(d: InboxVerbDeps): AgentVerb {
           ...customWhere
         }
         const actions = withDefaultWorkspace(raw.actions, wsPath)
+        const links = linksNamingNoMachine(raw.links)
         const input: InboxCardInput = {
           ...(raw as unknown as InboxCardInput),
           key: encodeWorkspaceKey(wsPath, key),
           where,
-          ...(actions ? { actions } : {})
+          ...(actions ? { actions } : {}),
+          ...(links ? { links } : {})
         }
         const out = handle.post(input)
         if (out.status === 'settled')

@@ -326,8 +326,8 @@ test.describe('Workbench · GitHub button (github.com is pinned to loopback, so 
     const { app, page } = await startWithGithub(env)
     try {
       await expect(ghButton(page).locator('.ci')).toHaveClass(/\bpass\b/, { timeout: 30_000 })
-      expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).toContain(
-        'GH_TOKEN=gho_e2e_bob GH_ENTERPRISE_TOKEN= GH_HOST=github.com'
+      expect(fs.readFileSync(fakeGhEnvFile(env), 'utf8')).toMatch(
+        /^GH_TOKEN=gho_e2e_bob GH_ENTERPRISE_TOKEN=\S+ GH_HOST=github\.com args=pr checks /m
       )
     } finally {
       await app.close().catch(() => {})

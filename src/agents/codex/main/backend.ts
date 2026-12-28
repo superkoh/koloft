@@ -23,6 +23,8 @@ export function codexBackend(
     {
       accountUsable: () => hasUsableAccount(listAccounts(), 'codex'),
       trustsFolder: (dir) => sessions.trustsFolder(dir),
+      projectSettingsIn: (workspace) => sessions.projectSettingsIn(workspace),
+      toldBesidesTheWorkspace: (tabId) => sessions.toldBesidesTheWorkspace(tabId),
       turns: async (key, n) => sessions.turnsOf(key, n) ?? sessions.readTurns(key, n),
       peerNames: () => async () => null,
       runningElsewhere: () => false,
@@ -30,15 +32,18 @@ export function codexBackend(
       handOverLaunch: (handOver, task) => ({ role: handOver, firstPrompt: task }),
       // CODEX§6
       worktreeExitWatch: () => undefined,
-      showsAPanel: codexShowsAPanelOnItsScreen(screenLines),
+      showsAPanel: codexShowsAPanelOnItsScreen(screenLines, (tabId, lines) =>
+        sessions.showsABoxNobodyWaitsFor(tabId, lines)
+      ),
       takeBack: (tab) => sessions.takeBack(tab),
       queueDrained: (tabId) => sessions.queueDrained(tabId),
       stopBackground: (tabId, itemId) => sessions.stopBackground(tabId, itemId),
       ...storedAgentAsks({
         openAsk: (tabId) => sessions.openAsk(tabId),
         keys: CODEX_ANSWER_KEYS,
-        answerInPlace: async () => false,
-        closeQuestionsInPlace: async () => false,
+        // CODEX§49
+        answerInPlace: (tabId, reply) => sessions.answerById(tabId, reply),
+        closeQuestionsInPlace: (tabId) => sessions.closeQuestionsById(tabId),
         // CODEX§20
         askWentUnanswered: (tabId) => sessions.questionWentUnanswered(tabId),
         watchAsks: (mayHaveChanged) => sessions.watchAsks(mayHaveChanged),

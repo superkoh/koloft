@@ -67,7 +67,7 @@ export function sublineSpoken(label: string, countdown: boolean, s: Subline, now
         ? `${label} walled, back ${spokenStamp(countdown, s.epoch, now)}`
         : `${label} rate limited, back ${spokenStamp(countdown, s.epoch, now)}`
     case 'due':
-      return `${label} rate limited, reset due`
+      return `${label} reset due`
     case 'walled':
       return `${label} walled, no reset time`
     case 'spent':

@@ -69,6 +69,34 @@ describe('buildResetPatch (FR-12)', () => {
   })
 })
 
+describe('the Inbox settings as Koloft reads them from disk', () => {
+  const AT_FIRST = { matters: '', cards: 50, dismissedComeBack: 'after-7-days' }
+  const loaded = (inbox: unknown): Settings['inbox'] =>
+    sanitizeLoadedSettings({ inbox } as never).inbox
+
+  it('settings from before the Inbox had any start with no words, 50 cards and 7 days, and a reset leaves what was chosen since', () => {
+    expect(sanitizeLoadedSettings({ fontSize: 13 }).inbox).toEqual(AT_FIRST)
+    expect(buildResetPatch()).not.toHaveProperty('inbox')
+  })
+
+  it('what the owner chose is kept, and junk beside it reads as the first value of that setting alone', () => {
+    const chosen = { matters: 'Customers first', cards: 12, dismissedComeBack: 'never' }
+    expect(loaded(chosen)).toEqual(chosen)
+    expect(loaded({ ...chosen, matters: ['x'] })).toEqual({ ...chosen, matters: '' })
+    expect(loaded({ ...chosen, cards: 'many' })).toEqual({ ...chosen, cards: 50 })
+    expect(loaded({ ...chosen, dismissedComeBack: 3 })).toEqual({
+      ...chosen,
+      dismissedComeBack: 'after-7-days'
+    })
+    for (const junk of [null, 'x', 7]) expect(loaded(junk)).toEqual(AT_FIRST)
+  })
+
+  it('at most 200 cards and 2,000 characters of words', () => {
+    const { matters, cards } = loaded({ matters: 'x'.repeat(2_001), cards: 201 })
+    expect([matters.length, cards]).toEqual([2_000, 200])
+  })
+})
+
 describe('sanitizeSettingsPatch (FR-13)', () => {
   it('strips accounts but lets skipPermissions through (a legal toggle payload)', () => {
     const patch = {
@@ -84,6 +112,15 @@ describe('sanitizeSettingsPatch (FR-13)', () => {
 
   it('strips the session defaults, which only the main process writes, since only it knows which repository a folder is', () => {
     const patch = { sessionDefaults: { '/x': { picks: {} } }, fontSize: 20 } as never
+    expect(sanitizeSettingsPatch(patch)).toEqual({ fontSize: 20 })
+  })
+
+  // ADR-0069
+  it('strips the owner’s answers about projects’ own settings, which only the main process writes', () => {
+    const patch = {
+      projectSettingsAnswers: { '/x': { codex: { h: true } } },
+      fontSize: 20
+    } as never
     expect(sanitizeSettingsPatch(patch)).toEqual({ fontSize: 20 })
   })
 
@@ -310,26 +347,13 @@ describe('sanitizeLoadedSettings and the session defaults of each repository', (
 })
 
 describe('sanitizeLoadedSettings and Koloft’s own default model of each agent (Settings ▸ Sessions ▸ Default model)', () => {
-  it('fills Claude with Opus and High thinking for an owner upgrading from a Koloft that had no such setting, and leaves Codex and Antigravity unset', () => {
-    expect(sanitizeLoadedSettings({ fontSize: 13 }).koloftPicks).toEqual({
-      claude: { model: 'opus', effort: 'high' }
-    })
-  })
-
-  it('fills nothing for a brand-new owner, whose settings file is missing or empty', () => {
-    expect(sanitizeLoadedSettings({}).koloftPicks).toEqual({})
+  it('fills nothing in for any agent, whether the owner is brand-new, updates from a Koloft that had no such setting, or cleared it', () => {
     expect(sanitizeLoadedSettings(undefined).koloftPicks).toEqual({})
-    expect(DEFAULT_SETTINGS.koloftPicks).toEqual({})
+    expect(sanitizeLoadedSettings({ fontSize: 13 }).koloftPicks).toEqual({})
+    expect(sanitizeLoadedSettings({ fontSize: 13, koloftPicks: {} }).koloftPicks).toEqual({})
   })
 
-  it('never fills it again once the owner cleared it: the key saved with no pick loads as no pick', () => {
-    const cleared = { fontSize: 13, koloftPicks: {} }
-    expect(sanitizeLoadedSettings(cleared).koloftPicks).toEqual({})
-    const written = JSON.parse(JSON.stringify(sanitizeLoadedSettings(cleared)))
-    expect(sanitizeLoadedSettings(written).koloftPicks).toEqual({})
-  })
-
-  it('keeps each agent’s saved pick, an agent switched off included, and drops a pick no command line takes or that names no agent', () => {
+  it('keeps each agent’s saved pick, the Opus and High an earlier Koloft filled in for Claude and an agent switched off included, and drops a pick no command line takes or that names no agent', () => {
     expect(
       sanitizeLoadedSettings({
         sessionMethods: {
@@ -337,13 +361,13 @@ describe('sanitizeLoadedSettings and Koloft’s own default model of each agent 
           enabled: { claude: true, codex: false, agy: true }
         },
         koloftPicks: {
-          claude: { model: 'sonnet' },
-          codex: { model: 'gpt-6.1-sol', effort: 'low' },
+          claude: { model: 'opus', effort: 'high' },
+          codex: { model: 'gpt-6.1-sol' },
           agy: { model: 'has space', effort: 'ultra' },
           nobody: { model: 'opus' }
         }
       }).koloftPicks
-    ).toEqual({ claude: { model: 'sonnet' }, codex: { model: 'gpt-6.1-sol', effort: 'low' } })
+    ).toEqual({ claude: { model: 'opus', effort: 'high' }, codex: { model: 'gpt-6.1-sol' } })
   })
 
   it('is written by the window, where the owner picks it', () => {
@@ -354,6 +378,19 @@ describe('sanitizeLoadedSettings and Koloft’s own default model of each agent 
   it('About ▸ Reset leaves it alone', () => {
     expect(buildResetPatch()).not.toHaveProperty('koloftPicks')
   })
+})
+
+// ADR-0069
+it('sanitizeLoadedSettings keeps the owner’s answers about projects’ own settings, and reads nothing but a plain yes or no in the file as one', () => {
+  const load = (projectSettingsAnswers: unknown): unknown =>
+    sanitizeLoadedSettings({ projectSettingsAnswers } as never).projectSettingsAnswers
+  const answers = { '/x': { codex: { a: true, b: false } } }
+  expect(load(answers)).toEqual(answers)
+  expect(load({ '/x': { codex: { a: 'yes', b: 1, c: false } } })).toEqual({
+    '/x': { codex: { c: false } }
+  })
+  for (const damaged of [undefined, 'yes', [true], { '/x': true }])
+    expect(JSON.stringify(load(damaged))).not.toContain('true')
 })
 
 describe('sanitizeLoadedSettings and where new projects go', () => {
@@ -819,8 +856,7 @@ describe('a settings file an older Koloft wrote', () => {
         !(k in older) &&
         k !== 'skipPermissionsAgreed' &&
         k !== 'onboardingSeen' &&
-        k !== 'hintsSeen' &&
-        k !== 'koloftPicks'
+        k !== 'hintsSeen'
       )
         expect(loaded[k], k).toEqual(v)
   })

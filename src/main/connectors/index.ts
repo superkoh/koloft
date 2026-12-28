@@ -13,14 +13,13 @@ export {
   ConnectorAccountChecks,
   type ConnectorAccountChecksDeps
 } from './connectorAccountChecks'
-export {
-  ConnectorCommandRouter,
-  type ConfirmExternalWrite,
-  type ConnectorCommandRouterDeps,
-  type ExternalWriteDecision,
-  type ExternalWriteOutcome,
-  type ExternalWriteRequest
-} from './connectorCommandRouter'
+export { ConnectorCommandRouter, type ConnectorCommandRouterDeps } from './connectorCommandRouter'
+export type {
+  ConfirmExternalWrite,
+  ExternalWriteDecision,
+  ExternalWriteOutcome,
+  ExternalWriteRequest
+} from '@core/connector'
 export {
   CONNECTORS_INBOX_SOURCE,
   ConnectorInboxBridge,
@@ -30,7 +29,6 @@ export {
   type ConnectorInboxHandle,
   type ConnectorInboxService
 } from './connectorInbox'
-export { FEED_FIRST_LOOK_AFTER_MS, FEED_TICK_MS, FeedRunner, feedJudge } from './feeds'
 export { WRITE_ASK_CALLER_CHECK_MS, WriteAsks, type WriteAsksDeps } from './writeAsks'
 export {
   LONGEST_OAUTH_CALLBACK_WAIT_MS,

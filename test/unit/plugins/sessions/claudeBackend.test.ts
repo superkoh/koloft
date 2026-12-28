@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, onTestFinished, vi } from 'vitest'
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
@@ -18,6 +18,7 @@ import {
   rebuildWorktree,
   type ClaudeBackendDeps
 } from '../../../../src/agents/claude/main/backend'
+import { OLD_CLAUDE_GOES_WITHIN_MS } from '../../../../src/agents/claude/main/claudeSessionRegistry'
 import { GIT_CALL_TIMEOUT_MS, localHost } from '../../../../src/main/host/localHost'
 import { GithubRepos } from '../../../../src/main/githubRepos'
 import {
@@ -36,6 +37,8 @@ import {
 } from '../../helpers/halfMadeWorktree'
 import type { SshHost } from '../../../../src/main/host/sshHost'
 import { mirrorHookDir } from '../../../../src/main/remote/paths'
+import { WantsSignIn } from '../../../../src/main/remote/ssh'
+import { WANTS_A_SIGN_IN } from '../../helpers/anotherMachine'
 import { saidFile, seedOwnerWords } from '../../../../src/main/hookFiles'
 import {
   FROM_SESSION_FIELD,
@@ -48,11 +51,13 @@ import { lifecycle } from '../../helpers/sessionBackendStub'
 import { A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS } from '../../../../src/core/agent/leavesTheMachine'
 import { markAttached } from '../../../../src/main/tabIds'
 import { mirrorProjectsRoot } from '../../../../src/agents/claude/main/claudeMirror'
-import { human, said, text } from '../../helpers/sessionTracker'
+import { appendLive, human, said, text } from '../../helpers/sessionTracker'
 import { SessionTracker } from '../../../../src/agents/claude/main/sessionTracker'
 import { SessionRuntime } from '../../../../src/core/agent/sessionRuntime'
 import { tmuxSessionName } from '../../../../src/main/remote/launch'
+import type { SessionEvent } from '../../../../src/shared/sessionEvent'
 import type { RemoteTab } from '../../../../src/main/host/host'
+import { askWiring } from '../../../../src/main/askWiring'
 import {
   claudeBackendIn,
   MACHINE,
@@ -73,6 +78,7 @@ function fakeTracker(): ClaudeBackendDeps['tracker'] {
   return {
     track: (tabId: string) => void tracked.set(tabId, { sessionId: '' }),
     noteWhenItStopped: () => {},
+    noteWhenItWasAsked: () => {},
     infoOf: (tabId: string) => tracked.get(tabId),
     bindSession: (tabId: string, _transcript: string, sessionId: string) => {
       const t = tracked.get(tabId)
@@ -84,6 +90,7 @@ function fakeTracker(): ClaudeBackendDeps['tracker'] {
 }
 
 const NOTES_LONG_SETTLED_BEFORE_THE_WATCH_MS = 1500
+const A_LOOK_AT_THE_SCREEN_IS_OVER_MS = 2500
 const tabId = 'pty-x-1'
 const sessionId = '3c4ac765-c402-4d6d-88ac-dca81e2a35f1'
 
@@ -98,6 +105,7 @@ function backendWithDirs(
   writeTurn(): void
   writePrompt(): void
   writeLine(report: object): void
+  statusLogBytes(): number
   writeShimRegistration(): void
   watch(): void
 } {
@@ -113,6 +121,7 @@ function backendWithDirs(
     tracker: { ...fakeTracker(), list: () => otherTabs },
     store: () => null,
     events: (id: string, event: unknown) => events.push([id, event]),
+    screenLines: async () => [],
     ...more
   } as unknown as ClaudeBackendDeps)
   const statusLog = path.join(hookRegDir, `${tabId}.status.jsonl`)
@@ -139,6 +148,7 @@ function backendWithDirs(
     },
     writePrompt: () => logLine({ event: 'prompt' }),
     writeLine: logLine,
+    statusLogBytes: () => fs.statSync(statusLog).size,
     writeShimRegistration: () =>
       fs.writeFileSync(
         path.join(shimRegDir, `${sessionId}.json`),
@@ -159,7 +169,11 @@ const MACHINE_TABS = {
 
 const NO_CLAUDE_LISTED_THERE = ''
 
-function machineBackend(attachedToARunningClaude: string[] = []): {
+function machineBackend(
+  attachedToARunningClaude: string[] = [],
+  hooksPulledFromNowOn: () => Promise<boolean> = async () => true
+): {
+  backend: ClaudeBackend
   boundTo: Map<string, string>
   binds: [string, string][]
   events: unknown[]
@@ -204,11 +218,14 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
       remoteOf: (id: string) => tabs[id],
       setRemoteTmuxName: () => {},
       noteWhenItStopped: () => {},
+      noteWhenItWasAsked: () => {},
       setSessionCrons: heard('setSessionCrons'),
       noteShellWrites: heard('noteShellWrites'),
       rememberTasksItsLastTurnLeft: heard('rememberTasksItsLastTurnLeft'),
       theNextStopEndsATurnReadAsHistory: () => {},
       theTurnOpenAtTheCatchUpGoesOn: () => {},
+      itsStartIsFromBeforeThisRun: () => {},
+      asksInTheBrowser: () => {},
       list: () => Object.keys(tabs).map((tabId) => ({ tabId, alive: true }))
     },
     hosts: { machine: () => ({ tmux: { rename: async () => false } }) },
@@ -216,8 +233,10 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
     machines: {
       newInTheMirrorSince: () => 0,
       sizeInTheMirrorBeforeThisRun: (file: string) => mirrorBeforeThisRun.get(file) ?? 0,
-      mirrorPulledThisRun: () => true
+      mirrorPulledThisRun: () => true,
+      hooksPulledFromNowOn
     },
+    showsDialogsClosing: () => false,
     sessionRebound: () => {},
     store: () => ({
       onSessionStart: () => {},
@@ -230,7 +249,8 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
       sessionOfTab: (id: string) => ({ sessionId: boundTo.get(id) }),
       whenMessagingSocketOnMachine: async () => '/its.sock'
     },
-    events: (id: string, event: unknown) => events.push([id, event])
+    events: (id: string, event: unknown) => events.push([id, event]),
+    screenLines: async () => []
   } as unknown as ClaudeBackendDeps)
   backend.watchRemoteHookMirrors()
   const mirrorDir = mirrorHookDir(userData, 'devbox')
@@ -240,6 +260,7 @@ function machineBackend(attachedToARunningClaude: string[] = []): {
       lines.map((l) => `${JSON.stringify(l)}\n`).join('')
     )
   return {
+    backend,
     boundTo,
     binds,
     events,
@@ -272,6 +293,61 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
   afterEach(() => {
     for (const id of [...Object.keys(MACHINE_TABS), A_TAB_ATTACHED_LATER]) markAttached(id, false)
   })
+
+  // CC§14
+  it.each([
+    {
+      what: 'the machine logged a second edit of the same file by then: the yes is refused',
+      pulled: true,
+      secondEdit: true,
+      typed: []
+    },
+    {
+      what: 'nothing more was logged there: the yes goes in',
+      pulled: true,
+      secondEdit: false,
+      typed: ['1']
+    },
+    {
+      what: 'the machine’s log could not be brought in: the yes is refused',
+      pulled: false,
+      secondEdit: false,
+      typed: []
+    }
+  ])(
+    'before a yes to an edit goes in, what the machine logged up to then is brought in and read: $what',
+    async ({ pulled, secondEdit, typed }) => {
+      const asksToEdit = (from: string): object => ({
+        tabId: 'pty-a',
+        event: 'ask',
+        sessionId: 'sid-of-pty-a',
+        tmux: 'k-sa',
+        ask: {
+          tool_name: 'Edit',
+          tool_input: { file_path: '/work/a.txt', old_string: from, new_string: 'x' },
+          cwd: '/work'
+        }
+      })
+      const m = machineBackend([], async () => {
+        if (secondEdit) m.appendLog('pty-a.status.jsonl', [asksToEdit('two')])
+        return pulled
+      })
+      m.appendLog('pty-a.status.jsonl', [asksToEdit('one')])
+      await vi.waitFor(() => expect(m.backend.askNow('pty-a')).toBeDefined(), { timeout: 5000 })
+      const keys: string[] = []
+      const outcome = await m.backend.answer('pty-a', m.backend.askNow('pty-a')!.id, 'yes', {
+        status: () => 'approval',
+        awaitsInput: () => false,
+        turnOver: () => false,
+        type: async (sent) => (keys.push(...sent), true),
+        ownerTouchedSince: () => false,
+        answered: () => {},
+        goingIn: () => {}
+      })
+      expect(keys).toEqual(typed)
+      expect('taken' in outcome).toBe(typed.length > 0)
+    }
+  )
 
   // CC§1
   it("does not bind a tab again to the session it already runs when a mirrored status log is read from its start again, as after a restart, yet still follows that session's /clear", async () => {
@@ -335,7 +411,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop'])
   })
 
-  it('still reports the turn and the question that were open when Koloft quit once it attaches to the claude still running there', async () => {
+  it('still reports the turn and the question that were open when Koloft quit once it attaches to the claude still running there, that turn as one begun before Koloft opened, and a turn after it as a new one', async () => {
     const m = machineBackend(['pty-a'])
     m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
       { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
@@ -348,6 +424,12 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     })
     expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'asked'])
     expect(m.events).toContainEqual(['pty-a', { type: 'asked', ask: AN_OPEN_QUESTION }])
+    m.appendLog('pty-gone.status.jsonl', anOpenQuestion('sid-of-pty-a'))
+    await vi.waitFor(
+      () => expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'asked', 'prompt', 'asked']),
+      { timeout: 5000 }
+    )
+    expect(turnsBegunBeforeThisRun(m.events, 'pty-a')).toEqual([true, false])
   })
 
   it('reports once, as just ended, the turn that was open when Koloft quit and ended while it was closed, once it attaches to the claude still running there, and then what that claude does as it comes', async () => {
@@ -404,7 +486,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     expect(stopsOf(m.events, 'pty-a')).toEqual([{ type: 'stop' }])
   })
 
-  it('reports the end of the turn open when Koloft quit and leaves the turn the claude still running there started after it while Koloft was closed running, until its own stop comes', async () => {
+  it('reports the end of the turn open when Koloft quit and leaves the turn the claude still running there started after it while Koloft was closed running, as a new one, until its own stop comes', async () => {
     const m = machineBackend(['pty-a'])
     m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
       { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
@@ -418,6 +500,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
       () => expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop', 'prompt']),
       { timeout: 5000 }
     )
+    expect(turnsBegunBeforeThisRun(m.events, 'pty-a').at(-1)).toBe(false)
     m.appendLog('pty-gone.status.jsonl', [lastRun('stop', 'sid-of-pty-a')])
     await vi.waitFor(
       () => expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop', 'prompt', 'stop']),
@@ -809,6 +892,29 @@ function logOfTheClaudeStillRunningThere(world: World): string {
   return path.join(mirror, 'pty-gone.status.jsonl')
 }
 
+// CC§14
+function boxFor(command: string): string[] {
+  const around = '╌'.repeat(80)
+  const choices = [' Do you want to proceed?', ' ❯ 1. Yes', '   2. No']
+  return ['─'.repeat(80), ' Bash command', around, ` │ ${command}`, around, ...choices]
+}
+
+// CC§14
+it('while a helper’s ask is on the screen of a Claude Code that does not report its box, the end of another helper leaves the tab waiting for approval', async () => {
+  const t = backendWithDirs([], { screenLines: async () => boxFor('make a') })
+  t.writeShimRegistration()
+  t.writeHookStart()
+  t.watch()
+  const ask = { tool_name: 'Bash', tool_input: { command: 'make a' }, agent_id: 'helper-1' }
+  t.writeLine({ event: 'ask', ask })
+  t.writePrompt()
+  await vi.waitFor(() => expect(turnsOf(t.events, tabId)).toContain('prompt'), { timeout: 5000 })
+  await vi.waitFor(
+    () => expect(t.events.at(-1)).toEqual([tabId, { type: 'notify', need: 'approval' }]),
+    { timeout: 5000 }
+  )
+})
+
 function itsLines(...events: string[]): string {
   return events
     .map(
@@ -847,6 +953,7 @@ async function attachThroughItsBackend(
         infoOf: (id: string) => (id === 'pty-a' && bound ? { sessionId: bound } : undefined),
         remoteOf: (id: string) => (id === 'pty-a' ? remote : undefined),
         noteWhenItStopped: () => {},
+        noteWhenItWasAsked: () => {},
         list: () => (remote ? [{ tabId: 'pty-a', alive: true }] : [])
       } as unknown as Partial<ClaudeBackendDeps['tracker']>,
       events: (id: string, event: unknown) => void events.push([id, event])
@@ -872,6 +979,12 @@ function stopsOf(events: unknown[], tab: string): unknown[] {
   return (events as [string, { type: string }][])
     .filter(([id, e]) => id === tab && e.type === 'stop')
     .map(([, e]) => e)
+}
+
+function turnsBegunBeforeThisRun(events: unknown[], tab: string): boolean[] {
+  return (events as [string, SessionEvent][]).flatMap(([id, e]) =>
+    id === tab && e.type === 'prompt' ? [!!e.beganBeforeThisRun] : []
+  )
 }
 
 function turnsOf(events: unknown[], tab: string): string[] {
@@ -998,6 +1111,48 @@ describe('ClaudeBackend: the tabs of a workspace on this Mac', () => {
 
 const PAST_A_STATUS_LOG_POLL_MS = 1500
 
+// ADR-0028 ADR-0062
+describe('ClaudeBackend: a tab the Koloft before an update left running', () => {
+  it('that skips permission checks because the account picked for it does still counts as skipping them once taken back, and one whose account does not still counts as asking', async () => {
+    const cwd = tempFolderGoneAfterTheTest('koloft-taken-back-')
+    const facts = new Map<string, unknown>()
+    const aKoloftWith = (tabs: string[]): { backend: ClaudeBackend; tracker: SessionTracker } => {
+      const tracker = new SessionTracker(new SessionRuntime())
+      onTestFinished(() => tabs.forEach((id) => tracker.untrack(id)))
+      const backend = new ClaudeBackend({
+        pty: {
+          get: () => ({ alive: true, cwd }),
+          list: () => tabs.map((id) => ({ id, kind: 'claude', outlivesKoloft: true })),
+          noteAgentFacts: (id: string, known: unknown) => void facts.set(id, known)
+        },
+        tracker,
+        store: () => null,
+        events: () => {},
+        screenLines: async () => []
+      } as unknown as ClaudeBackendDeps)
+      backend.watchLocalHooks(cwd)
+      return { backend, tracker }
+    }
+    const tabs = ['pty-skips', 'pty-asks']
+    const before = aKoloftWith(tabs)
+    for (const id of tabs) {
+      before.tracker.track(id, cwd)
+      before.tracker.setPickedAccount(id, 'work', 'oauth')
+      before.backend.picked(id, id === 'pty-skips')
+      before.tracker.bindSession(id, '', `sid-of-${id}`, cwd, 'work')
+    }
+    const classes = ({ backend }: typeof before): string[] =>
+      tabs.map((id) => backend.permissionClass(id))
+    expect(classes(before)).toEqual(['bypass', 'prompting'])
+    before.backend.noteFactsForTheNextKoloft()
+
+    const after = aKoloftWith(tabs)
+    for (const id of tabs)
+      await after.backend.takeBack({ tabId: id, facts: facts.get(id), logBytesWhenKoloftLeft: 0 })
+    expect(classes(after)).toEqual(['bypass', 'prompting'])
+  })
+})
+
 describe('ClaudeBackend: a local tab binds once both of its start notes are on disk', () => {
   it("binds the session when claude's SessionStart is read before the shim's registration of the tab", async () => {
     const t = backendWithDirs()
@@ -1054,6 +1209,377 @@ describe('ClaudeBackend: a local tab binds once both of its start notes are on d
     await vi.waitFor(() => expect(t.events).toEqual([[tabId, { type: 'bound', key: sessionId }]]), {
       timeout: 5000
     })
+  })
+})
+
+function aTab(more: Partial<ClaudeBackendDeps> = {}) {
+  const cwd = tempFolderGoneAfterTheTest('koloft-mcp-sign-in-')
+  const transcript = path.join(cwd, `${sessionId}.jsonl`)
+  const runtime = new SessionRuntime()
+  const tracker = new SessionTracker(runtime)
+  onTestFinished(() => tracker.untrack(tabId))
+  const heard: string[] = []
+  const t = backendWithDirs([], {
+    pty: {
+      get: () => ({ alive: true, cwd }),
+      pidOf: () => undefined,
+      clearResumeIntent: () => {}
+    },
+    tracker,
+    sessionRebound: () => {},
+    events: (id: string, event: SessionEvent) => {
+      t.backend.observe(id, event)
+      heard.push(event.type)
+    },
+    ...more
+  } as unknown as Partial<ClaudeBackendDeps>)
+  tracker.on('waits-no-more', ({ tabId: tab }) => t.backend.tabWaitsNoMore(tab))
+  const waitsFor: (string | undefined)[] = []
+  tracker.on('browser-ask', () => waitsFor.push(tracker.infoOf(tabId)?.asksInTheBrowser))
+  return { ...t, cwd, transcript, runtime, tracker, heard, waitsFor }
+}
+
+// CC§2 CC§14
+it.each([
+  { still: 'is on the screen', screenThen: boxFor('make b'), ends: ['waiting', 'approval'] },
+  { still: 'is gone from the screen, answered by a person', screenThen: [], ends: ['waiting'] }
+])(
+  'when the news that Claude’s own turn was stopped comes late, and the box of the helper’s ask that came up behind it $still, a tab that does not report its box ends as $ends',
+  async ({ screenThen, ends }) => {
+    const its = { timeout: 5000 }
+    const asks = (command: string, more: object = {}): object => ({
+      event: 'ask',
+      ask: { tool_name: 'Bash', tool_input: { command }, ...more }
+    })
+    let screen = boxFor('make a')
+    const t = aTab({ screenLines: async () => screen })
+    const call = { type: 'tool_use', id: 'own', name: 'Bash', input: { command: 'make a' } }
+    appendLive(t.transcript, human('build it', 0), said(call, 0))
+    t.tracker.track(tabId, t.cwd)
+    t.tracker.bindSession(tabId, t.transcript, sessionId, t.cwd)
+    await vi.waitFor(() => expect(t.tracker.infoOf(tabId)?.title).toBeTruthy(), its)
+    const statuses: string[] = []
+    t.runtime.on('status', ({ next }) => statuses.push(next))
+    t.watch()
+    t.writePrompt()
+    t.writeLine(asks('make a'))
+    t.writeLine(asks('make b', { agent_id: 'helper-1' }))
+    t.writeLine({ event: 'notify', message: 'Claude needs your permission' })
+    await vi.waitFor(() => expect(statuses.at(-1)).toBe('approval'), its)
+    const names = (command: string): void =>
+      expect(t.backend.askNow(tabId)?.what).toMatchObject({ command })
+    await vi.waitFor(() => names('make a'), its)
+    const saidToWait = (): number => t.heard.filter((e) => e === 'notify').length
+    const before = saidToWait()
+    screen = boxFor('make b')
+    await vi.waitFor(() => expect(saidToWait()).toBeGreaterThan(before), its)
+    names('make b')
+
+    statuses.length = 0
+    screen = screenThen
+    appendLive(t.transcript, human('[Request interrupted by user for tool use]', 0))
+    await vi.waitFor(() => expect(statuses).toEqual(ends), its)
+    await new Promise((r) => setTimeout(r, A_LOOK_AT_THE_SCREEN_IS_OVER_MS))
+    expect(statuses).toEqual(ends)
+  }
+)
+
+// CC§12 CC§14
+describe('the question another session is shown to answer, of a Claude Code that does not report its box', () => {
+  const its = { timeout: 5000 }
+  const COMMAND = 'make a'
+
+  async function aTabThatAsksToRunACommand() {
+    let screen = boxFor(COMMAND)
+    const t = aTab({
+      screenLines: async () => screen,
+      showsDialogsClosing: () => false
+    })
+    t.runtime.on('status', ({ prev }) => {
+      if (prev === 'approval') t.backend.askGone(tabId, false)
+    })
+    const agents = { ownerOfTab: () => t.backend, everyAgent: () => [t.backend] }
+    const { waitingAskOf } = askWiring({ runtime: () => t.runtime, agents: () => agents })
+    const call = { type: 'tool_use', id: 'own', name: 'Bash', input: { command: COMMAND } }
+    appendLive(t.transcript, human('build it', 0), said(call, 0))
+    t.tracker.track(tabId, t.cwd)
+    t.tracker.bindSession(tabId, t.transcript, sessionId, t.cwd)
+    await vi.waitFor(() => expect(t.tracker.infoOf(tabId)?.title).toBeTruthy(), its)
+    t.watch()
+    t.writePrompt()
+    t.writeLine({ event: 'ask', ask: { tool_name: 'Bash', tool_input: { command: COMMAND } } })
+    t.writeLine({ event: 'notify', message: 'Claude needs your permission' })
+    await vi.waitFor(() => expect(t.runtime.statusOf(tabId)).toBe('approval'), its)
+    await vi.waitFor(() => expect(t.backend.askNow(tabId)).toBeDefined(), its)
+    return {
+      ...t,
+      shownToOthers: () => waitingAskOf(tabId),
+      theBoxIsGone: () => void (screen = [])
+    }
+  }
+
+  it('is the command while the session waits on it, and none once the owner stopped it with Esc in the terminal, of which only the transcript tells', async () => {
+    const t = await aTabThatAsksToRunACommand()
+    expect((await t.shownToOthers())?.what).toMatchObject({ command: COMMAND })
+
+    t.theBoxIsGone()
+    appendLive(t.transcript, human('[Request interrupted by user for tool use]', 0))
+    await vi.waitFor(() => expect(t.runtime.statusOf(tabId)).toBe('waiting'), its)
+    expect(await t.shownToOthers()).toBeUndefined()
+  })
+
+  it('is none once a yes was typed into it, though the row still says it waits, as nothing is heard before the command is done', async () => {
+    const t = await aTabThatAsksToRunACommand()
+    const typed: string[] = []
+    const outcome = await t.backend.answer(tabId, (await t.shownToOthers())!.id, 'yes', {
+      status: () => t.runtime.statusOf(tabId),
+      awaitsInput: () => t.runtime.awaitsInput(tabId),
+      turnOver: () => t.runtime.turnOver(tabId),
+      type: async (keys) => {
+        typed.push(...keys)
+        t.theBoxIsGone()
+        return true
+      },
+      ownerTouchedSince: () => false,
+      answered: () => {},
+      goingIn: () => {}
+    })
+    expect(outcome).toEqual({ taken: 'now' })
+    expect(typed).toEqual(['1'])
+    expect(t.runtime.statusOf(tabId)).toBe('approval')
+    expect(await t.shownToOthers()).toBeUndefined()
+  })
+})
+
+// CC§8 CC§14
+describe('ClaudeBackend: a tool whose MCP server asks the person to sign in in the browser', () => {
+  const signInTo = (server: string): string =>
+    `MCP server "${server}" needs you to sign in to use this tool. Sign in now?`
+  const theSignInBox = (server: string): object => ({
+    tool_name: 'AskUserQuestion',
+    tool_input: {
+      questions: [
+        {
+          question: signInTo(server),
+          options: [{ label: 'Not now' }, { label: 'Sign in with browser' }]
+        }
+      ],
+      metadata: { source: 'mcp_step_up_reauth' }
+    }
+  })
+  const NOTES_BOX = theSignInBox('notes')
+  const NOTES = 'mcp__notes__search'
+  const its = { timeout: 5000 }
+
+  const callOf = (name: string, id = name): object => ({
+    type: 'tool_use',
+    id,
+    name,
+    input: name === 'Bash' ? { command: 'ls' } : {}
+  })
+  const resultOf = (id: string, more: object = {}, block: object = {}): object => ({
+    type: 'user',
+    isSidechain: false,
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: id, content: 'text', ...block }]
+    },
+    ...more
+  })
+
+  async function signInPicked(ask: object, calls: object[] = [callOf(NOTES)]) {
+    const t = aTab()
+    const { transcript, runtime, tracker, heard } = t
+    appendLive(transcript, human('look it up in my notes', 0))
+    tracker.track(tabId, t.cwd)
+    tracker.bindSession(tabId, transcript, sessionId, t.cwd)
+    await vi.waitFor(() => expect(tracker.infoOf(tabId)?.title).toBeTruthy(), its)
+    t.watch()
+    t.writeLine({ event: 'prompt' })
+    await vi.waitFor(() => expect(runtime.statusOf(tabId)).toBe('working'), its)
+
+    const statuses: string[] = []
+    runtime.on('status', ({ next }) => statuses.push(next))
+    const toolsDone: string[] = []
+    tracker.on('tool-done', ({ name }) => toolsDone.push(name))
+    runtime.showDialog(tabId, true)
+    t.backend.boxShows(tabId, 'answer: Sign in now? (Not now · Sign in with browser)')
+    t.writeLine({ event: 'ask', ask })
+    await vi.waitFor(() => expect(t.backend.askNow(tabId)).toBeDefined(), its)
+    appendLive(transcript, {
+      type: 'assistant',
+      isSidechain: false,
+      message: {
+        role: 'assistant',
+        content: calls,
+        usage: { input_tokens: 1, output_tokens: 1 }
+      }
+    })
+    await vi.waitFor(() => expect(tracker.infoOf(tabId)?.usage).toBeTruthy(), its)
+    runtime.showDialog(tabId, false)
+    t.backend.boxShows(tabId, null)
+    tracker.dialogAnswered(tabId)
+    expect(statuses).toEqual(['approval', 'working'])
+    return {
+      ...t,
+      statuses,
+      transcriptGets: (...lines: unknown[]) => appendLive(transcript, ...lines),
+      ends: async (id: string) => {
+        const before = toolsDone.length
+        appendLive(transcript, resultOf(id))
+        await vi.waitFor(() => expect(toolsDone.length).toBe(before + 1), its)
+      },
+      claudeSaysItNeedsYou: async () => {
+        t.writeLine({ event: 'notify', message: 'Claude needs your permission' })
+        await vi.waitFor(() => expect(heard).toContain('notify'), its)
+      }
+    }
+  }
+  type SignInPicked = Awaited<ReturnType<typeof signInPicked>>
+
+  it.each([
+    {
+      end: 'the sign-in is done and the tool has its result',
+      happens: (c: SignInPicked) => c.transcriptGets(resultOf(NOTES)),
+      then: []
+    },
+    {
+      end: 'the tool failed, as after "Not now"',
+      happens: (c: SignInPicked) => c.transcriptGets(resultOf(NOTES, {}, { is_error: true })),
+      then: []
+    },
+    {
+      end: 'the person pressed Esc',
+      happens: (c: SignInPicked) =>
+        c.transcriptGets(
+          resultOf(NOTES, { toolCallEnded: 'stopped_during_run' }, { is_error: true }),
+          human('[Request interrupted by user for tool use]', 0)
+        ),
+      then: ['waiting']
+    },
+    {
+      end: 'the turn stopped',
+      happens: (c: SignInPicked) => c.writeLine({ event: 'stop' }),
+      then: ['waiting']
+    },
+    {
+      end: 'a /clear put another session in the tab',
+      happens: (c: SignInPicked) =>
+        c.writeLine({
+          event: 'start',
+          source: 'clear',
+          sessionId: '5b1f2c1e-7d1c-4d0b-9a53-0c8a5f1f7a11'
+        }),
+      then: ['waiting']
+    }
+  ])(
+    'waits for the person to sign in, though its turn is working again, until $end',
+    async ({ happens, then }) => {
+      const c = await signInPicked(NOTES_BOX)
+      expect(c.waitsFor).toEqual([signInTo('notes')])
+      happens(c)
+      await vi.waitFor(() => expect(c.waitsFor).toEqual([signInTo('notes'), undefined]), its)
+      await vi.waitFor(() => expect(c.statuses).toEqual(['approval', 'working', ...then]), its)
+    }
+  )
+
+  it('still waits for the sign-in when Claude also says it needs the person, and when a command or a tool of another MCP server called beside that tool ends first', async () => {
+    const c = await signInPicked(NOTES_BOX, [
+      callOf(NOTES),
+      callOf('Bash'),
+      callOf('mcp__other__list')
+    ])
+    await c.claudeSaysItNeedsYou()
+    await c.ends('Bash')
+    await c.ends('mcp__other__list')
+    expect(c.waitsFor).toEqual([signInTo('notes')])
+  })
+
+  it('still waits for the sign-in when a prompt comes in the middle of the turn, as queued words, a message of another session or the end of a background task do, until the tool that asked has its result', async () => {
+    const c = await signInPicked(NOTES_BOX)
+    c.heard.length = 0
+    c.writeLine({ event: 'prompt' })
+    await vi.waitFor(() => expect(c.heard).toContain('prompt'), its)
+    expect(c.waitsFor).toEqual([signInTo('notes')])
+    await c.ends(NOTES)
+    expect(c.waitsFor).toEqual([signInTo('notes'), undefined])
+  })
+
+  it('still waits for the sign-in when a command beside that tool ends before Claude has written down the call that asked', async () => {
+    const c = await signInPicked(NOTES_BOX, [callOf('Bash')])
+    await c.ends('Bash')
+    expect(c.waitsFor).toEqual([signInTo('notes')])
+    c.transcriptGets(said(callOf(NOTES), 0))
+    await c.ends(NOTES)
+    expect(c.waitsFor).toEqual([signInTo('notes'), undefined])
+  })
+
+  it('waits no longer once the tool that asked has its result, though a tool of another MCP server still runs', async () => {
+    const c = await signInPicked(NOTES_BOX, [callOf(NOTES), callOf('mcp__other__list')])
+    await c.ends(NOTES)
+    expect(c.waitsFor).toEqual([signInTo('notes'), undefined])
+  })
+
+  it('waits until each of two calls to the server that asked, run side by side, has its result', async () => {
+    const c = await signInPicked(NOTES_BOX, [callOf(NOTES, 'first'), callOf(NOTES, 'second')])
+    await c.ends('first')
+    expect(c.waitsFor).toEqual([signInTo('notes')])
+    await c.ends('second')
+    expect(c.waitsFor).toEqual([signInTo('notes'), undefined])
+  })
+
+  it.each([
+    { server: 'my notes.app', tool: 'mcp__my_notes_app__find' },
+    { server: 'claude.ai Notes (EU)', tool: 'mcp__claude_ai_Notes_EU__search' }
+  ])(
+    'knows $tool as a tool of the server "$server", whose name Claude writes there with underscores',
+    async ({ server, tool }) => {
+      const c = await signInPicked(theSignInBox(server), [callOf(tool)])
+      expect(c.waitsFor).toEqual([signInTo(server)])
+      await c.ends(tool)
+      expect(c.waitsFor).toEqual([signInTo(server), undefined])
+    }
+  )
+
+  it('still waits for the sign-in to "my notes" when a tool of the server "notes" ends', async () => {
+    const c = await signInPicked(theSignInBox('my notes'), [callOf(NOTES)])
+    await c.ends(NOTES)
+    expect(c.waitsFor).toEqual([signInTo('my notes')])
+  })
+
+  it('no longer waits, and says so, once Claude has quit in a tab that stays open', async () => {
+    const c = await signInPicked(NOTES_BOX)
+    c.tracker.untrack(tabId)
+    expect(c.waitsFor).toEqual([signInTo('notes'), undefined])
+    expect(c.tracker.infoOf(tabId)).toBeUndefined()
+  })
+
+  it('does not wait for the person in the browser after any other question', async () => {
+    const other = structuredClone(NOTES_BOX) as { tool_input: { metadata?: object } }
+    delete other.tool_input.metadata
+    const c = await signInPicked(other)
+    expect(c.waitsFor).toEqual([])
+  })
+
+  it('does not wait for the person in the browser after a sign-in a subagent asks for', async () => {
+    const c = await signInPicked({ ...NOTES_BOX, agent_id: 'a1' }, [callOf('Agent')])
+    expect(c.waitsFor).toEqual([])
+  })
+
+  it('never says it waits for a sign-in asked earlier in a turn that still runs when Koloft, started again, takes the tab back', async () => {
+    const t = aTab()
+    appendLive(t.transcript, human('look it up', 0), said(callOf(NOTES), 0), resultOf(NOTES))
+    t.writeLine({ event: 'prompt' })
+    t.writeLine({ event: 'ask', ask: NOTES_BOX })
+    t.watch()
+    await t.backend.takeBack({
+      tabId,
+      facts: { sessionId, transcript: t.transcript, cwd: t.cwd },
+      logBytesWhenKoloftLeft: t.statusLogBytes()
+    })
+    expect(t.heard).toContain('asked')
+    expect(t.waitsFor).toEqual([])
+    expect(t.tracker.infoOf(tabId)?.asksInTheBrowser).toBeUndefined()
   })
 })
 
@@ -1115,9 +1641,13 @@ describe('ClaudeBackend: a session started with -w, resumed on this Mac from the
 
 // CC§13
 describe('ClaudeBackend: a message one Claude Code session sent another with its own tool', () => {
-  it('is passed on as sent by that session to the running tab it went to, not as taken by that tab; a tab’s prompt hook naming the session a message came from passes it on as taken by that tab; one sent to a session no running tab holds is passed on nowhere', async () => {
+  it('is passed on as sent by that session to the running tab it went to, not as taken by that tab; a tab’s prompt hook naming the session a message came from passes it on as taken by that tab; one sent to a session no running tab holds, or whose hook could not tell which session it went to, is passed on nowhere, not even to a tab whose session is not known yet', async () => {
     const passedOn: { as: string; tab: string; from: string }[] = []
-    const t = backendWithDirs([{ tabId: 'pty-starter', sessionId: 'sid-starter', alive: true }], {
+    const openTabs = [
+      { tabId: 'pty-not-bound-yet', sessionId: '', alive: true },
+      { tabId: 'pty-starter', sessionId: 'sid-starter', alive: true }
+    ]
+    const t = backendWithDirs(openTabs, {
       messaged: (tab: string, from: string) => void passedOn.push({ as: 'messaged', tab, from }),
       sentItself: (tab: string, from: string) => void passedOn.push({ as: 'sentItself', tab, from })
     })
@@ -1127,7 +1657,7 @@ describe('ClaudeBackend: a message one Claude Code session sent another with its
     await vi.waitFor(() => expect(t.events).toEqual([[tabId, { type: 'bound', key: sessionId }]]), {
       timeout: 5000
     })
-    for (const to of ['sid-nobody', 'sid-starter'])
+    for (const to of ['sid-nobody', '', 'sid-starter'])
       t.writeLine({ event: SENT_TO_A_SESSION_EVENT, [TO_SESSION_FIELD]: to })
     t.writeLine({ event: 'prompt', [FROM_SESSION_FIELD]: 'sid-starter' })
     await vi.waitFor(
@@ -1141,12 +1671,36 @@ describe('ClaudeBackend: a message one Claude Code session sent another with its
   })
 })
 
-describe('ClaudeBackend: resuming a session on a remote machine into a worktree another Claude Code tab there works in', () => {
+describe('ClaudeBackend: resuming a session on a remote machine that ran in a worktree there', () => {
   const SID = '0d7c1f40-1a5e-4b8e-9a51-6f0d2c3e4b5a'
   const TREE = '/srv/repo/.claude/worktrees/w1'
   const NOT_HALF_MADE = { code: 1, stdout: Buffer.from(''), stderr: '' }
 
-  function planWith(other: { cwd: string; treeRoot: string; alive: boolean }) {
+  const NOBODY_ELSE = { cwd: '/srv/elsewhere', treeRoot: '/srv/elsewhere', alive: false }
+
+  const wantsASignIn = async (): Promise<boolean> => {
+    throw new WantsSignIn(WANTS_A_SIGN_IN.stderr)
+  }
+
+  interface ItsMachine {
+    lookForItsFolder?: () => Promise<boolean>
+    ranInAWorktree?: boolean
+    sh?: { code: number; stdout: Buffer; stderr: string }
+  }
+
+  const planWith = (
+    other: { cwd: string; treeRoot: string; alive: boolean },
+    itsMachine?: ItsMachine
+  ) => backendWith(other, itsMachine).resumePlan(SID)
+
+  function backendWith(
+    other: { cwd: string; treeRoot: string; alive: boolean },
+    {
+      lookForItsFolder = async () => true,
+      ranInAWorktree = true,
+      sh = NOT_HALF_MADE
+    }: ItsMachine = {}
+  ): ClaudeBackend {
     const backend: ClaudeBackend = new ClaudeBackend({
       tracker: {
         list: () => [
@@ -1166,13 +1720,15 @@ describe('ClaudeBackend: resuming a session on a remote machine into a worktree 
           id === SID
             ? {
                 id: SID,
-                cwd: TREE,
-                worktreeState: {
-                  worktreePath: TREE,
-                  worktreeName: 'w1',
-                  originalCwd: '/srv/repo',
-                  worktreeBranch: 'worktree-w1'
-                }
+                cwd: ranInAWorktree ? TREE : '/srv/repo',
+                worktreeState: ranInAWorktree
+                  ? {
+                      worktreePath: TREE,
+                      worktreeName: 'w1',
+                      originalCwd: '/srv/repo',
+                      worktreeBranch: 'worktree-w1'
+                    }
+                  : undefined
               }
             : undefined,
         workspaceOf: () => 'ssh://lab/srv/repo',
@@ -1180,20 +1736,65 @@ describe('ClaudeBackend: resuming a session on a remote machine into a worktree 
       }),
       hosts: {
         of: () => ({
-          dirExists: async () => true,
+          dirExists: () => lookForItsFolder().catch(() => false),
+          dirExistsOrThrow: lookForItsFolder,
           keyed: (p: string) => `ssh://lab${p}`
         }),
         machineOf: () => ({
           name: 'lab',
-          sh: async () => NOT_HALF_MADE
+          sh: async () => sh
         })
       },
-      machines: { connected: () => true, alive: () => new Set() }
+      machines: { connected: () => true, alive: () => new Set() },
+      worktreesBeingPrepared: new Map()
     } as unknown as ClaudeBackendDeps)
-    return backend.resumePlan(SID)
+    return backend
   }
 
-  it('asks where to resume while that tab works in the worktree, also after it moved into a subfolder of it, and not once its tab has exited', async () => {
+  it('says to sign in first, when the session ran in a worktree and the machine wants a sign-in, instead of opening a tab, and says the machine cannot be reached when it is down; a session that ran in no worktree opens its tab, which asks for the sign-in', async () => {
+    const down = async (): Promise<boolean> => {
+      throw new Error('ssh: connect to host lab port 22: Operation timed out')
+    }
+    expect(await planWith(NOBODY_ELSE, { lookForItsFolder: wantsASignIn })).toEqual({
+      action: 'unavailable',
+      reason: 'sign-in-first'
+    })
+    expect(await planWith(NOBODY_ELSE, { lookForItsFolder: down })).toEqual({
+      action: 'unavailable',
+      reason: 'unreachable'
+    })
+    expect(
+      await planWith(NOBODY_ELSE, { lookForItsFolder: wantsASignIn, ranInAWorktree: false })
+    ).toMatchObject({ action: 'direct', cwd: '/srv/repo' })
+  })
+
+  it.each([
+    { does: 'restarting it', cwd: TREE, mode: undefined },
+    { does: 'making its worktree again', cwd: '/srv/repo', mode: 'rebuild' as const }
+  ])(
+    '$does on a machine that wants a sign-in, where nobody can see whether the worktree is still there, opens no tab, which would run in the main checkout once signed in if it is gone, and says to sign in first',
+    async ({ cwd, mode }) => {
+      const backend = backendWith(NOBODY_ELSE, {
+        lookForItsFolder: wantsASignIn,
+        sh: { ...WANTS_A_SIGN_IN, stdout: Buffer.from('') }
+      })
+      const opensATab = vi
+        .spyOn(backend, 'createTab')
+        .mockResolvedValue({ ok: true, id: 'pty-opened', cwd: '/srv/repo' })
+
+      const resumed = await backend.resume({ sessionId: SID, cwd: `ssh://lab${cwd}`, mode })
+
+      expect(opensATab).not.toHaveBeenCalled()
+      expect(resumed).toMatchObject({
+        ok: false,
+        message: expect.stringMatching(
+          /^Sign in to .+ first: start a new Claude Code or Codex session there/
+        )
+      })
+    }
+  )
+
+  it('asks where to resume while another Claude Code tab there works in the worktree, also after it moved into a subfolder of it, and not once its tab has exited', async () => {
     await expect(planWith({ cwd: TREE, treeRoot: TREE, alive: true })).resolves.toMatchObject({
       action: 'dialog',
       occupiedBy: 'Other session at work'
@@ -1212,10 +1813,30 @@ describe('ClaudeBackend: resuming a remote session that a claude Koloft did not 
   const SID = '5a2e9c10-3b4d-4f6e-8a7b-1c2d3e4f5a6b'
   const startedOutsideKoloft = `${JSON.stringify({ sessionId: SID, procStart: '157478034' })}\u0000157478034\u0000`
 
-  function planWith(machine: { connected: boolean; koloftsTmuxLives: boolean }) {
-    const asked = vi.fn(async () => ({ code: 0, stdout: Buffer.from(startedOutsideKoloft) }))
+  const startedBeforeTheClear = `${JSON.stringify({ sessionId: SID, procStart: '157478034', tmux: 'k-424b6fd0-a45c-489b-a221-8346f11d37ed:@0.%0' })}\u0000157478034\u0000`
+  const NO_ANSWER = null
+
+  function backendWith(
+    machine: { connected: boolean; koloftsTmuxLives: boolean },
+    claudesThere: () => string | typeof NO_ANSWER = () => startedOutsideKoloft
+  ) {
+    const aliveTabFor = vi.fn((_sessionId: string): string | null => null)
+    const asked = vi.fn(async () => {
+      const claudes = claudesThere()
+      return { code: claudes === NO_ANSWER ? null : 0, stdout: Buffer.from(claudes ?? '') }
+    })
+    const userData = tempFolderGoneAfterTheTest('koloft-backend-closed-')
     const backend = new ClaudeBackend({
-      tracker: { list: () => [], remoteOf: () => undefined },
+      pty: { kill: () => {} },
+      userData: () => userData,
+      tracker: {
+        list: () => [],
+        aliveTabFor,
+        infoOf: (id: string) => (id === tabId ? { sessionId: SID } : undefined),
+        remoteOf: (id: string) =>
+          id === tabId ? { host: 'lab', tmuxName: tmuxSessionName(SID) } : undefined,
+        untrack: () => {}
+      },
       store: () => ({
         findRow: (id: string) => (id === SID ? { id: SID, cwd: '/srv/repo' } : undefined),
         workspaceOf: () => 'ssh://lab/srv/repo',
@@ -1223,21 +1844,88 @@ describe('ClaudeBackend: resuming a remote session that a claude Koloft did not 
       }),
       hosts: {
         of: () => ({ keyed: (p: string) => `ssh://lab${p}` }),
+        machine: () => ({ tmux: { end: async () => undefined } }),
         machineOf: () => ({ name: 'lab', sh: asked })
       },
       machines: {
+        pokeNow: () => {},
         connected: () => machine.connected,
         alive: () => new Set(machine.koloftsTmuxLives ? [SID] : [])
       }
     } as unknown as ClaudeBackendDeps)
+    return { backend, asked, aliveTabFor }
+  }
+
+  function planWith(machine: { connected: boolean; koloftsTmuxLives: boolean }) {
+    const { backend, asked } = backendWith(machine)
     return { plan: backend.resumePlan(SID), asked }
   }
 
-  it('is refused as still running, as on this Mac', async () => {
-    await expect(planWith({ connected: true, koloftsTmuxLives: false }).plan).resolves.toEqual({
-      action: 'unavailable',
-      reason: 'running'
-    })
+  function clickedRightAfterItsTabClosed(
+    claudesThere: (msAfterTheClose: number) => string | typeof NO_ANSWER
+  ) {
+    vi.useFakeTimers()
+    onTestFinished(() => void vi.useRealTimers())
+    const closedAt = Date.now()
+    const { backend, aliveTabFor } = backendWith({ connected: true, koloftsTmuxLives: false }, () =>
+      claudesThere(Date.now() - closedAt)
+    )
+    backend.stop(tabId)
+    const answered = vi.fn()
+    void backend.resumePlan(SID).then(answered)
+    const opensInAnotherTab = (): void =>
+      void aliveTabFor.mockImplementation((id) => (id === SID ? 'pty-another' : null))
+    return { answered, opensInAnotherTab }
+  }
+
+  it('is refused at once as still running, as on this Mac, when Koloft did not just close its tab', async () => {
+    const { plan, asked } = planWith({ connected: true, koloftsTmuxLives: false })
+    await expect(plan).resolves.toEqual({ action: 'unavailable', reason: 'running' })
+    expect(asked).toHaveBeenCalledTimes(1)
+  })
+
+  it('clicked right after a /clear and closing its tab, waits for the claude there to exit and then resumes', async () => {
+    const exitsAfterMs = 2500
+    const { answered } = clickedRightAfterItsTabClosed((ms) =>
+      ms < exitsAfterMs ? startedBeforeTheClear : ''
+    )
+    await vi.advanceTimersByTimeAsync(exitsAfterMs - 1)
+    expect(answered).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(OLD_CLAUDE_GOES_WITHIN_MS)
+    expect(answered).toHaveBeenCalledWith(expect.objectContaining({ action: 'direct' }))
+  })
+
+  it.each<{ when: string; claudesThere: (ms: number) => string | typeof NO_ANSWER }>([
+    { when: 'that claude never exits', claudesThere: () => startedBeforeTheClear },
+    {
+      when: 'the machine stops answering before that claude is seen to exit',
+      claudesThere: (ms) => (ms < 1000 ? startedBeforeTheClear : NO_ANSWER)
+    }
+  ])(
+    'clicked right after its tab closed, is refused in the end when $when',
+    async ({ claudesThere }) => {
+      const { answered } = clickedRightAfterItsTabClosed(claudesThere)
+      await vi.advanceTimersByTimeAsync(OLD_CLAUDE_GOES_WITHIN_MS)
+      expect(answered).toHaveBeenCalledWith({ action: 'unavailable', reason: 'running' })
+    }
+  )
+
+  it('clicked right after its tab closed, goes on at once when the machine has not answered at all, so the resume itself says why', async () => {
+    const { answered } = clickedRightAfterItsTabClosed(() => NO_ANSWER)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(answered).toHaveBeenCalledWith(expect.objectContaining({ action: 'direct' }))
+  })
+
+  it('does not open a second tab when the session was opened another way while the click waited for the old claude to exit', async () => {
+    const exitsAfterMs = 2500
+    const { answered, opensInAnotherTab } = clickedRightAfterItsTabClosed((ms) =>
+      ms < exitsAfterMs ? startedBeforeTheClear : ''
+    )
+    await vi.advanceTimersByTimeAsync(exitsAfterMs)
+    expect(answered).not.toHaveBeenCalled()
+    opensInAnotherTab()
+    await vi.advanceTimersByTimeAsync(OLD_CLAUDE_GOES_WITHIN_MS)
+    expect(answered).toHaveBeenCalledWith({ action: 'unavailable', reason: 'running' })
   })
 
   it('resumes into Koloft’s own tmux for it when that still runs there, without asking the machine', async () => {
@@ -1437,11 +2125,7 @@ describe('ClaudeBackend: rebuilding a missing worktree on resume', () => {
       )
       const worktreePath = path.join(root, '.claude', 'worktrees', 'wt')
       try {
-        const rebuilt = await rebuildWorktree(
-          { worktreePath, branch: 'worktree-wt', baseRef: 'main' },
-          undefined
-        )
-        expect(rebuilt).toBe(true)
+        await rebuildWorktree({ worktreePath, branch: 'worktree-wt', baseRef: 'main' }, undefined)
         expect(fs.existsSync(worktreePath)).toBe(true)
       } finally {
         restorePath()
@@ -1478,8 +2162,11 @@ describe.each([
 ])('ClaudeBackend: a rebuild of a worktree, $where', ({ reach }) => {
   let world: World
   let worktreePath: string
-  const rebuild = (): Promise<boolean> =>
-    rebuildWorktree({ worktreePath, branch: 'worktree-wt', baseRef: 'main' }, reach(world))
+  const rebuild = (names: { branch?: string; baseRef?: string } = {}): Promise<void> =>
+    rebuildWorktree(
+      { worktreePath, branch: 'worktree-wt', baseRef: 'main', ...names },
+      reach(world)
+    )
 
   beforeEach(() => {
     world = makeWorld()
@@ -1501,11 +2188,14 @@ describe.each([
         dotGitFile
       )
 
-      expect(await rebuild()).toBe(false)
+      await expect(rebuild()).rejects.toMatchObject({
+        code: 'rebuild-failed',
+        reason: 'fatal: the checkout was stopped'
+      })
       expect(fs.existsSync(stopped)).toBe(true)
       expect(fs.existsSync(worktreePath)).toBe(false)
 
-      expect(await rebuild()).toBe(true)
+      await rebuild()
       expect(fs.existsSync(path.join(worktreePath, '.git'))).toBe(true)
       expect(fs.readFileSync(path.join(worktreePath, 'tracked.txt'), 'utf8')).toBe('tracked\n')
     }
@@ -1535,7 +2225,7 @@ describe.each([
         { mode: 0o755 }
       )
 
-      expect(await rebuild()).toBe(false)
+      await expect(rebuild()).rejects.toMatchObject({ code: 'rebuild-failed' })
       expect(
         execFileSync('git', ['-C', worktreePath, 'branch', '--show-current'], { encoding: 'utf8' })
       ).toBe('worktree-wt\n')
@@ -1550,7 +2240,7 @@ describe.each([
       gitIn(world.repo, 'worktree', 'add', '-q', '-b', 'worktree-wt', worktreePath)
       const half = leaveHalfMade(world.repo, worktreePath, shape)
 
-      expect(await rebuild()).toBe(true)
+      await rebuild()
       half.expectFinishedInPlace({ branch: 'worktree-wt' })
     }
   )
@@ -1569,7 +2259,34 @@ describe.each([
     fs.writeFileSync(path.join(worktreePath, 'unsaved.txt'), 'work nobody committed\n')
     const before = filesIn(worktreePath)
 
-    expect(await rebuild()).toBe(true)
+    await rebuild()
     expect(filesIn(worktreePath)).toEqual(before)
   })
+
+  it('of a deleted worktree that is locked fails with what git says is wrong, without its progress line', async () => {
+    gitIn(world.repo, 'worktree', 'add', '-q', '-b', 'worktree-wt', worktreePath)
+    gitIn(world.repo, 'worktree', 'lock', worktreePath)
+    fs.rmSync(worktreePath, { recursive: true })
+
+    await expect(rebuild()).rejects.toMatchObject({
+      code: 'rebuild-failed',
+      reason: expect.stringMatching(/^fatal: '.*\/wt' is a missing but locked worktree/)
+    })
+  })
+
+  it.each([
+    { what: 'a folder that is not under .claude/worktrees', home: 'elsewhere' },
+    { what: 'a recorded branch git would read as an option', branch: '--force' },
+    { what: 'a recorded base commit git would read as an option', baseRef: '--force' }
+  ])(
+    'of $what fails with no reason to give, and makes nothing',
+    async ({ what: _what, home = '.claude/worktrees', ...names }) => {
+      worktreePath = path.join(world.repo, home, 'wt')
+      await expect(rebuild(names)).rejects.toMatchObject({
+        code: 'rebuild-failed',
+        reason: undefined
+      })
+      expect(fs.existsSync(worktreePath)).toBe(false)
+    }
+  )
 })

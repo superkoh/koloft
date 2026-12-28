@@ -9,6 +9,8 @@ import {
   ownersSkillsFrom,
   SHARED_FILES,
   SHARED_FOLDERS,
+  THEMES,
+  BEFORE_SHARED,
   SKILL_FILE,
   SKILLS_LIST,
   type OwnersSkills
@@ -16,7 +18,8 @@ import {
 import { AGY_COST_ENV, AGY_LOG_ENV, AGY_LOG_POINTER_SUFFIX, AGY_START_ENV } from './agyHooks'
 import { NOTICE_ENV, remoteNoticeFile } from '../../../main/hookFiles'
 import { type StandingInstructions } from '../../../main/standingInstructions'
-import { CSRF_ENV, CSRF_ENV_TAKEN_SINCE, CSRF_FLAG, CSRF_HEADER, SERVICE } from './agyApi'
+import { CSRF_ENV, CSRF_ENV_TAKEN_SINCE, CSRF_FLAG, CSRF_HEADER, SERVICE, WAITING } from './agyApi'
+import { AGY_LOGS_FOLDER } from '../shared/agyBrain'
 import { AGY_VERSION_FILE } from './agyMinimum'
 import { VERSION_AT_LEAST_AWK } from '../../../main/cliMinimums'
 import { remoteAnswerCommand, remoteShCommand } from '../../../main/remote/install'
@@ -40,17 +43,24 @@ export const AGY_KEY_FROM_KOLOFT = 'KOLOFT_AGY_KEY'
 export const AGY_SIGN_IN_FROM_KOLOFT = 'KOLOFT_AGY_SIGN_IN'
 
 // AGY§8 AGY§19
-export const AGY_BRAIN_FLAGS = [
+const onlyConversations = (conversations: string[]): string[] => [
+  ...conversations.flatMap((conversation) => [
+    `--include=/${conversation}/`,
+    `--include=/${conversation}/*.md.metadata.json`,
+    `--include=/${conversation}/*.md`,
+    `--include=/${conversation}/.system_generated/`,
+    `--include=/${conversation}/.system_generated/logs/`,
+    `--include=/${conversation}/.system_generated/logs/transcript.jsonl`
+  ]),
+  '--exclude=*'
+]
+// PLATFORM§34
+export const AGY_BRAIN_FLAGS = ['--inplace', '-m', '--delete', ...onlyConversations(['*'])]
+// PLATFORM§34
+export const agyBrainFlagsForConversations = (ids: string[]): string[] => [
   '--inplace',
   '-m',
-  '--delete',
-  '--include=/*/',
-  '--include=/*/*.md.metadata.json',
-  '--include=/*/*.md',
-  '--include=/*/.system_generated/',
-  '--include=/*/.system_generated/logs/',
-  '--include=/*/.system_generated/logs/transcript.jsonl',
-  '--exclude=*'
+  ...onlyConversations(ids)
 ]
 export const AGY_REMOTE_GEMINI = '.gemini'
 export const AGY_REMOTE_BRAIN = `${AGY_REMOTE_GEMINI}/${AGY_APP_DIR}/brain`
@@ -156,6 +166,9 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     `mkdir -p "${own}/cache" "$A/config" "${REMOTE_HOOK_DIR}" && chmod 700 "${REMOTE_HOME}/agy"`,
     ...SHARED_FOLDERS.map((d) => `mkdir -p "$G/${d}"; ${link(d)}`),
     ...SHARED_FILES.map((f) => `mkdir -p "$(dirname "$G/${f}")"; ${link(f)}`),
+    `t="$A/${THEMES}"; g="$G/${THEMES}"; mkdir -p "$g" 2>/dev/null`,
+    `[ -d "$t" ] && [ ! -L "$t" ] && [ ! -e "$t${BEFORE_SHARED}" ] && [ "$(cd "$t" && pwd -P)" != "$(cd "$g" 2>/dev/null && pwd -P)" ] && ( for f in "$t"/*; do n="$g/\${f##*/}"; [ ! -e "$f" ] || [ -e "$n" ] || [ -L "$n" ] || cp -RL "$f" "$n" || { rm -rf "$n"; exit 1; }; done ) 2>/dev/null && mv "$t" "$t${BEFORE_SHARED}"`,
+    `[ -e "$t" ] || [ -L "$t" ] || ln -s "$g" "$t"`,
     `mv -f "$T.settings.json" "${own}/settings.json" && mv -f "$T.hooks.json" "$A/config/hooks.json"`,
     // AGY§31
     s.skillsList ? `mv -f "$T.skills.json" "$A/${SKILLS_LIST}"` : `rm -f "$A/${SKILLS_LIST}"`,
@@ -324,8 +337,16 @@ const AGY_SEND = 'send'
 const AGY_RENAME = 'rename'
 const AGY_CANCEL_STEP = 'cancel-step'
 const AGY_LIST_TASKS = 'tasks'
+const AGY_READ_ASK = 'read-ask'
+const AGY_REPLY = 'reply'
 export type AgyApiAction =
-  typeof AGY_SEND | typeof AGY_RENAME | typeof AGY_CANCEL_STEP | typeof AGY_LIST_TASKS
+  | typeof AGY_SEND
+  | typeof AGY_RENAME
+  | typeof AGY_CANCEL_STEP
+  | typeof AGY_LIST_TASKS
+  | typeof AGY_READ_ASK
+  | typeof AGY_REPLY
+  | 'carry-on'
 
 const LOCALHOST_CALL_TIMEOUT_MS = 3_000
 const NO_SEND_STARTS_AFTER_MS = 15_000
@@ -420,20 +441,50 @@ const post = async (port, method, body) => {
 }
 const why = (e) => e.message + (e.cause?.message ? ' (' + e.cause.message + ')' : '')
 const refused = []
+const onlyWhatWaited = (s) => {
+  const waits = s.status === '${WAITING}'
+  const { internalMetadata, toolCall } = s.metadata ?? {}
+  if (!waits && !internalMetadata?.statusTransitions?.some((m) => m.updatedStatus === '${WAITING}')) return {}
+  const mcp = waits && s.requestedInteraction?.permission?.resource?.action === 'mcp'
+  return {
+    status: s.status,
+    ...(waits && { requestedInteraction: s.requestedInteraction }),
+    metadata: { internalMetadata, ...(mcp && { toolCall }) }
+  }
+}
+const readAsk = async (port) => {
+  for (const id of [cascadeId, ...JSON.parse(text)]) {
+    const read = await post(port, 'GetCascadeTrajectory', { cascadeId: id }).catch((e) => {
+      if (id === cascadeId) throw e
+    })
+    const { trajectoryId, steps = [] } = read?.trajectory ?? {}
+    if (steps.some((s) => s.status === '${WAITING}'))
+      return { now: Date.now(), conversationId: id, trajectory: { trajectoryId, steps: steps.map(onlyWhatWaited) } }
+  }
+  return {}
+}
 const oneCall = {
-  '${AGY_RENAME}': () => [
-    'UpdateConversationAnnotations',
-    { cascadeId, annotations: { title: text }, mergeAnnotations: true }
-  ],
-  '${AGY_CANCEL_STEP}': () => ['CancelCascadeSteps', { cascadeId, stepIndices: [Number(text)] }],
-  '${AGY_LIST_TASKS}': () => ['ListBackgroundTasks', { cascadeId }]
+  '${AGY_RENAME}': (port) =>
+    post(port, 'UpdateConversationAnnotations', { cascadeId, annotations: { title: text }, mergeAnnotations: true }),
+  '${AGY_CANCEL_STEP}': (port) => post(port, 'CancelCascadeSteps', { cascadeId, stepIndices: [Number(text)] }),
+  '${AGY_LIST_TASKS}': (port) => post(port, 'ListBackgroundTasks', { cascadeId }),
+  '${AGY_READ_ASK}': readAsk,
+  '${AGY_REPLY}': (port) => post(port, 'HandleCascadeUserInteraction', JSON.parse(text))
 }[action]
+const again = () => new Promise((done) => setTimeout(done, 100, Date.now() - started < ${NO_SEND_STARTS_AFTER_MS}))
+const anEscLeftUnread = ({ status, trajectory }) => {
+  const dir = process.env.HOME + '/${AGY_REMOTE_BRAIN}/' + cascadeId + '/${AGY_LOGS_FOLDER}/messages/'
+  const why = trajectory.executorMetadatas?.at(-1)?.terminationReason
+  const senderOf = (id) => JSON.parse(fs.readFileSync(dir + id + '.json', 'utf8')).sender
+  const stopped = status === 'CASCADE_RUN_STATUS_IDLE' && why === 'EXECUTOR_TERMINATION_REASON_USER_CANCELED'
+  return stopped && fs.readdirSync(dir + 'undelivered').some((id) => senderOf(id) === 'user')
+}
 for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0))) {
   if (oneCall) {
     let reply
     try {
       await post(port, 'GetStatus', {})
-      reply = await post(port, ...oneCall())
+      reply = await oneCall(port)
     } catch (e) {
       refused.push('port ' + port + ': ' + why(e))
       continue
@@ -441,19 +492,23 @@ for (const port of new Set(ports().filter((p) => Number.isInteger(p) && p > 0)))
     await new Promise((done) => process.stdout.write(JSON.stringify(reply), done))
     process.exit(0)
   }
-  let cascadeConfig
+  let read
   try {
     await post(port, 'GetStatus', {})
-    const steps = (await post(port, 'GetCascadeTrajectory', { cascadeId })).trajectory?.steps ?? []
-    cascadeConfig = steps.map((s) => s?.userInput?.userConfig).filter(Boolean).pop()
+    do read = await post(port, 'GetCascadeTrajectory', { cascadeId })
+    while (action === 'carry-on' && read.status === 'CASCADE_RUN_STATUS_CANCELING' && (await again()))
   } catch (e) {
     refused.push('port ' + port + ': ' + why(e))
     continue
   }
+  const cascadeConfig = (read.trajectory?.steps ?? []).map((s) => s?.userInput?.userConfig).filter(Boolean).pop()
   if (!cascadeConfig) await fail('its conversation holds no settings to send with')
   if (Date.now() - started > ${NO_SEND_STARTS_AFTER_MS})
     await fail('finding its API took over ${NO_SEND_STARTS_AFTER_MS} ms, too late to send')
-  await post(port, 'SendUserCascadeMessage', { cascadeId, items: [{ text }], cascadeConfig }).then(
+  const carryOn = action === 'carry-on'
+  if (carryOn && !anEscLeftUnread(read)) process.exit(0)
+  const said = carryOn ? { items: [], continueExecution: true } : { items: [{ text }] }
+  await post(port, 'SendUserCascadeMessage', { cascadeId, ...said, cascadeConfig }).then(
     () => process.exit(0),
     (e) => (e.name === 'TimeoutError' ? process.exit(0) : fail(why(e)))
   )

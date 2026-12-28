@@ -35,6 +35,11 @@ export function lastTurnPermissionsIn(rollout: string): Record<string, unknown> 
 export const whoApprovedInTheLastTurnIn = (rollout: string): unknown =>
   lastTurnIn(rollout)?.approvals_reviewer
 
+// CODEX§11
+export const everyApproverIn = (rollout: string): string[] => [
+  ...new Set([...rollout.matchAll(/"approvals_reviewer":"(\w+)"/g)].map(([, who]) => who))
+]
+
 export function lastCodexTurnPermissions(env: E2EEnv, sessionId: string): Record<string, unknown> {
   return lastTurnPermissionsIn(codexRolloutText(env, sessionId))
 }

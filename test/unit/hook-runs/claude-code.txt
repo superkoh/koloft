@@ -98,7 +98,7 @@ the status line's cached pull request status in <home>/.cache/ccstatusline/git-r
 (nothing)
 === in the registration folder ===
 appended to pty-t1.status.jsonl:
-{"tabId":"pty-t1","event":"sent","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","tmux":"","toSession":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}
+{"tabId":"pty-t1","event":"sent","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","tmux":"","toSession":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","fromSocket":"","at":<seconds>}
 
 ##### compacting
 === printed ===

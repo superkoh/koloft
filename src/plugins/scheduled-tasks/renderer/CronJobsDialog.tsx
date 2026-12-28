@@ -126,7 +126,7 @@ interface RunRow {
 function histDot(h: HistoryLine): string {
   if (h.state === 'skipped') return 'dot skip'
   if (h.state === 'failed' || h.state === 'quit') return 'dot bad'
-  if (h.state === 'finished') return 'dot ok'
+  if (h.state === 'finished' || h.state === 'slept') return 'dot ok'
   return 'dot'
 }
 

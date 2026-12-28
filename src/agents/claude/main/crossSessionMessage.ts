@@ -37,6 +37,27 @@ export function koloftMessageIn(content: string): KoloftMessage | undefined {
   return id === undefined ? undefined : { id, mode: mode!, said: said!, content }
 }
 
+export interface ClaudeMessage {
+  fromSocket: string
+  fromName: string
+  said: string
+  content: string
+  arrivedAt: number
+}
+
+const CLAUDES_ENVELOPE = new RegExp(
+  `^<cross-session-message from="uds:([^"]+)"(?:(?: [a-z-]+="[^"]*")*? from-name="([^"]*)")?[^\\n]*>\\n([\\s\\S]*)\\n${CLOSING_TAG}$`
+)
+
+export function claudeMessageIn(content: string, arrivedAt: number): ClaudeMessage | undefined {
+  const [, fromSocket, fromName = 'a session', said = ''] = CLAUDES_ENVELOPE.exec(content) ?? []
+  return fromSocket === undefined ? undefined : { fromSocket, fromName, said, content, arrivedAt }
+}
+
+// CC§13
+export const asItIsOnceRead = (content: string): string =>
+  content.replace(/^(<cross-session-message[^>]*?) hop-chain="[^"]*"/, '$1')
+
 // CC§11 CC§13
 export function writeLine(socketPath: string, line: string): Promise<void> {
   return new Promise((resolve, reject) => {

@@ -34,12 +34,14 @@ import {
   KOLOFT_INITIALIZE,
   MOST_APP_SERVER_REPLACEMENTS_PER_TAB,
   readFrame,
+  type BeforeAThreadOpens,
   type CodexFrame,
   type CodexUpstream,
   type ReadFrame,
   type TurnOfAReplacedServer
 } from './codexTransport'
 import { FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF } from './codexLaunchConfig'
+import { MIN_CODEX_VERSION } from '../shared/codexMinimum'
 import type { Permissions } from '../shared/permissions'
 import { record } from '@core/unknownValue'
 import { hookStateHeader, trustedHashLine } from './codexConfigTables.mjs'
@@ -85,7 +87,41 @@ const CA_BUNDLES = [
   '/etc/ssl/ca-bundle.pem'
 ]
 
-// CODEX§16
+// CODEX§16 ADR-0066
+const ONE_TAB_AT_A_TIME_INSTALLS_AND_STARTS = `turn="$HOME/.koloft/codex-cli.turn"
+another_tab_is_starting_as() {
+  [ "$1" != $$ ] && case "$({ tr '\\0' ' ' <"/proc/$1/cmdline" || ps -p "$1" -o args=; } 2>/dev/null)" in
+    */.koloft/tabs/*".sh start"*) true ;; *) false ;;
+  esac
+}
+give_up_the_turn() { [ "$(readlink "$turn")" != $$ ] || rm -f "$turn"; }
+trap give_up_the_turn EXIT
+told= left_behind=0
+until ln -s $$ "$turn" 2>/dev/null; do
+  holder="$(readlink "$turn")"
+  if another_tab_is_starting_as "$holder"; then
+    [ -n "$told" ] || echo '[Koloft] another Codex tab is starting on this machine; this one goes next'
+    told=1
+  else
+    left_behind=$((left_behind + 1))
+    [ "$left_behind" -lt 20 ] || break
+    if mv "$turn" "$turn.$$" 2>/dev/null; then
+      moved="$(readlink "$turn.$$")"
+      [ "$moved" = "$holder" ] || ln -s "$moved" "$turn" 2>/dev/null
+      rm -f "$turn.$$"
+      continue
+    fi
+  fi
+  sleep 0.2
+done`
+
+const KNOWN_BAD_CODEX_ENV = 'KOLOFT_KNOWN_BAD_CODEX'
+
+const VERSION_OF_THE_CODEX_THERE = `there=$(codex --version 2>/dev/null | sed -n 's/^codex-cli //p')`
+
+const IS_NO_OLDER_THAN_KOLOFT_NEEDS = `awk -v there="$there" -v least=${MIN_CODEX_VERSION} 'BEGIN { split(there, t, "."); split(least, l, "."); for (i = 1; i <= 3; i++) if (t[i] + 0 != l[i] + 0) exit (t[i] + 0 < l[i] + 0) }'`
+
+// ADR-0067 CODEX§16 CODEX§22
 export const ENSURE_CODEX_SH = `#!/bin/sh
 ${REMOTE_ENV_LINES}
 ${CODEX_FIRST_ON_PATH}
@@ -120,11 +156,41 @@ without_node="Codex cannot be installed on this machine"
 codex_ok && without_node="a Codex session here ends when Koloft quits"
 ${installNode('Codex', '$without_node')}
 codex_ok && exit 0
-have npm || { say "Codex is installed with npm, and this machine has none: install Node.js 20 or newer there, then start the session again"; exit 4; }
+run_the_one_there_or_stop() {
+  ${VERSION_OF_THE_CODEX_THERE}
+  ${IS_NO_OLDER_THAN_KOLOFT_NEEDS} || {
+    say "$1"
+    [ -z "$there" ] || say "Koloft needs Codex ${MIN_CODEX_VERSION} or newer, and this machine has $there"
+    exit 4
+  }
+  say "Codex $want did not install on this machine, so this session runs the Codex $there it has"
+  case " $${KNOWN_BAD_CODEX_ENV} " in
+    *" $there "*) say "Codex $there has a known problem with Koloft, and a good version could not be installed yet. It may misbehave." ;;
+  esac
+  exit 0
+}
+have npm || run_the_one_there_or_stop "Codex is installed with npm, and this machine has none: install Node.js 20 or newer there, then start the session again"
 say "installing Codex $want on this machine (once per Codex version)"
-npm install -g --prefix "${CODEX_CLI_DIR}" "@openai/codex@$want" </dev/null || { say "Codex $want did not install; see the output above"; exit 4; }
-codex_ok || { say "Codex $want did not install; see the output above"; exit 4; }
-exit 0
+new="${CODEX_CLI_DIR}.new"
+old="${CODEX_CLI_DIR}.old"
+rm -rf "$new" "$old"
+mkdir -p "$new"
+npm install -g --prefix "$new" "@openai/codex@$want" </dev/null 2>"$new/npm.log"
+cat "$new/npm.log" 2>/dev/null
+if [ "$("$new/bin/codex" --version 2>/dev/null)" = "codex-cli $want" ]; then
+  [ ! -e "${CODEX_CLI_DIR}" ] || mv "${CODEX_CLI_DIR}" "$old"
+  mv "$new" "${CODEX_CLI_DIR}"
+  rm -rf "$old"
+  codex_ok && exit 0
+fi
+wrong_checksum=
+grep -qe EINTEGRITY -e 'seems to be corrupted' "$new/npm.log" 2>/dev/null && wrong_checksum=1
+rm -rf "$new"
+if [ -n "$wrong_checksum" ]; then
+  say "the download of Codex $want does not match its checksum, so it was deleted and nothing was started. Start the session again to download it once more"
+  exit 4
+fi
+run_the_one_there_or_stop "Codex $want did not install; see the output above"
 `
 
 // ADR-0039
@@ -145,6 +211,7 @@ export interface CodexTabSpec {
   instance: string
   machineName: string
   version: string
+  knownBadVersions: readonly string[]
   cwd: string
   trust: string[]
   env: Record<string, string>
@@ -153,6 +220,7 @@ export interface CodexTabSpec {
   ownerWords?: string
   sentWords?: string
   standing?: StandingInstructions
+  foldersHeld?: string[]
   agentTools: boolean
   docsSkill: boolean
   loginPath: string
@@ -186,7 +254,7 @@ const LOGIN_KEPT_IN_MEMORY_ONLY = 'cli_auth_credentials_store="ephemeral"'
 // ADR-0039 CODEX§16
 const REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT = `rm -f "${REMOTE_CODEX_HOME}/auth.json"`
 
-const OWNERS_CODEX_HOME = '$HOME/.codex'
+export const OWNERS_CODEX_HOME = '$HOME/.codex'
 
 const AWK_WITHOUT_HEADER_COMMENT = `function without_header_comment(t) {
   gsub(/^[ \\t]+|[ \\t\\r]+$/, "", t)
@@ -219,6 +287,88 @@ keep' "$o/config.toml" "$m" > "$m.projects" && { [ ! -s "$m.projects" ] || { ech
   [ -e "$k/config.toml" ] || ln -s "$o/config.toml" "$k/config.toml" 2>/dev/null
 fi`
 
+const FILES_NAMED_TO_ONE_LN = 500
+
+// ADR-0039 CODEX§15 CODEX§16 CODEX§47
+const SHARE_THE_SESSIONS_WITH_THE_OWNERS_OWN_CODEX = `also_in() {
+  [ -z "$({ cd "$1" && find . -type d -exec sh -c 'to="$1"; shift
+name_them_there() {
+  [ $# = 0 ] || ln "$@" "$t/" 2>/dev/null
+  for f; do [ "$f" -ef "$t/\${f##*/}" ] || return 1; done
+}
+give_up() { echo "$f"; exit; }
+for d; do
+  t="$to/$d" f="$d"
+  [ ! "$d" -ef "$t" ] || give_up
+  [ -d "$t" ] || mkdir "$t" 2>/dev/null || [ -d "$t" ] || give_up
+  set --
+  for f in "$d"/* "$d"/.[!.]*; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    there="$t/\${f##*/}"
+    if [ ! -e "$there" ]; then
+      set -- "$@" "$f"
+      [ $# -lt ${FILES_NAMED_TO_ONE_LN} ] || { name_them_there "$@" || give_up; set --; }
+    elif [ ! "$f" -ef "$there" ] && [ "\${f%.lock}" = "$f" ] && [ ! "$there" -nt "$f" ]; then
+      ln "$f" "$there.new.$$" && mv "$there" "$there.older.$$" && mv "$there.new.$$" "$there" || give_up
+    fi
+  done
+  name_them_there "$@" || give_up
+done' sh "$2" {} + || echo failed; } 2>&1)" ]
+}
+only_in() {
+  { cd "$1" && find . ! -type d -exec sh -c 'to="$1"; shift
+for f; do [ "$f" -ef "$to/$f" ] || [ "\${f%.lock}" != "$f" ] || echo "$f"; done' sh "$2" {} + || echo failed; } 2>&1
+}
+drop_what_is_also_in() {
+  [ -n "$(only_in "$1" "$2")" ] || { rm -rf "$1"; return; }
+  (cd "$1" && find . -type f -exec sh -c 'to="$1"; shift
+for f; do [ ! "$f" -ef "$to/$f" ] || rm -f "$f"; done' sh "$2" {} +)
+  mv "$1" "$own.older.$$" 2>/dev/null
+}
+every_file_can_go_to() {
+  trial="$2/.koloft-join.$$"
+  mkdir "$trial" 2>/dev/null && also_in "$1" "$trial"
+  can=$?
+  rm -rf "$trial"
+  return $can
+}
+drop_trials_that_broke_off() {
+  for trial in "$1"/.koloft-join.*; do
+    [ ! -d "$trial" ] || kill -0 "\${trial##*.}" 2>/dev/null || rm -rf "$trial"
+  done
+}
+can_write_all_of() {
+  [ -z "$(find "$1/" -name '.koloft-join.*' -prune -o -type d -exec sh -c 'for d; do [ -w "$d" ] || echo "$d"; done' sh {} + 2>&1)" ]
+}
+is_shared() { [ -L "$own" ] || [ "$own" -ef "$shared" ]; }
+share_sessions() {
+  for n in thread-writer-locks sessions archived_sessions generated_images; do
+    (umask 077; mkdir -p "$k" "$o/$n") 2>/dev/null || return 0
+    drop_trials_that_broke_off "$o/$n"
+    [ -L "$k/$n" ] || { can_write_all_of "$o/$n" && chmod 700 "$o/$n" 2>/dev/null; } || return 0
+  done
+  for n in thread-writer-locks sessions archived_sessions generated_images; do
+    own="$k/$n" shared="$o/$n"
+    for try in 1 2 3 4 5; do
+      ! is_shared || break
+      if [ -d "$own" ]; then
+        every_file_can_go_to "$own" "$shared" && also_in "$own" "$shared" && mv "$own" "$own.moved.$$.$try" 2>/dev/null || return 0
+      fi
+      ln -sn "$shared" "$own" 2>/dev/null
+      is_shared || rm -f "$own/$n"
+    done
+    is_shared || return 0
+    for left in "$own".moved.*; do
+      if [ -L "$left" ]; then
+        rm -f "$left"
+      elif [ -d "$left" ] && also_in "$left" "$shared"; then
+        drop_what_is_also_in "$left" "$shared"
+      fi
+    done
+  done
+}
+share_sessions`
+
 // CODEX§16 CODEX§17
 const LINK_THE_OWNERS_OWN_SKILLS = `also_in_agents() { [ -e "$HOME/.agents/skills/$1" ]; }
 for f in "$H/skills"/*; do
@@ -230,19 +380,34 @@ for f in "${OWNERS_CODEX_HOME}/skills"/*; do
   [ -d "$f" ] && ! also_in_agents "$n" && [ ! -e "$H/skills/$n" ] && ln -sn "$f" "$H/skills/$n" 2>/dev/null
 done`
 
+export const NO_CODEX_CONFIG_THERE = 'no config there'
+
 // CODEX§16
 export const CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ = `d=$(cd "$2" 2>/dev/null && pwd -P)
 printf '%s\\n' "$d"
-until [ -z "$d" ] || [ -f "$d/.codex/config.toml" ]; do d="\${d%/*}"; done
-[ -n "$d" ] || [ -f "${OWNERS_CODEX_HOME}/config.toml" ] || exit 0
+until [ -z "$d" ] || [ -f "$d/.codex/config.toml" ] || { [ "$d" != "$HOME" ] && [ -d "$d/.codex/rules" ]; }; do d="\${d%/*}"; done
+printf '%s\\n' "$d"
+[ -n "$d" ] || [ -f "${OWNERS_CODEX_HOME}/config.toml" ] || [ -f "${REMOTE_CODEX_HOME}/config.toml" ] || { echo '${NO_CODEX_CONFIG_THERE}'; exit 0; }
 ${REMOTE_ENV_LINES}
 ${CODEX_FIRST_ON_PATH}
 command -v codex >/dev/null 2>&1 && exit 0
 ${ENSURE_CODEX_SH}`
 
 // CODEX§16 PLATFORM§33
-const BASH_LOGIN_PATH_WHEN_THE_USERS_SHELL_GAVE_NONE = `login_path=$(bash -lc 'printf "\\nKOLOFT_LOGIN_PATH=%s\\n" "$PATH"' </dev/null 2>/dev/null | sed -n 's/^KOLOFT_LOGIN_PATH=//p')
+const pathOfALoginShell = (loginShell: string): string =>
+  `login_path="" said="$(mktemp)" && {
+KOLOFT_CODEX_PATH_FILE="$said" ${loginShell} 'printf %s "$PATH" > "$KOLOFT_CODEX_PATH_FILE"' </dev/null >/dev/null 2>&1
+login_path="$(cat "$said")"
+rm -f "$said"
+}
 [ -n "$login_path" ] && PATH="$PATH:$login_path"`
+
+const BASH_LOGIN_PATH_WHEN_THE_USERS_SHELL_GAVE_NONE = pathOfALoginShell('bash -lc')
+
+const FIND_CODEX_ON_THE_USERS_OWN_PATH_TOO = `${CODEX_FIRST_ON_PATH}
+command -v codex >/dev/null 2>&1 || {
+${pathOfALoginShell('"${SHELL:-/bin/sh}" -lic')}
+}`
 
 const REPLY_LANGUAGE_FILE = 'codex-reply-language.sh'
 const REPLY_LANGUAGE_IN_BASH = 'codex-reply-language.bash'
@@ -322,8 +487,26 @@ const standingLines = (tabId: string, standing: StandingInstructions): string =>
     .join('')}`
 
 // ADR-0063 ADR-0039
-const renewTheStandingFileOfTheTabThatStartedTheServer = (standing: StandingInstructions): string =>
-  `h="${REMOTE_HOOK_DIR}/$(cat "$S.started-by" 2>/dev/null)"; [ -f "$h${LAUNCHED_WITH_SUFFIX}" ] && printf '%s' ${shq(standingFiles(standing)[STANDING_SUFFIX])} > "$h${STANDING_SUFFIX}.$$" && mv -f "$h${STANDING_SUFFIX}.$$" "$h${STANDING_SUFFIX}"\n`
+const renewStandingFilesOfTheTabThatStartedTheServer = (
+  standing: StandingInstructions,
+  suffixes: string[]
+): string =>
+  `h="${REMOTE_HOOK_DIR}/$(cat "$S.started-by" 2>/dev/null)"\nif [ -f "$h${LAUNCHED_WITH_SUFFIX}" ]; then\n${suffixes
+    .map(
+      (suffix) =>
+        `printf '%s' ${shq(standingFiles(standing)[suffix])} > "$h${suffix}.$$" && mv -f "$h${suffix}.$$" "$h${suffix}"\n`
+    )
+    .join('')}fi\n`
+
+// ADR-0063
+export function renewStandingScript(
+  instance: string,
+  serverKey: string,
+  standing: StandingInstructions
+): string {
+  assertSafeNames(instance, serverKey)
+  return `S="${serversDir(instance)}/${serverKey}"\n${renewStandingFilesOfTheTabThatStartedTheServer(standing, [LAUNCHED_WITH_SUFFIX, STANDING_SUFFIX])}`
+}
 
 // ADR-0039 CODEX§16 CODEX§17
 export function codexTabScript(s: CodexTabSpec): string {
@@ -351,16 +534,21 @@ M="${remoteMachineDir(s.machineName)}"
 ${REMOTE_ENV_LINES}
 ${sourceTabPass(s.tabId)}
 S="${serversDir(s.instance)}/${s.serverKey}"
-if [ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null; then
-${s.standing ? renewTheStandingFileOfTheTabThatStartedTheServer(s.standing) : ''}[ "$2" = ${START_AGAIN} ] && exit ${THE_SERVER_STILL_RUNS_EXIT}
+stop_here_if_its_server_runs() {
+[ -S "$S.sock" ] && kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>/dev/null || return 0
+${s.standing ? renewStandingFilesOfTheTabThatStartedTheServer(s.standing, [STANDING_SUFFIX]) : ''}[ "$2" = ${START_AGAIN} ] && exit ${THE_SERVER_STILL_RUNS_EXIT}
 exit 0
-fi
-sh "$M/${ENSURE_CODEX_FILE}" ${shq(s.version)} || exit $?
+}
+stop_here_if_its_server_runs "$@"
+${ONE_TAB_AT_A_TIME_INSTALLS_AND_STARTS}
+stop_here_if_its_server_runs "$@"
+${KNOWN_BAD_CODEX_ENV}=${shq(s.knownBadVersions.join(' '))} sh "$M/${ENSURE_CODEX_FILE}" ${shq(s.version)} || exit $?
 ${CODEX_FIRST_ON_PATH}
 H="${REMOTE_CODEX_HOME}"
 mkdir -p "$H" "${serversDir(s.instance)}" && chmod 700 "$H" "${serversDir(s.instance)}" || exit 3
 ${REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT}
 ${READ_THE_OWNERS_OWN_CODEX_FILES}
+${SHARE_THE_SESSIONS_WITH_THE_OWNERS_OWN_CODEX}
 ${browserRulesLine(s.browserControl)}
 ${skill}${LINK_THE_OWNERS_OWN_SKILLS}
 cd ${shq(s.cwd)} || exit 3
@@ -369,7 +557,7 @@ ${trustLines(s.trust, s.hookTrust)}if [ "$2" = ${START_AGAIN} ]; then
 else
   rm -f "$S".* "${REMOTE_HOOK_DIR}/${s.serverKey}${SHELL_WROTE_SUFFIX}"
 ${s.sentWords ? sentWordsLines(s.tabId, s.sentWords) : ''}fi
-${ownerWords}${s.standing ? standingLines(s.tabId, s.standing) : ''}${loginPathToo}
+${s.foldersHeld ? `printf '%s\\n' ${s.foldersHeld.map(shq).join(' ')} > "$S.held"\n` : ''}${ownerWords}${s.standing ? standingLines(s.tabId, s.standing) : ''}${loginPathToo}
 stopped_for_good() { [ -e "${serversDir(s.instance)}/${STOPPED_FOR_GOOD_PREFIX}${s.serverKey}" ]; }
 stopped_for_good && exit 6
 trap '' HUP
@@ -394,6 +582,7 @@ while [ ! -e "$S.sock" ]; do
   fi
   sleep 0.1
 done
+give_up_the_turn
 keeper() { node "$M/${KEEPER_FILE}" "$S" ${s.keeperRestMs}; }
 command -v setsid >/dev/null 2>&1 && keeper() { setsid node "$M/${KEEPER_FILE}" "$S" ${s.keeperRestMs}; }
 command -v node >/dev/null 2>&1 && (trap '' HUP; keeper </dev/null >/dev/null 2>&1 &)
@@ -505,16 +694,23 @@ export function sweepCodexServersCmd(instance: string): string {
   )
 }
 
-// ADR-0039 CODEX§47 PLATFORM§100
+export const HELD_FOLDER = 'held='
+
+// ADR-0039 ADR-0069 CODEX§47 PLATFORM§100
 export function serverOfThreadCmd(instance: string, threadId: string): string {
   assertSafeNames(instance)
   return remoteAnswerCommand(
-    `D="${serversDir(instance)}"\nfor t in "$D"/*.thread; do [ -f "$t" ] || continue; k="$(basename "$t" .thread)"; grep -qxF "$1" "$t" && [ -S "$D/$k.sock" ] && ${KEPT_BY_ITS_KEEPER} && { echo "$k"; p="$(cat "$D/$k.pid" 2>/dev/null)"; ${ITS_OWN_SERVER} || exit 0; { [ -r "/proc/$p/environ" ] && tr '\\0' '\\n' < "/proc/$p/environ" || ps -E -ww -o command= -p "$p" 2>/dev/null | tr ' ' '\\n'; } | grep -E '^(${TAB_ID_ENV}|${TAB_PASS_ENV})='; exit 0; }; done\nexit 0`,
+    `D="${serversDir(instance)}"\nfor t in "$D"/*.thread; do [ -f "$t" ] || continue; k="$(basename "$t" .thread)"; grep -qxF "$1" "$t" && [ -S "$D/$k.sock" ] && ${KEPT_BY_ITS_KEEPER} && { echo "$k"; sed 's/^/${HELD_FOLDER}/' "$D/$k.held" 2>/dev/null; p="$(cat "$D/$k.pid" 2>/dev/null)"; ${ITS_OWN_SERVER} || exit 0; { [ -r "/proc/$p/environ" ] && tr '\\0' '\\n' < "/proc/$p/environ" || ps -E -ww -o command= -p "$p" 2>/dev/null | tr ' ' '\\n'; } | grep -E '^(${TAB_ID_ENV}|${TAB_PASS_ENV})='; exit 0; }; done\nexit 0`,
     [threadId]
   )
 }
 
-export const HAS_CODEX_HOME_CMD = remoteShCommand(`test -d "${REMOTE_CODEX_HOME}"`)
+// CODEX§16
+export const HAS_CODEX_HOME_CMD = remoteShCommand(`[ -d "${REMOTE_CODEX_HOME}" ] && exit 0
+[ -d "${OWNERS_CODEX_HOME}/sessions" ] || exit 1
+${FIND_CODEX_ON_THE_USERS_OWN_PATH_TOO}
+${VERSION_OF_THE_CODEX_THERE}
+[ -n "$there" ] && ${IS_NO_OLDER_THAN_KOLOFT_NEEDS}`)
 
 // CODEX§11
 export function realDirAndConfigCmd(dir: string): string {
@@ -526,17 +722,26 @@ export function realDirAndConfigCmd(dir: string): string {
 
 const SIDE_SERVER = 'side'
 
+const SIDE_APP_SERVER = 'codex app-server --stdio -c check_for_update_on_startup=false'
+
 // ADR-0039 CODEX§16
 export function machineAppServerCmd(instance: string): string {
   assertSafeNames(instance)
   return remoteAnswerCommand(
     `D="${serversDir(instance)}"\n${STOP_SERVER_FN}\n` +
-      `mkdir -p "$D" && chmod 700 "$D" || exit 3\n${REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT}\n${READ_THE_OWNERS_OWN_CODEX_FILES}\n` +
+      `mkdir -p "$D" && chmod 700 "$D" || exit 3\n${REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT}\n${READ_THE_OWNERS_OWN_CODEX_FILES}\n${SHARE_THE_SESSIONS_WITH_THE_OWNERS_OWN_CODEX}\n` +
       `stop_one ${SIDE_SERVER}\necho $$ > "$D/${SIDE_SERVER}.pid"\n` +
-      `${CODEX_FIRST_ON_PATH}\nCODEX_HOME="${REMOTE_CODEX_HOME}"; export CODEX_HOME\n` +
-      'exec codex app-server --stdio -c check_for_update_on_startup=false'
+      `${FIND_CODEX_ON_THE_USERS_OWN_PATH_TOO}\nCODEX_HOME="${REMOTE_CODEX_HOME}"; export CODEX_HOME\nexec ${SIDE_APP_SERVER}`
   )
 }
+
+// CODEX§16 CODEX§47
+export const READS_WITHOUT_HOLDING_CMD = remoteAnswerCommand(`h="$(mktemp -d)" || exit 3
+trap 'rm -rf "$h"' EXIT
+trap 'exit 1' HUP INT TERM
+for n in sessions archived_sessions config.toml; do ln -s "${REMOTE_CODEX_HOME}/$n" "$h/$n"; done
+${FIND_CODEX_ON_THE_USERS_OWN_PATH_TOO}
+CODEX_HOME="$h" ${SIDE_APP_SERVER}`)
 
 // ADR-0039 CODEX§16
 export function proxyCmd(instance: string, tabId: string): string {
@@ -564,6 +769,7 @@ export interface MachineUpstreamOptions {
   machineCwd(): string
   threadOnScreen(): string | undefined
   newThreadsRunWith: NewThreadsRunWith
+  beforeAThreadOpens: BeforeAThreadOpens
   rejoined(): void
   stopServer(): Promise<void>
   startServerAgain(): Promise<ServerStartedAgain>
@@ -830,10 +1036,11 @@ export class MachineCodexUpstream implements CodexUpstream {
     await this.signIn()
     // CODEX§21
     const threadId = this.o.threadOnScreen()
+    const resume = { threadId, config: { features: FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF } }
     const resumed = threadId
       ? await this.ownRequest(
           'thread/resume',
-          { threadId, config: { features: FEATURES_OF_A_THREAD_KOLOFT_RESUMES_ITSELF } },
+          this.onANewServer ? await this.o.beforeAThreadOpens('thread/resume', resume) : resume,
           this.onANewServer ? A_NEW_SERVER_OPENS_A_LONG_THREAD_WITHIN_MS : undefined
         )
       : undefined

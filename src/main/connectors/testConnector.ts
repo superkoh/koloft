@@ -1,17 +1,15 @@
 import fs from 'fs'
 import { splitAtDashes } from '@core/command'
-import {
-  FeedSlowDown,
-  type ConnectorActionClassification,
-  type ConnectorDefinition,
-  type ConnectorHealthResult,
-  type ConnectorRunContext,
-  type ConnectorRunResult,
-  type ConnectorVerifyResult,
-  type FeedCard,
-  type FeedItem,
-  type InboxFeed
+import type {
+  ConnectorActionClassification,
+  ConnectorDefinition,
+  ConnectorFeedContext,
+  ConnectorHealthResult,
+  ConnectorRunContext,
+  ConnectorRunResult,
+  ConnectorVerifyResult
 } from '@core/connector'
+import { FeedSlowDown, type InboxFeed, type LineThing } from '@core/inboxLine'
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '@core/plugin'
 
 export const TEST_CONNECTOR_ID = 'test-connector'
@@ -103,37 +101,29 @@ function readTestHealth(healthFile: string | undefined, accountId: string): Conn
   return 'ok'
 }
 
-type TestFeedItem = FeedItem & FeedCard & { settled?: string; unreadable?: boolean }
+type TestThing = LineThing & { gone?: string; notInThisLook?: true; more?: string }
 
 interface TestFeedFile {
-  items: TestFeedItem[]
+  things: TestThing[]
   slowDownMs?: number
   broken?: boolean
 }
 
-function testConnectorFeed(feedFile: string): InboxFeed {
-  const read = (identityKey: string): TestFeedFile => {
+function testConnectorFeed(feedFile: string): InboxFeed<ConnectorFeedContext> {
+  const read = ({ account }: ConnectorFeedContext): TestThing[] => {
     const byAccount = JSON.parse(fs.readFileSync(feedFile, 'utf8')) as Record<string, TestFeedFile>
-    return byAccount[identityKey] ?? { items: [] }
+    const { things, slowDownMs, broken } = byAccount[account.identityKey] ?? { things: [] }
+    if (slowDownMs !== undefined) throw new FeedSlowDown(slowDownMs)
+    if (broken) throw new Error('Test Service is down.')
+    return things
   }
   return {
-    look: async ({ account }, since, openIds) => {
-      const { items, slowDownMs, broken } = read(account.identityKey)
-      if (slowDownMs !== undefined) throw new FeedSlowDown(slowDownMs)
-      if (broken) throw new Error('Test Service is down.')
-      return {
-        items: items.filter((i) => !i.settled && i.at >= since),
-        settled: items.flatMap(({ id, othersMark, settled }) =>
-          settled && openIds.includes(id) ? [{ id, othersMark, reason: settled }] : []
-        )
-      }
-    },
-    describe: async ({ account }, { id }) => {
-      const found = read(account.identityKey).items.find((i) => i.id === id)
-      if (!found || found.unreadable) throw new Error('Test Service could not read this thing.')
-      const { card, facts, forJudge, workspaces } = found
-      return { card, facts, forJudge, workspaces }
-    }
+    look: async (ctx) => ({ things: read(ctx).filter((t) => !t.gone && !t.notInThisLook) }),
+    goneBecause: async (ctx, ids) =>
+      Object.fromEntries(
+        read(ctx).flatMap(({ id, gone }) => (gone && ids.includes(id) ? [[id, gone]] : []))
+      ),
+    readMore: async (ctx, id) => read(ctx).find((t) => t.id === id)?.more ?? ''
   }
 }
 

@@ -5,6 +5,7 @@ import { agentGuide } from '@shared/agentGuide'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
 import type { BackendId } from '@shared/types'
 import { ASSIST_ANSWERS_WITHIN_MS } from './assist'
+import { GH_ROUGH_LOOK_FN } from './ghAskFirst'
 import { GIT_TIMEOUT_MS } from './gitStatus'
 import {
   KOLOFT_IS_RUNNING,
@@ -16,7 +17,13 @@ import {
 import { REMOTE_HOOK_DIR, REMOTE_LAST_LOOK_FILE } from './remote/paths'
 import { TAB_PASS_ENV } from './tabPass'
 import { A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS } from '@plugins/sessions/main/dialog'
-import { AGENT_SHIM_WAITS_MS, COULD_NOT_REACH_KOLOFT, SECRET_VERB } from '@core/command'
+import {
+  A_CLOSE_IS_ANSWERED_WITHIN_MS,
+  AGENT_SHIM_WAITS_MS,
+  COULD_NOT_REACH_KOLOFT,
+  GH_VERB,
+  SECRET_VERB
+} from '@core/command'
 import { CONNECTOR_WRITE_ASK_WAIT_MS } from '@core/connector'
 import type { PluginManifest } from '@core/plugin'
 import { PLUGINS } from '@plugins/list'
@@ -42,6 +49,7 @@ jstr() {
 
 // PLATFORM§33
 const REMOTE_AGENT_SHIM_WAITS_MS = 60_000
+const THE_CLOSE_AND_ITS_ANSWER_TRAVEL_WITHIN_MS = 15_000
 const REMOTE_POLL_WELL_UNDER_ONE_MIRROR_PULL_MS = 250
 
 // CC§43 CODEX§46 AGY§41
@@ -79,6 +87,9 @@ function waitsForOwnerBranch(pollMs: number, verbs: readonly string[]): string {
   const limit = Math.ceil((CONNECTOR_WRITE_ASK_WAIT_MS + CONNECTOR_WAIT_REPLY_GRACE_MS) / pollMs)
   return `case "$1" in ${verbs.join('|')}) limit=${limit} ;; esac\n`
 }
+
+const everydayGhWaitsAsUsual = (limit: number): string =>
+  `${GH_ROUGH_LOOK_FN}[ "$1" = ${GH_VERB} ] && ! ( shift; gh_may_need_a_yes "$@" ) && limit=${limit}\n`
 
 const NO_ANSWER = 'echo "koloft: Koloft did not answer." >&2'
 const OUT_OF_TOUCH_ONCE_NOT_SEEN_FOR_MIN = 3
@@ -134,8 +145,9 @@ limit=${waitsMs / pollMs}
 { [ "$1" = ${SECRET_VERB} ] || { [ "$1" = page ] && [ "$2" = tap ]; } || { [ "$1" = instructions ] && { [ "$2" = add ] || [ "$2" = set ]; }; }; } && limit=${(OWNER_TYPES_A_SECRET_WITHIN_MS + SECRET_REPLY_OUTLIVES_THE_ASK_MS) / pollMs}
 [ "$1" = discord ] && [ "$2" = shot ] && limit=${PAGE_PICTURES_REACH_DISCORD_WITHIN_MS / pollMs}
 [ "$1" = session ] && [ "$2" = answer ] && limit=${(waitsMs + A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS) / pollMs}
+[ "$1" = session ] && [ "$2" = close ] && limit=${(A_CLOSE_IS_ANSWERED_WITHIN_MS + THE_CLOSE_AND_ITS_ANSWER_TRAVEL_WITHIN_MS) / pollMs}
 [ "$1" = session ] && [ "$2" = new ] && limit=${Math.ceil(ASSIST_TITLES_AND_GIT_ADDS_THE_WORKTREE_WITHIN_MS / pollMs)}
-${waitsForOwnerBranch(pollMs, waitVerbs)}while [ ! -f "$res" ] && [ "$waits" -lt "$limit" ]${koloftPidFile && ' && same_koloft'}; do sleep ${pollMs / 1000}; waits=$((waits+1)); done
+${waitsForOwnerBranch(pollMs, waitVerbs)}${waitVerbs.includes(GH_VERB) ? everydayGhWaitsAsUsual(waitsMs / pollMs) : ''}while [ ! -f "$res" ] && [ "$waits" -lt "$limit" ]${koloftPidFile && ' && same_koloft'}; do sleep ${pollMs / 1000}; waits=$((waits+1)); done
 if [ ! -f "$res" ]; then
   rm -f "$req" 2>/dev/null
   ${noAnswer}

@@ -28,7 +28,7 @@ export function storedSessionsUsage(
   return {
     filesIn,
     placesNow: () => sessions()?.usagePlaces() ?? PLACES_WITHOUT_SESSIONS,
-    recordsOf: (entries) => new Map(entries.map((e) => [e.file, e.records]))
+    recordsOf: async (entries) => new Map(entries.map((e) => [e.file, e.records]))
   }
 }
 
@@ -44,6 +44,7 @@ export function storedSessionsSearch(
       const own = sessions()
       return {
         streamed: Promise.resolve(),
+        machinesAnswered: Promise.resolve(),
         said: own ? own.searchSnippets(term, signal) : Promise.resolve([])
       }
     }

@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { once } from 'events'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import readline from 'readline'
 import { spawn, spawnSync, type ChildProcess } from 'child_process'
@@ -24,10 +25,20 @@ import {
 } from '../../src/agents/claude/main/claudeMirror'
 import { encodeCwd } from '../../src/shared/cwdKey'
 import { AGY_VERSION_FILE, MIN_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
-import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
+import {
+  CLAUDE_IS_AT_LEAST_FN,
+  MIN_CLAUDE_VERSION
+} from '../../src/agents/claude/main/claudeMinimum'
+import {
+  CLAUDE_STILL_UPDATING_FN,
+  UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN
+} from '../../src/agents/claude/main/savedKeyToGateway'
+import { claudeOfAVersion, UPDATE_CALL } from './helpers/claudeOfAVersion'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 import { envOutsideATab } from './helpers/envOutsideATab'
+import { gitIn } from './helpers/halfMadeWorktree'
 import { ENSURE_CODEX_SH } from '../../src/agents/codex/main/codexMachine'
+import { MIN_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum'
 import { machineTmpFrom, type MachineTmp } from '../../src/agents/claude/main/machineTmp'
 import {
   toolShellsSaid,
@@ -49,6 +60,22 @@ const withNoHomebrewOfThisMac = (script: string): string => {
   expect(script).toContain(HOMEBREW_OF_THIS_MAC_ON_THE_SCRIPTS_PATH)
   return script.replaceAll(HOMEBREW_OF_THIS_MAC_ON_THE_SCRIPTS_PATH, '')
 }
+
+const NO_PROCESS_ON_A_MAC_HAS_PID = 99_999
+
+const STARTS_EACH_IN_ITS_OWN_GROUP = `
+  const { spawn } = require('child_process')
+  const { closeSync, openSync } = require('fs')
+  const pids = JSON.parse(process.env.COMMANDS).map(({ writes, readsOnFd12, script }) => {
+    const out = writes ? openSync(writes, 'a') : 'ignore'
+    const stdio = ['ignore', out, out]
+    if (readsOnFd12) stdio.push(...Array(9).fill('ignore'), openSync(readsOnFd12, 'r'))
+    const { pid } = spawn('/bin/sh', ['-c', script], { detached: true, stdio })
+    if (writes) closeSync(out)
+    return pid
+  })
+  console.log(JSON.stringify(pids))
+`
 
 const CLAUDE_CODE_CUTS_A_FOLDER_NAME_TO_ITS_FIRST_CHARS = 200
 
@@ -533,6 +560,44 @@ exit 0`
   })
 })
 
+// CC§16
+describe('ensure.sh for a remote Claude Code tab while another tab there updates Claude Code', () => {
+  it('waits for the claude that update has off its path, and installs no second one', async () => {
+    const m = machine()
+    complete(m)
+    const bin = path.join(m.home, '.local', 'bin')
+    const calls = path.join(m.logs, 'claude.log')
+    const claude = claudeOfAVersion(bin, m.home, calls)
+    m.give('claude', claude.answersInSh)
+    claude.is('2.1.352', {
+      liftsItTo: '2.1.353',
+      afterStartsWaiting: 2,
+      programMeanwhile: 'off its path'
+    })
+    const otherTab = spawn(
+      '/bin/sh',
+      [
+        '-c',
+        `${CLAUDE_IS_AT_LEAST_FN}
+${CLAUDE_STILL_UPDATING_FN}
+${UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN}
+updated_to_keep_a_saved_key_from_the_gateway claude`
+      ],
+      { env: { HOME: m.home, PATH: `${bin}:/usr/bin:/bin` }, stdio: 'ignore' }
+    )
+    const otherTabEnds = new Promise((resolve) => otherTab.on('close', resolve))
+    await vi.waitFor(() => {
+      expect(claude.programNow()).toBe('off its path')
+      expect(claude.secondsWaited()).toBeGreaterThan(0)
+    }, 10_000)
+    const res = m.run()
+    expect(res.status).toBe(0)
+    expect(m.calls('curl')).toEqual([])
+    expect(await otherTabEnds).toBe(0)
+    expect(m.calls('claude')).toEqual([UPDATE_CALL])
+  }, 60_000)
+})
+
 describe('ensure.sh for a remote Antigravity tab', () => {
   it('keeps the version of agy it measured on this start beside itself, the one an update reached, for the tab to read', () => {
     const m = machine()
@@ -703,6 +768,143 @@ describe('ensure-codex.sh on a machine with no bash, no CA certificates, and not
   })
 })
 
+// ADR-0067 CODEX§22
+describe('ensure-codex.sh on a machine that has another Codex than the wanted one, or none', () => {
+  const WANTED = '9.5.3'
+  const AT_THE_MINIMUM = MIN_CODEX_VERSION
+  const BELOW_THE_MINIMUM = '0.99.0'
+  const KOLOFTS_CODEX = '.koloft/codex-cli/bin/codex'
+  const THE_MACHINES_OWN_CODEX = '.local/bin/codex'
+  const RUNS_ON_THE_ONE_THERE = /so this session runs the Codex/
+
+  const codexOf = (version: string): string => `#!/bin/sh\necho codex-cli ${version}\n`
+
+  function aMachineThatHas(there: { version: string; at?: string } | null, npm?: string): Machine {
+    const m = machine(ENSURE_CODEX_SH)
+    complete(m)
+    if (there) {
+      const program = path.join(m.home, there.at ?? KOLOFTS_CODEX)
+      fs.mkdirSync(path.dirname(program), { recursive: true })
+      fs.writeFileSync(program, codexOf(there.version), { mode: 0o755 })
+    }
+    if (npm !== undefined)
+      m.give(
+        'npm',
+        `while [ $# -gt 0 ]; do [ "$1" = --prefix ] && into="$2"; wanted="\${1##*@}"; shift; done
+puts_a_codex_that() {
+  mkdir -p "$into/bin"
+  printf '#!/bin/sh\\n%s\\n' "$1" > "$into/bin/codex"
+  chmod 755 "$into/bin/codex"
+}
+${npm}`
+      )
+    return m
+  }
+
+  const NPM_WORKS = 'puts_a_codex_that "echo codex-cli $wanted"'
+  const NPM_FAILS = 'echo "npm error 503 Service Unavailable" >&2; exit 1'
+  const NPM_LEAVES_A_BROKEN_CODEX = 'puts_a_codex_that "exit 1"; exit 0'
+
+  const versionAt = (m: Machine, at = KOLOFTS_CODEX): string =>
+    spawnSync(path.join(m.home, at), ['--version'], { encoding: 'utf8' }).stdout.trim()
+  const foldersOfCodex = (m: Machine): string[] =>
+    fs.readdirSync(path.join(m.home, '.koloft')).filter((name) => name.startsWith('codex-cli'))
+
+  it.each([
+    { there: 'an older one Koloft put there', has: { version: AT_THE_MINIMUM } },
+    {
+      there: "the machine owner's own older one",
+      has: { version: AT_THE_MINIMUM, at: THE_MACHINES_OWN_CODEX }
+    },
+    { there: 'none', has: null }
+  ])(
+    'installs the wanted one, which runs from then on, with no other copy left behind, where there is $there',
+    ({ has }) => {
+      const m = aMachineThatHas(has, NPM_WORKS)
+      const res = m.run(WANTED)
+      expect(res.status).toBe(0)
+      expect(res.stdout).not.toMatch(/did not install/)
+      expect(versionAt(m)).toBe(`codex-cli ${WANTED}`)
+      expect(foldersOfCodex(m)).toEqual(['codex-cli'])
+    }
+  )
+
+  it('leaves the one there running while npm installs the wanted one', () => {
+    const m = aMachineThatHas(
+      { version: AT_THE_MINIMUM },
+      `${NPM_WORKS}\n"$HOME/${KOLOFTS_CODEX}" --version > "$HOME/ran-meanwhile"`
+    )
+    expect(m.run(WANTED).status).toBe(0)
+    expect(fs.readFileSync(path.join(m.home, 'ran-meanwhile'), 'utf8')).toBe(
+      `codex-cli ${AT_THE_MINIMUM}\n`
+    )
+  })
+
+  const WAYS_IT_DOES_NOT_INSTALL = [
+    { why: 'npm fails', npm: NPM_FAILS, says: /did not install/ },
+    {
+      why: 'npm says it worked and leaves a Codex that does not run',
+      npm: NPM_LEAVES_A_BROKEN_CODEX,
+      says: /did not install/
+    },
+    { why: 'there is no npm', npm: undefined, says: /this machine has none: install Node\.js/ }
+  ]
+
+  it.each(WAYS_IT_DOES_NOT_INSTALL)(
+    'the session opens on the Codex there, which still runs, and one line says so, when $why',
+    ({ npm }) => {
+      const m = aMachineThatHas({ version: AT_THE_MINIMUM }, npm)
+      const res = m.run(WANTED)
+      expect(res.status).toBe(0)
+      expect(res.stdout).toContain(
+        `Codex ${WANTED} did not install on this machine, so this session runs the Codex ${AT_THE_MINIMUM} it has`
+      )
+      expect(res.stdout).not.toMatch(/known problem/)
+      expect(versionAt(m)).toBe(`codex-cli ${AT_THE_MINIMUM}`)
+      expect(foldersOfCodex(m)).toEqual(['codex-cli'])
+    }
+  )
+
+  it.each(WAYS_IT_DOES_NOT_INSTALL)(
+    'no session opens with a Codex below the oldest Koloft supports, nor with none, and the tab says why, and which version there is, when $why',
+    ({ npm, says }) => {
+      const tooOld = aMachineThatHas({ version: BELOW_THE_MINIMUM }, npm).run(WANTED)
+      expect(tooOld.status).toBe(4)
+      expect(tooOld.stdout).toMatch(says)
+      expect(tooOld.stdout).toContain(
+        `Koloft needs Codex ${MIN_CODEX_VERSION} or newer, and this machine has ${BELOW_THE_MINIMUM}`
+      )
+      const none = aMachineThatHas(null, npm).run(WANTED)
+      expect(none.status).toBe(4)
+      expect(none.stdout).toMatch(says)
+      expect(none.stdout).not.toMatch(/Koloft needs Codex/)
+      for (const { stdout } of [tooOld, none]) {
+        expect(stdout).not.toMatch(RUNS_ON_THE_ONE_THERE)
+        if (npm === NPM_FAILS) expect(stdout).toContain('503 Service Unavailable')
+      }
+    }
+  )
+
+  it.each([
+    { how: 'stops with EINTEGRITY', npm: 'echo "npm error code EINTEGRITY" >&2; exit 1' },
+    {
+      how: 'only warns that a file seems to be corrupted',
+      npm: `echo "npm warn tarball data for @openai/codex seems to be corrupted. Trying again." >&2; ${NPM_LEAVES_A_BROKEN_CODEX}`
+    }
+  ])(
+    'a download that does not match its checksum starts no session, not even on the good Codex there, which stays; what came is deleted and the tab says why, when npm $how',
+    ({ npm }) => {
+      const m = aMachineThatHas({ version: AT_THE_MINIMUM }, npm)
+      const res = m.run(WANTED)
+      expect(res.status).toBe(4)
+      expect(res.stdout).toMatch(/does not match its checksum/)
+      expect(res.stdout).not.toMatch(RUNS_ON_THE_ONE_THERE)
+      expect(foldersOfCodex(m)).toEqual(['codex-cli'])
+      expect(versionAt(m)).toBe(`codex-cli ${AT_THE_MINIMUM}`)
+    }
+  )
+})
+
 describe('the hook bell on the machine', () => {
   const SEVERAL_LOOKS_AT_THE_FOLDER_MS = 1500
   const A_FEW_LOOKS_EVEN_ON_A_BUSY_MAC_MS = 3000
@@ -847,11 +1049,15 @@ describe('the heartbeat question', () => {
 
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
 
-  const ask = (paths: string[], watched: string[] = []): ReturnType<typeof parseHeartbeat> => {
+  const ask = (
+    paths: string[],
+    watched: string[] = [],
+    env: NodeJS.ProcessEnv = {}
+  ): ReturnType<typeof parseHeartbeat> => {
     const cmd = heartbeatCmd(PIECES, paths, watched)
     const res = spawnSync('sh', ['-c', cmd], {
       encoding: 'utf8',
-      env: { ...envOutsideATab(), HOME: dir }
+      env: { ...envOutsideATab(), HOME: dir, ...env }
     })
     expect(res.status).toBe(0)
     return parseHeartbeat(res.stdout, PIECES)
@@ -876,6 +1082,25 @@ describe('the heartbeat question', () => {
       worktrees: [],
       real: fs.realpathSync(plain)
     })
+  })
+
+  // PLATFORM§30
+  it('marks a worktree whose folder was deleted while git holds it locked as gone, and not a locked one that is there', () => {
+    const home = path.join(dir, 'locked trees')
+    fs.mkdirSync(home)
+    gitIn(home, 'init', '-q', '-b', 'main')
+    gitIn(home, 'commit', '-q', '--allow-empty', '-m', 'one')
+    for (const name of ['killed', 'running']) {
+      gitIn(home, 'worktree', 'add', '-q', '-b', `worktree-${name}`, `trees/${name}`)
+      gitIn(home, 'worktree', 'lock', `trees/${name}`)
+    }
+    fs.rmSync(path.join(home, 'trees', 'killed'), { recursive: true })
+    const real = fs.realpathSync(home)
+    expect(ask([home]).git.get(home)?.worktrees).toEqual([
+      { dir: real, branch: 'main' },
+      { dir: path.join(real, 'trees', 'killed'), branch: 'worktree-killed', gone: true },
+      { dir: path.join(real, 'trees', 'running'), branch: 'worktree-running' }
+    ])
   })
 
   // CC§2
@@ -1052,12 +1277,13 @@ describe('the heartbeat question', () => {
     expect(stamp()).not.toBe(first)
   })
 
-  it('stamps each extra folder it is asked to mirror under the home, one line apiece in the order asked, so a change in one leaves the others and the workspace folders as they were', () => {
+  it('stamps each extra folder it is asked to mirror under the home, one line apiece in the order asked, one that is a link to another folder too, so a change in one leaves the others and the workspace folders as they were', () => {
     const home = path.join(dir, 'home')
     const brain = path.join(home, '.gemini', 'antigravity', 'brain', 'c1')
-    const other = path.join(home, 'other')
+    const other = path.join(home, 'elsewhere')
     const workspace = path.join(home, 'api')
     for (const d of [brain, other, workspace]) fs.mkdirSync(d, { recursive: true })
+    fs.symlinkSync(other, path.join(home, 'other'))
     fs.writeFileSync(path.join(brain, 'transcript.jsonl'), 'a\n')
     fs.writeFileSync(path.join(other, 'x'), 'a\n')
     const beat = (): ReturnType<typeof parseHeartbeat> => {
@@ -1082,6 +1308,11 @@ describe('the heartbeat question', () => {
     const after = beat().mirrors.extras
     expect(after[0]).not.toBe(first.mirrors.extras[0])
     expect(after.slice(1)).toEqual(first.mirrors.extras.slice(1))
+
+    fs.appendFileSync(path.join(other, 'x'), 'b\n')
+    const afterTheLinked = beat().mirrors.extras
+    expect(afterTheLinked[1]).not.toBe(after[1])
+    expect(afterTheLinked[0]).toBe(after[0])
   }, 120_000)
 
   it('says "no files there" for the transcripts of a machine that never ran a Claude Code session, so they are not copied, while Koloft’s own hook folder is made and always stamped, so its copy still shows a shell that breaks rsync', () => {
@@ -1111,26 +1342,58 @@ describe('the heartbeat question', () => {
     expect(mirrors.extras).toEqual([NO_FILES_THERE])
   })
 
+  const TWO_ROLLOUTS = {
+    first: path.join('2026', '12', '10', 'rollout-a.jsonl'),
+    second: path.join('2026', '12', '11', 'rollout-b.jsonl'),
+    notASession: null
+  }
+
   // AGY§8 CODEX§15
-  it.each([
+  it.each<{
+    agent: 'agy' | 'codex'
+    where: string
+    store: string
+    linkedFrom?: string
+    first: string
+    second: string
+    notASession: string | null
+  }>([
     {
-      agent: 'agy' as const,
+      agent: 'agy',
+      where: 'its store',
       store: path.join('.gemini', 'antigravity-cli', 'conversations'),
       first: 'c1.db',
       second: 'c2.db',
       notASession: path.join('c1', 'nested.db')
     },
     {
-      agent: 'codex' as const,
+      agent: 'codex',
+      where: 'Koloft’s Codex home',
       store: path.join('.koloft', 'codex-home', 'sessions'),
-      first: path.join('2026', '12', '10', 'rollout-a.jsonl'),
-      second: path.join('2026', '12', '11', 'rollout-b.jsonl'),
-      notASession: null
+      ...TWO_ROLLOUTS
+    },
+    {
+      agent: 'codex',
+      where: 'the ~/.codex that Koloft’s Codex home links to',
+      store: path.join('.codex', 'sessions'),
+      linkedFrom: path.join('.koloft', 'codex-home', 'sessions'),
+      ...TWO_ROLLOUTS
+    },
+    {
+      agent: 'codex',
+      where: 'the ~/.codex of a machine Koloft never started Codex on',
+      store: path.join('.codex', 'sessions'),
+      ...TWO_ROLLOUTS
     }
   ])(
-    "$agent's line on the machine changes when a session file appears in its store or leaves it, never when one grows",
-    ({ agent, store, first, second, notASession }) => {
+    "$agent's line on the machine changes when a session file appears in $where or leaves it, never when one grows",
+    ({ agent, store, linkedFrom, first, second, notASession }) => {
       const home = fs.mkdtempSync(path.join(dir, `${agent}-home-`))
+      if (linkedFrom) {
+        fs.mkdirSync(path.join(home, store), { recursive: true })
+        fs.mkdirSync(path.dirname(path.join(home, linkedFrom)), { recursive: true })
+        fs.symlinkSync(path.join(home, store), path.join(home, linkedFrom))
+      }
       const said = (): string[] => {
         const cmd = heartbeatCmd(PIECES, [])
         const res = spawnSync('sh', ['-c', cmd], { env: { ...envOutsideATab(), HOME: home } })
@@ -1228,67 +1491,99 @@ describe('the heartbeat question', () => {
   })
 
   // CC§8
-  it('lists a claude tool shell whose output is a tasks file with its programs and whether one listens, one whose command sends its own output elsewhere (`for …; done < other > log 2>&1`) once, by its own output, never its child, a subshell it forked, a stray process holding such a file, nor a shell-snapshots process writing elsewhere', async () => {
+  it('lists each command a claude runs, by the tasks file it writes, with its programs and whether one listens: one that replaced its shell and sends only its stdout elsewhere (`exec cmd > log`) too, one whose command sends its own output elsewhere (`for …; done < other > log 2>&1`) once, by its own output; never its child, a subshell it forked, a process that only reads such a file, a program left behind by a tool shell that ended, the child it detached, nor a process no claude started that writes one; and whatever bytes another command line holds', async () => {
     const tasks = path.join(fs.realpathSync(dir), 'sess-1', 'tasks')
     fs.mkdirSync(tasks, { recursive: true })
-    const shellOut = path.join(tasks, 'bshell.output')
-    const serverOut = path.join(tasks, 'bserver.output')
-    const strayOut = path.join(tasks, 'bstray.output')
-    const redirectedOut = path.join(tasks, 'bloop.output')
-    const loopLog = path.join(fs.realpathSync(dir), 'loop.log')
-    fs.writeFileSync(shellOut, 'twelve bytes')
-    const started: number[] = []
-    const holding = (file: string | null, script: string): void => {
-      const fd = file ? fs.openSync(file, 'a') : 'ignore'
-      const child = spawn('/bin/sh', ['-c', script], {
-        stdio: ['ignore', fd, 'ignore'],
-        env: envOutsideATab()
+    const outputOf = (task: string): string => path.join(tasks, `${task}.output`)
+    const log = path.join(fs.realpathSync(dir), 'elsewhere.log')
+    fs.writeFileSync(outputOf('bshell'), 'twelve bytes')
+    const leftBehind = path.join(dir, '.claude', 'worktrees', 'w', 'detaches.pl')
+    fs.mkdirSync(path.dirname(leftBehind), { recursive: true })
+    fs.writeFileSync(leftBehind, 'if (!fork) { setpgrp(0, 0); $| = 1; print $$ } sleep 60;')
+    const parents: ChildProcess[] = []
+    const groups: number[] = []
+    const startedBy = async (
+      parentName: string,
+      commands: { writes?: string; readsOnFd12?: string; script: string }[]
+    ): Promise<number[]> => {
+      const parent = spawn(process.execPath, ['-e', STARTS_EACH_IN_ITS_OWN_GROUP, parentName], {
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: { ...envOutsideATab(), LC_ALL: 'C', COMMANDS: JSON.stringify(commands) }
       })
-      if (typeof fd === 'number') fs.closeSync(fd)
-      if (child.pid) started.push(child.pid)
+      parents.push(parent)
+      const [said] = await once(readline.createInterface({ input: parent.stdout }), 'line')
+      const pids: number[] = JSON.parse(said)
+      groups.push(...pids)
+      return pids
     }
-    const runsItsPerl = (pid: number): boolean =>
-      spawnSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' }).stdout.trim() !== ''
+    const runsItsProgram = (group: number): boolean =>
+      spawnSync('pgrep', ['-g', String(group), '[Pp]erl|[Pp]ython']).status === 0
     const mine = (): ToolShellOnMachine[] =>
-      (claudesToolShells(ask([]))?.shells ?? [])
+      (claudesToolShells(ask([], [], { LC_ALL: 'en_US.UTF-8' }))?.shells ?? [])
         .filter((s) => s.output.startsWith(tasks))
         .sort((a, b) => a.output.localeCompare(b.output))
     try {
-      holding(shellOut, 'snap=shell-snapshots; perl -e "sleep 60"; :')
-      holding(
-        serverOut,
-        'snap=shell-snapshots; python3 -m http.server 0 --bind 127.0.0.1 2>/dev/null; :'
-      )
-      holding(strayOut, 'perl -e "sleep 60"; :')
-      holding(null, 'snap=shell-snapshots; perl -e "sleep 60"; :')
-      holding(
-        redirectedOut,
-        `snap=shell-snapshots; for i in 1; do (perl -e "sleep 60"; :); done < '${strayOut}' > '${loopLog}' 2>&1; :`
-      )
-      await expect.poll(() => started.every(runsItsPerl), { timeout: 10_000 }).toBe(true)
+      await startedBy('no agent', [{ writes: outputOf('bstray'), script: 'perl -e "sleep 60"; :' }])
+      const [execd, loop, , shell] = await startedBy('claude', [
+        { writes: outputOf('bexec'), script: `exec perl -e "sleep 60" > '${log}'` },
+        {
+          writes: outputOf('bloop'),
+          script: `snap=shell-snapshots; for i in 1; do (perl -e "sleep 60"; :); done < '${outputOf('bstray')}' > '${log}' 2>&1; :`
+        },
+        {
+          writes: outputOf('bserver'),
+          script: 'snap=shell-snapshots; python3 -m http.server 0 --bind 127.0.0.1 2>/dev/null; :'
+        },
+        { writes: outputOf('bshell'), script: 'snap=shell-snapshots; perl -e "sleep 60"; :' },
+        { writes: outputOf('bleft'), script: `snap=shell-snapshots; perl '${leftBehind}' & :` },
+        { readsOnFd12: outputOf('bshell'), script: 'perl -e "sleep 60"; :' },
+        { script: `perl -e "sleep 60" "$(printf '\\377 is not UTF-8')"; :` }
+      ])
+      await expect.poll(() => groups.every(runsItsProgram), { timeout: 10_000 }).toBe(true)
+      await expect
+        .poll(() => fs.readFileSync(outputOf('bleft'), 'utf8'), { timeout: 10_000 })
+        .toMatch(/^\d+$/)
+      groups.push(Number(fs.readFileSync(outputOf('bleft'), 'utf8')))
       await expect
         .poll(() => mine().map((s) => [s.output, s.listening]), { timeout: 10_000 })
         .toEqual([
-          [redirectedOut, false],
-          [serverOut, true],
-          [shellOut, false]
+          [outputOf('bexec'), false],
+          [outputOf('bloop'), false],
+          [outputOf('bserver'), true],
+          [outputOf('bshell'), false]
         ])
-      expect(mine()[0].pid).toBe(started[4])
-      const shell = mine()[2]
-      expect(shell.pid).toBe(started[0])
-      expect(shell.outputBytes).toBe(12)
-      const perl = spawnSync('pgrep', ['-P', String(started[0])], { encoding: 'utf8' })
-      expect([...shell.cpuMsByPid.keys()].sort()).toEqual(
-        [started[0], Number(perl.stdout.trim())].sort()
+      const [execdSeen, loopSeen, , shellSeen] = mine()
+      expect([...execdSeen.cpuMsByPid.keys()]).toEqual([execd])
+      expect(loopSeen.pid).toBe(loop)
+      expect(shellSeen.pid).toBe(shell)
+      expect(shellSeen.outputBytes).toBe(12)
+      const perl = spawnSync('pgrep', ['-P', String(shell)], { encoding: 'utf8' })
+      expect([...shellSeen.cpuMsByPid.keys()].sort()).toEqual(
+        [shell, Number(perl.stdout.trim())].sort()
       )
     } finally {
-      const childrenOf = (pid: number): string[] =>
-        spawnSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' })
-          .stdout.split('\n')
-          .filter(Boolean)
-      for (const pid of childrenOf(started[4])) spawnSync('pkill', ['-P', pid])
-      for (const pid of started) spawnSync('pkill', ['-P', String(pid)])
-      for (const pid of started) spawnSync('kill', [String(pid)])
+      for (const group of groups) spawnSync('kill', ['--', `-${group}`])
+      for (const parent of parents) parent.kill()
     }
   }, 30_000)
+
+  it.runIf(process.platform === 'darwin')(
+    'says nothing runs on a remote Mac when all a claude ran had ended by the time lsof looked',
+    () => {
+      const bin = path.join(dir, 'bin')
+      fs.mkdirSync(bin)
+      fs.writeFileSync(
+        path.join(bin, 'ps'),
+        `#!/bin/sh
+case "$*" in
+-axww*) printf '%s\\n' '4242 1 4242 claude' '${NO_PROCESS_ON_A_MAC_HAS_PID} 4242 ${NO_PROCESS_ON_A_MAC_HAS_PID} sh hook.sh' ;;
+*) exec /bin/ps "$@" ;;
+esac
+`,
+        { mode: 0o755 }
+      )
+      const heard = ask([], [], { PATH: `${bin}:${process.env.PATH}` })
+      expect(claudesToolShells(heard)).toEqual({ outputs: [], shells: [] })
+    }
+  )
 })

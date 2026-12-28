@@ -17,7 +17,8 @@ import {
 } from '@core/ownerInstructions'
 import type { SessionInfo } from '@shared/types'
 import { resolveWorkspace, type PinnedWorkspace } from './placedRows'
-import type { InstructionAsk, OwnersAnswer } from './instructionAsks'
+import type { InstructionsChange } from '../shared/instructionAsks'
+import type { OwnersAnswer } from './instructionAsks'
 
 export interface InstructionsBlock extends InstructionsStore {
   name: string
@@ -30,7 +31,7 @@ const LEAVES_OUT_EVERY_WORKSPACE =
 
 export interface InstructionsVerbDeps {
   askTheOwner(
-    ask: InstructionAsk,
+    ask: InstructionsChange,
     write: () => Promise<boolean>,
     stillWaiting?: () => boolean
   ): Promise<OwnersAnswer>

@@ -39,13 +39,21 @@ export function ResumeDialog(): JSX.Element | null {
   )
 
   if (dialog.kind === 'escape') {
-    const { target, worktreeName, cwd } = dialog
+    const { target, worktreeName, cwd, reason } = dialog
     return shell(
       'Could not rebuild the worktree',
       <>
         <p className="field-hint">
           The worktree <code>{worktreeName}</code> could not be recreated.
         </p>
+        {reason && (
+          <div className="ev-meta">
+            <div className="ev-row">
+              <span className="ev-label">reason</span>
+              <span className="ev-text ev-danger">{reason}</span>
+            </div>
+          </div>
+        )}
         <p className="field-hint">
           This session can still be resumed in <code>{cwd}</code>, but it will run there with no
           isolation — every file it touches lands in that checkout.

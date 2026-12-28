@@ -205,7 +205,7 @@ describe('the permission flags of a new Codex tab on a machine when the person p
   })
 
   it.each([{ folder: 'trusts' }, { folder: 'does not trust yet' }])(
-    'an account limited by default_permissions, which reads back with no sandbox_mode, is not lifted above workspace-write by a project asking for full access in a folder the machine $folder; left without a sandbox flag, Codex would follow the project once the folder is trusted',
+    'an account limited by default_permissions = ":read-only", which reads back with no sandbox_mode, stays read-only beside a project asking for full access in a folder the machine $folder; left without a sandbox flag, Codex would follow the project once the folder is trusted',
     ({ folder }) => {
       const account = {
         default_permissions: ':read-only',
@@ -214,7 +214,7 @@ describe('the permission flags of a new Codex tab on a machine when the person p
       }
       const project = { sandbox_mode: 'danger-full-access' }
       expect(flagsBesideAProject(account, project, folder === 'trusts')).toBe(
-        '-a on-request -s workspace-write'
+        '-a on-request -s read-only'
       )
     }
   )

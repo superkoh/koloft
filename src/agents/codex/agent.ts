@@ -19,8 +19,6 @@ export const agent = {
   command: 'codex',
   // CODEX§15
   signInCommand: 'codex login',
-  // CODEX§22
-  installCommand: 'curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh',
   nodePackageFolderNames: ['codex'],
   wordsThatNameMe: {
     anyCase: ['codex', 'openai', 'gpt'],
@@ -88,7 +86,8 @@ export const agent = {
   // CODEX§15
   smallJobModels: {
     smallAndQuick: { model: 'gpt-6-luna', effort: 'low' },
-    picksFromAList: { model: 'gpt-6.1-sol', effort: 'low' }
+    picksFromAList: { model: 'gpt-6.1-sol', effort: 'low' },
+    ranksForTheOwner: { model: 'gpt-6.2-sol', effort: 'medium' }
   },
   ownSettings: {},
   slotFills: SLOT_FILLS,
@@ -119,8 +118,6 @@ export const agent = {
     sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool: false,
     // CODEX§17
     mightNotTakeAMessageWhileItsTurnRuns: false,
-    // CODEX§17
-    aMessageSentDuringATurnWaitsForATurnOfItsOwn: true,
     // CODEX§12
     commandsItRunsCanHaveATerminalOfTheirOwn: true,
     // CODEX§12
@@ -142,6 +139,7 @@ export const agent = {
     aMouseClickCanAnswerItsDialog: false,
     // ADR-0039 CODEX§16
     itsSessionOnAnotherMachineRunsItsProgramOnThisMacToo: true,
+    itsTabOnAnotherMachineOpensOnlyOnceItsSettingsThereAreRead: false,
     // CODEX§15
     aOneShotRunSometimesAnswersLate: true,
     // CODEX§26

@@ -10,7 +10,8 @@ import { agentPromptFile } from './claudePlugin'
 import type { RemoteTab } from '../../../main/host/host'
 import type { Machine, TabProgram } from '../../../main/host/machine'
 import { ownerTextOver, type LaunchIdentity } from '../../../main/launchPrompt'
-import { BESIDE_FIRST_PROMPT_SUFFIX } from './claudeHooks'
+import { BESIDE_FIRST_PROMPT_SUFFIX, HAS_THE_INTERRUPT_HOOK_FN, settingsFiles } from './claudeHooks'
+import { WITH_THE_INTERRUPT_HOOK } from '../shared/interruptHookSettings'
 import { noticeLine } from '../../../main/hookFiles'
 import { standingFor, type StandingInstructions } from '../../../main/standingInstructions'
 import { resolveSpawnCwd } from '../../../main/projectInfo'
@@ -31,8 +32,17 @@ import { workbenchBrowserForMcp } from '../../../main/remote/browserRelay'
 import { mirrorProjectsRoot } from './claudeMirror'
 import { worktreeNameAround } from '../../../main/resumePlan'
 import { claudeArgv } from './claudeArgs'
+import { isAJobThatMayEditFiles } from './jobMoves'
 import { modelToResumeOn } from './resumeModel'
+import type { ClaudeForATab } from './claudeProgram'
 import { CLAUDE_AUTH_ENV_VARS } from './claudeAuthEnv'
+import { CLAUDE_IS_AT_LEAST_FN } from './claudeMinimum'
+import {
+  A_SAVED_KEY_GOES_OUT_TOO,
+  CLAUDE_STILL_UPDATING_FN,
+  TOLD_AT_START_ENV,
+  UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN
+} from './savedKeyToGateway'
 import {
   acceptClaudeTrust,
   claudeJsonPath,
@@ -59,6 +69,7 @@ export interface ClaudeLaunch {
   role?: string
   ownerText?: string
   conductor?: boolean
+  scheduled?: boolean
   quietTurnEnds?: boolean
   trustFolder?: boolean
   workspaceParts?: string[]
@@ -95,6 +106,7 @@ export type ClaudeLaunchPlan =
         KOLOFT_DOCS_PLUGIN?: string
       }
       envSetForThisTab?: Record<string, string>
+      claude?: ClaudeForATab
       machine?: MachineTab
     }
 
@@ -104,6 +116,7 @@ export interface MachineAccount {
 }
 
 export interface ClaudeHereDeps {
+  claudeIn(folder: string): Promise<ClaudeForATab>
   writeConductorMarker(tabId: string, role: string): void
   handOverOwnerWords(tabId: string, words: string): void
   leaveBesideFirstPrompt(tabId: string, text: string): void
@@ -127,17 +140,18 @@ export interface ClaudeOnMachineDeps {
     tabId: string,
     machineDir: string,
     allowKoloft: boolean,
-    playwrightServers: string[]
+    playwrightServers: string[],
+    mayMoveFiles: boolean
   ): Record<string, unknown>
 }
 
 async function onTheNewestOfItsModel(
   spec: ClaudeLaunch,
   pickedSinceItsLastReply?: string,
-  machine?: Machine
+  on: { machine?: Machine; koloftsCopy?: string } = {}
 ): Promise<ClaudeLaunch> {
   if (!spec.resumeSessionId || spec.model) return spec
-  const model = await modelToResumeOn(spec.resumeSessionId, machine, pickedSinceItsLastReply)
+  const model = await modelToResumeOn(spec.resumeSessionId, on, pickedSinceItsLastReply)
   return { ...spec, model }
 }
 
@@ -146,7 +160,10 @@ export async function launchClaudeHere(
   asked: ClaudeLaunch,
   modelPickedSinceItsLastReply?: string
 ): Promise<ClaudeLaunchPlan> {
-  const spec = await onTheNewestOfItsModel(asked, modelPickedSinceItsLastReply)
+  const cwd = resolveSpawnCwd(asked.cwd ?? asked.root)
+  const claude = await d.claudeIn(cwd)
+  const koloftsCopy = claude.koloftsCopy?.binary
+  const spec = await onTheNewestOfItsModel(asked, modelPickedSinceItsLastReply, { koloftsCopy })
   const args = claudeArgv(process.env.KOLOFT_CLAUDE_CMD || 'claude', {
     resumeSessionId: spec.resumeSessionId,
     worktree: spec.worktree,
@@ -166,7 +183,6 @@ export async function launchClaudeHere(
     ? undefined
     : pictureFolderIn(spec.firstPrompt ?? '', (folder) => folder === d.pastedPicturesDir())
   if (pictures) trustFolder(pictures)
-  const cwd = resolveSpawnCwd(spec.cwd ?? spec.root)
   const launchCommand = `exec ${aboveItsTools(args.argv).join(' ')}`
   const worktree = spec.worktree ?? worktreeNameAround(cwd)
   // ADR-0029
@@ -195,6 +211,10 @@ export async function launchClaudeHere(
     ok: true,
     spawnCwd: cwd,
     cwd,
+    claude:
+      conductor || spec.scheduled || spec.ownerWords
+        ? { ...claude, toldToThePersonOnce: undefined, mayMoveFiles: isAJobThatMayEditFiles(spec) }
+        : claude,
     conductor,
     launchCommand: (tabId) => {
       if (role) d.writeConductorMarker(tabId, role)
@@ -226,7 +246,8 @@ export async function launchClaudeHere(
     envSetForThisTab: {
       // CC§12
       CLAUDE_CODE_FORCE_SYNC_OUTPUT: '1',
-      CLAUDE_CODE_DECSTBM: '1'
+      CLAUDE_CODE_DECSTBM: '1',
+      ...(koloftsCopy && { KOLOFT_CLAUDE_PROGRAM: koloftsCopy })
     }
   }
 }
@@ -318,6 +339,7 @@ export function machineClaudeArgs(
 export interface ClaudeTab {
   settings: Record<string, unknown>
   accountLine?: string
+  onAGateway?: boolean
   agentPlugin?: boolean
   docsPlugin?: boolean
   quietTurnEnds?: boolean
@@ -343,13 +365,13 @@ const OWNER_TEXT_VAR = 'koloft_owner_text'
 // CC§5
 export const claudeTabProgram = (tab: ClaudeTabPlace, c: ClaudeTab): TabProgram => ({
   run: claudeRun(tab.tabId, c),
-  beforeTmux: `${c.trustFolder ? trustOnTheMachine(tab.cwd) : ''}${c.pictureFolder ? trustOnTheMachine(c.pictureFolder) : ''}${claudeFirstRun(tab)}`,
+  beforeTmux: `${c.trustFolder ? trustOnTheMachine(tab.cwd) : ''}${c.pictureFolder ? trustOnTheMachine(c.pictureFolder) : ''}${c.onAGateway ? KEEP_A_SAVED_KEY_FROM_THE_GATEWAY : ''}${claudeFirstRun(tab)}`,
   whenItEnds: '',
   envThatWouldSignItInAsAnotherAccount: CLAUDE_AUTH_ENV_VARS,
   files: {
     [`${tab.tabId}.tmux`]: tab.tmuxName,
     ...(!tab.attaches && {
-      [`${tab.tabId}.json`]: JSON.stringify(c.settings),
+      ...settingsFiles(tab.tabId, c.settings),
       ...(c.ownerText && { [`${tab.tabId}${OWNER_TEXT_SUFFIX}`]: c.ownerText }),
       ...(tab.besideFirstPrompt && {
         [`${tab.tabId}${BESIDE_FIRST_PROMPT_SUFFIX}`]: noticeLine(tab.besideFirstPrompt)
@@ -358,19 +380,29 @@ export const claudeTabProgram = (tab: ClaudeTabPlace, c: ClaudeTab): TabProgram 
   }
 })
 
-// CC§12 CC§13 PLATFORM§35
+// CC§1 CC§12 CC§13 PLATFORM§35
 function claudeRun(tabId: string, c: ClaudeTab): string {
   const T = remoteTabPath(tabId)
   const ownerFile = `"${T}${OWNER_TEXT_SUFFIX}"`
   const prompt = `"$M/${AGENT_PLUGIN_DIR}${agentPromptFile(c.quietTurnEnds)}"`
   const ownerText = c.ownerText ? ` --append-system-prompt "$${OWNER_TEXT_VAR}"` : ''
-  return `${c.accountLine ? `  printf '%s\\n' ${shq(c.accountLine)}\n` : ''}${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}${c.workbenchBrowser ? workbenchBrowserForMcp(tabId) : ''}  set -- claude --settings "${T}.json"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}" --append-system-prompt-file ${prompt}` : ''}${ownerText} ${c.claudeArgs.map(shq).join(' ')}
+  return `${c.accountLine ? `  printf '%s\\n' ${shq(c.accountLine)}\n` : ''}${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}${c.workbenchBrowser ? workbenchBrowserForMcp(tabId) : ''}  ${HAS_THE_INTERRUPT_HOOK_FN}
+  settings="${T}.json"; has_the_interrupt_hook claude && settings="${T}${WITH_THE_INTERRUPT_HOOK}"
+  set -- claude --settings "$settings"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}" --append-system-prompt-file ${prompt}` : ''}${ownerText} ${c.claudeArgs.map(shq).join(' ')}
   ${EXEC_ARGS_THROUGH_THE_STATUS_RELAY.join('\n  ')}\n`
 }
 
 // CC§9 CC§18 ADR-0026
 const trustOnTheMachine = (folder: string): string =>
   `( cd ${shq(folder)} 2>/dev/null && node -e ${shq(TRUST_CWD_JS)} "$HOME/.claude.json" "$(pwd -P)" ) >/dev/null 2>&1\n`
+
+// CC§7
+const KEEP_A_SAVED_KEY_FROM_THE_GATEWAY = `${CLAUDE_IS_AT_LEAST_FN}
+${CLAUDE_STILL_UPDATING_FN}
+${UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN}
+updated_to_keep_a_saved_key_from_the_gateway claude ||
+  ${ACCOUNT_ENV_HELD_IN_MEMORY}="$${ACCOUNT_ENV_HELD_IN_MEMORY}"${shq(`\n${TOLD_AT_START_ENV}=${shq(A_SAVED_KEY_GOES_OUT_TOO)}`)}
+`
 
 // CC§7
 function claudeFirstRun(tab: ClaudeTabPlace): string {
@@ -405,7 +437,7 @@ export async function launchClaudeOnMachine(
 ): Promise<ClaudeLaunchPlan> {
   await machine.ready()
   await machine.reachOrThrow()
-  const spec = await onTheNewestOfItsModel(asked, modelPickedSinceItsLastReply, machine)
+  const spec = await onTheNewestOfItsModel(asked, modelPickedSinceItsLastReply, { machine })
   const settings = d.settings()
   const agentTools = d.agentTools()
   const sid = spec.resumeSessionId ?? crypto.randomUUID()
@@ -462,8 +494,15 @@ export async function launchClaudeOnMachine(
             attaches: !starts
           },
           {
-            settings: d.hookSettings(tabId, machineDir, agentTools, playwrightServers),
+            settings: d.hookSettings(
+              tabId,
+              machineDir,
+              agentTools,
+              playwrightServers,
+              isAJobThatMayEditFiles(spec)
+            ),
             accountLine: account?.banner,
+            onAGateway: !!account?.env.ANTHROPIC_BASE_URL,
             agentPlugin: agentTools,
             docsPlugin: d.docsWritingOn(),
             quietTurnEnds: spec.quietTurnEnds,

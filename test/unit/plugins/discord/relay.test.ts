@@ -51,7 +51,11 @@ import {
 import { inboxHighCard } from '../../../../src/plugins/discord/main/cards'
 import { discordVerb, type DiscordVerbDeps } from '../../../../src/plugins/discord/main/discordVerb'
 import { phoneCopier } from '../../../../src/plugins/discord/main/phoneCopier'
-import { SessionAsks, type SessionAskDeps } from '../../../../src/plugins/sessions/main/sessionAsks'
+import {
+  NO_LONGER_OPEN,
+  SessionAsks,
+  type SessionAskDeps
+} from '../../../../src/plugins/sessions/main/sessionAsks'
 import { HandOver, type HandOverDeps } from '../../../../src/plugins/sessions/main/handOver'
 import { typeKeys } from '../../../../src/core/typeKeys'
 import type { ToolCall } from '../../../../src/core/moment'
@@ -154,7 +158,9 @@ function setup(
       buttons: view.choices.map((c, n) => ({ label: c.label, style: c.style, id: `b${n}` }))
     }),
     askPlaced: (card, at) =>
-      void placed.push({ buttons: card.buttons!.map((b) => b.id), messageId: at!.messageId }),
+      void (
+        at && placed.push({ buttons: card.buttons!.map((b) => b.id), messageId: at.messageId })
+      ),
     backendOf: () => 'claude',
     boundKey: () => 'session-1',
     showsPromptBeforeBind: () => false,
@@ -187,10 +193,11 @@ function setup(
     modeOf: () => 'bypass',
     ownerTookOver: () => {},
     ownerSpoke: () => {},
+    replyNotTaken: () => {},
     attachmentsDir: path.join(dir, 'attachments'),
     ...more
   }
-  const { agents, given } = agentsAsking(dir, (t) => deps.backendOf(t), more)
+  const { agents, given, askMayHaveChanged } = agentsAsking(dir, (t) => deps.backendOf(t), more)
   const asks = new SessionAsks({ ...deps, agents })
   givenTo.set(asks, given)
   agentsOf.set(asks, agents)
@@ -205,6 +212,7 @@ function setup(
     relay,
     handOver,
     asks,
+    askMayHaveChanged,
     session,
     conductor,
     posts,
@@ -224,6 +232,28 @@ function answerItTakes(asks: SessionAsks, tab: string, reply: string): Promise<s
   const answered = asks.answerSession(tab, reply)
   asks.dialogGone(tab, false)
   return answered
+}
+
+const PAGE_SIZE = { width: 1, height: 1 }
+function koloftDiscord(
+  relay: DiscordRelay,
+  args: string[],
+  picture: Promise<Buffer> = Promise.resolve(Buffer.from('a picture'))
+): Promise<unknown> {
+  const deps: Partial<DiscordVerbDeps> = {
+    channelOf: () => CHANNEL,
+    quiet: () => false,
+    send: (channelId, files, text, tab) => relay.send(tab, channelId, files, text),
+    shoot: async () => ({
+      files: [{ name: 'page.bin', data: await picture }],
+      shown: PAGE_SIZE,
+      page: PAGE_SIZE
+    }),
+    cardsWaitFor: (tab, channelId, sent) => relay.cardsWaitFor(tab, channelId, sent)
+  }
+  return Promise.resolve(
+    discordVerb(deps as DiscordVerbDeps)(args, { tabId: TAB, cwd: dir, session: {} as SessionInfo })
+  )
 }
 
 const HOOK = '4242'
@@ -478,6 +508,7 @@ describe('DiscordRelay: an owner message to a Claude conductor', () => {
     await vi.waitFor(() => expect(asksChanged).toEqual([TAB, TAB]))
     onAsk(asks, TAB, QUESTION)
     expect(dialogOf(asks, TAB)?.text).toBe('Which?\n1. A\n2. B')
+    await vi.waitFor(() => expect(posts).toHaveLength(2))
     relay.onMessage(message('801', OWNER, 'neither, use C'))
     await vi.waitFor(() => expect(reactions).toContain('801 +✅'), { timeout: 8000 })
     expect(writes.map((w) => w.data)).toEqual([
@@ -632,6 +663,7 @@ describe('DiscordRelay: an answer typed as keys counts only once the session sho
     let asked = COLOUR
     const { relay, posts, reactions, session } = codexAsking({ pendingQuestion: () => asked })
     codexAsked(relay, TAB, asked)
+    await vi.advanceTimersByTimeAsync(0)
     relay.onMessage(message('601', OWNER, '2'))
     await vi.advanceTimersByTimeAsync(A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
     expect(posts.at(-1)).toEqual({ text: ANSWER_NOT_TAKEN, replyTo: '601' })
@@ -641,6 +673,7 @@ describe('DiscordRelay: an answer typed as keys counts only once the session sho
     session.takesKeys = true
     asked = { ...COLOUR, id: 'q3' }
     codexAsked(relay, TAB, asked)
+    await vi.advanceTimersByTimeAsync(0)
     relay.onMessage(message('602', OWNER, '2'))
     await vi.advanceTimersByTimeAsync(0)
     expect(reactions).toContain('602 +✅')
@@ -655,6 +688,8 @@ describe('DiscordRelay: an answer typed as keys counts only once the session sho
       pendingQuestion: () => undefined,
       status: () => status
     })
+    codexAsked(relay, TAB, approval)
+    await vi.advanceTimersByTimeAsync(0)
     relay.onMessage(message('603', OWNER, 'use pnpm instead'))
     await vi.advanceTimersByTimeAsync(0)
     approval = undefined
@@ -677,6 +712,8 @@ describe('DiscordRelay: an answer typed as keys counts only once the session sho
       status: () => status,
       queue: async (_tab, text) => void queued.push(text)
     })
+    codexAsked(relay, TAB, approval)
+    await vi.advanceTimersByTimeAsync(0)
     relay.onMessage(message('604', OWNER, '!npm is banned'))
     await vi.advanceTimersByTimeAsync(0)
     expect(queued).toEqual([])
@@ -699,6 +736,8 @@ describe('DiscordRelay: an answer typed as keys counts only once the session sho
 
   it('a Discord message with no text to an open approval is answered how to reply, and no key is pressed', async () => {
     const { relay, posts, writes } = codexAsking({}, { id: 7 })
+    codexAsked(relay, TAB, { id: 7 })
+    await vi.advanceTimersByTimeAsync(0)
     relay.onMessage(message('606', OWNER, ''))
     await vi.advanceTimersByTimeAsync(0)
     expect(posts.at(-1)).toEqual({
@@ -799,9 +838,11 @@ describe('DiscordRelay: a Codex conductor’s own question', () => {
         }
       ]
     }
+    const reached: string[] = []
     const { relay, posts, writes } = setup({}, [], {
       backendOf: () => 'agy',
-      pendingQuestion: () => question
+      pendingQuestion: () => question,
+      answerInPlace: async (_tab, reply) => reply.includes('\n') && (reached.push(reply), {})
     })
     codexAsked(relay, TAB, question)
     await vi.waitFor(() =>
@@ -814,10 +855,162 @@ describe('DiscordRelay: a Codex conductor’s own question', () => {
       expect(posts.at(-1)).toEqual({ text: ONE_LINE_PER_QUESTION, replyTo: '602' })
     )
     relay.onMessage(message('603', OWNER, 'green\nMedium, please'))
-    await vi.waitFor(
-      () => expect(writes.map((w) => w.data)).toEqual(['2', '3', 'Medium, please', '\r']),
-      { timeout: 5000 }
-    )
+    await vi.waitFor(() => expect(reached).toEqual(['green\nMedium, please']))
+    expect(writes).toEqual([])
+  })
+})
+
+// AGY§10 AGY§16
+describe('DiscordRelay: a yes the owner types to an Antigravity approval that was answered in its terminal meanwhile', () => {
+  const OLD = { id: 'c1:4', command: 'touch a.txt' }
+  const NEXT = { id: 'c1:5', command: 'rm -rf build' }
+
+  function twoApprovals(more: Parameters<typeof setup>[2] = {}) {
+    const open: { ask: typeof OLD | undefined } = { ask: OLD }
+    const reached: string[] = []
+    const s = setup({}, [], {
+      backendOf: () => 'agy',
+      status: () => 'approval',
+      pendingApproval: () => open.ask,
+      answerInPlace: async (_tab, reply) => (reached.push(`${open.ask!.command}: ${reply}`), {}),
+      ...more
+    })
+    const cardsOf = (command: string): number =>
+      s.posts.filter((p) => p.text.includes(command)).length
+    return { ...s, open, reached, cardsOf }
+  }
+  type Relayed = ReturnType<typeof twoApprovals>
+  const isToldToAnswerTheCardFirst = (s: Relayed, id: string): Promise<void> =>
+    vi.waitFor(() => expect(s.posts).toContainEqual({ text: answerItFirst('Assist'), replyTo: id }))
+
+  it('runs nothing when the next approval is open but has not come to the relay yet: the next one gets its card, once, the owner is asked to answer it first, and a yes typed after that runs it', async () => {
+    const s = twoApprovals()
+    codexAsked(s.relay, TAB, OLD)
+    await vi.waitFor(() => expect(s.cardsOf(OLD.command)).toBe(1))
+    s.open.ask = NEXT
+    s.relay.onMessage(message('701', OWNER, 'yes'))
+    await isToldToAnswerTheCardFirst(s, '701')
+    expect(s.reached).toEqual([])
+    codexAsked(s.relay, TAB, NEXT)
+    await vi.waitFor(() => expect(s.cardsOf(NEXT.command)).toBe(1))
+    s.relay.onMessage(message('702', OWNER, 'yes'))
+    await vi.waitFor(() => expect(s.reached).toEqual([`${NEXT.command}: yes`]))
+    expect(s.cardsOf(NEXT.command)).toBe(1)
+    expect(s.writes).toEqual([])
+  })
+
+  it('runs nothing after Discord did not take the card of the open approval: the card is sent again, once, the owner is asked to answer it first, and a yes typed after that runs it', async () => {
+    const s = twoApprovals()
+    vi.spyOn(s.relay['d'].link, 'card').mockRejectedValueOnce(new Error('Discord is down'))
+    codexAsked(s.relay, TAB, OLD)
+    await vi.waitFor(() => expect(s.relay['posted'].has(TAB)).toBe(false))
+    expect(s.cardsOf(OLD.command)).toBe(0)
+    s.relay.onMessage(message('701', OWNER, 'yes'))
+    await isToldToAnswerTheCardFirst(s, '701')
+    expect(s.reached).toEqual([])
+    await vi.waitFor(() => expect(s.cardsOf(OLD.command)).toBe(1))
+    s.relay.onMessage(message('702', OWNER, 'yes'))
+    await vi.waitFor(() => expect(s.reached).toEqual([`${OLD.command}: yes`]))
+    expect(s.cardsOf(OLD.command)).toBe(1)
+  })
+
+  it("an approval that went away and is asked again, as a subagent's is when the main agent's turn ends, gets a second card with buttons, and one that stayed open meanwhile gets none", async () => {
+    const s = twoApprovals()
+    const isAsked = (): void => {
+      s.askMayHaveChanged(TAB)
+      codexAsked(s.relay, TAB, OLD)
+    }
+    isAsked()
+    await vi.waitFor(() => expect(s.placed).toHaveLength(1))
+    s.relay.stoppedAsking(TAB)
+    isAsked()
+    expect(s.cardsOf(OLD.command)).toBe(1)
+
+    s.open.ask = undefined
+    s.askMayHaveChanged(TAB)
+    s.relay.stoppedAsking(TAB)
+    s.open.ask = OLD
+    isAsked()
+    await vi.waitFor(() => expect(s.placed).toHaveLength(2))
+    expect(s.cardsOf(OLD.command)).toBe(2)
+    expect(s.placed[1].buttons).toEqual(s.placed[0].buttons)
+  })
+
+  it('runs nothing while the card of the next approval still waits to be sent behind a copy, and that card is then sent once', async () => {
+    const s = twoApprovals()
+    codexAsked(s.relay, TAB, OLD)
+    await vi.waitFor(() => expect(s.cardsOf(OLD.command)).toBe(1))
+    let copySent!: () => void
+    const copy = new Promise<void>((resolve) => (copySent = resolve))
+    s.relay.cardsWaitFor(TAB, CHANNEL, copy)
+    s.open.ask = NEXT
+    codexAsked(s.relay, TAB, NEXT)
+    s.relay.onMessage(message('701', OWNER, 'yes'))
+    await isToldToAnswerTheCardFirst(s, '701')
+    expect(s.reached).toEqual([])
+    expect(s.cardsOf(NEXT.command)).toBe(0)
+    copySent()
+    await vi.waitFor(() => expect(s.placed).toHaveLength(2))
+    expect(s.cardsOf(NEXT.command)).toBe(1)
+  })
+
+  it('runs nothing while the owner is at the Mac, where the card of the next approval is held: that card is posted, and the owner is asked to answer it first', async () => {
+    let away = true
+    const s = twoApprovals({ ownerAway: () => away })
+    codexAsked(s.relay, TAB, OLD)
+    await vi.waitFor(() => expect(s.cardsOf(OLD.command)).toBe(1))
+    away = false
+    s.open.ask = NEXT
+    codexAsked(s.relay, TAB, NEXT)
+    expect(s.cardsOf(NEXT.command)).toBe(0)
+    s.relay.onMessage(message('701', OWNER, 'yes'))
+    await isToldToAnswerTheCardFirst(s, '701')
+    expect(s.cardsOf(NEXT.command)).toBe(1)
+    expect(s.reached).toEqual([])
+  })
+
+  it('runs nothing while the card of the very first approval is still on its way to the room, and sends no second one; once Discord took that card, a yes runs it', async () => {
+    const s = twoApprovals()
+    let taken!: (ids: string[]) => void
+    const onItsWay = new Promise<string[]>((resolve) => (taken = resolve))
+    const cardsSent = vi.spyOn(s.relay['d'].link, 'card').mockReturnValueOnce(onItsWay)
+    codexAsked(s.relay, TAB, OLD)
+    s.relay.onMessage(message('701', OWNER, 'yes'))
+    await isToldToAnswerTheCardFirst(s, '701')
+    expect(s.reached).toEqual([])
+    expect(cardsSent).toHaveBeenCalledTimes(1)
+    taken(['card-1'])
+    await onItsWay
+    s.relay.onMessage(message('702', OWNER, 'yes'))
+    await vi.waitFor(() => expect(s.reached).toEqual([`${OLD.command}: yes`]))
+  })
+
+  it('a yes typed after the card of the open approval runs it, though Discord took the card of an older, long one only after that', async () => {
+    const s = twoApprovals()
+    let taken!: (ids: string[]) => void
+    const long = new Promise<string[]>((resolve) => (taken = resolve))
+    vi.spyOn(s.relay['d'].link, 'card').mockReturnValueOnce(long)
+    codexAsked(s.relay, TAB, OLD)
+    s.open.ask = NEXT
+    codexAsked(s.relay, TAB, NEXT)
+    await vi.waitFor(() => expect(s.placed).toHaveLength(1))
+    taken(['card-of-the-old-one'])
+    await vi.waitFor(() => expect(s.placed).toHaveLength(2))
+    s.relay.onMessage(message('701', OWNER, 'yes'))
+    await vi.waitFor(() => expect(s.reached).toEqual([`${NEXT.command}: yes`]))
+  })
+
+  it('a second yes, typed just after the first one ran its approval, does not run the next approval, whose card had not come yet', async () => {
+    const s = twoApprovals()
+    codexAsked(s.relay, TAB, OLD)
+    await vi.waitFor(() => expect(s.cardsOf(OLD.command)).toBe(1))
+    s.relay.onMessage(message('701', OWNER, 'yes'))
+    await vi.waitFor(() => expect(s.reactions).toContain('701 +✅'))
+    s.open.ask = NEXT
+    s.relay.onMessage(message('702', OWNER, 'yes'))
+    await isToldToAnswerTheCardFirst(s, '702')
+    expect(s.reached).toEqual([`${OLD.command}: yes`])
+    expect(s.cardsOf(NEXT.command)).toBe(1)
   })
 })
 
@@ -851,6 +1044,7 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
 
     drop(hookFile(TAB, 'ask'), QUESTION)
     onAsk(asks, TAB, QUESTION, HOOK)
+    await vi.waitFor(() => expect(posts).toHaveLength(2))
     relay.onMessage(message('702', OWNER, 'B'))
     await vi.waitFor(() => expect(fs.existsSync(hookFile(TAB, 'answer'))).toBe(true))
     expect(writesTo).toEqual([])
@@ -1527,7 +1721,6 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
     ])
   })
 
-  const PAGE_SIZE = { width: 1, height: 1 }
   const SENT_BY: Record<string, (relay: DiscordRelay, picture: Promise<Buffer>) => void> = {
     'koloft open': (relay, picture) => {
       const file = path.join(dir, 'page.bin')
@@ -1543,24 +1736,8 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
       })
       void open(TAB, file)
     },
-    'koloft discord shot': (relay, picture) => {
-      const deps: Partial<DiscordVerbDeps> = {
-        channelOf: () => CHANNEL,
-        quiet: () => false,
-        send: (channelId, files, text) => relay.send(channelId, files, text),
-        shoot: async () => ({
-          files: [{ name: 'page.bin', data: await picture }],
-          shown: PAGE_SIZE,
-          page: PAGE_SIZE
-        }),
-        cardsWaitFor: (tab, channelId, sent) => relay.cardsWaitFor(tab, channelId, sent)
-      }
-      void discordVerb(deps as DiscordVerbDeps)(['shot', 'https://example.com/'], {
-        tabId: TAB,
-        cwd: dir,
-        session: {} as SessionInfo
-      })
-    }
+    'koloft discord shot': (relay, picture) =>
+      void koloftDiscord(relay, ['shot', 'https://example.com/'], picture)
   }
 
   it.each(Object.keys(SENT_BY))(
@@ -2124,6 +2301,251 @@ describe('DiscordRelay: a turn that stopped on an error', () => {
       '⚠ Turn failed: API Error: Request rejected (429)',
       'Looked at the logs.\n\n⚠ Turn failed: API Error: 500'
     ])
+  })
+})
+
+describe('DiscordRelay: a turn’s reply, or what the butler sends itself in the turn, that Discord does not take', () => {
+  const REFUSED = 'refused words'
+  const OTHER_TAB = 'pty-other-1'
+
+  function onADiscordThatRefuses(
+    status: (tab: string) => SessionStatus | undefined,
+    itsAnswer: Promise<void> = Promise.resolve(),
+    ownerAway = () => true
+  ) {
+    const taken: string[] = []
+    const told: { tab: string; lost: boolean }[] = []
+    let refuses = true
+    const take = async (text: string): Promise<void> => {
+      await itsAnswer
+      if (refuses && text.includes(REFUSED)) throw new Error('Discord answered 403')
+      taken.push(text)
+    }
+    const { relay, handOver, conductor } = setup({}, [], {
+      status,
+      ownerAway,
+      replyChannelOf: () => CHANNEL,
+      link: {
+        post: (_channelId, text) => take(text),
+        upload: (_channelId, files, text) => take([text, ...files.map((f) => f.data)].join('')),
+        card: async () => [],
+        react: async () => {},
+        messages: async () => []
+      },
+      replyNotTaken: (tab) => void told.push({ tab, lost: relay.lostAReply(tab) })
+    })
+    return { taken, told, relay, handOver, conductor, takeAll: () => void (refuses = false) }
+  }
+
+  it.each([
+    ['waiting', 'posted at once', () => {}],
+    [
+      'idle',
+      'held for a copy still sending',
+      (relay: DiscordRelay) => relay.cardsWaitFor(TAB, CHANNEL, Promise.resolve())
+    ]
+  ] as const)(
+    'in a tab that is %s, a reply %s that Discord takes is never told as lost; one of which it refuses only the last part is told once, and leaves nothing for the next turn',
+    async (status, _how, beforeTheReply) => {
+      const { taken, told, relay } = onADiscordThatRefuses(() => status)
+      beforeTheReply(relay)
+      relay.turnEnded(TAB, turn('Short and taken.', '[Discord] one'))
+      await vi.waitFor(() => expect(taken).toEqual(['Short and taken.']))
+      beforeTheReply(relay)
+      relay.turnEnded(TAB, turn(`${'a line\n'.repeat(400)}${REFUSED}`, '[Discord] two'))
+      await vi.waitFor(() => expect(told).toEqual([{ tab: TAB, lost: true }]))
+      expect(taken.length).toBeGreaterThan(1)
+      expect(relay.lostAReply(TAB)).toBe(false)
+    }
+  )
+
+  it('a refusal that comes while the tab works on is kept until that work ends, through a prompt that joins the running turn, and the turn after it starts clean', async () => {
+    let status: SessionStatus = 'waiting'
+    let refuse!: () => void
+    const { told, relay } = onADiscordThatRefuses(
+      () => status,
+      new Promise((answered) => (refuse = answered))
+    )
+    relay.turnEnded(TAB, turn(REFUSED, '[Discord] one'))
+    relay.turnStarted(TAB)
+    status = 'working'
+    expect(relay.lostAReply(TAB)).toBe(false)
+    refuse()
+    await vi.waitFor(() => expect(relay.lostAReply(TAB)).toBe(true))
+    relay.turnStarted(TAB)
+    expect(relay.lostAReply(TAB)).toBe(true)
+    expect(told).toEqual([])
+
+    status = 'waiting'
+    relay.turnStarted(TAB)
+    expect(relay.lostAReply(TAB)).toBe(false)
+  })
+
+  it('a refusal that comes after its tab closed is told to no one, while an open tab’s is', async () => {
+    let closed = false
+    let refuse!: () => void
+    const { told, relay } = onADiscordThatRefuses(
+      (tab) => (closed && tab === TAB ? undefined : 'waiting'),
+      new Promise((answered) => (refuse = answered))
+    )
+    for (const tab of [TAB, OTHER_TAB]) relay.turnEnded(tab, turn(REFUSED, '[Discord] one'))
+    closed = true
+    relay.forget(TAB)
+    refuse()
+    await vi.waitFor(() => expect(told).toEqual([{ tab: OTHER_TAB, lost: true }]))
+    expect(relay.lostAReply(TAB)).toBe(false)
+  })
+
+  it.each([
+    ['send', 'says nothing', [], turn('', '[Discord] send the digest')],
+    ['shot', 'only answers Koloft’s quiet notice', ['https://example.com/'], quietTurnOf('NOTICE')]
+  ] as const)(
+    'a refused koloft discord %s gives the butler Discord’s error, and its turn that then %s is told once as lost; the next turn, just as silent with nothing refused, is not',
+    async (command, _how, target, itsTurn) => {
+      const { taken, told, relay, handOver, conductor } = onADiscordThatRefuses(() => 'waiting')
+      await handOver.tell(conductor, 'NOTICE', relay.quietMarks())
+      await expect(koloftDiscord(relay, [command, ...target, '--', REFUSED])).rejects.toThrow(
+        'Discord answered 403'
+      )
+      expect(told).toEqual([])
+      relay.turnEnded(TAB, itsTurn)
+      expect(told).toEqual([{ tab: TAB, lost: true }])
+      relay.turnEnded(TAB, turn('', '[Discord] anything else?'))
+      expect(told).toHaveLength(1)
+      expect(taken).toEqual([])
+    }
+  )
+
+  type OwnSend = [args: string[], picture?: Promise<Buffer>]
+  const digest = (text: string): OwnSend => [['send', '--', text]]
+  const pageWithoutWords = (page: string, picture: string): OwnSend => [
+    ['shot', page],
+    Promise.resolve(Buffer.from(picture))
+  ]
+
+  it.each<[string, OwnSend, OwnSend, number]>([
+    ['the same digest, taken when tried again,', digest(REFUSED), digest(REFUSED), 0],
+    ['another digest, taken after it,', digest(REFUSED), digest('The weather.'), 1],
+    [
+      'the picture of another page, taken after that of the first, both without words,',
+      pageWithoutWords('https://a.example/', REFUSED),
+      pageWithoutWords('https://b.example/', 'page b'),
+      1
+    ]
+  ])(
+    'in a silent turn with a refused send, %s decides whether the refused one is told as lost: only a retry of the same thing makes up for it',
+    async (_what, refused, landed, timesTold) => {
+      const { taken, told, relay, takeAll } = onADiscordThatRefuses(() => 'waiting')
+      await expect(koloftDiscord(relay, ...refused)).rejects.toThrow()
+      takeAll()
+      await koloftDiscord(relay, ...landed)
+      relay.turnEnded(TAB, turn('', '[Discord] send the digest'))
+      expect(taken).toHaveLength(1)
+      expect(told).toHaveLength(timesTold)
+    }
+  )
+
+  it('a refused send is told as lost when the owner is back at the Mac by the end of its turn, whose reply then does not go to Discord', async () => {
+    let away = true
+    const { taken, told, relay } = onADiscordThatRefuses(
+      () => 'waiting',
+      undefined,
+      () => away
+    )
+    await expect(koloftDiscord(relay, ['send', '--', REFUSED])).rejects.toThrow()
+    away = false
+    relay.turnEnded(TAB, turn('The digest did not go through.', 'send the digest'))
+    expect(told).toEqual([{ tab: TAB, lost: true }])
+    expect(taken).toEqual([])
+  })
+
+  describe('a refused send in a turn whose end is never reported, or is over already', () => {
+    const NOT_YET_LONG_AT_REST_MS = 9_000
+    const LONG_AT_REST_MS = 11_000
+    const LOST = [{ tab: TAB, lost: true }]
+    beforeEach(() => void vi.useFakeTimers())
+    afterEach(() => void vi.useRealTimers())
+
+    function aTab(itsAnswer?: Promise<void>) {
+      let status: SessionStatus = 'waiting'
+      const discord = onADiscordThatRefuses(() => status, itsAnswer)
+      return {
+        ...discord,
+        works: () => {
+          discord.relay.turnStarted(TAB)
+          status = 'working'
+        },
+        rests: (at: 'waiting' | 'idle' = 'waiting') => {
+          status = at
+          discord.relay.cameToRest(TAB)
+        }
+      }
+    }
+
+    it.each(['waiting', 'idle'] as const)(
+      'is told as lost once, about ten seconds after its tab came to rest (%s) for the last time: not while the tab works again, nor soon after that work ends',
+      async (atRest) => {
+        const { told, relay, works, rests } = aTab()
+        works()
+        await expect(koloftDiscord(relay, ['send', '--', REFUSED])).rejects.toThrow()
+        await vi.advanceTimersByTimeAsync(LONG_AT_REST_MS)
+        rests(atRest)
+        await vi.advanceTimersByTimeAsync(NOT_YET_LONG_AT_REST_MS)
+        works()
+        await vi.advanceTimersByTimeAsync(LONG_AT_REST_MS)
+        rests(atRest)
+        await vi.advanceTimersByTimeAsync(NOT_YET_LONG_AT_REST_MS)
+        works()
+        rests(atRest)
+        await vi.advanceTimersByTimeAsync(NOT_YET_LONG_AT_REST_MS)
+        expect(told).toEqual([])
+        await vi.advanceTimersByTimeAsync(LONG_AT_REST_MS - NOT_YET_LONG_AT_REST_MS)
+        expect(told).toEqual(LOST)
+        works()
+        rests(atRest)
+        await vi.advanceTimersByTimeAsync(LONG_AT_REST_MS)
+        expect(told).toEqual(LOST)
+      }
+    )
+
+    it('is told as lost at the end of the next turn when that turn, begun right after, is silent too', async () => {
+      const { told, relay, works, rests } = aTab()
+      works()
+      await expect(koloftDiscord(relay, ['send', '--', REFUSED])).rejects.toThrow()
+      rests()
+      works()
+      rests()
+      relay.turnEnded(TAB, turn('', '[Discord] thanks'))
+      expect(told).toEqual(LOST)
+    })
+
+    it('is never told once a reply lands on Discord before then', async () => {
+      const { taken, told, relay, works, rests } = aTab()
+      works()
+      await expect(koloftDiscord(relay, ['send', '--', REFUSED])).rejects.toThrow()
+      rests()
+      await vi.advanceTimersByTimeAsync(NOT_YET_LONG_AT_REST_MS)
+      relay.turnEnded(TAB, turn('It did not go through.', '[Discord] send the digest'))
+      await vi.advanceTimersByTimeAsync(LONG_AT_REST_MS)
+      relay.turnEnded(TAB, turn('', '[Discord] thanks'))
+      expect(taken).toEqual(['It did not go through.'])
+      expect(told).toEqual([])
+    })
+
+    it('is told as lost, a little later, when Discord’s refusal comes only after the turn is over', async () => {
+      let refuse!: () => void
+      const { told, relay, works, rests } = aTab(new Promise((answered) => (refuse = answered)))
+      works()
+      const sent = expect(koloftDiscord(relay, ['send', '--', REFUSED])).rejects.toThrow()
+      rests()
+      relay.turnEnded(TAB, turn('', '[Discord] send the digest'))
+      await vi.advanceTimersByTimeAsync(LONG_AT_REST_MS)
+      refuse()
+      await sent
+      expect(told).toEqual([])
+      await vi.advanceTimersByTimeAsync(LONG_AT_REST_MS)
+      expect(told).toEqual(LOST)
+    })
   })
 })
 

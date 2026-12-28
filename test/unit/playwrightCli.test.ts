@@ -19,7 +19,7 @@ let install: string
 let scratch: string
 
 beforeAll(() => {
-  bin = setupPlaywrightCli()
+  bin = setupPlaywrightCli(path.join(os.tmpdir(), 'no-browser-addresses'))
   install = path.dirname(bin)
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-playwright-cli-run-'))
 })
@@ -99,7 +99,7 @@ describe('the playwright-cli Koloft puts on a session’s PATH', () => {
       path.join(deadFromBefore, 'node'),
       `#!/bin/sh\n# koloft-exec: ${path.join(root, 'gone')}\n`
     )
-    setupPlaywrightCli()
+    setupPlaywrightCli(path.join(os.tmpdir(), 'no-browser-addresses'))
     expect(fs.existsSync(dead)).toBe(false)
     expect(fs.existsSync(deadFromBefore)).toBe(false)
     expect(fs.existsSync(live)).toBe(true)

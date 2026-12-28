@@ -121,7 +121,13 @@ function handEndedSessionToNew(
   const sessionId = sess?.sessionId || ended.sessionId
   const name = `Pick up “${title}”`.slice(0, 60)
   const firstPrompt = `Pick up the work of the session “${title}”${sessionId ? ` (${sessionId})` : ''}, which stopped unexpectedly.`
-  void launchAndAddTab({ kind: backend, cwd: wsPath, name, firstPrompt })
+  void launchAndAddTab({
+    kind: backend,
+    cwd: wsPath,
+    name,
+    firstPrompt,
+    picksUpFrom: sessionId
+  })
     .then(() => window.api.attention.clear(ended.id))
     .catch((e: unknown) => useStore.getState().showToast(launchErrorMessage(e)))
 }
@@ -559,6 +565,7 @@ function SidebarFloating({
   onNewWorktreeSession,
   onRestoreSession,
   onSessionDefaults,
+  onProjectSettings,
   onWorkspaceConnectors,
   hasConnectorAccounts,
   onRemoveWorkspace
@@ -569,6 +576,7 @@ function SidebarFloating({
   onNewWorktreeSession: (wsPath: string) => void
   onRestoreSession: (wsPath: string) => void
   onSessionDefaults: (wsPath: string) => void
+  onProjectSettings: (wsPath: string) => void
   onWorkspaceConnectors: (wsPath: string) => void
   hasConnectorAccounts: boolean
   onRemoveWorkspace: (wsPath: string) => void
@@ -855,6 +863,20 @@ function SidebarFloating({
               >
                 Session defaults…
               </div>
+              {rows.some(
+                ({ workspace }) =>
+                  workspace.path === target.wsPath && workspace.answeredAboutItsSettings
+              ) && (
+                <div
+                  className="mi"
+                  onClick={() => {
+                    setMenu(null)
+                    onProjectSettings(target.wsPath)
+                  }}
+                >
+                  Project&apos;s settings…
+                </div>
+              )}
               {hasConnectorAccounts && (
                 <div
                   className="mi"
@@ -1127,6 +1149,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   onNewWorktreeSession,
   onRestoreSession,
   onSessionDefaults,
+  onProjectSettings,
   onWorkspaceConnectors
 }: {
   onNewSession: (wsPath: string, backend?: BackendId) => void
@@ -1134,6 +1157,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   onNewWorktreeSession: (wsPath: string) => void
   onRestoreSession: (wsPath: string) => void
   onSessionDefaults: (wsPath: string) => void
+  onProjectSettings: (wsPath: string) => void
   onWorkspaceConnectors: (wsPath: string) => void
 }): JSX.Element {
   const hasConnectorAccounts = useHasConnectorAccounts()
@@ -1580,6 +1604,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             onNewWorktreeSession={onNewWorktreeSession}
             onRestoreSession={onRestoreSession}
             onSessionDefaults={onSessionDefaults}
+            onProjectSettings={onProjectSettings}
             onWorkspaceConnectors={onWorkspaceConnectors}
             hasConnectorAccounts={hasConnectorAccounts}
             onRemoveWorkspace={(path) => void removeWorkspace(path)}

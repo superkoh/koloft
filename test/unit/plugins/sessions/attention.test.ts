@@ -155,6 +155,33 @@ describe('attention — a finished turn or an unexpected exit is news until the 
     expect(t.list()).toEqual([expect.objectContaining({ tabId: 'tab-B', kind: 'approval' })])
   })
 
+  it('a finished turn whose reply turns out, once it is over, not to have been taken elsewhere leaves its mark, with an event the first time it is told', () => {
+    const { t, changes } = makeTracker()
+    let taken = true
+    t.turnTakenElsewhere = () => taken
+    t.onStatusChange('tab-A', 'working', 'waiting', { sessionId: 'sid-A' })
+    expect(changes).toEqual([])
+    taken = false
+    t.turnNotTakenElsewhereAfterAll('tab-A', { sessionId: 'sid-A' })
+    t.turnNotTakenElsewhereAfterAll('tab-A', { sessionId: 'sid-A' })
+    const mark = expect.objectContaining({ tabId: 'tab-A', kind: 'turn-done', sessionId: 'sid-A' })
+    expect(t.list()).toEqual([mark])
+    expect(changes.flatMap((c) => c.event ?? [])).toEqual([mark])
+  })
+
+  it('a reply that was not taken elsewhere after all leaves a question the session asks meanwhile as it is, and marks no turn that waits on other work or is its starter’s', () => {
+    const { t, changes } = makeTracker()
+    t.waitsOnAnother = (tabId) => tabId === 'tab-B'
+    t.turnIsItsStarters = (tabId) => tabId === 'tab-C'
+    t.asking('tab-A', true, { asked: 'Which fix?' })
+    const said = changes.length
+    for (const tab of ['tab-A', 'tab-B', 'tab-C']) t.turnNotTakenElsewhereAfterAll(tab, {})
+    expect(t.list()).toEqual([
+      expect.objectContaining({ tabId: 'tab-A', kind: 'approval', asked: 'Which fix?' })
+    ])
+    expect(changes).toHaveLength(said)
+  })
+
   it('a first report of waiting, or waiting going idle, is no finished turn', () => {
     const { t, changes } = makeTracker()
     t.onStatusChange('tab-A', undefined, 'waiting')
@@ -648,7 +675,7 @@ describe('attention — marks outlive a Koloft restart', () => {
     expect(next.asksAgainOnceOpened('tab-new')).toBe(false)
   })
 
-  it('a question whose session still shows it after the restart is not to be asked again, and one asked afresh replaces the question kept', () => {
+  it('a question whose session still shows it after the restart is not to be asked again, and one asked afresh replaces the question kept: a question or a plan shown after the other, whether Koloft can tell whose it is or not, is the only one kept, while an ask not read yet leaves what was kept', () => {
     const { t } = makeTracker([{ ...lastRun[1], questionInFull: 'Which fix?\n- A' }])
     t.bound('tab-new', 'sid-2')
     t.asking('tab-new', true, {
@@ -668,17 +695,33 @@ describe('attention — marks outlive a Koloft restart', () => {
     expect(t.list()[0]).toMatchObject({ planInFull: '1. Ship' })
     t.asking('tab-new', true, {})
     expect(t.list()[0]).toMatchObject({ planInFull: '1. Ship' })
+    t.asking('tab-new', true, { asked: 'Asks: Which colour?', questionInFull: 'Which colour?' })
+    expect(t.questionToAskAgain('tab-new')).toMatchObject({ question: 'Which colour?' })
+    expect(t.list()[0]).not.toHaveProperty('planInFull')
+    t.asking('tab-new', true, { asked: 'Asks: Approve this plan?', planInFull: '2. Ship later' })
+    expect(t.questionToAskAgain('tab-new')).toEqual({ kind: 'plan', plan: '2. Ship later' })
+    expect(t.list()[0]).not.toHaveProperty('questionInFull')
     t.asking('tab-new', true, { asked: 'Wants to run: ls' }, false)
     expect(t.list()[0]).not.toHaveProperty('questionInFull')
     expect(t.list()[0]).not.toHaveProperty('planInFull')
   })
 
   for (const [whose, mark] of QUESTIONS_KOLOFT_CLOSED) {
-    it(`${whose} of a session that outlives Koloft is not asked again, as Koloft did not close it`, () => {
-      const { t } = makeTracker([{ ...lastRun[1], ...mark }])
+    it(`${whose} of a session that outlives Koloft is not asked again, as Koloft did not close it; shown there again it is asked now, silently, and a nudge’s only if it was before, while a question asked after it is answered never is`, () => {
+      const { t, changes } = makeTracker([{ ...lastRun[1], ...mark }])
       t.outlivesKoloft = () => true
       t.bound('tab-new', 'sid-2')
       expect(t.asksAgainOnceOpened('tab-new')).toBe(false)
+
+      t.onStatusChange('tab-new', 'waiting', 'working')
+      t.asking('tab-new', true, { sessionId: 'sid-2', asked: 'Which fix?' })
+      expect(t.list()).toEqual([expect.objectContaining({ kind: 'approval', at: 2 })])
+      expect(changes.every((c) => c.event === null)).toBe(true)
+      expect(t.list()[0].questionOfANudge).toBe(mark.questionOfANudge)
+
+      t.asking('tab-new', false)
+      t.asking('tab-new', true, { sessionId: 'sid-2', asked: 'Which colour?' })
+      expect(t.list()[0].questionOfANudge).toBeUndefined()
     })
 
     it(`${whose} of a session resumed in a tab that attached to another session that outlived Koloft is asked again`, () => {
@@ -1069,21 +1112,85 @@ describe('attention — the question a nudge had a session ask outlives its proc
     expect(own.list()).toEqual([])
   })
 
-  it('the nudge’s question mark goes once the ask on screen is something else, and stays while what is shown is not known', () => {
+  it('the nudge’s question mark goes once the ask on screen is something else, or is of a turn that began after Koloft attached again to its session, and stays while what is shown is not known', () => {
     const t = askingForANudge()
     t.asking('tab-A', true, { asked: 'Next step?' })
     expect(t.asksOnlyAQuestion('tab-A')).toBe(true)
     t.asking('tab-A', true, { asked: 'Run echo hi?' }, false)
     expect(t.asksOnlyAQuestion('tab-A')).toBe(false)
+
+    const { t: attached } = makeTracker(askingForANudge().list() as SavedMark[])
+    attached.outlivesKoloft = () => true
+    attached.bound('tab-A', 'sid-A')
+    expect(attached.list()[0]).toMatchObject({ questionOfANudge: true })
+    const knownNotToBeTheNudges = false
+    attached.asking('tab-A', true, { asked: 'Next step?' }, knownNotToBeTheNudges)
+    expect(attached.list()[0].questionOfANudge).toBeUndefined()
   })
 
-  it('a session still showing its question when its tab binds again is not to be asked again, and its question stays the nudge’s', () => {
+  const NEXT_STEP = 'Next step?\n1. Go on'
+  const SHIP_IT = 'Ship it?\n1. Yes'
+  const HOW_A_QUESTION_COMES_TO_SHOW: [string, (t: AttentionTracker, inFull: string) => void][] = [
+    [
+      'in the same dialog',
+      (t, inFull) => {
+        t.asking('tab-A', true, { questionInFull: NEXT_STEP }, true)
+        t.asking('tab-A', true, { questionInFull: inFull })
+      }
+    ],
+    [
+      'once Koloft attached again',
+      (t, inFull) => {
+        t.bound('tab-A', 'sid-A')
+        t.asking('tab-A', true, { questionInFull: inFull })
+      }
+    ],
+    [
+      'once Koloft attached again, its words read only after it shows',
+      (t, inFull) => {
+        t.bound('tab-A', 'sid-A')
+        t.asking('tab-A', true)
+        expect(t.list()[0].questionOfANudge).toBe(true)
+        t.asking('tab-A', true, { questionInFull: inFull })
+      }
+    ],
+    [
+      'before its tab binds again',
+      (t, inFull) => {
+        t.asking('tab-new', true, { questionInFull: inFull })
+        t.bound('tab-new', 'sid-A')
+      }
+    ]
+  ]
+  for (const [when, shows] of HOW_A_QUESTION_COMES_TO_SHOW)
+    it(`a question shown ${when}, when Koloft cannot tell whose it is, stays the nudge’s only while its words are those of the nudge’s question`, () => {
+      for (const inFull of [NEXT_STEP, SHIP_IT]) {
+        const { t } = makeTracker([
+          {
+            tabId: 'tab-A',
+            sessionId: 'sid-A',
+            kind: 'approval',
+            at: 1,
+            questionInFull: NEXT_STEP,
+            questionOfANudge: true
+          }
+        ])
+        shows(t, inFull)
+        expect(t.list()).toEqual([expect.objectContaining({ kind: 'approval' })])
+        expect(!!t.list()[0].questionOfANudge).toBe(inFull === NEXT_STEP)
+      }
+    })
+
+  it('a session still showing its question when its tab binds again is not to be asked again, and its question stays the nudge’s, also for the Koloft after it, which has it asked again as such', () => {
     const t = askingForANudge()
     const { t: next } = makeTracker(t.list() as SavedMark[])
     next.asking('tab-B', true, { sessionId: 'sid-A', asked: 'Next step?' })
     next.bound('tab-B', 'sid-A')
     expect(next.asksAgainOnceOpened('tab-B')).toBe(false)
     expect(next.asksOnlyAQuestion('tab-B')).toBe(true)
+    const { t: theOneAfter } = makeTracker(next.list() as SavedMark[])
+    expect(theOneAfter.asksAgainOnceOpened('tab-B')).toBe(true)
+    expect(theOneAfter.questionToAskAgain('tab-B')).toMatchObject({ itsOwn: false })
   })
 })
 

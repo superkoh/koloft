@@ -1,7 +1,7 @@
 import { isSessionKind, resumeFailureMessage, type SessionBackend } from './agentUi'
 import { UNREACHABLE_NOTICE, type ResumePlan, type SessionResumeRequest } from '@shared/types'
 import { basename } from '@shared/preview'
-import { notLoadedLine } from '@shared/sessionBackend'
+import { notLoadedLine, signInFirstNotice } from '@shared/sessionBackend'
 import { markRestoreLaunch, useStore, type Tab } from './store'
 import { rowLookups, workspaceOfRow } from './sessionRows'
 
@@ -18,7 +18,7 @@ type DialogPlan = Extract<ResumePlan, { action: 'dialog' }>
 
 export type ResumeDialogState =
   | { kind: 'choose'; target: ResumeTarget; plan: DialogPlan }
-  | { kind: 'escape'; target: ResumeTarget; worktreeName: string; cwd: string }
+  | { kind: 'escape'; target: ResumeTarget; worktreeName: string; cwd: string; reason?: string }
 
 export type ResumeStep =
   | { kind: 'spawn'; req: SessionResumeRequest }
@@ -36,6 +36,7 @@ type Unavailable = Extract<ResumePlan, { action: 'unavailable' }>['reason']
 const NOTICE_FOR: Record<Unavailable, (backend: SessionBackend) => string> = {
   running: stillRunningNotice,
   unreachable: () => UNREACHABLE_NOTICE,
+  'sign-in-first': () => signInFirstNotice('this session’s machine'),
   'agent-not-loaded': notLoadedLine,
   'not-found': () => GONE_NOTICE,
   'no-cwd': () => UNAVAILABLE_NOTICE
@@ -126,7 +127,8 @@ export async function runResume(target: ResumeTarget, req: SessionResumeRequest)
           kind: 'escape',
           target,
           worktreeName: basename(req.rebuild.worktreePath),
-          cwd: workspaceOfRow(st.workspaceRows, target.id) ?? req.cwd
+          cwd: workspaceOfRow(st.workspaceRows, target.id) ?? req.cwd,
+          reason: res.reason
         })
         return
       }

@@ -59,6 +59,11 @@ export function sshLinkBroke(r: { code: number | null }): boolean {
   return r.code === null || r.code === SSH_LINK_BROKE_EXIT
 }
 
+// PLATFORM§34
+function saidByTheFullMasterItLeft<R extends { code: number | null; stderr: string }>(r: R): R {
+  return needsSignIn(r) ? { ...r, stderr: `${MASTER_FULL}\n${r.stderr}` } : r
+}
+
 // PLATFORM§33
 function noteMasterRoom<R extends { code: number | null; stderr: string }>(
   host: string,
@@ -66,11 +71,12 @@ function noteMasterRoom<R extends { code: number | null; stderr: string }>(
   r: R,
   endedByKoloft = false
 ): R {
-  if (movesOf(host) !== movesAtStart) return r
+  const said = onSpill(movesAtStart) ? saidByTheFullMasterItLeft(r) : r
+  if (movesOf(host) !== movesAtStart) return said
   const moveToSpill = !onSpill(movesAtStart) && refusedByAFullMaster(r)
   const moveBack = onSpill(movesAtStart) && r.code === SSH_LINK_BROKE_EXIT && !endedByKoloft
   if (moveToSpill || moveBack) connectionMovesOfHost.set(host, movesAtStart + 1)
-  return r
+  return said
 }
 
 const NEEDS_SOMEONE_TO_SIGN_IN =
@@ -78,17 +84,24 @@ const NEEDS_SOMEONE_TO_SIGN_IN =
 // PLATFORM§34
 const SHELL_PRINTS_AT_LOGIN = /unexpected tag|protocol version mismatch|is your shell clean/i
 
-export function needsSignIn(r: { code: number | null; stderr: string }): boolean {
+function aTabCouldSignIn(r: { code: number | null; stderr: string }): boolean {
   return r.code === SSH_LINK_BROKE_EXIT && NEEDS_SOMEONE_TO_SIGN_IN.test(r.stderr)
 }
 
+// PLATFORM§33
+export function needsSignIn(r: { code: number | null; stderr: string }): boolean {
+  return aTabCouldSignIn(r) && !refusedByAFullMaster(r)
+}
+
 export function gaveNoAnswer(r: { code: number | null; stderr: string }): boolean {
-  return sshLinkBroke(r) && !needsSignIn(r)
+  return sshLinkBroke(r) && !aTabCouldSignIn(r)
 }
 
 export function machineOutOfReach(r: { code: number | null; stderr: string }): boolean {
   return r.code === SSH_LINK_BROKE_EXIT && !needsSignIn(r) && !refusedByAFullMaster(r)
 }
+
+export class WantsSignIn extends Error {}
 
 const NO_RSYNC_THERE =
   /\brsync: (command |inaccessible or )?not found|(command not found|unknown command): rsync\b/i
@@ -226,18 +239,33 @@ export function runSshBytes(
   opts: { controlDir: string; timeoutMs?: number; input?: Buffer; maxBuffer?: number }
 ): Promise<BytesResult> {
   const sent = markedFirst(remoteCmd)
+  const { onTheLine, input } = fittingTheSharedConnection(sent, opts.input)
   const movesAtStart = movesOf(host)
   const args = [
-    ...(opts.input ? [] : ['-n']),
+    ...(input ? [] : ['-n']),
     ...backgroundOptions(host, opts.controlDir),
     host,
-    sent
+    onTheLine
   ]
   return runBytes('ssh', args, {
     timeoutMs: opts.timeoutMs ?? 10_000,
     maxBuffer: opts.maxBuffer ?? 64 * 1024 * 1024,
-    input: opts.input
+    input
   }).then((r) => noteMasterRoom(host, movesAtStart, { ...r, stdout: answerOf(sent, r.stdout) }))
+}
+
+const HALF_OF_WHAT_THE_SHARED_CONNECTION_TAKES_AT_ONCE = 4096
+const RUN_THE_FIRST_LINE_OF_THE_INPUT = `sh -c 'IFS= read -r c && eval "$c"'`
+
+// PLATFORM§33
+function fittingTheSharedConnection(
+  oneLineCmd: string,
+  input: Buffer | undefined
+): { onTheLine: string; input: Buffer | undefined } {
+  if (Buffer.byteLength(oneLineCmd) <= HALF_OF_WHAT_THE_SHARED_CONNECTION_TAKES_AT_ONCE)
+    return { onTheLine: oneLineCmd, input }
+  const cmdFirst = Buffer.concat([Buffer.from(`${oneLineCmd}\n`), input ?? Buffer.alloc(0)])
+  return { onTheLine: RUN_THE_FIRST_LINE_OF_THE_INPUT, input: cmdFirst }
 }
 
 // PLATFORM§33
@@ -313,6 +341,8 @@ export async function writeToMachineSocket(
     )
 }
 
+export const A_COPY_IS_STOPPED_AFTER_MS = 12_000
+
 // PLATFORM§34
 export function rsyncPull(
   host: string,
@@ -334,6 +364,6 @@ export function rsyncPull(
       `${host}:${remoteDir}/`,
       `${localDir}/`
     ],
-    opts.timeoutMs ?? 12_000
+    opts.timeoutMs ?? A_COPY_IS_STOPPED_AFTER_MS
   ).then((r) => noteMasterRoom(host, movesAtStart, r))
 }

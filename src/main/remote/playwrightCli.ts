@@ -1,4 +1,8 @@
 import { PLAYWRIGHT_CLI_SESSION_PREFIX } from '@shared/browserTabEnv'
+import {
+  WHAT_PLAYWRIGHT_CLI_IS_ASKED,
+  runPlaywrightCliOnThePageItHad
+} from '../playwrightCliReconnect'
 import { dependencies } from '../../../package.json'
 import {
   KOLOFT_FOLDER_IN_HOME,
@@ -62,16 +66,7 @@ if [ ! -f "${CLI_JS}" ] && command -v npm >/dev/null 2>&1; then
   fi
 fi
 [ -f "${CLI_JS}" ] || { echo "koloft: playwright-cli could not be installed on this machine (it needs npm and the npm registry)" >&2; exit 1; }
-subcommand=""; value_next=""
-for arg in "$@"; do
-  if [ -n "$value_next" ]; then value_next=""; continue; fi
-  case "$arg" in
-  -h|--help|-v|--version) subcommand=""; break ;;
-  -s|--session) value_next=1 ;;
-  -*) ;;
-  *) [ -z "$subcommand" ] && subcommand="$arg" ;;
-  esac
-done
+${WHAT_PLAYWRIGHT_CLI_IS_ASKED}
 case "$subcommand" in
 open|attach)
   for d in ${CLI_DAEMON_CACHE} "${REMOTE_HOME}"; do writable "$d" || refuse_unwritable "$d"; done ;;
@@ -95,5 +90,9 @@ if [ -n "$a" ]; then
 elif [ -z "$told" ]; then
   echo "koloft: this session has no way to the Workbench browser right now: ${WHY_THERE_IS_NO_ADDRESS}" >&2
 fi
-exec node "${CLI_JS}" "$@"
+${runPlaywrightCliOnThePageItHad({
+  cli: `node "${CLI_JS}"`,
+  cliCache: CLI_DAEMON_CACHE,
+  browserControlIsOn: '[ -n "$told$PLAYWRIGHT_MCP_CDP_ENDPOINT" ]'
+})}
 `

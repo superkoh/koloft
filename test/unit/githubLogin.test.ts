@@ -14,6 +14,7 @@ import {
   sandboxBlocksKeychain,
   type GithubLoginDeps
 } from '../../src/main/githubLogin'
+import { NODE_ENDS_WITH_THIS_TEST } from './helpers/endsWithThisTest'
 
 const FAKE_GH_LOGIN = path.resolve(__dirname, '../e2e/fixtures/fake-gh-login.js')
 const TOKEN_VARIABLES = [
@@ -186,7 +187,7 @@ describe('GithubLogin with the fake gh', () => {
     const webOnly = path.join(root, 'web-only-login.js')
     fs.writeFileSync(
       webOnly,
-      "process.stderr.write('Open this URL to continue in your web browser: https://ghe.example.com/login/oauth/authorize?client_id=x&state=y\\n')\nsetInterval(() => {}, 1000)\n"
+      `process.stderr.write('Open this URL to continue in your web browser: https://ghe.example.com/login/oauth/authorize?client_id=x&state=y\\n')\n${NODE_ENDS_WITH_THIS_TEST} setInterval(() => {}, 1000)\n`
     )
     process.env.KOLOFT_TEST_GH_LOGIN = webOnly
     await login.start('https://ghe.example.com')
@@ -201,7 +202,7 @@ describe('GithubLogin with the fake gh', () => {
     const half = path.join(root, 'half-login.js')
     fs.writeFileSync(
       half,
-      "process.stderr.write('Open this URL to continue in your web browser: https://github.com/login/device\\n')\nsetInterval(() => {}, 1000)\n"
+      `process.stderr.write('Open this URL to continue in your web browser: https://github.com/login/device\\n')\n${NODE_ENDS_WITH_THIS_TEST} setInterval(() => {}, 1000)\n`
     )
     process.env.KOLOFT_TEST_GH_LOGIN = half
     await login.start('https://github.com')

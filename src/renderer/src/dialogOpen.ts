@@ -1,9 +1,15 @@
 import { A_WEB_PAGE } from './popupPage'
 
+const A_DIALOG_OVER_THE_WINDOW = '.modal-backdrop:not(.in-session), .bmodal-backdrop:not(.on-page)'
+
 export function aDialogIsOpen(): boolean {
   return !!document.querySelector(
-    '.modal-backdrop:not(.in-session), .bmodal-backdrop:not(.on-page), .bmodal-backdrop.on-page:focus-within'
+    `${A_DIALOG_OVER_THE_WINDOW}, .bmodal-backdrop.on-page:focus-within`
   )
+}
+
+export function theKeysAreInADialogOverTheWindow(): boolean {
+  return !!document.activeElement?.closest(A_DIALOG_OVER_THE_WINDOW)
 }
 
 const underAnAskBox = (at: Element): boolean =>
@@ -35,6 +41,33 @@ function watchTheDomUntil(done: () => boolean, then: () => void): () => void {
   })
   watch.observe(document.body, { childList: true, subtree: true })
   return () => watch.disconnect()
+}
+
+export function onceNoDialogIsOpen(then: () => void): () => void {
+  return watchTheDomUntil(() => !aDialogIsOpen(), then)
+}
+
+export function giveTheKeysBackAfterADialog(
+  el: HTMLElement,
+  escIsStillDown: boolean,
+  whenItCannotTakeThem: () => void
+): void {
+  const giveOnceWhateverWaitedHadItsTurn = (): void => {
+    setTimeout(() => {
+      if (aDialogIsOpen() || !keysWentNowhere()) return
+      el.focus()
+      if (keysWentNowhere()) whenItCannotTakeThem()
+    })
+  }
+  if (!escIsStillDown) return void onceNoDialogIsOpen(giveOnceWhateverWaitedHadItsTurn)
+  const onEscUpOrANewEsc = (e: KeyboardEvent): void => {
+    if (e.key !== 'Escape' || e.repeat) return
+    window.removeEventListener('keyup', onEscUpOrANewEsc)
+    window.removeEventListener('keydown', onEscUpOrANewEsc, true)
+    if (e.type === 'keyup') giveOnceWhateverWaitedHadItsTurn()
+  }
+  window.addEventListener('keyup', onEscUpOrANewEsc)
+  window.addEventListener('keydown', onEscUpOrANewEsc, true)
 }
 
 const anotherAskBoxOnScreen = (el: HTMLElement): HTMLElement | undefined =>

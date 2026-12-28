@@ -41,8 +41,11 @@ export const CODEX_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT: readonly string[] = [
 ]
 
 // CODEX§15
+const codexLoginFile = (userData: string, name: string): string =>
+  path.join(codexHomeOf(userData, name), 'auth.json')
+
 export const codexKeyOnDisk = (userData: string, name: string): boolean =>
-  readJson(path.join(codexHomeOf(userData, name), 'auth.json')).auth_mode === 'apikey'
+  readJson(codexLoginFile(userData, name)).auth_mode === 'apikey'
 
 export function codexHomes(userData: string): string[] {
   try {
@@ -309,14 +312,30 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
   // CODEX§15
   async function homeLogin(name: string): Promise<SignInCommand> {
     const codexSessions = deps.codexSessions()
-    const available = (await codexSessions?.availability())?.available
+    const codex = await codexSessions?.availabilityForATab()
     const home = codexHomeOf(app.getPath('userData'), name)
     prepareCodexHome(home, codexSharedConfig())
+    const whyItCannotRun =
+      codex && !codex.available && codex.reason !== CODEX_NOT_INSTALLED && codex.reason
     return {
-      binary: available ? codexSessions?.cliBinary : undefined,
+      ...(whyItCannotRun
+        ? { binary: '/bin/echo', args: [whyItCannotRun] }
+        : { binary: codex?.available ? codexSessions?.cliBinary : undefined }),
       env: { CODEX_HOME: home },
       envThatWouldSignItInAsAnotherAccount: CODEX_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT
     }
+  }
+
+  function deleteStoredKey(name: string): void {
+    const userData = app.getPath('userData')
+    if (!codexKeyOnDisk(userData, name)) return
+    fs.rmSync(codexLoginFile(userData, name))
+    void deps.codexSessions()?.rereadSignIn(codexHomeOf(userData, name))
+  }
+
+  async function homeLoginOfANewAccount(name: string): Promise<SignInCommand> {
+    deleteStoredKey(name)
+    return homeLogin(name)
   }
 
   return {
@@ -327,14 +346,17 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
       act: async (_kind, name, action) =>
         action === USE_A_SAVED_RESET ? codexUseReset(name) : NO_SUCH_ACTION,
       signIn: (_kind, name, again) =>
-        deps.signInInATab('codex-home', name, again, { homeLogin, probeHomeAccount }),
+        deps.signInInATab('codex-home', name, again, {
+          homeLogin: again ? homeLogin : homeLoginOfANewAccount,
+          probeHomeAccount
+        }),
       cancelSignIn: () => {},
       pickForThisStart: () => answerOfTerminalPick('codex', () => terminalPickOf(pickCodexHome())),
       takeWhyAStartFoundNoAccount: () => undefined,
       probeAll: probeCodexAccounts,
       addSecret: (_kind, name, secret) =>
         addHomeKey('codex-home', name, secret, { storeHomeKey, probeHomeAccount }, deps),
-      forget: () => {},
+      forget: (_kind, name) => deleteStoredKey(name),
       folderSaysItRunsOnAKey: (_kind, name) => codexKeyOnDisk(app.getPath('userData'), name)
     } satisfies AgentAccounts
   }

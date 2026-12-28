@@ -58,3 +58,28 @@
 .instr-change .idiff-del .idiff-code {
   text-decoration: line-through;
 }
+/* ADR-0069 */
+.project-settings {
+  font-size: 12.5px;
+  max-height: 300px;
+  padding: 10px 12px;
+}
+.project-settings section + section {
+  margin-top: 12px;
+}
+.project-settings pre {
+  margin: 6px 0 0;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--fg-dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.project-settings pre > span {
+  display: block;
+  color: var(--fg-faint);
+}
+.modal:focus {
+  outline: none;
+}

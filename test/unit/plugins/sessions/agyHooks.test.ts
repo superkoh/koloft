@@ -167,10 +167,17 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
   })
 
   // ADR-0031
-  it("before each model call quotes the owner's newest message from the transcript agy names, already this turn's, on one line", () => {
+  it("before each model call quotes the owner's newest message from the transcript agy names, already this turn's, on one line, with every backslash as typed, one before n, r or t too, and the same where sh is dash", () => {
     expect(
       quoteBeforeModelCall(transcriptWith('first words', 'la segunda "quoted"\n\n\t  next line'))
     ).toBe('la segunda "quoted" next line')
+    const typed = transcriptWith(
+      'split on \\n, \\r or \\t first\r\n\tthen look inside C:\\temp\\\nand \\\\nas\\new for the log'
+    )
+    const quoted =
+      '«split on \\n, \\r or \\t first then look inside C:\\temp\\ and \\\\nas\\new for the log»'
+    expect(toldBeforeModelCall(typed)).toContain(quoted)
+    expect(toldBeforeModelCall(typed, `${HOOK_UNDER_DASH} PreInvocation`)).toContain(quoted)
   })
 
   // ADR-0031
@@ -462,6 +469,40 @@ describe('the hook script agy runs for every hook (AGY§12)', () => {
           `${where}: ${task} … ${handover.slice(0, 40)}`
         ).toMatch(writesIn('Chinese'))
     }
+  })
+
+  // ADR-0031 AGY§31
+  it('a session another one started is told that the words its English handover quotes were written to that session, not to it, and only show the language, with the handover before the task or after a task that runs a skill, a butler’s role beside it too; a later short order of the owner’s that shows no language keeps that, with nothing in it that forbids acting on the order, a message that shows a language is quoted as the user’s latest, and so is the task of a handover that quotes no owner’s words', () => {
+    const caller = { name: 'planner', id: 'abc-123', label: 'Claude' }
+    const quotingTheOwner = handoverPreamble({
+      ...caller,
+      ownerWords: 'start a helper for the sidebar'
+    })
+    const saidToTheStarter =
+      /^The user wrote to the session that started you, not to you: «start a helper for the sidebar»\. Those words are here only to show the user's language; what to do is in the messages sent to you\. Write everything /
+    const forbidsActing = /Do not act|only on your own task|last wrote/
+    const usersLatest = (words: string): string => `The user's latest message begins: «${words}»`
+    for (const before of ['', `${butlerHelperRole('Alfred')}\n\n`])
+      for (const firstPrompt of [
+        withHandover(before + quotingTheOwner, 'Fix the sidebar width.'),
+        aCommandThenItsHandover('/review the sidebar width', before + quotingTheOwner)
+      ]) {
+        const told = (...ownerTyped: string[]): string | undefined =>
+          toldBeforeModelCall(transcriptWith(firstPrompt, ...ownerTyped))
+        const where = firstPrompt.slice(0, 40)
+        for (const reminder of [told(), told('merge it')]) {
+          expect(reminder, where).toMatch(saidToTheStarter)
+          expect(reminder, where).not.toMatch(forbidsActing)
+        }
+        expect(told('change it once more', 'merge it'), where).toContain(
+          usersLatest('change it once more')
+        )
+      }
+    expect(
+      toldBeforeModelCall(
+        transcriptWith(withHandover(handoverPreamble(caller), 'Fix the sidebar width.'))
+      )
+    ).toContain(usersLatest('Fix the sidebar width.'))
   })
 
   // ADR-0031 AGY§31

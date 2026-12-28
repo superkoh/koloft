@@ -244,6 +244,15 @@ method. A recheck adds its date, version and command to the bullet.
 - **`lsof` exits 1** whenever one of the pids it was asked about has nothing to show,
   while still printing the rest (2026-09-24, macOS 27.0: `lsof -p <live>,999999`
   exited 1).
+- **`lsof -w -n -P -a -d cwd -Fpgn` lists the working folder of every process of this
+  user**, a `p` (pid), `g` (process group), `fcwd` and `n` (folder) line each, in
+  0.3–1.1 s with about 1,300 processes running. The folder has its symlinks resolved.
+  With no `LANG` or `LC_ALL`, as in an app opened from the Dock, a non-ASCII byte is
+  printed as `\xe4`, and a backslash is doubled in any locale, so a path spelled by
+  Koloft may not match; a shell that has gone into the folder finds its own line, spelled
+  the same way as the others. (2026-12-24, macOS 27.2.1, lsof 4.91: folders named with a
+  space, Chinese characters and a backslash, each with and without another process in a
+  subfolder, and one in a neighbour folder whose name starts the same.)
 - **macOS `tar` adds AppleDouble `._name` files** next to every file with an extended
   attribute (a quarantine flag is enough); `COPYFILE_DISABLE=1` turns this off. Pushed
   to another machine, claude reads `._settings.json` as a second, broken settings file.
@@ -918,6 +927,13 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
 - **⌘+click and middle-click are not turned into `window.open`**, so the window-open
   handler never hears of them and the page navigates in place. A middle click fires
   only `auxclick`.
+  A `window.open(url, '_blank', 'noopener')` called by the guest's preload inside that click
+  does reach the handler, with `disposition` `'background-tab'`; a click on a
+  `target=_blank` link that `executeJavaScript` makes in the link's frame, from a menu item,
+  arrives as `'foreground-tab'`. Both show a `blob:` address the page made, also one made in
+  an `<iframe>`. The first `did-start-navigation` of such a popup already names the opener's
+  frame as `initiator`. The `context-menu` event's `suggestedFilename` is the link's
+  `download` name. Measured 2026-12-27, Electron 43.9.1, in Koloft, in the test VM.
 - **`alert` / `confirm` / `prompt` become native OS dialogs** that name no origin, sit
   outside the app window, and may not appear in a headless run.
 - **`will-prevent-unload` is answered at once.** If main does not `preventDefault`, the
@@ -1407,6 +1423,28 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   relay stopped and started again at the same port and path, playwright MCP 0.0.88 connected
   again by itself at its next call; `playwright-cli` 0.1.25 said the browser is not open,
   "please run open first", and worked after one more `open`. Measured 2026-12-21.
+- **When its server goes away, `playwright-cli`'s daemon ends at once and leaves no trace
+  that a page was open**: 50 ms after the connection was cut its `<session>.session` file
+  was gone, as after `close`; only `<session>.err` stays, after both. To go on, what the
+  command does to the pages differs:
+  - `open` with no address is `goto about:blank` on the first page it is shown, so it
+    takes the agent off its page. `attach --cdp=<address>` opens, reloads and navigates
+    nothing (a value set in the page was still there); it takes a snapshot of the first
+    page, which is then the current one, whichever was current before.
+  - So after `attach` the refs `e2`, `e3`, … are counted anew, and a ref from before can
+    name another element.
+  - With no page shown, `attach` makes one, and prints `- Page URL: about:blank`.
+  - The output of `tab-new`, `tab-select`, `tab-close` and `tab-list` lists the pages, one
+    `- <index>: [<title>](<address>)` a line with `(current) ` before the current one's
+    title; `tab-new` with an address prints that list twice. `open` and `attach` list the
+    pages only when there is more than one.
+  - With nothing behind the address, `attach` and `open` end with an error in the time the
+    tool takes to start (0.7 s in a VM), and no browser of its own is started. A refusal's
+    WebSocket close reason is in the error's text.
+
+  (Measured 2026-12-24, @playwright/cli 0.1.25 on Node 24, macOS: a headless Chrome behind
+  a small TCP forwarder that was cut and opened again, and Koloft killed and opened again
+  in a VM, and on Linux in the Docker SSH lab.)
 - **Playwright never lets a page's paused service worker go; it only detaches from it.**
   On each page session it sends `Target.setAutoAttach` with `waitForDebuggerOnStart:
   true`; for a `service_worker` announced there it sends `Target.detachFromTarget` and
@@ -1724,6 +1762,18 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
   read the buffer through the xterm instance.
 - **xterm's CSS hard-codes the IME composition box** (`.xterm .composition-view`) to
   `background:#000`, a black box over a themed terminal while typing through an IME.
+- **With mouse tracking on, xterm reports a ⌘-click as a plain click, and holding back the
+  press holds back the whole gesture.** Only Ctrl, Alt and Shift are encoded. The link
+  layer listens on `screenElement`; the reporting, the focus and the selection listen on
+  the terminal's `element` around it, and the release and drag listeners are added only by
+  a press that was reported (read from 6.1.0-beta.302's `MouseService.ts` and
+  `Linkifier.ts`). So a `mousedown` stopped on `screenElement`, by a listener added after
+  `open()`, sends no press, drag or release, while the link under it still opens on
+  release; focus has to be given by hand. 2026-12-26, a hidden Koloft window with
+  `?1000h ?1002h ?1003h ?1006h`: of 26 gestures (click, double click, right, middle,
+  drag, wheel, Shift- and Alt-click, and ⌘ with a click, right click, drag and wheel, on a
+  file link and off one) only the ⌘-click and the ⌘-drag that start on a file link
+  changed what was sent (1 run before, 1 after).
 - **xterm turns no ⌘ key into a line edit.** With ⌘ held, ←, →, ↑ and ↓ send nothing
   to the program, and ⌘⌫ sends DEL (0x7f), the same as a plain ⌫, so it deletes one
   character. Read from xterm 6.1.0-beta.302's `src/common/input/Keyboard.ts`
@@ -2322,6 +2372,13 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   `/private/var/…`), answers "is not a working tree" for a path git never registered,
   and refuses a locked one. A tree deleted with `git worktree remove` leaves nothing
   registered. (Measured, git 2.54.0, macOS, 2026-10-18, on a throwaway repo.)
+- **A locked worktree whose folder is gone is never marked `prunable`**: `git worktree list
+  --porcelain` shows it with its `locked` line alone, like one that is there, `git worktree
+  prune` keeps it, and `git worktree add` on its path exits 128 ("is a missing but locked
+  worktree"). `git worktree unlock <path>`, then `remove <path>`, clears it with the folder
+  still gone, and `add <path> <branch>` works again. `add` of a branch another worktree has
+  checked out exits 128, "is already used by worktree at '<path>'". (Measured, macOS,
+  2026-12-24, on a throwaway repo.)
 - **`git worktree add` stopped by SIGTERM mid-checkout can leave a half-filled folder that
   still has its `.git` file, though git already dropped the worktree**: it deletes
   `<repo>/.git/worktrees/<name>` first, then the folder, and gives up on the folder at the
@@ -2408,6 +2465,30 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   with `/usr/bin/ssh` and `SshHost`'s options; a public https origin fetched in 1.6 s.
   The 0-byte `FETCH_HEAD` also came from a fetch of a missing local path with git 2.54.0
   on macOS 27, 2026-10-11.)
+- **While a rebase is stopped, HEAD is on no branch**: `git symbolic-ref -q HEAD` prints
+  nothing and exits 1. The branch being rebased is still named, as `refs/heads/<name>`,
+  in `rebase-merge/head-name`, or in `rebase-apply/head-name` with `--apply`, under
+  the git dir (`git rev-parse --git-path` finds either, in a linked worktree too).
+  (2026-12-25, git 2.54.0, macOS, both kinds stopped on a conflict.)
+- **Where a branch is pushed** is in `branch.<name>.remote`, `.merge` and `.pushRemote`.
+  `git push -u origin mine:other` writes `remote origin`, `merge refs/heads/other`; `git
+  push origin mine:other` without `-u` writes nothing, only `refs/remotes/origin/other`
+  appears. `git worktree add -b x <path> origin/main` writes `merge refs/heads/main` though
+  nothing was pushed there; `git checkout --track -b x main` writes `remote .`. The remote
+  may be an address in place of a name: `git ls-remote --get-url <remote>` prints the address
+  for both, `insteadOf` applied, while `git remote get-url` exits 2 on an address.
+  A push that moves a branch's copy, `refs/remotes/<remote>/<branch>`, writes `update by push` with
+  the pushed commit in that copy's reflog; the local branch's own reflog holds that commit too, as
+  `commit: …`. A branch only cut from there has it as `branch: Created from …` (after `branch -m`
+  also as `Branch: renamed …`), one brought up to it as `reset: …` or `pull: Fast-forward`, so they
+  are told apart. (2026-12-26, git
+  2.54.0, macOS, on throwaway repos.)
+- **`gh pr checkout` of a fork's pull request** writes both `remote` and `pushRemote`: the
+  fork's address with `merge refs/heads/<its branch>` when maintainers may push to it, else the
+  base repository with `merge refs/pull/<n>/head`; a branch named like the base's main branch is
+  checked out as `<fork owner>/<branch>`. With a remote for the head repository it is a plain
+  `checkout -b <branch> --track <remote>/<branch>`. (Read in cli/cli v2.104.0
+  `pkg/cmd/pr/checkout/checkout.go`, 2026-12-26, not run.)
 - **The `ext::` transport** is refused unless `protocol.ext.allow` permits it (the repo's
   own config is enough), and git splits its command on spaces.
 - **After a squash merge, a pruned fetch makes the branch's commits look unpushed**: the
@@ -2517,6 +2598,18 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   organization." (the wording is from public bug reports, not from the docs), with no name
   of the organization in the text; the private commit address is
   `<id>+<login>@users.noreply.github.com`.
+- **`gh api graphql --include`** prints the status line, the headers (each ending `\r\n`), an
+  empty line and the body to stdout, also when it exits 1. It exits 1 for any `errors` in a 200
+  answer, with their messages on stderr and `data` still in the body; for 401, 403 and 502 too
+  (a body that is not JSON is left out). (2026-12-26, gh 2.104.0 against a made-up server on
+  127.0.0.1, `GH_HOST=github.localhost` through `HTTP_PROXY`, no account.)
+- **GitHub's GraphQL limits**, from its docs, inferred, not checked: a used-up limit answers 200
+  with an error of type `RATE_LIMITED`, `x-ratelimit-remaining: 0` and the time it ends in
+  `x-ratelimit-reset` (seconds); a secondary limit answers 403 or 200 with "secondary rate
+  limit" in its message and sometimes `retry-after` (seconds). A field a server does not know
+  fails the whole question with `extensions.code: undefinedField` and its `fieldName`.
+  `closedByPullRequestsReferences` is in the published schemas of github.com and Enterprise
+  Server 3.19 (2026-12-26); an older Enterprise Server is not probed.
 - **`--jq` can read the environment of the `gh` process**: `gh pr view 389 --repo
   superkoh/koloft --json number --jq '$ENV.HOME'` printed the home folder. So a `--jq`
   given by someone else can print any secret in that environment. (2026-10-09, gh 2.89.0,
@@ -2569,6 +2662,27 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   `gh issue -R acme/app new --help` prints the create help. Their title and body come from
   `-t`/`--title`, `-b`/`--body` and `-F`/`--body-file` (`-` is standard input).
   (2026-11-09, gh 2.89.0, by hand.)
+- **`-R`/`--repo` may even come before the first word**: `gh -R o/r issue delete 1 --help`,
+  `gh --repo=o/r secret set X --help` and `gh --repo o/r repo deploy-key delete 1 --help`
+  each print that command's help, though `gh` itself lists no such flag. `gh secret remove`
+  and `gh variable remove` are other names for `delete` (ALIASES in their `--help`); the
+  other `delete` commands list none. In `gh repo edit`, `-h` is `--homepage`, not help.
+  (2026-12-23, gh 2.102.0, by hand, no request sent.)
+- **Which repository gh acts on in a folder** (read in cli/cli v2.104.0
+  `pkg/cmd/root/root.go`, `pkg/cmd/factory/default.go`, `context/context.go`,
+  `context/remote.go` and `pkg/cmdutil/repo_override.go`, 2026-12-23, not run): remotes are
+  tried in the order `upstream`, `github`, `origin`, then the rest. The commands that have
+  `-R` take `-R`, then `GH_REPO`. After those, all but `secret` and `variable` take the
+  remote whose `remote.<name>.gh-resolved` is set (`base` means that remote, `owner/name`
+  means that repository, both written by `gh repo set-default`), then, with no terminal,
+  the first remote. `gh repo delete` and `gh repo edit` do the same with no repository
+  named, but read neither `-R` nor `GH_REPO`. `gh variable` takes the first remote and never
+  reads `gh-resolved`; `gh secret set` and `delete` do so too with one remote, and with more
+  than one refuse, or ask at a terminal. So in a fork's clone a plain `gh variable set`
+  changes the parent, not `origin`. `{owner}`, `{repo}`, `:owner` and `:repo` in a `gh api`
+  endpoint are filled in as for the commands that read `gh-resolved`.
+- **`gh api` sends POST once it has a field or `--input` and no `--method`**, else GET
+  (`pkg/cmd/api/api.go`, v2.104.0, read 2026-12-23).
 - **A commit status** (`gh api -X POST repos/o/r/statuses/<sha> -f state=… -f context=…
   -f description=…`) is written by any login with push access and read back with its
   context, state, description and time. A later write with the same context on the same
@@ -2765,6 +2879,22 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   Docker ssh lab image's `MaxSessions 2` user reached on a published port, the master
   opened with Koloft's own ssh options, a scratch node script; the `-W` rows ran once,
   with `LogLevel=ERROR` added, the SIGTERM rows twice without it.)
+- **On macOS a command of 8,085 to 8,134 bytes, or of a length just under 16,384, 24,576
+  or 32,768, cannot be handed to a ControlMaster**: `mm_send_fd: sendmsg(0): Message too
+  long`, `mux_client_request_session: send fds failed`, exit 255, 10 of 10 (at 8,085, the
+  edge, not every time). Without a ControlMaster no length fails. The client writes the
+  command into the master's socket, which holds 8,192 bytes
+  (`net.local.stream.sendspace`), and then sends its three file handles; two Python
+  processes that do the same get `EMSGSIZE` whenever what the reader has not yet taken
+  leaves a few dozen bytes free, so how fast the master reads decides too: 7 of 20 at
+  8,160 bytes with a quick reader, 20 of 20 with one 2 ms late, 0 at 8,140 and below. The
+  environment ssh sends along (`SendEnv`) counts as well. A command of 30 bytes that reads
+  the real one from the first line of its stdin (`IFS= read -r c && eval "$c"`) never
+  failed at 13 lengths up to 100,000 bytes, on a bash, a tcsh and a fish login, with and
+  without a ControlMaster; it takes no more time, and the rest of the stdin reaches the
+  real command byte for byte (also with bash 3.2, dash, ksh and zsh as `sh`).
+  (2026-12-26 and 27, OpenSSH_10.5p1 on macOS 27.2 to OpenSSH_9.2p1 on Debian bookworm,
+  the e2e Docker ssh lab image, a scratch script.)
 - **While an rsync fills a slow line, every new command on the same ControlMaster waits
   behind it, for each of its round trips; a command already open there does not wait for
   a new session, only for the bytes ahead of it.** With 200 ms added delay and 2 Mbit/s
@@ -2971,6 +3101,22 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   back by `--bwlimit=100`): openrsync exited 23, GNU rsync 24 ("some files vanished"),
   and both copied the other file. (2026-12-20: macOS 27.2.1, `/usr/bin/rsync` and GNU
   rsync 3.5.2, local folders, a scratch script.)
+- **A pull killed part way keeps what it copied, and a folder sorts after its siblings
+  whose name goes on.** openrsync copied `…-repo--claude-worktrees-x/` before `…-repo/`,
+  so a pull killed at Koloft's 12 s brought the worktrees' transcripts and not the main
+  checkout's. Pulled again after each kill, with `--bwlimit=2500` (KB/s) on the machine: a
+  folder of 30 files of 4 MB grew 29, 59, 88, 117 MB in four rounds and its last file was
+  still missing after them; one file of 81 MB grew 29, 58, 81 MB and was whole in the third.
+  At that speed 3.3 GB of old transcripts takes over 110 rounds. (2026-12-25: macOS 27.2,
+  `/usr/bin/rsync` with `--inplace -m --delete`, from rsync 3.2.7 in the e2e sshd image
+  through `docker exec -i`.)
+- **`--delete` with includes for one session's files keeps the rest of the copy, with a
+  warning.** `--include=/-p*/`, then `b.jsonl`, `b/` and `b/**` under it, then
+  `--exclude=*`: the pull brought those files and kept another session's transcript that
+  differed from the machine's, one the machine no longer had, and another project's
+  folder, and exited 0. For a copied folder that matches `/-p*/` and holds none of the
+  named files it printed `rsync(<pid>): warning: …/-p--wt: not empty, cannot delete`.
+  Without `--delete` the same pull printed nothing. (2026-12-25, the same setup.)
 - **A password machine with the default `MaxSessions` 10 reaches its limit at six to
   seven tabs, and three pulls at once reach it sooner.** A built Koloft: one Codex
   tab, then Claude Code tabs added one by one, the transcripts and both Codex rollout
@@ -2991,6 +3137,20 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   (2026-11-15: this Mac's openrsync and OpenSSH_10.3p1 to the e2e sshd image through
   its jump host, Koloft built from #1868 and with `main`'s `sync.ts`; a scratch
   Playwright spec.)
+
+- **A first copy of a long history delays whatever waits for it, far more than the copy's
+  12 s limit, and one that nothing waits for costs little.** 4,000 made-up Codex rollouts,
+  2.60 GB, with a line written on the machine every second and timed until Koloft had it:
+
+  | Line | Rounds wait for the copy: whole copy, line late (median, most) | Copy beside the rounds | No history |
+  |---|---|---|---|
+  | no limit | 22 s, 10.1 s, 20.6 s | 16 s, 0.3 s, 0.5 s | 0.3 s, 0.4 s |
+  | 100 Mbit/s, 30 ms | 234 s, 17.4 s, 24.7 s | 228 s, 2.0 s, 3.4 s | 0.8 s, 1.1 s |
+
+  The copy took 2.4 GB on the Mac. Once whole, the same pull took 0.5 s after a new start.
+  (2026-12-27: the real `RemoteSync` and `rsyncPull` in a scratch script, one run a cell,
+  this Mac's openrsync to the e2e sshd image on a published port, the limit set with
+  `tc netem` in the container.)
 
 ## §35 tmux
 
@@ -3214,6 +3374,13 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   only questions the outer terminal got, both in Koloft's off-screen pass-through list
   (2026-11-12, the `agy-a-img` and `koloft-muse-probe-1411` Docker images, Debian's tmux
   3.3a, 1 run each).
+- **tmux 3.3a takes the terminal's late answer to its attach question for about 5 s; a
+  later one goes to the pane as keys.** `tmux new-session` whose pane ran `stty raw -echo;
+  cat -v > file`, in a python pty that answered `ESC[>c` with `ESC[>0;276;0c` after a
+  delay: at 1, 3, 4 and 4.7 s the pane got nothing, at 5.5 and 7 s it got the whole answer.
+  So output that holds the question may not be kept from the terminal for longer.
+  (2026-12-27, Debian's tmux 3.3a in the e2e Docker ssh lab image, `-f /dev/null`,
+  `TERM=xterm-256color`, 1 run each.)
 - **`tmux -L <socket> ls -F '#S'` tells "no session runs" from other failures only by
   its words; every failure exits 1.** With sessions it prints one name a line and exits
   0. With no socket folder yet (as after a reboot) it prints `error connecting to
@@ -3981,6 +4148,21 @@ playwright-cli runs on the Node Koloft ships (ADR-0059), where neither trap appl
   `GH_ENTERPRISE_TOKEN=x`, `gh api user` sent `GET /api/v3/user` with `Authorization:
   token x`; with only `GH_TOKEN` set it sent no `Authorization` at all and did not fail
   (a real server would answer 401).
+- **A server the set variable is not for falls back to the machine's own sign-in.** With
+  `hosts.yml` signed in to github.com, a server and `acme.ghe.com`: `GH_ENTERPRISE_TOKEN` and
+  `GH_HOST=<server>` alone, `gh auth token -h github.com` and `-h acme.ghe.com` printed the
+  tokens of `hosts.yml`; `GH_TOKEN` and `GH_HOST=github.com` alone, `-h <server>` did too.
+  With the other variable set to any made-up word, gh printed that word, never the token of
+  `hosts.yml`. (2026-12-24, gh 2.104.0 on macOS, made-up tokens in a scratch `HOME` and
+  `GH_CONFIG_DIR`, no request sent.)
+- **What gh does with a made-up word.** It sends it, and the 401 ends the command with exit
+  1: `gh api` says `gh: Bad credentials (HTTP 401)`, `gh issue list` adds `Try
+  authenticating with:  gh auth login -h <server>`. `gh auth git-credential get` prints the
+  word as the password and exits 0, so a git whose own config names gh as its helper would
+  send it. (2026-12-25, gh 2.102.0 and 2.104.0 on macOS, 2.102.0 on Linux; made-up tokens, a
+  fake server behind `http_unix_socket` that answers 401 to a token it does not know. The
+  same runs showed `gist.github.com` and `GitHub.com` taken as github.com, by `gh api
+  --hostname` and `gh auth git-credential get` alike.)
 - **`gh auth login --web --hostname <server>`** with stdin not a terminal asks
   `POST https://<server>/login/device/code`. When the server answers, stderr is the same
   two lines as on github.com (§47) with `https://<server>/login/device`, and the finished
@@ -4445,6 +4627,11 @@ server unless a line says so.
 - **`-a` works only at launch.** `taskpolicy -a -p <pid>` on a running `/bin/sleep`
   exited 0 and left it at 31. A program started with `-a` went 46 → 4 under `taskpolicy
   -b -p <pid>` and back to 46 under `-B -p`; nothing moved it to 31.
+- **Under `-c utility`, `-a` lifts nothing, but its mark can still be read.** `ps -o pri=`
+  of a program started with `taskpolicy -a` from inside a `-c utility` one read 20, the same
+  as the program it started. `getpriority(6, <pid>)` (6 is `PRIO_DARWIN_ROLE`) read 2 for a
+  program started with `-a` and 0 for what that one starts: at normal priority, under `-c
+  utility` and under `-b` alike. (2026-12-27, macOS 27.2.)
 - **A real agent started that way keeps the step, and what it starts does not get
   it.** Claude Code 2.1.322 started as `taskpolicy -a <claude>` in a python pty (a fake
   Messages API on localhost, a throwaway `CLAUDE_CONFIG_DIR`): its main thread read 46,
@@ -5393,9 +5580,52 @@ Koloft dependents: the script that stops a Claude Code background command
   `memory_pressure -Q`'s free percentage does. (2026-12-17, tart 2.43.0, guest macOS 27.2
   26B123, Electron 43.9.1, a VM cloned for the measurement and sized with `tart set`;
   `memory_pressure -Q`, `sysctl vm.swapusage` and `vm_stat` read in the guest every 10 s.)
+- **Once programs at normal priority fill the Mac's CPUs, a busy VM stops for up to half a
+  minute at a time; the same programs under `taskpolicy -c utility` cost it nothing.** The
+  VM's process runs at priority 31 like any other program (`ps -M`), a `-c utility` one at
+  20. With 8 e2e cases at a time in the VM, one kind of work at a time was switched on on
+  the Mac for 50 s, and a loop in the VM timed itself:
 
-Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), and
-the launch switches in `test/e2e/helpers/env.ts`.
+  | On the Mac | Mac's CPU idle | Longest stop in the VM |
+  | --- | --- | --- |
+  | nothing | 56-79 % | 1.6-1.9 s |
+  | 29 busy loops | 0 % | 8.1 s, 20.1 s |
+  | 29 busy loops, `-c utility` | 0 % | 1.8 s |
+  | 29 busy loops, `-b` | 37 % | 1.7 s |
+  | 14 busy loops | 12 % | 2.1 s |
+  | new scripts started without pause (`syspolicyd` at 61 %) | 62-66 % | 1.7-1.8 s |
+  | small files written and synced | 71 % | 2.0 s |
+  | all unit tests, 29 workers | 12-14 % | 5.1 s, 5.5 s |
+  | all unit tests, `-c utility` | 13 % | 2.1 s |
+
+  Under `-c utility` the whole unit suite took 165 s beside the VM, against 148 s and 192 s
+  without it, and passed; with 14 busy loops on the Mac as well it took 235 s and passed.
+  Beside 29 busy loops, which leave a lowered program next to nothing, tests with short
+  time limits went red (137 by the 13th minute, when it was stopped); the suite was not
+  tried there at normal priority.
+- **A VM that has just started is not slow by itself.** The 8 cases of
+  `account-per-tab.spec.ts`, started as soon as a VM that was off answers SSH, three times
+  each:
+
+  | On the Mac meanwhile | Red | Slowest case | Longest stop in the VM |
+  | --- | --- | --- | --- |
+  | nothing | 0 of 24 | 16-17 s | 2.2-3.8 s |
+  | all unit tests | 0 of 24 | 25-26 s | 2.9-3.7 s |
+  | all unit tests, `-c utility` | 0 of 24 | 20-21 s | 2.5-4.0 s |
+  | 14 busy loops and all unit tests | 6 of 16; the third run could not copy the checkout in, as SSH timed out | 66-96 s | 12-36 s |
+  | 14 busy loops and all unit tests, the tests `-c utility` | 0 of 24 | 22-33 s | 3.9-4.9 s |
+  | the same two again, started only once the VM had been idle for 5 readings: as they are | 18 of 24 | 114-198 s | 33-36 s |
+  | … and with the tests `-c utility` | 0 of 24 | 24-33 s | 2.9-5.9 s |
+
+  Two more runs of the last kind went red (6 and 8 of 8) while the unit tests of another
+  checkout, not lowered, ran on the Mac. macOS's own work after a boot was down to 20 % of
+  the VM's CPUs about 15 s after the boot. (Both measured 2026-12-27, a Mac with 30 cores,
+  macOS 27.2, the VM with 15 CPUs and 24 GB; `top` and `sysctl vm.loadavg` read in the
+  VM every 1-3 s.)
+
+Koloft dependents: the e2e entry `scripts/e2e.mjs` and its VM (`scripts/e2e/vm.mjs`), the
+unit test entry `scripts/unit-tests.mjs`, and the launch switches in
+`test/e2e/helpers/env.ts`.
 
 ## §86 tar 8, node-gyp 13 and the oldest Node that builds node-pty
 
@@ -5585,6 +5815,18 @@ Koloft dependents: `src/main/sealedSecrets.ts` and the move from the older items
   only once the member was killed too. A leader killed but not yet reaped (a zombie)
   still counts: the group read "there" in the same tick as the kill and `ESRCH` once
   Node's event loop had run and reaped it.
+- **On macOS a group left with only zombies answers `EPERM`, not "there"**, while the
+  zombie's own pid still answers "there" (`process.kill(pid, 0)` succeeds); both answer
+  `ESRCH` once it is reaped. So for a group `EPERM` can mean "nothing left to signal",
+  where for one pid it means "alive, but not yours to signal" (pid 1 asked by a plain
+  user). 2026-12-26, macOS 27.2 arm64, a forked child that led its own group and was
+  reaped four seconds after it ended.
+- **A macOS sandbox that denies signals answers `EPERM` for a live pid outside it, and so
+  does Codex's own sandbox.** Under `sandbox-exec` with `(deny signal)`, and under
+  `codex sandbox` with no config (Codex CLI 0.177.3), `kill -0 <live pid>` in `/bin/bash`
+  ended 1 with `kill: (<pid>) - Operation not permitted`. `/bin/ps` does not start in the
+  first one, so the words of `kill` are what is left to tell a live process from an ended
+  one there. 2026-12-26, macOS 27.2 arm64.
 - **A group's id is not given to a new process while the group has any member**
   (POSIX: a process group ID is not reused until the group's lifetime ends), so a signal
   sent to `-pgid` while that check says "there" cannot reach a stranger.
@@ -5593,7 +5835,9 @@ Koloft dependents: `src/main/sealedSecrets.ts` and the move from the older items
 
 Koloft dependents: `src/agents/codex/main/codexTransport.ts` waits for a stopping Codex
 app-server's group with this check instead of reading the whole process list again, and
-signals `-pgid` only while the check says the group is there.
+signals `-pgid` only while the check says the group is there. `pidAlive`
+(`src/main/leftovers.ts`) and the scripts in the shim folder (`src/main/openShimScript.ts`)
+take `EPERM` for one pid as alive.
 
 ## §92 Electron fuses on a packaged app
 
@@ -5796,3 +6040,47 @@ signals `-pgid` only while the check says the group is there.
   wget; the first run, which also opened the connection through a jump host, took 583 ms.
 - Measured 2026-12-22 in the Docker ssh lab (Debian 12 with curl, then with wget in its
   place; Alpine 3.13) against a fake GitHub API on the Mac, five runs each.
+
+## §104 `codesign` tells whether a program is still as one maker signed it
+
+How established: 2026-12-24, macOS 27.2 arm64, `/usr/bin/codesign --verify --strict -R '=anchor
+apple generic and certificate leaf[subject.OU] = "<team>"' <program>`, once each, on the 303 MB
+program of Codex 0.180.0.
+
+- **Exit 0 only for the maker's own, unchanged program.** Another team in the requirement and
+  the same program signed again ad hoc exit 3; one changed byte, and a file with no signature,
+  exit 1.
+- **It took 0.14 s** with the program already read once, and follows a symbolic link to it.
+- `codesign` is part of macOS itself (`otool -L` shows system frameworks only), not a stand-in
+  that asks for the Xcode command line tools.
+
+## §105 On a Mac, looking up a path under `/home` that is not there takes about 15 ms
+
+How established: 2026-12-25, macOS 27.2 arm64, `os.lstat` 50 times per path in Python, load
+average 18.
+
+- **`/home` is an automount point** (`/etc/auto_master`: `/home auto_home`; `/home` links to
+  `/System/Volumes/Data/home`), and a name that is not there is asked for again each time:
+  `/home/kuser`, `/home/kuser/proj` and `/home/kuser/proj/.git` each took 14–16 ms (median).
+  `/root/proj`, `/srv/proj` and `/Users/nobodyx/proj`, just as absent, took 0.001 ms.
+- **Under `sandbox-exec` with `(deny file-read-metadata (subpath "/home"))` it takes
+  0.002 ms**, and fails with EPERM in place of ENOENT. Naming `/System/Volumes/Data/home` in
+  the rule does not help.
+- A program under that rule cannot run `/bin/ps` ("Operation not permitted") nor
+  `sandbox-exec` again (`sandbox_apply: Operation not permitted`); `open -Ra TextEdit` worked.
+
+## §106 Two bash scripts that append a long line to one file at the same moment can mix them
+
+Measured 2026-12-25, bash 3.2.57 on macOS 27 and bash 5.2.15 on Debian: two scripts started
+together, each one `printf '…%s\n' "$text" >> file`, 300 pairs per size, whole lines counted
+out of 600.
+
+| line | macOS, `printf` | Linux, `printf` | both, `dd` |
+| --- | --- | --- | --- |
+| 800 characters | 600 | 600 | 600 |
+| 1,200 characters | 592 | 600 | 600 |
+| 6,000 characters | 588 | 536 | 600 |
+| 100,000 characters | 484 | 428 | 600 |
+
+`dd` is the line written to a file of its own, then `dd if=<that file> bs=1048576 >> file`: one
+read, one write, so the lines never mix.

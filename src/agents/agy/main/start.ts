@@ -20,9 +20,10 @@ import { agyMachinePackage } from './agyMachinePackage'
 import { agySearch, agyUsage } from './agyUsage'
 import { AgySessions } from './agySessions'
 import { agyBackend } from './backend'
+import { AGY_INSTALLER_URL } from '../shared/agyInstaller'
 
 export const start: StartAgent = (koloft) => {
-  const { userData } = koloft
+  const { userData, testedVersions } = koloft
   let sessions: AgySessions | null = null
   const oneShotsDir = path.join(userData, 'agy-one-shots')
   const ownersGemini = (): string => ownersGeminiDir(sessions?.defaultEnv ?? process.env)
@@ -34,6 +35,9 @@ export const start: StartAgent = (koloft) => {
     agySessions: () => sessions
   })
   const { agyPicker, agyHomeFor, agyApiKeyOf, pickAgyHome, agyBinary } = accounts
+  testedVersions.afterEachRead(
+    (listChanged) => void sessions?.followTheTestedVersions(listChanged, koloft.isTurnedOn('agy'))
+  )
 
   // AGY§6 AGY§20
   async function oneShotTarget(
@@ -71,6 +75,8 @@ export const start: StartAgent = (koloft) => {
   return {
     main: {
       id: 'agy',
+      // AGY§3
+      installCommand: () => `curl -fsSL ${AGY_INSTALLER_URL} | bash`,
       oneShotTarget,
       catalog: agyCatalog(ownersGemini, koloft.isGitCheckout, oneShotTargetOn),
       tools: agyTools,
@@ -85,12 +91,11 @@ export const start: StartAgent = (koloft) => {
       search: agySearch(() => sessions),
       terminalSaid: () => {},
       terminalEnded: () => {},
-      hookSettingsInAnyTab: () => undefined,
       machineChanged: () => {},
       heartbeatAnswered: relistWhenSessionNamesChange({
         heartbeat: agyConversationNamesHeartbeat,
         settleMs: AGY_HISTORY_STORE.settleMs,
-        relist: async (host) => (await sessions?.relistMachine(host)) ?? true
+        relist: async (host) => ((await sessions?.relistMachine(host)) ?? true) === true
       })
     },
     appReady: () => endAgyOneShots(oneShotsDir),
@@ -113,6 +118,8 @@ export const start: StartAgent = (koloft) => {
         },
         leftWorktree: (resource) => k.removeUntouchedWorktree('agy', resource),
         openShimRoot: path.join(userData, 'agy-open'),
+        userData,
+        testedVersions,
         scriptsDir: path.join(userData, 'agy-scripts'),
         ownersGemini,
         keepSkillsIn: k.keepSkillsIn,
@@ -127,6 +134,7 @@ export const start: StartAgent = (koloft) => {
         browserEndpoint: k.browserEndpoint,
         playwrightBin: k.playwrightBin,
         startToolShim: k.startToolShim,
+        screenLines: k.screenLines,
         fallbackBin: k.fallbackBin,
         gitBin: k.gitBin,
         agent: k.agentTools,

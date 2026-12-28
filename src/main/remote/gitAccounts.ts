@@ -135,8 +135,7 @@ rm -rf "$N"
 exit 0`
 
 export const FORGET_SECRETS = `D="$HOME/${REMOTE_GIT_DIR}"
-[ -n "$1" ] && rm -f "$D/secrets/$1"
-[ -n "$2" ] && rm -rf "$D/gcm-store/$2"
+for key in "$@"; do rm -rf "$D/$key"; done
 exit 0`
 
 export const HELPER_ANSWERS = `sh "$HOME/${REMOTE_GIT_DIR}/$1" "$2" get </dev/null 2>/dev/null | grep -q '^password='`
@@ -368,7 +367,6 @@ export const MACHINE_GH = `cd "$1" 2>/dev/null || exit 1
 [ -n "$2" ] && PATH="$PATH:$2"
 shift 2
 acct="$(git config --get koloft.account 2>/dev/null)"
-plat="$(git config --get koloft.platform 2>/dev/null)"
 ${MACHINE_TOKEN_FROM_HELPER}
 [ -n "$tok" ] || exit ${GH_SIGNED_OUT}
 command -v gh >/dev/null 2>&1 || exit ${GH_MISSING}

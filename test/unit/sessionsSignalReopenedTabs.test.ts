@@ -8,17 +8,9 @@ vi.mock('electron', async () => {
   return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
 })
 
-vi.mock('../../src/main/cliRuntime', () => ({
-  resolveCliRuntime: async (spec: {
-    command: string
-    environment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
-  }) => ({
-    binary: `/fixture/${spec.command}`,
-    env: spec.environment({ HOME: process.env.HOME, PATH: '/usr/bin:/bin' }),
-    version: '999.0.0',
-    verified: true
-  })
-}))
+vi.mock('../../src/main/cliRuntime', async (importOriginal) =>
+  (await import('./helpers/cliRuntimeStandIn')).everyCliIsAStandIn(await importOriginal())
+)
 
 vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../src/agents/codex/main/codexTransport')>()

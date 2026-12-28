@@ -226,7 +226,7 @@ interface AppState {
 
   activateTab: (id: string) => void
   revealTab: (id: string) => void
-  restartActiveSession: () => void
+  restartActiveSession: (saidIfItMustWait?: string) => void
 
   setSessions: (s: SessionInfo[]) => void
   setLeftovers: (l: Record<string, LeftoverProcess[]>) => void
@@ -301,6 +301,7 @@ interface AppState {
   followAgentBrowser: (tabId: string) => void
   setLastWsPath: (p: string) => void
   selectWorkspace: (path: string) => void
+  selectAddedWorkspace: (path: string) => void
 
   focusPanelTerm: (ptyId: string) => void
 
@@ -323,6 +324,7 @@ export function tabEvictedNotice(title: string): string {
 
 const everBoundSession = new Set<string>()
 const lastSessionId = new Map<string, string>()
+const lastSessionFolder = new Map<string, string>()
 const promptShownBeforeBind = new Set<string>()
 const watchedSessionEndedIn = new Set<string>()
 const agentBeforeSessionEnded = new Map<
@@ -559,6 +561,7 @@ function tabStateMoved(oldId: string, newId: string, sessionId?: string): void {
   window.api.tabs.moved(oldId, newId)
   everBoundSession.delete(oldId)
   lastSessionId.delete(oldId)
+  lastSessionFolder.delete(oldId)
   promptShownBeforeBind.delete(oldId)
   watchedSessionEndedIn.delete(oldId)
   workspaceLastHolding.delete(oldId)
@@ -763,6 +766,10 @@ function persistWorkbench(tabId: string): void {
 }
 
 let activateOnceSpawned: string | null = null
+let selectOnceListed: string | null = null
+
+const isListed = (rows: WorkspaceRows[], path: string | null): boolean =>
+  rows.some((w) => w.workspace.path === path)
 
 function landInWorkbench(tabId: string, wbTabId: string): void {
   const s = useStore.getState()
@@ -783,7 +790,7 @@ export const useStore = create<AppState>((set, get) => ({
   attention: [],
   instructionAsks: [],
   pageAsks: [],
-  inbox: { cards: [], ready: [] },
+  inbox: { cards: [], ready: [], words: [] },
   centrePage: null,
   revealRow: null,
   settings: DEFAULT_SETTINGS,
@@ -903,6 +910,7 @@ export const useStore = create<AppState>((set, get) => ({
     set((s) => {
       everBoundSession.delete(id)
       lastSessionId.delete(id)
+      lastSessionFolder.delete(id)
       promptShownBeforeBind.delete(id)
       watchedSessionEndedIn.delete(id)
       workspaceLastHolding.delete(id)
@@ -1005,7 +1013,7 @@ export const useStore = create<AppState>((set, get) => ({
   },
   revealTab: (id) => set({ revealRow: { tabId: id } }),
 
-  restartActiveSession: () => {
+  restartActiveSession: (saidIfItMustWait) => {
     const { tabs, activeTabId, sessions } = get()
     const tab = tabs.find((t) => t.id === activeTabId)
     if (!tab) return
@@ -1040,18 +1048,34 @@ export const useStore = create<AppState>((set, get) => ({
       restarting.add(res.id)
       setTimeout(() => restarting.delete(res.id), RESTART_COOLDOWN_MS)
     }
+    const noLongerRuns = (): void =>
+      set((s) => ({
+        tabs: s.tabs.map((x) =>
+          x.id === oldId ? { ...x, alive: false, respawning: undefined } : x
+        )
+      }))
     const relaunch = (launch: CreateTabOptions): void => {
       restarting.add(oldId)
+      if (!tab.ended) {
+        restartedPtys.add(oldId)
+        set((s) => ({
+          tabs: s.tabs.map((x) => (x.id === oldId ? { ...x, respawning: true as const } : x))
+        }))
+      }
       window.api.terminal.kill(oldId, true)
       void window.api.terminal
         .create(launch)
         .then((res) => {
+          if (!res.ok) noLongerRuns()
           if (!res.ok && res.code === 'model') return get().showNotice(res.notice)
           if (!res.ok) return get().showToast(RELAUNCH_REFUSED_NOTICE)
           if (!get().tabs.some((x) => x.id === oldId)) return window.api.terminal.kill(res.id)
           swapTo(res, { sessionId: undefined })
         })
-        .catch((e) => get().showToast(ipcErrorText(e)))
+        .catch((e) => {
+          noLongerRuns()
+          get().showToast(ipcErrorText(e))
+        })
         .finally(() => restarting.delete(oldId))
     }
     const begin = async (resumeId: string, cwd: string, live: boolean): Promise<void> => {
@@ -1072,6 +1096,8 @@ export const useStore = create<AppState>((set, get) => ({
       if (!hasTranscript || !backend) {
         restarting.delete(oldId)
         if (tab.ended && tab.launch) return relaunch(tab.launch)
+        if (saidIfItMustWait && tab.launch)
+          return tab.launch.firstPrompt ? get().showToast(saidIfItMustWait) : relaunch(tab.launch)
         sayNoConversation(live)
         return
       }
@@ -1088,7 +1114,9 @@ export const useStore = create<AppState>((set, get) => ({
       const title = sess?.title ?? tab.title
       set((s) => ({
         tabs: s.tabs.map((x) =>
-          x.id === oldId ? { ...x, title, ...(live ? { respawning: true as const } : {}) } : x
+          x.id === oldId
+            ? { ...x, title, sessionId: resumeId, ...(live ? { respawning: true as const } : {}) }
+            : x
         )
       }))
       window.api.terminal.kill(oldId, true)
@@ -1096,11 +1124,7 @@ export const useStore = create<AppState>((set, get) => ({
         if (!get().tabs.some((x) => x.id === oldId)) return
         lastSessionId.set(oldId, resumeId)
         if (why) get().showToast(why)
-        set((s) => ({
-          tabs: s.tabs.map((x) =>
-            x.id === oldId ? { ...x, alive: false, respawning: undefined } : x
-          )
-        }))
+        noLongerRuns()
       }
       const firstPrompt = tab.ended?.unexpected === true ? CARRY_ON : undefined
       void window.api.sessions
@@ -1108,13 +1132,14 @@ export const useStore = create<AppState>((set, get) => ({
         .then((res) => {
           if (!res.ok) {
             const main =
-              res.code === 'rebuild-failed' ? workspaceOfRow(get().workspaceRows, resumeId) : null
+              res.code === 'rebuild-failed' && workspaceOfRow(get().workspaceRows, resumeId)
             if (!main) return failed(resumeFailureMessage(res))
             get().setResumeDialog({
               kind: 'escape',
               target: { backendId: backend, id: resumeId, title },
               worktreeName: basename(cwd),
-              cwd: main
+              cwd: main,
+              reason: res.reason
             })
             return failed()
           }
@@ -1127,8 +1152,8 @@ export const useStore = create<AppState>((set, get) => ({
         .catch(() => failed('Resume failed'))
         .finally(() => restarting.delete(oldId))
     }
-    if (sessionId) return void begin(sessionId, sess?.treeRoot ?? tab.cwd, liveAgent)
-    if (tab.ended && tab.launch) return relaunch(tab.launch)
+    if (sessionId) return void begin(sessionId, lastSessionFolder.get(oldId) ?? tab.cwd, liveAgent)
+    if ((tab.ended || saidIfItMustWait) && tab.launch) return relaunch(tab.launch)
     restarting.add(oldId)
     void window.api.sessions
       .list()
@@ -1152,6 +1177,7 @@ export const useStore = create<AppState>((set, get) => ({
         agentBeforeSessionEnded.delete(id)
       }
       for (const x of sessions) {
+        lastSessionFolder.set(x.tabId, x.treeRoot)
         if (!x.sessionId) continue
         lastSessionId.set(x.tabId, x.sessionId)
         restoreLaunches.delete(x.tabId)
@@ -1211,7 +1237,10 @@ export const useStore = create<AppState>((set, get) => ({
   setInstructionAsks: (instructionAsks) => set({ instructionAsks }),
   setPageAsks: (pageAsks) => set({ pageAsks }),
   setInbox: (inbox) => set({ inbox }),
-  setCentrePage: (centrePage) => set({ centrePage }),
+  setCentrePage: (centrePage) => {
+    selectOnceListed = null
+    set({ centrePage })
+  },
   setSettings: (settings) => set({ settings }),
   setSettingsOpen: (settingsOpen) =>
     set((s) =>
@@ -1287,9 +1316,7 @@ export const useStore = create<AppState>((set, get) => ({
         all.filter((w) => !claimed.has(w))
       )
       const claimedWorkspaces = keepUnchangedWorkspaces(s.claimedWorkspaces, [...claimed])
-      const selectedWs = workspaceRows.some((w) => w.workspace.path === s.selectedWs)
-        ? s.selectedWs
-        : null
+      const selectedWs = isListed(workspaceRows, s.selectedWs) ? s.selectedWs : null
       if (
         gone.length === 0 &&
         workspaceRows === s.workspaceRows &&
@@ -1304,6 +1331,8 @@ export const useStore = create<AppState>((set, get) => ({
         selectedWs
       }
     })
+    if (selectOnceListed && isListed(get().workspaceRows, selectOnceListed))
+      get().selectWorkspace(selectOnceListed)
   },
   showToast: (msg, reveal) => {
     if (msg === get().notice?.text) return
@@ -1455,14 +1484,23 @@ export const useStore = create<AppState>((set, get) => ({
     get().setWorkbenchOpen(tabId, true)
   },
   setLastWsPath: (lastWsPath) => set({ lastWsPath }),
-  selectWorkspace: (path) =>
+  selectWorkspace: (path) => {
+    selectOnceListed = null
     set({
       selectedWs: path,
       activeTabId: null,
       lastWsPath: path,
       resumeLaunch: null,
+      centrePage: null,
       workbenchFull: false
-    }),
+    })
+  },
+  selectAddedWorkspace: (path) => {
+    const s = get()
+    if (s.activeTabId || s.resumeLaunch) return
+    if (isListed(s.workspaceRows, path)) s.selectWorkspace(path)
+    else selectOnceListed = path
+  },
 
   focusPanelTerm: (ptyId) => set((st) => ({ termFocus: { ptyId, n: st.termFocus.n + 1 } })),
   // PLATFORM§25
@@ -1783,6 +1821,7 @@ useStore.subscribe((state, prev) => {
 })
 
 useStore.subscribe((state) => {
-  if ((state.activeTabId || state.resumeLaunch) && state.selectedWs)
-    useStore.setState({ selectedWs: null })
+  if (!state.activeTabId && !state.resumeLaunch) return
+  selectOnceListed = null
+  if (state.selectedWs) useStore.setState({ selectedWs: null })
 })

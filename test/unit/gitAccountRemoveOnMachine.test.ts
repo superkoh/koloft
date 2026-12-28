@@ -247,32 +247,34 @@ describe('removing a git account kept on this Mac', () => {
 
   it('keeps a browser-signed-in account listed and says so when the login tool cannot erase its sign-in, and a try once the store lets go removes it', async () => {
     const gcmHome = tempFolderGoneAfterTheTest('koloft-gcm-home-')
-    const store = path.join(path.dirname(keychainFile), 'gcm-store', 'fake-gcm-store.json')
-    fs.mkdirSync(path.dirname(store), { recursive: true })
-    fs.writeFileSync(store, JSON.stringify({ [dave.gcmNamespace!]: DAVE_SIGN_IN }))
+    const store = path.join(path.dirname(keychainFile), 'gcm-store')
+    const davesFolder = path.join(store, dave.gcmNamespace!)
+    const davesSignIn = path.join(davesFolder, 'fake-gcm-credential.json')
+    fs.mkdirSync(davesFolder, { recursive: true })
+    fs.writeFileSync(davesSignIn, JSON.stringify(DAVE_SIGN_IN))
     saveSettings({ gitAccounts: [dave] })
     process.env.KOLOFT_TEST_GCM = FAKE_GCM
     process.env.KOLOFT_FAKE_GCM_HOME = gcmHome
     try {
       const s = service()
-      fs.chmodSync(store, 0o400)
+      fs.chmodSync(davesFolder, 0o500)
       try {
         const refused = await s.remove(dave.id)
         expect(refused.ok).toBe(false)
         expect(refused.ok === false && refused.problem).toBeTruthy()
       } finally {
-        fs.chmodSync(store, 0o600)
+        fs.chmodSync(davesFolder, 0o700)
       }
       expect(listedHere()).toEqual(['dave'])
-      expect(JSON.parse(fs.readFileSync(store, 'utf8'))[dave.gcmNamespace!]).toEqual(DAVE_SIGN_IN)
+      expect(JSON.parse(fs.readFileSync(davesSignIn, 'utf8'))).toEqual(DAVE_SIGN_IN)
 
       expect(await s.remove(dave.id)).toEqual({ ok: true })
       expect(listedHere()).toEqual([])
-      expect(JSON.parse(fs.readFileSync(store, 'utf8'))[dave.gcmNamespace!]).toBeUndefined()
+      expect(fs.existsSync(davesSignIn)).toBe(false)
     } finally {
       delete process.env.KOLOFT_TEST_GCM
       delete process.env.KOLOFT_FAKE_GCM_HOME
-      fs.rmSync(path.dirname(store), { recursive: true, force: true })
+      fs.rmSync(store, { recursive: true, force: true })
     }
   })
 
@@ -285,6 +287,108 @@ describe('removing a git account kept on this Mac', () => {
   it('a token that was never in the Keychain still counts as removed', async () => {
     expect(await service().remove(carol.id)).toEqual({ ok: true })
     expect(listedHere()).toEqual([])
+  })
+})
+
+describe('the account koloft gh and Koloft’s own screens run gh as', () => {
+  eachCaseHasAnEmptyKeychain()
+
+  const erin: GitAccount = {
+    ...dave,
+    id: 'github.com/erin',
+    platform: 'github',
+    url: 'https://github.com',
+    host: 'github.com',
+    login: 'erin',
+    gcmNamespace: undefined
+  }
+
+  const onServer = (host: string): GitAccount => ({
+    ...erin,
+    id: `${host}/octo`,
+    platform: 'ghes',
+    url: `https://${host}`,
+    host,
+    login: 'octo'
+  })
+  const octo = onServer('ghe.example.com:8443')
+
+  const repo = (): string => {
+    const dir = fs.realpathSync(tempFolderGoneAfterTheTest('koloft-gh-login-'))
+    execFileSync('git', ['init', '-q', dir])
+    return dir
+  }
+  const pick = (picks: [string, GitAccount][]): unknown =>
+    saveSettings({
+      gitAccounts: [...new Set(picks.map(([, a]) => a))],
+      gitPicks: picks.map(([dir, a]) => ({ repo: path.join(dir, '.git'), account: a.id }))
+    })
+
+  it('is the one picked for that repository, in the folders below it too, and none where nothing is picked', async () => {
+    const [onGithub, onGitlab, unpicked] = [repo(), repo(), repo()]
+    pick([
+      [onGithub, erin],
+      [onGitlab, dave]
+    ])
+    const s = service()
+    const below = path.join(onGithub, 'src')
+    fs.mkdirSync(below)
+    expect(await s.accountOf(below)).toMatchObject({ login: 'erin', platform: 'github' })
+    expect(await s.accountOf(onGitlab)).toMatchObject({ login: 'dave', platform: 'gitlab' })
+    expect(await s.accountOf(unpicked)).toBeUndefined()
+  })
+
+  // PLATFORM§49
+  it.each([
+    [erin, 'GH_TOKEN', 'GH_ENTERPRISE_TOKEN'],
+    [octo, 'GH_ENTERPRISE_TOKEN', 'GH_TOKEN'],
+    [onServer('octo.ghe.com'), 'GH_TOKEN', 'GH_ENTERPRISE_TOKEN']
+  ] as const)(
+    'gives gh the key of $id for its own server, and for any other server a word that is no key, so gh never takes this Mac’s own sign-in or a key from Koloft’s environment',
+    async (a, itsOwn, otherServers) => {
+      for (const name of [
+        'GH_TOKEN',
+        'GITHUB_TOKEN',
+        'GH_ENTERPRISE_TOKEN',
+        'GITHUB_ENTERPRISE_TOKEN'
+      ])
+        vi.stubEnv(name, 'from-the-environment')
+      try {
+        saveSettings({ gitAccounts: [a] })
+        await gitTokenWrite(a.host, a.login, 'its-key')
+        const env = await service().ghEnvOf(a.id)
+        expect(env?.GH_HOST).toBe(a.host)
+        expect(env?.[itsOwn]).toBe('its-key')
+        expect(env?.[otherServers]).toBeTruthy()
+        expect(env?.[otherServers]).not.toBe('its-key')
+        expect(Object.values(env ?? {})).not.toContain('from-the-environment')
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    }
+  )
+
+  it('is none when its key is not in the Keychain, when it is not on GitHub, or when there is no such account', async () => {
+    saveSettings({ gitAccounts: [erin, dave] })
+    await gitTokenWrite(dave.host, dave.login, 'dave-token')
+    const s = service()
+    expect(await s.ghEnvOf(erin.id)).toBeUndefined()
+    expect(await s.ghEnvOf(dave.id)).toBeUndefined()
+    expect(await s.ghEnvOf('github.com/nobody')).toBeUndefined()
+  })
+
+  it('Koloft’s own screens run gh as the github.com account picked, and else leave gh its own sign-in', async () => {
+    const [onGithub, onEnterprise, unpicked] = [repo(), repo(), repo()]
+    pick([
+      [onGithub, erin],
+      [onEnterprise, octo]
+    ])
+    await gitTokenWrite(erin.host, erin.login, 'erin-key')
+    await gitTokenWrite(octo.host, octo.login, 'octo-key')
+    const s = service()
+    expect((await s.ghEnv(onGithub))?.GH_TOKEN).toBe('erin-key')
+    expect(await s.ghEnv(onEnterprise)).toBeUndefined()
+    expect(await s.ghEnv(unpicked)).toBeUndefined()
   })
 })
 

@@ -82,6 +82,7 @@ function cleanHistory(raw: unknown): HistoryLine[] {
       if (item.liveState === 'failed' && typeof item.error === 'string' && item.error) {
         line.error = item.error
       }
+      if (item.wasDone === true) line.wasDone = true
       if (item.letTheNextRunGo === true) {
         line.letTheNextRunGo = true
         const open = item.sessionsItStartedOpen

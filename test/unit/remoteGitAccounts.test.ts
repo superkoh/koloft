@@ -780,7 +780,7 @@ exit 1`
 })
 
 describe('the gh wrapper on a machine', () => {
-  it("hands gh the picked account's token from the machine and refuses gh auth there", () => {
+  it("hands gh the picked account's token from the machine, never one from the environment, and refuses gh auth there", () => {
     const realDir = path.join(home, 'real')
     const wrapDir = path.join(home, 'wrap')
     for (const d of [realDir, wrapDir]) fs.mkdirSync(d)
@@ -800,7 +800,7 @@ describe('the gh wrapper on a machine', () => {
     const config = path.join(home, 'picked.gitconfig')
     fs.writeFileSync(
       config,
-      `[koloft]\n\taccount = github.com/bob\n\tplatform = github\n\thelper = ${helper}\n`
+      `[koloft]\n\taccount = github.com/bob\n\tplatform = github\n\thost = github.com\n\thelper = ${helper}\n`
     )
     const env = {
       PATH: `${wrapDir}:${realDir}:/usr/bin:/bin`,
@@ -811,7 +811,7 @@ describe('the gh wrapper on a machine', () => {
     expect(api.stdout).toBe('github.com GH-TOKEN\n')
     const status = spawnSync('gh', ['auth', 'status'], { cwd: repo, env, encoding: 'utf8' })
     expect(status.status).toBe(1)
-    expect(status.stderr).toContain('Settings ▸ Accounts')
+    expect(status.stderr).toContain('Settings ▸ Connectors')
   })
 })
 
@@ -821,24 +821,31 @@ describe("Koloft's own gh run on a machine", () => {
       ? fs.readFileSync(path.join(home, 'login-shell-runs'), 'utf8').split('\n').length - 1
       : 0
 
-  function machineWhoseLoginShellSets(loginPath: string): {
+  function machineWhoseLoginShellSets(
+    loginPath: string,
+    picked: Record<string, string> = {
+      account: 'github.com/bob',
+      platform: 'github',
+      host: 'github.com'
+    }
+  ): {
     gh: () => ReturnType<GitMachineAccounts['gh']>
   } {
     const repo = path.join(home, 'repo')
     sh(`git init -q '${repo}'`)
     const helper = path.join(home, 'helper.sh')
     fs.writeFileSync(helper, `#!/bin/sh\n[ "$2" = get ] && printf 'password=GH-TOKEN\\n'\n`)
-    for (const [k, v] of [
-      ['account', 'github.com/bob'],
-      ['platform', 'github'],
-      ['helper', helper]
-    ])
+    for (const [k, v] of [...Object.entries(picked), ['helper', helper]])
       sh(`git -C '${repo}' config koloft.${k} '${v}'`)
     const brew = path.join(home, 'brew', 'bin')
     fs.mkdirSync(brew, { recursive: true })
-    fs.writeFileSync(path.join(brew, 'gh'), '#!/bin/sh\necho "brew gh $GH_TOKEN $*"\n', {
-      mode: 0o755
-    })
+    fs.writeFileSync(
+      path.join(brew, 'gh'),
+      `#!/bin/sh\necho "brew gh $GH_TOKEN $*"\nprintf '%s\\n' "$GH_HOST" "$GH_TOKEN" "$GH_ENTERPRISE_TOKEN" > '${home}/gh-signs-in-with'\n`,
+      {
+        mode: 0o755
+      }
+    )
     fs.writeFileSync(path.join(repo, 'gh'), '#!/bin/sh\necho "the folder\'s own gh"\n', {
       mode: 0o755
     })
@@ -865,6 +872,28 @@ describe("Koloft's own gh run on a machine", () => {
     }
     expect(LOGIN_SHELL_RUNS()).toBe(1)
   })
+
+  const KEY = 'GH-TOKEN'
+  const NOT_THE_KEY_BUT_SET = expect.stringMatching(/^(?!GH-TOKEN$).+$/)
+
+  // PLATFORM§49
+  it.each([
+    ['github.com', 'github', KEY, NOT_THE_KEY_BUT_SET],
+    ['ghe.example.com', 'ghes', NOT_THE_KEY_BUT_SET, KEY],
+    ['octo.ghe.com', 'ghes', KEY, NOT_THE_KEY_BUT_SET]
+  ])(
+    'with an account on %s picked signs in there with its key, and for another server never falls back to the machine’s own sign-in',
+    async (host, platform, ghToken, ghEnterpriseToken) => {
+      const machine = machineWhoseLoginShellSets(`${home}/brew/bin:/usr/bin:/bin`, {
+        account: `${host}/bob`,
+        platform,
+        host
+      })
+      expect((await machine.gh()).missing).toBe(false)
+      const signsInWith = fs.readFileSync(path.join(home, 'gh-signs-in-with'), 'utf8').split('\n')
+      expect(signsInWith.slice(0, 3)).toEqual([host, ghToken, ghEnterpriseToken])
+    }
+  )
 
   it("takes only the absolute folders of the login shell's PATH, so a gh in the repository's folder never runs, and a machine with no gh asks its login shell once, then again only an hour later", async () => {
     vi.useFakeTimers({ toFake: ['Date'] })

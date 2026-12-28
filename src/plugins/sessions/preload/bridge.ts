@@ -16,6 +16,7 @@ import type {
 } from '@shared/types'
 import { CHANNELS, type ForceCloseResult, type InstructionsSaveResult } from '../shared/ipc'
 import type { InstructionAskView } from '../shared/instructionAsks'
+import type { ProjectSettingsAskView } from '../shared/projectSettingsAsk'
 
 export interface SessionsBridge {
   sessions: {
@@ -26,6 +27,7 @@ export interface SessionsBridge {
     onRelocated(cb: (e: { tabId: string; dir: string; backendId: BackendId }) => void): () => void
     noteActivity(tabId: string): void
     list(): Promise<SessionInfo[]>
+    staysOpenInATab(sessionId: string): Promise<boolean>
     resumePlan(sessionId: string): Promise<ResumePlan>
     resume(req: SessionResumeRequest): Promise<SessionResumeResult>
     archive(id: string): Promise<boolean>
@@ -64,7 +66,11 @@ export interface SessionsBridge {
   instructionAsks: {
     list(): Promise<InstructionAskView[]>
     onAsks(cb: (asks: InstructionAskView[]) => void): () => void
-    answer(id: string, agreed: boolean): void
+    answer(id: string, agreed: boolean): Promise<void>
+  }
+  projectSettings: {
+    read(workspacePath: string): Promise<ProjectSettingsAskView[]>
+    answer(id: string, agreed: boolean): Promise<void>
   }
 }
 
@@ -77,6 +83,7 @@ export const bridge = (ipc: PreloadIpc): SessionsBridge => ({
     onRelocated: (cb) => ipc.listen(CHANNELS.relocated, cb),
     noteActivity: (tabId) => ipc.send(CHANNELS.activity, tabId),
     list: () => ipc.invoke(CHANNELS.list),
+    staysOpenInATab: (id) => ipc.invoke(CHANNELS.staysOpenInATab, id),
     resumePlan: (id) => ipc.invoke(CHANNELS.resumePlan, id),
     resume: (req) => ipc.invoke(CHANNELS.resume, req),
     archive: (id) => ipc.invoke(CHANNELS.archive, id),
@@ -111,6 +118,10 @@ export const bridge = (ipc: PreloadIpc): SessionsBridge => ({
   instructionAsks: {
     list: () => ipc.invoke(CHANNELS.instructionAsksList),
     onAsks: (cb) => ipc.listen(CHANNELS.instructionAsks, cb),
-    answer: (id, agreed) => ipc.send(CHANNELS.instructionAnswer, id, agreed)
+    answer: (id, agreed) => ipc.invoke(CHANNELS.instructionAnswer, id, agreed)
+  },
+  projectSettings: {
+    read: (workspacePath) => ipc.invoke(CHANNELS.projectSettingsRead, workspacePath),
+    answer: (id, agreed) => ipc.invoke(CHANNELS.projectSettingsAnswer, id, agreed)
   }
 })

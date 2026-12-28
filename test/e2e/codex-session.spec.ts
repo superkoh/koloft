@@ -27,7 +27,7 @@ import {
 import {
   E2E_CODEX_ACCOUNT,
   codexTrustsWorkspaceA,
-  codexTrustsWorkspaceAAndAsksAnywhereElse,
+  codexAsksTrustInAFolderNobodyAnsweredFor,
   installCodex,
   installFakeGh,
   seedNoClaudeAccountButStillSetUp,
@@ -58,18 +58,30 @@ import {
 } from './helpers/workbench'
 import { setupChangeFixture } from './helpers/filesFixture'
 import { expectBranchGone } from './helpers/gitFixture'
-import { koloftInSession } from './helpers/remoteTab'
+import { answerAsItsScreenSays } from './helpers/answerByCode'
+import { aYesForAnAskTheOwnerAnsweredRunsNothingOfTheNext } from './helpers/codexAsks'
+import {
+  aNoIsNotAskedAgainAndTheWorkspaceMenuTakesItBack,
+  aYesStartsItAgainWithTheProjectsSettings,
+  bringsItsOwnCodexSettings,
+  codexTrustsItAlready,
+  serversTheScreenJoins,
+  type CodexInAProject
+} from './helpers/projectSettings'
 import { showRunHistory } from './helpers/cron'
 import {
+  anOldSessionAsksAgainUntilThePersonPicksTheModel,
   ASKS_TO_RUN_AN_MCP_TOOL,
   claudeRows,
   codexAnswers,
   codexCalls,
   codexRows,
+  eachAnswerReachesTheAskTheRowNames,
   backgroundTerminalsEnded,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
   modelPicks,
+  seedAnOldCodexSessionWhereAModelApproves,
   startCodex,
   threadsLetGo,
   toolApprovalAnswers,
@@ -79,7 +91,7 @@ import {
 import {
   holdTheQueueOfTurnsCutOffIn,
   messagesWaitForAnApproval,
-  messagesWaitForATurnAndAfterAnEscTheNextOneStartsThemAll,
+  messagesWaitForATurnAndRunByThemselvesOnceItEndsOrIsStoppedWithEsc,
   onceOpenAgainTheyRunAndThenTheNextOne,
   promptsAnswered,
   WAYS_A_CUT_LEAVES_THE_QUEUE,
@@ -192,6 +204,14 @@ async function aCodexTabBesideAClaudeOne(page: Page, env: E2EEnv): Promise<Codex
     senderTab: (await sender.getAttribute('data-tab-id'))!
   }
 }
+const inWorkspaceA = (page: Page, env: E2EEnv): CodexInAProject => ({
+  page,
+  wsName: 'ws-a',
+  folder: env.workspaces.a,
+  servers: () => serversTheScreenJoins(env),
+  screens: () => codexCalls(env),
+  wire: () => fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+})
 async function restoreFromTheFirstMenuOpenedAfterLaunch(page: Page): Promise<void> {
   await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
   const restore = page.locator('.menu .mi', { hasText: 'Restore session' })
@@ -442,6 +462,41 @@ test.describe('Codex sessions through the real method chooser, process transport
       await waitBooted(page)
       const started = await startCodex(page, env)
       expect(modelPicks(env)).toEqual([{ pid: started.pid, kept: false }])
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0069
+  test('a Codex tab in a project whose own .codex folder starts a program runs without it, told the project’s AGENTS.md by Koloft, and asks over the tab; koloft session answer cannot answer that; “Use them” starts the same conversation again with the project’s settings', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    bringsItsOwnCodexSettings(env.workspaces.a)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await aYesStartsItAgainWithTheProjectsSettings(inWorkspaceA(page, env))
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // ADR-0069
+  test('after “Start without them” in a project Codex already trusts, the running Codex goes on and the next Codex tab there starts without its settings and asks nothing, and “Project’s settings…” in the workspace’s menu turns them on for the tabs started after it', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    bringsItsOwnCodexSettings(env.workspaces.a)
+    codexTrustsItAlready(env.home, env.workspaces.a)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await aNoIsNotAskedAgainAndTheWorkspaceMenuTakesItBack(inWorkspaceA(page, env))
     } finally {
       await quitAndClose(app)
     }
@@ -845,7 +900,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('Codex and Claude coexist; Codex has its own Workbench, and closes, resumes and restarts with it', async ({
+  test('Codex and Claude coexist; Codex has its own Workbench, and closes, resumes and restarts with it, and the owner’s config.toml gains only the trust in its sidebar folder and in Koloft’s hooks', async ({
     env
   }) => {
     installCodex(env)
@@ -927,7 +982,10 @@ test.describe('Codex sessions through the real method chooser, process transport
           .filter(
             (line) => line.trim() && !/^(\[hooks\.state\."[^"]+"\]|trusted_hash = )/.test(line)
           )
-      ).toEqual([])
+      ).toEqual([
+        `[projects.${JSON.stringify(fs.realpathSync(env.workspaces.a))}]`,
+        'trust_level = "trusted"'
+      ])
     } finally {
       await quitAndClose(app)
     }
@@ -1617,6 +1675,28 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
+  // ADR-0065 CODEX§11
+  test('an old Codex session where a model approves asks the person again once resumed, and runs a risky command only after the yes; once the person picks “Approve for me” there, it runs one with nobody asked, also after its tab was closed and opened again', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true, skipPermissions: false })
+    seedAnOldCodexSessionWhereAModelApproves(env.launchEnv.CODEX_HOME!, env.workspaces.a)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await anOldSessionAsksAgainUntilThePersonPicksTheModel(
+        { app, page },
+        'ws-a',
+        env.workspaces.a,
+        () => fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('closing a local Codex tab on a Mac so busy that ps takes 3 s to answer takes its row cold after one such read, sooner than two would take, says nothing failed, and stops its app-server', async ({
     env
   }) => {
@@ -1662,7 +1742,7 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§17
-  test('a koloft session send to a Codex tab that waits for an approval leaves the approval open and runs once that turn is over; after the owner ends a turn with Esc the next send makes the tab take its next turns with nobody typing: first the message that waited, then the one just sent, each once', async ({
+  test('a koloft session send to a Codex tab that waits for an approval leaves the approval open and runs once that turn is over; when the owner stops a turn with Esc, while it works or waits for an approval, the messages that waited for it run at once, each once, in order, with nobody typing or sending anything more', async ({
     env
   }) => {
     installCodex(env)
@@ -1671,7 +1751,7 @@ test.describe('Codex sessions through the real method chooser, process transport
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
-      await messagesWaitForATurnAndAfterAnEscTheNextOneStartsThemAll(
+      await messagesWaitForATurnAndRunByThemselvesOnceItEndsOrIsStoppedWithEsc(
         await aCodexTabBesideAClaudeOne(page, env)
       )
     } finally {
@@ -1705,6 +1785,25 @@ test.describe('Codex sessions through the real method chooser, process transport
       }
     })
 
+  // CODEX§3
+  test('a yes from another session with the code of a Codex approval the owner answered in the terminal meanwhile runs nothing of the next one, and the command the refusal shows runs that one; koloft session list says where to see how to answer, session screen and session read print the command, and a yes with no code is refused with it', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await aYesForAnAskTheOwnerAnsweredRunsNothingOfTheNext(
+        await aCodexTabBesideAClaudeOne(page, env),
+        env.workspaces.a
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   // CODEX§26
   test('a Codex MCP tool approval shows its question and tool parameters on the row; answering 3 (Always allow) with koloft session answer gives the app-server Codex’s always-allow answer, and the row goes back to waiting', async ({
     env
@@ -1727,7 +1826,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await runIn(page, centerTerm(page), ASKS_TO_RUN_AN_MCP_TOOL)
       await expect(row).toHaveClass(/st-approval/)
       await expect(row.locator('.ws-tab-act')).toHaveText(MCP_TOOL_APPROVAL_LINE)
-      expect(await koloftInSession(page, helperTab, `session answer ${codexId} 3`)).toBe('0')
+      expect(await answerAsItsScreenSays(page, helperTab, codexId, '3')).toBe('0')
       await expect
         .poll(
           () => toolApprovalAnswers(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')),
@@ -1735,6 +1834,33 @@ test.describe('Codex sessions through the real method chooser, process transport
         )
         .toEqual([{ action: 'accept', _meta: { persist: 'always' } }])
       await expect(row).toHaveClass(/st-waiting/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // CODEX§49
+  test('two helpers and the main agent of a Codex session wait for a command each, another session says no to the first, and one more helper asks: each yes after that runs the command the row names and no other, and nothing is left in the message box', async ({
+    env
+  }) => {
+    installCodex(env)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const { codexId, senderTab } = await aCodexTabBesideAClaudeOne(page, env)
+      await eachAnswerReachesTheAskTheRowNames(
+        page,
+        {
+          row: codexRows(page),
+          id: codexId,
+          folder: env.workspaces.a,
+          home: env.home,
+          wire: () => fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+        },
+        (reply) => answerAsItsScreenSays(page, senderTab, codexId, reply)
+      )
     } finally {
       await quitAndClose(app)
     }
@@ -2039,12 +2165,12 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§11
-  test('Codex recovers a worktree preparation interrupted before any session bound, and in a workspace Codex trusts it starts there without asking whether to trust the worktree', async ({
+  test('Codex recovers a worktree preparation interrupted before any session bound, and in a sidebar workspace nobody answered Codex’s trust question for it starts there without asking whether to trust the worktree', async ({
     env
   }) => {
     installCodex(env)
     gitInit(env.workspaces.a)
-    codexTrustsWorkspaceAAndAsksAnywhereElse(env)
+    codexAsksTrustInAFolderNobodyAnsweredFor(env)
     const name = 'interrupted-codex'
     const { resourceId, cwd, baseline, saved } = seedWorktreeInterruptedBeforeAnySessionBound(
       env,
@@ -2229,7 +2355,7 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§15
-  test('Paste API key opens its form inside the Codex section, closing the Claude Paste token form opened before it; an OpenAI API key pasted there is logged in with codex login --with-api-key into the new account’s own sign-in folder (a login that fails says Could not save and adds no row), its row carries the API KEY badge and the metered note with no meters, Codex sessions run in that folder, starting them does not re-check the account, and Delete removes the row while its sign-in folder stays', async ({
+  test('Paste API key opens its form inside the Codex section, closing the Claude Paste token form opened before it; an OpenAI API key pasted there is logged in with codex login --with-api-key into the new account’s own sign-in folder (a login that fails says Could not save and adds no row), its row carries the API KEY badge and the metered note with no meters, Codex sessions run in that folder, starting them does not re-check the account, and Delete, asked with a line that says the API key goes and the sign-in folder stays, removes the row and the key and leaves the folder, and a sign-in waiting under the same name right after is not shown as signed in on the deleted key when usage is refreshed', async ({
     env
   }) => {
     installCodex(env)
@@ -2299,10 +2425,32 @@ test.describe('Codex sessions through the real method chooser, process transport
 
       await sendShortcut(app, 'shortcut:open-settings')
       await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
+      await page.evaluate(() => window.api.accounts.probe())
       await row.locator('.acct-x').click()
+      await expect(row.locator('.acct-confirm')).toContainText(
+        /Delete metered and its API key\?.*sign-in folder stays on disk.*sessions stay in your history/
+      )
       await row.locator('.acct-confirm button', { hasText: 'Delete' }).click()
       await expect(row).toHaveCount(0)
-      expect(fs.existsSync(path.join(home, 'auth.json'))).toBe(true)
+      expect(fs.existsSync(path.join(home, 'auth.json'))).toBe(false)
+      expect(fs.existsSync(home)).toBe(true)
+
+      fs.writeFileSync(path.join(env.home, 'fake-codex-login-waits'), '')
+      await codexSection.getByRole('button', { name: 'Sign in to Codex' }).click()
+      await dialog.getByPlaceholder('Name this account (e.g. work)').fill('metered')
+      await dialog.getByRole('button', { name: 'Sign in', exact: true }).click()
+      await expect(page.locator('.term-island > .wb-bar .wb-title')).toHaveText(
+        'Codex sign in: metered',
+        { timeout: 20_000 }
+      )
+      const readsBeforeRefresh = accountReads()
+      await sendShortcut(app, 'shortcut:open-settings')
+      await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
+      await page.getByRole('button', { name: 'Refresh usage' }).click()
+      await expect(page.getByRole('button', { name: '✓ Updated' })).toBeVisible({ timeout: 30_000 })
+      expect(accountReads()).toBeGreaterThan(readsBeforeRefresh)
+      await expect(row.locator('.acct-status.unverified')).toBeVisible()
+      await expect(row.locator('.acct-badge')).toHaveCount(0)
     } finally {
       await quitAndClose(app)
     }
@@ -2348,11 +2496,17 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§15
-  test('a Codex sign-in tab still waiting for the browser names itself above the terminal, and its Cancel closes it and brings Settings ▸ Accounts back saying the sign-in did not complete, with no row left for the new account, and Try again opens the tab again', async ({
+  test('a Codex sign-in tab still waiting for the browser names itself above the terminal, and its Cancel closes it and brings Settings ▸ Accounts back saying the sign-in did not complete, with no row left for the new account even when an older Koloft left an API key in the folder of that name, and Try again opens the tab again', async ({
     env
   }) => {
     installCodex(env)
     seedSettings(env, { hintsOff: true })
+    const leftBehind = path.join(env.userData, 'codex-homes', 'work', 'auth.json')
+    fs.mkdirSync(path.dirname(leftBehind), { recursive: true })
+    fs.writeFileSync(
+      leftBehind,
+      JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: 'sk-proj-left-behind' })
+    )
     fs.writeFileSync(path.join(env.home, 'fake-codex-login-waits'), '')
     const app = await launchApp(env)
     try {
@@ -2380,7 +2534,7 @@ test.describe('Codex sessions through the real method chooser, process transport
         'true',
         { timeout: 20_000 }
       )
-      expect(fs.existsSync(path.join(env.userData, 'codex-homes', 'work', 'auth.json'))).toBe(false)
+      expect(fs.existsSync(leftBehind)).toBe(false)
       const dialog = page.locator('.acct-add')
       await expect(dialog.locator('.acct-login-state.bad')).toContainText(
         'Sign-in did not complete.',
@@ -2618,7 +2772,7 @@ test.describe('Codex sessions through the real method chooser, process transport
       await dlg.locator('button.mini', { hasText: 'New job' }).click()
       await dlg.locator('.chip', { hasText: /^Codex$/ }).click()
       await dlg.locator('input[aria-label="Name"]').fill('Nightly report')
-      await dlg.locator('[aria-label="What to run"]').fill('/daily-report now')
+      await dlg.locator('[aria-label="What to run"]').fill('/sh ls')
       await dlg.locator('.chip', { hasText: 'Close it' }).click()
       await dlg.locator('.modal-foot .btn-primary').click()
       await dlg.locator('.job-row button.mini', { hasText: 'Run now' }).click()
@@ -2639,13 +2793,13 @@ test.describe('Codex sessions through the real method chooser, process transport
   })
 
   // CODEX§11
-  test('a Codex job in a git workspace Codex trusts starts in its new worktree without Codex asking whether to trust that folder', async ({
+  test('a Codex job in a git workspace nobody answered Codex’s trust question for starts in its new worktree without Codex asking whether to trust that folder', async ({
     env
   }) => {
     installCodex(env)
     gitInit(env.workspaces.a)
     seedSettings(env, { hintsOff: true })
-    codexTrustsWorkspaceAAndAsksAnywhereElse(env)
+    codexAsksTrustInAFolderNobodyAnsweredFor(env)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -2657,7 +2811,6 @@ test.describe('Codex sessions through the real method chooser, process transport
       await dlg.locator('.chip', { hasText: /^Codex$/ }).click()
       await dlg.locator('input[aria-label="Name"]').fill('Nightly report')
       await dlg.locator('[aria-label="What to run"]').fill('/daily-report now')
-      await expect(dlg.locator('.field-hint.warn')).toHaveCount(0)
       await dlg.locator('.modal-foot .btn-primary').click()
       await dlg.locator('.job-row button.mini', { hasText: 'Run now' }).click()
 

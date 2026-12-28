@@ -1,3 +1,4 @@
+import type { ProjectSettingsQuestions } from '@core/projectSettings'
 import type {
   AccountKind,
   AccountMeta,
@@ -33,6 +34,7 @@ import type { SavedHomeUsageOf } from './savedHomeUsage'
 import type { RanOn } from './sessionAccounts'
 import type { OpenShim } from './openShimScript'
 import type { InstallTab, RunningInstall } from './toolInstall'
+import type { TestedVersions } from './testedVersions'
 
 export interface HomeAccountsDeps {
   app: { getPath(name: 'userData'): string }
@@ -76,6 +78,8 @@ export interface OpensSignInsWithoutATab {
 export interface KoloftForAgents {
   userData: string
   appVersion: string
+  testedVersions: Pick<TestedVersions, 'of' | 'afterEachRead'>
+  isTurnedOn(backend: BackendId): boolean
   homeAccounts: HomeAccountsDeps
   keychainRead(kind: AccountKind, name: string): Promise<string | null>
   keychainWrite(kind: AccountKind, name: string, secret: string): Promise<boolean>
@@ -126,6 +130,7 @@ export interface KoloftStoredSessions {
   pinnedWorkspaces(): string[]
   rereadRows(): void
   replaced(oldKey: string, newKey: string): void
+  forked(fromKey: string, newKey: string): void
   events(tabId: string, event: SessionEvent): void
   error(message: string): void
   noAccountMessage(backend: BackendId): string
@@ -141,12 +146,12 @@ export interface KoloftMachines {
   alive(host: string): ReadonlySet<string>
   connected(host: string): boolean
   nextPull(host: string): Promise<void>
+  hooksPulledFromNowOn(host: string): Promise<boolean>
   newInTheMirrorSince(host: string): number
   sizeInTheMirrorBeforeThisRun(file: string): number
   mirrorPulledThisRun(host: string): boolean
   pokeNow(host: string): void
   setupLine(): string | undefined
-  hookSettings(tabId: string): string | undefined
   saidWhenTheMachineWantsAPasswordFirst(refused: BackendId): string
   targets(): { host: string; paths: string[] }[]
   realPath(host: string, pathOnMachine: string): string
@@ -188,9 +193,10 @@ export interface KoloftSessions {
   builtInStatusLine(): StatuslinePaths | undefined
   skipPermissions(): boolean
   assistOf(cwd: string, resumeKey?: string): LaunchIdentity | undefined
-  browserEndpoint(tabId: string): string
+  browserEndpoint(tabId: string): Promise<string>
   noteKoloftSent(tabId: string, note: SentNote): Promise<void>
   screenLines(tabId: string): Promise<string[] | undefined>
+  notice(text: string): void
   playwrightBin: string
   fallbackBin: string | undefined
   gitBin: string | undefined
@@ -212,10 +218,13 @@ export interface KoloftSessions {
   sessionOfTab(tabId: string): Pick<SessionInfo, 'sessionId'> | undefined
   sessionRebound(prevId: string, nextId: string, source: string): void
   messaged(tabId: string, fromSessionId: string): void
+  projectSettings: ProjectSettingsQuestions
+  standingTextOf(tabId: string): Promise<string | undefined>
   sentItself(toTabId: string, fromSessionId: string): void
+  tellFromKoloft(tabId: string, text: string): Promise<boolean>
+  isKoloftsOwnSession(sessionId: string): boolean
   handedOverAgain(tabId: string, message: string): void
   mayNotHaveArrived(tabId: string, message: string, why: string): void
-  ptysChanged(): void
   relocated(moved: { tabId: string; dir: string; backendId: BackendId }): void
   toolDone(tabId: string, call: ToolCall): void
   commandOutput(tabId: string, output: CommandOutput): void

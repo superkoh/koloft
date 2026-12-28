@@ -267,6 +267,38 @@ describe('session backend boundary', () => {
     ])
   })
 
+  // CC§3
+  it.each(SESSION_BACKENDS)(
+    'a worktree name typed by hand whose old branch could be reopened starts %s in the reopened folder, trusted, with no worktree left to make; a name with nothing to reopen, one Koloft picked and a scheduled one are handed over as they are, and the last two never reopen a branch',
+    async (kind) => {
+      const registry = new SessionBackends(lifecycle())
+      const asked: Pick<CreateTabOptions, 'cwd' | 'worktree' | 'trustFolder'>[] = []
+      registry.register({
+        ...stubBackend(kind),
+        create: async ({ cwd, worktree, trustFolder }) => {
+          asked.push({ cwd, worktree, trustFolder })
+          return { ok: true as const, id: `tab-${asked.length}`, cwd: cwd! }
+        }
+      })
+      registry.worktreeRootOf = async (workspace) => workspace.replace(/\/app$/, '')
+      registry.reopenLeftWorktree = async (root, name) =>
+        name === 'left' ? `${root}/.claude/worktrees/${name}` : undefined
+      const typed = { kind, cwd: '/repo/app' }
+      await expect(registry.create({ ...typed, worktree: 'left' })).resolves.toMatchObject({
+        cwd: '/repo/.claude/worktrees/left'
+      })
+      await registry.create({ ...typed, worktree: 'fresh' })
+      await registry.create({ ...typed, worktree: 'left', anyFreeWorktreeName: true })
+      await registry.create({ ...typed, worktree: 'left', scheduled: true })
+      expect(asked).toEqual([
+        { cwd: '/repo/.claude/worktrees/left', worktree: undefined, trustFolder: true },
+        { cwd: '/repo/app', worktree: 'fresh', trustFolder: undefined },
+        { cwd: '/repo/app', worktree: 'left', trustFolder: undefined },
+        { cwd: '/repo/app', worktree: 'left', trustFolder: undefined }
+      ])
+    }
+  )
+
   it.each(SESSION_BACKENDS)(
     'a %s launch whose picked worktree name and all its numbered copies are taken is refused with one line naming it, starts nothing, and the next launch under another name works',
     async (kind) => {

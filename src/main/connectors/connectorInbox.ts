@@ -1,10 +1,8 @@
 import type {
-  AccountInboxSetting,
   ConnectorAccountMeta,
   ConnectorAccountView,
   ConnectorServiceView,
-  ConnectorsSnapshot,
-  InboxEveryMin
+  ConnectorsSnapshot
 } from '@core/connector'
 import type { PluginManifest } from '@core/plugin'
 import type { InboxCardInput, InboxState } from '@shared/inbox'
@@ -38,11 +36,16 @@ export function connectorExpiredCardKey(
   return `${connectorId}:${accountId}:${authEpoch}`
 }
 
-export function expiredAccountCard(key: string, service: string, account: string): InboxCardInput {
+export function expiredAccountCard(
+  key: string,
+  service: string,
+  account: string,
+  machine?: string
+): InboxCardInput {
   return {
     key,
     level: 'high',
-    title: `${service} account expired: ${account}`,
+    title: `${service} account expired: ${account}${machine ? ` on ${machine}` : ''}`,
     blocks: [
       {
         type: 'text',
@@ -50,7 +53,12 @@ export function expiredAccountCard(key: string, service: string, account: string
       }
     ],
     actions: [],
-    links: [{ label: 'Open Connectors', to: { type: 'settings', pane: 'connectors' } }]
+    links: [
+      {
+        label: 'Open Connectors',
+        to: { type: 'settings', pane: 'connectors', ...(machine && { machine }) }
+      }
+    ]
   }
 }
 
@@ -61,8 +69,8 @@ export interface ConnectorInboxBridgeDeps {
   secrets: ConnectorSecretStore
   plugins: readonly PluginManifest[]
   onChanged?: (snapshot: ConnectorsSnapshot) => void
-  onWantedInInboxChanged?: () => void
-  onReconnected?: (accountId: string) => void
+  onAccountsChanged?: () => void
+  onReconnected?: () => void
 }
 
 export class ConnectorInboxBridge {
@@ -146,7 +154,7 @@ export class ConnectorInboxBridge {
     const updated = this.deps.accounts.markReconnected(accountId, patch)
     if (updated) {
       this.emitChanged()
-      this.deps.onReconnected?.(accountId)
+      this.deps.onReconnected?.()
     }
     return updated
   }
@@ -167,7 +175,7 @@ export class ConnectorInboxBridge {
           return {
             ok: false,
             problem:
-              'Koloft could not remove its Keychain credential, so the account is kept. Remove again to retry.'
+              'Koloft could not remove its credential from this Mac, so the account is kept. Remove again to retry.'
           }
         }
       } else {
@@ -177,7 +185,7 @@ export class ConnectorInboxBridge {
       if (removed) {
         this.withdrawExpiredCard(removed, 'Account removed')
         this.emitChanged()
-        this.deps.onWantedInInboxChanged?.()
+        this.deps.onAccountsChanged?.()
       }
       return { ok: true }
     } finally {
@@ -189,20 +197,6 @@ export class ConnectorInboxBridge {
     const ok = this.deps.accounts.setDefaultAccount(connectorId, accountId)
     if (ok) this.emitChanged()
     return ok
-  }
-
-  setInbox(accountId: string, setting: Partial<AccountInboxSetting>): boolean {
-    const saved = this.deps.accounts.setInboxSetting(accountId, setting)
-    if (saved) {
-      this.emitChanged()
-      this.deps.onWantedInInboxChanged?.()
-    }
-    return saved
-  }
-
-  setInboxEveryMin(connectorId: string, everyMin: InboxEveryMin): void {
-    this.deps.accounts.setInboxEveryMin(connectorId, everyMin)
-    this.emitChanged()
   }
 
   setBinding(workspace: string, connectorId: string, accountId: string | null): boolean {
@@ -242,8 +236,7 @@ export class ConnectorInboxBridge {
           isDefault: account.isDefault,
           status: account.status,
           offline: account.offline,
-          usedBy: this.deps.accounts.workspacesUsingAccount(account.id),
-          ...(def.inboxFeed && { inbox: this.deps.accounts.inboxSetting(account.id) })
+          usedBy: this.deps.accounts.workspacesUsingAccount(account.id)
         }))
       return {
         id: def.id,
@@ -254,7 +247,6 @@ export class ConnectorInboxBridge {
         needs: manifest?.needs ?? [],
         supportsGuidedSetup: Boolean(def.setup),
         ...(def.setup?.paste && { paste: { ...def.setup.paste } }),
-        ...(def.inboxFeed && { inboxEveryMin: this.deps.accounts.inboxEveryMin(def.id) }),
         accounts
       }
     })
@@ -281,7 +273,7 @@ export class ConnectorInboxBridge {
       onBeforeReconnected: (account) => {
         this.withdrawExpiredCard(account, 'Reconnected')
       },
-      onReconnected: (account) => this.deps.onReconnected?.(account.id),
+      onReconnected: () => this.deps.onReconnected?.(),
       onSweepDone: () => this.notifySweepDone(),
       onChanged: () => this.emitChanged()
     }

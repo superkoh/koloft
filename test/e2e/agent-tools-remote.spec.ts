@@ -5,7 +5,7 @@ import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import { agentManifest } from '../../src/core/agent/registry'
 import type { BackendId, CronJob, SessionInfo } from '../../src/shared/types'
 import { test, expect, quitAndClose } from './helpers/app'
-import { agyTranscriptOf, seedSettings, type E2EEnv } from './helpers/env'
+import { agyTranscriptOf, installFakeGh, seedSettings, type E2EEnv } from './helpers/env'
 import {
   sessionPromptsHandedOut,
   agentPluginSays,
@@ -250,17 +250,22 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
     }
   })
 
-  test('with GitHub on and no GitHub account picked on the machine, koloft gh in a session there says so instead of running gh on this Mac', async ({
+  test('with GitHub on and no GitHub account picked on the machine, koloft gh in a session there is refused, saying where the owner picks one, and gh runs neither there nor on this Mac', async ({
     env
   }) => {
     test.setTimeout(240_000)
     installOnTheMachine(env, 'claude')
+    installFakeGh(env, {})
     const { app, page } = await launchWithRemote(env)
     try {
       const tab = await startRemoteTab(page, env, 'claude')
 
       expect(await koloftInSession(page, tab, 'gh issue list')).not.toBe('0')
-      expect(await terminalText(page, tab)).toContain('Koloft has picked no GitHub account')
+      expect((await terminalText(page, tab)).replace(/\s/g, '')).toContain(
+        'no GitHub account is picked for this workspace. Ask the owner to'.replace(/\s/g, '')
+      )
+      const ghRan = path.join(env.home, 'fake-gh-calls.txt')
+      expect(fs.existsSync(ghRan) ? fs.readFileSync(ghRan, 'utf8') : '').not.toContain('issue list')
     } finally {
       await quitAndClose(app)
     }

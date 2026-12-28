@@ -17,7 +17,7 @@ export interface StandingInstructions {
 
 // CC§23 CODEX§17 AGY§17
 export const THE_STANDING_INSTRUCTIONS_CHANGED =
-  'Your standing instructions from Koloft and the owner changed since this conversation began. The text below replaces every part of them that starts with "You are running inside Koloft", "Written by the owner" or "Connectors assigned to this workspace". A task Koloft started you for, and how to send its result back, still hold. Follow the new text from this reply on, also where your earlier replies did otherwise.'
+  'Your standing instructions from Koloft and the owner changed since this conversation began. The text below replaces every part of them that starts with "You are running inside Koloft", "Written by the owner", "Connectors assigned to this workspace" or "This project\'s own settings". A task Koloft started you for, and how to send its result back, still hold. Follow the new text from this reply on, also where your earlier replies did otherwise.'
 const NONE_ARE_LEFT = 'There are none now.'
 
 export const standingText = (
@@ -55,6 +55,20 @@ export function writeStandingFiles(
 ): void {
   for (const [suffix, content] of Object.entries(standingFiles(standing)))
     fs.writeFileSync(path.join(dir, tabId + suffix), content)
+}
+
+// ADR-0069
+export const TOLD_TO_NONE_YET = '*'
+
+// ADR-0063 ADR-0069
+export function renewBothStandingFiles(
+  dir: string,
+  tabId: string,
+  standing: StandingInstructions
+): void {
+  if (!fs.existsSync(path.join(dir, tabId + LAUNCHED_WITH_SUFFIX))) return
+  for (const [suffix, content] of Object.entries(standingFiles(standing)))
+    writeWholeBeforeVisible(path.join(dir, tabId + suffix), content)
 }
 
 // ADR-0062 ADR-0063

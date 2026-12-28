@@ -19,17 +19,9 @@ vi.mock('electron', async () => {
 
 afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
 
-vi.mock('../../src/main/cliRuntime', () => ({
-  resolveCliRuntime: async (spec: {
-    command: string
-    environment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv
-  }) => ({
-    binary: `/fixture/${spec.command}`,
-    env: spec.environment({ HOME: process.env.HOME, PATH: '/usr/bin:/bin' }),
-    version: '999.0.0',
-    verified: true
-  })
-}))
+vi.mock('../../src/main/cliRuntime', async (importOriginal) =>
+  (await import('./helpers/cliRuntimeStandIn')).everyCliIsAStandIn(await importOriginal())
+)
 
 vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../src/agents/codex/main/codexTransport')>()
@@ -64,6 +56,7 @@ import {
   type TabStarted,
   type World
 } from './helpers/agentTabs'
+import { THIS_TEST_RUNS } from './helpers/endsWithThisTest'
 
 const WORKSPACE_ON_THE_MACHINE = '/home/me/api'
 const TAB = 'codex-on-a-full-machine'
@@ -78,17 +71,17 @@ const LINK_BREAKS_ON_ITS_OWN_WHILE_ITS_OUTPUT_STAYS_OPEN_A_MOMENT = '/bin/sleep 
 // PLATFORM§33
 const LINK_THAT_EXITS_AS_A_BROKEN_LINK_WHEN_STOPPED = [
   'echo koloft-answer-starts-here',
-  'while :; do /bin/sleep 0.05; done'
+  `while ${THIS_TEST_RUNS}; do /bin/sleep 0.05; done`
 ].join('; ')
 const LINK_THAT_SENDS_A_FRAME_CODEX_NEVER_SENDS_AND_STAYS_UP = [
   'echo koloft-answer-starts-here',
   "echo '[]'",
-  'while :; do /bin/sleep 0.05; done'
+  `while ${THIS_TEST_RUNS}; do /bin/sleep 0.05; done`
 ].join('; ')
 const linkThatStaysConnectingUntilItBreaks = (breakNow: string): string =>
   [
     'echo koloft-answer-starts-here',
-    `while [ ! -f ${JSON.stringify(breakNow)} ]; do /bin/sleep 0.05; done`,
+    `while [ ! -f ${JSON.stringify(breakNow)} ] && ${THIS_TEST_RUNS}; do /bin/sleep 0.05; done`,
     'exit 255'
   ].join('; ')
 

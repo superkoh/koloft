@@ -86,7 +86,14 @@ a hand-over cut by Koloft's own end, but it would also put a message lost days a
 session that has long gone on.
 **Rejected**: writing again what another Claude sent with SendMessage. When the receiver
 stops in the usual way, Claude tells the sender to treat it as unsent (CC§13), so the work
-would be done twice.
+would be done twice. When both stop together, or the receiver is killed, Claude tells
+nobody, so once the receiver is open again Koloft tells the sender, in its own words
+(`(From Koloft:) `), that the message was never read, and the sender decides whether to
+send it again: only the sender knows whether it still matters or has gone out since. It is
+told even when Claude told it already, as nothing Koloft can read says so.
+A sender that is closed is told when it is next opened; Koloft does not open it for this.
+When Koloft cannot say for sure who sent it, or cannot reach who did (the butler, a
+conversation Koloft no longer keeps), it tells the owner and no session.
 **Limit**: Koloft up to v0.86.0 gave words it only passed on `koloft-…` too, so on
 the first opening after an update such words count as Koloft's own. Not trusting those
 ids would flag every real message that waited through the update.

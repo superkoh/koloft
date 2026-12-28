@@ -6,6 +6,9 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { expect, launchApp, pendingAttention } from './app'
 import { seedSettings, type E2EEnv } from './env'
 import { assertFixtureDir } from './fixtureGuard'
+import { runGit } from './gitFixture'
+import { CH } from '../../../src/shared/ipcChannels'
+import { BACKEND_LABEL } from '../../../src/shared/sessionBackend'
 export { processAlive } from './processAlive'
 import type {
   BackendAvailability,
@@ -35,6 +38,7 @@ export function toolFolderOfTheOneTab(env: E2EEnv, backend: BackendId): string {
 
 export interface ClaudeCall {
   pid: number
+  program: string
   argv: string[]
   cwd: string
   effectiveCwd?: string
@@ -264,25 +268,59 @@ case "$head_before" in *[!0]*) ;; *) pwd -P >> "${made}" ;; esac
     fs.existsSync(made) ? fs.readFileSync(made, 'utf8').split('\n').filter(Boolean) : []
 }
 
-export function worktreeBranchLeftWithACommit(repo: string, name: string): string {
+const LEFT_WORK_FILE = 'left-work.txt'
+export type FolderGone = 'removed with git' | 'deleted while git holds it locked'
+
+// CC§3
+export const howTheAgentLeftItsFolder = (backend: BackendId): FolderGone =>
+  backend === 'claude' ? 'deleted while git holds it locked' : 'removed with git'
+
+export function worktreeBranchLeftWithACommit(
+  repo: string,
+  name: string,
+  folder: FolderGone = 'removed with git'
+): string {
   const wt = gitWorktreeAdd(repo, name)
-  execFileSync(
-    'git',
-    [
-      '-c',
-      'user.email=e2e@koloft.test',
-      '-c',
-      'user.name=koloft-e2e',
-      'commit',
-      '--allow-empty',
-      '-q',
-      '-m',
-      'work left on the branch'
-    ],
-    { cwd: wt }
-  )
-  execFileSync('git', ['worktree', 'remove', '--force', wt], { cwd: repo })
-  return execFileSync('git', ['rev-parse', `worktree-${name}`], { cwd: repo, encoding: 'utf8' })
+  fs.writeFileSync(path.join(wt, LEFT_WORK_FILE), 'work left on the branch')
+  gitCommitAll(wt)
+  if (folder === 'removed with git') runGit(repo, 'worktree', 'remove', '--force', wt)
+  else {
+    runGit(repo, 'worktree', 'lock', wt)
+    fs.rmSync(wt, { recursive: true })
+  }
+  return runGit(repo, 'rev-parse', `worktree-${name}`)
+}
+
+export async function typedWorktreeNameReopensItsOldBranch(
+  page: Page,
+  wsName: string,
+  name: string,
+  backend: BackendId
+): Promise<void> {
+  const dlg = await openWorktreeSession(page, wsName)
+  await dlg.getByRole('textbox', { name: 'Worktree', exact: true }).fill(name)
+  await expect(
+    dlg.locator('.field-hint', { hasText: `Create a worktree named ${name}` })
+  ).toBeVisible()
+  await Promise.all([
+    expect(
+      page.locator('.toast .toast-msg', {
+        hasText: `Worktree ${name} is back on its old branch worktree-${name}`
+      })
+    ).toBeVisible({ timeout: 60_000 }),
+    chooseBackend(page, backend === 'claude' ? 'default' : (BACKEND_LABEL[backend] as AgentName))
+  ])
+}
+
+export function expectOldBranchCheckedOutWithItsCommit(
+  repo: string,
+  name: string,
+  work: string
+): void {
+  const tree = path.join(repo, '.claude', 'worktrees', name)
+  expect(runGit(tree, 'branch', '--show-current')).toBe(`worktree-${name}\n`)
+  expect(runGit(tree, 'rev-parse', 'HEAD')).toBe(work)
+  expect(fs.existsSync(path.join(tree, LEFT_WORK_FILE))).toBe(true)
 }
 
 // CC§2
@@ -648,6 +686,18 @@ export function layoutOnDisk(env: E2EEnv): LayoutOnDisk {
   return JSON.parse(fs.readFileSync(path.join(env.userData, 'layout.json'), 'utf8')) as LayoutOnDisk
 }
 
+export interface SavedOnThings {
+  startedFor?: string
+  branch?: { repo: string; name: string }
+}
+
+export function sessionThingsOnDisk(env: E2EEnv): Record<string, SavedOnThings> {
+  const file = path.join(env.userData, 'session-things.json')
+  return fs.existsSync(file)
+    ? (JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, SavedOnThings>)
+    : {}
+}
+
 export function settingsOnDisk(env: E2EEnv): Record<string, unknown> {
   return JSON.parse(fs.readFileSync(path.join(env.userData, 'settings.json'), 'utf8')) as Record<
     string,
@@ -729,6 +779,21 @@ export function wsRows(page: Page, wsName: string): Locator {
 
 export function oneStillRunning(scope: Page | Locator): Locator {
   return scope.locator('.ws-tab-parked.bg-run', { hasText: /^↻ 1$/ })
+}
+
+export function outputOfTheOneBackgroundCommand(home: string): string {
+  const root = path.join(home, '.claude-tmp')
+  const outputs = fs.readdirSync(root).flatMap((sid) => {
+    const tasks = path.join(root, sid, 'tasks')
+    return fs.readdirSync(tasks).map((file) => path.join(tasks, file))
+  })
+  expect(outputs).toHaveLength(1)
+  return outputs[0]
+}
+
+export function pidsStillWritingTheBackgroundCommand(home: string): string {
+  const output = outputOfTheOneBackgroundCommand(home)
+  return spawnSync('lsof', ['-t', output], { encoding: 'utf8' }).stdout.trim()
 }
 
 export function auxIcon(page: Page, which: 'Preview' | 'Workbench' | 'Terminal'): Locator {
@@ -843,7 +908,8 @@ export async function waitStartupTurnOver(
   await expect(titled).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
 }
 
-const FAKE_STARTUP_REPLY = 'Creating NOTES.md.'
+export const FAKE_STARTUP_REPLY = 'Creating NOTES.md.'
+export const REPLY_HANDED_OVER_BUT_IT_ECHOES_A_TAG = 'Could not deliver to Alfred'
 export const A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS = 60_000
 const PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS = 7000
 
@@ -873,6 +939,41 @@ export async function waitRemoteFakeClaudeStartupTurnsEnded(
 }
 
 const SESSION_BOUND_ICON = '.aux-ico[aria-label="Workbench"]'
+
+export async function holdAnimationFramesLikeABusyMachine(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const realRequest = window.requestAnimationFrame.bind(window)
+    const realCancel = window.cancelAnimationFrame.bind(window)
+    const held = new Map<number, FrameRequestCallback>()
+    let nextHeldId = -1
+    window.requestAnimationFrame = (cb: FrameRequestCallback): number => {
+      const id = nextHeldId--
+      held.set(id, cb)
+      return id
+    }
+    window.cancelAnimationFrame = (id: number): void => {
+      if (!held.delete(id)) realCancel(id)
+    }
+    ;(window as unknown as { __releaseHeldFrames: () => void }).__releaseHeldFrames = () => {
+      window.requestAnimationFrame = realRequest
+      window.cancelAnimationFrame = realCancel
+      const now = performance.now()
+      const due = [...held.values()]
+      held.clear()
+      for (const cb of due) {
+        try {
+          cb(now)
+        } catch {}
+      }
+    }
+  })
+}
+
+export async function releaseHeldFrames(page: Page): Promise<void> {
+  await page.evaluate(() =>
+    (window as unknown as { __releaseHeldFrames: () => void }).__releaseHeldFrames()
+  )
+}
 
 export function focusOwner(page: Page): Promise<string> {
   return page.evaluate(() => {
@@ -979,6 +1080,24 @@ export async function writeTo(page: Page, tabId: string, text: string): Promise<
       }),
     { id: tabId, text }
   )
+}
+
+export async function recordInputSentTo(
+  app: ElectronApplication,
+  tabId: string
+): Promise<() => Promise<string>> {
+  type Main = typeof globalThis & { __inputSent: string[] }
+  await app.evaluate(
+    ({ ipcMain }, [channel, id]) => {
+      const main = globalThis as Main
+      main.__inputSent = []
+      ipcMain.on(channel, (_e, tab: string, input: string) => {
+        if (tab === id) main.__inputSent.push(input)
+      })
+    },
+    [CH.terminal.write, tabId] as const
+  )
+  return () => app.evaluate(() => (globalThis as Main).__inputSent.join(''))
 }
 
 export function rowTitled(page: Page, title: string): Locator {

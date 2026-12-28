@@ -45,6 +45,14 @@ export function agyTranscript(geminiDir: string, conversationId: string): string
   return path.join(agyBrain(geminiDir), conversationId, AGY_LOGS_FOLDER, 'logs', 'transcript.jsonl')
 }
 
+// AGY§16
+export function hasUnreadUserMessage(geminiDir: string, conversationId: string): boolean {
+  const dir = path.join(agyBrain(geminiDir), conversationId, AGY_LOGS_FOLDER, 'messages')
+  const senderOf = (id: string): unknown =>
+    record(JSON.parse(fs.readFileSync(path.join(dir, `${id}.json`), 'utf8'))).sender
+  return fs.readdirSync(path.join(dir, 'undelivered')).some((id) => senderOf(id) === 'user')
+}
+
 export const conversationDb = (geminiDir: string, id: string): string =>
   path.join(geminiDir, AGY_APP_DIR, 'conversations', `${id}.db`)
 
@@ -510,7 +518,9 @@ function addToTurns(turns: Turn[], step: TranscriptStep, tails?: ReplyTails): vo
     step.type === 'PLANNER_RESPONSE' && Array.isArray(step.toolCalls) && step.toolCalls.length > 0
   if (hasToolCalls || step.type === 'GENERIC') {
     const open = turns[turns.length - 1]
-    if (open) tails?.toolUsed(open)
+    if (!open) return
+    open.usedATool = true
+    tails?.toolUsed(open)
   }
 }
 
@@ -623,7 +633,7 @@ function addTokens(to: TokenTotals, more: TokenTotals): TokenTotals {
   return to
 }
 
-const TIMESTAMP_LINE = /^(?:Created|Completed) At: /
+const LINE_ABOVE_THE_ANSWERS = /^(?:Created At|Completed At|Duration): /
 const CANCELLED_QUESTION_ERROR = 'user cancelled ask_question'
 
 // AGY§14
@@ -632,7 +642,7 @@ function questionWasSkipped(step: TranscriptStep): boolean {
   if (step.status !== 'DONE') return false
   const lines = step.content.split('\n')
   let i = 0
-  while (i < lines.length && TIMESTAMP_LINE.test(lines[i])) i++
+  while (i < lines.length && LINE_ABOVE_THE_ANSWERS.test(lines[i])) i++
   const answers = lines.slice(i)
   return answers.length > 0 && answers.every((line, n) => line === `A${n + 1}: ${SKIPPED}`)
 }

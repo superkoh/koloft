@@ -32,8 +32,12 @@ import {
 } from './helpers/env'
 import { startEchoServer } from './helpers/fixtureServer'
 import { ownerWrites } from './helpers/instructions'
-import { startAgyInWsAAndEndItsFirstTurn } from './helpers/localAgents'
 import {
+  LOCAL_AGENTS_RUNNING_A_SHELL_LINE,
+  startAgyInWsAAndEndItsFirstTurn
+} from './helpers/localAgents'
+import {
+  agentShell,
   closeActiveTab,
   gitInit,
   gitWorktreeAdd,
@@ -58,7 +62,8 @@ import {
   waitStartupTurnOver
 } from './helpers/p1'
 import { launchWithRemote } from './helpers/remote'
-import { koloftInSession, startRemoteTab } from './helpers/remoteTab'
+import { aYesForNoOpenAskIsRefused, howToAnswer } from './helpers/answerByCode'
+import { koloftInSession, koloftRunIn, startRemoteTab } from './helpers/remoteTab'
 import {
   STANDING_SUFFIX,
   THE_STANDING_INSTRUCTIONS_CHANGED
@@ -73,6 +78,7 @@ const SEVERAL_TIMES_THAT_REST_MS = 12_000
 const A_SECOND_COPY_WOULD_HAVE_STARTED_MS = 12_000
 const TWO_MINUTES_OF_STEPS_MS = 400_000
 const LAYOUT_SAVE_DEBOUNCE_SETTLE_MS = 3000
+const A_CLI_STEP_FINISHES_WITHIN_MS = 60_000
 const KEY_OF_THE_TERMINAL_HOSTS = 'koloft-dev-terminal-hosts'
 
 const row = (page: Page, tabId: string): Locator =>
@@ -385,6 +391,47 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
     }
   })
 
+  // ADR-0062 CC§14
+  test('a yes with the code a session was given before Koloft crashed runs nothing in the Claude Code session that ran on and still asks; the refusal shows what waits and a new command, and that one runs it', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    let { app, page, pid } = await opens(env)
+    try {
+      const asks = await claudeTitled(page, env, 'ws-a', 'Asks')
+      const tells = await claudeTitled(page, env, 'ws-b', 'Tells')
+      const namesTheAsk = async (): Promise<void> => {
+        await expect(row(page, asks.tab).locator('.ws-tab-act')).toHaveText(
+          'Wants to run: make build',
+          { timeout: RESUMED_WITHIN_MS }
+        )
+        await shows(page, asks.tab, 'st-approval')
+      }
+      const ran = async (): Promise<boolean> =>
+        (await terminalText(page, asks.tab)).includes('Ran: make build')
+      await type(page, asks.tab, '/bash make build\r')
+      await namesTheAsk()
+      const givenBefore = await howToAnswer(page, tells.tab, asks.sessionId)
+
+      await page.waitForTimeout(LAYOUT_SAVE_DEBOUNCE_SETTLE_MS)
+      process.kill(pid, 'SIGKILL')
+      await ends(pid)
+      expect([asks.pid, tells.pid].map(processAlive)).toEqual([true, true])
+      ;({ app, page, pid } = await opens(env))
+      await namesTheAsk()
+
+      const givenNow = await aYesForNoOpenAskIsRefused(page, tells.tab, givenBefore, 'make build')
+      await namesTheAsk()
+      expect(await ran()).toBe(false)
+      expect((await koloftRunIn(page, tells.tab, `${givenNow} yes`)).exit).toBe('0')
+      await expect.poll(ran, { timeout: WORK_SHOWS_ITSELF_WITHIN_MS }).toBe(true)
+      await shows(page, asks.tab, 'st-waiting')
+      expect([asks.pid, tells.pid].map(processAlive)).toEqual([true, true])
+    } finally {
+      await app.close().catch(() => {})
+    }
+  })
+
   // ADR-0062 ADR-0063
   test('sessions that ran on through a crash of Koloft, Claude Code in a worktree that was already there, Codex, and an Antigravity a scheduled task started and so told to end its turns quietly, are told nothing at their next turn when nothing changed; instructions the owner saves while they are open reach each of them, still the same process, at its next turn after the next crash, once', async ({
     env
@@ -518,6 +565,77 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
       await app.close().catch(() => {})
     }
   })
+
+  // ADR-0062 PLATFORM§17
+  for (const agent of LOCAL_AGENTS_RUNNING_A_SHELL_LINE)
+    test(`${agent.id}: when Koloft crashes, a playwright-cli command of a session that runs on says the Workbench browser could not be reached; once Koloft is back, with another session on screen, the agent’s first command works by itself on its page, and says which page that is; the address of that browser the session was started with, the first one in a terminal host that had only just started, is still the one that leads there`, async ({
+      env
+    }) => {
+      test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
+      agent.install(env)
+      codexScreenReconnectsAsTheRealOne(env)
+      const site = await startEchoServer()
+      const typed = agent.typed ?? ((command: string) => `/sh ${command}`)
+      const titleSaidInto = (file: string): string =>
+        `playwright-cli eval document.title > '${file}.part' 2>&1; mv '${file}.part' '${file}'`
+      const saidIn = async (file: string): Promise<string> => {
+        await expect
+          .poll(() => fs.existsSync(file), { timeout: A_CLI_STEP_FINISHES_WITHIN_MS })
+          .toBe(true)
+        return fs.readFileSync(file, 'utf8')
+      }
+      let { app, page, pid } = await opens(env)
+      try {
+        await expect.poll(() => terminalHost(env)).not.toBeNaN()
+        const firstHost = terminalHost(env)
+        process.kill(firstHost, 'SIGKILL')
+        await expect.poll(() => processAlive(firstHost)).toBe(false)
+        const tab = await agent.start(page, env)
+        const run = agentShell(page, tab, A_CLI_STEP_FINISHES_WITHIN_MS, agent.typed)
+        const startedWith = path.join(env.home, 'address-it-was-started-with')
+        await run(`printenv KOLOFT_BROWSER_CDP > '${startedWith}'`)
+        const url = site.page('/kept', '<title>the agent’s page</title>')
+        await run(`playwright-cli open ${url}`)
+        const koloftIsGone = path.join(env.home, 'koloft-is-gone')
+        const whileAway = path.join(env.home, 'said-while-koloft-was-away')
+        await type(
+          page,
+          tab,
+          `${typed(`until [ -f '${koloftIsGone}' ]; do sleep 0.2; done; ${titleSaidInto(whileAway)}`)}\r`
+        )
+        const { tab: onScreen } = await claudeTitled(page, env, 'ws-b', 'On screen')
+        await page.waitForTimeout(LAYOUT_SAVE_DEBOUNCE_SETTLE_MS)
+
+        process.kill(pid, 'SIGKILL')
+        await ends(pid)
+        fs.writeFileSync(koloftIsGone, '')
+        expect(await saidIn(whileAway)).toContain('the Workbench browser could not be reached')
+
+        ;({ app, page, pid } = await opens(env))
+        await expect
+          .poll(async () => (await openNow(page)).tabs.map((t) => t.id), {
+            timeout: RESUMED_WITHIN_MS
+          })
+          .toEqual(expect.arrayContaining([tab, onScreen]))
+        if (agent.id === 'codex')
+          await expect
+            .poll(() => codexScreenReconnects(env), { timeout: RESUMED_WITHIN_MS })
+            .toBe(1)
+        await expect.poll(() => activeTab(page), { timeout: RESUMED_WITHIN_MS }).toBe(onScreen)
+        const onceBack = path.join(env.home, 'said-once-koloft-was-back')
+        await type(page, tab, `${typed(titleSaidInto(onceBack))}\r`)
+        const said = await saidIn(onceBack)
+        expect(said).toContain('"the agent’s page"')
+        expect(said).toContain('is open again')
+        expect(said).toContain(url)
+        expect(fs.readFileSync(startedWith, 'utf8').trim()).toBe(
+          fs.readFileSync(path.join(env.userData, 'cdp', tab), 'utf8')
+        )
+      } finally {
+        await app.close().catch(() => {})
+        await site.close()
+      }
+    })
 
   test('“Stop all & quit” leaves nothing Koloft started on this Mac; the next launch resumes the session but opens no terminal again; and with nothing in hand Koloft quits with no question and stops everything too', async ({
     env

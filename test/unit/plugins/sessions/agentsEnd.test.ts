@@ -57,6 +57,8 @@ const ITS_OWN_ANSWERS: Parameters<typeof storedBackend>[2] = {
   accountUsable: () => true,
   queueDrained: () => true,
   trustsFolder: () => true,
+  projectSettingsIn: async () => null,
+  toldBesidesTheWorkspace: () => [],
   turns: async () => [],
   peerNames: () => async () => null,
   runningElsewhere: () => false,

@@ -1,18 +1,27 @@
 import { randomUUID } from 'crypto'
 import type { OwnerWaits } from '@core/ownerWaits'
 import { errorText } from '@core/errorText'
-import { INSTRUCTIONS_CHANGED_MEANWHILE, type InstructionAskView } from '../shared/instructionAsks'
+import {
+  asksAboutProjectSettings,
+  INSTRUCTIONS_CHANGED_MEANWHILE,
+  type InstructionAsk,
+  type InstructionAskView,
+  type InstructionsChange
+} from '../shared/instructionAsks'
+import type { ProjectSettingsAsk } from '../shared/projectSettingsAsk'
+
+export type { InstructionAsk } from '../shared/instructionAsks'
 
 export type OwnersAnswer = 'agreed' | 'declined' | 'timeout' | 'closed' | 'changed-meanwhile'
-
-export type InstructionAsk = Omit<InstructionAskView, 'id'>
 
 type AnsweredAt = 'computer' | 'phone'
 
 export type InstructionAskEnd =
   | { how: 'changed' | 'not-changed' | 'changed-meanwhile'; at: AnsweredAt }
   | { how: 'write-failed'; at: AnsweredAt; error: unknown }
-  | { how: 'timeout' | 'tab-closed' | 'stopped-waiting' }
+  | { how: EndedByItself }
+
+type EndedByItself = 'timeout' | 'tab-closed' | 'stopped-waiting' | 'answered-elsewhere'
 
 export interface InstructionAskListener {
   asked(id: string, ask: InstructionAsk): void
@@ -30,7 +39,7 @@ const THE_CALLER_IS_ASKED_WHETHER_IT_STILL_WAITS_EVERY_MS = 2000
 type Given =
   | { how: 'agreed'; at: AnsweredAt }
   | { how: 'not-changed'; at: AnsweredAt }
-  | { how: 'timeout' | 'tab-closed' | 'stopped-waiting' }
+  | { how: EndedByItself }
 
 interface Pending {
   ask: InstructionAsk
@@ -46,7 +55,8 @@ const ANSWER_TO_THE_AGENT: Record<
   'changed-meanwhile': 'changed-meanwhile',
   timeout: 'timeout',
   'tab-closed': 'closed',
-  'stopped-waiting': 'closed'
+  'stopped-waiting': 'closed',
+  'answered-elsewhere': 'closed'
 }
 
 export class InstructionAsks {
@@ -60,18 +70,14 @@ export class InstructionAsks {
   }
 
   async ask(
-    ask: InstructionAsk,
+    ask: InstructionsChange,
     waitMs: number,
     write: () => Promise<boolean>,
     stillWaiting: () => boolean = () => true
   ): Promise<OwnersAnswer> {
-    const id = randomUUID()
     let settle!: (given: Given) => void
     const answer = new Promise<Given>((resolve) => (settle = resolve))
-    this.pending.set(id, { ask, settle })
-    this.d.show(this.views())
-    this.d.owner.waitsOnTheOwner(ask.tabId)
-    for (const l of this.listeners) l.asked(id, ask)
+    const id = this.open(ask, settle)
     const timer = setTimeout(() => this.end(id, { how: 'timeout' }), waitMs)
     const watchTheCaller = (): void => {
       if (!stillWaiting()) this.end(id, { how: 'stopped-waiting' })
@@ -86,6 +92,29 @@ export class InstructionAsks {
     this.tell(id, end)
     if (end.how === 'write-failed') throw end.error
     return ANSWER_TO_THE_AGENT[end.how]
+  }
+
+  // ADR-0069
+  askAboutAProject(ask: ProjectSettingsAsk, answered: (agreed: boolean) => void): void {
+    const id = this.open(ask, (given) => {
+      if (given.how === 'not-changed') return answered(false)
+      if (given.how !== 'agreed') return
+      answered(true)
+      this.tell(id, { how: 'changed', at: given.at })
+    })
+  }
+
+  endAnsweredElsewhere(id: string): void {
+    this.end(id, { how: 'answered-elsewhere' })
+  }
+
+  private open(ask: InstructionAsk, settle: Pending['settle']): string {
+    const id = randomUUID()
+    this.pending.set(id, { ask, settle })
+    this.d.show(this.views())
+    this.d.owner.waitsOnTheOwner(ask.tabId)
+    for (const l of this.listeners) l.asked(id, ask)
+    return id
   }
 
   pendingAsk(id: string): InstructionAsk | undefined {

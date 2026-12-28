@@ -272,6 +272,7 @@ the relay; 33 runs.
   workspace-write`, 3 runs) drew the first request on the wire first ("$ touch a.txt"),
   and its `y` answered that id; after it, the dialog showed the other command at once.
   Its own OSC 7501 went `blocked` once and stayed there until both were answered.
+  With more than two asks, or a model that takes a second, the order is another one: section 49.
 
 Not probed yet: `…/requestApproval` for other item kinds. `item/tool/requestUserInput`
 and `mcpServer/elicitation/request` were seen on the wire later (section 20).
@@ -676,13 +677,16 @@ archived afterwards.
 
 Each dated section names the binary it ran: 0.153.4, 0.159.3, 0.161.0, 0.162.x, 0.163.0,
 0.164.0, 0.165.0, 0.166.0, 0.167.0, 0.167.1, 0.167.2, 0.168.0, 0.169.0, 0.170.0, 0.171.0, 0.172.0, 0.173.0, 0.174.0, 0.175.0, 0.177.1, 0.177.3, 0.177.4, 0.178.0, 0.179.0 or 0.180.0. Koloft
-keeps the newest minor line rechecked here (`TESTED_CODEX_LINE` in
-`src/agents/codex/shared/codexMinimum.ts`) apart from its minimum (`MIN_CODEX_VERSION`),
-treats every version up to that line as verified (`verified` in
-`src/main/cliRuntime.ts`, pinned by `test/unit/codexRuntime.test.ts`) and warns on
-anything newer. A recheck on a newer Codex moves the tested line, not the minimum,
-unless it finds the new build breaking a Koloft tab: then the line stays until Koloft
-handles it (0.171.0, below, until its file pane was turned off). The
+keeps the newest version rechecked here (`TESTED_CODEX_VERSION` in
+`src/agents/codex/shared/codexMinimum.ts`, a full version; the dated entries below call its
+first two numbers `TESTED_CODEX_LINE`) apart from its minimum (`MIN_CODEX_VERSION`), and
+downloads exactly that version for its own tabs (§22, ADR-0066), so it must be a version
+that was run here. It treats every version up to that minor line as verified (`verified` in
+`src/main/cliRuntime.ts`) and warns on anything newer. A recheck on a newer Codex moves the
+tested version, not the minimum, unless it finds the new build breaking a Koloft tab: then
+the tested version stays until Koloft handles it (0.171.0, below, until its file pane was
+turned off). Between Koloft releases a signed list moves it (ADR-0067): each version that
+passes its check is listed, a patch release too. The
 owner raised the
 minimum from 0.153.4 to 0.161.0 on 2026-10-08 without redoing the live checks on 0.161;
 since then, on 0.162.0–0.162.1 (2026-10-09 to 2026-10-11, each entry dated where it
@@ -2159,7 +2163,24 @@ no key.
   `thread/start` in the log within 25 s. A second Esc there goes back to the composer;
   a message typed and sent with Enter then sits under "Queued follow-up inputs" and is
   never sent (no `thread/start`, no `turn/start` in the next 14 s), and the question
-  does not come back.
+  does not come back. **0.180.0 (2026-12-26, the darwin-arm64 npm package, the same pty and
+  flags, one run per cell unless said)**: the composer at 0.04–0.05 s, the question at
+  0.07 s; Esc at 5 s, Esc again, then a typed message and Enter: no `config/batchWrite`,
+  no `thread/start`, no `turn/start` in the 20 s after (2 runs of 2), and the message shows
+  nowhere. With only the repository's table a linked worktree inside it asked too; with a
+  table for each it did not. A table that says `trust_level = "untrusted"` stops the
+  question as well, and `thread/start` goes out.
+- **Whose answer counts for a folder** (0.180.0, 2026-12-26, the TUI over `--remote`, one run
+  each): a worktree's own table is enough for no question and a `thread/start`, wherever the
+  worktree lives, and so is a repository subfolder's own. `untrusted` on a repository raises no
+  question in its subfolders and worktrees either. `trusted` on a plain folder does nothing for
+  a repository cloned below it: Codex asks there, and its `.codex` stays off.
+- **`config/read` lists every folder with an answer, however its table is spelled**
+  (0.180.0, 2026-12-26, `app-server --listen stdio://`, one run per spelling):
+  `config.projects["<path>"].trust_level` for `[projects."<path>"]`, `[projects.'<path>']` and
+  `"<path>" = { … }` under `[projects]`; `null` for a table with no `trust_level`, and no
+  `projects` when there is none. Two tables for one folder, one in each kind of quotes, make
+  it fail: "failed to read configuration layers: …: duplicate key".
 
 These runs started the TUI without `--remote`. Section 9 saw the same question under
 `--remote`; section 14 then checked that a `config.toml` table also stops it there.
@@ -2266,10 +2287,8 @@ turns, each turn's settings read from the rollout's `turn_context` (its keys as 
   shape, one run per build); the other two shapes behaved as the bullets above say. The
   cause, and the first build that does it, were not probed. A session tab resumes with
   the permission saved for it (below), so its `-c` names what the thread already has;
-  the butler resumes with the owner's current skip-permissions setting instead, so a
-  butler thread of this shape resumed after that setting turned on would come back
-  `on-request` / `danger-full-access` (**inferred, not checked**: that thread was not
-  built).
+  the butler follows the owner's current skip-permissions setting instead, so it starts
+  a new thread once that setting differs from the permission saved for its thread.
 - Explicit params on the request win: `thread/resume {threadId, approvalPolicy:
   "on-request", sandbox: "workspace-write"}` on the `never` / danger thread ran
   `on-request` / `workspace-write`, and the next bare resume restored *that* — a value
@@ -2640,6 +2659,87 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
     reviewer of a connector's tools above the thread's; a role in `.codex/agents` cannot change
     the parent's reviewer, approval policy or sandbox; `model_providers`, `notify`, `profile`
     and `otel` in a project's file are ignored.
+- **A conversation that holds a model as its approver goes back to the person with
+  `thread/settings/update`, also while a turn runs; `thread/resume` does not do it then.**
+  2026-12-23, 0.161.0 and 0.180.0, the native binary of each darwin-arm64 npm package on this
+  Mac, a throwaway home, the stand-in model that asks to run a `touch` outside the sandbox,
+  one run per cell, the same on both builds unless said:
+  - `approvalsReviewer: "user"` in `thread/resume` was taken for a thread that was not loaded,
+    or loaded and at rest with no connection on it. With a turn running, or a connection
+    already on the thread, the answer still said `auto_review`, and so did the next bare
+    resume.
+  - `thread/settings/update {threadId, approvalsReviewer: "user"}` after a bare resume was
+    taken in both cases. A turn already running kept its reviewer to its end: a command it
+    asked for later was still approved by the model. The next turn asked the person.
+  - Both ways the change is in the rollout at once (`thread_settings_applied`), with no turn
+    needed, and the next bare resume kept it.
+  - The real TUI, resumed over a relay that sent that update before passing on the resume's
+    answer: `/permissions` marked "Ask for approval (current)", the next command was asked
+    about. 0.161.0 names the thread's reviewer in its `turn/start`, and named `user`; 0.180.0
+    names none. Picking "Approve for me" sent `thread/settings/update` with `auto_review`; the
+    next bare resume had it with no turn between, the command ran unasked, `/fork` kept it,
+    and `/new` started as `user` from the app-server's `-c`.
+  - `thread/fork` naming no reviewer copies the thread's.
+  - The same TUI run on 0.161.0, 0.173.0 and 0.180.0 in a trusted project whose file says
+    `auto_review`: the update held there too, and the next command was asked about. After the
+    next resume `/new` named that project's `auto_review` on 0.161.0 and 0.173.0, and nothing
+    on 0.180.0.
+  - One version reads what another wrote (2026-12-24, 0.161.0, 0.180.0 and
+    0.181.0-alpha.18, each pair both ways, one run per cell, the app-server alone, its `-c`
+    saying `user`): a thread made as `auto_review` resumed as `auto_review`; one that
+    `thread/settings/update` had changed resumed with the new reviewer, `user` or
+    `auto_review`, with or without a turn after the change.
+- **`-c projects={"<folder>"={trust_level="untrusted"}}` holds a project's `.codex` back for one
+  start.** 2026-12-24, all 28 released versions from 0.161.0 to 0.180.0, the native binary of
+  each darwin-arm64 npm package on this Mac, `app-server`, throwaway homes, a stand-in model;
+  one run per cell, the same on all 28 unless said:
+  - Against a home that says `trusted`: the project's rules files, MCP servers, writable
+    folders, `approval_policy`, `sandbox_mode`, model and `AGENTS.md` were all off; its skills
+    stayed. No file of the home was written. The next start without the value had them all.
+  - The folder must be named by its real path, and each folder above it too: one trusted folder
+    above brings the ones below back. The dotted key (`-c projects."<folder>".trust_level=`)
+    does the same on the command line. In the `config` of one `thread/start`, `thread/resume` or
+    `thread/fork` only the nested object does; the dotted key there changes nothing.
+  - A home folder that is trusted, also one that is a git repository itself, brings a held project
+    below it back on neither 0.161.0 nor 0.180.0 (same day, one run each). Nor does a trusted
+    main repository bring back a held git worktree that lives elsewhere.
+  - A held project shows in `config/read` with its settings and a `disabledReason`. One the
+    person marked untrusted in their own file says "is marked as untrusted"; one never answered
+    for says something else.
+  - In a folder held this way, a thread that names no limits gets `untrusted` as its approval
+    policy, as any folder set to untrusted does: every command that is not known to be safe asks.
+  - `mcp_servers` in a request come merged with the project's. A `-c mcp_servers.<name>.<key>`
+    for a server only the project starts fails a held `thread/start` (no `command`); naming that
+    server with a `command` and `enabled = false` in the request lets it start.
+  - The TUI over `--remote` asks no trust question in a folder held this way that nobody answered
+    for, sends `thread/start` and leaves `config.toml` without a table; the same start without
+    the value asks (0.180.0, 2026-12-26, the value on both the app-server and the TUI, one run each).
+  - A held `thread/resume` keeps the model and the `AGENTS.md` text already in the conversation,
+    and its writable folders, unless the request names `runtimeWorkspaceRoots`. It keeps
+    `never` and `danger-full-access`, too: `thread/settings/update` takes them back. 0.161.0,
+    0.162.0 and 0.162.1 answer such a resume with `workspaceWrite` in place of
+    `dangerFullAccess`.
+  - A `config.toml` of the project that cannot be parsed fails `config/read` and an ordinary
+    `thread/start`; a held one starts.
+  - The app-server's `fs/readDirectory` and `fs/readFile` read the project's rules files on every
+    version, with "os error 2" in the message for a folder that is not there.
+- **What the real screen names when it opens a conversation in such a tab.** The same day, a real
+  Koloft tab, throwaway home, the same stand-in. 0.180.0 names the approval policy and sandbox in
+  its first `thread/start` only when they are given on its command line, nothing on `/new`, and
+  the model and `runtimeWorkspaceRoots` in `thread/fork`. 0.161.0 names model, approval policy
+  and sandbox each time, as its own config says: after a pull its `/new` named the project's
+  model, `never` and `danger-full-access`. 0.180.0 opens a second conversation of its own for
+  the title (`:read-only`, `never`).
+- **The same over SSH.** The same day, the Docker lab, a 0.180.0 screen on this Mac and an
+  app-server 0.161.0, 0.178.0 or 0.180.0 on the Linux machine: the value held on each, before
+  and after a yes and a no, with `/new`, `/fork` and a restart.
+
+- **A role file cannot bring a program.** 2026-12-24, 0.161.0 and 0.180.0 with
+  `features.multi_agent_v2=true`, the stand-in model calling `spawn_agent`: a trusted project's
+  `.codex/agents/helper.toml` with an `mcp_servers` entry, `approval_policy = "never"` and
+  `sandbox_mode = "danger-full-access"` gave the child its instructions, and the MCP program never
+  started. The source of both (`core/src/agent/role.rs`) takes only the instructions, the model and
+  its settings from the file, and features and skills it turns off.
 
 ## 12. Files a turn touched, and a command that opens a file
 
@@ -4317,6 +4417,71 @@ tab's server, started with Koloft's `-c developer_instructions=`, gets the owner
 only when Koloft reads it first from a server without that flag (the side app-server)
 and puts it in front.
 
+**Koloft's home on a machine can share its sessions with `~/.codex` after both have been
+used, also while a turn runs.** Measured 2026-12-27, codex-cli 0.180.0
+(`@openai/codex@0.180.0-linux-arm64`), the lab's sshd image (Docker, arm64, no network) as
+a normal user, a stand-in Responses server, `codex app-server --stdio` on two homes, K
+(`~/.koloft/codex-home`) and D (`~/.codex`), each with its own threads and databases. Each
+file of K's `sessions/` and `archived_sessions/` was hard-linked into D's, then K's folders
+were replaced by symbolic links to D's. One run each, unless counted.
+
+- **K's `state_5.sqlite`, built before, takes the linked folder.** The server that was
+  already running and a fresh one both listed the threads of both homes, active and
+  archived, with a `path` under K. Both resumed K's own thread (all its turns) and D's, and
+  each took a new turn; a fresh server on D did the same with K's. With 600 rollouts in D,
+  the oldest 300 days old by name, content and mtime, K listed all 602 at its first start
+  (0.8 s, then 0.2 s) and resumed the oldest.
+- **A server keeps the rollout of each loaded thread open**, so a hard link, which is the
+  same file under a second name, loses nothing: with the folders swapped 1.5 s into a turn's
+  6 s command, that turn, the next turn of it and of an idle thread, and a rename all
+  landed in the file D shows, every line valid JSON. A new thread on that server was made
+  in the shared folder. A copy in place of a hard link would have missed those lines
+  (inferred, not checked).
+- **`thread/read` on K gives 0 turns for a thread of D until K resumed it once**, as in
+  section 15, and after that not the turns D takes later.
+- **A throwaway home reads any thread without holding it.** A server on a new empty folder
+  with links to K's `sessions/`, `archived_sessions/` and `config.toml`, and no lock folder of
+  K's, answered `thread/resume` and then `thread/read` with every turn, 130–250 ms from its
+  start, while a plain server held the thread, and again with the turn that one took next. The
+  bytes of every rollout and the lock folder stayed as they were. With the thread's folder
+  and its real path marked untrusted in `config.projects`, the project's own MCP server did not
+  start; with only one of the two marked it did not either, with none it did (a trusted
+  repository reached through a link).
+- **A `cwd` in that `thread/resume` writes to the rollout**: a `thread_settings_applied` line
+  with the new folder, also while another server holds the thread.
+- An archived thread is refused there ("is archived. Run `codex unarchive …`").
+- **A fork shows only its own turns in a second home until that home has resumed the thread
+  it came from**: a fork with 2 inherited turns and 2 of its own read 2 on the throwaway home
+  after its own resume, 4 once the server had resumed the source too (`forkedFromId` in
+  `thread/read`), in either order.
+- **A `thread/resume` starts the owner's own MCP servers, and
+  `config: {mcp_servers: {<name>: {enabled: false}}}` in the request stops that**; `config/read`
+  gives the names.
+- **`thread/resume` on the throwaway home gives the model and thinking level the thread really
+  runs on; `thread/read` on K gives those K last saw** (section 14): after a plain `codex` took a
+  turn on another model, `gpt-6.2-astra` / `medium` against `gpt-6.1-sol` / `high`, and a bare
+  resume on K ran the old one. For a change with no turn after it (`thread/settings/update`) both
+  gave the new one. For a thread K never ran, `thread/read` gave no model and the bare resume ran
+  the right one.
+- **The search index of K lags the same way**: `thread/search` on K found a word a plain `codex`
+  said later, `thread/searchOccurrences` did not, and `updatedAt` there stayed at the last turn K
+  knew, while the file was newer.
+- **With `thread-writer-locks/` a link too, Codex refuses to open one thread from both
+  homes.** Without it both answered `thread/resume`. With it the second got `-32600`
+  "already has an active writer", whichever home came first, for `thread/archive` and
+  `thread/delete` too, and could open it once the first server had ended. `thread/read` and
+  `thread/list` still answered. The lock held by a server that ran while the folder was
+  hard-linked and swapped still counted. The same with 0.180.0 on one home and 0.161.0 on
+  the other, both ways round.
+- **What the person sees then**, in the real TUI, plain and with `--remote`: "This
+  conversation is open in another app", "Close it there and press R to continue here.", and
+  the keys `r retry`, `f fork`, `^c/q exit`.
+- A file named `rollout-….jsonl.123.older` beside a rollout is not listed, nor is a rollout in a
+  folder `sessions/.koloft-join.1/2026/12/27/`.
+
+Not tried: folders shared over a network file system; `~/.codex` on another disk, where a
+hard link is impossible, was tried with the script and a stand-in `codex` only.
+
 Not tried: `codex login --device-auth` on the machine; a real refresh token on the machine.
 
 ## 17. Handing a session context and a command, and queuing a message into it
@@ -4685,6 +4850,43 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   - Through Koloft, 0.179.0 and 0.180.0 real TUIs: a tab cut at an approval by v0.85.0
     and opened by v0.86.0's code took none of three messages; with `thread/queue/start`
     sent after the resume and after each `thread/queue/add` it took each once, in order.
+- **`thread/queue/start` sent right after `turn/completed` `interrupted` runs what waited;
+  the owner's `codex queue` messages go with it, their Tab queue does not.** 2026-12-25, the
+  real TUI of 0.180.0 and 0.161.0 in a pty behind a relay to one `app-server --stdio`, a
+  throwaway `HOME` and `CODEX_HOME` with a made-up key, a stand-in model; one run per cell,
+  the same on both builds where both ran:
+  - Esc while the model is awaited (both), a command runs (0.180.0), an approval (both) or a
+    question (0.180.0) is open: the TUI sends `turn/interrupt` (once, with an approval open,
+    0.180.0 answered it `{"decision":"cancel"}` instead), and `turn/completed` `interrupted`
+    comes 2-60 ms later. `thread/queue/start` sent then was answered
+    `inProgress` within 3 ms, and the two or three waiting messages ran once each, in
+    order. With nothing waiting it was refused "queue is empty" and the TUI drew nothing
+    of it.
+  - An Esc in the turn of one waiting message holds the rest again; another
+    `thread/queue/start` starts the next one. Ctrl+C mid-turn is the same `turn/interrupt`,
+    so with one message waiting, the second Ctrl+C stops that message's turn and only the
+    third quits.
+  - `codex queue --thread <id> --message ...` from another terminal lands in the same queue
+    under a UUID as `clientUserMessageId`. It ran too, first when it was added first. With
+    `queuedSubmissionId` naming the later message, that one ran first and the `codex queue`
+    one followed by itself (0.180.0), so naming one does not hold the others back.
+  - Text queued in the TUI with Tab is not in `thread/queue/list`: the Esc puts it back into
+    the composer, unsent. A draft typed but not sent stays there too (0.180.0).
+  - Text sent with Enter mid-turn goes out as `turn/steer` with a `clientUserMessageId`, and
+    is read once a `userMessage` item carries that id as `clientId`. While a command runs it
+    waits ("press esc to interrupt and send immediately"): the Esc then makes the TUI send
+    `turn/interrupt` and, 1-61 ms after `turn/completed`, its own `turn/start` with every
+    unread text joined by line feeds, under a new id. Left alone, that turn ran first and the
+    waiting queue followed by itself (both). With a `thread/queue/start` sent at once, 0.180.0
+    began the queue's message first and took the owner's text into that same turn; on 0.161.0
+    the TUI was first. Ctrl+C puts the unread text back into the composer, sends no
+    `turn/start`, and the queue stays held (both).
+  - `thread/queue/add` and `thread/queue/start` sent right after the TUI's `turn/interrupt`
+    or `cancel`, before `turn/completed`: the start is answered `inProgress` once the turn
+    has ended, and the message ran at once and once, alone or behind one already waiting
+    (both).
+  - No `turn/interrupt` and no `turn/completed`: `/quit` mid-turn (both), Ctrl+D or `/new`
+    mid-turn, and the app-server stopped by closing stdin and SIGTERM (0.180.0).
 - **The TUI opens a second, ephemeral thread** (`thread/start` with id
   `temporary-structured-…`) to write a title. `thread/queue/add` on it is refused:
   "ephemeral thread does not support queued submissions".
@@ -5107,7 +5309,8 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   screen and drew the answer. But a line typed into the TUI 3 s after `turn/completed`
   (text, then CR 0.5 s later) never reached the app-server and was not drawn, over 35 s
   of waiting, in both runs. The same line after a digit answer started a turn at once.
-  Not tried: Esc or other keys after such an answer. So Koloft answers by the digit.
+  Not tried: Esc or other keys after such an answer. It did not show on 0.161.0 and 0.180.0
+  (section 49).
 - **`mcpServer/elicitation/request`** came from a stdio MCP server listed in
   `config.toml` whose tool, when called, sent MCP `elicitation/create` with
   `{message: "Which colour do you prefer?", requestedSchema: {type: "object",
@@ -5308,6 +5511,13 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   `Question 1/1`). That an answer typed by Koloft never lands in that hidden window is
   **inferred, not checked**: Koloft types a digit only when the owner pressed no key since
   the question came, and an answer from Discord or the butler comes later than 0.9 s.
+- **An unsent draft holds back neither an approval nor a question.** 2026-12-24, codex-cli
+  0.180.0 (the npm `darwin-arm64` build), Koloft's launch shape in a python pty with `pyte`, a
+  throwaway `HOME` and `CODEX_HOME`, the stand-in Responses server answering after 5.5 s.
+  `my draft` was typed 3.8 s before the box and the key sent 2 s after it, 2 runs per case: `y`
+  ran the command, Esc cancelled it, `2` answered a question `["Green"]`. No key landed in the
+  draft, which stayed in the composer and was not sent. A letter typed at the open box was
+  dropped, with or without a draft.
 - **An MCP server's form does not count down: left alone for 150 s, it stayed until a key
   answered it.**
   2026-12-08, codex-cli 0.169.0 and 0.174.0 (the npm `darwin-arm64` build): five runs, one
@@ -5536,15 +5746,33 @@ folder trusted. Text was typed in one write and CR in a second write 0.3–0.6 s
   the turn.
 - **On a remote tab the TUI can still count its task as running more than a second after
   Koloft has seen `turn/completed`** (2026-12-11, Codex CLI 0.169.0 on the Docker lab
-  machine behind the jump host, a stand-in Responses server, the TUI in tmux there with
-  `--remote` through Koloft on the Mac; E-SSH-58 run 11 times with a wait for Koloft's
+  machine behind the jump host, a stand-in Responses server, the TUI on the Mac with
+  `--remote` through Koloft; E-SSH-58 run 11 times with a wait for Koloft's
   turn to read over). Twice, `/new` typed right after Koloft read the turn over and CR
   sent 1 s later were refused ("'/new' is disabled while a task is in progress"). In
   one of them the rollout's `task_complete` was at 55.674, Koloft read the turn over at
   55.98 and the CR went at 57.05. The TUI had drawn the turn's last reply but not its
   "Worked for …" line yet; that line came after the refusal. With a wait for that line
-  as well, 30 runs in a row had no refusal. Whether the time goes in the SSH hops back to the TUI
-  or inside the TUI is not probed yet, and a local tab was not measured.
+  as well, 30 runs in a row had no refusal.
+- **That time goes inside the TUI, on the Mac, when the machine's project is under `/home`**
+  (2026-12-25, a turn with one command the person approves, a stand-in model).
+  - On the lab machine (`/home/kuser/proj`), with every frame logged: Koloft sent the TUI
+    `turn/completed` with nothing queued before it, and the TUI sent its next request
+    1.3–1.8 s later on 0.177.3 (every one of 7 runs) and 1.7–2.2 s later on 0.180.0 (every
+    one of 6). A tab on this Mac: 0–0.4 s (one run).
+  - With no Koloft and no SSH: the TUI on an app-server on the same Mac, a relay between
+    them that only renames the project folder in each frame. Named `/home/kuser/proj`,
+    "Worked for …" came 0.73–0.84 s after `turn/completed` on 0.177.3 (3 runs) and 0.91 s on
+    0.180.0 (2 runs); named `/srv/kuser/proj`, 0.01 s (0.177.3, 2 runs); named
+    `/home/kuser/proj` with the TUI not allowed to look up `/home` (`sandbox-exec`, `deny
+    file-read-metadata`), 0.0 s (0.177.3, one run). So the time is the TUI looking the
+    machine's folder up on the Mac, where one look under `/home` takes about 15 ms
+    (PLATFORM§105).
+  - A turn of 8 commands with nothing to approve, then 300 streamed pieces, ended 0.34 s late
+    on 0.177.3 and 0.01 s late on 0.180.0 (one run each). Typed letters showed in 3–4 ms in
+    every case.
+  - `/new` and CR sent inside that time: refused on 0.177.3 (6 of 18 runs of E-SSH-66), taken
+    on 0.180.0 (12 of 12).
 - **CR runs the popup's first entry**: `/co` + CR compacted. **Esc after typing closes
   the popup and keeps the text, and CR then runs exactly what was typed**: `/co`, Esc,
   CR showed "Unrecognized command '/co'" and sent nothing; `/compact`, Esc, CR and
@@ -5968,17 +6196,98 @@ How established: 2026-10-08 on this Mac, each run in a fresh temporary `HOME` wi
   `/usr/local/lib/node_modules` and failed with EACCES on both (`codex update` exit 1,
   "failed with status exit status: 243"). So it never reaches the copy Koloft installs on
   a machine under `$HOME/.koloft/codex-cli` (§16), which Koloft checks by version at
-  each start. On the Mac, Koloft runs `codex update` itself (`updateCodex`) only for a
-  Codex older than its minimum; that run on 0.167.0's npm way, and the standalone way
-  starting from `/` too, are **inferred, not checked**.
+  each start. On the Mac, Koloft never runs `codex update` (ADR-0066).
 - **From 0.179.0 `codex update --help` says it also updates the managed background
   server** ("If automatic updates are enabled, this also updates the managed background
   server. Restarting the server may interrupt active or queued work.", openai/codex#68357;
   2026-12-18, `--help` only, `codex update` was not run). The TUI's daemon update check
   (#68325) runs only when the TUI reached a local daemon (`check_daemon_update` in
   `codex-rs/tui/src/app/startup.rs` at `rust-v0.179.0`), not on Koloft's `--remote` start
-  (read, not run). Whether Koloft's own `updateCodex` run would now restart a user's
-  daemon is **inferred, not checked**.
+  (read, not run).
+
+### One exact version, and Koloft's own copy
+
+How established: 2026-12-23, macOS 27.2 arm64, each run in a throwaway `HOME` and
+`CODEX_HOME` with a stand-in Responses server on 127.0.0.1 and a made-up API key; one run
+each unless a count is given. The Homebrew runs used a private Homebrew in a scratch
+folder. Linux: Debian 12 arm64 in Docker.
+
+- **`install.sh` takes one exact version** (`CODEX_RELEASE=<version>`): 0.161.0 → 0.172.0 →
+  0.173.0 → back to 0.161.0 each took 5–10 s, the same version again 0.6 s. A version that
+  does not exist exits 1 and keeps the old Codex. It downloads 171 MB and takes 424 MB on
+  disk (0.173.0).
+- **`CODEX_HOME` and `CODEX_INSTALL_DIR` move the whole install** into any folder, one with a
+  space in its path too: the binary is
+  `$CODEX_HOME/packages/standalone/releases/<version>-<arch>-apple-darwin/bin/codex` and
+  `current` links to its release. The person's `~/.local/bin/codex` and `~/.zprofile` stay
+  as they are only when `PATH` holds `CODEX_INSTALL_DIR` and no other `codex`; else the
+  script edits the shell profile. `CODEX_NON_INTERACTIVE=1` keeps it from asking.
+- **It checks what it downloaded.** With a stand-in `curl` that added one byte to the archive,
+  `install.sh` for 0.180.0 said the checksum did not match, tried GitHub's copy, got the same,
+  exited 1 and left no program (2026-12-24, one run).
+- **OpenAI signs every program and library in the package** (0.180.0, `codesign -dv`): "Developer
+  ID Application: OpenAI OpCo, LLC", team `2DC432GLL2` (2026-12-24).
+- **It never leaves the Mac without a working Codex**: no network, a folder that cannot be
+  written, SIGTERM at 0.8 s and SIGKILL at 0.8, 2.5 and 4.5 s each left the old one working,
+  and the next install worked.
+- **npm and Homebrew can.** `npm install -g @openai/codex@<version>` killed with SIGKILL left
+  no Codex 5 of 5 times; `brew upgrade --cask codex` broken off left none 3 of 5 times, and
+  once a second `brew upgrade` exited 0 with Codex still missing.
+- **Homebrew has one version only**: the cask gave 0.180.0, and `codex@0.177.4` was refused.
+- **An install under a running turn** lets the turn end and a second thread start on the same
+  app-server, with all three. `install.sh` keeps the release a running Codex uses and removes
+  it at a later install; npm's running Codex goes on with the new version's files; Homebrew
+  deletes the old ones, the bundled `rg` too. On Linux, npm the way Koloft installs there
+  (§16), 0.173.0 → 0.180.0: the turn ended 4 of 4 times.
+- **Two `npm install`s of different versions into one `--prefix` at the same moment** can leave
+  one of the two callers without a server. Koloft over SSH in the Docker lab, a tab on 0.177.3
+  and one on 0.180.0, both app-servers killed at once: `bin/codex` was missing while npm ran,
+  and in 1 of 2 rounds one tab never got its server back. With one install and server start at
+  a time (ADR-0066) both came back in 6 of 6 rounds, each on its own version.
+- **`npm install -g` can break a working Codex and still exit 0.** 0.178.0 → 0.180.0 through a
+  stand-in registry (macOS, 2026-12-24, one run each): the platform package (`codex-darwin-arm64`)
+  answering 503, or with one changed byte, gave exit 0 and a `codex` that only throws; the old
+  one was gone. For the changed byte stderr said "seems to be corrupted"; for the 503 it said
+  nothing. The same byte in the small package gave exit 1 with `EINTEGRITY`, and 0.178.0 stayed.
+- **The screen works with an older app-server.** A 0.180.0 screen (`--remote`) on an app-server of
+  0.178.0 and of 0.161.0 did two turns and one shell command, the same as on one of 0.180.0
+  (2026-12-24, one run each, a stand-in Responses server, no account).
+- **`codex app-server daemon`** (0.179.0) runs from its own `packages/app-server-daemon`: an
+  exact install beside it, and `codex update`, left the same process running.
+
+### Going from a newer Codex to an older one
+
+Same date and set-up; account folders laid out by Koloft's own `prepareCodexHome`; 0.180.0
+as the newer one, 0.173.0 and 0.161.0 as the older ones.
+
+- **A session made on 0.180.0 resumes on both older ones**, in the real TUI on `--remote`: a
+  turn with a command, `/rename`, `/compact` and a second turn on 0.180.0, then `resume` on
+  the older one showed the messages and answered a new turn, and so did 0.180.0 afterwards.
+  0.161.0 showed "1 warning"; 0.173.0 said nothing. The databases have the same names on all
+  three (`state_5`, `logs_2`, `goals_1`, `memories_1`, `queue_1`, `thread_history_1`,
+  `turn_metadata_1`), and `app-server`s of two versions side by side listed and resumed each
+  other's threads.
+- **The hashes of Koloft's hooks are the same on all three**, so their trust holds.
+- **A `config.toml` key the older one does not know is ignored**, at most with "Codex is
+  ignoring 1 unrecognized configuration setting" (`tui.*`, `skills.catalog_layout`,
+  `otel.resource_attributes`, an unknown table, an unknown `model_reasoning_effort`, a hook of
+  type `mcp_tool`). 0.180.0's TUI wrote one line itself, `screen_reader_detection_done`.
+- **A value it does not know stops every session**: `mcp_oauth_credentials_store =
+  "disabled"` is new after 0.173.0, and there `config/read` and `thread/start` answer
+  "unknown variant `disabled`". Only a person writes it. `codex features list` reads the same
+  file and exits 1 on such a value (0.161.0 and 0.173.0, 0.1 s), and 0 on keys it does not
+  know, so Koloft asks its copy that before it runs it in place of a newer one.
+- **`auth.json` with several sign-ins** (`other_sessions`, 0.180.0's
+  `chatgpt_account_switching`, off by default): 0.161.0 and 0.173.0 use the active one, and
+  when they renew it they write the file without the others; 0.180.0 keeps them.
+- **A login one Codex saved in the macOS Keychain opens for the other without a question.**
+  Throwaway macOS VM, its logged-in user's session, `cli_auth_credentials_store = "keyring"`,
+  a made-up API key: 0.180.0 (npm) saved it, 0.173.0 (`install.sh`, in a folder with a space)
+  read it and wrote over it, and 0.180.0 read that, and the other way round; no SecurityAgent
+  dialog came. Both carry the same designated requirement (identifier `codex`, team
+  `2DC432GLL2`). Control: the same 0.180.0 signed ad hoc did bring the dialog up and got no
+  answer.
+- Not run: a thread on a model the service gives only to a newer Codex.
 
 ## 23. A bracketed paste lands in the composer unsent
 
@@ -7071,6 +7380,30 @@ stdin/stdout shapes were also read from the binary, which embeds a JSON schema p
   A text that said only "this replaces your instructions" made the model drop the task its
   old instructions gave it, to send its result to another session (2 of 4 kept it); a
   text that names the parts it replaces and says that task still holds kept it, 6 of 6.
+- **Told by a line of Koloft's instructions to read an `AGENTS.md` that Codex had not loaded, a
+  real model did not.** 2026-12-24, 0.180.0, `gpt-6.3-astra`, the project held back with
+  `-c projects=` (§11), its `AGENTS.md` asking for one word at the end of every reply. With the
+  line, "say hi" and "what is 2+2": no file read, no word, 0 of 3; without it 0 of 2. With the
+  file's text itself in `developer_instructions`: 2 of 2. A task that works in the project was
+  not tried.
+- **How Codex finds the files.** The same day, 0.161.0 and 0.180.0, a stand-in model, one run per
+  cell, the same on both: from the nearest folder up that holds a `project_root_markers` entry
+  (`.git`; the home's list, never the project's) down to the working folder, one file per folder:
+  `AGENTS.override.md`, else `AGENTS.md`, else a name of `project_doc_fallback_filenames`. No such
+  folder: the working folder alone. The names and `project_doc_max_bytes` also count from a
+  trusted project's own file. The limit is in bytes for all of them together, blank files left
+  out. A link is followed, also out of the project. No deeper folder is read.
+- **`developerInstructions` in a request takes the place of the server's.** The same day, 0.161.0
+  and 0.180.0, a text of 40,000 characters: whole in the first turn of a `thread/start`. In
+  `thread/fork` and `thread/resume` the conversation kept the text it had, and the new one came in
+  with the next compaction, whole. A `UserPromptSubmit` hook's text of 28,000 characters was cut
+  in the middle.
+- **`thread/inject_items` with a user message worded as Codex words `AGENTS.md`** reached the
+  model in Codex's own place. The same day, 0.161.0 and 0.180.0: after `thread/compact/start` it
+  was gone, while `developer_instructions` came back. In a conversation begun with the project's
+  `AGENTS.md` and resumed with the project held back, Codex wrote "The previously provided
+  AGENTS.md instructions no longer apply." after the injected text, at the next turn. Resumed
+  again with the project allowed, it wrote the project's text anew.
 
 Koloft dependents: the repo's own `.codex/config.toml` and
 `scripts/trust-codex-hooks.mjs` (ADR-0053).
@@ -7452,6 +7785,11 @@ trusted. One run of each.
   - A thread with no turn yet: `thread/resume` was refused "no rollout found for thread
     id <id>", and the cut-off TUI drew "This conversation is unavailable … input is
     paused". Nothing brings such a thread back.
+- **Each new app-server numbers its own requests from 0 again.** 2026-12-27, codex-cli
+  0.180.0 and 0.161.0 on macOS arm64, a throwaway `CODEX_HOME`, a stand-in model, a client on
+  `app-server --stdio`, three servers one after the other on the same thread, each killed with
+  SIGKILL while two commands waited: the two `…/requestApproval` had the ids 0 and 1 on
+  every server. So an ask of a new server can carry the number of one the dead server asked.
 - **`thread/resume` sends no `thread/started`** (the same day and build, a Node client):
   only `thread/status/changed` came before the reply, so the reply is what names the
   thread a TUI opened with `resume <id>`.
@@ -8140,6 +8478,37 @@ about every 100 ms, the spinner cycling. It kept doing so after the 120 s reconn
 the TUI shows for a client that was idle. Koloft's host therefore does not count a write that
 only sets the title as the screen speaking.
 
+**One thread open in two account homes: both run it, no line is lost from the rollout, but
+one side's turns drop out of the conversation when it is opened again.** 2026-12-24,
+codex-cli 0.180.0, throwaway `HOME`, a made-up API key, a stand-in model; a default home D
+and an account home B whose `sessions/`, `archived_sessions/` and `config.toml` link into
+D's, as Koloft makes them (section 15).
+
+- **The guard is one lock per home.** Two `codex app-server`s on macOS, 3 runs, the same each
+  time: with D's server holding the thread, a second server on D got `-32600` "already has an
+  active writer" on `thread/resume`; one on B was answered. Each home then had its own
+  `thread-writer-locks/<id>.lock`, and `lsof -t` on it named that home's server alone; both
+  files were gone once the servers had closed (the locks were read in 2 of the 3 runs).
+- **Neither side sees the other.** Turns 2, 4 and 6 from B, 3 and 5 from D (5 and 6 at once)
+  all completed. The model got turns 1 and 3 with D's third, and 1, 2 and 4 with B's fourth.
+- **Opened again, the thread lacks D's turns.** The rollout held all six user messages, every
+  line valid JSON. A new server on D, then one on B, answered `thread/resume`, and
+  `thread/read` with `includeTurns: true` gave turns 1, 2, 4 and 6; in one of the three runs
+  B's list also lacked the turn D's new server had just taken. The model was still sent all
+  six on the next turn. The real TUI (linux-arm64, tmux in Docker with no network, one run) drew the same:
+  after a turn from B's TUI and then one from D's, `codex resume <id>` on D showed B's turn
+  and not D's.
+- **In one home the plain TUI shares.** Same Docker run: `codex` starts a server for its home
+  (`<CODEX_HOME>/packages/app-server-daemon/releases/<version>/bin/codex app-server --listen
+  unix:// … --managed-daemon`), and a second `codex resume <id>` there joined it: the first
+  screen drew the second's turn. A separate `codex app-server` on that home, which is how a
+  Koloft tab runs, was refused as above. That server holds the lock, outlives the TUIs, and
+  let go 60 s after both had quit, so for that minute the lock reads held with no TUI open;
+  a separate app-server's lock goes when it closes, as above. That the macOS TUI starts the same server is inferred, not
+  checked.
+- On another machine Koloft's tabs all use one home, and its lock folder is a link to
+  `~/.codex`'s, so there Codex refuses the second itself (section 16).
+
 ## 48. A one-shot with every tool turned off
 
 2026-12-22, codex-cli 0.177.3 (linux-arm64 npm package), Docker with no network, a
@@ -8185,3 +8554,72 @@ Not observed: the real service, and macOS (the same code, inferred).
 
 Koloft dependents: `CODEX_WITH_NO_TOOLS` in `src/agents/codex/main/codexCatalog.ts`, which
 `koloftAssist` adds for a job that asks for no tools.
+
+## 49. Several asks at once: one box at a time, newest first, and an answer sent by the ask's id
+
+**Measured on 2026-12-26 with codex-cli 0.180.0 and 0.161.0 on macOS arm64.** Throwaway
+homes, a made-up key, a stand-in model that asks for several things in one reply, the real TUI
+in a pty with `--remote` to a logging relay in front of the real `codex app-server`. One run
+for each case and version unless a count is given; counts over 20 hold runs with the app-server
+on a Linux machine over SSH too. "By id" means that the relay, not the TUI, writes
+`{id, result}` to the app-server.
+
+- **Which box comes next depends on when the asks came.** Asks that come within about a second
+  of typing are put off and then come up oldest first. All others come up **newest first**. With
+  three asks and a model that answers after 3 s, `y`, `y`, `y` ran the first, the third, then
+  the second ask (20 of 20 runs, 10 on each version). Section 3 measured two asks from a model that
+  answered at once, so it saw only the first way.
+- **A box waits until the keys have been quiet for 1 s** (`PROMPT_TYPING_IDLE_DELAY` in the
+  source of 0.180.0, `APPROVAL_PROMPT_TYPING_IDLE_DELAY` in 0.161.0). A key that answers one
+  ask counts too: 2 s after a digit had answered a question, the next ask had no box yet
+  (0.180.0, app-server on a Linux machine over SSH, 1 run).
+- **Esc in a command's, a file's or a form's box drops every other box too.** The other asks
+  still wait at the app-server, with no box (0 of 165 next boxes; `y`, `p`, `3` and `n` bring
+  the next one, 405 of 405). A later ask gets a box, and the old ones stay without.
+- **A TUI that gets one ask at a time always shows that one.** With each next ask sent only
+  once the one before was over, the next box came after `y` and after Esc alike.
+- **An answer by id reaches exactly that ask**, with or without a box: commands and new
+  files (252 of 252 yeses, 33 of 33 noes), and one run each on both versions for a permission
+  ask, a question and a form. `serverRequest/resolved` with the id follows.
+- **What each ask takes by id** is what the TUI's keys send: a command or a new file
+  `{decision: "accept" | "cancel"}`; a permission ask `{permissions: <the request's own>,
+  scope: "turn"}`, a no `{permissions: {}, scope: "turn"}`; a form `{action: "accept", content,
+  _meta: null}` or `{action: "cancel", …}`; a question `{answers}`. No answer by id refuses a
+  question: the TUI's Esc sends `turn/interrupt`, and the same request from the relay takes the
+  question off the screen.
+- **The box of an ask answered by id closes, but for a helper's on 0.180.0.** The main agent's
+  boxes closed on both versions. A helper's box stays up on 0.180.0: a key in it runs nothing
+  and closes it, so a line typed then is lost. 0.161.0 closes it. Only a permission ask's box
+  closes for a helper too (source of 0.180.0, `app_server_events.rs`; not run). The TUI writes
+  "You approved codex to run …" only for an answer by key.
+- **The trap of section 20 did not show again:** after a question and after a form answered by
+  id, a line typed in the TUI started a turn on both versions.
+- **While a box is up, `/subagents` cannot be typed:** each letter goes into the box.
+- **An ask waits for at least 15 minutes.** Three asks, two of them never sent to the TUI, all
+  took their answer after 900 s, on both versions.
+- **A TUI that comes back over a new connection** (`codex` still running, the relay gone and
+  back): the app-server sends the main agent's asks again after the reply to `thread/resume`,
+  and the box and its keys work. It sends a helper's asks only once a client resumes that
+  helper's thread. `thread/loaded/list` and `thread/read` show each helper's `parentThreadId`
+  and `status.activeFlags: ["waitingOnApproval"]`. If the relay resumes the helper and hands the
+  ask to that TUI, the box comes, but `y` says "This conversation is read-only or unavailable; no
+  operation was sent"; on 0.161.0 the box is then lost for good. Once the person has opened
+  the helper with `/subagents` the box comes and works. No "Approval needed" line shows before.
+- **A fresh `codex resume`, and `/new` then `/resume`,** take a helper's box and its keys as
+  soon as the helper's thread has been resumed.
+- **A helper cannot ask a question:** `request_user_input` from a helper never reached the
+  relay on either version.
+- **Every such box ends with a line of its keys:** "Press enter to confirm or esc to cancel"
+  (command, file, permission), "enter to submit | esc to cancel" (tool approval, form), "enter
+  to submit answer | esc to interrupt" (question).
+
+- **A link that a tool wants opened** (an elicitation with `mode: "url"`) gets its own box, "1.
+  Open link", "2. Back", with "enter select · esc close" below (0.180.0, 3 runs). Esc in it ends
+  the ask; the next command's box then comes up.
+- **After a restart a fresh screen can take more than 1.5 s to show a box** it was sent (0.161.0
+  with the app-server over SSH, on a busy Mac: 5 of 65 answers found no box after that time).
+
+Not observed: tool approvals answered by id (the shapes are the keys' own, section 26).
+
+Koloft dependents: `AsksInLine`, `codexAnswerById` and `CodexSessions.takeUpItsHelpers` in
+`src/agents/codex/main`, and `codexShowsAnAsk` in `src/agents/codex/shared/inputBox.ts`.

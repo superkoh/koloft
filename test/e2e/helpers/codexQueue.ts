@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import type { Locator, Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 import { NOT_SENT_BY_KOLOFT } from '../../../src/plugins/sessions/shared/hookRules'
 import { expect } from './app'
 import {
@@ -11,7 +11,7 @@ import {
   type CodexHookOutput,
   type CodexWireLine
 } from './codex'
-import { koloftInSession } from './remoteTab'
+import { koloftInSession, rowOfTab, typeIn } from './remoteTab'
 
 const ESC = '\x1b'
 const within = { timeout: 60_000 }
@@ -46,12 +46,6 @@ const flaggedAsNotSentByKoloft = (home: string): string[] =>
     (context) => context.includes(NOT_SENT_BY_KOLOFT)
   )
 
-const rowOfTab = (page: Page, tabId: string): Locator =>
-  page.locator(`.ws .ws-tab[data-tab-id="${tabId}"]`)
-
-const typeIn = (page: Page, tabId: string, keys: string): Promise<void> =>
-  page.evaluate(([tab, typed]) => window.api.terminal.write(tab, typed), [tabId, keys])
-
 const isSent = async (
   { page, codexId, senderTab }: CodexTabWithASender,
   words: string
@@ -83,7 +77,7 @@ async function theTabsOnceTheyAreBack(
   return { page, home, codexId, codexTab: codexTab!, senderTab: senderTab! }
 }
 
-export async function messagesWaitForATurnAndAfterAnEscTheNextOneStartsThemAll(
+export async function messagesWaitForATurnAndRunByThemselvesOnceItEndsOrIsStoppedWithEsc(
   tab: CodexTabWithASender
 ): Promise<void> {
   const { page, home, codexTab } = tab
@@ -102,12 +96,21 @@ export async function messagesWaitForATurnAndAfterAnEscTheNextOneStartsThemAll(
   await typeIn(page, codexTab, 'hold on\r')
   await expect(row).toHaveClass(/\bst-working\b/, within)
   await isSent(tab, 'sent while it works')
+  await isSent(tab, 'sent while it works too')
   await typeIn(page, codexTab, ESC)
+  const answeredAfterTheEsc = [
+    'approve it',
+    'sent while it asks',
+    'sent while it works',
+    'sent while it works too'
+  ]
+  await expect.poll(answered, within).toEqual(answeredAfterTheEsc)
   await expect(row).toHaveClass(/\bst-waiting\b/, within)
-  await isSent(tab, 'sent after Esc')
-  await expect
-    .poll(answered, within)
-    .toEqual(['approve it', 'sent while it asks', 'sent while it works', 'sent after Esc'])
+
+  await asksForAnApproval(tab)
+  await isSent(tab, 'sent while it asks again')
+  await typeIn(page, codexTab, ESC)
+  await expect.poll(answered, within).toEqual([...answeredAfterTheEsc, 'sent while it asks again'])
 }
 
 export async function messagesWaitForAnApproval(tab: CodexTabWithASender): Promise<void> {

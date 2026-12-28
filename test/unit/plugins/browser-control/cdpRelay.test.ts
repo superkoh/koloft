@@ -138,6 +138,7 @@ function makeDeps(): Harness {
     })),
     close: vi.fn(async () => {}),
     stage: vi.fn(async () => {}),
+    askForStrip: (sessionId: string) => relay.relayStripChanged(sessionId, h.strip),
     setAttached: vi.fn(),
     cameThroughAForward: vi.fn(
       (guestId: number, url: string) =>
@@ -895,6 +896,42 @@ describe('a socket that closes while its tab is still binding', () => {
 
     const b = connect()
     expect(await b.cmd('Browser.getVersion')).toHaveProperty('result')
+  })
+})
+
+describe('a client that connects before the window said which pages its session has, as for a session in the background after a restart', () => {
+  it('is not told there are none: the window is asked, again while it does not answer, and the client then gets the pages', async () => {
+    deps.session = 'session-in-the-background'
+    const asked: string[] = []
+    deps.askForStrip = (sessionId) => void asked.push(sessionId)
+    const listed: string[][] = []
+    const c = connect()
+    void c.cmd('Target.getTargets').then((m) => {
+      const { targetInfos } = m.result as { targetInfos: { url: string }[] }
+      listed.push(targetInfos.map((t) => t.url))
+    })
+    await until(() => asked.length > 1, 'the window to be asked again')
+    expect(new Set(asked)).toEqual(new Set(['session-in-the-background']))
+    expect(listed).toEqual([])
+    relay.relayStripChanged('session-in-the-background', deps.strip)
+    await until(() => listed.length > 0, 'the pages')
+    expect(listed).toEqual([['http://x/a']])
+  })
+
+  it('is refused, with the reason, once the window has not said for 15 s', async () => {
+    deps.session = 'session-in-the-background'
+    deps.askForStrip = vi.fn()
+    const c = connect()
+    await until(() => vi.mocked(deps.askForStrip).mock.calls.length > 0, 'the window to be asked')
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 16_000)
+    try {
+      expect(await closedReason(c)).toBe(
+        'the Koloft window did not say which pages this session has'
+      )
+    } finally {
+      clock.mockRestore()
+    }
   })
 })
 

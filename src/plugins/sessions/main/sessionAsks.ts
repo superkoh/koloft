@@ -9,6 +9,7 @@ import {
   ANSWER_NOT_TAKEN,
   askHow,
   cannotAnswer,
+  dialogView,
   howToAnswer,
   NO_TAKEN_WORDS_NOT_SENT,
   noTakenWordsNotSent,
@@ -18,6 +19,9 @@ import { cannotHoldRefusal, textItCannotHold } from './messageText'
 
 export const SHOWS_NO_DIALOG = 'Koloft sees no question or approval in it right now.'
 export const NO_LONGER_OPEN = 'This question is no longer open.'
+export const BEHIND_ANOTHER_ASK =
+  'Another question is on the session’s screen, so nothing was answered.'
+const NAMED_UP_TO = 1_500
 export const ANSWER_ON_ITS_WAY =
   'Koloft sent it an answer a moment ago and is waiting to see the session take it. Try again in a few seconds.'
 const whoElseAnswers = (question: string, byASession: boolean): string =>
@@ -30,8 +34,10 @@ export const inputNotProbed = (label: string, byASession = false): string =>
   `${label} is asking something Koloft cannot answer from here: it answers a yes-or-no approval, or questions that each pick an option from a list.${whoElseAnswers('this one', byASession)}`
 export const STARTED_IN_THE_TERMINAL =
   'You already started on this question in the terminal, so Koloft leaves it to you there.'
-export const PICKS_MAY_STILL_BE_TICKED =
-  'Koloft already pressed picks into this question and the session did not take them, so some may still be ticked. Koloft leaves it to you in the terminal.'
+export const ONLY_IN_THE_TERMINAL =
+  'Koloft cannot say that this answer arrived. Look at the session in its terminal, and answer there if it still waits.'
+export const UNSENT_WORDS_IN_THE_WAY =
+  'Its message box holds words somebody typed and has not sent, and the session takes no answer while they are there. Koloft could not put them aside without losing something, so nothing was answered. Once that person has sent or cleared them in its terminal, answer again.'
 
 export type AgentWithAsks = AgentAsks & { readonly id: BackendId }
 
@@ -67,7 +73,7 @@ export interface AnswerReader {
   sayAsItsOwnMessage?: SaysWords
 }
 
-export type SaysWords = (words: string) => Promise<string | undefined>
+export type SaysWords = (words: string, behindOthers: boolean) => Promise<string | undefined>
 
 interface SentAnswer {
   error?: string
@@ -205,6 +211,7 @@ export class SessionAsks {
       resolve(taken)
     }
     this.awaitingTaken.set(tab, waiting.add(settle))
+    const messagesWaitForItsTurn = !this.d.agents.queueDrained(tab)
     const sent = await send().catch((e: unknown) => {
       settle(false)
       throw e
@@ -217,24 +224,34 @@ export class SessionAsks {
     if (!(await took)) return ANSWER_NOT_TAKEN
     return sent.thenSay === undefined
       ? undefined
-      : this.sayOnceTheTurnIsOver(tab, sent.thenSay, say)
+      : this.sayOnceTheTurnIsOver(tab, sent.thenSay, say, messagesWaitForItsTurn)
   }
 
-  // CC§14 CODEX§3 AGY§14
+  // CC§14 CODEX§3 CODEX§17 AGY§14
   private async sayOnceTheTurnIsOver(
     tab: string,
     words: string,
-    say: SaysWords | undefined
+    say: SaysWords | undefined,
+    messagesWaitForItsTurn: boolean
   ): Promise<string | undefined> {
     const asksAgain = (): boolean => this.dialogOpen(tab) || this.d.awaitsInput(tab)
     const takesAMessage = (): boolean =>
-      !asksAgain() && this.d.turnOver(tab) && this.d.status(tab) !== 'approval'
+      !asksAgain() &&
+      (messagesWaitForItsTurn || this.d.turnOver(tab)) &&
+      this.d.status(tab) !== 'approval'
     const giveUpAt = Date.now() + THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS
     while (!asksAgain() && !takesAMessage() && Date.now() < giveUpAt)
       await sleep(THE_TURNS_END_IS_LOOKED_FOR_EVERY_MS)
     if (!say || !takesAMessage()) return NO_TAKEN_WORDS_NOT_SENT
-    const notSent = await say(words)
+    const notSent = await say(words, messagesWaitForItsTurn)
     return notSent === undefined ? undefined : noTakenWordsNotSent(notSent)
+  }
+
+  private andNamesWhatWaits(tab: string, refusal: string): string {
+    const now = this.askNow(tab)
+    if (!now) return refusal
+    const asks = dialogView(now, this.whoAsks(tab)).text
+    return `${refusal} The session now waits on another one. ${asks.length > NAMED_UP_TO ? `${asks.slice(0, NAMED_UP_TO)}…` : asks}`
   }
 
   whoAsks(tab: string): string {
@@ -280,10 +297,16 @@ export class SessionAsks {
         return { error: ANSWER_ON_ITS_WAY }
       case 'started-in-the-terminal':
         return { error: STARTED_IN_THE_TERMINAL }
-      case 'picks-may-still-be-ticked':
-        return { error: PICKS_MAY_STILL_BE_TICKED }
+      case 'unsent-words-in-the-way':
+        return { error: UNSENT_WORDS_IN_THE_WAY }
       case 'not-this-ask':
-        return { error: NO_LONGER_OPEN }
+        return { error: byASession ? NO_LONGER_OPEN : this.andNamesWhatWaits(tab, NO_LONGER_OPEN) }
+      case 'behind-another-ask':
+        return {
+          error: byASession ? BEHIND_ANOTHER_ASK : this.andNamesWhatWaits(tab, BEHIND_ANOTHER_ASK)
+        }
+      case 'only-in-the-terminal':
+        return { error: ONLY_IN_THE_TERMINAL }
       case 'does-not-fit-the-questions':
         return {
           error: toItsCard ? cannotAnswer(outcome.questions) : howToAnswer(outcome.questions)

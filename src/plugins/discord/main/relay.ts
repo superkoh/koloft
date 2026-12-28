@@ -1,3 +1,4 @@
+import { hash } from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { MODEL_AT_CAPACITY, type BackendId, type SessionStatus } from '@shared/types'
@@ -36,7 +37,7 @@ const helperOf = (helper: string, butler: string): string => `${helper} (${butle
 export const unreadableInRoom = (butler: string, lobby: string | undefined): string =>
   `Koloft cannot read this question from here. Ask ${butler}${lobby ? ` in ${lobby}` : ''} to press its keys for you.`
 export const answerItFirst = (name: string): string =>
-  `${name} asked you the question above while you were at the Mac. Answer it first; this message was not delivered.`
+  `${name} asked you the question above. Answer it first; this message was not delivered.`
 const filesAreNoAnswer = (name: string): string =>
   `${name} is waiting for an answer, so this message and its files were not delivered. Answer it first, then send the files again.`
 
@@ -50,6 +51,8 @@ const THE_TURN_IT_ANSWERED_GOES_ON: ReadonlySet<string> = new Set([
 export const HELD_ASKS_CHECKED_EVERY_MS =
   (process.env.KOLOFT_TEST_BACKGROUND === '1' && Number(process.env.KOLOFT_HELD_ASKS_CHECK_MS)) ||
   30_000
+
+const A_TURN_AT_REST_HAS_SAID_ITS_REPLY_AFTER_MS = 10_000
 
 export interface Destination extends Recipient {
   channelId: string
@@ -99,6 +102,7 @@ export interface RelayDeps {
   turnOver(tabId: string): boolean
   ownerTookOver(tabId: string): void
   ownerSpoke(tabId: string): void
+  replyNotTaken(tabId: string): void
   attachmentsDir: string
 }
 
@@ -162,6 +166,7 @@ export class DiscordRelay {
   private commands = 0
   private seenLive = new Set<string>()
   private posted = new Map<string, string>()
+  private lastAskInTheRoom = new Map<string, string>()
   private seenAsAsked = new Map<string, string>()
   private quietTexts = new Map<string, string[]>()
   private typedNotStarted = new Map<string, Typed[]>()
@@ -171,6 +176,9 @@ export class DiscordRelay {
   private held = new Set<string>()
   private answerGoingIn = new Map<string, Promise<void>>()
   private unreadable = new Set<string>()
+  private replyLost = new Set<string>()
+  private sendsRefused = new Map<string, Set<string>>()
+  private restCheck = new Map<string, NodeJS.Timeout>()
   private shownNotSent = new Map<string, SendTo[]>()
   private sendingByTab = new Map<string, Promise<void>>()
   private sendingByChannel = new Map<string, Promise<void>>()
@@ -193,6 +201,23 @@ export class DiscordRelay {
 
   reaches(tab: string): boolean {
     return this.answeringDiscord(tab) || this.d.ownerAway()
+  }
+
+  lostAReply(tab: string): boolean {
+    return this.replyLost.has(tab)
+  }
+
+  private atRest(tab: string): boolean {
+    const status = this.d.status(tab)
+    return status === 'waiting' || status === 'idle'
+  }
+
+  private replyNotTaken(tab: string): void {
+    if (!this.d.status(tab)) return
+    this.replyLost.add(tab)
+    if (!this.atRest(tab)) return
+    this.d.replyNotTaken(tab)
+    this.replyLost.delete(tab)
   }
 
   private answersDiscord(tab: string, answer: DiscordAnswer): AnswerClaim {
@@ -287,9 +312,20 @@ export class DiscordRelay {
     if (this.d.status(tab) === 'approval' || this.d.awaitsInput(tab)) this.asksUnreadably(tab)
   }
 
+  private posts(channelId: string, text: string, replyTo?: string): Promise<unknown>[] {
+    return splitForDiscord(toDiscordMarkdown(text)).map((part) =>
+      this.d.link.post(channelId, part, replyTo)
+    )
+  }
+
   say(channelId: string, text: string, replyTo?: string): void {
-    for (const part of splitForDiscord(toDiscordMarkdown(text)))
-      void this.d.link.post(channelId, part, replyTo).catch(() => undefined)
+    void Promise.allSettled(this.posts(channelId, text, replyTo))
+  }
+
+  private sayItsReply(tab: string, channelId: string, reply: string): void {
+    void Promise.allSettled(this.posts(channelId, reply)).then((posted) => {
+      if (posted.some((p) => p.status === 'rejected')) this.replyNotTaken(tab)
+    })
   }
 
   card(channelId: string, card: Card): Promise<void> {
@@ -299,8 +335,33 @@ export class DiscordRelay {
     )
   }
 
-  send(channelId: string, files: DiscordFile[], text: string): Promise<void> {
-    return this.sendParts(channelId, files, splitForDiscord(toDiscordMarkdown(text)))
+  async send(tab: string, channelId: string, files: DiscordFile[], text: string): Promise<void> {
+    const what = [text, ...files.map((f) => f.name + hash('sha256', f.data))].join('\0')
+    try {
+      await this.sendParts(channelId, files, splitForDiscord(toDiscordMarkdown(text)))
+      this.sendsRefused.get(tab)?.delete(what)
+    } catch (error) {
+      if (this.d.status(tab))
+        this.sendsRefused.set(tab, new Set([...(this.sendsRefused.get(tab) ?? []), what]))
+      if (this.atRest(tab)) this.cameToRest(tab)
+      throw error
+    }
+  }
+
+  cameToRest(tab: string): void {
+    if (!this.sendsRefused.get(tab)?.size) return
+    clearTimeout(this.restCheck.get(tab))
+    const check = setTimeout(() => {
+      this.restCheck.delete(tab)
+      if (this.atRest(tab)) this.settleSends(tab, false)
+    }, A_TURN_AT_REST_HAS_SAID_ITS_REPLY_AFTER_MS).unref()
+    this.restCheck.set(tab, check)
+  }
+
+  private settleSends(tab: string, itsReplyIsPosted: boolean): void {
+    const refused = this.sendsRefused.get(tab)
+    this.sendsRefused.delete(tab)
+    if (refused?.size && !itsReplyIsPosted) this.replyNotTaken(tab)
   }
 
   async sendParts(channelId: string, files: DiscordFile[], parts: string[]): Promise<void> {
@@ -437,6 +498,7 @@ export class DiscordRelay {
     const [next, ...rest] = this.typedNotStarted.get(tab) ?? []
     this.typedNotStarted.set(tab, rest)
     const going = before === 'working' ? this.running.get(tab) : undefined
+    if (!going) this.replyLost.delete(tab)
     const run = going ?? { took: [], joinedByWordsNotHandedOver: false }
     this.running.set(tab, run)
     if (next) run.took.push(next)
@@ -446,6 +508,7 @@ export class DiscordRelay {
   startedOver(tab: string): void {
     this.typedNotStarted.delete(tab)
     this.running.delete(tab)
+    this.sendsRefused.delete(tab)
   }
 
   private typedSeenEnding(tab: string, turn: Turn, endedAfterTheNextBegan: boolean): void {
@@ -501,18 +564,19 @@ export class DiscordRelay {
       else left.splice(i, 1)
     }
     this.quietTexts.set(tabId, left)
-    if (quiet) return
+    const postsNoReply = quiet || onlyAnsweredANudge || !turn.reply.trim()
     const channelId = this.d.replyChannelOf(tabId)
-    if (!channelId || !reaches) return
+    this.settleSends(tabId, !!channelId && reaches && !postsNoReply)
+    if (quiet || !channelId || !reaches) return
     if (turn.cutShort === 'failed') return this.say(channelId, failedTurnDiscordText(turn))
-    if (onlyAnsweredANudge || !turn.reply.trim()) return
+    if (postsNoReply) return
     const copies = this.sendingByTab.get(tabId)
-    if (!copies) return this.say(channelId, turn.reply)
+    if (!copies) return this.sayItsReply(tabId, channelId, turn.reply)
     this.cardsWaitFor(
       tabId,
       channelId,
       copies.then(() => {
-        if (this.turnsEnded.has(tabId)) this.say(channelId, turn.reply)
+        if (this.turnsEnded.has(tabId)) this.sayItsReply(tabId, channelId, turn.reply)
       })
     )
   }
@@ -560,6 +624,7 @@ export class DiscordRelay {
 
   stoppedAsking(tab: string): void {
     this.unreadable.delete(tab)
+    if (!this.d.asks.askNow(tab)) this.posted.delete(tab)
   }
 
   sendWithNextAsk(tab: string, send: SendTo): void {
@@ -600,7 +665,13 @@ export class DiscordRelay {
     )
   }
 
-  private postAsk(tab: string, channelId: string, card: Card, stillAsked: () => boolean): void {
+  private postAsk(
+    tab: string,
+    channelId: string,
+    askId: string,
+    card: Card,
+    stillAsked: () => boolean
+  ): void {
     this.afterShownNotSent(
       tab,
       channelId,
@@ -608,8 +679,14 @@ export class DiscordRelay {
         void this.d.link
           .card(channelId, card)
           .then(
-            (ids) => ids.at(-1),
-            () => undefined
+            (ids) => {
+              if (this.posted.get(tab) === askId) this.lastAskInTheRoom.set(tab, askId)
+              return ids.at(-1)
+            },
+            () => {
+              if (this.posted.get(tab) === askId) this.posted.delete(tab)
+              return undefined
+            }
           )
           .then((messageId) => {
             if (card.buttons?.length)
@@ -624,7 +701,8 @@ export class DiscordRelay {
     const channelId = this.d.askChannelOf(tab)
     if (!channelId || this.posted.get(tab) === ask.id || this.holds(tab)) return
     this.posted.set(tab, ask.id)
-    this.postAsk(tab, channelId, this.askCard(tab, ask), this.d.asks.stillAsks(tab, ask.id))
+    const stillAsked = this.d.asks.stillAsks(tab, ask.id)
+    this.postAsk(tab, channelId, ask.id, this.askCard(tab, ask), stillAsked)
   }
 
   askedAtItsState(tab: string, ask: PendingAsk): void {
@@ -645,8 +723,15 @@ export class DiscordRelay {
       this.postOpenAsk(tab)
       return Promise.resolve(filesAreNoAnswer(dest.name))
     }
+    const askId = this.lastAskInTheRoom.get(tab)
+    if (open && open.id !== askId) {
+      this.answersDiscord(tab, 'turn')
+      this.postOpenAsk(tab)
+      return Promise.resolve(answerItFirst(dest.name))
+    }
     return this.d.asks.answerSession(tab, m.content, {
       toItsCard: open?.id === posted,
+      askId,
       sayAsItsOwnMessage: () => this.handedAsAMessage(dest, m)
     })
   }
@@ -664,11 +749,13 @@ export class DiscordRelay {
 
   forget(tab: string): void {
     this.posted.delete(tab)
+    this.lastAskInTheRoom.delete(tab)
     this.seenAsAsked.delete(tab)
     this.answering.delete(tab)
     this.turnsEnded.delete(tab)
     this.held.delete(tab)
     this.unreadable.delete(tab)
+    this.replyLost.delete(tab)
     this.startedOver(tab)
     this.quietTexts.delete(tab)
     this.shownNotSent.delete(tab)

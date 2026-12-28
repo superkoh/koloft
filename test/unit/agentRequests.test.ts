@@ -190,11 +190,17 @@ describe('koloft requests from a session', () => {
     expect(calls).toEqual([])
   })
 
-  it('refuses every command while agent tools are off', async () => {
+  it('refuses every command while agent tools are off, except gh-ask, which goes through so that plain gh still runs', async () => {
     on = false
     const tabId = tabOf(process.pid, 1)
     await requests().answer(dir, 'req-a.json', { ...from(tabId), argv: ['echo'], cwd: '/w' })
+    await requests().answer(dir, 'req-b.json', {
+      ...from(tabId),
+      argv: ['gh-ask', 'repo', 'delete', 'o/r'],
+      cwd: '/w'
+    })
     expect(reply('a')).toEqual({ exit: 1, text: AGENT_TOOLS_OFF })
+    expect(reply('b')).toEqual({ exit: 0, text: '' })
     expect(calls).toEqual([])
   })
 

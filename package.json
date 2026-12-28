@@ -1,6 +1,6 @@
 {
   "name": "koloft",
-  "version": "0.86.0",
+  "version": "0.88.0",
   "description": "A macOS app that runs and manages your Claude Code sessions — every session in a folder, with a Workbench beside it.",
   "main": "./out/main/boot.js",
   "author": {
@@ -39,9 +39,9 @@
     "check:agent-words": "node scripts/check-agent-words.mjs",
     "check:agent-imports": "node scripts/check-agent-imports.mjs",
     "check:agent-removal": "node scripts/check-agent-removal.mjs",
-    "test:unit": "vitest run",
-    "test:unit:changed": "vitest run --changed=main",
-    "test:unit:watch": "vitest",
+    "test:unit": "node scripts/unit-tests.mjs run",
+    "test:unit:changed": "node scripts/unit-tests.mjs run --changed=main",
+    "test:unit:watch": "node scripts/unit-tests.mjs",
     "test:e2e": "node scripts/e2e.mjs",
     "handtest": "node test/handtest/run.mjs",
     "test": "npm run test:unit && npm run test:e2e"

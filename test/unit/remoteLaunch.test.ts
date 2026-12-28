@@ -24,16 +24,34 @@ import {
   writeTabPackage,
   type TabSpec
 } from '../../src/main/remote/launch'
+import { machineHookSettings } from '../../src/agents/claude/main/backend'
 import { claudeTabProgram, type ClaudeTab } from '../../src/agents/claude/main/claudeLaunch'
 import { TMUX_CONF, heartbeatCmd } from '../../src/main/remote/install'
+import {
+  bothSidesHoldThemes,
+  THE_PERSONS_FOLDER_IS,
+  THEMES_STAY_AS_THEY_ARE_WHEN,
+  themesFoldersIn,
+  themesMadeInATab,
+  themesNow
+} from './helpers/agyThemes'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
+import {
+  claudeOfAVersion,
+  theUpdateMarkIsCaughtBetweenEmptiedAndWritten,
+  UPDATE_CALL,
+  type ClaudeOfAVersion,
+  type WhatItsUpdateDoes
+} from './helpers/claudeOfAVersion'
 import {
   aPerlThatCannotRun,
   perlIsOn,
   perlRunsOn,
   systemToolsWithoutPerl
 } from './helpers/perlOnPath'
+import { NODE_ENDS_WITH_THIS_TEST } from './helpers/endsWithThisTest'
 import { skillTurnThatCallsATool } from './helpers/skillTurn'
+import { toldByTheStartHooks, type StartSource } from './helpers/toldAtStart'
 import { MACHINE_CLAUDE } from '../../src/agents/claude/main/advisorOnFable'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
 import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
@@ -62,6 +80,8 @@ const PLAINEST_SHELL_THE_LINE_MUST_SURVIVE = fs.existsSync('/bin/dash') ? '/bin/
 const PYTHON_WITH_PTY = spawnSync('python3', ['-c', 'import pty, termios']).status === 0
 const TASKPOLICY = '/usr/sbin/taskpolicy'
 const TASKPOLICY_HERE = fs.existsSync(TASKPOLICY)
+const PRIO_DARWIN_ROLE = 6
+const PRINT_ROLE_EVEN_WHERE_ALL_PRIORITIES_ARE_LOWERED = `/usr/bin/perl -e "print getpriority(${PRIO_DARWIN_ROLE}, shift), qq(\\n)" $$`
 const tmpRoots: string[] = []
 const mkroot = (tag: string): string => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), `koloft-${tag}-`))
@@ -198,6 +218,7 @@ const spec = ({
   settings = { hooks: {} },
   claudeArgs = ['--session-id', 'sess1'],
   accountLine = 'koloft: bravo',
+  onAGateway,
   agentPlugin,
   docsPlugin = true,
   trustFolder,
@@ -220,6 +241,7 @@ const spec = ({
       claudeTabProgram(tab, {
         settings,
         accountLine,
+        onAGateway,
         claudeArgs,
         agentPlugin,
         docsPlugin,
@@ -532,7 +554,7 @@ describe('the Workbench shell of a remote session', () => {
     expect(kept.filter((f) => fs.existsSync(f))).toEqual(kept)
   })
 
-  it("sending a tab removes every file a remote tab that ended a week ago left on the machine, the owner's words and every other file of it in the hook folder too, and the hook files of such a tab whose script an older Koloft already removed, but keeps a hook-folder file no tab is named by, Claude Code's settings file a background session may still be started from, every file of a tab a running process names, of a tab taken back from one still running, and of a tab whose newest file is less than a week old", async () => {
+  it("sending a tab removes every file a remote tab that ended a week ago left on the machine, the owner's words and every other file of it in the hook folder too, and the hook files of such a tab whose script an older Koloft already removed, but keeps a hook-folder file no tab is named by, either of Claude Code's two settings files, which a background session may still be started from, every file of a tab a running process names, of a tab taken back from one still running, and of a tab whose newest file is less than a week old", async () => {
     const r = remote()
     typeLine(r, shellLine(r))
     const tabs = path.join(r.machineHome, '.koloft', 'tabs')
@@ -567,6 +589,7 @@ describe('the Workbench shell of a remote session', () => {
         '.json',
         '.said',
         '.said.task-first',
+        '.said.said-to-the-starter',
         '.status.jsonl',
         '.notice',
         '.notice.turn',
@@ -582,7 +605,7 @@ describe('the Workbench shell of a remote session', () => {
       ].map((suffix) => leave(hooks, `${id}${suffix}`))
     ]
     const ended = everyFileOf(tab(1))
-    const settingsOfEnded = leave(tabs, `${tab(1)}.json`)
+    const settingsOfEnded = ['.json', '.interrupt.json'].map((s) => leave(tabs, `${tab(1)}${s}`))
     const running = everyFileOf(tab(2))
     const takenBackFromRunning = everyFileOf(tab(3))
     const takenBackBy = path.join(tabs, `${tab(3)}.started-by`)
@@ -615,7 +638,7 @@ describe('the Workbench shell of a remote session', () => {
         `: > ${JSON.stringify(started)}; sleep 30; :`,
         path.join(tabs, `${tab(2)}.sh`),
         `--settings=${path.join(tabs, `${tab(5)}.json`)}`,
-        `--settings=${path.join(tabs, `${tab(10)}.json`)}`
+        `--settings=${path.join(tabs, `${tab(10)}.interrupt.json`)}`
       ],
       { detached: true, stdio: 'ignore' }
     )
@@ -644,7 +667,7 @@ describe('the Workbench shell of a remote session', () => {
       [...ended, ...startedTheTmuxServer, ...sweptByAnOlderKoloft].filter((f) => fs.existsSync(f))
     ).toEqual([])
     const kept = [
-      settingsOfEnded,
+      ...settingsOfEnded,
       ...sweptByAnOlderKoloftButUsedADayAgo,
       ...sweptByAnOlderKoloftButInABackgroundSession,
       ...notNamedByATab,
@@ -765,6 +788,8 @@ describe('the Workbench shell of a remote session', () => {
 })
 
 const SESSIONS_THERE = 'sessions-there'
+const LAST_CLAUDE_WITHOUT_THE_INTERRUPT_HOOK = '2.1.334'
+const SAYS_NO_VERSION_UNTIL_A_CASE_GIVES_IT_ONE = '[ "$1" = --version ] && exit 0'
 
 interface Box {
   home: string
@@ -780,8 +805,16 @@ interface Box {
   tabEnvSeenAt(n: number): boolean
   order(): string[]
   standIn(): string[]
-  run(...args: string[]): { status: number | null; stdout: string }
-  runTab(tabId: string, ...args: string[]): { status: number | null; stdout: string }
+  claude: ClaudeOfAVersion
+  run(...args: string[]): TabRun
+  runTab(tabId: string, ...args: string[]): TabRun
+  openTab(tabId: string): ChildProcess
+}
+
+interface TabRun {
+  status: number | null
+  stdout: string
+  stderr: string
 }
 
 function leaveOutTheFoldersOfThisMacsOwnTools(tabScript: string): void {
@@ -809,7 +842,10 @@ function box(
   fs.mkdirSync(m, { recursive: true })
   fs.writeFileSync(path.join(m, 'tmux.conf'), TMUX_CONF)
   fs.writeFileSync(path.join(m, STATUS_RELAY_FILE), STATUS_RELAY_PY)
-  fs.writeFileSync(path.join(m, BROWSER_RELAY_FILE), BROWSER_RELAY_JS)
+  fs.writeFileSync(
+    path.join(m, BROWSER_RELAY_FILE),
+    `${BROWSER_RELAY_JS}${NODE_ENDS_WITH_THIS_TEST}\n`
+  )
   fs.mkdirSync(path.join(m, 'bin'))
   fs.writeFileSync(path.join(m, 'bin', 'claude'), MACHINE_CLAUDE, { mode: 0o755 })
   fs.writeFileSync(
@@ -871,10 +907,12 @@ exec sh -c "$2" 2>/dev/null
     { mode: 0o755 }
   )
   fs.mkdirSync(path.join(logs, 'c'))
+  const claude = claudeOfAVersion(bin, logs, path.join(logs, 'order'))
   const tabs = path.join(home, '.koloft', 'tabs')
   fs.writeFileSync(
     path.join(bin, 'claude'),
     `#!/bin/sh
+${claude.answersInSh}${SAYS_NO_VERSION_UNTIL_A_CASE_GIVES_IT_ONE}
 L=${JSON.stringify(logs)}
 n=1
 while ! mkdir "$L/c/$n" 2>/dev/null; do n=$((n+1)); done
@@ -922,26 +960,41 @@ exit ${opts.claudeExit ?? 0}
     onATerminal: () => fs.existsSync(path.join(logs, 'tty')),
     standIn: () =>
       fs.existsSync(path.join(logs, 'script')) ? read('script').trim().split('\n') : [],
+    claude,
     run: (...args) => runTab(s.tabId, ...args),
-    runTab
+    runTab,
+    openTab: (tabId) =>
+      spawn('/bin/sh', [path.join(tabs, `${tabId}.sh`)], { env: tabEnv(), stdio: 'ignore' })
   }
-  function runTab(tabId: string, ...args: string[]): { status: number | null; stdout: string } {
+  function tabEnv(): Record<string, string> {
+    return {
+      HOME: home,
+      PATH: opts.machineToolsAndNoOthers ?? '/usr/bin:/bin',
+      SHELL: path.join(bin, 'fish'),
+      ANTHROPIC_API_KEY: 'stale-machine-key',
+      ANTHROPIC_AUTH_TOKEN: 'stale-machine-token',
+      GEMINI_API_KEY: 'stale-machine-key',
+      AGY_ADC_AUTH: '1'
+    }
+  }
+  function runTab(tabId: string, ...args: string[]): TabRun {
     const res = spawnSync('/bin/sh', [path.join(tabs, `${tabId}.sh`), ...args], {
       encoding: 'utf8',
-      env: {
-        HOME: home,
-        PATH: opts.machineToolsAndNoOthers ?? '/usr/bin:/bin',
-        SHELL: path.join(bin, 'fish'),
-        ANTHROPIC_API_KEY: 'stale-machine-key',
-        ANTHROPIC_AUTH_TOKEN: 'stale-machine-token',
-        GEMINI_API_KEY: 'stale-machine-key',
-        AGY_ADC_AUTH: '1'
-      },
+      env: tabEnv(),
       timeout: 30_000
     })
-    return { status: res.status, stdout: res.stdout }
+    return { status: res.status, stdout: res.stdout, stderr: res.stderr }
   }
 }
+
+function settingsHandedToClaude(b: Box): string {
+  const [flag, file] = b.argv()
+  expect(flag).toBe('--settings')
+  return file
+}
+
+const hooksNamedToClaude = (b: Box): string[] =>
+  Object.keys(JSON.parse(fs.readFileSync(settingsHandedToClaude(b), 'utf8')).hooks)
 
 function onAMachineWherePython3CannotRun(b: Box): Box {
   fs.writeFileSync(path.join(b.home, '.local', 'bin', 'python3'), '#!/bin/sh\nexit 1\n', {
@@ -1049,6 +1102,25 @@ describe('U-TAB-*: the tab script on the machine', () => {
     expect(res.stdout).toContain('koloft: bravo')
   })
 
+  // CC§1
+  it.each([
+    { version: LAST_CLAUDE_WITHOUT_THE_INTERRUPT_HOOK, named: false },
+    { version: '2.1.335', named: true },
+    { version: '2.2.0', named: true },
+    { version: 'a build of my own', named: false }
+  ])(
+    "asks the machine's claude for its version, as one older than 2.1.335 stops at a warning when its settings name the Interrupt hook: $version, named: $named, every other hook as ever",
+    ({ version, named }) => {
+      const settings = { hooks: { Stop: [], Interrupt: [], SessionEnd: [] } }
+      const b = box(spec({ settings }))
+      b.claude.is(version, 'says it is up to date')
+      expect(b.run().status).toBe(0)
+      expect(hooksNamedToClaude(b).sort()).toEqual(
+        named ? ['Interrupt', 'SessionEnd', 'Stop'] : ['SessionEnd', 'Stop']
+      )
+    }
+  )
+
   // PLATFORM§76
   it('starting the agent afresh under a tmux name removes the reports an agent of an earlier tab left under that name once no process runs that tab’s script as an agent’s pane, even while the tmux server it started or its own launch shell still names it, and keeps those of a tab still running there, those under another name, and the earlier tab’s other hook files', async () => {
     const b = box(spec())
@@ -1147,21 +1219,21 @@ describe('U-TAB-*: the tab script on the machine', () => {
   ])(
     'on a Mac machine the agent sits above the tools it starts, as taskpolicy -a puts a program there, $through',
     ({ relayed, runs }, ctx) => {
-      const asTaskpolicyLiftsHere = TASKPOLICY_HERE
-        ? spawnSync(
-            TASKPOLICY,
-            ['-a', '/bin/sh', '-c', `ps -o pri= -p $$; /bin/sh -c 'ps -o pri= -p $$; :'`],
-            { encoding: 'utf8' }
-          )
-            .stdout.trim()
-            .split(/\s+/)
-        : []
-      if (!runs || asTaskpolicyLiftsHere[0] === asTaskpolicyLiftsHere[1]) ctx.skip()
+      if (!runs || !TASKPOLICY_HERE) ctx.skip()
+      const printRole = PRINT_ROLE_EVEN_WHERE_ALL_PRIORITIES_ARE_LOWERED
+      const asTaskpolicyLiftsHere = spawnSync(
+        TASKPOLICY,
+        ['-a', '/bin/sh', '-c', `${printRole}; /bin/sh -c '${printRole}; :'`],
+        { encoding: 'utf8' }
+      )
+        .stdout.trim()
+        .split(/\s+/)
+      if (asTaskpolicyLiftsHere[0] === asTaskpolicyLiftsHere[1]) ctx.skip()
       const b = box(spec())
       if (!relayed) onAMachineWherePython3CannotRun(b)
       fs.writeFileSync(
         path.join(b.home, '.local', 'bin', 'claude'),
-        `#!/bin/sh\nps -o pri= -p $$ > ${JSON.stringify(path.join(b.logs, 'agent'))}\n/bin/sh -c 'ps -o pri= -p $$ > ${JSON.stringify(path.join(b.logs, 'tool'))}; :'\n`,
+        `#!/bin/sh\n${printRole} > ${JSON.stringify(path.join(b.logs, 'agent'))}\n/bin/sh -c '${printRole} > ${JSON.stringify(path.join(b.logs, 'tool'))}; :'\n`,
         { mode: 0o755 }
       )
       expect(b.run().status).toBe(0)
@@ -1491,6 +1563,66 @@ describe('U-TAB-*: the tab script on the machine', () => {
     b.run('attach')
     expect(b.tmux().slice(-7)).toEqual(['-L', 'koloft', '-u', 'attach', '-d', '-t', 'k-sess9'])
   })
+
+  const machineWithAnAgyThatCountsItsStarts = () => {
+    const b = box(
+      spec({
+        program: agyTab({
+          tabId: 'T',
+          account: "o'brien",
+          args: [],
+          apiToken: 'x',
+          settings: '{}',
+          hooks: '{}',
+          koloftSkill: false,
+          docsSkill: true
+        })
+      })
+    )
+    const agyRan = path.join(b.logs, 'agy-ran')
+    fs.writeFileSync(
+      path.join(b.home, '.local', 'bin', 'agy'),
+      `#!/bin/sh\necho ran >> ${JSON.stringify(agyRan)}\n`,
+      { mode: 0o755 }
+    )
+    return {
+      themes: themesFoldersIn(
+        path.join(b.home, '.koloft', 'agy', "o'brien"),
+        path.join(b.home, '.gemini'),
+        path.join(b.home, 'dotfiles')
+      ),
+      start: () => b.run(),
+      timesAgyRan: () => fs.readFileSync(agyRan, 'utf8').trim().split('\n').length
+    }
+  }
+
+  // AGY§4
+  it.each(THE_PERSONS_FOLDER_IS)(
+    "an Antigravity tab copies the color themes its account's folder on the machine already holds to the person's own there (%s), a linked one as the file it leads to, where one of the same name stays as it is; keeps the whole old folder as themes.before-shared; and a later start changes nothing more",
+    (_, isALink) => {
+      const { themes, start, timesAgyRan } = machineWithAnAgyThatCountsItsStarts()
+      const shared = bothSidesHoldThemes(themes, isALink)
+      for (const starts of [1, 2]) {
+        start()
+        expect(timesAgyRan()).toBe(starts)
+        expect(themesNow(themes)).toEqual(shared)
+      }
+    }
+  )
+
+  // AGY§4
+  it.each(THEMES_STAY_AS_THEY_ARE_WHEN)(
+    "an Antigravity tab starts with the color themes of its account's folder on the machine and the person's own there left as they were when %s",
+    (_, inTheWay) => {
+      const { themes, start, timesAgyRan } = machineWithAnAgyThatCountsItsStarts()
+      themesMadeInATab(themes)
+      inTheWay(themes)
+      const before = themesNow(themes)
+      start()
+      expect(timesAgyRan()).toBe(1)
+      expect(themesNow(themes)).toEqual(before)
+    }
+  )
 
   // AGY§6
   it("an Antigravity tab started without an API key runs agy without the machine's own key or its switch to Application Default Credentials", () => {
@@ -2370,6 +2502,97 @@ ${meanwhile}
     expect(res.status).toBe(0)
     expect(res.stdout).not.toContain('first run on this machine')
     expect(b.claudeCalls()).toHaveLength(1)
+  })
+
+  // CC§7
+  describe('keeps an Anthropic key saved by /login on the machine from a custom gateway account', () => {
+    const LAST_THAT_SENDS_THE_SAVED_KEY = '2.1.352'
+    const FIRST_THAT_KEEPS_IT = '2.1.353'
+    const GATEWAY_KEY = 'gateway-key-fixture'
+    const GATEWAY_URL = 'https://gateway.test/api'
+
+    const onTheGateway = (tabId: string): TabSpec =>
+      spec({
+        tabId,
+        onAGateway: true,
+        env: accountEnv('custom', 'glm', GATEWAY_KEY, { baseUrl: GATEWAY_URL }),
+        settings: machineHookSettings(tabId, '$HOME/.koloft/m-0000000000000000', false, false)
+      })
+
+    const machineWith = (version: string, update: WhatItsUpdateDoes): Box => {
+      const b = box(onTheGateway('T'))
+      fs.writeFileSync(
+        path.join(b.home, '.koloft', 'm-0000000000000000', 'hook.sh'),
+        '#!/bin/sh\nexit 0\n',
+        { mode: 0o755 }
+      )
+      b.claude.is(version, update)
+      return b
+    }
+
+    const claudeRanOn = (b: Box): string[] =>
+      b
+        .order()
+        .filter((line) => line.startsWith('claude '))
+        .map((line) => (line.includes('--settings') ? 'the session' : line))
+
+    const start = (
+      version: string,
+      update: WhatItsUpdateDoes
+    ): { b: Box; res: TabRun; claudeRan: string[] } => {
+      const b = machineWith(version, update)
+      const res = b.run()
+      return { b, res, claudeRan: claudeRanOn(b) }
+    }
+    const WARM_UP = 'claude -p ok --max-turns 1'
+    const told = (b: Box, source: StartSource): Promise<string[]> =>
+      toldByTheStartHooks(settingsHandedToClaude(b), source, b.env())
+
+    it('an older Claude Code there is updated before the first-run warm-up and the session, saying why and without the gateway’s address or token, and then the session gets the settings for the new one, which name the Interrupt hook, and there is nothing more to tell', async () => {
+      const { b, res, claudeRan } = start(LAST_CLAUDE_WITHOUT_THE_INTERRUPT_HOOK, {
+        liftsItTo: FIRST_THAT_KEEPS_IT
+      })
+      expect(claudeRan).toEqual([UPDATE_CALL, WARM_UP, 'the session'])
+      expect(hooksNamedToClaude(b)).toContain('Interrupt')
+      expect(res.stderr).toMatch(/gateway.*Anthropic key.*updating/i)
+      expect(b.claude.envOfItsUpdate()).toContain('PATH=')
+      expect(b.claude.envOfItsUpdate()).not.toContain(GATEWAY_KEY)
+      expect(b.claude.envOfItsUpdate()).not.toContain(GATEWAY_URL)
+      expect(b.env().ANTHROPIC_AUTH_TOKEN).toBe(GATEWAY_KEY)
+      expect(await told(b, 'startup')).toEqual([])
+    })
+
+    it('when that update fails, the session starts all the same, with settings that do not name the Interrupt hook this old one lacks, and as it starts or resumes, not after /clear, Claude shows once that the saved key goes out too and how to stop it', async () => {
+      const { b, res, claudeRan } = start(LAST_CLAUDE_WITHOUT_THE_INTERRUPT_HOOK, 'fails')
+      expect(res.status).toBe(0)
+      expect(hooksNamedToClaude(b)).not.toContain('Interrupt')
+      expect(claudeRan).toEqual([UPDATE_CALL, WARM_UP, 'the session'])
+      expect(b.env().ANTHROPIC_AUTH_TOKEN).toBe(GATEWAY_KEY)
+      for (const source of ['startup', 'resume'] as const) {
+        const said = await told(b, source)
+        expect(said).toHaveLength(1)
+        expect(said[0]).toMatch(/gateway.*Anthropic key.*claude auth logout.*restart/i)
+      }
+      expect(await told(b, 'clear')).toEqual([])
+    })
+
+    it('a tab that looks just as the mark of another tab’s running update is being written waits for that update, and starts on the new one with no second update and nothing to tell', async () => {
+      const b = machineWith(LAST_THAT_SENDS_THE_SAVED_KEY, {
+        liftsItTo: FIRST_THAT_KEEPS_IT,
+        afterStartsWaiting: 2
+      })
+      writeTabPackage(b.tabs, onTheGateway('OTHER'))
+      const other = b.openTab('OTHER')
+      const otherIsClosed = new Promise((resolve) => other.on('close', resolve))
+      await vi.waitFor(() => expect(b.claude.startsThatWaited()).toBe(1), 10_000)
+      other.kill('SIGKILL')
+      await otherIsClosed
+      theUpdateMarkIsCaughtBetweenEmptiedAndWritten(b.home)
+
+      expect(b.run().status).toBe(0)
+      expect(claudeRanOn(b)).toEqual([UPDATE_CALL, WARM_UP, 'the session'])
+      expect(await told(b, 'startup')).toEqual([])
+    }, 60_000)
   })
 
   // CC§1

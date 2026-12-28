@@ -13,6 +13,7 @@ import {
 } from '../../src/agents/codex/main/codexMachine'
 import { ANSWER_STARTS, answerOf as withoutTheGreeting } from '../../src/main/remote/ssh'
 import { processAlive } from '../e2e/helpers/processAlive'
+import { NODE_ENDS_WITH_THIS_TEST, THIS_TEST_RUNS } from './helpers/endsWithThisTest'
 
 const KEEPER_LOOKS_EVERY_MS = 10_000
 const ONE_LOOK_AND_ITS_ANSWERS_MS = KEEPER_LOOKS_EVERY_MS + 4000 + 1200
@@ -27,21 +28,28 @@ const WHILE_THE_STOP_WAITS_ON_A_SERVER_THAT_IGNORES_TERM_MS = 400
 const TWO_LOOKS_AND_MORE_MS = 3 * ONE_LOOK_AND_ITS_ANSWERS_MS + A_CROWDED_MAC_GETS_THERE_WITHIN_MS
 const INSTANCE = 'test-instance'
 const FAKE_SERVER = path.join(__dirname, 'helpers', 'fakeMachineCodexServer.cjs')
+const RUN_THE_FAKE_SERVER = [
+  '-e',
+  `${NODE_ENDS_WITH_THIS_TEST} require(process.argv[1])`,
+  FAKE_SERVER
+]
+const WAITS_WHILE_THIS_TEST_RUNS = `while ${THIS_TEST_RUNS}; do sleep 1; done`
 const SHORT_ENOUGH_FOR_A_SOCKET = '/tmp'
 
 interface Lab {
   expect: ExpectStatic
   folder(): string
   run(file: string, args: string[], env?: NodeJS.ProcessEnv): ChildProcess
+  alsoEnds(pid: number): void
 }
 
 function aLab(finished: (cleanUp: () => void) => void, expect: ExpectStatic): Lab {
-  const started: ChildProcess[] = []
+  const started: number[] = []
   const folders: string[] = []
   finished(() => {
-    for (const child of started)
+    for (const pid of started)
       try {
-        process.kill(child.pid!, 'SIGKILL')
+        process.kill(pid, 'SIGKILL')
       } catch {}
     for (const folder of folders) fs.rmSync(folder, { recursive: true, force: true })
   })
@@ -54,9 +62,10 @@ function aLab(finished: (cleanUp: () => void) => void, expect: ExpectStatic): La
     },
     run: (file, args, env) => {
       const child = spawn(file, args, { stdio: 'ignore', env })
-      started.push(child)
+      started.push(child.pid!)
       return child
-    }
+    },
+    alsoEnds: (pid) => void started.push(pid)
   }
 }
 
@@ -89,9 +98,11 @@ async function aServerAndItsKeeper(
   const says = (now: Record<string, Thread>): void =>
     fs.writeFileSync(S + '.state.json', JSON.stringify({ loaded: Object.keys(now), threads: now }))
   says(loaded)
-  lab.run(process.execPath, [FAKE_SERVER, 'app-server', S])
+  lab.run(process.execPath, [...RUN_THE_FAKE_SERVER, 'app-server', S])
   const { expect } = lab
   await expect.poll(() => fs.existsSync(S + '.pid')).toBe(true)
+  const itsCommand = readNumber(S + '.command')
+  lab.alsoEnds(itsCommand)
   const keeperFile = path.join(folder, KEEPER_FILE)
   fs.writeFileSync(keeperFile, KEEPER_JS)
   const keeper = lab.run(process.execPath, [keeperFile, S, String(restMs)])
@@ -100,7 +111,7 @@ async function aServerAndItsKeeper(
     lab,
     S,
     server: readNumber(S + '.pid'),
-    itsCommand: readNumber(S + '.command'),
+    itsCommand,
     keeper,
     says,
     heard: () =>
@@ -253,7 +264,7 @@ describe('the keeper beside a Codex server on another machine, while no Koloft i
 
       const koloftsProxy = lab.run('/bin/sh', [
         '-c',
-        'sleep 600; :',
+        WAITS_WHILE_THIS_TEST_RUNS,
         'codex',
         'app-server',
         'proxy',
@@ -284,7 +295,7 @@ describe('the keeper beside a Codex server on another machine, while no Koloft i
       const machine = await aServerAndItsKeeper(lab, { resting: IDLE }, 0)
       const koloftsProxy = lab.run('/bin/sh', [
         '-c',
-        'sleep 600; :',
+        WAITS_WHILE_THIS_TEST_RUNS,
         'codex',
         'app-server',
         'proxy',
@@ -330,7 +341,7 @@ describe('what the first connect of a new Koloft run does with the Codex servers
 
   const KEEPER_REST_MS = '1800000'
   const programNamed = (lab: Lab, ...words: string[]): number =>
-    lab.run('/bin/sh', ['-c', 'sleep 600; :', ...words]).pid!
+    lab.run('/bin/sh', ['-c', WAITS_WHILE_THIS_TEST_RUNS, ...words]).pid!
   const aKeeperOf = (lab: Lab, home: string, D: string, key: string): number =>
     programNamed(
       lab,
@@ -470,7 +481,7 @@ describe('what the first connect of a new Koloft run does with the Codex servers
     const { home, D } = aMachineHome(lab)
     const server = lab.run('/bin/sh', [
       '-c',
-      "trap '' TERM; sleep 600; :",
+      `trap '' TERM; ${WAITS_WHILE_THIS_TEST_RUNS}`,
       'codex',
       'app-server',
       '--listen',
@@ -557,8 +568,8 @@ describe('what the first connect of a new Koloft run does with the Codex servers
     return key ? [key, ...env.sort()] : []
   }
 
-  // ADR-0039 CODEX§47 PLATFORM§100
-  it('a resume finds the server that still holds its thread, with the tab id and pass that server started with and nothing else of its environment, only while that server listens and its own keeper lives; of a process on that pid that is not that server, it reads no tab id or pass', async () => {
+  // ADR-0039 ADR-0069 CODEX§47 PLATFORM§100
+  it('a resume finds the server that still holds its thread, with the tab id and pass that server started with and nothing else of its environment, and the folders it was started without the settings of, only while that server listens and its own keeper lives; of a process on that pid that is not that server, it reads no tab id or pass', async () => {
     const lab = aLab(onTestFinished, expect)
     const { home, D } = aMachineHome(lab)
     const keeper = (key: string): number => aKeeperOf(lab, home, D, key)
@@ -592,6 +603,7 @@ describe('what the first connect of a new Koloft run does with the Codex servers
     try {
       fs.writeFileSync(`${D}/held.thread`, 'another-thread\nthe-thread\n')
       fs.writeFileSync(`${D}/held.keeper`, String(keeper('held')))
+      fs.writeFileSync(`${D}/held.held`, '/work/my app\n/work\n')
       fs.writeFileSync(`${D}/keeperGone.thread`, 'its-thread\n')
       fs.writeFileSync(`${D}/keeperGone.keeper`, String(aGonePid()))
       fs.writeFileSync(`${D}/noSocket.thread`, 'lonely-thread\n')
@@ -600,7 +612,13 @@ describe('what the first connect of a new Koloft run does with the Codex servers
       fs.writeFileSync(`${D}/strange.keeper`, String(keeper('strange')))
       await expect
         .poll(() => answerOf(home, 'the-thread'))
-        .toEqual(['held', 'KOLOFT_TAB_ID=pty-earlier', 'KOLOFT_TAB_PASS=the-servers-own-pass'])
+        .toEqual([
+          'held',
+          'KOLOFT_TAB_ID=pty-earlier',
+          'KOLOFT_TAB_PASS=the-servers-own-pass',
+          'held=/work',
+          'held=/work/my app'
+        ])
       expect(answerOf(home, 'a-thread-on-a-reused-pid')).toEqual(['strange'])
       for (const thread of ['the-', 'its-thread', 'lonely-thread', 'no-such-thread'])
         expect(answerOf(home, thread)).toEqual([])

@@ -2,15 +2,23 @@ import fs from 'fs'
 import path from 'path'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
+import { worktreeRegisteredAt, type GitOut } from '@core/worktree'
+import { worktreeHomeOf } from '@shared/cronNames'
 import { barePath } from '@shared/remoteKey'
 import { SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
+import type { ProjectInfo } from '@shared/types'
 import { gitIgnoredAmong } from './gitIgnored'
 import { GIT_TIMEOUT_MS } from './gitStatus'
 import { GIT_STEP_TIMEOUT_MS } from './gitSteps'
 import type { Machine } from './host/machine'
-import { realpathSafe } from './projectInfo'
-import { gaveNoAnswer } from './remote/ssh'
-import { dirExistsSync, MachineOutOfReach } from './resumePlan'
+import { projectInfoFor, realpathSafe } from './projectInfo'
+import { gaveNoAnswer, problemOf, sshLinkBroke } from './remote/ssh'
+import {
+  dirExistsSync,
+  MachineOutOfReach,
+  worktreeFolderAround,
+  worktreeHomeRoot
+} from './resumePlan'
 
 const execFileAsync = promisify(execFile)
 
@@ -73,6 +81,39 @@ function isNoWorktree(tree: string): boolean {
   return !!gitdir && !fs.existsSync(path.resolve(realpathSafe(tree), gitdir))
 }
 
+const NOTHING_CAN_BE_HIDDEN_THERE_SH = `there=$1
+while [ ! -e "$there" ]; do there=$(dirname "$there"); done
+[ "$there" != "$1" ] && [ -x "$there" ]`
+const SAYS_NOTHING_IS_THERE = new Set(['ENOENT', 'ENOTDIR'])
+
+export async function isGone(folder: string, machine?: Pick<Machine, 'sh'>): Promise<boolean> {
+  const dir = barePath(folder)
+  if (!machine)
+    return fs.promises.stat(dir).then(
+      () => false,
+      (error: NodeJS.ErrnoException) => SAYS_NOTHING_IS_THERE.has(error.code ?? '')
+    )
+  const r = await machine.sh(NOTHING_CAN_BE_HIDDEN_THERE_SH, [dir], { timeoutMs: GIT_TIMEOUT_MS })
+  if (sshLinkBroke(r)) throw new Error(problemOf(r))
+  return r.code === 0
+}
+
+function isGoneOrItsDotGitIsBroken(tree: string): boolean {
+  try {
+    fs.accessSync(path.join(tree, '.git'), fs.constants.R_OK)
+    return isNoWorktree(tree)
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ENOENT' || !dirExistsSync(tree)
+  }
+}
+
+export function projectInfoToCloseOnThisMac(dir: string): ProjectInfo {
+  const tree = worktreeFolderAround(dir)
+  const root = tree && worktreeHomeRoot(tree)
+  if (!root || !dirExistsSync(root) || !isGoneOrItsDotGitIsBroken(tree)) return projectInfoFor(dir)
+  return { root, treeRoot: tree, worktreeName: path.basename(tree) }
+}
+
 export async function isAHalfMadeWorktree(
   worktreePath: string,
   machine?: Pick<Machine, 'sh'>
@@ -107,8 +148,8 @@ still_missing() { in_tree ls-files --deleted; }
 missing=$(still_missing) || exit 1
 while [ -n "$missing" ]; do
   before=$missing
-  in_tree checkout-index -a -q
-  missing=$(still_missing) && [ "$missing" != "$before" ] || exit 1
+  said=$(in_tree checkout-index -a -q 2>&1)
+  missing=$(still_missing) && [ "$missing" != "$before" ] || { printf '%s' "$said"; exit 1; }
 done`
 // PLATFORM§30
 const REGISTER_THE_WORKTREE_AGAIN_SH = `${IS_IT_STILL_REGISTERED_SH}
@@ -165,13 +206,11 @@ elif [ -n "$rebuild" ] && git -C "$root" show-ref --verify --quiet "refs/heads/$
 else set -- -b "$branch" "$base"; fi
 if [ -d "$tree" ]; then
   if [ -z "$rebuild" ] || ! is_no_worktree "$tree"; then echo ${THERE}
-  elif {
-    put_back_the_missing_files "$root" "$tree" "$@" && {
-      not_copied=$(copy_the_includes "$root" "$tree" 2>&1)
-      register_the_worktree_again "$root" "$tree" "$@"
-    }
-  } >/dev/null 2>&1; then printf '${MADE}\\n%s' "$not_copied"
-  else printf '${FAILED}\\n%s' 'The files missing from the worktree could not be put back'; fi
+  elif said=$(put_back_the_missing_files "$root" "$tree" "$@" 2>&1) && {
+    not_copied=$(copy_the_includes "$root" "$tree" 2>&1)
+    said=$(register_the_worktree_again "$root" "$tree" "$@" 2>&1)
+  }; then printf '${MADE}\\n%s' "$not_copied"
+  else printf '${FAILED}\\n%s' "\${said:-The files missing from the worktree could not be put back}"; fi
   exit 0
 fi
 git -C "$root" worktree remove "$tree" 2>/dev/null
@@ -182,7 +221,7 @@ else drop_what_the_stopped_add_left; printf '${FAILED}\\n%s' "$said"; fi`
 const CHECKOUT_OF_A_HUGE_REPO_FITS_IN_MS = 5 * GIT_STEP_TIMEOUT_MS
 const COPY_OF_HUGE_INCLUDES_FITS_IN_MS = 5 * GIT_STEP_TIMEOUT_MS
 
-const THIS_MAC: ScriptRunner = {
+export const THIS_MAC: ScriptRunner = {
   runScript: (script, args, timeoutMs) =>
     execFileAsync('sh', ['-c', script, 'sh', ...args], { timeout: timeoutMs }).then(
       (r) => r.stdout,
@@ -215,6 +254,91 @@ export async function makeOrRefillWorktree(
   if (why) console.error(INCLUDES_NOT_COPIED, worktreePath, why)
   if (outcome === MADE && !machine) await copyWorktreeIncludes(root, worktreePath)
   return outcome
+}
+
+const BRANCH_PREFIX = 'worktree-'
+
+async function commitsBeyond(
+  git: GitOut,
+  root: string,
+  tip: string,
+  refs: string[]
+): Promise<boolean> {
+  const missing = ['rev-list', '--ignore-missing', '-n', '1', tip, '--not', ...refs, '--']
+  return (await git(root, missing)) !== ''
+}
+
+async function branchLeftFor(git: GitOut, root: string, name: string): Promise<string | undefined> {
+  const asked = `${BRANCH_PREFIX}${name}`
+  const listed = await git(
+    root,
+    ['for-each-ref', '--ignore-case', '--format=%(refname:lstrip=2)', `refs/heads/${asked}`],
+    undefined,
+    (_said, noAnswer) => {
+      if (noAnswer) throw new MachineOutOfReach()
+    }
+  )
+  const left = (listed ?? '').split('\n')
+  return left.find((b) => b === asked) ?? left.find((b) => b.toLowerCase() === asked.toLowerCase())
+}
+
+// CC§3 PLATFORM§30
+export async function reopenLeftWorktree(
+  d: {
+    git: GitOut
+    dirExists(dir: string): Promise<boolean>
+    held(tree: string): boolean
+  },
+  root: string,
+  name: string,
+  machine?: Pick<Machine, 'sh' | 'runScript'>
+): Promise<{ tree: string; branch: string } | undefined> {
+  const { git } = d
+  const asked = `${worktreeHomeOf(root)}/${name}`
+  const folderAt = async (dir: string): Promise<'gone' | 'half made' | 'there'> => {
+    if (!(await d.dirExists(dir))) return 'gone'
+    return (await isAHalfMadeWorktree(dir, machine)) ? 'half made' : 'there'
+  }
+  let folder = await folderAt(asked)
+  if (folder === 'there') return undefined
+  const ownBranch = await branchLeftFor(git, root, name)
+  const tree = ownBranch
+    ? `${worktreeHomeOf(root)}/${ownBranch.slice(BRANCH_PREFIX.length)}`
+    : asked
+  if (tree !== asked) {
+    folder = await folderAt(tree)
+    if (folder === 'there' || d.held(tree)) return undefined
+  }
+  const registered = await worktreeRegisteredAt(git, root, tree)
+  if (!ownBranch && !registered) return undefined
+  if (
+    registered?.branch === null &&
+    (await commitsBeyond(git, root, registered.head, ['--branches', '--remotes']))
+  ) {
+    const commit = registered.head.slice(0, 7)
+    throw new Error(
+      `Worktree ${name} was on commit ${commit}, which no branch holds. Keep it with "git branch <new name> ${commit}" and try again, or pick another name.`
+    )
+  }
+  const checkedOutInRoot = (await git(root, ['symbolic-ref', '-q', 'HEAD']))?.trim()
+  const newWorkStartsAt = [checkedOutInRoot ?? [], 'refs/remotes/origin/HEAD'].flat()
+  let branch: string | undefined
+  for (const left of new Set([registered?.branch, ownBranch])) {
+    if (left && (await commitsBeyond(git, root, `refs/heads/${left}`, newWorkStartsAt))) {
+      branch = left
+      break
+    }
+  }
+  if (registered?.locked) await git(root, ['worktree', 'unlock', barePath(tree)])
+  if (!branch) {
+    if (registered) await git(root, ['worktree', 'remove', barePath(tree)])
+    if (!ownBranch) return undefined
+    if (folder === 'gone' && (await git(root, ['branch', '-D', ownBranch])) !== null)
+      return undefined
+    branch = ownBranch
+  }
+  await makeOrRefillWorktree(root, tree, { branch, base: branch, rebuild: true }, machine)
+  return { tree, branch }
 }
 
 // CC§3

@@ -224,10 +224,10 @@ export class StoppedNudge {
     this.closedQuestionForAMessage.delete(tabId)
   }
 
-  turnStarted(tabId: string): void {
+  turnStarted(tabId: string, beganBeforeThisRun = false): void {
     this.noLongerOnTheList(tabId)
     this.awaitingQuietOnBind.delete(tabId)
-    this.turnSeen.add(tabId)
+    if (!beganBeforeThisRun) this.turnSeen.add(tabId)
     if (this.wentOnAfterItsQuestion(tabId)) return
     this.choseToWaitOnOtherWork.delete(tabId)
     const itsNudgeStartedIt = this.toldJustNow(tabId)

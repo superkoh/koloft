@@ -39,6 +39,8 @@ export function askWiring(d: AskWiringDeps) {
       return ask && planInFull(ask)
     },
     pendingAskOf,
+    waitingAskOf: async (tabId: string): Promise<PendingAsk | undefined> =>
+      (await pendingAskOf(tabId)) && agentOf(tabId)?.askNow(tabId),
     askOnScreenOf: (tabId: string): PendingAsk | undefined => agentOf(tabId)?.askShown(tabId),
     shownAskOf: async (tabId: string): Promise<PendingAsk | undefined> => {
       const agent = agentOf(tabId)

@@ -36,7 +36,8 @@ export const plugin: PluginManifest = {
     { verb: 'workspace' },
     { verb: 'instructions' },
     { verb: 'inbox' },
-    { verb: 'connector-setup', waitsForOwner: true }
+    { verb: 'connector-setup', waitsForOwner: true },
+    { verb: 'gh-ask', waitsForOwner: true }
   ],
   text: [...TEXT, ...SKILL_TEXT],
   slotsEachAgentFills: [

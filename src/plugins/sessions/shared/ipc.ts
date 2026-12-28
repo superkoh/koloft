@@ -5,6 +5,7 @@ export const CHANNELS = {
   update: 'sessions:update',
   activity: 'sessions:activity',
   list: 'sessions:list',
+  staysOpenInATab: 'sessions:staysOpenInATab',
   resumePlan: 'sessions:resumePlan',
   resume: 'sessions:resume',
   archive: 'sessions:archive',
@@ -33,6 +34,8 @@ export const CHANNELS = {
   instructionAsks: 'instructions:asks',
   instructionAsksList: 'instructions:list',
   instructionAnswer: 'instructions:answer',
+  projectSettingsRead: 'projectSettings:read',
+  projectSettingsAnswer: 'projectSettings:answer',
   worktrees: 'workspace:worktrees'
 } as const
 
