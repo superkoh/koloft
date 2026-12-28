@@ -35,6 +35,7 @@ http
       } catch {}
       const outputs = (request.input ?? []).filter((i) => i.type === 'function_call_output')
       fs.appendFileSync(log, JSON.stringify({ url: req.url, outputs }) + '\n')
+      fs.appendFileSync(`${log}.tools.jsonl`, JSON.stringify(request.tools ?? []) + '\n')
       const textOf = (content) =>
         typeof content === 'string'
           ? content

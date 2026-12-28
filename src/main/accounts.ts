@@ -198,11 +198,13 @@ async function writeSecret(service: string, name: string, secret: string): Promi
       return false
     }
   }
-  return oneAtATime(
-    service,
-    name,
-    async () => (await sealedWrite(service, name, secret)) && (await legacyDelete(service, name))
-  )
+  return oneAtATime(service, name, async () => {
+    const before = await sealedRead(service, name)
+    if (!(await sealedWrite(service, name, secret))) return false
+    if (await legacyDelete(service, name)) return true
+    if (typeof before === 'object') await sealedWrite(service, name, before.found)
+    return false
+  })
 }
 
 async function deleteSecret(service: string, name: string): Promise<boolean> {

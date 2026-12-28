@@ -20,6 +20,7 @@ import { koloftInSession, koloftRunIn, typeIn } from './helpers/remoteTab'
 import { asksOpenAtOnceAreEachNamedAndAnswered, rowNamesTheAsk } from './helpers/agyAsksAtOnce'
 import {
   E2E_AGY_ACCOUNT,
+  E2E_AGY_ACCOUNT_KEY,
   UNPACKAGED_BUILD_AGY_SVC,
   addAgyAccount,
   addKeychainEntry,
@@ -145,6 +146,14 @@ async function signInWithGoogleAs(page: Page, env: E2EEnv, name: string): Promis
   await expect.poll(signIn, { timeout: 30_000 }).toBeTruthy()
   return signIn()!
 }
+
+const textWithNoLineEnds = async (page: Page, tabId: string): Promise<string> =>
+  (await terminalText(page, tabId)).replaceAll('\n', '')
+
+const keysInTheKeychain = (env: E2EEnv): Record<string, string> =>
+  (JSON.parse(fs.readFileSync(env.keychainFile, 'utf8')) as Record<string, Record<string, string>>)[
+    UNPACKAGED_BUILD_AGY_SVC
+  ] ?? {}
 
 function apiKeyRouteOf(home: string): string | undefined {
   const file = path.join(home, 'antigravity-cli', 'settings.json')
@@ -1575,7 +1584,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
   })
 
   // AGY§6
-  test('Settings ▸ Sessions lists Antigravity as found; Settings ▸ Accounts shows the Antigravity account signed in, Paste Gemini API key clicked at the bottom edge of the pane scrolls its whole form into view, and a pasted Gemini API key adds an account kept in the Keychain and opens agy on it at once; once its colour and Terms screens are answered the row is ready, marked API KEY and metered', async ({
+  test('Settings ▸ Sessions lists Antigravity as found; Settings ▸ Accounts shows the Antigravity account signed in, Paste Gemini API key clicked at the bottom edge of the pane scrolls its whole form into view, and a pasted Gemini API key adds an account kept in the Keychain and opens agy on it at once, in a tab that never shows the key; once its colour and Terms screens are answered the row is ready, marked API KEY and metered', async ({
     env
   }) => {
     installAgy(env)
@@ -1621,6 +1630,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
           return setupTab && (await terminalText(page, setupTab))
         }, AGY_SETUP_SCREEN)
         .toContain('Choose your color scheme')
+      expect(await textWithNoLineEnds(page, setupTab)).not.toContain('AIza-second-key')
       await page.evaluate((t) => window.api.terminal.write(t, '\r'), setupTab)
       await expect
         .poll(() => terminalText(page, setupTab), AGY_SETUP_SCREEN)
@@ -1645,11 +1655,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
         { timeout: 20_000 }
       )
       await expect(added.locator('.acct-status')).toHaveCount(0)
-      const kc = JSON.parse(fs.readFileSync(env.keychainFile, 'utf8')) as Record<
-        string,
-        Record<string, string>
-      >
-      expect(kc[UNPACKAGED_BUILD_AGY_SVC].second).toBe('AIza-second-key')
+      expect(keysInTheKeychain(env).second).toBe('AIza-second-key')
       const own = JSON.parse(
         fs.readFileSync(
           path.join(env.userData, 'agy-homes', 'second', 'antigravity-cli', 'settings.json'),
@@ -1662,18 +1668,94 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
     }
   })
 
+  // AGY§6
+  test('Replace key on an Antigravity account that runs on a pasted key puts the new key in the Keychain in place of the old one and opens no tab, while a save the Keychain refuses says Could not save and keeps the old key; on an UNVERIFIED row it stands beside Sign in again and opens agy’s first-run tab, which runs on a key and shows neither the old key nor the new one', async ({
+    env
+  }) => {
+    const NOT_SET_UP = 'half-set'
+    const OLD_KEY = 'AIza-half-set-old'
+    const NEW_KEYS = { [E2E_AGY_ACCOUNT]: 'AIza-e2e-new', [NOT_SET_UP]: 'AIza-half-set-new' }
+    installAgy(env)
+    addKeychainEntry(env, UNPACKAGED_BUILD_AGY_SVC, NOT_SET_UP, OLD_KEY)
+    seedSettings(env, {
+      hintsOff: true,
+      accounts: [
+        { ...seededAccount(NOT_SET_UP, 'agy-home'), status: 'unverified' },
+        seededAccount(E2E_AGY_ACCOUNT, 'agy-home')
+      ]
+    })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await sendShortcut(app, 'shortcut:open-settings')
+      await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
+      const rowOf = (name: string): Locator =>
+        page.locator('.acct-row', {
+          has: page.locator('.acct-name', { hasText: new RegExp(`^${name}$`) })
+        })
+      const form = page.locator('.acct-add')
+      const saveTheNewKeyOf = async (name: keyof typeof NEW_KEYS): Promise<void> => {
+        await form.locator('input[type="password"]').fill(NEW_KEYS[name])
+        await form.getByRole('button', { name: 'Save', exact: true }).click()
+      }
+      const ready = rowOf(E2E_AGY_ACCOUNT)
+      const notSetUp = rowOf(NOT_SET_UP)
+      const termsBefore = await termIds(page)
+
+      await ready.getByRole('button', { name: 'Replace key' }).click()
+      await expect(form.locator('.acct-add-title')).toHaveText(`Replace key ${E2E_AGY_ACCOUNT}`)
+      fs.chmodSync(env.keychainFile, 0o400)
+      try {
+        await saveTheNewKeyOf(E2E_AGY_ACCOUNT)
+        await expect(form.locator('.acct-add-err')).toHaveText('Could not save')
+      } finally {
+        fs.chmodSync(env.keychainFile, 0o600)
+      }
+      expect(keysInTheKeychain(env)[E2E_AGY_ACCOUNT]).toBe(E2E_AGY_ACCOUNT_KEY)
+      await saveTheNewKeyOf(E2E_AGY_ACCOUNT)
+      await expect(form).toHaveCount(0)
+      expect(keysInTheKeychain(env)).toEqual({
+        [NOT_SET_UP]: OLD_KEY,
+        [E2E_AGY_ACCOUNT]: NEW_KEYS[E2E_AGY_ACCOUNT]
+      })
+      await expect(ready.locator('.acct-badge')).toHaveText('API KEY')
+      await expect(ready.locator('.acct-status')).toHaveCount(0)
+      expect(await termIds(page)).toEqual(termsBefore)
+
+      await expect(notSetUp.locator('.acct-status')).toHaveText('UNVERIFIED')
+      await expect(notSetUp.locator('.acct-relogin')).toHaveText(['Sign in again', 'Replace key'])
+      await notSetUp.getByRole('button', { name: 'Replace key' }).click()
+      await saveTheNewKeyOf(NOT_SET_UP)
+      await expect(page.locator('.term-island > .wb-bar .wb-title')).toHaveText(
+        `Antigravity sign in: ${NOT_SET_UP}`,
+        { timeout: 20_000 }
+      )
+      let setupTab = ''
+      await expect
+        .poll(async () => {
+          setupTab = (await termIds(page)).find((id) => !termsBefore.includes(id)) ?? ''
+          return setupTab && (await terminalText(page, setupTab))
+        }, AGY_SETUP_SCREEN)
+        .toContain('Choose your color scheme')
+      expect(await textWithNoLineEnds(page, setupTab)).not.toMatch(/AIza/)
+      expect(keysInTheKeychain(env)).toEqual(NEW_KEYS)
+      const [firstRun] = agyCalls(env).filter(
+        (call) => call.geminiDir === path.join(env.userData, 'agy-homes', NOT_SET_UP)
+      )
+      expect(firstRun.env.GEMINI_API_KEY).toBe(true)
+      expect(JSON.stringify(firstRun)).not.toMatch(/AIza/)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   test('deleting an Antigravity API key account takes its key out of the Keychain: the question says the API key goes and the sign-in folder stays, a delete the Keychain refuses keeps the row with a line saying so, Delete again removes both, and a Google sign-in under the same name then opens agy with no Gemini key and no API key route', async ({
     env
   }) => {
     installAgy(env)
     seedSettings(env, { hintsOff: true })
-    const keyOf = (): string | undefined =>
-      (
-        JSON.parse(fs.readFileSync(env.keychainFile, 'utf8')) as Record<
-          string,
-          Record<string, string>
-        >
-      )[UNPACKAGED_BUILD_AGY_SVC]?.[E2E_AGY_ACCOUNT]
+    const keyOf = (): string | undefined => keysInTheKeychain(env)[E2E_AGY_ACCOUNT]
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()

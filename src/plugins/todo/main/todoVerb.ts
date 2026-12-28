@@ -121,7 +121,7 @@ function isBusy({ live, row, unseen }: PlacedRow, d: TabState): boolean {
 
 function groupOf(c: Candidate, d: TabState): SessionGroup {
   const { live, row, unseen } = c.placed
-  if (unseen) return 'asking'
+  if (unseen) return unseen.status === 'approval' ? 'asking' : 'turnDone'
   if (live) return d.asking(live.tabId) || live.status === 'approval' ? 'asking' : 'turnDone'
   if (row.running) return 'asleep'
   const { check } = c

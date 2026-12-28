@@ -69,6 +69,7 @@ export const agent = {
   },
   // AGY§25
   envNameOfItsSessionIdInCommandsItRuns: 'ANTIGRAVITY_CONVERSATION_ID',
+  shellTestThatABackgroundCopyRunsTheCommand: 'false',
   // AGY§21
   namedModels: [
     { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },

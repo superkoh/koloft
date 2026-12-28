@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { spawnSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
+import { envOfABackgroundJob, envOfAForkCopy, REFUSED_AS_A_COPY } from './helpers/backgroundJob'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 
 const thisMac = vi.hoisted(() => ({ userData: '', node: '' }))
@@ -106,11 +107,16 @@ function agentsSession(kind: (typeof KINDS)[number]) {
   }
   const linkCloses = (): void =>
     fs.rmSync(path.join(cache, 'daemon', 'a-workspace', `koloft-${TAB}.session`), { force: true })
+  const runIn = (
+    jobEnv: Record<string, string>,
+    ...args: string[]
+  ): { code: number | null; said: string } => {
+    const r = spawnSync(command, args, { env: { ...env, ...jobEnv }, encoding: 'utf8' })
+    return { code: r.status, said: r.stdout + r.stderr }
+  }
   return {
-    run: (...args: string[]): { code: number | null; said: string } => {
-      const r = spawnSync(command, args, { env, encoding: 'utf8' })
-      return { code: r.status, said: r.stdout + r.stderr }
-    },
+    runIn,
+    run: (...args: string[]) => runIn({}, ...args),
     goesAway: (refuses: string): void => {
       linkCloses()
       if (refuses === NOTHING_LISTENS) fs.writeFileSync(portsHeld, '')
@@ -129,6 +135,24 @@ function agentsSession(kind: (typeof KINDS)[number]) {
       fs.existsSync(ranOnFile) ? fs.readFileSync(ranOnFile, 'utf8').trim().split('\n') : []
   }
 }
+
+// CC§5 ADR-0052
+describe.each(KINDS)('playwright-cli run %s by a session in the background', (kind) => {
+  it('starts nothing in a copy made with /fork, which has the tab id of another session, and says so', () => {
+    const s = agentsSession(kind)
+    expect(s.runIn(envOfAForkCopy(), 'open', A)).toEqual({
+      code: 1,
+      said: expect.stringMatching(REFUSED_AS_A_COPY)
+    })
+    expect(s.run(...EVAL).said).toContain(NOT_OPEN)
+  })
+
+  it('runs as ever in one that is no copy', () => {
+    const s = agentsSession(kind)
+    const { code, said } = s.runIn(envOfABackgroundJob({ state: 'running' }), 'open', A)
+    expect({ code, said }).toEqual({ code: 0, said: expect.stringContaining(A) })
+  })
+})
 
 describe.each(KINDS)(
   'an agent’s playwright-cli %s, once Koloft was restarted or its link dropped and came back',

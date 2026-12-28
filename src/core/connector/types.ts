@@ -113,7 +113,11 @@ export interface ConnectorPasteAskView {
 
 export type ConnectorSetupStartResult =
   | { ok: true; tabId: string }
-  | { ok: false; code: 'no-ai-account' | 'unavailable' | 'not-found' | 'failed'; error: string }
+  | {
+      ok: false
+      code: 'no-ai-account' | 'unavailable' | 'not-found' | 'failed' | 'called-off'
+      error: string
+    }
 
 export type ConnectorSecretSubmitResult =
   | { ok: true; accountId: string; label: string; mode: ConnectorSetupMode }

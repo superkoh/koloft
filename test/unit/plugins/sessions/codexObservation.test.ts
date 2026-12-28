@@ -39,7 +39,8 @@ function fixture(leftRunning?: ConstructorParameters<typeof CodexObservation>[2]
       if (
         event.type === 'turn-failed' ||
         event.type === 'left-turn' ||
-        event.type === 'interrupted'
+        event.type === 'interrupted' ||
+        event.type === 'limits-picked'
       )
         return
       const turn = turnOf(event)
