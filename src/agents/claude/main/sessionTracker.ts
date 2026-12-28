@@ -171,7 +171,7 @@ export function sessionEventFromHook(
 }
 
 // CC§8
-const THE_SAME_CLAUDE_GOES_ON = new Set(['clear', 'resume'])
+const THE_SAME_CLAUDE_GOES_ON = new Set(['clear', 'resume', 'fork'])
 // CC§8
 const AGENT_TYPES = new Set(['subagent', 'workflow', 'mcp-task', 'cloud-session'])
 // CC§8

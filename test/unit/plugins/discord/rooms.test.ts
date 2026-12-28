@@ -103,6 +103,21 @@ describe('a session’s room on Discord', () => {
     expect(calls).toEqual([])
   })
 
+  it('after /branch it goes on with the tab, now under the new id alone, and says nothing in it; the conversation the tab left, opened in a tab of its own, has no room, and closing that tab leaves the room open', async () => {
+    const { rooms, calls, stored, show } = setup()
+    await rooms.open(fix, show)
+    await rooms.bound('tab-1', 'k1', fresh)
+    calls.length = 0
+    await rooms.bound('tab-1', 'branch', async () => false, true)
+    await rooms.bound('tab-2', 'k1', async () => false)
+    expect(stored()[0].keys).toEqual(['branch'])
+    expect(rooms.carried('tab-1')).toBe('t701')
+    expect(rooms.tabOfThread('t701')).toBe('tab-1')
+    expect(rooms.carried('tab-2')).toBeUndefined()
+    await rooms.closed('tab-2')
+    expect(calls).toEqual([])
+  })
+
   it('a tab that resumes another session that already talked leaves the room behind with the session it belongs to', async () => {
     const { rooms, calls, stored, show } = setup()
     await rooms.open(fix, show)

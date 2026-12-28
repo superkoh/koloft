@@ -1652,6 +1652,55 @@ function handleLine(line, peerMessage) {
     process.stdout.write(`\r\n[fake-claude] forked -> ${jobId}\r\n> `)
     return
   }
+  // CC§5 CC§8
+  if (text === '/branch' || text.startsWith('/branch ')) {
+    const left = sessionId
+    const history = fs
+      .readFileSync(transcript, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((record) => JSON.parse(record))
+      .filter(({ type }) => ['user', 'assistant', 'attachment', 'system'].includes(type))
+    const itsFirstPrompt = history.find(
+      ({ type, message }) => type === 'user' && typeof message.content === 'string'
+    ).message.content
+    const name = text.slice('/branch '.length).trim() || `${itsFirstPrompt} (Branch)`
+    fireHook('end', { session_id: left, transcript_path: transcript, cwd, reason: 'resume' })
+    sessionId = require('crypto').randomUUID()
+    transcript = path.join(path.dirname(transcript), sessionId + '.jsonl')
+    append(
+      history.map((record) => ({
+        ...record,
+        sessionId,
+        forkedFrom: {
+          sessionId: left,
+          messageUuid: record.uuid ?? require('crypto').randomUUID()
+        }
+      }))
+    )
+    append([
+      { type: 'custom-title', customTitle: name, sessionId },
+      { type: 'agent-name', agentName: name, sessionId }
+    ])
+    registerPeer(Date.now())
+    fireHook('start', {
+      session_id: sessionId,
+      transcript_path: transcript,
+      cwd,
+      hook_event_name: 'SessionStart',
+      source: 'fork',
+      session_title: name
+    })
+    const said = `Branched session. You're now in the new one. Back to the original: /resume ${left}`
+    append(
+      [
+        '<command-name>/branch</command-name>',
+        `<local-command-stdout>${said}</local-command-stdout>`
+      ].map((content) => ({ type: 'system', subtype: 'local_command', content, cwd }))
+    )
+    process.stdout.write(`\r\n[fake-claude] branched -> session ${sessionId}\r\n> `)
+    return
+  }
   // CC§5
   if (text === '/move-to-background') {
     const phantom = require('crypto').randomUUID()

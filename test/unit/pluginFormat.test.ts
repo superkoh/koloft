@@ -252,7 +252,13 @@ interface PinnedFormats {
       }
       MODEL_BUSY: string
       QUESTION_ASKED: { tabId: string; id: string }
-      SESSION_BOUND: { tabId: string; key: string; idleCompaction: boolean; startedOver?: boolean }
+      SESSION_BOUND: {
+        tabId: string
+        key: string
+        idleCompaction: boolean
+        startedOver?: boolean
+        branched?: boolean
+      }
       STATE_CHANGED: { tabId: string; prev: V7RunState | undefined; next: V7RunState }
       TOOL_DONE: {
         tabId: string

@@ -52,6 +52,12 @@ useRunStateTrackers()
 
 const A_SESSION_THIS_TAB_NEVER_HELD = '55555555-5555-4555-8555-555555555555'
 
+const TYPED_IN_THE_TAB = [
+  { typed: '/clear', source: 'clear' },
+  { typed: '/resume', source: 'resume' },
+  { typed: '/branch', source: 'fork' }
+] as const
+
 function opensInAnotherTab(tracker: SessionTracker, firstTab: string, sid: string): void {
   const { cwd } = tracker.infoOf(firstTab)!
   const otherTab = `${firstTab}-other`
@@ -60,7 +66,7 @@ function opensInAnotherTab(tracker: SessionTracker, firstTab: string, sid: strin
 }
 
 // CC§8
-describe('what Claude left in the background over a /clear or a /resume typed in the tab: the tab shows what still runs, never what ended or is not its own', () => {
+describe('what Claude left in the background over a /clear, a /resume or a /branch typed in the tab: the tab shows what still runs, never what ended or is not its own', () => {
   for (const where of ['this Mac', 'another machine'] as const) {
     // CC§8
     it(`on ${where}, a command that outlives a /clear goes on as before, though it writes into the old session's folder: the tab never leaves working, not even before the new conversation's first turn, and once its Stop lists the command it is still working under its command, then parked as a server Koloft can stop, until the new transcript says it ended; a shell the Stop does not list is this tab's when it writes into the folder of the conversation the tab left, and not when it writes into that of one the tab never held`, async () => {
@@ -102,6 +108,7 @@ describe('what Claude left in the background over a /clear or a /resume typed in
     it.each([
       ['a /clear typed at rest', 'clear', 'at rest'],
       ['a /resume typed at rest', 'resume', 'at rest'],
+      ['a /branch typed at rest', 'fork', 'at rest'],
       [
         'a /clear typed during the turn, which Claude runs as the turn ends, so that its Stop and the new conversation reach Koloft together',
         'clear',
@@ -164,9 +171,9 @@ describe('what Claude left in the background over a /clear or a /resume typed in
     })
 
     // CC§8
-    it.each(['clear', 'resume'] as const)(
-      `on ${where}, a command, a helper agent and a Monitor launched right before a /%s, whose launches Koloft had not read yet, show under their own words, not their task ids`,
-      async (source) => {
+    it.each(TYPED_IN_THE_TAB)(
+      `on ${where}, a command, a helper agent and a Monitor launched right before a $typed, whose launches Koloft had not read yet, show under their own words, not their task ids`,
+      async ({ source }) => {
         const tabId = `tabUnread${where}${source}`
         const { tracker, stop } = await tabWithACommand(tabId, where, () => [
           machineShell('btoolu_late')
@@ -280,9 +287,9 @@ describe('what Claude left in the background over a /clear or a /resume typed in
     })
 
     // CC§8
-    it.each(['clear', 'resume'] as const)(
-      `on ${where}, a helper agent that outlives a /%s typed in the tab keeps it working under its name past the silence cap, when all that shows it at work is its one long command, which no Stop lists and which writes into the folder of the conversation the tab left, until the new transcript says the helper ended`,
-      async (source) => {
+    it.each(TYPED_IN_THE_TAB)(
+      `on ${where}, a helper agent that outlives a $typed typed in the tab keeps it working under its name past the silence cap, when all that shows it at work is its one long command, which no Stop lists and which writes into the folder of the conversation the tab left, until the new transcript says the helper ended`,
+      async ({ source }) => {
         const tabId = `tabHelper${where}${source}`
         const { tracker, stop } = await tabWithACommand(tabId, where, () => [
           machineShell('bofthehelper')
@@ -487,9 +494,9 @@ describe('what Claude left in the background over a /clear or a /resume typed in
   })
 
   // CC§8
-  it.each(['clear', 'resume'] as const)(
-    'a server and a Monitor parked before a /%s typed in the tab stay parked as they were, with the dot at rest all along, until the new transcript says they ended',
-    async (source) => {
+  it.each(TYPED_IN_THE_TAB)(
+    'a server and a Monitor parked before a $typed typed in the tab stay parked as they were, with the dot at rest all along, until the new transcript says they ended',
+    async ({ source }) => {
       const tabId = `tabL14${source}`
       const cwd = makeWorkspace()
       const tracker = newTracker()

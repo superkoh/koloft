@@ -135,7 +135,12 @@ export class Rooms {
     return threadId
   }
 
-  async bound(tabId: string, key: string, newConversation: () => Promise<boolean>): Promise<void> {
+  async bound(
+    tabId: string,
+    key: string,
+    newConversation: () => Promise<boolean>,
+    branched = false
+  ): Promise<void> {
     const before = this.keyOfTab.get(tabId)
     this.keyOfTab.set(tabId, key)
     if (this.ofKey(key)) return
@@ -146,6 +151,10 @@ export class Rooms {
       return
     }
     const carried = before ? this.ofKey(before) : undefined
+    if (carried && branched) {
+      const keys = [...carried.keys.filter((k) => k !== before), key]
+      return this.change(carried.threadId, { keys })
+    }
     if (!carried || !(await newConversation()) || this.keyOfTab.get(tabId) !== key) return
     this.change(carried.threadId, { keys: [...carried.keys, key] })
     if (!carried.putDown && this.d.on()) void this.say(carried.threadId, STARTED_OVER_IN_ROOM)

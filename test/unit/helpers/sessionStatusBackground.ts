@@ -532,12 +532,25 @@ export function claudeWrites(tracker: SessionTracker, tabId: string, line: unkno
 export const SECOND_SID = '33333333-3333-4333-8333-333333333333'
 export const THIRD_SID = '44444444-4444-4444-8444-444444444444'
 
+// CC§5
+const copiedByABranch = (left: string): unknown[] =>
+  fs
+    .readFileSync(left, 'utf8')
+    .trimEnd()
+    .split('\n')
+    .map((record) => ({
+      ...JSON.parse(record),
+      forkedFrom: { sessionId: path.basename(left, '.jsonl') }
+    }))
+
 export function goesOnInAnotherConversation(
   tracker: SessionTracker,
   tabId: string,
-  source: 'clear' | 'resume',
+  source: 'clear' | 'resume' | 'fork',
   sid = SECOND_SID,
-  lines = initialLines(tracker.infoOf(tabId)!.cwd)
+  lines = source === 'fork'
+    ? copiedByABranch(tracker.infoOf(tabId)!.jsonlPath!)
+    : initialLines(tracker.infoOf(tabId)!.cwd)
 ): void {
   const { cwd } = tracker.infoOf(tabId)!
   const transcript = writeJsonl(cwd, sid, lines)
