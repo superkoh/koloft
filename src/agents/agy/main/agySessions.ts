@@ -314,6 +314,9 @@ interface KnownChild {
   swarmGroup?: string
 }
 
+const isOpen = (turn: string | undefined): boolean =>
+  turn === 'working' || turn === 'approval' || turn === 'input'
+
 interface AgyRun extends StoredRun {
   account: string
   brain?: string
@@ -2109,7 +2112,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   }
 
   private lookForABusyModel(run: AgyRun): void {
-    run.busyModel?.look(this.deps.runtime.turn(run.tabId) === 'working')
+    run.busyModel?.look(isOpen(this.deps.runtime.turn(run.tabId)))
   }
 
   private takeUpTheLogFromBeforeThisRun(run: AgyRun): void {
@@ -3778,9 +3781,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         this.syncWakeupPending(run)
         this.publishBackground(run)
         if (!run.waiting?.plan) {
-          const turn = this.deps.runtime.turn(run.tabId)
-          if (turn === 'working' || turn === 'approval' || turn === 'input')
-            this.stopTheStreamShows(run)
+          if (isOpen(this.deps.runtime.turn(run.tabId))) this.stopTheStreamShows(run)
         }
       } else if (streamBusy && idleNow) {
         run.mainTurnActive = false
@@ -3800,11 +3801,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
           run.unattributedBackground = true
           this.publishBackground(run)
         }
-        if (
-          !run.waiting?.plan &&
-          !aSubagentAsks(run) &&
-          (turn === 'working' || turn === 'approval' || turn === 'input')
-        ) {
+        if (!run.waiting?.plan && !aSubagentAsks(run) && isOpen(turn)) {
           run.stoppedWithWorkLeft = turn === 'working' && run.terminalState === 'working'
           this.stopTheStreamShows(run)
         }

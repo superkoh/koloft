@@ -1815,6 +1815,24 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       }
     )
 
+    // AGY§16
+    it("goes on, untold, through a subagent's ask while more tries fail, and after the owner answers it", async () => {
+      const { id, turnStarts, writes, looksAfter } = await localTab()
+      turnStarts()
+      writes(BUSY_TRY)
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
+      say(id, state('blocked', `:kind=permission:msg=${b64('Approve subagent action')}`))
+      expect(runtime.turn(id)).toBe('approval')
+      for (let tries = 0; tries < SEVERAL_TRIES; tries++) {
+        writes(BUSY_TRY)
+        await looksAfter(TRIES_ARE_AT_MOST_APART_MS)
+      }
+      say(id, state('working'))
+      await looksAfter(A_LOOK_COMES_WITHIN_MS)
+      expect(told()).toEqual([WAITS])
+      expect(sessions.list()[0].modelBusy).toBe(true)
+    })
+
     it('is over once the model comes back with a tool call that asks the owner first, so the row does not say it while the approved tool runs', async () => {
       const { id, turnStarts, writes, looksAfter } = await localTab()
       turnStarts()
