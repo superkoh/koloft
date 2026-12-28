@@ -20,7 +20,13 @@ import {
   type InstructionsChange,
   type ProjectSettingsAsk
 } from '@plugins/sessions/api'
-import { CONDUCTOR_ACCENT, TEXT_DISPLAY_LIMIT, type Card, type CardButton } from './cards'
+import {
+  CONDUCTOR_ACCENT,
+  TEXT_DISPLAY_LIMIT,
+  withoutFences,
+  type Card,
+  type CardButton
+} from './cards'
 import { privately, type DiscordInteraction } from './link'
 import { ONLY_THE_OWNER_ANSWERS, SESSION_CLOSED, UPDATE_MESSAGE_LATER } from './buttons'
 import { NO_LONGER_WAITING, type PlacedCard } from './secretCards'
@@ -29,7 +35,6 @@ import { butlerAsks, HELD_ASKS_CHECKED_EVERY_MS } from './relay'
 export const INSTRUCTIONS_ID_PREFIX = 'instructions:'
 const AGREE = 'agree'
 const FENCE = '```'
-const FENCE_THAT_CANNOT_CLOSE = '`​`​`'
 const UNCHANGED_LINES_AROUND_A_CHANGE = 3
 const UNCHANGED_LINES_LEFT_OUT = '  …'
 
@@ -76,8 +81,6 @@ function footerWhenEnded(end: InstructionAskEnd): string {
       return SESSION_STOPPED_WAITING
   }
 }
-
-const withoutFences = (line: string): string => line.replaceAll(FENCE, FENCE_THAT_CANNOT_CLOSE)
 
 function settingsListed({ settings }: ProjectSettingsAsk): string {
   return settingsByKind(settings)

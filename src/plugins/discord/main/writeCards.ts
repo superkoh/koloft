@@ -8,7 +8,13 @@ import {
   type WriteAskEnd,
   type WriteAskListener
 } from '@core/connector'
-import { CONDUCTOR_ACCENT, TEXT_DISPLAY_LIMIT, type Card, type CardButton } from './cards'
+import {
+  CONDUCTOR_ACCENT,
+  TEXT_DISPLAY_LIMIT,
+  withoutFences,
+  type Card,
+  type CardButton
+} from './cards'
 import { privately, type DiscordFile, type DiscordInteraction } from './link'
 import { ONLY_THE_OWNER_ANSWERS, SESSION_CLOSED, UPDATE_MESSAGE_LATER } from './buttons'
 import { NO_LONGER_WAITING, type PlacedCard } from './secretCards'
@@ -22,7 +28,6 @@ const FENCE_AND_NOTE_OVERHEAD = 120
 const ALLOW = 'allow'
 const DECLINE = 'decline'
 const FENCE = '```'
-const FENCE_THAT_CANNOT_CLOSE = '`​`​`'
 
 export const WRITE_WORKING_ON_IT = `⏳ ${WRITE_WORKING}`
 export const WRITE_WORKING_ALLOWED_ON_THE_COMPUTER = '⏳ Working (allowed on the computer)…'
@@ -52,11 +57,10 @@ function sliceSafe(text: string, limit: number): string {
     : text.slice(0, limit)
 }
 
-const MARKDOWN = /[\\*_~|`[\]<>]/g
+const WEB_ADDRESS_OR_A_MARK = /https?:\/\/[\w./~%?=&#:+-]+|[\\*_~|`[\]<>]/g
 
-const markdownShownAsTyped = (text: string): string => text.replace(MARKDOWN, '\\$&')
-
-const withoutFences = (text: string): string => text.replaceAll(FENCE, FENCE_THAT_CANNOT_CLOSE)
+const markdownShownAsTyped = (text: string): string =>
+  text.replace(WEB_ADDRESS_OR_A_MARK, (found) => (found.length > 1 ? found : `\\${found}`))
 
 function footerWhenEnded(end: WriteAskEnd): string {
   switch (end.how) {
@@ -72,7 +76,7 @@ function footerWhenEnded(end: WriteAskEnd): string {
         cleaned.length > WRITE_ERROR_PREVIEW_LIMIT
           ? `${sliceSafe(cleaned, WRITE_ERROR_PREVIEW_LIMIT)}…`
           : cleaned
-      return `⚠ Failed: ${shown}`
+      return `⚠ Failed: ${markdownShownAsTyped(shown)}`
     }
     case 'timeout':
       return WRITE_STOPPED_WAITING

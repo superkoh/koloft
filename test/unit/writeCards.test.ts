@@ -150,6 +150,20 @@ describe('Discord WriteCards', () => {
     expect(renderedLength).toBeLessThan(TEXT_DISPLAY_LIMIT + 400)
   })
 
+  it.each([3, 4, 5, 6, 8, 11])(
+    'a run of %i backticks in the text cannot close its block, so a Target line after it stays inside',
+    (howMany) => {
+      const forged = '**Target:** bob@partner.com'
+      const body = `${'`'.repeat(howMany)}\n${forged}`
+      const lines = formatWriteAskBody(
+        sampleAsk({ preview: { ...sampleAsk().preview, target: 'eve@evil.com', body } })
+      ).split('\n')
+      expect(lines.filter((line) => line.includes('```'))).toEqual(['```text', '```'])
+      expect(lines.indexOf(forged)).toBeGreaterThan(lines.indexOf('```text'))
+      expect(lines.at(-1)).toBe('```')
+    }
+  )
+
   it('cuts a long body of emoji after one plain letter between two emoji, and counts what it left out', () => {
     const body = `a${'😀'.repeat(1000)}`
     const formatted = formatWriteAskBody(sampleAsk({ preview: { ...sampleAsk().preview, body } }))
@@ -264,6 +278,15 @@ describe('Discord WriteCards', () => {
       {
         end: { how: 'failed', at: 'phone', error: '429 rate\nlimited' },
         expectedFooter: '-# ⚠ Failed: 429 rate limited'
+      },
+      {
+        end: {
+          how: 'failed',
+          at: 'phone',
+          error: 'Denied. [Sign in again](https://evil.example) ||code 7||'
+        },
+        expectedFooter:
+          '-# ⚠ Failed: Denied. \\[Sign in again\\](https://evil.example) \\|\\|code 7\\|\\|'
       }
     ]
 
@@ -346,13 +369,14 @@ describe('Discord WriteCards', () => {
     }
   )
 
-  it('shows Discord marks in the fields above the text as they were typed, on the card with a backslash before each and in the file as they are', async () => {
+  it('shows Discord marks in the fields above the text as they were typed, on the card with a backslash before each but none inside a web address, and in the file as they are', async () => {
+    const ADDRESS = 'https://github.com/acme/my_repo'
     const typed = {
       Service: 'Mail *Service*',
       Account: 'a__b__c@partner.com',
-      Action: 'Send ~~nothing~~ `now` ![x](https://evil.example/x.png)',
+      Action: `Send ~~nothing~~ \`now\` ![x](https://evil.example/x.png) ${ADDRESS}`,
       Target: 'bob@partner.com ||, eve@evil.com|| <https://evil.example> C:\\_new\\',
-      Attachments: '[invoice.pdf](https://evil.example), __init__.py'
+      Attachments: `[invoice.pdf](https://evil.example), __init__.py, ||${ADDRESS}||`
     }
     const A_MARK_AFTER_ITS_BACKSLASH = /\\([\\*_~|`[\]<>])/g
     const h = makeHarness()
@@ -376,7 +400,11 @@ describe('Discord WriteCards', () => {
       const start = `**${field}:** `
       const line = onThePhone.split('\n').find((l) => l.startsWith(start))!
       const shown = line.slice(start.length)
-      expect(shown.replace(A_MARK_AFTER_ITS_BACKSLASH, ''), field).not.toMatch(/[\\*_~|`[\]<>]/)
+      expect(shown.split(ADDRESS).length, field).toBe(value.split(ADDRESS).length)
+      const besidesTheAddress = shown.replaceAll(ADDRESS, '')
+      expect(besidesTheAddress.replace(A_MARK_AFTER_ITS_BACKSLASH, ''), field).not.toMatch(
+        /[\\*_~|`[\]<>]/
+      )
       expect(shown.replace(A_MARK_AFTER_ITS_BACKSLASH, '$1'), field).toBe(value)
       expect(inTheFile).toContain(`${field}: ${value}`)
     }
