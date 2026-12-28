@@ -6172,7 +6172,28 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
     }
   )
 
-  it('on a machine, where the old conversation’s server still ran and Koloft cannot tell what it was started with: with the switch off, both limits are named', async () => {
+  it.each([
+    { where: 'a new tab', names: 'danger-full-access' },
+    { where: 'a tab that opened an old conversation again', names: null }
+  ])(
+    'on a machine, in $where, once the full access the account said when the tab opened is gone from it, the next conversation is started with sandbox $names',
+    async ({ where, names }) => {
+      const cwd = everythingIsOn('a machine', { account: { sandbox_mode: 'danger-full-access' } })
+      const tab =
+        where === 'a new tab'
+          ? inTheTab((await sessions.launch({ kind: 'codex', cwd })).id, 'a machine')
+          : await anOldConversationOpenedAgain('a machine', cwd, { madeUnasked: false })
+      if (where === 'a new tab') await tab.starts(A)
+      projectsSay({}, { mine: {}, onAMachineWhoseOwnSays: FULL_ACCESS })
+      const { sandbox = null, approvalPolicy = null } = await tab.starts(NEW_ONE)
+      expect({ sandbox, approvalPolicy }).toEqual({
+        sandbox: names,
+        approvalPolicy: names && 'on-request'
+      })
+    }
+  )
+
+  it('on a machine, where the old conversation’s server still ran and Koloft cannot tell what it was started with: with the switch off, both limits are named, and a /fork that comes back without a sandbox counts as never asking', async () => {
     const cwd = everythingIsOn('a machine')
     const first = await sessions.launch({ kind: 'codex', cwd })
     bind(transports.length - 1)
@@ -6191,6 +6212,10 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
       approvalPolicy: 'on-request',
       sandbox: 'read-only'
     })
+    expect(tab.permissionClass()).toBe('prompting')
+    conversations.set(NEW_ONE, { approval: 'on-request', sandbox: 'danger-full-access' })
+    await tab.forks(NEW_ONE, ANOTHER)
+    expect([tab.permissionClass(), tab.aResumeKeeps(ANOTHER)]).toEqual(['bypass', 'default'])
   })
 
   it.each(PLACES)(
@@ -6555,21 +6580,83 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
     )
 
     it.each(
-      PLACES.flatMap((place) => [
-        { place, from: 'a picked Full Access', pick: UNASKED, takenBack: false },
-        { place, from: 'the project alone', pick: undefined, takenBack: true }
-      ])
+      PLACES.flatMap((place) =>
+        ['a /fork of it', 'its screen that connects again', '/resume after another /new'].flatMap(
+          (openedBy) => [
+            { place, openedBy, from: 'a picked Full Access', pick: UNASKED, counts: 'bypass' },
+            { place, openedBy, from: 'the project alone', pick: undefined, counts: 'prompting' }
+          ]
+        )
+      )
     )(
-      'on $place, a /fork that came back with full access it has from $from is asked to run with less: $takenBack',
-      async ({ place, pick, takenBack }) => {
+      'on $place, a conversation opened by $openedBy with full access it has from $from counts as $counts, and Koloft asks Codex for less only where nobody picked it',
+      async ({ place, openedBy, pick, counts }) => {
         const cwd = everythingIsOn(place, { account: THE_ACCOUNT_SAYS, project: FULL_ACCESS })
         const tab = await anOldConversationOpenedAgain(place, cwd, { madeUnasked: false })
         if (pick) tab.thePersonPicks(pick)
         await tab.starts(NEW_ONE, whatTheScreenNames('0.180.0', pick))
         conversations.set(NEW_ONE, UNASKED)
-        await tab.forks(NEW_ONE, ANOTHER)
+        let opened = NEW_ONE
+        if (openedBy === 'a /fork of it') await tab.forks(NEW_ONE, (opened = ANOTHER))
+        else {
+          if (openedBy === '/resume after another /new')
+            await tab.starts(ANOTHER, whatTheScreenNames('0.180.0', pick))
+          await tab.resumes(NEW_ONE)
+        }
         await everyMockHasAnswered()
-        expect(tab.changedLater(ANOTHER).length > 0).toBe(takenBack)
+        expect(tab.changedLater(opened).length > 0).toBe(!pick)
+        expect(tab.permissionClass()).toBe(counts)
+      }
+    )
+
+    it.each(
+      PLACES.flatMap((place) =>
+        [
+          'a new tab',
+          'a tab that opened an old conversation again',
+          'a tab that opened one that never asks again'
+        ].map((where) => ({ place, where }))
+      )
+    )(
+      'on $place, in $where, Full Access picked in one conversation is none in another that /resume opens and that has it from the project: Koloft asks Codex for less there',
+      async ({ place, where }) => {
+        const cwd = everythingIsOn(place, { account: THE_ACCOUNT_SAYS, project: FULL_ACCESS })
+        const tab =
+          where === 'a new tab'
+            ? inTheTab((await sessions.launch({ kind: 'codex', cwd })).id, place)
+            : await anOldConversationOpenedAgain(place, cwd, {
+                madeUnasked: where.includes('never asks')
+              })
+        if (where === 'a new tab') await tab.starts(A)
+        tab.thePersonPicks(UNASKED)
+        conversations.set(B, UNASKED)
+        await tab.resumes(B)
+        await everyMockHasAnswered()
+        expect(tab.changedLater(B)).toHaveLength(1)
+        expect(tab.permissionClass()).toBe('prompting')
+      }
+    )
+
+    it.each(
+      PLACES.flatMap((place) => [
+        { place, picked: 'asking', pick: ASKS, held: true, kept: 'default' },
+        { place, picked: 'Full Access', pick: UNASKED, held: false, kept: 'bypass' },
+        { place, picked: 'nothing', pick: undefined, held: false, kept: 'bypass' }
+      ])
+    )(
+      'on $place, with the switch on, after an old conversation that never asks and with $picked picked with /permissions, it runs without the project’s settings and the person is asked about them: $held, and Koloft keeps it as $kept',
+      async ({ place, pick, held, kept }) => {
+        const cwd = everythingIsOn(place, { account: THE_ACCOUNT_SAYS, project: FULL_ACCESS })
+        skipPermissions = true
+        const tab = await anOldConversationOpenedAgain(place, cwd, { madeUnasked: true })
+        if (pick) tab.thePersonPicks(pick)
+        const request = await tab.starts(NEW_ONE, whatTheScreenNames('0.180.0', pick))
+        expect({
+          held: 'config' in request && 'developerInstructions' in request,
+          asked: vi.mocked(deps.projectSettings.ask).mock.calls.length > 0,
+          kept: tab.aResumeKeeps(NEW_ONE)
+        }).toEqual({ held, asked: held, kept })
+        expect(conversations.get(NEW_ONE)).toEqual(pick ?? UNASKED)
       }
     )
 
@@ -6896,6 +6983,47 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
     }
   )
 
+  // ADR-0069 CODEX§11
+  it.each([
+    { from: 'a Full Access the person picked', picked: true, counts: 'bypass' },
+    { from: 'a project nobody said yes to', picked: false, counts: 'prompting' }
+  ])(
+    'the screen of a tab Koloft restarted under opens its conversation again with full access it has from $from: it counts as $counts, and Codex is asked for less only where nobody picked it',
+    async ({ picked, counts }) => {
+      deps.projectSettings = { agreedTo: () => 'not answered', ask: vi.fn() }
+      const unasked = { approval_policy: 'never', sandbox_mode: 'danger-full-access' }
+      const asks = { approval_policy: 'on-request', sandbox_mode: 'workspace-write' }
+      projectsSay({ [repo]: unasked }, { mine: asks })
+      const { next, tabId, taken } = await keepQuitThenTakeBack(
+        (receive) =>
+          picked &&
+          receive('client', {
+            id: 'pick',
+            method: 'thread/settings/update',
+            params: {
+              threadId: A,
+              approvalPolicy: 'never',
+              permissions: ':danger-full-access'
+            }
+          }),
+        { openedAgainWith: 'default' }
+      )
+      try {
+        const { beforeAThreadOpens, onFrame } = taken().options
+        const params = await beforeAThreadOpens!('thread/resume', { threadId: A })
+        onFrame('client', { id: 'back', method: 'thread/resume', params })
+        const thread = { id: A, cwd: repo, createdAt: 1, status: { type: 'idle' } }
+        const sandbox = { type: 'dangerFullAccess' }
+        onFrame('server', { id: 'back', result: { thread, approvalPolicy: 'never', sandbox } })
+        await everyMockHasAnswered()
+        expect(settingsKoloftSent(A)).toHaveLength(picked ? 0 : 1)
+        expect(next.launchedBypassingChecks(tabId)).toBe(counts === 'bypass')
+      } finally {
+        await next.stopAll(A_QUIT_THAT_KEEPS_THEM)
+      }
+    }
+  )
+
   // CODEX§11
   it('one started with /new after an old conversation that never asks is still opened again with what it was started with once Koloft restarted under the tab', async () => {
     projectsSay({}, { mine: { approval_policy: 'on-request', sandbox_mode: 'workspace-write' } })
@@ -6926,36 +7054,43 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
   })
 
   // ADR-0065 CODEX§11
-  it('in a tab a Koloft that did not note picks yet left running, permissions the screen names for a /new are taken as the person’s, also with Skip permission prompts on, until they pick again', async () => {
-    deps.skipPermissions = () => true
-    const { next, taken } = await keepQuitThenTakeBack(undefined, {
-      openedAgainWith: 'bypass',
-      byAnOlderKoloft: true
-    })
-    try {
-      const { beforeAThreadOpens, onFrame } = taken().options
-      const named = (permissions: string | null): object => ({
-        approvalPolicy: permissions && 'on-request',
-        approvalsReviewer: null,
-        sandbox: null,
-        permissions
+  it.each([
+    { restarts: 1, times: 'once' },
+    { restarts: 2, times: 'twice' }
+  ])(
+    'in a tab a Koloft that did not note picks yet left running, taken back $times since, permissions the screen names for a /new are taken as the person’s, also with Skip permission prompts on, until they pick again',
+    async ({ restarts }) => {
+      deps.skipPermissions = () => true
+      const { next, taken } = await keepQuitThenTakeBack(undefined, {
+        openedAgainWith: 'bypass',
+        byAnOlderKoloft: true,
+        restarts
       })
-      const never = { approvalPolicy: 'never', sandbox: 'danger-full-access', permissions: null }
-      const start = (permissions: string | null): Promise<unknown> =>
-        beforeAThreadOpens!('thread/start', named(permissions) as Record<string, unknown>)
-      expect(await start(':workspace')).toEqual(named(':workspace'))
-      expect(await start(null)).toMatchObject(never)
-      onFrame('client', {
-        id: 'pick',
-        method: 'thread/settings/update',
-        params: { threadId: A, ...named(':read-only') }
-      })
-      expect(await start(':read-only')).toEqual(named(':read-only'))
-      expect(await start(':workspace')).toMatchObject(never)
-    } finally {
-      await next.stopAll(A_QUIT_THAT_KEEPS_THEM)
+      try {
+        const { beforeAThreadOpens, onFrame } = taken().options
+        const named = (permissions: string | null): object => ({
+          approvalPolicy: permissions && 'on-request',
+          approvalsReviewer: null,
+          sandbox: null,
+          permissions
+        })
+        const never = { approvalPolicy: 'never', sandbox: 'danger-full-access', permissions: null }
+        const start = (permissions: string | null): Promise<unknown> =>
+          beforeAThreadOpens!('thread/start', named(permissions) as Record<string, unknown>)
+        expect(await start(':workspace')).toEqual(named(':workspace'))
+        expect(await start(null)).toMatchObject(never)
+        onFrame('client', {
+          id: 'pick',
+          method: 'thread/settings/update',
+          params: { threadId: A, ...named(':read-only') }
+        })
+        expect(await start(':read-only')).toEqual(named(':read-only'))
+        expect(await start(':workspace')).toMatchObject(never)
+      } finally {
+        await next.stopAll(A_QUIT_THAT_KEEPS_THEM)
+      }
     }
-  })
+  )
 
   // ADR-0065
   it('an old conversation that never asks, left with /new before Koloft restarted under the tab, counts as never asking again once /resume brings it back after', async () => {
@@ -7050,11 +7185,13 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
     {
       takingBackFails = false,
       byAnOlderKoloft = false,
-      openedAgainWith
+      openedAgainWith,
+      restarts = 1
     }: {
       takingBackFails?: boolean
       byAnOlderKoloft?: boolean
       openedAgainWith?: 'bypass' | 'default'
+      restarts?: number
     } = {}
   ): Promise<{
     next: CodexSessions
@@ -7082,21 +7219,25 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
         tookUpAConversation: undefined,
         permissionOfEachItLeft: undefined,
         limitsPickedInThisTab: undefined,
-        limitsNamedInEachItStarted: undefined
+        limitsNamedInEachItStarted: undefined,
+        mayHoldAPickNobodyNoted: undefined,
+        unaskedByAPick: undefined
       })
     }
     await BackgroundFile.whenAllWritten()
     const hangUp = vi.fn()
     const events = vi.fn()
-    const next = new CodexSessions(path.join(directory, 'sessions.json'), {
-      ...deps,
-      events,
-      screenLines: async () => undefined,
-      pty: {
-        ...deps.pty,
-        get: vi.fn(() => ({ id: tabId, proc: { hangUp } }))
-      } as unknown as CodexSessionDeps['pty']
-    })
+    const theNextKoloft = (): CodexSessions =>
+      new CodexSessions(path.join(directory, 'sessions.json'), {
+        ...deps,
+        events,
+        screenLines: async () => undefined,
+        pty: {
+          ...deps.pty,
+          get: vi.fn(() => ({ id: tabId, proc: { hangUp } }))
+        } as unknown as CodexSessionDeps['pty']
+      })
+    let next = theNextKoloft()
     if (takingBackFails)
       mocks.create.mockRejectedValueOnce(new Error('Codex app-server exited while Koloft was away'))
     await next
@@ -7106,6 +7247,14 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
         logBytesWhenKoloftLeft: 0
       })
       .catch(() => undefined)
+    for (let restart = 1; restart < restarts; restart++) {
+      next.noteFactsForTheNextKoloft()
+      const [, noted] = vi.mocked(deps.pty.noteAgentFacts).mock.lastCall!
+      await next.stopAll(A_QUIT_THAT_KEEPS_THEM)
+      next = theNextKoloft()
+      const facts = JSON.parse(JSON.stringify(noted))
+      await next.takeBack({ tabId, facts, logBytesWhenKoloftLeft: 0 })
+    }
     return { next, tabId, hangUp, events, taken: () => transports.at(-1)! }
   }
 

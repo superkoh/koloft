@@ -135,9 +135,9 @@ import {
   foldersToHold,
   heldInARequest,
   heldOverride,
-  answersWithThePick,
   hasFullAccess,
   isAPickNeverToAsk,
+  namesNeverToAsk,
   limitsNamedIn,
   limitsNamedOverItsServers,
   limitsOfANewThread,
@@ -594,9 +594,10 @@ interface CodexRun extends StoredRun {
   limitsNamedInEachItStarted: Record<string, object>
   startsNext?: { permission: LaunchPermission; limits?: object }
   mayHoldAPickNobodyNoted?: boolean
+  unaskedByAPick?: boolean
 }
 
-type PermissionItRanWith = Pick<CodexRun, 'permission' | 'bypassing'>
+type PermissionItRanWith = Pick<CodexRun, 'permission' | 'bypassing' | 'unaskedByAPick'>
 
 interface CodexTabFacts {
   kept: KeptServer
@@ -609,6 +610,8 @@ interface CodexTabFacts {
   tookUpAConversation?: boolean
   permissionOfEachItLeft?: Record<string, PermissionItRanWith>
   limitsNamedInEachItStarted?: Record<string, object>
+  mayHoldAPickNobodyNoted?: boolean
+  unaskedByAPick?: boolean
   cwd: string
   workspace: string
   resourceId?: string
@@ -953,35 +956,40 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const { info, startsNext, limitsNamedInEachItStarted: named } = run
     const isTheOneItTookUp = !info && change === 'switch'
     const left = info?.nativeSessionId
-    if (forkedNowFrom && named[forkedNowFrom]) named[thread.id] = named[forkedNowFrom]
-    if (!run.tookUpAConversation || isTheOneItTookUp || left === thread.id) return
-    const { permission, bypassing } = run
-    if (left) run.permissionOfEachItLeft[left] = { permission, bypassing }
-    if (forkedNowFrom) return
+    if (isTheOneItTookUp || left === thread.id) return
+    const { permission, bypassing, unaskedByAPick } = run
+    if (left) run.permissionOfEachItLeft[left] = { permission, bypassing, unaskedByAPick }
+    const itsServerGaveFullAccess =
+      change === 'switch' && itsServerMayNameLimits(run) && hasFullAccess(limits)
+    if (forkedNowFrom) {
+      if (named[forkedNowFrom]) named[thread.id] = named[forkedNowFrom]
+      run.bypassing ||= !!run.tookUpAConversation && itsServerGaveFullAccess
+      return
+    }
     run.startsNext = undefined
     const unasked = runsUnasked(limits)
+    run.unaskedByAPick =
+      unasked &&
+      (change === 'replace'
+        ? isAPickNeverToAsk(run.observer.limitsPickedInThisTab)
+        : !!run.permissionOfEachItLeft[thread.id]?.unaskedByAPick)
+    if (!run.tookUpAConversation) return
     const asks = limits.approvalPolicy != null && !unasked
     const [meant, itDiffers] =
       change === 'switch'
         ? [this.permissionKeptBy(run, thread.id), asks]
         : [startsNext?.permission ?? this.permissionOfANewTab(), !unasked]
     run.permission = meant === 'bypass' && itDiffers ? 'default' : meant
-    const itsServerGaveFullAccess =
-      change === 'switch' && itsServerMayNameLimits(run) && hasFullAccess(limits)
-    run.bypassing =
-      run.permission === 'bypass' ||
-      itsServerGaveFullAccess ||
-      (unasked &&
-        (isAPickNeverToAsk(run.observer.limitsPickedInThisTab) ||
-          !!run.permissionOfEachItLeft[thread.id]?.bypassing))
+    run.bypassing = run.permission === 'bypass' || itsServerGaveFullAccess || run.unaskedByAPick
     if (change === 'replace' && startsNext?.limits) named[thread.id] = startsNext.limits
   }
 
   // CODEX§11
   private takeThePick(run: CodexRun, threadId: string, pick: PickedLimits): void {
     delete run.limitsNamedInEachItStarted[threadId]
-    if (run.tookUpAConversation && run.info?.nativeSessionId === threadId)
-      run.bypassing = isAPickNeverToAsk(pick)
+    if (run.info?.nativeSessionId !== threadId) return
+    run.unaskedByAPick = isAPickNeverToAsk(pick)
+    if (run.tookUpAConversation) run.bypassing = run.unaskedByAPick
   }
 
   private permissionOfANewTab(): LaunchPermission {
@@ -1013,7 +1021,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       !!threadId &&
       threadId !== run.info.nativeSessionId
     if (leavesTheOneOnScreen) return this.permissionKeptBy(run, threadId)
-    return this.startsAsANewTab(run, method, params) ? this.permissionOfANewTab() : run.permission
+    if (!this.startsAsANewTab(run, method, params)) return run.permission
+    const theyPickedToBeAsked =
+      this.namesWhatThePersonPicked(run, params) && !namesNeverToAsk(params)
+    return theyPickedToBeAsked ? 'default' : this.permissionOfANewTab()
   }
 
   // ADR-0065 CODEX§11
@@ -1434,7 +1445,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       bypassing: known.bypassing,
       tookUpAConversation:
         known.tookUpAConversation ?? namesLimits(known.serverOptions.configOverrides),
-      mayHoldAPickNobodyNoted: known.tookUpAConversation === undefined,
+      mayHoldAPickNobodyNoted:
+        known.mayHoldAPickNobodyNoted ?? known.tookUpAConversation === undefined,
+      unaskedByAPick: known.unaskedByAPick,
       permissionOfEachItLeft: known.permissionOfEachItLeft ?? {},
       limitsNamedInEachItStarted: known.limitsNamedInEachItStarted ?? {},
       conductor: known.conductor,
@@ -1484,6 +1497,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       tookUpAConversation: run.tookUpAConversation,
       permissionOfEachItLeft: run.permissionOfEachItLeft,
       limitsNamedInEachItStarted: run.limitsNamedInEachItStarted,
+      mayHoldAPickNobodyNoted: run.mayHoldAPickNobodyNoted,
+      unaskedByAPick: run.unaskedByAPick,
       cwd: run.cwd,
       workspace: run.workspace,
       resourceId: run.resource?.id,
@@ -2063,26 +2078,26 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   // ADR-0069 CODEX§11
   private async settleLimitsAfterTheAnswer(
     run: CodexRun,
-    { thread, change, limits, forkedNowFrom }: Omit<ThreadOpened, 'type'>
+    { thread, change, limits }: Omit<ThreadOpened, 'type'>
   ): Promise<void> {
     const { transport, projectOfItsThread: here } = run
     if (!here || change !== 'switch') return
     const { project, withoutTheProject, held, settings, agreed, accountOnAMachine } = here
     const answered = settings.length > 0 && agreed !== 'not answered'
     const now = { ...(held ? withoutTheProject : here.config), ...accountOnAMachine }
-    const forkedWithThePick =
-      !!forkedNowFrom && answersWithThePick(limits, run.observer.limitsPickedInThisTab)
+    const tookBackWhatTheProjectGave =
+      held &&
+      !run.unaskedByAPick &&
+      limitsTheProjectGave(
+        limits,
+        project.trustedOrNot,
+        limitsWhileHeld(run, held),
+        withoutTheProject,
+        foldersKoloftLetsItWriteIn(run, here)
+      )
+    if (tookBackWhatTheProjectGave && run.tookUpAConversation) run.bypassing = false
     const update =
-      (held &&
-        !forkedWithThePick &&
-        limitsTheProjectGave(
-          limits,
-          project.trustedOrNot,
-          limitsWhileHeld(run, held),
-          withoutTheProject,
-          foldersKoloftLetsItWriteIn(run, here)
-        )) ||
-      (answered && noLongerAsksAboutEachCommand(limits, now))
+      tookBackWhatTheProjectGave || (answered && noLongerAsksAboutEachCommand(limits, now))
     if (!update) return
     await transport
       .request('thread/settings/update', { threadId: thread.id, ...update })
@@ -2807,7 +2822,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
                     home,
                     observer,
                     () => bound?.cwd ?? cwd,
-                    { ...newThreadsRunWith, approver },
+                    { ...(!opts.resumeSessionId && newThreadsRunWith), approver },
                     beforeAThreadOpens
                   ),
                   frame,

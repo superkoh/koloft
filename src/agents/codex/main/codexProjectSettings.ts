@@ -389,13 +389,8 @@ export const namesThePick = (
 export const isAPickNeverToAsk = (pick: PickedLimits | undefined): boolean =>
   pick?.approvalPolicy === 'never' && pick.sandbox === 'danger-full-access'
 
-export const answersWithThePick = (
-  { approvalPolicy, sandbox }: LimitsOfAThread,
-  pick: PickedLimits | undefined
-): boolean =>
-  !!pick &&
-  approvalPolicy === pick.approvalPolicy &&
-  record(sandbox).type === SANDBOX_POLICY[pick.sandbox as keyof typeof SANDBOX_POLICY]
+export const namesNeverToAsk = (named: Record<string, unknown>): boolean =>
+  isAPickNeverToAsk({ approvalPolicy: named.approvalPolicy, sandbox: sandboxNamedIn(named) })
 
 export const hasFullAccess = ({ sandbox }: LimitsOfAThread): boolean =>
   record(sandbox).type === SANDBOX_POLICY['danger-full-access']
