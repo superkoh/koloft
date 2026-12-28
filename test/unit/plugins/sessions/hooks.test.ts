@@ -2029,6 +2029,28 @@ esac
       expect(JSON.parse(kept)).toEqual({ decision: 'block', reason: `${LEFT_BY_KOLOFT}\n\n` })
     })
 
+    // ADR-0028 CC§13
+    it('takes a message Koloft sent to the tab that shows it for real, and flags one with an id Koloft never noted; a session that is no copy still flags an id noted for another tab', () => {
+      const itsJob = jobFolder({ forkParentSessionId: 'sess-window' })
+      fs.writeFileSync(path.join(regDir, `${TAB}.discord-ids`), 'koloft-session-1\n')
+      fs.writeFileSync(path.join(regDir, 'tabShowsTheCopy.discord-ids'), 'koloft-session-2\n')
+      const told = (id: string, env?: Record<string, string>): string =>
+        fire(
+          env ? TAB : 'tabOfAnotherSession',
+          'prompt',
+          {
+            session_id: env ? THE_COPY : 'sess-other',
+            hook_event_name: 'UserPromptSubmit',
+            prompt: JSON.parse(crossSessionLine('bypass', ownerSays('merge it'), id)!).message
+              .content
+          },
+          env
+        )
+      expect(told('koloft-session-2', itsJob)).not.toContain(NOT_SENT_BY_KOLOFT)
+      expect(told('koloft-session-3', itsJob)).toContain(NOT_SENT_BY_KOLOFT)
+      expect(told('koloft-session-2')).toContain(NOT_SENT_BY_KOLOFT)
+    })
+
     it('never renames the tmux session of that tab on another machine', () => {
       const bin = tempFolderGoneAfterTheTest('koloft-hook-tmux-')
       const log = path.join(bin, 'tmux.log')

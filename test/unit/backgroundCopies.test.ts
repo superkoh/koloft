@@ -52,6 +52,8 @@ interface Job {
   status: string
   parent?: string
   needs?: string
+  promptedAt?: number
+  statusUpdatedAt?: number
 }
 
 function writeJob(job: Job): void {
@@ -87,6 +89,8 @@ async function aCopy(more: Partial<Job> = {}): Promise<Job> {
 const stopped = (job: Job): void => fs.rmSync(claudeFile('sessions', `${job.pid}.json`))
 
 function koloft() {
+  const listed = new Set([WINDOW])
+  const joinedJobs = new Set<string>()
   const tabs = new Map<string, string>()
   const told: [string, SessionEvent][] = []
   const adopted = new Set<string>()
@@ -97,7 +101,8 @@ function koloft() {
   const worksIn = vi.fn()
   const changed = vi.fn()
   const copies = new BackgroundCopies({
-    mayShow: (sessionId, parentId) => [sessionId, parentId].includes(WINDOW),
+    mayShow: (sessionId, parentId) => listed.has(sessionId) || listed.has(parentId),
+    joined: (jobId) => joinedJobs.has(jobId),
     adopt: (ids) => ids.forEach((id) => adopted.add(id)),
     tabOf: (sessionId) => tabs.get(sessionId),
     titleOf: () => '⑂ try it',
@@ -106,7 +111,7 @@ function koloft() {
     startedOver,
     changed
   })
-  return { copies, tabs, told, adopted, startedOver, worksIn, changed }
+  return { copies, listed, joinedJobs, tabs, told, adopted, startedOver, worksIn, changed }
 }
 
 const machineReports = (): string[] =>
@@ -250,11 +255,12 @@ describe.each(Object.entries(PLACES))('the copies /fork made that still run, %s'
     ])
   })
 
-  it('/clear typed in one gives it a new session under the same parent: the tab open on it follows it there, and the old session no longer counts as running', async () => {
+  it('/clear typed in one gives it a new session under the same parent: the tab open on it follows it there and the old session no longer counts as running, even when Koloft lists neither the new session nor the parent any more', async () => {
     const copy = await aCopy({ status: 'idle' })
-    const { copies, tabs, startedOver } = koloft()
+    const { copies, listed, tabs, startedOver } = koloft()
     tabs.set(COPY, TAB)
     await look(copies)
+    listed.clear()
     writeJob({ ...copy, sessionId: COPY_AFTER_CLEAR })
     await look(copies)
     expect(startedOver).toHaveBeenCalledExactlyOnceWith(TAB, COPY_AFTER_CLEAR)
@@ -265,6 +271,108 @@ describe.each(Object.entries(PLACES))('the copies /fork made that still run, %s'
     })
   })
 })
+
+describe.each(Object.entries(PLACES))('what happened between two looks, %s', (_, look) => {
+  const RESTED = { status: 'idle', promptedAt: 1000, statusUpdatedAt: 2000 }
+  const ANOTHER_TURN_ENDED = { status: 'idle', promptedAt: 3000, statusUpdatedAt: 4000 }
+  const ASKS = { status: 'waiting', needs: 'approve Bash: npm test', promptedAt: 5000 }
+  const THEN = [
+    ANOTHER_TURN_ENDED,
+    ANOTHER_TURN_ENDED,
+    { ...ASKS, statusUpdatedAt: 6000 },
+    { ...ASKS, statusUpdatedAt: 7000 },
+    { ...ASKS, statusUpdatedAt: 7000 }
+  ]
+
+  it.each([
+    {
+      shownBy: 'with no tab open',
+      tab: undefined,
+      hears: [
+        [COPY, expect.objectContaining({ turn: 'ended' })],
+        [COPY, expect.objectContaining({ turn: 'approval', asked: 'Bash: npm test' })],
+        [COPY, expect.objectContaining({ turn: 'approval', asked: 'Bash: npm test' })]
+      ]
+    },
+    {
+      shownBy: 'in the tab open on it',
+      tab: TAB,
+      hears: [
+        [TAB, { type: 'prompt' }],
+        [TAB, { type: 'stop' }],
+        [TAB, { type: 'notify', need: 'approval' }],
+        [TAB, { type: 'notify', need: 'approval' }]
+      ]
+    }
+  ])(
+    'a whole turn of a copy is still reported, and so is the same question asked a second time, $shownBy; a copy that did nothing reports nothing',
+    async ({ tab, hears }) => {
+      const copy = await aCopy(RESTED)
+      const { copies, tabs, told } = koloft()
+      if (tab) tabs.set(COPY, tab)
+      await look(copies)
+      for (const now of THEN) {
+        writeJob({ ...copy, ...now })
+        await look(copies)
+      }
+      expect(told).toEqual(hears)
+    }
+  )
+
+  it('a copy that had already finished when Koloft first came to list the session it was made from raises no mark; the next turn it finishes does', async () => {
+    const copy = await aCopy(RESTED)
+    const { copies, listed, told } = koloft()
+    listed.clear()
+    await look(copies)
+    expect(copies.rowOf(COPY)).toEqual({})
+
+    listed.add(WINDOW)
+    await look(copies)
+    expect(copies.rowOf(COPY).inBackground).toEqual({ status: 'waiting' })
+    expect(told).toEqual([])
+
+    writeJob({ ...copy, ...ANOTHER_TURN_ENDED })
+    await look(copies)
+    expect(told).toEqual([[COPY, expect.objectContaining({ turn: 'ended' })]])
+  })
+})
+
+describe.each(Object.entries(PLACES))(
+  'a conversation moved to the background with ← or /background, %s',
+  (_, look) => {
+    it('gives its state to the Koloft tab that joined it, and only to that tab: its row is never said to run in the background, and it is let go once the tab is closed', async () => {
+      const moved = await aCopy({ parent: undefined, status: 'idle' })
+      const { copies, joinedJobs, tabs, told, worksIn } = koloft()
+      await look(copies)
+      expect(copies.running(COPY)).toBeUndefined()
+
+      joinedJobs.add(JOB)
+      tabs.set(COPY, TAB)
+      await look(copies)
+      for (const now of [
+        { status: 'busy' },
+        { status: 'waiting', needs: 'approve Bash: npm test' },
+        { status: 'busy' },
+        { status: 'idle' }
+      ]) {
+        writeJob({ ...moved, ...now })
+        await look(copies)
+        expect(copies.rowOf(COPY)).toEqual({})
+      }
+      expect(told).toEqual([
+        [TAB, { type: 'prompt' }],
+        [TAB, { type: 'notify', need: 'approval' }],
+        [TAB, { type: 'stop' }]
+      ])
+      expect(worksIn).toHaveBeenCalledExactlyOnceWith(TAB)
+
+      joinedJobs.clear()
+      tabs.clear()
+      await look(copies)
+      expect(copies.running(COPY)).toBeUndefined()
+    })
+  }
+)
 
 describe('a look that could not see the copies', () => {
   let copies: BackgroundCopies

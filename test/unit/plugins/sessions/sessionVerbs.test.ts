@@ -133,6 +133,7 @@ interface Conducting {
   ready?: (tabId: string, turnEnded: boolean, ms: number) => boolean | Promise<boolean>
   bound?: (tabId: string, ms: number) => boolean
   bypass?: string[]
+  cannotStopInBackground?: string
   answer?: (
     tabId: string,
     reply: string,
@@ -208,6 +209,7 @@ function harness(
   pressed: { tabId: string; keys: string[] }[]
   resumed: string[]
   stopped: string[]
+  stoppedInBackground: string[]
   questionsClosed: string[]
   closedFrom: ModeClass[]
   leftWithoutItsQuestion: string[]
@@ -237,6 +239,7 @@ function harness(
   const pressed: { tabId: string; keys: string[] }[] = []
   const resumed: string[] = []
   const stopped: string[] = []
+  const stoppedInBackground: string[] = []
   const questionsClosed: string[] = []
   const closedFrom: ModeClass[] = []
   const leftWithoutItsQuestion: string[] = []
@@ -399,6 +402,10 @@ function harness(
       stop: (tabId) => {
         stopped.push(tabId)
       },
+      stopInBackground: async (id) => {
+        stoppedInBackground.push(id)
+        return conducting.cannotStopInBackground ?? null
+      },
       answer: async (tabId, reply, { byASession, sayAsItsOwnMessage, askId }) => {
         if (!askId && !conducting.answer) return SHOWS_NO_DIALOG
         answers.push({ tabId, reply, askId, byASession })
@@ -467,6 +474,7 @@ function harness(
     pressed,
     resumed,
     stopped,
+    stoppedInBackground,
     questionsClosed,
     closedFrom,
     leftWithoutItsQuestion,
@@ -4715,6 +4723,29 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
       expect((await verb(['stop', ref], from('butler'))).text).toContain(THAT_IS_YOU)
     expect((await verb(['stop', 'old-work'], from('butler'))).text).toContain('is not open')
     expect(stopped).toEqual(['fix'])
+  })
+
+  // CC§5
+  it('stop ends a copy that runs in the background itself, not only the tab open on it, with or without a tab, and says why when it could not', async () => {
+    const copy = row('copy', { title: 'try-it', inBackground: { status: 'working' } })
+    const listed = [...rows, ...sidebar([[OTHER_WS, [copy]]])]
+    const itsTab = session('cp', 'claude', { sessionId: 'copy', title: 'try-it' })
+    const stopIt = ['stop', 'try-it']
+    for (const open of [live, [...live, itsTab]]) {
+      const h = harness(open, {}, [], conducting({ sidebar: listed }))
+      expect(await h.verb(stopIt, from('butler'))).toMatchObject({
+        exit: 0,
+        text: expect.stringContaining('Stopped try-it')
+      })
+      expect(h.stoppedInBackground).toEqual(['copy'])
+      expect(h.stopped).toEqual([])
+
+      const cannotStopInBackground = 'Koloft could not stop this session.'
+      const fails = harness(open, {}, [], conducting({ sidebar: listed, cannotStopInBackground }))
+      const refusal = await fails.verb(stopIt, from('butler'))
+      expect(refusal.exit).not.toBe(0)
+      expect(refusal.text).toContain(cannotStopInBackground)
+    }
   })
 
   const WAITS_LONG_ENOUGH_FOR_A_MESSAGE_MS = 60_000

@@ -447,7 +447,7 @@ describe('WorkspaceSidebar (C2): removing a workspace whose note holds unsaved t
   const removeQuestion = (): Element | undefined =>
     [...document.querySelectorAll('.modal')].find((m) => m.textContent?.includes('will be closed'))
 
-  async function askToRemove(runningThatNoRowShows: number) {
+  async function askToRemove(runningThatNoRowShows: number, rows: SessionRow[] = []) {
     const remove = vi.fn(async () => ({
       running: runningThatNoRowShows,
       jobs: 0,
@@ -459,7 +459,7 @@ describe('WorkspaceSidebar (C2): removing a workspace whose note holds unsaved t
       api: { ...window.api, workspace: { remove, removeConfirmed }, edit: { write } }
     })
     useStore.setState({
-      workspaceRows: [workspace(WS, [])],
+      workspaceRows: [workspace(WS, rows)],
       sessions: [],
       tabs: [],
       attention: [],
@@ -519,6 +519,15 @@ describe('WorkspaceSidebar (C2): removing a workspace whose note holds unsaved t
     expect(removeConfirmed).not.toHaveBeenCalled()
     await answerTheQuestion('Close & remove')
     expect(removeConfirmed).toHaveBeenCalledWith(WS)
+  })
+
+  it('a copy that runs in the background with no tab open is asked about at once as a running session, together with the text', async () => {
+    const { remove } = await askToRemove(0, [
+      { ...row('copy-row', 'claude', false), inBackground: { status: 'waiting' } }
+    ])
+    expect(removeQuestion()?.textContent).toContain('1 running session will be closed')
+    expect(removeQuestion()?.textContent).toContain('1 file has unsaved changes')
+    expect(remove).not.toHaveBeenCalled()
   })
 
   it('with nothing running, Discard drops the text and the workspace goes at once, with no second question', async () => {
