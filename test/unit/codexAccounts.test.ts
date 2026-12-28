@@ -617,32 +617,50 @@ describe('prepareCodexHome', () => {
     ['agent roles', 'agents'],
     ['color themes', 'themes']
   ])(
-    "a home that already holds %s of its own reads the owner's from then on, the owner's own where both have one of a name, and loses none: one only it had is there beside the owner's, and its old folder is kept whole",
+    "a home that already holds %s of its own reads the owner's from then on, the owner's own where both have one of a name, and loses none: one only it had is there beside the owner's, in a folder both have too, and its old folder is kept whole; a broken link in either folder stays as it is, and nothing is written where it leads",
     (_, folder) => {
       const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-')))
       onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }))
       const owners = path.join(dir, 'dot-codex', folder)
       const home = path.join(dir, 'homes', 'work')
       const has = (at: string, files: Record<string, string>): void => {
-        fs.mkdirSync(at, { recursive: true })
-        for (const [name, text] of Object.entries(files))
+        for (const [name, text] of Object.entries(files)) {
+          fs.mkdirSync(path.dirname(path.join(at, name)), { recursive: true })
           fs.writeFileSync(path.join(at, name), text)
+        }
       }
       const filesIn = (at: string): Record<string, string> =>
         Object.fromEntries(
-          fs.readdirSync(at).map((name) => [name, fs.readFileSync(path.join(at, name), 'utf8')])
+          (fs.readdirSync(at, { recursive: true }) as string[])
+            .filter((name) => fs.statSync(path.join(at, name), { throwIfNoEntry: false })?.isFile())
+            .map((name) => [name, fs.readFileSync(path.join(at, name), 'utf8')])
         )
-      const ofTheHome = { both: "the home's", 'only-here': "the home's" }
-      has(owners, { both: "the owner's", 'only-there': "the owner's" })
+      const ofTheHome = {
+        both: "the home's",
+        'only-here': "the home's",
+        'team/both': "the home's",
+        'team/only-here': "the home's",
+        'team/broken-link-there': "the home's"
+      }
+      has(owners, { both: "the owner's", 'only-there': "the owner's", 'team/both': "the owner's" })
       has(path.join(home, folder), ofTheHome)
+      const gone = path.join(dir, 'gone')
+      fs.symlinkSync(gone, path.join(owners, 'team', 'broken-link-there'))
+      fs.symlinkSync(gone, path.join(home, folder, 'broken-link-here'))
       for (const start of ['first', 'later']) {
         prepareCodexHome(home, path.join(dir, 'dot-codex', 'config.toml'))
+        expect(fs.readlinkSync(path.join(home, folder)), start).toBe(owners)
         expect(filesIn(path.join(home, folder)), start).toEqual({
           both: "the owner's",
           'only-there': "the owner's",
-          'only-here': "the home's"
+          'only-here': "the home's",
+          'team/both': "the owner's",
+          'team/only-here': "the home's"
         })
-        expect(filesIn(path.join(home, `${folder}.before-shared`)), start).toEqual(ofTheHome)
+        expect(fs.existsSync(gone), start).toBe(false)
+        const kept = path.join(home, `${folder}.before-shared`)
+        expect(filesIn(kept), start).toEqual(ofTheHome)
+        expect(fs.readlinkSync(path.join(kept, 'broken-link-here')), start).toBe(gone)
       }
     }
   )

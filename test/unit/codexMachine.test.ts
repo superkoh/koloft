@@ -767,8 +767,8 @@ describe('the command rules and agent roles the machine owner keeps in ~/.codex,
     `prefix_rule(pattern=["${command}"], decision="${decision}")\n`
   const KOLOFTS_BROWSER_RULE = rule('playwright-cli', 'allow')
   const SAVED_IN_A_TAB = rule('npm', 'allow')
-  const startTab = (m: Machine): Promise<number | null> =>
-    start(m, 'a tab', 'T', undefined, { given: { browserControl: true } })
+  const startTab = (m: Machine, browserControl = true): Promise<number | null> =>
+    start(m, 'a tab', 'T', undefined, { given: { browserControl } })
   const rulesCodexReadsAsItSkipsLinks = (m: Machine): string[] =>
     fs
       .readdirSync(path.join(m.koloft, 'rules'), { withFileTypes: true })
@@ -851,6 +851,52 @@ describe('the command rules and agent roles the machine owner keeps in ~/.codex,
         [KOLOFTS_BROWSER_RULE, SAVED_IN_A_TAB].sort()
       )
       for (const name of inTheWay) expect(read(m[whose], name)).toBe('not a folder')
+    }
+  )
+
+  it("both folders stay as the owner left them, a broken link in agents too, and the rules count, after two starts on a machine where rules and agents in Koloft's Codex home were linked to them by hand", async () => {
+    const m = aMachine()
+    ownerHas(m, {
+      'rules/default.rules': rule('touch', 'forbidden'),
+      'agents/ferret.toml': 'ferret'
+    })
+    fs.symlinkSync(path.join(m.home, 'gone.toml'), path.join(m.owner, 'agents', 'stoat.toml'))
+    fs.mkdirSync(m.koloft, { recursive: true })
+    for (const folder of ['rules', 'agents'])
+      fs.symlinkSync(path.join(m.owner, folder), path.join(m.koloft, folder))
+    const ownersBefore = everythingButTheSharedSessionsUnder(m.owner)
+    expect(await startTab(m, false)).toBe(0)
+    expect(await startTab(m, false)).toBe(0)
+    expect(everythingButTheSharedSessionsUnder(m.owner)).toEqual(ownersBefore)
+    expect(rulesCodexReadsAsItSkipsLinks(m)).toEqual([rule('touch', 'forbidden')])
+  })
+
+  it.each([
+    ["a rules file of the owner's", 'rules/default.rules'],
+    ["the owner's whole rules folder", 'rules']
+  ])(
+    'no Codex starts once %s cannot be read, and the terminal names it and says why, as a command it forbids could run; the rules an earlier start brought are still there',
+    async (_, unreadable) => {
+      const m = aMachine()
+      ownerHas(m, { 'rules/default.rules': rule('touch', 'forbidden') })
+      expect(await startTab(m)).toBe(0)
+      const rulesBefore = rulesCodexReadsAsItSkipsLinks(m)
+      const serverOfTheFirstStart = path.join(m.home, '.koloft', 'cx', 'i', 'T.pid')
+      const pidBefore = read(serverOfTheFirstStart)
+      const at = path.join(m.owner, unreadable)
+      const readable = fs.statSync(at).mode
+      fs.chmodSync(at, 0o000)
+      try {
+        expect(await startTab(m)).toBe(3)
+      } finally {
+        fs.chmodSync(at, readable)
+      }
+      const said = read(m.home, 'start-T.said')
+      expect(said).toContain('Permission denied')
+      expect(said).toMatch(/^\[Koloft\] Codex was not started, .*command they forbid could run/m)
+      expect(said.split('[Koloft]')[1]).toContain(`${at} `)
+      expect(read(serverOfTheFirstStart)).toBe(pidBefore)
+      expect(rulesCodexReadsAsItSkipsLinks(m)).toEqual(rulesBefore)
     }
   )
 })

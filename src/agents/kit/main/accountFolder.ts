@@ -36,6 +36,14 @@ function whyNotSetUp(code: string | undefined, where: string, message: string): 
 
 export const BEFORE_SHARED = '.before-shared'
 
+const isFolder = (at: string): boolean => fs.statSync(at).isDirectory()
+
+function leadsSomewhereAndOwnersLackIt(own: string, owners: string): boolean {
+  if (!fs.existsSync(own)) return false
+  if (!isThere(owners)) return true
+  return fs.existsSync(owners) && isFolder(own) && isFolder(owners)
+}
+
 export function shareFolderOrLeaveItAsItWas(own: string, owners: string): void {
   try {
     fs.mkdirSync(owners, { recursive: true, mode: 0o700 })
@@ -44,11 +52,11 @@ export function shareFolderOrLeaveItAsItWas(own: string, owners: string): void {
       const kept = `${own}${BEFORE_SHARED}`
       const sameFolder = fs.realpathSync(own) === fs.realpathSync(owners)
       if (there.isSymbolicLink() || sameFolder || fs.existsSync(kept)) return
-      for (const name of fs.readdirSync(own)) {
-        const theirs = path.join(owners, name)
-        if (!fs.lstatSync(theirs, { throwIfNoEntry: false }))
-          fs.cpSync(path.join(own, name), theirs, { recursive: true, dereference: true })
-      }
+      fs.cpSync(own, owners, {
+        recursive: true,
+        dereference: true,
+        filter: leadsSomewhereAndOwnersLackIt
+      })
       fs.renameSync(own, kept)
     }
     fs.symlinkSync(owners, own)

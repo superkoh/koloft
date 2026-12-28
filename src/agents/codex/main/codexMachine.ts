@@ -381,24 +381,32 @@ for f in "${OWNERS_CODEX_HOME}/skills"/*; do
 done`
 
 // CODEX§17
-const LINK_THE_OWNERS_OWN_AGENT_ROLES = `for f in "$H/agents"/*; do [ -L "$f" ] && [ ! -e "$f" ] && rm -f "$f"; done
-for f in "${OWNERS_CODEX_HOME}/agents"/*; do
-  own="$H/agents/\${f##*/}"
-  [ -e "$f" ] && [ ! -e "$own" ] && mkdir -p "$H/agents" && ln -sn "$f" "$own" 2>/dev/null
-done`
+const LINK_THE_OWNERS_OWN_AGENT_ROLES = `if [ ! "$H/agents" -ef "${OWNERS_CODEX_HOME}/agents" ]; then
+  for f in "$H/agents"/*; do [ -L "$f" ] && [ ! -e "$f" ] && rm -f "$f"; done
+  for f in "${OWNERS_CODEX_HOME}/agents"/*; do
+    own="$H/agents/\${f##*/}"
+    [ -e "$f" ] && [ ! -e "$own" ] && mkdir -p "$H/agents" && ln -sn "$f" "$own" 2>/dev/null
+  done
+fi`
 
 const COPIED_FROM_THE_OWNER = 'owners-'
 
 // CODEX§17
 const COPY_THE_OWNERS_OWN_COMMAND_RULES = `codex_reads() { [ -f "$1" ] && [ ! -L "$1" ]; }
-if [ ! "$H/rules" -ef "${OWNERS_CODEX_HOME}/rules" ]; then
-  for f in "${OWNERS_CODEX_HOME}/rules"/*.rules; do
+stop_without_the_rules_in() {
+  echo "[Koloft] Codex was not started, as your command rules in $1 could not be copied and a command they forbid could run. Fix what the line above says, then start the session again."
+  exit 3
+}
+owners_rules="${OWNERS_CODEX_HOME}/rules"
+if [ ! "$H/rules" -ef "$owners_rules" ]; then
+  [ ! -d "$owners_rules" ] || ls "$owners_rules" >/dev/null || stop_without_the_rules_in "$owners_rules"
+  for f in "$owners_rules"/*.rules; do
     codex_reads "$f" || continue
     own="$H/rules/${COPIED_FROM_THE_OWNER}\${f##*/}"
-    mkdir -p "$H/rules" && cp "$f" "$own.$$" && mv -f "$own.$$" "$own" || exit 3
+    mkdir -p "$H/rules" && cp "$f" "$own.$$" && mv -f "$own.$$" "$own" || stop_without_the_rules_in "$f"
   done
   for f in "$H/rules/${COPIED_FROM_THE_OWNER}"*.rules; do
-    codex_reads "${OWNERS_CODEX_HOME}/rules/\${f##*/${COPIED_FROM_THE_OWNER}}" || rm -f "$f"
+    codex_reads "$owners_rules/\${f##*/${COPIED_FROM_THE_OWNER}}" || rm -f "$f"
   done
 fi`
 
