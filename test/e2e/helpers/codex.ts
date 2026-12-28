@@ -444,7 +444,7 @@ export function toolApprovalAnswers(wire: CodexWireLine[]): unknown[] {
 export async function eachAnswerReachesTheAskTheRowNames(
   page: Page,
   codex: { row: Locator; id: string; folder: string; home: string; wire: () => CodexWireLine[] },
-  answerFromOutside: (args: string) => Promise<string>
+  answerFromOutside: (reply: string) => Promise<string>
 ): Promise<void> {
   const within = { timeout: 60_000 }
   const names = (file: string): Promise<void> =>
@@ -462,7 +462,7 @@ export async function eachAnswerReachesTheAskTheRowNames(
     'several ask to run touch ask-1 | touch ask-2 | touch ask-3-of-the-main-agent'
   )
   await names('ask-1')
-  expect(await answerFromOutside(`session answer ${codex.id} no`)).toBe('0')
+  expect(await answerFromOutside('no')).toBe('0')
   await names('ask-2')
   fs.writeFileSync(path.join(codex.home, 'fake-codex-one-more-helper-asks'), 'touch ask-4')
   await expect.poll(asked, within).toContain('touch ask-4')
@@ -470,7 +470,7 @@ export async function eachAnswerReachesTheAskTheRowNames(
   const ran: string[] = []
   for (const file of ['ask-2', 'ask-3-of-the-main-agent', 'ask-4']) {
     await names(file)
-    expect(await answerFromOutside(`session answer ${codex.id} yes`)).toBe('0')
+    expect(await answerFromOutside('yes')).toBe('0')
     ran.push(file)
     await expect.poll(made, within).toEqual(ran)
   }

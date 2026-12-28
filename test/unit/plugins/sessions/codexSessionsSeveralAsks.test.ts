@@ -630,6 +630,53 @@ describe('an ask whose box is not up is answered by its id, in the words Codex�
   })
 })
 
+// CODEX§34 CODEX§49
+describe('an ask of an app-server that replaced one which died with an ask open, and which numbers its asks from the start again', () => {
+  const THE_NUMBER_BOTH_USE = 0
+
+  function theServerIsReplacedOnThisMac(): void {
+    wire.onDisconnect!()
+    wire.onServerReplaced!('cut off')
+  }
+
+  function theServerIsReplacedOnTheMachine(): void {
+    wire.onServerReplaced!('may have ended')
+    wire.onDisconnect!()
+  }
+
+  it.each([
+    ['this Mac', undefined, theServerIsReplacedOnThisMac],
+    ['another machine', 'box', theServerIsReplacedOnTheMachine]
+  ])(
+    'on %s: a yes for the old ask is refused and sends nothing; a yes for the new one, whose box is not up, goes out once under Codex’s own number, and the ask is over once Codex says so under that number',
+    async (_where, machine, theServerIsReplaced) => {
+      await aTabWithTwoHelpers({ machine })
+      asks(THE_NUMBER_BOTH_USE, MAIN, { command: 'touch old' })
+      const old = named()!.id
+      theServerIsReplaced()
+      waiting.clear()
+      screenOf(0)
+      const sent = transports[0].answer.mockImplementation(() => {})
+      opens(MAIN, 9)
+      server('turn/started', { threadId: MAIN, turn: { id: 'the next turn' } })
+      asks(THE_NUMBER_BOTH_USE, MAIN, { command: 'touch new' })
+      expect(rowSays()).toBe('Wants to run: touch new')
+      theClockIsOurs()
+      screenReads = async () => NO_BOX
+
+      expect(await inTime(answer('yes', old))).toEqual({ refused: 'not-this-ask' })
+      expect(sent).not.toHaveBeenCalled()
+
+      expect(await inTime(answer('yes'))).toEqual({ taken: 'watch' })
+      expect(sent.mock.calls).toEqual([[THE_NUMBER_BOTH_USE, { decision: 'accept' }]])
+      expect(pressed).toEqual([])
+      expect(rowSays()).toBe('Wants to run: touch new')
+      over(THE_NUMBER_BOTH_USE)
+      expect(named()).toBeUndefined()
+    }
+  )
+})
+
 // CODEX§49
 describe('a helper’s ask that waited while the line to Codex was away', () => {
   const PLAIN = 'Wants to run: touch 1'

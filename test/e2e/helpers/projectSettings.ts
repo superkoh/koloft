@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { Locator, Page } from '@playwright/test'
+import { withoutLineWraps } from './answerByCode'
 import { expect } from './app'
 import { fakeCodexLog, type CodexWireLine } from './codex'
 import type { E2EEnv } from './env'
@@ -116,8 +117,8 @@ export async function aYesStartsItAgainWithTheProjectsSettings(
   const codexId = all.find((s) => s.backendId === 'codex')!.sessionId
   const senderTab = all.find((s) => s.backendId === 'claude' && s.alive)!.tabId
   expect(await koloftInSession(page, senderTab, `session answer ${codexId} yes`)).not.toBe('0')
-  expect((await terminalText(page, senderTab)).replace(/\s+/g, ' ')).toContain(
-    'Koloft sees no question or approval in it right now.'
+  expect(withoutLineWraps(await terminalText(page, senderTab))).toContain(
+    withoutLineWraps('Koloft sees no question or approval in it right now.')
   )
   await expect(projectQuestion(page)).toHaveCount(1)
   expect(screens()).toHaveLength(1)

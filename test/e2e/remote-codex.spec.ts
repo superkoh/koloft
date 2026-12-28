@@ -81,6 +81,8 @@ import {
   seedSettings,
   type E2EEnv
 } from './helpers/env'
+import { answerAsItsScreenSays } from './helpers/answerByCode'
+import { aYesForAnAskTheOwnerAnsweredRunsNothingOfTheNext } from './helpers/codexAsks'
 import { koloftInSession } from './helpers/remoteTab'
 import {
   anOldSessionAsksAgainUntilThePersonPicksTheModel,
@@ -2103,6 +2105,23 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       }
     })
 
+  // CODEX§3
+  test('E-RC-42: a yes from a session on this Mac with the code of an approval the owner answered in the remote Codex tab meanwhile runs nothing of the next one on the machine, and the command the refusal shows runs that one there; koloft session list says where to see how to answer, session screen and session read print the command, and a yes with no code is refused with it', async ({
+    env
+  }) => {
+    installCodexOnFakeRemote(env)
+    seedSettings(env, { hintsOff: true })
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await aYesForAnAskTheOwnerAnsweredRunsNothingOfTheNext(
+        await aRemoteCodexTabBesideAClaudeOneHere(page, env),
+        remoteDir(env)
+      )
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
   // CODEX§26
   test('E-RC-23: an MCP tool approval the app-server on the machine asks for shows its question and tool parameters on the remote Codex row; answering 2 (Allow for this session) with koloft session answer reaches that app-server as Codex’s session-allow answer, and the row goes back to waiting', async ({
     env
@@ -2124,7 +2143,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await runIn(page, centerTerm(page), ASKS_TO_RUN_AN_MCP_TOOL)
       await expect(row).toHaveClass(/st-approval/, { timeout: 30_000 })
       await expect(row.locator('.ws-tab-act')).toHaveText(MCP_TOOL_APPROVAL_LINE)
-      expect(await koloftInSession(page, helperTab, `session answer ${codexId} 2`)).toBe('0')
+      expect(await answerAsItsScreenSays(page, helperTab, codexId, '2')).toBe('0')
       await expect
         .poll(
           () => toolApprovalAnswers(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')),
@@ -2164,7 +2183,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
           home: machineHome(env),
           wire: () => machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
         },
-        (args) => koloftInSession(page, helperTab, args)
+        (reply) => answerAsItsScreenSays(page, helperTab, id, reply)
       )
     } finally {
       await quitAndClose(app)

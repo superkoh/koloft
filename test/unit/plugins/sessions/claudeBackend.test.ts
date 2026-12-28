@@ -57,6 +57,7 @@ import { SessionRuntime } from '../../../../src/core/agent/sessionRuntime'
 import { tmuxSessionName } from '../../../../src/main/remote/launch'
 import type { SessionEvent } from '../../../../src/shared/sessionEvent'
 import type { RemoteTab } from '../../../../src/main/host/host'
+import { askWiring } from '../../../../src/main/askWiring'
 import {
   claudeBackendIn,
   MACHINE,
@@ -1279,6 +1280,73 @@ it.each([
     expect(statuses).toEqual(ends)
   }
 )
+
+// CC§12 CC§14
+describe('the question another session is shown to answer, of a Claude Code that does not report its box', () => {
+  const its = { timeout: 5000 }
+  const COMMAND = 'make a'
+
+  async function aTabThatAsksToRunACommand() {
+    let screen = boxFor(COMMAND)
+    const t = aTab({
+      screenLines: async () => screen,
+      showsDialogsClosing: () => false
+    })
+    t.runtime.on('status', ({ prev }) => {
+      if (prev === 'approval') t.backend.askGone(tabId, false)
+    })
+    const agents = { ownerOfTab: () => t.backend, everyAgent: () => [t.backend] }
+    const { waitingAskOf } = askWiring({ runtime: () => t.runtime, agents: () => agents })
+    const call = { type: 'tool_use', id: 'own', name: 'Bash', input: { command: COMMAND } }
+    appendLive(t.transcript, human('build it', 0), said(call, 0))
+    t.tracker.track(tabId, t.cwd)
+    t.tracker.bindSession(tabId, t.transcript, sessionId, t.cwd)
+    await vi.waitFor(() => expect(t.tracker.infoOf(tabId)?.title).toBeTruthy(), its)
+    t.watch()
+    t.writePrompt()
+    t.writeLine({ event: 'ask', ask: { tool_name: 'Bash', tool_input: { command: COMMAND } } })
+    t.writeLine({ event: 'notify', message: 'Claude needs your permission' })
+    await vi.waitFor(() => expect(t.runtime.statusOf(tabId)).toBe('approval'), its)
+    await vi.waitFor(() => expect(t.backend.askNow(tabId)).toBeDefined(), its)
+    return {
+      ...t,
+      shownToOthers: () => waitingAskOf(tabId),
+      theBoxIsGone: () => void (screen = [])
+    }
+  }
+
+  it('is the command while the session waits on it, and none once the owner stopped it with Esc in the terminal, of which only the transcript tells', async () => {
+    const t = await aTabThatAsksToRunACommand()
+    expect((await t.shownToOthers())?.what).toMatchObject({ command: COMMAND })
+
+    t.theBoxIsGone()
+    appendLive(t.transcript, human('[Request interrupted by user for tool use]', 0))
+    await vi.waitFor(() => expect(t.runtime.statusOf(tabId)).toBe('waiting'), its)
+    expect(await t.shownToOthers()).toBeUndefined()
+  })
+
+  it('is none once a yes was typed into it, though the row still says it waits, as nothing is heard before the command is done', async () => {
+    const t = await aTabThatAsksToRunACommand()
+    const typed: string[] = []
+    const outcome = await t.backend.answer(tabId, (await t.shownToOthers())!.id, 'yes', {
+      status: () => t.runtime.statusOf(tabId),
+      awaitsInput: () => t.runtime.awaitsInput(tabId),
+      turnOver: () => t.runtime.turnOver(tabId),
+      type: async (keys) => {
+        typed.push(...keys)
+        t.theBoxIsGone()
+        return true
+      },
+      ownerTouchedSince: () => false,
+      answered: () => {},
+      goingIn: () => {}
+    })
+    expect(outcome).toEqual({ taken: 'now' })
+    expect(typed).toEqual(['1'])
+    expect(t.runtime.statusOf(tabId)).toBe('approval')
+    expect(await t.shownToOthers()).toBeUndefined()
+  })
+})
 
 // CC§8 CC§14
 describe('ClaudeBackend: a tool whose MCP server asks the person to sign in in the browser', () => {
