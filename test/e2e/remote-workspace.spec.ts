@@ -1644,10 +1644,10 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await expect(body).toContainText('words of the plan')
       await expect(why).toHaveCount(0)
 
-      await openInBrowse(page, `${remoteKey(env)}/notes.txt`)
+      await browseRow(page, `${remoteKey(env)}/notes.txt`).click()
       await expect(why).toHaveText(COULD_NOT_REACH_THE_MACHINE, { timeout: 30_000 })
       await afterAReadThatCannotReach(page, env, plan, () =>
-        openInBrowse(page, `${remoteKey(env)}/plan.md`)
+        browseRow(page, `${remoteKey(env)}/plan.md`).click()
       )
       await expect(page.locator(WORKBENCH.readingTitle)).toContainText('plan.md')
       await expect(why).toHaveText(COULD_NOT_REACH_THE_MACHINE)
