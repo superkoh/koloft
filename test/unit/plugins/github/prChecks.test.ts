@@ -1,8 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
-import fs from 'fs'
-import os from 'os'
-import path from 'path'
 import type { GhResult } from '../../../../src/core/gh'
+import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
 import { runGh } from '../../../../src/main/ghRun'
 import {
   FAILED_LOG_LIMIT,
@@ -75,7 +73,7 @@ describe('reading gh pr checks --json name,bucket,link,workflow', () => {
     })
 
     it('reports gh as missing rather than failed', async () => {
-      process.env.PATH = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-nogh-'))
+      process.env.PATH = tempFolderGoneAfterTheTest('koloft-nogh-')
       expect((await runGh(['--version'])).missing).toBe(true)
     })
   })
