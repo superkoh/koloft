@@ -25,7 +25,8 @@ import {
   onceNewlyInPast,
   parseDate,
   parseHHMM,
-  sameOnce
+  sameOnce,
+  onceAt
 } from '@shared/schedule'
 import {
   askOnlyWhatTheOwnerMustDecide,
@@ -66,6 +67,14 @@ const STAMP_LEN = 12
 export const RUNS_LEFT_WAITING_AT_MOST = 3
 const WAIT_FOR_THE_MACHINE_SHORTER_THAN_THE_MISS_WINDOW_MS = 3 * 60 * 1000
 const TICKS_THIS_FAR_APART_MEAN_THE_MAC_SLEPT_MS = 2 * TICK_MS
+const EVEN_SLOWED_TICKS_ARE_CLOSER_THAN_MS = 5 * 60 * 1000
+const A_CLOCK_CORRECTION_IS_SMALLER_THAN_MS = 5 * 60 * 1000
+
+interface BeforeTheLaunch {
+  timesCheckedUntil?: number
+  enabled: boolean
+  missedLine?: HistoryLine
+}
 
 const LAUNCH_PERMISSION: Record<CronPermission, LaunchPermission> = {
   same: 'default',
@@ -429,7 +438,7 @@ export class CronRunner {
   private lastTickAt = 0
   private lastTickCameLate = false
   private aLateRunStartedThisTick = false
-  private asBeforeTheLaunch = new Map<string, Partial<CronJob>>()
+  private asBeforeTheLaunch = new Map<string, BeforeTheLaunch>()
 
   constructor(deps: RunnerDeps) {
     this.d = deps
@@ -453,8 +462,20 @@ export class CronRunner {
 
   private seedTimesChecked(): void {
     const unseeded = this.jobs.filter((job) => job.enabled && job.timesCheckedUntil === undefined)
-    for (const job of unseeded) job.timesCheckedUntil = this.d.bootTime - MISS_WINDOW_MS
+    for (const job of unseeded) {
+      const timesInHistory = job.history.map((line) => line.until ?? line.dueAt)
+      this.countFrom(job, Math.max(this.d.bootTime - MISS_WINDOW_MS, ...timesInHistory))
+    }
+    this.pullBackMarksFarAhead()
     if (unseeded.length > 0) this.saveJobs()
+  }
+
+  private pullBackMarksFarAhead(): void {
+    const now = this.d.now()
+    for (const job of this.jobs) {
+      const ahead = (job.timesCheckedUntil ?? now) - now
+      if (ahead > A_CLOCK_CORRECTION_IS_SMALLER_THAN_MS) job.timesCheckedUntil = now
+    }
   }
 
   stop(): void {
@@ -479,34 +500,38 @@ export class CronRunner {
     this.lastTickAt = now
     this.aLateRunStartedThisTick = false
     if (justWoke) return this.startWaitsOver()
-    if (!this.awakeLongEnoughAndReady()) return
-    for (const job of this.jobs) {
-      const theClockWasSetBack = (job.timesCheckedUntil ?? now) > now
-      if (theClockWasSetBack) job.timesCheckedUntil = now
-      void this.startIfOwed(job)
-    }
+    if (!this.mayStartRuns()) return
+    this.pullBackMarksFarAhead()
+    for (const job of this.jobs) void this.startIfOwed(job)
   }
 
   private isFarFromTheLastTick(): boolean {
-    return this.d.now() - this.lastTickAt > TICKS_THIS_FAR_APART_MEAN_THE_MAC_SLEPT_MS
+    return this.sinceTheLastTick() > TICKS_THIS_FAR_APART_MEAN_THE_MAC_SLEPT_MS
+  }
+
+  private sinceTheLastTick(): number {
+    return this.d.now() - this.lastTickAt
   }
 
   // PLATFORM§3
   private justWoke(): boolean {
-    const everyTickIsSlow = this.lastTickCameLate
+    const everyTickIsSlow =
+      this.lastTickCameLate && this.sinceTheLastTick() < EVEN_SLOWED_TICKS_ARE_CLOSER_THAN_MS
     return this.isFarFromTheLastTick() && !everyTickIsSlow
   }
 
   private startWaitsOver(): void {
+    this.resumeAt = this.d.now()
     this.awaySince.clear()
     for (const run of this.live.values())
       if (run.state === 'launching') this.armBindDeadline(run.tabId)
   }
 
   // PLATFORM§3
-  private awakeLongEnoughAndReady(): boolean {
-    const wokeLately = this.justWoke() || this.d.now() < this.resumeAt + WAKE_DELAY_MS
-    return !wokeLately && this.d.ready()
+  private mayStartRuns(): boolean {
+    const sinceTheWake = this.d.now() - this.resumeAt
+    const wokeLately = this.justWoke() || (sinceTheWake >= 0 && sinceTheWake < WAKE_DELAY_MS)
+    return !wokeLately && !this.d.quitting() && this.d.ready()
   }
 
   private async startIfOwed(job: CronJob): Promise<void> {
@@ -515,7 +540,7 @@ export class CronRunner {
     const noFolder = await this.whyNoFolder(job)
     this.lookingAtFolder.delete(job.id)
     if (noFolder?.reason !== 'unreachable') this.awaySince.delete(job.id)
-    if (!this.awakeLongEnoughAndReady() || this.byId(job.id) !== job) return
+    if (!this.mayStartRuns() || this.byId(job.id) !== job) return
     const owed = this.owedNow(job)
     if (!owed) return
     if (noFolder?.reason === 'unreachable' && this.stillWaitsForTheMachine(job)) return
@@ -524,10 +549,13 @@ export class CronRunner {
       this.aLateRunStartedThisTick = true
     }
     this.settle(job, owed)
+    let started = false
     try {
-      if (owed.dueAt !== undefined) await this.runDue(job, owed.dueAt, false, noFolder)
+      if (owed.dueAt !== undefined)
+        started = (await this.runDue(job, owed.dueAt, false, noFolder)).ok
     } finally {
-      this.asBeforeTheLaunch.delete(job.id)
+      const theQuitCutItOff = this.d.quitting() && !started
+      if (!theQuitCutItOff) this.asBeforeTheLaunch.delete(job.id)
       this.saveJobs()
     }
   }
@@ -564,7 +592,7 @@ export class CronRunner {
 
   private stillWaitsForTheMachine(job: CronJob): boolean {
     const now = this.d.now()
-    const since = this.awaySince.get(job.id) ?? now
+    const since = Math.min(this.awaySince.get(job.id) ?? now, now)
     this.awaySince.set(job.id, since)
     return now - since < WAIT_FOR_THE_MACHINE_SHORTER_THAN_THE_MISS_WINDOW_MS
   }
@@ -572,16 +600,18 @@ export class CronRunner {
   private settle(job: CronJob, { missed }: Owed): void {
     this.awaySince.delete(job.id)
     if (job.schedule.kind === 'after') return
-    const { timesCheckedUntil, enabled, history } = job
-    this.asBeforeTheLaunch.set(job.id, { timesCheckedUntil, enabled, history: [...history] })
+    const { timesCheckedUntil, enabled } = job
+    const missedLine: HistoryLine | undefined = missed.length
+      ? {
+          dueAt: missed[0],
+          state: 'missed',
+          ...(missed.length > 1 ? { count: missed.length, until: missed[missed.length - 1] } : {})
+        }
+      : undefined
+    this.asBeforeTheLaunch.set(job.id, { timesCheckedUntil, enabled, missedLine })
     job.timesCheckedUntil = this.d.now()
     if (job.schedule.kind === 'once') job.enabled = false
-    if (missed.length > 0)
-      addLine(job.history, {
-        dueAt: missed[0],
-        state: 'missed',
-        ...(missed.length > 1 ? { count: missed.length, until: missed[missed.length - 1] } : {})
-      })
+    if (missedLine) addLine(job.history, missedLine)
     this.push()
   }
 
@@ -667,7 +697,8 @@ export class CronRunner {
       const worktree = git
         ? await worktreeNameFor(job, dueAt, (n) => this.taken(job.workspacePath, n))
         : undefined
-      if (!this.isCurrentRun(job, epoch)) return { ok: false, reason: 'skipped' }
+      if (!this.isCurrentRun(job, epoch) || this.d.quitting())
+        return { ok: false, reason: 'skipped' }
       if (this.skippedForOpenRun(job, dueAt, manual)) return { ok: false, reason: 'skipped' }
 
       const res = await this.d.launch({
@@ -683,7 +714,8 @@ export class CronRunner {
         manual
       })
       if (!res.ok) {
-        if (!this.isCurrentRun(job, epoch)) return { ok: false, reason: 'failed' }
+        if (!this.isCurrentRun(job, epoch) || this.d.quitting())
+          return { ok: false, reason: 'failed' }
         if (res.refused) this.refuse(job, dueAt, manual, res.refused.text, res.refused.opens, epoch)
         else
           this.fail(
@@ -1708,8 +1740,14 @@ export class CronRunner {
   }
 
   private countFromNow(job: CronJob): void {
-    job.timesCheckedUntil = this.d.now()
+    this.countFrom(job, this.d.now())
     this.asBeforeTheLaunch.delete(job.id)
+  }
+
+  private countFrom(job: CronJob, since: number): void {
+    const { schedule } = job
+    const itsOnlyTimeIsAhead = schedule.kind === 'once' && onceAt(schedule).getTime() > this.d.now()
+    job.timesCheckedUntil = itsOnlyTimeIsAhead ? 0 : since
   }
 
   private forget(jobId: string): void {
@@ -1755,13 +1793,20 @@ export class CronRunner {
     }
   }
 
+  private stillOwedWhileLaunching(job: CronJob): CronJob {
+    const before = this.asBeforeTheLaunch.get(job.id)
+    if (!before) return job
+    const { missedLine, ...owed } = before
+    return { ...job, ...owed, history: job.history.filter((line) => line !== missedLine) }
+  }
+
   // ADR-0062
   private saveJobs(): void {
     const runs = [...this.live.values()]
     this.liveRunsSaved = JSON.stringify(runs.map(lineForTheNextKoloft))
     this.d.store.save(
       this.jobs.map((current) => {
-        const job = { ...current, ...this.asBeforeTheLaunch.get(current.id) }
+        const job = this.stillOwedWhileLaunching(current)
         const live = runs.filter((run) => run.jobId === job.id)
         if (!live.length) return job
         const history = [...job.history]
