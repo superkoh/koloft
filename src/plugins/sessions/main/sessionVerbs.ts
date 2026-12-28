@@ -2,11 +2,13 @@ import path from 'path'
 import {
   CRON_EFFORTS,
   isCronEffort,
+  START_CALLED_OFF,
   type BackendAvailability,
   type BackendId,
   type CronEffort,
   type CreateTabOptions,
   type HostId,
+  type LaunchPermission,
   type ModelOnAccounts,
   type OwnPick,
   type SessionInfo,
@@ -131,6 +133,7 @@ export interface HelperTask {
   name?: string
   ownerWords: string
   backend: BackendId
+  permission?: LaunchPermission
 }
 
 export interface NewSessionArgs {
@@ -148,7 +151,10 @@ export type PickedFrom =
 
 export type SessionPick = ModelFound | { ok: false; why: string }
 
-type PickedArgs = NewSessionArgs & { modelOnAccounts?: ModelOnAccounts }
+type PickedArgs = NewSessionArgs & {
+  modelOnAccounts?: ModelOnAccounts
+  permission?: LaunchPermission
+}
 
 const DO_NOT_PICK_ANOTHER =
   'Do not pick another --model or --effort yourself: stop and tell the owner, who can change that setting or name another.'
@@ -470,7 +476,10 @@ export interface SessionVerbDeps extends Pick<
   installedBackends(): Promise<BackendAvailability[]>
   pickFor(backend: BackendId, named: OwnPick, from: PickedFrom): Promise<SessionPick>
   launch(options: CreateTabOptions & { kind: BackendId }): Promise<string | null>
-  launchForTheOwner(options: CreateTabOptions & { kind: BackendId }): Promise<string | null>
+  launchForTheOwner(
+    options: CreateTabOptions & { kind: BackendId },
+    stillWanted: () => boolean
+  ): Promise<string | null>
   assist: Assist<SessionsAssistJobId>
   startedSessions: StartedSessions
   closable(): ClosableSession[]
@@ -837,7 +846,7 @@ async function launchSibling(
       effort: args.effort,
       modelOnAccounts: args.modelOnAccounts,
       // ADR-0028
-      permission: d.modeOf(me.tabId) === 'bypass' ? 'bypass' : 'default',
+      permission: args.permission ?? (d.modeOf(me.tabId) === 'bypass' ? 'bypass' : 'default'),
       ownerWords,
       quietTurnEnds: true,
       // ADR-0026
@@ -1282,10 +1291,12 @@ export function sessionVerb(
   mayNotHaveArrived(tabId: string, message: string, why: string): void
   startFromInbox(
     spec: StartSessionRequest,
-    permission: 'bypass' | 'default'
+    permission: 'bypass' | 'default',
+    stillWanted?: () => boolean
   ): Promise<StartSessionOutcome>
 } {
-  const opening = new Map<string, Promise<string | null>>()
+  const opening = new Map<string, Promise<string>>()
+  const lastInLine = new Map<string, Promise<void>>()
   const names = launchNames(d)
   const mightNotTakeItNow = (backend: BackendId, tab: string): Promise<boolean> =>
     d.mightNotTakeAMessageNow(backend, tab, (turnOf) => d.ready(turnOf, 0, true))
@@ -1398,19 +1409,43 @@ export function sessionVerb(
     return assist && { sessionId, tabId: assist.tabId, backendId: assist.backend }
   }
 
-  const openReady = (t: Target, until: number): Promise<string | null> => {
-    const inflight = opening.get(t.key)
-    if (inflight) return inflight
-    const p = (async (): Promise<string | null> => {
-      const tab = await t.open()
-      return (await d.ready(tab, until - Date.now(), false)) ? tab : null
-    })().finally(() => opening.delete(t.key))
-    opening.set(t.key, p)
-    return p
+  const opened = (t: Target): Promise<string> => {
+    const underWay = opening.get(t.key)
+    if (underWay) return underWay
+    const tab = t.open().finally(() => opening.delete(t.key))
+    opening.set(t.key, tab)
+    return tab
+  }
+
+  const stillOpens = async ({ key, tabId }: Target): Promise<boolean> => {
+    if (tabId === undefined || opening.has(key) || lastInLine.has(tabId)) return true
+    const ended = d.allSessions().some((s) => s.tabId === tabId && !s.alive)
+    return !ended && !(await d.ready(tabId, 0, false)) && !(await d.bound(tabId, 0))
+  }
+
+  const onceOpenInLine = async (
+    t: Target,
+    until: number,
+    send: (tab: string) => Promise<string>
+  ): Promise<string> => {
+    const tab = await (opening.get(t.key) ?? t.tabId ?? opened(t))
+    const itsTurn = Promise.all([d.ready(tab, until - Date.now(), false), lastInLine.get(tab)])
+    const sent = onItsWayTo(tab, async () => {
+      const [ready] = await itsTurn
+      if (!ready) throw new Error(`${t.name} was resumed but did not get ready in time.`)
+      return send(tab)
+    })
+    const leaves = (): void => {
+      if (lastInLine.get(tab) === over) lastInLine.delete(tab)
+    }
+    const over: Promise<void> = sent.then(leaves, leaves)
+    lastInLine.set(tab, over)
+    return sent
   }
 
   const sendNow = async (
     t: Target,
+    tab: string,
     text: string,
     sentBy: string,
     modeFor: (tab: string) => ModeClass,
@@ -1419,8 +1454,6 @@ export function sessionVerb(
     wroteTheOpening: boolean,
     assist?: string
   ): Promise<string> => {
-    const tab = t.tabId ?? (await openReady(t, until))
-    if (!tab) throw new Error(`${t.name} was resumed but did not get ready in time.`)
     return onItsWayTo(tab, async () => {
       const senderPermission = modeFor(tab)
       const closed = await d.closeTheQuestionOfANudge(tab, until, senderPermission)
@@ -1492,35 +1525,34 @@ export function sessionVerb(
     if (cannotHold)
       return refused(`koloft session ${verb}: ${cannotHoldRefusal(cannotHold)}`, EXIT_USAGE)
     const callerMode = d.modeOf(caller.tabId)
-    const busy = t.tabId !== undefined && (await mightNotTakeItNow(t.backend, t.tabId))
     const assist = fromAssist ? caller.session.sessionId : undefined
-    if (t.tabId && !busy) {
-      const tab = t.tabId
-      // CC§14
-      const askingWhenSent = fromAssist && d.asking(tab)
-      const sent = await sendNow(
+    const sendBy = (until: number, tab: string): Promise<string> =>
+      sendNow(
         t,
+        tab,
         text,
         'session',
         () => callerMode,
-        Date.now() + REPLY_INSIDE_THE_KOLOFT_SHIM_WAIT_MS,
+        until,
         caller.session.sessionId,
         true,
         assist
       )
+    const opens = await stillOpens(t)
+    if (t.tabId && !opens && !(await mightNotTakeItNow(t.backend, t.tabId))) {
+      const tab = t.tabId
+      // CC§14
+      const askingWhenSent = fromAssist && d.asking(tab)
+      const sent = await sendBy(Date.now() + REPLY_INSIDE_THE_KOLOFT_SHIM_WAIT_MS, tab)
       const asking = askingWhenSent && d.asking(tab)
       return answered(asking ? `${sent} ${readsItAfterTheQuestion(t.name)}` : sent)
     }
-    void sendNow(
-      t,
-      text,
-      'session',
-      () => callerMode,
-      Date.now() + WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS,
-      caller.session.sessionId,
-      true,
-      assist
-    ).catch((error: unknown) => {
+    const until = Date.now() + WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS
+    const sent =
+      t.tabId && !opens
+        ? sendBy(until, t.tabId)
+        : onceOpenInLine(t, until, (tab) => sendBy(until, tab))
+    void sent.catch((error: unknown) => {
       onFailed?.()
       d.undelivered(caller.tabId, t, errorText(error))
     })
@@ -1887,7 +1919,7 @@ export function sessionVerb(
     }
     if (sub === 'resume' && !text) {
       if (t.tabId) return answered(`${t.name} is already open.`)
-      await (opening.get(t.key) ?? t.open())
+      await opened(t)
       return answered(`Resumed ${t.name}.`)
     }
     return say(text, true)
@@ -2033,7 +2065,7 @@ export function sessionVerb(
 
   const startHelper = async (
     overseer: SessionInfo,
-    { prompt, name, ownerWords, backend }: HelperTask
+    { prompt, name, ownerWords, backend, permission }: HelperTask
   ): Promise<Parsed<string>> => {
     const picked = await pickedArgs(d, backend, { prompt, name, backend }, { at: 'koloft' })
     if (!picked.ok) return fail(picked.error)
@@ -2041,7 +2073,7 @@ export function sessionVerb(
       await launchSibling(
         d,
         names,
-        picked.value,
+        { ...picked.value, permission },
         overseer,
         d.overseer.folder(),
         overseer.tabId,
@@ -2186,7 +2218,8 @@ export function sessionVerb(
 
   const startFromInbox = async (
     spec: StartSessionRequest,
-    permission: 'bypass' | 'default'
+    permission: 'bypass' | 'default',
+    stillWanted: () => boolean = () => true
   ): Promise<StartSessionOutcome> => {
     if (spec.worktree && !isValidWorktreeName(spec.worktree))
       return {
@@ -2212,19 +2245,22 @@ export function sessionVerb(
           ? (tree = await names.worktree(place.parentWorkspace, spec.worktree)).name
           : undefined
       tabId = await d
-        .launchForTheOwner({
-          kind: backend,
-          cwd: place.cwd,
-          name: held?.name,
-          worktree,
-          anyFreeWorktreeName: !!tree,
-          model: spec.model,
-          permission,
-          // ADR-0026
-          trustFolder: !worktree && place.isPinned,
-          firstPrompt: spec.task,
-          startedFor: spec.startedFor
-        })
+        .launchForTheOwner(
+          {
+            kind: backend,
+            cwd: place.cwd,
+            name: held?.name,
+            worktree,
+            anyFreeWorktreeName: !!tree,
+            model: spec.model,
+            permission,
+            // ADR-0026
+            trustFolder: !worktree && place.isPinned,
+            firstPrompt: spec.task,
+            startedFor: spec.startedFor
+          },
+          stillWanted
+        )
         .catch((error) => {
           launchError = errorText(error)
           return null
@@ -2235,6 +2271,7 @@ export function sessionVerb(
       if (held) names.launched(held, tabId)
       if (tree) names.launched(tree, tabId)
     }
+    if (launchError === START_CALLED_OFF) return { ok: false, why: launchError, calledOff: true }
     if (!tabId) return { ok: false, why: launchError ?? 'Koloft could not start the session.' }
     return { ok: true, sessionRef: tabId, title: held?.name ?? BACKEND_LABEL[backend] }
   }

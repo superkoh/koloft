@@ -53,6 +53,7 @@ export interface ChannelDeps {
   search(searchId: number, term: string): void
   attention(): AttentionEvent[]
   clearAttention(tabId: string): void
+  mayResumeByHand(sessionId: string): Promise<boolean>
   afterResumeFirstPrompt(tabId: string, prompt: string): void
   lookedAt(tabId: string | null): void
   pagesWaiting(tabIds: string[]): void
@@ -147,6 +148,12 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
   })
   ipc.handle(CHANNELS.resume, async (req: SessionResumeRequest) => {
     if (typeof req?.sessionId !== 'string') return { ok: false, code: 'invalid-args' }
+    try {
+      if (req.byHand && !(await deps.mayResumeByHand(req.sessionId)))
+        return { ok: false, code: 'called-off' }
+    } catch (error) {
+      return { ok: false, code: 'backend', message: errorText(error) }
+    }
     const res = await backends.resume(req)
     if (res.ok && typeof req.firstPrompt === 'string' && req.firstPrompt)
       deps.afterResumeFirstPrompt(res.id, req.firstPrompt)

@@ -24,6 +24,7 @@ import { TerminalOutput } from './flowControl'
 import { startTerminalHost, TerminalHost, type TerminalBack } from './terminals/terminalHost'
 import { keyOfTheTerminalHosts } from './accounts'
 import { commandsRunIn, quitQuestion } from './quitQuestion'
+import { SkipAsksQuestion } from './skipAsksQuestion'
 import { browserControlPathOf } from './tabPass'
 import { shippedNode, terminalHostProgram } from './shippedFiles'
 import type { MachineReach, ModeClass } from '@core/agent/sessionBackends'
@@ -306,7 +307,8 @@ import {
   isAccountKind,
   type SignInFolderKind,
   type GitPlatform,
-  type GitTokenAdd
+  type GitTokenAdd,
+  START_CALLED_OFF
 } from '@shared/types'
 import {
   ACCOUNT_KINDS_OF,
@@ -1363,10 +1365,12 @@ function openWhatTheNotificationIsAbout(event: AttentionEvent): void {
   activateTabFromNotification(undefined)
   const row = rowOfKey(event.sessionId)
   if (!row) return
-  void resumeRow(row, { rebuildGoneWorktree: false }).then((opened) => {
+  void (async () => {
+    if (!(await mayReopenByHand(row.id))) return
+    const opened = await resumeRow(row, { rebuildGoneWorktree: false })
     if (opened.ok) pushToSessions.activateTab(opened.tabId)
     else sendToRenderer(CH.toast.show, opened.error)
-  })
+  })().catch((error: unknown) => sendToRenderer(CH.toast.show, errorText(error)))
 }
 
 interface OsNotification {
@@ -2315,14 +2319,17 @@ const sessionDeps: SessionVerbDeps = {
     const title = options.name ?? BACKEND_LABEL[options.kind]
     return launchQuietTab(options, title, { launch: options })
   },
-  launchForTheOwner: async (options) => {
+  launchForTheOwner: async (options, stillWanted) => {
     const own = await ownersLaunch(options)
     if ('notice' in own) {
       showLaunchNotice(own.notice)
       throw new Error(own.notice.text)
     }
+    if (!(await mayStartByHand(options.kind, options.cwd)) || !stillWanted())
+      throw new Error(START_CALLED_OFF)
     const title = options.name ?? BACKEND_LABEL[options.kind]
-    return launchQuietTab({ ...own, kind: options.kind }, title, { launch: options })
+    const answered = { permission: ownersPermission(), kind: options.kind }
+    return launchQuietTab({ ...own, ...answered }, title, { launch: { ...options, ...answered } })
   },
   handOverLaunch: (backend, handOver, task) =>
     sessionBackends.handOverLaunch(backend, handOver, task),
@@ -2418,8 +2425,8 @@ const sessionDeps: SessionVerbDeps = {
 
 const inboxDeps: PluginStartDeps['inbox'] = {
   now: () => Date.now(),
-  startSession: async (request) => {
-    const started = await sessionCommand.startFromInbox(request, ownersPermission())
+  startSession: async (request, stillWanted) => {
+    const started = await sessionCommand.startFromInbox(request, ownersPermission(), stillWanted)
     if (!started.ok) return started
     const bound = sessionOfTab(started.sessionRef)?.sessionId
     return bound ? { ...started, sessionRef: bound } : started
@@ -2942,6 +2949,25 @@ function liveTabOfSession(sessionId: string | undefined): string | undefined {
   )
 }
 
+function tabOpenOn(sessionId: string): string | undefined {
+  return ptyMgr
+    .list()
+    .find(
+      (h) =>
+        h.alive &&
+        !h.util &&
+        !closedTabs.has(h.id) &&
+        (sessionOfTab(h.id)?.sessionId || h.resumeSessionId) === sessionId
+    )?.id
+}
+
+async function tabOpenOrOpeningOn(sessionId: string): Promise<string | undefined> {
+  const open = tabOpenOn(sessionId)
+  if (open) return open
+  const opened = await sessionBackends.resumeUnderWay(sessionId)?.catch(() => undefined)
+  return opened?.ok ? opened.id : undefined
+}
+
 const tabStopsUnderWay = new Map<string, Promise<boolean>>()
 
 function noteTabStop(sessionId: string | undefined, stopping: Promise<boolean>): Promise<boolean> {
@@ -2970,6 +2996,7 @@ function endShellsNobodyShows(ids: string[]): void {
 }
 
 function rendererTeardown(shellsWaitForTheReload = false): void {
+  if (rendererReady) skipAsksQuestion.callOff()
   rendererReady = false
   cdpOps.windowGone()
   cronRunner?.onRendererTeardown((tabId) => !!ptyMgr.get(tabId)?.alive)
@@ -3870,6 +3897,7 @@ app.whenReady().then(() => {
     onPasteAsksChanged: (asks) => sendToRenderer(CH.connectors.pasteAsks, asks),
     owner: ownerWaits,
     pickBackend: pickBackendForSetup,
+    mayStart: (backend) => mayStartByHand(backend),
     showTab: (tabId) => pushToSessions.activateTab(tabId),
     allocateTabId: () => ptyMgr.nextId(),
     launchSetupTab: async ({ tabId: reservedTabId, backend, title, firstPrompt }) => {
@@ -5357,7 +5385,11 @@ async function resumeRow(
   row: SessionRow,
   { rebuildGoneWorktree }: { rebuildGoneWorktree: boolean }
 ): Promise<{ ok: true; tabId: string } | { ok: false; error: string }> {
+  const openBefore = await tabOpenOrOpeningOn(row.id)
+  if (openBefore) return { ok: true, tabId: openBefore }
   const plan = await sessionBackends.resumePlan(row.id)
+  const openedMeanwhile = await tabOpenOrOpeningOn(row.id)
+  if (openedMeanwhile) return { ok: true, tabId: openedMeanwhile }
   if (plan.action === 'dialog' || (plan.action === 'rebuild' && !rebuildGoneWorktree)) {
     return {
       ok: false,
@@ -5608,12 +5640,15 @@ async function startHelper(
 }
 
 async function handFromPalette(request: PaletteRequest): Promise<ConductorOpenResult> {
+  if (!(await mayOpenTheButlerByHand({ helperOn: () => request.backend })))
+    return { ok: false, error: START_CALLED_OFF }
   const prompt = fromPalette(request)
   return startHelper(() => ({
     prompt,
     name: request.title,
     ownerWords: request.words,
-    backend: request.backend
+    backend: request.backend,
+    permission: ownersPermission()
   }))
 }
 
@@ -5783,6 +5818,47 @@ function shrinkAdoptedAgentPtysOneRowSoFitRepaints(tabs: TabInventoryReply['tabs
   }
 }
 
+const skippingIsAnswered = (): boolean => {
+  const { skipPermissions, skipPermissionsAgreed } = loadSettings()
+  return !skipPermissions || skipPermissionsAgreed
+}
+
+const skipAsksQuestion = new SkipAsksQuestion({
+  answered: skippingIsAnswered,
+  show: (agent) => sendToRenderer(CH.skipAsks.question, agent),
+  save: (answer) =>
+    void commitSettings(
+      answer === 'skip' ? { skipPermissionsAgreed: true } : { skipPermissions: false }
+    )
+})
+
+function mayStartByHand(agent: BackendId, folder = ''): Promise<boolean> {
+  return skipAsksQuestion.mayStart(agent, async () => {
+    if (sessionBackends.noUsableAccount(agent)) return false
+    const remote = parseRemoteKey(folder)
+    if (remote) await hosts.machine(remote.host).reachOrThrow()
+    return true
+  })
+}
+
+async function mayReopenByHand(id: string): Promise<boolean> {
+  const agent = identityOf(id)?.backendId
+  if (!agent || rowOfKey(id)?.running) return true
+  return mayStartByHand(agent, workspaceMgr?.workspaceOf(id))
+}
+
+async function mayOpenTheButlerByHand(o: {
+  fresh?: true
+  helperOn?: (butlerAgent: BackendId) => BackendId
+}): Promise<boolean> {
+  if (skippingIsAnswered()) return true
+  const live = o.fresh ? undefined : backendIdOf(ptyMgr.get(butler?.liveTab() ?? '')?.kind)
+  const choice = live ? { backend: live } : await assistBackendChoice()
+  if ('error' in choice) return true
+  if (o.helperOn && !(await mayStartByHand(o.helperOn(choice.backend)))) return false
+  return !!live || mayStartByHand(choice.backend)
+}
+
 function registerIpc(): void {
   ipcMain.handle(
     CH.terminal.create,
@@ -5790,6 +5866,8 @@ function registerIpc(): void {
       if (opts.kind !== 'shell') {
         const own = await ownersLaunch(opts)
         if ('notice' in own) return { ok: false, code: 'model', notice: own.notice }
+        if (opts.byHand && !(await mayStartByHand(opts.kind, opts.cwd)))
+          return { ok: false, code: 'called-off' }
         return createSession(own)
       }
       const requested = typeof opts.cwd === 'string' ? opts.cwd : ''
@@ -5888,6 +5966,16 @@ function registerIpc(): void {
       markAttached(oldTabId, false)
     }
   })
+
+  ipcMain.handle(CH.skipAsks.mayStart, (_e, agent: unknown, folder: unknown) => {
+    const id = backendIdOf(agent)
+    return !id || mayStartByHand(id, typeof folder === 'string' ? folder : '')
+  })
+  ipcMain.handle(CH.skipAsks.askedAbout, () => skipAsksQuestion.askedAbout())
+  ipcMain.on(CH.skipAsks.answer, (_e, answer: unknown) => {
+    if (answer === 'skip' || answer === 'ask') skipAsksQuestion.answer(answer)
+  })
+  ipcMain.on(CH.skipAsks.callOff, () => skipAsksQuestion.callOff())
 
   ipcMain.handle(CH.writeAsks.list, () => connectorWriteAsks?.views() ?? [])
   ipcMain.on(CH.writeAsks.answer, (_e, id: unknown, allowed: unknown) => {
@@ -6420,6 +6508,7 @@ const startedPlugins: PluginsStarted = startPlugins(
           await tabStopEnded(id)
         },
         installed: installedBackends,
+        mayResumeByHand: mayReopenByHand,
         installTool,
         list: allSessions,
         staysOpenInATab,
@@ -6549,9 +6638,14 @@ const startedPlugins: PluginsStarted = startPlugins(
       helperRole: () => helperRoleOf(loadSettings().butler),
       eachTurn: { butlerTabChanged: syncAnswerable },
       channels: {
-        open: () => butler?.open() ?? Promise.resolve({ ok: false, error: STILL_STARTING }),
-        startFresh: () =>
-          butler?.startFresh() ?? Promise.resolve({ ok: false, error: STILL_STARTING }),
+        open: async () =>
+          (await mayOpenTheButlerByHand({}))
+            ? (butler?.open() ?? { ok: false, error: STILL_STARTING })
+            : { ok: false, error: START_CALLED_OFF },
+        startFresh: async () =>
+          (await mayOpenTheButlerByHand({ fresh: true }))
+            ? (butler?.startFresh() ?? { ok: false, error: STILL_STARTING })
+            : { ok: false, error: START_CALLED_OFF },
         fromPalette: handFromPalette,
         butler: () => loadSettings().butler,
         save: (butler) => {
@@ -6607,12 +6701,15 @@ const startedPlugins: PluginsStarted = startPlugins(
       rowsChanged: () => workspaceMgr?.refresh(),
       tabIds: () => ptyMgr.list().map(({ id }) => id),
       sessionsThatRanOnAreBack,
-      askAHelper: (prompt, ownerWords) =>
-        startHelper((butler) => ({
-          prompt,
-          ownerWords,
-          backend: discordHelperBackend(butler.backendId)
-        })),
+      askAHelper: async (prompt, ownerWords) =>
+        (await mayOpenTheButlerByHand({ helperOn: discordHelperBackend }))
+          ? startHelper((butler) => ({
+              prompt,
+              ownerWords,
+              backend: discordHelperBackend(butler.backendId),
+              permission: ownersPermission()
+            }))
+          : { ok: false, error: START_CALLED_OFF },
       pages: guestPagesOf,
       relayAttached: (tabId) => relayAttached(tabId),
       butlerName: butlerNameNow,

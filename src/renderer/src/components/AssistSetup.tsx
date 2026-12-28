@@ -17,6 +17,7 @@ import {
 } from './settings/AccountsPane'
 import { useSettingsUpdate } from './settings/useSettingsUpdate'
 import { InstallChoice } from './InstallChoice'
+import { SkipAsksChoice } from './SkipAsksChoice'
 
 const PASTED_TOKEN = SESSION_BACKENDS.flatMap((agent) =>
   agentManifest(agent)
@@ -127,24 +128,11 @@ export function AssistSetup({
         )}
       </div>
       {setup.askBypass && (
-        <>
-          <div className="quiet">
-            Koloft starts sessions without asking you before each file change or command. Is that
-            OK?
-          </div>
-          <div className="ob-choices">
-            <button className="choice" onClick={() => update({ skipPermissionsAgreed: true })}>
-              <span className="choice-t">Yes, don’t ask</span>
-              <span className="choice-d">
-                Koloft remembers your answer. Your own agent settings stay as they are.
-              </span>
-            </button>
-            <button className="choice" onClick={() => update({ skipPermissions: false })}>
-              <span className="choice-t">No, ask me first</span>
-              <span className="choice-d">Change it later in Settings ▸ Accounts.</span>
-            </button>
-          </div>
-        </>
+        <SkipAsksChoice
+          onAnswer={(answer) =>
+            update(answer === 'skip' ? { skipPermissionsAgreed: true } : { skipPermissions: false })
+          }
+        />
       )}
       {form && 'paste' in form ? (
         <AddAccountDialog kind={form.paste} onClose={() => setForm(null)} />

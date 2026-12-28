@@ -20,6 +20,7 @@ const ERROR_LIMIT = 3
 const BACKOFF_MS = 30 * 60_000
 const SWEEP_CONCURRENCY = 3
 const LOCAL_MIN_INTERVAL_MS = 10_000
+const KOLOFT_IS_QUITTING = 'Koloft is quitting'
 
 export function parseLeftRight(out: string): { ahead: number; behind: number } | null {
   const m = /^\s*(\d+)\s+(\d+)\s*$/.exec(out)
@@ -198,7 +199,7 @@ export interface PullRun extends NetResult {
 }
 
 export interface FreshnessRunner {
-  measure(root: string, fetchTimeoutMs: number | null): Promise<Measured>
+  measure(root: string, fetchTimeoutMs: number | null, stopped?: () => boolean): Promise<Measured>
   pull(root: string, defBranch: string, from: string, timeoutMs: number): Promise<PullRun>
 }
 
@@ -209,15 +210,23 @@ export class LocalRunner implements FreshnessRunner {
 
   constructor(private bin = 'git') {}
 
-  async measure(root: string, fetchTimeoutMs: number | null): Promise<Measured> {
+  async measure(
+    root: string,
+    fetchTimeoutMs: number | null,
+    stopped?: () => boolean
+  ): Promise<Measured> {
     try {
-      return await this.snapshot(root, fetchTimeoutMs)
+      return await this.snapshot(root, fetchTimeoutMs, stopped)
     } catch (e) {
       return { snapshot: null, enoent: isEnoent(e) }
     }
   }
 
-  private async snapshot(root: string, fetchTimeoutMs: number | null): Promise<Measured> {
+  private async snapshot(
+    root: string,
+    fetchTimeoutMs: number | null,
+    stopped?: () => boolean
+  ): Promise<Measured> {
     const base = await localBase(this.bin, root, () => this.resolveDefRef(root))
     const snapshot: GitSnapshot = {
       branch: base.branch,
@@ -234,6 +243,7 @@ export class LocalRunner implements FreshnessRunner {
     let fetched: boolean | null = null
     let fetchStderr: string | undefined
     if (fetchTimeoutMs !== null) {
+      if (stopped?.()) return { snapshot: null, enoent: false }
       const r = await networkGit(
         this.bin,
         root,
@@ -470,7 +480,7 @@ export class GitFreshnessEngine {
     expect: { branch: string; head: string }
   ): Promise<WorkspacePullResult> {
     if (this.gitUnavailable) return { ok: false, reason: 'git is not available' }
-    if (this.stopped) return { ok: false, reason: 'Koloft is quitting' }
+    if (this.stopped) return { ok: false, reason: KOLOFT_IS_QUITTING }
     const prior = this.inflight.get(wsPath)
     if (prior) await prior.catch(() => null)
     let release: (v: WorkspaceFreshness | null) => void = () => {}
@@ -491,6 +501,7 @@ export class GitFreshnessEngine {
       ) {
         return { ok: false, reason: 'state changed' }
       }
+      if (this.stopped) return { ok: false, reason: KOLOFT_IS_QUITTING }
       const from = cur.head
       const r = await runner.pull(wsPath, defBranch, from, PULL_TIMEOUT_MS)
       if (r.enoent) this.gitUnavailable = true
@@ -560,7 +571,11 @@ export class GitFreshnessEngine {
     if (!runner) return null
     let measured: Measured
     try {
-      measured = await runner.measure(root, doFetch ? this.fetchTimeoutMs : null)
+      measured = await runner.measure(
+        root,
+        doFetch ? this.fetchTimeoutMs : null,
+        () => this.stopped
+      )
     } catch {
       return null
     }
