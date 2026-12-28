@@ -283,7 +283,7 @@ export const start: StartAgent = (koloft) => {
           tracker.on('update', () => {
             k.stored.changed()
             built.noteFactsForTheNextKoloft()
-            workAtRest.note(tracker.list())
+            workAtRest.note(tracker.workAtRest())
           })
           tracker.on('relocated', (moved) => k.relocated(moved))
           tracker.on('tool-done', ({ tabId, ...call }) => k.toolDone(tabId, call))

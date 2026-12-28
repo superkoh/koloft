@@ -1117,6 +1117,9 @@ export class SessionTracker extends EventEmitter<{
     if (list !== undefined) {
       takeTheList()
       t.leftSinceTheLastList = []
+      t.atRestBeforeThisRun = t.atRestBeforeThisRun.filter((item) =>
+        list.some((task) => task.id === item.id)
+      )
       await this.refreshProcs(t, true)
       if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     }
@@ -1790,6 +1793,19 @@ export class SessionTracker extends EventEmitter<{
     this.reconcileBackground(t)
   }
 
+  workAtRest(): { sessionId: string; atRest: ItemAtRest[] }[] {
+    return [...this.tracked.values()].flatMap(({ info, atRestBeforeThisRun }) => {
+      if (!info.alive) return []
+      const now = (info.background ?? []).flatMap(({ id, kind }) =>
+        kind === 'server' || kind === 'waiter' ? [{ id, kind }] : []
+      )
+      const notJudgedYet = atRestBeforeThisRun.filter(
+        ({ id }) => !info.background?.some((item) => item.id === id)
+      )
+      return [{ sessionId: info.sessionId, atRest: [...now, ...notJudgedYet] }]
+    })
+  }
+
   infoOf(tabId: string): SessionInfo | undefined {
     return this.tracked.get(tabId)?.info
   }
@@ -1798,7 +1814,8 @@ export class SessionTracker extends EventEmitter<{
   async rememberTasksItsLastTurnLeft(
     tabId: string,
     list: ReportedTask[],
-    leftSince: ConversationLeft[] = []
+    leftSince: ConversationLeft[] = [],
+    listedAtMs = 0
   ): Promise<void> {
     const t = this.tracked.get(tabId)
     if (!t) return
@@ -1820,7 +1837,10 @@ export class SessionTracker extends EventEmitter<{
       checked.map((item) => item.id)
     )
     t.reportedAt = Date.now()
-    t.reported = list.filter((task) => !t.ledger.hasEnded(task.id))
+    t.reported = list.filter((task) => !t.ledger.hasEnded(task.id, listedAtMs))
+    t.atRestBeforeThisRun = t.atRestBeforeThisRun.filter(
+      (item) => item.kind === 'server' && t.reported.some((task) => task.id === item.id)
+    )
     await this.refreshProcs(t, true)
     if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     this.applyStatus(t, 'ended', this.judgeReported(t))
@@ -2495,13 +2515,13 @@ export class SessionTracker extends EventEmitter<{
   private ingestSpawnAck(t: Tracked, obj: TranscriptRecord): void {
     const tur = obj.toolUseResult
     if (!isBackgroundSpawnAck(tur) || !Array.isArray(obj.message?.content)) return
+    const task = this.noteSpawn(t, obj)
     const ts = Date.parse(obj.timestamp ?? '')
     const live =
       t.caughtUp ||
       (t.fresh && (!!t.remote || !t.startedBeforeThisRun)) ||
       (isFinite(ts) && ts >= t.bindMs && ts <= Date.now())
     if (!live) return
-    const task = this.noteSpawn(t, obj)
     // CC§8
     if (tur.status === 'teammate_spawned') t.teammateActiveMs = Date.now()
     if (task && !t.reported.some((x) => x.id === task.id)) {
@@ -2542,7 +2562,7 @@ export class SessionTracker extends EventEmitter<{
     const gone = new Set(text === null ? [] : t.ledger.noteNotification(text))
     const stopped = obj.toolUseResult?.task_id
     if (stopped) gone.add(stopped)
-    t.ledger.noteEnded(gone)
+    t.ledger.noteEnded(gone, Date.parse(obj.timestamp ?? '') || undefined)
     if (!gone.size) return
     t.reported = t.reported.filter((x) => !gone.has(x.id))
     this.setBackgroundItems(

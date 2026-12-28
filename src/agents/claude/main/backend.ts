@@ -297,6 +297,7 @@ const MISSED_SWEEPS_BEFORE_UNTRACK = 2
 const A_STARTING_SESSION = 'a starting Claude Code session'
 
 type StatusLine = HookReport & {
+  at?: number
   tabId?: string
   transcriptPath?: string
   cwd?: string
@@ -339,7 +340,10 @@ function theLastListOfItsClaude(
   const leftSince: ConversationLeft[] = []
   let conversation = sessionId
   for (const [i, line] of [...lines.entries()].reverse()) {
-    if ((line.sessionId || conversation) !== conversation) continue
+    if ((line.sessionId || conversation) !== conversation) {
+      if (conversation !== sessionId && endsATurn(line)) break
+      continue
+    }
     if (endsATurn(line) && line.bgl !== undefined) return { list: line, leftSince }
     if (!startsAConversation(line)) continue
     const left = lines.slice(0, i).findLast(startsAConversation)
@@ -1633,7 +1637,12 @@ export class ClaudeBackend implements SessionBackend {
       const tasksLeft = list && parseReportedTasks(list.bgl)
       if (!tasksLeft) return
       if (Array.isArray(list.crons)) this.d.tracker.setSessionCrons(tabId, list.crons)
-      void this.d.tracker.rememberTasksItsLastTurnLeft(tabId, tasksLeft, leftSince)
+      void this.d.tracker.rememberTasksItsLastTurnLeft(
+        tabId,
+        tasksLeft,
+        leftSince,
+        Number(list.at) * 1000 || undefined
+      )
     }
     if (openTurnFrom < 0) rememberTheTasksLeft()
     else if (!stoppedSince) readTheOpenTurnAgain()
