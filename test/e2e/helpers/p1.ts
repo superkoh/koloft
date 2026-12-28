@@ -850,6 +850,20 @@ export async function newSessionInWith(
   await page.locator('.menu .mi', { hasText: `New ${method} session` }).click()
 }
 
+export async function pressNewSession(
+  page: Page,
+  wsName: string,
+  method?: AgentName
+): Promise<void> {
+  await openMenu(page, page.locator('.ws-head', { hasText: wsName }))
+  const items = page.locator('.menu .mi')
+  await (
+    method
+      ? items.filter({ hasText: `New ${method} session` })
+      : items.filter({ has: page.locator('.k', { hasText: /^⌘N$/ }) })
+  ).click()
+}
+
 export async function openPicker(app: ElectronApplication, page: Page): Promise<Locator> {
   await clickAppMenuItem(app, page, 'new-session')
   const dlg = pickerDialog(page)
@@ -873,13 +887,7 @@ export async function startSessionIn(
   const rows = wsRows(page, wsName)
   const before = await rows.count()
   const titledBefore = await rows.filter({ hasText: FAKE_SESSION_TITLE }).count()
-  await openMenu(page, page.locator('.ws-head', { hasText: wsName }))
-  const items = page.locator('.menu .mi')
-  await (
-    opts.method
-      ? items.filter({ hasText: `New ${opts.method} session` })
-      : items.filter({ has: page.locator('.k', { hasText: /^⌘N$/ }) })
-  ).click()
+  await pressNewSession(page, wsName, opts.method)
   await expect(rows).toHaveCount(before + 1, { timeout: 30_000 })
   await expect(page.locator('.modal')).toHaveCount(0)
   await expect(page.locator('.ws .ws-tab.st-pending')).toHaveCount(0, { timeout: 60_000 })

@@ -7,7 +7,7 @@ import { setUpWith } from '../shared/channels'
 import { BindConductorDialog } from './BindConductorDialog'
 import { DiscordPane } from './DiscordPane'
 import { useDiscordOnButlerRow } from './onButlerRow'
-import { setUpDiscordWithButler } from './setUpWithButler'
+import { handDiscordToTheButler, setUpDiscordWithButler } from './setUpWithButler'
 
 const THE_BUTLERS_ROW = 'butler-row'
 const SET_UP_DISCORD_ROUTE = 'discord'
@@ -23,7 +23,7 @@ export const ui: PluginUi = {
       useLabel: () => setUpWith(useStore((s) => s.settings.butler.name)),
       run: () => setUpDiscordWithButler()
     }),
-    fill(PALETTE_ROUTE, { kind: SET_UP_DISCORD_ROUTE, run: setUpDiscordWithButler }),
+    fill(PALETTE_ROUTE, { kind: SET_UP_DISCORD_ROUTE, run: handDiscordToTheButler }),
     fill(OWNER_REACH, { name: plugin.name, connected: hasChannel })
   ]
 }

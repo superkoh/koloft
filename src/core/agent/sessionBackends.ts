@@ -180,6 +180,7 @@ const CLEAN_EXIT_HIDES_A_LATER_EXIT_MS = 30_000
 export class SessionBackends {
   private adapters = new Map<BackendId, SessionBackend>()
   private cleanExitAt = new Map<string, number>()
+  private resuming = new Map<string, Promise<SessionResumeResult>>()
   private questionsAsked = 0
   private agentsAtQuit: 'not asked to end' | 'ending' | 'ended' = 'not asked to end'
   isKoloftsOwnSession: (tabOrSessionId: string) => boolean = () => false
@@ -320,12 +321,21 @@ export class SessionBackends {
     return !this.ownerWantsWhatIsNextAsked() || (!!sessionId && this.endsItsTurnsQuietly(sessionId))
   }
 
+  resumeUnderWay(sessionId: string): Promise<SessionResumeResult> | undefined {
+    return this.resuming.get(sessionId)
+  }
+
   resume(request: SessionResumeRequest): Promise<SessionResumeResult> {
-    const quietTurnEnds = request.quietTurnEnds || this.isToldToEndQuietly(request.sessionId)
-    return (
-      this.ownerOfSession(request.sessionId)?.resume({ ...request, quietTurnEnds }) ??
-      Promise.resolve({ ok: false, code: 'invalid-args' })
-    )
+    const { sessionId } = request
+    const owner = this.ownerOfSession(sessionId)
+    if (!owner) return Promise.resolve({ ok: false, code: 'invalid-args' })
+    const quietTurnEnds = request.quietTurnEnds || this.isToldToEndQuietly(sessionId)
+    const resumed = owner.resume({ ...request, quietTurnEnds })
+    if (this.resuming.has(sessionId)) return resumed
+    this.resuming.set(sessionId, resumed)
+    const over = (): void => void this.resuming.delete(sessionId)
+    void resumed.then(over, over)
+    return resumed
   }
 
   archive(key: string): boolean {

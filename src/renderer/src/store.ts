@@ -13,6 +13,7 @@ import type { InstructionAskView } from '@plugins/sessions/shared/instructionAsk
 import { DEFAULT_SETTINGS } from '@shared/settingsOps'
 import {
   DEFAULT_TERMINAL_TITLE,
+  START_CALLED_OFF,
   type AccountView,
   type AdoptableTab,
   type ShellTabBack,
@@ -1335,7 +1336,7 @@ export const useStore = create<AppState>((set, get) => ({
       get().selectWorkspace(selectOnceListed)
   },
   showToast: (msg, reveal) => {
-    if (msg === get().notice?.text) return
+    if (msg === get().notice?.text || msg === START_CALLED_OFF) return
     if (toastTimer) clearTimeout(toastTimer)
     toastTimer = setTimeout(() => {
       toastTimer = null
@@ -1699,7 +1700,8 @@ export class NoticeShown extends Error {}
 export async function launchAndAddTab(
   launch: CreateTabOptions & { kind: SessionBackend }
 ): Promise<void> {
-  const res = await window.api.terminal.create(launch)
+  const res = await window.api.terminal.create({ ...launch, byHand: true })
+  if (!res.ok && res.code === 'called-off') throw new Error(START_CALLED_OFF)
   if (!res.ok && res.code === 'model') {
     useStore.getState().showNotice(res.notice)
     throw new NoticeShown(res.notice.text)
