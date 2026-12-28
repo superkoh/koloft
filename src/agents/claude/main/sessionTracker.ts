@@ -709,7 +709,7 @@ interface Tracked {
   machineAnsweredAt: number
   lastInterruptTs: number
   promptIdsRead: string[]
-  turnsReadBeforeTheLastEsc: number
+  escEndedEveryTurnRead: boolean
   aLineCameDuringTheTurn: boolean
   itsMachineSaysItWasAskedAt?: number
   lastPromptReadAt: number
@@ -873,7 +873,7 @@ export class SessionTracker extends EventEmitter<{
       machineAnsweredAt: 0,
       lastInterruptTs: 0,
       promptIdsRead: [],
-      turnsReadBeforeTheLastEsc: 0,
+      escEndedEveryTurnRead: false,
       aLineCameDuringTheTurn: false,
       lastPromptReadAt: 0,
       levelsShown: [],
@@ -1931,7 +1931,7 @@ export class SessionTracker extends EventEmitter<{
     t.lastMainActivityTs = 0
     t.lastInterruptTs = 0
     t.promptIdsRead = []
-    t.turnsReadBeforeTheLastEsc = 0
+    t.escEndedEveryTurnRead = false
     t.stoppedByItsHook = undefined
     t.turns = new TurnLog()
     t.replyDone = false
@@ -2315,8 +2315,12 @@ export class SessionTracker extends EventEmitter<{
   // CC§2
   async endTheTurnIfItsEscWasReadBefore(tabId: string, promptId: string): Promise<void> {
     const t = this.tracked.get(tabId)
-    if (!t?.promptIdsRead.includes(promptId)) return
-    if (t.promptIdsRead.length === t.turnsReadBeforeTheLastEsc)
+    if (!t) return
+    const seq = t.statusSeq
+    await this.parse(t).catch(() => {})
+    if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
+    const itsStopWasHeard = t.stoppedByItsHook?.statusSeq === seq
+    if (!itsStopWasHeard && t.escEndedEveryTurnRead && t.promptIdsRead.includes(promptId))
       await this.endTheStoppedTurn(t, t.promptIdsRead.at(-1)!)
   }
 
@@ -2552,8 +2556,10 @@ export class SessionTracker extends EventEmitter<{
     const recTs = Math.min(Date.parse(obj.timestamp ?? ''), Date.now())
     const mainThread = obj.isSidechain !== true
     const { promptId } = obj
-    if (promptId && promptId !== t.promptIdsRead.at(-1) && opensATurnClaudeAnswers(obj))
+    if (promptId && promptId !== t.promptIdsRead.at(-1) && opensATurnClaudeAnswers(obj)) {
       t.promptIdsRead.push(promptId)
+      t.escEndedEveryTurnRead = false
+    }
     if (isFinite(recTs)) {
       if (!mainThread) {
         if (recTs > t.lastBgActivityTs) t.lastBgActivityTs = recTs
@@ -2646,8 +2652,9 @@ export class SessionTracker extends EventEmitter<{
         if (text?.text) raw = text.text
         hasImage = c.some((x) => x?.type === 'image')
       }
+      if (raw?.startsWith('<bash-input>')) t.escEndedEveryTurnRead = false
       if (raw !== null && INTERRUPT_TEXTS.has(raw) && mainThread) {
-        t.turnsReadBeforeTheLastEsc = t.promptIdsRead.length
+        t.escEndedEveryTurnRead = true
         if (t.caughtUp || (isFinite(recTs) && recTs >= t.resetMs)) {
           const at = isFinite(recTs) ? recTs : Date.now()
           if (at > t.lastInterruptTs) t.lastInterruptTs = at

@@ -1001,7 +1001,8 @@ async function hookLogOf(
 // CC§2
 async function tabInTurnARecordReadFirst(
   tabId: string,
-  onAMachine: boolean
+  onAMachine: boolean,
+  itsEscToo = false
 ): Promise<{
   tracker: SessionTracker
   file: string
@@ -1016,7 +1017,12 @@ async function tabInTurnARecordReadFirst(
   const timestamp = new Date(askedAt * 1000 + WITHIN_THAT_SECOND_MS).toISOString()
   appendJsonl(file, [{ ...(promptRec(cwd, 'do A', 'A') as object), timestamp }])
   await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'working')
-  inTheHookLog('prompt', { at: askedAt })
+  if (itsEscToo) {
+    appendJsonl(file, [interruptRec(cwd, Date.now(), false, 'A')])
+    await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'waiting')
+  }
+  inTheHookLog('prompt', { promptId: 'A', at: askedAt })
+  await waitFor(tracker, (s) => s.tabId === tabId && s.status === 'working')
   return { tracker, file, cwd, inTheHookLog }
 }
 
@@ -1254,14 +1260,23 @@ describe('the Interrupt hook as turn-end: Claude Code 2.1.335 and later name the
 
   it.each([
     { where: 'on this Mac', id: 'tabH26', onAMachine: false },
-    { where: 'on a remote machine', id: 'tabH27', onAMachine: true }
+    {
+      where: 'on a remote machine, the Esc too read before both lines',
+      id: 'tabH27',
+      onAMachine: true,
+      itsEscToo: true
+    }
   ])(
     "a line really typed during a turn whose own record was read before its line in the hook log still gets the long wait, so the row never leaves working though that line's record comes late: $where",
-    async ({ id, onAMachine }) => {
-      const { tracker, file, cwd, inTheHookLog } = await tabInTurnARecordReadFirst(id, onAMachine)
+    async ({ id, onAMachine, itsEscToo }) => {
+      const { tracker, file, cwd, inTheHookLog } = await tabInTurnARecordReadFirst(
+        id,
+        onAMachine,
+        itsEscToo
+      )
       const seen: SessionStatus[] = []
       runtimeOf(tracker).on('status', (e: { next: SessionStatus }) => seen.push(e.next))
-      inTheHookLog('prompt', { at: Math.floor(Date.now() / 1000) })
+      inTheHookLog('prompt', { promptId: 'A', at: Math.floor(Date.now() / 1000) })
       inTheHookLog('stopped', { promptId: 'A' })
 
       await sleep(A_WAITING_LINE_IS_READ_WITHIN_MS)
@@ -1377,6 +1392,7 @@ describe('Esc read in the transcript before the hook lines the turn left, by a C
     id: string
     onAMachine: boolean
     readBeforeTheEsc?: HookLine[]
+    escRecords?: (cwd: string) => unknown[]
     lines: (at: number) => HookLine[]
   }>([
     {
@@ -1386,9 +1402,13 @@ describe('Esc read in the transcript before the hook lines the turn left, by a C
       lines: (at) => [prompted('A', at, SENDER)]
     },
     {
-      late: "another session's message, a permission question and its notification, on a remote machine",
+      late: "another session's message, a permission question and its notification, on a remote machine, the Esc record under the id of a /context that waited",
       id: 'tabL2',
       onAMachine: true,
+      escRecords: (cwd) => [
+        ...recordsOfAStopDuringATool(cwd, 'B'),
+        ...recordsOfABuiltInCommand('/context', 'B', new Date().toISOString())
+      ],
       lines: (at) => [prompted('A', at, SENDER), asksToRun('make a', 'A'), itsNotification('A')]
     },
     {
@@ -1400,8 +1420,8 @@ describe('Esc read in the transcript before the hook lines the turn left, by a C
     }
   ])(
     'the row goes back to waiting and nobody waits on its answer once these are read late: $late',
-    async ({ id, onAMachine, readBeforeTheEsc, lines }) => {
-      const t = await tabWhoseTurnAWasStopped(id, onAMachine, { readBeforeTheEsc })
+    async ({ id, onAMachine, readBeforeTheEsc, escRecords, lines }) => {
+      const t = await tabWhoseTurnAWasStopped(id, onAMachine, { readBeforeTheEsc, escRecords })
       expect(t.row()).toBe('waiting')
 
       await t.read(...lines(t.theSecondOfTheEsc))
@@ -1442,7 +1462,7 @@ describe('Esc read in the transcript before the hook lines the turn left, by a C
       itsId: 'C'
     },
     {
-      next: 'a line that waited during the stopped turn, whose id the Esc record carries, and which takes a message as it runs',
+      next: 'a skill that waited during the stopped turn, whose id the Esc record carries, and which takes a message as it runs',
       id: 'tabL7',
       onAMachine: true,
       itsId: 'B',
@@ -1458,13 +1478,13 @@ describe('Esc read in the transcript before the hook lines the turn left, by a C
           ? {
               escRecords: (cwd) => [
                 interruptRec(cwd, Date.now(), false, itsId),
-                promptRec(cwd, 'then do B', itsId)
+                promptRec(cwd, bareCommand('/review'), itsId)
               ]
             }
           : {}
       )
       await t.read(prompted('A', t.theSecondOfTheEsc), prompted(itsId, t.theSecondOfTheEsc, SENDER))
-      await sleep(ENDS_WITHIN_ABOUT_A_SECOND_MS)
+      await sleep(KOLOFT_HAS_TAKEN_THE_HOOK_AS_THE_END_OR_NOT_MS)
       if (!waited) await t.claudeWrites(promptRec(t.cwd, 'do C', itsId, 'peer'))
       expect({ row: t.row(), waits: [...t.waitOnItsAnswer] }).toEqual({
         row: 'working',
@@ -1472,11 +1492,11 @@ describe('Esc read in the transcript before the hook lines the turn left, by a C
       })
 
       await t.read(asksToRun('make c', itsId), itsNotification(itsId))
-      await sleep(ENDS_WITHIN_ABOUT_A_SECOND_MS)
+      await sleep(KOLOFT_HAS_TAKEN_THE_HOOK_AS_THE_END_OR_NOT_MS)
       expect(t.row()).toBe('approval')
       expect(t.questionOpen()).toMatchObject({ command: 'make c' })
       expect(t.seen).not.toContain('waiting')
     },
-    20_000
+    30_000
   )
 })

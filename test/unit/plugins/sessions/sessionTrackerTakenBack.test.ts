@@ -189,6 +189,24 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       }
     )
 
+    it('a turn the person stopped with Esc before Koloft quit, by a Claude Code before 2.1.335, which logs no stop, does not leave the row working after the reopen; the next prompt shows working', async () => {
+      const sid = 'c1c1c1c1-0000-4000-8000-000000000913'
+      const { tracker, itsClaudeGoesOn } = await takenBack(
+        sid,
+        [...OLDER, TURN_A, inTurn('A', human('[Request interrupted by user]', 5))],
+        [statusLine(sid, 'start'), statusLine(sid, 'prompt', { promptId: 'A' })],
+        []
+      )
+      const row = (): string | undefined => tracker.list().find((x) => x.tabId === TAB)?.status
+      await settled()
+      await expect.poll(row, untilEnded).toBe('waiting')
+      await settled()
+      expect(row()).toBe('waiting')
+
+      itsClaudeGoesOn([statusLine(sid, 'prompt', { promptId: 'C' })], [])
+      await waitFor(tracker, (x) => x.tabId === TAB && x.status === 'working')
+    })
+
     it.each([
       {
         now: 'runs',
