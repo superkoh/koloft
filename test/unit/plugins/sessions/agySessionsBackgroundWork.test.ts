@@ -327,7 +327,9 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       })
       await vi.waitFor(() => expect(sessions['runs'].get(id)?.compacting).toBeDefined())
       title(id, { conversation_id: B, agent_state: 'idle' })
-      await vi.waitFor(() => expect(sessions.list()[0].nativeSessionId).toBe(B))
+      const makesTheTabReadItsLogAtOnce = state('idle')
+      say(id, makesTheTabReadItsLogAtOnce)
+      expect(sessions.list()[0].nativeSessionId).toBe(B)
       await vi.advanceTimersByTimeAsync(1000)
       expect(events('compacting')).toEqual([])
     } finally {
