@@ -1452,6 +1452,8 @@ export interface CoreApi {
     savePicture(dataUrl: string): Promise<string | null>
   }
   skipAsks: {
+    mayStart(agent: BackendId, folder: string): Promise<boolean>
+    askedAbout(): Promise<BackendId | null>
     onQuestion(cb: (agent: BackendId | null) => void): () => void
     answer(answer: SkipAsksAnswer): void
     callOff(): void

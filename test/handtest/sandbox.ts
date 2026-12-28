@@ -365,6 +365,7 @@ async function start(opt: {
     seedSettings(env, {
       onboardingSeen: true,
       skipPermissions: installed.skipPermissions,
+      skipPermissionsAgreed: true,
       accounts: [seededAccount(account, 'oauth')]
     })
     const claude = await useRealClaude(env, account)

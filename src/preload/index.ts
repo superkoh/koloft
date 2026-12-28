@@ -397,6 +397,8 @@ const api: KoloftApi = {
     }
   },
   skipAsks: {
+    mayStart: (agent, folder) => ipcRenderer.invoke(CH.skipAsks.mayStart, agent, folder),
+    askedAbout: () => ipcRenderer.invoke(CH.skipAsks.askedAbout),
     onQuestion: (cb) => {
       const handler = (_e: unknown, agent: BackendId | null): void => cb(agent)
       ipcRenderer.on(CH.skipAsks.question, handler)

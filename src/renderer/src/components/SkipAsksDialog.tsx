@@ -5,7 +5,11 @@ import { SkipAsksChoice } from './SkipAsksChoice'
 
 export function SkipAsksDialog(): JSX.Element | null {
   const [agent, setAgent] = useState<BackendId | null>(null)
-  useEffect(() => window.api.skipAsks.onQuestion(setAgent), [])
+  useEffect(() => {
+    const { askedAbout, onQuestion } = window.api.skipAsks
+    void askedAbout().then(setAgent)
+    return onQuestion(setAgent)
+  }, [])
   return agent && <Question agent={agent} />
 }
 

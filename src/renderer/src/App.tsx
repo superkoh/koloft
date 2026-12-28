@@ -471,14 +471,24 @@ export default function App(): JSX.Element {
   )
 
   const startNow = useCallback(
-    (host: HostId, backend: SessionBackend, options: () => Promise<SessionLaunchOptions>): void => {
+    (
+      host: HostId,
+      backend: SessionBackend,
+      options: () => Promise<SessionLaunchOptions>,
+      whenCalledOff?: () => void
+    ): void => {
       if (newSessionLocked.current) return
       newSessionLocked.current = true
       void options()
         .then((opts) => startSession(opts, backend))
-        .catch((e) => showToast(launchErrorMessage(e)))
-        .finally(() => {
+        .then(
+          () => '',
+          (e) => launchErrorMessage(e)
+        )
+        .then((failure) => {
           newSessionLocked.current = false
+          if (failure === START_CALLED_OFF) whenCalledOff?.()
+          else if (failure) showToast(failure)
         })
     },
     [showToast, startSession]
@@ -1240,23 +1250,25 @@ export default function App(): JSX.Element {
       const where = useStore.getState().settings.newProjectFolders[route.machine]
       const parentKey = where ? projectParentKey(route.machine, where) : null
       const folder = route.folder
-      if (parentKey && folder) {
-        startNow(hostOf(parentKey), backend, () =>
-          projectOptions(parentKey, folder, { prompt, title: route.title, pictures })
-        )
-        return
-      }
-      setNewProject({
-        id: ++newRequestId.current,
-        seed: {
-          prompt,
-          pictures,
-          title: route.title,
-          machine: route.machine,
-          folder: folder ?? '',
-          why: route.why
-        }
-      })
+      const showItsDialog = (): void =>
+        setNewProject({
+          id: ++newRequestId.current,
+          seed: {
+            prompt,
+            pictures,
+            title: route.title,
+            machine: route.machine,
+            folder: folder ?? '',
+            why: route.why
+          }
+        })
+      if (!parentKey || !folder) return showItsDialog()
+      startNow(
+        hostOf(parentKey),
+        backend,
+        () => projectOptions(backend, parentKey, folder, { prompt, title: route.title, pictures }),
+        showItsDialog
+      )
       return
     }
     const pluginRoute = route && fillsOfOnOrOff(PALETTE_ROUTE).find((r) => r.kind === route.kind)
@@ -1280,7 +1292,6 @@ export default function App(): JSX.Element {
       const [toPlugin] = fillsOf(PALETTE_HAND_OFF)
       void toPlugin(request).then((r) => {
         if (r.ok) return visitTab(r.tabId)
-        if (r.error === START_CALLED_OFF) return
         showToast(r.error)
         requestNew(
           'main',
@@ -1333,7 +1344,12 @@ export default function App(): JSX.Element {
       requestNew('main', ws.workspace.path, pending, backend)
       return
     }
-    startNow(hostOf(ws.workspace.path), backend, () => pendingOptions(ws.workspace, pending))
+    startNow(
+      hostOf(ws.workspace.path),
+      backend,
+      () => pendingOptions(ws.workspace, pending),
+      () => requestNew('main', ws.workspace.path, pending, backend)
+    )
   }
 
   const pickWorkspaceForTyped = (typed: TypedStart, chosen?: SessionBackend): void => {

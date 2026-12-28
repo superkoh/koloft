@@ -36,6 +36,7 @@ import {
   type WtHot,
   type WorktreeItem
 } from '../newSession'
+import { agreedBeforeAnythingIsMade } from '../aiStart'
 import { useFillsOf } from '../pluginUi'
 import { WORKTREE_ITEMS, type WorktreeItemsView } from '../slots'
 import { ipcErrorText } from '../agentUi'
@@ -233,10 +234,10 @@ export function WorktreeSessionDialog({
           method
         )
       else
-        void sessionLaunch.launch(
-          async () => withItem({ kind: 'existing', name, dir: await makeWorktree() }),
-          method
-        )
+        void sessionLaunch.launch(async () => {
+          await agreedBeforeAnythingIsMade(method, wsPath)
+          return withItem({ kind: 'existing', name, dir: await makeWorktree() })
+        }, method)
     }
   }
 

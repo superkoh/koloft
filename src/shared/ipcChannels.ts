@@ -161,6 +161,8 @@ export const CH = {
     repair: 'webgl:repair'
   },
   skipAsks: {
+    mayStart: 'skipAsks:may-start',
+    askedAbout: 'skipAsks:asked-about',
     question: 'skipAsks:question',
     answer: 'skipAsks:answer',
     callOff: 'skipAsks:call-off'

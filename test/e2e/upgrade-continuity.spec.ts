@@ -1,6 +1,7 @@
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
+import type { Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { seedSettings, type E2EEnv } from './helpers/env'
 import {
@@ -13,9 +14,12 @@ import {
   seedJsonl,
   settingsOnDisk,
   startSessionIn,
-  waitBooted
+  waitBooted,
+  waitForCalls
 } from './helpers/p1'
+import { answerCard, skipAsksQuestion, skipsAsks, YES_DONT_ASK } from './helpers/skipAsks'
 import { startFakeDiscord, type FakeDiscord } from './helpers/fakeDiscord'
+import { koloftOpensAgainWithNoTabToTakeBack } from './helpers/restartTabs'
 import { installFakeRemote, killFakeRemote, remoteKey, seedRemoteWorkspace } from './helpers/remote'
 
 test.setTimeout(180_000)
@@ -278,6 +282,58 @@ test.describe('Upgrade continuity: what v0.51.0 left on disk keeps working after
       await quitAndClose(app)
     } finally {
       await fake.close()
+    }
+  })
+})
+
+test.describe('settings from before Koloft kept the answer about skipping permission asks', () => {
+  test('an owner whose sessions skip them is asked once, at the next session they start; after Yes it starts skipping them as before, and neither the next one nor one after Koloft opens again is asked about', async ({
+    env
+  }) => {
+    seedSettings(env, { hintsOff: true, skipPermissions: true, skipPermissionsAgreed: undefined })
+    const starts = async (page: Page, wsName: string, nth: number): Promise<void> => {
+      await startSessionIn(page, wsName)
+      if (nth === 1) await answerCard(skipAsksQuestion(page), YES_DONT_ASK).click()
+      const calls = await waitForCalls(env, nth)
+      expect(skipsAsks('claude', calls[nth - 1].argv)).toBe(true)
+    }
+
+    const updated = await launchApp(env)
+    try {
+      const page = await updated.firstWindow()
+      await waitBooted(page)
+      await starts(page, 'ws-a', 1)
+      expect(settingsOnDisk(env).skipPermissionsAgreed).toBe(true)
+      await starts(page, 'ws-b', 2)
+    } finally {
+      await quitAndClose(updated)
+    }
+
+    koloftOpensAgainWithNoTabToTakeBack(env)
+    const openedAgain = await launchApp(env)
+    try {
+      const page = await openedAgain.firstWindow()
+      await waitBooted(page)
+      await starts(page, 'ws-a', 3)
+    } finally {
+      await quitAndClose(openedAgain)
+    }
+  })
+
+  test('an owner who had turned skipping off is never asked: the session they start asks, as before', async ({
+    env
+  }) => {
+    seedSettings(env, { hintsOff: true, skipPermissions: false, skipPermissionsAgreed: undefined })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-a')
+      const [call] = await waitForCalls(env, 1)
+      expect(skipsAsks('claude', call.argv)).toBe(false)
+      await expect(skipAsksQuestion(page)).toHaveCount(0)
+    } finally {
+      await quitAndClose(app)
     }
   })
 })

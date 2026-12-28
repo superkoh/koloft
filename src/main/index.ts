@@ -2975,8 +2975,8 @@ function endShellsNobodyShows(ids: string[]): void {
 }
 
 function rendererTeardown(shellsWaitForTheReload = false): void {
+  if (rendererReady) skipAsksQuestion.callOff()
   rendererReady = false
-  skipAsksQuestion.callOff()
   cdpOps.windowGone()
   cronRunner?.onRendererTeardown((tabId) => !!ptyMgr.get(tabId)?.alive)
   closeAllDirWatchers()
@@ -5616,7 +5616,7 @@ async function startHelper(
 }
 
 async function handFromPalette(request: PaletteRequest): Promise<ConductorOpenResult> {
-  if (!(await mayOpenTheButlerByHand({ helper: request.backend })))
+  if (!(await mayOpenTheButlerByHand({ helperOn: () => request.backend })))
     return { ok: false, error: START_CALLED_OFF }
   const prompt = fromPalette(request)
   return startHelper(() => ({
@@ -5794,11 +5794,13 @@ function shrinkAdoptedAgentPtysOneRowSoFitRepaints(tabs: TabInventoryReply['tabs
   }
 }
 
+const skippingIsAnswered = (): boolean => {
+  const { skipPermissions, skipPermissionsAgreed } = loadSettings()
+  return !skipPermissions || skipPermissionsAgreed
+}
+
 const skipAsksQuestion = new SkipAsksQuestion({
-  answered: () => {
-    const { skipPermissions, skipPermissionsAgreed } = loadSettings()
-    return !skipPermissions || skipPermissionsAgreed
-  },
+  answered: skippingIsAnswered,
   show: (agent) => sendToRenderer(CH.skipAsks.question, agent),
   save: (answer) =>
     void commitSettings(
@@ -5810,24 +5812,27 @@ function mayStartByHand(agent: BackendId, folder = ''): Promise<boolean> {
   return skipAsksQuestion.mayStart(agent, async () => {
     if (sessionBackends.noUsableAccount(agent)) return false
     const remote = parseRemoteKey(folder)
-    if (remote)
-      return hosts
-        .machine(remote.host)
-        .reachOrThrow()
-        .then(
-          () => true,
-          () => false
-        )
-    return !!(await installedBackends()).find((b) => b.id === agent)?.available
+    if (!remote) return true
+    return hosts
+      .machine(remote.host)
+      .reachOrThrow()
+      .then(
+        () => true,
+        () => false
+      )
   })
 }
 
-async function mayOpenTheButlerByHand(o: { fresh?: true; helper?: BackendId }): Promise<boolean> {
-  const launches = o.fresh || !butler?.liveTab()
-  const choice = launches ? await assistBackendChoice() : undefined
-  if (choice && 'error' in choice) return true
-  const agent = o.helper ?? choice?.backend
-  return !agent || mayStartByHand(agent)
+async function mayOpenTheButlerByHand(o: {
+  fresh?: true
+  helperOn?: (butlerAgent: BackendId) => BackendId
+}): Promise<boolean> {
+  if (skippingIsAnswered()) return true
+  const live = o.fresh ? undefined : backendIdOf(ptyMgr.get(butler?.liveTab() ?? '')?.kind)
+  const choice = live ? { backend: live } : await assistBackendChoice()
+  if ('error' in choice) return true
+  if (o.helperOn && !(await mayStartByHand(o.helperOn(choice.backend)))) return false
+  return !!live || mayStartByHand(choice.backend)
 }
 
 function registerIpc(): void {
@@ -5938,6 +5943,11 @@ function registerIpc(): void {
     }
   })
 
+  ipcMain.handle(CH.skipAsks.mayStart, (_e, agent: unknown, folder: unknown) => {
+    const id = backendIdOf(agent)
+    return !id || mayStartByHand(id, typeof folder === 'string' ? folder : '')
+  })
+  ipcMain.handle(CH.skipAsks.askedAbout, () => skipAsksQuestion.askedAbout())
   ipcMain.on(CH.skipAsks.answer, (_e, answer: unknown) => {
     if (answer === 'skip' || answer === 'ask') skipAsksQuestion.answer(answer)
   })
@@ -6670,12 +6680,15 @@ const startedPlugins: PluginsStarted = startPlugins(
       rowsChanged: () => workspaceMgr?.refresh(),
       tabIds: () => ptyMgr.list().map(({ id }) => id),
       sessionsThatRanOnAreBack,
-      askAHelper: (prompt, ownerWords) =>
-        startHelper((butler) => ({
-          prompt,
-          ownerWords,
-          backend: discordHelperBackend(butler.backendId)
-        })),
+      askAHelper: async (prompt, ownerWords) =>
+        (await mayOpenTheButlerByHand({ helperOn: discordHelperBackend }))
+          ? startHelper((butler) => ({
+              prompt,
+              ownerWords,
+              backend: discordHelperBackend(butler.backendId),
+              permission: ownersPermission()
+            }))
+          : { ok: false, error: START_CALLED_OFF },
       pages: guestPagesOf,
       relayAttached: (tabId) => relayAttached(tabId),
       butlerName: butlerNameNow,

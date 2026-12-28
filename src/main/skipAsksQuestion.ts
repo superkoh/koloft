@@ -20,8 +20,11 @@ export class SkipAsksQuestion {
   async mayStart(agent: BackendId, wouldStart: () => Promise<boolean>): Promise<boolean> {
     if (this.d.answered() || !(await wouldStart()) || this.d.answered()) return true
     this.open ??= this.ask(agent)
-    this.d.show(this.open.agent)
     return this.open.starts
+  }
+
+  askedAbout(): BackendId | null {
+    return this.open?.agent ?? null
   }
 
   answer(answer: SkipAsksAnswer): void {
@@ -37,6 +40,7 @@ export class SkipAsksQuestion {
   private ask(agent: BackendId): OpenQuestion {
     let close: OpenQuestion['close'] = () => {}
     const starts = new Promise<boolean>((resolve) => (close = resolve))
+    this.d.show(agent)
     return { agent, starts, close }
   }
 

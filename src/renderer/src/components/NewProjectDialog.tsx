@@ -95,7 +95,7 @@ export function NewProjectDialog({
   const submit = (backend: BackendId = choice.lead): void => {
     if (!ready || locked || sessionLaunch.issue(backend)) return
     void sessionLaunch.launch(async () => {
-      const opts = await projectOptions(parentKey, name, { prompt, title, pictures })
+      const opts = await projectOptions(backend, parentKey, name, { prompt, title, pictures })
       updateSettings({ newProjectFolders: { ...folders, [machine]: where } })
       return opts
     }, backend)
