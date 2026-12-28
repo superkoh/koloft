@@ -574,7 +574,9 @@ export function newMac(): Mac {
   onTestFinished(() => {
     vi.useRealTimers()
   })
-  return new Mac(tempFolderGoneAfterTheTest('koloft-inbox-line-'))
+  return new Mac(
+    tempFolderGoneAfterTheTest('koloft-inbox-line-', () => BackgroundFile.whenAllWritten())
+  )
 }
 
 export interface OneAccount {

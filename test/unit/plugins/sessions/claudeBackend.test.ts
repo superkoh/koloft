@@ -3,7 +3,8 @@ import { execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
+import { app } from 'electron'
+import { folderGoneAfterTheFile, tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -73,6 +74,9 @@ import {
   SHELL_WROTE_EVENT,
   SHELL_WROTE_FIELD
 } from '../../../../src/agents/kit/main/hookScriptParts'
+
+folderGoneAfterTheFile(app.getPath('userData'))
+
 function fakeTracker(): ClaudeBackendDeps['tracker'] {
   const tracked = new Map<string, { sessionId: string }>()
   return {
