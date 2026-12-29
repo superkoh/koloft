@@ -11,10 +11,13 @@ vi.mock('electron', async () => {
 import {
   IDLE_MS,
   IDLE_CLOSE_MS,
+  MACHINE_ANSWER_TRUSTED_MS,
+  SCAN_MS,
   runtimeOf,
   projectsRoot,
   newTracker,
   sleep,
+  status,
   makeWorkspace,
   writeJsonl,
   appendJsonl,
@@ -23,7 +26,8 @@ import {
   waitFor,
   SID,
   bindCaughtUp,
-  stageProcs,
+  machineShell,
+  tabWithACommand,
   commandUseRec,
   parked,
   stageAllClear,
@@ -33,6 +37,7 @@ import {
   expectStays,
   useRunStateTrackers
 } from './helpers/sessionStatusBackground'
+import type { ToolShellOnMachine } from '../../src/agents/claude/main/machineToolShells'
 
 useRunStateTrackers()
 
@@ -93,7 +98,7 @@ describe('auto-closing an idle session: every reason to keep it is read fresh at
     await expectStays(closes)
   }, 10_000)
 
-  it('closes an idle remote session too, with no process check (this Mac cannot see that machine)', async () => {
+  it('closes an idle remote session whose machine has told of no command of its own, though this Mac cannot see its processes', async () => {
     const cwd = makeWorkspace()
     const tracker = newTracker()
     stageAllClear(tracker)
@@ -160,23 +165,35 @@ describe('auto-closing an idle session: every reason to keep it is read fresh at
     await waitForClose(closes, 'tabA7')
   }, 15_000)
 
-  it('never closes a session whose claude still holds a live tool shell', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    stageAllClear(tracker)
-    const closes = await idleSession(tracker, 'tabA8', cwd)
-    stageProcs(tracker, { bbg: { ageMs: 0 } })
-    await expectStays(closes)
-  }, 10_000)
+  // CC§8
+  it.each(['this Mac', 'another machine'] as const)(
+    'never closes a session on %s that asks a question while a command it started in the same turn still runs, nor once Koloft can no longer look, however long, and closes it once the command is seen to have ended',
+    async (where) => {
+      const tab = where === 'this Mac' ? 'tabA8' : 'tabA13'
+      let seen: ToolShellOnMachine[] | null = [machineShell('btoolu_r')]
+      const { tracker, stop } = await tabWithACommand(tab, where, () => seen)
+      try {
+        const { inspect } = tracker
+        stageAllClear(tracker)
+        tracker.inspect = inspect
+        const closes = recordAutoCloses(tracker)
+        await sleep(SCAN_MS * 2)
+        tracker.setStatus(tab, 'approval')
+        await expectStays(closes)
 
-  it('never closes a session the process table cannot be read for', async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    stageAllClear(tracker)
-    const closes = await idleSession(tracker, 'tabA9', cwd)
-    tracker.inspect = async () => null
-    await expectStays(closes)
-  }, 10_000)
+        seen = null
+        await sleep(MACHINE_ANSWER_TRUSTED_MS)
+        await expectStays(closes)
+        expect(status(tracker, tab)).toBe('approval')
+
+        seen = []
+        await waitForClose(closes, tab)
+      } finally {
+        stop()
+      }
+    },
+    20_000
+  )
 
   it('refuses when it is typed into while the process table is still being read', async () => {
     const cwd = makeWorkspace()

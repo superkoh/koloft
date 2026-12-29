@@ -227,6 +227,13 @@ function stateWords(
   return STATE_WORDS[info?.status ?? 'idle']
 }
 
+const asleepWords = (ref: string, stillAsks: boolean): string => {
+  const resume = `koloft session resume ${asArgument(ref)}`
+  return stillAsks
+    ? `asleep, still ${ASKING} (opening its tab asks it again; ${resume} wakes it without the question)`
+    : `asleep (wake it: ${resume})`
+}
+
 interface ListedSession {
   info: SessionInfo
   peerName?: string
@@ -299,21 +306,26 @@ function rowLines(
   withWorkspace: boolean,
   now: number,
   asking: (tabId: string) => boolean,
+  asleep: SessionVerbDeps['asleep'],
   noteOf: (key: string) => string | undefined = () => undefined,
   failedTurn?: (tabId: string) => string | undefined
 ): string[] {
   return placed.map(({ workspace, shownAs, row, title, live: info, unseen }, i) => {
+    const id = row.nativeSessionId ?? row.id
+    const sleeping = info ? undefined : asleep(row.id)
     const parts = [
       title,
       BACKEND_LABEL[row.backendId],
       parseRemoteKey(workspace)?.host ?? 'local',
       unseen
         ? STATE_WORDS[unseen.status]
-        : info || row.running
-          ? stateWords(info, asking, failedTurn)
-          : 'closed',
+        : sleeping
+          ? asleepWords(id, sleeping.stillAsks)
+          : info || row.running
+            ? stateWords(info, asking, failedTurn)
+            : 'closed',
       `last active ${ageLabel(row.mtime, now)}`,
-      `id: ${row.nativeSessionId ?? row.id}`
+      `id: ${id}`
     ]
     if (names[i]) parts.push(`name: ${names[i]}`)
     parts.push(...starterPart(starters[i]))
@@ -506,6 +518,7 @@ export interface SessionVerbDeps extends Pick<
   ready(tabId: string, ms: number, turnEnded: boolean): Promise<boolean>
   bound(tabId: string, ms: number): Promise<boolean>
   asking(tabId: string): boolean
+  asleep(sessionId: string): { stillAsks: boolean } | undefined
   failedTurn?(tabId: string): string | undefined
   closeTheQuestionOfANudge(tabId: string, until: number, from: ModeClass): Promise<boolean>
   nothingCameAfterItsQuestionClosed(tabId: string): void
@@ -660,6 +673,7 @@ async function listSessions(
       false,
       Date.now(),
       d.asking,
+      d.asleep,
       undefined,
       d.failedTurn
     )
@@ -1952,6 +1966,7 @@ export function sessionVerb(
           true,
           Date.now(),
           d.asking,
+          d.asleep,
           d.rowNote,
           d.failedTurn
         ).join('\n')
