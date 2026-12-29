@@ -3656,6 +3656,32 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   `.meta.json` (`taskKind: 'in_process_teammate'`). ⚠️ A teammate's task id in the
   payload (`t…`) is NOT its agent id; a background Agent's task id (`a…`) IS the
   `agent-<id>.jsonl` name. `~/.claude/teams/<team>/config.json` has no status field.
+- **What works in the background goes on while a question of the same turn is open, and only
+  the transcripts tell.** Measured 2026-12-28 on CC 2.1.358, darwin-arm64: the TUI in a
+  Python pty, scratch `HOME` and `CLAUDE_CONFIG_DIR`, bypass mode, a fake Messages API, hooks
+  on 14 events saving their input, nobody answering the question for 22–70 s; 1 run per case.
+  The background call and `AskUserQuestion` came in one reply, or the question in the next.
+  - An Agent (`run_in_background: true`) took all its steps, each a model request and a Bash
+    call, under the open question. The main transcript got its ack at once, then nothing about
+    it until its end: a `queue-operation` `enqueue` with the `<task-notification>`, the
+    question still open. No `Stop` came, so no `background_tasks` list but the one in the
+    helper's own `SubagentStop`. Between two Bash calls `claude` had no child process for it.
+  - A Workflow's agent and a teammate (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`) went on the
+    same way. The Workflow's ack holds `taskId` (`w…`) and `runId`, no `agentId`. The teammate
+    got no notification at its end, only `SubagentStop` and `TeammateIdle`.
+  - A Monitor's script stayed a tool shell of `claude` to its end; each event and the end were
+    `enqueue` lines.
+  - **The last line of a helper's own transcript says whether it goes on.** While it works: a
+    `user` line (its prompt, a tool result), or an `assistant` line with `stop_reason:
+    "tool_use"`, the text before a call included. Finished, all three kinds: `assistant`,
+    `stop_reason: "end_turn"`, about 70 ms before the notification's own time. Ended by an API
+    error (400): `assistant`, `stop_reason: "stop_sequence"`, `isApiErrorMessage: true`, and a
+    `failed` notification. Stopped with `TaskStop` before the question: a `user` line
+    `[Request interrupted by user]`, and a `killed` one. A helper whose model never answered
+    (52 s watched) wrote nothing after its last tool result, and no hook came.
+  - Not run: a cloud agent, a Monitor on a web socket, an MCP task, the Linux build.
+  Koloft dependents: `theHelperGoesOnAfter` and `aHelperWorks` in
+  `src/agents/claude/main/sessionTracker.ts`, which keep such a session from going to sleep.
 - **A Monitor's script is reported as `type: 'shell'` up to 2.1.328 and as
   `type: 'monitor'` since 2.1.329** (it is a `local_bash` with `kind: 'monitor'`;
   up to 2.1.328 the label map flattened that). Up to 2.1.328 its transcript ack —
