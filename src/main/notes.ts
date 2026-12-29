@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { app } from 'electron'
 import { encodeCwd } from '@shared/cwdKey'
+import type { MovedRow } from '@shared/movedRow'
 import { isAnOldHome } from './movedHome'
 
 export interface HomeAndWorkspaces {
@@ -75,6 +76,14 @@ export function ensureNotesFile(baseDir: string, wsPath: string, now: HomeAndWor
     console.error('[koloft] could not bring a note over from an old home folder:', err)
   }
   return file
+}
+
+export function keepTheOldNoteToo(baseDir: string, { from, to }: MovedRow): void {
+  const [old, now] = [from, to].map((wsPath) => notesFileFor(baseDir, wsPath))
+  if (!hasText(old) || !hasText(now)) return
+  const oldText = fs.readFileSync(old, 'utf8')
+  const text = fs.readFileSync(now, 'utf8')
+  if (!text.includes(oldText.trim())) fs.writeFileSync(now, `${text.trimEnd()}\n\n${oldText}`)
 }
 
 export function notesBaseDir(): string {

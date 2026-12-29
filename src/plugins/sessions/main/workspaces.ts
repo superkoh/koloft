@@ -61,11 +61,16 @@ function addUse(into: Map<string, DiscoveredFolder>, at: string, use: Discovered
 }
 
 function movedTab(tab: PersistedTab, row: MovedRow): PersistedTab {
-  const asUrls = { from: fileUrlFor(row.from), to: fileUrlFor(row.to) }
+  const asTyped = (p: string): string => `file://${encodeURI(p)}`
+  const movedUrl = (url: string): string =>
+    [fileUrlFor, asTyped].reduce(
+      (moved, urlOf) => movedPath(moved, { from: urlOf(row.from), to: urlOf(row.to) }),
+      url
+    )
   return {
     ...tab,
     ...(tab.path && { path: movedPath(tab.path, row) }),
-    ...(tab.url && { url: movedPath(tab.url, asUrls) })
+    ...(tab.url && { url: movedUrl(tab.url) })
   }
 }
 
@@ -355,6 +360,7 @@ export class WorkspaceManager {
   }
 
   moveToItsNewPath(row: MovedRow): void {
+    if (!this.isPinned(row.from)) return
     const { [row.from]: old, ...workspacePanels } = this.layout.workspacePanels ?? {}
     if (old && !workspacePanels[row.to]?.tabs.length)
       workspacePanels[row.to] = { ...old, tabs: old.tabs.map((tab) => movedTab(tab, row)) }

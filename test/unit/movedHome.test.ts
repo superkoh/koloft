@@ -133,7 +133,8 @@ describe('what the settings keep for a row that moves', () => {
       sessionDefaults: {
         [FROM]: {
           picks: { claude: { model: 'opus' }, codex: { model: 'sol' } },
-          instructions: wrote('Use npm.')
+          instructions: wrote('Use npm.'),
+          leavesOutEveryWorkspace: true
         },
         [TO]: { picks: { claude: { model: 'haiku' } }, instructions: wrote('Use pnpm.') }
       }
@@ -146,7 +147,8 @@ describe('what the settings keep for a row that moves', () => {
       claude: { model: 'haiku' },
       codex: { model: 'sol' }
     })
-    const { instructions } = moved.sessionDefaults[TO]
+    const { instructions, leavesOutEveryWorkspace } = moved.sessionDefaults[TO]
+    expect(leavesOutEveryWorkspace).toBeUndefined()
     expect(textInUse(instructions)).toBe('Use pnpm.')
     expect(instructions?.map(({ text }) => text)).toEqual(['Use npm.', 'Use pnpm.'])
   })

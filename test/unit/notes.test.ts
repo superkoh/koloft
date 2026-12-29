@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import { ensureNotesFile, notesFileFor } from '../../src/main/notes'
+import { ensureNotesFile, keepTheOldNoteToo, notesFileFor } from '../../src/main/notes'
 import { encodeCwd } from '@shared/cwdKey'
 
 const APP = 'Projects/app'
@@ -161,6 +161,23 @@ describe('a workspace whose path differs from an old one only by the home folder
     expect(openedNote(ws)).toBe('')
     expect(openedNote(ws, [otherProject])).toBe('')
     expect(openedNote(ws, [otherProject, sameProject])).toBe('old note')
+  })
+})
+
+describe('the note of a row that moves to its new path', () => {
+  it.each([
+    ['is added once below a note written at the new path', 'new note\n', 'new note\n\nold note\n'],
+    ['is not added to a note that is empty at the new path', '', '']
+  ])('%s', (_what, atTheNewPath, after) => {
+    const row = { from: path.join(homes, 'alice', APP), to: path.join(bob, APP) }
+    const old = writeNote(row.from, 'old note\n')
+    const file = writeNote(row.to, atTheNewPath)
+
+    keepTheOldNoteToo(base, row)
+    keepTheOldNoteToo(base, row)
+
+    expect(fs.readFileSync(file, 'utf8')).toBe(after)
+    expect(fs.readFileSync(old, 'utf8')).toBe('old note\n')
   })
 })
 

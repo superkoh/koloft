@@ -340,30 +340,39 @@ describe('WorkspaceManager: move (the sidebar drag order)', () => {
 })
 
 describe('WorkspaceManager: a row whose folder moved to a new home', () => {
-  const tabsIn = (ws: string, url: string): SessionWorkbenchState => ({
+  const tabsIn = (ws: string, encoded: string, typed: string): SessionWorkbenchState => ({
     open: true,
     tabs: [
       { kind: 'file', title: 'a.md', path: `${ws}/a.md` },
-      { kind: 'web', title: 'Page', url: `${url}/docs/index.html#top` },
+      { kind: 'web', title: 'Page', url: `${encoded}/docs/index.html#top` },
+      { kind: 'web', title: 'Typed', url: `${typed}/docs/index.html` },
       { kind: 'web', title: 'Issues', url: 'https://example.test/issues' },
       { kind: 'file', title: 'hosts', path: '/etc/hosts' }
     ]
   })
-  const FROM = '/Users/alice/我的 app'
-  const FROM_URL = 'file:///Users/alice/%E6%88%91%E7%9A%84%20app'
-  const TO = '/Users/bob/我的 app'
-  const TO_URL = 'file:///Users/bob/%E6%88%91%E7%9A%84%20app'
+  const ENCODED = '%E6%88%91%E7%9A%84%20R%26D%2Bapp'
+  const TYPED = '%E6%88%91%E7%9A%84%20R&D+app'
+  const under = (home: string): [string, string, string] => [
+    `${home}/我的 R&D+app`,
+    `file://${home}/${ENCODED}`,
+    `file://${home}/${TYPED}`
+  ]
+  const atOld = under('/Users/alice')
+  const atNew = under('/Users/bob')
+  const [FROM] = atOld
+  const [TO] = atNew
 
-  it('keeps its place in the sidebar and its Workbench tabs, each leading to the new path', () => {
+  it('keeps its place in the sidebar and its Workbench tabs, each leading to the new path however its address is written, and moving it again changes nothing', () => {
     layout.workspaces = [{ path: FROM }, { path: plain }, { path: TO }]
-    layout.workspacePanels = { [FROM]: tabsIn(FROM, FROM_URL), [plain]: tabsIn(FROM, FROM_URL) }
+    layout.workspacePanels = { [FROM]: tabsIn(...atOld), [plain]: tabsIn(...atOld) }
 
+    mgr.moveToItsNewPath({ from: FROM, to: TO })
     mgr.moveToItsNewPath({ from: FROM, to: TO })
 
     expect(layout.workspaces).toEqual([{ path: TO }, { path: plain }])
     expect(layout.workspacePanels).toEqual({
-      [TO]: tabsIn(TO, TO_URL),
-      [plain]: tabsIn(FROM, FROM_URL)
+      [TO]: tabsIn(...atNew),
+      [plain]: tabsIn(...atOld)
     })
   })
 
@@ -373,7 +382,7 @@ describe('WorkspaceManager: a row whose folder moved to a new home', () => {
       tabs: [{ kind: 'web', title: 'New', url: 'https://example.test/new' }]
     }
     layout.workspaces = [{ path: FROM }, { path: TO }]
-    layout.workspacePanels = { [FROM]: tabsIn(FROM, FROM_URL), [TO]: opened }
+    layout.workspacePanels = { [FROM]: tabsIn(...atOld), [TO]: opened }
 
     mgr.moveToItsNewPath({ from: FROM, to: TO })
 

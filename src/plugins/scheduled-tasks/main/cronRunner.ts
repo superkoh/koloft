@@ -618,6 +618,15 @@ export class CronRunner {
     this.push()
   }
 
+  private noteTimesNotRun(job: CronJob): void {
+    const now = this.d.now()
+    const owed = owedRun(job, now)
+    if (!owed) return
+    const { dueAt, missed } = owed
+    const passedJustNow = dueAt !== undefined && dueAt !== now ? [dueAt] : []
+    this.settle(job, { ...owed, missed: [...missed, ...passedJustNow] })
+  }
+
   private dropRun(run: LiveRun): void {
     this.live.delete(run.tabId)
     this.runEpoch.delete(run.tabId)
@@ -1739,10 +1748,10 @@ export class CronRunner {
     const runThereAlready = this.jobs
       .filter((j) => j.workspacePath === to && j.enabled)
       .map((j) => j.name)
-    const now = new Date(this.d.now())
     for (const job of moving) {
       job.workspacePath = to
-      if (runThereAlready.includes(job.name) || oncePassed(job, now)) job.enabled = false
+      this.noteTimesNotRun(job)
+      if (runThereAlready.includes(job.name)) job.enabled = false
       this.restartWait(job.id)
       this.countFromNow(job)
       this.withdrawFailedCard(job.id, 'Workspace moved')

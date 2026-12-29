@@ -4126,14 +4126,34 @@ describe('CronRunner — a workspace that moved to a new home folder', () => {
     expect(h.launches).toMatchObject([{ jobId: 'theirs', cwd: '/ws/bob' }])
   })
 
-  it.each<[string, CronJob['schedule']]>([
-    ['every hour', { kind: 'every', n: 1, unit: 'hours' }],
-    ['every day', { kind: 'daily', at: '10:00' }],
-    ['a while after each run', { kind: 'after', n: 30, unit: 'minutes' }],
-    ['once', { kind: 'once', date: '2026-09-02', at: '10:00' }]
+  it.each<[string, CronJob['schedule'], CronJob['history'], boolean]>([
+    [
+      'every hour is written missed for each time that passed',
+      { kind: 'every', n: 1, unit: 'hours' },
+      [{ dueAt: at(9, 0), state: 'missed', count: 2, until: at(10, 0) }],
+      true
+    ],
+    [
+      'every day is written missed',
+      { kind: 'daily', at: '10:00' },
+      [{ dueAt: at(10, 0), state: 'missed' }],
+      true
+    ],
+    [
+      'a while after each run, which has no set time to miss, waits again',
+      { kind: 'after', n: 30, unit: 'minutes' },
+      [],
+      true
+    ],
+    [
+      'once is written missed and is off',
+      { kind: 'once', date: '2026-09-02', at: '10:00' },
+      [{ dueAt: at(10, 0), state: 'missed' }],
+      false
+    ]
   ])(
-    'a task that runs %s does not run for a time three minutes ago, when its folder was gone and Koloft closed',
-    async (_when, schedule) => {
+    'when its folder was gone and Koloft closed until three minutes after its time, a task that runs %s, and does not run now',
+    async (_when, schedule, history, enabled) => {
       const checked = at(8, 30)
       const h = makeHarness([
         makeJob({
@@ -4148,6 +4168,7 @@ describe('CronRunner — a workspace that moved to a new home folder', () => {
       h.runner.moveWorkspace(MOVED)
       await h.tick(at(10, 3, 20))
       expect(h.launches).toEqual([])
+      expect(h.loadedAgain()).toMatchObject([{ history, enabled }])
     }
   )
 

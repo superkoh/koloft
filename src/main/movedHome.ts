@@ -55,7 +55,8 @@ const pickedWins = <T extends object>(old: T, picked: T): T => ({ ...old, ...pic
 const pickedDefaultsWin = (old: SessionDefaults, picked: SessionDefaults): SessionDefaults => ({
   ...pickedWins(old, picked),
   picks: pickedWins(old.picks, picked.picks),
-  instructions: [...(old.instructions ?? []), ...(picked.instructions ?? [])]
+  instructions: [...(old.instructions ?? []), ...(picked.instructions ?? [])],
+  leavesOutEveryWorkspace: picked.leavesOutEveryWorkspace
 })
 
 const pickedAnswersWin = (old: AnswersByAgent, picked: AnswersByAgent): AnswersByAgent => ({
