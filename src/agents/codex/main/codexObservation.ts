@@ -341,6 +341,8 @@ function tokenCountsOf(t: WireTokens): TokenCounts {
   }
 }
 
+export const SENT_AGAIN = '-again'
+
 export interface QueuedByKoloft {
   clientId: string
   text: string
@@ -440,7 +442,8 @@ export class CodexObservation {
 
   stillQueued(threadId: string, clientId: string, text: string): void {
     const known = this.queuedByKoloft.has(clientId) || this.messagesRead.has(clientId)
-    if (threadId === this.threadId && !known) this.queuedMessage(clientId, text)
+    if (threadId === this.threadId && !known)
+      this.queuedMessage(clientId, text, clientId.endsWith(SENT_AGAIN))
   }
 
   queueRefused(clientId: string): void {

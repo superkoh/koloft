@@ -36,6 +36,7 @@ import {
 import { errorText } from '@core/errorText'
 import {
   CodexObservation,
+  SENT_AGAIN,
   codexTurns,
   userThread,
   type CodexEvent,
@@ -3182,7 +3183,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           `Codex stopped twice in the middle of a message Koloft gave it, so Koloft did not send it a third time: "${cut.text.slice(0, MESSAGE_SHOWN_IN_A_NOTICE_CHARS)}"`
         )
       else
-        this.queueInto(run.tabId, cut.text, `${cut.clientId}-again`, true).catch((error) =>
+        this.queueInto(run.tabId, cut.text, `${cut.clientId}${SENT_AGAIN}`, true).catch((error) =>
           this.deps.error(String(error))
         )
     }
