@@ -656,6 +656,7 @@ exit 1`
             trips.push({ sent: [script, ...args].join('\n'), back: said.stdout + said.stderr })
             done({ code, ...said })
           })
+          child.stdin.on('error', () => {})
           child.stdin.end(opts.input ?? '')
         })
     )

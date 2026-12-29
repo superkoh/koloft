@@ -83,6 +83,7 @@ function run(
       clearTimeout(closesThePipe)
       resolve({ status, stdout, stderr, ms: Date.now() - started })
     })
+    child.stdin.on('error', () => {})
     if (!pipeStaysOpenMs) return void child.stdin.end(input)
     child.stdin.write(input)
     closesThePipe = setTimeout(() => child.stdin.end(), pipeStaysOpenMs)
