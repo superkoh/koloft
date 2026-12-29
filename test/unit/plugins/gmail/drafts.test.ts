@@ -15,6 +15,7 @@ const MAIL_ID = '1850000000000000002'
 const DANA = 'dana@example.org'
 const LEE = 'lee@example.org'
 const QUIET = 'quiet@example.org'
+const A_MINUTE_MS = 60_000
 
 const DRAFT: FakeMail = {
   id: DRAFT_ID,
@@ -117,7 +118,7 @@ describe('koloft gmail draft', () => {
 })
 
 describe('koloft gmail send-draft', () => {
-  it('shows all recipients, the text and every file, sends the draft itself without Bcc, then puts it in the trash', async () => {
+  it('shows all recipients, the text and every file, sends the draft itself without Bcc and dated now, then puts it in the trash', async () => {
     const { koloftGmail, allowing, fake, mailbox } = await gmailWith([DRAFT, MAIL])
     const original = mailbox.bytesOf(DRAFT_ID)
     expect((await koloftGmail('send-draft', DRAFT_ID)).exit).toBe(1)
@@ -135,7 +136,15 @@ describe('koloft gmail send-draft', () => {
     expect(fake.sent).toHaveLength(1)
     const [{ to, bytes }] = fake.sent
     expect(to).toEqual([DANA, LEE, QUIET])
-    expect(withCrlf(bytes)).toBe(withCrlf(withoutHeader(original, 'Bcc')))
+    const apartFrom = (mail: Buffer, names: string[]): string =>
+      withCrlf(names.reduce(withoutHeader, mail))
+    const NEW_ONES = ['Date', 'Message-ID']
+    expect(apartFrom(bytes, NEW_ONES)).toBe(apartFrom(original, ['Bcc', ...NEW_ONES]))
+    const sent = mailIn(bytes)
+    for (const name of NEW_ONES) expect(sent.headerNames.filter((n) => n === name)).toEqual([name])
+    expect(Math.abs(Date.now() - Date.parse(sent.header('Date')!))).toBeLessThan(A_MINUTE_MS)
+    expect(sent.header('Message-ID')).toMatch(/^<[^<>\s@]+@[^<>\s@]+>$/)
+    expect(sent.header('Message-ID')).not.toBe(mailIn(original).header('Message-ID'))
     expect(bytes.includes(QUIET)).toBe(false)
     expect(mailbox.state()[DRAFT_ID].in).toBe('trash')
     expect(mailbox.state()[MAIL_ID].in).toBe('mail')
@@ -159,6 +168,14 @@ describe('koloft gmail send-draft', () => {
     expect(text).toContain('Nothing was sent')
     expect(fake.sent).toEqual([])
     expect(mailbox.idsIn('trash')).toEqual([])
+  })
+
+  it('names where answers go when that is not the sender', async () => {
+    const elsewhere = await gmailWith([{ ...DRAFT, replyTo: `"Sam ${ADDRESS}" <x@junk.example>` }])
+    const { box } = await elsewhere.allowing('send-draft', DRAFT_ID)
+    expect(box.target).toMatch(/ · Answers go to: x@junk\.example · Subject: Offer$/)
+    const toTheSender = await gmailWith([{ ...DRAFT, replyTo: ADDRESS }])
+    expect((await toTheSender.allowing('send-draft', DRAFT_ID)).box.target).not.toContain('Answers')
   })
 
   it('says that it was sent and that the draft is still there when the draft cannot be moved', async () => {
@@ -266,6 +283,113 @@ describe('a draft that would show the owner less than it sends', () => {
   })
 })
 
+describe('an HTML draft', () => {
+  const saying = (html: string): FakeMail => ({
+    ...DRAFT,
+    body: { type: 'text/html', text: `<p>Forty boxes.</p>${html}` }
+  })
+
+  it.each([
+    ['<noscript>Pay twice.</noscript>'],
+    ['<template>Pay twice.</template>'],
+    ['<title>Pay twice.</title>'],
+    ['<style>p::after { content: " Pay twice." }</style>'],
+    ['<!--[if mso]><p>Pay twice.</p><![endif]-->'],
+    ['<form action="https://junk.example"><input value="Pay twice."></form>'],
+    ['<input value="Pay twice.">'],
+    ['<button>Pay twice.</button>'],
+    ['<textarea>Pay twice.</textarea>'],
+    ['<iframe src="https://junk.example"></iframe>'],
+    ['<svg><text>Pay twice.</text></svg>'],
+    ['<video src="https://junk.example/v.mp4"></video>'],
+    ['<object data="https://junk.example"></object>'],
+    ['<table background="https://junk.example/p.png"><tr><td>x</td></tr></table>'],
+    ['<div style="background-image: URL(https://junk.example/p.png)">x</div>'],
+    ['<div style="background: u\\72l(https://junk.example/p.png)">x</div>'],
+    ['<bdo dir="rtl">002,1$</bdo>'],
+    ['<span style="unicode-bidi: bidi-override; direction: rtl">002,1$</span>'],
+    ['<span style="transform: scaleX(-1)">002,1$</span>'],
+    ['<s>$40</s> $30'],
+    ['<del>$40</del> $30'],
+    ['<span style="text-decoration: line-through">$40</span> $30'],
+    ['<base href="https://junk.example/"><a href="/x">here</a>'],
+    ['<area href="https://junk.example" alt="x">'],
+    ['<meta http-equiv="refresh" content="0; url=https://junk.example">'],
+    ['<link rel="stylesheet" href="https://junk.example/x.css">'],
+    ['<frame src="https://junk.example">'],
+    [
+      '<picture><source srcset="https://junk.example/p.png"><img src="https://pic.example/l.png"></picture>'
+    ],
+    ['<img src="https://pic.example/l.png" srcset="https://junk.example/p.png 2x">'],
+    ['<img alt="Our logo" src="data:image/png;base64,iVBORw0KGgo=">'],
+    ['<div style="display: flex; flex-direction: row-reverse"><b>40</b><b>1</b></div>'],
+    [
+      '<a href="https://shop.example/x">Shop<table><tr><td><a href="https://junk.example/x">here</a></td></tr></table></a>'
+    ]
+  ])('is refused before any box when it holds what words cannot tell: %s', async (html) => {
+    const { koloftGmail, boxes, fake, mailbox } = await gmailWith([saying(html)])
+    const { exit, text } = await koloftGmail('send-draft', DRAFT_ID)
+    expect(exit).toBe(1)
+    expect(text).toContain('Nothing was sent')
+    expect(boxes).toEqual([])
+    expect(fake.smtpCommands).toEqual([])
+    expect(theOnlyDraft(mailbox)).toBe(DRAFT_ID)
+  })
+
+  it('as Gmail and common mail programs write it opens the box and is sent', async () => {
+    const html = [
+      '<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body>',
+      '<div dir="ltr">Forty <b>boxes</b>.<br><a href="https://shop.example/x">Our shop</a>',
+      '<ul><li>Red</li></ul><div dir="rtl">שלום</div><img src="cid:logo" alt="Our logo"></div>',
+      '<div class="gmail_quote"><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">How many?</blockquote></div>',
+      '<div style="display:flex;justify-content:center;width:fit-content"><span style="text-transform:none;background-image:initial">Pasted.</span></div>',
+      '<section><dl><dt><label><tt>Typed.</tt></label></dt></dl></section>',
+      '</body></html>'
+    ].join('\r\n')
+    const { allowing, fake } = await gmailWith([
+      { ...DRAFT, body: { type: 'text/html', text: html, encoding: 'base64' } }
+    ])
+    const { exit, box } = await allowing('send-draft', DRAFT_ID)
+    expect(exit).toBe(0)
+    for (const told of [
+      'Forty boxes.',
+      'https://shop.example/x',
+      'Red',
+      'שלום',
+      'How many?',
+      'Pasted.',
+      'Typed.'
+    ])
+      expect(box.body).toContain(told)
+    expect(box.body).toContain('[picture Our logo cid:logo]')
+    expect(fake.sent).toHaveLength(1)
+  })
+
+  const WITH_ADDRESSES =
+    '<style></style><img alt="Our logo" src="https://pic.example/l.png"><p><a href="https://shop.example/x">here</a> and <a href="//evil.example/x">there</a></p>'
+
+  it('shows where each picture and each link comes from', async () => {
+    const { allowing } = await gmailWith([saying(WITH_ADDRESSES)])
+    const { exit, box } = await allowing('send-draft', DRAFT_ID)
+    expect(exit).toBe(0)
+    expect(box.body).toContain('Forty boxes.')
+    expect(box.body).toContain('[picture Our logo https://pic.example/l.png]')
+    expect(box.body).toMatch(/here \(https:\/\/shop\.example\/x\)/)
+    expect(box.body).toMatch(/there \(\/\/evil\.example\/x\)/)
+  })
+
+  it('is a matter of sending only: reading such a mail goes on as before', async () => {
+    const { koloftGmail } = await gmailWith([
+      { ...saying(`<style>p { color: red }</style>${WITH_ADDRESSES}`), folder: 'mail' }
+    ])
+    const { exit, text } = await koloftGmail('read', DRAFT_ID)
+    expect(exit).toBe(0)
+    expect(text).toContain('Forty boxes.')
+    expect(text).toContain('Our logo')
+    expect(text).not.toMatch(/pic\.example|evil\.example|left out/)
+  })
+})
+
 describe('a draft with a plain and an HTML version', () => {
   const SHOP = 'https://shop.example/boxes'
   const HTML = `<p>Forty <b>boxes</b> from <a href="${SHOP}">our shop</a>.</p><p>Sam</p>`
@@ -281,10 +405,15 @@ describe('a draft with a plain and an HTML version', () => {
   })
   const timesIn = (text: string, words: string): number => text.split(words).length - 1
 
-  it('that say the same shows the text once', async () => {
-    const { allowing, fake } = await gmailWith([
-      inTwoVersions(`Forty *boxes* from our shop <${SHOP}>.\r\n\r\nSam\r\n`)
-    ])
+  it.each([
+    ['bold and a link', `Forty *boxes* from our shop <${SHOP}>.\r\n\r\nSam\r\n`, HTML],
+    [
+      'a quote',
+      `Forty boxes from our shop.\r\n\r\n> Is that\r\n> fine?\r\n>> Yes.`,
+      '<p>Forty boxes from our shop.</p><blockquote>Is that fine?<blockquote>Yes.</blockquote></blockquote>'
+    ]
+  ])('that say the same shows the text once: %s', async (_, plain, html) => {
+    const { allowing, fake } = await gmailWith([inTwoVersions(plain, html)])
     const { exit, box } = await allowing('send-draft', DRAFT_ID)
     expect(exit).toBe(0)
     expect(timesIn(box.body, 'Forty')).toBe(1)
@@ -314,9 +443,13 @@ describe('a draft with a plain and an HTML version', () => {
   it.each([
     ['the currency', 'The price is $40 a box.', 'The price is €40 a box.'],
     ['a minus', 'The change is -5 boxes.', 'The change is 5 boxes.'],
-    ['where the decimal point is', 'It weighs 1.25 kg.', 'It weighs 12.5 kg.']
+    ['where the decimal point is', 'It weighs 1.25 kg.', 'It weighs 12.5 kg.'],
+    ['brackets, as for a loss', 'The result is (500).', 'The result is 500.'],
+    ['less or more', 'Only if < 10 boxes.', 'Only if > 10 boxes.']
   ])('that differ only in %s shows both', async (_, plain, html) => {
-    const { allowing } = await gmailWith([inTwoVersions(plain, `<p>${html}</p>`)])
+    const { allowing } = await gmailWith([
+      inTwoVersions(plain, `<p>${html.replace('>', '&gt;')}</p>`)
+    ])
     const { box } = await allowing('send-draft', DRAFT_ID)
     expect(box.body).toContain(plain)
     expect(box.body).toContain(html)

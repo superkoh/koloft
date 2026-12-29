@@ -46,6 +46,7 @@ export class Refused extends Error {}
 
 const CONNECT_WITHIN_MS = 12_000
 const SILENT_FOR_TOO_LONG_MS = 20_000
+const SILENT_ABOUT_A_MAIL_MS = 50_000
 const NAMES_NO_COMPUTER = '[127.0.0.1]'
 const FETCH_AT_ONCE_BYTES = 1024 * 1024
 const TEXT_MAX_BYTES = 1024 * 1024
@@ -163,7 +164,8 @@ export async function sendWhole(
     ...server,
     name: NAMES_NO_COMPUTER,
     connectionTimeout: CONNECT_WITHIN_MS,
-    greetingTimeout: CONNECT_WITHIN_MS
+    greetingTimeout: CONNECT_WITHIN_MS,
+    socketTimeout: SILENT_ABOUT_A_MAIL_MS
   })
   let handedOver = false
   function* pieces(): Generator<Buffer> {
@@ -230,7 +232,11 @@ export async function folderPaths(mailbox: ImapFlow): Promise<FolderPaths> {
 
 export async function ownLabels(mailbox: ImapFlow): Promise<string[]> {
   const listed = await mailbox.list()
-  return listed.filter((f) => !f.specialUse && !f.flags.has('\\Noselect')).map((f) => f.path)
+  return listed
+    .filter(
+      (f) => f.path !== 'INBOX' && f.specialUseSource !== 'extension' && !f.flags.has('\\Noselect')
+    )
+    .map((f) => f.path)
 }
 
 export async function openToRead(mailbox: ImapFlow, path: string): Promise<void> {
@@ -327,13 +333,15 @@ export async function moveTo(mailbox: ImapFlow, uids: number[], path: string): P
 
 export async function namedInNewestSent(
   mailbox: ImapFlow,
-  sentPath: string | undefined
+  sentPath: string | undefined,
+  own: string
 ): Promise<string> {
   if (!sentPath) return ''
   await openToRead(mailbox, sentPath)
-  if (!mailbox.mailbox || !mailbox.mailbox.exists) return ''
-  const newest = await mailbox.fetchOne('*', { envelope: true })
-  return (newest && newest.envelope?.from?.[0]?.name) || ''
+  const newest = (await uidsOf(mailbox, { gmraw: `from:${own}` })).at(-1)
+  const mail = newest && (await mailbox.fetchOne(String(newest), { envelope: true }, { uid: true }))
+  const from = mail ? mail.envelope?.from?.[0] : undefined
+  return (from?.address?.toLowerCase() === own.toLowerCase() && from.name) || ''
 }
 
 const REFERENCED_MAIL = /<[^<>\s]+>/g

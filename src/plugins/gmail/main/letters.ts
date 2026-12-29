@@ -1,5 +1,6 @@
 import type { FetchMessageObject, ImapFlow, MessageAddressObject } from 'imapflow'
-import type { ConnectorRunResult, SessionFiles } from '@core/connector'
+import path from 'path'
+import type { ConnectorRunContext, ConnectorRunResult } from '@core/connector'
 import { errorText } from '@core/errorText'
 import type { LetterCommand, LetterKind, Recipients } from './args'
 import {
@@ -7,10 +8,10 @@ import {
   GMAIL_SENDS_TO_AT_MOST,
   GMAIL_TAKES_AT_MOST_BYTES,
   answerSubject,
+  asSentNow,
   attachedLine,
   mailBytes,
   nameToSend,
-  withoutBcc,
   type AttachedFile,
   type Letter
 } from './compose'
@@ -47,9 +48,15 @@ const WHY_NOT_READ: [code: RegExp, why: string][] = [
   [/KOLOFT_UNREACHABLE/, 'its machine did not answer']
 ]
 
+function whereItIs(name: string, { cwd, session }: ConnectorRunContext['caller']): string {
+  const at = path.posix.resolve(cwd, name)
+  const inSession = path.posix.relative(session.cwd, at)
+  return inSession.startsWith('..') ? at : inSession
+}
+
 export async function filesToAttach(
   names: readonly string[],
-  files: SessionFiles
+  { files, caller }: ConnectorRunContext
 ): Promise<AttachedFile[]> {
   const read: AttachedFile[] = []
   let total = 0
@@ -62,7 +69,7 @@ export async function filesToAttach(
     })
     total += bytes.length
     if (total > ATTACHED_MAX_BYTES) throw new Refused(TOO_MUCH)
-    read.push({ name: nameToSend(name), bytes })
+    read.push({ name: nameToSend(name), from: asSeenOnOneLine(whereItIs(name, caller)), bytes })
   }
   return read
 }
@@ -100,17 +107,18 @@ function whoAnswersGoTo(mail: FetchMessageObject, all: boolean, own: string): Re
   const sender = addressesIn(wanted, 'mail', pickByHand)
   if (sender.length === 0)
     throw new Refused(`this mail names nobody to answer. ${pickByHand} Nothing was done.`)
-  const answered: Recipients = { to: [...new Set(sender)], cc: [], bcc: [] }
-  if (!all) return answered
-  const everyone = onceEach(
+  const itself: Recipients = { to: [...new Set(sender)], cc: [], bcc: [] }
+  const isOwnMail = sender.every(same(own))
+  if (!all && !isOwnMail) return itself
+  const others = onceEach(
     {
       to: [...sender, ...addressesIn(to, 'mail', pickByHand)],
-      cc: addressesIn(cc, 'mail', pickByHand),
+      cc: all ? addressesIn(cc, 'mail', pickByHand) : [],
       bcc: []
     },
     own
   )
-  return everyone.to.length + everyone.cc.length ? everyone : answered
+  return others.to.length + others.cc.length ? others : itself
 }
 
 async function forwarded(
@@ -199,7 +207,7 @@ async function writeLetter(
 
 function targetOf(
   { to, cc, bcc, sentAs, subject }: Omit<Letter, 'from' | 'words' | 'files'>,
-  cameFrom?: string
+  { cameFrom, answersTo = [] }: { cameFrom?: string; answersTo?: string[] } = {}
 ): string {
   const parts = [
     to.length && `To: ${to.join(', ')}`,
@@ -207,6 +215,7 @@ function targetOf(
     cc.length && `Cc: ${cc.join(', ')}`,
     bcc.length && `Bcc: ${bcc.join(', ')}`,
     sentAs && `Sent as: ${sentAs}`,
+    answersTo.length && `Answers go to: ${answersTo.join(', ')}`,
     `Subject: ${subject || '(no subject)'}`
   ]
   return parts.filter(Boolean).join(' · ')
@@ -298,7 +307,7 @@ export async function prepareLetter(
     words: asSeen(command.words),
     files
   })
-  const sentAs = asSeenOnOneLine(await namedInNewestSent(mailbox, paths.sent))
+  const sentAs = asSeenOnOneLine(await namedInNewestSent(mailbox, paths.sent, own))
   const letter: Letter = { ...written.letter, sentAs }
   const bytes = await mailBytes(letter, { withBcc: command.asDraft })
   if (bytes.length > GMAIL_TAKES_AT_MOST_BYTES) throw new Refused(TOO_MUCH)
@@ -307,9 +316,11 @@ export async function prepareLetter(
   return {
     preview: {
       actionSummary: command.asDraft ? written.draftAction : written.action,
-      target: targetOf(letter, written.cameFrom),
+      target: targetOf(letter, written),
       body: letter.words,
-      attachments: letter.files.map((file) => attachedLine(file.name, file.bytes.length))
+      attachments: letter.files.map((file) =>
+        attachedLine(file.from ?? file.name, file.bytes.length)
+      )
     },
     usesTheMailbox: command.asDraft,
     run: (key, until) =>
@@ -336,14 +347,17 @@ async function uidOfDraft(mailbox: ImapFlow, path: string, id: string): Promise<
 const NOT_ALL_CAN_BE_SHOWN =
   'this draft holds text that Koloft cannot show the owner, so it cannot ask about it. The owner can send it in Gmail. Nothing was sent.'
 
-const MARKS_OF_A_PLAIN_VERSION = /[*<>()\s]+/g
+const BOLD = /(?<![\w*])\*(\S(?:[^*\n]*\S)?)\*(?![\w*])/g
+const LINK = /[<(]((?:https?|mailto):[^\s<>()]+)[>)]/g
+const QUOTED = /^(> ?)+/gm
 
-const apartFromMarks = (text: string): string => text.replace(MARKS_OF_A_PLAIN_VERSION, ' ').trim()
+const apartFromMarks = (text: string): string =>
+  text.replace(QUOTED, '').replace(BOLD, '$1').replace(LINK, '$1').replace(/\s+/g, ' ').trim()
 
 async function wholeTextOfDraft(mailbox: ImapFlow, mail: FetchMessageObject): Promise<string> {
   const { texts, otherVersions, attachments } = partsOf(mail.bodyStructure)
-  const shown = await bodyOf(mailbox, mail, texts)
-  const other = await bodyOf(mailbox, mail, otherVersions)
+  const shown = await bodyOf(mailbox, mail, texts, true)
+  const other = await bodyOf(mailbox, mail, otherVersions, true)
   const { from, subject } = mail.envelope ?? {}
   const all = [
     shown.text,
@@ -377,7 +391,7 @@ export async function prepareDraftToSend(
   const asked = await draftBytes(mailbox, uid)
   const [mail] = await headsOf(mailbox, [uid])
   if (!mail) throw new Refused(`there is no draft with the id ${id}. ${NOTHING_SENT}`)
-  const { from, to, cc, bcc, subject } = mail.envelope ?? {}
+  const { from, replyTo, to, cc, bcc, subject } = mail.envelope ?? {}
   const inDraft = (people: MessageAddressObject[] | undefined): string[] =>
     addressesIn(people, 'draft', 'The owner can correct it in Gmail.')
   const people: Recipients = { to: inDraft(to), cc: inDraft(cc), bcc: inDraft(bcc) }
@@ -388,6 +402,7 @@ export async function prepareDraftToSend(
   const body = await wholeTextOfDraft(mailbox, mail)
   const sender = senderOf(mail)
   const name = asSeenOnOneLine(from?.[0]?.name ?? '')
+  const answersTo = inDraft(replyTo).filter((address) => !same(sender)(address))
   const sentAs = same(sender)(own) ? name : `${name} ${sender}`.trim()
   const attachments = partsOf(mail.bodyStructure).attachments.map((part) =>
     attachedLine(asSeenOnOneLine(attachmentName(part)), sizeAsAFile(part))
@@ -418,14 +433,17 @@ export async function prepareDraftToSend(
   return {
     preview: {
       actionSummary: 'Send a draft',
-      target: targetOf({ ...people, sentAs, subject: asSeenOnOneLine(subject ?? '') }),
+      target: targetOf(
+        { ...people, sentAs, subject: asSeenOnOneLine(subject ?? '') },
+        { answersTo }
+      ),
       body,
       attachments
     },
     usesTheMailbox: true,
     async run(key, until) {
       if (!(await sameStill(key, until))) return refusal(CHANGED_SINCE)
-      const sent = await sendIt(servers, key, { to: everyone, bytes: withoutBcc(asked) }, until)
+      const sent = await sendIt(servers, key, { to: everyone, bytes: asSentNow(asked, own) }, until)
       if (!sent.ok || (await putAway(key, until))) return sent
       return {
         ok: false,

@@ -46,6 +46,7 @@ export interface GmailWorld {
   koloftGmailWhile(stillWaiting: () => boolean, ...args: string[]): Promise<AgentReply>
   boxes: WriteConfirmationPreview[]
   whenAsked(answers: OwnerAnswers): void
+  theShellStandsIn(folder: string): void
   allowing(...args: string[]): Promise<AgentReply & { box: WriteConfirmationPreview }>
   allowingAfter(
     meanwhile: () => unknown,
@@ -57,11 +58,11 @@ export interface GmailWorld {
   takeFromWorkspace(): void
 }
 
-export async function gmailWorld(doneWithinMs?: number): Promise<GmailWorld> {
+export async function gmailWorld(answeredWithinMs?: number): Promise<GmailWorld> {
   const fake = await fakeGmailForThisTest()
   const folder = tempFolderGoneAfterTheTest('koloft-gmail-session-')
   const koloftsOwn = tempFolderGoneAfterTheTest('koloft-gmail-data-')
-  const connector = gmailConnector(fake.servers, doneWithinMs)
+  const connector = gmailConnector(fake.servers, answeredWithinMs)
   const registry = new ConnectorRegistry()
   registry.register(connector)
   const accounts = new ConnectorAccountStore({
@@ -76,6 +77,7 @@ export async function gmailWorld(doneWithinMs?: number): Promise<GmailWorld> {
   const here = localHost(new GithubRepos({}), { moreSkillFoldersEveryAccountReads: () => [] })
   const askedToCheck: string[] = []
   let isOn = true
+  let shellIn: string = path.sep
   const boxes: WriteConfirmationPreview[] = []
   let answers: OwnerAnswers = () => false
   const asks = new WriteAsks({
@@ -119,7 +121,7 @@ export async function gmailWorld(doneWithinMs?: number): Promise<GmailWorld> {
     }
     return router.dispatch(connector.id, args, {
       tabId: 'tab-1',
-      cwd: path.sep,
+      cwd: shellIn,
       session,
       stillWaiting
     })
@@ -142,6 +144,7 @@ export async function gmailWorld(doneWithinMs?: number): Promise<GmailWorld> {
     askedToCheck,
     boxes,
     whenAsked: (then) => void (answers = then),
+    theShellStandsIn: (there) => void (shellIn = there),
     allowing: (...args) => allowingAfter(() => {}, ...args),
     allowingAfter,
     async connect(address, key) {
@@ -168,9 +171,9 @@ export async function gmailWorld(doneWithinMs?: number): Promise<GmailWorld> {
 
 export async function gmailWith(
   mails: FakeMail[],
-  doneWithinMs?: number
+  answeredWithinMs?: number
 ): Promise<GmailWorld & { mailbox: FakeMailbox }> {
-  const world = await gmailWorld(doneWithinMs)
+  const world = await gmailWorld(answeredWithinMs)
   const mailbox = world.fake.addMailbox(ADDRESS, KEY, mails)
   await world.connect(ADDRESS, KEY)
   mailbox.commands.length = 0

@@ -55,6 +55,8 @@ inferred, not checked.
   attachments already turned into text, and the most recipients (measured 2026-12-28, without
   signing in). For a mail added with `APPEND` the most is taken to be 35,651,584 bytes (inferred,
   not checked).
+- `imapflow` also gives a folder a role by its name alone: a label called "Archive" gets
+  `\Archive`, with `specialUseSource` set to something else than `extension` (read in its code).
 - Gmail's setting for what happens to a mail that is marked as deleted and expunged offers to
   archive it, to put it in the trash or to delete it for good. So neither command is safe
   (inferred, not checked).

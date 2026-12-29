@@ -81,13 +81,16 @@ export interface MailBody {
 export async function bodyOf(
   mailbox: ImapFlow,
   mail: FetchMessageObject,
-  parts = partsOf(mail.bodyStructure).texts
+  parts = partsOf(mail.bodyStructure).texts,
+  everything = false
 ): Promise<MailBody> {
   const body: MailBody = { text: '', hidSome: false, cut: false }
   for (const part of parts) {
     const { text, cut } = await textOf(mailbox, mail.uid, part)
     const shown =
-      part.type === 'text/html' ? await textFromHtml(text) : { text, hidSome: false, cut: false }
+      part.type === 'text/html'
+        ? await textFromHtml(text, everything)
+        : { text, hidSome: false, cut: false }
     body.text += `${body.text && '\n\n'}${shown.text}`
     body.hidSome ||= shown.hidSome
     body.cut ||= cut || shown.cut

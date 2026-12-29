@@ -2,7 +2,7 @@ import { execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { FakeMail } from '../../../e2e/helpers/fakeGmail'
 import { mailIn } from '../../../e2e/helpers/fakeMail'
 import {
@@ -14,6 +14,7 @@ import {
   gmailWith,
   gmailWorld
 } from '../../helpers/gmailWorld'
+import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
 
 const ID = '1850000000000000001'
 const MB = 1024 * 1024
@@ -24,7 +25,8 @@ const EVERY_BYTE = Buffer.from(Array.from({ length: 5000 }, (_, i) => i % 256))
 
 const SENT_BEFORE: FakeMail[] = [
   { id: '1840000000000000001', folder: 'sent', from: `Old Name <${ADDRESS}>` },
-  { id: '1840000000000000002', folder: 'sent', from: `Zoë Shop <${ADDRESS}>` }
+  { id: '1840000000000000002', folder: 'sent', from: `Zoë Shop <${ADDRESS}>` },
+  { id: '1840000000000000003', folder: 'sent', from: 'Zoë at Work <zoe@work.example>' }
 ]
 const PRICE: FakeMail = {
   id: ID,
@@ -46,7 +48,8 @@ const PRICE: FakeMail = {
   }
 }
 
-const SHORT_LIMIT_MS = 600
+const SHORT_LIMIT_MS = 1500
+const LIMIT_A_BIG_FILE_IS_READ_WITHIN_MS = 4000
 
 const mailsHandedOver = (smtp: string[]): number => smtp.filter((c) => c === 'DATA').length
 const sameText = (text: string): string => text.replace(/\r\n/g, '\n').trimEnd()
@@ -108,6 +111,14 @@ describe('koloft gmail send', () => {
     const overTheWire = [...fake.smtpCommands, ...mailbox.commands, String(fake.sent[0].bytes)]
     const [itsName] = os.hostname().split('.')
     expect(overTheWire.join('\n').toLowerCase()).not.toContain(itsName.toLowerCase())
+  })
+
+  it('names the last sender from this address, not a newer one from another address of the owner', async () => {
+    const { allowing, fake } = await gmailWith(SENT_BEFORE)
+    expect((await allowing(...SEND)).box.target).toContain('Sent as: Zoë Shop · ')
+    expect(mailIn(fake.sent[0].bytes).header('From')).toBe(`Zoë Shop <${ADDRESS}>`)
+    const onlyFromElsewhere = await gmailWith([SENT_BEFORE[2]])
+    expect((await onlyFromElsewhere.allowing(...SEND)).box.target).not.toContain('Sent as')
   })
 
   it('writes only the address when no mail was sent before', async () => {
@@ -208,6 +219,30 @@ describe('files to send', () => {
     expect(fake.smtpCommands).toEqual([])
   })
 
+  it('show where they are: the path inside the session’s folder, or the full path of any other, while the mail carries only the name', async () => {
+    const { allowing, folder, theShellStandsIn, fake } = await gmailWith([])
+    const elsewhere = tempFolderGoneAfterTheTest('koloft-gmail-elsewhere-')
+    fs.mkdirSync(path.join(folder, 'sub'))
+    const files = ['boxes.bin', 'sub/a.txt'].map((name) => path.join(folder, name))
+    for (const file of [...files, path.join(elsewhere, 'b.txt')]) fs.writeFileSync(file, 'x')
+    const shownFor = async (...names: string[]): Promise<string[]> => {
+      const attach = names.flatMap((name) => ['--attach', name])
+      const { exit, box } = await allowing(
+        ...['send', '--to', DANA, '--subject', 'Hi', ...attach, '--', 'Hi']
+      )
+      expect(exit).toBe(0)
+      return box.attachments!.map((line) => line.replace(/ \([^()]*\)$/, ''))
+    }
+    const outside = path.join(elsewhere, 'b.txt')
+    expect(await shownFor(...files, outside)).toEqual(['boxes.bin', 'sub/a.txt', outside])
+    theShellStandsIn(path.join(folder, 'sub'))
+    expect(await shownFor('a.txt', '../boxes.bin')).toEqual(['sub/a.txt', 'boxes.bin'])
+    theShellStandsIn(elsewhere)
+    expect(await shownFor('b.txt')).toEqual([outside])
+    const namesSent = fake.sent.map(({ bytes }) => mailIn(bytes).files.map((f) => f.name))
+    expect(namesSent).toEqual([['boxes.bin', 'a.txt', 'b.txt'], ['a.txt', 'boxes.bin'], ['b.txt']])
+  })
+
   it('of more than 25 MB in all are refused before any box, though each alone is smaller', async () => {
     const { koloftGmail, allowing, boxes, folder, fake } = await gmailWith([])
     const files = ['a.bin', 'b.bin'].map((name) => path.join(folder, name))
@@ -259,6 +294,15 @@ describe('koloft gmail reply', () => {
     const [to, ...rest] = box.target.split(' · ')
     expect(to).toBe('To: evil@junk.example')
     expect(rest.join(' · ')).toContain(DANA)
+  })
+
+  it('to a mail of the owner’s own goes to the people it went to', async () => {
+    const own: FakeMail = { ...PRICE, from: `Sam <${ADDRESS}>`, to: `Dana <${DANA}>` }
+    const { allowing, fake } = await gmailWith([own])
+    const { box } = await allowing('reply', ID, '--', 'One more thing.')
+    expect(box.target.startsWith(`To: ${DANA} · `)).toBe(true)
+    await allowing('reply', ID, '--all', '--', 'One more thing.')
+    expect(fake.sent.map((mail) => mail.to)).toEqual([[DANA], [DANA, 'kim@example.org']])
   })
 
   it('does not stack up Re:', async () => {
@@ -433,7 +477,7 @@ describe('how a sending ended', () => {
   )
 
   it('a mail still on its way when the time is up is broken off, and nothing was sent', async () => {
-    const { allowing, folder, fake } = await gmailWith([], SHORT_LIMIT_MS)
+    const { allowing, folder, fake } = await gmailWith([], LIMIT_A_BIG_FILE_IS_READ_WITHIN_MS)
     const file = path.join(folder, 'big.bin')
     fs.writeFileSync(file, Buffer.alloc(16 * MB, 7))
     fake.atNextWholeMail({ after: MB, then: 'stops reading' })
@@ -445,4 +489,42 @@ describe('how a sending ended', () => {
     expect(fake.sent).toEqual([])
     expect(mailsHandedOver(fake.smtpCommands)).toBe(1)
   })
+})
+
+describe('how long a sending may take', () => {
+  const SECOND = 1000
+  const MINUTE = 60 * SECOND
+
+  function clockThatOnlyJumps(): void {
+    vi.useFakeTimers({
+      toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval']
+    })
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const over = new AbortController()
+      setTimeout(() => over.abort(), ms)
+      return over.signal
+    })
+    onTestFinished(() => {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    })
+  }
+
+  it.each([
+    ['an early Allow leaves', 5 * SECOND, 60 * SECOND, true],
+    ['an early Allow leaves', 5 * SECOND, 9 * MINUTE, true],
+    ['a late Allow leaves', 9 * MINUTE + 55 * SECOND, 50 * SECOND, true],
+    ['a late Allow does not leave', 9 * MINUTE + 55 * SECOND, 60 * SECOND, false]
+  ])(
+    '%s time: allowed after %i ms, on its way for %i ms, sent: %s',
+    async (_, wait, takes, isSent) => {
+      clockThatOnlyJumps()
+      const { allowingAfter, fake } = await gmailWith([])
+      fake.atNextSmtp('DATA', () => vi.advanceTimersByTime(takes))
+      const { exit, text } = await allowingAfter(() => vi.advanceTimersByTime(wait), ...SEND)
+      expect(fake.sent).toHaveLength(isSent ? 1 : 0)
+      expect(exit).toBe(isSent ? 0 : 1)
+      if (!isSent) expect(text).toContain('Nothing was sent')
+    }
+  )
 })

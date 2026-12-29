@@ -50,6 +50,21 @@ export function partsOf(node: Part | undefined, isOneVersion = false): MailParts
 }
 
 const SKIPPED = new Set(['script', 'style', 'title', 'template', 'noscript'])
+const TOLD_IN_WORDS = new Set(
+  'html head body meta title style script template noscript div p br span b strong i em u a img ul ol li blockquote table caption colgroup col thead tbody tfoot tr td th h1 h2 h3 h4 h5 h6 hr pre code font center small big sub sup address cite wbr tt label section article header footer dl dt dd o:p'.split(
+    ' '
+  )
+)
+const STYLE_CHANGES_WHAT_IS_READ =
+  /url\(|image-set|\\|override|line-through|-reverse|(?<!text-)\btransform\s*:|(?<![\w-])(rotate|scale)\s*:/i
+
+const isToldInWords = (name: string, at: Record<string, string>): boolean =>
+  TOLD_IN_WORDS.has(name) &&
+  !('background' in at || 'srcset' in at) &&
+  /^(content-type)?$/i.test(at['http-equiv'] ?? '') &&
+  !/^\s*data:/i.test(at.src ?? '') &&
+  !STYLE_CHANGES_WHAT_IS_READ.test(withoutComments(at.style ?? ''))
+
 const STARTS_A_LINE = new Set(
   'address article aside blockquote center dd div dl dt fieldset figure footer form h1 h2 h3 h4 h5 h6 header hr li main nav ol p pre section table tr ul'.split(
     ' '
@@ -128,9 +143,10 @@ export interface TextFromHtml {
 
 const PARSED_AT_ONCE_CHARS = 64 * 1024
 const DEEPER_THAN_ANY_REAL_MAIL = 1000
+const IS_FOLLOWED = /^\s*(https?|mailto):/i
 
 // ADR-0070
-export async function textFromHtml(html: string): Promise<TextFromHtml> {
+export async function textFromHtml(html: string, everything = false): Promise<TextFromHtml> {
   const { Parser } = await import('htmlparser2')
   const out: string[] = []
   let end = '\n\n'
@@ -152,7 +168,10 @@ export async function textFromHtml(html: string): Promise<TextFromHtml> {
   }
   const add = (text: string): void => {
     const { skipped, hidden, zeroFont, unseen, keepsLines } = now()
-    if (skipped) return
+    if (skipped) {
+      hidSome ||= everything && !!text.trim()
+      return
+    }
     if (hidden || zeroFont || unseen) {
       hidSome ||= /[\p{L}\p{N}]/u.test(text)
       return
@@ -170,11 +189,18 @@ export async function textFromHtml(html: string): Promise<TextFromHtml> {
         hidden: now().hidden || 'hidden' in at || hides(rules),
         ...lookOf(name, rules, now())
       })
-      if (name === 'a' && !link && /^\s*(https?|mailto):/i.test(at.href ?? ''))
+      hidSome ||=
+        everything && (!isToldInWords(name, at) || (name === 'a' && !!link && 'href' in at))
+      if (name === 'a' && !link && (everything ? /\S/ : IS_FOLLOWED).test(at.href ?? ''))
         link = { href: at.href.trim(), words: '', depth: open.length }
       if (name === 'br') put('\n')
       else if (name === 'li') add('- ')
+      else if (name === 'img' && everything)
+        add(` [picture ${[at.alt, at.src].filter(Boolean).join(' ')}] `)
       else if (name === 'img' && at.alt) add(` ${at.alt} `)
+    },
+    oncomment(comment) {
+      hidSome ||= everything && comment.trimStart().startsWith('[if')
     },
     ontext: add,
     onclosetag(name) {

@@ -14,7 +14,7 @@ const JUNK = '1850000000000000004'
 const BINNED = '1850000000000000005'
 const NOT_THERE = '1850000000000000099'
 const MOST_AT_ONCE = 500
-const SHORT_LIMIT_MS = 600
+const SHORT_LIMIT_MS = 1500
 
 const MAILS: FakeMail[] = [
   { id: NEWS, from: 'News <news@shop.example>', subject: 'Sale', labels: ['\\Inbox', 'Shops'] },
@@ -155,6 +155,20 @@ describe('a label', () => {
     const { box } = await allowing('label', 'Shops', LUNCH)
     expect(`${box.actionSummary} ${box.target}`).toContain('Shops')
     expect(`${box.actionSummary} ${box.target}`).not.toMatch(/\bnew\b/i)
+  })
+
+  it('of the owner’s own is a normal one, also when it is named like a folder mail programs know', async () => {
+    const { koloftGmail, allowing, mailbox } = await gmailWith([
+      { id: NEWS, subject: 'Sale', labels: ['Archive'] },
+      { id: PRICE, subject: 'Price' }
+    ])
+    const { exit, box } = await allowing('label', 'Archive', PRICE)
+    expect(exit).toBe(0)
+    expect(`${box.actionSummary} ${box.target}`).not.toMatch(/\bnew\b/i)
+    expect(mailbox.idsIn({ label: 'Archive' })).toEqual([NEWS, PRICE])
+    expect((await allowing('unlabel', 'Archive', NEWS)).exit).toBe(0)
+    expect(mailbox.idsIn({ label: 'Archive' })).toEqual([PRICE])
+    expect((await koloftGmail('unlabel', 'Junk', NEWS)).exit).toBe(1)
   })
 
   it('that Gmail refuses to make changes no mail', async () => {

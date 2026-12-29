@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import type { Recipients } from './args'
 import { roughSize } from './readable'
 import { asSeenOnOneLine } from './seen'
@@ -9,6 +10,7 @@ export const GMAIL_SENDS_TO_AT_MOST = 100
 
 export interface AttachedFile {
   name: string
+  from?: string
   bytes: Buffer
   type?: string
 }
@@ -74,14 +76,21 @@ export async function mailBytes(
 
 const HEADER_FIELD = /[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*\r?\n/g
 
-export function withoutBcc(mail: Buffer): Buffer {
+const WRITTEN_ANEW = /^((resent-)?bcc|date|message-id)[ \t]*:/i
+
+export function asSentNow(mail: Buffer, own: string): Buffer {
   const text = mail.toString('latin1')
   const blank = /^\r?\n|\r?\n\r?\n/.exec(text)
   const end = blank ? blank.index + blank[0].length : text.length
   const header = text
     .slice(0, end)
-    .replace(HEADER_FIELD, (field) => (/^(resent-)?bcc[ \t]*:/i.test(field) ? '' : field))
-  return Buffer.concat([Buffer.from(header, 'latin1'), mail.subarray(end)])
+    .replace(HEADER_FIELD, (field) => (WRITTEN_ANEW.test(field) ? '' : field))
+  const anew = [
+    `Date: ${new Date().toUTCString().replace('GMT', '+0000')}`,
+    `Message-ID: <${crypto.randomUUID()}@${own.split('@').at(-1)}>`,
+    ''
+  ].join('\r\n')
+  return Buffer.concat([Buffer.from(anew + header, 'latin1'), mail.subarray(end)])
 }
 
 export function answerSubject(prefix: 'Re' | 'Fwd', subject: string | undefined): string {

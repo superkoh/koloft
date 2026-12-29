@@ -3,6 +3,7 @@ import type { FetchMessageObject, ImapFlow } from 'imapflow'
 import crypto from 'crypto'
 import { EXIT_USAGE, type AgentCaller } from '@core/command'
 import {
+  CONNECTOR_WRITE_ASK_WAIT_MS,
   accountExpiredMessage,
   type ConnectorAccountMeta,
   type ConnectorDefinition,
@@ -56,7 +57,7 @@ const DATES_COMPARED = 2000
 const PAGE_CHARS = 18_000
 const MARK_BYTES = 4
 const SAVE_MAX_BYTES = 32 * 1024 * 1024
-const DONE_WITHIN_MS_AFTER_ALLOW = 50_000
+const ANSWERED_WITHIN_MS = CONNECTOR_WRITE_ASK_WAIT_MS + 50_000
 
 const gaveUp = ({ stillWaiting }: AgentCaller): boolean => !!stillWaiting && !stillWaiting()
 const NOBODY_WAITS = 'the command was stopped before its turn. Nothing was done.'
@@ -274,7 +275,7 @@ async function prepare(
   ctx: ConnectorRunContext,
   inItsTurn: (work: () => Promise<Prepared>) => Promise<Prepared>
 ): Promise<Prepared> {
-  const attached = command.does === 'write' ? await filesToAttach(command.attach, ctx.files) : []
+  const attached = command.does === 'write' ? await filesToAttach(command.attach, ctx) : []
   return inItsTurn(() =>
     withMailbox(servers.imap, keyIn(ctx.secret), (mailbox) =>
       command.does === 'write'
@@ -301,7 +302,7 @@ const carryOut = (
 
 export function gmailConnector(
   servers: GmailServers,
-  doneWithinMs = DONE_WITHIN_MS_AFTER_ALLOW
+  answeredWithinMs = ANSWERED_WITHIN_MS
 ): ConnectorDefinition {
   const lastInLine = new Map<string, Promise<unknown>>()
   // GMAIL§1
@@ -355,6 +356,7 @@ export function gmailConnector(
       }
     },
     async classify(args, ctx) {
+      const askedAt = Date.now()
       const parsed = parseGmailCommand(args)
       if (!parsed.ok) return { tier: 'refused', text: parsed.error, exit: EXIT_USAGE }
       const command = parsed.value
@@ -365,7 +367,7 @@ export function gmailConnector(
           tier: 'external-write',
           preview: { accountLabel: ctx.account.label, ...prepared.preview },
           async run(secret) {
-            const until = AbortSignal.timeout(doneWithinMs)
+            const until = AbortSignal.timeout(Math.max(0, askedAt + answeredWithinMs - Date.now()))
             const change = (): Promise<ConnectorRunResult> => prepared.run(keyIn(secret), until)
             try {
               return await (prepared.usesTheMailbox ? inTurn(ctx, change, until) : change())
