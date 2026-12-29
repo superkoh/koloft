@@ -3978,6 +3978,27 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     )
   })
 
+  // AGY§13
+  it('of the commands of one reply that also asks a question there, the tab lists the one agy there says is running, and not the one a hook refused', async () => {
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    overSsh.runningInTheBackground = [
+      { conversationId: A, taskId: `${A}/task-3`, toolName: 'run_command' }
+    ]
+    const question = { name: 'ask_question', args: { questions: [{ question: 'Which colour?' }] } }
+    const inOneReply = [command('echo refused'), command('sleep 60'), question]
+    mirrored(id, [
+      { event: 'SessionStart', input: { conversationId: A } },
+      { event: 'PreInvocation', input: { conversationId: A, invocationNum: 0 } },
+      ...inOneReply.map((toolCall, i) => ({
+        event: 'PreToolUse',
+        input: { conversationId: A, stepIdx: i + 2, toolCall }
+      }))
+    ])
+    await vi.waitFor(() =>
+      expect(sessions.list()[0]?.background?.map((b) => b.label)).toEqual(['sleep 60'])
+    )
+  })
+
   it('attaching to a conversation tmux still runs there holds the tab for a standing cron set before the restart, however long ago, and not for one killed before it', async () => {
     machine.attach = true
     machine.alive.add(A)
