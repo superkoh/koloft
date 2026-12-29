@@ -21,6 +21,7 @@ import {
   readCalls,
   resumedId,
   runIn,
+  seedJsonl,
   sendShortcut,
   startSessionIn,
   switchToRow,
@@ -42,6 +43,7 @@ import {
   REMOTE_WS_NAME
 } from './helpers/remote'
 import { koloftRunIn, rowOfTab, typeIn } from './helpers/remoteTab'
+import { openTabsFile } from './helpers/restartTabs'
 import { WELCOME_PAGE } from './helpers/workbench'
 
 const LOCAL_CASE_TAKES_MS = 240_000
@@ -56,6 +58,7 @@ interface Job {
   pid: number
   jobId: string
   sessionId: string
+  spare?: boolean
 }
 
 function runningJobs(home: string): Job[] {
@@ -70,7 +73,7 @@ function runningJobs(home: string): Job[] {
         return []
       }
     })
-    .filter((entry) => entry.kind === 'bg' && processAlive(entry.pid))
+    .filter((entry) => entry.kind === 'bg' && !entry.spare && processAlive(entry.pid))
 }
 
 async function theOneJob(home: string): Promise<Job> {
@@ -93,6 +96,19 @@ const resumesOf = (env: E2EEnv, sessionId: string): number =>
 async function pickInMenu(page: Page, row: Locator, item: string | RegExp): Promise<void> {
   await openMenu(page, row)
   await page.locator('.menu .mi', { hasText: item }).click()
+}
+
+const rowsUnder = (page: Page, tabId: string): Locator =>
+  page.locator(`.ws-tab[data-tab-id="${tabId}"] + ${COPIES}`)
+
+// CC§5
+async function typeInTheList(page: Page, tabId: string, task: string): Promise<void> {
+  await typeIn(page, tabId, '/move-to-background\r')
+  await expect
+    .poll(() => terminalText(page, tabId), within)
+    .toContain('list of sessions, type a task')
+  await typeIn(page, tabId, `${task}\r`)
+  await expect.poll(() => terminalText(page, tabId), within).toContain('task -> ')
 }
 
 const tabOf = async (row: Locator): Promise<string> => {
@@ -217,6 +233,95 @@ for (const remote of [false, true]) {
 }
 
 for (const remote of [false, true]) {
+  // CC§5
+  test(`a task typed in the list ← opens ${remote ? 'on a machine over SSH ' : ''}has a row that says how it stands, under the session it was typed in though another tab is open in the same folder; a click joins it, its own koloft commands are refused, a task typed where it is shown sits under it though that tab closes at once, and Stop ends it; the conversation that was left keeps its row and its tab, and goes on with its task still under it`, async ({
+    env
+  }, testInfo) => {
+    test.setTimeout(remote ? REMOTE_CASE_TAKES_MS : LOCAL_CASE_TAKES_MS)
+    seedSettings(env, { hintsOff: true })
+    if (remote) installFakeRemote(env)
+    const home = remote ? machineHome(env) : env.home
+    const ws = remote ? REMOTE_WS_NAME : 'ws-a'
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      if (remote) await addRemoteWorkspace(page, env)
+      const rows = wsRows(page, ws)
+      await startSessionIn(page, ws, { remote })
+      await waitStartupTurnOver(page, ws)
+      const firstTab = await tabOf(rows)
+      await startSessionIn(page, ws, { remote })
+      const tab = await tabOf(rows.and(page.locator(`:not([data-tab-id="${firstTab}"])`)))
+      const row = rowOfTab(page, tab)
+      await expect
+        .poll(async () => (await pendingAttention(page)).some((m) => m.tabId === tab), within)
+        .toBe(true)
+      await expect(row).toHaveClass(/\bst-waiting\b/, within)
+      const left = await boundSessionId(page, tab)
+
+      await typeInTheList(page, firstTab, 'count the files')
+      const taskOfTheFirst = rowsUnder(page, firstTab)
+      await expect(taskOfTheFirst.locator('.ws-tab-title')).toHaveText('count the files', within)
+      await expect(taskOfTheFirst).toHaveClass(/\bst-waiting\b/, within)
+      theCopysFirstLineIs(home, '/bash npm test')
+      await typeInTheList(page, tab, 'run the tests')
+      const task = rowsUnder(page, tab)
+      await expect(task).toHaveClass(/\bst-approval\b/, within)
+      await expect(task.locator('.ws-tab-title')).toHaveText('run the tests')
+      await expect(task.locator('.ws-tab-sub')).toContainText(IN_THE_BACKGROUND)
+      await expect(task.locator('.ws-tab-act')).toHaveText('Bash: npm test')
+      await expect(rows).toHaveCount(4)
+      await expect(row).toHaveClass(/\bst-waiting\b/)
+      expect(await boundSessionId(page, tab)).toBe(left)
+      await page.locator('.isl-sessions').screenshot({ path: testInfo.outputPath('task-asks.png') })
+
+      await switchToRow(page, task)
+      const taskTab = await tabOf(task)
+      const taskId = (await boundSessionId(page, taskTab))!
+      const job = runningJobs(home).find(({ sessionId }) => sessionId === taskId)!
+      await expect
+        .poll(() => terminalText(page, taskTab), within)
+        .toContain('[fake-claude] asking: Bash')
+      await typeIn(page, taskTab, YES_KEY)
+      await expect.poll(() => terminalText(page, taskTab), within).toContain('Ran: npm test')
+      await expect(task).toHaveClass(/\bst-waiting\b/, within)
+      expect(attachesTo(env, job.jobId)).toBe(1)
+      expect(resumesOf(env, taskId)).toBe(0)
+      expect(processAlive(job.pid)).toBe(true)
+      const refused = await koloftRunIn(page, taskTab, 'session close')
+      expect(refused.said).toContain('runsinthebackground')
+      expect(refused.exit).toBe('1')
+
+      await typeInTheList(page, taskTab, 'look at one test')
+      await sendShortcut(app, 'shortcut:close-tab')
+      await expect(task).not.toHaveAttribute('data-tab-id', /.+/, within)
+      const taskOfTheTask = page.locator(`${COPIES} + ${COPIES}`)
+      await expect(taskOfTheTask.locator('.ws-tab-title')).toHaveText('look at one test', within)
+      await expect(taskOfTheTask).toHaveClass(/\bst-waiting\b/, within)
+
+      await pickInMenu(page, task, 'Stop')
+      await expect(task).toHaveClass(/\bcold\b/, within)
+      expect(processAlive(job.pid)).toBe(false)
+      expect(runningJobs(home)).toHaveLength(2)
+
+      await typeIn(page, tab, '\r')
+      await typeIn(page, tab, 'go on after the task\r')
+      await expect
+        .poll(() => terminalText(page, tab), within)
+        .toContain('handled: go on after the task')
+      await untilTheRowHoldsANewSession(page, row, left!, within.timeout)
+      await expect(task.locator('.ws-tab-title')).toHaveText('run the tests')
+      await expect(row).toHaveClass(/\bst-waiting\b/, within)
+      await expect(rows).toHaveCount(5)
+    } finally {
+      await quitAndClose(app)
+      if (remote) killFakeRemote(env)
+    }
+  })
+}
+
+for (const remote of [false, true]) {
   // CC§5 ADR-0052
   test(`koloft session close run by a /fork copy ${remote ? 'on a machine over SSH ' : ''}does nothing and says why, and the tab the copy was made in stays open; the same command run by the session of that tab closes it`, async ({
     env
@@ -243,7 +348,7 @@ for (const remote of [false, true]) {
       const copyTab = await tabOf(copy)
       await expect.poll(() => terminalText(page, copyTab), within).toContain('try it with a cookie')
       const refused = await koloftRunIn(page, copyTab, 'session close')
-      expect(refused.said).toContain('acopythatrunsinthebackground')
+      expect(refused.said).toContain('runsinthebackground')
       expect(refused.said).toContain('Nothingwasdone')
       expect(refused.exit).toBe('1')
       await expect(parent).toHaveClass(/\bst-waiting\b/)
@@ -361,6 +466,50 @@ test('a bare /fork made in a terminal outside Koloft and picked in Restore sessi
     expect((await theOneJob(env.home)).pid).toBe(job.pid)
   } finally {
     outside.kill('SIGKILL')
+    await quitAndClose(app)
+  }
+})
+
+// CC§5
+test('a task typed just before Koloft quit has its row under its own session once Koloft is open again, while the tab of that session is still asleep', async ({
+  env
+}) => {
+  test.setTimeout(LOCAL_CASE_TAKES_MS)
+  const ITS_TAB = 'pty-last-run'
+  const asleep = (title: string, tabId: string): object => ({
+    sessionId: seedJsonl(env, env.workspaces.a, { summary: title }),
+    kind: 'claude',
+    title,
+    cwd: env.workspaces.a,
+    asleep: true,
+    tabIds: [tabId]
+  })
+  const left = asleep('Fix the login', ITS_TAB) as { sessionId: string }
+  fs.writeFileSync(
+    openTabsFile(env),
+    JSON.stringify({ tabs: [asleep('Write the docs', 'pty-another'), left] })
+  )
+  const tabOfTheLastRun = spawn(
+    path.join(env.fakeBin, 'claude'),
+    ['--settings', path.join(env.home, `${ITS_TAB}.json`), '--resume', left.sessionId],
+    { cwd: env.workspaces.a, env: env.launchEnv, stdio: ['pipe', 'ignore', 'ignore'] }
+  )
+  tabOfTheLastRun.stdin.write('/move-to-background\rrun the tests\r')
+  await theOneJob(env.home)
+  tabOfTheLastRun.kill('SIGKILL')
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    const rows = wsRows(page, 'ws-a')
+    const itsSession = rows.filter({ hasText: 'Fix the login' })
+    await expect(itsSession).toHaveClass(/\bst-idle\b/, within)
+    const task = page.locator(`.ws-tab:has-text("Fix the login") + ${COPIES}`)
+    await expect(task.locator('.ws-tab-title')).toHaveText('run the tests', within)
+    await expect(task.locator('.ws-tab-sub')).toContainText(IN_THE_BACKGROUND)
+    await expect(itsSession).toHaveClass(/\bst-idle\b/)
+    await expect(rows).toHaveCount(3)
+  } finally {
     await quitAndClose(app)
   }
 })

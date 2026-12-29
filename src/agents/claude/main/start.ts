@@ -245,6 +245,7 @@ export const start: StartAgent = (koloft) => {
         liveRegistryOn,
         remoteTargets: k.machines.targets,
         sessionRebound: k.sessionRebound,
+        sessionTheTabHeld: k.sessionTheTabHeld,
         rowsChanged: () => k.stored.changed(),
         machines: k.machines,
         workspaceInstructions: k.stored.workspaceInstructions,

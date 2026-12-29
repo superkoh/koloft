@@ -13,7 +13,7 @@ vi.mock('electron', async () => {
 })
 
 import { everyAgentsShimScripts, setupShimAsKoloftDoes as setupShim } from './helpers/agentShims'
-import { envOfABackgroundJob, envOfAForkCopy } from './helpers/backgroundJob'
+import { COPY_OR_TASK, envOfABackgroundJob } from './helpers/backgroundJob'
 import { envOutsideATab } from './helpers/envOutsideATab'
 import { fileNamingTheRunningKoloft } from './helpers/holderFile'
 
@@ -121,13 +121,14 @@ function runOpenShim(
 
 describe('open shim: interception', () => {
   // CC§5
-  it('a page or file a background copy opens goes to the real open, not to the tab of the session it was copied from; one a background session that is no copy opens still goes to its tab', () => {
+  it('a page or file a background copy or task opens goes to the real open, not to the tab of the session it came from; one another background session opens still goes to its tab', () => {
     const page = path.join(fixtures, 'page.html')
-    for (const target of [page, 'https://a.example/'])
-      expect(runOpenShim([target], fixtures, envOfAForkCopy())).toEqual({
-        regs: [],
-        realArgs: [target]
-      })
+    for (const { who, itsEnv } of COPY_OR_TASK)
+      for (const target of [page, 'https://a.example/'])
+        expect(runOpenShim([target], fixtures, itsEnv()), who).toEqual({
+          regs: [],
+          realArgs: [target]
+        })
     expect(runOpenShim([page], fixtures, envOfABackgroundJob({ state: 'running' }))).toEqual({
       regs: [expect.objectContaining({ tabId: 'tab-open', path: page })],
       realArgs: null

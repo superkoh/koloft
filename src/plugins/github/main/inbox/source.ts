@@ -6,9 +6,11 @@ import { parseRemoteKey } from '@shared/remoteKey'
 import type { GitAccountView } from '@shared/types'
 import { plugin } from '../../plugin'
 import { accountLabel } from '../../shared/accountLabel'
+import type { InboxRepository } from '../../shared/inboxRepositories'
 import type { GithubInboxSettings } from '../../shared/settings'
 import { githubFeed, type GithubFeedContext } from './feed'
 import { sameLogin } from './whatComesIn'
+import { workspaceRepositories, type WorkspaceRepositoriesDeps } from './workspaceRepositories'
 
 export interface GithubInboxDeps {
   settings(): GithubInboxSettings
@@ -20,10 +22,13 @@ export interface GithubInboxDeps {
   ): Promise<'not-signed-in' | 'no-repository' | undefined>
   pick(workspace: string, accountId: string): Promise<void>
   repoOf(workspace: string): Promise<string | null | undefined>
+  savedRepositories: Pick<WorkspaceRepositoriesDeps, 'load' | 'save'>
+  lookNow(): void
 }
 
 interface SourceDeps extends GithubInboxDeps {
   pinnedPaths(): string[]
+  repositoriesChanged(repositories: InboxRepository[]): void
   accounts: {
     ready(): Promise<void>
     picked(root: string): string | undefined
@@ -32,7 +37,13 @@ interface SourceDeps extends GithubInboxDeps {
   }
 }
 
-export function githubInboxSource(d: SourceDeps): LineSource<GithubFeedContext> {
+export interface GithubInbox {
+  source: LineSource<GithubFeedContext>
+  repositories(): Promise<InboxRepository[]>
+  workspacesRescanned(): Promise<void>
+}
+
+export function githubInbox(d: SourceDeps): GithubInbox {
   const everyAccount = (): GitAccountView[] =>
     d.accounts.all().filter((a) => isGhPlatform(a.platform))
   const onThisMac = (): GitAccountView[] => everyAccount().filter((a) => !a.machine)
@@ -43,21 +54,21 @@ export function githubInboxSource(d: SourceDeps): LineSource<GithubFeedContext> 
       : []
   const isOffline = (id: string): boolean => accountOf(id)?.checkError === 'offline'
 
-  const lastKnownRepo = new Map<string, string>()
-  const workspacesByRepo = async (): Promise<Map<string, string[]>> => {
-    const byRepo = new Map<string, string[]>()
-    await Promise.all(
-      d.pinnedPaths().map(async (workspace) => {
-        const repo = await d.repoOf(workspace)
-        if (repo) lastKnownRepo.set(workspace, repo.toLowerCase())
-        else if (repo === null) lastKnownRepo.delete(workspace)
-      })
-    )
-    for (const workspace of d.pinnedPaths()) {
-      const repo = lastKnownRepo.get(workspace)
-      if (repo) byRepo.set(repo, [...(byRepo.get(repo) ?? []), workspace])
-    }
-    return byRepo
+  const repositories = workspaceRepositories({
+    ...d.savedRepositories,
+    pinnedPaths: d.pinnedPaths,
+    repoOf: d.repoOf,
+    off: () => d.settings().repositoriesOff,
+    changed: d.repositoriesChanged
+  })
+  let lookedWith = repositories.inWorkspaces()
+  const workspacesRescanned = async (): Promise<void> => {
+    if (!turnedOn().length) return
+    await repositories.askNewOnes()
+    const now = repositories.inWorkspaces()
+    if (now === lookedWith) return
+    lookedWith = now
+    d.lookNow()
   }
 
   const accounts: LineAccounts<GithubFeedContext> = {
@@ -115,11 +126,18 @@ export function githubInboxSource(d: SourceDeps): LineSource<GithubFeedContext> 
   }
 
   return {
-    id: plugin.id,
-    name: plugin.name,
-    settingKeys: plugin.settings?.keys,
-    everyMin: () => d.settings().everyMin,
-    accounts,
-    feed: githubFeed({ settings: d.settings, workspacesByRepo })
+    source: {
+      id: plugin.id,
+      name: plugin.name,
+      settingKeys: plugin.settings?.keys,
+      everyMin: () => d.settings().everyMin,
+      accounts,
+      feed: githubFeed({ settings: d.settings, repositories })
+    },
+    repositories: async () => {
+      await repositories.askAll()
+      return repositories.shown()
+    },
+    workspacesRescanned
   }
 }

@@ -259,6 +259,8 @@ ksn="$KOLOFT_SESSION_NAME"
 kpf="$KOLOFT_PICTURE_FOLDER"
 unset KOLOFT_FIRST_PROMPT KOLOFT_SESSION_NAME KOLOFT_PICTURE_FOLDER KOLOFT_OWNER_TEXT
 
+# CC§5
+[ "$1" = "attach" ] && [ -z "$CLAUDECODE" ] && [ -n "$settings" ] && set -- --settings "$settings" "$@"
 if [ "$skip" = "1" ]; then
   exec "$real" "\${inj[@]}" "$@"
 fi

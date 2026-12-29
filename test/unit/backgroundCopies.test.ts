@@ -13,6 +13,7 @@ const home = await vi.hoisted(async () => {
 import { PLAN_READY, type InBackground } from '@shared/types'
 import type { SessionEvent } from '@shared/sessionEvent'
 import { BackgroundCopies } from '../../src/agents/claude/main/backgroundCopies'
+import { WITH_THE_INTERRUPT_HOOK } from '../../src/agents/claude/shared/interruptHookSettings'
 import { processStartUtc } from '../../src/agents/claude/main/claudeSessionRegistry'
 import { claudeHeartbeat } from '../../src/agents/claude/main/machineTmp'
 import { envOutsideATab } from './helpers/envOutsideATab'
@@ -24,6 +25,10 @@ const OTHER = 'dddddddd-4444-4444-8444-dddddddddddd'
 const JOB = '1a2b3c4d'
 const OTHER_JOB = '5e6f7a8b'
 const TAB = 'pty-copy'
+const ANOTHER_WINDOW = 'eeeeeeee-5555-4555-8555-eeeeeeeeeeee'
+const TASK = 'ffffffff-6666-4666-8666-ffffffffffff'
+const TAB_OF_THE_WINDOW = 'pty-window'
+const TAB_OF_THE_OTHER_WINDOW = 'pty-other-window'
 const MACHINE = 'devbox'
 const A_START_THE_PID_NEVER_HAD = 'Mon Sep 21 08:00:00 2026'
 
@@ -43,6 +48,27 @@ afterEach(() => {
 
 afterAll(() => fs.rmSync(home, { recursive: true, force: true }))
 
+// CC§5
+const itsFlags = (settings: string): object => ({
+  interactiveLineage: true,
+  respawnFlags: ['--permission-mode', 'default', '--settings', settings]
+})
+const TYPED_AT = '2026-09-21T08:00:00.123Z'
+const typedIn = (tabId: string, suffix = '.json', intent = 'run the tests'): object => ({
+  template: 'claude',
+  originCwd: '/repo',
+  createdAt: TYPED_AT,
+  intent,
+  ...itsFlags(`/hooks/${tabId}${suffix}`)
+})
+const MOVED = {
+  template: 'bg',
+  movedFromSessionId: WINDOW,
+  ...itsFlags(`/hooks/${TAB_OF_THE_WINDOW}.json`)
+}
+const FORKED = { template: 'bg', forkParentSessionId: WINDOW }
+const AN_UNUSED_SPARE_HAS_NO_JOB_FILE = null
+
 interface Job {
   pid: number
   procStart: string
@@ -50,23 +76,26 @@ interface Job {
   sessionId: string
   kind: string
   status?: string
-  parent?: string
+  from: object | null
+  spare?: boolean
+  name?: string
   needs?: string
   promptedAt?: number
   statusUpdatedAt?: number
 }
 
 function writeJob(job: Job): void {
-  const { parent, needs, ...entry } = job
+  const { from, needs, ...entry } = job
   fs.mkdirSync(claudeFile('sessions'), { recursive: true })
   fs.mkdirSync(claudeFile('jobs', job.jobId), { recursive: true })
-  fs.writeFileSync(
-    claudeFile('jobs', job.jobId, 'state.json'),
-    JSON.stringify({ state: 'running', forkParentSessionId: parent, needs }, null, 2)
-  )
+  if (from)
+    fs.writeFileSync(
+      claudeFile('jobs', job.jobId, 'state.json'),
+      JSON.stringify({ state: 'running', ...from, needs }, null, 2)
+    )
   fs.writeFileSync(
     claudeFile('sessions', `${job.pid}.json`),
-    JSON.stringify({ ...entry, cwd: '/repo', name: '⑂ try it' })
+    JSON.stringify({ cwd: '/repo', name: '⑂ try it', ...entry })
   )
 }
 
@@ -79,7 +108,7 @@ async function aCopy(more: Partial<Job> = {}): Promise<Job> {
     sessionId: COPY,
     kind: 'bg',
     status: 'busy',
-    parent: WINDOW,
+    from: FORKED,
     ...more
   }
   writeJob(job)
@@ -89,7 +118,12 @@ async function aCopy(more: Partial<Job> = {}): Promise<Job> {
 const stopped = (job: Job): void => fs.rmSync(claudeFile('sessions', `${job.pid}.json`))
 
 function koloft() {
-  const listed = new Set([WINDOW])
+  const listed = new Set([WINDOW, ANOTHER_WINDOW])
+  const sessionIn = new Map([
+    [TAB_OF_THE_WINDOW, WINDOW],
+    [TAB_OF_THE_OTHER_WINDOW, ANOTHER_WINDOW]
+  ])
+  const sessionInTab = vi.fn((tabId: string, _when: number) => sessionIn.get(tabId))
   const joinedJobs = new Set<string>()
   const tabs = new Map<string, string>()
   const told: [string, SessionEvent][] = []
@@ -102,18 +136,33 @@ function koloft() {
   const restsIn = vi.fn()
   const changed = vi.fn()
   const copies = new BackgroundCopies({
+    parentsFile: () => claudeFile('koloft-parents.json'),
+    sessionInTab,
     mayShow: (sessionId, parentId) => listed.has(sessionId) || listed.has(parentId),
     joined: (jobId) => joinedJobs.has(jobId),
     adopt: (ids) => ids.forEach((id) => adopted.add(id)),
     tabOf: (sessionId) => tabs.get(sessionId),
-    titleOf: () => '⑂ try it',
+    titleOf: (sessionId) => (sessionId === TASK ? undefined : '⑂ try it'),
     tell: (tabId, event) => told.push([tabId, event]),
     worksIn,
     restsIn,
     startedOver,
     changed
   })
-  return { copies, listed, joinedJobs, tabs, told, adopted, startedOver, worksIn, restsIn, changed }
+  return {
+    copies,
+    listed,
+    sessionIn,
+    sessionInTab,
+    joinedJobs,
+    tabs,
+    told,
+    adopted,
+    startedOver,
+    worksIn,
+    restsIn,
+    changed
+  }
 }
 
 const machineReports = (): string[] =>
@@ -134,10 +183,10 @@ const PLACES = {
 describe.each(Object.entries(PLACES))('the copies /fork made that still run, %s', (_, look) => {
   it('are each shown under the session they came from; a conversation moved to the background with ← or /background, a tab of its own, one whose process is gone or is another program by now, and a copy of a session Koloft does not list are not', async () => {
     await aCopy()
-    await aCopy({ jobId: 'b0', sessionId: 'moved-with-the-arrow', parent: undefined })
+    await aCopy({ jobId: 'b0', sessionId: 'moved-with-the-arrow', from: MOVED })
     await aCopy({ jobId: 'b1', sessionId: 'in-a-window', kind: 'interactive' })
     await aCopy({ jobId: 'b2', sessionId: 'pid-reused', procStart: A_START_THE_PID_NEVER_HAD })
-    await aCopy({ jobId: 'b3', sessionId: 'not-from-koloft', parent: OTHER })
+    await aCopy({ jobId: 'b3', sessionId: 'not-from-koloft', from: { forkParentSessionId: OTHER } })
     const dead = spawn('true')
     await new Promise((gone) => dead.on('exit', gone))
     await aCopy({ jobId: 'b4', sessionId: 'killed', pid: dead.pid, procStart: 'x' })
@@ -150,6 +199,146 @@ describe.each(Object.entries(PLACES))('the copies /fork made that still run, %s'
     for (const id of ['moved-with-the-arrow', 'in-a-window', 'pid-reused', 'killed'])
       expect(copies.rowOf(id)).toEqual({})
     expect(copies.rowOf('not-from-koloft')).toEqual({})
+  })
+
+  it('a task typed in the list ← opens is shown under the session the tab it was typed in held at that moment, with two tabs open in one folder, and under the copy or task a tab shows when it was typed there; the spare process it runs in is shown only once it has begun the task, never as a finished turn, and its first question is told with the words typed, a long prompt cut like a row’s title; a task started outside Koloft, or typed in a tab Koloft does not know, is never shown', async () => {
+    const spare = await aCopy({
+      sessionId: TASK,
+      status: 'idle',
+      from: AN_UNUSED_SPARE_HAS_NO_JOB_FILE,
+      spare: true,
+      name: JOB
+    })
+    const taskOf = (jobId: string, sessionId: string, from: object): Promise<Job> =>
+      aCopy({ jobId, sessionId, from })
+    await taskOf('c1', 'in-the-other-tab', typedIn(TAB_OF_THE_OTHER_WINDOW))
+    await taskOf('c2', 'claude --bg', { template: 'bg', respawnFlags: [] })
+    await taskOf('c3', 'in-a-plain-list', {
+      template: 'claude',
+      originCwd: '/repo',
+      interactiveLineage: true,
+      respawnFlags: ['--agent', 'claude']
+    })
+    await taskOf('c4', 'with-the-owners-own-settings', typedIn('settings'))
+    const { copies, sessionIn, sessionInTab, adopted, listed, told } = koloft()
+
+    await look(copies)
+    expect([...adopted]).toEqual(['in-the-other-tab'])
+    expect(sessionInTab).toHaveBeenCalledWith(TAB_OF_THE_OTHER_WINDOW, Date.parse(TYPED_AT))
+    expect(copies.rowOf(TASK)).toEqual({})
+    expect(copies.rowOf('in-the-other-tab').parentId).toBe(ANOTHER_WINDOW)
+
+    const itsFirst60Characters = 'Run the whole test suite and tell me which of the cases fail'
+    const took = typedIn(
+      TAB_OF_THE_WINDOW,
+      WITH_THE_INTERRUPT_HOOK,
+      `${itsFirst60Characters}, then fix them one by one`
+    )
+    writeJob({ ...spare, from: took })
+    await look(copies)
+    expect(copies.rowOf(TASK)).toEqual({})
+
+    writeJob({
+      ...spare,
+      spare: undefined,
+      status: 'waiting',
+      needs: 'approve Bash: ls',
+      from: took
+    })
+    await look(copies)
+    expect(copies.rowOf(TASK)).toEqual({
+      parentId: WINDOW,
+      inBackground: { status: 'approval', asks: 'Bash: ls' }
+    })
+    expect(told.filter(([sessionId]) => sessionId === TASK)).toEqual([
+      [
+        TASK,
+        {
+          type: 'unseen-turn',
+          key: TASK,
+          title: `${itsFirst60Characters}…`,
+          turn: 'approval',
+          asked: 'Bash: ls'
+        }
+      ]
+    ])
+
+    listed.add(TASK)
+    sessionIn.set(TAB, TASK)
+    await taskOf('c5', 'typed-where-the-task-is-shown', typedIn(TAB))
+    await look(copies)
+    expect(copies.rowOf('typed-where-the-task-is-shown').parentId).toBe(TASK)
+    expect([...adopted]).toEqual(['in-the-other-tab', TASK, 'typed-where-the-task-is-shown'])
+  })
+
+  it('a copy and a task go on under their session when its tab goes on under a new id or to another session, when the task gets a new session by /clear, and once Koloft was started again, though they no longer run and the tab is gone', async () => {
+    const copy = await aCopy()
+    const task = await aCopy({
+      jobId: OTHER_JOB,
+      sessionId: TASK,
+      from: typedIn(TAB_OF_THE_WINDOW)
+    })
+    const { copies, sessionIn } = koloft()
+    await look(copies)
+    const WINDOW_AFTER_CLEAR = 'window-after-clear'
+    copies.carriedOn(WINDOW, WINDOW_AFTER_CLEAR)
+    sessionIn.set(TAB_OF_THE_WINDOW, ANOTHER_WINDOW)
+    await look(copies)
+    expect(copies.rowOf(COPY).parentId).toBe(WINDOW_AFTER_CLEAR)
+    expect(copies.rowOf(TASK).parentId).toBe(WINDOW_AFTER_CLEAR)
+
+    const TASK_AFTER_CLEAR = 'task-after-clear'
+    writeJob({ ...task, sessionId: TASK_AFTER_CLEAR })
+    stopped(copy)
+    await look(copies)
+    expect(copies.rowOf(TASK_AFTER_CLEAR).parentId).toBe(WINDOW_AFTER_CLEAR)
+
+    const again = koloft()
+    again.sessionIn.clear()
+    const row = { parentId: WINDOW_AFTER_CLEAR, inBackground: undefined }
+    expect(again.copies.rowOf(COPY)).toEqual(row)
+    again.listed.add(TASK_AFTER_CLEAR)
+    await look(again.copies)
+    expect(again.copies.rowOf(TASK_AFTER_CLEAR)).toEqual({
+      ...row,
+      inBackground: { status: 'working' }
+    })
+    again.copies.carriedOn(COPY, COPY_AFTER_CLEAR)
+    expect(again.copies.rowOf(COPY_AFTER_CLEAR).parentId).toBe(WINDOW_AFTER_CLEAR)
+  })
+
+  it('a task typed where another task is shown moves up under the outer session when the one between is archived, also once Koloft was started again; when the outermost session is archived, the task that still runs keeps its state, and names no other session, at the next look and once Koloft was started again and no longer knows the tab', async () => {
+    const between = await aCopy({ sessionId: TASK, from: typedIn(TAB_OF_THE_WINDOW) })
+    const { copies, sessionIn, listed } = koloft()
+    await look(copies)
+    listed.add(TASK)
+    sessionIn.set(TAB, TASK)
+    await aCopy({ jobId: OTHER_JOB, sessionId: OTHER, from: typedIn(TAB) })
+    await look(copies)
+    expect(copies.rowOf(OTHER).parentId).toBe(TASK)
+
+    stopped(between)
+    copies.forget(TASK)
+    await look(copies)
+    expect(copies.rowOf(OTHER).parentId).toBe(WINDOW)
+
+    const startedAgain = (): ReturnType<typeof koloft> => {
+      const again = koloft()
+      again.sessionIn.clear()
+      again.listed.delete(WINDOW)
+      again.listed.add(OTHER)
+      return again
+    }
+    const again = startedAgain()
+    expect(again.copies.rowOf(OTHER).parentId).toBe(WINDOW)
+    again.copies.forget(WINDOW)
+    for (const { copies: now } of [again, startedAgain()]) {
+      await look(now)
+      expect(now.rowOf(OTHER)).toEqual({
+        parentId: WINDOW,
+        inBackground: { status: 'working' }
+      })
+    }
   })
 
   it.each<{ when: string; says: Partial<Job>; row: InBackground }>([
@@ -408,7 +597,7 @@ describe.each(Object.entries(PLACES))(
   'a conversation moved to the background with ← or /background, %s',
   (_, look) => {
     it('gives its state to the Koloft tab that joined it, and its row runs in the background only while that tab is open on it', async () => {
-      const moved = await aCopy({ parent: undefined, status: 'idle' })
+      const moved = await aCopy({ from: MOVED, status: 'idle' })
       const { copies, joinedJobs, tabs, told, worksIn } = koloft()
       await look(copies)
       expect(copies.rowOf(COPY)).toEqual({})

@@ -442,6 +442,33 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
   })
 
   // AGY§13
+  it('lists a subagent as working while the reply that started it waits on a question, so the tab is kept awake, until that subagent ends with the question still open', async () => {
+    const id = await boundTab()
+    const Subagents = [{ TypeName: 'self', Role: 'Checker' }]
+    hook(id, 'PreInvocation', { invocationNum: 0 })
+    hook(id, 'PreToolUse', {
+      stepIdx: 1,
+      toolCall: { name: 'invoke_subagent', args: { Subagents } }
+    })
+    hook(id, 'PostToolUse', {
+      stepIdx: 1,
+      error: '',
+      toolCall: { name: 'invoke_subagent', args: {} }
+    })
+    hook(id, 'SessionStart', { conversationId: CHILD })
+    hook(id, 'PreToolUse', {
+      stepIdx: 2,
+      toolCall: { name: 'ask_question', args: { questions: [{ question: 'Which colour?' }] } }
+    })
+    await hooksTaken(id)
+    expect(sessions.list()[0].background).toEqual([
+      expect.objectContaining({ id: CHILD, kind: 'agent', state: 'working' })
+    ])
+    hook(id, 'Stop', { conversationId: CHILD, fullyIdle: true })
+    await vi.waitFor(() => expect(sessions.list()[0].background).toBeUndefined())
+  })
+
+  // AGY§13
   it('lists a command left running in the background by the reply that also asks a question, so the tab is kept awake, until that command ends with the question still open, and not one a hook refused in that reply, which no hook tells of and agy’s own list leaves out', async () => {
     fake.apiAnswers = true
     const id = await boundTab()

@@ -79,6 +79,7 @@ exec ${JSON.stringify(process.execPath)} -e '${NODE_ENDS_WITH_THIS_TEST} require
     stops.unshift(() => killed(-child.pid!))
     let said = ''
     for (const stream of [child.stdout, child.stderr]) stream.on('data', (d) => (said += String(d)))
+    child.stdin.on('error', () => {})
     child.stdin.end(input)
     return {
       pid: child.pid!,

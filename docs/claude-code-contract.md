@@ -2711,6 +2711,44 @@ the removal if Koloft quits first.
     bytes into the transcript, in five of them too late for the 256 KB head scan; a 70 KB
     `api-request-shape` and a 99 KB attachment came before it. It is written again near the
     end.
+- **A task typed in the list ← opens is a background session of its own, and its job file names
+  the settings file of the window it was typed in.** 2026-12-28, CC 2.1.358 linux-arm64 in the e2e
+  SSH lab image (Docker, `--network none`), a stand-in Messages API, an `apiKeyHelper` key; two or
+  three windows in one folder, each with a `--settings` file of its own.
+  - 18 of 18 tasks typed in a window with a `--settings` file had that file after `--settings`
+    in the `respawnFlags` of `jobs/<jobId>/state.json`: also in a burst that went from window to
+    window, after another window had closed, after Esc and `/clear`, and in a list opened before
+    the first turn. Their hooks were that file's. Their environment was not the window's: every
+    background process had the `KOLOFT_TAB_ID` of the window that started the service. No field
+    holds the id of the conversation. The window's own registry entry names the job its
+    conversation moved to, in `parkedJobId`.
+  - In `state.json`, `originCwd` and `template: "claude"` were on every task, also one that names
+    an agent with `@`, and on nothing else. `template` was `"bg"`, with no `originCwd`, on a
+    conversation moved with ← or `/background`, on a `/fork` copy and on `claude --bg <prompt>`.
+    A moved conversation had neither after it entered a worktree. All but the last hold
+    `interactiveLineage: true`. `movedFromSessionId` was not there when the list was opened
+    before any turn, nor after the first prompt or a `/clear` in the moved conversation, so its
+    absence proves nothing. 2.1.293 writes the same `originCwd`, `template`, `interactiveLineage`
+    and `respawnFlags`, and no `movedFromSessionId` (1 run).
+  - `claude --bg` in a plain terminal had empty `respawnFlags`; a task typed in a plain
+    `claude agents` had only `--agent claude`. A window that ran `claude attach <jobId>` opens the
+    list with ← too; its tasks had no `--settings`, but with `claude --settings <file> attach
+    <jobId>` they had that file (1 run each).
+  - A task takes over the waiting spare. Its `state.json`, with `originCwd`, is there 9 to 28 ms
+    before the registry entry loses `spare: true` and goes from `idle` to `busy` (5 of 5 tasks,
+    read every 4 ms). The entry's `name` is the `jobId` until the first answer, also while the task
+    asks for a yes; `intent` in `state.json` holds the words typed from the start.
+    `createdAt` there is the moment Enter was pressed, not when the spare began: 2 to 8 ms after
+    it, 3 of 3 tasks each on 2.1.358 and 2.1.293.
+  - The file is there when the task's first hook (UserPromptSubmit) runs. The task's states read
+    as those of a copy: `status` `busy`, then `idle`; `waiting` with `needs` `approve Bash:
+    <command>` or `answer: <question>`. Its `name` is 8 characters of its id until its first
+    answer. After `claude stop <jobId>` the registry entry is gone and `state.json` stays, with
+    `state: "stopped"`.
+  - `claude attach <jobId>` joined a task that waited for a yes, and the key typed there answered
+    it. `/clear` there kept the job. `claude stop <jobId>` exited 0 and ended both.
+  - In a git repository Claude Code tells a task to call EnterWorktree before it changes a file.
+    The registry `cwd` is then the worktree; `cwd` and `originCwd` in `state.json` stay.
 
 Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the
 background-move and background-job bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
@@ -3618,6 +3656,32 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
   `.meta.json` (`taskKind: 'in_process_teammate'`). ⚠️ A teammate's task id in the
   payload (`t…`) is NOT its agent id; a background Agent's task id (`a…`) IS the
   `agent-<id>.jsonl` name. `~/.claude/teams/<team>/config.json` has no status field.
+- **What works in the background goes on while a question of the same turn is open, and only
+  the transcripts tell.** Measured 2026-12-28 on CC 2.1.358, darwin-arm64: the TUI in a
+  Python pty, scratch `HOME` and `CLAUDE_CONFIG_DIR`, bypass mode, a fake Messages API, hooks
+  on 14 events saving their input, nobody answering the question for 22–70 s; 1 run per case.
+  The background call and `AskUserQuestion` came in one reply, or the question in the next.
+  - An Agent (`run_in_background: true`) took all its steps, each a model request and a Bash
+    call, under the open question. The main transcript got its ack at once, then nothing about
+    it until its end: a `queue-operation` `enqueue` with the `<task-notification>`, the
+    question still open. No `Stop` came, so no `background_tasks` list but the one in the
+    helper's own `SubagentStop`. Between two Bash calls `claude` had no child process for it.
+  - A Workflow's agent and a teammate (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`) went on the
+    same way. The Workflow's ack holds `taskId` (`w…`) and `runId`, no `agentId`. The teammate
+    got no notification at its end, only `SubagentStop` and `TeammateIdle`.
+  - A Monitor's script stayed a tool shell of `claude` to its end; each event and the end were
+    `enqueue` lines.
+  - **The last line of a helper's own transcript says whether it goes on.** While it works: a
+    `user` line (its prompt, a tool result), or an `assistant` line with `stop_reason:
+    "tool_use"`, the text before a call included. Finished, all three kinds: `assistant`,
+    `stop_reason: "end_turn"`, about 70 ms before the notification's own time. Ended by an API
+    error (400): `assistant`, `stop_reason: "stop_sequence"`, `isApiErrorMessage: true`, and a
+    `failed` notification. Stopped with `TaskStop` before the question: a `user` line
+    `[Request interrupted by user]`, and a `killed` one. A helper whose model never answered
+    (52 s watched) wrote nothing after its last tool result, and no hook came.
+  - Not run: a cloud agent, a Monitor on a web socket, an MCP task, the Linux build.
+  Koloft dependents: `theHelperGoesOnAfter` and `aHelperWorks` in
+  `src/agents/claude/main/sessionTracker.ts`, which keep such a session from going to sleep.
 - **A Monitor's script is reported as `type: 'shell'` up to 2.1.328 and as
   `type: 'monitor'` since 2.1.329** (it is a `local_bash` with `kind: 'monitor'`;
   up to 2.1.328 the label map flattened that). Up to 2.1.328 its transcript ack —

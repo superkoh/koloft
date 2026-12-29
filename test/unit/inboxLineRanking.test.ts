@@ -451,6 +451,23 @@ describe('the High notice', () => {
     expect(mac.rang).toEqual([])
   })
 
+  it('does not come for a thing its service calls old when it first comes in, also when the AI could only rank it later; it does for news that makes it High', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount()
+    for (const id of ['ranked-at-once', 'ranked-later', 'wish']) mail.arrives(id, { old: true })
+    mac.ai.says('ranked-at-once', { level: 'high' })
+    mac.ai.says('ranked-later', NOT_RANKED)
+    await nextLook()
+    mac.ai.says('ranked-later', { level: 'high' })
+    await pass(HOUR)
+    expect(koloft.waiting().map((c) => c.level)).toEqual(['high', 'high', 'normal'])
+    expect(mac.rang).toEqual([])
+
+    mac.ai.says('wish', { level: 'high' })
+    mail.somebodyElseMoves('wish', { text: 'Nobody can pay', old: undefined })
+    await nextLook()
+    expect(mac.rang).toEqual(['Title of wish'])
+  })
+
   it('comes when a thing of the first look becomes High afterwards', async () => {
     const { mac, mail } = await koloftWithOneAccount({
       before: (_, mail) => mail.arrives('outage')
