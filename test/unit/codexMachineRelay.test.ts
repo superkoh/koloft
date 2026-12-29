@@ -434,11 +434,18 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
   }
 
   // CODEX§34
-  const pingsComeWithoutTheirWait = (): void => {
+  const pingsComeWithoutTheirWait = (lines: ChildProcessWithoutNullStreams[]): void => {
     const everyWhile = setInterval
     const stopIt = clearInterval
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-    const running = everyWhile(() => vi.advanceTimersByTime(NOTICED_BY_ITSELF_WITHIN_MS), 200)
+    const aLineIsEnding = (): boolean =>
+      lines.some(
+        ({ stdout, exitCode, signalCode }) =>
+          stdout.readableEnded && exitCode === null && signalCode === null
+      )
+    const running = everyWhile(() => {
+      if (!aLineIsEnding()) vi.advanceTimersByTime(NOTICED_BY_ITSELF_WITHIN_MS)
+    }, 200)
     stops.push(() => {
       stopIt(running)
       vi.useRealTimers()
@@ -462,14 +469,14 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     newThreadsRunWith?: MachineUpstreamOptions['newThreadsRunWith']
     beforeAThreadOpens?: MachineUpstreamOptions['beforeAThreadOpens']
   } = {}): Promise<ARelay> {
-    pingsComeWithoutTheirWait()
+    const lines: ChildProcessWithoutNullStreams[] = []
+    pingsComeWithoutTheirWait(lines)
     const sock = path.join(tempFolderGoneAfterTheTest('kcm-again-'), 's.sock')
     const opensALine = line ?? aFakeCodexProxyTo(tempFolderGoneAfterTheTest('kcm-home-'))
     const first = await listenAt(sock, { answersAResume })
     const errors: Error[] = []
     const replaced: TurnOfAReplacedServer[] = []
     const toTui: Frame[] = []
-    const lines: ChildProcessWithoutNullStreams[] = []
     let startedAgain = 0
     const upstream = new MachineCodexUpstream(
       {
@@ -601,6 +608,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     !!server?.got.some((f) => f.id === TYPED_AFTER_THE_NEW_LINE.id)
 
   const TWO_RECONNECTS_AND_THEIR_STARTS_MS = 15_000
+  const SEVEN_LINES_IN_A_ROW_START_WITHIN_MS = 20_000
   const A_SECOND_LINE_WOULD_HAVE_OPENED_MS = 1500
   const THE_SOCKET_CLOSE_REACHES_THE_MAC_MS = 400
   const THE_LINE_ENDS_AFTER_MS = 1500
@@ -971,7 +979,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       return 'still-runs'
     }, true)
     await vi.waitFor(() => expect(tab.errors).toHaveLength(1), {
-      timeout: TWO_RECONNECTS_AND_THEIR_STARTS_MS
+      timeout: SEVEN_LINES_IN_A_ROW_START_WITHIN_MS
     })
     expect(tab.errors[0].message).toMatch(/^Codex on the machine is no longer running/)
     const lines = tab.lines().length
