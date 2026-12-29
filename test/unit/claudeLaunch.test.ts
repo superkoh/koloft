@@ -535,6 +535,7 @@ describe.each([
     const COPY = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb'
     const WINDOW = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa'
     const JOB = '1a2b3c4d'
+    const TAB_OF_THE_LAST_RUN = 'pty-gone'
     const COULD_NOT_LIST = { code: 255, stdout: Buffer.from(''), stderr: '' }
     const LISTS_OR_STOPS_A_CLAUDE = /\.claude\/sessions|claude stop/
     const ASKS_IF_HALF_MADE = /is_no_worktree "\$1"/
@@ -598,12 +599,16 @@ describe.each([
       connected = true,
       lists = true,
       row = {},
-      realTracker
+      alive,
+      realTracker,
+      events
     }: {
       connected?: boolean
       lists?: boolean
       row?: object
+      alive?: MachineSetup['alive']
       realTracker?: ClaudeSetup['realTracker']
+      events?: ClaudeSetup['events']
     } = {}) {
       const overSsh = recordingSsh((ran) => (ASKS_IF_HALF_MADE.test(ran) ? { code: 1 } : {}))
       const asTheMachine = shellOnThisMacAsTheMachine(
@@ -619,9 +624,13 @@ describe.each([
       const workspace = machine ? ON_THE_MACHINE : world.repo
       const backend = claudeBackendIn(
         world,
-        Object.assign(pty as object, { shimDir: program, get: () => ({ alive: true }) }),
+        Object.assign(pty as object, {
+          shimDir: program,
+          get: (id: string) => (id === TAB_OF_THE_LAST_RUN ? undefined : { alive: true })
+        }),
         {
           machine: {
+            alive,
             run: (cmd, opts) => {
               const script = Buffer.from(cmd.slice(cmd.lastIndexOf(' ') + 1), 'base64').toString()
               if (!LISTS_OR_STOPS_A_CLAUDE.test(script)) return overSsh.run(cmd, opts)
@@ -637,6 +646,8 @@ describe.each([
             infoOf: () => (shown ? ({ sessionId: shown } as ClaudeSessionInfo) : undefined)
           },
           realTracker,
+          events,
+          remoteTargets: () => [{ host: MACHINE, paths: [] }],
           machines: { connected: () => connected },
           store: {
             workspaceOf: () => workspace,
@@ -710,6 +721,51 @@ describe.each([
       await look()
       expect(backend.copies.running(COPY)).toBeUndefined()
     })
+
+    it.runIf(machine)(
+      'that was moved with ← or /background and whose window is still open there has each turn reported once in the tab that joined it after Koloft restarted, though the log of the tab it was moved from names that turn too',
+      async () => {
+        wasMovedToTheBackgroundInstead()
+        const realTracker = trackerWiredAsTheAppWiresIt()
+        onTestFinished(() => {
+          realTracker.untrack(TAB)
+          markAttached(TAB, false)
+        })
+        const turns: [string, string][] = []
+        const { backend, opened, look } = koloft({
+          alive: () => new Set([COPY]),
+          realTracker,
+          events: (tab, { type }) => {
+            if (type === 'prompt' || type === 'stop') turns.push([tab, type])
+          }
+        })
+        const ANOTHER_TAB = 'pty-t2'
+        const logs = mirrorHookDir(world.userData, MACHINE)
+        fs.mkdirSync(logs, { recursive: true })
+        const logged = (tabId: string, event: string): void =>
+          fs.appendFileSync(
+            path.join(logs, `${tabId}.status.jsonl`),
+            `${JSON.stringify({ tabId, event, sessionId: COPY, tmux: '' })}\n`
+          )
+        const turnsOf = (tab: string): string[] =>
+          turns.filter(([id]) => id === tab).map(([, type]) => type)
+        await look()
+        expect(await opened()).toMatch(ATTACHES)
+        await look()
+        backend.watchRemoteHookMirrors()
+        for (const [status, event] of [
+          ['busy', 'prompt'],
+          ['idle', 'stop']
+        ]) {
+          itsEntryNowSays({ status })
+          await look()
+          logged(TAB_OF_THE_LAST_RUN, event)
+          logged(ANOTHER_TAB, event)
+          await vi.waitFor(() => expect(turnsOf(ANOTHER_TAB)).toContain(event), { timeout: 5000 })
+        }
+        expect(turnsOf(TAB)).toEqual(['prompt', 'stop'])
+      }
+    )
 
     it.each([
       { job: 'a copy made with /fork', moved: false },

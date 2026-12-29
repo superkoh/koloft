@@ -154,16 +154,18 @@ async function readJsonlHeadMeta(
   }
 }
 
-async function readJsonlTailLines(file: string, untilItHolds: RegExp[]): Promise<string[]> {
+async function readJsonlTailLines(
+  file: string,
+  untilItHolds: RegExp[]
+): Promise<string[] | undefined> {
   try {
-    const read = await readFromTheEnd(file, (lines, wholeFile) =>
+    return await readFromTheEnd(file, (lines, wholeFile) =>
       wholeFile || untilItHolds.every((record) => lines.some((l) => record.test(l)))
         ? lines
         : undefined
     )
-    return read ?? []
   } catch {
-    return []
+    return undefined
   }
 }
 
@@ -172,7 +174,7 @@ export class ClaudeSessionStore implements SessionRowsSource {
   private wsBySession = new Map<string, string>()
   private bucketDirById = new Map<string, string>()
   private transcriptFileById = new Map<string, string>()
-  private startedByAnotherSession = new Map<string, boolean | undefined>()
+  private listedOnlyIfKeptOrRunning = new Map<string, boolean>()
   private state: RescanState = { bucketDirs: [], workspaceSlugs: [] }
   private launches = new Map<string, PendingLaunch>()
   private leavingTheirWorktree = new Map<string, { tabId: string; tabEnded: boolean }>()
@@ -224,7 +226,8 @@ export class ClaudeSessionStore implements SessionRowsSource {
     if (key) for (const id of this.deps.remoteRunning?.(key.host) ?? []) running.add(id)
     return (this.allRowsCache.get(wsPath) ?? [])
       .filter(
-        (r) => !this.isMember(r.id) && !running.has(r.id) && !this.startedByAnotherSession.get(r.id)
+        (r) =>
+          !this.isMember(r.id) && !running.has(r.id) && !this.listedOnlyIfKeptOrRunning.get(r.id)
       )
       .sort((a, b) => b.mtime - a.mtime)
   }
@@ -232,7 +235,9 @@ export class ClaudeSessionStore implements SessionRowsSource {
   searchableRows(): SearchCandidate[] {
     return [...this.allRowsCache].flatMap(([workspacePath, rows]) =>
       rows
-        .filter((r) => !this.startedByAnotherSession.get(r.id) || r.running || this.isMember(r.id))
+        .filter(
+          (r) => !this.listedOnlyIfKeptOrRunning.get(r.id) || r.running || this.isMember(r.id)
+        )
         .map((row) => ({ row, workspacePath, file: this.transcriptFileById.get(row.id) }))
     )
   }
@@ -448,7 +453,7 @@ export class ClaudeSessionStore implements SessionRowsSource {
     const bucketDirs: string[] = []
     const workspaceSlugs: string[] = []
     const wantedBucketDirs = new Set<string>()
-    const startedByAnotherSession = new Map<string, boolean | undefined>()
+    const listedOnlyIfKeptOrRunning = new Map<string, boolean>()
     const listed = new Set<string>()
     const owned = new Set(this.deps.kept.list())
 
@@ -472,10 +477,16 @@ export class ClaudeSessionStore implements SessionRowsSource {
       const { bindings, running: wsRunningIds, hidden: hiddenByKoloft } = now()
       const hidden = (id: string): boolean =>
         this.leavingTheirWorktree.has(id) ||
-        (startedByAnotherSession.get(id) && !owned.has(id) && !wsRunningIds.has(id)) ||
+        (listedOnlyIfKeptOrRunning.get(id) && !owned.has(id) && !wsRunningIds.has(id)) ||
         hiddenByKoloft(id)
       const sessionIdByTab = new Map([...bindings].map(([sid, tab]) => [tab, sid]))
       for (const l of launches) l.sessionId = sessionIdByTab.get(l.tabId)
+      // CC§2 CC§5
+      const holdingAConversation = new Set(
+        [...disk.meta].flatMap(([at, meta]) =>
+          meta.holdsNoConversation ? [] : [path.basename(at)]
+        )
+      )
       const allRows = aggregateSessions(buckets, {
         listJsonl: (slug) => {
           const files = disk.files.get(slug) ?? []
@@ -488,7 +499,12 @@ export class ClaudeSessionStore implements SessionRowsSource {
                 bucketDirById.set(f.id, dir)
                 transcriptFileById.set(f.id, path.join(root, slug, f.id + '.jsonl'))
                 const meta = disk.meta.get(path.join(slug, f.id))
-                startedByAnotherSession.set(f.id, meta?.startedByAnotherSession)
+                listedOnlyIfKeptOrRunning.set(
+                  f.id,
+                  !!meta?.startedByAnotherSession ||
+                    !holdingAConversation.has(f.id) ||
+                    (!!meta?.continuedIn && holdingAConversation.has(meta.continuedIn))
+                )
               }
             }
           }
@@ -547,7 +563,7 @@ export class ClaudeSessionStore implements SessionRowsSource {
 
       this.bucketDirById = bucketDirById
       this.transcriptFileById = transcriptFileById
-      this.startedByAnotherSession = startedByAnotherSession
+      this.listedOnlyIfKeptOrRunning = listedOnlyIfKeptOrRunning
     }
 
     const shown = (): void => {
@@ -816,7 +832,9 @@ export class ClaudeSessionStore implements SessionRowsSource {
     const head = this.headScans.get(file)
     const prev = head?.tail
     if (prev && st && sameStamp(prev, st)) return prev.tail
-    const tail = extractJsonlTail(await readJsonlTailLines(file, untilItHolds))
+    const lines = await readJsonlTailLines(file, untilItHolds)
+    if (!lines) return {}
+    const tail = extractJsonlTail(lines)
     if (head && st) {
       head.tail = { ...st, tail }
       this.headScansChanged = true
@@ -850,7 +868,9 @@ export class ClaudeSessionStore implements SessionRowsSource {
     const wanted: RegExp[] = []
     if (worktreeState) wanted.push(WORKTREE_RECORD)
     if (startedByAnotherSession) wanted.push(CONVERSATION_RECORD)
-    const tail = wanted.length ? await this.scanTail(file, wanted) : undefined
+    const onlyItsStartWasRead = this.headScans.get(file)?.final
+    const tail =
+      wanted.length || onlyItsStartWasRead ? await this.scanTail(file, wanted) : undefined
     // CC§2
     if (tail && !tail.lastWrittenUnderAnotherSession) partial.startedByAnotherSession = undefined
     // CC§4
@@ -868,14 +888,18 @@ export class ClaudeSessionStore implements SessionRowsSource {
     }
     if (sidecar) partial.customTitle = sidecar
     // CC§9
-    else if (partial.customTitle && this.headScans.get(file)?.final) {
-      const renamed = (await this.scanTail(file, [])).customTitle
-      if (renamed) partial.customTitle = renamed
+    else if (tail) {
+      partial.customTitle = tail.customTitle ?? partial.customTitle
+      partial.aiTitle ??= tail.aiTitle
     }
+    // CC§5
+    if (tail) partial.continuedIn = tail.continuedIn
     let timestamp = partial.timestamp
     if (!timestamp) {
       timestamp = new Date(this.statByFile.get(file)?.mtimeMs ?? 0).toISOString()
     }
-    return { ...partial, cwd: partial.cwd ?? bucketDir, timestamp }
+    // CC§5
+    const holdsNoConversation = onlyItsStartWasRead === false && !partial.cwd && !partial.timestamp
+    return { ...partial, cwd: partial.cwd ?? bucketDir, timestamp, holdsNoConversation }
   }
 }
