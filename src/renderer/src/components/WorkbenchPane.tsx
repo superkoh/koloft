@@ -584,6 +584,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       )
       if (!going.size) return
       for (const id of going) {
+        if (els.current.get(id) === document.activeElement) rootRef.current?.focus()
         droppedForMemory.current.add(id)
         patchRuntime(id, { loading: false, canBack: false, canForward: false })
       }

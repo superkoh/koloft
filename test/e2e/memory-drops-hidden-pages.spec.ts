@@ -5,7 +5,15 @@ import { test, expect, launchApp, osOutlets, quitAndClose } from './helpers/app'
 import { koloftReadMemoryPressure, memoryPressure, seedSettings, type E2EEnv } from './helpers/env'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
-import { centerTerm, runIn, startSessionIn, switchToRow, waitBooted, wsRows } from './helpers/p1'
+import {
+  centerTerm,
+  clickAppMenuItem,
+  runIn,
+  startSessionIn,
+  switchToRow,
+  waitBooted,
+  wsRows
+} from './helpers/p1'
 import {
   BROWSER,
   cdpEndpointOf,
@@ -85,6 +93,11 @@ async function tellTheWindowIsRestored(app: ElectronApplication): Promise<void> 
     win.emit('restore')
     win.emit('show')
   })
+}
+
+async function clickIntoThePageInFront(page: Page): Promise<void> {
+  await page.locator(`${BROWSER.surface} webview`).click()
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('WEBVIEW')
 }
 
 async function memoryIsNoLongerCritical(env: E2EEnv): Promise<void> {
@@ -265,7 +278,7 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
     }
   })
 
-  test('the page in front goes too while the window is minimized or closed to the Dock, and loads again by itself, with no click, when the owner brings the window back, though memory is no longer critical by then', async ({
+  test('the page in front goes too while the window is minimized or closed to the Dock, and loads again by itself, with no click, when the owner brings the window back, though memory is no longer critical by then, and if the caret was in the page, ⌘W still closes that page’s tab and not the session', async ({
     app,
     page,
     env
@@ -273,9 +286,11 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
     test.setTimeout(300_000)
     await waitBooted(page)
     await startSessionIn(page, 'ws-a')
+    const session = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
     await openAndShow(page, 'in-front')
     await expect.poll(() => pagesAlive(app)).toEqual(['in-front'])
 
+    await clickIntoThePageInFront(page)
     await tellTheWindowIsMinimized(app)
     memoryPressure(env, 4)
     await expect
@@ -286,7 +301,11 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
     await tellTheWindowIsRestored(app)
     await expect.poll(() => server.count('/in-front'), { timeout: 30_000 }).toBe(2)
     await expect((await guestByUrl(app, '/in-front')).locator('p')).toHaveText('in-front')
+    expect(
+      await page.evaluate((panel) => !!document.activeElement?.closest(panel), BROWSER.surface)
+    ).toBe(true)
 
+    await clickIntoThePageInFront(page)
     await closeTheWindow(app)
     memoryPressure(env, 4)
     await expect
@@ -297,6 +316,11 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
     await bringTheWindowBackFromTheDock(app)
     await expect.poll(() => server.count('/in-front'), { timeout: 30_000 }).toBe(3)
     await expect((await guestByUrl(app, '/in-front')).locator('p')).toHaveText('in-front')
+
+    await clickAppMenuItem(app, page, 'close-tab')
+    await expect(loadedTab(page, 'in-front')).toHaveCount(0)
+    await expect(page.locator('.modal')).toHaveCount(0)
+    await expect(wsRows(page, 'ws-a').first()).toHaveAttribute('data-tab-id', session)
   })
 
   test('while the window is closed, a page that plays sound stays, also through a silent stretch of the music, and so do a page an agent drives and the page in front that waits for the owner’s password, while a page nobody uses goes in the same moment', async ({
