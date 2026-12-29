@@ -1672,50 +1672,64 @@ describe('CronRunner — a due in a workspace on a machine that does not answer'
   const REMOTE: Partial<CronJob> = { workspacePath: 'ssh://devbox/home/me/app' }
   const UNREACHABLE = 'devbox cannot be reached: ssh: connect to host devbox port 22: timed out'
 
+  const QUESTIONS = ['dirExists', 'gitDirExists'] as const
+
   function onAMachine(
-    job: Partial<CronJob> = {}
+    job: Partial<CronJob> = {},
+    leavesUnanswered: (typeof QUESTIONS)[number] = 'dirExists'
   ): ReturnType<typeof makeHarness> & { machine: { answers: boolean } } {
     const machine = { answers: false }
-    const h = makeHarness([makeJob({ ...REMOTE, ...job })], {
-      dirExists: async () => {
-        if (!machine.answers) throw new Error('ssh: connect to host devbox port 22: timed out')
-        return h.flags.dir
-      }
-    })
+    const h = makeHarness([makeJob({ ...REMOTE, ...job })])
+    const itsAnswer = h.deps[leavesUnanswered]
+    h.deps[leavesUnanswered] = async (dir) => {
+      if (!machine.answers) throw new Error('ssh: connect to host devbox port 22: timed out')
+      return itsAnswer(dir)
+    }
     h.runner.start()
     return { ...h, machine }
   }
 
-  it('waits without a word, and starts at its own time once the machine answers', async () => {
-    const h = onAMachine()
-    await h.fireTimers(at(10, 3))
-    expect(h.launch).not.toHaveBeenCalled()
-    expect(h.jobs[0].history).toEqual([])
-    expect(h.toasts).toEqual([])
+  it.each(QUESTIONS)(
+    'waits without a word while %s gets no answer, and starts at its own time, in its own worktree, once the machine answers, for every agent',
+    async (question) => {
+      for (const backend of SESSION_BACKENDS) {
+        const h = onAMachine({ backend }, question)
+        await h.fireTimers(at(10, 3))
+        expect(h.launch, backend).not.toHaveBeenCalled()
+        expect(h.jobs[0].history, backend).toEqual([])
+        expect(h.toasts, backend).toEqual([])
 
-    h.machine.answers = true
-    await h.fireTimers(at(10, 3, 20))
-    expect(h.runner.state().live).toMatchObject([{ dueAt: T0 }])
-    expect(h.jobs[0].history).toEqual([])
-  })
-
-  it('gives up after three minutes, once, and its line and its Inbox card say the machine cannot be reached; a one-time job and one that runs a while after each run do the same', async () => {
-    for (const schedule of [
-      { kind: 'daily', at: '10:00' },
-      { kind: 'once', date: '2026-09-02', at: '10:00' },
-      { kind: 'after', n: 1, unit: 'hours' }
-    ] as CronJob['schedule'][]) {
-      const h = onAMachine({ schedule })
-      await h.fireTimers(at(10, 10))
-      expect(h.launch, schedule.kind).not.toHaveBeenCalled()
-      expect(h.jobs[0].history, schedule.kind).toEqual([
-        { dueAt: expect.any(Number), state: 'failed', note: UNREACHABLE }
-      ])
-      expect(h.inbox.all(), schedule.kind).toMatchObject([
-        { state: 'needs-you', blocks: [{ type: 'text', text: UNREACHABLE }] }
-      ])
+        h.machine.answers = true
+        await h.fireTimers(at(10, 3, 20))
+        expect(h.launches, backend).toMatchObject([
+          { backend, worktree: 'nightly-report-260902-1000' }
+        ])
+        expect(h.runner.state().live, backend).toMatchObject([{ dueAt: T0 }])
+        expect(h.jobs[0].history, backend).toEqual([])
+      }
     }
-  })
+  )
+
+  it.each(QUESTIONS)(
+    'gives up after three minutes without an answer to %s, once, and its line and its Inbox card say the machine cannot be reached; a one-time job and one that runs a while after each run do the same',
+    async (question) => {
+      for (const schedule of [
+        { kind: 'daily', at: '10:00' },
+        { kind: 'once', date: '2026-09-02', at: '10:00' },
+        { kind: 'after', n: 1, unit: 'hours' }
+      ] as CronJob['schedule'][]) {
+        const h = onAMachine({ schedule }, question)
+        await h.fireTimers(at(10, 10))
+        expect(h.launch, schedule.kind).not.toHaveBeenCalled()
+        expect(h.jobs[0].history, schedule.kind).toEqual([
+          { dueAt: expect.any(Number), state: 'failed', note: UNREACHABLE }
+        ])
+        expect(h.inbox.all(), schedule.kind).toMatchObject([
+          { state: 'needs-you', blocks: [{ type: 'text', text: UNREACHABLE }] }
+        ])
+      }
+    }
+  )
 
   it('a sleep in the middle of the wait starts the wait over', async () => {
     const h = onAMachine()
@@ -1795,18 +1809,21 @@ describe('CronRunner — a due in a workspace on a machine that does not answer'
     ])
   })
 
-  it('Run now does not wait: it says at once that the machine cannot be reached', async () => {
-    const h = onAMachine({ schedule: { kind: 'daily', at: '21:00' } })
-    expect(await h.runner.runNow('j1')).toEqual({
-      ok: false,
-      reason: 'unreachable',
-      why: UNREACHABLE
-    })
-    expect(h.jobs[0].history).toEqual([
-      { dueAt: T0, state: 'failed', note: UNREACHABLE, manual: true }
-    ])
-    expect(h.toasts).toEqual([`⏰ Nightly report could not start: ${UNREACHABLE}`])
-  })
+  it.each(QUESTIONS)(
+    'Run now does not wait for an answer to %s: it says at once that the machine cannot be reached',
+    async (question) => {
+      const h = onAMachine({ schedule: { kind: 'daily', at: '21:00' } }, question)
+      expect(await h.runner.runNow('j1')).toEqual({
+        ok: false,
+        reason: 'unreachable',
+        why: UNREACHABLE
+      })
+      expect(h.jobs[0].history).toEqual([
+        { dueAt: T0, state: 'failed', note: UNREACHABLE, manual: true }
+      ])
+      expect(h.toasts).toEqual([`⏰ Nightly report could not start: ${UNREACHABLE}`])
+    }
+  )
 })
 
 describe('CronRunner — a live run growing up', () => {
@@ -4110,6 +4127,29 @@ describe('CronRunner — the state it hands the dialog', () => {
     expect(h.runner.state().folders).toEqual({ j1: 3 })
     await hostAnswers()
     expect(h.states.at(-1)?.folders).toEqual({ j1: 4 })
+  })
+
+  it('a machine that does not answer keeps the last run-folder count of its job, and the other jobs are counted again', async () => {
+    const machine = { answers: true }
+    const remote = makeJob({ id: 'remote', workspacePath: 'ssh://devbox/home/me/app' })
+    const h = makeHarness([remote, makeJob({ id: 'local' })], {
+      gitDirExists: async (root) => {
+        if (root === remote.workspacePath && !machine.answers) throw new Error('ssh: timed out')
+        return true
+      }
+    })
+    h.flags.folders = ['a']
+    await flush()
+    machine.answers = false
+    h.flags.folders = ['a', 'b']
+    h.runner.state()
+    await flush()
+    expect(h.states.at(-1)?.folders).toEqual({ remote: 1, local: 2 })
+
+    machine.answers = true
+    h.runner.state()
+    await flush()
+    expect(h.states.at(-1)?.folders).toEqual({ remote: 2, local: 2 })
   })
 
   it('carries the loader’s complaint through to the dialog until the job is saved again', () => {

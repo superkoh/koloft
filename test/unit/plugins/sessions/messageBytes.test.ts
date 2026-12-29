@@ -658,6 +658,7 @@ async function stage(kind: Kind): Promise<Stage> {
       }),
       bound: async (tab) => tab !== TARGET_TAB || conversation.started,
       asking: () => false,
+      asleep: () => undefined,
       closeTheQuestionOfANudge: async () => false,
       nothingCameAfterItsQuestionClosed: () => {},
       send: tracked(messaging.forSessionVerbs.send),
