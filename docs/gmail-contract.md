@@ -5,9 +5,9 @@ that **reading Koloft's own code cannot reveal**. Each entry says how it was est
 disproven entry is corrected in place, never kept for history. Code cites a section with a
 `// GMAIL§N` marker.
 
-**How to read "how established"**: "measured" means on one real mailbox, signed in to and read,
-never changed, on 2026-12-28, with `imapflow` 2.15. A bullet that names no date or method is
-inferred, not checked.
+**How to read "how established"**: "measured" means on one real mailbox on 2026-12-28, with
+`imapflow` 2.15: §1 to §4 by reading only, §5 by also sending and changing test mails made for
+it. A bullet that names no date or method is inferred, not checked.
 
 ## §1 Signing in
 
@@ -49,9 +49,39 @@ inferred, not checked.
   too many connections give a plain `NO` without `AUTHENTICATIONFAILED` (inferred, not checked).
   None of these says the app password is wrong.
 
+## §5 Sending and changing
+
+- `smtp.gmail.com` says `SIZE 35882577` and `RCPTMAX=100`: the most bytes of one whole mail, with
+  attachments already turned into text, and the most recipients (measured 2026-12-28, without
+  signing in). For a mail added with `APPEND` the most is 35,651,584 bytes, as the server's
+  `APPENDLIMIT` says (measured).
+- A mail sent over SMTP shows up in Sent by itself, one copy, so Koloft adds none. An attached
+  file arrived byte for byte; sending with a 300 KB file took 2.3 seconds (measured).
+- A reply lands in the same conversation as the mail it answers (measured).
+- Taking the `\Inbox` label off archives a mail: it stays in all mail, and adding the label puts
+  it back in the inbox. Adding and removing `\Seen` marks it read and unread; four mails in one
+  go took 1.7 seconds, finding them first included (measured).
+- A new label may hold a space and an accented letter (measured).
+- The server offers `MOVE`. A mail moved into the trash and out again keeps its labels and its
+  Gmail id both ways (measured).
+- A draft added with `APPEND` gets an id that the server tells at once. Fetched twice, it gives
+  the same bytes, its `Bcc` line among them (measured).
+- After Koloft sent a draft with a new Message-ID and moved the old one to the trash, there was
+  one copy in Sent, none in Drafts, and the old draft in the trash (measured).
+- Gmail does not remove a `Bcc` line for the sender: a mail sent with one still in it kept it in
+  the sender's own copy (measured). What another person's copy looks like was not seen; that the
+  line could reach them is inferred, not checked. So no mail may leave Koloft with one.
+- A mail from a mailbox to itself is kept once, as the sent copy. Sent with hidden recipients but
+  no `Bcc` line, that copy still has one: Gmail writes it at the very top, above `Return-Path` and
+  `Received` (measured; a stand-in server showed that the mail Koloft hands over holds
+  neither the line nor a hidden address).
+- `imapflow` also gives a folder a role by its name alone: a label called "Archive" gets
+  `\Archive`, with `specialUseSource` set to something else than `extension` (read in its code).
+- Gmail's setting for what happens to a mail that is marked as deleted and expunged offers to
+  archive it, to put it in the trash or to delete it for good. So neither command is safe
+  (inferred, not checked).
+
 ## Not tried yet
 
-Whether taking the `\Inbox` label off archives a mail; whether labels survive a move into and
-out of the trash; adding a draft with `APPEND`; whether a mail sent over SMTP shows up in Sent
-by itself; whether Gmail removes a `Bcc` line from a mail sent as it is; and which error a
-hidden folder gives.
+Which error a hidden folder gives; and whether a `Bcc` line left in a mail reaches the other
+recipients.

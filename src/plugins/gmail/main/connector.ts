@@ -3,7 +3,9 @@ import type { FetchMessageObject, ImapFlow } from 'imapflow'
 import crypto from 'crypto'
 import { EXIT_USAGE, type AgentCaller } from '@core/command'
 import {
+  CONNECTOR_WRITE_ASK_WAIT_MS,
   accountExpiredMessage,
+  type ConnectorAccountMeta,
   type ConnectorDefinition,
   type ConnectorRunContext,
   type ConnectorRunResult,
@@ -11,16 +13,34 @@ import {
 } from '@core/connector'
 import { plugin } from '../plugin'
 import { GMAIL_HELP } from '../prompts/help'
-import { MAIL_FOLDERS, parseGmailCommand, type GmailCommand, type MailFolder } from './args'
+import {
+  changesMail,
+  parseGmailCommand,
+  type ChangingCommand,
+  type GmailCommand,
+  type ReadingCommand
+} from './args'
+import {
+  NAME_IN_GMAIL,
+  bodyOf,
+  findMail,
+  hiddenFolders,
+  openFolders,
+  refusal,
+  showInImap,
+  type FoundMail,
+  type Prepared
+} from './find'
+import { filesToAttach, prepareDraftToSend, prepareLetter } from './letters'
 import {
   MailTrouble,
+  Refused,
   attachmentBytes,
   datesOf,
   folderPaths,
   headsOf,
   openToRead,
   signInToSend,
-  textOf,
   uidsOf,
   withMailbox,
   type FolderPaths,
@@ -28,7 +48,8 @@ import {
   type MailKey,
   type SignInTrouble
 } from './mailbox'
-import { attachmentName, listLine, mailText, partsOf, roughSize, textFromHtml } from './readable'
+import { attachmentName, listLine, mailText, partsOf, roughSize } from './readable'
+import { prepareTidy } from './tidy'
 
 const APP_PASSWORDS_PAGE = 'https://myaccount.google.com/apppasswords'
 const NEWEST_SHOWN = 50
@@ -36,20 +57,36 @@ const DATES_COMPARED = 2000
 const PAGE_CHARS = 18_000
 const MARK_BYTES = 4
 const SAVE_MAX_BYTES = 32 * 1024 * 1024
-
-const NAME_IN_GMAIL: Record<MailFolder, string> = { mail: 'All Mail', spam: 'Spam', trash: 'Trash' }
-
-const showInImap = (folders: readonly MailFolder[]): string =>
-  `Gmail hides ${folders.map((f) => `"${NAME_IN_GMAIL[f]}"`).join(' and ')} from mail programs. Ask the owner to open Gmail in a browser, then Settings ▸ See all settings ▸ Labels, and tick "Show in IMAP" next to ${folders.map((f) => NAME_IN_GMAIL[f]).join(' and ')}.`
-
-const refusal = (text: string): ConnectorRunResult => ({ ok: false, text: `koloft: ${text}` })
+const ANSWERED_WITHIN_MS = CONNECTOR_WRITE_ASK_WAIT_MS + 50_000
 
 const gaveUp = ({ stillWaiting }: AgentCaller): boolean => !!stillWaiting && !stillWaiting()
-const NOBODY_WAITS = refusal('the command was stopped before its turn. Nothing was saved.')
+const NOBODY_WAITS = 'the command was stopped before its turn. Nothing was done.'
 
-const TAKEN_AWAY = refusal(
+const TAKEN_AWAY =
   'while this command waited its turn, the mailbox was turned off, removed or taken away from this workspace. Nothing was done.'
-)
+
+const TURN_CAME_TOO_LATE = 'other commands kept the mailbox busy for too long. Nothing was done.'
+
+function answerTo(
+  error: unknown,
+  account: ConnectorAccountMeta,
+  changing: boolean
+): ConnectorRunResult {
+  if (error instanceof Refused) return refusal(error.message)
+  if (!(error instanceof MailTrouble)) throw error
+  const nothing = changing ? ' Nothing was done.' : ''
+  if (error.why === 'refused')
+    return {
+      ok: false,
+      signInRefused: true,
+      text: `${accountExpiredMessage(plugin.name, account.label)}${nothing}`
+    }
+  return refusal(
+    error.why === 'unreachable'
+      ? `could not reach Gmail. Check the connection, then try again.${nothing}`
+      : `Gmail did not do this just now (${error.code}). Try again in a few minutes. If it goes on, the owner may have to sign in to Gmail in a browser first.${nothing}`
+  )
+}
 
 const NOT_CONNECTED: Record<SignInTrouble, (code: string) => string> = {
   refused: () =>
@@ -132,31 +169,6 @@ async function search(
   }
 }
 
-interface FoundMail {
-  mail: FetchMessageObject
-  folder: MailFolder
-}
-
-const hiddenFolders = (paths: FolderPaths): MailFolder[] => MAIL_FOLDERS.filter((f) => !paths[f])
-const openFolders = (paths: FolderPaths): MailFolder[] => MAIL_FOLDERS.filter((f) => paths[f])
-
-async function findMail(
-  mailbox: ImapFlow,
-  paths: FolderPaths,
-  id: string
-): Promise<FoundMail | ConnectorRunResult> {
-  for (const folder of openFolders(paths)) {
-    await openToRead(mailbox, paths[folder]!)
-    const [uid] = await uidsOf(mailbox, { emailId: id })
-    const [mail] = uid ? await headsOf(mailbox, [uid]) : []
-    if (mail) return { mail, folder }
-  }
-  const hidden = hiddenFolders(paths)
-  return refusal(
-    `there is no mail with the id ${id}.${hidden.length ? ` ${showInImap(hidden)}` : ''}`
-  )
-}
-
 async function conversationOf(
   mailbox: ImapFlow,
   paths: FolderPaths,
@@ -171,25 +183,6 @@ async function conversationOf(
   return all.sort((a, b) => byDateThenUid(a.mail, b.mail))
 }
 
-interface MailBody {
-  text: string
-  hidSome: boolean
-  cut: boolean
-}
-
-async function bodyOf(mailbox: ImapFlow, mail: FetchMessageObject): Promise<MailBody> {
-  const body: MailBody = { text: '', hidSome: false, cut: false }
-  for (const part of partsOf(mail.bodyStructure).texts) {
-    const { text, cut } = await textOf(mailbox, mail.uid, part)
-    const shown =
-      part.type === 'text/html' ? await textFromHtml(text) : { text, hidSome: false, cut: false }
-    body.text += `${body.text && '\n\n'}${shown.text}`
-    body.hidSome ||= shown.hidSome
-    body.cut ||= cut || shown.cut
-  }
-  return body
-}
-
 async function read(
   mailbox: ImapFlow,
   { id, conversation, part }: Extract<GmailCommand, { does: 'read' }>,
@@ -197,7 +190,6 @@ async function read(
 ): Promise<ConnectorRunResult> {
   const paths = await folderPaths(mailbox)
   const found = await findMail(mailbox, paths, id)
-  if ('ok' in found) return found
   const { threadId } = found.mail
   const mails = conversation && threadId ? await conversationOf(mailbox, paths, threadId) : [found]
   const mark = crypto.randomBytes(MARK_BYTES).toString('hex')
@@ -250,9 +242,7 @@ async function attachmentOf(
   mailbox: ImapFlow,
   { id, attachment }: Extract<GmailCommand, { does: 'save' }>
 ): Promise<{ name: string; bytes: Buffer } | ConnectorRunResult> {
-  const found = await findMail(mailbox, await folderPaths(mailbox), id)
-  if ('ok' in found) return found
-  const { mail } = found
+  const { mail } = await findMail(mailbox, await folderPaths(mailbox), id)
   const { attachments } = partsOf(mail.bodyStructure)
   const part = attachments[attachment - 1]
   if (!part)
@@ -274,18 +264,68 @@ async function save(
 ): Promise<ConnectorRunResult> {
   const got = await withMailbox(servers.imap, keyIn(secret), (m) => attachmentOf(m, command))
   if ('ok' in got) return got
-  if (gaveUp(caller)) return NOBODY_WAITS
+  if (gaveUp(caller)) return refusal(NOBODY_WAITS)
   const file = await files.saveNew(got.name, got.bytes)
   return { ok: true, untrusted: true, text: `Saved ${file} (${roughSize(got.bytes.length)})` }
 }
 
-export function gmailConnector(servers: GmailServers): ConnectorDefinition {
+async function prepare(
+  servers: GmailServers,
+  command: ChangingCommand,
+  ctx: ConnectorRunContext,
+  inItsTurn: (work: () => Promise<Prepared>) => Promise<Prepared>
+): Promise<Prepared> {
+  const attached = command.does === 'write' ? await filesToAttach(command.attach, ctx.files) : []
+  return inItsTurn(() =>
+    withMailbox(servers.imap, keyIn(ctx.secret), (mailbox) =>
+      command.does === 'write'
+        ? prepareLetter(servers, mailbox, command, attached, ctx.account.label)
+        : command.does === 'tidy'
+          ? prepareTidy(servers, mailbox, command)
+          : prepareDraftToSend(servers, mailbox, command.id, ctx.account.label)
+    )
+  )
+}
+
+const carryOut = (
+  servers: GmailServers,
+  command: ReadingCommand,
+  ctx: ConnectorRunContext
+): Promise<ConnectorRunResult> =>
+  command.does === 'save'
+    ? save(servers, command, ctx)
+    : withMailbox(servers.imap, keyIn(ctx.secret), (mailbox) =>
+        command.does === 'search'
+          ? search(mailbox, command)
+          : read(mailbox, command, ctx.account.label)
+      )
+
+export function gmailConnector(
+  servers: GmailServers,
+  answeredWithinMs = ANSWERED_WITHIN_MS
+): ConnectorDefinition {
   const lastInLine = new Map<string, Promise<unknown>>()
   // GMAIL§1
-  const inTurn = <T>(accountId: string, work: () => Promise<T>): Promise<T> => {
-    const mine = (lastInLine.get(accountId) ?? Promise.resolve()).then(work, work)
-    lastInLine.set(accountId, mine)
-    return mine
+  const inTurn = <T>(
+    { account, caller, stillAllowed }: ConnectorRunContext,
+    work: () => Promise<T>,
+    until?: AbortSignal
+  ): Promise<T> => {
+    let itsTurn = false
+    const inOrder = async (): Promise<T> => {
+      if (until?.aborted) throw new Refused(TURN_CAME_TOO_LATE)
+      if (gaveUp(caller)) throw new Refused(NOBODY_WAITS)
+      if (!stillAllowed()) throw new Refused(TAKEN_AWAY)
+      itsTurn = true
+      return work()
+    }
+    const mine = (lastInLine.get(account.id) ?? Promise.resolve()).then(inOrder, inOrder)
+    lastInLine.set(account.id, mine)
+    if (!until) return mine
+    return new Promise((resolve, reject) => {
+      mine.then(resolve, reject)
+      until.addEventListener('abort', () => itsTurn || reject(new Refused(TURN_CAME_TOO_LATE)))
+    })
   }
   return {
     id: plugin.id,
@@ -315,40 +355,40 @@ export function gmailConnector(servers: GmailServers): ConnectorDefinition {
         return why === 'refused' ? 'expired' : why === 'unreachable' ? 'offline' : 'unknown'
       }
     },
-    classify(args) {
+    async classify(args, ctx) {
+      const askedAt = Date.now()
       const parsed = parseGmailCommand(args)
       if (!parsed.ok) return { tier: 'refused', text: parsed.error, exit: EXIT_USAGE }
-      return { tier: parsed.value.does === 'save' ? 'local-write' : 'read' }
+      const command = parsed.value
+      if (!changesMail(command)) return { tier: command.does === 'save' ? 'local-write' : 'read' }
+      try {
+        const prepared = await prepare(servers, command, ctx, (work) => inTurn(ctx, work))
+        return {
+          tier: 'external-write',
+          preview: { accountLabel: ctx.account.label, ...prepared.preview },
+          async run(secret) {
+            const until = AbortSignal.timeout(Math.max(0, askedAt + answeredWithinMs - Date.now()))
+            const change = (): Promise<ConnectorRunResult> => prepared.run(keyIn(secret), until)
+            try {
+              return await (prepared.usesTheMailbox ? inTurn(ctx, change, until) : change())
+            } catch (error) {
+              return answerTo(error, ctx.account, true)
+            }
+          }
+        }
+      } catch (error) {
+        return { ...answerTo(error, ctx.account, true), tier: 'refused' }
+      }
     },
     async run(args, ctx) {
       const parsed = parseGmailCommand(args)
       if (!parsed.ok) return { ok: false, text: parsed.error, exit: EXIT_USAGE }
       const command = parsed.value
+      if (changesMail(command)) return refusal('this needs the owner first. Nothing was done.')
       try {
-        return await inTurn(ctx.account.id, async () => {
-          if (gaveUp(ctx.caller)) return NOBODY_WAITS
-          if (!ctx.stillAllowed()) return TAKEN_AWAY
-          return command.does === 'save'
-            ? save(servers, command, ctx)
-            : withMailbox(servers.imap, keyIn(ctx.secret), (mailbox) =>
-                command.does === 'search'
-                  ? search(mailbox, command)
-                  : read(mailbox, command, ctx.account.label)
-              )
-        })
+        return await inTurn(ctx, () => carryOut(servers, command, ctx))
       } catch (error) {
-        if (!(error instanceof MailTrouble)) throw error
-        if (error.why === 'refused')
-          return {
-            ok: false,
-            signInRefused: true,
-            text: accountExpiredMessage(plugin.name, ctx.account.label)
-          }
-        return refusal(
-          error.why === 'unreachable'
-            ? 'could not reach Gmail. Check the connection, then try again.'
-            : `Gmail did not do this just now (${error.code}). Try again in a few minutes. If it goes on, the owner may have to sign in to Gmail in a browser first.`
-        )
+        return answerTo(error, ctx.account, false)
       }
     }
   }

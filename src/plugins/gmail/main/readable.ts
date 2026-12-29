@@ -1,13 +1,15 @@
 import type { FetchMessageObject, MessageAddressObject, MessageStructureObject } from 'imapflow'
+import { oneLine, readable } from './seen'
 
 type Part = MessageStructureObject
 
 export interface MailParts {
   texts: Part[]
+  otherVersions: Part[]
   attachments: Part[]
 }
 
-const NOTHING: MailParts = { texts: [], attachments: [] }
+const NOTHING: MailParts = { texts: [], otherVersions: [], attachments: [] }
 
 const fileNameIn = (part: Part): string | undefined =>
   part.dispositionParameters?.filename || part.parameters?.name
@@ -20,6 +22,7 @@ const isBody = (part: Part, isOneVersion: boolean): boolean =>
 function together(all: MailParts[]): MailParts {
   return {
     texts: all.flatMap((p) => p.texts),
+    otherVersions: all.flatMap((p) => p.otherVersions),
     attachments: all.flatMap((p) => p.attachments)
   }
 }
@@ -28,8 +31,8 @@ export function partsOf(node: Part | undefined, isOneVersion = false): MailParts
   if (!node) return NOTHING
   if (!node.type.startsWith('multipart/'))
     return isBody(node, isOneVersion)
-      ? { texts: [node], attachments: [] }
-      : { texts: [], attachments: [node] }
+      ? { ...NOTHING, texts: [node] }
+      : { ...NOTHING, attachments: [node] }
   const holdsVersions = node.type === 'multipart/alternative'
   const inside = (node.childNodes ?? []).map((n, i) =>
     partsOf(n, holdsVersions || (isOneVersion && i === 0))
@@ -37,26 +40,42 @@ export function partsOf(node: Part | undefined, isOneVersion = false): MailParts
   if (!holdsVersions) return together(inside)
   const asPeopleSeeIt = inside.findLast((p) => p.texts.some((t) => t.type === 'text/html'))
   const shown = asPeopleSeeIt ?? inside.findLast((p) => p.texts.length > 0)
-  return { texts: shown?.texts ?? [], attachments: together(inside).attachments }
+  const { texts, otherVersions, attachments } = together(inside)
+  const shownTexts = shown?.texts ?? []
+  return {
+    texts: shownTexts,
+    otherVersions: [...otherVersions, ...texts.filter((t) => !shownTexts.includes(t))],
+    attachments
+  }
 }
 
-const NOT_FOR_READING =
-  /(?!\t|\n)\p{Cc}|[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]|[\u{e0000}-\u{e007f}]/gu
-
-const withoutTraps = (text: string): string =>
-  text.replace(/\r\n?/g, '\n').replace(NOT_FOR_READING, '')
-
-const readable = (text: string): string =>
-  withoutTraps(text)
-    .split('\n')
-    .map((line) => line.trimEnd())
-    .join('\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-
-const oneLine = (text: string): string => readable(text).replace(/\s+/g, ' ')
-
 const SKIPPED = new Set(['script', 'style', 'title', 'template', 'noscript'])
+const TOLD_IN_WORDS = new Set(
+  'html head body meta title style script template noscript div p br span b strong i em u a img ul ol li blockquote table caption colgroup col thead tbody tfoot tr td th h1 h2 h3 h4 h5 h6 hr pre code font center small big sub sup address cite wbr tt label section article header footer dl dt dd o:p'.split(
+    ' '
+  )
+)
+const SAYS_NOTHING_IN_A_COMMENT = /^[\w\s-]*$/
+const STYLE_CHANGES_WHAT_IS_READ = new RegExp(
+  [
+    /url\(|image-set|\\|override|line-through|reverse|counter-/,
+    /(?<!text-)\btransform\s*:|(?<![\w-])(-webkit-)?(rotate|scale|order)\s*:/,
+    /position\s*:\s*(absolute|fixed|relative)/,
+    /list-style[^;]*["']/
+  ]
+    .map((r) => r.source)
+    .join('|'),
+  'i'
+)
+
+const isToldInWords = (name: string, at: Record<string, string>): boolean =>
+  TOLD_IN_WORDS.has(name) &&
+  !['background', 'srcset', 'reversed', 'value'].some((name) => name in at) &&
+  /^1?$/.test((at.start ?? '').trim()) &&
+  /^(content-type)?$/i.test(at['http-equiv'] ?? '') &&
+  !/^\s*data:/i.test(at.src ?? '') &&
+  !STYLE_CHANGES_WHAT_IS_READ.test(withoutComments(at.style ?? ''))
+
 const STARTS_A_LINE = new Set(
   'address article aside blockquote center dd div dl dt fieldset figure footer form h1 h2 h3 h4 h5 h6 header hr li main nav ol p pre section table tr ul'.split(
     ' '
@@ -135,9 +154,10 @@ export interface TextFromHtml {
 
 const PARSED_AT_ONCE_CHARS = 64 * 1024
 const DEEPER_THAN_ANY_REAL_MAIL = 1000
+const IS_FOLLOWED = /^\s*(https?|mailto):/i
 
 // ADR-0070
-export async function textFromHtml(html: string): Promise<TextFromHtml> {
+export async function textFromHtml(html: string, everything = false): Promise<TextFromHtml> {
   const { Parser } = await import('htmlparser2')
   const out: string[] = []
   let end = '\n\n'
@@ -159,9 +179,12 @@ export async function textFromHtml(html: string): Promise<TextFromHtml> {
   }
   const add = (text: string): void => {
     const { skipped, hidden, zeroFont, unseen, keepsLines } = now()
-    if (skipped) return
+    if (skipped) {
+      hidSome ||= everything && !!text.trim()
+      return
+    }
     if (hidden || zeroFont || unseen) {
-      hidSome ||= /[\p{L}\p{N}]/u.test(text)
+      hidSome ||= everything ? !!text.trim() : /[\p{L}\p{N}]/u.test(text)
       return
     }
     if (keepsLines) return put(text)
@@ -177,11 +200,18 @@ export async function textFromHtml(html: string): Promise<TextFromHtml> {
         hidden: now().hidden || 'hidden' in at || hides(rules),
         ...lookOf(name, rules, now())
       })
-      if (name === 'a' && !link && /^\s*(https?|mailto):/i.test(at.href ?? ''))
+      hidSome ||=
+        everything && (!isToldInWords(name, at) || (name === 'a' && !!link && 'href' in at))
+      if (name === 'a' && !link && (everything ? /\S/ : IS_FOLLOWED).test(at.href ?? ''))
         link = { href: at.href.trim(), words: '', depth: open.length }
       if (name === 'br') put('\n')
       else if (name === 'li') add('- ')
+      else if (name === 'img' && everything)
+        add(` [picture ${[at.alt, at.src].filter(Boolean).join(' ')}] `)
       else if (name === 'img' && at.alt) add(` ${at.alt} `)
+    },
+    oncomment(comment) {
+      hidSome ||= everything && !SAYS_NOTHING_IN_A_COMMENT.test(comment)
     },
     ontext: add,
     onclosetag(name) {
@@ -212,7 +242,7 @@ const who = ({ name, address }: MessageAddressObject): string =>
 
 const people = (all: MessageAddressObject[] | undefined): string => (all ?? []).map(who).join(', ')
 
-const whenOf = (mail: FetchMessageObject): string => {
+export const whenOf = (mail: FetchMessageObject): string => {
   const at = new Date(mail.internalDate ?? mail.envelope?.date ?? NaN)
   return Number.isNaN(at.getTime())
     ? 'no date'
@@ -254,11 +284,13 @@ export function attachmentName(part: Part): string {
     : `attachment.${part.type.split('/')[1] || 'bin'}`
 }
 
-const attachmentLine = (part: Part, i: number): string => {
-  const sent = part.size ?? 0
-  const real = part.encoding === 'base64' ? sent * 0.75 : sent
-  return `  ${i + 1}. ${oneLine(attachmentName(part))} (${part.type}, about ${roughSize(real)})`
-}
+const BYTES_IN_A_BASE64_CHARACTER = 0.75
+
+export const sizeAsAFile = ({ size = 0, encoding }: Part): number =>
+  encoding?.toLowerCase() === 'base64' ? size * BYTES_IN_A_BASE64_CHARACTER : size
+
+const attachmentLine = (part: Part, i: number): string =>
+  `  ${i + 1}. ${oneLine(attachmentName(part))} (${part.type}, about ${roughSize(sizeAsAFile(part))})`
 
 export function mailText(mail: FetchMessageObject, body: string, putAwayIn?: string): string {
   const { from, to, cc, replyTo, subject } = mail.envelope ?? {}

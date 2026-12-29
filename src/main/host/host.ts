@@ -55,6 +55,7 @@ export interface Host {
   gitFileDiff(file: string, base?: string, untracked?: boolean): Promise<DiffResult>
   gitFileDiffFull(file: string, base?: string, untracked?: boolean): Promise<DiffResult>
   fileExists(file: string): Promise<boolean>
+  realPath(p: string): Promise<string>
   readText(file: string): Promise<string>
   readBytes(file: string, maxBytes?: number): Promise<Buffer>
   openForEdit(file: string): Promise<EditOpenResult>

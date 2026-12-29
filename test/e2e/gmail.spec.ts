@@ -6,7 +6,13 @@ import { launchApp, quitAndClose, test, expect } from './helpers/app'
 import { setupLaunches } from './helpers/connectorSetup'
 import { installAgentFor, seedSettings, type E2EEnv } from './helpers/env'
 import { closeSettings, openConnectorsPane } from './helpers/extensions'
-import { startFakeGmail, type FakeGmail, type FakeMail } from './helpers/fakeGmail'
+import {
+  startFakeGmail,
+  type FakeGmail,
+  type FakeMail,
+  type FakeMailbox
+} from './helpers/fakeGmail'
+import { mailIn } from './helpers/fakeMail'
 import { AGENT_LABEL, startIn } from './helpers/instructions'
 import { openMenu, startSessionIn, waitBooted, wsRows } from './helpers/p1'
 import {
@@ -18,6 +24,7 @@ import {
   remoteDir
 } from './helpers/remote'
 import { koloftRunIn } from './helpers/remoteTab'
+import { ASK_APPEARS_MS, writeDialogs } from './helpers/writeAsks'
 
 const ADDRESS = 'sam.shop@example.com'
 const KEY = 'abcdefghijklmnop'
@@ -107,6 +114,95 @@ async function searchesReadsAndSaves(
   expect(fs.readFileSync(path.join(folder, savedAs), 'utf8')).toBe(PRICE_LIST)
 }
 
+const inTheInbox = (id: string, subject: string): FakeMail => ({
+  id,
+  from: 'Dana Lee <dana@example.org>',
+  to: ADDRESS,
+  subject,
+  labels: ['\\Inbox']
+})
+
+async function theOwnerAnswers(
+  page: Page,
+  tab: string,
+  args: string,
+  answer: 'Allow' | 'Decline',
+  look: (box: Locator) => Promise<void>
+): Promise<{ exit: string; said: string }> {
+  const box = writeDialogs(page, 'Gmail')
+  const ran = koloftRunIn(page, tab, args)
+  const endedWithoutABox = ran.then(({ exit, said }) => {
+    throw new Error(`koloft ${args} ended with exit ${exit} before a box opened: ${said}`)
+  })
+  await Promise.race([expect(box).toHaveCount(1, { timeout: ASK_APPEARS_MS }), endedWithoutABox])
+  await look(box)
+  await box.getByRole('button', { name: answer, exact: true }).click()
+  const reply = await ran
+  await expect(box).toHaveCount(0)
+  return reply
+}
+
+const ODD_STEP = 37
+const everyByteInNoAlphabeticalOrder = (from: number): Buffer =>
+  Buffer.from(Array.from({ length: 3000 }, (_, i) => (from + i * ODD_STEP) % 256))
+
+async function archivesAndRepliesOnlyAfterAllow(
+  page: Page,
+  tab: string,
+  gmail: FakeGmail,
+  mailbox: FakeMailbox,
+  folder: string,
+  nth: number
+): Promise<void> {
+  const [first, second, other] = [1, 2, 3].map((n) => `18600000000000${nth}000${n}`)
+  mailbox.putIn(inTheInbox(first, 'First-offer'))
+  mailbox.putIn(inTheInbox(second, 'Second-offer'))
+  mailbox.putIn(inTheInbox(other, 'Stays-in-the-inbox'))
+  const before = mailbox.state()
+  const listsBoth = async (box: Locator): Promise<void> => {
+    await expect(box).toContainText('Archive 2 mails')
+    await expect(box).toContainText(ADDRESS)
+    await expect(box).toContainText('First-offer')
+    await expect(box).toContainText('Second-offer')
+    await expect(box).not.toContainText('Stays-in-the-inbox')
+    expect(mailbox.state()).toEqual(before)
+  }
+  const archive = `gmail archive ${first} ${second}`
+  expect((await theOwnerAnswers(page, tab, archive, 'Decline', listsBoth)).exit).toBe('1')
+  expect(mailbox.state()).toEqual(before)
+  expect((await theOwnerAnswers(page, tab, archive, 'Allow', listsBoth)).exit).toBe('0')
+  expect(mailbox.state()).toEqual({
+    ...before,
+    [first]: { ...before[first], labels: [] },
+    [second]: { ...before[second], labels: [] }
+  })
+
+  const offer = everyByteInNoAlphabeticalOrder(nth)
+  fs.writeFileSync(path.join(folder, `offer-${nth}.bin`), offer)
+  const sentBefore = gmail.sent.length
+  const replied = await theOwnerAnswers(
+    page,
+    tab,
+    `gmail reply ${other} --attach offer-${nth}.bin -- "Here-it-is-${nth}"`,
+    'Allow',
+    async (box) => {
+      await expect(box).toContainText('To: dana@example.org')
+      await expect(box).toContainText(`Here-it-is-${nth}`)
+      await expect(box).toContainText(`offer-${nth}.bin`)
+      expect(gmail.sent).toHaveLength(sentBefore)
+    }
+  )
+  expect(replied.exit).toBe('0')
+  expect(gmail.sent).toHaveLength(sentBefore + 1)
+  const { to, bytes } = gmail.sent[sentBefore]
+  expect(to).toEqual(['dana@example.org'])
+  const mail = mailIn(bytes)
+  expect(mail.text).toContain(`Here-it-is-${nth}`)
+  expect(mail.files.map((f) => f.name)).toEqual([`offer-${nth}.bin`])
+  expect(mail.files[0].bytes.equals(offer)).toBe(true)
+  expect(mailbox.goneForGood).toEqual([])
+}
+
 function filesUnder(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const at = path.join(dir, entry.name)
@@ -168,6 +264,7 @@ test('a mailbox is connected in one box without an AI session, a refused key sav
     await startSessionIn(page, 'ws-a')
     const tab = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
     await searchesReadsAndSaves(page, tab, env.workspaces.a, 'price-list.csv')
+    await archivesAndRepliesOnlyAfterAllow(page, tab, gmail, mailbox, env.workspaces.a, 1)
     expect(mailbox.readMark(ID)).toBe(false)
 
     gmail.addMailbox(ADDRESS, NEW_KEY, [MAIL])
@@ -215,7 +312,7 @@ test('a mailbox is connected in one box without an AI session, a refused key sav
     expect(logs.filter((file) => fs.readFileSync(file).includes(mine))).toEqual([])
 })
 
-test('Codex and Antigravity sessions on this Mac search, read and save from the mailbox of their workspace', async ({
+test('Codex and Antigravity sessions on this Mac search, read, save, and archive and reply after Allow, in the mailbox of their workspace', async ({
   env
 }) => {
   const gmail = await gmailFor(env)
@@ -232,6 +329,7 @@ test('Codex and Antigravity sessions on this Mac search, read and save from the 
     for (const [i, backend] of others.entries()) {
       const tab = await startIn(page, 'ws-a', backend)
       await searchesReadsAndSaves(page, tab, env.workspaces.a, `price-list ${i + 2}.csv`)
+      await archivesAndRepliesOnlyAfterAllow(page, tab, gmail, mailbox, env.workspaces.a, i + 2)
     }
     expect(fs.readFileSync(path.join(env.workspaces.a, 'price-list.csv'), 'utf8')).toBe('mine')
     expect(mailbox.readMark(ID)).toBe(false)
@@ -241,7 +339,7 @@ test('Codex and Antigravity sessions on this Mac search, read and save from the 
   }
 })
 
-test("Claude Code, Codex and Antigravity sessions on another machine search and read, and save an attachment into the session's folder there, over no file", async ({
+test("Claude Code, Codex and Antigravity sessions on another machine search and read, save an attachment into the session's folder there, over no file, and after Allow archive two mails and send a file from that folder", async ({
   env
 }) => {
   const gmail = await gmailFor(env)
@@ -260,6 +358,7 @@ test("Claude Code, Codex and Antigravity sessions on another machine search and 
         wsRows(page, REMOTE_WS_NAME).and(page.locator(`[data-tab-id="${tab}"]`))
       ).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
       await searchesReadsAndSaves(page, tab, folder, `price-list ${i + 2}.csv`)
+      await archivesAndRepliesOnlyAfterAllow(page, tab, gmail, mailbox, folder, i + 4)
     }
     expect(fs.readFileSync(path.join(folder, 'price-list.csv'), 'utf8')).toBe('mine')
     expect(mailbox.readMark(ID)).toBe(false)
