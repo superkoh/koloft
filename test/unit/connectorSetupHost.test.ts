@@ -55,7 +55,7 @@ function manifest(): PluginManifest {
   }
 }
 
-let verifyImpl: (raw: string) => Promise<ConnectorVerifyResult>
+let verifyImpl: (raw: string, identity?: string) => Promise<ConnectorVerifyResult>
 
 function parseKey(raw: string): ConnectorVerifyResult {
   const m = /^key:([^:]+):(.+)$/.exec(raw)
@@ -79,7 +79,7 @@ function definition(setup: Partial<ConnectorSetupSpec> = {}): ConnectorDefinitio
     setup: {
       steps: 'STEP-ADD: make an app',
       reconnectSteps: 'STEP-RECONNECT: reuse the app',
-      verifyIdentity: (raw) => verifyImpl(raw),
+      verifyIdentity: (raw, identity) => verifyImpl(raw, identity),
       ...setup
     }
   }
@@ -338,6 +338,67 @@ describe('Connect account and Reconnect open a setup tab on an agent the owner h
   })
 })
 
+const KEY_PAGE = { label: 'Open the key page', url: 'https://chat.example/keys' }
+const ADDRESS_AND_KEY = {
+  paste: { identity: { placeholder: 'you@chat.example' }, keyPage: KEY_PAGE }
+}
+const checkAddressAndKey = async (raw: string, address?: string): Promise<ConnectorVerifyResult> =>
+  address && raw === SECRET
+    ? { ok: true, identity: { identityKey: address, label: address }, secretPayload: raw }
+    : { ok: false, error: `The service refused ${address}.` }
+
+describe('A service with no written steps connects by its form alone: an address and a key', () => {
+  const noSteps = (): ConnectorDefinition => definition({ ...ADDRESS_AND_KEY, steps: undefined })
+
+  it('no AI session is started for it, neither to connect nor to reconnect, and no agent is looked for', async () => {
+    const w = world({ def: noSteps() })
+    w.accounts.addAccount({ id: 'a1', connectorId: CONNECTOR, identityKey: 'a', label: 'a' })
+    for (const input of [
+      { connectorId: CONNECTOR, mode: 'add' },
+      { connectorId: CONNECTOR, mode: 'reconnect', targetAccountId: 'a1' }
+    ] as const)
+      expect(await w.host.startSetup(input)).toMatchObject({ ok: false })
+    expect(w.launches).toEqual([])
+    expect(w.picks()).toBe(0)
+    expect(w.host.listSetupSessions()).toEqual([])
+  })
+
+  it('the address and the key are checked together before anything is saved; a refusal saves nothing; Reconnect takes a new key for the same address and refuses another address', async () => {
+    verifyImpl = checkAddressAndKey
+    const w = world({ def: noSteps() })
+    const submit = (
+      identity: string,
+      rawSecret = SECRET,
+      targetAccountId?: string
+    ): ReturnType<ConnectorSetupHost['completeSecretCapture']> =>
+      w.host.completeSecretCapture({
+        connectorId: CONNECTOR,
+        mode: targetAccountId ? 'reconnect' : 'add',
+        ...(targetAccountId && { targetAccountId }),
+        identity,
+        rawSecret
+      })
+
+    expect(await submit('sam@chat.example', 'wrong')).toEqual({
+      ok: false,
+      error: 'The service refused sam@chat.example.'
+    })
+    expect(w.secrets.size).toBe(0)
+    expect(w.accounts.listAccounts(CONNECTOR)).toEqual([])
+
+    const added = await submit('sam@chat.example')
+    if (!added.ok) throw new Error(added.error)
+    expect(w.accounts.listAccounts(CONNECTOR).map((a) => a.label)).toEqual(['sam@chat.example'])
+
+    w.accounts.setStatus(added.accountId, 'expired')
+    expect((await submit('kim@chat.example', SECRET, added.accountId)).ok).toBe(false)
+    expect(w.accounts.getAccount(added.accountId)?.status).toBe('expired')
+    expect(await submit('sam@chat.example', SECRET, added.accountId)).toMatchObject({ ok: true })
+    expect(w.accounts.getAccount(added.accountId)?.status).toBe('ok')
+    expect(w.accounts.listAccounts(CONNECTOR)).toHaveLength(1)
+  })
+})
+
 describe('koloft connector-setup runs only in a setup tab', () => {
   it('any other session is refused for every subcommand, while the setup tab is answered', async () => {
     const w = world()
@@ -397,6 +458,37 @@ describe('Channel 3, ask-paste: the owner pastes the key into Koloft’s own dia
     expect(reply?.exit).not.toBe(0)
     expect(w.host.listPasteAsks()).toEqual([])
     expect(w.secrets.size).toBe(0)
+  })
+
+  it('the box over the terminal asks for the address and names the page that gives the key when the service wants both, and the address given there is checked with the key; Reconnect has the address filled in and locked', async () => {
+    verifyImpl = checkAddressAndKey
+    const w = world({ def: definition(ADDRESS_AND_KEY) })
+    await w.host.startSetup({ connectorId: CONNECTOR, mode: 'add' })
+    const replied = w.run(SETUP_TAB, 'ask-paste')
+    const askId = await untilAsked(w.host)
+    const [asked] = w.host.listPasteAsks()
+    expect(asked.identity).toEqual({ placeholder: 'you@chat.example' })
+    expect(asked.keyPage).toEqual(KEY_PAGE)
+    expect(await w.host.submitPasteAsk(askId, SECRET, 'sam@chat.example')).toMatchObject({
+      ok: true,
+      label: 'sam@chat.example'
+    })
+    expect((await replied).text).toContain('sam@chat.example')
+
+    const [account] = w.accounts.listAccounts(CONNECTOR)
+    w.host.forgetTab(SETUP_TAB)
+    await w.host.startSetup({
+      connectorId: CONNECTOR,
+      mode: 'reconnect',
+      targetAccountId: account.id
+    })
+    const repliedAgain = w.run(SETUP_TAB, 'ask-paste')
+    const again = await untilAsked(w.host)
+    expect(w.host.listPasteAsks()[0].identity).toMatchObject({ locked: 'sam@chat.example' })
+    expect(await w.host.submitPasteAsk(again, SECRET, 'sam@chat.example')).toMatchObject({
+      ok: true
+    })
+    expect((await repliedAgain).exit).toBe(0)
   })
 
   it('the owner cancelling tells the agent, and nothing is saved', async () => {

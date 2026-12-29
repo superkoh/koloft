@@ -44,6 +44,7 @@ export {
   type ConnectorSetupHostDeps
 } from './connectorSetupHost'
 export { pickSetupBackend, type PickSetupBackendResult } from './pickSetupBackend'
+export { filesOfSession } from './sessionFiles'
 export { workspaceConnectorsPrompt } from './workspacePrompt'
 export {
   TEST_CONNECTOR_ID,

@@ -47,6 +47,7 @@ function fixtureRepo(files: Record<string, string>): string {
     'docs/antigravity-cli-contract.md': '# Antigravity\n',
     'docs/claude-code-contract.md': '# CC\n\n## §9 Launch flags\n',
     'docs/codex-cli-contract.md': '# Codex\n\n## 5. Process exit\n',
+    'docs/gmail-contract.md': '# Gmail\n',
     'docs/platform-contract.md': '# Platform\n',
     ...files
   })
