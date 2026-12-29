@@ -395,9 +395,10 @@
           </li>
           <li id="quit">
             If the agent quits on its own with an error (it crashes, is killed, or fails to start),
-            its tab stays open with its last screen. The branch line under the row's title ends with
-            <code>· exited (code N)</code> or <code>· killed (signal N)</code>, and the row's tip
-            reads
+            its tab stays open with its last screen. Under it, Koloft writes what happened and, when
+            the session can start again, <code>⇧⌘R starts it again</code>. The branch line under the
+            row's title ends with <code>· exited (code N)</code> or
+            <code>· killed (signal N)</code>, and the row's tip reads
             <code>Click to see its last screen · ⇧⌘R starts it again · ⌘W closes it for good</code>
             (<code>⌘W closes it</code> on a row whose menu has no Close for good, as
             <a href="#ended-menu">below</a>). If it quits cleanly, as when you type
@@ -526,7 +527,7 @@
             <code>Edited api.ts</code>
           </li>
           <li>
-            while a Codex session waits because its model is too busy:
+            while a Codex or Antigravity session waits because its model is too busy:
             <code>The model is at capacity, you can pick another one</code>
           </li>
           <li>
@@ -561,7 +562,8 @@
             something right now: a question, a request for your OK, a password, a code or a sign-in
             (see <a href="../agents/#secrets">passwords and codes</a>), a
             <a href="#instructions-ask">change to its Instructions</a>, a
-            <a href="../agents/#gh-asks">GitHub command that is hard to undo</a>, a
+            <a href="../agents/#gh-asks">GitHub command that is hard to undo</a>,
+            <a href="../agents/#gmail">a mail to send or a change in your Gmail</a>, a
             <a href="../accounts/#codex-project">project's Codex settings</a>, or a permission a web
             page in its Workbench wants. It sits beside the light; it does not replace it.
           </li>
@@ -779,6 +781,14 @@
                 </td>
               </tr>
               <tr>
+                <td>a mailbox</td>
+                <td>
+                  <code>Gmail account expired: you@gmail.com</code>, marked High, when Google stops
+                  taking the app password of a <a href="../accounts/#gmail">Gmail mailbox</a> you
+                  connected. It moves to <code>Done</code> once you reconnect or remove the mailbox.
+                </td>
+              </tr>
+              <tr>
                 <td>GitHub</td>
                 <td>
                   An issue or a pull request (a proposed code change) that waits for you, once you
@@ -856,11 +866,18 @@
         </figure>
         <ul class="dash">
           <li>
-            What comes in at first: open issues assigned to you, open issues and pull requests other
-            people opened on repositories your account owns, pull requests that ask for your review
-            by name, and your own pull requests once they are 24 hours old. Settings ▸ Inbox turns
-            each kind on or off, and can add issues you opened. What a bot opened stays out until
-            you let it in there.
+            Only things from
+            <mark class="hl">the repositories of the folders in your sidebar</mark> come in, folders
+            on another machine too. <code>Repositories</code> in Settings ▸ Inbox lists them, each
+            with a switch, all on at first. Turn one off and its cards leave the Inbox; turn it on
+            again and they come back.
+          </li>
+          <li>
+            What comes in from them at first: open issues assigned to you, open issues and pull
+            requests other people opened on repositories your account owns, pull requests that ask
+            for your review by name, and your own pull requests once they are 24 hours old. Settings
+            ▸ Inbox turns each kind on or off, and can add issues you opened. What a bot opened
+            stays out until you let it in there.
           </li>
           <li>
             Koloft looks every 5 minutes. You can make that 1, 15 or 60. When it has not been able
@@ -1067,11 +1084,14 @@
         <h2>A tab is not a session</h2>
         <p>
           The tab is the terminal the agent runs in. The session is the chat inside it. Some things
-          swap the chat but keep the tab: <code>/clear</code>, a resume, or a restart
-          (<kbd>⇧⌘R</kbd>). The Workbench belongs to the tab, so your open files, web pages and
-          shell stay put. In a Claude Code tab, background work that still runs keeps its
-          <a href="#background">mark</a> over a <code>/clear</code> or <code>/resume</code> you type
-          there, until it ends.
+          swap the chat but keep the tab: <code>/clear</code> (<code>/new</code> in Codex),
+          <code>/branch</code> in Claude Code, a resume, or a restart (<kbd>⇧⌘R</kbd>). The
+          Workbench belongs to the tab, so your open files, web pages and shell stay put. Background
+          work that still runs keeps its <a href="#background">mark</a> on the tab until it ends,
+          also when you type <code>/clear</code>, <code>/resume</code> or <code>/branch</code> in
+          Claude Code, or <code>/new</code> or <code>/resume</code> in Codex. With
+          <code>/branch</code>, the tab goes along to the new conversation, and the one you left
+          keeps a row of its own.
         </p>
 
         <pre
@@ -1236,6 +1256,41 @@
           </li>
         </ul>
 
+        <h3 id="background-copies">Copies and tasks Claude Code runs in the background</h3>
+        <p>
+          Claude Code can also start work that runs on without a tab: type <code>/fork</code> and
+          what the copy should do, or press <kbd>←</kbd> on an empty prompt and type a task in the
+          list that opens. Each copy or task gets a row under the session you typed it in, marked
+          <code>in the background</code>. If that session is no longer in the list, the row sits on
+          its own.
+        </p>
+        <ul class="dash">
+          <li>
+            The row has the usual light, and a <a href="#red-dots">red dot</a> and what it asks when
+            it asks you something. Click it, and a tab joins the running work
+          </li>
+          <li>Closing that tab stops nothing: the work goes on in the background</li>
+          <li>
+            <code>Stop</code> in the row's menu ends it. The row stays, and a click resumes the
+            conversation
+          </li>
+          <li>
+            While it runs in the background, it cannot use the <code>koloft</code> command or drive
+            the Workbench's web pages
+          </li>
+          <li>The conversation you left with <kbd>←</kbd> keeps its row, its title and its tab</li>
+          <li>
+            Claude Code itself decides whether it may do this, and on which sign-in. It can refuse
+            when its own sign-in on that computer belongs to another organization than the account
+            Koloft picked. When it does not refuse, the work can run on that sign-in instead of
+            Koloft's account
+          </li>
+        </ul>
+        <p>
+          This is Claude Code's own; it works on your Mac and in a
+          <a href="../remote/">remote folder</a>.
+        </p>
+
         <h2 id="the-sidebar">The sidebar</h2>
         <p>
           Under the <a href="#inbox">Inbox</a> row comes your
@@ -1306,6 +1361,13 @@
             >
           </li>
           <li>
+            <a href="../accounts/#gmail">Connectors…</a>
+            <span class="why"
+              >— pick the Gmail mailbox its sessions can use (there once you have connected
+              one)</span
+            >
+          </li>
+          <li>
             <a href="../scheduled/">Scheduled jobs…</a>
             <span class="why">— sessions on a timer</span>
           </li>
@@ -1336,6 +1398,11 @@
           <li>
             Close <span class="why">(on a running row)</span>, or Remove from list
             <span class="why">(on a closed row)</span>
+          </li>
+          <li>
+            On a row marked <a href="#background-copies"><code>in the background</code></a
+            >, the menu has only Open (Close when it has a tab), Reveal in Finder or Copy path, Copy
+            session ID, and Stop.
           </li>
           <li id="ended-menu">
             On a row whose agent <a href="#quit">quit on its own with an error</a> (any of the three
