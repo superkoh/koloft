@@ -723,7 +723,10 @@ promise nobody handled to the same log, with no toast.
   **It hears nothing in an `about:blank` iframe**, filled through the DOM or with
   `document.open()` and `write()`, nor in a same-site one the preload never ran in (§14): with
   Playwright attached, a plain `<iframe src>` came up without it in 3 runs of 6. The preload of
-  the page around such a frame can listen on its `contentWindow` instead. In the main process `event.senderFrame.frameTreeNodeId`
+  the page around such a frame can listen on its `contentWindow` instead. **Going back puts
+  typed text and ticks into the fields again with no `input` or `change` event**, before
+  `pageshow`; a reload comes up empty; `document.open()` on a loaded page takes the `window`
+  listeners away (these three: headless Chrome 159, 2026-12-29). In the main process `event.senderFrame.frameTreeNodeId`
   names the frame: the id stays when the frame loads another page (same site, another site
   or a reload; `did-frame-navigate` names it), its iframes get new ones, a removed iframe
   leaves `mainFrame.framesInSubtree`, and `pushState` fires `did-navigate-in-page` alone.

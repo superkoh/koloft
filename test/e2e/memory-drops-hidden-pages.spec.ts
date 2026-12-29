@@ -14,6 +14,7 @@ import {
   guestByTitle,
   guestByUrl,
   guestContents,
+  navButton,
   popupPages
 } from './helpers/browser'
 import { hostResolverSwitch, startEchoServer, type FixtureServer } from './helpers/fixtureServer'
@@ -125,6 +126,23 @@ const PUTS_A_VALUE_INTO_ITS_OWN_FIELD = `<input><script>
   var field = document.querySelector('input')
   field.value = 'by the script'
   field.dispatchEvent(new Event('input', { bubbles: true }))
+</script>`
+
+const TYPES_ITS_OWN_TEXT_AS_NEW_EDITORS_DO = `<div contenteditable style="height: 80px"></div><script>
+  var typedIn = document.querySelector('div')
+  typedIn.addEventListener('beforeinput', function (e) {
+    e.preventDefault()
+    typedIn.textContent += e.data
+  })
+</script>`
+
+const PASTED_DRAFT = 'a pasted draft'
+const PASTES_A_DRAFT_ITSELF_WHATEVER_THE_CLIPBOARD_HOLDS = `<div contenteditable style="height: 80px"></div><script>
+  var pastedIn = document.querySelector('div')
+  pastedIn.addEventListener('paste', function (e) {
+    e.preventDefault()
+    if (e.isTrusted) pastedIn.textContent = '${PASTED_DRAFT}'
+  })
 </script>`
 
 async function clickAndType(guest: Page, field: Locator, text: string): Promise<void> {
@@ -378,7 +396,7 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
     }
   })
 
-  test('a hidden page in which the owner typed or ticked something stays with it — behind another tab, of another session, in front of the closed window, in an iframe of the same site, of another site or one the page wrote itself — while an untouched page and one whose own script filled its field go in the same moment', async ({
+  test('a hidden page in which the owner typed, pasted or ticked something stays with it — behind another tab, of another session, in front of the closed window, in an iframe of the same site, of another site or one the page wrote itself, in an editor that stops the browser’s own typing or pasting and puts the text in by script — while an untouched page and one whose own script filled its field go in the same moment', async ({
     app,
     page,
     env
@@ -416,9 +434,26 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
     const editor = editorPage.frameLocator('iframe').locator('body')
     await clickAndType(editorPage, editor, 'typed-written-frame')
     await expect(editor).toHaveText('typed-written-frame')
+    await openAndShow(page, 'typed-by-script-editor', TYPES_ITS_OWN_TEXT_AS_NEW_EDITORS_DO)
+    const ownTyping = await guestByUrl(app, '/typed-by-script-editor')
+    const typedInto = ownTyping.locator('div')
+    await clickAndType(ownTyping, typedInto, 'typed-by-script-editor')
+    await expect(typedInto).toHaveText('typed-by-script-editor')
+    await openAndShow(
+      page,
+      'pasted-by-script-editor',
+      PASTES_A_DRAFT_ITSELF_WHATEVER_THE_CLIPBOARD_HOLDS
+    )
+    const ownPasting = await guestByUrl(app, '/pasted-by-script-editor')
+    const pastedInto = ownPasting.locator('div')
+    await pastedInto.click()
+    await ownPasting.keyboard.press('Meta+v')
+    await expect(pastedInto).toHaveText(PASTED_DRAFT)
     const inFront = await openAndTypeInItsField(app, page, 'typed-in-front')
     const touched = [
+      'pasted-by-script-editor',
       'ticked',
+      'typed-by-script-editor',
       'typed-in-front',
       'typed-other-session',
       'typed-other-site-frame',
@@ -436,13 +471,15 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
       .toEqual(touched)
     await expect(box).toBeChecked()
     await expect(editor).toHaveText('typed-written-frame')
+    await expect(typedInto).toHaveText('typed-by-script-editor')
+    await expect(pastedInto).toHaveText(PASTED_DRAFT)
     await expect(otherSession.field).toHaveValue('typed-other-session')
     await expect(sameSite.field).toHaveValue('typed-same-site-frame')
     await expect(otherSite.field).toHaveValue('typed-other-site-frame')
     await expect(inFront.field).toHaveValue('typed-in-front')
   })
 
-  test('a hidden page the owner typed in goes like any other once its form was sent, a link was followed, or the iframe with the text went to another page or was removed, also when another page crashed after typing, while a page that only changed its own address keeps the text', async ({
+  test('a hidden page the owner typed in goes like any other once its form was sent, a link was followed, or the iframe with the text went to another page or was removed, also when another page crashed after typing, or the owner went on and came Back to a page they never touched, while a page that only changed its own address keeps the text, and so does one the owner came Back to, where the browser put the text in again', async ({
     app,
     page,
     env
@@ -461,10 +498,29 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
     await form.guest.keyboard.press('Enter')
     await expect(form.guest.locator('p')).toHaveText('sent')
 
-    const link = `<input><a href="${pageNamed('followed')}">on</a>`
-    const linked = await openAndTypeInItsField(app, page, 'has-a-link', link)
-    await linked.guest.click('a')
-    await expect(linked.guest.locator('p')).toHaveText('followed')
+    const link = `<a href="${pageNamed('followed')}">on</a>`
+    const followTheLink = async (guest: Page): Promise<void> => {
+      await guest.click('a')
+      await expect(guest.locator('p')).toHaveText('followed')
+    }
+    const linked = await openAndTypeInItsField(app, page, 'has-a-link', `<input>${link}`)
+    await followTheLink(linked.guest)
+
+    const cameBack = await openAndTypeInItsField(app, page, 'typed-and-back', `<input>${link}`)
+    await followTheLink(cameBack.guest)
+    await navButton(page, 'Back').click()
+    await expect(cameBack.guest.locator('p')).toHaveText('typed-and-back')
+    await expect(cameBack.field).toHaveValue('typed-and-back')
+
+    await openAndShow(
+      page,
+      'untouched-and-back',
+      `<input type="checkbox"><input value="set by the page">${link}`
+    )
+    const untouched = await guestByUrl(app, '/untouched-and-back')
+    await followTheLink(untouched)
+    await navButton(page, 'Back').click()
+    await expect(untouched.locator('p')).toHaveText('untouched-and-back')
 
     const moved = await openAndTypeInItsField(app, page, 'frame-moved-on', frame)
     await moved.guest.keyboard.press('Enter')
@@ -492,14 +548,17 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
         'frame-removed',
         'new-address-only',
         'on-screen',
-        'sent'
+        'sent',
+        'typed-and-back',
+        'untouched-and-back'
       ])
 
     memoryPressure(env, 4)
     await expect
       .poll(aliveBesideTheCrashed, { timeout: TWO_READINGS_FIVE_SECONDS_APART_PLUS_ROOM_MS })
-      .toEqual(['new-address-only', 'on-screen'])
+      .toEqual(['new-address-only', 'on-screen', 'typed-and-back'])
     await expect(samePage.field).toHaveValue('new-address-only')
+    await expect(cameBack.field).toHaveValue('typed-and-back')
   })
 })
 
