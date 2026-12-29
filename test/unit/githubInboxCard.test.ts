@@ -170,14 +170,11 @@ describe('which pull requests take care of an issue', () => {
       itIs(false)
     ],
     [
-      'my own on a repository that is left out never comes in, so it does not count as waiting',
+      'my own on a repository that is switched off never comes in, so it does not count as waiting',
       () =>
         closers(
           { by: SAM, createdAt: YOUNG },
-          {
-            repositories: 'only-listed',
-            repositoryLists: { 'only-listed': [SHOP], 'all-but-listed': [] }
-          },
+          { repositoriesOff: ['github.com/acme/till'] },
           'acme/till'
         ),
       itIs(false, 'acme/till')
@@ -208,20 +205,26 @@ it('a pull request says on which branch its work is: of its own repository, and 
 
 describe('the workspace of a thing when the owner works in a clone of a fork', () => {
   const FORK = { '/work/my-fork': 'github.com/sam-work/shop' }
+  const OF_THE_FORK = { 'github.com/sam-work/shop#1': ['/work/my-fork'] }
 
-  it.each<[string, Record<string, string>, { pull: string[]; issue: string[] }]>([
+  it.each<[string, Record<string, string>, Record<string, string[]>]>([
     [
-      'only the fork is in the sidebar: the pull request from it belongs there, an issue of the original nowhere',
+      'only the fork is in the sidebar: an issue of the fork comes in there, nothing of the original does, not even the pull request sent from the fork',
       FORK,
-      { pull: ['/work/my-fork'], issue: [] }
+      OF_THE_FORK
     ],
     [
-      'the original is there too: both belong to the original',
+      'the original is there too: its issue and the pull request from the fork belong to the original',
       { ...FORK, '/work/shop': `github.com/${SHOP}` },
-      { pull: ['/work/shop'], issue: ['/work/shop'] }
+      {
+        ...OF_THE_FORK,
+        [`github.com/${SHOP}#412`]: ['/work/shop'],
+        [`github.com/${SHOP}#398`]: ['/work/shop']
+      }
     ]
   ])('%s', async (_what, sidebar, expected) => {
     const inbox = inboxOfGithub({ sidebar })
+    inbox.github.issue('sam-work/shop', 1, { by: DANA })
     inbox.github.issue(SHOP, 412, { by: DANA, assignees: [SAM.login] })
     inbox.github.pull(SHOP, 398, {
       by: SAM,
@@ -230,9 +233,7 @@ describe('the workspace of a thing when the owner works in a clone of a fork', (
       fromFork: 'sam-work/shop'
     })
     const things = await inbox.look()
-    const workspacesOf = (number: number) =>
-      things.find((t) => t.id === `github.com/${SHOP}#${number}`)!.workspaces
-    expect({ pull: workspacesOf(398), issue: workspacesOf(412) }).toEqual(expected)
+    expect(Object.fromEntries(things.map((t) => [t.id, t.workspaces]))).toEqual(expected)
   })
 })
 
@@ -242,9 +243,6 @@ it('nothing is ever written to GitHub: a look, the ask why things left and readi
   const [{ id }] = await inbox.look()
   await inbox.goneBecause([id])
   await inbox.readMore(id)
-  expect(inbox.asked.map((a) => a.question.trimStart().split(/\s/)[0])).toEqual([
-    'query',
-    'query',
-    'query'
-  ])
+  const asked = inbox.asked.map((a) => a.question.trimStart().split(/\s/)[0])
+  expect(new Set(asked)).toEqual(new Set(['query']))
 })

@@ -1,21 +1,15 @@
 import { useEffect, useState, type JSX } from 'react'
 import { isGhPlatform } from '@shared/gitAccountOps'
+import { serverNamed } from '@shared/githubUrl'
 import type { GitAccountView } from '@shared/types'
 import { Switch } from '@renderer/components/settings/Switch'
-import { useDraftSavedWhenLeft } from '@renderer/components/settings/useDraftSavedWhenLeft'
 import { updateSettings } from '@renderer/components/settings/useSettingsUpdate'
 import { useStore } from '@renderer/store'
 import '@renderer/accounts.css'
 import { plugin } from '../plugin'
 import { accountLabel, GITHUB_HOST } from '../shared/accountLabel'
-import { repositoryNamed } from '../shared/repositoryNamed'
-import {
-  LOOKS_EVERY_MIN,
-  MY_PULLS_AFTER_HOURS,
-  WAYS_TO_LIST,
-  type GithubInboxSettings,
-  type WayToList
-} from '../shared/settings'
+import { serverOfRepository, type InboxRepository } from '../shared/inboxRepositories'
+import { LOOKS_EVERY_MIN, MY_PULLS_AFTER_HOURS, type GithubInboxSettings } from '../shared/settings'
 
 type OnOrOff = {
   [K in keyof GithubInboxSettings]: GithubInboxSettings[K] extends boolean ? K : never
@@ -28,14 +22,6 @@ const ISSUES_AND_OTHERS_PULLS: [OnOrOff, string, string?][] = [
   ['pullsOthersOpened', 'Pull requests others open on my repositories'],
   ['pullsToReview', 'Pull requests that ask for my review', 'By name, not through a team.']
 ]
-
-const LISTED: Record<WayToList, [string, string]> = {
-  'only-listed': ['Only these', 'Once you list one, nothing from any other repository comes in.'],
-  'all-but-listed': ['All except these', 'Everything else comes in.']
-}
-
-const canCount = (way: WayToList, list: string[]): boolean =>
-  way === 'all-but-listed' || list.some(repositoryNamed)
 
 const AFTER: [GithubInboxSettings['myPullsAfterHours'], string][] = [
   ...MY_PULLS_AFTER_HOURS.map((hours): [typeof hours, string] => [
@@ -130,61 +116,78 @@ function OneOf<T extends string | number>({
   )
 }
 
-function ListedRepositories({ way }: { way: WayToList }): JSX.Element {
-  const lists = useStore((s) => s.settings.githubInbox.repositoryLists)
-  const { saveNow: _, ...field } = useDraftSavedWhenLeft(lists[way].join('\n'), (draft) => {
-    const names = draft
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-    save({
-      repositoryLists: { ...lists, [way]: names },
-      ...(canCount(way, names) && { repositories: way })
-    })
-    return names.join('\n')
-  })
-  const [label, whatItDoes] = LISTED[way]
+function useInboxRepositories(): InboxRepository[] | undefined {
+  const [repositories, setRepositories] = useState<InboxRepository[]>()
+  useEffect(() => {
+    let alive = true
+    const off = window.api.github.onInboxRepositories(setRepositories)
+    void window.api.github.inboxRepositories().then((all) => alive && setRepositories(all))
+    return () => {
+      alive = false
+      off()
+    }
+  }, [])
+  return repositories
+}
+
+function RepositoryRow({ repository }: { repository: InboxRepository }): JSX.Element {
+  const { name, names } = repository
+  const off = useStore((s) => s.settings.githubInbox.repositoriesOff)
+  const shown = serverOfRepository(name) === GITHUB_HOST ? name.slice(GITHUB_HOST.length + 1) : name
+  const turn = (on: boolean): void => {
+    const others = off.filter((one) => !names.includes(one))
+    save({ repositoriesOff: on ? others : [...others, ...names] })
+  }
   return (
-    <div className="set-row stack">
-      <div className="set-lab">
-        <b>{label}</b>
-        <small>
-          One per line, as owner/name. {whatItDoes} For your company server, put its address first:
-          git.acme.com/owner/name.
-        </small>
+    <div className="acct-row">
+      <div className="acct-main">
+        <span className="acct-name">{shown}</span>
+        <Switch
+          small
+          checked={!names.some((one) => off.includes(one))}
+          onChange={turn}
+          ariaLabel={shown}
+        />
       </div>
-      <textarea className="set-input" aria-label={label} rows={4} spellCheck={false} {...field} />
     </div>
   )
 }
 
-function Repositories(): JSX.Element {
-  const { repositories, repositoryLists } = useStore((s) => s.settings.githubInbox)
-  const [waitsForAName, setWaitsForAName] = useState<WayToList>()
-  const picked = waitsForAName ?? repositories
-  const pick = (next: GithubInboxSettings['repositories']): void => {
-    const counts = next === 'all' || canCount(next, repositoryLists[next])
-    setWaitsForAName(next === 'all' || counts ? undefined : next)
-    if (counts) save({ repositories: next })
-  }
+function Repositories({ servers }: { servers: string[] }): JSX.Element {
+  const theirs = useInboxRepositories()?.filter(({ name }) =>
+    servers.includes(serverOfRepository(name))
+  )
   return (
-    <>
-      <Row label="Repositories" hint="For every account above.">
-        <OneOf
-          label="Repositories"
-          options={[['all', 'All'], ...WAYS_TO_LIST.map((way) => [way, LISTED[way][0]] as const)]}
-          value={picked}
-          onPick={pick}
-        />
-      </Row>
-      {picked !== 'all' && <ListedRepositories key={picked} way={picked} />}
-    </>
+    <div className="set-row stack">
+      <div className="set-lab">
+        <b>Repositories</b>
+        <small>The ones of your workspaces. Turn off those you do not want in the Inbox.</small>
+      </div>
+      {theirs?.length === 0 && (
+        <div className="acct-empty">
+          None of your workspaces has a GitHub repository for an account that is on, so nothing
+          comes in.
+        </div>
+      )}
+      {!!theirs?.length && (
+        <div className="acct-scroll">
+          <div className="acct-list" role="group" aria-label="Repositories">
+            {theirs.map((its) => (
+              <RepositoryRow key={its.name} repository={its} />
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
   )
 }
 
 export function GithubInboxSettingsBlock(): JSX.Element {
   const inbox = useStore((s) => s.settings.githubInbox)
   const accounts = useGithubAccountsOnThisMac()
+  const servers = accounts
+    .filter(({ id }) => inbox.accounts.includes(id))
+    .map(({ host }) => serverNamed(host))
   const turnOnOrOff = ([key, label, hint]: [OnOrOff, string, string?]): JSX.Element => (
     <Row key={key} label={label} hint={hint}>
       <Switch checked={inbox[key]} onChange={(on) => save({ [key]: on })} ariaLabel={label} />
@@ -217,7 +220,7 @@ export function GithubInboxSettingsBlock(): JSX.Element {
           onPick={(everyMin) => save({ everyMin })}
         />
       </Row>
-      <Repositories />
+      {servers.length > 0 && <Repositories servers={servers} />}
       {ISSUES_AND_OTHERS_PULLS.map(turnOnOrOff)}
       <Row label="My own pull requests" hint="When no session is on them.">
         <OneOf

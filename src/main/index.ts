@@ -47,6 +47,7 @@ import {
 import { SessionAccounts } from './sessionAccounts'
 import { SessionOwnPicks } from './sessionOwnPicks'
 import { folderOnOneOf, OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
+import { BackgroundFile } from './backgroundFile'
 import { checkedOutBranchOf, repoOfFolder } from './checkedOutBranch'
 import { carriesTheWorkOn } from './hookRouting'
 import { SavedUsage } from './savedUsage'
@@ -170,7 +171,7 @@ import {
 } from './connectors'
 import { passwordsOn } from '@plugins/passwords/api'
 import { agentsInLoginShell, sshEnvFromLogin } from './loginShell'
-import { oncePerName, watchAndSweepJsonDrops, writeWholeBeforeVisible } from './jsonDrops'
+import { oncePerName, readJson, watchAndSweepJsonDrops, writeWholeBeforeVisible } from './jsonDrops'
 import { answerPickRequest } from './pickRequests'
 import { setupStatusline } from './statusline'
 import { setupPlaywrightCli } from './playwrightCli'
@@ -2545,6 +2546,9 @@ async function askWhereItIs<T>(
 }
 
 const INBOX_LOOK_WITHIN_MS = 30_000
+const inboxRepositoriesFile = (): string =>
+  path.join(app.getPath('userData'), 'github-inbox-repositories.json')
+const inboxRepositoriesOnDisk = new BackgroundFile(inboxRepositoriesFile)
 
 const githubMain: PluginStartDeps['github']['main'] = {
   repos: (wsPath) => hosts.of(wsPath).github,
@@ -2567,7 +2571,12 @@ const githubMain: PluginStartDeps['github']['main'] = {
     whyItCannotUse: async (wsPath, id) =>
       gitAccounts ? gitAccounts.whyItCannotUse(wsPath, id) : 'not-signed-in',
     pick: async (wsPath, id) => gitAccounts?.pick(wsPath, id),
-    repoOf: (wsPath) => askWhereItIs(wsPath, repoOfFolder)
+    repoOf: (wsPath) => askWhereItIs(wsPath, repoOfFolder),
+    savedRepositories: {
+      load: () => readJson(inboxRepositoriesFile()),
+      save: (repositories) => inboxRepositoriesOnDisk.write(JSON.stringify(repositories))
+    },
+    lookNow: () => inboxLine?.lookNow()
   },
   confirmExternalWrite: (request, execute) => connectorWriteAsks!.confirm(request, execute),
   butlerSide,
@@ -3651,6 +3660,7 @@ app.whenReady().then(() => {
       void freshness?.refreshLocal(wsPaths)
       void gitAccounts?.refreshRepoKeys(wsPaths).then(() => workspaceMgr?.restampLive())
       startedPlugins.github.sweepNow()
+      startedPlugins.github.workspacesRescanned()
       for (const agent of startedAgents) agent.workspacesRescanned()
       machineRequests.watchRemoteHookMirrors()
     },
@@ -4496,6 +4506,7 @@ app.on('before-quit', (e) => {
   sessionOwnPicks?.flushSync()
   sessionsOnThings?.flushSync()
   savedHomeUsage.flushSync()
+  inboxRepositoriesOnDisk.flushSync()
   sessionBackends.flushSync()
   flushAttention()
   flushPendingNudges()
