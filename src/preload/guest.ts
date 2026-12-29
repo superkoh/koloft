@@ -66,42 +66,55 @@ interface PageField {
   readOnly?: boolean
   disabled?: boolean
   shadowRoot?: { activeElement: PageField | null } | null
-  contentDocument?: {
-    addEventListener(type: string, fn: (e: PageEvent) => void, capture: boolean): void
-  } | null
-  getAttribute?(name: string): string | null
+  contentDocument?: object | null
+  contentWindow?: PageWindow | null
   blur(): void
   focus(options: { preventScroll: boolean }): void
 }
 
 interface PageEvent {
   isTrusted: boolean
+  target: PageField | null
+  currentTarget: unknown
   composedPath(): PageField[]
   stopImmediatePropagation(): void
 }
 
-const page = globalThis as unknown as {
-  document: { activeElement: PageField | null; hasFocus(): boolean }
+interface PageListens {
   addEventListener(type: string, fn: (e: PageEvent) => void, capture: boolean): void
+}
+
+interface PageWindow extends PageListens {
+  document: PageListens & { activeElement: PageField | null; hasFocus(): boolean }
   setTimeout(fn: () => void, ms: number): unknown
 }
 
+const page = globalThis as unknown as PageWindow
+
 // PLATFORM§8
-let toldOfAnEdit = false
-const tellOfTheFirstEdit = (e: PageEvent): void => {
-  if (!e.isTrusted || toldOfAnEdit) return
-  toldOfAnEdit = true
-  ipcRenderer.send('browser:page-edited')
+const windowsWithAnEdit = new Set<unknown>()
+const tellWhetherAnEditIsLeft = (): void =>
+  ipcRenderer.send('browser:page-edited', windowsWithAnEdit.size > 0)
+const somethingWasEdited = (e: PageEvent): void => {
+  if (!e.isTrusted || windowsWithAnEdit.has(e.currentTarget)) return
+  windowsWithAnEdit.add(e.currentTarget)
+  tellWhetherAnEditIsLeft()
 }
-const NO_PAGE_TO_LOAD = /^(about:blank|javascript:.*)?$/is
-const listenInTheBlankFrameTheCaretWentInto = (): void => {
-  const frame = caretHolder()
-  if (!frame?.contentDocument || frame.getAttribute?.('srcdoc')) return
-  if (NO_PAGE_TO_LOAD.test(frame.getAttribute?.('src') ?? ''))
-    frame.contentDocument.addEventListener('input', tellOfTheFirstEdit, true)
+const itsPageIsGone = (e: PageEvent): void => {
+  if (windowsWithAnEdit.delete(e.currentTarget)) tellWhetherAnEditIsLeft()
 }
-page.addEventListener('input', tellOfTheFirstEdit, true)
-page.addEventListener('blur', listenInTheBlankFrameTheCaretWentInto, true)
+const listenForEdits = (win: PageWindow): void => {
+  win.addEventListener('input', somethingWasEdited, true)
+  win.addEventListener('pagehide', itsPageIsGone, true)
+  win.document.addEventListener('load', listenInTheFrameThatLoaded, true)
+}
+const listenInFrame = (frame: PageField | null): void => {
+  const ofThisSite = !!frame?.contentDocument
+  if (ofThisSite && frame.contentWindow) listenForEdits(frame.contentWindow)
+}
+const listenInTheFrameThatLoaded = (e: PageEvent): void => listenInFrame(e.target)
+listenForEdits(page)
+page.addEventListener('blur', () => listenInFrame(caretHolder()), true)
 
 const INPUT_TYPES_NO_WORD_IS_TYPED_IN = [
   'number',

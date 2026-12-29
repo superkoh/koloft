@@ -15,9 +15,12 @@ export class EditedPages {
     })
   }
 
-  edited(page: WebContents, frame: WebFrameMain | null): void {
+  reported(page: WebContents, frame: WebFrameMain | null, holdsAnEdit: boolean): void {
     if (!frame) return
-    this.frames.set(page, (this.frames.get(page) ?? new Set()).add(frame.frameTreeNodeId))
+    const edited = this.frames.get(page) ?? new Set()
+    if (holdsAnEdit) edited.add(frame.frameTreeNodeId)
+    else edited.delete(frame.frameTreeNodeId)
+    this.frames.set(page, edited)
   }
 
   holdsAnEdit(page: WebContents): boolean {
