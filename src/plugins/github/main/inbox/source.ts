@@ -70,8 +70,8 @@ export function githubInbox(d: SourceDeps): GithubInbox {
   })
   let lookedWith = repositories.inWorkspaces()
   const workspacesRescanned = async (): Promise<void> => {
-    if (!turnedOn().length) return
     await repositories.askNewOnes()
+    if (!turnedOn().length) return
     const now = repositories.inWorkspaces()
     if (now === lookedWith) return
     lookedWith = now

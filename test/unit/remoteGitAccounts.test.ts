@@ -829,7 +829,8 @@ describe("Koloft's own gh run on a machine", () => {
       host: 'github.com'
     }
   ): {
-    gh: () => ReturnType<GitMachineAccounts['gh']>
+    repo: string
+    gh: (runsIn?: string) => ReturnType<GitMachineAccounts['gh']>
   } {
     const repo = path.join(home, 'repo')
     sh(`git init -q '${repo}'`)
@@ -841,7 +842,7 @@ describe("Koloft's own gh run on a machine", () => {
     fs.mkdirSync(brew, { recursive: true })
     fs.writeFileSync(
       path.join(brew, 'gh'),
-      `#!/bin/sh\necho "brew gh $GH_TOKEN $*"\nprintf '%s\\n' "$GH_HOST" "$GH_TOKEN" "$GH_ENTERPRISE_TOKEN" > '${home}/gh-signs-in-with'\n`,
+      `#!/bin/sh\necho "brew gh $GH_TOKEN $*"\nprintf '%s\\n' "$GH_HOST" "$GH_TOKEN" "$GH_ENTERPRISE_TOKEN" "$PWD" > '${home}/gh-signs-in-with'\n`,
       {
         mode: 0o755
       }
@@ -860,7 +861,10 @@ describe("Koloft's own gh run on a machine", () => {
       const banner = script === MACHINE_LOGIN_PATH ? 'Welcome to the box' : ''
       return { code: r.status, stdout: banner + r.stdout, stderr: r.stderr }
     })
-    return { gh: () => machine.gh('box', repo, ['api', 'user']) }
+    return {
+      repo,
+      gh: (runsIn = repo) => machine.gh('box', repo, ['api', 'user'], runsIn)
+    }
   }
 
   it("finds a gh only the user's login shell puts on PATH, asking that shell once per machine, whatever it prints or leaves running", async () => {
@@ -873,6 +877,8 @@ describe("Koloft's own gh run on a machine", () => {
     expect(LOGIN_SHELL_RUNS()).toBe(1)
   })
 
+  const ranWith = (): string[] =>
+    fs.readFileSync(path.join(home, 'gh-signs-in-with'), 'utf8').split('\n')
   const KEY = 'GH-TOKEN'
   const NOT_THE_KEY_BUT_SET = expect.stringMatching(/^(?!GH-TOKEN$).+$/)
 
@@ -890,10 +896,22 @@ describe("Koloft's own gh run on a machine", () => {
         host
       })
       expect((await machine.gh()).missing).toBe(false)
-      const signsInWith = fs.readFileSync(path.join(home, 'gh-signs-in-with'), 'utf8').split('\n')
-      expect(signsInWith.slice(0, 3)).toEqual([host, ghToken, ghEnterpriseToken])
+      expect(ranWith().slice(0, 3)).toEqual([host, ghToken, ghEnterpriseToken])
     }
   )
+
+  it('runs in the folder the agent is in, so its file paths keep working, signed in with the account of the repository the command is about; in a folder that is gone it does not run', async () => {
+    const machine = machineWhoseLoginShellSets(`${home}/brew/bin:/usr/bin:/bin`)
+    const above = path.dirname(machine.repo)
+    for (const folder of [machine.repo, above]) {
+      expect((await machine.gh(folder)).code).toBe(0)
+      const [host, key, , ranIn] = ranWith()
+      expect([host, key, ranIn]).toEqual(['github.com', KEY, folder])
+    }
+    const gone = await machine.gh(path.join(above, 'gone'))
+    expect(gone).toMatchObject({ stdout: '', missing: false })
+    expect(gone.code).not.toBe(0)
+  })
 
   it("takes only the absolute folders of the login shell's PATH, so a gh in the repository's folder never runs, and a machine with no gh asks its login shell once, then again only an hour later", async () => {
     vi.useFakeTimers({ toFake: ['Date'] })

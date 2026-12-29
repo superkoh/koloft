@@ -142,7 +142,9 @@ export function linePlaces({
     const account = theOneUsedIn(folder, seen)
     const inside = folder.slice(workspace.length + 1)
     const workInside = inside
-      ? [`This is about what is in the folder ${inside} of this workspace: work in that folder.`]
+      ? [
+          `This is about the folder ${inside} of this workspace: go into it before you run anything.`
+        ]
       : []
     if (!account) return [taskFromTheCard(card, action, seen[0]), ...workInside].join('\n\n')
     if (accounts.usedIn(folder).length === 1)

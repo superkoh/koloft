@@ -1,7 +1,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_GITHUB_INBOX } from '../../../../src/plugins/github/shared/settings'
 import { formatRemoteKey } from '../../../../src/shared/remoteKey'
 import {
   account,
@@ -204,6 +205,86 @@ describe('koloft gh in an ordinary session', () => {
     const said = await refusal(koloft({ ...onTheMachine, machineAnswers }), PR_LIST)
     expect(said).toMatch(/KOLOFT-UNTRUSTED-START[^]*HTTP 401: Bad credentials/)
     expect(said).not.toContain('could not be read')
+  })
+})
+
+describe('koloft gh in a workspace folder that holds several repositories', () => {
+  const REPOSITORIES = {
+    shop: { repo: 'github.com/acme/shop', picked: BOB },
+    '.github': { repo: 'github.com/acme/.github', picked: CAROL },
+    'shop-at-work': { repo: `${SERVER}/acme/shop`, picked: ERIN },
+    free: { repo: 'github.com/acme/free', picked: undefined }
+  }
+  const onThisMac = (): string => {
+    const folder = path.join(root, 'all')
+    fs.mkdirSync(folder, { recursive: true })
+    return folder
+  }
+  const onAMachine = (): string => formatRemoteKey(MACHINE, onThisMac())
+
+  async function atItsTop(folder: string, inTheInbox = [BOB.id]): Promise<KoloftWithGithub> {
+    const inside = Object.entries(REPOSITORIES)
+    const repositoriesIn = vi.fn(async () =>
+      inside.map(([name, { repo }]) => ({ folder: name, repo }))
+    )
+    const k = koloft({
+      cwd: onThisMac(),
+      workspace: folder,
+      pinned: [folder],
+      known: [BOB, CAROL, ERIN],
+      picked: Object.fromEntries(
+        inside.flatMap(([name, { picked }]) => (picked ? [[`${folder}/${name}`, picked]] : []))
+      ),
+      owner: 'allows',
+      inbox: {
+        settings: () => ({ ...DEFAULT_GITHUB_INBOX, accounts: inTheInbox }),
+        repositoriesIn
+      }
+    })
+    k.workspacesRescanned()
+    if (inTheInbox.length) await vi.waitFor(() => expect(repositoriesIn).toHaveResolved())
+    return k
+  }
+
+  describe.each([
+    ['on this Mac', onThisMac, 'this Mac'],
+    ['on a machine', onAMachine, 'a machine']
+  ] as const)('%s, at its top', (_where, folderOf, on) => {
+    it.each([
+      [[...PR_LIST, '--repo', 'acme/shop'], 'bob'],
+      [[...PR_LIST, '--repo', 'Acme/.GitHub'], 'carol'],
+      [[...PR_LIST, '--repo', `${SERVER}/acme/shop`], 'erin'],
+      [['pr', 'view', 'https://github.com/acme/.github/pull/3'], 'carol'],
+      [['issue', 'view', `https://${SERVER}/acme/shop/issues/5`], 'erin'],
+      [['release', 'delete', 'v1', '--repo', 'acme/.github'], 'carol'],
+      [['issue', 'delete', 'https://github.com/acme/.github/issues/5', '--yes'], 'carol']
+    ])(
+      '%j runs as %s, the account of the repository inside that it names, and in the folder the agent is in',
+      async (args, signedInAs) => {
+        const folder = folderOf()
+        const k = await atItsTop(folder)
+        const { text } = await k.call('gh', args)
+        expect(k.ran, text).toEqual([{ on, where: folder, args, signedInAs }])
+      }
+    )
+
+    it('runs as the account of the repository inside that it names also when the owner has no GitHub account turned on in the Inbox', async () => {
+      const k = await atItsTop(folderOf(), [])
+      const { text } = await k.call('gh', [...PR_LIST, '--repo', 'acme/shop'])
+      expect(k.ran, text).toMatchObject([{ signedInAs: 'bob' }])
+    })
+
+    it('does not run when it names none of them, and says to run it inside one or to name one; nor when no account is picked for the one it names', async () => {
+      const k = await atItsTop(folderOf())
+      for (const args of [PR_LIST, [...PR_LIST, '--repo', 'octo/other']]) {
+        const said = await refusal(k, args)
+        expect(said).toContain('gh did not run')
+        expect(said).toMatch(/inside one of them, or name one with --repo/)
+      }
+      expect(await refusal(k, [...PR_LIST, '--repo', 'acme/free'])).toContain(
+        'no GitHub account is picked'
+      )
+    })
   })
 })
 

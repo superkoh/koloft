@@ -1,5 +1,6 @@
 import { onTestFinished, vi } from 'vitest'
 import type { LineThing, WhyItIsGone } from '../../../src/core/inboxLine'
+import { THE_FOLDER_ITSELF, type RepositoryInFolder } from '../../../src/core/repositoryInFolder'
 import type { GithubMain } from '../../../src/plugins/github/main/githubMain'
 import {
   DEFAULT_GITHUB_INBOX,
@@ -39,7 +40,16 @@ export interface InboxOfGithub {
 
 export const NO_REPOSITORY = null
 export const CANNOT_ANSWER_NOW = undefined
-export type Sidebar = Record<string, string | typeof NO_REPOSITORY | typeof CANNOT_ANSWER_NOW>
+type Holds = string | typeof NO_REPOSITORY | typeof CANNOT_ANSWER_NOW
+type FoldersInside = Record<string, Holds>
+export type Sidebar = Record<string, Holds | FoldersInside>
+
+function repositoriesOf(entry: Holds | FoldersInside): RepositoryInFolder[] | undefined {
+  if (entry === CANNOT_ANSWER_NOW) return undefined
+  if (entry === NO_REPOSITORY) return []
+  if (typeof entry === 'string') return [{ folder: THE_FOLDER_ITSELF, repo: entry }]
+  return Object.entries(entry).map(([folder, repo]) => ({ folder, repo }))
+}
 
 export interface GivenInbox extends Pick<Setup, 'known' | 'picked' | 'keyNotReadable' | 'inbox'> {
   settings?: Partial<GithubInboxSettings>
@@ -80,7 +90,7 @@ export function inboxOfGithub(given: GivenInbox = {}): InboxOfGithub {
     },
     inbox: {
       settings: () => settings,
-      repoOf: async (workspace) => sidebar()[workspace],
+      repositoriesIn: async (workspace) => repositoriesOf(sidebar()[workspace]),
       gh: async (args, env) => {
         const question = questionOf(args)
         const [host, as] = [env.GH_HOST!, env.GH_TOKEN!]
