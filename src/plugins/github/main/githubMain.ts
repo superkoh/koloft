@@ -35,7 +35,7 @@ import {
   repoGhActsOn,
   type GhAsk
 } from './ghAsks'
-import { whatIsNamed } from './ghNamed'
+import { whatIsNamed, type Named } from './ghNamed'
 import { GITHUB_HOST } from '../shared/accountLabel'
 import { CHANNELS } from '../shared/ipc'
 import { githubInbox, type GithubInbox, type GithubInboxDeps } from './inbox/source'
@@ -178,14 +178,26 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     return url ? ownerSlashNameOnAnyHost(url) : undefined
   }
 
+  const folderInside = (workspace: string, { slug, hosts }: Named): string | undefined => {
+    if (!slug) return undefined
+    const [server = GITHUB_HOST] = hosts.map(serverNamed)
+    const folder =
+      inbox.folderOf(workspace, (name) => name === `${server}/${slug}`) ??
+      (hosts.length ? undefined : inbox.folderOf(workspace, (name) => name.endsWith(`/${slug}`)))
+    return folder === workspace ? undefined : folder
+  }
+
   const accountOfRepo = async (
     repo: string,
+    hosts: string[],
     accounts: GhAccount[]
   ): Promise<GhAccount | undefined> => {
     const found = await Promise.all(
       d.pinnedPaths().map(async (ws) => {
-        const account = accounts.find((a) => a.id === d.accounts.picked(ws))
-        return account && (await repoOfWorkspace(ws))?.toLowerCase() === repo ? account : undefined
+        const inside = folderInside(ws, { slug: repo, hosts })
+        const account = accounts.find((a) => a.id === d.accounts.picked(inside ?? ws))
+        const isIt = !!inside || (await repoOfWorkspace(ws))?.toLowerCase() === repo
+        return account && isIt ? account : undefined
       })
     )
     return found.find((a) => a?.host === GITHUB_HOST) ?? found.find(Boolean)
@@ -207,24 +219,34 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
       verb: GH_VERB,
       accountRef,
       accounts,
-      guessedAccount: repo ? await accountOfRepo(repo, accounts) : undefined
+      guessedAccount: repo ? await accountOfRepo(repo, named.hosts, accounts) : undefined
     })
   }
 
-  const pickedAccount = async (...folders: string[]): Promise<Parsed<GhAccount>> => {
-    let a: GitAccount | undefined
-    for (const folder of folders) a ??= await d.accounts.of(folder)
+  const pickedAccount = async (folder: string | undefined): Promise<Parsed<GhAccount>> => {
+    const a = folder && (await d.accounts.of(folder))
     if (!a) return fail(NO_ACCOUNT_PICKED)
     return isGhPlatform(a.platform) ? { ok: true, value: ghAccount(a) } : fail(notAGithubAccount(a))
   }
 
-  const folderOfTheNamedRepository = (workspace: string, args: string[]): string | undefined => {
-    const { slug, hosts } = whatIsNamed(args)
-    if (!slug) return undefined
-    const [server] = hosts.map(serverNamed)
-    return inbox.folderOf(workspace, (name) =>
-      server ? name === `${server}/${slug}` : name.endsWith(`/${slug}`)
-    )
+  const folderWithAnAccount = async (
+    folders: string[],
+    workspace: string | undefined,
+    args: string[]
+  ): Promise<string | undefined> => {
+    const firstWithOne = async (some: string[]): Promise<string | undefined> => {
+      for (const folder of some) if (await d.accounts.of(folder)) return folder
+      return undefined
+    }
+    const named = whatIsNamed(args)
+    const inside = (): string[] => {
+      const folder = workspace && folderInside(workspace, named)
+      return folder ? [folder] : []
+    }
+    const found = await firstWithOne([...inside(), ...folders])
+    if (found || !workspace || !named.slug) return found
+    await inbox.askAgain(workspace)
+    return firstWithOne(inside())
   }
 
   // ADR-0036
@@ -255,17 +277,14 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     const remote = workspace && parseRemoteKey(workspace)
     const inside = !!workspace && isUnderAnyRoot(cwd, [barePath(workspace)])
     const onMachine = remote && (inside ? formatRemoteKey(remote.host, cwd) : workspace)
-    const named = workspace && folderOfTheNamedRepository(workspace, args)
-    const signedInFor = onMachine && named && !(await d.accounts.of(onMachine)) ? named : onMachine
-    const found = d.butlerSide(tabId)
+    const folders = onMachine
+      ? [onMachine]
+      : [...(inside ? [cwd] : []), ...(workspace ? [workspace] : [])]
+    const isButler = d.butlerSide(tabId)
+    const signedInFor = isButler ? undefined : await folderWithAnAccount(folders, workspace, args)
+    const found = isButler
       ? await butlersAccount(args, accountRef)
-      : signedInFor
-        ? await pickedAccount(signedInFor)
-        : await pickedAccount(
-            ...(inside ? [cwd] : []),
-            ...(workspace ? [workspace] : []),
-            ...(named ? [named] : [])
-          )
+      : await pickedAccount(signedInFor)
     if (!found.ok) return found
     const account = found.value
     const other = whatIsNamed(args).hosts.find((host) => host !== account.host)

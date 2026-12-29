@@ -41,11 +41,17 @@ case $? in
   ${NO_REPOSITORY}) ;;
   *) exit 1 ;;
 esac
-for inside in */ .[!.]*/; do
-  [ -e "./$inside.git" ] || continue
-  says=$(cd "./$inside" && its_repository)
-  answer "\${inside%/}" "$?" "$says"
-done
+look_inside_each_whose_git_is() {
+  for inside in */ .[!.]*/; do
+    [ "$1" "./$inside.git" ] || continue
+    says=$(cd "./$inside" && its_repository)
+    answer "\${inside%/}" "$?" "$says"
+  done
+}
+a_folder_as_in_a_clone=-d
+a_file_as_in_a_linked_worktree=-f
+look_inside_each_whose_git_is $a_folder_as_in_a_clone
+look_inside_each_whose_git_is $a_file_as_in_a_linked_worktree
 exit 0`
 
 // PLATFORM§30

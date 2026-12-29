@@ -2,6 +2,7 @@ import { wrapUntrustedOutput } from '@core/connector'
 import type { LineAccount, LineSource } from '@core/inboxLine'
 import type { CheckedOut } from '@core/sessionsOnThings'
 import type { InboxAction, InboxBlock, InboxCard, InboxPlace, PickedPlace } from '@shared/inbox'
+import { barePath } from '@shared/remoteKey'
 import type { ThingInLine } from './lineFile'
 
 export interface SidebarWorkspace {
@@ -136,15 +137,11 @@ export function linePlaces({
     card: Readonly<InboxCard>,
     action: Readonly<InboxAction>,
     seen: LineAccount[],
-    workspace: string
+    { folder, inside }: { folder: string; inside: string }
   ): string | undefined => {
-    const folder = accounts.folderFor(workspace, card.key)
     const account = theOneUsedIn(folder, seen)
-    const inside = folder.slice(workspace.length + 1)
     const workInside = inside
-      ? [
-          `This is about the folder ${inside} of this workspace: go into it before you run anything.`
-        ]
+      ? [`This is about the folder ${inside}: go into it before you run anything.`]
       : []
     if (!account) return [taskFromTheCard(card, action, seen[0]), ...workInside].join('\n\n')
     if (accounts.usedIn(folder).length === 1)
@@ -152,10 +149,14 @@ export function linePlaces({
     return `${action.run.task}\n\nThis card came in through the ${service} account ${account.label} (id: ${account.id}). This workspace uses several.`
   }
 
-  const whereItsWorkIs = async (card: Readonly<InboxCard>, workspace: string): Promise<string> => {
+  const whereItsWorkIs = async (
+    card: Readonly<InboxCard>,
+    workspace: string,
+    folder: string
+  ): Promise<string> => {
     const { workspaces, branches } = thingOf(card.key) ?? {}
-    if (!branches || !workspaces?.includes(workspace)) return workspace
-    return (await folderOnBranch(workspace, branches)) ?? workspace
+    if (!branches || !workspaces?.includes(workspace)) return folder
+    return (await folderOnBranch(folder, branches)) ?? folder
   }
 
   const startIn = async (
@@ -164,10 +165,14 @@ export function linePlaces({
     seen: LineAccount[],
     workspace: string
   ): Promise<LineStartResult> => {
-    const task = taskFor(card, action, seen, workspace)
+    const folder = accounts.folderFor(workspace, card.key)
+    const itsWork = await whereItsWorkIs(card, workspace, folder)
+    const isInside = folder !== workspace
+    const inside = isInside ? barePath(itsWork).replace(`${barePath(workspace)}/`, '') : ''
+    const task = taskFor(card, action, seen, { folder, inside })
     return {
       ok: true,
-      workspace: await whereItsWorkIs(card, workspace),
+      workspace: isInside ? workspace : itsWork,
       ...(task !== undefined && { task })
     }
   }

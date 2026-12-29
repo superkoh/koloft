@@ -37,6 +37,7 @@ export interface WorkspaceRepositoriesDeps {
 export interface WorkspaceRepositories {
   askAll(): Promise<void>
   askNewOnes(): Promise<void>
+  askAgain(workspace: string): Promise<void>
   inWorkspaces(): string
   namesOn(server: string): string[]
   areNowCalled(names: ReadonlyMap<string, string>): void
@@ -120,22 +121,30 @@ export function workspaceRepositories(d: WorkspaceRepositoriesDeps): WorkspaceRe
     })
   }
 
-  const ask = async (workspaces: string[]): Promise<void> => {
-    await Promise.all(
-      workspaces.map(async (workspace) => {
-        const found = await d.repositoriesIn(workspace)
-        if (!found) return
-        hasAnswered.add(workspace)
-        const held = heldNow(workspace, found)
-        if (held.length) joined.set(workspace, held)
-        else joined.delete(workspace)
-        const inside = held.filter(({ folder }) => folder !== THE_FOLDER_ITSELF)
-        await d.accountsMayBeUsedIn(
-          workspace,
-          inside.map(({ folder }) => placeOf(workspace, folder))
-        )
-      })
+  const askOne = async (workspace: string): Promise<void> => {
+    const found = await d.repositoriesIn(workspace)
+    if (!found) return
+    hasAnswered.add(workspace)
+    const held = heldNow(workspace, found)
+    if (held.length) joined.set(workspace, held)
+    else joined.delete(workspace)
+    const inside = held.filter(({ folder }) => folder !== THE_FOLDER_ITSELF)
+    await d.accountsMayBeUsedIn(
+      workspace,
+      inside.map(({ folder }) => placeOf(workspace, folder))
     )
+  }
+
+  const running = new Map<string, Promise<void>>()
+  const askOneAtATime = (workspace: string): Promise<void> => {
+    const asked =
+      running.get(workspace) ?? askOne(workspace).finally(() => running.delete(workspace))
+    running.set(workspace, asked)
+    return asked
+  }
+
+  const ask = async (workspaces: string[]): Promise<void> => {
+    await Promise.all(workspaces.map(askOneAtATime))
     isFirstAskEver = false
     const pinned = new Set(d.pinnedPaths())
     for (const workspace of joined.keys()) if (!pinned.has(workspace)) joined.delete(workspace)
@@ -146,6 +155,7 @@ export function workspaceRepositories(d: WorkspaceRepositoriesDeps): WorkspaceRe
   return {
     askAll: () => ask(d.pinnedPaths()),
     askNewOnes: () => ask(d.pinnedPaths().filter((workspace) => !hasAnswered.has(workspace))),
+    askAgain: (workspace) => ask([workspace]),
     inWorkspaces: () =>
       JSON.stringify(
         [...joined].map(([workspace, held]) => [workspace, held.map((its) => its.repo)])
@@ -158,9 +168,10 @@ export function workspaceRepositories(d: WorkspaceRepositoriesDeps): WorkspaceRe
     list,
     shown,
     folderOf: (workspace, isIt) => {
-      const its = joined
-        .get(workspace)
-        ?.find(({ repo }) => isIt(lower(repo)) || isIt(lower(nameNow(repo))))
+      const clones = (joined.get(workspace) ?? []).filter(
+        ({ repo }) => isIt(lower(repo)) || isIt(lower(nameNow(repo)))
+      )
+      const its = clones.find(({ folder, repo }) => repo.endsWith(`/${folder}`)) ?? clones[0]
       return its && placeOf(workspace, its.folder)
     }
   }

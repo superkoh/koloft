@@ -47,6 +47,7 @@ export interface GithubInbox {
   repositories(): Promise<InboxRepository[]>
   workspacesRescanned(): Promise<void>
   folderOf: WorkspaceRepositories['folderOf']
+  askAgain: WorkspaceRepositories['askAgain']
 }
 
 export function githubInbox(d: SourceDeps): GithubInbox {
@@ -70,6 +71,7 @@ export function githubInbox(d: SourceDeps): GithubInbox {
   })
   let lookedWith = repositories.inWorkspaces()
   const workspacesRescanned = async (): Promise<void> => {
+    if (!pluginStateOf(plugin.id).on) return
     await repositories.askNewOnes()
     if (!turnedOn().length) return
     const now = repositories.inWorkspaces()
@@ -148,6 +150,7 @@ export function githubInbox(d: SourceDeps): GithubInbox {
       return repositories.shown()
     },
     workspacesRescanned,
-    folderOf: repositories.folderOf
+    folderOf: repositories.folderOf,
+    askAgain: repositories.askAgain
   }
 }

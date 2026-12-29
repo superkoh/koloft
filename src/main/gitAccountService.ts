@@ -550,10 +550,13 @@ export class GitAccountService {
   }
 
   views(): GitAccountView[] {
-    const usedBy = (a: GitAccount, machine?: string): string[] =>
-      this.picksIn(machine)
-        .filter((p) => p.account === a.id)
-        .flatMap((p) => this.keys.workspacesOf(p.repo))
+    const usedBy = (a: GitAccount, machine?: string): string[] => [
+      ...new Set(
+        this.picksIn(machine)
+          .filter((p) => p.account === a.id)
+          .flatMap((p) => this.keys.workspacesOf(p.repo))
+      )
+    ]
     return [...this.scopes].flatMap(([machine, s]) =>
       s.accounts.map((a) => ({
         ...a,

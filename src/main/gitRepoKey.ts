@@ -93,11 +93,13 @@ export class GitRepoKeys {
   }
 
   async holds(wsPath: string, foldersInside: string[]): Promise<boolean> {
+    const before = this.foldersInside.get(wsPath) ?? []
+    const isAnotherList = before.join('\n') !== foldersInside.join('\n')
     this.foldersInside.set(wsPath, foldersInside)
     const unknown = foldersInside.filter((folder) => !this.known(folder))
     const found = await this.keysOf(unknown)
     unknown.forEach((folder, i) => found[i] && this.otherFolders.set(folder, found[i]))
-    return found.some(Boolean)
+    return isAnotherList || found.some(Boolean)
   }
 
   workspacesOf(repoKey: string): string[] {
