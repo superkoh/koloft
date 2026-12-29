@@ -1084,13 +1084,14 @@
         <h2>A tab is not a session</h2>
         <p>
           The tab is the terminal the agent runs in. The session is the chat inside it. Some things
-          swap the chat but keep the tab: <code>/clear</code>, a resume, or a restart
-          (<kbd>⇧⌘R</kbd>). The Workbench belongs to the tab, so your open files, web pages and
-          shell stay put. Background work that still runs keeps its
-          <a href="#background">mark</a> on the tab until it ends, also when you type
-          <code>/clear</code>, <code>/resume</code> or <code>/branch</code> in Claude Code, or
-          <code>/new</code> or <code>/resume</code> in Codex. With <code>/branch</code>, the tab
-          goes along to the new conversation, and the one you left keeps a row of its own.
+          swap the chat but keep the tab: <code>/clear</code> (<code>/new</code> in Codex),
+          <code>/branch</code> in Claude Code, a resume, or a restart (<kbd>⇧⌘R</kbd>). The
+          Workbench belongs to the tab, so your open files, web pages and shell stay put. Background
+          work that still runs keeps its <a href="#background">mark</a> on the tab until it ends,
+          also when you type <code>/clear</code>, <code>/resume</code> or <code>/branch</code> in
+          Claude Code, or <code>/new</code> or <code>/resume</code> in Codex. With
+          <code>/branch</code>, the tab goes along to the new conversation, and the one you left
+          keeps a row of its own.
         </p>
 
         <pre
@@ -1282,6 +1283,7 @@
           This is Claude Code's own; it works on your Mac and in a
           <a href="../remote/">remote folder</a>.
         </p>
+
         <h2 id="the-sidebar">The sidebar</h2>
         <p>
           Under the <a href="#inbox">Inbox</a> row comes your
@@ -1352,6 +1354,13 @@
             >
           </li>
           <li>
+            <a href="../accounts/#gmail">Connectors…</a>
+            <span class="why"
+              >— pick the Gmail mailbox its sessions can use (there once you have connected
+              one)</span
+            >
+          </li>
+          <li>
             <a href="../scheduled/">Scheduled jobs…</a>
             <span class="why">— sessions on a timer</span>
           </li>
@@ -1382,6 +1391,13 @@
           <li>
             Close <span class="why">(on a running row)</span>, or Remove from list
             <span class="why">(on a closed row)</span>
+          </li>
+          <li>
+            Stop
+            <span class="why"
+              >(on a row marked <code>in the background</code>, see
+              <a href="#background-copies">above</a>)</span
+            >
           </li>
           <li id="ended-menu">
             On a row whose agent <a href="#quit">quit on its own with an error</a> (any of the three

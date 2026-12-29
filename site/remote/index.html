@@ -301,15 +301,16 @@ your Mac                     the other machine
             that machine, in its own git worktree (a second copy of the repo on its own branch).
           </li>
           <li>
-            The first session on a machine takes a few seconds longer: <code>claude</code> fetches
-            its own settings once.
+            The first session on a machine can take longer: a Claude Code session may first wait for
+            <a href="#claude-copy">Koloft's own copy</a> to download, and
+            <code>claude</code> fetches its own settings once.
           </li>
           <li>
             An Antigravity session there runs the machine's own <code>agy</code>. A Claude Code
             session usually runs <a href="#claude-copy">Koloft's own copy</a> on that machine. So a
-            remote folder can offer these two even when your Mac does not have their program, as
-            long as Koloft has an account for that agent. Codex still needs <code>codex</code> on
-            your Mac.
+            remote folder can offer Claude Code or Antigravity even when your Mac does not have that
+            agent's program, as long as Koloft has an account for it. Codex still needs
+            <code>codex</code> on your Mac.
           </li>
           <li>
             For a session there, the sidebar can be up to a few seconds behind the machine: its
@@ -341,14 +342,14 @@ your Mac                     the other machine
             for a Claude Code session, Koloft's own copy of Claude Code, when the machine's own is
             not <a href="../install/#codex-copy">the version Koloft was tested with</a> (up to 350
             MB, once for each version). The machine's own <code>claude</code> stays as it is, and
-            typing <code>claude</code> there still runs it. While the copy downloads, or when it
-            cannot be had, the session can run a good one that is already there, and says so as it
-            starts
+            typing <code>claude</code> there still runs it. When the machine already has a version
+            Koloft works with, the session usually waits up to 15 seconds for the copy, then starts
+            on that one and says so. When it has none, the tab waits for the download
           </li>
           <li>
             the agent itself, if the machine has none: <code>agy</code> from its official installer,
-            and <code>claude</code> too when Koloft's copy cannot be had; <code>codex</code> with
-            <code>npm</code> (Node's package tool), Node first
+            and <code>claude</code> too when Koloft cannot get its own copy there;
+            <code>codex</code> with <code>npm</code> (Node's package tool), Node first
           </li>
           <li>
             <code>codex</code> again, when the version there is not the one the tab on your Mac runs

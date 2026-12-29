@@ -157,8 +157,8 @@
         <p>
           Koloft also keeps the agents on your Mac new enough, with
           <a href="#codex-copy">copies of its own</a>. While Koloft has no list of tested versions
-          yet (see below), it runs the tool's own update for a Claude Code or an Antigravity CLI
-          that is too old instead: <code>claude update</code> in the tab as a session starts, or
+          yet (see below), a Claude Code or an Antigravity CLI that is too old gets the tool's own
+          update, not a copy: <code>claude update</code> in the tab as a session starts, or
           <code>agy update</code> once each time Koloft opens, with a small message. If that does
           not bring the tool up to date, Koloft asks you to run the update yourself.
         </p>
@@ -271,10 +271,10 @@
                 <td><code>imap.gmail.com,</code><br /><code>smtp.gmail.com</code></td>
                 <td>
                   only for a <a href="../accounts/#gmail">Gmail mailbox</a> you connect. To check
-                  its app password: when you connect it, when Koloft starts, every 6 hours, and when
-                  Settings ▸ Connectors opens. And when a session uses <code>koloft gmail</code>.
-                  <code>smtp.gmail.com</code> is asked only when you connect it and when a mail you
-                  allowed is sent
+                  its app password: when you connect it, when Koloft starts, every 6 hours, when
+                  Settings ▸ Connectors opens, and when you turn Gmail back on. And when a session
+                  uses <code>koloft gmail</code>. <code>smtp.gmail.com</code> is asked only when you
+                  connect it and when a mail you allowed is sent
                 </td>
               </tr>
               <tr>
@@ -321,10 +321,13 @@
                   ><br /><code>unofficial-builds.nodejs.org</code>
                 </td>
                 <td>
-                  only to put <code>claude</code>, <code>agy</code> and Node on a remote folder's
-                  machine (<code>unofficial-builds.nodejs.org</code> only on an old Linux);
-                  <code>codex</code> and <code>playwright-cli</code> come from
-                  <code>npm</code> (Node's package tool), which fetches them from npm's own site
+                  only to put <code>agy</code> and Node on a remote folder's machine, and
+                  <code>claude</code> when Koloft cannot get its own copy there (<code
+                    >unofficial-builds.nodejs.org</code
+                  >
+                  only on an old Linux); <code>codex</code> and <code>playwright-cli</code> come
+                  from <code>npm</code> (Node's package tool), which fetches them from npm's own
+                  site
                 </td>
               </tr>
               <tr>

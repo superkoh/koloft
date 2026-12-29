@@ -136,10 +136,10 @@
           sandbox (the box Codex runs commands in), so it may write anywhere and use the network.
         </p>
         <p id="first-session">
-          If you have not said yet whether that is OK, a box asks you once, before the first session
-          you start yourself: <code>Yes, don’t ask</code> or <code>No, ask me first</code>. That
-          session then starts the way you picked. <kbd>Esc</kbd> starts nothing, and the next start
-          asks again.
+          If you have not said yet whether sessions may run that way, a box asks you once, before
+          the first session you start yourself: <code>Yes, don’t ask</code> or
+          <code>No, ask me first</code>. That session then starts the way you picked.
+          <kbd>Esc</kbd> starts nothing, and the next start asks again.
         </p>
         <p>
           In a folder you added to the sidebar, on your Mac or on another machine, a Codex session
@@ -300,6 +300,14 @@
           An account that hit its limit shows <code>WALLED</code> in the panel. When it has a saved
           reset, a <code>Use a reset</code> button is there too: say yes, and Koloft spends one
           reset and reads the account's limits again.
+        </p>
+
+        <p>
+          Every Codex account on your Mac also uses the command rules, agent roles and color themes
+          you keep in your own <code>~/.codex</code>, in the folders <code>rules</code>,
+          <code>agents</code> and <code>themes</code>. For a session in a remote folder, the rules
+          and roles are <a href="../remote/#what-happens">that machine's</a>, and the themes are your
+          Mac's.
         </p>
 
         <h3 id="codex-project">A project with Codex settings of its own</h3>
@@ -743,8 +751,8 @@
           own git and gh setup: a folder with no pick, and every session in it, keeps using it. The
           one exception is <a href="../agents/#gh"><code>koloft gh</code></a
           >, the command Koloft gives your sessions for GitHub: it needs a pick. A GitHub account
-          can also bring the issues and pull requests that wait for you into your
-          <a href="../sessions/#github-cards">Inbox</a>.
+          can also bring the issues and pull requests that wait for you in your folders'
+          repositories into your <a href="../sessions/#github-cards">Inbox</a>.
         </p>
         <h3>Adding one</h3>
         <p>Click Add account and pick the host:</p>
@@ -933,11 +941,13 @@
             <code>Reconnect</code> and paste a new one
           </li>
           <li>
-            Turn off the <code>Gmail</code> switch there, and <code>koloft gmail</code> stops in
-            every session. Your mailboxes and the folders you picked are kept
+            Turn off the <code>Gmail</code> switch in Settings ▸ Connectors, and
+            <code>koloft gmail</code> stops in every session. Your mailboxes and the folders you
+            picked are kept
           </li>
         </ul>
         <p>Every agent can do this, on your Mac and in a <a href="../remote/">remote folder</a>.</p>
+
         <h2>Your own accounts</h2>
         <p>
           The pool is for <mark class="hl">your own accounts</mark>. Please check that the way you
