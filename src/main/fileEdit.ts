@@ -214,7 +214,11 @@ export async function writeText(
 }
 
 // PLATFORM§69
-export async function createFile(dirPath: string, name: string): Promise<EditCreateResult> {
+export async function createFile(
+  dirPath: string,
+  name: string,
+  bytes?: Buffer
+): Promise<EditCreateResult> {
   checkNewFileName(name)
   if (typeof dirPath !== 'string' || !dirPath) throw new Error('KOLOFT_GONE')
 
@@ -234,8 +238,12 @@ export async function createFile(dirPath: string, name: string): Promise<EditCre
     throw writeError(e)
   }
   try {
+    if (bytes) await file.writeFile(bytes)
     const st = await file.stat()
     return { path: target, mtimeMs: st.mtimeMs, size: st.size }
+  } catch (e) {
+    await fs.promises.unlink(target).catch(() => {})
+    throw writeError(e)
   } finally {
     await file.close().catch(() => {})
   }

@@ -28,15 +28,34 @@ const ONE_TURN_UNITS = 16 * 1024
 const LOOKS_FOR_REST_AT_MOST_EVERY_MS = 60_000
 const ONLY_SETS_THE_WINDOW_TITLE = /^(?:\x1b\][012];[^\x07\x1b]*(?:\x07|\x1b\\))+$/
 
-interface NodePtysOwnWriteQueue {
+interface NodePtysOwnParts {
+  _socket?: Duplex
   _writeStream?: { _writeQueue: unknown[]; _processWriteQueue(): void }
 }
 
 // PLATFORM§29
-function onceTheWriteOnItsWayIsBackInsteadOfTheNext(proc: pty.IPty, then: () => void): void {
-  const stream = (proc as unknown as NodePtysOwnWriteQueue)._writeStream
-  if (stream?._writeQueue.length) stream._processWriteQueue = then
-  else then()
+function writeNoMoreAndOnceNoWriteIsOnItsWay(proc: pty.IPty, then: () => void): void {
+  const stream = (proc as unknown as NodePtysOwnParts)._writeStream
+  if (!stream) return then()
+  stream._processWriteQueue = () => {
+    stream._writeQueue.length = 0
+  }
+  const look = (): void => {
+    if (stream._writeQueue.length) setImmediate(look)
+    else then()
+  }
+  look()
+}
+
+// PLATFORM§29
+function keepItsFdNumberUntilTheLastWriteIsBack(proc: pty.IPty): void {
+  const socket = (proc as unknown as NodePtysOwnParts)._socket
+  if (!socket) return
+  const letGo = socket.destroy
+  socket.destroy = (error) => {
+    writeNoMoreAndOnceNoWriteIsOnItsWay(proc, () => letGo.call(socket, error))
+    return socket
+  }
 }
 
 interface Served {
@@ -169,7 +188,7 @@ export function serveTerminals(
 
   const hangUp = (t: Served): void => {
     const { proc } = t
-    onceTheWriteOnItsWayIsBackInsteadOfTheNext(proc, () => {
+    writeNoMoreAndOnceNoWriteIsOnItsWay(proc, () => {
       try {
         proc.kill()
       } catch {}
@@ -201,6 +220,7 @@ export function serveTerminals(
       cwd: o.cwd,
       env: o.env
     })
+    keepItsFdNumberUntilTheLastWriteIsBack(proc)
     const t: Served = {
       id,
       proc,

@@ -122,7 +122,7 @@ export function signInThroughATabThatCanAskFirst(refused: AgentId): string {
   return `This machine wants a password or a new host key first, and ${/^[AEIOU]/.test(name) ? 'an' : 'a'} ${name} tab cannot ask for it yet: sign in through a ${whoseTabCanAskForASignIn()} session there first`
 }
 const WHOLE_FILE_MAX_BYTES = 32 * 1024 * 1024
-const WHOLE_FILE_READ_MS = 120_000
+const WHOLE_FILE_MS = 120_000
 const WHOLE_FILE_READS_AT_ONCE_UNDER_DEFAULT_SSHD_MAX_SESSIONS = 4
 
 const GONE_FROM_DISK = { mtimeMs: 0, size: 0 }
@@ -289,6 +289,10 @@ const CREATE_FILE = `d=$(readlink -f "$1" 2>/dev/null || printf '%s' "$1")
 t="$d/$2"
 [ -e "$t" ] && exit ${EXIT_EXISTS}
 ( set -C; : > "$t" ) 2>/dev/null || { [ -e "$t" ] && exit ${EXIT_EXISTS}; exit ${EXIT_NO_PERM}; }
+if [ "$3" -gt 0 ]; then
+  cat >> "$t" 2>/dev/null
+  [ "$(wc -c < "$t")" -eq "$3" ] || { rm -f "$t"; exit ${EXIT_WRITE_FAILED}; }
+fi
 ${FINGERPRINT}
 printf '%s\\n' "$t"
 fp "$t"`
@@ -846,12 +850,12 @@ export class SshHost implements Host, Machine {
     return body.toString('utf8')
   }
 
-  async readBytes(file: string): Promise<Buffer> {
+  async readBytes(file: string, maxBytes = WHOLE_FILE_MAX_BYTES): Promise<Buffer> {
     while (this.wholeReads >= WHOLE_FILE_READS_AT_ONCE_UNDER_DEFAULT_SSHD_MAX_SESSIONS)
       await new Promise<void>((free) => this.wholeReadsWaiting.push(free))
     this.wholeReads++
     try {
-      return (await this.readWithHeader(file, WHOLE_FILE_MAX_BYTES, WHOLE_FILE_READ_MS)).body
+      return (await this.readWithHeader(file, maxBytes, WHOLE_FILE_MS)).body
     } finally {
       this.wholeReads--
       this.wholeReadsWaiting.shift()?.()
@@ -897,9 +901,12 @@ export class SshHost implements Host, Machine {
     return { ok: true, mtimeMs: fp.mtimeMs, size: fp.size }
   }
 
-  async createFile(dir: string, name: string): Promise<EditCreateResult> {
+  async createFile(dir: string, name: string, bytes?: Buffer): Promise<EditCreateResult> {
     checkNewFileName(name)
-    const r = await this.sh(CREATE_FILE, [this.bare(dir), name])
+    const r = await this.sh(CREATE_FILE, [this.bare(dir), name, String(bytes?.length ?? 0)], {
+      ...(bytes?.length && { input: bytes, timeoutMs: WHOLE_FILE_MS })
+    })
+    if (r.code === null || machineOutOfReach(r)) throw new Error('KOLOFT_UNREACHABLE')
     if (r.code !== 0) throw failure(r, 'KOLOFT_WRITE_FAILED')
     this.fileLists.clear()
     const [created, fpLine] = r.stdout.toString('utf8').split('\n')

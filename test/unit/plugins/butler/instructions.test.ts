@@ -13,6 +13,8 @@ import { sanitizeLoadedSettings } from '../../../../src/shared/settingsOps'
 import type { ButlerSetting } from '../../../../src/plugins/butler/shared/types'
 import type { BackendId } from '../../../../src/shared/types'
 import { DISCORD_BOUND } from '../../../../src/plugins/discord/api'
+import { connectedFact } from '../../../../src/core/connector'
+import { PLUGINS } from '../../../../src/plugins/list'
 import { handoverPreamble } from '../../../../src/plugins/sessions/main/handoverPreamble'
 import { koloftPrompt } from '../../../../src/plugins/sessions/api'
 
@@ -26,7 +28,10 @@ const butlerPrompt = (
 ): string =>
   promptParts(butlerRole(name, agent, facts), text && ownerInstructionsPart(text)).join('\n\n')
 const LONGEST_NAME = '𝔄'.repeat(40)
-const EVERY_FACT = [DISCORD_BOUND]
+const EVERY_FACT = [
+  DISCORD_BOUND,
+  ...PLUGINS.filter((p) => p.kind === 'connector').map((p) => connectedFact(p.id))
+]
 
 const textOfBytes = (unit: string, bytes: number): string =>
   unit.repeat(Math.floor(bytes / instructionsBytes(unit)))

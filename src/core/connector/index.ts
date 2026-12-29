@@ -1,5 +1,6 @@
 export {
   CONNECTOR_WRITE_ASK_WAIT_MS,
+  connectedFact,
   connectorsOf,
   type AccountIdsByConnector,
   type ConnectorAccountMeta,
@@ -11,6 +12,8 @@ export {
   type ConnectorFeedContext,
   type ConnectorHealthResult,
   type ConnectorIdentity,
+  type ConnectorIdentityField,
+  type ConnectorKeyPage,
   type ConnectorOAuthCaptureSpec,
   type ConnectorPageCaptureSpec,
   type ConnectorPasteAskView,
@@ -26,6 +29,7 @@ export {
   type ConnectorsSnapshot,
   type ConnectorStoreFile,
   type ConnectorVerifyResult,
+  type SessionFiles,
   type WriteConfirmationPreview
 } from './types'
 export {

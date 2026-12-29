@@ -23,6 +23,7 @@ import {
 import type { BackendId, ButlerSession } from '@shared/types'
 import type { InstructionsVersion } from '../../../../src/core/ownerInstructions'
 import { DISCORD_BOUND } from '../../../../src/plugins/discord/api'
+import { connectedFact } from '../../../../src/core/connector'
 import { realpathSafe } from '../../../../src/main/projectInfo'
 import { TODO_NEWS } from '../../../../src/plugins/todo/api'
 import { FROM_KOLOFT } from '../../../../src/plugins/sessions/shared/messageOpenings'
@@ -894,6 +895,36 @@ describe('the butler', () => {
       await vi.waitFor(() => expect(notices).toHaveLength(2))
       expect(notices[1]).toContain('took out of your instructions')
       expect(notices[1]).toContain('start with [Discord]')
+    }
+  )
+
+  it.each([
+    ['claude', CLAUDE_KEY],
+    ['codex', CODEX_KEY],
+    ['agy', 'agy:local:t3']
+  ] as const)(
+    'an open %s butler is told of koloft gmail when a mailbox gets connected, nothing more while one stays connected, and that it no longer holds when the last one is removed',
+    async (backend, key) => {
+      choice = { backend }
+      const c = make()
+      const tab = await opened(c)
+      expect(started[0].role).not.toContain('koloft gmail')
+      c.onBound(tab, key)
+      facts = [connectedFact('gmail')]
+      c.whatItKnowsMayHaveChanged()
+      await everyNoticeSettled()
+      c.whatItKnowsMayHaveChanged()
+      await everyNoticeSettled()
+      expect(notices).toHaveLength(1)
+      expect(notices[0]).toContain('koloft gmail')
+      expect(c.identityOfLaunch(conductorFolder(userData), key)?.role).toContain('koloft gmail')
+
+      facts = []
+      c.whatItKnowsMayHaveChanged()
+      await vi.waitFor(() => expect(notices).toHaveLength(2))
+      expect(notices[1]).toContain('took out of your instructions')
+      expect(notices[1]).toContain('koloft gmail')
+      expect(c.identityOfLaunch(conductorFolder(userData), key)?.role).not.toContain('koloft gmail')
     }
   )
 
