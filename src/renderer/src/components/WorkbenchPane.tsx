@@ -606,7 +606,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
     for (const id of dropped) if (live.includes(id)) dropped.delete(id)
     if (!visible || !windowOnScreen || !activeTab) return
     if (activeTab.kind === 'file' && dropped.delete(activeTab.id))
-      setVisited((prev) => [...prev, activeTab.id])
+      setVisited((prev) => (prev.includes(activeTab.id) ? prev : [...prev, activeTab.id]))
     if (sessionCold || !activeWebUrl) return
     if (dropped.delete(activeTab.id)) applyLive(activeTab.id, activeWebUrl)
   }, [visible, windowOnScreen, sessionCold, activeTab?.id, activeWebUrl, live, applyLive])
