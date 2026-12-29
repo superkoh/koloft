@@ -399,6 +399,7 @@ export class CodexObservation {
   private editing = new Map<string, string>()
   private startedToolItems = new Set<string>()
   private queuedByKoloft = new Map<string, QueuedByKoloft>()
+  private messagesRead = new Set<string>()
   private steersNotReadYet = new Set<string>()
   private serverWasReplaced = false
   private endedUnseen = new Map<string, string>()
@@ -435,6 +436,11 @@ export class CodexObservation {
   // CODEX§17
   queuedMessage(clientId: string, text: string, sentAgain = false): void {
     this.queuedByKoloft.set(clientId, { clientId, text, sentAgain, started: false })
+  }
+
+  stillQueued(threadId: string, clientId: string, text: string): void {
+    const known = this.queuedByKoloft.has(clientId) || this.messagesRead.has(clientId)
+    if (threadId === this.threadId && !known) this.queuedMessage(clientId, text)
   }
 
   queueRefused(clientId: string): void {
@@ -975,6 +981,7 @@ export class CodexObservation {
       item.type === 'userMessage' &&
       typeof item.clientId === 'string'
     ) {
+      this.messagesRead.add(item.clientId)
       this.steersNotReadYet.delete(item.clientId)
       const sent = this.queuedByKoloft.get(item.clientId)
       if (sent) {

@@ -913,7 +913,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       void this.learnCommandsStillRunning(bound, event.thread.id)
       const itsServerRanBefore = !bound.info || bound.info.nativeSessionId === event.thread.id
       if (itsServerRanBefore) void this.learnTurnsStillRunningUnseen(bound)
-      if (event.change === 'switch') void this.takeUpItsHelpers(bound)
+      if (event.change === 'switch') {
+        void this.takeUpItsHelpers(bound)
+        void this.learnWhatStillWaits(bound, event.thread.id)
+      }
       // CODEX§34
       if (bound.info?.nativeSessionId === event.thread.id) {
         this.rejoined(bound)
@@ -3229,6 +3232,20 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     } catch (error) {
       run.observer.queueRefused(clientId)
       throw error
+    }
+  }
+
+  // CODEX§17
+  private async learnWhatStillWaits(run: CodexRun, threadId: string): Promise<void> {
+    try {
+      for await (const queued of everyPage(run.transport, 'thread/queue/list', { threadId })) {
+        const { clientUserMessageId, input } = record(queued)
+        const id = String(clientUserMessageId)
+        const text = Array.isArray(input) ? input.map((part) => record(part).text).join('') : ''
+        if (wentThroughKoloft(id)) run.observer.stillQueued(threadId, id, text)
+      }
+    } catch {
+      return
     }
   }
 
