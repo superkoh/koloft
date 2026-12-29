@@ -1912,6 +1912,8 @@ async function askScenario(turn, spec) {
         const reply = interaction.askQuestion
         if (!reply) return undefined
         if (reply.cancelled) return { allow: true, cancelledByApi: true, fromApi: true }
+        const ownWords = reply.responses?.[0]?.writeInResponse
+        if (ownWords) return { allow: true, option: ownWords, fromApi: true }
         const ids = reply.responses?.[0]?.selectedOptionIds ?? []
         if (several) return { ...ticks(new Set(ids.map((id) => Number(id) - 1))), fromApi: true }
         const picked = pick(Number(ids[0]) - 1)
