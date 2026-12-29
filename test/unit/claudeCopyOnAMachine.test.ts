@@ -19,8 +19,12 @@ import { encodeCwd } from '@shared/cwdKey'
 import type { CreateTabOptions } from '@shared/types'
 import { machineHookSettings } from '../../src/agents/claude/main/backend'
 import { accountEnv } from '../../src/agents/claude/main/claudeAccountEnv'
+import { BackgroundCopies } from '../../src/agents/claude/main/backgroundCopies'
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
-import { processStartUtc } from '../../src/agents/claude/main/claudeSessionRegistry'
+import {
+  BACKGROUND_COPY_LINE,
+  processStartUtc
+} from '../../src/agents/claude/main/claudeSessionRegistry'
 import { isNewer } from '../../src/main/releaseNotes'
 import { NODE_VERSION } from '../../src/main/remote/install'
 import { buildMachinePackage } from '../../src/main/remote/launch'
@@ -359,6 +363,33 @@ async function tab(
   }
 }
 
+// CC§5
+const ITS_SESSION = 'the session in the tab'
+function rowAboveATaskTypedInItsList({ args, env }: TabThere): string | undefined {
+  const start = 'Mon Sep 21 08:00:00 2026'
+  const task = randomUUID()
+  const entry = { procStart: start, jobId: '1a2b3c4d', sessionId: task, cwd: project }
+  const state = { originCwd: project, respawnFlags: args }
+  const copies = new BackgroundCopies({
+    parentsFile: () => path.join(world.userData, 'background-copies.json'),
+    sessionInTab: (tabId) => (tabId === env.KOLOFT_TAB_ID ? ITS_SESSION : undefined),
+    mayShow: () => true,
+    joined: () => false,
+    adopt: () => {},
+    tabOf: () => undefined,
+    titleOf: () => undefined,
+    tell: () => {},
+    worksIn: () => {},
+    restsIn: () => {},
+    startedOver: () => {},
+    changed: () => {}
+  })
+  copies.heardFromMachine(MACHINE, [
+    `${BACKGROUND_COPY_LINE}${start}\t${JSON.stringify(entry)}\t${JSON.stringify(state)}`
+  ])
+  return copies.rowOf(task).parentId
+}
+
 const modelNamedLast = ({ args }: TabThere): string => args[args.lastIndexOf('--model') + 1]
 
 const claudeTypedInTheWorkbenchShell = (): Promise<string> =>
@@ -394,7 +425,7 @@ describe('once the list names a version', () => {
     { has: `${NEWER} of their own`, theirs: NEWER, typed: `${NEWER} (Claude Code)` },
     { has: 'no claude at all', theirs: undefined, typed: 'claude: not found' }
   ])(
-    'the first tab on a machine whose person has $has puts it in Koloft’s own folder and runs it with its self-update off, and the next one downloads nothing; `claude` typed in the session’s Bash or in the Workbench shell is what it was before',
+    'the first tab on a machine whose person has $has puts it in Koloft’s own folder and runs it with its self-update off, and the next one downloads nothing; a task typed in the list ← opens there has its row under the session of its tab; `claude` typed in the session’s Bash or in the Workbench shell is what it was before',
     async ({ theirs, typed }) => {
       if (theirs) thePersonHas(theirs)
       const first = await tab(wants(LISTED))
@@ -406,6 +437,7 @@ describe('once the list names a version', () => {
         expect(opened.settings.env).toMatchObject({ DISABLE_AUTOUPDATER: '1' })
         expect(opened.settings.disableDeepLinkRegistration).toBe('disable')
         expect(opened.claudeTypedInItsBash).toEqual([typed])
+        expect(rowAboveATaskTypedInItsList(opened)).toBe(ITS_SESSION)
       }
       expect(await claudeTypedInTheWorkbenchShell()).toBe(typed)
       expect(second.onTheScreen).not.toMatch(/download/i)
