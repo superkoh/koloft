@@ -33,6 +33,9 @@ export interface GmailWorld {
   koloftGmail(...args: string[]): Promise<AgentReply>
   koloftGmailWhile(stillWaiting: () => boolean, ...args: string[]): Promise<AgentReply>
   health(): Promise<ConnectorHealthResult>
+  turnOff(): void
+  removeAccount(): void
+  takeFromWorkspace(): void
 }
 
 export async function gmailWorld(): Promise<GmailWorld> {
@@ -53,12 +56,13 @@ export async function gmailWorld(): Promise<GmailWorld> {
   })
   const here = localHost(new GithubRepos({}), { moreSkillFoldersEveryAccountReads: () => [] })
   const askedToCheck: string[] = []
+  let isOn = true
   const router = new ConnectorCommandRouter({
     registry,
     accounts,
     secrets,
     isButler: () => false,
-    isPluginOn: () => true,
+    isPluginOn: () => isOn,
     sessionFiles: (caller) => filesOfSession(caller, { of: () => here }),
     checkAccountNow: (id) => askedToCheck.push(id)
   })
@@ -98,6 +102,9 @@ export async function gmailWorld(): Promise<GmailWorld> {
     },
     koloftGmail: (...args) => run(args),
     koloftGmailWhile: (stillWaiting, ...args) => run(args, stillWaiting),
+    turnOff: () => void (isOn = false),
+    removeAccount: () => void accounts.removeAccount(accounts.listAccounts(connector.id)[0].id),
+    takeFromWorkspace: () => accounts.setAccountsIn(folder, connector.id, []),
     health: async () => {
       const [account] = accounts.listAccounts(connector.id)
       return connector.checkHealth(account, locked.get(account.id) ?? null)

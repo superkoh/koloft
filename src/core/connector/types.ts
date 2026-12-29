@@ -184,6 +184,7 @@ export interface ConnectorRunContext {
   workspaceKey: string
   isButler: boolean
   files: SessionFiles
+  stillAllowed(): boolean
 }
 
 export interface ConnectorRunResult {

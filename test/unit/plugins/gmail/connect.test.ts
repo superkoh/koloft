@@ -6,6 +6,10 @@ import { ADDRESS, KEY, fakeGmailForThisTest, gmailWith } from '../../helpers/gma
 
 const TOO_MANY_ON_IMAP = '[ALERT] Too many simultaneous connections. (Failure)'
 const TOO_MANY_ON_SMTP = '454 4.7.0 Too many login attempts, please try again later. x - gsmtp'
+const WEB_FIRST_ON_IMAP =
+  '[WEBALERT https://accounts.example.com/signin] Web login required. (Failure)'
+const WEB_FIRST_ON_SMTP =
+  '534 5.7.14 Please log in with your web browser and then try again. x - gsmtp'
 const LONGER_THAN_KOLOFT_WAITS_FOR_A_FIRST_WORD_MS = 25_000
 
 const connect = (fake: FakeGmail, key: string, address: string): Promise<ConnectorVerifyResult> =>
@@ -75,13 +79,23 @@ describe('connecting a Gmail mailbox', () => {
     expect(fake.connections()).toBe(0)
   })
 
-  it('too many sign-ins, no connection and a server that says nothing are not blamed on the key', async () => {
-    const busy = await fakeGmailForThisTest()
-    busy.addMailbox(ADDRESS, KEY)
-    busy.signInAnswer(TOO_MANY_ON_IMAP, TOO_MANY_ON_SMTP)
-    const tooMany = await errorOf(connect(busy, KEY, ADDRESS))
-    expect(tooMany).toMatch(/Try again/)
+  it.each([
+    ['too many sign-ins', TOO_MANY_ON_IMAP, TOO_MANY_ON_SMTP],
+    ['a web sign-in on the reading server', WEB_FIRST_ON_IMAP, null],
+    ['a web sign-in on the sending server', null, WEB_FIRST_ON_SMTP]
+  ])(
+    'when Google asks for %s, says to try again and then to sign in with a browser',
+    async (_, imap, smtp) => {
+      const fake = await fakeGmailForThisTest()
+      fake.addMailbox(ADDRESS, KEY)
+      fake.signInAnswer(imap, smtp)
+      const error = await errorOf(connect(fake, KEY, ADDRESS))
+      expect(error).not.toMatch(/refused/)
+      expect(error).toMatch(/Try again.*sign in to Gmail in your browser.*Nothing was saved/)
+    }
+  )
 
+  it('no connection and a server that says nothing are not blamed on the key', async () => {
     const gone = await fakeGmailForThisTest()
     await gone.close()
     const unreachable = await errorOf(connect(gone, KEY, ADDRESS))
@@ -92,7 +106,7 @@ describe('connecting a Gmail mailbox', () => {
     const silent = await errorOf(whileTimeRunsOn(mute, () => connect(mute, KEY, ADDRESS)))
     expect(silent).toMatch(/could not reach Gmail/)
 
-    for (const error of [tooMany, unreachable, silent]) {
+    for (const error of [unreachable, silent]) {
       expect(error).not.toMatch(/refused/)
       expect(error).toMatch(/Nothing was saved/)
     }

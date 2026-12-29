@@ -199,6 +199,7 @@ async function bytesOf(
 }
 
 const CHARSET_NAMED_IN_HTML = /<meta[^>]{0,200}charset\s{0,9}=[\s"']{0,9}([\w-]+)/i
+const SAYS_NOTHING_OF_THE_CHARSET = /^\s*((us-)?ascii)?\s*$/i
 const WHERE_HTML_NAMES_IT_BYTES = 4096
 
 function inCharset(
@@ -215,11 +216,12 @@ function inCharset(
 
 function decoded(fetched: { bytes: Buffer; cut: boolean }, part: MessageStructureObject): string {
   const start = fetched.bytes.toString('latin1', 0, WHERE_HTML_NAMES_IT_BYTES)
-  const named =
-    part.parameters?.charset ??
-    (part.type === 'text/html' ? CHARSET_NAMED_IN_HTML.exec(start)?.[1] : undefined)
+  const declared = part.parameters?.charset ?? ''
+  const named = SAYS_NOTHING_OF_THE_CHARSET.test(declared)
+    ? part.type === 'text/html' && CHARSET_NAMED_IN_HTML.exec(start)?.[1]
+    : declared
   return (
-    (named && inCharset(fetched, named)) ??
+    (named ? inCharset(fetched, named) : undefined) ??
     inCharset(fetched, 'utf-8', true) ??
     inCharset(fetched, 'windows-1252')!
   )

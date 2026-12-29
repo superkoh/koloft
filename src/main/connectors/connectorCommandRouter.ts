@@ -150,7 +150,14 @@ export class ConnectorCommandRouter {
       caller,
       workspaceKey,
       isButler,
-      files: this.deps.sessionFiles(caller)
+      files: this.deps.sessionFiles(caller),
+      stillAllowed: () =>
+        this.isPluginOn(def.id) &&
+        this.accountsAllowed(
+          def.id,
+          isButler,
+          callerWorkspaceKey(caller, this.deps.accounts, this.deps.workspaceOfTab)
+        ).some((a) => a.id === account.id)
     }
     const classification = await def.classify(rest, ctx)
     if (classification.tier === 'refused') {

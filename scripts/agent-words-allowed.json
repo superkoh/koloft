@@ -61,7 +61,7 @@
   },
   {
     "file": "src/plugins/gmail/main/connector.ts",
-    "text": "`More follows: koloft gmail read ${id}${conversation ? ' --conversation' : ''} --part ${part + 1}`",
+    "text": "`More follows: koloft gmail read ${id} --account ${address}${conversation ? ' --conversation' : ''} --part ${part + 1}`",
     "namesAnAgent": false,
     "reason": "--conversation is koloft gmail's flag for a whole mail conversation, not an agent's"
   },

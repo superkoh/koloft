@@ -12,10 +12,10 @@ const NOTHING: MailParts = { texts: [], attachments: [] }
 const fileNameIn = (part: Part): string | undefined =>
   part.dispositionParameters?.filename || part.parameters?.name
 
-const isBody = (part: Part): boolean =>
+const isBody = (part: Part, isOneVersion: boolean): boolean =>
   (part.type === 'text/plain' || part.type === 'text/html') &&
   part.disposition !== 'attachment' &&
-  !fileNameIn(part)
+  (isOneVersion || !fileNameIn(part))
 
 function together(all: MailParts[]): MailParts {
   return {
@@ -24,12 +24,17 @@ function together(all: MailParts[]): MailParts {
   }
 }
 
-export function partsOf(node: Part | undefined): MailParts {
+export function partsOf(node: Part | undefined, isOneVersion = false): MailParts {
   if (!node) return NOTHING
   if (!node.type.startsWith('multipart/'))
-    return isBody(node) ? { texts: [node], attachments: [] } : { texts: [], attachments: [node] }
-  const inside = (node.childNodes ?? []).map(partsOf)
-  if (node.type !== 'multipart/alternative') return together(inside)
+    return isBody(node, isOneVersion)
+      ? { texts: [node], attachments: [] }
+      : { texts: [], attachments: [node] }
+  const holdsVersions = node.type === 'multipart/alternative'
+  const inside = (node.childNodes ?? []).map((n, i) =>
+    partsOf(n, holdsVersions || (isOneVersion && i === 0))
+  )
+  if (!holdsVersions) return together(inside)
   const asPeopleSeeIt = inside.findLast((p) => p.texts.some((t) => t.type === 'text/html'))
   const shown = asPeopleSeeIt ?? inside.findLast((p) => p.texts.length > 0)
   return { texts: shown?.texts ?? [], attachments: together(inside).attachments }
@@ -70,54 +75,56 @@ function withoutComments(css: string): string {
     .join('')
 }
 
-const IMPORTANT = '!important'
+type Rule = [name: string, value: string]
 
-function rulesIn(style: string): Map<string, string> {
-  const written = withoutComments(style.toLowerCase())
+const rulesIn = (style: string): Rule[] =>
+  withoutComments(style.toLowerCase())
     .split(';')
     .map((rule) => {
       const colon = rule.indexOf(':')
-      return { name: rule.slice(0, colon).trim(), value: rule.slice(colon + 1).trim() }
+      return [rule.slice(0, colon).trim(), rule.slice(colon + 1).trim()]
     })
-  const isImportant = ({ value }: { value: string }): boolean => value.endsWith(IMPORTANT)
-  const lastWins = [...written.filter((r) => !isImportant(r)), ...written.filter(isImportant)]
-  const rules = new Map<string, string>()
-  for (const { name, value } of lastWins) {
-    rules.delete(name)
-    rules.set(name, value.replace(IMPORTANT, '').trim())
-  }
-  return rules
-}
 
-const isNothing = (value: string | undefined): boolean => parseFloat(value ?? '') === 0
+const isNothing = (value: string): boolean => parseFloat(value) === 0
 
-function hides(rules: Map<string, string>): boolean {
-  const clips = [rules.get('overflow'), rules.get('overflow-y')].some((v) => v?.includes('hidden'))
+function hides(rules: Rule[]): boolean {
+  const some = (names: readonly string[], fits: (value: string) => boolean): boolean =>
+    rules.some(([name, value]) => names.includes(name) && fits(value))
   return (
-    !!rules.get('display')?.startsWith('none') ||
-    !!rules.get('visibility')?.startsWith('hidden') ||
-    isNothing(rules.get('opacity')) ||
-    (clips && (isNothing(rules.get('height')) || isNothing(rules.get('max-height'))))
+    some(['display'], (value) => value.startsWith('none')) ||
+    some(['opacity'], isNothing) ||
+    (some(['overflow', 'overflow-y'], (value) => value.includes('hidden')) &&
+      some(['height', 'max-height'], isNothing))
   )
 }
 
 const GOES_BY_THE_PARENT = /^(inherit|larger|smaller|[\d.]+(em|%))/
 
-function fontIsZero(rules: Map<string, string>, inherited: boolean): boolean {
+function lookOf(name: string, rules: Rule[], parent: Look): Look {
   const makesZero = (size: string): boolean =>
-    isNothing(size) || (inherited && GOES_BY_THE_PARENT.test(size))
-  let zero = inherited
-  for (const [name, value] of rules) {
-    if (name === 'font-size') zero = makesZero(value)
-    else if (name === 'font') zero = value.split(/\s+/).some(makesZero)
+    isNothing(size) || (parent.zeroFont && GOES_BY_THE_PARENT.test(size))
+  const valuesOf = (rule: string): string[] => rules.filter(([n]) => n === rule).map(([, v]) => v)
+  const sizes = [...valuesOf('font-size'), ...valuesOf('font').flatMap((v) => v.split(/\s+/))]
+  const visibility = valuesOf('visibility')
+  const whiteSpace = valuesOf('white-space').at(-1)
+  return {
+    zeroFont: sizes.length ? sizes.some(makesZero) : parent.zeroFont,
+    unseen:
+      visibility.some((v) => /^(hidden|collapse)/.test(v)) ||
+      (parent.unseen && !visibility.some((v) => v.startsWith('visible'))),
+    keepsLines: whiteSpace ? whiteSpace.startsWith('pre') : name === 'pre' || parent.keepsLines
   }
-  return zero
 }
 
-interface OpenTag {
+interface Look {
+  zeroFont: boolean
+  unseen: boolean
+  keepsLines: boolean
+}
+
+interface OpenTag extends Look {
   skipped: boolean
   hidden: boolean
-  zeroFont: boolean
 }
 
 export interface TextFromHtml {
@@ -136,7 +143,9 @@ export async function textFromHtml(html: string): Promise<TextFromHtml> {
   let end = '\n\n'
   let hidSome = false
   let link: { href: string; words: string; depth: number } | undefined
-  const open: OpenTag[] = [{ skipped: false, hidden: false, zeroFont: false }]
+  const open: OpenTag[] = [
+    { skipped: false, hidden: false, zeroFont: false, unseen: false, keepsLines: false }
+  ]
   const now = (): OpenTag => open[open.length - 1]
   const put = (text: string): void => {
     if (!text) return
@@ -149,12 +158,13 @@ export async function textFromHtml(html: string): Promise<TextFromHtml> {
     if (roomAround && end !== '\n\n') put('\n')
   }
   const add = (text: string): void => {
-    const { skipped, hidden, zeroFont } = now()
+    const { skipped, hidden, zeroFont, unseen, keepsLines } = now()
     if (skipped) return
-    if (hidden || zeroFont) {
+    if (hidden || zeroFont || unseen) {
       hidSome ||= /[\p{L}\p{N}]/u.test(text)
       return
     }
+    if (keepsLines) return put(text)
     const flat = text.replace(/[\s\u00a0]+/g, ' ')
     put(/\s$/.test(end) ? flat.trimStart() : flat)
   }
@@ -165,7 +175,7 @@ export async function textFromHtml(html: string): Promise<TextFromHtml> {
       open.push({
         skipped: now().skipped || SKIPPED.has(name),
         hidden: now().hidden || 'hidden' in at || hides(rules),
-        zeroFont: fontIsZero(rules, now().zeroFont)
+        ...lookOf(name, rules, now())
       })
       if (name === 'a' && !link && /^\s*(https?|mailto):/i.test(at.href ?? ''))
         link = { href: at.href.trim(), words: '', depth: open.length }
@@ -179,7 +189,8 @@ export async function textFromHtml(html: string): Promise<TextFromHtml> {
         const { href, words } = link
         const shown = words.trim()
         link = undefined
-        if (shown && shown !== href && `mailto:${shown}` !== href) add(` (${href})`)
+        if (!shown) add(href)
+        else if (shown !== href && `mailto:${shown}` !== href) add(` (${href})`)
       }
       open.pop()
       if (name === 'td' || name === 'th') add(' ')

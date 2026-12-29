@@ -47,12 +47,16 @@ const refusal = (text: string): ConnectorRunResult => ({ ok: false, text: `kolof
 const gaveUp = ({ stillWaiting }: AgentCaller): boolean => !!stillWaiting && !stillWaiting()
 const NOBODY_WAITS = refusal('the command was stopped before its turn. Nothing was saved.')
 
+const TAKEN_AWAY = refusal(
+  'while this command waited its turn, the mailbox was turned off, removed or taken away from this workspace. Nothing was done.'
+)
+
 const NOT_CONNECTED: Record<SignInTrouble, (code: string) => string> = {
   refused: () =>
     'Google refused this sign-in. Check the address and the app password, or make a new app password. Nothing was saved.',
   unreachable: () => 'Koloft could not reach Gmail. Check your connection. Nothing was saved.',
   other: (code) =>
-    `Gmail did not let Koloft sign in just now (${code}). Try again in a few minutes. Nothing was saved.`
+    `Gmail did not let Koloft sign in just now (${code}). Try again in a few minutes. If it goes on, sign in to Gmail in your browser first. Nothing was saved.`
 }
 
 const dateOf = (mail: FetchMessageObject): number => new Date(mail.internalDate ?? 0).getTime()
@@ -188,7 +192,8 @@ async function bodyOf(mailbox: ImapFlow, mail: FetchMessageObject): Promise<Mail
 
 async function read(
   mailbox: ImapFlow,
-  { id, conversation, part }: Extract<GmailCommand, { does: 'read' }>
+  { id, conversation, part }: Extract<GmailCommand, { does: 'read' }>,
+  address: string
 ): Promise<ConnectorRunResult> {
   const paths = await folderPaths(mailbox)
   const found = await findMail(mailbox, paths, id)
@@ -222,7 +227,7 @@ async function read(
       : []),
     ...(more
       ? [
-          `More follows: koloft gmail read ${id}${conversation ? ' --conversation' : ''} --part ${part + 1}`
+          `More follows: koloft gmail read ${id} --account ${address}${conversation ? ' --conversation' : ''} --part ${part + 1}`
         ]
       : []),
     ...(conversation && hiddenFolders(paths).length
@@ -322,10 +327,13 @@ export function gmailConnector(servers: GmailServers): ConnectorDefinition {
       try {
         return await inTurn(ctx.account.id, async () => {
           if (gaveUp(ctx.caller)) return NOBODY_WAITS
+          if (!ctx.stillAllowed()) return TAKEN_AWAY
           return command.does === 'save'
             ? save(servers, command, ctx)
             : withMailbox(servers.imap, keyIn(ctx.secret), (mailbox) =>
-                command.does === 'search' ? search(mailbox, command) : read(mailbox, command)
+                command.does === 'search'
+                  ? search(mailbox, command)
+                  : read(mailbox, command, ctx.account.label)
               )
         })
       } catch (error) {
@@ -339,7 +347,7 @@ export function gmailConnector(servers: GmailServers): ConnectorDefinition {
         return refusal(
           error.why === 'unreachable'
             ? 'could not reach Gmail. Check the connection, then try again.'
-            : `Gmail did not do this just now (${error.code}). Try again in a few minutes.`
+            : `Gmail did not do this just now (${error.code}). Try again in a few minutes. If it goes on, the owner may have to sign in to Gmail in a browser first.`
         )
       }
     }
