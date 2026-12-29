@@ -220,6 +220,7 @@ async function claudeTab(
       docsWritingOn,
       pickAccount: async () => ({ env: {}, banner: '' }),
       noAccountMessage: () => NO_USABLE_ACCOUNT.claude,
+      ownCopy: () => undefined,
       hookSettings: () => ({})
     },
     store,

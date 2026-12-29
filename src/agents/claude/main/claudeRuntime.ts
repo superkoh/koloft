@@ -20,8 +20,8 @@ const CLAUDE: Omit<CliSpec, 'testedLine'> = {
 }
 
 // CC§44
-const ANTHROPIC_SIGNS_AS_TEAM = 'Q6L2SF6YDW'
-const RELEASES = 'https://downloads.claude.ai/claude-code-releases'
+export const ANTHROPIC_SIGNS_AS_TEAM = 'Q6L2SF6YDW'
+export const CLAUDE_RELEASES = 'https://downloads.claude.ai/claude-code-releases'
 
 // CC§16
 export const claudeVersionsNow = (list: ListOfTestedVersions): VersionsNow =>
@@ -34,7 +34,7 @@ const downloadCommand = (version: string): string => `set -e
 unpacking="$KOLOFT_COPY_FOLDER/unpacking"
 rm -rf "$unpacking"
 mkdir "$unpacking"
-curl -fsSL -o "$unpacking/app.tar.zst" ${shq(`${RELEASES}/${version}/darwin-${process.arch}/claude.app.tar.zst`)}
+curl -fsSL -o "$unpacking/app.tar.zst" ${shq(`${CLAUDE_RELEASES}/${version}/darwin-${process.arch}/claude.app.tar.zst`)}
 NODE_OPTIONS= ${shq(shippedNode())} -e ${shq(UNPACK_ZSTD_JS)} < "$unpacking/app.tar.zst" | /usr/bin/tar -xf - -C "$unpacking"
 rm -rf "$KOLOFT_COPY_FOLDER/claude.app"
 mv "$unpacking/claude.app" "$KOLOFT_COPY_FOLDER/claude.app"

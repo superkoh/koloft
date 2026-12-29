@@ -57,6 +57,8 @@ END { print (told != "" ? told : replied) }')"
   esac
 }`
 
+export const KOLOFTS_CLAUDE_ENV = 'KOLOFT_CLAUDE_PROGRAM'
+
 const MACHINE_CLAUDE_MARK = 'koloft machine claude'
 
 // CC§29
@@ -64,6 +66,9 @@ export const MACHINE_CLAUDE = `#!/bin/sh
 : ${MACHINE_CLAUDE_MARK}
 ${ADVISOR_OFF_ON_FABLE_FN}
 advisor_off_on_fable "$@"
+copy="$${KOLOFTS_CLAUDE_ENV}"
+unset ${KOLOFTS_CLAUDE_ENV}
+[ -n "$copy" ] && exec "$copy" "$@"
 IFS=:
 set -f
 past_koloft=0

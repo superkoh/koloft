@@ -4,7 +4,7 @@ import { ESC } from '@shared/lineEditKeys'
 import { SLOT_ADDITIONS, SLOT_FILLS } from './prompts/text'
 import { inputBoxDraft } from './shared/inputBox'
 import { claudePriceOf } from './shared/claudePrices'
-import { WITH_THE_INTERRUPT_HOOK } from './shared/interruptHookSettings'
+import { FOR_KOLOFTS_COPY, WITH_THE_INTERRUPT_HOOK } from './shared/interruptHookSettings'
 
 export const agent = {
   id: 'claude',
@@ -55,7 +55,10 @@ export const agent = {
   textItsMessagesCannotHold: '</cross-session-message>',
   ownLogFolderNames: [],
   // CC§5
-  tabFilesItsLaterProcessesRead: ['.json', WITH_THE_INTERRUPT_HOOK],
+  tabFilesItsLaterProcessesRead: ['', FOR_KOLOFTS_COPY].flatMap((of) => [
+    `${of}.json`,
+    `${of}${WITH_THE_INTERRUPT_HOOK}`
+  ]),
   // CC§2
   atTopOfSessionFolder: {
     internalNames: ['tasks'],
