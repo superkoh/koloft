@@ -12,6 +12,7 @@ import {
   GUEST_LOGIN,
   GUEST_SHARES,
   IP_WAIT_SECONDS,
+  SSH_LINK_BROKE_EXIT,
   SSH_OPTIONS,
   asGuestUser,
   quote,
@@ -716,8 +717,12 @@ exec ${GUEST_NODE} node_modules/@playwright/test/cli.js test ${fullArgs.map(quot
     { env: sshEnv(KIT), stdio }
   )
   let guestRunStillGoing = false
-  child.on('exit', () => {
-    guestRunStillGoing = ssh(ip, KIT, `pgrep -f ${guestRunPattern(runId)}`).status !== NONE_MATCHED
+  child.on('exit', (code) => {
+    if (code === SSH_LINK_BROKE_EXIT && !stop.asked)
+      console.error(`e2e: the connection to ${VM_NAME} was lost, so this run did not finish`)
+    const looked = ssh(ip, KIT, `pgrep -f ${guestRunPattern(runId)}`).status
+    if (looked === SSH_LINK_BROKE_EXIT) return forget()
+    guestRunStillGoing = looked !== NONE_MATCHED
     if (!guestRunStillGoing) writeLease(lease, holder)
   })
   return {

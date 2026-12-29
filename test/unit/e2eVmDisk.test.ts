@@ -6,6 +6,8 @@ import path from 'path'
 import { pathToFileURL } from 'url'
 import { THIS_TEST_RUNS } from './helpers/endsWithThisTest'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
+// @ts-expect-error
+import { sshArgs } from '../../scripts/macos-vm.mjs'
 
 const VM_SCRIPT = pathToFileURL(path.resolve(__dirname, '../../scripts/e2e/vm.mjs')).href
 const VM_NAME = 'koloft-e2e'
@@ -13,6 +15,8 @@ const VM_IP = '192.0.2.1'
 const WANTED_DISK_GB = 60
 const KIB_PER_GIB = 1024 * 1024
 const CHILD_DEADLINE_MS = 20_000
+const EXIT_OF_SSH_WHOSE_LINK_BROKE = 255
+const ABOUT_A_MINUTE_S = 75
 const PID_ABOVE_ANY_A_SYSTEM_GIVES_OUT = 2 ** 31 - 1
 
 const FAKE_TART = `#!/bin/sh
@@ -42,8 +46,18 @@ esac
 `
 
 const FAKE_SSH_RUNNING_THE_COMMAND_WITH_GUEST_TOOLS_ONLY = `#!/bin/sh
+ends_if_the_link_is_down() { [ ! -f "$FAKE_VM/link-is-down" ] || exit ${EXIT_OF_SSH_WHOSE_LINK_BROKE}; }
+trap 'exit ${EXIT_OF_SSH_WHOSE_LINK_BROKE}' INT
 until [ $# -eq 0 ]; do
-  case "$1" in *@${VM_IP}) shift; PATH="$FAKE_VM/guest-bin" exec /bin/sh -c "$*" ;; esac
+  case "$1" in
+    *@${VM_IP})
+      shift
+      ends_if_the_link_is_down
+      PATH="$FAKE_VM/guest-bin" /bin/sh -c "$*"
+      ended=$?
+      ends_if_the_link_is_down
+      exit $ended ;;
+  esac
   shift
 done
 echo "fake ssh: no login on ${VM_IP} asked for" >&2
@@ -58,7 +72,21 @@ name=$(/usr/bin/basename "$copy")
 echo "$name starts its copy" >> "$FAKE_VM/events"
 while [ -f "$FAKE_VM/hold-copies" ] && ${THIS_TEST_RUNS}; do /bin/sleep 0.05; done
 echo "$name ends its copy" >> "$FAKE_VM/events"
+[ -f "$FAKE_VM/tests" ] && exec /usr/bin/rsync "$@"
 exit 1
+`,
+  sysctl: `#!/bin/sh
+echo 8
+echo ${16 * 1024 ** 3}
+`,
+  grep: `#!/bin/sh
+exec /usr/bin/grep "$@"
+`,
+  pgrep: `#!/bin/sh
+[ -f "$FAKE_VM/tests-go-on" ]
+`,
+  pkill: `#!/bin/sh
+/usr/bin/touch "$FAKE_VM/told-to-stop"
 `,
   ls: `#!/bin/sh
 exec /bin/ls "$@"
@@ -85,6 +113,7 @@ case "$1 $2" in
     done
     exec "/bin/$@" ;;
   "chown admin"|"lsof -d") exit 0 ;;
+  "launchctl asuser") exec /bin/sh "$FAKE_VM/tests" ;;
   "/bin/zsh "*/prepare.sh) exit 0 ;;
   *) refuse "$@" ;;
 esac
@@ -140,7 +169,12 @@ try { await ${call} } catch (error) { process.stderr.write(error.message) }`
     expect(linesOf(path.join(vm, 'refused-sudo'))).toEqual([])
     return stderr
   }
-  return { home, vm, run }
+  return {
+    home,
+    vm,
+    run,
+    runs: path.join(home, 'Library', 'Caches', 'koloft-e2e-vm', 'shared', 'runs')
+  }
 }
 
 async function startVm(diskGb: number | 'no VM yet') {
@@ -183,7 +217,7 @@ function vmHoldingCopies(input: { freeGib: number; oldestFirst: string[]; copied
     if (input.copied.includes(name)) fs.mkdirSync(path.join(copy, 'node_modules'))
     fs.utimesSync(copy, 1_000_000 + i * 1000, 1_000_000 + i * 1000)
   })
-  const { home, vm, run } = onAFakeMac({
+  const { vm, run, runs } = onAFakeMac({
     FAKE_COPIES: copies,
     FAKE_FREE_KIB_WITH_NO_COPIES: String((input.freeGib + input.oldestFirst.length) * KIB_PER_GIB)
   })
@@ -192,7 +226,7 @@ function vmHoldingCopies(input: { freeGib: number; oldestFirst: string[]; copied
       `vm.runInVm({ stop, ip: '${VM_IP}', cwd: ${JSON.stringify(path.join(copies, name))} })`,
       onOutput
     )
-  return { copies, home, vm, runFrom }
+  return { copies, vm, run, runs, runFrom }
 }
 
 type OtherRun = { pid: number; workers: number; waitingSince?: number }
@@ -205,12 +239,11 @@ async function startRun(input: {
   gibGivenBackOnceItSaysItWaits?: number
 }) {
   const otherRuns = Object.entries(input.otherRuns ?? {})
-  const { copies, home, vm, runFrom } = vmHoldingCopies({
+  const { copies, vm, runs, runFrom } = vmHoldingCopies({
     freeGib: input.freeGib,
     oldestFirst: [MINE, ...otherRuns.map(([name]) => name), ...(input.idleOldestFirst ?? [])],
     copied: input.mineIsCopied ? [MINE] : []
   })
-  const runs = path.join(home, 'Library', 'Caches', 'koloft-e2e-vm', 'shared', 'runs')
   for (const [name, holder] of otherRuns) {
     fs.mkdirSync(path.join(runs, name), { recursive: true })
     fs.writeFileSync(
@@ -318,5 +351,109 @@ describe('two runs from different worktrees that copy into the test VM at the sa
     const eventsOnceTheFirstCopyEnded = events().slice(events().indexOf('first ends its copy') + 1)
     expect(events().filter((e) => e.startsWith('later'))).toEqual(eventsOnceTheFirstCopyEnded)
     expect(eventsOnceTheFirstCopyEnded).toContain('later starts its copy')
+  })
+})
+
+const TESTS_IN_THE_VM = {
+  passAndEnd: 'exit 0',
+  loseTheLinkForGood: 'touch "$FAKE_VM/link-is-down"',
+  goOnAfterTheirLinkBroke: `touch "$FAKE_VM/tests-go-on"; exit ${EXIT_OF_SSH_WHOSE_LINK_BROKE}`,
+  endWithTheirLink: `exit ${EXIT_OF_SSH_WHOSE_LINK_BROKE}`,
+  runUntilToldToStop: `while [ ! -f "$FAKE_VM/told-to-stop" ] && ${THIS_TEST_RUNS}; do /bin/sleep 0.05; done`
+}
+
+async function runTests(tests: keyof typeof TESTS_IN_THE_VM, stoppedByTheUser = false) {
+  const { copies, vm, run, runs } = vmHoldingCopies({
+    freeGib: 20,
+    oldestFirst: [MINE],
+    copied: [MINE]
+  })
+  fs.writeFileSync(
+    path.join(vm, 'tests'),
+    `PATH=/usr/bin:/bin\necho started\n${TESTS_IN_THE_VM[tests]}\n`
+  )
+  const cwd = path.join(copies, MINE)
+  const seen = path.join(vm, 'seen.json')
+  const said = await run(`(async () => {
+  const { once } = await import('node:events')
+  const fs = await import('node:fs')
+  const guest = await vm.runInVm({
+    stop, ip: '${VM_IP}', cwd: ${JSON.stringify(cwd)},
+    playwrightArgs: [], tests: ['a.spec.ts › a'], repeatEach: 1, askedWorkers: null, env: {},
+    withReport: false, stdio: ['ignore', 'pipe', 'inherit']
+  })
+  const testsHeld = () =>
+    fs.readdirSync(${JSON.stringify(runs)})
+      .map((id) => ${JSON.stringify(runs)} + '/' + id + '/copy')
+      .filter((lease) => fs.existsSync(lease))
+      .reduce((sum, lease) => sum + vm.testsHeldBy(JSON.parse(fs.readFileSync(lease, 'utf8'))), 0)
+  const heldWhileTheyRan = testsHeld()
+  const closed = once(guest.child, 'close')
+  const started = once(guest.child.stdout, 'data')
+  if (${stoppedByTheUser}) {
+    await started
+    stop.asked = 'SIGINT'
+    guest.child.kill('SIGINT')
+    guest.stop()
+  }
+  const [exitCode] = await closed
+  const heldOnceTheirSshEnded = testsHeld()
+  guest.forget()
+  fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({
+    exitCode, heldWhileTheyRan, heldOnceTheirSshEnded, heldAfterTheRun: testsHeld()
+  }))
+})()`)
+  return { said, ...JSON.parse(fs.readFileSync(seen, 'utf8')) }
+}
+
+const LOST_CONNECTION = /connection to \S+ was lost/
+
+describe('a run whose tests go on in the test VM over ssh', () => {
+  it('ends with an error that says the connection was lost, and gives its place back, once the VM is out of reach', async () => {
+    const run = await runTests('loseTheLinkForGood')
+    expect(run.said).toMatch(LOST_CONNECTION)
+    expect(run.exitCode).toBeGreaterThan(0)
+    expect(run).toMatchObject({ heldWhileTheyRan: 1, heldOnceTheirSshEnded: 0, heldAfterTheRun: 0 })
+  })
+
+  it('keeps its place when only its own connection broke and its tests still go on, and gives it back when none does', async () => {
+    const goingOn = await runTests('goOnAfterTheirLinkBroke')
+    expect(goingOn.said).toMatch(LOST_CONNECTION)
+    expect(goingOn).toMatchObject({ heldOnceTheirSshEnded: 1, heldAfterTheRun: 1 })
+    const ended = await runTests('endWithTheirLink')
+    expect(ended.said).toMatch(LOST_CONNECTION)
+    expect(ended).toMatchObject({
+      heldWhileTheyRan: 1,
+      heldOnceTheirSshEnded: 0,
+      heldAfterTheRun: 0
+    })
+  })
+
+  it('says nothing of a lost connection when the user stopped it, though ssh ends the same way', async () => {
+    const run = await runTests('runUntilToldToStop', true)
+    expect(run.exitCode).toBe(EXIT_OF_SSH_WHOSE_LINK_BROKE)
+    expect(run.said).toBe('')
+    expect(run.heldAfterTheRun).toBe(0)
+  })
+
+  it('says nothing of a lost connection and gives its place back when the tests end by themselves', async () => {
+    expect(await runTests('passAndEnd')).toEqual({
+      said: '',
+      exitCode: 0,
+      heldWhileTheyRan: 1,
+      heldOnceTheirSshEnded: 0,
+      heldAfterTheRun: 0
+    })
+  })
+
+  it('has ssh give up on a VM that shows no sign of life for about a minute', () => {
+    const settings = execFileSync('/usr/bin/ssh', ['-G', ...sshArgs(VM_IP, 'true')], {
+      encoding: 'utf8'
+    })
+    const setting = (name: string) =>
+      Number(settings.match(new RegExp(`^${name} (\\d+)$`, 'm'))?.[1])
+    const givesUpAfterSeconds = setting('serveraliveinterval') * setting('serveralivecountmax')
+    expect(givesUpAfterSeconds).toBeGreaterThan(0)
+    expect(givesUpAfterSeconds).toBeLessThanOrEqual(ABOUT_A_MINUTE_S)
   })
 })
