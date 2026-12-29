@@ -678,11 +678,15 @@ export async function expectStays(closes: string[]): Promise<void> {
   expect(closes).toEqual([])
 }
 
-export function useRunStateTrackers(silenceMs = SILENCE_MS): void {
+export function useRunStateTrackers({
+  silenceMs = SILENCE_MS,
+  holdMs = HOLD_MS,
+  machineAnswerTrustedMs = MACHINE_ANSWER_TRUSTED_MS
+} = {}): void {
   beforeAll(async () => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-bgstatus-home-'))
     process.env.HOME = home
-    process.env.KOLOFT_STOP_HOLD_MS = String(HOLD_MS)
+    process.env.KOLOFT_STOP_HOLD_MS = String(holdMs)
     process.env.KOLOFT_BG_SILENCE_MS = String(silenceMs)
     process.env.KOLOFT_SUBAGENT_SCAN_MS = String(SCAN_MS)
     process.env.KOLOFT_RESUME_AFTER_STOP_MS = String(RESUME_MS)
@@ -692,7 +696,7 @@ export function useRunStateTrackers(silenceMs = SILENCE_MS): void {
     process.env.KOLOFT_JOB_PAUSE_MS = String(JOB_PAUSE_MS)
     process.env.KOLOFT_ONLY_WAITS_MS = String(ONLY_WAITS_MS)
     process.env.KOLOFT_COMPACT_THAT_WAITED_MS = String(COMPACT_THAT_WAITED_MS)
-    process.env.KOLOFT_MACHINE_ANSWER_TRUSTED_MS = String(MACHINE_ANSWER_TRUSTED_MS)
+    process.env.KOLOFT_MACHINE_ANSWER_TRUSTED_MS = String(machineAnswerTrustedMs)
     process.env.KOLOFT_IDLE_MS = String(IDLE_MS)
     process.env.KOLOFT_IDLE_CLOSE_MS = String(IDLE_CLOSE_MS)
     projectsRoot = path.join(home, '.claude', 'projects')

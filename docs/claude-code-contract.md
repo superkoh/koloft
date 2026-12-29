@@ -3642,6 +3642,8 @@ launch pins the same six slots and the same FORCE flag); pinned by `usageProbe.p
     `[Request interrupted by user]`, and a `killed` one. A helper whose model never answered
     (52 s watched) wrote nothing after its last tool result, and no hook came.
   - Not run: a cloud agent, a Monitor on a web socket, an MCP task, the Linux build.
+  Koloft dependents: `theHelperGoesOnAfter` and `aHelperWorks` in
+  `src/agents/claude/main/sessionTracker.ts`, which keep such a session from going to sleep.
 - **A Monitor's script is reported as `type: 'shell'` up to 2.1.328 and as
   `type: 'monitor'` since 2.1.329** (it is a `local_bash` with `kind: 'monitor'`;
   up to 2.1.328 the label map flattened that). Up to 2.1.328 its transcript ack —

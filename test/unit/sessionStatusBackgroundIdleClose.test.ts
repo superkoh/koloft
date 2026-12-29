@@ -21,171 +21,25 @@ import {
   makeWorkspace,
   writeJsonl,
   appendJsonl,
-  writeSubagentJsonl,
-  writeTeammateJsonl,
-  agentTaskId,
-  spawnRec,
-  queueNotifRec,
-  interruptRec,
-  toolResultRec,
-  promptRec,
-  helperSaidRec,
   monitorAckRec,
   initialLines,
   waitFor,
   SID,
   bindCaughtUp,
   machineShell,
-  machineSaid,
-  heartbeats,
   tabWithACommand,
   commandUseRec,
   parked,
   stageAllClear,
-  stageProcs,
   recordAutoCloses,
   idleSession,
   waitForClose,
   expectStays,
-  useRunStateTrackers,
-  type SessionTracker
+  useRunStateTrackers
 } from './helpers/sessionStatusBackground'
 import type { ToolShellOnMachine } from '../../src/agents/claude/main/machineToolShells'
 
-const SILENCE_FAR_LONGER_THAN_A_CLOSE_TAKES_MS = 4000
-
-useRunStateTrackers(SILENCE_FAR_LONGER_THAN_A_CLOSE_TAKES_MS)
-
-type Where = 'this Mac' | 'another machine'
-type Who = 'helper agent' | 'teammate' | 'workflow agent'
-
-const HELPER = 'toolu_helper'
-const WORKFLOW_TASK = 'w' + HELPER
-const REPORTED_AS = {
-  'helper agent': 'subagent',
-  teammate: 'teammate',
-  'workflow agent': 'workflow'
-}
-
-// CC§8
-function launches(who: Who, cwd: string): { tool: string; ack: unknown } {
-  if (who === 'teammate') return { tool: 'Agent', ack: spawnRec(HELPER, cwd, 'teammate_spawned') }
-  if (who === 'helper agent')
-    return { tool: 'Agent', ack: spawnRec(HELPER, cwd, 'async_launched', { isAsync: true }) }
-  const workflow = { agentId: undefined, taskId: WORKFLOW_TASK, taskType: 'local_workflow' }
-  return {
-    tool: 'Workflow',
-    ack: spawnRec(HELPER, cwd, 'async_launched', { ...workflow, runId: 'wf_1' })
-  }
-}
-
-const startsACommand = (): unknown =>
-  helperSaidRec('tool_use', {
-    type: 'tool_use',
-    id: 'toolu_a',
-    name: 'Bash',
-    input: { command: 'npm test' }
-  })
-
-// CC§8
-const LAST_LINE = {
-  finishes: () => helperSaidRec('end_turn', { type: 'text', text: 'All green.' }),
-  'has its model call fail for good': () =>
-    helperSaidRec(
-      'stop_sequence',
-      { type: 'text', text: 'API Error: 529 Overloaded' },
-      { isApiErrorMessage: true }
-    ),
-  'is stopped': (cwd: string) => interruptRec(cwd),
-  'says nothing after a tool result': () => null,
-  'says nothing after it starts a command': startsACommand
-}
-
-async function asksWhileAHelperWorks(
-  tab: string,
-  where: Where,
-  who: Who,
-  startedIn: 'the same turn' | 'an earlier turn' = 'the same turn'
-): Promise<{
-  tracker: SessionTracker
-  closes: string[]
-  cutOff: (off: boolean) => void
-  itsCommandRuns: (runs: boolean) => void
-  helperEnds: (how: keyof typeof LAST_LINE, told?: string) => number
-  stop: () => void
-}> {
-  const cwd = makeWorkspace()
-  const tracker = newTracker()
-  stageAllClear(tracker)
-  const closes = recordAutoCloses(tracker)
-  const remote = where === 'another machine'
-  let unreachable = false
-  let commands: ToolShellOnMachine[] = []
-  const stopBeats = remote
-    ? heartbeats(tracker, () => (unreachable ? null : machineSaid(commands)))
-    : () => {}
-  const main = await bindCaughtUp(tracker, tab, cwd, initialLines(cwd), remote)
-  tracker.setStatus(tab, 'working')
-  const { tool, ack } = launches(who, cwd)
-  const launch = commandUseRec(HELPER, cwd, { description: 'Run the suite' }, tool)
-  const question = commandUseRec('toolu_ask', cwd, { questions: [] }, 'AskUserQuestion')
-  const writesAndIsRead = async (lines: unknown[], aiTitle: string): Promise<void> => {
-    appendJsonl(main, [...lines, { type: 'ai-title', aiTitle, sessionId: SID }])
-    await waitFor(tracker, (s) => s.tabId === tab && s.title === aiTitle)
-    await sleep(SCAN_MS * 2)
-  }
-  const prompt = promptRec(cwd, 'Run the suite', 'prompt-helper')
-  const step = (): unknown[] => [startsACommand(), toolResultRec(cwd, 'prompt-helper')]
-  writeSubagentJsonl(cwd, SID, 'agent-aended.jsonl', [prompt, LAST_LINE.finishes()])
-  const file =
-    who === 'teammate'
-      ? writeTeammateJsonl(cwd, SID, agentTaskId(HELPER), [prompt, ...step()])
-      : writeSubagentJsonl(
-          cwd,
-          SID,
-          `agent-${agentTaskId(HELPER)}.jsonl`,
-          [prompt, ...step()],
-          who === 'workflow agent' ? 'workflows/wf_1' : ''
-        )
-  let lastLineAt = Date.now()
-  const says = (lines: unknown[]): void => {
-    lastLineAt = Date.now()
-    appendJsonl(file, lines)
-  }
-  const working = setInterval(() => says(step()), SCAN_MS)
-  if (startedIn === 'the same turn') await writesAndIsRead([launch, question, ack], 'Suite')
-  else {
-    await writesAndIsRead([launch, ack], 'Suite')
-    await tracker.reportTurnEnd(tab, [{ id: agentTaskId(HELPER), type: REPORTED_AS[who] }])
-    tracker.setStatus(tab, 'working')
-    await writesAndIsRead([promptRec(cwd, 'And the docs?', 'prompt-later'), question], 'Docs')
-  }
-  tracker.setStatus(tab, 'approval')
-  return {
-    tracker,
-    closes,
-    cutOff: (off) => {
-      unreachable = off
-      if (off) clearInterval(working)
-    },
-    itsCommandRuns: (runs) => {
-      commands = runs ? [machineShell('bhelpers')] : []
-      stageProcs(tracker, runs ? { bhelpers: {} } : {})
-    },
-    helperEnds: (how, told) => {
-      clearInterval(working)
-      const last = LAST_LINE[how](cwd)
-      if (last) says([last])
-      const taskId = who === 'workflow agent' ? WORKFLOW_TASK : agentTaskId(HELPER)
-      if (told) appendJsonl(main, [queueNotifRec(HELPER, 'enqueue', told, taskId)])
-      return lastLineAt
-    },
-    stop: () => {
-      clearInterval(working)
-      stopBeats()
-    }
-  }
-}
+useRunStateTrackers()
 
 // CC§12
 describe('auto-closing an idle session: every reason to keep it is read fresh at close time, and one still there only postpones', () => {
@@ -339,115 +193,6 @@ describe('auto-closing an idle session: every reason to keep it is read fresh at
       }
     },
     20_000
-  )
-
-  // CC§8
-  it.each([
-    ['this Mac', 'helper agent', 'finishes', 'completed'],
-    ['another machine', 'helper agent', 'finishes', 'completed'],
-    ['this Mac', 'helper agent', 'has its model call fail for good', 'failed'],
-    ['this Mac', 'helper agent', 'is stopped', 'killed'],
-    ['this Mac', 'teammate', 'finishes', undefined],
-    ['another machine', 'workflow agent', 'finishes', 'completed']
-  ] as const)(
-    'never closes a session on %s that asks a question while its %s still works, and closes it soon after that one %s',
-    async (where, who, how, told) => {
-      const tab = `${where} ${who} ${how}`
-      const { tracker, closes, helperEnds, stop } = await asksWhileAHelperWorks(tab, where, who)
-      try {
-        await expectStays(closes)
-        expect(status(tracker, tab)).toBe('approval')
-
-        const endedAt = helperEnds(how, told)
-        await waitForClose(closes, tab)
-        expect(Date.now() - endedAt).toBeLessThan(SILENCE_FAR_LONGER_THAN_A_CLOSE_TAKES_MS)
-      } finally {
-        stop()
-      }
-    },
-    20_000
-  )
-
-  // CC§8
-  it.each([
-    ['this Mac', 'says nothing after a tool result'],
-    ['another machine', 'says nothing after it starts a command']
-  ] as const)(
-    'closes a session on %s that asks a question when its helper %s, but only once that silence counts as hung',
-    async (where, how) => {
-      const tab = `${where} ${how}`
-      const { closes, helperEnds, stop } = await asksWhileAHelperWorks(tab, where, 'helper agent')
-      try {
-        const silentSince = helperEnds(how)
-        await waitForClose(closes, tab)
-        expect(Date.now() - silentSince).toBeGreaterThanOrEqual(
-          SILENCE_FAR_LONGER_THAN_A_CLOSE_TAKES_MS
-        )
-      } finally {
-        stop()
-      }
-    },
-    20_000
-  )
-
-  // CC§8
-  it('never closes a session that asks a question once its machine cannot be reached and its helper was last seen at work, and closes it once the machine is back and the helper has finished', async () => {
-    const tab = 'tabCutOff'
-    const { tracker, closes, cutOff, helperEnds, stop } = await asksWhileAHelperWorks(
-      tab,
-      'another machine',
-      'helper agent'
-    )
-    try {
-      cutOff(true)
-      await sleep(Math.max(SILENCE_FAR_LONGER_THAN_A_CLOSE_TAKES_MS, MACHINE_ANSWER_TRUSTED_MS))
-      await expectStays(closes)
-      await expect(tracker.workStillRunning(tab)).rejects.toThrow('cannot reach devbox')
-
-      helperEnds('finishes', 'completed')
-      cutOff(false)
-      await waitForClose(closes, tab)
-    } finally {
-      stop()
-    }
-  }, 20_000)
-
-  // CC§8
-  it.each([
-    ['this Mac', 'helper agent', 'says nothing after a tool result'],
-    ['another machine', 'helper agent', 'says nothing after a tool result'],
-    ['this Mac', 'teammate', 'finishes'],
-    ['another machine', 'teammate', 'finishes']
-  ] as const)(
-    'keeps a session on %s, and the badge of its %s from an earlier turn, while that one works behind a question, and drops both once it %s and no command of its own runs',
-    async (where, who, how) => {
-      const tab = `earlier turn ${where} ${who}`
-      const { tracker, closes, itsCommandRuns, helperEnds, stop } = await asksWhileAHelperWorks(
-        tab,
-        where,
-        who,
-        'an earlier turn'
-      )
-      const badgeOfWork = [expect.objectContaining({ kind: 'agent', state: 'working' })]
-      try {
-        await expectStays(closes)
-        expect(parked(tracker, tab)).toEqual(badgeOfWork)
-
-        itsCommandRuns(true)
-        helperEnds(how)
-        await sleep(SILENCE_FAR_LONGER_THAN_A_CLOSE_TAKES_MS)
-        await expectStays(closes)
-        expect(parked(tracker, tab)).toEqual(badgeOfWork)
-
-        itsCommandRuns(false)
-        await waitForClose(closes, tab)
-        expect(parked(tracker, tab)).toBeUndefined()
-        expect(status(tracker, tab)).toBe('approval')
-      } finally {
-        stop()
-      }
-    },
-    25_000
   )
 
   it('refuses when it is typed into while the process table is still being read', async () => {

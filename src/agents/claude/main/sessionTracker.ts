@@ -102,6 +102,18 @@ function machineAnswerIsTrusted(t: Pick<Tracked, 'machineAnsweredAt'>, now: numb
   return now - t.machineAnsweredAt < MACHINE_ANSWER_TRUSTED_FOR_MS
 }
 
+// CC§8
+function aHelperWorks(t: Pick<Tracked, 'subagentFiles'>): boolean {
+  return [...t.subagentFiles.values()].some(
+    ({ atWork, quietMs }) => quietMs < (atWork ? BG_SILENCE_MAX_MS : STOP_HOLD_MS)
+  )
+}
+
+function silenceOfItsHelpersCanBeTold(t: Tracked, now: number): boolean {
+  if (!t.remote || !t.machineAnsweredAt) return true
+  return !t.toolShellsOnMachine.length && machineAnswerIsTrusted(t, now)
+}
+
 // PLATFORM§3
 function cpuSpentSince(seen: Map<number, number>, cpuMsByPid: Map<number, number>): number {
   let spent = 0
@@ -179,6 +191,8 @@ export function sessionEventFromHook(
 export const THE_SAME_CLAUDE_GOES_ON = new Set(['clear', 'resume', 'fork'])
 // CC§8
 const AGENT_TYPES = new Set(['subagent', 'workflow', 'mcp-task', 'cloud-session'])
+// CC§8
+const TYPES_THAT_WRITE_HELPER_TRANSCRIPTS = new Set(['subagent', 'workflow', 'teammate'])
 // CC§8
 const MONITOR_SCRIPT_ID_PREFIX = 'b'
 
@@ -320,6 +334,8 @@ interface SubagentFile extends AppendCursor {
   activeMs: number
   teammate?: boolean
   atWork?: boolean
+  quietMs: number
+  writtenBeforeTheBind?: boolean
 }
 
 // CC§2
@@ -1117,14 +1133,12 @@ export class SessionTracker extends EventEmitter<{
     if (!t) return false
     if (this.leftBehind?.(t.info.sessionId)) return true
     if (t.remote) {
-      const { machineAnsweredAt } = t
-      const works =
-        t.toolShellsOnMachine.length > 0 || this.aHelperWorked(t, machineAnsweredAt || Date.now())
-      if (works && machineAnsweredAt && !machineAnswerIsTrusted(t, Date.now()))
+      const works = t.toolShellsOnMachine.length > 0 || aHelperWorks(t)
+      if (works && t.machineAnsweredAt && !machineAnswerIsTrusted(t, Date.now()))
         throw new Error(`Koloft cannot reach ${t.remote.host}`)
       return works
     }
-    if (this.aHelperWorked(t, Date.now())) return true
+    if (aHelperWorks(t)) return true
     const root = this.pidOf?.(tabId)
     const sessionId = t.info.sessionId
     if (!root || !sessionId) return true
@@ -1135,19 +1149,13 @@ export class SessionTracker extends EventEmitter<{
   // CC§8
   private async dropHelpersThatWorkNoMore(t: Tracked): Promise<void> {
     const { tabId } = t.info
-    const isAHelper = (item: BackgroundItem): boolean => item.kind === 'agent'
+    const isAHelper = ({ id, kind }: BackgroundItem): boolean =>
+      kind === 'agent' &&
+      t.reported.some((x) => x.id === id && TYPES_THAT_WRITE_HELPER_TRANSCRIPTS.has(x.type))
     if (!t.info.background?.some(isAHelper)) return
     if (await this.workStillRunning(tabId).catch(() => true)) return
     if (this.tracked.get(tabId) !== t || t.info.status !== 'approval') return
     this.setBackgroundItems(t, t.info.background?.filter((item) => !isAHelper(item)) ?? [])
-  }
-
-  // CC§8
-  private aHelperWorked(t: Tracked, at: number): boolean {
-    return (
-      at - t.lastBgActivityTs < BG_SILENCE_MAX_MS &&
-      [...t.subagentFiles.values()].some((helper) => helper.atWork)
-    )
   }
 
   async reportTurnEnd(tabId: string, list?: ReportedTask[], failed?: string): Promise<void> {
@@ -1703,14 +1711,27 @@ export class SessionTracker extends EventEmitter<{
     if (file && file !== t.info.jsonlPath) {
       const { lastBgActivityTs, lastMainActivityTs, teammateActiveMs } = t
       const { jsonlPath: left, sessionId: itLeft } = t.info
+      const helpersThatGoOn = new Map<string, SubagentFile>()
       if (itsTasksGoOn && left && itLeft) {
         t.leftSinceTheLastList.push({ file: left, offset: t.readOffset, tail: t.tailBuf })
-        for (const [helpers, { offset, tail }] of t.subagentFiles)
-          t.leftSinceTheLastList.push({ file: helpers, offset, tail })
+        const folderLeft = left.replace(/\.jsonl$/, '')
+        const folder = file.replace(/\.jsonl$/, '')
+        for (const [helper, read] of t.subagentFiles) {
+          t.leftSinceTheLastList.push({ file: helper, offset: read.offset, tail: read.tail })
+          if (read.atWork)
+            helpersThatGoOn.set(folder + helper.slice(folderLeft.length), {
+              ...read,
+              offset: 0,
+              tail: []
+            })
+        }
         t.sessionsThisClaudeLeft.push(itLeft)
       }
       this.bind(t, file, source === 'startup' || source === 'clear', source === 'fork')
-      if (itsTasksGoOn) Object.assign(t, { lastBgActivityTs, lastMainActivityTs, teammateActiveMs })
+      if (itsTasksGoOn) {
+        Object.assign(t, { lastBgActivityTs, lastMainActivityTs, teammateActiveMs })
+        for (const [helper, read] of helpersThatGoOn) t.subagentFiles.set(helper, read)
+      }
     }
     if (source !== 'compact') {
       if (!itsTasksGoOn) {
@@ -2487,14 +2508,19 @@ export class SessionTracker extends EventEmitter<{
     const now = Date.now()
     const rescan = now - t.subagentScanMs >= SUBAGENT_SCAN_MS
     if (rescan) {
+      const watchedMs = Math.min(now - t.subagentScanMs, 2 * SUBAGENT_SCAN_MS)
+      const writtenBeforeTheBind = t.subagentScanMs === 0
       t.subagentScanMs = now
       const files = t.subagentFiles
+      if (silenceOfItsHelpersCanBeTold(t, now))
+        for (const helper of files.values()) helper.quietMs += watchedMs
       const found = await listSubagentJsonls(
         path.join(path.dirname(p), t.info.sessionId, 'subagents')
       )
       if (this.tracked.get(t.info.tabId) !== t || t.subagentFiles !== files) return false
       for (const f of found) {
-        if (!files.has(f)) files.set(f, { offset: 0, tail: [], activeMs: now })
+        if (!files.has(f))
+          files.set(f, { offset: 0, tail: [], activeMs: now, quietMs: 0, writtenBeforeTheBind })
       }
     }
     const due = [...t.subagentFiles].filter(
@@ -2524,6 +2550,7 @@ export class SessionTracker extends EventEmitter<{
       if (stale()) return false
     }
     if (sst.teammate) t.teammateActiveMs = sst.activeMs
+    let lastLineAt = 0
     let folded = false
     while (sst.offset < st.size) {
       const from = sst.offset
@@ -2535,6 +2562,7 @@ export class SessionTracker extends EventEmitter<{
         if (!obj) continue
         const ts = Math.min(Date.parse(obj.timestamp ?? ''), Date.now())
         if (isFinite(ts) && ts > t.lastBgActivityTs) t.lastBgActivityTs = ts
+        if (isFinite(ts)) lastLineAt = ts
         this.ingestTaskEnd(t, obj)
         if (obj.type === 'user' || obj.type === 'assistant') sst.atWork = theHelperGoesOnAfter(obj)
         if (obj.type === 'assistant' && obj.message?.usage) {
@@ -2543,6 +2571,8 @@ export class SessionTracker extends EventEmitter<{
         }
       }
     }
+    sst.quietMs = sst.writtenBeforeTheBind && lastLineAt ? Date.now() - lastLineAt : 0
+    sst.writtenBeforeTheBind = false
     return folded
   }
 
