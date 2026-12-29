@@ -877,8 +877,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     await this.waitForPrevious(opts.resumeSessionId)
     const available = await this.availabilityForATab()
     this.assertStarting()
-    if (!available.available && runsItsProgramOnThisMac(this.id, hostOf(opts.cwd ?? '')))
+    if (!available.available && runsItsProgramOnThisMac(this.id, hostOf(opts.cwd ?? ''))) {
+      this.program.forgetAvailability()
       throw new Error(available.reason)
+    }
     let cwd = opts.cwd
     if (typeof cwd !== 'string' || !isAbsoluteOnHost(cwd) || !(await this.dirThere(cwd)))
       throw new ResumeRefused('cwd-missing', THE_SESSION_FOLDER_IS_MISSING)
