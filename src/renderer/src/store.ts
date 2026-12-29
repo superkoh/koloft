@@ -340,6 +340,8 @@ const NO_CONVERSATION_LIVE_NOTICE = 'Nothing to restart yet — this session has
 const NO_CONVERSATION_DEAD_NOTICE = 'Nothing to resume — this session never had a conversation.'
 const RELAUNCH_REFUSED_NOTICE = 'Could not start the session again'
 const restoreLaunches = new Set<string>()
+const TOAST_STAYS_AT_LEAST_MS = 4000
+const READING_A_CHARACTER_TAKES_MS = 50
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 const closedTermPtys = new Set<string>()
 // PLATFORM§29
@@ -1339,10 +1341,13 @@ export const useStore = create<AppState>((set, get) => ({
   showToast: (msg, reveal) => {
     if (msg === get().notice?.text || msg === START_CALLED_OFF) return
     if (toastTimer) clearTimeout(toastTimer)
-    toastTimer = setTimeout(() => {
-      toastTimer = null
-      set({ toast: null, toastReveal: null })
-    }, 4000)
+    toastTimer = setTimeout(
+      () => {
+        toastTimer = null
+        set({ toast: null, toastReveal: null })
+      },
+      Math.max(TOAST_STAYS_AT_LEAST_MS, msg.length * READING_A_CHARACTER_TAKES_MS)
+    )
     set({ toast: msg, toastReveal: reveal ?? null })
   },
   dismissToast: () => {
