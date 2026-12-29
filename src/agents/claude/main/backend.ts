@@ -232,6 +232,7 @@ export interface ClaudeBackendDeps {
   store(): ClaudeSessionStore | null
   remoteTargets(): { host: string; paths: string[] }[]
   sessionRebound(prevId: string, nextId: string, source: string): void
+  sessionOfTheTabThatWas(tabId: string): string | undefined
   machines: Pick<
     KoloftMachines,
     | 'connected'
@@ -509,6 +510,8 @@ export class ClaudeBackend implements SessionBackend {
   private readonly boundThisRun = new Set<string>()
   private readonly jobJoinedBy = new Map<string, string>()
   readonly copies = new BackgroundCopies({
+    parentsFile: () => path.join(this.d.userData(), 'background-copies.json'),
+    sessionInTab: (tabId) => this.d.sessionOfTheTabThatWas(tabId),
     mayShow: (sessionId, parentId) =>
       [sessionId, parentId].some(
         (id) => this.boundThisRun.has(id) || !!this.d.store()?.isMember(id)
@@ -1091,7 +1094,9 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   archive(key: string): boolean {
-    return this.d.store()?.archiveSession(key) ?? false
+    const archived = this.d.store()?.archiveSession(key) ?? false
+    if (archived) this.copies.forget(key)
+    return archived
   }
 
   adopt(keys: string[]): void {
@@ -2011,6 +2016,7 @@ export class ClaudeBackend implements SessionBackend {
       this.d.sessionRebound(prevId, nextId, obj.source || '')
       if (replacesTheConversation(obj.source || '')) {
         store?.dropOwnership(prevId, `replaced by ${nextId} (${obj.source})`)
+        this.copies.carriedOn(prevId, nextId)
       }
     }
     if (nextId) {

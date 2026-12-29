@@ -2711,6 +2711,38 @@ the removal if Koloft quits first.
     bytes into the transcript, in five of them too late for the 256 KB head scan; a 70 KB
     `api-request-shape` and a 99 KB attachment came before it. It is written again near the
     end.
+- **A task typed in the list ← opens is a background session of its own, and its job file names
+  the settings file of the window it was typed in.** 2026-12-28, CC 2.1.358 linux-arm64 in the e2e
+  SSH lab image (Docker, `--network none`), a stand-in Messages API, an `apiKeyHelper` key; two or
+  three windows in one folder, each with a `--settings` file of its own.
+  - 18 of 18 tasks typed in a window with a `--settings` file had that file after `--settings`
+    in the `respawnFlags` of `jobs/<jobId>/state.json`: also in a burst that went from window to
+    window, after another window had closed, after Esc and `/clear`, and in a list opened before
+    the first turn. Their hooks were that file's. Their environment was not the window's: every
+    background process had the `KOLOFT_TAB_ID` of the window that started the service. No field
+    holds the id of the conversation. The window's own registry entry names the job its
+    conversation moved to, in `parkedJobId`.
+  - In `state.json`, `originCwd` and `template: "claude"` were on every task, also one that names
+    an agent with `@`, and on nothing else. `template` was `"bg"`, with no `originCwd`, on a
+    conversation moved with ← or `/background`, on a `/fork` copy and on `claude --bg <prompt>`.
+    A moved conversation had neither after it entered a worktree. All but the last hold
+    `interactiveLineage: true`. `movedFromSessionId` was not there when the list was opened
+    before any turn, nor after the first prompt or a `/clear` in the moved conversation, so its
+    absence proves nothing. 2.1.293 writes the same `originCwd`, `template`, `interactiveLineage`
+    and `respawnFlags`, and no `movedFromSessionId` (1 run).
+  - `claude --bg` in a plain terminal had empty `respawnFlags`; a task typed in a plain
+    `claude agents` had only `--agent claude`. A window that ran `claude attach <jobId>` opens the
+    list with ← too; its tasks had no `--settings`, but with `claude --settings <file> attach
+    <jobId>` they had that file (1 run each).
+  - The file is there when the task's first hook (UserPromptSubmit) runs. The task's states read
+    as those of a copy: `status` `busy`, then `idle`; `waiting` with `needs` `approve Bash:
+    <command>` or `answer: <question>`. Its `name` is 8 characters of its id until its first
+    answer. After `claude stop <jobId>` the registry entry is gone and `state.json` stays, with
+    `state: "stopped"`.
+  - `claude attach <jobId>` joined a task that waited for a yes, and the key typed there answered
+    it. `/clear` there kept the job. `claude stop <jobId>` exited 0 and ended both.
+  - In a git repository Claude Code tells a task to call EnterWorktree before it changes a file.
+    The registry `cwd` is then the worktree; `cwd` and `originCwd` in `state.json` stay.
 
 Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the
 background-move and background-job bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated

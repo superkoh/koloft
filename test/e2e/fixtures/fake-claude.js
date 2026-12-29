@@ -120,7 +120,7 @@ const stdioOpenedBeforeTheSighupHandlerSoAHungUpPtyStillKillsUs = [
 ]
 
 let sessionId = argVal('--session-id') || argVal('--resume') || require('crypto').randomUUID()
-const settingsPath = argVal('--settings')
+let settingsPath = argVal('--settings')
 // CC§2
 const launchCwd = fs.realpathSync(process.cwd())
 const launchedInTheButlersFolder = path.basename(path.dirname(launchCwd)) === 'conductors'
@@ -159,6 +159,10 @@ function writeCallLog(effCwd) {
 
 // CC§5
 const jobDir = process.env.CLAUDE_JOB_DIR
+const jobDirOf = (jobId) => path.join(home, '.claude', 'jobs', jobId)
+const jobStateIn = (dir) => path.join(dir, 'state.json')
+const settingsOfItsScreenIn = (dir) => path.join(dir, 'fake-screen-settings')
+let isASpare = !!jobDir && !fs.existsSync(jobStateIn(jobDir))
 const screenOf = (jobId) => path.join(require('os').tmpdir(), `kfc-job-${jobId}.sock`)
 function runningJobs() {
   const registry = path.join(home, '.claude', 'sessions')
@@ -182,6 +186,9 @@ if (argv.includes('attach')) {
   if (process.env.KOLOFT_FAKE_TMUX_RAW_MARK)
     fs.writeFileSync(process.env.KOLOFT_FAKE_TMUX_RAW_MARK, '')
   const screen = require('net').createConnection(screenOf(jobId))
+  screen.on('connect', () =>
+    fs.writeFileSync(settingsOfItsScreenIn(jobDirOf(jobId)), settingsPath ?? '')
+  )
   screen.on('error', () => {
     process.stdout.write(`No session matching '${jobId}'\r\n`)
     process.exit(1)
@@ -406,13 +413,14 @@ function resolveSessionTitle() {
 
 let hooks = {}
 let statusLine = null
-if (settingsPath) {
+function takeItsSettings() {
   try {
     const injected = JSON.parse(fs.readFileSync(settingsPath, 'utf8'))
     hooks = injected.hooks || {}
     statusLine = injected.statusLine || null
   } catch {}
 }
+if (settingsPath) takeItsSettings()
 const EVENT_KEY = {
   start: 'SessionStart',
   end: 'SessionEnd',
@@ -663,9 +671,9 @@ function jobSays(status, needs) {
   if (!jobDir) return
   if (status !== jobStatus) jobStatusUpdatedAt = Date.now()
   jobStatus = status
-  const file = path.join(jobDir, 'state.json')
-  const { forkParentSessionId } = JSON.parse(fs.readFileSync(file, 'utf8'))
-  fs.writeFileSync(file, JSON.stringify({ forkParentSessionId, needs }))
+  const file = jobStateIn(jobDir)
+  const state = JSON.parse(fs.readFileSync(file, 'utf8'))
+  fs.writeFileSync(file, JSON.stringify({ ...state, needs }))
   registerPeer()
 }
 const JOB_STATUS_OF = { working: 'busy', idle: 'idle', blocked: 'waiting' }
@@ -714,6 +722,14 @@ function noteTheWorkCutOffBeforeThisResume() {
 // CC§1
 const startCwd = resumeId ? launchCwd : cwd
 
+function inPlaceOf(task) {
+  const taskLine = path.join(home, 'fake-claude-task-line')
+  if (!fs.existsSync(taskLine)) return task
+  const line = fs.readFileSync(taskLine, 'utf8').trim()
+  fs.unlinkSync(taskLine)
+  return line || task
+}
+
 function startupTurn() {
   if (noStatus()) {
     fs.appendFileSync(transcript, '')
@@ -758,8 +774,10 @@ function startupTurn() {
     transcript_path: transcript,
     cwd: startCwd,
     hook_event_name: 'SessionStart',
-    source: jobDir ? 'fork' : 'startup'
+    source: jobDir && !isASpare ? 'fork' : 'startup',
+    ...(isASpare && { agent_type: 'claude' })
   })
+  if (isASpare) return void setImmediate(runTheTaskItIsGiven)
   if (resumeId) noteTheWorkCutOffBeforeThisResume()
   // CC§9
   const launchName = argVal('--name')
@@ -773,10 +791,8 @@ function startupTurn() {
 
   // ADR-0020
   if (firstPrompt) {
-    const taskLine = path.join(home, 'fake-claude-task-line')
-    const inPlaceOfTheTask = fs.existsSync(taskLine) && fs.readFileSync(taskLine, 'utf8').trim()
-    if (inPlaceOfTheTask !== false) fs.unlinkSync(taskLine)
-    setImmediate(() => handleLine(inPlaceOfTheTask || firstPrompt))
+    const line = inPlaceOf(firstPrompt)
+    setImmediate(() => handleLine(line))
     renderStatuslineWithoutBlockingSessionStart()
     process.stdout.write(`\r\n[fake-claude] session ${sessionId} ready in ${cwd}\r\n> `)
     return
@@ -1047,7 +1063,8 @@ function startAsClaudeWritesIt() {
 const startedAt = Date.now()
 function registerPeer(sessionSince) {
   const procStart = startAsClaudeWritesIt()
-  const name = jobDir ? sessionTitle() : argVal('--name')
+  const itsName = () => (isASpare ? sessionId : sessionTitle())
+  const name = jobDir ? itsName() : argVal('--name')
   fs.mkdirSync(path.dirname(peerEntry), { recursive: true })
   fs.writeFileSync(
     peerEntry,
@@ -1062,6 +1079,7 @@ function registerPeer(sessionSince) {
         ? {
             kind: 'bg',
             jobId: path.basename(jobDir),
+            ...(isASpare && { spare: true }),
             cwd,
             status: jobStatus,
             statusUpdatedAt: jobStatusUpdatedAt,
@@ -1623,23 +1641,77 @@ function compact(trigger, firstRecord, lastRecord) {
 
 // CC§5
 let movedTo = null
-function backgroundProcess(id, state) {
-  const itsJobDir = path.join(home, '.claude', 'jobs', id.slice(0, 8))
+let theListIsOpen = false
+const envOfTheWindowThatStartedTheService = path.join(home, 'fake-claude-service-env.json')
+const itsFlags = (settings) => ({ respawnFlags: settings ? ['--settings', settings] : [] })
+const taskIn = (dir) => path.join(dir, 'fake-task')
+function backgroundProcess(state) {
+  const id = require('crypto').randomUUID()
+  const itsJobDir = jobDirOf(id.slice(0, 8))
   fs.mkdirSync(itsJobDir, { recursive: true })
-  if (state) fs.writeFileSync(path.join(itsJobDir, 'state.json'), JSON.stringify(state))
-  const env = { ...process.env, CLAUDE_JOB_DIR: itsJobDir }
+  if (state) fs.writeFileSync(jobStateIn(itsJobDir), JSON.stringify(state))
+  if (!fs.existsSync(envOfTheWindowThatStartedTheService))
+    fs.writeFileSync(envOfTheWindowThatStartedTheService, JSON.stringify(process.env))
+  const env = {
+    ...JSON.parse(fs.readFileSync(envOfTheWindowThatStartedTheService, 'utf8')),
+    CLAUDE_JOB_DIR: itsJobDir
+  }
   delete env.TMUX
   delete env.TMUX_PANE
   return { id, transcript: path.join(path.dirname(transcript), id + '.jsonl'), env }
 }
-function startsInTheBackground({ id, transcript, env }, started) {
-  const payload = { session_id: id, transcript_path: transcript, cwd, ...started }
-  fireHook('start', { ...payload, hook_event_name: 'SessionStart' }, env)
+function runInTheBackground({ id, env }, prompt) {
+  const outlivesThisProcess = '"$@" </dev/null >/dev/null 2>&1 &'
+  cp.spawnSync(
+    '/bin/sh',
+    [
+      ...['-c', outlivesThisProcess, 'sh', process.execPath, process.argv[1]],
+      ...(settingsPath ? ['--settings', settingsPath] : []),
+      ...['--session-id', id],
+      ...(prompt ? ['--', prompt] : [])
+    ],
+    { cwd, detached: true, stdio: 'ignore', env }
+  )
+}
+const theUnusedSpare = () =>
+  runningJobs().find(({ spare, jobId }) => spare && !fs.existsSync(taskIn(jobDirOf(jobId))))
+function openTheList() {
+  theListIsOpen = true
+  if (!theUnusedSpare()) runInTheBackground(backgroundProcess())
+}
+function startATask(text) {
+  const settings = jobDir ? fs.readFileSync(settingsOfItsScreenIn(jobDir), 'utf8') : settingsPath
+  while (!theUnusedSpare()) sleepBlockingMs(50)
+  const { jobId } = theUnusedSpare()
+  fs.writeFileSync(
+    jobStateIn(jobDirOf(jobId)),
+    JSON.stringify({
+      template: 'claude',
+      interactiveLineage: true,
+      originCwd: cwd,
+      ...itsFlags(settings)
+    })
+  )
+  fs.writeFileSync(taskIn(jobDirOf(jobId)), text)
+  runInTheBackground(backgroundProcess())
+  process.stdout.write(`\r\n[fake-claude] task -> ${jobId}\r\n> `)
+}
+async function runTheTaskItIsGiven() {
+  await untilExists(taskIn(jobDir))
+  const task = fs.readFileSync(taskIn(jobDir), 'utf8')
+  isASpare = false
+  settingsPath = JSON.parse(fs.readFileSync(jobStateIn(jobDir), 'utf8')).respawnFlags[1]
+  hooks = {}
+  takeItsSettings()
+  append([{ type: 'ai-title', aiTitle: task }])
+  handleLine(inPlaceOf(task))
 }
 function moveToTheBackground() {
-  const spare = backgroundProcess(require('crypto').randomUUID())
-  const next = backgroundProcess(require('crypto').randomUUID(), {
-    movedFromSessionId: sessionId
+  const next = backgroundProcess({
+    template: 'bg',
+    interactiveLineage: true,
+    movedFromSessionId: sessionId,
+    ...itsFlags(settingsPath)
   })
   const conversation = fs.readFileSync(transcript, 'utf8')
   append([
@@ -1660,8 +1732,12 @@ function moveToTheBackground() {
       .map((record) => JSON.stringify(record) + '\n')
       .join('')
   )
-  startsInTheBackground(next, { source: 'fork' })
-  startsInTheBackground(spare, { source: 'startup', agent_type: 'claude' })
+  const started = { hook_event_name: 'SessionStart', source: 'fork' }
+  fireHook(
+    'start',
+    { session_id: next.id, transcript_path: next.transcript, cwd, ...started },
+    next.env
+  )
   movedTo = { ...next, conversation }
 }
 function goOnInTheBackground() {
@@ -1682,6 +1758,8 @@ function handleLine(line, peerMessage) {
   beginTurn()
   if (text.startsWith(DISCORD_LINE)) return handleLine(`/answer ${text}`)
   if (text === '/exit' || text === 'exit' || text === '/quit') return exitSession()
+  if (theListIsOpen && text) return startATask(text)
+  theListIsOpen = false
   if (movedTo && text) goOnInTheBackground()
   // CC§1 CC§2
   if (text === '/clear') {
@@ -1710,17 +1788,13 @@ function handleLine(line, peerMessage) {
       return
     }
     const words = text.slice('/fork '.length).trim()
-    const copyId = require('crypto').randomUUID()
-    const jobId = copyId.slice(0, 8)
-    const itsJobDir = path.join(home, '.claude', 'jobs', jobId)
-    fs.mkdirSync(itsJobDir, { recursive: true })
-    fs.writeFileSync(
-      path.join(itsJobDir, 'state.json'),
-      JSON.stringify({
-        forkParentSessionId: sessionId,
-        needs: words ? undefined : 'send a prompt to start'
-      })
-    )
+    const copy = backgroundProcess({
+      template: 'bg',
+      interactiveLineage: true,
+      forkParentSessionId: sessionId,
+      ...itsFlags(settingsPath),
+      needs: words ? undefined : 'send a prompt to start'
+    })
     fs.mkdirSync(slugDir(cwd), { recursive: true })
     const itsTitle = { type: 'ai-title', aiTitle: `${sessionTitle()} ⑂ ${words}`.trim() }
     const copied = fs
@@ -1728,21 +1802,11 @@ function handleLine(line, peerMessage) {
       .split('\n')
       .filter((record) => !record.includes('"type":"ai-title"'))
     fs.writeFileSync(
-      path.join(slugDir(cwd), copyId + '.jsonl'),
+      path.join(slugDir(cwd), copy.id + '.jsonl'),
       [JSON.stringify(itsTitle), ...copied].join('\n')
     )
-    const outlivesThisProcess = '"$@" </dev/null >/dev/null 2>&1 &'
-    cp.spawnSync(
-      '/bin/sh',
-      [
-        ...['-c', outlivesThisProcess, 'sh', process.execPath, process.argv[1]],
-        ...(settingsPath ? ['--settings', settingsPath] : []),
-        ...['--session-id', copyId],
-        ...(words ? ['--', words] : [])
-      ],
-      { cwd, detached: true, stdio: 'ignore', env: { ...process.env, CLAUDE_JOB_DIR: itsJobDir } }
-    )
-    process.stdout.write(`\r\n[fake-claude] forked -> ${jobId}\r\n> `)
+    runInTheBackground(copy, words)
+    process.stdout.write(`\r\n[fake-claude] forked -> ${copy.id.slice(0, 8)}\r\n> `)
     return
   }
   // CC§5 CC§8
@@ -1796,8 +1860,12 @@ function handleLine(line, peerMessage) {
   }
   // CC§5
   if (text === '/move-to-background') {
-    moveToTheBackground()
-    process.stdout.write(`\r\n[fake-claude] moved -> session ${movedTo.id}\r\n> `)
+    if (!jobDir) {
+      moveToTheBackground()
+      process.stdout.write(`\r\n[fake-claude] moved -> session ${movedTo.id}\r\n`)
+    }
+    openTheList()
+    process.stdout.write('[fake-claude] list of sessions, type a task\r\n> ')
     return
   }
   // CC§2 CC§4

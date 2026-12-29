@@ -573,6 +573,7 @@ const workbenchReaderDocs: PluginStartDeps['workbench']['readerDocs'] = {
   localFile,
   changed: () => sendSessions(onSessionsChanged())
 }
+const lastSessionInTab = new Map<string, string>()
 const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   turnEnded: (tabId, turn, endedAfterTheNextBegan) => {
     const owedAsItsTextCame = attention.owesItsReply(tabId)
@@ -614,6 +615,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     else if (!idleCompaction && !startedOver) nudge.sessionBound(tabId, key)
     void askAgainIfKoloftClosedItsQuestion(tabId)
     announceNow(SESSION_BOUND, { tabId, key, idleCompaction, startedOver, branched })
+    lastSessionInTab.set(tabId, key)
     startedSessions.bound(tabId, key, branched)
     ptyMgr.agentBound(tabId)
     ptyMgr.wakeReady(tabId)
@@ -3590,6 +3592,8 @@ app.whenReady().then(() => {
     pastedPicturesDir,
     leftBehind,
     sessionOfTab,
+    sessionOfTheTabThatWas: (tabId) =>
+      [...lastSessionInTab].findLast(([tab]) => tabIdsOf(tab).includes(tabId))?.[1],
     sessionRebound: (prevId, nextId, source) => {
       workspaceMgr?.onSessionRebind(prevId, nextId, source)
       if (carriesTheWorkOn(source)) sessionsOnThings?.carriedOn(prevId, nextId)

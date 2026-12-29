@@ -4,6 +4,7 @@ import path from 'path'
 import { isDeepStrictEqual } from 'util'
 import { PLAN_READY, type InBackground } from '@shared/types'
 import type { SessionEvent } from '@shared/sessionEvent'
+import { PrivateRecordFile } from '@core/privateFile'
 import {
   BACKGROUND_COPY_LINE,
   processStartUtc,
@@ -25,7 +26,8 @@ interface BackgroundCopy extends InBackground {
   jobId: string
   sessionId: string
   cwd: string
-  parentId?: string
+  forkedFrom?: string
+  typedInTab?: string
   name?: string
   promptedAt?: unknown
   statusUpdatedAt?: unknown
@@ -44,6 +46,8 @@ interface JobEntry {
 
 interface JobState {
   forkParentSessionId?: unknown
+  originCwd?: unknown
+  respawnFlags?: unknown
   needs?: unknown
 }
 
@@ -61,11 +65,19 @@ function asksOf(status: InBackground['status'], needs: unknown): string | undefi
     : needs.replace(NEEDS_A_YES_OR_AN_ANSWER, '')
 }
 
+// CC§5
+function tabItWasTypedIn({ originCwd, respawnFlags }: JobState): string | undefined {
+  if (typeof originCwd !== 'string' || !Array.isArray(respawnFlags)) return undefined
+  const at = respawnFlags.indexOf('--settings')
+  const settings: unknown = at < 0 ? undefined : respawnFlags[at + 1]
+  return typeof settings === 'string' ? path.basename(settings).split('.')[0] : undefined
+}
+
 function copyFrom(entry: JobEntry, state: JobState): BackgroundCopy | undefined {
   const { jobId, sessionId, cwd, promptedAt, statusUpdatedAt } = entry
   if (typeof jobId !== 'string' || typeof sessionId !== 'string' || typeof cwd !== 'string')
     return undefined
-  const parentId =
+  const forkedFrom =
     typeof state.forkParentSessionId === 'string' ? state.forkParentSessionId : undefined
   const status = statusOf(entry.status)
   const asks = asksOf(status, state.needs)
@@ -74,7 +86,8 @@ function copyFrom(entry: JobEntry, state: JobState): BackgroundCopy | undefined 
     jobId,
     sessionId,
     cwd,
-    parentId,
+    forkedFrom,
+    typedInTab: tabItWasTypedIn(state),
     name,
     status,
     ...(asks && { asks }),
@@ -102,6 +115,8 @@ const jsonIn = async (file: string): Promise<Record<string, unknown>> =>
   JSON.parse(await fs.promises.readFile(file, 'utf8'))
 
 export interface BackgroundCopiesDeps {
+  parentsFile(): string
+  sessionInTab(tabId: string): string | undefined
   mayShow(sessionId: string, parentId: string): boolean
   joined(jobId: string): boolean
   adopt(sessionIds: string[]): void
@@ -121,13 +136,15 @@ type Told = Pick<BackgroundCopy, 'status' | 'asks' | 'promptedAt' | 'statusUpdat
 export class BackgroundCopies {
   private onMachine = new Map<string, Map<string, BackgroundCopy>>()
   private everyJobOn = new Map<string, BackgroundCopy[]>()
-  private parents = new Map<string, string>()
+  private readonly parents: PrivateRecordFile<string>
   private told = new Map<string, Told>()
   private hidden = new Set<string>()
   private lastRead = new Map<string, { process: string; copy: BackgroundCopy }>()
   private looking?: Promise<void>
 
-  constructor(private d: BackgroundCopiesDeps) {}
+  constructor(private d: BackgroundCopiesDeps) {
+    this.parents = new PrivateRecordFile(() => d.parentsFile())
+  }
 
   watch(): void {
     setInterval(() => void this.lookHere(), LOOKED_AT_EVERY_MS).unref()
@@ -175,10 +192,22 @@ export class BackgroundCopies {
         )
   }
 
+  carriedOn(from: string, to: string): void {
+    const parents = this.parents.get()
+    if (parents[from]) this.sitsUnder(to, parents[from])
+    for (const [child, parent] of Object.entries(parents))
+      if (parent === from) this.sitsUnder(child, to)
+    this.parents.forget(from)
+  }
+
+  forget(sessionId: string): void {
+    this.parents.forget(sessionId)
+  }
+
   rowOf(sessionId: string): { parentId?: string; inBackground?: InBackground } {
     const copy = this.running(sessionId)
     return {
-      parentId: this.parents.get(sessionId),
+      parentId: this.parents.get()[sessionId],
       inBackground: copy && { status: copy.status, ...(copy.asks && { asks: copy.asks }) }
     }
   }
@@ -194,6 +223,24 @@ export class BackgroundCopies {
 
   private all(): BackgroundCopy[] {
     return [...this.onMachine.values()].flatMap((copies) => [...copies.values()])
+  }
+
+  private sitsUnder(sessionId: string, parentId: string): void {
+    const parents = this.parents.get()
+    if (parents[sessionId] === parentId) return
+    parents[sessionId] = parentId
+    this.parents.save()
+  }
+
+  private parentOf(copy: BackgroundCopy, itsSessionBefore: string | undefined): string | undefined {
+    const { sessionId, forkedFrom, typedInTab } = copy
+    const parents = this.parents.get()
+    return (
+      parents[sessionId] ??
+      (itsSessionBefore && parents[itsSessionBefore]) ??
+      forkedFrom ??
+      (typedInTab && this.d.sessionInTab(typedInTab))
+    )
   }
 
   private async copiesHere(): Promise<BackgroundCopy[]> {
@@ -230,11 +277,15 @@ export class BackgroundCopies {
   private heard(machine: string, found: BackgroundCopy[]): void {
     this.everyJobOn.set(machine, found)
     const before = this.onMachine.get(machine)
-    const shown = ({ jobId, sessionId, parentId }: BackgroundCopy): boolean =>
-      parentId === undefined
-        ? this.d.joined(jobId)
-        : !!before?.has(jobId) || this.d.mayShow(sessionId, parentId)
-    const copies = found.filter(shown)
+    const copies = found.filter((copy) => {
+      const { jobId, sessionId, forkedFrom, typedInTab } = copy
+      const parentId =
+        forkedFrom || typedInTab ? this.parentOf(copy, before?.get(jobId)?.sessionId) : undefined
+      if (parentId === undefined) return this.d.joined(jobId)
+      if (!before?.has(jobId) && !this.d.mayShow(sessionId, parentId)) return false
+      this.sitsUnder(sessionId, parentId)
+      return true
+    })
     this.d.adopt(copies.map((copy) => copy.sessionId))
     const now = new Map(copies.map((copy) => [copy.jobId, copy]))
     this.onMachine.set(machine, now)
@@ -242,10 +293,7 @@ export class BackgroundCopies {
       const next = now.get(jobId)
       if (next?.sessionId !== sessionId) this.left(sessionId, next?.sessionId)
     }
-    for (const copy of copies) {
-      if (copy.parentId) this.parents.set(copy.sessionId, copy.parentId)
-      this.tellAbout(copy, !before || this.hidden.has(copy.jobId))
-    }
+    for (const copy of copies) this.tellAbout(copy, !before || this.hidden.has(copy.jobId))
     for (const copy of found) if (!now.has(copy.jobId)) this.hidden.add(copy.jobId)
     if (!isDeepStrictEqual(before ?? new Map(), now)) this.d.changed()
   }
