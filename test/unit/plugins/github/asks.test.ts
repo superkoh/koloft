@@ -505,37 +505,71 @@ describe('koloft gh with one of the hard-to-undo commands', () => {
 
   const DELETE_RELEASE = ['release', 'delete', 'v1', '--yes']
   const ON_ORIGIN = { 'remote.origin.url': 'git@github.com:me/sandbox.git' }
-  const NOW_PRODUCTION = { 'remote.origin.url': 'git@github.com:me/production.git' }
+  const pointAtProduction = (cwd: string): void =>
+    configure(cwd, { 'remote.origin.url': 'git@github.com:me/production.git' })
+  const loseTheRemotes = (cwd: string): void =>
+    fs.rmSync(path.join(cwd, '.git'), { recursive: true })
+  const onAMachine = (cwd: string): Setup => ({
+    ...ON_THIS_MAC,
+    workspace: formatRemoteKey(MACHINE, cwd)
+  })
+  const REPOSITORY_CHANGED = /repository[^]*Nothing was done\.?$/i
+  const REPOSITORY_NOT_READ = /could not read[^]*repository[^]*Nothing was done/i
 
   function koloftWhoseFolderChanges(
     before: Record<string, string>,
-    whileItWaits: Record<string, string>,
+    whileItWaits: (cwd: string) => void,
     setupIn: (cwd: string) => Setup = () => ON_THIS_MAC
   ): KoloftWithGithub {
     const cwd = clone(`changes-${fs.readdirSync(root).length}`, before)
-    return koloft({ cwd, ...setupIn(cwd), whileItWaits: () => configure(cwd, whileItWaits) })
+    return koloft({ cwd, ...setupIn(cwd), whileItWaits: () => whileItWaits(cwd) })
   }
 
   it.each([
-    ['a folder on this Mac', ON_ORIGIN, NOW_PRODUCTION],
     [
-      'a folder on a machine',
+      'a folder on this Mac came to point at another repository',
       ON_ORIGIN,
-      NOW_PRODUCTION,
-      (cwd) => ({ ...ON_THIS_MAC, workspace: formatRemoteKey(MACHINE, cwd) })
+      pointAtProduction,
+      REPOSITORY_CHANGED
     ],
-    ['the butler’s folder', ON_ORIGIN, NOW_PRODUCTION, () => IN_THE_BUTLERS_FOLDER],
     [
-      'a folder the dialog could only name by its path',
+      'a folder on a machine came to point at another repository',
+      ON_ORIGIN,
+      pointAtProduction,
+      REPOSITORY_CHANGED,
+      onAMachine
+    ],
+    [
+      'the butler’s folder came to point at another repository',
+      ON_ORIGIN,
+      pointAtProduction,
+      REPOSITORY_CHANGED,
+      () => IN_THE_BUTLERS_FOLDER
+    ],
+    [
+      'a folder the dialog could only name by its path came to point at another repository',
       { ...ON_ORIGIN, 'remote.upstream.url': 'https://gitlab.com/acme/parent.git' },
-      NOW_PRODUCTION
+      pointAtProduction,
+      REPOSITORY_CHANGED
+    ],
+    [
+      'the remotes of a folder on a machine could no longer be read',
+      ON_ORIGIN,
+      loseTheRemotes,
+      REPOSITORY_NOT_READ,
+      onAMachine
     ]
-  ] as [string, Record<string, string>, Record<string, string>, ((cwd: string) => Setup)?][])(
-    'does nothing after Allow when %s came to point at another repository while the owner was reading, and says why',
-    async (_where, before, whileItWaits, setupIn) => {
+  ] as [
+    string,
+    Record<string, string>,
+    (cwd: string) => void,
+    RegExp,
+    ((cwd: string) => Setup)?
+  ][])(
+    'does nothing after Allow when %s while the owner was reading, and says why',
+    async (_what, before, whileItWaits, why, setupIn) => {
       const k = koloftWhoseFolderChanges(before, whileItWaits, setupIn)
-      const reply = await k.call('gh', DELETE_RELEASE)
-      expectNothingDone(k, reply, /repository[^]*Nothing was done\.?$/i)
+      expectNothingDone(k, await k.call('gh', DELETE_RELEASE), why)
     }
   )
 
@@ -543,17 +577,18 @@ describe('koloft gh with one of the hard-to-undo commands', () => {
     [
       'names its repository itself, though the folder came to point at another one',
       [...DELETE_RELEASE, '-R', 'o/r'],
-      NOW_PRODUCTION
+      pointAtProduction
     ],
     [
       'names none, when the folder’s remotes changed but gh still acts on the same one',
       DELETE_RELEASE,
-      {
-        'remote.origin.url': 'https://github.com/me/sandbox.git',
-        'remote.zed.url': 'https://github.com/zed/fork.git'
-      }
+      (cwd) =>
+        configure(cwd, {
+          'remote.origin.url': 'https://github.com/me/sandbox.git',
+          'remote.zed.url': 'https://github.com/zed/fork.git'
+        })
     ]
-  ] as [string, string[], Record<string, string>][])(
+  ] as [string, string[], (cwd: string) => void][])(
     'still runs after Allow a command that %s',
     async (_what, typed, whileItWaits) => {
       const k = koloftWhoseFolderChanges(ON_ORIGIN, whileItWaits)
@@ -602,12 +637,24 @@ describe('koloft gh with one of the hard-to-undo commands', () => {
       'in the butler’s folder with an expired account',
       { butler: true, known: [EXPIRED] },
       /has expired/
+    ],
+    [
+      'on this Mac with no repository named, in a folder whose remotes cannot be read,',
+      { ...ON_THIS_MAC, cwd: ON_A_MACHINE.cwd },
+      REPOSITORY_NOT_READ,
+      DELETE_RELEASE
+    ],
+    [
+      'on a machine with no repository named, in a folder whose remotes cannot be read,',
+      ON_THE_MACHINE,
+      REPOSITORY_NOT_READ,
+      DELETE_RELEASE
     ]
-  ] as [string, Setup, RegExp][])(
+  ] as [string, Setup, RegExp, string[]?][])(
     '%s is refused with no dialog, and nothing runs',
-    async (_where, setup, why) => {
+    async (_where, setup, why, typed = DELETE_REPO) => {
       const k = koloft(setup)
-      const reply = await k.call('gh', DELETE_REPO)
+      const reply = await k.call('gh', typed)
       expect(reply.exit).toBe(1)
       expect(reply.text).toMatch(why)
       expect(k.dialogs).toEqual([])

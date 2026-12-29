@@ -74,6 +74,8 @@ export const ACCOUNT_CHANGED_WHILE_WAITING =
   'The GitHub account of this workspace changed while this waited for the owner. Nothing was done.'
 export const REPOSITORY_CHANGED_WHILE_WAITING =
   'The repository this folder points at changed while this waited for the owner. Nothing was done.'
+export const REPOSITORY_NOT_READ =
+  'koloft: gh did not run: Koloft could not read which repository this folder points at. Nothing was done. Name the repository in the command, or run it again.'
 
 const SWEEP_AT_ONCE_ON_TURNING_ON_MS = 0
 
@@ -109,7 +111,7 @@ type GhAccount = AccountToChoose & { host: string }
 
 interface Target {
   shown: string
-  changesWithTheRepository: string
+  changesWithTheRepository: string | undefined
 }
 
 const accountShown = ({ label, host }: Pick<GhAccount, 'label' | 'host'>): string =>
@@ -270,8 +272,8 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
 
   const targetOf = async (ask: GhAsk, folder: string, host?: string): Promise<Target> => {
     if ('target' in ask) return { shown: ask.target, changesWithTheRepository: ask.target }
-    const remotes = (await d.repos(folder).git(folder, REMOTES_GH_READS)) ?? ''
-    const repo = repoGhActsOn(remotes, ask.repoOfTheFolder, host)
+    const remotes = (await d.repos(folder).git(folder, REMOTES_GH_READS)) ?? undefined
+    const repo = repoGhActsOn(remotes ?? '', ask.repoOfTheFolder, host)
     return { shown: repo ?? barePath(folder), changesWithTheRepository: repo ?? remotes }
   }
 
@@ -305,6 +307,7 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     if (!asked.ok) return { notRun: asked.error }
     const { account, folder } = asked.value
     const target = await targetOf(ask, folder, account.host)
+    if (target.changesWithTheRepository === undefined) return { notRun: REPOSITORY_NOT_READ }
     let notRun: string | undefined
     const stop = (why: string): { ok: false; text: string } => {
       notRun = why
@@ -318,6 +321,7 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
         if (!now.ok) return stop(now.error)
         if (now.value.account.id !== account.id) return stop(ACCOUNT_CHANGED_WHILE_WAITING)
         const targetNow = await targetOf(ask, now.value.folder, account.host)
+        if (targetNow.changesWithTheRepository === undefined) return stop(REPOSITORY_NOT_READ)
         if (targetNow.changesWithTheRepository !== target.changesWithTheRepository)
           return stop(REPOSITORY_CHANGED_WHILE_WAITING)
         const ran = await now.value.run()
