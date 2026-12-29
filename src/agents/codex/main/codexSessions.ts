@@ -1167,15 +1167,20 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   private async learnTurnsStillRunningUnseen(run: CodexRun): Promise<void> {
     const ask = (method: string, params: object): Promise<Record<string, unknown> | undefined> =>
       run.transport.request(method, params).then(record, () => undefined)
+    const helpers: Record<string, unknown>[] = []
+    const notFollowedYet: string[] = []
     await Promise.all(
       (await this.threadsItsServerHolds(run)).map(async (threadId) => {
         if (typeof threadId !== 'string' || threadId === run.info?.nativeSessionId) return
         const read = await ask('thread/read', { threadId, includeTurns: false })
+        const found = record(read?.thread)
+        if (found.parentThreadId) return void helpers.push(found)
         const works = run.observer.foundLoaded(read?.thread)
         if (!run.observer.leftConversationOf(threadId)) return
         if (!works) {
           await this.learnCommandsStillRunning(run, threadId)
-          return run.observer.followIfItsCommandsRun(threadId)
+          if (!run.observer.followIfItsCommandsRun(threadId)) notFollowedYet.push(threadId)
+          return
         }
         const joined = await ask('thread/resume', { threadId, excludeTurns: true })
         run.observer.foundLoaded(joined?.thread)
@@ -1191,6 +1196,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           })
       })
     )
+    const itsHelpers = run.observer.helpersAmong(helpers)
+    await Promise.all(itsHelpers.map((id) => this.learnCommandsStillRunning(run, id)))
+    for (const threadId of itsHelpers) {
+      const { status } = helpers.find(({ id }) => id === threadId)!
+      run.observer.followAHelperFoundLoaded(threadId, record(status).type === 'active')
+    }
+    for (const threadId of notFollowedYet) run.observer.followIfItsCommandsRun(threadId)
   }
 
   // CODEX§49
