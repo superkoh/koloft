@@ -15,6 +15,7 @@ import {
   SID,
   SECOND_SID,
   newTracker,
+  runtimeOf,
   sleep,
   status,
   makeWorkspace,
@@ -134,7 +135,9 @@ interface Staged {
   reachable: (answers: boolean) => void
   itsCommandRuns: (runs: boolean) => void
   helperEnds: (how: keyof typeof LAST_LINE, told?: string) => number
+  worksAgain: () => void
   theNextAgentStarts: () => void
+  ownerHasTheTabOpen: (open: boolean) => void
 }
 
 async function askedWhileAHelperWorks(
@@ -240,8 +243,12 @@ async function askedWhileAHelperWorks(
         }
         return lastLineAt
       },
+      worksAgain: () => helperSays(step()),
       theNextAgentStarts: () => {
         file = workflowAgentStarts('anext')
+      },
+      ownerHasTheTabOpen: (open) => {
+        runtimeOf(tracker).activeTabId = () => (open ? tab : null)
       }
     })
     expect(status(tracker, tab)).toBe('approval')
@@ -258,6 +265,15 @@ const works = (id: string): unknown =>
 async function staysWithItsBadge({ tab, tracker, closes }: Staged, who: Who): Promise<void> {
   await expectStays(closes)
   expect(parked(tracker, tab)).toEqual([works(TASK[who].id)])
+}
+
+async function losesItsBadgeUntilItWorksAgain(staged: Staged, who: Who): Promise<void> {
+  const { tab, tracker } = staged
+  await waitFor(tracker, (s) => s.tabId === tab && !s.background)
+  staged.worksAgain()
+  await waitFor(tracker, (s) => s.tabId === tab && !!s.background)
+  staged.ownerHasTheTabOpen(false)
+  await staysWithItsBadge(staged, who)
 }
 
 async function sleepsWithNoBadge({ tab, tracker, closes }: Staged): Promise<void> {
@@ -289,33 +305,60 @@ describe('a session left on its question while a helper works behind it, beside 
     ['this Mac', 'says nothing after a tool result'],
     ['another machine', 'says nothing after it starts a command']
   ] as const)(
-    'on %s, stays awake with the badge of a helper that %s, until that silence counts as hung',
+    'on %s, keeps the badge of a helper that %s until that silence counts as hung, has it back and stays awake when the helper works again, and sleeps soon after Claude tells it was stopped, though it left no last word',
     (where, how) =>
       askedWhileAHelperWorks({ where, startedIn: 'an earlier turn' }, async (staged) => {
+        staged.ownerHasTheTabOpen(true)
         const silentSince = staged.helperEnds(how)
         await staysWithItsBadge(staged, 'helper agent')
-        await sleepsWithNoBadge(staged)
+        await waitFor(staged.tracker, (s) => s.tabId === staged.tab && !s.background)
         expect(Date.now() - silentSince).toBeGreaterThanOrEqual(
           SILENCE_FAR_LONGER_THAN_A_CLOSE_TAKES_MS - SCAN_MS
         )
+        await losesItsBadgeUntilItWorksAgain(staged, 'helper agent')
+
+        const lastLineAt = staged.helperEnds(how, 'killed')
+        await sleepsWithNoBadge(staged)
+        expect(Date.now() - lastLineAt).toBeLessThan(SILENCE_FAR_LONGER_THAN_A_CLOSE_TAKES_MS)
       }),
+    25_000
+  )
+
+  it(
+    'on a machine whose clock is an hour behind, stays awake while a helper that Claude told had ended has written again',
+    () =>
+      askedWhileAHelperWorks(
+        { where: 'a machine whose clock is an hour behind', startedIn: 'the same turn' },
+        async (staged) => {
+          staged.helperEnds('says nothing after a tool result', 'completed')
+          await sleep(SCAN_MS * 2)
+          staged.worksAgain()
+          await sleep(HOLD_LONGER_THAN_THE_GAP_BETWEEN_TWO_WORKFLOW_AGENTS_MS)
+          await expectStays(staged.closes)
+
+          staged.helperEnds('finishes', 'completed')
+          await sleepsWithNoBadge(staged)
+        }
+      ),
     20_000
   )
 
   it.each(['this Mac', 'another machine'] as const)(
-    'on %s, stays awake with the badge of a teammate that has finished while a command of its own still runs, and sleeps once that has ended',
+    'on %s, stays awake with the badge of a teammate that has finished while a command of its own still runs, loses it once that has ended, has it back and stays awake when the teammate works again, and sleeps once it has finished again',
     (where) =>
       askedWhileAHelperWorks(
         { where, who: 'teammate', startedIn: 'an earlier turn' },
         async (staged) => {
-          await staysWithItsBadge(staged, 'teammate')
-
           staged.itsCommandRuns(true)
           staged.helperEnds('finishes')
           await sleep(HOLD_LONGER_THAN_THE_GAP_BETWEEN_TWO_WORKFLOW_AGENTS_MS + SCAN_MS * 2)
           await staysWithItsBadge(staged, 'teammate')
 
+          staged.ownerHasTheTabOpen(true)
           staged.itsCommandRuns(false)
+          await losesItsBadgeUntilItWorksAgain(staged, 'teammate')
+
+          staged.helperEnds('finishes')
           await sleepsWithNoBadge(staged)
         }
       ),

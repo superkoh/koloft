@@ -103,15 +103,12 @@ function machineAnswerIsTrusted(t: Pick<Tracked, 'machineAnsweredAt'>, now: numb
 }
 
 // CC§8
-function aHelperWorks(t: Pick<Tracked, 'subagentFiles'>): boolean {
-  return [...t.subagentFiles.values()].some(
-    ({ atWork, quietMs }) => quietMs < (atWork ? BG_SILENCE_MAX_MS : STOP_HOLD_MS)
-  )
-}
-
-function silenceOfItsHelpersCanBeTold(t: Tracked, now: number): boolean {
-  if (!t.remote || !t.machineAnsweredAt) return true
-  return !t.toolShellsOnMachine.length && machineAnswerIsTrusted(t, now)
+function aHelperWorks(t: Pick<Tracked, 'subagentFiles' | 'ledger'>): boolean {
+  return [...t.subagentFiles].some(([file, { atWork, quietMs, lastLineAt }]) => {
+    const id = path.basename(file, '.jsonl').replace(/^agent-/, '')
+    const goesOn = atWork && !t.ledger.hasEnded(id, lastLineAt)
+    return quietMs < (goesOn ? BG_SILENCE_MAX_MS : STOP_HOLD_MS)
+  })
 }
 
 // PLATFORM§3
@@ -335,6 +332,7 @@ interface SubagentFile extends AppendCursor {
   teammate?: boolean
   atWork?: boolean
   quietMs: number
+  lastLineAt: number
   writtenBeforeTheBind?: boolean
 }
 
@@ -730,6 +728,7 @@ interface Tracked {
   meter: UsageMeter
   subagentFiles: Map<string, SubagentFile>
   subagentScanMs: number
+  helpersTakenOffTheRow: BackgroundItem[]
   ledger: BackgroundLedger
   teammateActiveMs: number
   lastBgActivityTs: number
@@ -899,6 +898,7 @@ export class SessionTracker extends EventEmitter<{
       meter: new UsageMeter(),
       subagentFiles: new Map(),
       subagentScanMs: 0,
+      helpersTakenOffTheRow: [],
       ledger: new BackgroundLedger(),
       teammateActiveMs: 0,
       lastBgActivityTs: 0,
@@ -1147,15 +1147,21 @@ export class SessionTracker extends EventEmitter<{
   }
 
   // CC§8
-  private async dropHelpersThatWorkNoMore(t: Tracked): Promise<void> {
+  private async showOnlyHelpersAtWork(t: Tracked): Promise<void> {
     const { tabId } = t.info
     const isAHelper = ({ id, kind }: BackgroundItem): boolean =>
       kind === 'agent' &&
       t.reported.some((x) => x.id === id && TYPES_THAT_WRITE_HELPER_TRANSCRIPTS.has(x.type))
-    if (!t.info.background?.some(isAHelper)) return
-    if (await this.workStillRunning(tabId).catch(() => true)) return
+    if (!t.info.background?.some(isAHelper) && !t.helpersTakenOffTheRow.length) return
+    const works = await this.workStillRunning(tabId).catch(() => true)
     if (this.tracked.get(tabId) !== t || t.info.status !== 'approval') return
-    this.setBackgroundItems(t, t.info.background?.filter((item) => !isAHelper(item)) ?? [])
+    const items = t.info.background ?? []
+    const helpers = [...items, ...t.helpersTakenOffTheRow].filter(isAHelper)
+    t.helpersTakenOffTheRow = works ? [] : helpers
+    this.setBackgroundItems(t, [
+      ...(works ? helpers : []),
+      ...items.filter((item) => !isAHelper(item))
+    ])
   }
 
   async reportTurnEnd(tabId: string, list?: ReportedTask[], failed?: string): Promise<void> {
@@ -2293,7 +2299,8 @@ export class SessionTracker extends EventEmitter<{
     if (this.runtime.isHeldByBackground(t.info.tabId) || (s !== 'working' && s !== 'approval'))
       await this.refreshProcs(t)
     if (mainChanged || subChanged) this.recompute(t)
-    if (t.info.status === 'approval') await this.dropHelpersThatWorkNoMore(t)
+    if (t.info.status === 'approval') await this.showOnlyHelpersAtWork(t)
+    else t.helpersTakenOffTheRow = []
     this.reconcileBackground(t)
   }
 
@@ -2508,19 +2515,29 @@ export class SessionTracker extends EventEmitter<{
     const now = Date.now()
     const rescan = now - t.subagentScanMs >= SUBAGENT_SCAN_MS
     if (rescan) {
-      const watchedMs = Math.min(now - t.subagentScanMs, 2 * SUBAGENT_SCAN_MS)
-      const writtenBeforeTheBind = t.subagentScanMs === 0
+      const lastScanAt = t.subagentScanMs
+      const writtenBeforeTheBind = lastScanAt === 0
       t.subagentScanMs = now
       const files = t.subagentFiles
-      if (silenceOfItsHelpersCanBeTold(t, now))
-        for (const helper of files.values()) helper.quietMs += watchedMs
+      if (!t.remote || !t.machineAnsweredAt || machineAnswerIsTrusted(t, now))
+        for (const helper of files.values()) {
+          const watchedMs = now - Math.max(lastScanAt, helper.activeMs)
+          helper.quietMs += Math.min(watchedMs, 2 * SUBAGENT_SCAN_MS)
+        }
       const found = await listSubagentJsonls(
         path.join(path.dirname(p), t.info.sessionId, 'subagents')
       )
       if (this.tracked.get(t.info.tabId) !== t || t.subagentFiles !== files) return false
       for (const f of found) {
         if (!files.has(f))
-          files.set(f, { offset: 0, tail: [], activeMs: now, quietMs: 0, writtenBeforeTheBind })
+          files.set(f, {
+            offset: 0,
+            tail: [],
+            activeMs: now,
+            quietMs: 0,
+            lastLineAt: 0,
+            writtenBeforeTheBind
+          })
       }
     }
     const due = [...t.subagentFiles].filter(
@@ -2550,7 +2567,6 @@ export class SessionTracker extends EventEmitter<{
       if (stale()) return false
     }
     if (sst.teammate) t.teammateActiveMs = sst.activeMs
-    let lastLineAt = 0
     let folded = false
     while (sst.offset < st.size) {
       const from = sst.offset
@@ -2562,7 +2578,7 @@ export class SessionTracker extends EventEmitter<{
         if (!obj) continue
         const ts = Math.min(Date.parse(obj.timestamp ?? ''), Date.now())
         if (isFinite(ts) && ts > t.lastBgActivityTs) t.lastBgActivityTs = ts
-        if (isFinite(ts)) lastLineAt = ts
+        if (isFinite(ts)) sst.lastLineAt = ts
         this.ingestTaskEnd(t, obj)
         if (obj.type === 'user' || obj.type === 'assistant') sst.atWork = theHelperGoesOnAfter(obj)
         if (obj.type === 'assistant' && obj.message?.usage) {
@@ -2571,7 +2587,7 @@ export class SessionTracker extends EventEmitter<{
         }
       }
     }
-    sst.quietMs = sst.writtenBeforeTheBind && lastLineAt ? Date.now() - lastLineAt : 0
+    sst.quietMs = sst.writtenBeforeTheBind && sst.lastLineAt ? Date.now() - sst.lastLineAt : 0
     sst.writtenBeforeTheBind = false
     return folded
   }
