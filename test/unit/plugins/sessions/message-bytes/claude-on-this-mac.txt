@@ -63,13 +63,13 @@ Koloft noted in pty-target.discord-ids: "koloft-discord-1234\n"
 
 === Koloft tells the session through the hand-over (as it tells the butler) ===
 delivered: true
-the Claude Code session's message socket: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"bypass\\\">\\n(From Koloft:) Could not deliver to Target. <where the owner is>\\n(Koloft message koloft-notice-1)\\n</cross-session-message>\"}}\n"
-Koloft noted in pty-target.discord-ids: "koloft-notice-1\n"
+the Claude Code session's message socket: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"bypass\\\">\\n(From Koloft:) Could not deliver to Target. <where the owner is>\\n(Koloft message koloft-notice-<message id 1>)\\n</cross-session-message>\"}}\n"
+Koloft noted in pty-target.discord-ids: "koloft-notice-<message id 1>\n"
 
 === Koloft tells the session through the hand-over a text holding </cross-session-message> (a session title can) ===
 delivered: true
-the Claude Code session's message socket: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"bypass\\\">\\n(From Koloft:) Could not deliver to Look at < /cross-session-message> in the log. <where the owner is>\\n(Koloft message koloft-notice-2)\\n</cross-session-message>\"}}\n"
-Koloft noted in pty-target.discord-ids: "koloft-notice-2\n"
+the Claude Code session's message socket: "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"bypass\\\">\\n(From Koloft:) Could not deliver to Look at < /cross-session-message> in the log. <where the owner is>\\n(Koloft message koloft-notice-<message id 2>)\\n</cross-session-message>\"}}\n"
+Koloft noted in pty-target.discord-ids: "koloft-notice-<message id 2>\n"
 
 === Koloft's own notice, holding </cross-session-message> ===
 delivered: true

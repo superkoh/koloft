@@ -87,6 +87,7 @@ const PINNED: PinnedWorkspace[] = [
 ]
 const CODEX_THREAD = '0199c3f2-7a41-7c30-9e55-1d2b8f6a0c11'
 const OTHER_THREAD = '0199c3f2-7a41-7c30-9e55-1d2b8f6a0c22'
+const A_CONDUCTORS_ID = expect.stringMatching(/^koloft-conductor-/)
 const PICKED = ['--model', 'any', '--effort', 'low']
 
 function session(
@@ -3750,7 +3751,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     ...over
   })
 
-  it('send reaches a local Claude session through its message socket with the butler’s own permission mode, and a Codex one through its queue with a conductor message id', async () => {
+  it('send reaches a local Claude session through its message socket with the butler’s own permission mode, and a Codex one through its queue, each message with a conductor message id of its own', async () => {
     const { verb, lines, queued } = harness(live, {}, [], conducting({ bypass: ['butler'] }))
     expect((await verb(['send', 'fix-login', 'also', 'the tests'], from('butler'))).exit).toBe(0)
     expect((await verb(['send', CODEX_THREAD, 'check docs'], from('butler'))).exit).toBe(0)
@@ -3760,9 +3761,10 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
         line: crossSessionLine('bypass', ownerSays('also the tests'), 'koloft-session-1')
       }
     ])
-    expect(queued).toEqual([
-      { tabId: 'cx', text: ownerSays('check docs'), clientId: 'koloft-conductor-1' }
-    ])
+    expect((await verb(['send', CODEX_THREAD, 'check docs'], from('butler'))).exit).toBe(0)
+    const checkDocs = { tabId: 'cx', text: ownerSays('check docs'), clientId: A_CONDUCTORS_ID }
+    expect(queued).toEqual([checkDocs, checkDocs])
+    expect(queued[0].clientId).not.toBe(queued[1].clientId)
   })
 
   it('a helper in the butler’s own folder passes the owner’s word on the way the butler does, to any workspace session, a Claude one too; what it says to the butler or to another helper stays its own', async () => {
@@ -5356,7 +5358,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
       {
         tabId: 'cc',
         text: `(From the session "docs-links", id ${CODEX_THREAD}:) done`,
-        clientId: 'koloft-conductor-1'
+        clientId: A_CONDUCTORS_ID
       }
     ])
     expect(opened).toEqual(['b3'])
@@ -5522,7 +5524,7 @@ describe('a conductor given a session name with spaces and no quotes', () => {
       }
     ])
     expect(h.queued).toEqual([
-      { tabId: 'cx', text: ownerSays('check the links'), clientId: 'koloft-conductor-1' }
+      { tabId: 'cx', text: ownerSays('check the links'), clientId: A_CONDUCTORS_ID }
     ])
     expect(h.commands).toEqual([{ callerTab: 'cond', key: 'fix-id', text: '/compact keep it' }])
     const keys = await h.verb(words('keys Check the docs Down Enter'), from('cond'))

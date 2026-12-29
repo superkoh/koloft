@@ -1186,7 +1186,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
     }
   })
 
-  test('the butler queues a message on a local Codex session with a conductor message id, and the reply that ends that turn is handed to the butler; it stops the session, which stays on the sidebar, and resumes it with a first message, queued with the next conductor message id', async ({
+  test('the butler queues a message on a local Codex session with a conductor message id, and the reply that ends that turn is handed to the butler; it stops the session, which stays on the sidebar, and resumes it with a first message, queued with a conductor message id of its own', async ({
     env
   }) => {
     installCodex(env)
@@ -1197,11 +1197,12 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       await newSessionInWith(page, 'ws-a', 'Codex')
       await expect(wsRows(page, 'ws-a')).toHaveClass(/st-waiting/, { timeout: 60_000 })
       const [{ sessionId: codexId }] = codexCalls(env)
+      const aConductorsId = expect.stringMatching(/^koloft-conductor-/)
 
       fake.say(OWNER, `/koloft session send ${codexId} check the docs`)
       await expect
         .poll(() => codexQueued(env), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-        .toEqual([['koloft-conductor-1', ownerSays('check the docs')]])
+        .toEqual([[aConductorsId, ownerSays('check the docs')]])
       await expect
         .poll(() => handedBackFrom(env, codexId), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toBe(true)
@@ -1215,7 +1216,9 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       fake.say(OWNER, `/koloft session resume ${codexId} -- carry on`)
       await expect
         .poll(() => codexQueued(env), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-        .toContainEqual(['koloft-conductor-2', ownerSays('carry on')])
+        .toContainEqual([aConductorsId, ownerSays('carry on')])
+      const ids = codexQueued(env).map(([id]) => id)
+      expect(new Set(ids).size).toBe(ids.length)
       await expect(wsRows(page, 'ws-a')).not.toHaveClass(/cold/)
     } finally {
       await quitAndClose(app)

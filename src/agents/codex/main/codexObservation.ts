@@ -341,6 +341,8 @@ function tokenCountsOf(t: WireTokens): TokenCounts {
   }
 }
 
+export const SENT_AGAIN = '-again'
+
 export interface QueuedByKoloft {
   clientId: string
   text: string
@@ -399,6 +401,8 @@ export class CodexObservation {
   private editing = new Map<string, string>()
   private startedToolItems = new Set<string>()
   private queuedByKoloft = new Map<string, QueuedByKoloft>()
+  private messagesRead = new Set<string>()
+  queueBeingRead: string | undefined
   private steersNotReadYet = new Set<string>()
   private serverWasReplaced = false
   private endedUnseen = new Map<string, string>()
@@ -437,11 +441,18 @@ export class CodexObservation {
     this.queuedByKoloft.set(clientId, { clientId, text, sentAgain, started: false })
   }
 
+  stillQueued(threadId: string, clientId: string, text: string): void {
+    const known = this.queuedByKoloft.has(clientId) || this.messagesRead.has(clientId)
+    if (threadId === this.threadId && !known)
+      this.queuedMessage(clientId, text, clientId.endsWith(SENT_AGAIN))
+  }
+
   queueRefused(clientId: string): void {
     this.queuedByKoloft.delete(clientId)
   }
 
   queueDrained(): boolean {
+    if (this.threadId && this.queueBeingRead === this.threadId) return false
     for (const sent of this.queuedByKoloft.values()) if (!sent.started) return false
     return true
   }
@@ -975,6 +986,7 @@ export class CodexObservation {
       item.type === 'userMessage' &&
       typeof item.clientId === 'string'
     ) {
+      this.messagesRead.add(item.clientId)
       this.steersNotReadYet.delete(item.clientId)
       const sent = this.queuedByKoloft.get(item.clientId)
       if (sent) {
