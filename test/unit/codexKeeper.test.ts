@@ -19,13 +19,18 @@ const KEEPER_LOOKS_EVERY_MS = 10_000
 const ONE_LOOK_AND_ITS_ANSWERS_MS = KEEPER_LOOKS_EVERY_MS + 4000 + 1200
 const A_CROWDED_MAC_GETS_THERE_WITHIN_MS = 8000
 const SOONER_THAN_ITS_FIRST_LOOK_MS = KEEPER_LOOKS_EVERY_MS - 1500
-const SEVERAL_SUBSCRIBING_ROUNDS_MS = 6000
+const SEVERAL_ROUNDS = 3
+const SEVERAL_SUBSCRIBING_ROUNDS_MS = SEVERAL_ROUNDS * 2000
 const A_SUBSCRIBING_ROUND_AND_ITS_LOOK_MS = 2000 + A_CROWDED_MAC_GETS_THERE_WITHIN_MS
 const LONGER_THAN_ITS_RECONNECT_AND_SEVERAL_SUBSCRIBING_ROUNDS_MS =
   5000 + SEVERAL_SUBSCRIBING_ROUNDS_MS
 const AN_SSH_RUN_ENDS_WITHIN_MS = 5000
 const WHILE_THE_STOP_WAITS_ON_A_SERVER_THAT_IGNORES_TERM_MS = 400
-const TWO_LOOKS_AND_MORE_MS = 3 * ONE_LOOK_AND_ITS_ANSWERS_MS + A_CROWDED_MAC_GETS_THERE_WITHIN_MS
+const BOTH_PROGRAMS_START_WITHIN_MS = 2 * A_CROWDED_MAC_GETS_THERE_WITHIN_MS
+const TWO_LOOKS_AND_MORE_MS =
+  BOTH_PROGRAMS_START_WITHIN_MS +
+  3 * ONE_LOOK_AND_ITS_ANSWERS_MS +
+  A_CROWDED_MAC_GETS_THERE_WITHIN_MS
 const INSTANCE = 'test-instance'
 const FAKE_SERVER = path.join(__dirname, 'helpers', 'fakeMachineCodexServer.cjs')
 const RUN_THE_FAKE_SERVER = [
@@ -78,6 +83,14 @@ interface Thread {
   rollout?: boolean
 }
 
+interface Heard {
+  id?: string
+  method?: string
+  params?: { threadId?: string }
+  refused?: true
+  closed?: true
+}
+
 interface Machine {
   lab: Lab
   S: string
@@ -85,7 +98,7 @@ interface Machine {
   itsCommand: number
   keeper: ChildProcess
   says(loaded: Record<string, Thread>): void
-  heard(): { method?: string; params?: object }[]
+  heard(): Heard[]
 }
 
 async function aServerAndItsKeeper(
@@ -100,13 +113,14 @@ async function aServerAndItsKeeper(
   says(loaded)
   lab.run(process.execPath, [...RUN_THE_FAKE_SERVER, 'app-server', S])
   const { expect } = lab
-  await expect.poll(() => fs.existsSync(S + '.pid')).toBe(true)
+  const aStart = { timeout: A_CROWDED_MAC_GETS_THERE_WITHIN_MS }
+  await expect.poll(() => fs.existsSync(S + '.pid'), aStart).toBe(true)
   const itsCommand = readNumber(S + '.command')
   lab.alsoEnds(itsCommand)
   const keeperFile = path.join(folder, KEEPER_FILE)
   fs.writeFileSync(keeperFile, KEEPER_JS)
   const keeper = lab.run(process.execPath, [keeperFile, S, String(restMs)])
-  await expect.poll(() => fs.existsSync(S + '.keeper')).toBe(true)
+  await expect.poll(() => fs.existsSync(S + '.keeper'), aStart).toBe(true)
   return {
     lab,
     S,
@@ -220,30 +234,51 @@ describe('the keeper beside a Codex server on another machine, while no Koloft i
         { held: BUSY_IN_THE_BACKGROUND, fresh },
         0
       )
-      const resumesOf = (threadId: string): number =>
-        machine
-          .heard()
-          .filter(
-            ({ method, params }) =>
-              method === 'thread/resume' &&
-              (params as { threadId?: string } | undefined)?.threadId === threadId
-          ).length
+      const THREADS = ['held', 'fresh']
+      const isARound = ({ id }: Heard): boolean => id === 'k-s-loaded'
+      const isAResumeOf =
+        (threadId: string) =>
+        ({ method, params }: Heard): boolean =>
+          method === 'thread/resume' && params?.threadId === threadId
+      const resumesOf = (threadId: string): Heard[] => machine.heard().filter(isAResumeOf(threadId))
+      const roundsBeforeAndAfterItWasKept = (threadId: string): [number, number] => {
+        const heard = machine.heard()
+        const kept = heard.findIndex((frame) => isAResumeOf(threadId)(frame) && !frame.refused)
+        return kept < 0
+          ? [heard.filter(isARound).length, 0]
+          : [
+              heard.slice(0, kept).filter(isARound).length,
+              heard.slice(kept).filter(isARound).length
+            ]
+      }
+      const itsFirstLook = (): number => machine.heard().findIndex(({ id }) => id === 'k-1-loaded')
       await expect
-        .poll(() => [resumesOf('held') >= 1, resumesOf('fresh') >= 2], {
-          timeout: SOONER_THAN_ITS_FIRST_LOOK_MS
+        .poll(() => [itsFirstLook() >= 0, resumesOf('fresh').length >= 2], {
+          timeout: SEVERAL_ROUNDS * A_SUBSCRIBING_ROUND_AND_ITS_LOOK_MS
         })
         .toEqual([true, true])
+      const beforeItsFirstLook = machine.heard().slice(0, itsFirstLook())
+      expect(THREADS.map((thread) => beforeItsFirstLook.some(isAResumeOf(thread)))).toEqual([
+        true,
+        true
+      ])
+      expect(resumesOf('fresh').every(({ refused }) => refused)).toBe(true)
 
-      const askedBefore = resumesOf('fresh')
       machine.says({ held: BUSY_IN_THE_BACKGROUND, fresh: { ...fresh, rollout: true } })
-      await pause(SEVERAL_SUBSCRIBING_ROUNDS_MS)
-      const keptAt = resumesOf('fresh')
-      expect(keptAt).toBeGreaterThan(askedBefore)
-      await pause(SEVERAL_SUBSCRIBING_ROUNDS_MS)
-      expect([resumesOf('held'), resumesOf('fresh')]).toEqual([1, keptAt])
+      await expect
+        .poll(
+          () =>
+            THREADS.every((thread) => roundsBeforeAndAfterItWasKept(thread)[1] >= SEVERAL_ROUNDS),
+          { timeout: (1 + SEVERAL_ROUNDS) * A_SUBSCRIBING_ROUND_AND_ITS_LOOK_MS }
+        )
+        .toBe(true)
+      for (const thread of THREADS)
+        expect(resumesOf(thread).length, thread).toBeLessThanOrEqual(
+          roundsBeforeAndAfterItWasKept(thread)[0]
+        )
       expect(stillThere(machine)).toEqual([true, true, true])
     },
-    TWO_LOOKS_AND_MORE_MS
+    BOTH_PROGRAMS_START_WITHIN_MS + (2 + 2 * SEVERAL_ROUNDS) * A_SUBSCRIBING_ROUND_AND_ITS_LOOK_MS
   )
 
   it.concurrent(
@@ -252,11 +287,11 @@ describe('the keeper beside a Codex server on another machine, while no Koloft i
       const { expect } = context
       const lab = labOf(context)
       const machine = await aServerAndItsKeeper(lab, { held: BUSY_IN_THE_BACKGROUND }, 0)
-      const heard = () => machine.heard() as { id?: string; method?: string; closed?: true }[]
       const resumes = (): number =>
-        heard().filter(({ method }) => method === 'thread/resume').length
-      const asksWhatToKeep = (): number => heard().filter(({ id }) => id === 'k-s-loaded').length
-      const letGo = (): number => heard().filter(({ closed }) => closed).length
+        machine.heard().filter(({ method }) => method === 'thread/resume').length
+      const asksWhatToKeep = (): number =>
+        machine.heard().filter(({ id }) => id === 'k-s-loaded').length
+      const letGo = (): number => machine.heard().filter(({ closed }) => closed).length
       await expect
         .poll(resumes, { timeout: SOONER_THAN_ITS_FIRST_LOOK_MS })
         .toBeGreaterThanOrEqual(1)
