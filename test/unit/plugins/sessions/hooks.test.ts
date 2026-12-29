@@ -43,7 +43,7 @@ import {
   TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER,
   writeStandingFiles
 } from '../../../../src/main/standingInstructions'
-import { envOfABackgroundJob } from '../../helpers/backgroundJob'
+import { envOfABackgroundJob, envOfAForkCopy } from '../../helpers/backgroundJob'
 import { setupHookScripts } from '../../helpers/hookScripts'
 import { envOutsideATab } from '../../helpers/envOutsideATab'
 import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
@@ -337,16 +337,22 @@ esac
       fire('tabN1', 'start', { session_id: 'sess-new' }, { ...inTmuxOnTheMachine, HOME: home })
       expect(fs.readFileSync(seen, 'utf8')).toBe('k-sess-new')
       expect(fs.readFileSync(nameFile('tabN1'), 'utf8')).toBe('k-sess-new')
+      expect(readStatusLog('tabN1')).toMatchObject([
+        { event: 'start', tmux: 'k-sess-old', tmuxNow: 'k-sess-new' }
+      ])
     })
 
-    it("Claude Code's hook leaves the name file as it found it when the rename fails, so a reconnect attaches to the session under the name it still has", () => {
-      tmuxStub(1)
+    it("Claude Code's hook leaves the name file as it found it when the rename fails, so a reconnect attaches to the session under the name it still has, and reports that name as the one it has now", () => {
+      const keptItsName = [{ event: 'start', tmux: 'k-sess-before', tmuxNow: 'k-sess-before' }]
+      tmuxStub(1, 'k-sess-before')
       fs.writeFileSync(nameFile('tabN2'), 'k-sess-before')
       fire('tabN2', 'start', { session_id: 'sess-new' }, { ...inTmuxOnTheMachine, HOME: home })
       expect(fs.readFileSync(nameFile('tabN2'), 'utf8')).toBe('k-sess-before')
+      expect(readStatusLog('tabN2')).toMatchObject(keptItsName)
 
       fire('tabN4', 'start', { session_id: 'sess-new' }, { ...inTmuxOnTheMachine, HOME: home })
       expect(fs.existsSync(nameFile('tabN4'))).toBe(false)
+      expect(readStatusLog('tabN4')).toMatchObject(keptItsName)
     })
 
     const CONVERSATION = '3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d'
@@ -687,20 +693,32 @@ esac
   })
 
   // CC§5
-  it("a fork's SessionStart does not clobber the tab's binding snapshot, which is never re-delivered", () => {
-    fire('tabFK', 'start', {
-      session_id: 'sess-parent',
-      transcript_path: '/p.jsonl',
-      hook_event_name: 'SessionStart',
-      source: 'startup'
+  it('the "fork" start of a /branch moves the tab to the new conversation; the same start from a /fork copy, or from a conversation moved with /background, whose tab id may be another tab\'s, changes no file of the tab', () => {
+    const forkStart = (session_id: string, env?: Record<string, string>): string =>
+      fire(
+        'tabFK',
+        'start',
+        {
+          session_id,
+          transcript_path: '/f.jsonl',
+          hook_event_name: 'SessionStart',
+          source: 'fork'
+        },
+        env
+      )
+    fire('tabFK', 'start', { session_id: 'sess-window', source: 'startup' })
+    forkStart('sess-copy', envOfAForkCopy())
+    forkStart('sess-moved', envOfABackgroundJob({ state: 'running' }))
+    expect(readReg('tabFK.json').sessionId).toBe('sess-window')
+    expect(readStatusLog('tabFK')).toHaveLength(1)
+
+    forkStart('sess-branch')
+    expect(readReg('tabFK.json').sessionId).toBe('sess-branch')
+    expect(readStatusLog('tabFK')[1]).toMatchObject({
+      event: 'start',
+      source: 'fork',
+      sessionId: 'sess-branch'
     })
-    fire('tabFK', 'start', {
-      session_id: 'sess-fork',
-      transcript_path: '/f.jsonl',
-      hook_event_name: 'SessionStart',
-      source: 'fork'
-    })
-    expect(readReg('tabFK.json').sessionId).toBe('sess-parent')
   })
 
   it('scrubs characters that would break the JSON line, as the message field does', () => {

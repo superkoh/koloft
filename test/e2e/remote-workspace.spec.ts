@@ -63,6 +63,7 @@ import {
   boundSessionId,
   centerTerm,
   continuedInOf,
+  crashesAndOpensAgain,
   encodeCwd,
   FAKE_SESSION_TITLE,
   gitCommitAll,
@@ -1886,7 +1887,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
   })
 
   // CC§8
-  test('a background command on the machine that sends its output to a file with exec, so that Koloft finds no process of it, shows the working lamp with ↻ past the silence cap, and as long again after a /clear, until Claude says in the new conversation, before its first turn, that it was stopped, as on a local tab', async ({
+  test('a background command on the machine that sends its output to a file with exec, so that Koloft finds no process of it, shows the working lamp with ↻ past the silence cap, and as long again after a /clear and then a crash of Koloft, until Claude says in the new conversation, before its first turn, that it was stopped, as on a local tab', async ({
     env
   }) => {
     test.setTimeout(300_000)
@@ -1894,32 +1895,30 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     const PAST_THE_CAP_AND_TWO_5S_HEARTBEATS_MS = 16_000
     const COMMAND_OUTLASTING_THE_CASE_MS = 240_000
     env.launchEnv.KOLOFT_BG_SILENCE_MS = String(SILENCE_CAP_MS)
-    const { app, page } = await launchWithRemote(env)
+    let { app, page } = await launchWithRemote(env)
     try {
       expect(await addRemoteWorkspace(page, env)).toEqual({ code: 'added', path: remoteKey(env) })
       await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
       const started = wsRows(page, REMOTE_WS_NAME).first()
       await expect(started).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
-      const row = page.locator(
-        `.ws-tab[data-tab-id="${await started.getAttribute('data-tab-id')}"]`
-      )
+      let row = page.locator(`.ws-tab[data-tab-id="${await started.getAttribute('data-tab-id')}"]`)
       fs.writeFileSync(
         path.join(machineHome(env), 'fake-claude-bg-ms'),
         String(COMMAND_OUTLASTING_THE_CASE_MS)
       )
       await runIn(page, centerTerm(page), '/bg-shell exec to a file')
-      const running = oneStillRunning(row)
-      await expect(running).toBeVisible({ timeout: 60_000 })
+      const running = (): Locator => oneStillRunning(row)
+      await expect(running()).toBeVisible({ timeout: 60_000 })
       const expectItStaysRunningPastTheCap = async (): Promise<void> => {
         const seenFrom = Date.now()
         while (Date.now() - seenFrom < PAST_THE_CAP_AND_TWO_5S_HEARTBEATS_MS) {
-          await expect(running).toBeVisible({ timeout: 1 })
+          await expect(running()).toBeVisible({ timeout: 1 })
           await expect(row).toHaveClass(/\bst-working\b/, { timeout: 1 })
           await page.waitForTimeout(500)
         }
       }
       await expectItStaysRunningPastTheCap()
-      await running.click()
+      await running().click()
       const card = page.locator('.tbu-pop.parked')
       await expect(card).toContainText(/command · exec sleep \d+ > run\.log 2>&1 · working/)
       await expect(card.getByRole('button', { name: /^Stop/ })).toHaveCount(0)
@@ -1930,8 +1929,15 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await untilTheRowHoldsANewSession(page, row, before, A_CLI_STEP_FINISHES_WITHIN_MS)
       await expectItStaysRunningPastTheCap()
 
+      const theNewConversation = await sessionInRow(page, row)
+      ;({ app, page } = await crashesAndOpensAgain(app, env))
+      row = wsRows(page, REMOTE_WS_NAME).first()
+      await expect(running()).toBeVisible({ timeout: 60_000 })
+      expect(await sessionInRow(page, row)).toBe(theNewConversation)
+      await expectItStaysRunningPastTheCap()
+
       await runIn(page, centerTerm(page), '/tasks x')
-      await expect(running).toHaveCount(0, { timeout: 60_000 })
+      await expect(running()).toHaveCount(0, { timeout: 60_000 })
       await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
     } finally {
       await quitAndClose(app)

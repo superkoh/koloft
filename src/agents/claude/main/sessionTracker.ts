@@ -20,6 +20,7 @@ import { isCronEffort } from '@shared/efforts'
 import { shortModelName } from '@shared/modelNames'
 import { projectInfoFor, realpathSafe } from '../../../main/projectInfo'
 import { worktreeHomeRoot } from '../../../main/resumePlan'
+import type { ItemAtRest } from './workAtRest'
 import { inspectTaskProcs, isTaskOutputOf, type ShellProc, type TaskProcs } from './taskProcs'
 import type { ToolShellsOnMachine } from './machineToolShells'
 import { sharedProcessTable } from '../../../main/processTable'
@@ -171,7 +172,7 @@ export function sessionEventFromHook(
 }
 
 // CC§8
-const THE_SAME_CLAUDE_GOES_ON = new Set(['clear', 'resume'])
+export const THE_SAME_CLAUDE_GOES_ON = new Set(['clear', 'resume', 'fork'])
 // CC§8
 const AGENT_TYPES = new Set(['subagent', 'workflow', 'mcp-task', 'cloud-session'])
 // CC§8
@@ -191,6 +192,11 @@ function taskNotificationText(obj: TranscriptRecord): string | null {
     return messageText(obj.message?.content) ?? ''
   }
   return null
+}
+
+// CC§8
+function saysAnotherClaudeLostTrackOfTheTask(obj: TranscriptRecord): boolean {
+  return !!taskNotificationText(obj)?.includes("didn't finish before the previous session ended")
 }
 
 // CC§8
@@ -291,6 +297,12 @@ export function scratchpadDirFor(
 
 interface TranscriptLeft extends AppendCursor {
   file: string
+}
+
+export interface ConversationLeft {
+  sessionId: string
+  transcriptPath?: string
+  cwd?: string
 }
 
 interface SubagentFile extends AppendCursor {
@@ -434,14 +446,20 @@ function claudeTurnPieces(obj: TranscriptRecord | null): TurnPiece[] {
   })
 }
 
-function aMainThreadUserRecordThatIsNoToolResult(obj: TranscriptRecord): boolean {
-  if (obj.type !== 'user' || obj.isSidechain === true) return false
+// CC§8
+function aNoteClaudeStartsNoTurnFrom(obj: TranscriptRecord): boolean {
+  return obj.queueTranscriptOnly === true
+}
+
+function aPromptOfTheMainThread(obj: TranscriptRecord): boolean {
+  if (obj.type !== 'user' || obj.isSidechain === true || aNoteClaudeStartsNoTurnFrom(obj))
+    return false
   const content = obj.message?.content
   return !(Array.isArray(content) && content.some((b) => b?.type === 'tool_result'))
 }
 
 function aPromptThatOpensNoLine(obj: TranscriptRecord, pieces: TurnPiece[]): boolean {
-  if (pieces.length || !aMainThreadUserRecordThatIsNoToolResult(obj)) return false
+  if (pieces.length || !aPromptOfTheMainThread(obj)) return false
   if (obj.isMeta || compactionSummary(obj)) return false
   const raw = messageText(obj.message?.content)
   return raw !== null && !INTERRUPT_TEXTS.has(raw)
@@ -452,7 +470,7 @@ const OF_A_BUILT_IN_COMMAND = /^<(command-name>(?!\/goal<)|local-command|bash-)/
 
 // CC§2 CC§8
 function aTaskNotificationOpensATurn(obj: TranscriptRecord): boolean {
-  return obj.type === 'user' && obj.isSidechain !== true && obj.origin?.kind === 'task-notification'
+  return aPromptOfTheMainThread(obj) && obj.origin?.kind === 'task-notification'
 }
 
 // CC§2
@@ -569,9 +587,7 @@ const aSkillNamesTheModelOfItsTurn = (obj: TranscriptRecord): boolean =>
 
 // CC§3 CC§13
 const opensATurn = (obj: TranscriptRecord): boolean =>
-  aMainThreadUserRecordThatIsNoToolResult(obj) &&
-  !compactionSummary(obj) &&
-  (!obj.isMeta || !!obj.turnOrigin)
+  aPromptOfTheMainThread(obj) && !compactionSummary(obj) && (!obj.isMeta || !!obj.turnOrigin)
 
 // CC§2
 function opensATurnClaudeAnswers(obj: TranscriptRecord): boolean {
@@ -647,6 +663,9 @@ const onlyWaits = (activity: ShellActivity | undefined): boolean =>
 const quietMsOf = (activity: ShellActivity | undefined): number | undefined =>
   activity?.quietSince === undefined ? undefined : wholeMinutes(quietFor(activity))
 
+const serverAtRestBeforeThisRun = (t: Tracked, taskId: string): boolean =>
+  t.atRestBeforeThisRun.some((item) => item.id === taskId && item.kind === 'server')
+
 // CC§2
 const cameBeforeTheStop = (at: number, stoppedAt: number | undefined): boolean =>
   stoppedAt !== undefined && at <= stoppedAt
@@ -696,6 +715,7 @@ interface Tracked {
   reportedAt: number
   leftSinceTheLastList: TranscriptLeft[]
   sessionsThisClaudeLeft: string[]
+  atRestBeforeThisRun: ItemAtRest[]
   wakeups: BackgroundItem[]
   openTools: Map<string, ToolCall & { main: boolean }>
   notedOnceItRan: Map<string, (result: ToolResultBlock, record: TranscriptRecord) => void>
@@ -793,6 +813,7 @@ export class SessionTracker extends EventEmitter<{
     )
   leftBehind?: (sessionId: string) => boolean
   dialogJustClosed?: (tabId: string) => boolean
+  atRestBeforeThisRun?: (sessionId: string) => ItemAtRest[] | undefined
   machineTmp?: (host: string) => MachineTmp | undefined
   realFilesOn?: RealFilesOnMachine
 
@@ -862,6 +883,7 @@ export class SessionTracker extends EventEmitter<{
       reportedAt: 0,
       leftSinceTheLastList: [],
       sessionsThisClaudeLeft: [],
+      atRestBeforeThisRun: [],
       wakeups: [],
       openTools: new Map(),
       notedOnceItRan: new Map(),
@@ -1106,6 +1128,7 @@ export class SessionTracker extends EventEmitter<{
     if (list !== undefined) {
       takeTheList()
       t.leftSinceTheLastList = []
+      this.rememberWhatItWasToldToCheckBeforeThisRun(t)
       await this.refreshProcs(t, true)
       if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     }
@@ -1206,13 +1229,16 @@ export class SessionTracker extends EventEmitter<{
   }
 
   // CC§2
-  async anotherTurnIsOnDiskAfter(tabId: string, stoppedPromptId = ''): Promise<boolean> {
+  async anotherTurnIsOnDiskAfter(
+    tabId: string,
+    stoppedPromptId = ''
+  ): Promise<boolean | undefined> {
     const t = this.tracked.get(tabId)
-    if (!t) return false
+    if (!t) return undefined
     const seq = t.statusSeq
     await this.parse(t).catch(() => {})
     const nothingNewerSaidSo = this.tracked.get(tabId) === t && t.statusSeq === seq
-    return nothingNewerSaidSo && this.readLinesOfATurnAfter(t, stoppedPromptId)
+    return nothingNewerSaidSo ? this.readLinesOfATurnAfter(t, stoppedPromptId) : undefined
   }
 
   private reopenTheTurnAStopIsComingFor(t: Tracked): void {
@@ -1383,6 +1409,15 @@ export class SessionTracker extends EventEmitter<{
         ...(stoppable && { stoppable })
       })
     }
+    const parkServer = (task: ReportedTask, label: string, sh?: ShellProc): void => {
+      parked.push({
+        id: task.id,
+        kind: 'server',
+        label,
+        state: 'waiting',
+        ...(sh && { ageMs: wholeMinutes(sh.ageMs), stoppable: true })
+      })
+    }
     let observed = false
     let trusted = false
     const reportedIds = new Set(t.reported.map((x) => x.id))
@@ -1405,7 +1440,8 @@ export class SessionTracker extends EventEmitter<{
         const activity = t.shellActivity.get(task.id)
         if (!sh) {
           if (t.ledger.hasEnded(task.id)) continue
-          if (kept && !activity?.worked && (procs || t.remote)) parkWaiter(task, label)
+          if (serverAtRestBeforeThisRun(t, task.id)) parkServer(task, label)
+          else if (kept && !activity?.worked && (procs || t.remote)) parkWaiter(task, label)
           else {
             if (procs) observed = true
             else trusted = true
@@ -1418,14 +1454,7 @@ export class SessionTracker extends EventEmitter<{
             (activity.quiet || activity.broughtBackByProgramStarts) &&
             !startsProgramsLikeAJob(activity)
           ) {
-            parked.push({
-              id: task.id,
-              kind: 'server',
-              label,
-              state: 'waiting',
-              ageMs: wholeMinutes(sh.ageMs),
-              stoppable: true
-            })
+            parkServer(task, label, sh)
           } else if (kept && !activity?.worked) {
             parkWaiter(task, label, quietMsOf(activity), true)
           } else {
@@ -1546,12 +1575,15 @@ export class SessionTracker extends EventEmitter<{
           outputBytes: sh.outputBytes,
           printed: false,
           at: now,
-          quiet: false,
+          quiet: serverAtRestBeforeThisRun(t, id),
           worked: false,
           listened: sh.listening,
           programStartsSeenAt: [],
           broughtBackByProgramStarts: false
         })
+        t.atRestBeforeThisRun = t.atRestBeforeThisRun.filter(
+          (item) => item.id !== id || item.kind !== 'server'
+        )
         continue
       }
       if (prev.listened && [...sh.cpuMsByPid.keys()].some((pid) => !prev.seen.has(pid)))
@@ -1586,6 +1618,18 @@ export class SessionTracker extends EventEmitter<{
     )
   }
 
+  private transcriptHere(t: Tracked, conversation: ConversationLeft): string {
+    const { transcriptPath, sessionId, cwd } = conversation
+    if (t.remote) {
+      const slug = transcriptPath
+        ? path.basename(path.dirname(transcriptPath))
+        : encodeCwd(cwd || t.info.cwd)
+      return sessionId ? path.join(t.remote.projectsRoot, slug, sessionId + '.jsonl') : ''
+    }
+    if (transcriptPath || !sessionId) return transcriptPath ?? ''
+    return path.join(PROJECTS_ROOT, encodeCwd(t.info.cwd), sessionId + '.jsonl')
+  }
+
   // CC§1
   bindSession(
     tabId: string,
@@ -1612,15 +1656,7 @@ export class SessionTracker extends EventEmitter<{
     } else if (source !== 'compact') {
       t.rootPinAwaitingCatchup = true
     }
-    let file = transcriptPath
-    if (t.remote) {
-      const slug = transcriptPath
-        ? path.basename(path.dirname(transcriptPath))
-        : encodeCwd(cwd || t.info.cwd)
-      file = sessionId ? path.join(t.remote.projectsRoot, slug, sessionId + '.jsonl') : ''
-    } else if (!file && sessionId) {
-      file = path.join(PROJECTS_ROOT, encodeCwd(t.info.cwd), sessionId + '.jsonl')
-    }
+    const file = this.transcriptHere(t, { transcriptPath, sessionId, cwd })
     const itsTasksGoOn = THE_SAME_CLAUDE_GOES_ON.has(source)
     if (file && file !== t.info.jsonlPath) {
       const { lastBgActivityTs, lastMainActivityTs, teammateActiveMs } = t
@@ -1631,7 +1667,7 @@ export class SessionTracker extends EventEmitter<{
           t.leftSinceTheLastList.push({ file: helpers, offset, tail })
         t.sessionsThisClaudeLeft.push(itLeft)
       }
-      this.bind(t, file, source === 'startup' || source === 'clear')
+      this.bind(t, file, source === 'startup' || source === 'clear', source === 'fork')
       if (itsTasksGoOn) Object.assign(t, { lastBgActivityTs, lastMainActivityTs, teammateActiveMs })
     }
     if (source !== 'compact') {
@@ -1769,21 +1805,56 @@ export class SessionTracker extends EventEmitter<{
     this.reconcileBackground(t)
   }
 
+  workAtRest(): { sessionId: string; atRest: ItemAtRest[] }[] {
+    return [...this.tracked.values()].flatMap(({ info, procs, reportedAt }) => {
+      const judged = !!procs && reportedAt > 0 && this.runtime.turnOver(info.tabId)
+      if (!info.alive || !judged) return []
+      const atRest = (info.background ?? []).flatMap(({ id, kind }) =>
+        kind === 'server' || kind === 'waiter' ? [{ id, kind }] : []
+      )
+      return [{ sessionId: info.sessionId, atRest }]
+    })
+  }
+
+  private rememberWhatItWasToldToCheckBeforeThisRun(t: Tracked): void {
+    const checked = t.atRestBeforeThisRun.filter((item) => item.kind === 'waiter')
+    this.runtime.toldToCheck(
+      t.info.tabId,
+      checked.map((item) => item.id)
+    )
+  }
+
   infoOf(tabId: string): SessionInfo | undefined {
     return this.tracked.get(tabId)?.info
   }
 
   // CC§8
-  async rememberTasksItsLastTurnLeft(tabId: string, list: ReportedTask[]): Promise<void> {
+  async rememberTasksItsLastTurnLeft(
+    tabId: string,
+    list: ReportedTask[],
+    leftSince: ConversationLeft[] = [],
+    listedAtMs = 0
+  ): Promise<void> {
     const t = this.tracked.get(tabId)
     if (!t) return
     const seq = t.statusSeq
+    const transcripts = leftSince.map((conversation) => this.transcriptHere(t, conversation))
+    const helpers = await Promise.all(
+      transcripts.map((file) =>
+        listSubagentJsonls(path.join(file.replace(/\.jsonl$/, ''), 'subagents'))
+      )
+    )
+    if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
+    for (const file of [...transcripts, ...helpers.flat()])
+      t.leftSinceTheLastList.push({ file, offset: 0, tail: [] })
+    t.sessionsThisClaudeLeft.push(...leftSince.map((conversation) => conversation.sessionId))
     try {
       await this.parse(t)
     } catch {}
     if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
+    this.rememberWhatItWasToldToCheckBeforeThisRun(t)
     t.reportedAt = Date.now()
-    t.reported = list
+    t.reported = list.filter((task) => !t.ledger.hasEnded(task.id, listedAtMs))
     await this.refreshProcs(t, true)
     if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     this.applyStatus(t, 'ended', this.judgeReported(t))
@@ -1983,7 +2054,7 @@ export class SessionTracker extends EventEmitter<{
     this.recompute(t)
   }
 
-  private bind(t: Tracked, file: string, fresh = false): void {
+  private bind(t: Tracked, file: string, fresh = false, holdsACopiedHistory = false): void {
     this.watchTranscript(t, file)
     const sessionId = path.basename(file, '.jsonl')
     if (t.info.sessionId && t.info.sessionId !== sessionId) {
@@ -1992,6 +2063,7 @@ export class SessionTracker extends EventEmitter<{
     }
     const firstSinceItsLaunch = !t.info.sessionId
     if (!firstSinceItsLaunch) t.historyBeforeMs = Date.now()
+    else t.atRestBeforeThisRun = this.atRestBeforeThisRun?.(sessionId) ?? []
     t.info.sessionId = sessionId
     if (t.landTimer) clearTimeout(t.landTimer)
     t.landTimer = undefined
@@ -2006,7 +2078,7 @@ export class SessionTracker extends EventEmitter<{
       // PLATFORM§34
       t.inode = t.remote ? undefined : st.ino
     } catch {
-      t.caughtUp = true
+      t.caughtUp = !holdsACopiedHistory
       t.inode = undefined
     }
     if (t.subagentTimer) clearInterval(t.subagentTimer)
@@ -2174,7 +2246,7 @@ export class SessionTracker extends EventEmitter<{
           if (!obj) continue
           this.noteTaskLabels(t, obj)
           this.noteSpawn(t, obj)
-          this.ingestTaskEnd(t, obj)
+          if (!saysAnotherClaudeLostTrackOfTheTask(obj)) this.ingestTaskEnd(t, obj)
         }
       }
     }
@@ -2475,13 +2547,13 @@ export class SessionTracker extends EventEmitter<{
   private ingestSpawnAck(t: Tracked, obj: TranscriptRecord): void {
     const tur = obj.toolUseResult
     if (!isBackgroundSpawnAck(tur) || !Array.isArray(obj.message?.content)) return
+    const task = this.noteSpawn(t, obj)
     const ts = Date.parse(obj.timestamp ?? '')
     const live =
       t.caughtUp ||
       (t.fresh && (!!t.remote || !t.startedBeforeThisRun)) ||
       (isFinite(ts) && ts >= t.bindMs && ts <= Date.now())
     if (!live) return
-    const task = this.noteSpawn(t, obj)
     // CC§8
     if (tur.status === 'teammate_spawned') t.teammateActiveMs = Date.now()
     if (task && !t.reported.some((x) => x.id === task.id)) {
@@ -2522,7 +2594,7 @@ export class SessionTracker extends EventEmitter<{
     const gone = new Set(text === null ? [] : t.ledger.noteNotification(text))
     const stopped = obj.toolUseResult?.task_id
     if (stopped) gone.add(stopped)
-    t.ledger.noteEnded(gone)
+    t.ledger.noteEnded(gone, Date.parse(obj.timestamp ?? '') || undefined)
     if (!gone.size) return
     t.reported = t.reported.filter((x) => !gone.has(x.id))
     this.setBackgroundItems(
@@ -2567,7 +2639,7 @@ export class SessionTracker extends EventEmitter<{
       }
     }
     const pieces = claudeTurnPieces(obj)
-    if (aMainThreadUserRecordThatIsNoToolResult(obj)) this.forgetTheTurnOpenAtTheCatchUp(t)
+    if (aPromptOfTheMainThread(obj)) this.forgetTheTurnOpenAtTheCatchUp(t)
     else if (theTurnEndsHere(obj)) this.theTurnOpenAtTheCatchUpEndedOnDisk(t)
     for (const piece of pieces) {
       this.linesAfterTheCatchUpGoOnWithItsOpenTurn(t, piece)
@@ -2665,7 +2737,8 @@ export class SessionTracker extends EventEmitter<{
       const cls = raw !== null ? classifyUserPrompt(raw) : null
       const named = raw !== null && whoTyped(obj, raw) ? cls : null
       if (named) t.titles.notePrompt(named)
-      if ((cls?.genuine || hasImage) && mainThread && !commandEcho(obj, raw)) {
+      const asksClaude = mainThread && !commandEcho(obj, raw) && !aNoteClaudeStartsNoTurnFrom(obj)
+      if ((cls?.genuine || hasImage) && asksClaude) {
         activity = 'user'
         if (
           (t.caughtUp || (isFinite(recTs) && recTs >= t.resetMs)) &&

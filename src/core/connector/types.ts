@@ -149,7 +149,13 @@ export interface WriteConfirmationPreview {
 }
 
 export type ConnectorActionClassification =
-  { tier: 'read' | 'local-write' } | { tier: 'external-write'; preview: WriteConfirmationPreview }
+  | { tier: 'read' | 'local-write' }
+  | {
+      tier: 'external-write'
+      preview: WriteConfirmationPreview
+      run(secret: string | null): Promise<ConnectorRunResult>
+    }
+  | ({ tier: 'refused' } & Omit<ConnectorRunResult, 'ok'>)
 
 export interface ConnectorRunContext {
   account: ConnectorAccountMeta
@@ -165,6 +171,7 @@ export interface ConnectorRunResult {
   exit?: number
   untrusted?: boolean
   ifCut?: string
+  signInRefused?: boolean
 }
 
 export interface ConnectorFeedContext {

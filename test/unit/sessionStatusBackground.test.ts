@@ -60,7 +60,8 @@ import {
   commandUseRec,
   parked,
   useRunStateTrackers,
-  type SessionTracker
+  type SessionTracker,
+  aNewClaudeLostTrackOf
 } from './helpers/sessionStatusBackground'
 import { recordsOfABuiltInCommand, type BuiltInCommand } from './helpers/builtInCommandRecords'
 
@@ -127,6 +128,34 @@ describe('run-state vs background work: any live background task keeps the sessi
     await tracker.reportTurnEnd('tabB2')
     expect(status(tracker, 'tabB2')).toBe('waiting')
   })
+
+  // CC§8
+  it.each([
+    ['the note Claude writes on --resume about work that was cut off starts no turn', false],
+    ['a task notification without queueTranscriptOnly starts a turn', true]
+  ])(
+    '%s: so says the row of a tab at rest when it lands, and Koloft when it finds it on disk',
+    async (_, startsATurn) => {
+      const cwd = makeWorkspace()
+      const history = [promptRec(cwd, 'do some work', 'prompt-1'), mainAssistantRec(cwd)]
+      const notes = aNewClaudeLostTrackOf('Background shell command', 'toolu_cut', 'bcut').map(
+        (record) => (startsATurn ? { ...record, queueTranscriptOnly: undefined } : record)
+      )
+      const tracker = newTracker()
+      const landsLater = `tabNoteLands${startsATurn}`
+      const file = await bindCaughtUp(tracker, landsLater, cwd, history)
+      expect(status(tracker, landsLater)).toBe('waiting')
+      appendJsonl(file, notes)
+      await sleep(HOLD_MS + SCAN_MS * 2)
+      expect(status(tracker, landsLater)).toBe(startsATurn ? 'working' : 'waiting')
+
+      const another = newTracker()
+      const onDisk = `tabNoteOnDisk${startsATurn}`
+      await bindCaughtUp(another, onDisk, cwd, [...history, ...notes])
+      expect(await another.anotherTurnIsOnDiskAfter(onDisk, 'prompt-1')).toBe(startsATurn)
+      expect(status(another, onDisk)).toBe('waiting')
+    }
+  )
 
   it('failed / killed notifications are terminal too (dead tasks cannot pin working)', async () => {
     const cwd = makeWorkspace()

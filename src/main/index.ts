@@ -600,7 +600,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     announceNow(TURN_STARTED, tabId)
   },
   didSomething: (tabId) => nudge.didSomething(tabId),
-  bound: (tabId, key, idleCompaction, startedOver) => {
+  bound: (tabId, key, idleCompaction, startedOver, branched) => {
     const session = sessionOfTab(tabId)
     if (session) {
       sessionAccounts?.note([session])
@@ -613,8 +613,8 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     if (sleepingTab && keyPressedAt.has(sleepingTab)) nudge.ownerTookOver(tabId, key)
     else if (!idleCompaction && !startedOver) nudge.sessionBound(tabId, key)
     void askAgainIfKoloftClosedItsQuestion(tabId)
-    announceNow(SESSION_BOUND, { tabId, key, idleCompaction, startedOver })
-    startedSessions.bound(tabId, key)
+    announceNow(SESSION_BOUND, { tabId, key, idleCompaction, startedOver, branched })
+    startedSessions.bound(tabId, key, branched)
     ptyMgr.agentBound(tabId)
     ptyMgr.wakeReady(tabId)
   },
@@ -3826,7 +3826,8 @@ app.whenReady().then(() => {
     secrets: connectorSecrets,
     isButler: (caller) => isButlerNow(caller.tabId),
     workspaceOfTab: pinnedWorkspaceOfTab,
-    confirmExternalWrite: writeAsksNow.confirm
+    confirmExternalWrite: writeAsksNow.confirm,
+    checkAccountNow: (accountId) => void connectorChecks?.checkOne(accountId, { force: true })
   })
   const testConnectors = testConnectorEnabled()
     ? [
@@ -4040,7 +4041,8 @@ app.whenReady().then(() => {
   secretAsks = secrets
   const placeTabAskCard = async (
     tabId: string,
-    card: Parameters<Parameters<typeof buildInstructionCards>[0]['place']>[1]
+    card: Parameters<Parameters<typeof buildWriteCards>[0]['place']>[1],
+    file?: Parameters<Parameters<typeof buildWriteCards>[0]['place']>[2]
   ) => {
     const channelId = roomOfTab(tabId) ?? bindingNow.channel()?.channelId
     if (!channelId) return undefined
@@ -4048,7 +4050,13 @@ app.whenReady().then(() => {
       butlerSide(tabId) || roomOfTab(tabId)
         ? (discordRelay()?.askerName(tabId) ?? butlerNameNow())
         : await secretAskerName(tabId)
-    const messageId = (await link.card(channelId, card(name))).at(-1)
+    const fileSent =
+      !!file &&
+      (await link.upload(channelId, [file], '').then(
+        () => true,
+        () => false
+      ))
+    const messageId = (await link.card(channelId, card(name, fileSent))).at(-1)
     return messageId ? { channelId, messageId, name } : undefined
   }
   const instructionCardsNow = buildInstructionCards({
