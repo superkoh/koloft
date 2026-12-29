@@ -138,6 +138,7 @@ export function localHost(github: GithubRepos, deps: LocalHostDeps): Host {
     gitFileDiff,
     gitFileDiffFull,
     readText,
+    realPath: (p) => fs.promises.realpath(p),
     readBytes,
     openForEdit: (p) => openForEdit(p),
     writeText: (p, text, expect, opts) => writeText(p, text, expect, opts),

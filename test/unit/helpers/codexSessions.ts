@@ -215,7 +215,8 @@ export function useCodexSessions(): void {
         create: vi.fn(() => ({ id: `pty-${++tab}` })),
         kill: vi.fn(),
         write: vi.fn(),
-        clearResumeIntent: vi.fn()
+        clearResumeIntent: vi.fn(),
+        wakeReady: vi.fn()
       } as unknown as CodexSessionDeps['pty'],
       runtime: new SessionRuntime(),
       projectInfo: (p) => ({ root: p.startsWith(repo) ? repo : other, treeRoot: p }),

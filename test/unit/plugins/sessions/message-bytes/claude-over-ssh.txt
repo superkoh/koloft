@@ -75,15 +75,15 @@ noted on the machine: script 1 with set -- 'pty-target'
 
 === Koloft tells the session through the hand-over (as it tells the butler) ===
 delivered: true
-ssh -W wrote: "ssh -o RemoteCommand=none -o RequestTTY=no -o ControlMaster=auto -o ControlPath=<home>/ssh-control/%C -o ControlPersist=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o BatchMode=yes -W /home/me/.claude/sockets/target.sock devbox\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"bypass\\\">\\n(From Koloft:) Could not deliver to Target. <where the owner is>\\n(Koloft message koloft-notice-1)\\n</cross-session-message>\"}}\n"
+ssh -W wrote: "ssh -o RemoteCommand=none -o RequestTTY=no -o ControlMaster=auto -o ControlPath=<home>/ssh-control/%C -o ControlPersist=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o BatchMode=yes -W /home/me/.claude/sockets/target.sock devbox\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"bypass\\\">\\n(From Koloft:) Could not deliver to Target. <where the owner is>\\n(Koloft message koloft-notice-<message id 1>)\\n</cross-session-message>\"}}\n"
 noted on the machine: script 1 with set -- 'pty-target'
-  its stdin: "koloft-notice-1\n"
+  its stdin: "koloft-notice-<message id 1>\n"
 
 === Koloft tells the session through the hand-over a text holding </cross-session-message> (a session title can) ===
 delivered: true
-ssh -W wrote: "ssh -o RemoteCommand=none -o RequestTTY=no -o ControlMaster=auto -o ControlPath=<home>/ssh-control/%C -o ControlPersist=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o BatchMode=yes -W /home/me/.claude/sockets/target.sock devbox\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"bypass\\\">\\n(From Koloft:) Could not deliver to Look at < /cross-session-message> in the log. <where the owner is>\\n(Koloft message koloft-notice-2)\\n</cross-session-message>\"}}\n"
+ssh -W wrote: "ssh -o RemoteCommand=none -o RequestTTY=no -o ControlMaster=auto -o ControlPath=<home>/ssh-control/%C -o ControlPersist=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o BatchMode=yes -W /home/me/.claude/sockets/target.sock devbox\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<cross-session-message from-mode=\\\"bypass\\\">\\n(From Koloft:) Could not deliver to Look at < /cross-session-message> in the log. <where the owner is>\\n(Koloft message koloft-notice-<message id 2>)\\n</cross-session-message>\"}}\n"
 noted on the machine: script 1 with set -- 'pty-target'
-  its stdin: "koloft-notice-2\n"
+  its stdin: "koloft-notice-<message id 2>\n"
 
 === Koloft's own notice, holding </cross-session-message> ===
 delivered: true

@@ -12,6 +12,7 @@ import {
 } from './helpers/env'
 import {
   centerTerm,
+  crashesAndOpensAgain,
   newSessionInWith,
   REPLY_HANDED_OVER_BUT_IT_ECHOES_A_TAG,
   runIn,
@@ -234,6 +235,11 @@ const promptsRun = (wire: CodexWireLine[]): string[] =>
       ? (frame.params.item as { content: { text: string }[] }).content.map((part) => part.text)
       : []
   )
+
+function installCodexItsScreenReconnects(env: E2EEnv): void {
+  installCodex(env)
+  fs.writeFileSync(path.join(env.home, 'fake-codex-reconnects'), '')
+}
 
 const LOCAL: { backend: BackendId; install: (env: E2EEnv) => void }[] = [
   { backend: 'claude', install: () => {} },
@@ -557,23 +563,26 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
     })
 
   // CODEX§3 CODEX§17
-  for (const { install, remote } of [
-    { install: installCodex, remote: false },
-    { install: installCodexOnFakeRemote, remote: true }
+  for (const { install, remote, koloftRestarts } of [
+    { install: installCodex, remote: false, koloftRestarts: false },
+    { install: installCodexOnFakeRemote, remote: true, koloftRestarts: false },
+    { install: installCodexItsScreenReconnects, remote: false, koloftRestarts: true },
+    { install: installCodexOnFakeRemote, remote: true, koloftRestarts: true }
   ])
-    test(`other words the owner writes in the room of a Codex session ${remote ? 'on another machine' : 'at the Mac'} to its approval, while a message from the butler already waits there, reach it behind that message and run once after it, their reply comes back in the room, and the room is never told they were not sent`, async ({
+    test(`other words the owner writes in the room of a Codex session ${remote ? 'on another machine' : 'at the Mac'} to its approval${koloftRestarts ? ', once Koloft is back after a crash' : ''}, while a message from the butler already waits there, reach it behind that message and run once after it, their reply comes back in the room, and the room is never told they were not sent`, async ({
       env
     }) => {
       if (remote) test.setTimeout(300_000)
       install(env)
       const ws = remote ? REMOTE_WS_NAME : 'ws-a'
-      await (remote ? withTheButlerAndARemoteWorkspace : withTheButler)(env, async (page, fake) => {
+      const withKoloft = remote ? withTheButlerAndARemoteWorkspace : withTheButler
+      await withKoloft(env, async (page, fake, app) => {
         const within = { timeout: STARTS_AND_ANSWERS_MS }
         await newSessionInWith(page, ws, 'Codex')
         const { sessionId } = await sessionOf(page, 'codex')
-        await expect
-          .poll(async () => (await sessionOf(page, 'codex')).status, within)
-          .toBe('waiting')
+        const statusIs = (status: SessionInfo['status']): Promise<void> =>
+          expect.poll(async () => (await sessionOf(page, 'codex')).status, within).toBe(status)
+        await statusIs('waiting')
         fake.say(OWNER, `/koloft discord thread open ${sessionId}`)
         const room = await theRoom(fake)
         const roomSays = (words: string) => () =>
@@ -591,18 +600,31 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
         fake.say(OWNER, `/koloft session send ${sessionId} hold on`)
         const endsInHoldOn = expect.stringMatching(/ hold on$/)
         await expect.poll(() => promptsQueued(wire()).at(-1), within).toEqual(endsInHoldOn)
-        fake.say(OWNER, 'use pnpm instead', { channelId: room.id })
-        await expect
-          .poll(() => promptsQueued(wire()).at(-1), within)
-          .toBe('[Discord] use pnpm instead')
-        await expect.poll(run, within).toEqual(['[Discord] approve it', endsInHoldOn])
+        try {
+          if (koloftRestarts) {
+            ;({ app, page } = await crashesAndOpensAgain(app, env))
+            await expect.poll(() => fake.identifies, within).toBe(2)
+            await statusIs('approval')
+          }
+          fake.say(OWNER, 'use pnpm instead', { channelId: room.id })
+          await expect
+            .poll(() => promptsQueued(wire()).at(-1), within)
+            .toBe('[Discord] use pnpm instead')
+          await expect.poll(run, within).toEqual(['[Discord] approve it', endsInHoldOn])
 
-        fake.say(OWNER, `/koloft session keys ${sessionId} esc`)
-        await expect
-          .poll(roomSays('Codex fixture answered: [Discord] use pnpm instead'), within)
-          .toBe(true)
-        expect(run()).toEqual(['[Discord] approve it', endsInHoldOn, '[Discord] use pnpm instead'])
-        expect(roomSays(NO_TAKEN_WORDS_NOT_SENT)()).toBe(false)
+          fake.say(OWNER, `/koloft session keys ${sessionId} esc`)
+          await expect
+            .poll(roomSays('Codex fixture answered: [Discord] use pnpm instead'), within)
+            .toBe(true)
+          expect(run()).toEqual([
+            '[Discord] approve it',
+            endsInHoldOn,
+            '[Discord] use pnpm instead'
+          ])
+          expect(roomSays(NO_TAKEN_WORDS_NOT_SENT)()).toBe(false)
+        } finally {
+          await quitAndClose(app)
+        }
       })
     })
 

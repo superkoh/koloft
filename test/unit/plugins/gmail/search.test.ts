@@ -229,7 +229,7 @@ describe('koloft gmail search', () => {
     [['save', PRICE_LIST.id]],
     [['save', PRICE_LIST.id, '1', '../elsewhere']],
     [['send', '--to', 'dana@example.org', '--', 'Hi']],
-    [['trash', PRICE_LIST.id]]
+    [['delete', PRICE_LIST.id]]
   ])('does nothing on the mailbox for a command it does not have: %j', async (args) => {
     const { koloftGmail, fake } = await gmailWith(ALL)
     const before = fake.signIns.length
