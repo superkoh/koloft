@@ -2092,12 +2092,20 @@ esac
       expect(fs.readdirSync(bin).sort()).toEqual(['tmux'])
     })
 
-    it('is told apart from a conversation the owner moved to the background with ← or /background, whose hooks still report for its tab', () => {
-      const moved = envOfABackgroundJob({ state: 'running' })
-      fire(TAB, 'start', { session_id: 'sess-moved', source: 'startup' }, moved)
+    it('is told apart from a conversation the owner moved to the background with ←: neither its start nor the start of the spare process beside it takes the tab from its session, and its prompts and turn ends still report for that tab', () => {
+      const moved = envOfABackgroundJob({ movedFromSessionId: 'sess-window' })
+      const spare = { CLAUDE_JOB_DIR: tempFolderGoneAfterTheTest('koloft-spare-job-') }
+      fire(TAB, 'start', { session_id: 'sess-window', source: 'startup' })
+      fire(TAB, 'start', { session_id: 'sess-moved', source: 'fork' }, moved)
+      fire(TAB, 'start', { session_id: 'sess-spare', source: 'startup' }, spare)
+      fire(TAB, 'prompt', { session_id: 'sess-moved' }, moved)
       fire(TAB, 'stop', { session_id: 'sess-moved' }, moved)
-      expect(readReg(`${TAB}.json`).sessionId).toBe('sess-moved')
-      expect(readStatusLog(TAB).map((l) => l.event)).toEqual(['start', 'stop'])
+      expect(readReg(`${TAB}.json`).sessionId).toBe('sess-window')
+      expect(readStatusLog(TAB).map((l) => [l.event, l.sessionId])).toEqual([
+        ['start', 'sess-window'],
+        ['prompt', 'sess-moved'],
+        ['stop', 'sess-moved']
+      ])
     })
   })
 

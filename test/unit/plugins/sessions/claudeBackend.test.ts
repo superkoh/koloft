@@ -220,7 +220,8 @@ function machineBackend(
         binds.push([id, sid])
       },
       remoteOf: (id: string) => tabs[id],
-      setRemoteTmuxName: () => {},
+      setRemoteTmuxName: heard('setRemoteTmuxName'),
+      untrack: heard('untrack'),
       noteWhenItStopped: () => {},
       noteWhenItWasAsked: () => {},
       setSessionCrons: heard('setSessionCrons'),
@@ -230,7 +231,8 @@ function machineBackend(
       theTurnOpenAtTheCatchUpGoesOn: () => {},
       itsStartIsFromBeforeThisRun: () => {},
       asksInTheBrowser: () => {},
-      list: () => Object.keys(tabs).map((tabId) => ({ tabId, alive: true }))
+      list: () =>
+        Object.keys(tabs).map((tabId) => ({ tabId, alive: true, sessionId: boundTo.get(tabId) }))
     },
     hosts: { machine: () => ({ tmux: { rename: async () => false } }) },
     remoteTargets: () => [{ host: 'devbox', paths: [] }],
@@ -776,7 +778,33 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
   })
 
   // CC§5
-  it('follows a conversation the claude still running there moved to a new session id with no start line before Koloft quit, without reporting its ended turns again', async () => {
+  it('follows a conversation the claude still running there had moved to a new session id before Koloft quit at its first prompt after that, though its lines come from a background process and name no tmux session, and reports its turns', async () => {
+    const m = machineBackend(['pty-a'])
+    m.writeTranscript('sid-of-pty-a', [
+      { type: 'user', sessionId: 'sid-of-pty-a' },
+      { type: 'continued-in', continuedInSessionId: 'sid-moved' }
+    ])
+    m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      lastRun('stop', 'sid-of-pty-a', { crons: [A_SESSION_CRON] })
+    ])
+    await vi.waitFor(
+      () => expect(m.trackerHeard).toContainEqual(['setSessionCrons', 'pty-a', [A_SESSION_CRON]]),
+      { timeout: 5000 }
+    )
+    m.writeTranscript('sid-moved', [{ type: 'user', sessionId: 'sid-moved' }])
+    m.appendLog('pty-gone.status.jsonl', [
+      lastRun('prompt', 'sid-moved', { tmux: '' }),
+      lastRun('stop', 'sid-moved', { tmux: '' })
+    ])
+    await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop']), {
+      timeout: 5000
+    })
+    expect(m.boundTo.get('pty-a')).toBe('sid-moved')
+  })
+
+  // CC§5
+  it('follows at once a conversation the claude still running there had moved to a new session id before Koloft quit and that ran a turn while Koloft was closed, without reporting that turn, and reports the next one', async () => {
     const m = machineBackend(['pty-a'])
     m.writeTranscript('sid-of-pty-a', [
       { type: 'user', sessionId: 'sid-of-pty-a' },
@@ -784,12 +812,57 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     ])
     m.writeTranscript('sid-moved', [{ type: 'user', sessionId: 'sid-moved' }])
     m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
-      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
-      ...endedTurn('sid-of-pty-a', 'stop'),
-      ...endedTurn('sid-moved', 'stop')
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup', tmuxNow: 'k-sa' },
+      ...endedTurn('sid-of-pty-a', 'stop')
     ])
-    await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-moved'), { timeout: 5000 })
+    const aTurnInTheBackground = [
+      lastRun('prompt', 'sid-moved', { tmux: '' }),
+      lastRun('stop', 'sid-moved', { tmux: '' })
+    ]
+    m.appendLog('pty-gone.status.jsonl', aTurnInTheBackground)
+    await vi.waitFor(() => expect(m.binds).toEqual([['pty-a', 'sid-moved']]), { timeout: 5000 })
     expect(turnsOf(m.events, 'pty-a')).toEqual([])
+    m.appendLog('pty-gone.status.jsonl', aTurnInTheBackground)
+    await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop']), {
+      timeout: 5000
+    })
+    expect(m.binds).toEqual([['pty-a', 'sid-moved']])
+  })
+
+  // CC§5
+  it('goes on reporting a conversation its tab had followed to a new session id before Koloft quit, whose lines name no tmux session, and never takes that tab back to the old one, whose start the log begins with: no ended turn again, the turn left open once, and what comes after live; when that background process ends, the tab stays, as the claude in its window is still open', async () => {
+    const m = machineBackend()
+    m.closeTab('pty-a')
+    m.attachAnotherTab(A_TAB_ATTACHED_LATER, 'k-sid-moved', 'sid-moved')
+    m.writeTranscript('sid-of-pty-a', [
+      { type: 'user', sessionId: 'sid-of-pty-a' },
+      { type: 'continued-in', continuedInSessionId: 'sid-moved' }
+    ])
+    m.writeTranscript('sid-moved', [{ type: 'user', sessionId: 'sid-moved' }])
+    m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup', tmuxNow: 'k-sa' },
+      ...endedTurn('sid-of-pty-a', 'stop'),
+      lastRun('prompt', 'sid-moved', { tmux: '' }),
+      lastRun('stop', 'sid-moved', { tmux: '' }),
+      lastRun('prompt', 'sid-moved', { tmux: '' })
+    ])
+    const turns = (): string[] => turnsOf(m.events, A_TAB_ATTACHED_LATER)
+    await vi.waitFor(() => expect(turns()).toEqual(['prompt']), { timeout: 5000 })
+    m.appendLog('pty-gone.status.jsonl', [
+      lastRun('stop', 'sid-moved', { tmux: '' }),
+      lastRun('prompt', 'sid-moved', { tmux: '' })
+    ])
+    await vi.waitFor(() => expect(turns()).toEqual(['prompt', 'stop', 'prompt']), { timeout: 5000 })
+    m.appendLog('pty-gone.json', [
+      lastRun('end', 'sid-moved', { tmux: '', reason: 'prompt_input_exit' })
+    ])
+    m.appendLog('pty-gone.status.jsonl', [lastRun('stop', 'sid-moved', { tmux: '' })])
+    await vi.waitFor(() => expect(turns().at(-1)).toBe('stop'), { timeout: 5000 })
+    expect(turns()).toEqual(['prompt', 'stop', 'prompt', 'stop'])
+    expect(m.binds).toEqual([])
+    expect(
+      m.trackerHeard.filter(([method]) => ['setRemoteTmuxName', 'untrack'].includes(method))
+    ).toEqual([])
   })
 
   // CC§5

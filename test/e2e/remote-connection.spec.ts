@@ -24,6 +24,7 @@ import {
   machineClaudeTranscript,
   machineCodexLog,
   machineHome,
+  mirrorProjectDir,
   OTHER_AGENTS_ON_THE_MACHINE,
   promptContextsOnTheMachine,
   REMOTE_WS_NAME,
@@ -38,6 +39,7 @@ import {
   boundSessionId,
   centerTerm,
   continuedInOf,
+  FAKE_SESSION_TITLE,
   killSession,
   listeningPortsOf,
   newSessionInWith,
@@ -460,13 +462,13 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
     }
   })
 
-  test('E-RW-38: a remote conversation Claude Code moved to a new session id is attached again after a Koloft restart — the same claude and tmux session, never a second --resume beside it', async ({
+  test('E-RW-38: a remote conversation Claude Code moved to a new session id, with Koloft restarted before the next prompt in it, is attached again under its title — the same claude and tmux session, never a second --resume beside it — and its row follows it at that prompt', async ({
     env
   }) => {
     test.setTimeout(300_000)
     const { app, page } = await launchWithRemote(env)
     let first!: ClaudeCall
-    let moved: string | undefined
+    let moved = ''
     try {
       await addRemoteWorkspace(page, env)
       await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
@@ -479,12 +481,13 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
 
       await runIn(page, centerTerm(page), '/move-to-background')
       await expect.poll(() => continuedInOf(beforeTranscript), { timeout: 30_000 }).toBeTruthy()
-      moved = continuedInOf(beforeTranscript)
-      await expect.poll(boundOf, { timeout: 60_000 }).toBe(moved)
-      await expect.poll(() => layoutMembers(env), { timeout: 30_000 }).toEqual([moved])
-      await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
-      await expect.poll(() => liveTmuxSessions(env), { timeout: 30_000 }).toEqual([`k-${moved}`])
+      moved = continuedInOf(beforeTranscript)!
+      const itsTitleOnThisMac = path.join(mirrorProjectDir(env), `${moved}.jsonl`)
+      await expect.poll(() => fs.existsSync(itsTitleOnThisMac), { timeout: 60_000 }).toBe(true)
       await page.waitForTimeout(LAYOUT_SAVE_DEBOUNCE_SETTLE_MS)
+      expect(await boundOf()).toBe(first.sessionId)
+      expect(layoutMembers(env)).toEqual([first.sessionId])
+      expect(liveTmuxSessions(env)).toEqual([`k-${first.sessionId}`])
     } finally {
       await quitAndClose(app)
     }
@@ -497,7 +500,8 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
       await page2.waitForLoadState('domcontentloaded')
       await waitBooted(page2)
 
-      const row = wsRows(page2, REMOTE_WS_NAME).first()
+      const rows = wsRows(page2, REMOTE_WS_NAME)
+      const row = rows.first()
       await expect(row).toBeVisible({ timeout: 30_000 })
       await expect(row).not.toHaveClass(/\bcold\b/, {
         timeout: IDLE_20S_HEARTBEAT_ROUND_TIMEOUT_MS
@@ -509,10 +513,19 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
         )
         .toBeGreaterThanOrEqual(2)
       await page2.waitForTimeout(TMUX_ATTACH_SETTLE_MS)
+      await expect(rows).toHaveCount(1)
+      await expect(row).toContainText(FAKE_SESSION_TITLE)
 
+      await switchToRow(page2, row)
+      await runIn(page2, centerTerm(page2), TURN_LONGER_THAN_ONE_MIRROR_PULL)
+      await expect.poll(() => sessionInRow(page2, row), { timeout: 60_000 }).toBe(moved)
+      await expect(row).toHaveClass(/\bst-working\b/, { timeout: 60_000 })
+      await expect(rows).toHaveCount(1)
+      await expect(row).toContainText(FAKE_SESSION_TITLE)
+
+      await expect.poll(() => liveTmuxSessions(env), { timeout: 30_000 }).toEqual([`k-${moved}`])
       expect(sshCommands(env).filter((c) => /tabs\/[^"]+\.sh"?\s+start/.test(c))).toHaveLength(1)
       expect(readCalls(env).map((c) => c.sessionId)).toEqual([first.sessionId])
-      expect(liveTmuxSessions(env)).toEqual([`k-${moved}`])
       expect(processAlive(first.pid)).toBe(true)
     } finally {
       await quitAndClose(app2)
@@ -538,6 +551,7 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
       await runIn(page, centerTerm(page), '/move-to-background')
       await expect.poll(() => continuedInOf(beforeTranscript), { timeout: 30_000 }).toBeTruthy()
       const moved = `k-${continuedInOf(beforeTranscript)}`
+      await runIn(page, centerTerm(page), 'go on after the move')
       await expect.poll(() => liveTmuxSessions(env), { timeout: 30_000 }).toEqual([moved])
 
       dropTabLinkWhileItsSessionLives(env, `k-${first.sessionId}`)
