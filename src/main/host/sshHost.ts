@@ -173,6 +173,8 @@ const REAL_FILES = `while IFS= read -r f; do
   printf '%s\\0%s\\0' "$f" "\${r:-$p}"
 done`
 
+const REAL_PATH = `realpath -- "$1" 2>/dev/null || readlink -f -- "$1" 2>/dev/null || exit ${EXIT_GONE}`
+
 const LIST_DIR = `cd "$1" 2>/dev/null || exit 0
 for f in .* *; do
   case $f in .|..) continue ;; esac
@@ -763,6 +765,13 @@ export class SshHost implements Host, Machine {
     const parts = r.stdout.toString('utf8').split('\0')
     for (let i = 0; i + 1 < parts.length; i += 2) out.set(parts[i], parts[i + 1])
     return out
+  }
+
+  async realPath(p: string): Promise<string> {
+    const r = await this.sh(REAL_PATH, [this.bare(p)])
+    if (machineOutOfReach(r)) throw new Error('KOLOFT_UNREACHABLE')
+    if (r.code !== 0) throw new Error('KOLOFT_GONE')
+    return this.keyed(r.stdout.toString('utf8').replace(/\n$/, ''))
   }
 
   async search(root: string, query: string, opts?: { showIgnored?: boolean }) {

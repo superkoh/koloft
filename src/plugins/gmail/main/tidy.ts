@@ -222,7 +222,7 @@ async function carryOut(
     ? 'Gmail did not do it for'
     : trouble instanceof Refused
       ? `${trouble.message} That is about`
-      : trouble.why === 'unreachable'
+      : !trouble.serverAnswered
         ? 'The connection to Gmail ended, so these may or may not be done, look before you try again'
         : `Gmail stopped with an error (${trouble.code}), so look at these before you try again`
   return {

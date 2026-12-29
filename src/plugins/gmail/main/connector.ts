@@ -275,7 +275,7 @@ async function prepare(
   ctx: ConnectorRunContext,
   inItsTurn: (work: () => Promise<Prepared>) => Promise<Prepared>
 ): Promise<Prepared> {
-  const attached = command.does === 'write' ? await filesToAttach(command.attach, ctx) : []
+  const attached = command.does === 'write' ? await filesToAttach(command.attach, ctx.files) : []
   return inItsTurn(() =>
     withMailbox(servers.imap, keyIn(ctx.secret), (mailbox) =>
       command.does === 'write'

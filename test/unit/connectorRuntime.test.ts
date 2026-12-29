@@ -124,7 +124,7 @@ function makeDef(overrides: Partial<ConnectorDefinition> = {}): ConnectorDefinit
 }
 
 const noFiles = (): SessionFiles => ({
-  read: async () => Buffer.alloc(0),
+  read: async () => ({ whereItReallyIs: '', bytes: Buffer.alloc(0) }),
   saveNew: async () => ''
 })
 

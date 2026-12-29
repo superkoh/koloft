@@ -55,12 +55,23 @@ const TOLD_IN_WORDS = new Set(
     ' '
   )
 )
-const STYLE_CHANGES_WHAT_IS_READ =
-  /url\(|image-set|\\|override|line-through|-reverse|(?<!text-)\btransform\s*:|(?<![\w-])(rotate|scale)\s*:/i
+const SAYS_NOTHING_IN_A_COMMENT = /^[\w\s-]*$/
+const STYLE_CHANGES_WHAT_IS_READ = new RegExp(
+  [
+    /url\(|image-set|\\|override|line-through|reverse|counter-/,
+    /(?<!text-)\btransform\s*:|(?<![\w-])(-webkit-)?(rotate|scale|order)\s*:/,
+    /position\s*:\s*(absolute|fixed|relative)/,
+    /list-style[^;]*["']/
+  ]
+    .map((r) => r.source)
+    .join('|'),
+  'i'
+)
 
 const isToldInWords = (name: string, at: Record<string, string>): boolean =>
   TOLD_IN_WORDS.has(name) &&
-  !('background' in at || 'srcset' in at) &&
+  !['background', 'srcset', 'reversed', 'value'].some((name) => name in at) &&
+  /^1?$/.test((at.start ?? '').trim()) &&
   /^(content-type)?$/i.test(at['http-equiv'] ?? '') &&
   !/^\s*data:/i.test(at.src ?? '') &&
   !STYLE_CHANGES_WHAT_IS_READ.test(withoutComments(at.style ?? ''))
@@ -173,7 +184,7 @@ export async function textFromHtml(html: string, everything = false): Promise<Te
       return
     }
     if (hidden || zeroFont || unseen) {
-      hidSome ||= /[\p{L}\p{N}]/u.test(text)
+      hidSome ||= everything ? !!text.trim() : /[\p{L}\p{N}]/u.test(text)
       return
     }
     if (keepsLines) return put(text)
@@ -200,7 +211,7 @@ export async function textFromHtml(html: string, everything = false): Promise<Te
       else if (name === 'img' && at.alt) add(` ${at.alt} `)
     },
     oncomment(comment) {
-      hidSome ||= everything && comment.trimStart().startsWith('[if')
+      hidSome ||= everything && !SAYS_NOTHING_IN_A_COMMENT.test(comment)
     },
     ontext: add,
     onclosetag(name) {

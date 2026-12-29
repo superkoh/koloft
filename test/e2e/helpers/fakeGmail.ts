@@ -27,7 +27,13 @@ export interface FakeMailState {
 }
 
 export type AtACommand =
-  'says no' | 'says nothing' | 'hangs up' | 'does it and hangs up' | { says: string } | (() => void)
+  | 'says no'
+  | 'says nothing'
+  | 'hangs up'
+  | 'does it and hangs up'
+  | 'does it, says BYE and hangs up'
+  | { says: string }
+  | (() => void)
 
 export type AtAWholeMail =
   | { says: string }
@@ -585,11 +591,13 @@ export async function startFakeGmail(): Promise<FakeGmail> {
       if (due === 'says nothing') return
       if (due === 'hangs up') return void socket.destroy()
       if (due === 'says no') return line(`${tag} NO System Error (Failure)`)
-      if (due === 'does it and hangs up') muted = true
+      const saysBye = due === 'does it, says BYE and hangs up'
+      if (due === 'does it and hangs up' || saysBye) muted = true
       else if (typeof due === 'function') due()
       else if (due) return line(`${tag} ${due.says}`)
       answer(tag, verb, byUid, more, its)
-      if (muted) socket.destroy()
+      if (saysBye) socket.end('* BYE System Error\r\n')
+      else if (muted) socket.destroy()
     }
 
     const answer = (

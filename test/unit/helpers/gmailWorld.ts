@@ -194,4 +194,19 @@ const CHANGES_A_MAILBOX = /^(UID )?(STORE|MOVE|COPY|EXPUNGE)|^(CLOSE|APPEND|CREA
 export const changesAskedOf = (mailbox: FakeMailbox): string[] =>
   mailbox.commands.filter((c) => CHANGES_A_MAILBOX.test(c))
 
+export const NOBODY_CAN_SEE: [what: string, text: string][] = [
+  ['a variation selector after a letter', 'Pay\ufe0f 40'],
+  ['an old variation selector after a letter', 'Pay\ufe00 40'],
+  ['one of the many later variation selectors', 'Pay\u{e0100}\u{e01ef} 40'],
+  ['a run of joiners', 'می\u200d\u200c\u200d\u200d 40'],
+  ['a grapheme joiner', 'Pay\u034f 40'],
+  ['a Hangul filler', 'Pay\u3164 40'],
+  ['a soft hyphen', 'Pay\u00ad 40'],
+  ['a variation selector after a letter with an accent', 'é\ufe0f 40'],
+  ['a variation selector after a Chinese character', '中\ufe0f 40'],
+  ['a joiner after a Chinese character', '中\u200d 40']
+]
+export const SHAPED_BY_WHAT_IS_UNSEEN =
+  '\u2764\ufe0f\u200d\u{1f525} 1\ufe0f\u20e3 \u{1f469}\u200d\u{1f469}\u200d\u{1f467} می\u200cخواهم क\u094d\u200dष'
+
 export const HOSTILE_TO_A_BOX = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u

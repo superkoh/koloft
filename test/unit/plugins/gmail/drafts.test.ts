@@ -5,6 +5,8 @@ import type { FakeMail, FakeMailbox } from '../../../e2e/helpers/fakeGmail'
 import { mailIn, withoutHeader } from '../../../e2e/helpers/fakeMail'
 import {
   ADDRESS,
+  NOBODY_CAN_SEE,
+  SHAPED_BY_WHAT_IS_UNSEEN,
   changesAskedOf,
   expectNothingGoneForGood,
   gmailWith
@@ -111,10 +113,26 @@ describe('koloft gmail draft', () => {
   it('that Gmail does not take is not called saved', async () => {
     const { allowing, mailbox } = await gmailWith([])
     mailbox.atNext('APPEND', 'says no')
-    expect((await allowing('draft', '--to', DANA, '--subject', 'Hi', '--', 'Hi')).exit).toBe(1)
+    const { exit, text } = await allowing('draft', '--to', DANA, '--subject', 'Hi', '--', 'Hi')
+    expect(exit).toBe(1)
+    expect(text).toContain('Nothing was saved')
     expect(mailbox.idsIn('drafts')).toEqual([])
     expect(changesAskedOf(mailbox)).toHaveLength(1)
   })
+
+  it.each(['does it and hangs up', 'does it, says BYE and hangs up'] as const)(
+    'that Gmail has whole without saying so (%s) may have been saved, and is not saved again',
+    async (then) => {
+      const { allowing, mailbox } = await gmailWith([])
+      mailbox.atNext('APPEND', then)
+      const { exit, text } = await allowing('draft', '--to', DANA, '--subject', 'Hi', '--', 'Hi')
+      expect(exit).toBe(1)
+      expect(text).toContain('may have been saved')
+      expect(text).not.toContain('Nothing was')
+      theOnlyDraft(mailbox)
+      expect(changesAskedOf(mailbox)).toHaveLength(1)
+    }
+  )
 })
 
 describe('koloft gmail send-draft', () => {
@@ -202,6 +220,21 @@ describe('koloft gmail send-draft', () => {
     expectNothingGoneForGood(mailbox)
   })
 
+  it('that Gmail refuses for some of its people goes to the trash, and says who got it and who did not', async () => {
+    const { allowing, fake, mailbox } = await gmailWith([DRAFT])
+    fake.refusesRecipient(LEE)
+    const { exit, text } = await allowing('send-draft', DRAFT_ID)
+    expect(exit).toBe(1)
+    expect(fake.sent.map(({ to }) => to)).toEqual([[DANA, QUIET]])
+    expect(text).not.toContain('Nothing was sent')
+    const [got, not] = text.split(/\brefused\b/)
+    for (const address of [DANA, QUIET]) expect(got).toContain(address)
+    expect(got).not.toContain(LEE)
+    expect(not).toContain(LEE)
+    expect(mailbox.state()[DRAFT_ID].in).toBe('trash')
+    expectNothingGoneForGood(mailbox)
+  })
+
   it('leaves a draft that was not sent where it is', async () => {
     const { allowing, fake, mailbox } = await gmailWith([DRAFT])
     fake.atNextWholeMail({ says: '552 5.7.0 Blocked' })
@@ -218,6 +251,11 @@ describe('koloft gmail send-draft', () => {
       'a draft to nobody',
       DRAFT_ID,
       (m: FakeMailbox) => m.change(DRAFT_ID, { to: undefined, cc: undefined, bcc: undefined })
+    ],
+    [
+      'a draft to an address that the mail would not keep as it is',
+      DRAFT_ID,
+      (m: FakeMailbox) => m.change(DRAFT_ID, { cc: 'le..e@example.org' })
     ],
     ['a draft the server could not move afterwards', DRAFT_ID, (m: FakeMailbox) => m.cannotMove()]
   ])('refuses %s before any box', async (_, id, before) => {
@@ -240,6 +278,11 @@ describe('a draft that would show the owner less than it sends', () => {
     ['its text with a zero-width space', says({}, 'Forty\u200b boxes.')],
     ['its text with a turned part', says({}, 'Pay \u202e002,1\u202c now.')],
     ['its text with a control character', says({}, 'Forty\u0007 boxes.')],
+    ...NOBODY_CAN_SEE.map(([what, text]): [string, FakeMail] => [
+      `its text with ${what}`,
+      says({}, text)
+    ]),
+    ['its subject with a soft hyphen', says({ subject: 'Of\u00adfer' })],
     ['its subject with a zero-width space', says({ subject: 'Of\u200bfer' })],
     ['its subject with a turned part', says({ subject: 'Offer \u202efdp.exe' })],
     ['the sender’s name with a zero-width space', says({ from: `Sa\u200bm <${ADDRESS}>` })],
@@ -271,15 +314,15 @@ describe('a draft that would show the owner less than it sends', () => {
     expect(theOnlyDraft(mailbox)).toBe(DRAFT_ID)
   })
 
-  it('is not one whose emoji are joined of several', async () => {
-    const family = '\u{1f469}\u200d\u{1f469}\u200d\u{1f467}'
+  it('is not one where the unseen gives an emoji or a letter its shape', async () => {
+    const shaped = SHAPED_BY_WHAT_IS_UNSEEN
     const { allowing, fake } = await gmailWith([
-      says({ subject: `Offer ${family}`, from: `Sam ${family} <${ADDRESS}>` }, `Hi ${family}`)
+      says({ subject: `Offer ${shaped}`, from: `Sam ${shaped} <${ADDRESS}>` }, `Hi ${shaped}`)
     ])
     const { exit, box } = await allowing('send-draft', DRAFT_ID)
     expect(exit).toBe(0)
-    expect(box.body).toContain(family)
-    expect(mailIn(fake.sent[0].bytes).text).toContain(family)
+    expect(box.body).toContain(shaped)
+    expect(mailIn(fake.sent[0].bytes).text).toContain(shaped)
   })
 })
 
@@ -295,6 +338,22 @@ describe('an HTML draft', () => {
     ['<title>Pay twice.</title>'],
     ['<style>p::after { content: " Pay twice." }</style>'],
     ['<!--[if mso]><p>Pay twice.</p><![endif]-->'],
+    ['<![CDATA[Pay twice.]]>'],
+    ['<!--Pay $40.-->'],
+    ['<!--p{color:red}-->'],
+    [`<ul style="list-style: '$9 '"><li>boxes</li></ul>`],
+    ['<div style="display: flex"><b style="order: 2">40</b><b>1</b></div>'],
+    ['<b style="position: absolute; left: 0">40</b><b>1</b>'],
+    ['<b style="position: fixed; left: 0">40</b><b>1</b>'],
+    ['<b style="position: relative; left: 9em">40</b><b>1</b>'],
+    ['<ol start="40"><li>boxes</li></ol>'],
+    ['<ol style="counter-reset: list-item 39"><li>boxes</li></ol>'],
+    ['<div style="display: flex"><b style="-webkit-order: 2">40</b><b>1</b></div>'],
+    ['<div style="display: -webkit-box; -webkit-box-direction: reverse"><b>40</b><b>1</b></div>'],
+    ['<ol reversed><li>one</li><li>two</li></ol>'],
+    ['<ol><li value="40">boxes</li></ol>'],
+    ['<span style="display:none;display:block">-</span>5'],
+    ['<span style="display:none;display:block">$!</span>5'],
     ['<form action="https://junk.example"><input value="Pay twice."></form>'],
     ['<input value="Pay twice.">'],
     ['<button>Pay twice.</button>'],
@@ -338,9 +397,9 @@ describe('an HTML draft', () => {
 
   it('as Gmail and common mail programs write it opens the box and is sent', async () => {
     const html = [
-      '<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body>',
+      '<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body><!--StartFragment-->',
       '<div dir="ltr">Forty <b>boxes</b>.<br><a href="https://shop.example/x">Our shop</a>',
-      '<ul><li>Red</li></ul><div dir="rtl">שלום</div><img src="cid:logo" alt="Our logo"></div>',
+      '<ul><li>Red</li></ul><ol start="1"><li>Blue</li></ol><div dir="rtl">שלום</div><img src="cid:logo" alt="Our logo"></div>',
       '<div class="gmail_quote"><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">How many?</blockquote></div>',
       '<div style="display:flex;justify-content:center;width:fit-content"><span style="text-transform:none;background-image:initial">Pasted.</span></div>',
       '<section><dl><dt><label><tt>Typed.</tt></label></dt></dl></section>',
@@ -355,6 +414,7 @@ describe('an HTML draft', () => {
       'Forty boxes.',
       'https://shop.example/x',
       'Red',
+      'Blue',
       'שלום',
       'How many?',
       'Pasted.',

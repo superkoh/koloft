@@ -40,6 +40,10 @@ export class MailTrouble extends Error {
   ) {
     super(`koloft: Gmail gave no answer Koloft can use (${code}).`)
   }
+
+  get serverAnswered(): boolean {
+    return this.why !== 'unreachable' && !NO_ANSWER_FROM_THE_SERVER.has(this.code)
+  }
 }
 
 export class Refused extends Error {}

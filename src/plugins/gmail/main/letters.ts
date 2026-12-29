@@ -1,6 +1,5 @@
 import type { FetchMessageObject, ImapFlow, MessageAddressObject } from 'imapflow'
-import path from 'path'
-import type { ConnectorRunContext, ConnectorRunResult } from '@core/connector'
+import type { ConnectorRunResult, SessionFiles } from '@core/connector'
 import { errorText } from '@core/errorText'
 import type { LetterCommand, LetterKind, Recipients } from './args'
 import {
@@ -48,20 +47,14 @@ const WHY_NOT_READ: [code: RegExp, why: string][] = [
   [/KOLOFT_UNREACHABLE/, 'its machine did not answer']
 ]
 
-function whereItIs(name: string, { cwd, session }: ConnectorRunContext['caller']): string {
-  const at = path.posix.resolve(cwd, name)
-  const inSession = path.posix.relative(session.cwd, at)
-  return inSession.startsWith('..') ? at : inSession
-}
-
 export async function filesToAttach(
   names: readonly string[],
-  { files, caller }: ConnectorRunContext
+  files: SessionFiles
 ): Promise<AttachedFile[]> {
   const read: AttachedFile[] = []
   let total = 0
   for (const name of names) {
-    const bytes = await files.read(name).catch((error: unknown) => {
+    const { bytes, whereItReallyIs } = await files.read(name).catch((error: unknown) => {
       const code = errorText(error)
       if (code.includes('KOLOFT_TOO_LARGE')) throw new Refused(TOO_MUCH)
       const why = WHY_NOT_READ.find(([known]) => known.test(code))?.[1] ?? 'it could not be read'
@@ -69,7 +62,7 @@ export async function filesToAttach(
     })
     total += bytes.length
     if (total > ATTACHED_MAX_BYTES) throw new Refused(TOO_MUCH)
-    read.push({ name: nameToSend(name), from: asSeenOnOneLine(whereItIs(name, caller)), bytes })
+    read.push({ name: nameToSend(name), from: asSeenOnOneLine(whereItReallyIs), bytes })
   }
   return read
 }
@@ -85,7 +78,7 @@ function addressesIn(
       const address = realAddress(person.address)
       if (!address)
         throw new Refused(
-          `the ${what} holds an address Koloft cannot use: "${asSeenOnOneLine(person.address!)}". ${instead} Nothing was done.`
+          `the ${what} holds an address Koloft cannot use. ${instead} Nothing was done.`
         )
       return address
     })
@@ -223,12 +216,12 @@ function targetOf(
 
 const NOTHING_SENT = 'Nothing was sent.'
 
-export async function sendIt(
+async function sendIt(
   servers: GmailServers,
   key: MailKey,
   mail: { to: string[]; bytes: Buffer },
   until: AbortSignal
-): Promise<ConnectorRunResult> {
+): Promise<ConnectorRunResult & { someoneGotIt?: true }> {
   const ended = await sendWhole(servers.smtp, key, mail, until)
   if (ended.how === 'refused')
     return refusal(`Gmail did not take this mail (${asSeenOnOneLine(ended.why)}). ${NOTHING_SENT}`)
@@ -241,10 +234,13 @@ export async function sendIt(
       'Gmail had the whole mail but gave no answer, so it may have been sent. Look in Sent before you do anything else: koloft gmail search "in:sent newer_than:1d". Do not send it again if it is there.'
     )
   if (ended.refused.length)
-    return refusal(
-      `the mail was sent to ${ended.got.join(', ')}, but Gmail refused ${ended.refused.join(', ')} (${asSeenOnOneLine(ended.why)}), so it did not go there. Do not send it again to those who got it.`
-    )
-  return { ok: true, text: `Sent to ${ended.got.join(', ')}.` }
+    return {
+      someoneGotIt: true,
+      ...refusal(
+        `the mail was sent to ${ended.got.join(', ')}, but Gmail refused ${ended.refused.join(', ')} (${asSeenOnOneLine(ended.why)}), so it did not go there. Do not send it again to those who got it.`
+      )
+    }
+  return { ok: true, someoneGotIt: true, text: `Sent to ${ended.got.join(', ')}.` }
 }
 
 async function saveDraft(
@@ -279,7 +275,7 @@ async function saveDraft(
     if (saved) return { ok: true, text: 'Saved in Drafts.' }
     if (!handing || !(error instanceof MailTrouble)) throw error
     return refusal(
-      error.why === 'unreachable'
+      !error.serverAnswered
         ? 'the connection to Gmail ended, so the draft may have been saved. Look in Drafts before you try again: koloft gmail search "in:drafts newer_than:1d".'
         : `Gmail did not save the draft (${error.code}). Nothing was saved.`
     )
@@ -443,8 +439,13 @@ export async function prepareDraftToSend(
     usesTheMailbox: true,
     async run(key, until) {
       if (!(await sameStill(key, until))) return refusal(CHANGED_SINCE)
-      const sent = await sendIt(servers, key, { to: everyone, bytes: asSentNow(asked, own) }, until)
-      if (!sent.ok || (await putAway(key, until))) return sent
+      const { someoneGotIt, ...sent } = await sendIt(
+        servers,
+        key,
+        { to: everyone, bytes: asSentNow(asked, own) },
+        until
+      )
+      if (!someoneGotIt || (await putAway(key, until))) return sent
       return {
         ok: false,
         text: `${sent.text} The draft could not be moved to ${NAME_IN_GMAIL.trash}, so it is still in Drafts. Do not send it again.`

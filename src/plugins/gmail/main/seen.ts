@@ -16,16 +16,28 @@ export const readable = (text: string): string =>
 
 export const oneLine = (text: string): string => readable(text).replace(/\s+/g, ' ')
 
-const LEAVES_NO_MARK_ON_SCREEN = /(?![\u200c\u200d])\p{Cf}/gu
+const LEAVES_NO_MARK_ON_SCREEN = /[\p{Default_Ignorable_Code_Point}\ufff9-\ufffb]+/gu
+const PICTURE = /^\ufe0f?\u200d$|^[\ufe0e\ufe0f]$/
+const AFTER_A_PICTURE = /[\p{Extended_Pictographic}\p{Emoji_Modifier}]$/u
+const JOINER = /^[\u200c\u200d]$/
+const AFTER_A_LETTER_THAT_JOINS = /[\u0600-\u109f\u1780-\u18af]$/
+const KEYCAP = '\u20e3'
 
 export const asSeen = (text: string): string =>
-  withoutTraps(text).replace(LEAVES_NO_MARK_ON_SCREEN, '')
+  withoutTraps(text).replace(LEAVES_NO_MARK_ON_SCREEN, (run, at: number, whole: string) => {
+    const before = whole.slice(Math.max(0, at - 2), at)
+    const isNeeded =
+      (PICTURE.test(run) && AFTER_A_PICTURE.test(before)) ||
+      (JOINER.test(run) && AFTER_A_LETTER_THAT_JOINS.test(before)) ||
+      (run === '\ufe0f' && whole[at + 1] === KEYCAP)
+    return isNeeded ? run : ''
+  })
 
 export const allCanBeSeen = (text: string): boolean => asSeen(text) === text.replace(/\r\n?/g, '\n')
 
 export const asSeenOnOneLine = (text: string): string => oneLine(asSeen(text))
 
-const LOCAL_PART = /^[\w.!#$%&'*+/=?^`{|}~-]+$/
+const LOCAL_PART = /^[\w!#$%&'*+/=?^`{|}~-]+(\.[\w!#$%&'*+/=?^`{|}~-]+)*$/
 const DOMAIN = /^([a-z0-9-]+\.)+(?=[^.]*[a-z])[a-z0-9-]+$/
 const LONGEST_ADDRESS = 254
 

@@ -360,13 +360,17 @@ describe('what was not done is said', () => {
     expect(changesAskedOf(mailbox)).toEqual([])
   })
 
-  it('a move whose answer never came is not called done, and is not tried again', async () => {
-    const { allowing, mailbox } = await gmailWith(MAILS)
-    mailbox.atNext('MOVE', 'does it and hangs up')
-    const { exit, text } = await allowing('trash', PRICE)
-    expect(exit).toBe(1)
-    expect(text).toContain(PRICE)
-    expect(changesAskedOf(mailbox)).toHaveLength(1)
-    expectNothingGoneForGood(mailbox)
-  })
+  it.each(['does it and hangs up', 'does it, says BYE and hangs up'] as const)(
+    'a move that Gmail makes without a word of it (%s) may be done, and is not tried again',
+    async (then) => {
+      const { allowing, mailbox } = await gmailWith(MAILS)
+      mailbox.atNext('MOVE', then)
+      const { exit, text } = await allowing('trash', PRICE)
+      expect(exit).toBe(1)
+      expect(text).toContain(PRICE)
+      expect(text).toMatch(/\bmay\b/)
+      expect(changesAskedOf(mailbox)).toHaveLength(1)
+      expectNothingGoneForGood(mailbox)
+    }
+  )
 })

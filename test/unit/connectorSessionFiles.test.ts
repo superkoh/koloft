@@ -38,7 +38,7 @@ describe.each([
   { where: 'this Mac', machine: undefined },
   { where: 'another machine over SSH', machine: MACHINE }
 ])('the files a connector reads and saves for a session on $where', ({ machine }) => {
-  function filesFrom(cwd = folder): SessionFiles {
+  function filesFrom(cwd = folder, sessionFolder = folder): SessionFiles {
     const caller: AgentCaller = {
       tabId: 'tab-1',
       cwd,
@@ -48,8 +48,8 @@ describe.each([
         host: machine ? 'ssh' : 'local',
         sessionId: 's1',
         title: 'Session',
-        cwd: folder,
-        treeRoot: folder,
+        cwd: sessionFolder,
+        treeRoot: sessionFolder,
         alive: true,
         updatedAt: 1,
         ...(machine && { remote: { host: machine } })
@@ -61,7 +61,7 @@ describe.each([
     )
     const here = localHost(new GithubRepos({}), {} as never)
     if (machine)
-      for (const does of ['createFile', 'readBytes'] as const)
+      for (const does of ['createFile', 'readBytes', 'realPath'] as const)
         here[does] = async () => {
           throw new Error('a session on another machine used the disk of this Mac')
         }
@@ -178,8 +178,33 @@ describe.each([
     const bytes = Buffer.from([0, 255, 10])
     fs.writeFileSync(path.join(folder, 'sub', 'pic.bin'), bytes)
     const files = filesFrom(path.join(folder, 'sub'))
-    expect(await files.read('pic.bin')).toEqual(bytes)
-    expect(await files.read(path.join(folder, 'sub', 'pic.bin'))).toEqual(bytes)
+    const read = { whereItReallyIs: 'sub/pic.bin', bytes }
+    expect(await files.read('pic.bin')).toEqual(read)
+    expect(await files.read(path.join(folder, 'sub', 'pic.bin'))).toEqual(read)
+  })
+
+  it('a file that was read is named by where it really is: from the session’s folder when it is in there, else by its full path', async () => {
+    const outside = path.join(path.dirname(folder), 'proj-keys')
+    fs.mkdirSync(outside)
+    fs.mkdirSync(path.join(folder, 'docs'))
+    fs.writeFileSync(path.join(outside, 'key.txt'), 'key')
+    fs.writeFileSync(path.join(folder, 'sub', 'plan.txt'), 'plan')
+    fs.symlinkSync(path.join(outside, 'key.txt'), path.join(folder, 'docs', 'plan.pdf'))
+    fs.symlinkSync(outside, path.join(folder, 'more'))
+    fs.symlinkSync('../sub/plan.txt', path.join(folder, 'docs', 'inside.txt'))
+    fs.symlinkSync(folder, path.join(outside, 'back'))
+    const key = { whereItReallyIs: path.join(outside, 'key.txt'), bytes: Buffer.from('key') }
+    const plan = { whereItReallyIs: 'sub/plan.txt', bytes: Buffer.from('plan') }
+    for (const [typed, expected] of [
+      ['docs/plan.pdf', key],
+      ['more/key.txt', key],
+      ['../proj-keys/key.txt', key],
+      ['docs/inside.txt', plan],
+      [path.join(outside, 'back', 'sub', 'plan.txt'), plan]
+    ] as const)
+      expect(await filesFrom().read(typed), typed).toEqual(expected)
+    const behindALink = filesFrom(path.join(outside, 'back'), path.join(outside, 'back'))
+    expect(await behindALink.read('sub/plan.txt')).toEqual(plan)
   })
 
   it('what is not a plain file, or is over 32 MB, is refused before it is read; a link to a plain file is read', async () => {
@@ -189,7 +214,7 @@ describe.each([
     fs.truncateSync(path.join(folder, 'big.bin'), LIMIT_BYTES + 1)
     const readFile = vi.spyOn(fs.promises, 'readFile')
     const bytesReadOf = async (name: string): Promise<number> =>
-      (await filesFrom().read(name)).length
+      (await filesFrom().read(name)).bytes.length
     for (const name of ['sub', 'pipe', 'endless', '/dev/zero'])
       await expect(bytesReadOf(name), name).rejects.toThrow('KOLOFT_NOT_FILE')
     await expect(bytesReadOf('big.bin')).rejects.toThrow('KOLOFT_TOO_LARGE')
@@ -198,6 +223,6 @@ describe.each([
 
     fs.writeFileSync(path.join(folder, 'a.txt'), 'hello')
     fs.symlinkSync('a.txt', path.join(folder, 'link.txt'))
-    expect((await filesFrom().read('link.txt')).toString()).toBe('hello')
+    expect((await filesFrom().read('link.txt')).bytes.toString()).toBe('hello')
   })
 })

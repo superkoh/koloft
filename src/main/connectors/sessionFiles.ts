@@ -71,9 +71,18 @@ export function filesOfSession(
   const onItsMachine = (p: string): string =>
     session.remote ? formatRemoteKey(session.remote.host, p) : p
   return {
-    read: (file) => {
-      const at = onItsMachine(path.resolve(cwd, file))
-      return hosts.of(at).readBytes(at, SESSION_FILE_MAX_BYTES)
+    read: async (file) => {
+      const typed = onItsMachine(path.resolve(cwd, file))
+      const host = hosts.of(typed)
+      const [folder, at] = await Promise.all([
+        host.realPath(onItsMachine(session.cwd)),
+        host.realPath(typed)
+      ])
+      const inFolder = path.relative(barePath(folder), barePath(at))
+      return {
+        whereItReallyIs: inFolder.startsWith('..') ? barePath(at) : inFolder,
+        bytes: await host.readBytes(at, SESSION_FILE_MAX_BYTES)
+      }
     },
     saveNew: async (rawName, bytes) => {
       const folder = onItsMachine(session.cwd)
