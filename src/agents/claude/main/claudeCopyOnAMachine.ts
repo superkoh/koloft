@@ -71,7 +71,8 @@ const THEIRS = '$koloft_theirs'
 export function takeTheChosenCopy(
   tabId: string,
   wanted: OwnCopyWanted | undefined,
-  tellThatTheirsIsNewer: boolean
+  tellThatTheirsIsNewer: boolean,
+  loginPath: string | undefined
 ): string {
   if (!wanted) return ''
   const chosen = `"${remoteTabPath(tabId)}${OWN_COPY_SUFFIX}"`
@@ -86,7 +87,7 @@ export function takeTheChosenCopy(
     THEIRS,
     COPY_CHOSEN_VERSION
   )
-  return `{ read -r ${COPY}; read -r koloft_theirs; read -r ${TOLD}; } < ${chosen}; rm -f ${chosen}
+  return `${loginPath ? `PATH="$PATH":${shq(loginPath)}\n` : ''}{ read -r ${COPY}; read -r koloft_theirs; read -r ${TOLD}; } < ${chosen}; rm -f ${chosen}
 if [ -n "$${COPY}" ]; then
   koloft_folder=\${${COPY}%/*}; koloft_ours=\${koloft_folder##*/}
   koloft_limited() {

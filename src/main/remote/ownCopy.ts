@@ -103,32 +103,31 @@ remove_copies_nobody_uses() {
     a_process_runs "$folder" || rm -rf "$folder"
   done
 }
+where_the_login_shell_looks() { ( PATH="$PATH\${login_path:+:$login_path}"; "$@" ); }
 run_koloft_copy_of() {
-  command=$1 product=$2 least=$3 copies="${REMOTE_HOME}/${ownCopyFolderName('$1')}" runs_koloft_copy=
+  command=$1 product=$2 least=$3 copies="${REMOTE_HOME}/${ownCopyFolderName('$1')}" runs_koloft_copy= runs_theirs=
   if [ -n "$want" ]; then
     mkdir -p "$copies"
-    PATH="$PATH\${login_path:+:$login_path}"
-    theirs=$(version_it_says "$command")
+    theirs=$(where_the_login_shell_looks version_it_says "$command")
     theirs_fits=$(fitness_of "$theirs")
-    theirs_hides_its_version=
-    if [ -z "$theirs" ] && have "$command"; then theirs_hides_its_version=1 theirs_fits=$untested; fi
+    if [ -z "$theirs" ] && where_the_login_shell_looks have "$command"; then theirs_fits=$untested; fi
     find_the_best_copy
     if [ "$theirs" != "$want" ] && [ "$copy" != "$want" ]; then
       get_the_wanted_copy
       find_the_best_copy
     fi
     runs= newer= told=
-    [ "$theirs_fits" -le $too_old ] || runs=$theirs
+    [ "$theirs_fits" -le $too_old ] || runs=$theirs runs_theirs=1
     if [ "$copy_fits" -gt "$theirs_fits" ] || { [ "$copy_fits" = $good ] && [ "$theirs" != "$want" ]; }; then
       if [ "$copy_fits" -gt $too_old ]; then
-        runs=$copy runs_koloft_copy="$copies/$copy/$command"
+        runs=$copy runs_koloft_copy="$copies/$copy/$command" runs_theirs=
         touch "$copies/$copy"
         [ "$theirs_fits" -le $known_bad ] || is_at_least "$copy" "$theirs" || newer=$theirs
       fi
     fi
     if [ "$runs" != "$want" ]; then
       if [ -n "$runs" ]; then told="$product $runs"
-      elif [ -n "$theirs_hides_its_version" ]; then told="the $product that is already on this machine"
+      elif [ -n "$runs_theirs" ]; then told="the $product that is already on this machine"
       else told="the newest $product"; fi
       told="This session runs $told. Koloft is tested with $want, which"
       if still_in_background "$copies/.$want.download" ${DOWNLOAD_GIVES_UP_AFTER_MIN}; then
@@ -152,7 +151,7 @@ export const ensureOwnCopyOnAMachine = (
 ${agent.fetchIntoFolder}
 }`,
   install: `  run_koloft_copy_of ${agent.command} '${agent.product}' ${agent.minVersion}
-  if [ -z "$runs_koloft_copy" ]; then
+  if [ -z "$runs_koloft_copy$runs_theirs" ]; then
 ${agent.whenNoCopyRuns}
   fi`
 })

@@ -392,6 +392,7 @@ interface ClaudeTabPlace {
   ownerWords?: string
   besideFirstPrompt?: string
   attaches?: boolean
+  loginPath?: string
 }
 
 const OWNER_TEXT_SUFFIX = '.owner.md'
@@ -401,7 +402,7 @@ const OWNER_TEXT_VAR = 'koloft_owner_text'
 export const claudeTabProgram = (tab: ClaudeTabPlace, c: ClaudeTab): TabProgram => ({
   run: claudeRun(tab.tabId, c),
   ownCopy: c.ownCopy,
-  beforeTmux: `${takeTheChosenCopy(tab.tabId, c.ownCopy, !!c.tellThatTheirsIsNewer)}${c.trustFolder ? trustOnTheMachine(tab.cwd) : ''}${c.pictureFolder ? trustOnTheMachine(c.pictureFolder) : ''}${c.onAGateway ? KEEP_A_SAVED_KEY_FROM_THE_GATEWAY : ''}${claudeFirstRun(tab)}${c.ownCopy || c.onAGateway ? HAND_THE_CHOICE_TO_THE_TAB : ''}`,
+  beforeTmux: `${takeTheChosenCopy(tab.tabId, c.ownCopy, !!c.tellThatTheirsIsNewer, tab.loginPath)}${c.trustFolder ? trustOnTheMachine(tab.cwd) : ''}${c.pictureFolder ? trustOnTheMachine(c.pictureFolder) : ''}${c.onAGateway ? KEEP_A_SAVED_KEY_FROM_THE_GATEWAY : ''}${claudeFirstRun(tab)}${c.ownCopy || c.onAGateway ? HAND_THE_CHOICE_TO_THE_TAB : ''}`,
   whenItEnds: '',
   envThatWouldSignItInAsAnotherAccount: CLAUDE_AUTH_ENV_VARS,
   files: {
@@ -542,7 +543,8 @@ export async function launchClaudeOnMachine(
             cwd,
             ownerWords: spec.ownerWords,
             besideFirstPrompt: spec.besideFirstPrompt,
-            attaches: !startsTmux
+            attaches: !startsTmux,
+            loginPath
           },
           {
             settings: d.hookSettings(
