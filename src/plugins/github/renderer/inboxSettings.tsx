@@ -8,6 +8,7 @@ import { useStore } from '@renderer/store'
 import '@renderer/accounts.css'
 import { plugin } from '../plugin'
 import { accountLabel, GITHUB_HOST } from '../shared/accountLabel'
+import { repositoryNamed } from '../shared/repositoryNamed'
 import {
   LOOKS_EVERY_MIN,
   MY_PULLS_AFTER_HOURS,
@@ -29,9 +30,12 @@ const ISSUES_AND_OTHERS_PULLS: [OnOrOff, string, string?][] = [
 ]
 
 const LISTED: Record<WayToList, [string, string]> = {
-  'only-listed': ['Only these', 'Nothing from any other repository comes in.'],
+  'only-listed': ['Only these', 'Once you list one, nothing from any other repository comes in.'],
   'all-but-listed': ['All except these', 'Everything else comes in.']
 }
+
+const canCount = (way: WayToList, list: string[]): boolean =>
+  way === 'all-but-listed' || list.some(repositoryNamed)
 
 const AFTER: [GithubInboxSettings['myPullsAfterHours'], string][] = [
   ...MY_PULLS_AFTER_HOURS.map((hours): [typeof hours, string] => [
@@ -135,7 +139,7 @@ function ListedRepositories({ way }: { way: WayToList }): JSX.Element {
       .filter(Boolean)
     save({
       repositoryLists: { ...lists, [way]: names },
-      ...(names.length && { repositories: way })
+      ...(canCount(way, names) && { repositories: way })
     })
     return names.join('\n')
   })
@@ -156,12 +160,12 @@ function ListedRepositories({ way }: { way: WayToList }): JSX.Element {
 
 function Repositories(): JSX.Element {
   const { repositories, repositoryLists } = useStore((s) => s.settings.githubInbox)
-  const [nothingListedYet, setNothingListedYet] = useState<WayToList>()
-  const picked = nothingListedYet ?? repositories
+  const [waitsForAName, setWaitsForAName] = useState<WayToList>()
+  const picked = waitsForAName ?? repositories
   const pick = (next: GithubInboxSettings['repositories']): void => {
-    const waitsForAName = next !== 'all' && !repositoryLists[next].length
-    setNothingListedYet(waitsForAName ? next : undefined)
-    if (!waitsForAName) save({ repositories: next })
+    const counts = next === 'all' || canCount(next, repositoryLists[next])
+    setWaitsForAName(next === 'all' || counts ? undefined : next)
+    if (counts) save({ repositories: next })
   }
   return (
     <>

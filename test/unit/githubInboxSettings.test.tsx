@@ -172,34 +172,44 @@ describe('GitHub in Settings ▸ Inbox', () => {
       repositoryLists: { 'only-listed': onlyThese, 'all-but-listed': allExcept }
     })
 
-    it.each([
-      ['Only these', withLists('only-listed', ['acme/shop', 'acme/till'], [])],
-      ['All except these', withLists('all-but-listed', [], ['acme/shop', 'acme/till'])]
-    ])(
-      '%s with nothing listed shows its box and changes nothing until the box is left with a name in it; then the choice and the names, one per line, are saved together',
-      (choice, withTheNames) => {
-        pick(choice)
-        expect(picked('Repositories')).toBe(choice)
-        expect(box(choice).value).toBe('')
-        type(choice, ' \n')
-        leave(choice)
-        expect(inUse()).toEqual(DEFAULT_GITHUB_INBOX)
+    const startWith = (githubInbox: GithubInboxSettings): void =>
+      act(() => useStore.setState((s) => ({ settings: { ...s.settings, githubInbox } })))
 
-        saved = []
-        type(choice, ' acme/shop \n\nacme/till\n')
-        expect(saved).toEqual([])
-        leave(choice)
-        expect(saved).toEqual([withTheNames])
-        expect(picked('Repositories')).toBe(choice)
-      }
-    )
+    it('Only these with nothing listed shows its box, and the choice made before stays in use until the box is left with a line that reads as a repository; the lines are kept meanwhile, and the choice is saved together with that one', () => {
+      const allBut = withLists('all-but-listed', [], ['acme/noisy'])
+      startWith(allBut)
+      pick('Only these')
+      expect(picked('Repositories')).toBe('Only these')
+      expect(box('Only these').value).toBe('')
+      expect(inUse()).toEqual(allBut)
 
-    it('each choice keeps its own list: one that has names is saved the moment it is picked, and one that has none leaves the other in use', () => {
-      const shopOnly = withLists('only-listed', ['acme/shop'], [])
-      act(() => useStore.setState((s) => ({ settings: { ...s.settings, githubInbox: shopOnly } })))
+      type('Only these', ' acme \n\n')
+      leave('Only these')
+      expect(inUse()).toEqual(withLists('all-but-listed', ['acme'], ['acme/noisy']))
+      expect(picked('Repositories')).toBe('Only these')
+      expect(box('Only these').value).toBe('acme')
+
+      saved = []
+      type('Only these', 'acme\n acme/shop \n')
+      expect(saved).toEqual([])
+      leave('Only these')
+      expect(saved).toEqual([withLists('only-listed', ['acme', 'acme/shop'], ['acme/noisy'])])
+      expect(picked('Repositories')).toBe('Only these')
+    })
+
+    it('picking Only these while no line of its list reads as a repository changes nothing', () => {
+      const everything = withLists('all', ['acme'], [])
+      startWith(everything)
+      pick('Only these')
+      expect(box('Only these').value).toBe('acme')
+      expect(inUse()).toEqual(everything)
+    })
+
+    it('each choice keeps its own list and is saved the moment it is picked: Only these once it names a repository, All except these with an empty list too', () => {
+      startWith(withLists('only-listed', ['acme/shop'], []))
       pick('All except these')
       expect(box('All except these').value).toBe('')
-      expect(inUse()).toEqual(shopOnly)
+      expect(inUse()).toEqual(withLists('all-but-listed', ['acme/shop'], []))
       type('All except these', 'acme/till')
       leave('All except these')
 
@@ -208,21 +218,13 @@ describe('GitHub in Settings ▸ Inbox', () => {
       expect(inUse()).toEqual(withLists('only-listed', ['acme/shop'], ['acme/till']))
       pick('All except these')
       expect(box('All except these').value).toBe('acme/till')
-      expect(inUse()).toEqual(withLists('all-but-listed', ['acme/shop'], ['acme/till']))
       pick('All')
       expect(screen.queryByRole('textbox')).toBeNull()
       expect(inUse()).toEqual(withLists('all', ['acme/shop'], ['acme/till']))
     })
 
-    it('clearing the list of the choice in use saves an empty list and keeps the choice', () => {
-      act(() =>
-        useStore.setState((s) => ({
-          settings: {
-            ...s.settings,
-            githubInbox: withLists('only-listed', ['acme/shop'], ['acme/till'])
-          }
-        }))
-      )
+    it('clearing the box while Only these is in use saves an empty list and keeps the choice', () => {
+      startWith(withLists('only-listed', ['acme/shop'], ['acme/till']))
       type('Only these', '')
       leave('Only these')
       expect(saved).toEqual([withLists('only-listed', [], ['acme/till'])])

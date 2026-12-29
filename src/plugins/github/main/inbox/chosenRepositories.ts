@@ -1,17 +1,12 @@
 import { serverNamed } from '@shared/githubUrl'
-import { GITHUB_HOST } from '../../shared/accountLabel'
+import { repositoryNamed } from '../../shared/repositoryNamed'
 import type { GithubInboxSettings } from '../../shared/settings'
-
-const REPOSITORY = /^(?:https?:\/\/)?(?:([^/]+)\/)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/
 
 type Chosen = Pick<GithubInboxSettings, 'repositories' | 'repositoryLists'>
 
 function listed({ repositories, repositoryLists }: Chosen): string[] {
   if (repositories === 'all') return []
-  return repositoryLists[repositories].flatMap((line) => {
-    const [, server = GITHUB_HOST, name] = REPOSITORY.exec(line.toLowerCase()) ?? []
-    return name ? `${serverNamed(server)}/${name}` : []
-  })
+  return repositoryLists[repositories].flatMap((line) => repositoryNamed(line) ?? [])
 }
 
 export function isOnAChosenRepository(thingId: string, s: Chosen): boolean {
