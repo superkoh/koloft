@@ -10351,3 +10351,55 @@ file showed under the header with `tui` `default` and `fullscreen`; it does on 2
 2.1.352 too (2026-12-25, linux-arm64). In the session's Bash
 tool `claude --version` said 2.1.358, theirs, and so it did in a Workbench shell. The update
 switches do reach the Bash tool, so theirs started there does not update itself in that run.
+
+## §45 The same on a machine over SSH: the Linux builds
+
+2026-12-28, CC 2.1.357 and 2.1.358 (each line names what it ran on), in throwaway Docker
+machines on an arm64 Mac; the x64 ones emulated, no real x64 processor. TUI runs against a
+stand-in Messages API.
+
+**What can be had.** Under the address of §44, `claude` (bare) and `claude.zst` answered for
+`linux-x64`, `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `darwin-arm64` and
+`darwin-x64`, for 2.1.293 and 2.1.358. For 2.1.358 the bare ones are 317–351 MB, the `.zst`
+ones 121–131 MB. `manifest.json` holds the sha256 of the bare ones, `manifest.zst.json` that
+of the `.zst` ones; all four Linux builds of 2.1.358 matched.
+
+**What can be checked there.** The Linux programs carry no signature to look at. Both
+manifests have a PGP one beside them (`.sig`; key `claude-code.asc`, fingerprint `31DD DE24
+DDFA B679 F42D 7BD2 BAA9 29FF 1A7E CACE`): `gpg` called it good for 2.1.293 and 2.1.358 and
+bad once one digit was changed. The Debian, Ubuntu and Alpine images had no `gpg`, and the
+maker's own `install.sh` checks the sha256 only. So a Linux machine can tell a broken or cut
+download, not a download host that lies: checksum and program come from the same host, over
+HTTPS. A Mac as the machine can also check the signature of §44; an ad-hoc signed program
+was refused.
+
+**Where they run.** The glibc builds of 2.1.358 answered `--version` on Debian 12, Ubuntu
+18.04, CentOS 7, Amazon Linux 2 and Fedora 41, the musl ones on Alpine 3 with nothing added,
+on both processors. The build for the other C library does not start. Of those images only
+Fedora had `zstd`; the slim Debian and Ubuntu had neither `curl` nor `wget`.
+
+**Updating itself** (2.1.357 copy in `~/.koloft/claude-cli/2.1.357` beside a native 2.1.357,
+linux-arm64, about 45 s each). Nothing set: it installed 2.1.358 into
+`~/.local/share/claude/versions` and pointed `~/.local/bin/claude` at it.
+`DISABLE_AUTOUPDATER=1` in the `env` of a `--settings` file: neither changed, nor with a
+background session running. `claude` in the session's Bash tool was theirs.
+
+**Its program file taken away under a running session** (linux-arm64). The session goes on,
+and its Bash tool and search work; `/proc/<pid>/exe` says "(deleted)". A `/fork` after that
+runs whatever lies at the old path: with another version put there, that one; with nothing
+there, the person's own `~/.local/bin/claude`. With the file left alone it runs the copy. The
+background supervisor and its helpers show the copy's path in `/proc/*/exe`.
+
+**`claude doctor`** (2.1.358) takes 0.05–0.1 s when its proxies point at a closed port, 0.5 s
+with a network, and names updates and "Invalid settings" as in §44. In a folder nobody has
+trusted, whose project names a `PATH`, a key helper, a hook, a status line and an MCP server,
+it started none of them. With `npm` on `PATH` it runs `npm`; `PATH=/nonexistent` stops that,
+and `DISABLE_TELEMETRY=1` the file in `~/.claude/telemetry`. It writes `~/.claude.json` when
+there is none, `{` alone on the first line and no `hasCompletedOnboarding`.
+
+**Plugins.** A plugin that 2.1.357 at another path installed was listed as enabled by the
+copy of 2.1.358, with the files in `~/.claude/plugins` unchanged; removed with the copy, it was
+gone for the other too. No plugin was seen updating.
+
+**A model's name in the program's bytes** (§44): GNU `grep -F` finds one in 0.06–0.09 s and
+says no in 0.3 s; Alpine's takes 1.6 s and 7.7 s.

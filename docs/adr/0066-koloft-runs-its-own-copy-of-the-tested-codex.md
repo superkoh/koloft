@@ -12,10 +12,19 @@ exactly the tested version: nothing is downloaded then. A newer Codex of theirs 
 use while their settings hold a value the tested version stops at. The person's own install is never
 touched, and `codex` in a terminal stays theirs. The first tab starts on what is there while
 the download runs behind it; only a Codex below the minimum makes a session wait. A tab
-keeps the program it started on. A machine reached over SSH gets the version the tab on the
-Mac runs (ADR-0039). Tabs opened there before and after a new tested version share the one
-Codex folder on that machine, so one tab at a time installs its version and starts its
-server. On the Mac each version lies in a folder of its own, since two Kolofts with other
+keeps the program it started on. A machine reached over SSH gets the same version, in
+Koloft's own folder there, and the person's own install there is left alone as here. Codex has
+one folder on a machine for all versions: its tab there needs the program only while its
+server starts (ADR-0039), so one tab at a time installs its version and starts its server.
+Any other agent has a folder per version there too, as here, because its tab runs in that
+program for as long as it is open. Claude Code starts its background sessions from the path it
+was started from, so with one folder a session would go on in another version, or in the
+person's own (CC§45). The start itself decides on the machine what runs, by the rules of the
+Mac, and tells in the tab whenever that is not the wanted version. A download there goes on
+when the line drops, and no failure of it stops a session that could start without it. The
+machine checks what it can: the maker's checksum, and on a Mac also the signature. The Linux
+programs carry none, so there the checksum guards against a broken download, not against the
+maker's download host (CC§45). On the Mac each version lies in a folder of its own, since two Kolofts with other
 tested versions can share one userData (ADR-0004) and a tab may still be starting on the
 version before; a version that no process holds open and that no running Koloft has used for 1 day is
 removed. Each running Koloft marks the copy it points to every hour and at each tab start. The code is shared by all agents (`OwnCopy`): an agent gives
@@ -42,8 +51,10 @@ updates off.
   Homebrew's is newer on most days.
 - One folder that the installer updates in place: it removes a release no process runs yet,
   under a tab that is about to start it.
-- A folder per version on a machine over SSH too: more to clean up there, and taking turns
-  was enough.
+- A folder per version on a machine over SSH for Codex too: more to clean up there, and taking
+  turns was enough.
+- The Mac downloads the program and pushes it to the machine: 350 MB over the person's own line
+  for each machine, when the machine can fetch it itself.
 - Taking a changed text of `claude doctor` for "all is well": then a tab could open on a
   question that skips the person's whole settings file. When it cannot be read, a newer one of
   theirs runs.

@@ -1,0 +1,837 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { execFile, spawn, spawnSync } from 'child_process'
+import { createHash, randomUUID } from 'crypto'
+import fs from 'fs'
+import path from 'path'
+import { app } from 'electron'
+
+vi.mock('electron', async () => {
+  const nfs = await import('node:fs')
+  const nos = await import('node:os')
+  const npath = await import('node:path')
+  const base = nfs.mkdtempSync(npath.join(nos.tmpdir(), 'koloft-claude-on-a-machine-'))
+  return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
+})
+
+afterAll(() => fs.rmSync(app.getPath('userData'), { recursive: true, force: true }))
+
+import { encodeCwd } from '@shared/cwdKey'
+import type { CreateTabOptions } from '@shared/types'
+import { machineHookSettings } from '../../src/agents/claude/main/backend'
+import { accountEnv } from '../../src/agents/claude/main/claudeAccountEnv'
+import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
+import { isNewer } from '../../src/main/releaseNotes'
+import { buildMachinePackage } from '../../src/main/remote/launch'
+import { machinePackageFiles } from '../../src/main/remote/machinePackageFiles'
+import type { OwnCopyWanted } from '../../src/main/remote/ownCopy'
+import { tabPackageDir } from '../../src/main/remote/paths'
+import { sudoShimFilesForTheMachine } from '../../src/plugins/passwords/main/sudoShim'
+import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
+import {
+  claudeBackendIn,
+  MACHINE,
+  MACHINE_PACKAGE,
+  makeWorld,
+  recordingPty,
+  recordingSsh,
+  shellOnThisMacAsTheMachine,
+  type MachineSetup,
+  type World
+} from './helpers/agentTabs'
+import { THIS_TEST_RUNS } from './helpers/endsWithThisTest'
+import { writeProgram } from './helpers/ownCopy'
+import { replyFrom } from './helpers/skillTurn'
+import { ONLY_A_NEWER_CLAUDE_KNOWS_IT, standInClaude } from './helpers/standInClaude'
+import { toldByTheStartHooks } from './helpers/toldAtStart'
+
+const TOO_OLD = '2.1.99'
+const OLDER = '9.5.1'
+const LISTED = '9.5.3'
+const NEXT = '9.5.4'
+const NEWER = '9.5.9'
+const LAST_THAT_SENDS_THE_SAVED_KEY = '2.1.352'
+const RELEASES = 'https://downloads.claude.ai/claude-code-releases/'
+const INSTALLER = 'https://claude.ai/install.sh'
+const INSTALLER_BRINGS = '9.9.9'
+const A_START_WAITS_FOR_AT_MOST_S = 15
+const MORE_SECONDS_THAN_A_START_WAITS_WITH_A_GOOD_ONE_THERE = 40
+const A_DAY_MIN = 24 * 60
+
+const REAL_TOOLS =
+  'sh sed awk grep cut tr id mkdir rmdir rm mv cp ls cat chmod dirname basename shasum sha256sum env printf find head tail sort touch ps stat wc ln'.split(
+    ' '
+  )
+
+const HOMEBREW_OF_THIS_MAC = '/opt/homebrew/bin:/usr/local/bin:'
+function leaveOutTheProgramsOfThisMac(script: string): void {
+  const text = fs.readFileSync(script, 'utf8')
+  expect(text).toContain(HOMEBREW_OF_THIS_MAC)
+  fs.writeFileSync(script, text.replaceAll(HOMEBREW_OF_THIS_MAC, ''))
+}
+
+let realTools: string
+let packageOnTheMachine: string
+
+beforeAll(() => {
+  const base = app.getPath('userData')
+  realTools = path.join(base, 'real-tools')
+  fs.mkdirSync(realTools)
+  for (const tool of REAL_TOOLS) {
+    const real = spawnSync('/usr/bin/which', [tool], { encoding: 'utf8' }).stdout.trim()
+    if (real) fs.symlinkSync(real, path.join(realTools, tool))
+  }
+  packageOnTheMachine = buildMachinePackage(
+    path.join(base, 'pkg'),
+    machinePackageFiles(everyAgentWithItsOwnToolsAndMachinePackage(), sudoShimFilesForTheMachine())
+  ).dir
+  leaveOutTheProgramsOfThisMac(path.join(packageOnTheMachine, 'ensure.sh'))
+})
+
+let world: World
+let home: string
+let project: string
+let served: string
+let tabsMade: number
+
+const inHome = (...name: string[]): string => path.join(home, ...name)
+const linesOf = (name: string): string[] =>
+  fs.existsSync(inHome(name))
+    ? fs.readFileSync(inHome(name), 'utf8').trim().split('\n').filter(Boolean)
+    : []
+const write = (file: string, text: string): void => {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, text)
+}
+const onItsPath = (name: string): string => inHome('.local', 'bin', name)
+const give = (name: string, body: string): void =>
+  writeProgram(onItsPath(name), `#!/bin/sh\n${body}\n`)
+
+const personsClaude = (): string => onItsPath('claude')
+const copies = (...name: string[]): string => inHome('.koloft', 'claude-cli', ...name)
+const copyOf = (version: string): string => copies(version, 'claude')
+const thePersonHas = (version: string): void =>
+  writeProgram(personsClaude(), standInClaude(home, version))
+const koloftHas = (version: string, namesModels = ''): void =>
+  writeProgram(copyOf(version), standInClaude(home, version, namesModels))
+const downloaded = (): string[] =>
+  linesOf('fetched').flatMap((url) => (url.startsWith(RELEASES) ? url.slice(RELEASES.length) : []))
+const timesAsked = (version: string, what: string): number =>
+  linesOf('asked').filter((line) => line === `${version} ${what}`).length
+
+function theMakerServes(
+  version: string,
+  { build = 'linux-x64', program = standInClaude(home, version), zstd = false } = {}
+): void {
+  const file = zstd ? 'claude.zst' : 'claude'
+  write(path.join(served, version, build, file), program)
+  const checksum = createHash('sha256').update(program).digest('hex')
+  write(
+    path.join(served, version, zstd ? 'manifest.zst.json' : 'manifest.json'),
+    JSON.stringify(
+      {
+        version,
+        platforms: {
+          'darwin-x64': { checksum: '0'.repeat(64), size: 1 },
+          [build]: { checksum, size: program.length },
+          'win32-x64': { checksum: '1'.repeat(64), size: 1 }
+        }
+      },
+      null,
+      2
+    )
+  )
+}
+
+const theMachineIs = (system: string, processor: string): void =>
+  give('uname', `case "$1" in -s) echo ${system} ;; -m) echo ${processor} ;; esac`)
+
+const theLine = {
+  isSlow: (): void => write(inHome('line-is-slow'), ''),
+  isSlowForSeconds: (seconds: number): void => write(inHome('line-is-slow'), String(seconds)),
+  goesOn: (): void => fs.rmSync(inHome('line-is-slow'), { force: true }),
+  does: (what: string): void => write(inHome('curl-first'), what),
+  works: (): void => fs.rmSync(inHome('curl-first'), { force: true })
+}
+
+const theDownloadIsOver = (version = LISTED): Promise<void> =>
+  vi.waitFor(() => expect(fs.readFileSync(copies(`.${version}.download`), 'utf8')).toBe('done\n'), {
+    timeout: 15_000
+  })
+
+const minutesAgo = (minutes: number): Date => new Date(Date.now() - minutes * 60_000)
+const lastTouched = (file: string, minutes: number): void =>
+  fs.utimesSync(file, minutesAgo(minutes), minutesAgo(minutes))
+
+const CURL = (): string => `out= url=
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out="$2"; shift ;; https://*) url="$1" ;; esac
+  shift
+done
+echo "$url" >> "$HOME/fetched"
+if [ "$url" = ${INSTALLER} ]; then
+  printf '%s\\n' 'cp "$HOME/from-the-installer" "$HOME/.local/bin/claude"'
+  exit 0
+fi
+[ ! -f "$HOME/curl-first" ] || . "$HOME/curl-first"
+while [ -f "$HOME/line-is-slow" ] && ${THIS_TEST_RUNS}; do
+  slow=$(cat "$HOME/line-is-slow" 2>/dev/null)
+  [ -z "$slow" ] || [ "$(wc -l < "$HOME/seconds-waited" 2>/dev/null || echo 0)" -lt "$slow" ] || break
+  /bin/sleep 0.02
+done
+cp "${served}/\${url#${RELEASES}}" "$out" 2>/dev/null || exit 22`
+
+const A_SECOND_THAT_ENDS_WITH_THE_DOWNLOAD_UNLESS_THE_LINE_IS_SLOW = `echo second >> "$HOME/seconds-waited"
+looks=0
+until [ -f "$HOME/line-is-slow" ] || [ "$looks" = 1000 ] || cat "$HOME"/.koloft/claude-cli/.*.download | grep -qx done; do
+  looks=$((looks + 1))
+  /bin/sleep 0.02
+done
+exec /bin/sleep 0.02`
+
+const TMUX = `last=; for a in "$@"; do last="$a"; done
+case " $* " in
+  *" new-session "*) sh -c "$last" </dev/null > "$HOME/screen" 2>&1; printf '$1\\n' ;;
+  *" list-panes "*|*" show-environment "*|*" has-session "*) exit 1 ;;
+esac
+exit 0`
+
+const DISK_WITH_FREE_KB = (kb: number): string =>
+  `printf 'Filesystem 1024-blocks Used Available Capacity Mounted\\n/dev/x 9999999 1 ${kb} 1%% /\\n'`
+
+beforeEach(() => {
+  world = makeWorld()
+  home = path.join(world.home, 'machine')
+  project = inHome('project')
+  served = path.join(world.home, 'served')
+  tabsMade = 0
+  fs.mkdirSync(project, { recursive: true })
+  fs.mkdirSync(inHome('.koloft', 'tabs'), { recursive: true })
+  fs.symlinkSync(packageOnTheMachine, inHome('.koloft', MACHINE_PACKAGE))
+  give('curl', CURL())
+  give('sleep', A_SECOND_THAT_ENDS_WITH_THE_DOWNLOAD_UNLESS_THE_LINE_IS_SLOW)
+  give('tmux', TMUX)
+  give('df', DISK_WITH_FREE_KB(9_000_000))
+  give('bash', 'exec /bin/bash "$@"')
+  give('node', 'echo v22.12.0')
+  for (const tool of ['rsync', 'gh']) give(tool, 'exit 0')
+  write(inHome('.claude.json'), '{"hasCompletedOnboarding":true,"cachedGrowthBookFeatures":{}}\n')
+  write(inHome('from-the-installer'), standInClaude(home, INSTALLER_BRINGS))
+  fs.chmodSync(inHome('from-the-installer'), 0o755)
+  theMachineIs('Linux', 'x86_64')
+  theMakerServes(LISTED)
+})
+
+afterEach(async () => {
+  theLine.goesOn()
+  const running = fs.existsSync(copies())
+    ? fs.readdirSync(copies()).filter((name) => name.endsWith('.download'))
+    : []
+  for (const mark of running)
+    if (Date.now() - fs.statSync(copies(mark)).mtimeMs < 60_000)
+      await theDownloadIsOver(mark.slice(1, -'.download'.length))
+  await world.gone()
+})
+
+const wants = (version: string, ...takenBack: string[]): OwnCopyWanted => ({ version, takenBack })
+
+const asksClaudesOwnFiles = (cmd: string): boolean =>
+  Buffer.from(cmd.slice(cmd.lastIndexOf(' ') + 1), 'base64')
+    .toString('utf8')
+    .includes('"modelId":')
+
+interface TabThere {
+  status: number | null
+  onTheScreen: string
+  ran?: string
+  args: string[]
+  env: Record<string, string>
+  claudeTypedInItsBash: string[]
+  settings: { env?: Record<string, string>; disableDeepLinkRegistration?: string }
+  says: string[]
+}
+
+async function scriptOfATab(
+  wanted: OwnCopyWanted | undefined,
+  { sessionId, ...asked }: Partial<CreateTabOptions> & { sessionId?: string } = {},
+  machine: Partial<MachineSetup> = {}
+): Promise<string> {
+  const tabId = `pty-t${++tabsMade}`
+  const inItsShell = shellOnThisMacAsTheMachine(
+    () => home,
+    () => '/bin/sh'
+  )
+  const overSsh = recordingSsh()
+  const backend = claudeBackendIn(world, recordingPty(tabId).pty, {
+    machine: {
+      run: (cmd, opts) => (asksClaudesOwnFiles(cmd) ? inItsShell : overSsh.run)(cmd, opts),
+      ownCopy: () => wanted,
+      hookSettings: (id, dir, allowKoloft, playwrightServers) =>
+        machineHookSettings(id, dir, false, allowKoloft, playwrightServers),
+      ...machine
+    }
+  })
+  const cwd = `ssh://${MACHINE}${project}`
+  const made = sessionId
+    ? await backend.resume({ sessionId, cwd })
+    : await backend.create({ kind: 'claude', cwd, tabId, ...asked })
+  expect(made).toMatchObject({ ok: true })
+  const tabs = inHome('.koloft', 'tabs')
+  fs.cpSync(tabPackageDir(world.userData, tabId), tabs, { recursive: true })
+  const script = path.join(tabs, `${tabId}.sh`)
+  leaveOutTheProgramsOfThisMac(script)
+  return script
+}
+
+const envOfTheMachine = (): Record<string, string> => ({ HOME: home, PATH: realTools })
+
+const run = (script: string): Promise<{ status: number | null; onTheScreen: string }> =>
+  new Promise((ended) => {
+    const tab = spawn('/bin/sh', [script], { env: envOfTheMachine() })
+    let onTheScreen = ''
+    tab.stdout.on('data', (d) => (onTheScreen += String(d)))
+    tab.stderr.on('data', (d) => (onTheScreen += String(d)))
+    tab.stdin.end()
+    tab.on('close', (status) => ended({ status, onTheScreen }))
+  })
+
+async function tab(
+  wanted: OwnCopyWanted | undefined,
+  asked: Parameters<typeof scriptOfATab>[1] = {},
+  machine: Partial<MachineSetup> = {}
+): Promise<TabThere> {
+  const script = await scriptOfATab(wanted, asked, machine)
+  for (const name of ['ran', 'args-of-the-last', 'env-of-the-last', 'claude-typed-inside'])
+    fs.rmSync(inHome(name), { force: true })
+  const { status, onTheScreen } = await run(script)
+  const ran = linesOf('ran')
+  expect(ran.length, onTheScreen).toBeLessThanOrEqual(1)
+  const args = linesOf('args-of-the-last')
+  const env = Object.fromEntries(
+    linesOf('env-of-the-last').map((line) => {
+      const [name] = line.split('=', 1)
+      return [name, line.slice(name.length + 1)]
+    })
+  )
+  const settingsFile = args[args.indexOf('--settings') + 1]
+  return {
+    status,
+    onTheScreen,
+    ran: ran[0],
+    args,
+    env,
+    claudeTypedInItsBash: linesOf('claude-typed-inside'),
+    settings: settingsFile ? JSON.parse(fs.readFileSync(settingsFile, 'utf8')) : {},
+    says: settingsFile ? await toldByTheStartHooks(settingsFile, 'startup', env) : []
+  }
+}
+
+const modelNamedLast = ({ args }: TabThere): string => args[args.lastIndexOf('--model') + 1]
+
+const claudeTypedInTheWorkbenchShell = (): Promise<string> =>
+  new Promise((said) => {
+    const bins = ['util-bin', 'bin'].map((dir) => inHome('.koloft', MACHINE_PACKAGE, dir))
+    execFile(
+      '/bin/sh',
+      ['-c', 'claude --version'],
+      {
+        env: { HOME: home, KOLOFT_UTIL: '1', PATH: [...bins, onItsPath(''), realTools].join(':') }
+      },
+      (_error, stdout, stderr) => said((stdout + stderr).trim())
+    )
+  })
+
+// ADR-0067
+it('while the list names no version, a tab there runs the person’s own claude as before, though a copy is there: nothing is downloaded, and it is told nothing new', async () => {
+  thePersonHas(OLDER)
+  koloftHas(LISTED)
+  const opened = await tab(undefined)
+  expect(opened).toMatchObject({ status: 0, ran: personsClaude(), says: [] })
+  expect(opened.settings).not.toHaveProperty('disableDeepLinkRegistration')
+  expect(opened.settings.env ?? {}).not.toHaveProperty('DISABLE_AUTOUPDATER')
+  expect(opened.onTheScreen).not.toMatch(/tested with|download/i)
+  expect(linesOf('fetched')).toEqual([])
+  expect(timesAsked(LISTED, 'doctor')).toBe(0)
+})
+
+// ADR-0066
+describe('once the list names a version', () => {
+  it.each([
+    { has: `${OLDER} of their own`, theirs: OLDER, typed: `${OLDER} (Claude Code)` },
+    { has: `${NEWER} of their own`, theirs: NEWER, typed: `${NEWER} (Claude Code)` },
+    { has: 'no claude at all', theirs: undefined, typed: 'claude: not found' }
+  ])(
+    'the first tab on a machine whose person has $has puts it in Koloft’s own folder and runs it with its self-update off, and the next one downloads nothing; `claude` typed in the session’s Bash or in the Workbench shell is what it was before',
+    async ({ theirs, typed }) => {
+      if (theirs) thePersonHas(theirs)
+      const first = await tab(wants(LISTED))
+      expect(first.onTheScreen).toContain(`downloading Claude Code ${LISTED}`)
+      expect(downloaded()).toEqual([`${LISTED}/manifest.json`, `${LISTED}/linux-x64/claude`])
+      const second = await tab(wants(LISTED))
+      for (const opened of [first, second]) {
+        expect(opened).toMatchObject({ status: 0, ran: copyOf(LISTED) })
+        expect(opened.settings.env).toMatchObject({ DISABLE_AUTOUPDATER: '1' })
+        expect(opened.settings.disableDeepLinkRegistration).toBe('disable')
+        expect(opened.claudeTypedInItsBash).toEqual([typed])
+      }
+      expect(await claudeTypedInTheWorkbenchShell()).toBe(typed)
+      expect(second.onTheScreen).not.toMatch(/download/i)
+      expect(linesOf('fetched')).toHaveLength(2)
+      if (theirs) expect(fs.readFileSync(personsClaude(), 'utf8')).toBe(standInClaude(home, theirs))
+      else expect(fs.existsSync(personsClaude())).toBe(false)
+    }
+  )
+
+  it('the person’s own runs, updating itself as before, and nothing is downloaded, when it is exactly that version', async () => {
+    thePersonHas(LISTED)
+    const opened = await tab(wants(LISTED))
+    expect(opened).toMatchObject({ status: 0, ran: personsClaude(), says: [] })
+    expect(opened.settings.env ?? {}).not.toHaveProperty('DISABLE_AUTOUPDATER')
+    expect(downloaded()).toEqual([])
+  })
+
+  // CC§45
+  it.each([
+    { kind: 'an ARM machine', system: 'Linux', processor: 'aarch64', build: 'linux-arm64' },
+    { kind: 'one with musl', system: 'Linux', processor: 'x86_64', build: 'linux-x64-musl' },
+    { kind: 'one with zstd', system: 'Linux', processor: 'amd64', build: 'linux-x64', zstd: true }
+  ])(
+    'a tab on $kind gets the build made for it',
+    async ({ system, processor, build, zstd = false }) => {
+      theMachineIs(system, processor)
+      if (build.endsWith('musl')) give('ldd', 'echo "libc.musl => /lib/ld-musl.so.1"')
+      if (zstd)
+        give(
+          'zstd',
+          'for last; do :; done; prev=; for a in "$@"; do [ "$prev" = -o ] && out="$a"; prev="$a"; done; cp "$last" "$out"'
+        )
+      theMakerServes(LISTED, { build, zstd })
+      expect(await tab(wants(LISTED))).toMatchObject({ status: 0, ran: copyOf(LISTED) })
+      expect(downloaded().at(-1)).toBe(`${LISTED}/${build}/claude${zstd ? '.zst' : ''}`)
+      expect(fs.readdirSync(copies(LISTED))).toEqual(['claude'])
+    }
+  )
+
+  it('two tabs that start at the same time download it once, and both run it', async () => {
+    thePersonHas(OLDER)
+    theLine.isSlow()
+    const scripts = [await scriptOfATab(wants(LISTED)), await scriptOfATab(wants(LISTED))]
+    const opened = scripts.map(run)
+    await vi.waitFor(() => expect(linesOf('seconds-waited').length).toBeGreaterThan(1))
+    theLine.goesOn()
+    for (const { status } of await Promise.all(opened)) expect(status).toBe(0)
+    expect(linesOf('ran')).toEqual([copyOf(LISTED), copyOf(LISTED)])
+    expect(downloaded()).toHaveLength(2)
+  })
+})
+
+describe('a version that cannot be put there', () => {
+  const FAULTS = [
+    {
+      fault: 'no network there',
+      because: /download from downloads\.claude\.ai failed/,
+      given: () => theLine.does('exit 6')
+    },
+    {
+      fault: 'a line that breaks off half-way',
+      because: /download from downloads\.claude\.ai failed/,
+      given: () => theLine.does('case "$url" in */claude) echo half > "$out"; exit 18 ;; esac')
+    },
+    {
+      fault: 'a download that is not what its maker’s checksum says',
+      because: /checksum/,
+      given: () =>
+        fs.appendFileSync(path.join(served, LISTED, 'linux-x64', 'claude'), 'echo changed\n')
+    },
+    {
+      fault: 'little free disk space',
+      because: /less than 1 GB of free disk space/,
+      given: () => give('df', DISK_WITH_FREE_KB(1_000_000))
+    },
+    {
+      fault: 'a processor it is not made for',
+      because: /Anthropic makes none for its kind of computer \(Linux riscv64\)/,
+      given: () => theMachineIs('Linux', 'riscv64')
+    },
+    {
+      fault: 'a system it is not made for',
+      because: /Anthropic makes none for its kind of computer \(FreeBSD amd64\)/,
+      given: () => theMachineIs('FreeBSD', 'amd64')
+    },
+    {
+      fault: 'a program that does not start there',
+      because: /does not start here/,
+      given: () => theMakerServes(LISTED, { program: '#!/bin/sh\nexit 1\n' })
+    },
+    {
+      fault: 'a Mac there and a program its maker did not sign',
+      because: /not signed by Anthropic/,
+      given: () => {
+        theMachineIs('Darwin', 'arm64')
+        theMakerServes(LISTED, { build: 'darwin-arm64' })
+      }
+    },
+    {
+      fault: 'neither curl nor wget there',
+      because: /neither curl nor wget/,
+      given: () => fs.rmSync(onItsPath('curl'))
+    }
+  ]
+
+  it.each(FAULTS)(
+    'as with $fault, does not stop a tab: it opens on the person’s own, says why in the tab and in Claude Code’s own message, and leaves no half copy',
+    async ({ given, because }) => {
+      thePersonHas(OLDER)
+      given()
+      const opened = await tab(wants(LISTED))
+      expect(opened, opened.onTheScreen).toMatchObject({ status: 0, ran: personsClaude() })
+      expect(opened.says).toHaveLength(1)
+      for (const said of [opened.says[0], opened.onTheScreen]) {
+        expect(said).toMatch(because)
+        expect(said).toMatch(new RegExp(`runs Claude Code ${OLDER}\\b.*tested with ${LISTED}\\b`))
+      }
+      expect(opened.settings.env ?? {}).not.toHaveProperty('DISABLE_AUTOUPDATER')
+      const folders = fs
+        .readdirSync(copies())
+        .filter((name) => fs.statSync(copies(name)).isDirectory())
+      expect(folders).toEqual([])
+    }
+  )
+
+  it.each([
+    {
+      there: 'an earlier copy of Koloft’s is there',
+      given: () => koloftHas(OLDER),
+      runs: () => copyOf(OLDER)
+    },
+    {
+      there: 'the person’s own is below the minimum, which is then updated as before',
+      given: () => {
+        thePersonHas(TOO_OLD)
+        writeProgram(inHome('update-brings'), standInClaude(home, OLDER))
+      },
+      runs: personsClaude
+    },
+    {
+      there: 'there is no Claude Code at all, which is then installed as before',
+      given: () => {},
+      runs: personsClaude
+    }
+  ])('does not stop a tab either when $there', async ({ given, runs }) => {
+    given()
+    theLine.does('exit 6')
+    expect(await tab(wants(LISTED))).toMatchObject({
+      status: 0,
+      ran: runs(),
+      says: [expect.stringMatching(new RegExp(`tested with ${LISTED}.*failed`))]
+    })
+  })
+
+  it('is not tried again by a tab that starts right after, which says it too, but by one more than ten minutes later, which then runs it', async () => {
+    thePersonHas(OLDER)
+    theLine.does('exit 6')
+    await tab(wants(LISTED))
+    const tried = linesOf('fetched')
+    theLine.works()
+    const rightAfter = await tab(wants(LISTED))
+    expect(rightAfter.ran).toBe(personsClaude())
+    expect(rightAfter.says).toEqual([expect.stringMatching(/failed/)])
+    expect(linesOf('fetched')).toEqual(tried)
+    lastTouched(copies(`.${LISTED}.download`), 11)
+    expect(await tab(wants(LISTED))).toMatchObject({ ran: copyOf(LISTED), says: [] })
+  })
+})
+
+describe('on a slow line', () => {
+  it('a tab waits 15 seconds, opens on the person’s own and says the download goes on; that download is the one a later tab runs', async () => {
+    thePersonHas(OLDER)
+    theLine.isSlow()
+    const first = await tab(wants(LISTED))
+    expect(first).toMatchObject({
+      status: 0,
+      ran: personsClaude(),
+      says: [expect.stringMatching(new RegExp(`${OLDER}.*${LISTED}.*still downloading`))]
+    })
+    expect(linesOf('seconds-waited')).toHaveLength(A_START_WAITS_FOR_AT_MOST_S)
+    theLine.goesOn()
+    await theDownloadIsOver()
+    expect(await tab(wants(LISTED))).toMatchObject({ ran: copyOf(LISTED), says: [] })
+    expect(downloaded()).toHaveLength(2)
+  })
+
+  it.each([
+    { theirs: 'a version the list took back', has: NEWER, takenBack: [NEWER] },
+    { theirs: 'below the minimum', has: TOO_OLD, takenBack: [] }
+  ])(
+    'a tab waits longer for the copy when the person’s own is $theirs, and then runs the copy',
+    async ({ has, takenBack }) => {
+      thePersonHas(has)
+      theLine.isSlowForSeconds(MORE_SECONDS_THAN_A_START_WAITS_WITH_A_GOOD_ONE_THERE)
+      expect(await tab(wants(LISTED, ...takenBack))).toMatchObject({
+        status: 0,
+        ran: copyOf(LISTED),
+        says: []
+      })
+      expect(timesAsked(has, 'update')).toBe(0)
+    }
+  )
+})
+
+describe('a version the list took back', () => {
+  it('no longer runs in a new tab, though its copy is there: the version now listed does', async () => {
+    thePersonHas(NEWER)
+    koloftHas(LISTED)
+    koloftHas(OLDER)
+    expect((await tab(wants(LISTED))).ran).toBe(copyOf(LISTED))
+    expect((await tab(wants(OLDER, LISTED))).ran).toBe(copyOf(OLDER))
+    expect(downloaded()).toEqual([])
+  })
+
+  it.each([
+    { rather: 'the person’s own good one', theirs: OLDER, runs: personsClaude },
+    { rather: 'an older good copy', theirs: TOO_OLD, runs: () => copyOf(OLDER), alsoThere: OLDER }
+  ])(
+    'gives way to $rather when the version now listed cannot be had',
+    async ({ theirs, runs, alsoThere }) => {
+      thePersonHas(theirs)
+      koloftHas(LISTED)
+      if (alsoThere) koloftHas(alsoThere)
+      theLine.does('exit 6')
+      expect(await tab(wants(NEXT, LISTED))).toMatchObject({ status: 0, ran: runs() })
+    }
+  )
+
+  it('still runs, with a word that it has a known problem, when all else there is a copy below the minimum', async () => {
+    expect(isNewer(MIN_CLAUDE_VERSION, TOO_OLD)).toBe(true)
+    thePersonHas(NEWER)
+    koloftHas(TOO_OLD)
+    theLine.does('exit 6')
+    expect(await tab(wants(LISTED, NEWER))).toMatchObject({
+      status: 0,
+      ran: personsClaude(),
+      says: [expect.stringMatching(new RegExp(`${NEWER} has a known problem`))]
+    })
+  })
+})
+
+describe('the copies no longer needed', () => {
+  const left = (): string[] => fs.readdirSync(copies()).sort()
+
+  it.each([
+    { list: 'names a version', wanted: wants(LISTED) },
+    { list: 'names none', wanted: undefined }
+  ])(
+    'go once nothing used them for a day, with what a broken download left, when a tab starts while the list $list',
+    async ({ wanted }) => {
+      thePersonHas(LISTED)
+      koloftHas(OLDER)
+      koloftHas(NEXT)
+      write(copies(`.${OLDER}.new.123`, 'claude'), 'half')
+      write(copies(`.${OLDER}.why`), 'it failed')
+      for (const name of [OLDER, `.${OLDER}.new.123`, `.${OLDER}.why`])
+        lastTouched(copies(name), A_DAY_MIN + 5)
+      lastTouched(copies(NEXT), A_DAY_MIN - 5)
+      expect((await tab(wanted)).ran).toBe(personsClaude())
+      expect(left()).toEqual([NEXT])
+    }
+  )
+
+  it('stay when a tab ran them within the day, and the listed one still runs however long ago a tab last did', async () => {
+    koloftHas(OLDER)
+    koloftHas(LISTED)
+    for (const version of [OLDER, LISTED]) lastTouched(copies(version), 3 * A_DAY_MIN)
+    expect((await tab(wants(OLDER))).ran).toBe(copyOf(OLDER))
+    koloftHas(LISTED)
+    lastTouched(copies(LISTED), 3 * A_DAY_MIN)
+    expect((await tab(wants(LISTED))).ran).toBe(copyOf(LISTED))
+    expect(left()).toEqual([OLDER, LISTED])
+  })
+
+  it('stay while a tab opened days ago still runs from them, and go once it has ended', async () => {
+    thePersonHas(LISTED)
+    fs.mkdirSync(copies(OLDER), { recursive: true })
+    fs.copyFileSync(process.execPath, copyOf(OLDER), fs.constants.COPYFILE_FICLONE)
+    const openTab = spawn(copyOf(OLDER), [
+      '-e',
+      `console.log('up'); setInterval(() => { try { process.kill(${process.pid}, 0) } catch { process.exit() } }, 500)`
+    ])
+    try {
+      await new Promise((up) => openTab.stdout.once('data', up))
+      lastTouched(copies(OLDER), 3 * A_DAY_MIN)
+      await tab(wants(LISTED))
+      expect(left()).toEqual([OLDER])
+    } finally {
+      const ended = new Promise((close) => openTab.once('close', close))
+      openTab.kill('SIGKILL')
+      await ended
+    }
+    await tab(wants(LISTED))
+    expect(left()).toEqual([])
+  })
+})
+
+// CC§44
+describe('a person’s own claude there, newer than the listed version', () => {
+  const cannotReadAll = [
+    {
+      unread: 'the person’s settings',
+      given: () =>
+        write(inHome('.claude', 'settings.json'), `{"mode":"${ONLY_A_NEWER_CLAUDE_KNOWS_IT}"}`)
+    },
+    {
+      unread: 'the project’s settings',
+      given: () =>
+        write(
+          path.join(project, '.claude', 'settings.json'),
+          `{"mode":"${ONLY_A_NEWER_CLAUDE_KNOWS_IT}"}`
+        )
+    },
+    {
+      unread: 'any settings, as its check fails',
+      given: () => write(inHome('doctor-first'), 'exit 1')
+    }
+  ]
+
+  it.each(cannotReadAll)(
+    'runs when the copy cannot read $unread, and each such tab says which versions there are and why',
+    async ({ given }) => {
+      koloftHas(LISTED)
+      given()
+      thePersonHas(NEWER)
+      for (let opened = 0; opened < 2; opened++) {
+        const { ran, says, settings } = await tab(wants(LISTED))
+        expect(ran).toBe(personsClaude())
+        expect(says).toEqual([
+          expect.stringMatching(new RegExp(`your own.*${NEWER}.*${LISTED}.*settings`))
+        ])
+        expect(settings).not.toHaveProperty('disableDeepLinkRegistration')
+      }
+    }
+  )
+
+  it('differs from an older one, which gives way to the copy without a word, whatever the copy cannot read', async () => {
+    thePersonHas(OLDER)
+    koloftHas(LISTED)
+    cannotReadAll[0].given()
+    expect(await tab(wants(LISTED))).toMatchObject({ ran: copyOf(LISTED), says: [] })
+  })
+
+  const saysBoth = (listed: string): unknown[] => [
+    expect.stringMatching(new RegExp(`${listed}.*${NEWER}.*new`))
+  ]
+
+  it('is not spoken of in the butler, a scheduled run or a session another one started, but in the first tab the person opens after them', async () => {
+    thePersonHas(NEWER)
+    koloftHas(LISTED)
+    const notThePersons: Partial<CreateTabOptions>[] = [
+      { conductor: true },
+      { scheduled: true },
+      { ownerWords: 'fix it' }
+    ]
+    for (const asked of notThePersons)
+      expect(await tab(wants(LISTED), asked)).toMatchObject({ ran: copyOf(LISTED), says: [] })
+    expect((await tab(wants(LISTED))).says).toEqual(saysBoth(LISTED))
+  })
+
+  it('is spoken of once per listed version', async () => {
+    thePersonHas(NEWER)
+    koloftHas(LISTED)
+    koloftHas(NEXT)
+    expect((await tab(wants(LISTED))).says).toEqual(saysBoth(LISTED))
+    expect((await tab(wants(LISTED))).says).toEqual([])
+    expect((await tab(wants(NEXT))).says).toEqual(saysBoth(NEXT))
+  })
+})
+
+// CC§44
+it.each([
+  { person: 'left updates on', given: () => {}, updated: '1' },
+  {
+    person: 'turned updates off in Claude Code’s own config',
+    given: () =>
+      write(
+        inHome('.claude.json'),
+        '{"hasCompletedOnboarding":true,"autoUpdates": false,"cachedGrowthBookFeatures":{}}\n'
+      ),
+    updated: undefined
+  },
+  {
+    person: 'turned updates off in the project’s settings',
+    given: () =>
+      write(
+        path.join(project, '.claude', 'settings.json'),
+        JSON.stringify({ env: { DISABLE_AUTOUPDATER: '1' } })
+      ),
+    updated: undefined
+  }
+])(
+  'the plugins of a tab that runs the copy are updated as before when the person $person',
+  async ({ given, updated }) => {
+    koloftHas(LISTED)
+    given()
+    const { ran, env } = await tab(wants(LISTED))
+    expect(ran).toBe(copyOf(LISTED))
+    expect(env.FORCE_AUTOUPDATE_PLUGINS).toBe(updated)
+  }
+)
+
+// CC§44 CC§45
+it.each([
+  { knows: 'knows', names: 'claude-opus-5-5 claude-opus-7', wanted: wants(LISTED), model: 'opus' },
+  {
+    knows: 'does not know',
+    names: 'claude-opus-5-5',
+    wanted: wants(LISTED),
+    model: 'claude-opus-7'
+  },
+  {
+    knows: 'does not know, but does not run as the list names no version',
+    names: 'claude-opus-5-5',
+    wanted: undefined,
+    model: 'opus'
+  }
+])(
+  'a session last answered by a model the copy $knows is resumed on $model',
+  async ({ names, wanted, model }) => {
+    thePersonHas(OLDER)
+    koloftHas(LISTED, names)
+    const sessionId = randomUUID()
+    write(
+      inHome('.claude', 'projects', encodeCwd(project), `${sessionId}.jsonl`),
+      `${JSON.stringify(replyFrom('claude-opus-7'))}\n`
+    )
+    const resumed = await tab(wanted, { sessionId })
+    expect(resumed.ran).toBe(wanted ? copyOf(LISTED) : personsClaude())
+    expect(resumed.args).toContain(sessionId)
+    expect(modelNamedLast(resumed)).toBe(model)
+  }
+)
+
+// CC§7
+describe('a tab on a custom gateway account, on a machine where a saved Anthropic key may be', () => {
+  const onAGateway: Partial<MachineSetup> = {
+    pickAccount: async () => ({
+      env: accountEnv('custom', 'glm', 'made-up-key', { baseUrl: 'https://gateway.test/api' }),
+      banner: ''
+    })
+  }
+
+  it('runs a copy that keeps that key with no word, and leaves the person’s own that does not as it is', async () => {
+    thePersonHas(LAST_THAT_SENDS_THE_SAVED_KEY)
+    koloftHas(LISTED)
+    const opened = await tab(wants(LISTED), {}, onAGateway)
+    expect(opened).toMatchObject({ ran: copyOf(LISTED), says: [] })
+    expect(opened.env.ANTHROPIC_AUTH_TOKEN).toBe('made-up-key')
+    expect(timesAsked(LAST_THAT_SENDS_THE_SAVED_KEY, 'update')).toBe(0)
+  })
+
+  it('says so when the copy sends that key too, in one message with that the person’s own is newer, and never updates the copy', async () => {
+    thePersonHas(NEWER)
+    koloftHas(LAST_THAT_SENDS_THE_SAVED_KEY)
+    const { ran, says } = await tab(wants(LAST_THAT_SENDS_THE_SAVED_KEY), {}, onAGateway)
+    expect(ran).toBe(copyOf(LAST_THAT_SENDS_THE_SAVED_KEY))
+    expect(says).toEqual([
+      expect.stringMatching(new RegExp(`${NEWER}.*Anthropic key.*claude auth logout`))
+    ])
+    expect(timesAsked(LAST_THAT_SENDS_THE_SAVED_KEY, 'update')).toBe(0)
+  })
+})

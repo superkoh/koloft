@@ -1,4 +1,5 @@
 import type { ChildProcess } from 'child_process'
+import type { OwnCopyWanted } from '../remote/ownCopy'
 import type { BytesResult } from '../remote/ssh'
 import type { StandingInstructions } from '../standingInstructions'
 
@@ -10,6 +11,7 @@ export interface RunOnMachineOptions {
 export interface TabProgram {
   run: string
   ensureTool?: string
+  ownCopy?: OwnCopyWanted
   beforeTmux: string
   whenItEnds: string
   envThatWouldSignItInAsAnotherAccount: readonly string[]

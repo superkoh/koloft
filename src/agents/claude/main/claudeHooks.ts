@@ -32,7 +32,7 @@ import {
   STATUS_LOG_SUFFIX,
   statusLogOf
 } from '../../../main/hookFiles'
-import { WITH_THE_INTERRUPT_HOOK } from '../shared/interruptHookSettings'
+import { FOR_KOLOFTS_COPY, WITH_THE_INTERRUPT_HOOK } from '../shared/interruptHookSettings'
 import { playwrightOutputDir } from '../../../main/browserControlEnv'
 import { VERSION_AT_LEAST_AWK } from '../../../main/cliMinimums'
 import type { ClaudeForATab } from './claudeProgram'
@@ -542,17 +542,32 @@ const toolNamePartOf = (server: string): string => server.replace(/[^A-Za-z0-9_-
 export const allowEveryToolOf = (server: string): string => `mcp__${toolNamePartOf(server)}`
 
 // CC§44
+const settingsOfKoloftsCopy = (
+  settings: Record<string, unknown>
+): Record<string, unknown> & Pick<TabSettings, 'env'> => ({
+  ...settings,
+  disableDeepLinkRegistration: 'disable',
+  env: { ...(settings.env as TabSettings['env'] | undefined), DISABLE_AUTOUPDATER: '1' }
+})
+
+export const settingsFilesOnAMachine = (
+  tabId: string,
+  settings: Record<string, unknown>,
+  mayRunKoloftsCopy: boolean
+): Record<string, string> => ({
+  ...settingsFiles(tabId, settings),
+  ...(mayRunKoloftsCopy &&
+    settingsFiles(`${tabId}${FOR_KOLOFTS_COPY}`, settingsOfKoloftsCopy(settings)))
+})
+
+// CC§44
 function setForItsProgram(
   settings: TabSettings,
   { koloftsCopy, toldInTheTab, toldToThePersonOnce }: ClaudeForATab
 ): void {
   if (koloftsCopy) {
-    settings.disableDeepLinkRegistration = 'disable'
-    settings.env = {
-      ...settings.env,
-      DISABLE_AUTOUPDATER: '1',
-      ...(koloftsCopy.updatesPlugins && { FORCE_AUTOUPDATE_PLUGINS: '1' })
-    }
+    Object.assign(settings, settingsOfKoloftsCopy(settings))
+    if (koloftsCopy.updatesPlugins) settings.env.FORCE_AUTOUPDATE_PLUGINS = '1'
   }
   const tell = (command: string): void => {
     settings.hooks.SessionStart.push(asTheTabStartsOrResumes(command))

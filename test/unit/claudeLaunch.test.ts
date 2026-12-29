@@ -104,6 +104,11 @@ const startedThere = async (
   return made.id
 }
 
+const theLineThatStartsClaudeIn = (tabId: string): string => {
+  const script = path.join(tabPackageDir(world.userData, tabId), `${tabId}.sh`)
+  return /^ *set -- claude .*$/m.exec(fs.readFileSync(script, 'utf8'))![0]
+}
+
 const putNodeOnMachine = (): void => {
   const node = path.join(world.home, '.koloft', 'node', 'bin')
   fs.mkdirSync(node, { recursive: true })
@@ -654,8 +659,7 @@ describe.each([
       const opened = async (sessionId = COPY): Promise<string> => {
         expect(await backend.resume({ sessionId, cwd: workspace })).toMatchObject({ ok: true })
         if (!machine) return started.at(-1)!.typedLine!
-        const script = path.join(tabPackageDir(world.userData, TAB), `${TAB}.sh`)
-        return /^ *set -- claude .*$/m.exec(fs.readFileSync(script, 'utf8'))![0]
+        return theLineThatStartsClaudeIn(TAB)
       }
       const shows = (sessionId: string): void => void (shown = sessionId)
       const look = async (): Promise<void> => {
@@ -809,6 +813,19 @@ describe.each([
       expect(fs.readFileSync(stopsAsked, 'utf8')).toBe(`stop ${JOB}\n`)
     })
 
+    it.runIf(machine)(
+      'is ended by Stop too on a machine whose only claude is the copy Koloft put there',
+      async () => {
+        const { backend, look } = koloft()
+        await look()
+        const copy = path.join(world.home, '.koloft', 'claude-cli', '9.5.3')
+        fs.mkdirSync(copy, { recursive: true })
+        fs.renameSync(path.join(program, 'claude'), path.join(copy, 'claude'))
+        expect(await backend.stopInBackground(COPY)).toBeNull()
+        expect(fs.readFileSync(stopsAsked, 'utf8')).toBe(`stop ${JOB}\n`)
+      }
+    )
+
     it.runIf(machine).each([
       {
         when: 'Koloft has heard nothing from that machine yet, as right after it starts',
@@ -865,9 +882,7 @@ describe.each([
     }
   }
   const lineThatStarted = (started: TabStarted[], tab = TAB): string =>
-    machine
-      ? fs.readFileSync(path.join(tabPackageDir(world.userData, tab), `${tab}.sh`), 'utf8')
-      : started.at(-1)!.typedLine!
+    machine ? theLineThatStartsClaudeIn(tab) : started.at(-1)!.typedLine!
   const withClaudesSettings = async (
     settings: object,
     during: () => Promise<void>

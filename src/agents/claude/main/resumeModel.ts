@@ -53,6 +53,11 @@ async function lastModelOnMachine(
   return said.trim() === THE_SETTINGS_DECIDE ? THE_SETTINGS_DECIDE : modelNamedIn(parseRecord(said))
 }
 
+export interface ModelToResumeOn {
+  model: string | undefined
+  unlessTheCopyNamesIt?: { id: string; model: string }
+}
+
 const A_CLAUDE_MODEL_ID = /^(claude-[a-z]+(?:-\d+)+)(?:\[\w+\])?$/
 
 // CC§44
@@ -68,9 +73,7 @@ async function isNamedIn(program: string, model: string): Promise<boolean> {
 
 const namedIn = new Map<string, Promise<boolean>>()
 
-async function wouldBeSwappedWithoutAWord(program: string, model: string): Promise<boolean> {
-  const id = A_CLAUDE_MODEL_ID.exec(model)?.[1]
-  if (!id) return false
+async function wouldBeSwappedWithoutAWord(program: string, id: string): Promise<boolean> {
   const key = `${program} ${id}`
   const named = namedIn.get(key) ?? isNamedIn(program, id)
   namedIn.set(key, named)
@@ -82,13 +85,18 @@ export async function modelToResumeOn(
   sessionId: string,
   { machine, koloftsCopy }: { machine?: Pick<Machine, 'sh'>; koloftsCopy?: string },
   pickedSinceItsLastReply?: string
-): Promise<string | undefined> {
+): Promise<ModelToResumeOn> {
   const answered = machine ? lastModelOnMachine(machine, sessionId) : lastModelHere(sessionId)
   const last = await answered.catch(() => undefined)
-  if (last === THE_SETTINGS_DECIDE) return undefined
+  if (last === THE_SETTINGS_DECIDE) return { model: undefined }
   const model = newestOfItsFamily(pickedSinceItsLastReply) ? pickedSinceItsLastReply : last
   const isJustAFamily = !!model && !A_CLAUDE_MODEL_ID.test(model)
   const meant = isJustAFamily && newestOfItsFamily(last) === newestOfItsFamily(model) ? last : model
-  if (meant && koloftsCopy && (await wouldBeSwappedWithoutAWord(koloftsCopy, meant))) return meant
-  return newestOfItsFamily(model)
+  const id = meant && A_CLAUDE_MODEL_ID.exec(meant)?.[1]
+  if (id && koloftsCopy && (await wouldBeSwappedWithoutAWord(koloftsCopy, id)))
+    return { model: meant }
+  return {
+    model: newestOfItsFamily(model),
+    unlessTheCopyNamesIt: machine && id ? { id, model: meant } : undefined
+  }
 }

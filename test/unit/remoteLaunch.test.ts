@@ -554,7 +554,7 @@ describe('the Workbench shell of a remote session', () => {
     expect(kept.filter((f) => fs.existsSync(f))).toEqual(kept)
   })
 
-  it("sending a tab removes every file a remote tab that ended a week ago left on the machine, the owner's words and every other file of it in the hook folder too, and the hook files of such a tab whose script an older Koloft already removed, but keeps a hook-folder file no tab is named by, either of Claude Code's two settings files, which a background session may still be started from, every file of a tab a running process names, of a tab taken back from one still running, and of a tab whose newest file is less than a week old", async () => {
+  it("sending a tab removes every file a remote tab that ended a week ago left on the machine, the owner's words and every other file of it in the hook folder too, and the hook files of such a tab whose script an older Koloft already removed, but keeps a hook-folder file no tab is named by, any of Claude Code's settings files, for the person's own or Koloft's copy, which a background session may still be started from, every file of a tab a running process names, of a tab taken back from one still running, and of a tab whose newest file is less than a week old", async () => {
     const r = remote()
     typeLine(r, shellLine(r))
     const tabs = path.join(r.machineHome, '.koloft', 'tabs')
@@ -583,7 +583,8 @@ describe('the Workbench shell of a remote session', () => {
         '.start.4242.json',
         '.settings.json',
         '.hooks.json',
-        '.onboarding.json'
+        '.onboarding.json',
+        '.own-copy'
       ].map((suffix) => leave(tabs, `${id}${suffix}`)),
       ...[
         '.json',
@@ -605,7 +606,9 @@ describe('the Workbench shell of a remote session', () => {
       ].map((suffix) => leave(hooks, `${id}${suffix}`))
     ]
     const ended = everyFileOf(tab(1))
-    const settingsOfEnded = ['.json', '.interrupt.json'].map((s) => leave(tabs, `${tab(1)}${s}`))
+    const settingsOfEnded = ['.json', '.interrupt.json', '.copy.json', '.copy.interrupt.json'].map(
+      (s) => leave(tabs, `${tab(1)}${s}`)
+    )
     const running = everyFileOf(tab(2))
     const takenBackFromRunning = everyFileOf(tab(3))
     const takenBackBy = path.join(tabs, `${tab(3)}.started-by`)

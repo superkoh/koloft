@@ -77,3 +77,10 @@ export async function claudeTypedInTheWorkbenchShellIs(
     .poll(() => terminalText(page, shell), { timeout: 30_000 })
     .toContain(`${version} (Claude Code)`)
 }
+
+export async function tabSays(page: Page, tabId: string, ...words: string[]): Promise<void> {
+  const saidWhateverTheWidth = async (): Promise<string> =>
+    (await terminalText(page, tabId)).replace(/\s/g, '')
+  for (const word of words)
+    await expect.poll(saidWhateverTheWidth, { timeout: 30_000 }).toContain(word.replace(/\s/g, ''))
+}

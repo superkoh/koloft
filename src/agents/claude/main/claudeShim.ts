@@ -197,7 +197,7 @@ if [ "$noinj" = "0" ] && [ "$KOLOFT_ACCOUNT_PICKED" != "1" ]; then
     # CC§7
     if [ "$skip" = "0" ] && [ -z "$koloftscopy" ]; then
       updated_to_keep_a_saved_key_from_the_gateway "$real" ||
-        export ${TOLD_AT_START_ENV}=${shq(A_SAVED_KEY_GOES_OUT_TOO)}
+        export ${TOLD_AT_START_ENV}=${shq(JSON.stringify({ systemMessage: A_SAVED_KEY_GOES_OUT_TOO }))}
     fi
     export ANTHROPIC_AUTH_TOKEN="$ptok"
     export ANTHROPIC_BASE_URL="$pbase"

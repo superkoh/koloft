@@ -564,6 +564,42 @@ export function installCurlOnTarget(lab: SshLab): void {
   )
 }
 
+// CC§44 CC§45
+export function onlyThisClaudeDownloadsOnTarget(env: E2EEnv, lab: SshLab, version: string): void {
+  const fake = fs.readFileSync(path.join(FIXTURES, 'fake-claude.js'), 'utf8')
+  const program = fake
+    .replace(
+      /^#!.*$/m,
+      "#!/usr/local/bin/node\nif (process.argv[2] === 'doctor') {\n  console.log('Auto-updates: enabled')\n  process.exit(0)\n}"
+    )
+    .replace(/(?<=VERSION_ABOVE_ANY_MINIMUM = ')[^']+/, version)
+  const arm = /^(aarch64|arm64)$/.test(runOnTarget(lab, 'kuser', 'uname -m').trim())
+  const platform = arm ? 'linux-arm64' : 'linux-x64'
+  const manifest = {
+    version,
+    platforms: {
+      [platform]: {
+        binary: 'claude',
+        checksum: crypto.createHash('sha256').update(program).digest('hex'),
+        size: Buffer.byteLength(program)
+      }
+    }
+  }
+  const releases = '/home/kuser/claude-code-releases'
+  runOnTarget(lab, 'kuser', `mkdir -p ${releases}/${version}/${platform} .local/bin`)
+  const put = (text: string, at: string): void => {
+    const file = path.join(env.home, 'for-the-machine')
+    fs.writeFileSync(file, text)
+    installOnTarget(lab, file, at)
+  }
+  put(JSON.stringify(manifest, null, 2), `${releases}/${version}/manifest.json`)
+  put(program, `${releases}/${version}/${platform}/claude`)
+  put(
+    `#!/bin/sh\nexec cp "${releases}/\${4#https://downloads.claude.ai/claude-code-releases/}" "$3"\n`,
+    '/home/kuser/.local/bin/curl'
+  )
+}
+
 export const FAKE_RESPONSES_PORT = 8090
 
 export function startFakeResponsesOnTarget(
