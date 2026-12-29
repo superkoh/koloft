@@ -160,6 +160,13 @@ describe('sanitizeCron (BB-E29: what is repaired instead of dropped)', () => {
   })
 })
 
+describe('sanitizeCron (#3605: how far the times of a job were checked)', () => {
+  it('is kept, and a value that is no number reads as a job from before it was kept', () => {
+    expect(one({ timesCheckedUntil: 5 })?.timesCheckedUntil).toBe(5)
+    expect(one({ timesCheckedUntil: '5' })).toEqual(one({}))
+  })
+})
+
 describe('sanitizeCron (BB-E29: the history lines)', () => {
   it('answers an empty history when what is on disk is not a list', () => {
     expect(one({ history: { dueAt: 1 } })?.history).toEqual([])

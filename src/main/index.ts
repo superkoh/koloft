@@ -4244,7 +4244,7 @@ app.whenReady().then(() => {
     userData,
     pinnedPaths: () => workspaceMgr?.pinnedPathList() ?? [],
     isPinned: (p) => workspaceMgr?.isPinned(p) ?? false,
-    dirExists: (p) => hosts.of(p).dirExists(p),
+    dirExists: (p) => hosts.of(p).dirExistsOrThrow(p),
     gitDirExists: (root) => hosts.of(root).dirExists(`${root}/.git`),
     worktreeNameTaken: async (root, name) =>
       (await sessionBackends.worktreeNamesTakenIn(root))(name),
