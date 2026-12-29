@@ -72,6 +72,8 @@ export const TURNED_OFF_WHILE_WAITING =
   'GitHub was turned off in Settings ▸ Connectors while this waited for the owner. Nothing was done.'
 export const ACCOUNT_CHANGED_WHILE_WAITING =
   'The GitHub account of this workspace changed while this waited for the owner. Nothing was done.'
+export const REPOSITORY_CHANGED_WHILE_WAITING =
+  'The repository this folder points at changed while this waited for the owner. Nothing was done.'
 
 const SWEEP_AT_ONCE_ON_TURNING_ON_MS = 0
 
@@ -104,6 +106,11 @@ interface GhToRun {
 }
 
 type GhAccount = AccountToChoose & { host: string }
+
+interface Target {
+  shown: string
+  changesWithTheRepository: string
+}
 
 const accountShown = ({ label, host }: Pick<GhAccount, 'label' | 'host'>): string =>
   host === GITHUB_HOST ? label : `${label} (${host})`
@@ -261,26 +268,26 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     }
   }
 
-  const targetOf = async (ask: GhAsk, folder: string, host?: string): Promise<string> => {
-    if ('target' in ask) return ask.target
-    const config = await d.repos(folder).git(folder, REMOTES_GH_READS)
-    return repoGhActsOn(config ?? '', ask.repoOfTheFolder, host) ?? barePath(folder)
+  const targetOf = async (ask: GhAsk, folder: string, host?: string): Promise<Target> => {
+    if ('target' in ask) return { shown: ask.target, changesWithTheRepository: ask.target }
+    const remotes = (await d.repos(folder).git(folder, REMOTES_GH_READS)) ?? ''
+    const repo = repoGhActsOn(remotes, ask.repoOfTheFolder, host)
+    return { shown: repo ?? barePath(folder), changesWithTheRepository: repo ?? remotes }
   }
 
-  const requestFor = async (
+  const requestFor = (
     ask: GhAsk,
     account: string,
-    host: string | undefined,
-    folder: string,
+    target: Target,
     caller: AgentCaller,
     commandStartedAt: number
-  ): Promise<ExternalWriteRequest> => ({
+  ): ExternalWriteRequest => ({
     connector: { id: plugin.id, name: plugin.name },
     account: { label: account },
     preview: {
       accountLabel: account,
       actionSummary: ask.action,
-      target: await targetOf(ask, folder, host),
+      target: target.shown,
       body: ''
     },
     caller,
@@ -297,18 +304,22 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     const asked = await ghFor(args, accountRef, caller)
     if (!asked.ok) return { notRun: asked.error }
     const { account, folder } = asked.value
+    const target = await targetOf(ask, folder, account.host)
     let notRun: string | undefined
     const stop = (why: string): { ok: false; text: string } => {
       notRun = why
       return { ok: false, text: why }
     }
     const outcome = await d.confirmExternalWrite(
-      await requestFor(ask, accountShown(account), account.host, folder, caller, startedAt),
+      requestFor(ask, accountShown(account), target, caller, startedAt),
       async () => {
         if (!pluginStateOf(plugin.id).on) return stop(TURNED_OFF_WHILE_WAITING)
         const now = await ghFor(args, accountRef, caller)
         if (!now.ok) return stop(now.error)
         if (now.value.account.id !== account.id) return stop(ACCOUNT_CHANGED_WHILE_WAITING)
+        const targetNow = await targetOf(ask, now.value.folder, account.host)
+        if (targetNow.changesWithTheRepository !== target.changesWithTheRepository)
+          return stop(REPOSITORY_CHANGED_WHILE_WAITING)
         const ran = await now.value.run()
         return 'notRun' in ran ? stop(ran.notRun) : { ok: ran.ok, text: ran.out }
       }
@@ -340,7 +351,7 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     const ownSignIn = remote ? THE_MACHINES_OWN_SIGN_IN : THIS_MACS_OWN_SIGN_IN
     const shown = account ? accountShown(account) : ownSignIn
     const { decision } = await d.confirmExternalWrite(
-      await requestFor(ask, shown, account?.host, folder, caller, startedAt)
+      requestFor(ask, shown, await targetOf(ask, folder, account?.host), caller, startedAt)
     )
     return decision === 'approved'
       ? answered('')

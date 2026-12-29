@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { AgentReply } from '../../../../src/core/command'
 import { CONNECTOR_WRITE_ASK_WAIT_MS, type WriteAsk } from '../../../../src/core/connector'
 import { knowPluginStates } from '../../../../src/core/switches'
 import { formatRemoteKey } from '../../../../src/shared/remoteKey'
@@ -32,8 +33,12 @@ function clone(name: string, config: Record<string, string>): string {
   const dir = path.join(root, name)
   fs.mkdirSync(dir)
   git(dir, 'init', '-q')
-  for (const [key, value] of Object.entries(config)) git(dir, 'config', key, value)
+  configure(dir, config)
   return dir
+}
+
+function configure(dir: string, config: Record<string, string>): void {
+  for (const [key, value] of Object.entries(config)) git(dir, 'config', key, value)
 }
 
 beforeAll(() => {
@@ -55,6 +60,14 @@ function expectDialog(shown: WriteAsk | undefined, dialogNames: string, target?:
   for (const word of dialogNames.toLowerCase().split(' ')) expect(action).toContain(word)
   if (target) expect(shown?.preview.target).toBe(target)
   expect(JSON.stringify(shown)).not.toContain(THE_VALUE)
+}
+
+function expectNothingDone(k: KoloftWithGithub, reply: AgentReply, why: RegExp): void {
+  expect(k.ran).toEqual([])
+  expect(reply.exit).toBe(1)
+  expect(reply.text).toMatch(why)
+  expect(k.dialogs).toHaveLength(1)
+  expect(k.ends).toMatchObject([{ how: 'failed', error: expect.stringMatching(why) }])
 }
 
 const shownAs = (words: string[]): string => words.join(' ')
@@ -486,12 +499,67 @@ describe('koloft gh with one of the hard-to-undo commands', () => {
     'does nothing after Allow when %s while the owner was reading, and says why',
     async (_what, setup, typed, whileItWaits, why) => {
       const k = koloft({ ...setup, whileItWaits })
-      const reply = await k.call('gh', typed)
-      expect(reply.exit).toBe(1)
-      expect(reply.text).toMatch(why)
+      expectNothingDone(k, await k.call('gh', typed), why)
+    }
+  )
+
+  const DELETE_RELEASE = ['release', 'delete', 'v1', '--yes']
+  const ON_ORIGIN = { 'remote.origin.url': 'git@github.com:me/sandbox.git' }
+  const NOW_PRODUCTION = { 'remote.origin.url': 'git@github.com:me/production.git' }
+
+  function koloftWhoseFolderChanges(
+    before: Record<string, string>,
+    whileItWaits: Record<string, string>,
+    setupIn: (cwd: string) => Setup = () => ON_THIS_MAC
+  ): KoloftWithGithub {
+    const cwd = clone(`changes-${fs.readdirSync(root).length}`, before)
+    return koloft({ cwd, ...setupIn(cwd), whileItWaits: () => configure(cwd, whileItWaits) })
+  }
+
+  it.each([
+    ['a folder on this Mac', ON_ORIGIN, NOW_PRODUCTION],
+    [
+      'a folder on a machine',
+      ON_ORIGIN,
+      NOW_PRODUCTION,
+      (cwd) => ({ ...ON_THIS_MAC, workspace: formatRemoteKey(MACHINE, cwd) })
+    ],
+    ['the butler’s folder', ON_ORIGIN, NOW_PRODUCTION, () => IN_THE_BUTLERS_FOLDER],
+    [
+      'a folder the dialog could only name by its path',
+      { ...ON_ORIGIN, 'remote.upstream.url': 'https://gitlab.com/acme/parent.git' },
+      NOW_PRODUCTION
+    ]
+  ] as [string, Record<string, string>, Record<string, string>, ((cwd: string) => Setup)?][])(
+    'does nothing after Allow when %s came to point at another repository while the owner was reading, and says why',
+    async (_where, before, whileItWaits, setupIn) => {
+      const k = koloftWhoseFolderChanges(before, whileItWaits, setupIn)
+      const reply = await k.call('gh', DELETE_RELEASE)
+      expectNothingDone(k, reply, /repository[^]*Nothing was done\.?$/i)
+    }
+  )
+
+  it.each([
+    [
+      'names its repository itself, though the folder came to point at another one',
+      [...DELETE_RELEASE, '-R', 'o/r'],
+      NOW_PRODUCTION
+    ],
+    [
+      'names none, when the folder’s remotes changed but gh still acts on the same one',
+      DELETE_RELEASE,
+      {
+        'remote.origin.url': 'https://github.com/me/sandbox.git',
+        'remote.zed.url': 'https://github.com/zed/fork.git'
+      }
+    ]
+  ] as [string, string[], Record<string, string>][])(
+    'still runs after Allow a command that %s',
+    async (_what, typed, whileItWaits) => {
+      const k = koloftWhoseFolderChanges(ON_ORIGIN, whileItWaits)
+      expect((await k.call('gh', typed)).exit).toBe(0)
       expect(k.dialogs).toHaveLength(1)
-      expect(k.ran).toEqual([])
-      expect(k.ends).toMatchObject([{ how: 'failed', error: expect.stringMatching(why) }])
+      expect(k.ran.map((r) => r.args)).toEqual([typed])
     }
   )
 
