@@ -99,7 +99,8 @@ shell.
   Claude or Codex session on a timer with a first message. In a git workspace every run
   gets a fresh worktree of its own; a plain folder runs in place. A job never
   goes into a session you already have open: each run starts its own, and the first
-  message is handed to `claude` or `codex` directly. Koloft may send a run a short message
+  message is handed to `claude` or `codex` directly. If Koloft was closed or the Mac was
+  asleep at the set time, the job runs once when Koloft is back. Koloft may send a run a short message
   later, for example when it used no tool in its first turn. A finished run waits in the
   sidebar for you, unless the job says `When done ▸ Close it`; then the run cleans up
   after itself.

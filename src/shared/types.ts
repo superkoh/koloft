@@ -1536,6 +1536,7 @@ export interface CronJob {
   enabled: boolean
   createdAt: number
   waitFrom?: number
+  timesCheckedUntil?: number
   leftTheList?: true
   history: HistoryLine[]
 }
@@ -1620,14 +1621,17 @@ export interface SpawnedTab {
   launch?: CreateTabOptions
 }
 
-export type CronSaveInput = Omit<CronJob, 'history' | 'createdAt' | 'id' | 'waitFrom'> & {
+export type CronSaveInput = Omit<
+  CronJob,
+  'history' | 'createdAt' | 'id' | 'waitFrom' | 'timesCheckedUntil'
+> & {
   id?: string
 }
 export type CronSaveResult = { ok: true; job: CronJob } | { ok: false; errors: string[] }
 export type CronRunNowResult =
   | { ok: true }
   | { ok: false; reason: 'skipped' | 'failed' | 'folder-missing' | 'not-ready' | 'unknown-job' }
-  | { ok: false; reason: 'no-account' | 'turned-off' | 'model'; why: string }
+  | { ok: false; reason: 'no-account' | 'turned-off' | 'model' | 'unreachable'; why: string }
 
 export type AuxMode = 'preview' | 'browser' | null
 

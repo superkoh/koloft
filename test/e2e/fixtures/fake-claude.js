@@ -456,7 +456,7 @@ function showWhatTheOtherStartHooksSay(source) {
       } catch {}
   }
 }
-function fireHook(event, payload) {
+function fireHook(event, payload, env = process.env) {
   if (event === 'start') showWhatTheOtherStartHooksSay(payload.source)
   if (event === 'prompt') {
     jobPromptedAt = Date.now()
@@ -472,7 +472,8 @@ function fireHook(event, payload) {
     out = cp.execSync(cmd, {
       input: JSON.stringify(withItsTurn(event, body)),
       stdio: ['pipe', 'pipe', 'ignore'],
-      encoding: 'utf8'
+      encoding: 'utf8',
+      env
     })
   } catch {
     return ''
@@ -1620,6 +1621,57 @@ function compact(trigger, firstRecord, lastRecord) {
   ])
 }
 
+// CC§5
+let movedTo = null
+function backgroundProcess(id, state) {
+  const itsJobDir = path.join(home, '.claude', 'jobs', id.slice(0, 8))
+  fs.mkdirSync(itsJobDir, { recursive: true })
+  if (state) fs.writeFileSync(path.join(itsJobDir, 'state.json'), JSON.stringify(state))
+  const env = { ...process.env, CLAUDE_JOB_DIR: itsJobDir }
+  delete env.TMUX
+  delete env.TMUX_PANE
+  return { id, transcript: path.join(path.dirname(transcript), id + '.jsonl'), env }
+}
+function startsInTheBackground({ id, transcript, env }, started) {
+  const payload = { session_id: id, transcript_path: transcript, cwd, ...started }
+  fireHook('start', { ...payload, hook_event_name: 'SessionStart' }, env)
+}
+function moveToTheBackground() {
+  const spare = backgroundProcess(require('crypto').randomUUID())
+  const next = backgroundProcess(require('crypto').randomUUID(), {
+    movedFromSessionId: sessionId
+  })
+  const conversation = fs.readFileSync(transcript, 'utf8')
+  append([
+    {
+      type: 'continued-in',
+      timestamp: new Date().toISOString(),
+      sessionId,
+      continuedInSessionId: next.id
+    }
+  ])
+  const title = sessionTitle()
+  fs.writeFileSync(
+    next.transcript,
+    [
+      { type: 'ai-title', aiTitle: title, sessionId: next.id },
+      { type: 'agent-name', agentName: title, sessionId: next.id }
+    ]
+      .map((record) => JSON.stringify(record) + '\n')
+      .join('')
+  )
+  startsInTheBackground(next, { source: 'fork' })
+  startsInTheBackground(spare, { source: 'startup', agent_type: 'claude' })
+  movedTo = { ...next, conversation }
+}
+function goOnInTheBackground() {
+  fs.appendFileSync(movedTo.transcript, movedTo.conversation)
+  sessionId = movedTo.id
+  transcript = movedTo.transcript
+  process.env = movedTo.env
+  movedTo = null
+}
+
 function handleLine(line, peerMessage) {
   const text = line.replace(ESC, '').trim()
   if (worktreeChoicePending) {
@@ -1630,6 +1682,7 @@ function handleLine(line, peerMessage) {
   beginTurn()
   if (text.startsWith(DISCORD_LINE)) return handleLine(`/answer ${text}`)
   if (text === '/exit' || text === 'exit' || text === '/quit') return exitSession()
+  if (movedTo && text) goOnInTheBackground()
   // CC§1 CC§2
   if (text === '/clear') {
     fireHook('end', { session_id: sessionId, transcript_path: transcript, cwd, reason: 'clear' })
@@ -1743,30 +1796,8 @@ function handleLine(line, peerMessage) {
   }
   // CC§5
   if (text === '/move-to-background') {
-    const phantom = require('crypto').randomUUID()
-    fireHook('start', {
-      session_id: phantom,
-      transcript_path: path.join(projDir, phantom + '.jsonl'),
-      cwd,
-      hook_event_name: 'SessionStart',
-      source: 'startup'
-    })
-    const next = require('crypto').randomUUID()
-    const nextTranscript = path.join(projDir, next + '.jsonl')
-    fs.copyFileSync(transcript, nextTranscript)
-    append([
-      {
-        type: 'continued-in',
-        timestamp: new Date().toISOString(),
-        sessionId,
-        continuedInSessionId: next
-      }
-    ])
-    sessionId = next
-    transcript = nextTranscript
-    fireHook('prompt', { session_id: sessionId, hook_event_name: 'UserPromptSubmit' })
-    fireHook('stop', { session_id: sessionId, hook_event_name: 'Stop' })
-    process.stdout.write(`\r\n[fake-claude] moved -> session ${sessionId}\r\n> `)
+    moveToTheBackground()
+    process.stdout.write(`\r\n[fake-claude] moved -> session ${movedTo.id}\r\n> `)
     return
   }
   // CC§2 CC§4
