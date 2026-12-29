@@ -20,13 +20,13 @@ export const OWN_COPY_SUFFIX = '.own-copy'
 
 const A_START_WAITS_FOR_A_DOWNLOAD_AT_MOST_S = 15
 const A_START_WAITS_WHEN_ONLY_A_BAD_VERSION_IS_THERE_S = 5 * 60
-const DOWNLOAD_GIVES_UP_AFTER_MIN = 60
+export const DOWNLOAD_GIVES_UP_AFTER_MIN = 60
 const DOWNLOAD_AGAIN_AFTER_MIN = 10
 const A_COPY_NOBODY_USED_IS_KEPT_FOR_MIN = 24 * 60
 const FREE_DISK_A_DOWNLOAD_NEEDS_KB = 1024 * 1024
 
-export const ownCopyOfAnyVersionOnPath = (command: string): string =>
-  `for copy in "${REMOTE_HOME}/${ownCopyFolderName(command)}"/[0-9]*; do PATH="$PATH:$copy"; done`
+export const newestOwnCopyFirstOnPath = (command: string): string =>
+  `for copy in "${REMOTE_HOME}/${ownCopyFolderName(command)}"/[0-9]*; do PATH="$copy:$PATH"; done`
 
 // ADR-0066 ADR-0067
 export const OWN_COPY_FNS = `${STILL_IN_BACKGROUND_FN}
@@ -52,6 +52,7 @@ find_the_best_copy() {
   done
 }
 why_not() { printf '%s' "$1" > "$copies/.$want.why"; return 1; }
+another_try_ends_the_same() { : > "$copies/.$want.hopeless"; why_not "$1"; }
 download_the_copy() {
   new="$copies/.$want.new.$$"
   free=$(df -Pk "$copies" 2>/dev/null | awk 'NR == 2 { print $4 }')
@@ -62,7 +63,7 @@ download_the_copy() {
     why_not "it has neither curl nor wget"
   else
     mkdir "$new" && "fetch_\${command}_into" "$new" "$want" &&
-      { [ "$(version_it_says "$new/$command")" = "$want" ] || why_not "the program does not start here"; } &&
+      { [ "$(version_it_says "$new/$command")" = "$want" ] || another_try_ends_the_same "the program does not start here"; } &&
       rm -rf "$copies/$want" && mv "$new" "$copies/$want"
   fi
   rm -rf "$new"
@@ -70,7 +71,8 @@ download_the_copy() {
 get_the_wanted_copy() {
   download="$copies/.$want.download"
   if ! still_in_background "$download" ${DOWNLOAD_GIVES_UP_AFTER_MIN}; then
-    find "$download" -mmin +${DOWNLOAD_AGAIN_AFTER_MIN} -exec rm -f {} + 2>/dev/null
+    [ -e "$copies/.$want.hopeless" ] ||
+      find "$download" -mmin +${DOWNLOAD_AGAIN_AFTER_MIN} -exec rm -f {} + 2>/dev/null
     start_in_background_once "$download" download_the_copy
   fi
   still_in_background "$download" ${DOWNLOAD_GIVES_UP_AFTER_MIN} || return 0
@@ -104,6 +106,7 @@ run_koloft_copy_of() {
   command=$1 product=$2 least=$3 copies="${REMOTE_HOME}/${ownCopyFolderName('$1')}" runs_koloft_copy=
   if [ -n "$want" ]; then
     mkdir -p "$copies"
+    PATH="$PATH\${login_path:+:$login_path}"
     theirs=$(version_it_says "$command")
     theirs_fits=$(fitness_of "$theirs")
     theirs_hides_its_version=

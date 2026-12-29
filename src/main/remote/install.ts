@@ -8,7 +8,7 @@ import {
   remoteShellPidFile
 } from './paths'
 import { TAB_PASS_ENV } from '../tabPass'
-import { OWN_COPY_FNS } from './ownCopy'
+import { DOWNLOAD_GIVES_UP_AFTER_MIN, OWN_COPY_FNS } from './ownCopy'
 import { ECHO_THE_MARK } from './ssh'
 import {
   STAT_OF_NAME_TIME_AND_SIZE_SET_BEFORE_THE_SHELL_TABS,
@@ -22,8 +22,9 @@ export const NODE_VERSION = '22.12.0'
 
 export const REMOTE_GIT_DIR = '.koloft/git-accounts'
 
-export const FETCH_FN =
-  'fetch() { if command -v curl >/dev/null 2>&1; then curl -fsSL -o "$2" "$1"; else wget -qO "$2" "$1"; fi; }'
+const A_SILENT_LINE_IS_GIVEN_UP_AFTER_S = 60
+
+export const FETCH_FN = `fetch() { if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout ${A_SILENT_LINE_IS_GIVEN_UP_AFTER_S} --speed-limit 1 --speed-time ${A_SILENT_LINE_IS_GIVEN_UP_AFTER_S} -m ${DOWNLOAD_GIVES_UP_AFTER_MIN * 60} -o "$2" "$1"; else wget -t 2 -T ${A_SILENT_LINE_IS_GIVEN_UP_AFTER_S} -qO "$2" "$1"; fi; }`
 
 // PLATFORM§54 ADR-0036
 const GIT_ACCOUNTS_INCLUDE_LINE =
@@ -257,7 +258,7 @@ ${REMOTE_ENV_LINES}
 ${INSTALL_PKG}
 ${OWN_COPY_FNS}
 
-program="$1" want="$2" taken_back="$3" tab_files="$4"
+program="$1" want="$2" taken_back="$3" tab_files="$4" login_path="$5"
 needed=
 for tool in bash tmux rsync; do have "$tool" || needed="\${needed:+$needed }$tool"; done
 have "\${program:-${takenWithNoWord[0]?.command ?? ''}}" || have curl || have wget || needed="\${needed:+$needed }curl"

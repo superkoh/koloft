@@ -1,6 +1,6 @@
 import { execFile } from 'child_process'
 import type { Machine } from '../../../main/host/machine'
-import { ownCopyOfAnyVersionOnPath } from '../../../main/remote/ownCopy'
+import { newestOwnCopyFirstOnPath } from '../../../main/remote/ownCopy'
 import { agent } from '../agent'
 
 const STOPS_WITHIN_MS = 15_000
@@ -20,7 +20,7 @@ export const stopJobHere = (
 export async function stopJobOnMachine(machine: Machine, jobId: string): Promise<boolean> {
   const stopped = await machine
     .sh(
-      `[ -n "$1" ] && PATH="$PATH:$1"; ${ownCopyOfAnyVersionOnPath(agent.command)}; claude stop "$2"`,
+      `[ -n "$1" ] && PATH="$PATH:$1"; ${newestOwnCopyFirstOnPath(agent.command)}; claude stop "$2"`,
       [await machine.loginPath(), jobId],
       { timeoutMs: STOPS_WITHIN_MS }
     )

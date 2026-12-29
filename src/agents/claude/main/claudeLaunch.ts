@@ -553,7 +553,8 @@ export async function launchClaudeOnMachine(
               isAJobThatMayEditFiles(spec)
             ),
             ownCopy: startsTmux ? d.ownCopy() : undefined,
-            tellThatTheirsIsNewer: !spec.conductor && !spec.scheduled && !spec.ownerWords,
+            tellThatTheirsIsNewer:
+              !attachesTo && !spec.conductor && !spec.scheduled && !spec.ownerWords,
             unlessTheCopyNamesIt: account?.env.ANTHROPIC_MODEL
               ? undefined
               : spec.unlessTheCopyNamesIt,

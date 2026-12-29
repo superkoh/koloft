@@ -10424,7 +10424,9 @@ with a network, and names updates and "Invalid settings" as in §44. In a folder
 trusted, whose project names a `PATH`, a key helper, a hook, a status line and an MCP server,
 it started none of them. With `npm` on `PATH` it runs `npm`; `PATH=/nonexistent` stops that,
 and `DISABLE_TELEMETRY=1` the file in `~/.claude/telemetry`. It writes `~/.claude.json` when
-there is none, `{` alone on the first line and no `hasCompletedOnboarding`.
+there is none, `{` alone on the first line and no `hasCompletedOnboarding`. With a named
+pipe as `settings.json` it hangs; on macOS, which has no `timeout`, `perl -e 'alarm shift; exec
+@ARGV' 3` ended it after 3 s.
 
 **Plugins.** A plugin that 2.1.357 at another path installed was listed as enabled by the
 copy of 2.1.358, with the files in `~/.claude/plugins` unchanged; removed with the copy, it was

@@ -39,7 +39,7 @@ const FETCH_CLAUDE = `  case "$(uname -s) $(uname -m)" in
   chmod 755 "$1/claude"
   case $build in darwin-*)
     /usr/bin/codesign --verify --strict ${shq(`-R=${signedByTeam(ANTHROPIC_SIGNS_AS_TEAM)}`)} "$1/claude" 2>/dev/null ||
-      { why_not "the download is not signed by ${agent.maker}"; return 1; } ;;
+      { another_try_ends_the_same "the download is not signed by ${agent.maker}"; return 1; } ;;
   esac`
 
 export const claudeCopyOnAMachine = (
@@ -89,8 +89,11 @@ export function takeTheChosenCopy(
   return `{ read -r ${COPY}; read -r koloft_theirs; read -r ${TOLD}; } < ${chosen}; rm -f ${chosen}
 if [ -n "$${COPY}" ]; then
   koloft_folder=\${${COPY}%/*}; koloft_ours=\${koloft_folder##*/}
-  koloft_limit=$(command -v timeout) && koloft_limit="$koloft_limit ${DOCTOR_ANSWERS_WITHIN_S}"
-  koloft_doctor=$(env PATH=/nonexistent DISABLE_TELEMETRY=1 HTTPS_PROXY=${NO_NETWORK} https_proxy=${NO_NETWORK} $koloft_limit "$${COPY}" doctor </dev/null 2>/dev/null)
+  koloft_limited() {
+    if command -v timeout >/dev/null 2>&1; then timeout ${DOCTOR_ANSWERS_WITHIN_S} "$@"
+    else perl -e 'alarm shift; exec @ARGV' ${DOCTOR_ANSWERS_WITHIN_S} "$@"; fi
+  }
+  koloft_doctor=$(koloft_limited env PATH=/nonexistent DISABLE_TELEMETRY=1 HTTPS_PROXY=${NO_NETWORK} https_proxy=${NO_NETWORK} "$${COPY}" doctor </dev/null 2>/dev/null)
   ${UPDATES}=$(printf '%s\\n' "$koloft_doctor" | sed -n 's/^Auto-updates: \\([a-z]*\\).*/\\1/p')
   if [ -n "$koloft_theirs" ]; then
     if [ -z "$${UPDATES}" ] || printf '%s\\n' "$koloft_doctor" | grep -qx 'Invalid settings'; then
