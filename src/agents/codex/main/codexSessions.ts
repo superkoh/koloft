@@ -916,7 +916,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       if (itsServerRanBefore) void this.learnTurnsStillRunningUnseen(bound)
       if (event.change === 'switch') {
         void this.takeUpItsHelpers(bound)
-        void this.learnWhatStillWaits(bound, event.thread.id)
+        if (event.thread.status?.type === 'active' || bound.startsWhatWaited)
+          void this.learnWhatStillWaits(bound, event.thread.id)
       }
       // CODEX§34
       if (bound.info?.nativeSessionId === event.thread.id) {
@@ -3238,6 +3239,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   // CODEX§17
   private async learnWhatStillWaits(run: CodexRun, threadId: string): Promise<void> {
+    run.observer.queueIsBeingRead = true
     try {
       for await (const queued of everyPage(run.transport, 'thread/queue/list', { threadId })) {
         const { clientUserMessageId, input } = record(queued)
@@ -3247,6 +3249,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       }
     } catch {
       return
+    } finally {
+      run.observer.queueIsBeingRead = false
+      this.deps.pty.wakeReady(run.tabId)
     }
   }
 

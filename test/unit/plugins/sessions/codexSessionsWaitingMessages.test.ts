@@ -33,6 +33,8 @@ const MACHINE = 'box'
 const ESC = '\x1b'
 const OWNERS_LINE = 'build it'
 const LONGER_THAN_KOLOFT_WAITS_FOR_A_TURN_TO_END_MS = THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS * 2
+// CODEX§17
+const A_TURN_ENDS_AFTER_AN_ESC_MS = 60
 const KEEPS_THEM = {
   terminalsKeptHere: false,
   serversKeptOnMachines: false,
@@ -49,6 +51,7 @@ interface Waiting {
 class Codex {
   private queue: Waiting[] = []
   private turn: { id: string; asks: boolean } | undefined
+  private theEscTakesEffect: Promise<void> = Promise.resolve()
   readonly began: string[] = []
   listCanBeRead: () => Promise<void> = async () => {}
 
@@ -81,20 +84,59 @@ class Codex {
     if (asks) this.asksForAnApproval()
   }
 
-  private ends(status: string): void {
-    const { id, asks } = this.turn!
-    this.turn = undefined
+  private theAskIsOver({ id, asks }: { id: string; asks: boolean }): void {
     if (asks) this.say('serverRequest/resolved', { requestId: `approval of ${id}` })
+  }
+
+  private ends(status: string): void {
+    const { id } = this.turn!
+    this.turn = undefined
     this.say('turn/completed', { turn: { id, status } })
   }
 
   waits = (): string[] => this.queue.map(({ input }) => input[0].text)
   theOwnersLineAsksForAnApproval = (): void => this.begins(OWNERS_LINE, 'typed', true)
-  itsTurnEnds = (): void => this.ends('completed')
-  escIsPressed = (): void => this.ends('interrupted')
+  itsTurnEnds = (): void => {
+    this.theAskIsOver(this.turn!)
+    this.ends('completed')
+  }
+  escIsPressed = (): void => {
+    this.theAskIsOver(this.turn!)
+    this.theEscTakesEffect = new Promise((ended) =>
+      setTimeout(() => {
+        this.ends('interrupted')
+        ended()
+      }, A_TURN_ENDS_AFTER_AN_ESC_MS)
+    )
+  }
   theFirstWaitingBegins = (): void => {
     const first = this.queue.shift()!
     this.begins(first.input[0].text, first.clientUserMessageId)
+  }
+
+  // CODEX§17
+  isCutOffAndHoldsItsQueue(): void {
+    this.turn = undefined
+  }
+
+  whatWaitsIsOnlySaidLater(): { now(): Promise<void>; never(): Promise<void> } {
+    let said!: () => void
+    let failed!: (error: Error) => void
+    const answered = new Promise<void>((resolve, reject) => {
+      said = resolve
+      failed = reject
+    })
+    this.listCanBeRead = () => answered
+    return {
+      now: () => {
+        said()
+        return everyAnswerIsIn()
+      },
+      never: () => {
+        failed(new Error('Codex RPC timed out: thread/queue/list'))
+        return everyAnswerIsIn()
+      }
+    }
   }
 
   everyWaitingOneRuns(): void {
@@ -142,6 +184,7 @@ class Codex {
       return { data, nextCursor: null }
     }
     if (method === 'thread/queue/start') {
+      await this.theEscTakesEffect
       if (this.turn) throw new CodexRefused('thread already has an active or pending turn')
       if (!this.queue.length) throw new CodexRefused('queue is empty')
       this.theFirstWaitingBegins()
@@ -205,6 +248,13 @@ const answers = (reply: string): Promise<string | undefined> =>
   })
 
 const aSlashCommandGoesIn = (): boolean => asks.takesCommand(tabId)
+function aSlashCommandIsHeldUntilItCanGoIn(): () => boolean {
+  let wentIn = aSlashCommandGoesIn()
+  vi.mocked(deps.pty.wakeReady).mockImplementation((tab) => {
+    if (tab === tabId) wentIn ||= aSlashCommandGoesIn()
+  })
+  return () => wentIn
+}
 const everyAnswerIsIn = (): Promise<void> => new Promise((done) => setImmediate(done))
 
 interface WayBack {
@@ -354,9 +404,7 @@ describe('messages that wait in the queue of a Codex tab Koloft comes back to', 
 
   it('the tab is back before Codex has answered which messages wait, and one that begins to run meanwhile is not taken as still waiting, while the one behind it is', async () => {
     await anApprovalIsOpenWhile(['check the links', 'write it up'], A_RESTART_ON_THIS_MAC)
-    let answerNow!: () => void
-    const answered = new Promise<void>((resolve) => (answerNow = resolve))
-    codex.listCanBeRead = () => answered
+    const whatWaitsIsSaid = codex.whatWaitsIsOnlySaidLater()
     await A_RESTART_ON_THIS_MAC.comesBack()
     expect(sessions.list()).toMatchObject([
       { tabId, sessionId: codexSessionKey(A), status: 'approval' }
@@ -364,8 +412,7 @@ describe('messages that wait in the queue of a Codex tab Koloft comes back to', 
 
     codex.itsTurnEnds()
     codex.theFirstWaitingBegins()
-    answerNow()
-    await everyAnswerIsIn()
+    await whatWaitsIsSaid.now()
     codex.itsTurnEnds()
     expect(aSlashCommandGoesIn()).toBe(false)
     codex.theFirstWaitingBegins()
@@ -398,6 +445,97 @@ describe('messages that wait in the queue of a Codex tab Koloft comes back to', 
     expect(codex.waits()).toEqual(['sent after it'])
     expect(aSlashCommandGoesIn()).toBe(false)
   })
+
+  it.each(EVERY_WAY_BACK)(
+    '$way: a slash command goes in at once to a conversation left idle by a cut, not waiting for a message Codex holds there and nothing starts',
+    async (wayBack) => {
+      await anApprovalIsOpenWhile(['check the links'], wayBack)
+      codex.isCutOffAndHoldsItsQueue()
+      await wayBack.comesBack()
+      await everyAnswerIsIn()
+      expect(codex.waits()).toEqual(['check the links'])
+      expect(aSlashCommandGoesIn()).toBe(true)
+    }
+  )
+
+  it('a stopped conversation Koloft opens again, whose waiting messages Koloft starts: a slash command waits until the last of them has run', async () => {
+    await anApprovalIsOpenWhile(['check the links', 'write it up'], A_RESTART_ON_THIS_MAC)
+    codex.isCutOffAndHoldsItsQueue()
+    const next = await theNextKoloft()
+    await next.availability()
+    const resumeSessionId = codexSessionKey(A)
+    tabId = (await next.launch({ kind: 'codex', cwd: repo, resumeSessionId })).id
+    codex.shows(A)
+    await everyAnswerIsIn()
+    expect(codex.began).toEqual([OWNERS_LINE, 'check the links'])
+
+    codex.itsTurnEnds()
+    expect(aSlashCommandGoesIn()).toBe(false)
+    codex.theFirstWaitingBegins()
+    codex.itsTurnEnds()
+    expect(aSlashCommandGoesIn()).toBe(true)
+  })
+})
+
+// CODEX§17
+describe('a Codex tab Koloft came back to, before Codex has said which messages wait', () => {
+  it.each([
+    ['run once, behind a message that turns out to wait', ['check the links'], 'check the links'],
+    ['run at once and once, when nothing turns out to wait', [], 'no, use pnpm']
+  ])(
+    'words the owner gives with a no %s, and the owner is not told they were not sent',
+    async (_, messages, runsNow) => {
+      const wayBack = A_RESTART_WITH_THE_TAB_ON_ANOTHER_MACHINE
+      await anApprovalIsOpenWhile(messages, wayBack)
+      const whatWaitsIsSaid = codex.whatWaitsIsOnlySaidLater()
+      await wayBack.comesBack()
+      await everyAnswerIsIn()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+
+      const told = answers('no, use pnpm')
+      await whatWaitsIsSaid.now()
+      await vi.advanceTimersByTimeAsync(LONGER_THAN_KOLOFT_WAITS_FOR_A_TURN_TO_END_MS)
+      expect(await told).toBeUndefined()
+      expect(codex.began).toEqual([OWNERS_LINE, runsNow])
+      codex.everyWaitingOneRuns()
+      expect(codex.began).toEqual([OWNERS_LINE, ...messages, 'no, use pnpm'])
+    }
+  )
+
+  it('a slash command does not go in ahead of a message that waits', async () => {
+    const wayBack = A_RESTART_WITH_THE_TAB_ON_ANOTHER_MACHINE
+    await anApprovalIsOpenWhile(['check the links'], wayBack)
+    const whatWaitsIsSaid = codex.whatWaitsIsOnlySaidLater()
+    await wayBack.comesBack()
+    codex.itsTurnEnds()
+    expect(aSlashCommandGoesIn()).toBe(false)
+    await whatWaitsIsSaid.now()
+    expect(aSlashCommandGoesIn()).toBe(false)
+    codex.theFirstWaitingBegins()
+    codex.itsTurnEnds()
+    expect(aSlashCommandGoesIn()).toBe(true)
+  })
+
+  it.each([
+    ['says nothing waits', [], 'now'],
+    ['fails to say what waits', ['check the links'], 'never']
+  ] as const)(
+    'a slash command held meanwhile goes in the moment Codex %s, with nothing else happening in the tab and no error shown',
+    async (_, messages, answered) => {
+      const wayBack = A_RESTART_WITH_THE_TAB_ON_ANOTHER_MACHINE
+      await anApprovalIsOpenWhile([...messages], wayBack)
+      const whatWaitsIsSaid = codex.whatWaitsIsOnlySaidLater()
+      await wayBack.comesBack()
+      codex.itsTurnEnds()
+      const wentIn = aSlashCommandIsHeldUntilItCanGoIn()
+      await everyAnswerIsIn()
+      expect(wentIn()).toBe(false)
+
+      await whatWaitsIsSaid[answered]()
+      expect(wentIn()).toBe(true)
+      expect(deps.error).not.toHaveBeenCalled()
+    }
+  )
 })
 
 // CODEX§34
