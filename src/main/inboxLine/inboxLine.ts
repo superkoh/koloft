@@ -425,7 +425,7 @@ export class InboxLine {
       at: seen.at,
       othersAt: seen.othersAt,
       seenAt: lookStartedAt,
-      ...(isFirstLook && { staysQuietWhenFirstRanked: true })
+      ...((isFirstLook || seen.old) && { staysQuietWhenFirstRanked: true })
     }
     thing.accounts = [...new Set([...thing.accounts, account.id])]
     thing.at = Math.max(thing.at, seen.at)

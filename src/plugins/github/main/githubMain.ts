@@ -20,7 +20,6 @@ import {
   type ExternalWriteRequest
 } from '@core/connector'
 import { GH_SIGNED_OUT, type GhResult } from '@core/gh'
-import type { LineSource } from '@core/inboxLine'
 import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
 import { pluginStateOf } from '@core/switches'
 import { gitPlatformName, isGhPlatform } from '@shared/gitAccountOps'
@@ -38,8 +37,8 @@ import {
 } from './ghAsks'
 import { whatIsNamed } from './ghNamed'
 import { GITHUB_HOST } from '../shared/accountLabel'
-import type { GithubFeedContext } from './inbox/feed'
-import { githubInboxSource, type GithubInboxDeps } from './inbox/source'
+import { CHANNELS } from '../shared/ipc'
+import { githubInbox, type GithubInbox, type GithubInboxDeps } from './inbox/source'
 import { registerGithubCommand, type GhNotRun, type GhRan } from './ghVerb'
 import { githubLookups, type GithubLookup, type RepoSource } from './lookup'
 
@@ -81,6 +80,7 @@ const SWEEP_AT_ONCE_ON_TURNING_ON_MS = 0
 
 export interface GithubMainDeps {
   commands: Commands
+  push(channel: string, ...args: unknown[]): boolean
   repos(wsPath: string): RepoSource
   pinnedWorkspaces(): Promise<{ path: string; missing: boolean }[]>
   restampRows(): void
@@ -118,7 +118,9 @@ const accountShown = ({ label, host }: Pick<GhAccount, 'label' | 'host'>): strin
   host === GITHUB_HOST ? label : `${label} (${host})`
 
 export interface GithubMain {
-  inboxSource: LineSource<GithubFeedContext>
+  inboxSource: GithubInbox['source']
+  inboxRepositories: GithubInbox['repositories']
+  workspacesRescanned(): void
   lookup(root: string): GithubLookup
   rowData(wsPath: string): Readonly<Record<string, unknown>> | undefined
   sweepNow(): void
@@ -363,6 +365,13 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
   }
   d.commands.register({ [GH_ASK_VERB]: askForPlainGh })
 
+  const inbox = githubInbox({
+    ...d.inbox,
+    pinnedPaths: d.pinnedPaths,
+    repositoriesChanged: (repositories) => d.push(CHANNELS.inboxRepositories, repositories),
+    accounts: d.accounts
+  })
+
   let running: boolean | undefined
   const followSwitch = (): void => {
     const on = pluginStateOf(plugin.id).on
@@ -374,11 +383,9 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
   }
 
   return {
-    inboxSource: githubInboxSource({
-      ...d.inbox,
-      pinnedPaths: d.pinnedPaths,
-      accounts: d.accounts
-    }),
+    inboxSource: inbox.source,
+    inboxRepositories: inbox.repositories,
+    workspacesRescanned: () => void inbox.workspacesRescanned(),
     lookup,
     rowData: (wsPath) => githubCountsData(counts.get(wsPath)),
     sweepNow: () => void counts.sweep(),

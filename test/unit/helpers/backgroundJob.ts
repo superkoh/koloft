@@ -12,13 +12,38 @@ export function envOfABackgroundJob(state: object): Record<string, string> {
 export const envOfAForkCopy = (): Record<string, string> =>
   envOfABackgroundJob({ state: 'running', forkParentSessionId: 'sess-window' })
 
-export const NOT_A_COPY = [
+export const envOfATaskFromTheList = (): Record<string, string> =>
+  envOfABackgroundJob({
+    state: 'working',
+    template: 'claude',
+    interactiveLineage: true,
+    originCwd: '/repo',
+    createdAt: new Date().toISOString(),
+    intent: 'run the tests',
+    respawnFlags: ['--settings', '/hooks/tab-window.json']
+  })
+
+export const envOfAMovedConversation = (): Record<string, string> =>
+  envOfABackgroundJob({
+    state: 'running',
+    template: 'bg',
+    interactiveLineage: true,
+    movedFromSessionId: 'sess-window',
+    respawnFlags: ['--settings', '/hooks/tab-window.json']
+  })
+
+export const COPY_OR_TASK = [
+  { who: 'a /fork copy', itsEnv: envOfAForkCopy },
+  { who: 'a task typed in the list ← opens', itsEnv: envOfATaskFromTheList }
+]
+
+export const NEITHER_COPY_NOR_TASK = [
   { who: 'an ordinary session', itsEnv: (): Record<string, string> => ({}) },
   {
-    who: 'a background session that is no /fork copy',
-    itsEnv: () => envOfABackgroundJob({ state: 'running' })
+    who: 'a conversation moved to the background with ← or /background',
+    itsEnv: envOfAMovedConversation
   }
 ]
 
-export const REFUSED_AS_A_COPY =
-  /^koloft: this session is a copy that runs in the background\b.*\bNothing was done\b.*\n$/
+export const REFUSED_IN_THE_BACKGROUND =
+  /^koloft: this session runs in the background\b.*\bNothing was done\b.*\n$/

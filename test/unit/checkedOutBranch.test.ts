@@ -453,9 +453,53 @@ describe('which repository a folder holds', () => {
     expect(await repoOfFolder(dir, THIS_MAC)).toBe(repo)
   })
 
-  it('without a remote, or gone, it holds none; when its machine does not answer that is not known', async () => {
-    for (const dir of [repoOn('main'), path.join(tmp, 'gone')])
+  it('one that is no repository or has no remote holds none', async () => {
+    const plain = path.join(tmp, 'plain')
+    fs.mkdirSync(plain)
+    for (const dir of [plain, repoOn('main')])
       expect(await repoOfFolder(dir, THIS_MAC), dir).toBeNull()
+  })
+
+  const onlyOnPath = (program: string, text: string): void => {
+    const bin = path.join(tmp, 'only-these')
+    fs.mkdirSync(bin)
+    fs.symlinkSync('/bin/sh', path.join(bin, 'sh'))
+    fs.writeFileSync(path.join(bin, program), text, { mode: 0o755 })
+    vi.stubEnv('PATH', bin)
+  }
+
+  it.each<[string, (dir: string) => string | void]>([
+    ['it is gone, as on an unplugged disk', (dir) => fs.rmSync(dir, { recursive: true })],
+    [
+      'it is a worktree whose main repository is gone',
+      (dir) => {
+        const tree = path.join(tmp, 'tree')
+        git(dir, 'worktree', 'add', '-q', '-b', 'fix/login', tree)
+        fs.rmSync(dir, { recursive: true })
+        return tree
+      }
+    ],
+    [
+      'git refuses it, as somebody else owns it',
+      () => vi.stubEnv('GIT_TEST_ASSUME_DIFFERENT_OWNER', '1')
+    ],
+    ['git is missing', () => onlyOnPath('no-git', '')],
+    [
+      'git is broken',
+      () =>
+        onlyOnPath(
+          'git',
+          '#!/bin/sh\necho "xcrun: error: invalid active developer path" >&2\nexit 1\n'
+        )
+    ]
+  ])('when %s, which one it holds is not known', async (_why, happens) => {
+    const dir = repoOn('main', 'https://github.com/acme/shop.git')
+    expect(await repoOfFolder(dir, THIS_MAC)).toBe('github.com/acme/shop')
+    const asked = happens(dir) ?? dir
+    expect(await repoOfFolder(asked, THIS_MAC)).toBeUndefined()
+  })
+
+  it('when its machine does not answer, that is not known', async () => {
     expect(await repoOfFolder(tmp, { ...THIS_MAC, runScript: async () => null })).toBeUndefined()
   })
 })

@@ -15,6 +15,7 @@ export interface LineThing extends ThingRef {
   title: string
   text: string
   neverHigh?: true
+  old?: true
   newestComments?: string
   why: string
   card: Omit<InboxCardInput, 'key' | 'level' | 'title'>

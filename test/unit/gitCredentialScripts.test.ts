@@ -83,6 +83,7 @@ function run(
       clearTimeout(closesThePipe)
       resolve({ status, stdout, stderr, ms: Date.now() - started })
     })
+    child.stdin.on('error', () => {})
     if (!pipeStaysOpenMs) return void child.stdin.end(input)
     child.stdin.write(input)
     closesThePipe = setTimeout(() => child.stdin.end(), pipeStaysOpenMs)
@@ -801,7 +802,7 @@ cat > "$RUN/${name}-stdin"`
       ])
       const r = await plainGh({ ...place, folder }, DELETE_REPO, { env })
       expect(r.status).not.toBe(0)
-      expect(r.stderr).toContain('a copy that runs in the background')
+      expect(r.stderr).toContain('this session runs in the background')
       expect(r.ghRanWith).toEqual([])
     }
   )

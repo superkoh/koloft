@@ -15,7 +15,11 @@ import {
 } from '../../src/main/agentShim'
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '../../src/core/plugin'
 import { CANNOT_WRITE_THE_REQUEST } from './helpers/agentShims'
-import { envOfAForkCopy, NOT_A_COPY, REFUSED_AS_A_COPY } from './helpers/backgroundJob'
+import {
+  COPY_OR_TASK,
+  NEITHER_COPY_NOR_TASK,
+  REFUSED_IN_THE_BACKGROUND
+} from './helpers/backgroundJob'
 import { writeAgentToolsSudoShims } from '../../src/plugins/passwords/main/sudoShim'
 import {
   A_CLOSE_IS_ANSWERED_WITHIN_MS,
@@ -319,7 +323,7 @@ describe.each([
     itsTab: () => ({ HOME: base, KOLOFT_TAB_ID: TAB, KOLOFT_TAB_PASS: passOf(TAB) })
   }
 ])(
-  'koloft command $where in a background copy, which has the tab id and pass of another session',
+  'koloft command $where in a background copy or task, which has the tab id and pass of another session',
   ({ script, requestsGoTo, itsTab }) => {
     async function koloft(args: string[], jobEnv: Record<string, string>) {
       const shim = path.join(base, 'koloft-under-test')
@@ -331,20 +335,21 @@ describe.each([
     }
 
     it.each(['koloft session close', 'koloft open https://a.example/', 'koloft help', 'koloft'])(
-      '%s asks Koloft nothing, and says that it is a copy and nothing was done',
+      '%s asks Koloft nothing, and says that it runs in the background and nothing was done',
       async (typed) => {
-        expect(await koloft(typed.split(' ').slice(1), envOfAForkCopy())).toEqual({
-          status: 1,
-          stdout: '',
-          stderr: expect.stringMatching(REFUSED_AS_A_COPY),
-          requests: []
-        })
+        for (const { who, itsEnv } of COPY_OR_TASK)
+          expect(await koloft(typed.split(' ').slice(1), itsEnv()), who).toEqual({
+            status: 1,
+            stdout: '',
+            stderr: expect.stringMatching(REFUSED_IN_THE_BACKGROUND),
+            requests: []
+          })
         expect(fs.readdirSync(requestsGoTo())).toEqual([])
       }
     )
 
-    it.each(NOT_A_COPY)(
-      '$who is not taken for a copy: its request goes out as its tab',
+    it.each(NEITHER_COPY_NOR_TASK)(
+      '$who is not taken for one: its request goes out as its tab',
       async ({ itsEnv }) => {
         expect(await koloft(['session', 'close'], itsEnv())).toEqual({
           status: 0,

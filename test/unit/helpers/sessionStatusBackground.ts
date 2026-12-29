@@ -68,10 +68,12 @@ export function writeSubagentJsonl(
   name: string,
   lines: unknown[],
   subPath = ''
-): void {
+): string {
   const dir = path.join(projectsRoot, encodeCwd(cwd), sessionId, 'subagents', subPath)
   fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(path.join(dir, name), lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+  const file = path.join(dir, name)
+  fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n')
+  return file
 }
 
 export const agentTaskId = (toolUseId: string): string => 'a' + toolUseId
@@ -380,6 +382,21 @@ export function subagentRec(atMs: number): unknown {
   }
 }
 
+// CC§8
+export function helperSaidRec(
+  stopReason: 'tool_use' | 'end_turn' | 'stop_sequence',
+  content: Record<string, unknown>,
+  extra: Record<string, unknown> = {}
+): unknown {
+  return {
+    type: 'assistant',
+    timestamp: new Date().toISOString(),
+    isSidechain: true,
+    message: { role: 'assistant', content: [content], stop_reason: stopReason },
+    ...extra
+  }
+}
+
 export function initialLines(cwd: string): unknown[] {
   return [
     { type: 'user', message: { role: 'user', content: 'do some work' }, cwd },
@@ -661,12 +678,16 @@ export async function expectStays(closes: string[]): Promise<void> {
   expect(closes).toEqual([])
 }
 
-export function useRunStateTrackers(): void {
+export function useRunStateTrackers({
+  silenceMs = SILENCE_MS,
+  holdMs = HOLD_MS,
+  machineAnswerTrustedMs = MACHINE_ANSWER_TRUSTED_MS
+} = {}): void {
   beforeAll(async () => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-bgstatus-home-'))
     process.env.HOME = home
-    process.env.KOLOFT_STOP_HOLD_MS = String(HOLD_MS)
-    process.env.KOLOFT_BG_SILENCE_MS = String(SILENCE_MS)
+    process.env.KOLOFT_STOP_HOLD_MS = String(holdMs)
+    process.env.KOLOFT_BG_SILENCE_MS = String(silenceMs)
     process.env.KOLOFT_SUBAGENT_SCAN_MS = String(SCAN_MS)
     process.env.KOLOFT_RESUME_AFTER_STOP_MS = String(RESUME_MS)
     process.env.KOLOFT_SERVER_QUIET_MS = String(SERVER_QUIET_MS)
@@ -675,7 +696,7 @@ export function useRunStateTrackers(): void {
     process.env.KOLOFT_JOB_PAUSE_MS = String(JOB_PAUSE_MS)
     process.env.KOLOFT_ONLY_WAITS_MS = String(ONLY_WAITS_MS)
     process.env.KOLOFT_COMPACT_THAT_WAITED_MS = String(COMPACT_THAT_WAITED_MS)
-    process.env.KOLOFT_MACHINE_ANSWER_TRUSTED_MS = String(MACHINE_ANSWER_TRUSTED_MS)
+    process.env.KOLOFT_MACHINE_ANSWER_TRUSTED_MS = String(machineAnswerTrustedMs)
     process.env.KOLOFT_IDLE_MS = String(IDLE_MS)
     process.env.KOLOFT_IDLE_CLOSE_MS = String(IDLE_CLOSE_MS)
     projectsRoot = path.join(home, '.claude', 'projects')

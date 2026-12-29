@@ -52,7 +52,7 @@ export const PICK_ACCOUNT_FNS = `refuse() { echo "koloft: $1" >&2; exit ${SHIM_F
 pick_field() { printf '%s\\n' "$pjson" | sed -n 's/.*"'"$1"'":"\\([^"]*\\)".*/\\1/p'; }
 pick_account() {
   if ${A_BACKGROUND_COPY_RUNS_THIS}; then
-    refuse "$1 did not start: this session is a copy that runs in the background, and the account would be noted for the tab of another session. Run it in an ordinary session."
+    refuse "$1 did not start: this session runs in the background, and the account would be noted for the tab of another session. Run it in an ordinary session."
   fi
   [ -n "$KOLOFT_PICK_DIR" ] && [ -n "$KOLOFT_TAB_ID" ] && ${KOLOFT_IS_RUNNING} ||
     refuse "$1 runs here only inside a Koloft tab, on an account from Settings ▸ Accounts."

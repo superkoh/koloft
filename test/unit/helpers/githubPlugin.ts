@@ -79,13 +79,15 @@ export interface GhRun {
   signedInAs?: string
 }
 
-export interface KoloftWithGithub {
+export interface KoloftWithGithub extends Pick<
+  GithubMain,
+  'inboxSource' | 'inboxRepositories' | 'workspacesRescanned'
+> {
   call(verb: string, args: string[]): Promise<AgentReply>
   dialogs: WriteAsk[]
   ends: WriteAskEnd[]
   ran: GhRun[]
   foldersGitReadIn: string[]
-  inboxSource: GithubMain['inboxSource']
 }
 
 export function koloftWithGithub(setup: Setup & { cwd: string }): KoloftWithGithub {
@@ -137,8 +139,9 @@ export function koloftWithGithub(setup: Setup & { cwd: string }): KoloftWithGith
     }
   })
   const commands = new Commands(PLUGINS)
-  const { inboxSource } = startGithubMain({
+  const { inboxSource, inboxRepositories, workspacesRescanned } = startGithubMain({
     commands,
+    push: () => true,
     repos: () => repos,
     pinnedWorkspaces: async () => [],
     restampRows: () => {},
@@ -181,6 +184,8 @@ export function koloftWithGithub(setup: Setup & { cwd: string }): KoloftWithGith
       whyItCannotUse: async () => 'not-signed-in',
       pick: async () => {},
       repoOf: async () => null,
+      savedRepositories: { load: () => ({}), save: () => {} },
+      lookNow: () => {},
       ...setup.inbox
     },
     confirmExternalWrite: writeAsks.confirm,
@@ -195,6 +200,8 @@ export function koloftWithGithub(setup: Setup & { cwd: string }): KoloftWithGith
     ends,
     ran,
     foldersGitReadIn,
-    inboxSource
+    inboxSource,
+    inboxRepositories,
+    workspacesRescanned
   }
 }

@@ -14,6 +14,7 @@ export function wheelWouldTypeArrowKeysForAnEndedProgram(id: string, term: Termi
 }
 
 const awaitingAScreen = new Map<string, ((term: Terminal) => void)[]>()
+const ERASE_WHAT_THE_AGENT_LEFT_AFTER_IT = '\x1b[K'
 const LONGEST_WAIT_FOR_OUTPUT_ALREADY_SENT_MS = 1000
 const ATTRIBUTE_RESET_THAT_MARKS_WHAT_IS_WRITTEN = '\x1b[0m'
 let answering = false
@@ -91,6 +92,9 @@ export async function lastLinesOnceWritten(id: string, count: number): Promise<s
 export function writeOnScreen(id: string, text: string): void {
   shown.get(id)?.term.write(text)
 }
+
+export const koloftScreenLine = (text: string): string =>
+  `[Koloft] ${text}${ERASE_WHAT_THE_AGENT_LEFT_AFTER_IT}\r\n`
 
 export function markProgramEnded(id: string): void {
   const s = shown.get(id)
