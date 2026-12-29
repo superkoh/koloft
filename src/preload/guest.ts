@@ -103,8 +103,9 @@ const somethingWasEdited = (e: PageEvent): void => {
 const itsPageIsGone = (e: PageEvent): void => {
   if (windowsWithAnEdit.delete(e.currentTarget)) tellWhetherAnEditIsLeft()
 }
+const EVENTS_OF_AN_EDIT = ['input', 'beforeinput', 'paste', 'drop']
 const listenForEdits = (win: PageWindow): void => {
-  win.addEventListener('input', somethingWasEdited, true)
+  for (const edit of EVENTS_OF_AN_EDIT) win.addEventListener(edit, somethingWasEdited, true)
   win.addEventListener('pagehide', itsPageIsGone, true)
   win.document.addEventListener('load', listenInTheFrameThatLoaded, true)
 }
