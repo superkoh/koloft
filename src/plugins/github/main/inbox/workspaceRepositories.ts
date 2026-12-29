@@ -2,6 +2,8 @@ import type { InboxRepository } from '../../shared/inboxRepositories'
 
 const SERVER_OWNER_NAME = /^[^/\s]+\/[\w.-]+\/[\w.-]+$/
 
+const NEWS_FROM_BEFORE_THE_UPDATE_RINGS_FOR_MS = 86_400_000
+
 const lower = (name: string): string => name.toLowerCase()
 
 export interface WorkspaceRepository extends InboxRepository {
@@ -92,8 +94,11 @@ export function workspaceRepositories(d: WorkspaceRepositoriesDeps): WorkspaceRe
   const joins = (workspace: string, repo: string): void => {
     const its = joined.get(workspace)
     if (its?.repo === repo) return
-    const since = its && isSameRepository(its.repo, repo) ? its.since : Date.now()
-    joined.set(workspace, { repo, since: isFirstAskEver ? 0 : since })
+    const joinedAt = isFirstAskEver
+      ? Date.now() - NEWS_FROM_BEFORE_THE_UPDATE_RINGS_FOR_MS
+      : Date.now()
+    const since = its && isSameRepository(its.repo, repo) ? its.since : joinedAt
+    joined.set(workspace, { repo, since })
   }
 
   const ask = async (workspaces: string[]): Promise<void> => {

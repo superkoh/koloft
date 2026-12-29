@@ -20,7 +20,10 @@ const TILL = 'github.com/acme/till'
 const STORE = 'github.com/acme/store'
 const mine = { by: DANA, assignees: [SAM.login], createdAt: ago(7 * DAY) }
 
-async function koloftWith(sidebar: Sidebar, given: { arrivedDuringTheUpdate?: string } = {}) {
+async function koloftWith(
+  sidebar: Sidebar,
+  update?: { brings: string; showsForTheFirstTime: string }
+) {
   const olderVersion = inboxOfGithub({ sidebar: {} })
   const inbox = inboxOfGithub({ sidebar, inbox: { lookNow: () => koloft.macWakes() } })
   const mac = newMac()
@@ -32,11 +35,12 @@ async function koloftWith(sidebar: Sidebar, given: { arrivedDuringTheUpdate?: st
   }
   inbox.github.issue('acme/shop', 1, { ...mine, title: 'A wish' })
   high('acme/till', 2, 'Old outage', ago(7 * DAY))
-  if (given.arrivedDuringTheUpdate) {
+  if (update) {
     const before = open(olderVersion)
     await pass(UNTIL_THE_FIRST_LOOK)
     before.quit()
-    high('acme/shop', 3, given.arrivedDuringTheUpdate)
+    high('acme/shop', 3, update.brings)
+    high('acme/shop', 4, update.showsForTheFirstTime, ago(7 * DAY))
     await pass(HOUR)
   }
   const koloft = open(inbox)
@@ -112,16 +116,16 @@ describe('the Inbox when the workspaces or their repositories change', () => {
     expect(koloft.mac.rang).toEqual([])
   })
 
-  it('after an update from a version that knew no repositories: what arrived while Koloft was closed rings at the first look; a workspace added later brings its old things in without a sound', async () => {
+  it('after an update from a version that knew no repositories: what arrived while Koloft was closed rings at the first look; a week-old thing that shows for the first time comes in without a sound, and so do the old things of a workspace added later', async () => {
     const koloft = await koloftWith(
       { '/work/shop': SHOP },
-      { arrivedDuringTheUpdate: 'Shop is down' }
+      { brings: 'Shop is down', showsForTheFirstTime: 'Last week’s outage' }
     )
-    expect(koloft.waiting()).toEqual(['A wish', 'Shop is down'])
+    expect(koloft.waiting()).toEqual(['A wish', 'Last week’s outage', 'Shop is down'])
     expect(koloft.mac.rang).toEqual(['Shop is down'])
 
     await koloft.sidebarChanges({ '/work/till': TILL })
-    expect(koloft.waiting()).toEqual(['A wish', 'Old outage', 'Shop is down'])
+    expect(koloft.waiting()).toEqual(['A wish', 'Last week’s outage', 'Old outage', 'Shop is down'])
     expect(koloft.mac.rang).toEqual(['Shop is down'])
   })
 
