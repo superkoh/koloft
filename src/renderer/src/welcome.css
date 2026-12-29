@@ -218,7 +218,8 @@
 .wl-agents {
   margin-top: 26px;
   display: grid;
-  grid-template-columns: repeat(4, minmax(150px, 214px));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(150px, 214px);
   gap: 20px;
 }
 .wl-agent {
