@@ -24,6 +24,8 @@ git remote get-url origin >/dev/null 2>&1 || remote=$(git remote 2>/dev/null)`
 
 const TOLD = '0'
 const NO_REPOSITORY = '2'
+const A_CLONE = 'clone'
+const A_LINKED_WORKTREE = 'linked'
 
 const REPOSITORIES_IN_A_FOLDER_SH = `cd "$1" 2>/dev/null || exit 1
 its_repository() (
@@ -34,24 +36,19 @@ its_repository() (
   ${ITS_MAIN_REMOTE_SH}
   ${REPO_AND_SSH_SETTINGS_SH}
 )
-answer() { printf '%s\\0%s\\0%s\\0' "$@"; }
+answer() { printf '%s\\0%s\\0%s\\0%s\\0' "$@"; }
 says=$(its_repository)
 case $? in
-  ${TOLD}) answer '' ${TOLD} "$says"; exit 0 ;;
+  ${TOLD}) answer ${A_CLONE} '' ${TOLD} "$says"; exit 0 ;;
   ${NO_REPOSITORY}) ;;
   *) exit 1 ;;
 esac
-look_inside_each_whose_git_is() {
-  for inside in */ .[!.]*/; do
-    [ "$1" "./$inside.git" ] || continue
-    says=$(cd "./$inside" && its_repository)
-    answer "\${inside%/}" "$?" "$says"
-  done
-}
-a_folder_as_in_a_clone=-d
-a_file_as_in_a_linked_worktree=-f
-look_inside_each_whose_git_is $a_folder_as_in_a_clone
-look_inside_each_whose_git_is $a_file_as_in_a_linked_worktree
+for inside in */ .[!.]*/; do
+  [ -e "./$inside.git" ] || continue
+  if [ -d "./$inside.git" ]; then it_is=${A_CLONE}; else it_is=${A_LINKED_WORKTREE}; fi
+  says=$(cd "./$inside" && its_repository)
+  answer $it_is "\${inside%/}" "$?" "$says"
+done
 exit 0`
 
 // PLATFORM§30
@@ -127,10 +124,17 @@ export async function repositoriesInFolder(
     ASKING_GIT_IN_HUNDREDS_OF_FOLDERS_TAKES_AT_MOST_MS
   )
   if (said === null) return undefined
-  return [...said.matchAll(/([^\0]*)\0([^\0]*)\0([^\0]*)\0/g)].map(([, folder, status, says]) => {
-    const isKnown = status === TOLD || status === NO_REPOSITORY
-    return { folder, repo: isKnown ? repoSaidBy(says.split('\n')) : undefined }
-  })
+  const answers = [...said.matchAll(/([^\0]*)\0([^\0]*)\0([^\0]*)\0([^\0]*)\0/g)]
+  return answers
+    .map(([, itIs, folder, status, says]) => {
+      const isKnown = status === TOLD || status === NO_REPOSITORY
+      const repo = isKnown ? repoSaidBy(says.split('\n')) : undefined
+      const isNamedAfterIt = !!repo?.toLowerCase().endsWith(`/${folder.toLowerCase()}`)
+      const isClone = itIs === A_CLONE
+      return { folder, repo, place: Number(!isClone) * 2 + Number(!isNamedAfterIt) }
+    })
+    .sort((a, b) => a.place - b.place)
+    .map(({ folder, repo }) => ({ folder, repo }))
 }
 
 export async function checkedOutBranchOf(

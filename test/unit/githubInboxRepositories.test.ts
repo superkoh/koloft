@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { knowPluginStates } from '@core/switches'
 import { cardsIn } from '@shared/inbox'
 import type { SavedRepositories } from '../../src/plugins/github/main/inbox/workspaceRepositories'
 import {
@@ -13,7 +14,15 @@ import {
   type Sidebar
 } from './helpers/githubInbox'
 import { ON_A_MACHINE } from './helpers/githubPlugin'
-import { HOUR, MINUTE, UNTIL_THE_FIRST_LOOK, newMac, nextLook, pass } from './helpers/inboxLine'
+import {
+  HOUR,
+  MINUTE,
+  UNTIL_THE_FIRST_LOOK,
+  heldBack,
+  newMac,
+  nextLook,
+  pass
+} from './helpers/inboxLine'
 
 const SHOP = 'github.com/acme/shop'
 const TILL = 'github.com/acme/till'
@@ -168,6 +177,36 @@ describe('the Inbox when the workspaces or their repositories change', () => {
     const asked = koloft.inbox.asked.length
     await koloft.sidebarChanges({})
     expect(koloft.inbox.asked).toHaveLength(asked)
+  })
+})
+
+describe('looking which repositories a workspace folder holds', () => {
+  afterEach(() => knowPluginStates({}))
+
+  it('is done once however often the sidebar is read again while it runs, and not at all while the GitHub plugin is off', async () => {
+    const { wait, letGo } = heldBack()
+    const looks: string[] = []
+    const inbox = inboxOfGithub({
+      sidebar: { '/work/all': {} },
+      inbox: {
+        repositoriesIn: async (workspace) => {
+          looks.push(workspace)
+          await wait
+          return [{ folder: 'shop', repo: SHOP }]
+        }
+      }
+    })
+    knowPluginStates({ github: { on: false } })
+    inbox.workspacesRescanned()
+    expect(looks).toEqual([])
+
+    knowPluginStates({ github: { on: true } })
+    for (let i = 0; i < 3; i++) inbox.workspacesRescanned()
+    const shown = inbox.repositories()
+    expect(looks).toEqual(['/work/all'])
+    await letGo()
+    expect((await shown).map(({ name }) => name)).toEqual([SHOP])
+    expect(looks).toEqual(['/work/all'])
   })
 })
 

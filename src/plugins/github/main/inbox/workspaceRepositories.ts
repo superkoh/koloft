@@ -168,10 +168,9 @@ export function workspaceRepositories(d: WorkspaceRepositoriesDeps): WorkspaceRe
     list,
     shown,
     folderOf: (workspace, isIt) => {
-      const clones = (joined.get(workspace) ?? []).filter(
-        ({ repo }) => isIt(lower(repo)) || isIt(lower(nameNow(repo)))
-      )
-      const its = clones.find(({ folder, repo }) => repo.endsWith(`/${folder}`)) ?? clones[0]
+      const its = joined
+        .get(workspace)
+        ?.find(({ repo }) => isIt(lower(repo)) || isIt(lower(nameNow(repo))))
       return its && placeOf(workspace, its.folder)
     }
   }
