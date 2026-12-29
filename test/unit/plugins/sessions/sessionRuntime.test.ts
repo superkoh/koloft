@@ -60,13 +60,13 @@ describe('a session has finished all its work only once its turn ended and nothi
     expect(await runtime.stillWorking(TAB)).toBe(true)
   })
 
-  it('a finished turn whose check for running work fails counts as not finished, so a scheduled run asks again later instead of getting an error', async () => {
+  it('a finished turn whose check for running work fails is called neither finished nor still working: a scheduled run gets the failure and its reason, to tell the owner', async () => {
     const checked = new SessionRuntime()
     checked.workStillRunning = async () => {
       throw new Error('ps failed')
     }
     checked.recordTurn(TAB, 'ended')
-    expect(await checked.stillWorking(TAB)).toBe(true)
+    await expect(checked.stillWorking(TAB)).rejects.toThrow('ps failed')
     checked.forget(TAB)
   })
 })

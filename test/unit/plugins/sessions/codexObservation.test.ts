@@ -966,6 +966,36 @@ describe('CodexObservation', () => {
     expect(f.turnDone()).toBe(1)
   })
 
+  // CODEX§4
+  it('lists a command left running in the background while the same turn waits on a question, so the tab is kept awake, until that command ends with the question still open; one that waits on an approval of its own is not running yet and is not listed', () => {
+    const f = fixture()
+    f.bind()
+    f.server('turn/started', { turn: { id: 'main' } })
+    const command = {
+      type: 'commandExecution',
+      id: 'command',
+      command: 'sleep 25',
+      source: 'unifiedExecStartup',
+      status: 'inProgress'
+    }
+    f.server('item/started', { item: command, turnId: 'main' })
+    f.server('item/commandExecution/requestApproval', { itemId: 'command' }, 49)
+    expect(f.status()).toBe('approval')
+    expect(f.background()).toEqual([])
+    f.observer.receive('client', { id: 49, result: { decision: 'accept' } })
+    f.server('item/tool/requestUserInput', {}, 50)
+    expect(f.status()).toBe('approval')
+    expect(f.background()).toEqual([
+      expect.objectContaining({ kind: 'command', label: 'sleep 25' })
+    ])
+    f.server('item/completed', {
+      item: { ...command, status: 'completed', exitCode: 0 },
+      turnId: 'main'
+    })
+    expect(f.status()).toBe('approval')
+    expect(f.background()).toEqual([])
+  })
+
   it('says a background command printed only once its turn is over, so output inside the turn never counts as a sign of life', () => {
     const f = fixture()
     f.bind()

@@ -308,6 +308,19 @@ Thus `turn/completed` does not imply that all commands are done. A command item 
 outlast its turn; its later completion remains observable on the TUI connection.
 The string `processId` is a tool handle, **not proof of an operating-system PID**.
 
+**A command left running stays `inProgress` while the same turn waits on a question, and the
+list names it.** Measured 2026-12-28, codex-cli 0.180.0 (darwin-arm64), `codex app-server
+--stdio` driven by a Node script with `experimentalApi: true`, a throwaway `CODEX_HOME` whose
+model was a stand-in Responses server, `default_mode_request_user_input = true`; 1 run. The
+model called `exec_command {cmd: "sleep 25; echo done", yield_time_ms: 500}`, then
+`request_user_input`. `item/started` (`inProgress`) came, then `item/tool/requestUserInput`,
+and nothing more about the command until its `item/completed` 25 s after it began, the
+question still open. `thread/backgroundTerminals/list` answered with the command 1 s into the
+question, and `{data: []}` once it had ended.
+Both calls in one reply, 1 run each the same day: with the command first, the same; with the
+question first, the command did not start while the question was open (no `item/started` in
+12 s, the list empty).
+
 A command given no `yield_time_ms` returns after 10 s, and under `codex exec` it ends
 with the run. 2026-11-19, codex-cli 0.169.0 on macOS, `codex exec --skip-git-repo-check
 --dangerously-bypass-approvals-and-sandbox` with a throwaway `CODEX_HOME` whose

@@ -146,6 +146,7 @@ interface Conducting {
   worktreeNameReply?: string | null
   translation?: string | null
   asking?: string[]
+  asleep?: Record<string, { stillAsks: boolean }>
   worktrees?: string[]
   namesTakenOffTheList?: string[]
   leftOf?: Record<string, string[]>
@@ -376,6 +377,7 @@ function harness(
       ready: async (tabId, ms, turnEnded) => conducting.ready?.(tabId, turnEnded, ms) ?? true,
       bound: async (tabId, ms) => conducting.bound?.(tabId, ms) ?? true,
       asking: (tabId) => conducting.asking?.includes(tabId) ?? false,
+      asleep: (sessionId) => conducting.asleep?.[sessionId],
       closeTheQuestionOfANudge: async (tabId, _until, from) => {
         const asked = conducting.asksANudgesQuestion ?? []
         if (!asked.includes(tabId)) return false
@@ -3493,7 +3495,8 @@ describe('the butler’s view of sessions: every workspace', () => {
     )
   })
 
-  it('a session that is not a conductor sees every session its workspace shows in the sidebar: the open ones, then the asleep and closed ones with last active and id, each with who started it', async () => {
+  it('a session that is not a conductor sees every session its workspace shows in the sidebar: the open ones, then the asleep and closed ones with last active and id, each with who started it; a sleeping one reads as asleep, says whether it still asks the owner a question, and how to wake it, by the id it is listed under, in the butler’s list too', async () => {
+    const ASKING_CODEX_KEY = `codex:local:${OTHER_THREAD}`
     const { verb, startedSessions } = harness(live, {}, [], {
       ...conducting,
       sidebar: sidebar([
@@ -3502,21 +3505,37 @@ describe('the butler’s view of sessions: every workspace', () => {
           [
             ...rows[0].rows,
             row('nap-id', { title: 'nap', running: true }),
+            row(ASKING_CODEX_KEY, {
+              backendId: 'codex',
+              nativeSessionId: OTHER_THREAD,
+              title: 'which-colour',
+              running: true
+            }),
             row('grand-id', { title: 'grandkid', mtime: Date.now() - 3 * 86_400_000 })
           ]
         ]
-      ])
+      ]),
+      asleep: { 'nap-id': { stillAsks: false }, [ASKING_CODEX_KEY]: { stillAsks: true } }
     })
     startedSessions.started('docs-tab', 'fix-id')
     startedSessions.bound('docs-tab', CODEX_KEY)
     startedSessions.started('grand-tab', CODEX_KEY)
     startedSessions.bound('grand-tab', 'grand-id')
+    const nap =
+      /^nap · Claude · local · asleep \([^·]*koloft session resume nap-id\b[^·]*\) · last active just now · id: nap-id\b/
+    const whichColour = new RegExp(
+      `^which-colour · Codex · local · asleep, still asking the owner a question \\([^·]*opening its tab asks it again[^·]*koloft session resume ${OTHER_THREAD}\\b[^·]*without the question[^·]*\\) · last active just now · id: ${OTHER_THREAD}\\b`
+    )
     expect((await verb(['list'], from('fix'))).text.split('\n')).toEqual([
       'fix-login (you) · Claude · working',
       `docs-links · Codex · local · closed · last active 2 h ago · id: ${CODEX_THREAD} · started by: you`,
-      'nap · Claude · local · idle · last active just now · id: nap-id',
+      expect.stringMatching(nap),
+      expect.stringMatching(whichColour),
       'grandkid · Claude · local · closed · last active 3 days ago · id: grand-id · started by: docs-links'
     ])
+    expect((await verb(['list'], from('butler'))).text.split('\n')).toEqual(
+      expect.arrayContaining([expect.stringMatching(nap), expect.stringMatching(whichColour)])
+    )
   })
 
   it('session read prints what the owner, a peer and the session said in the last N turns, found by name or id', async () => {
