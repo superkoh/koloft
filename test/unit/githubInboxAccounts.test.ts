@@ -82,7 +82,7 @@ describe('which GitHub accounts feed the Inbox', () => {
     expect(unused.tick?.detail).not.toContain('Replaces')
   })
 
-  it('each asks GitHub with its own sign-in and its own server, whichever account a workspace uses', async () => {
+  it('each asks GitHub with its own sign-in and its own server, whichever account a workspace uses, and never names a repository of the other server there', async () => {
     const atHome = account(SAM_AT_HOME.login)
     const inbox = inboxOfGithub({
       known: [SAMS_ACCOUNT, atHome, AT_WORK],
@@ -92,10 +92,15 @@ describe('which GitHub accounts feed the Inbox', () => {
     inbox.company.issue('acme/till', 2, { by: DANA, assignees: [SAM.login] })
     expect((await inbox.look(atHome)).map((t) => t.id)).toEqual(['github.com/acme/shop#1'])
     expect((await inbox.look(AT_WORK)).map((t) => t.id)).toEqual([`${COMPANY_SERVER}/acme/till#2`])
-    expect(inbox.asked.map(({ host, as }) => `${as} on ${host}`)).toEqual([
-      'sam-home on github.com',
-      `sam-work on ${COMPANY_SERVER}`
-    ])
+    expect(new Set(inbox.asked.map(({ host, as }) => `${as} on ${host}`))).toEqual(
+      new Set(['sam-home on github.com', `sam-work on ${COMPANY_SERVER}`])
+    )
+    const askedOn = (server: string): string =>
+      inbox.asked.flatMap(({ host, question }) => (host === server ? question : [])).join()
+    expect(askedOn('github.com')).toContain('shop')
+    expect(askedOn('github.com')).not.toContain('till')
+    expect(askedOn(COMPANY_SERVER)).toContain('till')
+    expect(askedOn(COMPANY_SERVER)).not.toContain('shop')
   })
 
   it('one whose sign-in ran out is not looked at, and one whose key cannot be read fails its look in place of asking as somebody else', async () => {

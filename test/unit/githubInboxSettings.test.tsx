@@ -7,6 +7,7 @@ import { PLUGIN_SETTINGS } from '@plugins/settings'
 import { gitAccountId } from '@shared/gitAccountOps'
 import type { GitAccountView, Settings } from '@shared/types'
 import { GithubInboxSettingsBlock } from '../../src/plugins/github/renderer/inboxSettings'
+import type { InboxRepository } from '../../src/plugins/github/shared/inboxRepositories'
 import {
   DEFAULT_GITHUB_INBOX,
   type GithubInboxSettings
@@ -39,8 +40,18 @@ const ACCOUNTS = [
 const PUBLIC = 'sam-work'
 const COMPANY = `sam-work (${COMPANY_SERVER})`
 
+const RENAMED = 'github.com/acme/shop-as-the-clone-calls-it'
+const REPOSITORIES: InboxRepository[] = [
+  { name: 'github.com/Acme/Shop', names: ['github.com/acme/shop', RENAMED] },
+  { name: 'github.com/sam-work/notes', names: ['github.com/sam-work/notes'] },
+  { name: `${COMPANY_SERVER}/acme/shop`, names: [`${COMPANY_SERVER}/acme/shop`] },
+  { name: 'gitlab.com/acme/shop', names: ['gitlab.com/acme/shop'] }
+]
+const [SHOP, NOTES, SHOP_AT_WORK] = ['Acme/Shop', 'sam-work/notes', `${COMPANY_SERVER}/acme/shop`]
+
 let saved: GithubInboxSettings[]
 let tellAccounts: (all: GitAccountView[]) => void
+let tellRepositories: (all: InboxRepository[]) => void
 
 beforeEach(async () => {
   saved = []
@@ -54,6 +65,13 @@ beforeEach(async () => {
         list: async () => ACCOUNTS,
         onUpdate: (listener: typeof tellAccounts) => {
           tellAccounts = listener
+          return () => {}
+        }
+      },
+      github: {
+        inboxRepositories: async () => REPOSITORIES,
+        onInboxRepositories: (listener: typeof tellRepositories) => {
+          tellRepositories = listener
           return () => {}
         }
       }
@@ -79,7 +97,7 @@ const picked = (of: string): string | null =>
   within(choices(of)).getByRole('button', { pressed: true }).textContent
 
 describe('GitHub in Settings ▸ Inbox', () => {
-  it('shows a switch for each GitHub account of this Mac, all off at first, every kind of thing with the choice it ships with, and says that an account signed in only on another machine has to be signed in here', () => {
+  it('shows a switch for each GitHub account of this Mac, all off at first, every kind of thing with the choice it ships with, no repositories while no account is on, and says that an account signed in only on another machine has to be signed in here', () => {
     expect(switches()).toEqual({
       [PUBLIC]: false,
       [COMPANY]: false,
@@ -92,8 +110,7 @@ describe('GitHub in Settings ▸ Inbox', () => {
     })
     expect(picked('Check for news every')).toBe('5 min')
     expect(picked('My own pull requests')).toBe('After 24 h')
-    expect(picked('Repositories')).toBe('All')
-    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.queryByText('Repositories')).toBeNull()
     expect(
       screen.getByText(/signed in only on a remote machine.*Sign in to it on\s+this Mac/)
     ).toBeTruthy()
@@ -153,82 +170,67 @@ describe('GitHub in Settings ▸ Inbox', () => {
   })
 
   describe('Repositories', () => {
-    const pick = (choice: string): void =>
-      void fireEvent.click(within(choices('Repositories')).getByText(choice))
-    const box = (name: string): HTMLTextAreaElement => screen.getByRole('textbox', { name })
-    const type = (name: string, value: string): void => {
-      act(() => box(name).focus())
-      fireEvent.change(box(name), { target: { value } })
-    }
-    const leave = (name: string): void => act(() => box(name).blur())
-    const inUse = (): GithubInboxSettings => useStore.getState().settings.githubInbox
-    const withLists = (
-      repositories: GithubInboxSettings['repositories'],
-      onlyThese: string[],
-      allExcept: string[]
-    ): GithubInboxSettings => ({
-      ...DEFAULT_GITHUB_INBOX,
-      repositories,
-      repositoryLists: { 'only-listed': onlyThese, 'all-but-listed': allExcept }
-    })
-
-    const startWith = (githubInbox: GithubInboxSettings): void =>
-      act(() => useStore.setState((s) => ({ settings: { ...s.settings, githubInbox } })))
-
-    it('Only these with nothing listed shows its box, and the choice made before stays in use until the box is left with a line that reads as a repository; the lines are kept meanwhile, and the choice is saved together with that one', () => {
-      const allBut = withLists('all-but-listed', [], ['acme/noisy'])
-      startWith(allBut)
-      pick('Only these')
-      expect(picked('Repositories')).toBe('Only these')
-      expect(box('Only these').value).toBe('')
-      expect(inUse()).toEqual(allBut)
-
-      type('Only these', ' acme \n\n')
-      leave('Only these')
-      expect(inUse()).toEqual(withLists('all-but-listed', ['acme'], ['acme/noisy']))
-      expect(picked('Repositories')).toBe('Only these')
-      expect(box('Only these').value).toBe('acme')
-
+    const turnOn = async (...accounts: string[]): Promise<void> => {
+      for (const name of accounts) await act(async () => press(name))
       saved = []
-      type('Only these', 'acme\n acme/shop \n')
-      expect(saved).toEqual([])
-      leave('Only these')
-      expect(saved).toEqual([withLists('only-listed', ['acme', 'acme/shop'], ['acme/noisy'])])
-      expect(picked('Repositories')).toBe('Only these')
+    }
+    const shown = (): Record<string, boolean> =>
+      Object.fromEntries(
+        within(choices('Repositories'))
+          .getAllByRole<HTMLInputElement>('switch')
+          .map((s) => [s.getAttribute('aria-label')!, s.checked])
+      )
+    const off = (): string[] => useStore.getState().settings.githubInbox.repositoriesOff
+
+    it.each<[string, string[], string[]]>([
+      ['github.com, as owner/name', [PUBLIC], [SHOP, NOTES]],
+      ['the company server, with the server first', [COMPANY], [SHOP_AT_WORK]],
+      ['both, each written its own way', [PUBLIC, COMPANY], [SHOP, NOTES, SHOP_AT_WORK]]
+    ])(
+      'shows those of my workspaces on the servers where an account is on, all switched on: %s',
+      async (_what, accounts, names) => {
+        await turnOn(...accounts)
+        expect(shown()).toEqual(Object.fromEntries(names.map((name) => [name, true])))
+      }
+    )
+
+    it('a switch turns off that one alone, under every name it goes by, and on again; one of the same name on the company server is another one', async () => {
+      await turnOn(PUBLIC, COMPANY)
+      press(SHOP_AT_WORK)
+      press(SHOP)
+      expect(shown()).toEqual({ [SHOP]: false, [NOTES]: true, [SHOP_AT_WORK]: false })
+      expect([...off()].sort()).toEqual(
+        [RENAMED, 'github.com/acme/shop', `${COMPANY_SERVER}/acme/shop`].sort()
+      )
+      press(SHOP)
+      expect(shown()).toEqual({ [SHOP]: true, [NOTES]: true, [SHOP_AT_WORK]: false })
+      expect(saved.at(-1)).toEqual({
+        ...DEFAULT_GITHUB_INBOX,
+        accounts: saved.at(-1)!.accounts,
+        repositoriesOff: [`${COMPANY_SERVER}/acme/shop`]
+      })
     })
 
-    it('picking Only these while no line of its list reads as a repository changes nothing', () => {
-      const everything = withLists('all', ['acme'], [])
-      startWith(everything)
-      pick('Only these')
-      expect(box('Only these').value).toBe('acme')
-      expect(inUse()).toEqual(everything)
+    it('one turned off under the name it had before is shown off', async () => {
+      await turnOn(PUBLIC)
+      act(() =>
+        useStore.setState(({ settings }) => ({
+          settings: {
+            ...settings,
+            githubInbox: { ...settings.githubInbox, repositoriesOff: [RENAMED] }
+          }
+        }))
+      )
+      expect(shown()).toEqual({ [SHOP]: false, [NOTES]: true })
     })
 
-    it('each choice keeps its own list and is saved the moment it is picked: Only these once it names a repository, All except these with an empty list too', () => {
-      startWith(withLists('only-listed', ['acme/shop'], []))
-      pick('All except these')
-      expect(box('All except these').value).toBe('')
-      expect(inUse()).toEqual(withLists('all-but-listed', ['acme/shop'], []))
-      type('All except these', 'acme/till')
-      leave('All except these')
-
-      pick('Only these')
-      expect(box('Only these').value).toBe('acme/shop')
-      expect(inUse()).toEqual(withLists('only-listed', ['acme/shop'], ['acme/till']))
-      pick('All except these')
-      expect(box('All except these').value).toBe('acme/till')
-      pick('All')
-      expect(screen.queryByRole('textbox')).toBeNull()
-      expect(inUse()).toEqual(withLists('all', ['acme/shop'], ['acme/till']))
-    })
-
-    it('clearing the box while Only these is in use saves an empty list and keeps the choice', () => {
-      startWith(withLists('only-listed', ['acme/shop'], ['acme/till']))
-      type('Only these', '')
-      leave('Only these')
-      expect(saved).toEqual([withLists('only-listed', [], ['acme/till'])])
-      expect(picked('Repositories')).toBe('Only these')
+    it('follows the workspaces while the page is open, and says so when none of them has a repository for an account that is on', async () => {
+      await turnOn(PUBLIC)
+      act(() => tellRepositories(REPOSITORIES.slice(1)))
+      expect(shown()).toEqual({ [NOTES]: true })
+      act(() => tellRepositories(REPOSITORIES.slice(2)))
+      expect(screen.queryByRole('group', { name: 'Repositories' })).toBeNull()
+      expect(screen.getByText(/None of your workspaces has a GitHub repository/)).toBeTruthy()
     })
   })
 
@@ -250,8 +252,7 @@ describe('what was saved about GitHub in the Inbox', () => {
       read({
         accounts: ['github.com/sam-work', 7, null, 'github.com/sam-work'],
         everyMin: 2,
-        repositories: 'some',
-        repositoryLists: { 'only-listed': ['acme/shop', 7, null], 'all-but-listed': 'acme/till' },
+        repositoriesOff: ['github.com/acme/shop', 7, null, 'github.com/acme/shop'],
         issuesAssigned: 'no',
         issuesIOpened: true,
         myPullsAfterHours: 'soon',
@@ -260,14 +261,13 @@ describe('what was saved about GitHub in the Inbox', () => {
     ).toEqual({
       ...DEFAULT_GITHUB_INBOX,
       accounts: ['github.com/sam-work'],
-      repositoryLists: { 'only-listed': ['acme/shop'], 'all-but-listed': [] },
+      repositoriesOff: ['github.com/acme/shop'],
       issuesIOpened: true
     })
     const chosen = {
       ...DEFAULT_GITHUB_INBOX,
       everyMin: 60,
-      repositories: 'all-but-listed',
-      repositoryLists: { 'only-listed': ['acme/shop'], 'all-but-listed': ['acme/till'] },
+      repositoriesOff: ['github.com/acme/shop', 'github.com/acme/till'],
       myPullsAfterHours: 'never'
     }
     expect(read(chosen)).toEqual(chosen)

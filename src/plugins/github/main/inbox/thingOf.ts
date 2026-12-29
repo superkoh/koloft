@@ -6,7 +6,6 @@ import { plugin } from '../../plugin'
 import { GITHUB_HOST } from '../../shared/accountLabel'
 import type { GithubInboxSettings } from '../../shared/settings'
 import { checkedOutBranch } from '../openItems'
-import { isOnAChosenRepository } from './chosenRepositories'
 import { HOUR_MS } from './queries'
 import type {
   ClosingPullNode,
@@ -19,6 +18,7 @@ import type {
   Who
 } from './queries'
 import { isBot, myPullNow, type Owner } from './whatComesIn'
+import type { WorkspaceRepository } from './workspaceRepositories'
 
 const MINUTE_MS = 60_000
 const DAY_MS = 24 * HOUR_MS
@@ -157,9 +157,7 @@ function branchesOf(pull: ClosingPullNode): CheckedOut[] {
 
 function whoTakesCareOf(
   item: ItemNode,
-  owner: Owner,
-  s: GithubInboxSettings,
-  now: number
+  { owner, settings: s, now, repositoryOn }: ThingContext
 ): TakesCareOfIt[] {
   const untilItsAccountHasLooked = now - LOOKS_UNTIL_EVERY_ACCOUNT_SAW_IT * s.everyMin * MINUTE_MS
   return present(item.closedByPullRequestsReferences)
@@ -168,7 +166,7 @@ function whoTakesCareOf(
       const id = thingIdOf(pull.url)
       const waitsItsHours =
         !!id &&
-        isOnAChosenRepository(id, s) &&
+        !!repositoryOn(repoKey(pull.url, pull.repository)) &&
         !!pull.author &&
         owner.isInTheInbox(pull.author.login) &&
         myPullNow(pull.createdAt, s, untilItsAccountHasLooked) === 'comes-in-later'
@@ -183,30 +181,22 @@ function whoTakesCareOf(
     })
 }
 
-function workspacesFor(
-  item: ItemNode | PullNode,
-  workspacesOn: ThingContext['workspacesOn']
-): string[] {
-  const { url, repository } = item
-  const its = workspacesOn(repoKey(url, repository))
-  if (its.length || !isPull(item) || !item.headRepository) return its
-  return workspacesOn(repoKey(url, item.headRepository))
-}
-
 export interface ThingContext {
   owner: Owner
   settings: GithubInboxSettings
   now: number
-  workspacesOn(repo: string): string[]
+  repositoryOn(repo: string): WorkspaceRepository | undefined
 }
 
 export function thingOf(
   item: ItemNode | PullNode,
   kind: Kind,
-  { owner, settings, now, workspacesOn }: ThingContext
+  context: ThingContext
 ): LineThing | undefined {
+  const { owner, now, repositoryOn } = context
   const id = thingIdOf(item.url)
-  if (!id) return undefined
+  const itsRepository = repositoryOn(repoKey(item.url, item.repository))
+  if (!id || !itsRepository) return undefined
   const { task, ...button } = buttonFor(kind, item)
   const server = serverOf(item.url)
   const repo = repoKey(item.url, item.repository)
@@ -216,9 +206,10 @@ export function thingOf(
   const said = allSaid({ comments: item.comments, reviews: isPull(item) ? item.reviews : null })
     .map((one) => saidLine(one, owner))
     .filter(Boolean)
+  const at = Date.parse(item.updatedAt)
   return {
     id,
-    at: Date.parse(item.updatedAt),
+    at,
     othersAt: othersAt(item, owner),
     facts: {
       kind: KIND_FOR_THE_AI[kind],
@@ -228,12 +219,13 @@ export function thingOf(
     title: item.title,
     text,
     ...(mine && isPull(item) && { neverHigh: true }),
+    ...(at < itsRepository.since && { old: true }),
     ...(said.length && { newestComments: said.join('\n') }),
     why: whyOf(kind, item, now),
-    workspaces: workspacesFor(item, workspacesOn),
+    workspaces: itsRepository.workspaces,
     ...(isPull(item)
       ? { branches: branchesOf(item) }
-      : { takenCareOfBy: whoTakesCareOf(item, owner, settings, now) }),
+      : { takenCareOfBy: whoTakesCareOf(item, context) }),
     card: {
       where: { repository: item.repository.nameWithOwner },
       item: `${isPull(item) ? 'pull request' : 'issue'} ${item.number}`,

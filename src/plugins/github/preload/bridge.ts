@@ -6,6 +6,7 @@ import type {
   PrChecks,
   PrWorktreeResult
 } from '@shared/types'
+import type { InboxRepository } from '../shared/inboxRepositories'
 import { CHANNELS } from '../shared/ipc'
 
 export interface GithubBridge {
@@ -17,6 +18,8 @@ export interface GithubBridge {
     failingChecksText(root: string, pr: number): Promise<string | null>
     openItems(root: string): Promise<GithubOpenItems>
     prWorktree(root: string, pr: number, branch: string): Promise<PrWorktreeResult>
+    inboxRepositories(): Promise<InboxRepository[]>
+    onInboxRepositories(cb: (repositories: InboxRepository[]) => void): () => void
   }
 }
 
@@ -28,6 +31,8 @@ export const bridge = (ipc: PreloadIpc): GithubBridge => ({
     checks: (root, pr) => ipc.invoke(CHANNELS.checks, root, pr),
     failingChecksText: (root, pr) => ipc.invoke(CHANNELS.failingChecksText, root, pr),
     openItems: (root) => ipc.invoke(CHANNELS.openItems, root),
-    prWorktree: (root, pr, branch) => ipc.invoke(CHANNELS.prWorktree, root, pr, branch)
+    prWorktree: (root, pr, branch) => ipc.invoke(CHANNELS.prWorktree, root, pr, branch),
+    inboxRepositories: () => ipc.invoke(CHANNELS.inboxRepositories),
+    onInboxRepositories: (cb) => ipc.listen(CHANNELS.inboxRepositories, cb)
   }
 })

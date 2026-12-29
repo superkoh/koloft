@@ -2796,6 +2796,13 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   error, 60 of them beside a real one too; on its own it finds 0. (2026-12-28, GraphQL
   `search(type: ISSUE)` through gh, by hand on public repos of github.com, once each; not
   tried on a company server.)
+- **One issue search takes 301 `repo:` words**: 300 made-up repositories before
+  `repo:cli/cli` found the same 1113 open issues as `repo:cli/cli` alone. **`repository(owner,
+  name) { nameWithOwner }` follows a rename**, which a search does not, and takes any
+  letter case: `facebook/jest` gives `jestjs/jest`, `CLI/CLI` gives `cli/cli`. One that does
+  not exist gives `null` and a `NOT_FOUND` error whose `path` is its alias, and the others
+  asked with it are still answered. (2026-12-28, GraphQL through gh, by hand on github.com,
+  once each; not tried on a company server.)
 
 ## §33 ssh
 
