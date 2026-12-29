@@ -595,7 +595,14 @@ export function onlyThisClaudeDownloadsOnTarget(env: E2EEnv, lab: SshLab, versio
   put(JSON.stringify(manifest, null, 2), `${releases}/${version}/manifest.json`)
   put(program, `${releases}/${version}/${platform}/claude`)
   put(
-    `#!/bin/sh\nexec cp "${releases}/\${4#https://downloads.claude.ai/claude-code-releases/}" "$3"\n`,
+    `#!/bin/sh
+out= url=
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out="$2"; shift ;; https://*) url="$1" ;; esac
+  shift
+done
+exec cp "${releases}/\${url#https://downloads.claude.ai/claude-code-releases/}" "$out"
+`,
     '/home/kuser/.local/bin/curl'
   )
 }

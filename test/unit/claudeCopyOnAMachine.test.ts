@@ -22,6 +22,7 @@ import { accountEnv } from '../../src/agents/claude/main/claudeAccountEnv'
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import { processStartUtc } from '../../src/agents/claude/main/claudeSessionRegistry'
 import { isNewer } from '../../src/main/releaseNotes'
+import { NODE_VERSION } from '../../src/main/remote/install'
 import { buildMachinePackage } from '../../src/main/remote/launch'
 import { machinePackageFiles } from '../../src/main/remote/machinePackageFiles'
 import type { OwnCopyWanted } from '../../src/main/remote/ownCopy'
@@ -60,7 +61,7 @@ const MORE_SECONDS_THAN_A_START_WAITS_WITH_A_GOOD_ONE_THERE = 40
 const A_DAY_MIN = 24 * 60
 
 const REAL_TOOLS =
-  'sh sed awk grep cut tr id mkdir rmdir rm mv cp ls cat chmod dirname basename shasum sha256sum env perl printf find head tail sort touch ps stat wc ln'.split(
+  'sh sed awk grep cut tr id mkdir rmdir rm mv cp ls cat chmod dirname basename shasum sha256sum env perl printf find head tail sort touch ps stat wc ln tar gzip'.split(
     ' '
   )
 
@@ -151,6 +152,17 @@ function theMakerServes(
       2
     )
   )
+}
+
+function nodejsServesItsBuild(): void {
+  const name = `node-v${NODE_VERSION}-linux-x64`
+  const release = path.join(served, 'https:', 'nodejs.org', 'dist', `v${NODE_VERSION}`)
+  writeProgram(path.join(served, name, 'bin', 'node'), `#!/bin/sh\necho v${NODE_VERSION}\n`)
+  fs.mkdirSync(release, { recursive: true })
+  const build = path.join(release, `${name}.tar.gz`)
+  expect(spawnSync('tar', ['czf', build, '-C', served, name]).status).toBe(0)
+  const sum = createHash('sha256').update(fs.readFileSync(build)).digest('hex')
+  write(path.join(release, 'SHASUMS256.txt'), `${sum}  ${name}.tar.gz\n`)
 }
 
 const theMachineIs = (system: string, processor: string): void =>
@@ -942,6 +954,22 @@ describe('a person’s own claude there that only their login shell finds', () =
     })
   })
 
+  it('is not updated when it is below the minimum and no copy can be had: the official installer runs, as before', async () => {
+    thePersonHas(TOO_OLD)
+    theLine.does('exit 6')
+    expect(await tab(wants(LISTED))).toMatchObject({ status: 0, ran: onItsPath('claude') })
+    expect(linesOf('fetched')).toContain(INSTALLER)
+    expect(timesAsked(TOO_OLD, 'update')).toBe(0)
+  })
+
+  it('does not make a node beside it count for Koloft’s other commands there: the first tab still puts Koloft’s own node on the machine', async () => {
+    thePersonHas(LISTED)
+    fs.renameSync(onItsPath('node'), path.join(thePersonsFolder, 'node'))
+    nodejsServesItsBuild()
+    expect(await tab(wants(LISTED))).toMatchObject({ status: 0, ran: personsClaude() })
+    expect(fs.existsSync(inHome('.koloft', 'node', 'bin', 'node'))).toBe(true)
+  })
+
   it('changes nothing while the list names no version: a start installs Claude Code as before, though that one is there', async () => {
     thePersonHas(OLDER)
     expect(await tab(undefined)).toMatchObject({ status: 0, ran: onItsPath('claude'), says: [] })
@@ -1030,6 +1058,52 @@ describe('a tab on a custom gateway account, on a machine where a saved Anthropi
     expect(opened.env.ANTHROPIC_AUTH_TOKEN).toBe('made-up-key')
     expect(timesAsked(LAST_THAT_SENDS_THE_SAVED_KEY, 'update')).toBe(0)
   })
+
+  describe.each([
+    { theirs: 'in ~/.local/bin', found: () => {}, download: 'failed', why: /failed/ },
+    {
+      theirs: 'that only their login shell finds',
+      found: onlyTheirLoginShellFindsTheirs,
+      download: 'failed',
+      why: /failed/
+    },
+    {
+      theirs: 'that only their login shell finds',
+      found: onlyTheirLoginShellFindsTheirs,
+      download: 'is still running',
+      why: /still downloading/
+    }
+  ])(
+    'with the person’s own $theirs, which sends that key, while the download of the copy $download',
+    ({ found, download, why }) => {
+      beforeEach(() => {
+        found()
+        thePersonHas(LAST_THAT_SENDS_THE_SAVED_KEY)
+        give('sleep', 'exec /bin/sleep 0.2')
+        if (download === 'failed') theLine.does('exit 6')
+        else theLine.isSlow()
+      })
+
+      it('updates the person’s own first, and then has nothing to warn of', async () => {
+        writeProgram(inHome('update-brings'), standInClaude(home, OLDER))
+        const { ran, says, claudeTypedInItsBash } = await tab(wants(LISTED), {}, onAGateway)
+        expect(ran).toBe(personsClaude())
+        expect(claudeTypedInItsBash).toEqual([`${OLDER} (Claude Code)`])
+        expect(says).toEqual([expect.stringMatching(why)])
+        expect(says[0]).not.toContain('Anthropic key')
+        expect(linesOf('fetched')).not.toContain(INSTALLER)
+      })
+
+      it('warns the person when that update does not help', async () => {
+        const { ran, says } = await tab(wants(LISTED), {}, onAGateway)
+        expect(ran).toBe(personsClaude())
+        expect(timesAsked(LAST_THAT_SENDS_THE_SAVED_KEY, 'update')).toBe(1)
+        expect(says).toEqual([expect.stringMatching(why)])
+        expect(says[0]).toMatch(/Anthropic key.*claude auth logout/)
+        expect(linesOf('fetched')).not.toContain(INSTALLER)
+      })
+    }
+  )
 
   it('says so when the copy sends that key too, in one message with that the person’s own is newer, and never updates the copy', async () => {
     thePersonHas(NEWER)
