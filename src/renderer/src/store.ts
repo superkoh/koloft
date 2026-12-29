@@ -11,6 +11,7 @@ import { CARRY_ON } from '@core/sessionMessages'
 import type { InboxSnapshot } from '@shared/inbox'
 import type { InstructionAskView } from '@plugins/sessions/shared/instructionAsks'
 import { DEFAULT_SETTINGS } from '@shared/settingsOps'
+import { hasUsableAccount } from '@shared/accountUsage'
 import {
   DEFAULT_TERMINAL_TITLE,
   START_CALLED_OFF,
@@ -1086,7 +1087,10 @@ export const useStore = create<AppState>((set, get) => ({
       let hasTranscript = false
       let noAccount: string | null = null
       try {
-        ;[hasTranscript, noAccount] = await whatAResumeNeeds(resumeId)
+        ;[hasTranscript, noAccount] = await Promise.all([
+          window.api.sessions.transcriptExists(resumeId),
+          window.api.sessions.noAccountToResume(resumeId)
+        ])
       } catch {
         restarting.delete(oldId)
         return
@@ -1724,22 +1728,16 @@ export function launchToStartAgain(launch: CreateTabOptions, landedIn: string): 
     : exact
 }
 
-const whatAResumeNeeds = (
-  sessionId: string
-): Promise<[hasTranscript: boolean, noAccount: string | null]> =>
-  Promise.all([
-    window.api.sessions.transcriptExists(sessionId),
-    window.api.sessions.noAccountToResume(sessionId)
-  ])
-
 export async function endedTabCanStartAgain(tabId: string): Promise<boolean> {
-  const tab = useStore.getState().tabs.find((t) => t.id === tabId && t.ended)
-  if (!tab) return false
-  if (tab.sessionId) {
-    const [hasTranscript, noAccount] = await whatAResumeNeeds(tab.sessionId)
-    if (hasTranscript) return !noAccount
-  }
-  return !!tab.launch
+  const { tabs, settings } = useStore.getState()
+  const tab = tabs.find((t) => t.id === tabId && t.ended)
+  if (!tab || !isSessionKind(tab.kind)) return false
+  const [hasTranscript, accounts] = await Promise.all([
+    !!tab.sessionId && window.api.sessions.transcriptExists(tab.sessionId),
+    window.api.accounts.list()
+  ])
+  if (!hasUsableAccount(accounts, tab.kind)) return false
+  return hasTranscript || (!!tab.launch && settings.sessionMethods.enabled[tab.kind])
 }
 
 export function keptTabsToClose(s: Pick<AppState, 'tabs' | 'sessions'>): Tab[] {
