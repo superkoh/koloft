@@ -99,6 +99,7 @@ slot, of UI parts in one place, of listeners to one moment, and of Assist jobs.
 | `todo` | Todo | no | `sessions`, `butler`, `github` |
 | `passwords` | Passwords and sign-in | no | `sessions`, `workbench` |
 | `docs-writing` | Docs writing | no | — |
+| `gmail` | Gmail | no | — |
 
 This table says what each plugin's manifest fills today. The moments each plugin announces and
 hears are in [Moments](#moments).
@@ -116,6 +117,7 @@ hears are in [Moments](#moments).
 | Todo | `todo` | — | `todoNotes` | — | — |
 | Passwords and sign-in | `secret`, `page` | yes | — | — | — |
 | Docs writing | — | — | — | — | — |
+| Gmail | `gmail` | — | — | — | — |
 
 GitHub also lists one tip, `github` ([Tips](#tips)), and Discord sets `offUntilSetUp`
 ([Switches](#switches)). Docs writing has its manifest and an `api.ts` that says whether it is
@@ -190,7 +192,7 @@ the types a plugin registers with.
 | `src/core/typeKeys.ts` | `typeKeys`, `pressesAKey`, `clicksTheMouse` and their helpers: what Koloft types into a session's terminal |
 | `src/core/transcriptPlaces.ts` | `TranscriptPlaces`: where a session's transcript is, on this Mac or on its machine |
 | `src/core/agent/` | what is the same for every agent: the agent ids and the two defaults from the list of agents (`registry.ts`), the manifest type (`manifest.ts`), the session interface `SessionBackend` with its registry `SessionBackends` (`sessionBackends.ts`), and a session's run state, `SessionRuntime` and `envMs` (`sessionRuntime.ts`) |
-| `src/core/connector/` | pure connector types (`ConnectorDefinition`, `ConnectorAccountMeta`, `ConnectorStoreFile`, `WriteConfirmationPreview`), `CONNECTOR_WRITE_ASK_WAIT_MS`, workspace/butler account routing helpers and `wrapUntrustedOutput` |
+| `src/core/connector/` | pure connector types (`ConnectorDefinition`, `ConnectorAccountMeta`, `ConnectorStoreFile`, `WriteConfirmationPreview`, `SessionFiles`), `CONNECTOR_WRITE_ASK_WAIT_MS`, workspace/butler account routing helpers and `wrapUntrustedOutput` |
 | `src/core/scheduleLabel.ts` | `scheduleLabel` and `wakeupItem`: the label of a timer or scheduled task a session is waiting on |
 | `src/core/privateFile.ts` | `PrivateRecordFile`: a JSON record file only the owner can read |
 | `src/core/unknownValue.ts` | `record` and `nonEmptyString`: read a value of unknown shape as an object or as a string that is not empty |
@@ -492,8 +494,8 @@ without it, a block with `whenAgentFlag`, or a slot each agent fills, makes it t
 butler uses it, with its name as the one value and the agent it runs on, to tell a conversation that is already running the sentences
 a plugin turned on, or a fact that came to hold, adds to its prompt.
 
-For example, the slot `owners-ai-koloft` is filled by Sessions core, GitHub, Discord and
-Todo, in that order. Discord's block there has `when: 'discord-bound'`, so its sentences are
+For example, the slot `owners-ai-koloft` is filled by Sessions core, GitHub, Discord,
+Todo and Gmail, in that order. Discord's block there has `when: 'discord-bound'`, so its sentences are
 in the butler's prompt only while Discord has a bound channel.
 
 These are the slots, values, facts and agent flags in use today:
@@ -559,6 +561,7 @@ These are the slots, values, facts and agent flags in use today:
 | agent flag | `asksWhatTheOwnerMustDecideWhenItsTaskSaysTo` | each agent's manifest; a task that ends telling the model to ask the owner what only the owner can decide makes it ask then, and not when nothing needs deciding or the task says not to ask. Scheduled tasks end a "Close it" run's first message with that sentence for these agents |
 | agent flag | `questionToolTakesNoOptionDescriptions` | each agent's manifest; the agent's question tool takes no description for an option. Todo names these agents in its rule on writing a question's options |
 | fact | `discord-bound` | Discord's code, when Discord has a bound channel; it reaches the butler's prompt through the butler's `roleFacts` |
+| fact | `gmail-connected` | the app, when a mailbox is connected (`connectedFact` in `src/core/connector/`, the same for every connector); it reaches the butler's prompt through the butler's `roleFacts` |
 
 ### Commands
 
@@ -1009,7 +1012,10 @@ export const start: PluginStart<
   A start that gives back a `connector` (a `ConnectorDefinition` from `src/core/connector/`) hands
   the app an outside service: the app registers it and its command, keeps its accounts, and picks
   the one a session may use. Its manifest says `kind: 'connector'` and `waitsForOwner` on that
-  command. No plugin does so today.
+  command. Gmail does so. A `setup` without `steps` connects with one form and no AI session; its
+  `paste` may add a field for the address (`identity`) and a button that opens the page where the
+  key is made (`keyPage`). A command reads and saves files where its session runs through
+  `ctx.files`: `saveNew` writes only into the session's own folder and never over a file.
   GitHub's start gives back its `GithubMain`, whose `followSwitch` and `sweepNow` the app
   calls, and whose `inboxSource` brings in issues and pull requests. Sessions core's gives back `tookTheTurn`, which the app reads
   to tell the attention marks who took a turn. It gives back two parts it builds first, as the app loads, because

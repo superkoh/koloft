@@ -11,6 +11,7 @@ import { plugin as github } from './github/plugin'
 import { plugin as todo } from './todo/plugin'
 import { plugin as passwords } from './passwords/plugin'
 import { plugin as docsWriting } from './docs-writing/plugin'
+import { plugin as gmail } from './gmail/plugin'
 
 export const PLUGINS: readonly PluginManifest[] = [
   inbox,
@@ -23,5 +24,6 @@ export const PLUGINS: readonly PluginManifest[] = [
   discord,
   todo,
   passwords,
-  docsWriting
+  docsWriting,
+  gmail
 ]

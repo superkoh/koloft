@@ -10,6 +10,7 @@ import { start as github } from './github/main/start'
 import { start as discord } from './discord/main/start'
 import { start as todo } from './todo/main/start'
 import { start as passwords } from './passwords/main/start'
+import { start as gmail } from './gmail/main/start'
 
 export const PLUGIN_STARTS = {
   inbox,
@@ -21,7 +22,8 @@ export const PLUGIN_STARTS = {
   github,
   discord,
   todo,
-  passwords
+  passwords,
+  gmail
 }
 
 export type PluginStartDeps = StartDeps<typeof PLUGIN_STARTS>

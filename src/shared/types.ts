@@ -1497,12 +1497,17 @@ export interface CoreApi {
       mode: ConnectorSetupMode
       targetAccountId?: string
       rawSecret: string
+      identity?: string
     }): Promise<ConnectorSecretSubmitResult>
     listSetupSessions(): Promise<ConnectorSetupMeta[]>
     onSetupSessions(cb: (sessions: ConnectorSetupMeta[]) => void): () => void
     listPasteAsks(): Promise<ConnectorPasteAskView[]>
     onPasteAsks(cb: (asks: ConnectorPasteAskView[]) => void): () => void
-    submitPasteAsk(askId: string, rawSecret: string): Promise<ConnectorSecretSubmitResult>
+    submitPasteAsk(
+      askId: string,
+      rawSecret: string,
+      identity?: string
+    ): Promise<ConnectorSecretSubmitResult>
     cancelPasteAsk(askId: string): void
   }
 }

@@ -161,6 +161,8 @@ interface NoFolder {
   note: string
 }
 
+type FolderLook = NoFolder | { reason?: undefined; git: boolean }
+
 export type CarryOn = 'told' | 'undelivered' | 'outlived' | 'ran-on'
 
 function whenSettled<T>(value: MaybeAsync<T>, then: (settled: T) => void): void {
@@ -537,13 +539,13 @@ export class CronRunner {
   private async startIfOwed(job: CronJob): Promise<void> {
     if (this.lookingAtFolder.has(job.id) || !this.owedNow(job)) return
     this.lookingAtFolder.add(job.id)
-    const noFolder = await this.whyNoFolder(job)
+    const folder = await this.lookAtFolder(job)
     this.lookingAtFolder.delete(job.id)
-    if (noFolder?.reason !== 'unreachable') this.awaySince.delete(job.id)
+    if (folder.reason !== 'unreachable') this.awaySince.delete(job.id)
     if (!this.mayStartRuns() || this.byId(job.id) !== job) return
     const owed = this.owedNow(job)
     if (!owed) return
-    if (noFolder?.reason === 'unreachable' && this.stillWaitsForTheMachine(job)) return
+    if (folder.reason === 'unreachable' && this.stillWaitsForTheMachine(job)) return
     if (owed.late && !this.heldByItsOpenRuns(job.id)) {
       if (this.aLateRunStartedThisTick) return
       this.aLateRunStartedThisTick = true
@@ -551,8 +553,7 @@ export class CronRunner {
     this.settle(job, owed)
     let started = false
     try {
-      if (owed.dueAt !== undefined)
-        started = (await this.runDue(job, owed.dueAt, false, noFolder)).ok
+      if (owed.dueAt !== undefined) started = (await this.runDue(job, owed.dueAt, false, folder)).ok
     } finally {
       const theQuitCutItOff = this.d.quitting() && !started
       if (!theQuitCutItOff) this.asBeforeTheLaunch.delete(job.id)
@@ -580,10 +581,11 @@ export class CronRunner {
     return !!this.openRun(jobId) || this.runsStillWaiting(jobId).length >= RUNS_LEFT_WAITING_AT_MOST
   }
 
-  private async whyNoFolder({ workspacePath }: CronJob): Promise<NoFolder | null> {
+  private async lookAtFolder({ workspacePath }: CronJob): Promise<FolderLook> {
     try {
-      if (await this.d.dirExists(workspacePath)) return null
-      return { reason: 'folder-missing', note: 'the folder is missing' }
+      if (!(await this.d.dirExists(workspacePath)))
+        return { reason: 'folder-missing', note: 'the folder is missing' }
+      return { git: await this.d.gitDirExists(workspacePath) }
     } catch (error) {
       const machine = parseRemoteKey(workspacePath)?.host
       return { reason: 'unreachable', note: `${machine} cannot be reached: ${errorText(error)}` }
@@ -658,7 +660,7 @@ export class CronRunner {
     job: CronJob,
     dueAt: number,
     manual: boolean,
-    alreadyLooked?: NoFolder | null
+    alreadyLooked?: FolderLook
   ): Promise<CronRunNowResult> {
     if (this.launching.has(job.id)) return { ok: false, reason: 'skipped' }
     this.launching.add(job.id)
@@ -667,9 +669,9 @@ export class CronRunner {
     try {
       if (this.skippedForOpenRun(job, dueAt, manual)) return { ok: false, reason: 'skipped' }
 
-      const noFolder = alreadyLooked === undefined ? await this.whyNoFolder(job) : alreadyLooked
-      if (noFolder) {
-        const { reason, note } = noFolder
+      const folder = alreadyLooked ?? (await this.lookAtFolder(job))
+      if (folder.reason) {
+        const { reason, note } = folder
         if (!this.isCurrentRun(job, epoch)) return { ok: false, reason: 'skipped' }
         this.refuse(job, dueAt, manual, note, undefined, epoch)
         return reason === 'unreachable' ? { ok: false, reason, why: note } : { ok: false, reason }
@@ -693,8 +695,7 @@ export class CronRunner {
 
       if (!this.d.ready()) return { ok: false, reason: 'not-ready' }
 
-      const git = await this.d.gitDirExists(job.workspacePath)
-      const worktree = git
+      const worktree = folder.git
         ? await worktreeNameFor(job, dueAt, (n) => this.taken(job.workspacePath, n))
         : undefined
       if (!this.isCurrentRun(job, epoch) || this.d.quitting())
@@ -1773,8 +1774,13 @@ export class CronRunner {
       if (!counting) this.push()
     }
     for (const j of listed) {
-      whenSettled(this.d.gitDirExists(j.workspacePath), (git) => {
-        if (!git) return settled()
+      const isGit = orIfFailed<boolean | 'no-answer'>(
+        () => this.d.gitDirExists(j.workspacePath),
+        'no-answer'
+      )
+      whenSettled(isGit, (git) => {
+        if (git === 'no-answer' && j.id in this.folders) next[j.id] = this.folders[j.id]
+        if (git !== true) return settled()
         whenSettled(this.d.listRunFolders(j.workspacePath, slugOf(j.name)), (names) => {
           next[j.id] = names.length
           settled()
