@@ -20,6 +20,7 @@ import type { CreateTabOptions } from '@shared/types'
 import { machineHookSettings } from '../../src/agents/claude/main/backend'
 import { accountEnv } from '../../src/agents/claude/main/claudeAccountEnv'
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
+import { processStartUtc } from '../../src/agents/claude/main/claudeSessionRegistry'
 import { isNewer } from '../../src/main/releaseNotes'
 import { buildMachinePackage } from '../../src/main/remote/launch'
 import { machinePackageFiles } from '../../src/main/remote/machinePackageFiles'
@@ -35,6 +36,7 @@ import {
   recordingPty,
   recordingSsh,
   shellOnThisMacAsTheMachine,
+  type ClaudeSetup,
   type MachineSetup,
   type World
 } from './helpers/agentTabs'
@@ -58,7 +60,7 @@ const MORE_SECONDS_THAN_A_START_WAITS_WITH_A_GOOD_ONE_THERE = 40
 const A_DAY_MIN = 24 * 60
 
 const REAL_TOOLS =
-  'sh sed awk grep cut tr id mkdir rmdir rm mv cp ls cat chmod dirname basename shasum sha256sum env printf find head tail sort touch ps stat wc ln'.split(
+  'sh sed awk grep cut tr id mkdir rmdir rm mv cp ls cat chmod dirname basename shasum sha256sum env perl printf find head tail sort touch ps stat wc ln'.split(
     ' '
   )
 
@@ -92,6 +94,8 @@ let home: string
 let project: string
 let served: string
 let tabsMade: number
+let thePersonsFolder: string
+let loginPath: string
 
 const inHome = (...name: string[]): string => path.join(home, ...name)
 const linesOf = (name: string): string[] =>
@@ -106,7 +110,10 @@ const onItsPath = (name: string): string => inHome('.local', 'bin', name)
 const give = (name: string, body: string): void =>
   writeProgram(onItsPath(name), `#!/bin/sh\n${body}\n`)
 
-const personsClaude = (): string => onItsPath('claude')
+const personsClaude = (): string => path.join(thePersonsFolder, 'claude')
+const onlyTheirLoginShellFindsTheirs = (): void => {
+  thePersonsFolder = loginPath = inHome('.nvm', 'versions', 'node', 'v24.0.0', 'bin')
+}
 const copies = (...name: string[]): string => inHome('.koloft', 'claude-cli', ...name)
 const copyOf = (version: string): string => copies(version, 'claude')
 const thePersonHas = (version: string): void =>
@@ -208,6 +215,8 @@ beforeEach(() => {
   project = inHome('project')
   served = path.join(world.home, 'served')
   tabsMade = 0
+  thePersonsFolder = onItsPath('')
+  loginPath = ''
   fs.mkdirSync(project, { recursive: true })
   fs.mkdirSync(inHome('.koloft', 'tabs'), { recursive: true })
   fs.symlinkSync(packageOnTheMachine, inHome('.koloft', MACHINE_PACKAGE))
@@ -239,9 +248,9 @@ afterEach(async () => {
 const wants = (version: string, ...takenBack: string[]): OwnCopyWanted => ({ version, takenBack })
 
 const asksClaudesOwnFiles = (cmd: string): boolean =>
-  Buffer.from(cmd.slice(cmd.lastIndexOf(' ') + 1), 'base64')
-    .toString('utf8')
-    .includes('"modelId":')
+  /"modelId":|\.claude\/sessions/.test(
+    Buffer.from(cmd.slice(cmd.lastIndexOf(' ') + 1), 'base64').toString('utf8')
+  )
 
 interface TabThere {
   status: number | null
@@ -265,16 +274,25 @@ async function scriptOfATab(
     () => '/bin/sh'
   )
   const overSsh = recordingSsh()
+  const cwd = `ssh://${MACHINE}${project}`
   const backend = claudeBackendIn(world, recordingPty(tabId).pty, {
+    store: {
+      workspaceOf: () => cwd,
+      findRow: () => undefined,
+      isMember: () => true,
+      isListedWorkspace: () => true,
+      launchStarted: () => {},
+      onSessionBound: () => {}
+    } as unknown as ClaudeSetup['store'],
     machine: {
       run: (cmd, opts) => (asksClaudesOwnFiles(cmd) ? inItsShell : overSsh.run)(cmd, opts),
       ownCopy: () => wanted,
+      loginPath: async () => loginPath,
       hookSettings: (id, dir, allowKoloft, playwrightServers) =>
         machineHookSettings(id, dir, false, allowKoloft, playwrightServers),
       ...machine
     }
   })
-  const cwd = `ssh://${MACHINE}${project}`
   const made = sessionId
     ? await backend.resume({ sessionId, cwd })
     : await backend.create({ kind: 'claude', cwd, tabId, ...asked })
@@ -556,6 +574,41 @@ describe('a version that cannot be put there', () => {
   })
 })
 
+describe.each([
+  {
+    fault: 'cannot run there',
+    given: () => theMakerServes(LISTED, { program: '#!/bin/sh\nexit 1\n' })
+  },
+  {
+    fault: 'its maker did not sign, on a Mac,',
+    given: () => {
+      theMachineIs('Darwin', 'arm64')
+      theMakerServes(LISTED, { build: 'darwin-arm64' })
+    }
+  }
+])('a version that came whole but $fault', ({ given }) => {
+  const itFailed = (minutes: number): void => {
+    for (const name of fs.readdirSync(copies())) lastTouched(copies(name), minutes)
+  }
+
+  it('is not fetched again ten minutes later, but is a day later', async () => {
+    thePersonHas(OLDER)
+    given()
+    const { says } = await tab(wants(LISTED))
+    expect(downloaded()).toHaveLength(2)
+    itFailed(11)
+    expect(await tab(wants(LISTED))).toMatchObject({ status: 0, ran: personsClaude(), says })
+    itFailed(A_DAY_MIN - 5)
+    expect((await tab(wants(LISTED))).ran).toBe(personsClaude())
+    expect(downloaded()).toHaveLength(2)
+
+    theMachineIs('Linux', 'x86_64')
+    theMakerServes(LISTED)
+    itFailed(A_DAY_MIN + 5)
+    expect(await tab(wants(LISTED))).toMatchObject({ ran: copyOf(LISTED), says: [] })
+  })
+})
+
 describe('on a slow line', () => {
   it.each([
     {
@@ -794,6 +847,54 @@ describe('a person’s own claude there, newer than the listed version', () => {
     expect((await tab(wants(LISTED))).says).toEqual(saysBoth(LISTED))
   })
 
+  // CC§5
+  it('is not used up by a tab that joins a session running in the background there: the next ordinary tab still speaks of it', async () => {
+    thePersonHas(NEWER)
+    koloftHas(LISTED)
+    const [sessionId, jobId] = [randomUUID(), '1a2b3c4d']
+    const inTheBackground = spawn('sleep', ['120'], { stdio: 'ignore' })
+    const { pid } = inTheBackground
+    const entry = { pid, procStart: await processStartUtc(pid!), sessionId, kind: 'bg', jobId }
+    write(
+      inHome('.claude', 'sessions', `${pid}.json`),
+      JSON.stringify({ ...entry, cwd: project, status: 'idle' })
+    )
+    try {
+      const joined = await tab(wants(LISTED), { sessionId })
+      expect(joined.args.slice(-2)).toEqual(['attach', jobId])
+      expect(joined).toMatchObject({ ran: copyOf(LISTED), says: [] })
+    } finally {
+      inTheBackground.kill('SIGKILL')
+    }
+    expect((await tab(wants(LISTED))).says).toEqual(saysBoth(LISTED))
+  })
+
+  it.each([
+    { machine: 'one with the timeout command', limiter: 'timeout', secondsAt: 1 },
+    { machine: 'one without it, as a Mac is', limiter: 'perl', secondsAt: 3 }
+  ])(
+    'runs when the copy’s check hangs, which holds the tab for 8 seconds at most, on $machine',
+    async ({ limiter, secondsAt }) => {
+      thePersonHas(NEWER)
+      koloftHas(LISTED)
+      write(inHome('doctor-first'), 'exec /bin/sleep 120')
+      const perl = path.join(realTools, 'perl')
+      give(
+        limiter,
+        `case "$*" in *" doctor") ;; *) exec ${perl} "$@" ;; esac
+echo "$${secondsAt}" >> "$HOME/seconds-allowed"
+shift ${secondsAt}
+exec ${perl} -e 'alarm shift; exec @ARGV' 1 "$@"`
+      )
+      expect(await tab(wants(LISTED))).toMatchObject({
+        status: 0,
+        ran: personsClaude(),
+        says: [expect.stringMatching(new RegExp(`your own.*${NEWER}.*${LISTED}.*settings`))]
+      })
+      expect(linesOf('seconds-allowed')).toEqual(['8'])
+    }
+  )
+
   it('is spoken of once per listed version', async () => {
     thePersonHas(NEWER)
     koloftHas(LISTED)
@@ -801,6 +902,50 @@ describe('a person’s own claude there, newer than the listed version', () => {
     expect((await tab(wants(LISTED))).says).toEqual(saysBoth(LISTED))
     expect((await tab(wants(LISTED))).says).toEqual([])
     expect((await tab(wants(NEXT))).says).toEqual(saysBoth(NEXT))
+  })
+})
+
+// PLATFORM§33
+describe('a person’s own claude there that only their login shell finds', () => {
+  beforeEach(onlyTheirLoginShellFindsTheirs)
+
+  it('runs, with nothing downloaded or installed, when it is the listed version', async () => {
+    thePersonHas(LISTED)
+    expect(await tab(wants(LISTED))).toMatchObject({ status: 0, ran: personsClaude(), says: [] })
+    expect(linesOf('fetched')).toEqual([])
+  })
+
+  it('has a tab wait 15 seconds on a slow line, and then runs', async () => {
+    thePersonHas(OLDER)
+    theLine.isSlowForSeconds(MORE_SECONDS_THAN_A_START_WAITS_WITH_A_GOOD_ONE_THERE)
+    expect(await tab(wants(LISTED))).toMatchObject({
+      status: 0,
+      ran: personsClaude(),
+      says: [expect.stringMatching(new RegExp(`${OLDER}.*${LISTED}.*still downloading`))]
+    })
+    expect(linesOf('seconds-waited')).toHaveLength(A_START_WAITS_FOR_AT_MOST_S)
+    expect(linesOf('fetched')).not.toContain(INSTALLER)
+  })
+
+  it('is spoken of when it is newer, and runs when the copy cannot read their settings', async () => {
+    thePersonHas(NEWER)
+    koloftHas(LISTED)
+    expect(await tab(wants(LISTED))).toMatchObject({
+      ran: copyOf(LISTED),
+      claudeTypedInItsBash: [`${NEWER} (Claude Code)`],
+      says: [expect.stringMatching(new RegExp(`${LISTED}.*${NEWER}.*new`))]
+    })
+    write(inHome('.claude', 'settings.json'), `{"mode":"${ONLY_A_NEWER_CLAUDE_KNOWS_IT}"}`)
+    expect(await tab(wants(LISTED))).toMatchObject({
+      ran: personsClaude(),
+      says: [expect.stringMatching(new RegExp(`your own.*${NEWER}.*${LISTED}.*settings`))]
+    })
+  })
+
+  it('changes nothing while the list names no version: a start installs Claude Code as before, though that one is there', async () => {
+    thePersonHas(OLDER)
+    expect(await tab(undefined)).toMatchObject({ status: 0, ran: onItsPath('claude'), says: [] })
+    expect(linesOf('fetched')).toEqual([INSTALLER])
   })
 })
 

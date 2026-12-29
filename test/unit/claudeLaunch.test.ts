@@ -869,14 +869,24 @@ describe.each([
       expect(fs.readFileSync(stopsAsked, 'utf8')).toBe(`stop ${JOB}\n`)
     })
 
-    it.runIf(machine)(
-      'is ended by Stop too on a machine whose only claude is the copy Koloft put there',
-      async () => {
+    it.runIf(machine).each([
+      { has: 'no claude of the person’s', oneOfTheirs: false },
+      { has: 'an old one of the person’s that does not know the job', oneOfTheirs: true }
+    ])(
+      'is ended by Stop with the newest copy Koloft put there, on a machine with $has',
+      async ({ oneOfTheirs }) => {
         const { backend, look } = koloft()
         await look()
-        const copy = path.join(world.home, '.koloft', 'claude-cli', '9.5.3')
-        fs.mkdirSync(copy, { recursive: true })
-        fs.renameSync(path.join(program, 'claude'), path.join(copy, 'claude'))
+        const stopsIt = path.join(program, 'claude')
+        const put = (folder: string, does: (file: string) => void): void => {
+          fs.mkdirSync(path.join(world.home, folder), { recursive: true })
+          does(path.join(world.home, folder, 'claude'))
+        }
+        const doesNotKnowIt = (file: string): void =>
+          fs.writeFileSync(file, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+        put('.koloft/claude-cli/9.5.10', (file) => fs.renameSync(stopsIt, file))
+        put('.koloft/claude-cli/9.5.9', doesNotKnowIt)
+        if (oneOfTheirs) doesNotKnowIt(stopsIt)
         expect(await backend.stopInBackground(COPY)).toBeNull()
         expect(fs.readFileSync(stopsAsked, 'utf8')).toBe(`stop ${JOB}\n`)
       }
