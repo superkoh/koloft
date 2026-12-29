@@ -253,6 +253,8 @@ test.describe('unexpected-exit sidebar context menu', () => {
 const PLAN_REASK_AGENTS = [
   {
     name: 'Claude Code',
+    waitsAgain: 're-asked once the tab opens after restart',
+    koloftAsksAgain: true,
     install: (): void => {},
     ask: async (page: Page) => {
       await startSessionIn(page, 'ws-a')
@@ -266,6 +268,9 @@ const PLAN_REASK_AGENTS = [
   },
   {
     name: 'Antigravity',
+    waitsAgain:
+      'waits again once the tab opens after restart, as agy shows it by itself, so Koloft does not ask for it',
+    koloftAsksAgain: false,
     install: (env: E2EEnv): void => {
       installAgy(env)
       trustInAgy(env, env.workspaces.a)
@@ -284,7 +289,8 @@ test.describe('re-asking a closed plan approval after Koloft restarts', () => {
   test.setTimeout(EXIT_CASE_MS)
 
   for (const agent of PLAN_REASK_AGENTS)
-    test(`${agent.name}: a plan waiting on the owner is kept in attention as planInFull and re-asked once the tab opens after restart`, async ({
+    // CC§42 AGY§40
+    test(`${agent.name}: a plan waiting on the owner is kept in attention as planInFull and ${agent.waitsAgain}`, async ({
       env
     }) => {
       seedSettings(env, { hintsOff: true })
@@ -312,13 +318,25 @@ test.describe('re-asking a closed plan approval after Koloft restarts', () => {
       try {
         const page = await app.firstWindow()
         await waitBooted(page)
-        await expect
-          .poll(() => agent.told(env), { timeout: MESSAGE_DELIVERED_MS })
-          .toContain(SHOW_PLAN_AGAIN)
-        expect(agent.told(env)).toContain(agent.plan)
+        if (agent.koloftAsksAgain) {
+          await expect
+            .poll(() => agent.told(env), { timeout: MESSAGE_DELIVERED_MS })
+            .toContain(SHOW_PLAN_AGAIN)
+          expect(agent.told(env)).toContain(agent.plan)
+        }
         await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-approval\b/, {
           timeout: 30_000
         })
+        if (!agent.koloftAsksAgain) {
+          await expect
+            .poll(
+              async () =>
+                (await pendingAttention(page)).find((e) => e.kind === 'approval')?.planInFull,
+              { timeout: 15_000 }
+            )
+            .toContain(agent.plan)
+          expect(agent.told(env)).not.toContain(SHOW_PLAN_AGAIN)
+        }
       } finally {
         await quitAndClose(app)
       }
