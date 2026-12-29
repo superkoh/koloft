@@ -2306,9 +2306,25 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
     closed terminal's paste into that one.
   - Every write, and every new try after `EAGAIN`, begins in
     `_writeStream._processWriteQueue`, which also runs once the write on its way is back,
-    done or with `EAGAIN`; any other error empties the queue and calls nothing. So `kill()`
-    called from there, in place of the next write, comes after the last one, and is not
-    called if that last one fails because the terminal is already gone.
+    done or with `EAGAIN`; any other error empties the queue and calls nothing. So with
+    that function replaced by one that empties the queue, an empty queue means that no
+    write is on its way and none will start.
+  - **A program that ends by itself has the same hole.** node-pty lets go of the fd number
+    when its socket is destroyed, before `onExit`, and does not wait for a write. Measured
+    2026-12-28 (node-pty 1.2.0-beta.19, Electron 43.9.1 run as node, macOS 27.2.0), 64 KB
+    unread at the end: a write went to the fd number after it was closed in 30 of 100 ends
+    one at a time, and in 171 of 240 with 12 at once at the lowest priority. None of 640
+    reached another terminal; with one opened in the instant the number was free, 52 of 180
+    did, and with the write held back 3 of 3.
+  - The socket is a Node stream, so every way it ends (end of output, a read error,
+    node-pty's 200 ms limit) calls its `destroy(error)`. Held back there, the fd stays
+    open, output is still read and handed on, and `close` and `onExit` wait. Held back one
+    step later, in `_destroy(error, done)`, the stream already counts as destroyed while
+    its handle still reads: output that came then was lost and threw `ERR_OUT_OF_RANGE`,
+    in 30 of 30 forced runs (measured 2026-12-28, `destroy()` called while the program
+    printed and a write was held for 100 ms; 0 of 30 when held back in `destroy`).
+  - A write in the moment between the program's end and the socket noticing it fails with
+    `EIO` on the terminal's own fd. node-pty logs that, and nothing can stop it beforehand.
 - **node-pty cannot open a terminal from inside `app.asar.unpacked`.** It turns the first
   `app.asar` in its own folder's path into `app.asar.unpacked` to find `spawn-helper`
   (`lib/unixTerminal.js`), so a copy already loaded from `app.asar.unpacked` looks in
