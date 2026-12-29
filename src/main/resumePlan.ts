@@ -47,7 +47,7 @@ export function rebuildRefused(error: unknown): ResumeRefused {
     return new ResumeRefused(
       'rebuild-failed',
       undefined,
-      `${error.message}. Resume the session again once the machine is back, and Koloft finishes it.`
+      `${error.message}. Once the machine is back, resume the session again to go on.`
     )
   const said = errorText(error)
   const from = Math.max(0, said.search(WHERE_GIT_SAYS_WHAT_WENT_WRONG))
