@@ -155,6 +155,8 @@ export function sanitizeCron(
       Number.isFinite(item.waitFrom)
     )
       job.waitFrom = item.waitFrom
+    if (typeof item.timesCheckedUntil === 'number' && Number.isFinite(item.timesCheckedUntil))
+      job.timesCheckedUntil = item.timesCheckedUntil
     if (
       item.leftTheList === true ||
       job.history.some((h) => h.state !== 'failed' && ranOnceItWasDue(job, h))
