@@ -21,6 +21,7 @@ import {
   readCalls,
   resumedId,
   runIn,
+  seedJsonl,
   sendShortcut,
   startSessionIn,
   switchToRow,
@@ -42,6 +43,7 @@ import {
   REMOTE_WS_NAME
 } from './helpers/remote'
 import { koloftRunIn, rowOfTab, typeIn } from './helpers/remoteTab'
+import { openTabsFile } from './helpers/restartTabs'
 import { WELCOME_PAGE } from './helpers/workbench'
 
 const LOCAL_CASE_TAKES_MS = 240_000
@@ -464,6 +466,50 @@ test('a bare /fork made in a terminal outside Koloft and picked in Restore sessi
     expect((await theOneJob(env.home)).pid).toBe(job.pid)
   } finally {
     outside.kill('SIGKILL')
+    await quitAndClose(app)
+  }
+})
+
+// CC§5
+test('a task typed just before Koloft quit has its row under its own session once Koloft is open again, while the tab of that session is still asleep', async ({
+  env
+}) => {
+  test.setTimeout(LOCAL_CASE_TAKES_MS)
+  const ITS_TAB = 'pty-last-run'
+  const asleep = (title: string, tabId: string): object => ({
+    sessionId: seedJsonl(env, env.workspaces.a, { summary: title }),
+    kind: 'claude',
+    title,
+    cwd: env.workspaces.a,
+    asleep: true,
+    tabIds: [tabId]
+  })
+  const left = asleep('Fix the login', ITS_TAB) as { sessionId: string }
+  fs.writeFileSync(
+    openTabsFile(env),
+    JSON.stringify({ tabs: [asleep('Write the docs', 'pty-another'), left] })
+  )
+  const tabOfTheLastRun = spawn(
+    path.join(env.fakeBin, 'claude'),
+    ['--settings', path.join(env.home, `${ITS_TAB}.json`), '--resume', left.sessionId],
+    { cwd: env.workspaces.a, env: env.launchEnv, stdio: ['pipe', 'ignore', 'ignore'] }
+  )
+  tabOfTheLastRun.stdin.write('/move-to-background\rrun the tests\r')
+  await theOneJob(env.home)
+  tabOfTheLastRun.kill('SIGKILL')
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    const rows = wsRows(page, 'ws-a')
+    const itsSession = rows.filter({ hasText: 'Fix the login' })
+    await expect(itsSession).toHaveClass(/\bst-idle\b/, within)
+    const task = page.locator(`.ws-tab:has-text("Fix the login") + ${COPIES}`)
+    await expect(task.locator('.ws-tab-title')).toHaveText('run the tests', within)
+    await expect(task.locator('.ws-tab-sub')).toContainText(IN_THE_BACKGROUND)
+    await expect(itsSession).toHaveClass(/\bst-idle\b/)
+    await expect(rows).toHaveCount(3)
+  } finally {
     await quitAndClose(app)
   }
 })

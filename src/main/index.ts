@@ -3595,7 +3595,8 @@ app.whenReady().then(() => {
     leftBehind,
     sessionOfTab,
     sessionOfTheTabThatWas: (tabId) =>
-      [...lastSessionInTab].findLast(([tab]) => tabIdsOf(tab).includes(tabId))?.[1],
+      [...lastSessionInTab].findLast(([tab]) => tabIdsOf(tab).includes(tabId))?.[1] ??
+      savedOpenTabs.tabs.find((tab) => tab.tabIds?.includes(tabId))?.sessionId,
     sessionRebound: (prevId, nextId, source) => {
       workspaceMgr?.onSessionRebind(prevId, nextId, source)
       if (carriesTheWorkOn(source)) sessionsOnThings?.carriedOn(prevId, nextId)

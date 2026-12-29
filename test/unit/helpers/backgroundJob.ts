@@ -18,6 +18,7 @@ export const envOfATaskFromTheList = (): Record<string, string> =>
     template: 'claude',
     interactiveLineage: true,
     originCwd: '/repo',
+    intent: 'run the tests',
     respawnFlags: ['--settings', '/hooks/tab-window.json']
   })
 

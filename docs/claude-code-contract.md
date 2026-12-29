@@ -2734,6 +2734,10 @@ the removal if Koloft quits first.
     `claude agents` had only `--agent claude`. A window that ran `claude attach <jobId>` opens the
     list with ← too; its tasks had no `--settings`, but with `claude --settings <file> attach
     <jobId>` they had that file (1 run each).
+  - A task takes over the waiting spare. Its `state.json`, with `originCwd`, is there 9 to 28 ms
+    before the registry entry loses `spare: true` and goes from `idle` to `busy` (5 of 5 tasks,
+    read every 4 ms). The entry's `name` is the `jobId` until the first answer, also while the task
+    asks for a yes; `intent` in `state.json` holds the words typed from the start.
   - The file is there when the task's first hook (UserPromptSubmit) runs. The task's states read
     as those of a copy: `status` `busy`, then `idle`; `waiting` with `needs` `approve Bash:
     <command>` or `answer: <question>`. Its `name` is 8 characters of its id until its first

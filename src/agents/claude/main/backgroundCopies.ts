@@ -35,6 +35,7 @@ interface BackgroundCopy extends InBackground {
 
 interface JobEntry {
   kind?: unknown
+  spare?: unknown
   jobId?: unknown
   sessionId?: unknown
   cwd?: unknown
@@ -46,6 +47,7 @@ interface JobEntry {
 
 interface JobState {
   forkParentSessionId?: unknown
+  intent?: unknown
   originCwd?: unknown
   respawnFlags?: unknown
   needs?: unknown
@@ -75,20 +77,21 @@ function tabItWasTypedIn({ originCwd, respawnFlags }: JobState): string | undefi
 
 function copyFrom(entry: JobEntry, state: JobState): BackgroundCopy | undefined {
   const { jobId, sessionId, cwd, promptedAt, statusUpdatedAt } = entry
+  if (entry.spare) return undefined
   if (typeof jobId !== 'string' || typeof sessionId !== 'string' || typeof cwd !== 'string')
     return undefined
   const forkedFrom =
     typeof state.forkParentSessionId === 'string' ? state.forkParentSessionId : undefined
   const status = statusOf(entry.status)
   const asks = asksOf(status, state.needs)
-  const name = typeof entry.name === 'string' ? entry.name : undefined
+  const name = entry.name === jobId ? state.intent : entry.name
   return {
     jobId,
     sessionId,
     cwd,
     forkedFrom,
     typedInTab: tabItWasTypedIn(state),
-    name,
+    name: typeof name === 'string' ? name : undefined,
     status,
     ...(asks && { asks }),
     promptedAt,
@@ -193,15 +196,14 @@ export class BackgroundCopies {
   }
 
   carriedOn(from: string, to: string): void {
-    const parents = this.parents.get()
-    if (parents[from]) this.sitsUnder(to, parents[from])
-    for (const [child, parent] of Object.entries(parents))
-      if (parent === from) this.sitsUnder(child, to)
-    this.parents.forget(from)
+    const parent = this.parents.get()[from]
+    if (parent) this.sitsUnder(to, parent)
+    this.itsOwnSitUnder(from, to)
   }
 
   forget(sessionId: string): void {
-    this.parents.forget(sessionId)
+    const parent = this.parents.get()[sessionId]
+    if (parent) this.itsOwnSitUnder(sessionId, parent)
   }
 
   rowOf(sessionId: string): { parentId?: string; inBackground?: InBackground } {
@@ -230,6 +232,12 @@ export class BackgroundCopies {
     if (parents[sessionId] === parentId) return
     parents[sessionId] = parentId
     this.parents.save()
+  }
+
+  private itsOwnSitUnder(sessionId: string, parentId: string): void {
+    for (const [child, parent] of Object.entries(this.parents.get()))
+      if (parent === sessionId) this.sitsUnder(child, parentId)
+    this.parents.forget(sessionId)
   }
 
   private parentOf(copy: BackgroundCopy, itsSessionBefore: string | undefined): string | undefined {

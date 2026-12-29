@@ -658,6 +658,7 @@ describe.each([
             bucketDirOf: () => undefined,
             onSessionBound: () => {},
             adopt: () => {},
+            archiveSession: () => true,
             transcriptFileOf: () => undefined
           } as unknown as ClaudeSetup['store']
         }
@@ -853,7 +854,7 @@ describe.each([
       }
     )
 
-    it('is ended by Stop with claude stop and its job, and its row stops running in the background at once; when claude cannot, it still runs there, and then or when it no longer runs the owner is told so; its row still sits under the session it came from once Koloft was started again', async () => {
+    it('is ended by Stop with claude stop and its job, and its row stops running in the background at once; when claude cannot, it still runs there, and then or when it no longer runs the owner is told so; its row still sits under the session it came from once Koloft was started again, and moves up under the outer one once that session is archived', async () => {
       const { backend, look } = koloft()
       await look()
       claudeStops('exit 1')
@@ -868,6 +869,14 @@ describe.each([
       )
       expect(fs.readFileSync(stopsAsked, 'utf8')).toBe(`stop ${JOB}\n`)
       expect(koloft().backend.copies.rowOf(COPY)).toEqual({ parentId: WINDOW })
+
+      fs.writeFileSync(
+        path.join(world.userData, 'background-copies.json'),
+        JSON.stringify({ [COPY]: WINDOW, [WINDOW]: 'outer-session' })
+      )
+      const again = koloft().backend
+      again.archive(WINDOW)
+      expect(again.copies.rowOf(COPY)).toEqual({ parentId: 'outer-session' })
     })
 
     it.runIf(machine).each([

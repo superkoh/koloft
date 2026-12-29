@@ -56,6 +56,7 @@ const itsFlags = (settings: string): object => ({
 const typedIn = (tabId: string, suffix = '.json'): object => ({
   template: 'claude',
   originCwd: '/repo',
+  intent: 'run the tests',
   ...itsFlags(`/hooks/${tabId}${suffix}`)
 })
 const MOVED = {
@@ -75,6 +76,7 @@ interface Job {
   status?: string
   from: object | null
   spare?: boolean
+  name?: string
   needs?: string
   promptedAt?: number
   statusUpdatedAt?: number
@@ -91,7 +93,7 @@ function writeJob(job: Job): void {
     )
   fs.writeFileSync(
     claudeFile('sessions', `${job.pid}.json`),
-    JSON.stringify({ ...entry, cwd: '/repo', name: '⑂ try it' })
+    JSON.stringify({ cwd: '/repo', name: '⑂ try it', ...entry })
   )
 }
 
@@ -137,7 +139,7 @@ function koloft() {
     joined: (jobId) => joinedJobs.has(jobId),
     adopt: (ids) => ids.forEach((id) => adopted.add(id)),
     tabOf: (sessionId) => tabs.get(sessionId),
-    titleOf: () => '⑂ try it',
+    titleOf: (sessionId) => (sessionId === TASK ? undefined : '⑂ try it'),
     tell: (tabId, event) => told.push([tabId, event]),
     worksIn,
     restsIn,
@@ -195,12 +197,13 @@ describe.each(Object.entries(PLACES))('the copies /fork made that still run, %s'
     expect(copies.rowOf('not-from-koloft')).toEqual({})
   })
 
-  it('a task typed in the list ← opens is shown under the session of the tab it was typed in, with two tabs open in one folder, and under the copy or task a tab shows when it was typed there; the spare process it runs in is shown only once it has the task; a task started outside Koloft, or typed in a tab Koloft does not know, is never shown', async () => {
+  it('a task typed in the list ← opens is shown under the session of the tab it was typed in, with two tabs open in one folder, and under the copy or task a tab shows when it was typed there; the spare process it runs in is shown only once it has begun the task, never as a finished turn, and its first question is told with the words typed; a task started outside Koloft, or typed in a tab Koloft does not know, is never shown', async () => {
     const spare = await aCopy({
       sessionId: TASK,
       status: 'idle',
       from: AN_UNUSED_SPARE_HAS_NO_JOB_FILE,
-      spare: true
+      spare: true,
+      name: JOB
     })
     const taskOf = (jobId: string, sessionId: string, from: object): Promise<Job> =>
       aCopy({ jobId, sessionId, from })
@@ -213,7 +216,7 @@ describe.each(Object.entries(PLACES))('the copies /fork made that still run, %s'
       respawnFlags: ['--agent', 'claude']
     })
     await taskOf('c4', 'with-the-owners-own-settings', typedIn('settings'))
-    const { copies, sessionIn, adopted, listed } = koloft()
+    const { copies, sessionIn, adopted, listed, told } = koloft()
 
     await look(copies)
     expect([...adopted]).toEqual(['in-the-other-tab'])
@@ -221,6 +224,10 @@ describe.each(Object.entries(PLACES))('the copies /fork made that still run, %s'
     expect(copies.rowOf('in-the-other-tab').parentId).toBe(ANOTHER_WINDOW)
 
     const took = typedIn(TAB_OF_THE_WINDOW, WITH_THE_INTERRUPT_HOOK)
+    writeJob({ ...spare, from: took })
+    await look(copies)
+    expect(copies.rowOf(TASK)).toEqual({})
+
     writeJob({
       ...spare,
       spare: undefined,
@@ -233,6 +240,18 @@ describe.each(Object.entries(PLACES))('the copies /fork made that still run, %s'
       parentId: WINDOW,
       inBackground: { status: 'approval', asks: 'Bash: ls' }
     })
+    expect(told.filter(([sessionId]) => sessionId === TASK)).toEqual([
+      [
+        TASK,
+        {
+          type: 'unseen-turn',
+          key: TASK,
+          title: 'run the tests',
+          turn: 'approval',
+          asked: 'Bash: ls'
+        }
+      ]
+    ])
 
     listed.add(TASK)
     sessionIn.set(TAB, TASK)
@@ -276,6 +295,40 @@ describe.each(Object.entries(PLACES))('the copies /fork made that still run, %s'
     })
     again.copies.carriedOn(COPY, COPY_AFTER_CLEAR)
     expect(again.copies.rowOf(COPY_AFTER_CLEAR).parentId).toBe(WINDOW_AFTER_CLEAR)
+  })
+
+  it('a task typed where another task is shown moves up under the outer session when the one between is archived, also once Koloft was started again; when the outermost session is archived, the task that still runs keeps its state, and names no other session, at the next look and once Koloft was started again and no longer knows the tab', async () => {
+    const between = await aCopy({ sessionId: TASK, from: typedIn(TAB_OF_THE_WINDOW) })
+    const { copies, sessionIn, listed } = koloft()
+    await look(copies)
+    listed.add(TASK)
+    sessionIn.set(TAB, TASK)
+    await aCopy({ jobId: OTHER_JOB, sessionId: OTHER, from: typedIn(TAB) })
+    await look(copies)
+    expect(copies.rowOf(OTHER).parentId).toBe(TASK)
+
+    stopped(between)
+    copies.forget(TASK)
+    await look(copies)
+    expect(copies.rowOf(OTHER).parentId).toBe(WINDOW)
+
+    const startedAgain = (): ReturnType<typeof koloft> => {
+      const again = koloft()
+      again.sessionIn.clear()
+      again.listed.delete(WINDOW)
+      again.listed.add(OTHER)
+      return again
+    }
+    const again = startedAgain()
+    expect(again.copies.rowOf(OTHER).parentId).toBe(WINDOW)
+    again.copies.forget(WINDOW)
+    for (const { copies: now } of [again, startedAgain()]) {
+      await look(now)
+      expect(now.rowOf(OTHER)).toEqual({
+        parentId: WINDOW,
+        inBackground: { status: 'working' }
+      })
+    }
   })
 
   it.each<{ when: string; says: Partial<Job>; row: InBackground }>([

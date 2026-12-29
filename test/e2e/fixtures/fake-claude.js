@@ -163,6 +163,7 @@ const jobDirOf = (jobId) => path.join(home, '.claude', 'jobs', jobId)
 const jobStateIn = (dir) => path.join(dir, 'state.json')
 const settingsOfItsScreenIn = (dir) => path.join(dir, 'fake-screen-settings')
 let isASpare = !!jobDir && !fs.existsSync(jobStateIn(jobDir))
+let namedByItsJob = isASpare
 const screenOf = (jobId) => path.join(require('os').tmpdir(), `kfc-job-${jobId}.sock`)
 function runningJobs() {
   const registry = path.join(home, '.claude', 'sessions')
@@ -470,7 +471,10 @@ function fireHook(event, payload, env = process.env) {
     jobPromptedAt = Date.now()
     jobSays('busy')
   }
-  if (event === 'stop') jobSays('idle')
+  if (event === 'stop') {
+    namedByItsJob = false
+    jobSays('idle')
+  }
   const cmd = hooks?.[EVENT_KEY[event]]?.[0]?.hooks?.[0]?.command
   if (!cmd) return ''
   // CC§1
@@ -1063,7 +1067,7 @@ function startAsClaudeWritesIt() {
 const startedAt = Date.now()
 function registerPeer(sessionSince) {
   const procStart = startAsClaudeWritesIt()
-  const itsName = () => (isASpare ? sessionId : sessionTitle())
+  const itsName = () => (namedByItsJob ? path.basename(jobDir) : sessionTitle())
   const name = jobDir ? itsName() : argVal('--name')
   fs.mkdirSync(path.dirname(peerEntry), { recursive: true })
   fs.writeFileSync(
@@ -1689,6 +1693,7 @@ function startATask(text) {
       template: 'claude',
       interactiveLineage: true,
       originCwd: cwd,
+      intent: text,
       ...itsFlags(settings)
     })
   )
