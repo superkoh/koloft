@@ -92,6 +92,8 @@ describe('GitHub in Settings ▸ Inbox', () => {
     })
     expect(picked('Check for news every')).toBe('5 min')
     expect(picked('My own pull requests')).toBe('After 24 h')
+    expect(picked('Repositories')).toBe('All')
+    expect(screen.queryByRole('textbox')).toBeNull()
     expect(
       screen.getByText(/signed in only on a remote machine.*Sign in to it on\s+this Mac/)
     ).toBeTruthy()
@@ -150,6 +152,86 @@ describe('GitHub in Settings ▸ Inbox', () => {
     expect(saved).toEqual([{ ...DEFAULT_GITHUB_INBOX, ...change }])
   })
 
+  describe('Repositories', () => {
+    const pick = (choice: string): void =>
+      void fireEvent.click(within(choices('Repositories')).getByText(choice))
+    const box = (name: string): HTMLTextAreaElement => screen.getByRole('textbox', { name })
+    const type = (name: string, value: string): void => {
+      act(() => box(name).focus())
+      fireEvent.change(box(name), { target: { value } })
+    }
+    const leave = (name: string): void => act(() => box(name).blur())
+    const inUse = (): GithubInboxSettings => useStore.getState().settings.githubInbox
+    const withLists = (
+      repositories: GithubInboxSettings['repositories'],
+      onlyThese: string[],
+      allExcept: string[]
+    ): GithubInboxSettings => ({
+      ...DEFAULT_GITHUB_INBOX,
+      repositories,
+      repositoryLists: { 'only-listed': onlyThese, 'all-but-listed': allExcept }
+    })
+
+    const startWith = (githubInbox: GithubInboxSettings): void =>
+      act(() => useStore.setState((s) => ({ settings: { ...s.settings, githubInbox } })))
+
+    it('Only these with nothing listed shows its box, and the choice made before stays in use until the box is left with a line that reads as a repository; the lines are kept meanwhile, and the choice is saved together with that one', () => {
+      const allBut = withLists('all-but-listed', [], ['acme/noisy'])
+      startWith(allBut)
+      pick('Only these')
+      expect(picked('Repositories')).toBe('Only these')
+      expect(box('Only these').value).toBe('')
+      expect(inUse()).toEqual(allBut)
+
+      type('Only these', ' acme \n\n')
+      leave('Only these')
+      expect(inUse()).toEqual(withLists('all-but-listed', ['acme'], ['acme/noisy']))
+      expect(picked('Repositories')).toBe('Only these')
+      expect(box('Only these').value).toBe('acme')
+
+      saved = []
+      type('Only these', 'acme\n acme/shop \n')
+      expect(saved).toEqual([])
+      leave('Only these')
+      expect(saved).toEqual([withLists('only-listed', ['acme', 'acme/shop'], ['acme/noisy'])])
+      expect(picked('Repositories')).toBe('Only these')
+    })
+
+    it('picking Only these while no line of its list reads as a repository changes nothing', () => {
+      const everything = withLists('all', ['acme'], [])
+      startWith(everything)
+      pick('Only these')
+      expect(box('Only these').value).toBe('acme')
+      expect(inUse()).toEqual(everything)
+    })
+
+    it('each choice keeps its own list and is saved the moment it is picked: Only these once it names a repository, All except these with an empty list too', () => {
+      startWith(withLists('only-listed', ['acme/shop'], []))
+      pick('All except these')
+      expect(box('All except these').value).toBe('')
+      expect(inUse()).toEqual(withLists('all-but-listed', ['acme/shop'], []))
+      type('All except these', 'acme/till')
+      leave('All except these')
+
+      pick('Only these')
+      expect(box('Only these').value).toBe('acme/shop')
+      expect(inUse()).toEqual(withLists('only-listed', ['acme/shop'], ['acme/till']))
+      pick('All except these')
+      expect(box('All except these').value).toBe('acme/till')
+      pick('All')
+      expect(screen.queryByRole('textbox')).toBeNull()
+      expect(inUse()).toEqual(withLists('all', ['acme/shop'], ['acme/till']))
+    })
+
+    it('clearing the box while Only these is in use saves an empty list and keeps the choice', () => {
+      startWith(withLists('only-listed', ['acme/shop'], ['acme/till']))
+      type('Only these', '')
+      leave('Only these')
+      expect(saved).toEqual([withLists('only-listed', [], ['acme/till'])])
+      expect(picked('Repositories')).toBe('Only these')
+    })
+  })
+
   it('an account signed in while the page is open shows up, off', () => {
     act(() => tellAccounts([...ACCOUNTS, signedIn('sam-home', 'github.com')]))
     expect(switches()).toMatchObject({ 'sam-home': false })
@@ -168,6 +250,8 @@ describe('what was saved about GitHub in the Inbox', () => {
       read({
         accounts: ['github.com/sam-work', 7, null, 'github.com/sam-work'],
         everyMin: 2,
+        repositories: 'some',
+        repositoryLists: { 'only-listed': ['acme/shop', 7, null], 'all-but-listed': 'acme/till' },
         issuesAssigned: 'no',
         issuesIOpened: true,
         myPullsAfterHours: 'soon',
@@ -176,9 +260,16 @@ describe('what was saved about GitHub in the Inbox', () => {
     ).toEqual({
       ...DEFAULT_GITHUB_INBOX,
       accounts: ['github.com/sam-work'],
+      repositoryLists: { 'only-listed': ['acme/shop'], 'all-but-listed': [] },
       issuesIOpened: true
     })
-    const chosen = { ...DEFAULT_GITHUB_INBOX, everyMin: 60, myPullsAfterHours: 'never' }
+    const chosen = {
+      ...DEFAULT_GITHUB_INBOX,
+      everyMin: 60,
+      repositories: 'all-but-listed',
+      repositoryLists: { 'only-listed': ['acme/shop'], 'all-but-listed': ['acme/till'] },
+      myPullsAfterHours: 'never'
+    }
     expect(read(chosen)).toEqual(chosen)
   })
 })

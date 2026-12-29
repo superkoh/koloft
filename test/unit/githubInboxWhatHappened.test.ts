@@ -260,6 +260,43 @@ describe('why a thing left GitHub’s list', () => {
     expect(await inbox.goneBecause([idOf(which)])).toEqual({ [idOf(which)]: null })
   })
 
+  it.each<[string, Partial<GithubInboxSettings>]>([
+    [
+      'Only these',
+      {
+        repositories: 'only-listed',
+        repositoryLists: { 'only-listed': ['https://github.com/Acme/Till'], 'all-but-listed': [] }
+      }
+    ],
+    [
+      'All except these',
+      {
+        repositories: 'all-but-listed',
+        repositoryLists: { 'only-listed': [SHOP], 'all-but-listed': ['Acme/Shop'] }
+      }
+    ]
+  ])(
+    'its repository is left out by "%s": all its things leave without a word, one closed since too, those of another repository stay, and allowed again they are back',
+    async (_which, leavesOutTheShop) => {
+      const { inbox, world, idOf } = await threeThingsInTheLine()
+      const till = inbox.github.idOf(
+        inbox.github.issue('acme/till', 7, { by: DANA, assignees: [SAM.login] })
+      )
+      const waiting = [idOf('toReview'), idOf('mine')]
+      world.assigned.closed = true
+      const before = { ...inbox.settings }
+      Object.assign(inbox.settings, leavesOutTheShop)
+      expect(await inbox.goneBecause([idOf('assigned'), ...waiting, till])).toEqual({
+        [idOf('assigned')]: null,
+        [idOf('toReview')]: null,
+        [idOf('mine')]: null
+      })
+
+      Object.assign(inbox.settings, before)
+      expect((await inbox.look()).map((t) => t.id).sort()).toEqual([...waiting, till].sort())
+    }
+  )
+
   it('one that still waits but was not among the 200 of this look stays, one that asks for my review again after I gave one too', async () => {
     const { inbox, world, idOf } = await threeThingsInTheLine()
     world.toReview.reviews.push({

@@ -285,6 +285,11 @@ method. A recheck adds its date, version and command to the bullet.
   (Tailscale.app): 199 files tagged by makehybrid, 0 by `create`.
 - **A launch in roughly the first half-minute after wake fails**: the network, the
   Keychain and file watches all need a moment to come back.
+- **An app's timers count the time the Mac slept.** `process.hrtime()` in Electron, the clock
+  libuv's timers run on, follows `mach_continuous_time`, not `mach_absolute_time`, so a
+  `setTimeout` of 90 s that a sleep cuts in half is overdue at the wake. Measured 2026-12-28,
+  Electron 43.9.1, libuv 1.52.1, macOS 27.2: 3,609,970 s against 3,609,969 s with sleep and
+  3,607,084 s without.
 - **macOS `grep -o` reads about 150 MB a second; `perl` reads the same file 8 times
   faster.** Finding the last `"modelId":"…"` in a 20 MiB transcript took 133 ms with
   `grep -h -o … | tail -n 1` (`LC_ALL=C` or `-F` first saved at most 40 ms), and 16 ms with
@@ -2759,6 +2764,14 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   message (`… [skip ci]`) did not reach the squash, so `main`'s CI still runs on it.
 - The seven bullets above: 2026-12-07, gh 2.104.0, against superkoh/koloft and throwaway
   `verify-probe/lv-*` branches and PRs #3130–#3132, closed and deleted after.
+- **In an issue search, `repo:` and `user:` widen each other, and `-repo:` narrows**:
+  `user:cli` found 1154 open issues, `user:cli repo:microsoft/vscode` 18336, all of the five
+  shown from vscode, and `user:cli -repo:cli/cli` 41. Two `repo:` add up (1113 and 23 gave
+  1136); `author:` with `repo:` narrows (13 pull requests of a bot in `user:cli`, 1 with
+  `repo:cli/cli`). A repository that does not exist is passed over in both forms and is no
+  error, 60 of them beside a real one too; on its own it finds 0. (2026-12-28, GraphQL
+  `search(type: ISSUE)` through gh, by hand on public repos of github.com, once each; not
+  tried on a company server.)
 
 ## §33 ssh
 

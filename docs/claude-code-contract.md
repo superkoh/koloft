@@ -2685,6 +2685,32 @@ the removal if Koloft quits first.
   with the inline text again (`respawnFlags` in its `state.json`); of two
   `--append-system-prompt` only the last was there. So Koloft passes its own prompt and the
   owner's text as one inline text. Not measured: since which version it refuses.
+- **After ← two more processes run the tab's hooks: the moved conversation (`fork`) and a
+  spare (`startup`); the new transcript holds no conversation until the next prompt.**
+  2026-12-28, CC 2.1.358: linux-arm64 in the e2e SSH lab image (Docker, `--network none`, a
+  stand-in Messages API), and again in Koloft with a signed-in account, a tab on a Mac and
+  one over SSH; one or two runs each.
+  - Both processes have `CLAUDE_JOB_DIR` and no tmux variable; the window's own hooks have
+    no `CLAUDE_JOB_DIR`. The two starts come in either order. The moved conversation's
+    `state.json` holds `movedFromSessionId: <old id>`. The spare's start carries
+    `agent_type: "claude"`, its registry entry `spare: true`, its job folder no `state.json`.
+  - The spare writes no transcript until it gets a task. A new task typed in the agents
+    view runs in it, under its id, and the next spare fires another `startup`.
+  - The new transcript held only `ai-title` and `agent-name` records, or was not there at all
+    when the title came from `--name`. The next prompt, or `/effort low`, wrote the whole
+    copied conversation into it. In 70 s back in the conversation with nothing typed, no hook
+    fired.
+  - `--resume <old id>` brought the whole conversation back, the background process running or
+    stopped. `--resume <new id>` before a prompt was refused while that process ran ("That
+    session is running in the background…") and said "No conversation found with session ID"
+    after `claude stop`.
+  - When the window's claude ends, `last-prompt`, `api-request-route` and `cost-state`
+    records follow `continued-in`, so it is not always the old file's last record. A second ←
+    from the resumed old id appends a second `continued-in`.
+  - In nine sessions of one or two turns the first `ai-title` record began 161,633 to 274,823
+    bytes into the transcript, in five of them too late for the 256 KB head scan; a 70 KB
+    `api-request-shape` and a 99 KB attachment came before it. It is written again near the
+    end.
 
 Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the
 background-move and background-job bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
@@ -2692,7 +2718,10 @@ above. Koloft dependents: the fork gate and session_id
 extraction in `src/plugins/sessions/main/hooks.ts`'s injected script (marked `CC§5`);
 `src/agents/claude/main/backgroundCopies.ts`, which lists the copies, `backgroundJobs.ts`
 beside it, which stops one, and `claudeHooks.ts`, whose script keeps a copy's hooks off the
-window's tab and drops the `fork` start of a background session; `src/main/hookRouting.ts`, where
+window's tab and drops the `fork` and `startup` starts of a background process;
+`claudeSessionStore.ts` beside them, which lists neither a transcript with no conversation nor
+one that goes on in another; `src/main/remote/launch.ts`, which removes the log a dead tab left
+of a moved conversation; `src/main/hookRouting.ts`, where
 a tab follows `/branch` and `continued-in`, or leaves a start that never wrote a transcript; `src/agents/claude/main/claudeLaunch.ts`, where a tab on
 another machine removes its owner text once read and leaves its settings file there;
 `removeUnusedPromptFiles` in `src/main/agentPlugin.ts`, which keeps a prompt file for a

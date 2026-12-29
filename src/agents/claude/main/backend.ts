@@ -111,6 +111,7 @@ import {
   SENT_TO_A_SESSION_EVENT,
   TURN_STOPPED_EVENT,
   START_IN_STATUS_LOG,
+  TMUX_NAME_AFTER_THE_START,
   TO_SESSION_FIELD
 } from './claudeHooks'
 import { SHELL_WROTE_EVENT } from '@agents/kit/main/hookScriptParts'
@@ -157,6 +158,8 @@ import { sharedProcessTable } from '../../../main/processTable'
 import {
   findTranscript,
   parseReportedTasks,
+  THE_SAME_CLAUDE_GOES_ON,
+  type ConversationLeft,
   PROJECTS_ROOT,
   sessionEventFromHook,
   transcriptTurns,
@@ -295,7 +298,11 @@ const MISSED_SWEEPS_BEFORE_UNTRACK = 2
 const A_STARTING_SESSION = 'a starting Claude Code session'
 
 type StatusLine = HookReport & {
+  at?: number
+  [TMUX_NAME_AFTER_THE_START]?: string
   tabId?: string
+  transcriptPath?: string
+  cwd?: string
   tmux?: string
   crons?: unknown
   bgl?: string
@@ -307,26 +314,46 @@ type PartOfAStatusLine = 'all' | 'itsState' | 'itsEvent'
 const endsATurn = (line: StatusLine): boolean =>
   line.event === 'stop' || line.event === 'stop-failed'
 
+const startsAConversation = (line: StatusLine): boolean =>
+  line.event === 'start' && line.source !== 'compact'
+
 // CC§2
 function whereItsTurnsStand(linesOfItsSession: StatusLine[]): {
   openTurnFrom: number
-  lastStop?: StatusLine
   stoppedSince?: StatusLine
 } {
   let openTurnFrom = -1
   let stoppedSince: StatusLine | undefined
-  let lastStop: StatusLine | undefined
   linesOfItsSession.forEach((line, i) => {
     if (line.event === 'prompt') {
       openTurnFrom = i
       stoppedSince = undefined
     } else if (line.event === TURN_STOPPED_EVENT) stoppedSince = line
-    else if (endsATurn(line)) {
-      openTurnFrom = -1
-      lastStop = line
-    }
+    else if (endsATurn(line)) openTurnFrom = -1
   })
-  return { openTurnFrom, lastStop, stoppedSince }
+  return { openTurnFrom, stoppedSince }
+}
+
+// CC§8
+function theLastListOfItsClaude(
+  lines: StatusLine[],
+  sessionId: string | undefined
+): { list?: StatusLine; leftSince: ConversationLeft[] } {
+  const leftSince: ConversationLeft[] = []
+  let conversation = sessionId
+  for (const [i, line] of [...lines.entries()].reverse()) {
+    if ((line.sessionId || conversation) !== conversation) {
+      if (conversation !== sessionId && endsATurn(line)) break
+      continue
+    }
+    if (endsATurn(line) && line.bgl !== undefined) return { list: line, leftSince }
+    if (!startsAConversation(line)) continue
+    const left = lines.slice(0, i).findLast(startsAConversation)
+    if (!left?.sessionId || !THE_SAME_CLAUDE_GOES_ON.has(line.source ?? '')) break
+    leftSince.push({ ...left, sessionId: left.sessionId })
+    conversation = left.sessionId
+  }
+  return { leftSince }
 }
 
 function theTurnOpenAtTheQuitThatEnded(
@@ -447,7 +474,8 @@ export class ClaudeBackend implements SessionBackend {
     string,
     { upTo: number; beforeThisRun: number; reports: StatusLine[]; readBeforeThisRun: number }
   >()
-  private statusLogWriters = new Map<string, Pick<StatusLine, 'tabId' | 'tmux'>>()
+  private lastLineOfStatusLogs = new Map<string, StatusLine>()
+  private lastLineNamingItsTmux = new Map<string, StatusLine>()
   private statusLogCaughtUpFor = new Map<string, string>()
   private statusLogSizeWhenItsTabAttached = new Map<string, number>()
   private statusLogSizeWhenKoloftLeft = new Map<string, number>()
@@ -1436,7 +1464,8 @@ export class ClaudeBackend implements SessionBackend {
     this.statusLogCursors.delete(full)
     this.statusLogDraining.delete(full)
     this.statusLogsHeld.delete(full)
-    this.statusLogWriters.delete(full)
+    this.lastLineOfStatusLogs.delete(full)
+    this.lastLineNamingItsTmux.delete(full)
     this.statusLogCaughtUpFor.delete(full)
     this.statusLogSizeWhenItsTabAttached.delete(full)
     this.statusLogSizeWhenKoloftLeft.delete(full)
@@ -1509,10 +1538,17 @@ export class ClaudeBackend implements SessionBackend {
           return []
         }
       })
-      const last = reports.at(-1)
-      if (last) this.statusLogWriters.set(full, { tabId: last.tabId, tmux: last.tmux })
-      if (!held) this.handleStatusLines(reports)
-      else {
+      const last = { line: reports.at(-1), namingItsTmux: reports.findLast((r) => r.tmux) }
+      const asRead = { fromBeforeThisRun: readsFromBeforeThisRun }
+      if (last.line) this.lastLineOfStatusLogs.set(full, { ...last.line, ...asRead })
+      if (last.namingItsTmux)
+        this.lastLineNamingItsTmux.set(full, { ...last.namingItsTmux, ...asRead })
+      if (!held) {
+        // CC§5
+        const takenBackBy = this.statusLogCaughtUpFor.get(full)
+        for (const report of reports) if (takenBackBy && !report.tmux) report.tabId = takenBackBy
+        this.handleStatusLines(reports)
+      } else {
         held.reports.push(...reports)
         if (readsFromBeforeThisRun) held.readBeforeThisRun = held.reports.length
         if (cur.offset >= held.upTo) {
@@ -1541,9 +1577,9 @@ export class ClaudeBackend implements SessionBackend {
 
   private itsClaudeWasAttachedToSinceItsLastRead(full: string): boolean {
     if (this.statusLogsHeld.has(full)) return false
-    const writer = this.statusLogWriters.get(full)
-    const tab = writer && this.liveTabFor(writer)
-    return !!tab && tab !== writer.tabId && this.statusLogCaughtUpFor.get(full) !== tab
+    const tab = this.liveTabOfTheClaudeWriting(full)
+    const startedHere = tab === this.lastLineOfStatusLogs.get(full)?.tabId
+    return !!tab && !startedHere && this.statusLogCaughtUpFor.get(full) !== tab
   }
 
   private noteWhereTheStatusLogsStandAsATabAttaches(mirror: string): void {
@@ -1564,23 +1600,14 @@ export class ClaudeBackend implements SessionBackend {
     reports: StatusLine[],
     fromBeforeThisRun: ReadonlySet<StatusLine>
   ): void {
-    const ofAClaudeThatOutlivedLastRun = new Map<string, StatusLine[]>()
-    const others: StatusLine[] = []
-    for (const report of reports) {
-      const tab = this.liveTabFor(report)
-      if (!tab || (tab === report.tabId && !this.statusLogSizeWhenKoloftLeft.has(full))) {
-        others.push(report)
-        continue
-      }
-      const itsLines = ofAClaudeThatOutlivedLastRun.get(tab) ?? []
-      itsLines.push(report)
-      ofAClaudeThatOutlivedLastRun.set(tab, itsLines)
-    }
-    this.handleStatusLines(others)
-    for (const [tabId, lines] of ofAClaudeThatOutlivedLastRun) {
-      this.statusLogCaughtUpFor.set(full, tabId)
-      this.catchUpWithWhatItDidBeforeThisRun(tabId, lines, fromBeforeThisRun)
-    }
+    const tabId = this.liveTabOfTheClaudeWriting(full)
+    if (!tabId) return
+    const startedHere = tabId === this.lastLineOfStatusLogs.get(full)?.tabId
+    if (startedHere && !this.statusLogSizeWhenKoloftLeft.has(full))
+      return this.handleStatusLines(reports)
+    for (const report of reports) report.tabId = tabId
+    this.statusLogCaughtUpFor.set(full, tabId)
+    this.catchUpWithWhatItDidBeforeThisRun(tabId, reports, fromBeforeThisRun)
   }
 
   private catchUpWithWhatItDidBeforeThisRun(
@@ -1588,13 +1615,23 @@ export class ClaudeBackend implements SessionBackend {
     lines: StatusLine[],
     fromBeforeThisRun: ReadonlySet<StatusLine>
   ): void {
-    const lastStart = lines.findLast((l) => l.event === 'start' && l.source !== 'compact')
-    for (const line of lines) this.handleStatusLine(line, line === lastStart ? 'all' : 'itsState')
+    const lastStart = lines.findLast(startsAConversation)
+    const lastStartAt = lastStart ? lines.indexOf(lastStart) : -1
+    const held = this.sessionIdOf(tabId)
+    // CC§5
+    const isWhereTheLogEnds = !!held && lines.at(-1)?.sessionId === held
+    for (const [i, line] of lines.entries()) {
+      const ofAConversationItLeft = isWhereTheLogEnds
+        ? !!line.sessionId && line.sessionId !== held
+        : i < lastStartAt && !ownsHookReport(line, this.sessionIdOf(tabId))
+      if (!ofAConversationItLeft)
+        this.handleStatusLine(line, line === lastStart ? 'all' : 'itsState')
+    }
     if (lastStart) this.d.tracker.itsStartIsFromBeforeThisRun(tabId)
     const sessionId = this.sessionIdOf(tabId)
     if (sessionId) void this.neverRead.tell(sessionId)
     const itsSession = lines.filter((l) => l.event !== 'start' && ownsHookReport(l, sessionId))
-    const { openTurnFrom, lastStop, stoppedSince } = whereItsTurnsStand(itsSession)
+    const { openTurnFrom, stoppedSince } = whereItsTurnsStand(itsSession)
     const endedWhileKoloftWasClosed = theTurnOpenAtTheQuitThatEnded(itsSession, fromBeforeThisRun)
     if (endedWhileKoloftWasClosed) {
       this.d.tracker.theNextStopEndsATurnReadAsHistory(
@@ -1616,21 +1653,73 @@ export class ClaudeBackend implements SessionBackend {
       this.readsAgainWhatAskedBefore = false
     }
     const rememberTheTasksLeft = (): void => {
-      const tasksLeft = lastStop && parseReportedTasks(lastStop.bgl)
-      if (tasksLeft) void this.d.tracker.rememberTasksItsLastTurnLeft(tabId, tasksLeft)
+      const { list, leftSince } = theLastListOfItsClaude(lines, sessionId)
+      const tasksLeft = list && parseReportedTasks(list.bgl)
+      if (!tasksLeft) return
+      if (Array.isArray(list.crons)) this.d.tracker.setSessionCrons(tabId, list.crons)
+      void this.d.tracker.rememberTasksItsLastTurnLeft(
+        tabId,
+        tasksLeft,
+        leftSince,
+        Number(list.at) * 1000 || undefined
+      )
     }
     if (openTurnFrom < 0) rememberTheTasksLeft()
     else if (!stoppedSince) readTheOpenTurnAgain()
     else
-      void this.d.tracker
-        .anotherTurnIsOnDiskAfter(tabId, stoppedSince.promptId)
-        .then((began) => (began ? readTheOpenTurnAgain() : rememberTheTasksLeft()))
+      void this.d.tracker.anotherTurnIsOnDiskAfter(tabId, stoppedSince.promptId).then((began) => {
+        if (began) readTheOpenTurnAgain()
+        else if (began === false) rememberTheTasksLeft()
+      })
   }
 
   private liveTabFor(report: { tabId?: string; tmux?: string }): string | undefined {
     if (report.tabId && this.d.pty.get(report.tabId)) return report.tabId
     const tab = report.tmux ? this.tabRunningTmux(report.tmux) : undefined
     return tab && attachedToAnAgentThatKeptRunning(tab) ? tab : undefined
+  }
+
+  // CC§5
+  private attachedTabOnlyItsLogReportsFor(sessionId: string | undefined): string | undefined {
+    const { pty, tracker } = this.d
+    return tracker
+      .list()
+      .find(
+        (s) =>
+          s.alive &&
+          !!sessionId &&
+          s.sessionId === sessionId &&
+          !!tracker.remoteOf(s.tabId) &&
+          !!pty.get(s.tabId) &&
+          attachedToAnAgentThatKeptRunning(s.tabId) &&
+          !this.jobJoinedBy.has(s.tabId)
+      )?.tabId
+  }
+
+  // CC§5
+  private liveTabOfTheClaudeWriting(full: string): string | undefined {
+    const last = this.lastLineOfStatusLogs.get(full)
+    if (!last) return undefined
+    const tab = this.liveTabOfItsLastLine(full, last)
+    if (tab || last.tmux) return tab
+    const itsWindow = this.lastLineNamingItsTmux.get(full)
+    return (
+      this.attachedTabOnlyItsLogReportsFor(last.sessionId) ??
+      (itsWindow && this.liveTabOfItsLastLine(full, itsWindow))
+    )
+  }
+
+  // ADR-0044
+  private liveTabOfItsLastLine(full: string, last: StatusLine): string | undefined {
+    const { tabId, tmux, sessionId, [TMUX_NAME_AFTER_THE_START]: nameNow } = last
+    if (last.event !== 'start' || !tmux || !sessionId) return this.liveTabFor(last)
+    const tabUnderItsNewName = this.liveTabFor({
+      tabId,
+      tmux: nameNow || tmuxSessionName(sessionId)
+    })
+    const itsTabMayStillHaveTheOldName =
+      !last.fromBeforeThisRun && !this.statusLogCaughtUpFor.has(full)
+    return tabUnderItsNewName ?? (itsTabMayStillHaveTheOldName ? this.liveTabFor(last) : undefined)
   }
 
   tabOfTmuxSession(host: string, name: string): string | undefined {

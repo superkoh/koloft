@@ -70,6 +70,7 @@ import {
   heartbeatsAnsweredAsking,
   installFakeRemote,
   installRemoteAgy,
+  itsFirstTurnHasEndedOnItsRow,
   killFakeRemote,
   liveTmuxSessions,
   machineAgyApiCalls,
@@ -186,8 +187,9 @@ async function coldRemoteAgyWorktreeRow(
   await agyReady(page)
   await runIn(page, centerTerm(page), `first words in ${name}`)
   const row = wsRows(page, REMOTE_WS_NAME).filter({ hasText: `first words in ${name}` })
+  const { id, tabId } = await boundRemoteSession(page, 'agy')
+  await itsFirstTurnHasEndedOnItsRow(page, tabId)
   await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
-  const { id } = await boundRemoteSession(page, 'agy')
   fs.writeFileSync(path.join(tree, 'kept.txt'), 'committed on the branch')
   gitCommitAll(tree)
   await sendShortcut(app, 'shortcut:close-tab')
@@ -1071,9 +1073,9 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await agyReady(page)
       await runIn(page, centerTerm(page), 'keep remote')
       const row = wsRows(page, REMOTE_WS_NAME).filter({ hasText: 'keep remote' })
+      const { id, tabId } = await boundRemoteSession(page, 'agy')
+      await itsFirstTurnHasEndedOnItsRow(page, tabId)
       await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
-      const { id } = await boundRemoteSession(page, 'agy')
-      const [tabId] = await termIds(page)
       await expect(row.locator('.ws-tab-title')).toHaveText('keep remote')
 
       breakConnection(env)

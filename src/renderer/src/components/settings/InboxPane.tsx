@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
+import type { JSX } from 'react'
 import {
   INBOX_CARDS_MOST,
   INBOX_MATTERS_MAX_CHARS,
@@ -9,6 +9,7 @@ import { isComposing } from '../../keys'
 import { fillsOfOnOrOff } from '../../pluginUi'
 import { INBOX_SETTINGS } from '../../slots'
 import { useStore } from '../../store'
+import { useDraftSavedWhenLeft } from './useDraftSavedWhenLeft'
 import { updateSettings } from './useSettingsUpdate'
 
 const COMES_BACK: [InboxSettings['dismissedComeBack'], string][] = [
@@ -18,41 +19,6 @@ const COMES_BACK: [InboxSettings['dismissedComeBack'], string][] = [
 
 const save = (patch: Partial<InboxSettings>): void =>
   updateSettings({ inbox: { ...useStore.getState().settings.inbox, ...patch } })
-
-function useDraftSavedWhenLeft(
-  saved: string,
-  keep: (draft: string) => string
-): {
-  value: string
-  onChange: (e: { target: { value: string } }) => void
-  onBlur: (e: { currentTarget: Element }) => void
-  saveNow: () => void
-} {
-  const [draft, setDraft] = useState(saved)
-  useEffect(() => setDraft(saved), [saved])
-  const saveNow = (): void => {
-    if (draft !== saved) setDraft(keep(draft))
-  }
-  const saveRef = useRef(saveNow)
-  saveRef.current = saveNow
-  useEffect(() => {
-    const saveUnfinished = (): void => saveRef.current()
-    window.addEventListener('pagehide', saveUnfinished)
-    return () => {
-      window.removeEventListener('pagehide', saveUnfinished)
-      saveUnfinished()
-    }
-  }, [])
-  return {
-    value: draft,
-    onChange: (e) => setDraft(e.target.value),
-    onBlur: (e) => {
-      const onlyTheWindowLostFocus = document.activeElement === e.currentTarget
-      if (!onlyTheWindowLostFocus) saveNow()
-    },
-    saveNow
-  }
-}
 
 function WhatMatters({ matters }: { matters: string }): JSX.Element {
   const { saveNow: _, ...field } = useDraftSavedWhenLeft(matters, (draft) => {

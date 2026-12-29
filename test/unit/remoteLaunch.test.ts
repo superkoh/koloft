@@ -1126,52 +1126,81 @@ describe('U-TAB-*: the tab script on the machine', () => {
     }
   )
 
-  // PLATFORM§76
-  it('starting the agent afresh under a tmux name removes the reports an agent of an earlier tab left under that name once no process runs that tab’s script as an agent’s pane, even while the tmux server it started or its own launch shell still names it, and keeps those of a tab still running there, those under another name, and the earlier tab’s other hook files', async () => {
-    const b = box(spec())
-    const hooks = path.join(b.home, '.koloft', 'hook-sessions')
-    fs.mkdirSync(hooks, { recursive: true })
-    const reported = (tab: string, tmux: string): string[] => {
-      const files = [`${tab}.status.jsonl`, `${tab}.json`].map((n) => path.join(hooks, n))
-      for (const f of files)
-        fs.writeFileSync(
-          f,
-          `{"tabId":"${tab}","event":"ask","sessionId":"sess1","tmux":"${tmux}"}\n`
-        )
-      return files
-    }
-    const gone = reported('pty-dead-1', 'k-sess1')
-    const said = path.join(hooks, 'pty-dead-1.said')
-    fs.writeFileSync(said, 'owner words\n')
-    const kept = [...reported('pty-live-1', 'k-sess1'), ...reported('pty-else-1', 'k-other'), said]
-    const script = (tab: string): string => path.join(b.tabs, `${tab}.sh`)
-    const showing = [
-      `sh ${script('pty-live-1')} run`,
-      `tmux -L koloft new-session -d -s k-sess1 sh ${script('pty-dead-1')} run`,
-      `sh ${script('pty-dead-1')} start 80 24`
-    ]
-    const running = showing.map((args) =>
-      spawn('/bin/bash', ['-c', `exec -a ${JSON.stringify(args)} sleep 30`], {
-        detached: true,
-        stdio: 'ignore'
-      })
-    )
-    try {
-      await vi.waitFor(() => {
-        const listed = spawnSync('ps', ['-A', '-o', 'args='], { encoding: 'utf8' }).stdout
-        expect(showing.filter((args) => !listed.includes(args))).toEqual([])
-      }, A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN)
-      expect(b.run().status).toBe(0)
-    } finally {
-      for (const p of running) {
-        try {
-          process.kill(-p.pid!)
-        } catch {}
+  // PLATFORM§76 CC§5
+  it.each([
+    { doing: 'starting the agent afresh', mode: 'start' },
+    { doing: 'attaching again', mode: 'attach' }
+  ])(
+    '$doing under a tmux name removes the reports an agent of an earlier tab left under that name, or left as it moved to that conversation by a /clear and said nothing since, or under its old name when Claude Code then moved its conversation to this session, once no process runs that tab’s script as an agent’s pane, even while the tmux server it started or its own launch shell still names it, and keeps those of a tab still running there, those under another name or of another session, and the earlier tab’s other hook files',
+    async ({ mode }) => {
+      const b = box(spec())
+      const hooks = path.join(b.home, '.koloft', 'hook-sessions')
+      fs.mkdirSync(hooks, { recursive: true })
+      const reported = (tab: string, ...lines: string[]): string[] => {
+        const files = [`${tab}.status.jsonl`, `${tab}.json`].map((n) => path.join(hooks, n))
+        for (const f of files)
+          fs.writeFileSync(f, lines.map((l) => `{"tabId":"${tab}",${l}}\n`).join(''))
+        return files
       }
+      const start = (sessionId: string, source: string): string =>
+        `"event":"start","sessionId":"${sessionId}","transcriptPath":"","cwd":"/","reason":"","source":"${source}","account":"","tmux":"k-before","inStatusLog":true`
+      const under = (tab: string, tmux: string): string[] =>
+        reported(tab, `"event":"ask","sessionId":"sess1","tmux":"${tmux}"`)
+      const clearedInto = (tab: string, sessionId: string): string[] =>
+        reported(tab, start(sessionId, 'clear'))
+      const movedInto = (tab: string, sessionId: string): string[] =>
+        reported(
+          tab,
+          start('before', 'startup'),
+          `"event":"prompt","sessionId":"${sessionId}","message":"","tmux":""`
+        )
+      const gone = [
+        ...under('pty-dead-1', 'k-sess1'),
+        ...clearedInto('pty-dead-2', 'sess1'),
+        ...movedInto('pty-dead-3', 'sess1')
+      ]
+      const said = path.join(hooks, 'pty-dead-1.said')
+      fs.writeFileSync(said, 'owner words\n')
+      const kept = [
+        ...under('pty-live-1', 'k-sess1'),
+        ...clearedInto('pty-live-2', 'sess1'),
+        ...movedInto('pty-live-3', 'sess1'),
+        ...under('pty-else-1', 'k-other'),
+        ...clearedInto('pty-else-2', 'sess2'),
+        ...movedInto('pty-else-3', 'sess2'),
+        said
+      ]
+      const script = (tab: string): string => path.join(b.tabs, `${tab}.sh`)
+      const showing = [
+        `sh ${script('pty-live-1')} run`,
+        `sh ${script('pty-live-2')} run`,
+        `sh ${script('pty-live-3')} run`,
+        `tmux -L koloft new-session -d -s k-sess1 sh ${script('pty-dead-1')} run`,
+        `sh ${script('pty-dead-1')} start 80 24`
+      ]
+      const running = showing.map((args) =>
+        spawn('/bin/bash', ['-c', `exec -a ${JSON.stringify(args)} sleep 30`], {
+          detached: true,
+          stdio: 'ignore'
+        })
+      )
+      try {
+        await vi.waitFor(() => {
+          const listed = spawnSync('ps', ['-A', '-o', 'args='], { encoding: 'utf8' }).stdout
+          expect(showing.filter((args) => !listed.includes(args))).toEqual([])
+        }, A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN)
+        expect(b.run(mode).status).toBe(0)
+      } finally {
+        for (const p of running) {
+          try {
+            process.kill(-p.pid!)
+          } catch {}
+        }
+      }
+      expect(gone.filter((f) => fs.existsSync(f))).toEqual([])
+      expect(kept.filter((f) => fs.existsSync(f))).toEqual(kept)
     }
-    expect(gone.filter((f) => fs.existsSync(f))).toEqual([])
-    expect(kept.filter((f) => fs.existsSync(f))).toEqual(kept)
-  })
+  )
 
   // CC§12 AGY§29 PLATFORM§35
   it.skipIf(!PYTHON_WITH_PTY).each([

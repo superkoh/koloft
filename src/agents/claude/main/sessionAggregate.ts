@@ -7,6 +7,7 @@ import {
 import { PLACEHOLDER_SESSION_TITLE } from './titleSources'
 import { encodeCwd } from '@shared/cwdKey'
 import { classifyUserPrompt, compactionSummary, INTERRUPT_TEXTS, whoTyped } from './sessionTracker'
+import { continuedInOf } from '../../../main/hookRouting'
 import { parseRecord, type TextBlock, type TranscriptRecord } from '../../../main/transcriptRecord'
 
 export interface Bucket {
@@ -80,11 +81,18 @@ export interface JsonlTail {
   worktreeState?: WorktreeStateMeta | null
   relocatedCwd?: string
   customTitle?: string
+  aiTitle?: string
+  continuedIn?: string
   lastWrittenUnderAnotherSession?: boolean
 }
 
 // CC§2
 export const CONVERSATION_RECORD = /"userType":"[^"]*","entrypoint":/
+
+// CC§5
+function goesOnInAfter(line: string, before: string | undefined): string | undefined {
+  return CONVERSATION_RECORD.test(line) ? undefined : (continuedInOf(line) ?? before)
+}
 
 // CC§2 CC§4 CC§9
 export function extractJsonlTail(lines: Iterable<string>): JsonlTail {
@@ -92,15 +100,19 @@ export function extractJsonlTail(lines: Iterable<string>): JsonlTail {
   let lastOfTheConversation = ''
   for (const line of lines) {
     if (CONVERSATION_RECORD.test(line)) lastOfTheConversation = line
+    tail.continuedIn = goesOnInAfter(line, tail.continuedIn)
     if (
       !line.includes('"worktree-state"') &&
       !line.includes('"relocated"') &&
-      !line.includes('"custom-title"')
+      !line.includes('"custom-title"') &&
+      !line.includes('"ai-title"')
     )
       continue
     const obj = parseRecord(line)
     if (obj?.type === 'custom-title' && typeof obj.customTitle === 'string' && obj.customTitle) {
       tail.customTitle = obj.customTitle
+    } else if (obj?.type === 'ai-title' && typeof obj.aiTitle === 'string' && obj.aiTitle) {
+      tail.aiTitle = obj.aiTitle
     } else if (obj?.type === 'worktree-state') {
       const ws = obj.worktreeSession === null ? null : readWorktreeState(obj)
       if (ws !== undefined) tail.worktreeState = ws
@@ -122,6 +134,7 @@ export function extractJsonlMeta(lines: Iterable<string>): Partial<SessionMeta> 
   for (const line of lines) {
     const obj = parseRecord(line)
     if (!obj) continue
+    meta.continuedIn = goesOnInAfter(line, meta.continuedIn)
     if (
       meta.summary === undefined &&
       obj.type === 'summary' &&
@@ -205,6 +218,8 @@ export interface SessionMeta {
   timestamp: string
   worktreeState?: WorktreeStateMeta
   startedByAnotherSession?: boolean
+  holdsNoConversation?: boolean
+  continuedIn?: string
 }
 
 export interface AggregateDeps {

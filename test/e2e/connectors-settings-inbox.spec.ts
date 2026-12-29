@@ -210,7 +210,7 @@ test.describe('Settings ▸ Connectors, Git platform preservation, and expired-a
     }
   })
 
-  test('generic connector offline never posts, expired posts High card linking to Settings ▸ Connectors, reconnect withdraws and bumps authEpoch so second expiry posts again, a workspace keeps the account an older Koloft saved for it and gets a second one beside it, its session names one of the two and no longer has to once the other account is removed, which also withdraws its card, and removing the workspace clears its accounts', async ({
+  test('generic connector offline never posts, expired posts High card linking to Settings ▸ Connectors, reconnect withdraws and bumps authEpoch so a second expiry, found at once when the service refuses the sign-in of a read from a session, posts again, a workspace keeps the account an older Koloft saved for it and gets a second one beside it, its session names one of the two and no longer has to once the other account is removed, which also withdraws its card, and removing the workspace clears its accounts', async ({
     env
   }) => {
     const healthFile = path.join(env.home, 'connector-health.json')
@@ -259,9 +259,18 @@ test.describe('Settings ▸ Connectors, Git platform preservation, and expired-a
         .poll(() => readConnectorStore(env).accounts.find((a) => a.id === 'acc-work')?.authEpoch)
         .toBe(2)
 
+      await startSessionIn(page, 'ws-a')
+      const tab = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
+      const statusOfWork = (): string | undefined =>
+        readConnectorStore(env).accounts.find((a) => a.id === 'acc-work')?.status
+      expect(await koloftInSession(page, tab, 'test-connector read')).toBe('0')
       fs.writeFileSync(healthFile, JSON.stringify({ 'acc-work': 'expired', 'acc-personal': 'ok' }))
-      await page.evaluate(() => window.api.connectors.check())
+      expect(statusOfWork()).toBe('ok')
+      expect(await koloftInSession(page, tab, 'test-connector read')).toBe('1')
+      expect(await saidIn(page, tab)).toContain('TestServicerefusedthesign-in.')
+      await expect.poll(statusOfWork).toBe('expired')
 
+      await openInbox(page)
       const secondCard = inboxCard(page, 'Test Service account expired: work@acme.test')
       await expect(secondCard).toBeVisible({ timeout: STEP_TIMEOUT_MS })
 
@@ -274,8 +283,6 @@ test.describe('Settings ▸ Connectors, Git platform preservation, and expired-a
       await expect.poll(accountsOfWsA).toEqual(['acc-work', 'acc-personal'])
       await closeWorkspaceConnectors(dialog)
 
-      await startSessionIn(page, 'ws-a')
-      const tab = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
       expect(await koloftInSession(page, tab, 'test-connector read')).toBe('1')
       const refusal = await saidIn(page, tab)
       expect(refusal).toContain('work@acme.test(id:acc-work,expired)')
@@ -288,7 +295,6 @@ test.describe('Settings ▸ Connectors, Git platform preservation, and expired-a
       ).toBe('0')
       expect(await readsAsPersonal()).toBe(1)
 
-      await openInbox(page)
       await expect(secondCard).toBeVisible()
 
       main = await openConnectorsPane(page)

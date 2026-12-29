@@ -46,6 +46,8 @@ When it runs: --every 30m, --every 2h, --daily 09:00, --weekly mon,wed,fri@09:00
     --every runs on the clock: every 2h is 0:00, 2:00, 4:00 and so on.
     --once runs one time on that day at that time. Once that run has started, the task leaves the list; "koloft cron show" with its name still finds it.
     --after waits that long after each run's tab is gone, then starts the next run. The wait also starts again when the task is saved or turned on.
+    A time that passed while Koloft was closed or the Mac was asleep is made up: the task runs once when Koloft is back, however many times it missed. "koloft cron show" lists the missed times too. Times from before the task was added, changed or turned on do not count.
+    In a workspace on another machine, a run waits up to 3 minutes for that machine to answer, then says it cannot be reached.
 Options: --backend claude|codex|agy, --model <model>, --effort low|medium|high|xhigh|max, --permission same|acceptEdits|skipAll, --when-done open|close
     same (the default): the same permission as a session started from the sidebar's + button. With Skip permission prompts off in Settings ▸ Accounts, a run then waits on each ask until someone answers.
     acceptEdits: may change files without asking.

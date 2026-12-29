@@ -34,6 +34,9 @@ export function seedDiscordBinding(env: E2EEnv): void {
 export const discordCardsFor = (fake: FakeDiscord, needle: string): FakePost[] =>
   fake.posted.filter((p) => p.channelId === CHANNEL.id && p.content.includes(needle))
 
+export const discordFilesIn = (fake: FakeDiscord): FakePost[] =>
+  fake.posted.filter((p) => p.channelId === CHANNEL.id && p.files.length > 0)
+
 export async function waitDiscordCard(fake: FakeDiscord, needle: string): Promise<FakePost> {
   await expect
     .poll(() => discordCardsFor(fake, needle).length, { timeout: STARTS_AND_ANSWERS_MS })

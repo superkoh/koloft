@@ -111,6 +111,10 @@ const copies = (...name: string[]): string => inHome('.koloft', 'claude-cli', ..
 const copyOf = (version: string): string => copies(version, 'claude')
 const thePersonHas = (version: string): void =>
   writeProgram(personsClaude(), standInClaude(home, version))
+const thePersonsPrintsNoVersion = (): void => {
+  thePersonHas(OLDER)
+  write(inHome('version-first'), `[ "$version" != ${OLDER} ] || exit 1`)
+}
 const koloftHas = (version: string, namesModels = ''): void =>
   writeProgram(copyOf(version), standInClaude(home, version, namesModels))
 const downloaded = (): string[] =>
@@ -526,6 +530,17 @@ describe('a version that cannot be put there', () => {
     })
   })
 
+  it('leaves a tab on the person’s own that prints no version, and the words claim no more than that it was already there', async () => {
+    thePersonsPrintsNoVersion()
+    theLine.does('exit 6')
+    const opened = await tab(wants(LISTED))
+    expect(opened).toMatchObject({ status: 0, ran: personsClaude() })
+    expect(opened.says).toEqual([
+      expect.stringMatching(/runs the Claude Code that is already on this machine\..*failed/)
+    ])
+    expect(opened.says[0]).not.toContain('newest')
+  })
+
   it('is not tried again by a tab that starts right after, which says it too, but by one more than ten minutes later, which then runs it', async () => {
     thePersonHas(OLDER)
     theLine.does('exit 6')
@@ -542,21 +557,35 @@ describe('a version that cannot be put there', () => {
 })
 
 describe('on a slow line', () => {
-  it('a tab waits 15 seconds, opens on the person’s own and says the download goes on; that download is the one a later tab runs', async () => {
-    thePersonHas(OLDER)
-    theLine.isSlow()
-    const first = await tab(wants(LISTED))
-    expect(first).toMatchObject({
-      status: 0,
-      ran: personsClaude(),
-      says: [expect.stringMatching(new RegExp(`${OLDER}.*${LISTED}.*still downloading`))]
-    })
-    expect(linesOf('seconds-waited')).toHaveLength(A_START_WAITS_FOR_AT_MOST_S)
-    theLine.goesOn()
-    await theDownloadIsOver()
-    expect(await tab(wants(LISTED))).toMatchObject({ ran: copyOf(LISTED), says: [] })
-    expect(downloaded()).toHaveLength(2)
-  })
+  it.each([
+    {
+      own: 'the person’s own',
+      given: () => thePersonHas(OLDER),
+      runsNow: `runs Claude Code ${OLDER}\\.`
+    },
+    {
+      own: 'the person’s own, which prints no version,',
+      given: thePersonsPrintsNoVersion,
+      runsNow: 'runs the Claude Code that is already on this machine\\.'
+    }
+  ])(
+    'a tab waits 15 seconds, opens on $own and says the download goes on; that download is the one a later tab runs',
+    async ({ given, runsNow }) => {
+      given()
+      theLine.isSlowForSeconds(MORE_SECONDS_THAN_A_START_WAITS_WITH_A_GOOD_ONE_THERE)
+      const first = await tab(wants(LISTED))
+      expect(first).toMatchObject({
+        status: 0,
+        ran: personsClaude(),
+        says: [expect.stringMatching(new RegExp(`${runsNow}.*${LISTED}.*still downloading`))]
+      })
+      expect(linesOf('seconds-waited')).toHaveLength(A_START_WAITS_FOR_AT_MOST_S)
+      theLine.goesOn()
+      await theDownloadIsOver()
+      expect(await tab(wants(LISTED))).toMatchObject({ ran: copyOf(LISTED), says: [] })
+      expect(downloaded()).toHaveLength(2)
+    }
+  )
 
   it.each([
     { theirs: 'a version the list took back', has: NEWER, takenBack: [NEWER] },
@@ -574,6 +603,39 @@ describe('on a slow line', () => {
       expect(timesAsked(has, 'update')).toBe(0)
     }
   )
+})
+
+describe.each([
+  { damage: 'does not start', damaged: '#!/bin/sh\nexit 1\n' },
+  { damage: 'is another version than its folder says', damaged: undefined }
+])('a copy in Koloft’s folder there that $damage', ({ damaged }) => {
+  const isDamaged = (version: string): void => {
+    writeProgram(copyOf(version), damaged ?? standInClaude(home, NEXT))
+    write(copies(`.${version}.download`), 'done\n')
+    lastTouched(copies(`.${version}.download`), A_DAY_MIN)
+  }
+
+  it('is fetched again by the next tab, which runs the new one', async () => {
+    thePersonHas(OLDER)
+    isDamaged(LISTED)
+    expect(await tab(wants(LISTED))).toMatchObject({ status: 0, ran: copyOf(LISTED), says: [] })
+    expect(downloaded()).toHaveLength(2)
+    expect(fs.readFileSync(copyOf(LISTED), 'utf8')).toBe(standInClaude(home, LISTED))
+  })
+
+  it.each([
+    { works: 'the person’s own', given: () => thePersonHas(OLDER), runs: personsClaude },
+    { works: 'an older copy', given: () => koloftHas(OLDER), runs: () => copyOf(OLDER) }
+  ])('does not stop a tab with no network there: it opens on $works', async ({ given, runs }) => {
+    given()
+    isDamaged(LISTED)
+    theLine.does('exit 6')
+    expect(await tab(wants(LISTED))).toMatchObject({
+      status: 0,
+      ran: runs(),
+      says: [expect.stringMatching(new RegExp(`runs Claude Code ${OLDER}\\..*${LISTED}.*failed`))]
+    })
+  })
 })
 
 describe('a version the list took back', () => {

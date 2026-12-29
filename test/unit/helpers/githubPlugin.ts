@@ -64,7 +64,8 @@ export interface Setup {
   picked?: Record<string, GitAccountView>
   repositoriesWithNoPick?: string[]
   keyNotReadable?: GitAccountView[]
-  owner?: 'allows' | 'declines'
+  owner?: 'allows' | 'declines' | 'says nothing'
+  findsTheAccountMs?: number
   whileItWaits?: (accounts: Accounts) => void
   gh?: { ok: boolean; out: string }
   machineAnswers?: GhResult | null
@@ -118,6 +119,7 @@ export function koloftWithGithub(setup: Setup & { cwd: string }): KoloftWithGith
     asked: (id, ask) => {
       dialogs.push(ask)
       setup.whileItWaits?.(accounts)
+      if (setup.owner === 'says nothing') return
       setTimeout(() => writeAsks.answer(id, setup.owner !== 'declines'))
     },
     running: () => {},
@@ -142,7 +144,10 @@ export function koloftWithGithub(setup: Setup & { cwd: string }): KoloftWithGith
     restampRows: () => {},
     browserCookies: async () => [],
     accounts: {
-      ready: async () => {},
+      ready: async () => {
+        if (setup.findsTheAccountMs)
+          await new Promise((found) => setTimeout(found, setup.findsTheAccountMs))
+      },
       picked: (where) => {
         const a = pickedIn(where)
         return a && accountKey(a.id, a.machine)
