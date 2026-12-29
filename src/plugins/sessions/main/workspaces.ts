@@ -362,8 +362,13 @@ export class WorkspaceManager {
   moveToItsNewPath(row: MovedRow): void {
     if (!this.isPinned(row.from)) return
     const { [row.from]: old, ...workspacePanels } = this.layout.workspacePanels ?? {}
-    if (old && !workspacePanels[row.to]?.tabs.length)
-      workspacePanels[row.to] = { ...old, tabs: old.tabs.map((tab) => movedTab(tab, row)) }
+    if (old) {
+      const now = workspacePanels[row.to] ?? { open: old.open, tabs: [] }
+      const openThere = (tab: PersistedTab): boolean =>
+        now.tabs.some((t) => t.kind === tab.kind && t.path === tab.path && t.url === tab.url)
+      const brought = old.tabs.map((tab) => movedTab(tab, row)).filter((tab) => !openThere(tab))
+      workspacePanels[row.to] = { ...now, tabs: [...now.tabs, ...brought] }
+    }
     this.layout = {
       ...this.layout,
       workspaces: this.layout.workspaces

@@ -166,18 +166,35 @@ describe('a workspace whose path differs from an old one only by the home folder
 
 describe('the note of a row that moves to its new path', () => {
   it.each([
-    ['is added once below a note written at the new path', 'new note\n', 'new note\n\nold note\n'],
-    ['is not added to a note that is empty at the new path', '', '']
-  ])('%s', (_what, atTheNewPath, after) => {
+    [
+      'is added once below a note written at the new path, also when that one happens to contain its word',
+      'test\n',
+      'run the latest build\n',
+      'run the latest build\n\ntest\n'
+    ],
+    [
+      'gives only the lines the new note does not have, however they are indented',
+      '# Plan\n## Now\n- [ ] sign\n- [ ] old\n',
+      '# Plan\n## Now\n- [ ] new\n  - [ ] sign\n',
+      '# Plan\n## Now\n- [ ] new\n  - [ ] sign\n\n- [ ] old\n'
+    ],
+    [
+      'adds nothing to a note that is already a copy of it',
+      '# Plan\n\n- [ ] ship',
+      '# Plan\n\n- [ ] ship',
+      '# Plan\n\n- [ ] ship'
+    ],
+    ['is not added to a note that is empty at the new path', 'old note\n', '', '']
+  ])('%s', (_what, atTheOldPath, atTheNewPath, after) => {
     const row = { from: path.join(homes, 'alice', APP), to: path.join(bob, APP) }
-    const old = writeNote(row.from, 'old note\n')
+    const old = writeNote(row.from, atTheOldPath)
     const file = writeNote(row.to, atTheNewPath)
 
     keepTheOldNoteToo(base, row)
     keepTheOldNoteToo(base, row)
 
     expect(fs.readFileSync(file, 'utf8')).toBe(after)
-    expect(fs.readFileSync(old, 'utf8')).toBe('old note\n')
+    expect(fs.readFileSync(old, 'utf8')).toBe(atTheOldPath)
   })
 })
 

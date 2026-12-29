@@ -81,9 +81,15 @@ export function ensureNotesFile(baseDir: string, wsPath: string, now: HomeAndWor
 export function keepTheOldNoteToo(baseDir: string, { from, to }: MovedRow): void {
   const [old, now] = [from, to].map((wsPath) => notesFileFor(baseDir, wsPath))
   if (!hasText(old) || !hasText(now)) return
-  const oldText = fs.readFileSync(old, 'utf8')
   const text = fs.readFileSync(now, 'utf8')
-  if (!text.includes(oldText.trim())) fs.writeFileSync(now, `${text.trimEnd()}\n\n${oldText}`)
+  const there = new Set(text.split('\n').map((line) => line.trim()))
+  const missing = fs
+    .readFileSync(old, 'utf8')
+    .split('\n')
+    .filter((line) => !line.trim() || !there.has(line.trim()))
+    .join('\n')
+    .trim()
+  if (missing) fs.writeFileSync(now, `${text.trimEnd()}\n\n${missing}\n`)
 }
 
 export function notesBaseDir(): string {

@@ -68,15 +68,22 @@ describe('what the Files tab keeps, after its workspace moved to a new home fold
     expect(loadList(recentKey(TO + WORKTREE))).toEqual([`${TO}${WORKTREE}/b.ts`])
   })
 
-  it('what was picked at the new path stays as it is', () => {
-    saveList(bookmarksKey(FROM), [`${FROM}/old.md`])
+  it('the lists of both paths are joined, those of the new path first and each entry once, and the "show ignored" choice made at the new path stays', () => {
+    saveList(bookmarksKey(FROM), [`${FROM}/old.md`, `${FROM}/both.md`])
+    saveList(recentKey(FROM), [`${FROM}/old.ts`])
+    saveList(expandedKey(FROM), [`${FROM}/src`])
     saveFlag(showIgnoredKey(FROM), true)
-    saveList(bookmarksKey(TO), [`${TO}/new.md`])
+    saveList(bookmarksKey(TO), [`${TO}/both.md`, `${TO}/new.md`])
+    saveList(recentKey(TO), [`${TO}/new.ts`])
+    saveList(expandedKey(TO), [])
     saveFlag(showIgnoredKey(TO), false)
 
     itMoved()
+    itMoved()
 
-    expect(loadList(bookmarksKey(TO))).toEqual([`${TO}/new.md`])
+    expect(loadList(bookmarksKey(TO))).toEqual([`${TO}/both.md`, `${TO}/new.md`, `${TO}/old.md`])
+    expect(loadList(recentKey(TO))).toEqual([`${TO}/new.ts`, `${TO}/old.ts`])
+    expect(loadList(expandedKey(TO))).toEqual([`${TO}/src`])
     expect(loadFlag(showIgnoredKey(TO))).toBe(false)
   })
 })

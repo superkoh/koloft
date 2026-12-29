@@ -376,17 +376,21 @@ describe('WorkspaceManager: a row whose folder moved to a new home', () => {
     })
   })
 
-  it('shows the Workbench tabs opened at the new path when there are some', () => {
+  it('with Workbench tabs at both paths, keeps those of the new path first and then those of the old one that are not open there yet', () => {
+    const [oldFile, ...otherOldTabs] = tabsIn(...atNew).tabs
     const opened: SessionWorkbenchState = {
       open: true,
-      tabs: [{ kind: 'web', title: 'New', url: 'https://example.test/new' }]
+      tabs: [{ kind: 'web', title: 'New', url: 'https://example.test/new' }, oldFile]
     }
     layout.workspaces = [{ path: FROM }, { path: TO }]
     layout.workspacePanels = { [FROM]: tabsIn(...atOld), [TO]: opened }
 
     mgr.moveToItsNewPath({ from: FROM, to: TO })
 
-    expect(mgr.workbenchState(workspaceWorkbenchKey(TO)).tabs[0]).toEqual(opened.tabs[0])
+    expect(mgr.workbenchState(workspaceWorkbenchKey(TO))).toEqual({
+      open: true,
+      tabs: [...opened.tabs, ...otherOldTabs]
+    })
   })
 })
 

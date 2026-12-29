@@ -82,12 +82,14 @@ export function bringWhatWasKeptForMovedFolders(moved: Record<string, string>): 
     for (const key of Object.keys(localStorage)) {
       const [, what, root] = KEPT_FOR_A_FOLDER.exec(key) ?? []
       const movedRoot = root && movedPath(root, { from, to })
-      if (movedRoot === root || localStorage.getItem(what + movedRoot) !== null) continue
+      if (movedRoot === root) continue
       try {
         const kept = JSON.parse(localStorage.getItem(key)!, (_, value: unknown) =>
           typeof value === 'string' ? movedPath(value, { from, to }) : value
         )
-        localStorage.setItem(what + movedRoot, JSON.stringify(kept))
+        const present = JSON.parse(localStorage.getItem(what + movedRoot) ?? 'null')
+        const both = Array.isArray(present) ? [...new Set([...present, ...kept])] : present
+        localStorage.setItem(what + movedRoot, JSON.stringify(both ?? kept))
         localStorage.removeItem(key)
       } catch {}
     }

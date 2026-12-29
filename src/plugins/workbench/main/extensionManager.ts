@@ -529,8 +529,12 @@ export function setupExtensions(extensionHost: ExtensionHost): void {
 
     await loadAllExtensions(ses, store, { allowUnpacked: true })
     for (const off of readDisabledState(store)) {
-      disabled.set(off.id, off)
-      if (ses.extensions.getExtension(off.id)) ses.extensions.removeExtension(off.id)
+      const loaded = ses.extensions
+        .getAllExtensions()
+        .find((ext) => ext.id === off.id || ext.path === off.path)
+      const id = loaded?.id ?? off.id
+      disabled.set(id, { ...off, id })
+      if (loaded) ses.extensions.removeExtension(id)
     }
     notifyChanged()
 
