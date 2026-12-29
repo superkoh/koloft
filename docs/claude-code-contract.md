@@ -2892,9 +2892,8 @@ day after its last use; `tabFilesItsLaterProcessesRead` in
   - A teammate that asks while the session's own turn goes on (2.1.358 and 2.1.293, inside the
     same `claude`): `PermissionRequest`, the Notification 6 s later, then the session's
     `Stop` with the box still open, listing the teammate as `t…:teammate`, an id that is not
-    its `agent_id`. No other Notification came in the 9 s watched. `heard` in
-    `claudeAsks.ts` therefore keeps such an ask, and ends it once the
-    screen shows no box 2 s after a `Stop`, as an idle teammate stays listed.
+    its `agent_id`. No other Notification came in the 9 s watched. Where no box is reported on
+    7501, `heard` in `claudeAsks.ts` ends the ask at that `Stop`, as no listed id is its own.
   - Not run: macOS, a `claude` in iTerm2 panes, and a Koloft tab in the real app.
 - **The status JSON carries `effort: { level }`** (the session's thinking effort:
   low / medium / high / xhigh / max; Ultracode reports as xhigh). Read from the

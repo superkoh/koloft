@@ -25,7 +25,6 @@ import {
   notebookEdit,
   nothingIsSeen,
   ofAHelper,
-  ofATeammate,
   plan,
   question,
   questionOfManyPicks,
@@ -973,39 +972,6 @@ describe('asks of a Claude Code too old to report its box', () => {
     expect(await t.answer('yes')).toBeUndefined()
     expect(t.answeredYes).toEqual([a.name])
   })
-
-  // CC§8
-  it('a teammate’s ask still waits after Claude’s own turn stops, though the list of what still runs names the teammate by another id than its ask: the tab is said to wait for approval again, and a yes runs it', async () => {
-    const a = ofATeammate(command('make a'))
-    const t = claudeTab({ reportsItsBox: false })
-    await askAtOnce(t, [a])
-    await t.later()
-    const card = t.idOf(a)
-    const saidBefore = t.timesSaidToWait()
-    t.turnStops()
-    await t.later()
-    expect(t.timesSaidToWait()).toBeGreaterThan(saidBefore)
-    expect(t.named()).toBe(a.name)
-    expect(await t.answer('yes', card)).toBeUndefined()
-    expect(t.answeredYes).toEqual([a.name])
-  })
-
-  // CC§8
-  it.each([
-    ['a teammate’s ask', ofATeammate(command('make a'))],
-    ['the ask of a helper that has ended since', ofAHelper(command('make a'))]
-  ])(
-    '%s, answered in the terminal, is over soon after Claude’s next turn stops, though an idle teammate is still on the list of what runs',
-    async (_whose, a) => {
-      const t = claudeTab({ reportsItsBox: false })
-      await askAtOnce(t, [a])
-      await t.later()
-      t.personPresses('1')
-      t.turnStops({ besideAnIdleTeammate: true })
-      await t.later()
-      expect(t.named()).toBeUndefined()
-    }
-  )
 
   it('a helper’s ask left once Claude’s own question beside it is over is told as asked and takes a yes', async () => {
     const [q, b] = [question('Which colour?', 'Red', 'Green'), ofAHelper(command('make b'))]
