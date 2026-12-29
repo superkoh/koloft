@@ -437,10 +437,55 @@ const saidOf = (step: TranscriptStep): SaidLine | undefined =>
       ? { who: 'assistant', text: step.content, at: step.at }
       : undefined
 
+const callsATool = (step: TranscriptStep): boolean =>
+  step.type === 'PLANNER_RESPONSE' && Array.isArray(step.toolCalls) && step.toolCalls.length > 0
+
+const isAnAnswer = (step: TranscriptStep): boolean =>
+  step.type === 'PLANNER_RESPONSE' &&
+  step.status === 'DONE' &&
+  (!!step.content.trim() || callsATool(step))
+
+const isHalfAnAnswer = (step: TranscriptStep): boolean =>
+  step.type === 'PLANNER_RESPONSE' && step.status === 'ERROR'
+
+// AGY§22
+class StepsUntilAnAnswer {
+  held: TranscriptStep[] = []
+
+  thatStandAfter(step: TranscriptStep): TranscriptStep[] {
+    const answered = isAnAnswer(step)
+    const settled = answered || step.type === 'USER_INPUT'
+    if (!settled && (this.held.length || isHalfAnAnswer(step))) {
+      this.held.push(step)
+      return []
+    }
+    const wasTriedAgain = (s: TranscriptStep, i: number): boolean =>
+      isHalfAnAnswer(s) && this.held[i + 1]?.type === 'ERROR_MESSAGE'
+    const stand = answered ? this.held.filter((s, i) => !wasTriedAgain(s, i)) : this.held
+    this.held = []
+    return [...stand, step]
+  }
+}
+
+// AGY§22
+async function eachStepThatStands(
+  file: string,
+  each: (step: TranscriptStep) => boolean | void
+): Promise<void> {
+  const steps = new StepsUntilAnAnswer()
+  const stopsAt = (step: TranscriptStep): boolean => each(step) === true
+  let stopped = false
+  await eachTranscriptStep(file, (step) => {
+    stopped = steps.thatStandAfter(step).some(stopsAt)
+    return stopped
+  })
+  if (!stopped) steps.held.some(stopsAt)
+}
+
 // AGY§8
 export async function readAgyTurns(file: string, n: number): Promise<Turn[]> {
   const turns: Turn[] = []
-  await eachTranscriptStep(file, (step) => addToTurns(turns, step))
+  await eachStepThatStands(file, (step) => addToTurns(turns, step))
   return turns.slice(-n)
 }
 
@@ -449,7 +494,7 @@ export async function readAgyTurnsInOrder(file: string, n: number): Promise<Turn
   const turns: Turn[] = []
   const linesOf: TurnLine[][] = []
   let unanswered: (AskedLine | undefined)[] = []
-  await eachTranscriptStep(file, (step) => {
+  await eachStepThatStands(file, (step) => {
     addToTurns(turns, step)
     if (step.type === 'GENERIC') {
       const answers = answersIn(step)
@@ -514,9 +559,7 @@ function addToTurns(turns: Turn[], step: TranscriptStep, tails?: ReplyTails): vo
     }
     turn.at = said.at
   }
-  const hasToolCalls =
-    step.type === 'PLANNER_RESPONSE' && Array.isArray(step.toolCalls) && step.toolCalls.length > 0
-  if (hasToolCalls || step.type === 'GENERIC') {
+  if (callsATool(step) || step.type === 'GENERIC') {
     const open = turns[turns.length - 1]
     if (!open) return
     open.usedATool = true
@@ -529,7 +572,7 @@ export async function saidInTranscript(
   file: string,
   each: (text: string) => boolean | void
 ): Promise<void> {
-  await eachTranscriptStep(file, (step) => {
+  await eachStepThatStands(file, (step) => {
     const said = saidOf(step)
     return said ? each(said.text) : undefined
   })
@@ -647,14 +690,15 @@ function questionWasSkipped(step: TranscriptStep): boolean {
   return answers.length > 0 && answers.every((line, n) => line === `A${n + 1}: ${SKIPPED}`)
 }
 
-// AGY§8 AGY§14
+// AGY§8 AGY§14 AGY§22
 export class TranscriptFollower {
   private cursor: AppendCursor = { offset: 0, tail: [] }
   private turns: Turn[] = []
+  private steps = new StepsUntilAnAnswer()
+  private toldWhileHeld = new WeakSet<TranscriptStep>()
   private tokensByModelAndDay = new Map<string, TokensOfAModelOnADay>()
   private toldReply = new WeakMap<Turn, string>()
   private tails = new ReplyTails()
-  private snapshotLastReplies = new WeakMap<Turn, string>()
   private pendingTools: string[] = []
   private pendingToolIndex = 0
   private historyUnread: boolean
@@ -679,7 +723,7 @@ export class TranscriptFollower {
   }
 
   lastReply(turn: Turn): string {
-    return this.snapshotLastReplies.get(turn) ?? ''
+    return this.tails.lastReply(turn)
   }
 
   tellATurnReadAsHistoryAgain(turnsAfterIt: number): void {
@@ -698,6 +742,7 @@ export class TranscriptFollower {
     if (size < this.cursor.offset) {
       this.cursor = { offset: 0, tail: [] }
       this.turns = []
+      this.steps = new StepsUntilAnAnswer()
       this.tokensByModelAndDay.clear()
       this.pendingTools = []
       this.pendingToolIndex = 0
@@ -722,24 +767,38 @@ export class TranscriptFollower {
     }
     const [last] = this.turns
     const history = [...(endedTurnsAreHistory ? ended : []), ...(asHistory ? this.turns : [])]
-    for (const turn of history) this.toldReply.set(turn, turn.reply)
+    for (const turn of history) this.toldReply.set(turn, this.asItStands(turn).reply)
     if (asHistory) this.readAsHistory = history
     this.historyUnread = false
     const due = onlyEnded ? ended : last ? [...ended, last] : ended
     if (this.toTellAgain && !due.includes(this.toTellAgain)) due.unshift(this.toTellAgain)
     this.toTellAgain = undefined
-    const turns = due.filter((turn) => this.toldReply.get(turn) !== turn.reply)
-    for (const turn of turns) this.toldReply.set(turn, turn.reply)
-    const snapshots = turns.map((turn) => {
-      const copy: Turn = { ...turn, said: [...turn.said] }
-      this.snapshotLastReplies.set(copy, this.tails.lastReply(turn))
+    const snapshots: Turn[] = []
+    for (const turn of due) {
+      const copy = this.asItStands(turn)
+      if (this.toldReply.get(turn) === copy.reply) continue
+      this.toldReply.set(turn, copy.reply)
       this.tails.toolUsed(turn)
-      return copy
-    })
+      if (turn === last) this.steps.held.forEach((step) => this.toldWhileHeld.add(step))
+      snapshots.push(copy)
+    }
     return {
       turns: snapshots,
       ...this.tokensSoFar()
     }
+  }
+
+  private asItStands(turn: Turn): Turn {
+    const copy: Turn = { ...turn, said: [...turn.said] }
+    this.tails.copy(turn, copy)
+    if (turn === this.turns.at(-1)) for (const step of this.steps.held) this.say([copy], step)
+    return copy
+  }
+
+  private say(turns: Turn[], step: TranscriptStep): void {
+    addToTurns(turns, step, this.tails)
+    const turn = turns.at(-1)
+    if (turn && this.toldWhileHeld.has(step)) this.tails.toolUsed(turn)
   }
 
   private tokensSoFar(): Omit<TurnsAndTokens, 'turns'> {
@@ -766,7 +825,7 @@ export class TranscriptFollower {
         : []
       this.pendingToolIndex = 0
     }
-    addToTurns(this.turns, step, this.tails)
+    for (const stands of this.steps.thatStandAfter(step)) this.say(this.turns, stands)
     if (this.turns.length > 1) ended.push(...this.turns.splice(0, 1))
     if (step.type !== 'PLANNER_RESPONSE') return
     const { model } = step
