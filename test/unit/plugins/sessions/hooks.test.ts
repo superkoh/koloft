@@ -43,7 +43,7 @@ import {
   TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER,
   writeStandingFiles
 } from '../../../../src/main/standingInstructions'
-import { envOfABackgroundJob, envOfAForkCopy } from '../../helpers/backgroundJob'
+import { COPY_OR_TASK, envOfAForkCopy, envOfAMovedConversation } from '../../helpers/backgroundJob'
 import { setupHookScripts } from '../../helpers/hookScripts'
 import { envOutsideATab } from '../../helpers/envOutsideATab'
 import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
@@ -708,7 +708,7 @@ esac
       )
     fire('tabFK', 'start', { session_id: 'sess-window', source: 'startup' })
     forkStart('sess-copy', envOfAForkCopy())
-    forkStart('sess-moved', envOfABackgroundJob({ state: 'running' }))
+    forkStart('sess-moved', envOfAMovedConversation())
     expect(readReg('tabFK.json').sessionId).toBe('sess-window')
     expect(readStatusLog('tabFK')).toHaveLength(1)
 
@@ -1996,7 +1996,7 @@ esac
   })
 
   // CC§5
-  describe('a copy made with /fork, which runs on in the background with the hooks of the tab it was made in', () => {
+  describe.each(COPY_OR_TASK)('$who, with the hooks of the tab it came from', ({ itsEnv }) => {
     const TAB = 'tabCopied'
     const THE_COPY = 'sess-copy'
     const LEFT_BY_KOLOFT = `${FROM_KOLOFT}origin/main moved from aaaaaaa to bbbbbbb.`
@@ -2026,7 +2026,7 @@ esac
     }
 
     it('takes no notice, handover or question from that tab and changes none of its files, whatever its hooks report, a /clear in it too; the tab gets its notice at its own next stop', () => {
-      const itsJob = envOfABackgroundJob({ forkParentSessionId: 'sess-window' })
+      const itsJob = itsEnv()
       koloftsTabWaitsWithANotice()
       const before = tabFiles()
 
@@ -2049,7 +2049,7 @@ esac
 
     // ADR-0028 CC§13
     it('takes a message Koloft sent to the tab that shows it for real, and flags one with an id Koloft never noted; a session that is no copy still flags an id noted for another tab', () => {
-      const itsJob = envOfABackgroundJob({ forkParentSessionId: 'sess-window' })
+      const itsJob = itsEnv()
       fs.writeFileSync(path.join(regDir, `${TAB}.discord-ids`), 'koloft-session-1\n')
       fs.writeFileSync(path.join(regDir, 'tabShowsTheCopy.discord-ids'), 'koloft-session-2\n')
       const told = (id: string, env?: Record<string, string>): string =>
@@ -2079,7 +2079,7 @@ esac
         input: JSON.stringify({ session_id: THE_COPY, source: 'clear' }),
         encoding: 'utf8',
         env: {
-          ...hookEnv(envOfABackgroundJob({ forkParentSessionId: 'sess-window' })),
+          ...hookEnv(itsEnv()),
           HOME: bin,
           KOLOFT_TMUX_FOLLOW: '1',
           TMUX: '/tmp/s,1,0',
@@ -2093,7 +2093,7 @@ esac
     })
 
     it('is told apart from a conversation the owner moved to the background with ←: neither its start nor the start of the spare process beside it takes the tab from its session, and its prompts and turn ends still report for that tab', () => {
-      const moved = envOfABackgroundJob({ movedFromSessionId: 'sess-window' })
+      const moved = envOfAMovedConversation()
       const spare = { CLAUDE_JOB_DIR: tempFolderGoneAfterTheTest('koloft-spare-job-') }
       fire(TAB, 'start', { session_id: 'sess-window', source: 'startup' })
       fire(TAB, 'start', { session_id: 'sess-moved', source: 'fork' }, moved)

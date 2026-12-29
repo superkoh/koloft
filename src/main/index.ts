@@ -47,8 +47,10 @@ import {
 import { SessionAccounts } from './sessionAccounts'
 import { SessionOwnPicks } from './sessionOwnPicks'
 import { folderOnOneOf, OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
+import { BackgroundFile } from './backgroundFile'
 import { checkedOutBranchOf, repoOfFolder } from './checkedOutBranch'
-import { carriesTheWorkOn } from './hookRouting'
+import { carriesTheWorkOn, replacesTheConversation } from './hookRouting'
+import { SessionsHeldByTabs } from './sessionsHeldByTabs'
 import { SavedUsage } from './savedUsage'
 import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from './savedHomeUsage'
 import {
@@ -170,7 +172,7 @@ import {
 } from './connectors'
 import { passwordsOn } from '@plugins/passwords/api'
 import { agentsInLoginShell, sshEnvFromLogin } from './loginShell'
-import { oncePerName, watchAndSweepJsonDrops, writeWholeBeforeVisible } from './jsonDrops'
+import { oncePerName, readJson, watchAndSweepJsonDrops, writeWholeBeforeVisible } from './jsonDrops'
 import { answerPickRequest } from './pickRequests'
 import { setupStatusline } from './statusline'
 import { setupPlaywrightCli } from './playwrightCli'
@@ -616,6 +618,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     else if (!idleCompaction && !startedOver) nudge.sessionBound(tabId, key)
     void askAgainIfKoloftClosedItsQuestion(tabId)
     announceNow(SESSION_BOUND, { tabId, key, idleCompaction, startedOver, branched })
+    sessionsHeldByTabs.bound(tabId, key)
     startedSessions.bound(tabId, key, branched)
     ptyMgr.agentBound(tabId)
     ptyMgr.wakeReady(tabId)
@@ -956,6 +959,8 @@ const tabIdsOf = (tabId: string): string[] =>
     earlierTabIds.get(tabId) ?? sleepers.get(tabId)?.tabIds ?? [],
     startedUnderOf(tabId)
   )
+
+const sessionsHeldByTabs = new SessionsHeldByTabs(tabIdsOf)
 
 function carryTabIds(newId: string, ids: string[], started: string | undefined): void {
   earlierTabIds.set(newId, carriedTabIds(newId, earlierTabIds.get(newId) ?? [], ids, started))
@@ -2545,6 +2550,9 @@ async function askWhereItIs<T>(
 }
 
 const INBOX_LOOK_WITHIN_MS = 30_000
+const inboxRepositoriesFile = (): string =>
+  path.join(app.getPath('userData'), 'github-inbox-repositories.json')
+const inboxRepositoriesOnDisk = new BackgroundFile(inboxRepositoriesFile)
 
 const githubMain: PluginStartDeps['github']['main'] = {
   repos: (wsPath) => hosts.of(wsPath).github,
@@ -2567,7 +2575,12 @@ const githubMain: PluginStartDeps['github']['main'] = {
     whyItCannotUse: async (wsPath, id) =>
       gitAccounts ? gitAccounts.whyItCannotUse(wsPath, id) : 'not-signed-in',
     pick: async (wsPath, id) => gitAccounts?.pick(wsPath, id),
-    repoOf: (wsPath) => askWhereItIs(wsPath, repoOfFolder)
+    repoOf: (wsPath) => askWhereItIs(wsPath, repoOfFolder),
+    savedRepositories: {
+      load: () => readJson(inboxRepositoriesFile()),
+      save: (repositories) => inboxRepositoriesOnDisk.write(JSON.stringify(repositories))
+    },
+    lookNow: () => inboxLine?.lookNow()
   },
   confirmExternalWrite: (request, execute) => connectorWriteAsks!.confirm(request, execute),
   butlerSide,
@@ -3592,9 +3605,13 @@ app.whenReady().then(() => {
     pastedPicturesDir,
     leftBehind,
     sessionOfTab,
+    sessionTheTabHeld: (tabId, when) =>
+      sessionsHeldByTabs.heldAt(tabId, when) ??
+      savedOpenTabs.tabs.find((tab) => tab.tabIds?.includes(tabId))?.sessionId,
     sessionRebound: (prevId, nextId, source) => {
       workspaceMgr?.onSessionRebind(prevId, nextId, source)
       if (carriesTheWorkOn(source)) sessionsOnThings?.carriedOn(prevId, nextId)
+      if (replacesTheConversation(source)) sessionsHeldByTabs.carriedOn(prevId, nextId)
     },
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     projectSettings: projectSettingsAsks,
@@ -3651,6 +3668,7 @@ app.whenReady().then(() => {
       void freshness?.refreshLocal(wsPaths)
       void gitAccounts?.refreshRepoKeys(wsPaths).then(() => workspaceMgr?.restampLive())
       startedPlugins.github.sweepNow()
+      startedPlugins.github.workspacesRescanned()
       for (const agent of startedAgents) agent.workspacesRescanned()
       machineRequests.watchRemoteHookMirrors()
     },
@@ -4496,6 +4514,7 @@ app.on('before-quit', (e) => {
   sessionOwnPicks?.flushSync()
   sessionsOnThings?.flushSync()
   savedHomeUsage.flushSync()
+  inboxRepositoriesOnDisk.flushSync()
   sessionBackends.flushSync()
   flushAttention()
   flushPendingNudges()

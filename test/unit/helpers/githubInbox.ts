@@ -5,6 +5,7 @@ import {
   DEFAULT_GITHUB_INBOX,
   type GithubInboxSettings
 } from '../../../src/plugins/github/shared/settings'
+import type { InboxRepository } from '../../../src/plugins/github/shared/inboxRepositories'
 import type { InboxRun } from '../../../src/shared/inbox'
 import type { GitAccountView } from '../../../src/shared/types'
 import { asGhPrintsIt, GithubServer, questionOf, type Person } from '../../e2e/helpers/githubWorld'
@@ -29,14 +30,20 @@ export interface InboxOfGithub {
   settings: GithubInboxSettings
   source: GithubMain['inboxSource']
   asked: { host: string; as: string; question: string }[]
+  repositories(): Promise<InboxRepository[]>
+  workspacesRescanned(): void
   look(who?: GitAccountView): Promise<LineThing[]>
   goneBecause(ids: string[], who?: GitAccountView): Promise<Record<string, WhyItIsGone>>
   readMore(id: string): Promise<string>
 }
 
+export const NO_REPOSITORY = null
+export const CANNOT_ANSWER_NOW = undefined
+export type Sidebar = Record<string, string | typeof NO_REPOSITORY | typeof CANNOT_ANSWER_NOW>
+
 export interface GivenInbox extends Pick<Setup, 'known' | 'picked' | 'keyNotReadable' | 'inbox'> {
   settings?: Partial<GithubInboxSettings>
-  sidebar?: Record<string, string>
+  sidebar?: Sidebar
 }
 
 export const SAMS_ACCOUNT = account(SAM.login)
@@ -52,16 +59,28 @@ export function inboxOfGithub(given: GivenInbox = {}): InboxOfGithub {
     ...given.settings
   }
   const asked: InboxOfGithub['asked'] = []
-  const sidebar = given.sidebar ?? {}
-  const { inboxSource: source } = koloftWithGithub({
+  const everyRepositoryHasAWorkspace = (): Sidebar =>
+    Object.fromEntries(
+      [github, company]
+        .flatMap(({ host, things }) => things.map(({ repo }) => `${host}/${repo}`))
+        .map((repository) => [`/work/${repository}`, repository])
+    )
+  const sidebar = (): Sidebar => given.sidebar ?? everyRepositoryHasAWorkspace()
+  const {
+    inboxSource: source,
+    inboxRepositories: repositories,
+    workspacesRescanned
+  } = koloftWithGithub({
     cwd: '/work',
     known: given.known ?? [SAMS_ACCOUNT],
     picked: given.picked ?? {},
     keyNotReadable: given.keyNotReadable,
-    pinned: Object.keys(sidebar),
+    get pinned() {
+      return Object.keys(sidebar())
+    },
     inbox: {
       settings: () => settings,
-      repoOf: async (workspace) => sidebar[workspace],
+      repoOf: async (workspace) => sidebar()[workspace],
       gh: async (args, env) => {
         const question = questionOf(args)
         const [host, as] = [env.GH_HOST!, env.GH_TOKEN!]
@@ -80,6 +99,8 @@ export function inboxOfGithub(given: GivenInbox = {}): InboxOfGithub {
     settings,
     source,
     asked,
+    repositories,
+    workspacesRescanned,
     look: async (who) => (await source.feed.look(await open(who))).things,
     goneBecause: async (ids, who) => source.feed.goneBecause(await open(who), ids),
     readMore: async (id) => source.feed.readMore(await open(), id)

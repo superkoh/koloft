@@ -70,7 +70,7 @@ export const agent = {
   // CC§9
   envNameOfItsSessionIdInCommandsItRuns: 'CLAUDE_CODE_SESSION_ID',
   // CC§5
-  shellTestThatABackgroundCopyRunsTheCommand: `[ -n "$CLAUDE_JOB_DIR" ] && grep -q '"forkParentSessionId"' "$CLAUDE_JOB_DIR/state.json" 2>/dev/null`,
+  shellTestThatABackgroundCopyRunsTheCommand: `[ -n "$CLAUDE_JOB_DIR" ] && grep -qE '"(forkParentSessionId|originCwd)"' "$CLAUDE_JOB_DIR/state.json" 2>/dev/null`,
   namedModels: [
     { id: 'opus', label: 'Opus' },
     { id: 'sonnet', label: 'Sonnet' },
