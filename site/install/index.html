@@ -155,26 +155,25 @@
           <a href="../changelog/">changelog</a>.
         </p>
         <p>
-          Koloft also keeps the agents on your Mac new enough. For Claude Code and Codex, it does so
-          with
-          <a href="#codex-copy">a copy of its own</a>. If your Antigravity CLI is older than this
-          version works with, Koloft runs the tool's own update for you, <code>agy update</code>,
-          once each time Koloft opens, with a small message. While Koloft has no list of tested
-          versions yet (see below), it does the same for a Claude Code that is too old:
-          <code>claude update</code> runs in the tab as a session starts. If that does not bring the
-          tool up to date, Koloft asks you to run the update yourself.
+          Koloft also keeps the agents on your Mac new enough, with
+          <a href="#codex-copy">copies of its own</a>. While Koloft has no list of tested versions
+          yet (see below), it runs the tool's own update for a Claude Code or an Antigravity CLI
+          that is too old instead: <code>claude update</code> in the tab as a session starts, or
+          <code>agy update</code> once each time Koloft opens, with a small message. If that does
+          not bring the tool up to date, Koloft asks you to run the update yourself.
         </p>
-        <h3 id="codex-copy">Koloft's own copies of Claude Code and Codex</h3>
+        <h3 id="codex-copy">Koloft's own copies of the agents</h3>
         <p>
-          On your Mac, Koloft runs Claude Code and Codex in
+          On your Mac, Koloft runs Claude Code, Codex and Antigravity CLI in
           <mark class="hl">the version it was tested with</mark>. If yours is another one, Koloft
           downloads a copy for itself and keeps it in its own folder. Claude Code (about 120 MB)
-          comes from Anthropic's download site, Codex (about 170 MB) with its official installer.
+          comes from Anthropic's download site, Codex (about 170 MB) with its official installer,
+          and Antigravity CLI (about 115 MB) from Google's releases on GitHub.
         </p>
         <ul class="dash">
           <li>
-            Your own Claude Code and Codex stay as they are, and <code>claude</code> and
-            <code>codex</code> in Terminal still run yours
+            Your own agents stay as they are, and <code>claude</code>, <code>codex</code> and
+            <code>agy</code> in Terminal still run yours
           </li>
           <li>
             You usually do not wait: sessions start on yours while the copy downloads, and later
@@ -188,7 +187,7 @@
           </li>
           <li>
             Koloft runs a copy only when it carries its maker's signature: Anthropic's for Claude
-            Code, OpenAI's for Codex
+            Code, OpenAI's for Codex, Google's for Antigravity CLI
           </li>
           <li>
             If yours is newer, and your settings hold a value the tested version cannot read, Koloft
@@ -199,18 +198,14 @@
             version that models and features new in yours may be missing
           </li>
           <li>
-            The Claude and Codex rows in Settings ▸ Sessions name the version, with
+            Each agent's row in Settings ▸ Sessions names the version, with
             <code>Koloft’s own copy</code> after it when Koloft runs the copy
-          </li>
-          <li>
-            Koloft can keep a copy of Antigravity CLI too, once its list names a version of it.
-            Until then, Koloft runs yours
           </li>
         </ul>
         <p>
-          On a remote folder's machine, Koloft installs the Codex version the tab on your Mac runs.
-          For Claude Code and Antigravity CLI, it uses the machine's own, and installs or updates
-          one only when it is missing or too old (see
+          On a remote folder's machine, Koloft installs the Codex version the tab on your Mac runs,
+          and keeps a copy of Claude Code of its own there too. For Antigravity CLI, it uses the
+          machine's own, and installs or updates it only when it is missing or too old (see
           <a href="../remote/#installs">what Koloft installs there</a>).
         </p>
 
@@ -250,8 +245,8 @@
                   <a href="../sessions/#github-cards">Inbox</a>; and, for a remote folder's machine
                   that lacks them, <code>gh</code> itself and the sign-in tool (Git Credential
                   Manager); a GitHub <a href="../accounts/#git-accounts">git account</a>'s sign-in,
-                  and its token check; and Koloft's own copy of Antigravity CLI, once the list of
-                  tested versions names one
+                  and its token check; and <a href="#codex-copy">Koloft's own copy</a> of
+                  Antigravity CLI, when yours is another version than the tested one
                 </td>
               </tr>
               <tr>
@@ -273,6 +268,16 @@
                 </td>
               </tr>
               <tr>
+                <td><code>imap.gmail.com,</code><br /><code>smtp.gmail.com</code></td>
+                <td>
+                  only for a <a href="../accounts/#gmail">Gmail mailbox</a> you connect. To check
+                  its app password: when you connect it, when Koloft starts, every 6 hours, and when
+                  Settings ▸ Connectors opens. And when a session uses <code>koloft gmail</code>.
+                  <code>smtp.gmail.com</code> is asked only when you connect it and when a mail you
+                  allowed is sent
+                </td>
+              </tr>
+              <tr>
                 <td><code>raw.githubusercontent.com</code></td>
                 <td>
                   the list of tested agent versions, when Koloft opens and every hour (see
@@ -283,7 +288,8 @@
                 <td><code>downloads.claude.ai</code></td>
                 <td>
                   <a href="#codex-copy">Koloft's own copy</a> of Claude Code, when yours is another
-                  version than the tested one
+                  version than the tested one. A remote folder's machine fetches
+                  <a href="../remote/#installs">its copy</a> from there too
                 </td>
               </tr>
               <tr>
@@ -389,8 +395,8 @@
             one that stopped by surprise or waits for you at the Mac; the 🔑 cards for a session's
             password or code; the 👆 cards, with pictures of the page, for a robot check; and the
             cards that ask you to agree to a change to your instructions, to a GitHub command that
-            is hard to undo, or to a project's Codex settings. Files you send are fetched from
-            Discord's own file host
+            is hard to undo, to a mail or a change in your Gmail, or to a project's Codex settings.
+            Files you send are fetched from Discord's own file host
           </li>
         </ul>
         <p>

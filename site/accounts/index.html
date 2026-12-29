@@ -135,6 +135,12 @@
           a <code>.codex</code> folder that Codex does not use yet), and it runs outside Codex's
           sandbox (the box Codex runs commands in), so it may write anywhere and use the network.
         </p>
+        <p id="first-session">
+          If you have not said yet whether that is OK, a box asks you once, before the first session
+          you start yourself: <code>Yes, don’t ask</code> or <code>No, ask me first</code>. That
+          session then starts the way you picked. <kbd>Esc</kbd> starts nothing, and the next start
+          asks again.
+        </p>
         <p>
           In a folder you added to the sidebar, on your Mac or on another machine, a Codex session
           usually starts without asking whether you trust the folder: adding it was your yes. Koloft
@@ -147,10 +153,12 @@
           (<code>~/.codex/config.toml</code>). What a project's Codex settings may change is
           <a href="#codex-project">below</a>. For a remote folder, see
           <a href="../remote/#codex-permissions">the remote page</a>. A Codex session you resume
-          usually keeps what it started with. Your <a href="#butler">butler</a> on Codex does not:
-          after you change the switch, it starts a new conversation the next time it opens, and a
-          message says why. A permission setting given to one launch (a scheduled job's, say) still
-          wins.
+          usually keeps what it started with, but a conversation you start in its tab with
+          <code>/new</code> goes by the switch as it is then, like a new session, unless you picked
+          something else there in <code>/permissions</code>. Your <a href="#butler">butler</a> on
+          Codex does not: after you change the switch, it starts a new conversation the next time it
+          opens, and a message says why. A permission setting given to one launch (a scheduled
+          job's, say) still wins.
         </p>
 
         <h2>Claude</h2>
@@ -374,6 +382,11 @@
           >
           A key gets no bar of its own at the bottom of the sidebar, but when a key takes over, one
           more full bar can light up next to that agent's bars.
+        </p>
+        <p>
+          When your key changes, click <code>Replace key</code> on the account's row and paste the
+          new one. The account keeps its place and its sessions, and a session you start or restart
+          after that uses the new key.
         </p>
 
         <h2 id="usage">What your sessions cost</h2>
@@ -892,6 +905,39 @@
           key.
         </p>
 
+        <h2 id="gmail">Gmail</h2>
+        <p>
+          Your sessions can work with your Gmail too: find a mail, read it, answer it, or tidy up.
+          They do it with <a href="../agents/#gmail"><code>koloft gmail</code></a
+          >, and <mark class="hl">nothing is sent or changed until you press Allow</mark>.
+        </p>
+        <ul class="dash">
+          <li>
+            In Settings ▸ Connectors, under <code>Gmail</code>, click <code>Connect mailbox</code>.
+            Type your address and paste an app password: 16 letters that Google makes for one app.
+            Your normal Google password does not work here. <code>Open Google’s page</code> takes
+            you to where you make one. Koloft tries it before it saves anything
+          </li>
+          <li>
+            Then pick the mailbox for a folder: right-click the folder ▸
+            <code>Connectors…</code> and click its address. You can pick more than one. Only
+            sessions in a folder you picked it for can use the mailbox. Your butler can use every
+            mailbox you connected
+          </li>
+          <li>
+            Koloft locks the app password like your other tokens, and does not show it to the agents
+          </li>
+          <li>
+            When Google stops taking the app password, the mailbox says <code>EXPIRED</code> and a
+            card comes into your <a href="../sessions/#inbox">Inbox</a>. Click
+            <code>Reconnect</code> and paste a new one
+          </li>
+          <li>
+            Turn off the <code>Gmail</code> switch there, and <code>koloft gmail</code> stops in
+            every session. Your mailboxes and the folders you picked are kept
+          </li>
+        </ul>
+        <p>Every agent can do this, on your Mac and in a <a href="../remote/">remote folder</a>.</p>
         <h2>Your own accounts</h2>
         <p>
           The pool is for <mark class="hl">your own accounts</mark>. Please check that the way you
