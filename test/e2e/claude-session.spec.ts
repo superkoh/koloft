@@ -13,15 +13,18 @@ import {
   openMenu,
   openPicker,
   readCalls,
+  resumedId,
   runIn,
   KEPT_AFTER_COMMAND_BACKSPACE,
   sendALineErasedByCommandBackspaceThenAnother,
+  sendShortcut,
   sendTwoLinesJoinedByShiftEnter,
   startSessionIn,
   terminalText,
   transcriptFile,
   TWO_LINE_PROMPT,
   waitBooted,
+  waitForCalls,
   waitStartupTurnOver,
   wsRows
 } from './helpers/p1'
@@ -428,24 +431,65 @@ test('C2: a Claude Code row keeps its Asks: line while another tool of the turn 
   await expect(line).not.toHaveText('Asks: Which colour?')
 })
 
-test('when Claude Code moves the conversation to a new session id (a phantom start, then continued-in), the tab follows it: one live row, bound to the new id', async ({
+test('when Claude Code moves the conversation to a new session id, its one row stays live under its title, and search leads to that row alone, before the next prompt, when Restart brings the conversation back, and after it, when the row holds the new id', async ({
+  app,
   page,
   env
 }) => {
   await waitBooted(page)
   await startSessionIn(page, 'ws-a')
   await expect(page.locator('.ws .ws-tab.st-waiting')).toBeVisible({ timeout: 15_000 })
-  const tabId = await wsRows(page, 'ws-a').first().getAttribute('data-tab-id')
-  const boundOf = (): Promise<string | undefined> => boundSessionId(page, tabId)
-  const before = await boundOf()
-  expect(before).toBeTruthy()
-  const beforeTranscript = transcriptFile(env.home, env.workspaces.a, before ?? '')
+  const row = wsRows(page, 'ws-a')
+  const theOneLiveRowHolds = async (sessionId: string): Promise<void> => {
+    await expect
+      .poll(async () => boundSessionId(page, await row.getAttribute('data-tab-id')), {
+        timeout: 15_000
+      })
+      .toBe(sessionId)
+    await expect.poll(() => layoutOnDisk(env).members, { timeout: 15_000 }).toEqual([sessionId])
+    await expect(row).toHaveCount(1)
+    await expect(row).not.toHaveClass(/\bcold\b/)
+    await expect(row).toContainText(FAKE_SESSION_TITLE)
+  }
+  const [{ sessionId: before }] = await waitForCalls(env, 1)
+  const beforeTranscript = transcriptFile(env.home, env.workspaces.a, before)
+  const searchLeadsToTheRowAlone = async (): Promise<void> => {
+    await sendShortcut(app, 'shortcut:command-palette')
+    const palette = page.locator('.modal.palette')
+    const box = palette.getByRole('textbox', { name: 'Ask or jump' })
+    await box.fill(FAKE_SESSION_TITLE)
+    await box.press('Alt+Enter')
+    await expect(palette.locator('.pal-count')).toHaveText('1 conversation', { timeout: 30_000 })
+    await palette.locator('.restore-row').click()
+    await expect(palette).toHaveCount(0)
+    await expect(row).toHaveClass(/\bactive\b/)
+  }
+  const moveIt = async (): Promise<string> => {
+    await runIn(page, centerTerm(page), '/move-to-background')
+    await expect.poll(() => continuedInOf(beforeTranscript), { timeout: 15_000 }).toBeTruthy()
+    const moved = continuedInOf(beforeTranscript)!
+    await expect
+      .poll(async () => terminalText(page, (await row.getAttribute('data-tab-id'))!), {
+        timeout: 15_000
+      })
+      .toContain(`moved -> session ${moved}`)
+    return moved
+  }
 
-  await runIn(page, centerTerm(page), '/move-to-background')
-  const continuedIn = (): string | undefined => continuedInOf(beforeTranscript)
-  await expect.poll(continuedIn, { timeout: 15_000 }).toBeTruthy()
-  await expect.poll(boundOf, { timeout: 15_000 }).toBe(continuedIn())
-  await expect.poll(() => layoutOnDisk(env).members, { timeout: 15_000 }).toEqual([continuedIn()])
-  await expect(wsRows(page, 'ws-a')).toHaveCount(1)
-  await expect(wsRows(page, 'ws-a').first()).not.toHaveClass(/\bcold\b/)
+  await moveIt()
+  await searchLeadsToTheRowAlone()
+  await theOneLiveRowHolds(before)
+  expect(readCalls(env)).toHaveLength(1)
+
+  await sendShortcut(app, 'shortcut:restart-session')
+  const [, restarted] = await waitForCalls(env, 2)
+  expect(resumedId(restarted)).toBe(before)
+  await expect.poll(() => continuedInOf(beforeTranscript), { timeout: 15_000 }).toBeUndefined()
+  await theOneLiveRowHolds(before)
+
+  const moved = await moveIt()
+  await runIn(page, centerTerm(page), 'go on after the move')
+  await theOneLiveRowHolds(moved)
+  await searchLeadsToTheRowAlone()
+  expect(readCalls(env)).toHaveLength(2)
 })

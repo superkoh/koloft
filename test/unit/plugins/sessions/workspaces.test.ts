@@ -488,6 +488,65 @@ describe('WorkspaceManager: cold-row title parity with the live tracker', () => 
       { timeout: 5000 }
     )
   })
+
+  const ITS_FIRST_MESSAGE = 'could you have a look at this'
+  // CC§2
+  function writeATitlePastTheHeadScan(id: string, aiTitle: string): void {
+    const REQUEST_SHAPE_PAST_THE_HEAD_SCAN = 'x'.repeat(260 * 1024)
+    const dir = path.join(projectsRoot, encodeCwd(repo))
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(
+      path.join(dir, id + '.jsonl'),
+      [
+        {
+          type: 'user',
+          cwd: repo,
+          timestamp: '2026-12-28T11:00:00.000Z',
+          message: { role: 'user', content: ITS_FIRST_MESSAGE },
+          sessionId: id
+        },
+        { type: 'api-request-shape', shape: REQUEST_SHAPE_PAST_THE_HEAD_SCAN, sessionId: id },
+        { type: 'ai-title', aiTitle, sessionId: id }
+      ]
+        .map((r) => JSON.stringify(r))
+        .join('\n') + '\n'
+    )
+  }
+
+  it('names a closed session by its title, not its first message, in the sidebar, in search and in the restore list, though Claude Code first wrote that title past the head scan', async () => {
+    writeATitlePastTheHeadScan('kept', 'Fix the login form')
+    writeATitlePastTheHeadScan('closed', 'Fix the login form')
+    own('kept')
+    startRows()
+    await mgr.firstScan
+    const itsTitle = ['Fix the login form']
+    expect(latest(repo).rows.map((r) => r.title)).toEqual(itsTitle)
+    expect(claude.historyRows(repo).map((r) => r.title)).toEqual(itsTitle)
+    expect(claude.searchableRows().map((c) => c.row.title)).toEqual([...itsTitle, ...itsTitle])
+  })
+
+  it('finds that title at the next scan of the unchanged transcript when its end could not be opened once', async () => {
+    writeATitlePastTheHeadScan('kept', 'Fix the login form')
+    own('kept')
+    const realOpen = fs.promises.open.bind(fs.promises)
+    let openings = 0
+    const spy = vi.spyOn(fs.promises, 'open').mockImplementation(async (file, ...how) => {
+      const isItsEnd = String(file).endsWith('kept.jsonl') && ++openings === 2
+      if (isItsEnd) throw Object.assign(new Error('too many open files'), { code: 'EMFILE' })
+      return realOpen(file, ...how)
+    })
+    try {
+      startRows()
+      await mgr.firstScan
+      expect(latest(repo).rows.map((r) => r.title)).toEqual([ITS_FIRST_MESSAGE])
+      mgr.refresh()
+      await vi.waitFor(() =>
+        expect(latest(repo).rows.map((r) => r.title)).toEqual(['Fix the login form'])
+      )
+    } finally {
+      spy.mockRestore()
+    }
+  })
 })
 
 describe('WorkspaceManager: what a rescan asks git', () => {
@@ -725,10 +784,7 @@ describe('WorkspaceManager: orphan worktree bucket (D2)', () => {
 })
 
 describe('WorkspaceManager: transcript bucket origin (§1✎)', () => {
-  it('reports the bucket dir each session was aggregated from', async () => {
-    const { repoDir, wtDir } = gitRepoWithWorktree('slugaxis')
-    writeJsonl(repoDir, 'root-1')
-    writeJsonl(wtDir, 'wt-1')
+  const startRowsOf = (repoDir: string): void => {
     disposeRows()
     layout = { ...layout, workspaces: [{ path: repoDir }] }
     mgr = managerAndStore({
@@ -744,6 +800,13 @@ describe('WorkspaceManager: transcript bucket origin (§1✎)', () => {
       pushRows: (p) => pushed.push(p)
     })
     startRows()
+  }
+
+  it('reports the bucket dir each session was aggregated from', async () => {
+    const { repoDir, wtDir } = gitRepoWithWorktree('slugaxis')
+    writeJsonl(repoDir, 'root-1')
+    writeJsonl(wtDir, 'wt-1')
+    startRowsOf(repoDir)
     await vi.waitFor(() => expect(claude.findRow('wt-1')).toBeDefined())
     expect(claude.bucketDirOf('root-1')).toBe(repoDir)
     expect(claude.bucketDirOf('wt-1')).toBe(wtDir)
@@ -773,25 +836,43 @@ describe('WorkspaceManager: transcript bucket origin (§1✎)', () => {
         fs.statSync(copyIn(newer, id)).size
       )
     }
-    disposeRows()
-    layout = { ...layout, workspaces: [{ path: repoDir }] }
-    mgr = managerAndStore({
-      projectsRoot,
-      remoteProjectsRoot: (host: string) => path.join(root, 'remote', host, 'projects'),
-      loadLayout: () => layout,
-      saveLayout: (l) => {
-        layout = l
-      },
-      projectInfo: projectInfoFor,
-      runningBindings: () => bindings,
-      killTab: () => {},
-      pushRows: (p) => pushed.push(p)
-    })
-    startRows()
+    startRowsOf(repoDir)
 
     await vi.waitFor(() => expect(claude.transcriptFileOf('twin-b')).toBeDefined())
     expect(claude.transcriptFileOf('twin-a')).toBe(copyIn(wtDir, 'twin-a'))
     expect(claude.transcriptFileOf('twin-b')).toBe(copyIn(repoDir, 'twin-b'))
+  })
+
+  // CC§2
+  it('a closed session that left a stub with no conversation in another folder of its workspace is offered to restore and to search, whichever of the two was written last', async () => {
+    const { repoDir, wtDir } = gitRepoWithWorktree('stubs')
+    const nowSec = Math.floor(Date.now() / 1000)
+    const stubWrittenLast = { 'stub-older': false, 'stub-newer': true }
+    for (const [id, last] of Object.entries(stubWrittenLast)) {
+      writeJsonl(wtDir, id)
+      writeJsonl(repoDir, id)
+      fs.writeFileSync(
+        path.join(projectsRoot, encodeCwd(repoDir), id + '.jsonl'),
+        [
+          { type: 'ai-title', aiTitle: 'a session', sessionId: id },
+          { type: 'worktree-state', worktreeSession: null, sessionId: id }
+        ]
+          .map((r) => JSON.stringify(r) + '\n')
+          .join('')
+      )
+      setMtime(wtDir, id, nowSec - 30)
+      setMtime(repoDir, id, last ? nowSec - 10 : nowSec - 60)
+    }
+    startRowsOf(repoDir)
+    await mgr.firstScan
+    const both = Object.keys(stubWrittenLast).sort()
+    expect(searchable()).toEqual(both)
+    expect(
+      claude
+        .historyRows(repoDir)
+        .map((r) => r.id)
+        .sort()
+    ).toEqual(both)
   })
 })
 
@@ -1633,7 +1714,7 @@ describe('WorkspaceManager: worktrees() stale-dir filter (T-NEW-07 successor)', 
 })
 
 describe('WorkspaceManager: a rescan re-reads only the transcript heads that changed', () => {
-  it('skips unchanged files, re-reads a grown one, never re-reads a settled head', async () => {
+  it('skips unchanged files, re-reads a grown one, and of a grown one whose head is settled reads the end alone', async () => {
     const dir = path.join(projectsRoot, encodeCwd(repo))
     writeJsonl(repo, 'quiet-1')
     fs.mkdirSync(dir, { recursive: true })
@@ -1671,14 +1752,12 @@ describe('WorkspaceManager: a rescan re-reads only the transcript heads that cha
     expect(titleOf('grows-1')).not.toBe('later summary')
 
     const opened = vi.spyOn(fs.promises, 'open')
-    const jsonlOpened = (): string[] => [
-      ...new Set(
-        opened.mock.calls
-          .map((c) => String(c[0]))
-          .filter((p) => p.endsWith('.jsonl'))
-          .map((p) => path.basename(p))
-      )
-    ]
+    const everyJsonlOpening = (): string[] =>
+      opened.mock.calls
+        .map((c) => String(c[0]))
+        .filter((p) => p.endsWith('.jsonl'))
+        .map((p) => path.basename(p))
+    const jsonlOpened = (): string[] => [...new Set(everyJsonlOpening())]
     bindings.set('quiet-1', 'tab-q')
     mgr.sessionsChanged()
     await vi.waitFor(() =>
@@ -1704,7 +1783,9 @@ describe('WorkspaceManager: a rescan re-reads only the transcript heads that cha
     await vi.waitFor(() =>
       expect(latest(repo).rows.find((r) => r.id === 'settled-1')?.running).toBe(true)
     )
-    expect(jsonlOpened()).toEqual(['grows-1.jsonl'])
+    expect(everyJsonlOpening().filter((name) => name !== 'grows-1.jsonl')).toEqual([
+      'settled-1.jsonl'
+    ])
     expect(titleOf('settled-1')).toBe('Settled name')
   })
 
@@ -2108,6 +2189,67 @@ describe('remote workspace: reading the mirror', () => {
         ['listed', 'claude', repo, path.join(projectsRoot, encodeCwd(repo), 'listed.jsonl')],
         ['removed', 'claude', repo, path.join(projectsRoot, encodeCwd(repo), 'removed.jsonl')]
       ].sort()
+    )
+  })
+
+  // CC§5
+  it('a closed conversation Claude Code moved to a new session id is offered to restore and to search once, here and on a machine: under its old id while the new transcript holds its title alone, and under the new one once the conversation is in it, also after that transcript moved to a worktree’s folder; the old one is offered again too once somebody went on in it', async () => {
+    writeJsonl(repo, 'old-here')
+    writeMirrorJsonl('old-there')
+    const places = [
+      { ws: repo, cwd: repo, where: 'here', dir: path.join(projectsRoot, encodeCwd(repo)) },
+      { ws: RKEY, cwd: RPATH, where: 'there', dir: path.dirname(mirrorJsonlPath('old-there')) }
+    ]
+    const append = (file: string, records: object[]): void =>
+      fs.appendFileSync(file, records.map((r) => JSON.stringify(r) + '\n').join(''))
+    for (const { where, dir } of places) {
+      const sessionId = `moved-${where}`
+      append(path.join(dir, `old-${where}.jsonl`), [
+        { type: 'continued-in', sessionId: `old-${where}`, continuedInSessionId: sessionId },
+        { type: 'last-prompt', lastPrompt: 'go on', sessionId: `old-${where}` },
+        { type: 'api-request-route', sessionId: `old-${where}` },
+        { type: 'cost-state', sessionId: `old-${where}` }
+      ])
+      append(path.join(dir, `${sessionId}.jsonl`), [
+        { type: 'ai-title', aiTitle: 'a session', sessionId },
+        { type: 'agent-name', agentName: 'a session', sessionId }
+      ])
+    }
+    const restorable = (): string[][] =>
+      places.map(({ ws }) => claude.historyRows(ws).map((r) => r.id))
+    const worktreeThere = `${RPATH}/.claude/worktrees/feature`
+    mgr = remoteMgr({
+      remoteGit: () => ({ isGit: true, worktrees: [{ dir: RPATH }, { dir: worktreeThere }] })
+    })
+    startRows()
+    await mgr.firstScan
+    expect(restorable()).toEqual([['old-here'], ['old-there']])
+    expect(searchable()).toEqual(['old-here', 'old-there'])
+
+    const aPersonGoesOnIn = (which: 'old' | 'moved'): void => {
+      for (const { cwd, where, dir } of places) {
+        const id = `${which}-${where}`
+        fs.appendFileSync(path.join(dir, `${id}.jsonl`), conversationOf(cwd, id, ['by a person']))
+      }
+      mgr.onRemoteChanged()
+    }
+    aPersonGoesOnIn('moved')
+    await vi.waitFor(() => expect(searchable()).toEqual(['moved-here', 'moved-there']))
+    expect(restorable()).toEqual([['moved-here'], ['moved-there']])
+
+    const inTheWorktreesFolder = mirrorJsonlPath('moved-there', worktreeThere)
+    fs.mkdirSync(path.dirname(inTheWorktreesFolder), { recursive: true })
+    fs.renameSync(mirrorJsonlPath('moved-there'), inTheWorktreesFolder)
+    mgr.onRemoteChanged()
+    await vi.waitFor(() =>
+      expect(claude.transcriptFileOf('moved-there')).toBe(inTheWorktreesFolder)
+    )
+    expect(searchable()).toEqual(['moved-here', 'moved-there'])
+    expect(restorable()).toEqual([['moved-here'], ['moved-there']])
+
+    aPersonGoesOnIn('old')
+    await vi.waitFor(() =>
+      expect(searchable()).toEqual(['moved-here', 'moved-there', 'old-here', 'old-there'])
     )
   })
 
