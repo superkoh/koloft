@@ -39,6 +39,7 @@ import { browseRow, rowMenu, showBrowse } from './helpers/workbench'
 import { histLines, showRunHistory, shownHistLines } from './helpers/cron'
 import {
   breakConnection,
+  breakLinkOnCallsNaming,
   healConnection,
   installFakeRemote,
   killFakeRemote,
@@ -61,6 +62,7 @@ const HOLD_REBIND_MS = 60_000
 const HOUR = 60 * 60_000
 const FIRST_TICK_AND_ITS_LOOK_FOR_THE_FOLDER_MS = 25_000
 const NEXT_TICK_AND_A_REMOTE_START_MS = 60_000
+const EVERY_CALL_UNTIL_HEALED = 1_000_000
 
 interface EdSeedJob {
   id?: string
@@ -419,6 +421,42 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
       await expect
         .poll(() => edHistStates(page), { timeout: 60_000 })
         .toEqual(['Done — waiting for you', 'Missed — Koloft was closed or asleep'])
+    } finally {
+      await app.close().catch(() => {})
+      killFakeRemote(env)
+    }
+  })
+
+  test('BB-E41: a job in a git repo on a machine that answers for the folder but not for its .git waits, and then runs in its own worktree', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    installFakeRemote(env)
+    gitInit(remoteDir(env))
+    fs.writeFileSync(
+      path.join(machineHome(env), '.claude.json'),
+      JSON.stringify({ projects: { [remoteDir(env)]: { hasTrustDialogAccepted: true } } })
+    )
+    seedRemoteWorkspace(env)
+    edWriteStore(env, [
+      {
+        name: JOB,
+        workspacePath: remoteKey(env),
+        schedule: { kind: 'daily', at: edHHMM(new Date(Date.now() - 2 * HOUR)) },
+        timesCheckedUntil: Date.now() - 3 * HOUR
+      }
+    ])
+    breakLinkOnCallsNaming(env, `${REMOTE_WS_NAME}/.git`, 1, EVERY_CALL_UNTIL_HEALED)
+
+    const { app, page } = await edLaunch(env)
+    try {
+      await page.waitForTimeout(FIRST_TICK_AND_ITS_LOOK_FOR_THE_FOLDER_MS)
+      expect(edStore(env).jobs[0].history).toEqual([])
+      expect(readCalls(env)).toHaveLength(0)
+
+      healConnection(env)
+      const [call] = await waitForCalls(env, 1, NEXT_TICK_AND_A_REMOTE_START_MS)
+      expect(edWorktreeArg(call.argv)).toMatch(/^nightly-report-\d{6}-\d{4}$/)
     } finally {
       await app.close().catch(() => {})
       killFakeRemote(env)
