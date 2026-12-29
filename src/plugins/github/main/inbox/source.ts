@@ -8,9 +8,13 @@ import { plugin } from '../../plugin'
 import { accountLabel } from '../../shared/accountLabel'
 import type { InboxRepository } from '../../shared/inboxRepositories'
 import type { GithubInboxSettings } from '../../shared/settings'
-import { githubFeed, type GithubFeedContext } from './feed'
+import { githubFeed, repositoryOf, type GithubFeedContext } from './feed'
 import { sameLogin } from './whatComesIn'
-import { workspaceRepositories, type WorkspaceRepositoriesDeps } from './workspaceRepositories'
+import {
+  workspaceRepositories,
+  type WorkspaceRepositories,
+  type WorkspaceRepositoriesDeps
+} from './workspaceRepositories'
 
 export interface GithubInboxDeps {
   settings(): GithubInboxSettings
@@ -21,7 +25,7 @@ export interface GithubInboxDeps {
     accountId: string
   ): Promise<'not-signed-in' | 'no-repository' | undefined>
   pick(workspace: string, accountId: string): Promise<void>
-  repoOf(workspace: string): Promise<string | null | undefined>
+  repositoriesIn: WorkspaceRepositoriesDeps['repositoriesIn']
   savedRepositories: Pick<WorkspaceRepositoriesDeps, 'load' | 'save'>
   lookNow(): void
 }
@@ -32,6 +36,7 @@ interface SourceDeps extends GithubInboxDeps {
   accounts: {
     ready(): Promise<void>
     picked(root: string): string | undefined
+    mayBeUsedIn: WorkspaceRepositoriesDeps['accountsMayBeUsedIn']
     all(): GitAccountView[]
     ghEnvOf(id: string): Promise<NodeJS.ProcessEnv | undefined>
   }
@@ -41,6 +46,7 @@ export interface GithubInbox {
   source: LineSource<GithubFeedContext>
   repositories(): Promise<InboxRepository[]>
   workspacesRescanned(): Promise<void>
+  folderOf: WorkspaceRepositories['folderOf']
 }
 
 export function githubInbox(d: SourceDeps): GithubInbox {
@@ -57,7 +63,8 @@ export function githubInbox(d: SourceDeps): GithubInbox {
   const repositories = workspaceRepositories({
     ...d.savedRepositories,
     pinnedPaths: d.pinnedPaths,
-    repoOf: d.repoOf,
+    repositoriesIn: d.repositoriesIn,
+    accountsMayBeUsedIn: d.accounts.mayBeUsedIn,
     off: () => d.settings().repositoriesOff,
     changed: d.repositoriesChanged
   })
@@ -105,22 +112,24 @@ export function githubInbox(d: SourceDeps): GithubInbox {
       }
     },
     couldNotLook: (id) => d.checkAccount(id),
-    usedIn: (workspace) => {
-      const picked = d.accounts.picked(workspace)
+    folderFor: (workspace, thingId) =>
+      repositories.folderOf(workspace, (name) => name === repositoryOf(thingId)) ?? workspace,
+    usedIn: (folder) => {
+      const picked = d.accounts.picked(folder)
       if (!picked) return []
-      const machine = parseRemoteKey(workspace)?.host
+      const machine = parseRemoteKey(folder)?.host
       return [machine ? picked.slice(`${machine} `.length) : picked]
     },
     onePerWorkspace: true,
-    whyNotIn: async (workspace, id) => {
-      const why = await d.whyItCannotUse(workspace, id)
+    whyNotIn: async (folder, id) => {
+      const why = await d.whyItCannotUse(folder, id)
       if (why === 'no-repository') return 'Koloft found no git repository there'
-      const where = parseRemoteKey(workspace)?.host ?? 'this Mac'
+      const where = parseRemoteKey(folder)?.host ?? 'this Mac'
       return why && `${accountOf(id)?.login ?? 'This account'} is not signed in on ${where}`
     },
-    useIn: async (workspace, id) => {
-      if (await d.whyItCannotUse(workspace, id)) return false
-      await d.pick(workspace, id)
+    useIn: async (folder, id) => {
+      if (await d.whyItCannotUse(folder, id)) return false
+      await d.pick(folder, id)
       return true
     }
   }
@@ -138,6 +147,7 @@ export function githubInbox(d: SourceDeps): GithubInbox {
       await repositories.askAll()
       return repositories.shown()
     },
-    workspacesRescanned
+    workspacesRescanned,
+    folderOf: repositories.folderOf
   }
 }

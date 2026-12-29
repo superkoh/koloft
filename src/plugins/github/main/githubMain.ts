@@ -23,7 +23,7 @@ import { GH_SIGNED_OUT, type GhResult } from '@core/gh'
 import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
 import { pluginStateOf } from '@core/switches'
 import { gitPlatformName, isGhPlatform } from '@shared/gitAccountOps'
-import { pickRemoteUrl } from '@shared/githubUrl'
+import { pickRemoteUrl, serverNamed } from '@shared/githubUrl'
 import { barePath, formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import type { GitAccount, GitAccountView } from '@shared/types'
 import { plugin } from '../plugin'
@@ -43,7 +43,7 @@ import { registerGithubCommand, type GhNotRun, type GhRan } from './ghVerb'
 import { githubLookups, type GithubLookup, type RepoSource } from './lookup'
 
 export const NO_ACCOUNT_PICKED =
-  'koloft: gh did not run: no GitHub account is picked for this workspace. Ask the owner to rest the pointer on this workspace in the sidebar and pick one under Account in the card that opens; Settings ▸ Connectors ▸ Git accounts is where a new one is added. The card has no Account for a folder that is not a git repository with a remote, so koloft gh cannot run there.'
+  'koloft: gh did not run: no GitHub account is picked for this workspace. Ask the owner to rest the pointer on this workspace in the sidebar and pick one under Account in the card that opens; Settings ▸ Connectors ▸ Git accounts is where a new one is added. The card has no Account for a folder that is not a git repository with a remote: if it holds several, run koloft gh inside one of them, or name one with --repo.'
 
 export function notAGithubAccount(a: GitAccount): string {
   return `koloft: gh did not run: this repository does not use a GitHub account. The one picked for it is ${a.login} on ${gitPlatformName(a.platform)}.`
@@ -88,10 +88,11 @@ export interface GithubMainDeps {
   accounts: {
     ready(): Promise<void>
     picked(root: string): string | undefined
+    mayBeUsedIn(workspace: string, foldersInside: string[]): Promise<void>
     of(root: string): Promise<GitAccount | undefined>
     all(): GitAccountView[]
     ghEnvOf(id: string): Promise<NodeJS.ProcessEnv | undefined>
-    machineGh(root: string, args: string[]): Promise<GhResult | null>
+    machineGh(root: string, args: string[], cwd: string): Promise<GhResult | null>
   }
   inbox: GithubInboxDeps
   ghOnThisMac(args: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<GhRan>
@@ -217,14 +218,24 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     return isGhPlatform(a.platform) ? { ok: true, value: ghAccount(a) } : fail(notAGithubAccount(a))
   }
 
+  const folderOfTheNamedRepository = (workspace: string, args: string[]): string | undefined => {
+    const { slug, hosts } = whatIsNamed(args)
+    if (!slug) return undefined
+    const [server] = hosts.map(serverNamed)
+    return inbox.folderOf(workspace, (name) =>
+      server ? name === `${server}/${slug}` : name.endsWith(`/${slug}`)
+    )
+  }
+
   // ADR-0036
   const ghOnItsMachine = async (
     { host: machine }: { host: string },
     account: GhAccount,
     folder: string,
-    args: string[]
+    args: string[],
+    cwd: string
   ): Promise<GhRan | GhNotRun> => {
-    const ran = await d.accounts.machineGh(folder, args)
+    const ran = await d.accounts.machineGh(folder, args, cwd)
     if (!ran) return { notRun: NO_ACCOUNT_PICKED }
     if (ran.missing) return { notRun: noGhOnMachine(machine) }
     if (ran.code === GH_SIGNED_OUT && !ran.stderr.trim())
@@ -244,24 +255,30 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     const remote = workspace && parseRemoteKey(workspace)
     const inside = !!workspace && isUnderAnyRoot(cwd, [barePath(workspace)])
     const onMachine = remote && (inside ? formatRemoteKey(remote.host, cwd) : workspace)
+    const named = workspace && folderOfTheNamedRepository(workspace, args)
+    const signedInFor = onMachine && named && !(await d.accounts.of(onMachine)) ? named : onMachine
     const found = d.butlerSide(tabId)
       ? await butlersAccount(args, accountRef)
-      : onMachine
-        ? await pickedAccount(onMachine)
-        : await pickedAccount(...(inside ? [cwd] : []), ...(workspace ? [workspace] : []))
+      : signedInFor
+        ? await pickedAccount(signedInFor)
+        : await pickedAccount(
+            ...(inside ? [cwd] : []),
+            ...(workspace ? [workspace] : []),
+            ...(named ? [named] : [])
+          )
     if (!found.ok) return found
     const account = found.value
     const other = whatIsNamed(args).hosts.find((host) => host !== account.host)
     if (other) return fail(notItsServer(other, accountShown(account)))
     if (account.status === 'expired')
       return fail(accountExpiredMessage(plugin.name, accountShown(account)))
-    if (remote && onMachine)
+    if (remote && onMachine && signedInFor)
       return {
         ok: true,
         value: {
           account,
           folder: onMachine,
-          run: () => ghOnItsMachine(remote, account, onMachine, args)
+          run: () => ghOnItsMachine(remote, account, signedInFor, args, barePath(onMachine))
         }
       }
     const env = await d.accounts.ghEnvOf(account.id)

@@ -48,7 +48,7 @@ import { SessionAccounts } from './sessionAccounts'
 import { SessionOwnPicks } from './sessionOwnPicks'
 import { folderOnOneOf, OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
 import { BackgroundFile } from './backgroundFile'
-import { checkedOutBranchOf, repoOfFolder } from './checkedOutBranch'
+import { checkedOutBranchOf, repositoriesInFolder } from './checkedOutBranch'
 import { carriesTheWorkOn } from './hookRouting'
 import { SavedUsage } from './savedUsage'
 import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from './savedHomeUsage'
@@ -2559,9 +2559,10 @@ const githubMain: PluginStartDeps['github']['main'] = {
     ready: loginEnvReady,
     picked: (root) => gitAccounts?.pickedAccount(root),
     of: async (root) => gitAccounts?.accountOf(root),
+    mayBeUsedIn: async (wsPath, foldersInside) => gitAccounts?.mayBeUsedIn(wsPath, foldersInside),
     all: () => gitAccounts?.views() ?? [],
     ghEnvOf: async (id) => gitAccounts?.ghEnvOf(id),
-    machineGh: async (root, args) => (await gitAccounts?.machineGh(root, args)) ?? null
+    machineGh: async (root, args, cwd) => (await gitAccounts?.machineGh(root, args, cwd)) ?? null
   },
   ghOnThisMac: ghRead,
   inbox: {
@@ -2571,7 +2572,7 @@ const githubMain: PluginStartDeps['github']['main'] = {
     whyItCannotUse: async (wsPath, id) =>
       gitAccounts ? gitAccounts.whyItCannotUse(wsPath, id) : 'not-signed-in',
     pick: async (wsPath, id) => gitAccounts?.pick(wsPath, id),
-    repoOf: (wsPath) => askWhereItIs(wsPath, repoOfFolder),
+    repositoriesIn: (wsPath) => askWhereItIs(wsPath, repositoriesInFolder),
     savedRepositories: {
       load: () => readJson(inboxRepositoriesFile()),
       save: (repositories) => inboxRepositoriesOnDisk.write(JSON.stringify(repositories))

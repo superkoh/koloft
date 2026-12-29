@@ -61,6 +61,7 @@ export class GitRepoKeys {
   }
 
   private otherFolders = new Map<string, string>()
+  private foldersInside = new Map<string, string[]>()
 
   known(wsPath: string): string | null {
     return this.keys.get(wsPath) ?? this.otherFolders.get(wsPath) ?? null
@@ -88,10 +89,22 @@ export class GitRepoKeys {
   }
 
   set(wsPath: string, repoKey: string): void {
-    this.keys.set(wsPath, repoKey)
+    if (this.keys.has(wsPath)) this.keys.set(wsPath, repoKey)
+  }
+
+  async holds(wsPath: string, foldersInside: string[]): Promise<boolean> {
+    this.foldersInside.set(wsPath, foldersInside)
+    const unknown = foldersInside.filter((folder) => !this.known(folder))
+    const found = await this.keysOf(unknown)
+    unknown.forEach((folder, i) => found[i] && this.otherFolders.set(folder, found[i]))
+    return found.some(Boolean)
   }
 
   workspacesOf(repoKey: string): string[] {
-    return [...this.keys].filter(([, key]) => key === repoKey).map(([wsPath]) => wsPath)
+    const isInside = (wsPath: string): boolean =>
+      !!this.foldersInside.get(wsPath)?.some((folder) => this.known(folder) === repoKey)
+    return [...this.keys]
+      .filter(([wsPath, key]) => key === repoKey || isInside(wsPath))
+      .map(([wsPath]) => wsPath)
   }
 }

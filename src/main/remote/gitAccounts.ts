@@ -364,13 +364,15 @@ export function absoluteLoginPath(stdout: string): string {
 
 // PLATFORM§49
 export const MACHINE_GH = `cd "$1" 2>/dev/null || exit 1
-[ -n "$2" ] && PATH="$PATH:$2"
-shift 2
+cwd="$2"
+[ -n "$3" ] && PATH="$PATH:$3"
+shift 3
 acct="$(git config --get koloft.account 2>/dev/null)"
 ${MACHINE_TOKEN_FROM_HELPER}
 [ -n "$tok" ] || exit ${GH_SIGNED_OUT}
 command -v gh >/dev/null 2>&1 || exit ${GH_MISSING}
 ${GH_TOKEN_EXPORTS}
+cd "$cwd" 2>/dev/null || exit 1
 exec gh "$@"`
 
 export function machineGhMissing(code: number | null): boolean {
