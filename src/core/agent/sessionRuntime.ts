@@ -211,7 +211,7 @@ export class SessionRuntime extends EventEmitter<{
     const e = this.entries.get(tabId)
     if (!e) return false
     if (e.turn !== 'ended' || this.holdsWork(e)) return true
-    return this.workStillRunning(tabId).catch(() => true)
+    return this.workStillRunning(tabId)
   }
 
   parkedWork(tabId: string): BackgroundItem[] {

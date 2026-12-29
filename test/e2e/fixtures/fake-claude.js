@@ -1673,7 +1673,7 @@ function goOnInTheBackground() {
 }
 
 function handleLine(line, peerMessage) {
-  const text = line.replace(ESC, '').trim()
+  let text = line.replace(ESC, '').trim()
   if (worktreeChoicePending) {
     // CC§4
     if (text === '2') return removeWorktree(() => shutdown('prompt_input_exit'))
@@ -2217,11 +2217,13 @@ function handleLine(line, peerMessage) {
   // CC§8
   if (text === '/tasks x') return stopTheShellInTheTasksMenu()
   // CC§8
-  if (text === '/bg-shell' || text === '/bg-shell exec to a file') {
+  const asksInTheSameTurn = text.startsWith('/bg-shell /ask ')
+  if (text === '/bg-shell' || text === '/bg-shell exec to a file' || asksInTheSameTurn) {
     const seconds = reportedBackgroundMs() / 1000
     const sleeps = `sleep ${seconds}`
-    const runs = text === '/bg-shell' ? sleeps : `exec ${sleeps} > run.log 2>&1`
-    const command = text === '/bg-shell' ? 'npm test' : runs
+    const toAFile = text === '/bg-shell exec to a file'
+    const runs = toAFile ? `exec ${sleeps} > run.log 2>&1` : sleeps
+    const command = toAFile ? runs : 'npm test'
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit' })
     const shToolUseId = 'toolu_shell_e2e'
     const { randomInt } = require('crypto')
@@ -2282,7 +2284,8 @@ function handleLine(line, peerMessage) {
     })
     const listed = { id: shTaskId, type: 'shell', status: 'running', description: command }
     backgroundStillRunning.set(listed.id, listed)
-    fireHook('stop', { hook_event_name: 'Stop', background_tasks: [listed] })
+    if (!asksInTheSameTurn)
+      fireHook('stop', { hook_event_name: 'Stop', background_tasks: [listed] })
 
     let stoppedInTheTasksMenu = false
     stopTheShellInTheTasksMenu = () => {
@@ -2297,6 +2300,13 @@ function handleLine(line, peerMessage) {
         })
         return
       }
+      const itEnded = taskNotification(
+        shTaskId,
+        shToolUseId,
+        'completed',
+        'Background command completed'
+      )
+      if (dialogOnScreen) return appendToTheQueueLog('enqueue', { content: itEnded })
       const done = usageMeta()
       append([
         {
@@ -2304,12 +2314,7 @@ function handleLine(line, peerMessage) {
           timestamp: new Date().toISOString(),
           attachment: {
             type: 'queued_command',
-            prompt: taskNotification(
-              shTaskId,
-              shToolUseId,
-              'completed',
-              'Background command completed'
-            ),
+            prompt: itEnded,
             commandMode: 'task-notification'
           },
           cwd
@@ -2333,7 +2338,8 @@ function handleLine(line, peerMessage) {
       process.stdout.write('[fake-claude] bg-shell finished\r\n> ')
     })
     process.stdout.write('[fake-claude] bg-shell running\r\n> ')
-    return
+    if (!asksInTheSameTurn) return
+    text = text.slice('/bg-shell '.length)
   }
   if (text.startsWith('/write ')) {
     const rel = text.slice('/write '.length).trim()

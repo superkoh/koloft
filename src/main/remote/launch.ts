@@ -345,6 +345,15 @@ const removeTheTabsFiles = readLaterByAnAgent.length
 // PLATFORM§75 PLATFORM§76 PLATFORM§35
 const SWEEP_FILES_NO_RUNNING_TAB_READS = remoteShCommand(
   `cd "${REMOTE_TABS_DIR}" 2>/dev/null || exit 0
+set -- *.sh
+tabs_with_hook_files=
+for g in "${REMOTE_HOOK_DIR}"/pty-*-*.*; do
+  [ -f "$g" ] || continue
+  tab=\${g##*/}; tab=\${tab%%.*}
+  [ "$tab" = "$seen" ] && continue
+  seen=$tab
+  tabs_with_hook_files="$tabs_with_hook_files $tab"
+done
 ${PROCESSES_RUNNING_ON_THE_MACHINE}
 [ -n "$running" ] || exit 0
 koloft_tmux=$(printf '%s\\n' "$running" | sed -n '/^[^ ]*tmux -L koloft /p')
@@ -358,7 +367,7 @@ done
 fresh=$(find . -maxdepth 1 -type f -mmin -${FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN} 2>/dev/null) || exit 0
 fresh="$fresh
 $(find "${REMOTE_HOOK_DIR}" -maxdepth 1 -type f -mmin -${FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN} 2>/dev/null)"
-for f in *.sh; do
+for f in "$@"; do
   [ -f "$f" ] || continue
   tab=\${f%.sh}
   case "$running$fresh" in *"/$tab."*) continue ;; esac
@@ -367,11 +376,7 @@ for f in *.sh; do
   ${removeTheTabsFiles}
   rm -f "${REMOTE_HOOK_DIR}/$tab".*
 done
-for g in "${REMOTE_HOOK_DIR}"/pty-*-*.*; do
-  [ -f "$g" ] || continue
-  tab=\${g##*/}; tab=\${tab%%.*}
-  [ "$tab" = "$seen" ] && continue
-  seen=$tab
+for tab in $tabs_with_hook_files; do
   [ -f "$tab.sh" ] && continue
   case "$running$fresh" in *"/$tab."*) continue ;; esac
   rm -f "${REMOTE_HOOK_DIR}/$tab".*
