@@ -83,6 +83,7 @@ echo ${16 * 1024 ** 3}
 exec /usr/bin/grep "$@"
 `,
   pgrep: `#!/bin/sh
+[ ! -f "$FAKE_VM/link-breaks-at-the-look" ] || exit ${EXIT_OF_SSH_WHOSE_LINK_BROKE}
 [ -f "$FAKE_VM/tests-go-on" ]
 `,
   pkill: `#!/bin/sh
@@ -356,25 +357,29 @@ describe('two runs from different worktrees that copy into the test VM at the sa
 
 const TESTS_IN_THE_VM = {
   passAndEnd: 'exit 0',
+  passAndEndJustBeforeTheLinkBreaks: 'touch "$FAKE_VM/link-breaks-at-the-look"',
   loseTheLinkForGood: 'touch "$FAKE_VM/link-is-down"',
   goOnAfterTheirLinkBroke: `touch "$FAKE_VM/tests-go-on"; exit ${EXIT_OF_SSH_WHOSE_LINK_BROKE}`,
   endWithTheirLink: `exit ${EXIT_OF_SSH_WHOSE_LINK_BROKE}`,
   runUntilToldToStop: `while [ ! -f "$FAKE_VM/told-to-stop" ] && ${THIS_TEST_RUNS}; do /bin/sleep 0.05; done`
 }
 
-async function runTests(tests: keyof typeof TESTS_IN_THE_VM, stoppedByTheUser = false) {
+type Tests = keyof typeof TESTS_IN_THE_VM
+
+function vmToRunTestsIn() {
   const { copies, vm, run, runs } = vmHoldingCopies({
     freeGib: 20,
     oldestFirst: [MINE],
     copied: [MINE]
   })
-  fs.writeFileSync(
-    path.join(vm, 'tests'),
-    `PATH=/usr/bin:/bin\necho started\n${TESTS_IN_THE_VM[tests]}\n`
-  )
-  const cwd = path.join(copies, MINE)
-  const seen = path.join(vm, 'seen.json')
-  const said = await run(`(async () => {
+  const runTests = async (tests: Tests, stoppedByTheUser = false) => {
+    fs.writeFileSync(
+      path.join(vm, 'tests'),
+      `PATH=/usr/bin:/bin\necho started\n${TESTS_IN_THE_VM[tests]}\n`
+    )
+    const cwd = path.join(copies, MINE)
+    const seen = path.join(vm, 'seen.json')
+    const said = await run(`(async () => {
   const { once } = await import('node:events')
   const fs = await import('node:fs')
   const guest = await vm.runInVm({
@@ -388,6 +393,7 @@ async function runTests(tests: keyof typeof TESTS_IN_THE_VM, stoppedByTheUser = 
       .filter((lease) => fs.existsSync(lease))
       .reduce((sum, lease) => sum + vm.testsHeldBy(JSON.parse(fs.readFileSync(lease, 'utf8'))), 0)
   const heldWhileTheyRan = testsHeld()
+  fs.writeFileSync(guest.report, '{}')
   const closed = once(guest.child, 'close')
   const started = once(guest.child.stdout, 'data')
   if (${stoppedByTheUser}) {
@@ -398,13 +404,21 @@ async function runTests(tests: keyof typeof TESTS_IN_THE_VM, stoppedByTheUser = 
   }
   const [exitCode] = await closed
   const heldOnceTheirSshEnded = testsHeld()
+  const reportCanStillBeRead = fs.existsSync(guest.report)
   guest.forget()
   fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({
-    exitCode, heldWhileTheyRan, heldOnceTheirSshEnded, heldAfterTheRun: testsHeld()
+    exitCode, heldWhileTheyRan, heldOnceTheirSshEnded, heldAfterTheRun: testsHeld(),
+    reportCanStillBeRead, report: guest.report
   }))
 })()`)
-  return { said, ...JSON.parse(fs.readFileSync(seen, 'utf8')) }
+    return { said, ...JSON.parse(fs.readFileSync(seen, 'utf8')) }
+  }
+  const linkIsBack = () => fs.rmSync(path.join(vm, 'link-breaks-at-the-look'))
+  return { runs, runTests, linkIsBack }
 }
+
+const runTests = (tests: Tests, stoppedByTheUser?: boolean) =>
+  vmToRunTestsIn().runTests(tests, stoppedByTheUser)
 
 const LOST_CONNECTION = /connection to \S+ was lost/
 
@@ -437,13 +451,32 @@ describe('a run whose tests go on in the test VM over ssh', () => {
   })
 
   it('says nothing of a lost connection and gives its place back when the tests end by themselves', async () => {
-    expect(await runTests('passAndEnd')).toEqual({
+    expect(await runTests('passAndEnd')).toMatchObject({
       said: '',
       exitCode: 0,
       heldWhileTheyRan: 1,
       heldOnceTheirSshEnded: 0,
-      heldAfterTheRun: 0
+      heldAfterTheRun: 0,
+      reportCanStillBeRead: true
     })
+  })
+
+  it('gives its place back and keeps its report when the tests passed but the VM is out of reach right after, and the next run clears what they still write', async () => {
+    const { runs, runTests, linkIsBack } = vmToRunTestsIn()
+    const run = await runTests('passAndEndJustBeforeTheLinkBreaks')
+    expect(run).toMatchObject({
+      said: '',
+      exitCode: 0,
+      heldWhileTheyRan: 1,
+      heldOnceTheirSshEnded: 0,
+      heldAfterTheRun: 0,
+      reportCanStillBeRead: true
+    })
+    fs.mkdirSync(path.dirname(run.report), { recursive: true })
+    fs.writeFileSync(run.report, '{}')
+    linkIsBack()
+    expect((await runTests('passAndEnd')).exitCode).toBe(0)
+    expect(fs.readdirSync(runs)).toEqual([])
   })
 
   it('has ssh give up on a VM that shows no sign of life for about a minute', () => {

@@ -721,9 +721,8 @@ exec ${GUEST_NODE} node_modules/@playwright/test/cli.js test ${fullArgs.map(quot
     if (code === SSH_LINK_BROKE_EXIT && !stop.asked)
       console.error(`e2e: the connection to ${VM_NAME} was lost, so this run did not finish`)
     const looked = ssh(ip, KIT, `pgrep -f ${guestRunPattern(runId)}`).status
-    if (looked === SSH_LINK_BROKE_EXIT) return forget()
     guestRunStillGoing = looked !== NONE_MATCHED
-    if (!guestRunStillGoing) writeLease(lease, holder)
+    if (looked !== MATCHED) writeLease(lease, holder)
   })
   return {
     child,
