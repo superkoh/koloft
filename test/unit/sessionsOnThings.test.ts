@@ -47,6 +47,7 @@ function koloft() {
     checkOut: (branch: CheckedOut | null | undefined, folder?: string): void =>
       void checkedOut.set(folder ?? k.folder, branch),
     later: (ms: number): void => void (now += ms),
+    listsBeforeItTells: (...shown: TabOfASession[]): void => void (tabs = shown),
     show: (...shown: TabOfASession[]): void => {
       tabs = shown
       k.things.tabsChanged()
@@ -85,7 +86,7 @@ const on = async (things: OpenSessionsOnThings, ...refs: ThingRef[]): Promise<st
 
 describe('a session started for an issue or pull request', () => {
   it.each(SESSION_BACKENDS)(
-    'a %s tab is on it before the agent has told its session id, also when Koloft restarts before that; the session stays on it after a /clear and another restart, asleep too',
+    'a %s tab is on it before the agent has told its session id, also when Koloft restarts before that, and at every moment while the id comes in; the session stays on it after a /clear and another restart, asleep too',
     async (kind) => {
       const k = koloft()
       const id = (native: string): string =>
@@ -95,10 +96,13 @@ describe('a session started for an issue or pull request', () => {
       const isOnTheIssue = async (): Promise<void> =>
         expect(await on(k.things, ISSUE, PR)).toEqual([ISSUE.id])
 
+      k.checkOut(ON_MAIN)
       k.startFor(ISSUE.id, tab(id('first'), k.folder, { kind, tabId: 't1' }))
       await isOnTheIssue()
       k.restart()
-      showing(NOT_TOLD_YET)
+      showing(NOT_TOLD_YET, { folder: undefined })
+      await isOnTheIssue()
+      k.listsBeforeItTells(tab(id('first'), k.folder, { kind, tabId: 't1' }))
       await isOnTheIssue()
       showing(id('first'))
       await isOnTheIssue()

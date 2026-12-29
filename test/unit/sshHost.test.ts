@@ -352,6 +352,56 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       await expect(machine().writeText(file, 'mine\n', opened)).rejects.toThrow('KOLOFT_DIR_GONE')
     })
 
+    it('saves a new file on the machine byte for byte, an empty one too, and never over one that is there', async () => {
+      const bytes = Buffer.from(Array.from({ length: 300_000 }, (_, i) => (i * 7) % 256))
+      const made = await machine().createFile(keyed(repo), 'pic one.bin', bytes)
+      expect(made).toMatchObject({
+        path: keyed(path.join(repo, 'pic one.bin')),
+        size: bytes.length
+      })
+      expect(fs.readFileSync(path.join(repo, 'pic one.bin')).equals(bytes)).toBe(true)
+      expect(await machine().createFile(keyed(repo), 'none.bin', Buffer.alloc(0))).toMatchObject({
+        size: 0
+      })
+      await expect(machine().createFile(keyed(repo), 'a.txt', bytes)).rejects.toThrow(
+        'KOLOFT_EXISTS'
+      )
+      expect(fs.readFileSync(path.join(repo, 'a.txt'), 'utf8')).toBe('hello\n')
+    })
+
+    it('a file of which only half reached the machine is not left there, whether the machine noticed or the link broke, and a machine out of reach says so', async () => {
+      const before = fs.readdirSync(repo)
+      const halfArrives = async (cmd: string, opts?: { input?: Buffer }): Promise<BytesResult> =>
+        runOnMachine(cmd, { ...opts, input: opts?.input?.subarray(0, opts.input.length / 2) })
+      const save = (run: typeof halfArrives): Promise<unknown> =>
+        machine(run).createFile(keyed(repo), 'half.bin', Buffer.from('the whole file'))
+
+      await expect(save(halfArrives)).rejects.toThrow('KOLOFT_WRITE_FAILED')
+      expect(fs.readdirSync(repo)).toEqual(before)
+      await expect(
+        save(async (cmd, opts) => ({ ...(await halfArrives(cmd, opts)), code: null }))
+      ).rejects.toThrow('KOLOFT_UNREACHABLE')
+      expect(fs.readdirSync(repo)).toEqual(before)
+      await expect(save(unreachable)).rejects.toThrow('KOLOFT_UNREACHABLE')
+    })
+
+    it('reading a whole file refuses a folder, a pipe and a file over the limit before any of it is sent, and gives one just at the limit', async () => {
+      let sent = 0
+      const host = machine(async (cmd, opts) => {
+        const r = await runOnMachine(cmd, opts)
+        sent += r.stdout.length
+        return r
+      })
+      execFileSync('mkfifo', [path.join(repo, 'pipe')])
+      const read = (name: string, max: number): Promise<Buffer> =>
+        host.readBytes(keyed(path.join(repo, name)), max)
+      await expect(read('sub', 100)).rejects.toThrow('KOLOFT_NOT_FILE')
+      await expect(read('pipe', 100)).rejects.toThrow('KOLOFT_NOT_FILE')
+      await expect(read('a.txt', 5)).rejects.toThrow('KOLOFT_TOO_LARGE')
+      expect(sent).toBe(0)
+      expect((await read('a.txt', 6)).toString()).toBe('hello\n')
+    })
+
     it('creates a new file on the machine but never over one that is there', async () => {
       const created = await machine().createFile(keyed(repo), 'fresh.md')
       expect(created.path).toBe(keyed(path.join(repo, 'fresh.md')))

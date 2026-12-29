@@ -9,12 +9,14 @@ import { todoMethod } from '../../src/plugins/todo/api'
 import { koloftPrompt } from '../../src/plugins/sessions/api'
 import { butlerHelperRole, butlerRole } from '../../src/plugins/butler/api'
 import { DISCORD_BOUND } from '../../src/plugins/discord/api'
+import { connectedFact } from '../../src/core/connector'
 import { agentPluginFiles } from '../../src/main/agentPlugin'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
 
 const BUTLER = 'Alfred'
 const EVERY_AGENT = everyAgentWithItsOwnToolsAndMachinePackage()
+const MAILBOX_CONNECTED = connectedFact('gmail')
 const OPTIONAL = PLUGINS.filter((p) => !p.mandatory)
 const saved = (s: unknown): SavedSettings => s as SavedSettings
 
@@ -32,7 +34,7 @@ function turnOff(ids: readonly string[]) {
 const everyText = (): Record<string, string> => ({
   help: agentGuide(),
   'skill description': agentSkillDescription(),
-  butler: butlerRole(BUTLER, 'claude', [DISCORD_BOUND]),
+  butler: butlerRole(BUTLER, 'claude', [DISCORD_BOUND, MAILBOX_CONNECTED]),
   helper: butlerHelperRole(BUTLER),
   'todo method': todoMethod(),
   ...Object.fromEntries(SESSION_BACKENDS.map((b) => [`${b} session`, koloftPrompt(b)]))
@@ -70,6 +72,20 @@ describe('the text an agent gets when optional plugins are turned off', () => {
           for (const words of ownWords(p.id))
             expect(text.includes(words), `${name} still holds ${p.id}: ${words}`).toBe(false)
       }
+    }
+  )
+
+  it.each(SESSION_BACKENDS)(
+    'a %s butler is told of koloft gmail only while a mailbox is connected and Gmail is on; a session is told nothing of it by its prompt',
+    (agent) => {
+      const saysGmail = (facts: string[]): boolean =>
+        butlerRole(BUTLER, agent, facts).includes('koloft gmail')
+      turnOff([])
+      expect(saysGmail([MAILBOX_CONNECTED])).toBe(true)
+      expect(saysGmail([])).toBe(false)
+      expect(koloftPrompt(agent)).not.toContain('gmail')
+      turnOff(['gmail'])
+      expect(saysGmail([MAILBOX_CONNECTED])).toBe(false)
     }
   )
 

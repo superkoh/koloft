@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { AgentReply } from '../../../../src/core/command'
 import { CONNECTOR_WRITE_ASK_WAIT_MS, type WriteAsk } from '../../../../src/core/connector'
 import { knowPluginStates } from '../../../../src/core/switches'
 import { formatRemoteKey } from '../../../../src/shared/remoteKey'
@@ -32,8 +33,12 @@ function clone(name: string, config: Record<string, string>): string {
   const dir = path.join(root, name)
   fs.mkdirSync(dir)
   git(dir, 'init', '-q')
-  for (const [key, value] of Object.entries(config)) git(dir, 'config', key, value)
+  configure(dir, config)
   return dir
+}
+
+function configure(dir: string, config: Record<string, string>): void {
+  for (const [key, value] of Object.entries(config)) git(dir, 'config', key, value)
 }
 
 beforeAll(() => {
@@ -55,6 +60,14 @@ function expectDialog(shown: WriteAsk | undefined, dialogNames: string, target?:
   for (const word of dialogNames.toLowerCase().split(' ')) expect(action).toContain(word)
   if (target) expect(shown?.preview.target).toBe(target)
   expect(JSON.stringify(shown)).not.toContain(THE_VALUE)
+}
+
+function expectNothingDone(k: KoloftWithGithub, reply: AgentReply, why: RegExp): void {
+  expect(k.ran).toEqual([])
+  expect(reply.exit).toBe(1)
+  expect(reply.text).toMatch(why)
+  expect(k.dialogs).toHaveLength(1)
+  expect(k.ends).toMatchObject([{ how: 'failed', error: expect.stringMatching(why) }])
 }
 
 const shownAs = (words: string[]): string => words.join(' ')
@@ -486,12 +499,102 @@ describe('koloft gh with one of the hard-to-undo commands', () => {
     'does nothing after Allow when %s while the owner was reading, and says why',
     async (_what, setup, typed, whileItWaits, why) => {
       const k = koloft({ ...setup, whileItWaits })
-      const reply = await k.call('gh', typed)
-      expect(reply.exit).toBe(1)
-      expect(reply.text).toMatch(why)
+      expectNothingDone(k, await k.call('gh', typed), why)
+    }
+  )
+
+  const DELETE_RELEASE = ['release', 'delete', 'v1', '--yes']
+  const ON_ORIGIN = { 'remote.origin.url': 'git@github.com:me/sandbox.git' }
+  const pointAtProduction = (cwd: string): void =>
+    configure(cwd, { 'remote.origin.url': 'git@github.com:me/production.git' })
+  const loseTheRemotes = (cwd: string): void =>
+    fs.rmSync(path.join(cwd, '.git'), { recursive: true })
+  const onAMachine = (cwd: string): Setup => ({
+    ...ON_THIS_MAC,
+    workspace: formatRemoteKey(MACHINE, cwd)
+  })
+  const REPOSITORY_CHANGED = /repository[^]*Nothing was done\.?$/i
+  const REPOSITORY_NOT_READ = /could not read[^]*repository[^]*Nothing was done/i
+
+  function koloftWhoseFolderChanges(
+    before: Record<string, string>,
+    whileItWaits: (cwd: string) => void,
+    setupIn: (cwd: string) => Setup = () => ON_THIS_MAC
+  ): KoloftWithGithub {
+    const cwd = clone(`changes-${fs.readdirSync(root).length}`, before)
+    return koloft({ cwd, ...setupIn(cwd), whileItWaits: () => whileItWaits(cwd) })
+  }
+
+  it.each([
+    [
+      'a folder on this Mac came to point at another repository',
+      ON_ORIGIN,
+      pointAtProduction,
+      REPOSITORY_CHANGED
+    ],
+    [
+      'a folder on a machine came to point at another repository',
+      ON_ORIGIN,
+      pointAtProduction,
+      REPOSITORY_CHANGED,
+      onAMachine
+    ],
+    [
+      'the butler’s folder came to point at another repository',
+      ON_ORIGIN,
+      pointAtProduction,
+      REPOSITORY_CHANGED,
+      () => IN_THE_BUTLERS_FOLDER
+    ],
+    [
+      'a folder the dialog could only name by its path came to point at another repository',
+      { ...ON_ORIGIN, 'remote.upstream.url': 'https://gitlab.com/acme/parent.git' },
+      pointAtProduction,
+      REPOSITORY_CHANGED
+    ],
+    [
+      'the remotes of a folder on a machine could no longer be read',
+      ON_ORIGIN,
+      loseTheRemotes,
+      REPOSITORY_NOT_READ,
+      onAMachine
+    ]
+  ] as [
+    string,
+    Record<string, string>,
+    (cwd: string) => void,
+    RegExp,
+    ((cwd: string) => Setup)?
+  ][])(
+    'does nothing after Allow when %s while the owner was reading, and says why',
+    async (_what, before, whileItWaits, why, setupIn) => {
+      const k = koloftWhoseFolderChanges(before, whileItWaits, setupIn)
+      expectNothingDone(k, await k.call('gh', DELETE_RELEASE), why)
+    }
+  )
+
+  it.each([
+    [
+      'names its repository itself, though the folder came to point at another one',
+      [...DELETE_RELEASE, '-R', 'o/r'],
+      pointAtProduction
+    ],
+    [
+      'names none, when the folder’s remotes changed but gh still acts on the same one',
+      DELETE_RELEASE,
+      (cwd) =>
+        configure(cwd, {
+          'remote.origin.url': 'https://github.com/me/sandbox.git',
+          'remote.zed.url': 'https://github.com/zed/fork.git'
+        })
+    ]
+  ] as [string, string[], (cwd: string) => void][])(
+    'still runs after Allow a command that %s',
+    async (_what, typed, whileItWaits) => {
+      const k = koloftWhoseFolderChanges(ON_ORIGIN, whileItWaits)
+      expect((await k.call('gh', typed)).exit).toBe(0)
       expect(k.dialogs).toHaveLength(1)
-      expect(k.ran).toEqual([])
-      expect(k.ends).toMatchObject([{ how: 'failed', error: expect.stringMatching(why) }])
+      expect(k.ran.map((r) => r.args)).toEqual([typed])
     }
   )
 
@@ -534,12 +637,24 @@ describe('koloft gh with one of the hard-to-undo commands', () => {
       'in the butler’s folder with an expired account',
       { butler: true, known: [EXPIRED] },
       /has expired/
+    ],
+    [
+      'on this Mac with no repository named, in a folder whose remotes cannot be read,',
+      { ...ON_THIS_MAC, cwd: ON_A_MACHINE.cwd },
+      REPOSITORY_NOT_READ,
+      DELETE_RELEASE
+    ],
+    [
+      'on a machine with no repository named, in a folder whose remotes cannot be read,',
+      ON_THE_MACHINE,
+      REPOSITORY_NOT_READ,
+      DELETE_RELEASE
     ]
-  ] as [string, Setup, RegExp][])(
+  ] as [string, Setup, RegExp, string[]?][])(
     '%s is refused with no dialog, and nothing runs',
-    async (_where, setup, why) => {
+    async (_where, setup, why, typed = DELETE_REPO) => {
       const k = koloft(setup)
-      const reply = await k.call('gh', DELETE_REPO)
+      const reply = await k.call('gh', typed)
       expect(reply.exit).toBe(1)
       expect(reply.text).toMatch(why)
       expect(k.dialogs).toEqual([])

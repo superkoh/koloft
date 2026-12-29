@@ -447,8 +447,8 @@ const api: KoloftApi = {
       ipcRenderer.on(CH.connectors.pasteAsks, handler)
       return () => ipcRenderer.removeListener(CH.connectors.pasteAsks, handler)
     },
-    submitPasteAsk: (askId, rawSecret) =>
-      ipcRenderer.invoke(CH.connectors.submitPasteAsk, askId, rawSecret),
+    submitPasteAsk: (askId, rawSecret, identity) =>
+      ipcRenderer.invoke(CH.connectors.submitPasteAsk, askId, rawSecret, identity),
     cancelPasteAsk: (askId) => ipcRenderer.send(CH.connectors.cancelPasteAsk, askId)
   }
 }
