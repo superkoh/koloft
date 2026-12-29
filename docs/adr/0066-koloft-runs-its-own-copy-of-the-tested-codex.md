@@ -24,10 +24,11 @@ Mac, and tells in the tab whenever that is not the wanted version. A download th
 when the line drops, and no failure of it stops a session that could start without it. The
 machine checks what it can: the maker's checksum, and on a Mac also the signature. The Linux
 programs carry none, so there the checksum guards against a broken download, not against the
-maker's download host (CC§45). On the Mac each version lies in a folder of its own, since two Kolofts with other
-tested versions can share one userData (ADR-0004) and a tab may still be starting on the
-version before; a version that no process holds open and that no running Koloft has used for 1 day is
-removed. Each running Koloft marks the copy it points to every hour and at each tab start. The code is shared by all agents (`OwnCopy`): an agent gives
+maker's download host (CC§45). On the Mac each version lies in a folder of its own, since two
+Kolofts with other tested versions can share one userData (ADR-0004) and a tab may still be
+starting on the version before; a version that no process holds open and that no running Koloft
+has used for 1 day is removed. Each running Koloft marks the copy it points to every hour and at
+each tab start. The code is shared by all agents (`OwnCopy`): an agent gives
 the command that fetches one version and the program file that is there once it is complete,
 since not every agent has an installer that takes a version. The wanted version is asked for
 each time, never kept: a list Koloft reads can change it (ADR-0067). A copy runs only when it
