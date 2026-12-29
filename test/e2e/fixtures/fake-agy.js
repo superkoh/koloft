@@ -2707,8 +2707,8 @@ function lastTurnEndedOnAPlan(id) {
 // AGY§40
 function showThePlanAgain() {
   review = { conv: conversation, name: PLAN_ARTIFACT }
-  setAgentState('reviewing')
   askToApproveThePlan()
+  setAgentState('reviewing')
 }
 function enterPrompt() {
   phase = 'prompt'
@@ -2717,10 +2717,12 @@ function enterPrompt() {
   )
   if (acceptEdits) say('Accept-edits mode: file edits auto-approved')
   if (planMode) say('Plan mode: research & plan only')
-  sendFrame('idle')
-  term.agentState = 'idle'
-  runScripts()
   if (conversation && lastTurnEndedOnAPlan(conversation.id)) showThePlanAgain()
+  else {
+    sendFrame('idle')
+    term.agentState = 'idle'
+    runScripts()
+  }
   const first = flag('-i', '--prompt-interactive')
   if (typeof first === 'string' && first) submit(first)
   drainQueue()
