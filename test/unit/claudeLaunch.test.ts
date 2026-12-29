@@ -658,6 +658,7 @@ describe.each([
             bucketDirOf: () => undefined,
             onSessionBound: () => {},
             adopt: () => {},
+            archiveSession: () => true,
             transcriptFileOf: () => undefined
           } as unknown as ClaudeSetup['store']
         }
@@ -679,12 +680,16 @@ describe.each([
     const ATTACHES = new RegExp(`attach'? '?${JOB}`)
     const STARTS_IT_AGAIN = new RegExp(`--resume'? '?${COPY}`)
 
-    it('is joined with claude attach while it runs, never started a second time: its tab is on that session at once and picks no account; once it was stopped it is resumed as any session', async () => {
+    it('is joined with claude attach while it runs, on another machine with the settings of the tab that joins it, never started a second time: its tab is on that session at once and picks no account; once it was stopped it is resumed as any session', async () => {
       const { backend, opened, bindSession, pickAccount, cwd } = koloft()
       expect(await backend.resumePlan(COPY)).toEqual({ action: 'direct', cwd })
       const joins = await opened()
       expect(joins).toMatch(ATTACHES)
       expect(joins).not.toContain('--resume')
+      if (machine) {
+        expect(joins).toMatch(/claude --settings "\$settings" .*attach/)
+        expect(fs.readdirSync(tabPackageDir(world.userData, TAB))).toContain(`${TAB}.json`)
+      }
       expect(bindSession).toHaveBeenCalledWith(TAB, '', COPY, cwd)
       expect(pickAccount).not.toHaveBeenCalled()
 
@@ -849,7 +854,7 @@ describe.each([
       }
     )
 
-    it('is ended by Stop with claude stop and its job, and its row stops running in the background at once; when claude cannot, it still runs there, and then or when it no longer runs the owner is told so', async () => {
+    it('is ended by Stop with claude stop and its job, and its row stops running in the background at once; when claude cannot, it still runs there, and then or when it no longer runs the owner is told so; its row still sits under the session it came from once Koloft was started again, and moves up under the outer one once that session is archived', async () => {
       const { backend, look } = koloft()
       await look()
       claudeStops('exit 1')
@@ -863,6 +868,15 @@ describe.each([
         'This session no longer runs in the background.'
       )
       expect(fs.readFileSync(stopsAsked, 'utf8')).toBe(`stop ${JOB}\n`)
+      expect(koloft().backend.copies.rowOf(COPY)).toEqual({ parentId: WINDOW })
+
+      fs.writeFileSync(
+        path.join(world.userData, 'background-copies.json'),
+        JSON.stringify({ [COPY]: WINDOW, [WINDOW]: 'outer-session' })
+      )
+      const again = koloft().backend
+      again.archive(WINDOW)
+      expect(again.copies.rowOf(COPY)).toEqual({ parentId: 'outer-session' })
     })
 
     it.runIf(machine).each([
