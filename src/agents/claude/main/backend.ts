@@ -1673,16 +1673,14 @@ export class ClaudeBackend implements SessionBackend {
       })
   }
 
-  private liveTabFor(report: Pick<StatusLine, 'tabId' | 'tmux' | 'sessionId'>): string | undefined {
+  private liveTabFor(report: { tabId?: string; tmux?: string }): string | undefined {
     if (report.tabId && this.d.pty.get(report.tabId)) return report.tabId
-    // CC§5
-    const tab = report.tmux
-      ? this.tabRunningTmux(report.tmux)
-      : this.remoteTabHolding(report.sessionId)
+    const tab = report.tmux ? this.tabRunningTmux(report.tmux) : undefined
     return tab && attachedToAnAgentThatKeptRunning(tab) ? tab : undefined
   }
 
-  private remoteTabHolding(sessionId: string | undefined): string | undefined {
+  // CC§5
+  private attachedTabOnlyItsLogReportsFor(sessionId: string | undefined): string | undefined {
     const { pty, tracker } = this.d
     return tracker
       .list()
@@ -1692,16 +1690,21 @@ export class ClaudeBackend implements SessionBackend {
           !!sessionId &&
           s.sessionId === sessionId &&
           !!tracker.remoteOf(s.tabId) &&
-          !!pty.get(s.tabId)
+          !!pty.get(s.tabId) &&
+          attachedToAnAgentThatKeptRunning(s.tabId) &&
+          !this.jobJoinedBy.has(s.tabId)
       )?.tabId
   }
 
   // CC§5
   private liveTabOfTheClaudeWriting(full: string): string | undefined {
     const last = this.lastLineOfStatusLogs.get(full)
-    const itsWindow = last?.tmux ? undefined : this.lastLineNamingItsTmux.get(full)
+    if (!last) return undefined
+    const tab = this.liveTabOfItsLastLine(full, last)
+    if (tab || last.tmux) return tab
+    const itsWindow = this.lastLineNamingItsTmux.get(full)
     return (
-      (last && this.liveTabOfItsLastLine(full, last)) ??
+      this.attachedTabOnlyItsLogReportsFor(last.sessionId) ??
       (itsWindow && this.liveTabOfItsLastLine(full, itsWindow))
     )
   }

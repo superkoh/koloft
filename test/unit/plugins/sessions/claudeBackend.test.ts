@@ -221,6 +221,7 @@ function machineBackend(
       },
       remoteOf: (id: string) => tabs[id],
       setRemoteTmuxName: heard('setRemoteTmuxName'),
+      untrack: heard('untrack'),
       noteWhenItStopped: () => {},
       noteWhenItWasAsked: () => {},
       setSessionCrons: heard('setSessionCrons'),
@@ -829,7 +830,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
   })
 
   // CC§5
-  it('goes on reporting a conversation its tab had followed to a new session id before Koloft quit, whose lines name no tmux session, and never takes that tab back to the old one, whose start the log begins with: no ended turn again, the turn left open once, and what comes after live', async () => {
+  it('goes on reporting a conversation its tab had followed to a new session id before Koloft quit, whose lines name no tmux session, and never takes that tab back to the old one, whose start the log begins with: no ended turn again, the turn left open once, and what comes after live; when that background process ends, the tab stays, as the claude in its window is still open', async () => {
     const m = machineBackend()
     m.closeTab('pty-a')
     m.attachAnotherTab(A_TAB_ATTACHED_LATER, 'k-sid-moved', 'sid-moved')
@@ -852,8 +853,16 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
       lastRun('prompt', 'sid-moved', { tmux: '' })
     ])
     await vi.waitFor(() => expect(turns()).toEqual(['prompt', 'stop', 'prompt']), { timeout: 5000 })
+    m.appendLog('pty-gone.json', [
+      lastRun('end', 'sid-moved', { tmux: '', reason: 'prompt_input_exit' })
+    ])
+    m.appendLog('pty-gone.status.jsonl', [lastRun('stop', 'sid-moved', { tmux: '' })])
+    await vi.waitFor(() => expect(turns().at(-1)).toBe('stop'), { timeout: 5000 })
+    expect(turns()).toEqual(['prompt', 'stop', 'prompt', 'stop'])
     expect(m.binds).toEqual([])
-    expect(m.trackerHeard.filter(([method]) => method === 'setRemoteTmuxName')).toEqual([])
+    expect(
+      m.trackerHeard.filter(([method]) => ['setRemoteTmuxName', 'untrack'].includes(method))
+    ).toEqual([])
   })
 
   // CC§5

@@ -784,10 +784,7 @@ describe('WorkspaceManager: orphan worktree bucket (D2)', () => {
 })
 
 describe('WorkspaceManager: transcript bucket origin (§1✎)', () => {
-  it('reports the bucket dir each session was aggregated from', async () => {
-    const { repoDir, wtDir } = gitRepoWithWorktree('slugaxis')
-    writeJsonl(repoDir, 'root-1')
-    writeJsonl(wtDir, 'wt-1')
+  const startRowsOf = (repoDir: string): void => {
     disposeRows()
     layout = { ...layout, workspaces: [{ path: repoDir }] }
     mgr = managerAndStore({
@@ -803,6 +800,13 @@ describe('WorkspaceManager: transcript bucket origin (§1✎)', () => {
       pushRows: (p) => pushed.push(p)
     })
     startRows()
+  }
+
+  it('reports the bucket dir each session was aggregated from', async () => {
+    const { repoDir, wtDir } = gitRepoWithWorktree('slugaxis')
+    writeJsonl(repoDir, 'root-1')
+    writeJsonl(wtDir, 'wt-1')
+    startRowsOf(repoDir)
     await vi.waitFor(() => expect(claude.findRow('wt-1')).toBeDefined())
     expect(claude.bucketDirOf('root-1')).toBe(repoDir)
     expect(claude.bucketDirOf('wt-1')).toBe(wtDir)
@@ -832,25 +836,43 @@ describe('WorkspaceManager: transcript bucket origin (§1✎)', () => {
         fs.statSync(copyIn(newer, id)).size
       )
     }
-    disposeRows()
-    layout = { ...layout, workspaces: [{ path: repoDir }] }
-    mgr = managerAndStore({
-      projectsRoot,
-      remoteProjectsRoot: (host: string) => path.join(root, 'remote', host, 'projects'),
-      loadLayout: () => layout,
-      saveLayout: (l) => {
-        layout = l
-      },
-      projectInfo: projectInfoFor,
-      runningBindings: () => bindings,
-      killTab: () => {},
-      pushRows: (p) => pushed.push(p)
-    })
-    startRows()
+    startRowsOf(repoDir)
 
     await vi.waitFor(() => expect(claude.transcriptFileOf('twin-b')).toBeDefined())
     expect(claude.transcriptFileOf('twin-a')).toBe(copyIn(wtDir, 'twin-a'))
     expect(claude.transcriptFileOf('twin-b')).toBe(copyIn(repoDir, 'twin-b'))
+  })
+
+  // CC§2
+  it('a closed session that left a stub with no conversation in another folder of its workspace is offered to restore and to search, whichever of the two was written last', async () => {
+    const { repoDir, wtDir } = gitRepoWithWorktree('stubs')
+    const nowSec = Math.floor(Date.now() / 1000)
+    const stubWrittenLast = { 'stub-older': false, 'stub-newer': true }
+    for (const [id, last] of Object.entries(stubWrittenLast)) {
+      writeJsonl(wtDir, id)
+      writeJsonl(repoDir, id)
+      fs.writeFileSync(
+        path.join(projectsRoot, encodeCwd(repoDir), id + '.jsonl'),
+        [
+          { type: 'ai-title', aiTitle: 'a session', sessionId: id },
+          { type: 'worktree-state', worktreeSession: null, sessionId: id }
+        ]
+          .map((r) => JSON.stringify(r) + '\n')
+          .join('')
+      )
+      setMtime(wtDir, id, nowSec - 30)
+      setMtime(repoDir, id, last ? nowSec - 10 : nowSec - 60)
+    }
+    startRowsOf(repoDir)
+    await mgr.firstScan
+    const both = Object.keys(stubWrittenLast).sort()
+    expect(searchable()).toEqual(both)
+    expect(
+      claude
+        .historyRows(repoDir)
+        .map((r) => r.id)
+        .sort()
+    ).toEqual(both)
   })
 })
 

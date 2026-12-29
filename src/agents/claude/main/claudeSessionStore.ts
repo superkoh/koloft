@@ -481,6 +481,12 @@ export class ClaudeSessionStore implements SessionRowsSource {
         hiddenByKoloft(id)
       const sessionIdByTab = new Map([...bindings].map(([sid, tab]) => [tab, sid]))
       for (const l of launches) l.sessionId = sessionIdByTab.get(l.tabId)
+      // CC§2 CC§5
+      const holdingAConversation = new Set(
+        [...disk.meta].flatMap(([at, meta]) =>
+          meta.holdsNoConversation ? [] : [path.basename(at)]
+        )
+      )
       const allRows = aggregateSessions(buckets, {
         listJsonl: (slug) => {
           const files = disk.files.get(slug) ?? []
@@ -493,15 +499,11 @@ export class ClaudeSessionStore implements SessionRowsSource {
                 bucketDirById.set(f.id, dir)
                 transcriptFileById.set(f.id, path.join(root, slug, f.id + '.jsonl'))
                 const meta = disk.meta.get(path.join(slug, f.id))
-                const goesOnInAnother =
-                  !!meta?.continuedIn &&
-                  [...disk.meta].some(
-                    ([at, other]) =>
-                      path.basename(at) === meta.continuedIn && !other.holdsNoConversation
-                  )
                 listedOnlyIfKeptOrRunning.set(
                   f.id,
-                  !!meta?.startedByAnotherSession || !!meta?.holdsNoConversation || goesOnInAnother
+                  !!meta?.startedByAnotherSession ||
+                    !holdingAConversation.has(f.id) ||
+                    (!!meta?.continuedIn && holdingAConversation.has(meta.continuedIn))
                 )
               }
             }
