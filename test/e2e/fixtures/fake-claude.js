@@ -2010,7 +2010,11 @@ function handleLine(line, peerMessage) {
           timestamp: new Date().toISOString(),
           agentId: 'abg_e2e',
           isSidechain: true,
-          message: { role: 'assistant', content: [{ type: 'text', text: `bg step ${steps}` }] }
+          message: {
+            role: 'assistant',
+            stop_reason: steps >= 10 ? 'end_turn' : 'tool_use',
+            content: [{ type: 'text', text: `bg step ${steps}` }]
+          }
         }) + '\n'
       )
       if (steps >= 10) {

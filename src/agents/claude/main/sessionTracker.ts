@@ -204,6 +204,13 @@ function saysAnotherClaudeLostTrackOfTheTask(obj: TranscriptRecord): boolean {
 }
 
 // CC§8
+function theHelperGoesOnAfter(obj: TranscriptRecord): boolean {
+  if (obj.type === 'user') return !INTERRUPT_TEXTS.has(messageText(obj.message?.content) ?? '')
+  const stopReason = obj.message?.stop_reason
+  return !stopReason || stopReason === 'tool_use'
+}
+
+// CC§8
 async function readTeammateFlag(jsonl: string): Promise<boolean | undefined> {
   try {
     const meta = JSON.parse(
@@ -312,6 +319,7 @@ export interface ConversationLeft {
 interface SubagentFile extends AppendCursor {
   activeMs: number
   teammate?: boolean
+  atWork?: boolean
 }
 
 // CC§2
@@ -1108,14 +1116,38 @@ export class SessionTracker extends EventEmitter<{
     const t = this.tracked.get(tabId)
     if (!t) return false
     if (this.leftBehind?.(t.info.sessionId)) return true
-    if (t.remote && t.toolShellsOnMachine.length && !machineAnswerIsTrusted(t, Date.now()))
-      throw new Error(`Koloft cannot reach ${t.remote.host}`)
-    if (t.remote) return t.toolShellsOnMachine.length > 0
+    if (t.remote) {
+      const { machineAnsweredAt } = t
+      const works =
+        t.toolShellsOnMachine.length > 0 || this.aHelperWorked(t, machineAnsweredAt || Date.now())
+      if (works && machineAnsweredAt && !machineAnswerIsTrusted(t, Date.now()))
+        throw new Error(`Koloft cannot reach ${t.remote.host}`)
+      return works
+    }
+    if (this.aHelperWorked(t, Date.now())) return true
     const root = this.pidOf?.(tabId)
     const sessionId = t.info.sessionId
     if (!root || !sessionId) return true
     const procs = await this.inspect(root, this.isTaskOutputOfItsClaude(t))
     return !procs || procs.shells.size > 0
+  }
+
+  // CC§8
+  private async dropHelpersThatWorkNoMore(t: Tracked): Promise<void> {
+    const { tabId } = t.info
+    const isAHelper = (item: BackgroundItem): boolean => item.kind === 'agent'
+    if (!t.info.background?.some(isAHelper)) return
+    if (await this.workStillRunning(tabId).catch(() => true)) return
+    if (this.tracked.get(tabId) !== t || t.info.status !== 'approval') return
+    this.setBackgroundItems(t, t.info.background?.filter((item) => !isAHelper(item)) ?? [])
+  }
+
+  // CC§8
+  private aHelperWorked(t: Tracked, at: number): boolean {
+    return (
+      at - t.lastBgActivityTs < BG_SILENCE_MAX_MS &&
+      [...t.subagentFiles.values()].some((helper) => helper.atWork)
+    )
   }
 
   async reportTurnEnd(tabId: string, list?: ReportedTask[], failed?: string): Promise<void> {
@@ -2240,6 +2272,7 @@ export class SessionTracker extends EventEmitter<{
     if (this.runtime.isHeldByBackground(t.info.tabId) || (s !== 'working' && s !== 'approval'))
       await this.refreshProcs(t)
     if (mainChanged || subChanged) this.recompute(t)
+    if (t.info.status === 'approval') await this.dropHelpersThatWorkNoMore(t)
     this.reconcileBackground(t)
   }
 
@@ -2503,6 +2536,7 @@ export class SessionTracker extends EventEmitter<{
         const ts = Math.min(Date.parse(obj.timestamp ?? ''), Date.now())
         if (isFinite(ts) && ts > t.lastBgActivityTs) t.lastBgActivityTs = ts
         this.ingestTaskEnd(t, obj)
+        if (obj.type === 'user' || obj.type === 'assistant') sst.atWork = theHelperGoesOnAfter(obj)
         if (obj.type === 'assistant' && obj.message?.usage) {
           t.meter.add(obj, false)
           folded = true

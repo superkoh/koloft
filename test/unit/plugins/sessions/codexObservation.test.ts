@@ -967,6 +967,26 @@ describe('CodexObservation', () => {
   })
 
   // CODEX§4
+  it('lists a child as working while the turn that started it waits on a question, so the tab is kept awake, until Codex says with the question still open that the child completed', () => {
+    const f = fixture()
+    f.bind()
+    f.server('turn/started', { turn: { id: 'main' } })
+    const activity = (kind: string) => ({
+      item: { type: 'subAgentActivity', id: 'call', kind, agentThreadId: B, agentPath: '/root/x' }
+    })
+    f.server('item/started', activity('started'))
+    f.server('item/completed', activity('started'))
+    f.server('turn/started', { threadId: B, turn: { id: 'child' } })
+    f.server('item/tool/requestUserInput', {}, 50)
+    expect(f.status()).toBe('approval')
+    expect(f.background()).toEqual([expect.objectContaining({ kind: 'agent', state: 'working' })])
+    f.server('item/started', activity('completed'))
+    f.server('turn/completed', { threadId: B, turn: { id: 'child', status: 'completed' } })
+    expect(f.status()).toBe('approval')
+    expect(f.background()).toEqual([])
+  })
+
+  // CODEX§4
   it('lists a command left running in the background while the same turn waits on a question, so the tab is kept awake, until that command ends with the question still open; one that waits on an approval of its own is not running yet and is not listed', () => {
     const f = fixture()
     f.bind()
