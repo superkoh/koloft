@@ -49,6 +49,16 @@ inferred, not checked.
   too many connections give a plain `NO` without `AUTHENTICATIONFAILED` (inferred, not checked).
   None of these says the app password is wrong.
 
+## §5 Sending and changing
+
+- `smtp.gmail.com` says `SIZE 35882577` and `RCPTMAX=100`: the most bytes of one whole mail, with
+  attachments already turned into text, and the most recipients (measured 2026-12-28, without
+  signing in). For a mail added with `APPEND` the most is taken to be 35,651,584 bytes (inferred,
+  not checked).
+- Gmail's setting for what happens to a mail that is marked as deleted and expunged offers to
+  archive it, to put it in the trash or to delete it for good. So neither command is safe
+  (inferred, not checked).
+
 ## Not tried yet
 
 Whether taking the `\Inbox` label off archives a mail; whether labels survive a move into and

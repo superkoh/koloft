@@ -1,40 +1,57 @@
 import net, { type AddressInfo, type Socket } from 'net'
 import type { GmailServers } from '../../../src/plugins/gmail/main/mailbox'
+import {
+  envelopeOf,
+  hasAttachment,
+  inQuotes,
+  internalDate,
+  isAscii,
+  onlyTheseHeaders,
+  withoutHeader,
+  wordsIn,
+  written,
+  writtenAlready,
+  type FakeFolder,
+  type FakeMail,
+  type WrittenMail
+} from './fakeMail'
 
-export type FakeFolder = 'mail' | 'inbox' | 'spam' | 'trash'
+export type { FakeFolder, FakeMail, FakePart } from './fakeMail'
 
-export interface FakePart {
-  type: string
-  text?: string | Buffer
-  encoding?: '7bit' | 'base64' | 'quoted-printable'
-  charset?: string | null
-  flowed?: boolean
-  disposition?: 'attachment' | 'inline'
-  filename?: string
-  parts?: FakePart[]
+export type FolderTheOwnerCanHide = Exclude<FakeFolder, 'inbox'>
+
+export interface FakeMailState {
+  in: 'mail' | 'spam' | 'trash'
+  labels: string[]
+  flags: string[]
 }
 
-export interface FakeMail {
-  id: string
-  thread?: string
-  folder?: Exclude<FakeFolder, 'inbox'>
-  from?: string
-  replyTo?: string
-  to?: string
-  cc?: string
-  subject?: string
-  date?: string
-  labels?: string[]
-  read?: boolean
-  body?: FakePart
-}
+export type AtACommand =
+  'says no' | 'says nothing' | 'hangs up' | 'does it and hangs up' | { says: string } | (() => void)
+
+export type AtAWholeMail =
+  | { says: string }
+  | 'takes it and says nothing'
+  | 'takes it and hangs up'
+  | { after: number; then: 'stops reading' | 'hangs up' }
 
 export interface FakeMailbox {
   key: string
   readMark(id: string): boolean
   commands: string[]
   bytesSent: number
-  hide(folder: 'mail' | 'spam' | 'trash'): void
+  goneForGood: string[]
+  state(): Record<string, FakeMailState>
+  idsIn(folder: FakeFolder | { label: string }): string[]
+  bytesOf(id: string): Buffer
+  ownLabels(): string[]
+  addLabel(name: string): void
+  putIn(mail: FakeMail): void
+  change(id: string, to: Partial<FakeMail>): void
+  takeOut(id: string): void
+  hide(folder: FolderTheOwnerCanHide): void
+  cannotMove(): void
+  atNext(verb: string, then: AtACommand, skipping?: number): void
 }
 
 export interface FakeSignIn {
@@ -44,207 +61,138 @@ export interface FakeSignIn {
   let: 'in' | 'not in'
 }
 
+export interface TakenMail {
+  from: string
+  to: string[]
+  bytes: Buffer
+}
+
 export interface FakeGmail {
   servers: GmailServers
   signIns: FakeSignIn[]
   most: { signedInAtOnce: number }
+  opened: { imap: number; smtp: number }
+  sent: TakenMail[]
+  smtpCommands: string[]
   addMailbox(address: string, key: string, mails?: FakeMail[]): FakeMailbox
   signInAnswer(imap: string | null, smtp?: string | null): void
   saysNothing(): void
+  refusesRecipient(address: string): void
+  atNextSmtp(verb: string, then: AtACommand, skipping?: number): void
+  atNextWholeMail(then: AtAWholeMail): void
   connections(): number
   close(): Promise<void>
 }
 
 export const GMAIL_LETS_THIS_MANY_IN_AT_ONCE = 15
+export const GMAIL_TAKES_A_DRAFT_OF_UP_TO_BYTES = 35651584
+const GMAIL_SENDS_UP_TO_BYTES = 35882577
+const FIRST_ID_THE_SERVER_GIVES = 1860000000000000001n
 const NO_SUCH_USER_OR_KEY = '[AUTHENTICATIONFAILED] Invalid credentials (Failure)'
 const TOO_MANY = '[ALERT] Too many simultaneous connections. (Failure)'
 const SMTP_WRONG_KEY =
   '535-5.7.8 Username and Password not accepted. For more information, go to\r\n535 5.7.8  https://support.google.com/mail/?p=BadCredentials x - gsmtp'
 const BEFORE_SIGN_IN =
   'IMAP4rev1 UNSELECT IDLE NAMESPACE QUOTA ID XLIST CHILDREN X-GM-EXT-1 XYZZY SASL-IR AUTH=XOAUTH2 AUTH=PLAIN AUTH=PLAIN-CLIENTTOKEN AUTH=OAUTHBEARER'
-const ONCE_SIGNED_IN =
-  'IMAP4rev1 UNSELECT IDLE NAMESPACE QUOTA ID XLIST CHILDREN X-GM-EXT-1 UIDPLUS ENABLE MOVE CONDSTORE ESEARCH UTF8=ACCEPT LIST-EXTENDED LIST-STATUS LITERAL- SPECIAL-USE APPENDLIMIT=35651584'
+const ONCE_SIGNED_IN = `IMAP4rev1 UNSELECT IDLE NAMESPACE QUOTA ID XLIST CHILDREN X-GM-EXT-1 UIDPLUS ENABLE MOVE CONDSTORE ESEARCH UTF8=ACCEPT LIST-EXTENDED LIST-STATUS LITERAL- SPECIAL-USE APPENDLIMIT=${GMAIL_TAKES_A_DRAFT_OF_UP_TO_BYTES}`
 
 const NAMED_AS_IN_A_SPANISH_GMAIL: Record<FakeFolder, { path: string; role: string }> = {
   inbox: { path: 'INBOX', role: '' },
   mail: { path: '[Gmail]/Todos', role: '\\All' },
+  drafts: { path: '[Gmail]/Borradores', role: '\\Drafts' },
+  sent: { path: '[Gmail]/Enviados', role: '\\Sent' },
   spam: { path: '[Gmail]/Spam', role: '\\Junk' },
   trash: { path: '[Gmail]/Papelera', role: '\\Trash' }
 }
 const FOLDERS = Object.keys(NAMED_AS_IN_A_SPANISH_GMAIL) as FakeFolder[]
+const folderAt = (path: string): FakeFolder | undefined =>
+  FOLDERS.find((f) => NAMED_AS_IN_A_SPANISH_GMAIL[f].path === path)
+const LABEL_OF: Partial<Record<FakeFolder, string>> = {
+  inbox: '\\Inbox',
+  sent: '\\Sent',
+  drafts: '\\Draft'
+}
+const LABELS_A_PROGRAM_MAY_SET = ['\\Inbox', '\\Starred', '\\Important']
+const FLAGS = ['\\Answered', '\\Flagged', '\\Draft', '\\Deleted', '\\Seen']
+const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
 
 type Token = string | Token[]
 
-interface Stored extends Required<Pick<FakeMail, 'id' | 'thread' | 'folder' | 'labels'>> {
-  uid: number
+interface Stored {
+  id: string
+  thread: string
   mail: FakeMail
-  seen: boolean
-  sections: Map<string, Buffer>
-  structure: string
-  size: number
+  where: FakeMailState['in']
+  labels: string[]
+  flags: Set<string>
+  written: WrittenMail
+}
+
+interface UidsInAPlace {
+  next: number
+  of: Map<Stored, number>
+}
+
+interface Planned<What> {
+  verb: string
+  then: What
+  skipping: number
 }
 
 interface Account extends FakeMailbox {
   address: string
   stored: Stored[]
+  uids: Map<string, UidsInAPlace>
   hidden: Set<FakeFolder>
+  labelNames: string[]
+  moves: boolean
+  planned: Planned<AtACommand>[]
   signedIn: number
 }
 
-const isAscii = (s: string): boolean => /^[\x20-\x7e]*$/.test(s)
-
-const encodedWord = (s: string): string =>
-  isAscii(s) ? s : `=?UTF-8?B?${Buffer.from(s).toString('base64')}?=`
-
-const quoted = (s: string | undefined): string =>
-  s === undefined ? 'NIL' : `"${encodedWord(s).replace(/(["\\])/g, '\\$1')}"`
-
-const addresses = (list: string | undefined): string => {
-  if (!list) return 'NIL'
-  const each = list.split(', ').map((one) => {
-    const [, name, address] = /^(?:(.*) )?<?([^<>\s]+)>?$/.exec(one)!
-    const [user, host] = address.split('@')
-    return `(${quoted(name)} NIL ${quoted(user)} ${quoted(host)})`
-  })
-  return `(${each.join('')})`
+function dueNow<What>(planned: Planned<What>[], verb: string): What | undefined {
+  const at = planned.findIndex((p) => p.verb === verb)
+  if (at < 0) return undefined
+  if (planned[at].skipping-- > 0) return undefined
+  return planned.splice(at, 1)[0].then
 }
 
-const envelopeOf = (m: FakeMail): string =>
-  `(${[
-    quoted(new Date(m.date ?? '2026-12-01T10:00:00Z').toUTCString()),
-    quoted(m.subject),
-    addresses(m.from),
-    addresses(m.from),
-    addresses(m.replyTo ?? m.from),
-    addresses(m.to),
-    addresses(m.cc),
-    'NIL',
-    'NIL',
-    quoted(`<${m.id}@mail.example.com>`)
-  ].join(' ')})`
-
-const quotedPrintable = (bytes: Buffer): string =>
-  [...bytes]
-    .map((b) =>
-      (b >= 32 && b < 127 && b !== 61) || b === 10 || b === 13
-        ? String.fromCharCode(b)
-        : `=${b.toString(16).toUpperCase().padStart(2, '0')}`
-    )
-    .join('')
-
-const BASE64_LINE = 76
-const inLines = (base64: string): string =>
-  (base64.match(new RegExp(`.{1,${BASE64_LINE}}`, 'g')) ?? []).join('\r\n')
-
-function onTheWire({ text = '', encoding = '7bit' }: FakePart): Buffer {
-  const bytes = Buffer.from(text as string)
-  if (encoding === 'base64') return Buffer.from(inLines(bytes.toString('base64')))
-  if (encoding === 'quoted-printable') return Buffer.from(quotedPrintable(bytes))
-  return bytes
-}
-
-const params = (all: Record<string, string | undefined>): string => {
-  const set = Object.entries(all).filter(([, v]) => v !== undefined)
-  return set.length ? `(${set.map(([k, v]) => `"${k}" ${quoted(v)}`).join(' ')})` : 'NIL'
-}
-
-const headerLines = (all: Record<string, string | undefined>): Buffer =>
-  Buffer.from(
-    Object.entries(all)
-      .flatMap(([k, v]) => (v ? [`${k}: ${v}\r\n`] : []))
-      .join('') + '\r\n'
-  )
-
-interface LaidOut {
-  structure: string
-  mime: Record<string, string | undefined>
-  content: Buffer
-}
-
-function layOut(part: FakePart, at: string, sections: Map<string, Buffer>): LaidOut {
-  const [kind, sub] = part.type.toUpperCase().split('/')
-  if (part.parts) {
-    const boundary = `b${at}`
-    const inside = part.parts.map((p, i) => layOut(p, at ? `${at}.${i + 1}` : `${i + 1}`, sections))
-    return {
-      structure: `(${inside.map((p) => p.structure).join('')} "${sub}" ("BOUNDARY" "${boundary}") NIL NIL)`,
-      mime: { 'Content-Type': `${part.type}; boundary="${boundary}"` },
-      content: Buffer.concat([
-        ...inside.flatMap((p) => [
-          Buffer.from(`--${boundary}\r\n`),
-          headerLines(p.mime),
-          p.content,
-          Buffer.from('\r\n')
-        ]),
-        Buffer.from(`--${boundary}--\r\n`)
-      ])
-    }
-  }
-  const content = onTheWire(part)
-  const disposition = part.disposition ?? (part.filename === undefined ? undefined : 'attachment')
-  const { charset: named = 'UTF-8' } = part
-  const charset = kind === 'TEXT' && named !== null ? named : undefined
-  const format = part.flowed ? 'flowed' : undefined
-  const encoding = part.encoding ?? '7bit'
-  const mime = {
-    'Content-Type': `${part.type}${charset ? `; charset="${charset}"` : ''}${format ? `; format=${format}` : ''}`,
-    'Content-Transfer-Encoding': encoding,
-    'Content-Disposition': disposition
-  }
-  sections.set(at || '1', content)
-  if (at) sections.set(`${at}.MIME`, headerLines(mime))
-  const structure = `(${[
-    `"${kind}" "${sub}"`,
-    params({ CHARSET: charset, FORMAT: format, NAME: part.filename }),
-    'NIL NIL',
-    `"${encoding.toUpperCase()}"`,
-    content.length,
-    ...(kind === 'TEXT' ? [content.toString('latin1').split('\n').length] : []),
-    'NIL',
-    disposition ? `("${disposition.toUpperCase()}" ${params({ FILENAME: part.filename })})` : 'NIL',
-    'NIL'
-  ].join(' ')})`
-  return { structure, mime, content }
-}
-
-function store(mail: FakeMail, uid: number): Stored {
-  const sections = new Map<string, Buffer>()
-  const { structure, mime, content } = layOut(
-    mail.body ?? { type: 'text/plain', text: 'Hello.' },
-    '',
-    sections
-  )
-  const header = headerLines({
-    From: mail.from,
-    To: mail.to,
-    Subject: encodedWord(mail.subject ?? ''),
-    ...mime
-  })
-  const whole = Buffer.concat([header, content])
-  sections.set('HEADER', header)
-  sections.set('TEXT', content)
-  sections.set('', whole)
+function store(mail: FakeMail, how: WrittenMail = written(mail)): Stored {
+  const { folder = 'mail' } = mail
+  const label = LABEL_OF[folder]
+  const flags = new Set<string>()
+  if (mail.read) flags.add('\\Seen')
+  if (folder === 'drafts') flags.add('\\Draft')
   return {
-    uid,
-    mail,
     id: mail.id,
     thread: mail.thread ?? mail.id,
-    folder: mail.folder ?? 'mail',
-    labels: mail.labels ?? [],
-    seen: mail.read ?? false,
-    sections,
-    structure,
-    size: whole.length
+    mail,
+    where: folder === 'spam' || folder === 'trash' ? folder : 'mail',
+    labels: [...new Set([...(mail.labels ?? []), ...(label ? [label] : [])])],
+    flags,
+    written: how
   }
+}
+
+const isIn = (m: Stored, path: string): boolean => {
+  const folder = folderAt(path)
+  if (folder === 'mail' || folder === 'spam' || folder === 'trash') return m.where === folder
+  return m.where === 'mail' && m.labels.includes(folder ? LABEL_OF[folder]! : path)
+}
+
+function inPlace(account: Account, path: string): { m: Stored; uid: number }[] {
+  const place = account.uids.get(path) ?? { next: 1, of: new Map<Stored, number>() }
+  account.uids.set(path, place)
+  for (const m of [...place.of.keys()])
+    if (!account.stored.includes(m) || !isIn(m, path)) place.of.delete(m)
+  for (const m of account.stored)
+    if (isIn(m, path) && !place.of.has(m)) place.of.set(m, place.next++)
+  return [...place.of].map(([m, uid]) => ({ m, uid })).sort((a, b) => a.uid - b.uid)
 }
 
 const NOT_BY_A_WORD_SEARCH = /in:(spam|trash)/
-const withAttachment = (p: FakePart | undefined): boolean =>
-  !!p && (p.disposition === 'attachment' || !!p.filename || (p.parts ?? []).some(withAttachment))
-const wordsIn = (p: FakePart | undefined): string =>
-  p ? `${p.type.startsWith('text/') ? p.text : ''} ${(p.parts ?? []).map(wordsIn).join(' ')}` : ''
 
-function matches({ mail, seen }: Stored, raw: string): boolean {
+function matches({ mail, flags, labels }: Stored, raw: string): boolean {
   if (NOT_BY_A_WORD_SEARCH.test(raw)) return false
   return (raw.match(/(\w+:)?("[^"]*"|\S+)/g) ?? []).every((term) => {
     const [, operator, value] = /^(?:(\w+):)?"?([^"]*)"?$/.exec(term)!
@@ -252,8 +200,12 @@ function matches({ mail, seen }: Stored, raw: string): boolean {
       (text ?? '').toLowerCase().includes(value.toLowerCase())
     if (operator === 'from') return has(mail.from)
     if (operator === 'subject') return has(mail.subject)
-    if (term === 'has:attachment') return withAttachment(mail.body)
-    if (term === 'is:unread') return !seen
+    if (operator === 'label') return labels.some((l) => same(l, value))
+    if (term === 'in:inbox') return labels.includes('\\Inbox')
+    if (term === 'in:sent') return labels.includes('\\Sent')
+    if (term === 'in:drafts') return labels.includes('\\Draft')
+    if (term === 'has:attachment') return hasAttachment(mail.body)
+    if (term === 'is:unread') return !flags.has('\\Seen')
     return has(`${mail.from} ${mail.subject} ${wordsIn(mail.body)}`)
   })
 }
@@ -298,11 +250,79 @@ const fromPlain = (base64: string): { address: string; key: string } => {
   return { address, key }
 }
 
+const LITERAL_AT = /\0(\d+)\0/g
+const literalAt = (n: number): string => `\0${n}\0`
+
+type InThisPlace = { m: Stored; uid: number; seq: number }
+type Asks = (one: InThisPlace) => boolean
+
+function searchKeys(asked: Token[], last: number, count: number): Asks | undefined {
+  let at = 0
+  const next = (): string => String(asked[at++])
+  const one = (): Asks | undefined => {
+    if (at >= asked.length) return undefined
+    const token = asked[at++]
+    if (Array.isArray(token)) return searchKeys(token, last, count)
+    const key = token.toUpperCase()
+    if (key === 'OR') {
+      const [a, b] = [one(), one()]
+      return a && b && ((m) => a(m) || b(m))
+    }
+    if (key === 'NOT') {
+      const not = one()
+      return not && ((m) => !not(m))
+    }
+    if (key === 'ALL') return () => true
+    if (key === 'X-GM-RAW') {
+      const raw = next()
+      return ({ m }) => matches(m, raw)
+    }
+    if (key === 'X-GM-MSGID') {
+      const id = next()
+      return ({ m }) => m.id === id
+    }
+    if (key === 'X-GM-THRID') {
+      const id = next()
+      return ({ m }) => m.thread === id
+    }
+    if (key === 'UID') {
+      const set = next()
+      return ({ uid }) => inSet(uid, set, last)
+    }
+    if (key === 'HEADER') {
+      const [name, value] = [next(), next()]
+      return ({ m }) =>
+        onlyTheseHeaders(m.written.sections.get('HEADER')!, [name])
+          .toString()
+          .toLowerCase()
+          .includes(value.toLowerCase())
+    }
+    const flag = FLAGS.find((f) => key.replace(/^UN/, '') === f.slice(1).toUpperCase())
+    if (flag) return ({ m }) => m.flags.has(flag) !== key.startsWith('UN')
+    if (/^[\d*][\d*:,]*$/.test(key)) return ({ seq }) => inSet(seq, key, count)
+    return undefined
+  }
+  const all: Asks[] = []
+  while (at < asked.length) {
+    const asks = one()
+    if (!asks) return undefined
+    all.push(asks)
+  }
+  return (m) => all.every((asks) => asks(m))
+}
+
 export async function startFakeGmail(): Promise<FakeGmail> {
   const accounts = new Map<string, Account>()
   const signIns: FakeSignIn[] = []
   const most = { signedInAtOnce: 0 }
+  const opened = { imap: 0, smtp: 0 }
+  const sent: TakenMail[] = []
+  const smtpCommands: string[] = []
+  const smtpPlanned: Planned<AtACommand>[] = []
+  const wholeMailPlanned: AtAWholeMail[] = []
+  const refusedRecipients = new Set<string>()
   const open = new Set<Socket>()
+  let nextId = FIRST_ID_THE_SERVER_GIVES
   let imapAnswer: string | null = null
   let smtpAnswer: string | null = null
   let silent = false
@@ -313,28 +333,60 @@ export async function startFakeGmail(): Promise<FakeGmail> {
     return ok
   }
 
+  function takeIn(account: Account, bytes: Buffer, path: string, flags: string[]): Stored {
+    const { mail, written: how } = writtenAlready(bytes, String(nextId++))
+    const about = `${mail.inReplyTo ?? ''} ${mail.references ?? ''}`
+    const answers = account.stored.find((m) => {
+      const [, id] =
+        /^Message-ID:\s*(<[^>]+>)/im.exec(m.written.sections.get('HEADER')!.toString()) ?? []
+      return !!id && about.includes(id)
+    })
+    const folder = folderAt(path)
+    const taken = store(
+      {
+        ...mail,
+        thread: answers?.thread,
+        folder: folder ?? 'mail',
+        labels: folder ? [] : [path],
+        read: flags.some((f) => same(f, '\\Seen'))
+      },
+      how
+    )
+    if (flags.some((f) => same(f, '\\Draft'))) taken.flags.add('\\Draft')
+    account.stored.push(taken)
+    return taken
+  }
+
   function talkImap(socket: Socket): void {
     let account: Account | undefined
-    let folder: FakeFolder | undefined
+    let path: string | undefined
     let writable = false
     let utf8 = false
+    let muted = false
     let waiting: ((line: string) => void) | undefined
-    let held = Buffer.alloc(0)
+    let held: Buffer = Buffer.alloc(0)
     let command = ''
+    let literals: Buffer[] = []
     let missing = 0
+    let arriving: Buffer[] = []
+    let arrived = 0
 
     const say = (...pieces: (string | Buffer)[]): void => {
+      if (muted) return
       const bytes = Buffer.concat(pieces.map((p) => Buffer.from(p as string)))
       if (account) account.bytesSent += bytes.length
       if (!socket.destroyed) socket.write(bytes)
     }
     const line = (text: string): void => say(`${text}\r\n`)
-    const inFolder = (): Stored[] =>
-      account!.stored.filter((m) =>
-        folder === 'inbox'
-          ? m.folder === 'mail' && m.labels.includes('\\Inbox')
-          : m.folder === folder
-      )
+    const capability = (): string =>
+      account!.moves ? ONCE_SIGNED_IN : ONCE_SIGNED_IN.replace(' MOVE', '')
+    const here = (): InThisPlace[] =>
+      inPlace(account!, path!).map((one, i) => ({ ...one, seq: i + 1 }))
+    const pathThere = (named: Token | undefined): string | undefined => {
+      const folder = folderAt(String(named))
+      if (folder) return account!.hidden.has(folder) ? undefined : String(named)
+      return account!.labelNames.find((l) => same(l, String(named)))
+    }
 
     const signIn = (tag: string, address: string, key: string): void => {
       if (imapAnswer) return line(`${tag} NO ${imapAnswer}`)
@@ -344,26 +396,36 @@ export async function startFakeGmail(): Promise<FakeGmail> {
       account = its
       account.signedIn++
       most.signedInAtOnce = Math.max(most.signedInAtOnce, account.signedIn)
-      line(`* CAPABILITY ${ONCE_SIGNED_IN}`)
+      line(`* CAPABILITY ${capability()}`)
       line(`${tag} OK ${address} authenticated (Success)`)
     }
 
-    const fetchOne = (m: Stored, seq: number, items: string[]): void => {
+    const labelsLine = (m: Stored): string =>
+      `(${m.labels.map((l) => (l.startsWith('\\') ? `"\\${l}"` : inQuotes(l))).join(' ')})`
+
+    const fetchOne = ({ m, uid, seq }: InThisPlace, items: string[]): void => {
       const pieces: (string | Buffer)[] = []
+      const { sections, structure, whole } = m.written
       const marksRead = items.some((i) => /^(BODY\[|RFC822(\.TEXT)?$)/.test(i))
-      const newlyRead = marksRead && writable && !m.seen
-      if (newlyRead) m.seen = true
+      const newlyRead = marksRead && writable && !m.flags.has('\\Seen')
+      if (newlyRead) m.flags.add('\\Seen')
       const add = (name: string, value: string | Buffer): void => {
         pieces.push(pieces.length ? ' ' : '', `${name} `)
         if (typeof value === 'string') pieces.push(value)
         else pieces.push(`{${value.length}}\r\n`, value)
       }
-      const flags = `(${m.seen ? '\\Seen' : ''})`
+      const flags = `(${[...m.flags].join(' ')})`
+      const sectionOf = (named: string): Buffer | undefined => {
+        const [, names] = /^HEADER\.FIELDS \(([^)]*)\)$/.exec(named) ?? []
+        return names === undefined
+          ? sections.get(named)
+          : onlyTheseHeaders(sections.get('HEADER')!, names.replace(/"/g, '').split(' '))
+      }
       for (const item of items) {
         const body = /^BODY(?:\.PEEK)?\[([^\]]*)\](?:<(\d+)\.(\d+)>)?$/.exec(item)
         if (body) {
           const [, section, from, length] = body
-          const bytes = m.sections.get(section)
+          const bytes = sectionOf(section)
           const start = Number(from ?? 0)
           add(
             `BODY[${section}]${from === undefined ? '' : `<${from}>`}`,
@@ -371,16 +433,15 @@ export async function startFakeGmail(): Promise<FakeGmail> {
               ? (bytes ?? 'NIL')
               : (bytes?.subarray(start, start + Number(length)) ?? 'NIL')
           )
-        } else if (item === 'UID') add('UID', String(m.uid))
+        } else if (item === 'UID') add('UID', String(uid))
         else if (item === 'FLAGS') add('FLAGS', flags)
         else if (item === 'ENVELOPE') add('ENVELOPE', envelopeOf(m.mail))
-        else if (item === 'BODYSTRUCTURE') add('BODYSTRUCTURE', m.structure)
-        else if (item === 'RFC822.SIZE') add('RFC822.SIZE', String(m.size))
-        else if (item === 'RFC822') add('RFC822', m.sections.get('')!)
+        else if (item === 'BODYSTRUCTURE') add('BODYSTRUCTURE', structure)
+        else if (item === 'RFC822.SIZE') add('RFC822.SIZE', String(whole.length))
+        else if (item === 'RFC822') add('RFC822', whole)
         else if (item === 'X-GM-MSGID') add('X-GM-MSGID', m.id)
         else if (item === 'X-GM-THRID') add('X-GM-THRID', m.thread)
-        else if (item === 'X-GM-LABELS')
-          add('X-GM-LABELS', `(${m.labels.map((l) => quoted(l)).join(' ')})`)
+        else if (item === 'X-GM-LABELS') add('X-GM-LABELS', labelsLine(m))
         else if (item === 'INTERNALDATE') add('INTERNALDATE', internalDate(m.mail))
       }
       if (newlyRead && !items.includes('FLAGS')) add('FLAGS', flags)
@@ -388,27 +449,16 @@ export async function startFakeGmail(): Promise<FakeGmail> {
     }
 
     const search = (tag: string, byUid: boolean, asked: Token[]): void => {
-      let found = inFolder()
       let extended = false
-      for (let i = 0; i < asked.length; i++) {
-        const key = upper(asked[i])
-        if (key === 'RETURN') {
-          extended = true
-          i++
-        } else if (key === 'CHARSET') i++
-        else if (key === 'X-GM-RAW') {
-          const raw = asked[++i] as string
-          found = found.filter((m) => matches(m, raw))
-        } else if (key === 'X-GM-MSGID') {
-          const id = asked[++i]
-          found = found.filter((m) => m.id === id)
-        } else if (key === 'X-GM-THRID') {
-          const id = asked[++i]
-          found = found.filter((m) => m.thread === id)
-        } else if (key !== 'ALL') return line(`${tag} BAD Could not parse command`)
+      if (upper(asked[0]) === 'RETURN') {
+        extended = true
+        asked = asked.slice(2)
       }
-      const all = inFolder()
-      const numbers = found.map((m) => (byUid ? m.uid : all.indexOf(m) + 1))
+      if (upper(asked[0]) === 'CHARSET') asked = asked.slice(2)
+      const all = here()
+      const asks = searchKeys(asked, all.at(-1)?.uid ?? 0, all.length)
+      if (!asks) return line(`${tag} BAD Could not parse command`)
+      const numbers = all.filter(asks).map(({ uid, seq }) => (byUid ? uid : seq))
       if (extended)
         line(
           `* ESEARCH (TAG "${tag}")${byUid ? ' UID' : ''}${numbers.length ? ` ALL ${numbers.join(',')}` : ''}`
@@ -417,20 +467,140 @@ export async function startFakeGmail(): Promise<FakeGmail> {
       line(`${tag} OK SEARCH completed (Success)`)
     }
 
+    const sayWhoLeft = (before: InThisPlace[]): void => {
+      const stay = new Set(here().map(({ m }) => m))
+      for (const { m, seq } of [...before].reverse()) if (!stay.has(m)) line(`* ${seq} EXPUNGE`)
+    }
+
+    const setOn = (m: Stored, sign: string, labels: boolean, values: string[]): void => {
+      const now = labels ? m.labels : [...m.flags]
+      const kept = sign ? now.filter((v) => !values.some((w) => same(v, w))) : []
+      const after = sign === '-' ? kept : [...kept, ...values]
+      if (labels) m.labels = after
+      else m.flags = new Set(after)
+    }
+
+    const storeIn = (tag: string, byUid: boolean, picked: InThisPlace[], more: Token[]): void => {
+      if (!writable) return line(`${tag} NO [READ-ONLY] STORE not allowed (Failure)`)
+      const [, sign = '', what, quietly] =
+        /^([+-])?(FLAGS|X-GM-LABELS)(\.SILENT)?$/.exec(upper(more[1])) ?? []
+      if (!what) return line(`${tag} BAD Could not parse command`)
+      const named = (Array.isArray(more[2]) ? more[2] : more.slice(2)).map(String)
+      const labels = what === 'X-GM-LABELS'
+      const known = labels ? [...LABELS_A_PROGRAM_MAY_SET, ...account!.labelNames] : FLAGS
+      const values = named.map((n) => known.find((k) => same(k, n)))
+      if (values.includes(undefined)) {
+        const unknown = named[values.indexOf(undefined)]
+        if (sign !== '-') return line(`${tag} NO [CANNOT] Invalid value: ${unknown} (Failure)`)
+      }
+      const before = here()
+      const set = values.filter((v) => v !== undefined)
+      for (const { m } of picked) setOn(m, sign, labels, set)
+      if (!labels && sign !== '-' && set.includes('\\Deleted')) deleteForGood(picked)
+      const after = new Map(here().map((one) => [one.m, one]))
+      if (!quietly)
+        for (const { m } of picked) {
+          const one = after.get(m)
+          if (one) fetchOne(one, [...(byUid ? ['UID'] : []), labels ? 'X-GM-LABELS' : 'FLAGS'])
+        }
+      sayWhoLeft(before)
+      line(`${tag} OK Success`)
+    }
+
+    const deleteForGood = (picked: InThisPlace[]): void => {
+      for (const { m } of picked) {
+        account!.goneForGood.push(m.id)
+        account!.stored = account!.stored.filter((s) => s !== m)
+      }
+    }
+
+    const putInto = (m: Stored, target: string, leaving: boolean): void => {
+      const folder = folderAt(target)
+      if (folder === 'spam' || folder === 'trash') {
+        m.where = folder
+        m.labels = []
+        return
+      }
+      const source = folderAt(path!)
+      const left = source ? LABEL_OF[source] : path
+      if (leaving) m.labels = m.labels.filter((l) => l !== left)
+      m.where = 'mail'
+      const label = folder ? LABEL_OF[folder] : target
+      if (label && !m.labels.includes(label)) m.labels.push(label)
+    }
+
+    const moveOrCopy = (
+      tag: string,
+      verb: string,
+      byUid: boolean,
+      picked: InThisPlace[],
+      named: Token | undefined
+    ): void => {
+      if (verb === 'MOVE' && !account!.moves) return line(`${tag} BAD Unknown command x`)
+      if (verb === 'MOVE' && !writable)
+        return line(`${tag} NO [READ-ONLY] MOVE not allowed (Failure)`)
+      const target = pathThere(named)
+      if (!target) return line(`${tag} NO [TRYCREATE] No folder ${String(named)} (Failure)`)
+      const folder = folderAt(target)
+      if (folder === 'sent' || folder === 'drafts')
+        return line(`${tag} NO [CANNOT] Operation not allowed (Failure)`)
+      const before = here()
+      inPlace(account!, target)
+      for (const { m } of picked) putInto(m, target, verb === 'MOVE')
+      const there = new Map(inPlace(account!, target).map(({ m, uid }) => [m, uid]))
+      const copyUid = picked.length
+        ? `[COPYUID 7 ${picked.map((p) => p.uid).join(',')} ${picked.map((p) => there.get(p.m)).join(',')}] `
+        : ''
+      if (verb === 'MOVE' && copyUid) line(`* OK ${copyUid}(Success)`)
+      sayWhoLeft(before)
+      line(`${tag} OK ${verb === 'COPY' ? copyUid : ''}(Success)`)
+    }
+
     const run = (text: string): void => {
       if (waiting) {
         const answer = waiting
         waiting = undefined
         return answer(text)
       }
-      const [tag, first, ...more] = tokensOf(text) as [string, string, ...Token[]]
+      const its = literals
+      const asText = (from: string): string =>
+        from.replace(LITERAL_AT, (_, n) => its[Number(n)].toString())
+      const filled = (t: Token): Token => (Array.isArray(t) ? t.map(filled) : asText(t))
+      const tokens = tokensOf(text)
+      const [tag, first, ...raw] = tokens as [string, string, ...Token[]]
+      const isAppend = upper(first) === 'APPEND'
+      const more = isAppend ? raw : raw.map(filled)
       const byUid = upper(first) === 'UID'
       const verb = byUid ? upper(more.shift()) : upper(first)
-      account?.commands.push(text.slice(tag.length + 1))
-      if (!utf8 && !literalsOnly && !isAscii(text))
+      account?.commands.push(
+        text
+          .slice(tag.length + 1)
+          .replace(LITERAL_AT, (_, n) =>
+            isAppend ? `{${its[Number(n)].length}}` : inQuotes(its[Number(n)].toString())
+          )
+      )
+      if (!utf8 && !isAscii(text.replace(LITERAL_AT, '')))
         return line(`${tag} BAD Could not parse command`)
+      const due = account && dueNow(account.planned, verb)
+      if (due === 'says nothing') return
+      if (due === 'hangs up') return void socket.destroy()
+      if (due === 'says no') return line(`${tag} NO System Error (Failure)`)
+      if (due === 'does it and hangs up') muted = true
+      else if (typeof due === 'function') due()
+      else if (due) return line(`${tag} ${due.says}`)
+      answer(tag, verb, byUid, more, its)
+      if (muted) socket.destroy()
+    }
+
+    const answer = (
+      tag: string,
+      verb: string,
+      byUid: boolean,
+      more: Token[],
+      its: Buffer[]
+    ): void => {
       if (verb === 'CAPABILITY') {
-        line(`* CAPABILITY ${account ? ONCE_SIGNED_IN : BEFORE_SIGN_IN}`)
+        line(`* CAPABILITY ${account ? capability() : BEFORE_SIGN_IN}`)
         return line(`${tag} OK Thats all she wrote! x`)
       }
       if (verb === 'ID') {
@@ -464,84 +634,123 @@ export async function startFakeGmail(): Promise<FakeGmail> {
         line('* NAMESPACE (("" "/")) NIL NIL')
         return line(`${tag} OK Success`)
       }
-      if (verb === 'LIST') {
-        for (const f of FOLDERS) {
-          if (account.hidden.has(f)) continue
-          const { path, role } = NAMED_AS_IN_A_SPANISH_GMAIL[f]
-          line(`* LIST (\\HasNoChildren${role && ` ${role}`}) "/" "${path}"`)
-        }
+      if (verb === 'LIST' || verb === 'LSUB') {
+        const pattern = Array.isArray(more[0]) ? more[2] : more[1]
+        const named = (place: string): boolean =>
+          Array.isArray(pattern) || /[*%]/.test(String(pattern)) || same(place, String(pattern))
+        const places = [
+          ...FOLDERS.filter((f) => !account!.hidden.has(f)).map(
+            (f) => NAMED_AS_IN_A_SPANISH_GMAIL[f]
+          ),
+          ...account.labelNames.map((name) => ({ path: name, role: '' }))
+        ]
+        for (const { path: place, role } of places.filter((p) => named(p.path)))
+          line(`* ${verb} (\\HasNoChildren${role && ` ${role}`}) "/" ${inQuotes(place)}`)
         return line(`${tag} OK Success`)
       }
-      if (verb === 'SELECT' || verb === 'EXAMINE') {
-        folder = FOLDERS.find(
-          (f) => !account!.hidden.has(f) && NAMED_AS_IN_A_SPANISH_GMAIL[f].path === more[0]
+      if (verb === 'CREATE') {
+        const name = String(more[0])
+        if (pathThere(name) || account.labelNames.some((l) => same(l, name)))
+          return line(`${tag} NO [ALREADYEXISTS] Duplicate folder name ${name} (Failure)`)
+        if (/^(\[Gmail\]|\\)/i.test(name) || same(name, 'INBOX'))
+          return line(`${tag} NO [CANNOT] Invalid folder name: ${name} (Failure)`)
+        account.labelNames.push(name)
+        return line(`${tag} OK Success`)
+      }
+      if (verb === 'SUBSCRIBE')
+        return line(
+          pathThere(more[0]) ? `${tag} OK Success` : `${tag} NO [NONEXISTENT] No folder (Failure)`
         )
-        if (!folder) return line(`${tag} NO [NONEXISTENT] Unknown Mailbox: ${more[0]} (Failure)`)
+      if (verb === 'APPEND') {
+        const target = pathThere(more[0])
+        if (!target) return line(`${tag} NO [TRYCREATE] No folder ${String(more[0])} (Failure)`)
+        const [, n] = /\0(\d+)\0/.exec(String(more.at(-1))) ?? []
+        if (n === undefined) return line(`${tag} BAD Could not parse command`)
+        const flags = more.slice(1, -1).find((m) => Array.isArray(m)) ?? []
+        const taken = takeIn(account, its[Number(n)], target, (flags as Token[]).map(String))
+        const uid = inPlace(account, target).find(({ m }) => m === taken)!.uid
+        if (path === target) line(`* ${here().length} EXISTS`)
+        return line(`${tag} OK [APPENDUID 7 ${uid}] (Success)`)
+      }
+      if (verb === 'SELECT' || verb === 'EXAMINE') {
+        path = pathThere(more[0])
+        if (!path)
+          return line(`${tag} NO [NONEXISTENT] Unknown Mailbox: ${String(more[0])} (Failure)`)
         writable = verb === 'SELECT'
-        const all = inFolder()
-        line('* FLAGS (\\Answered \\Flagged \\Draft \\Deleted \\Seen)')
-        line('* OK [PERMANENTFLAGS ()] Flags permitted.')
+        const all = here()
+        line(`* FLAGS (${FLAGS.join(' ')})`)
+        line(`* OK [PERMANENTFLAGS (${writable ? `${FLAGS.join(' ')} \\*` : ''})] Flags permitted.`)
         line('* OK [UIDVALIDITY 7] UIDs valid.')
         line(`* ${all.length} EXISTS`)
         line('* 0 RECENT')
-        line(`* OK [UIDNEXT ${(all.at(-1)?.uid ?? 0) + 1}] Predicted next UID.`)
+        line(`* OK [UIDNEXT ${account.uids.get(path)!.next}] Predicted next UID.`)
         line('* OK [HIGHESTMODSEQ 100]')
-        return line(
-          `${tag} OK [READ-${writable ? 'WRITE' : 'ONLY'}] ${more[0]} selected. (Success)`
-        )
+        return line(`${tag} OK [READ-${writable ? 'WRITE' : 'ONLY'}] ${path} selected. (Success)`)
       }
-      if (!folder) return line(`${tag} BAD ${verb} not allowed now.`)
+      if (!path) return line(`${tag} BAD ${verb} not allowed now.`)
       if (verb === 'SEARCH') return search(tag, byUid, more)
-      const all = inFolder()
-      const picked = all.filter((m, i) =>
-        inSet(byUid ? m.uid : i + 1, String(more[0]), byUid ? (all.at(-1)?.uid ?? 0) : all.length)
+      if (verb === 'CLOSE' || verb === 'UNSELECT') {
+        path = undefined
+        return line(`${tag} OK Success`)
+      }
+      if (verb === 'EXPUNGE') return line(`${tag} OK Success`)
+      const all = here()
+      const picked = all.filter(({ uid, seq }) =>
+        inSet(byUid ? uid : seq, String(more[0]), byUid ? (all.at(-1)?.uid ?? 0) : all.length)
       )
       if (verb === 'FETCH') {
         const asked = Array.isArray(more[1]) ? more[1] : [more[1]]
         const items = asked.map(upper)
         if (byUid && !items.includes('UID')) items.unshift('UID')
-        for (const m of picked) fetchOne(m, all.indexOf(m) + 1, items)
+        for (const one of picked) fetchOne(one, items)
         return line(`${tag} OK Success`)
       }
-      if (verb === 'STORE') {
-        if (!writable) return line(`${tag} NO [READ-ONLY] STORE not allowed (Failure)`)
-        const flags = (more[2] as Token[]).map(upper)
-        if (flags.includes('\\SEEN'))
-          for (const m of picked) m.seen = !upper(more[1]).startsWith('-')
-        return line(`${tag} OK Success`)
-      }
+      if (verb === 'STORE') return storeIn(tag, byUid, picked, more)
+      if (verb === 'MOVE' || verb === 'COPY') return moveOrCopy(tag, verb, byUid, picked, more[1])
       line(`${tag} BAD Unknown command x`)
     }
 
-    let literalsOnly = false
+    const literalIsWhole = (): boolean => {
+      if (arrived + held.length < missing) {
+        arriving.push(held)
+        arrived += held.length
+        held = Buffer.alloc(0)
+        return false
+      }
+      const all = Buffer.concat([...arriving, held])
+      command += literalAt(literals.push(all.subarray(0, missing)) - 1)
+      held = all.subarray(missing)
+      missing = arrived = 0
+      arriving = []
+      return true
+    }
+
     const take = (chunk: Buffer): void => {
-      held = Buffer.concat([held, chunk])
+      held = held.length ? Buffer.concat([held, chunk]) : chunk
       for (;;) {
-        if (missing > 0) {
-          if (held.length < missing) return
-          command += `"${held
-            .subarray(0, missing)
-            .toString()
-            .replace(/(["\\])/g, '\\$1')}"`
-          held = held.subarray(missing)
-          missing = 0
-        }
+        if (missing > 0 && !literalIsWhole()) return
         const end = held.indexOf('\r\n')
         if (end < 0) return
         const text = held.subarray(0, end).toString()
         held = held.subarray(end + 2)
-        const literal = /\{(\d+)(\+?)\}$/.exec(text)
+        const literal = /~?\{(\d+)(\+?)\}$/.exec(text)
         if (literal) {
-          literalsOnly = isAscii(text)
           command += text.slice(0, literal.index)
-          missing = Number(literal[1])
+          const size = Number(literal[1])
+          if (size > GMAIL_TAKES_A_DRAFT_OF_UP_TO_BYTES && !literal[2]) {
+            line(`${command.split(' ')[0]} NO [TOOBIG] Message too large. (Failure)`)
+            command = ''
+            continue
+          }
+          missing = size
+          if (!missing) command += literalAt(literals.push(Buffer.alloc(0)) - 1)
           if (!literal[2]) line('+ go ahead')
           continue
         }
         const whole = command + text
         command = ''
         run(whole)
-        literalsOnly = false
+        literals = []
       }
     }
 
@@ -553,55 +762,160 @@ export async function startFakeGmail(): Promise<FakeGmail> {
   }
 
   function talkSmtp(socket: Socket): void {
-    const say = (text: string): void => void socket.write(`${text}\r\n`)
-    let held = ''
+    const say = (text: string): void => {
+      if (!socket.destroyed) socket.write(`${text}\r\n`)
+    }
+    const END_OF_THE_MAIL = '\r\n.\r\n'
+    let held: Buffer = Buffer.alloc(0)
     let waiting = false
+    let signedInAs: string | undefined
+    let from: string | undefined
+    let to: string[] = []
+    let coming: { pieces: Buffer[]; size: number; tail: Buffer } | undefined
     const signIn = (base64: string): void => {
       const { address, key } = fromPlain(base64)
       if (smtpAnswer) return say(smtpAnswer)
-      say(allowed('smtp', address, key) ? '235 2.7.0 Accepted' : SMTP_WRONG_KEY)
+      const ok = allowed('smtp', address, key)
+      if (ok) signedInAs = address
+      say(ok ? '235 2.7.0 Accepted' : SMTP_WRONG_KEY)
     }
-    socket.on('data', (chunk) => {
-      held += chunk.toString()
-      for (let end = held.indexOf('\r\n'); end >= 0; end = held.indexOf('\r\n')) {
-        const text = held.slice(0, end)
-        held = held.slice(end + 2)
-        const [verb, how, initial] = text.split(' ')
+    const startOver = (): void => {
+      from = undefined
+      to = []
+    }
+
+    const takeWhole = (bytes: Buffer): void => {
+      const due = wholeMailPlanned.shift()
+      const mail: TakenMail = { from: from!, to, bytes }
+      startOver()
+      if (typeof due === 'object' && 'says' in due) return say(due.says)
+      sent.push(mail)
+      const account = accounts.get(signedInAs!)!
+      takeIn(account, withoutHeader(bytes, 'Bcc'), NAMED_AS_IN_A_SPANISH_GMAIL.sent.path, [
+        '\\Seen'
+      ])
+      if (due === 'takes it and says nothing') return
+      if (due === 'takes it and hangs up') return void socket.destroy()
+      say('250 2.0.0 OK  1766900000 x - gsmtp')
+    }
+
+    const mailIsWhole = (): boolean => {
+      const { pieces, tail } = coming!
+      pieces.push(held)
+      coming!.size += held.length
+      coming!.tail = Buffer.concat([tail, held.subarray(-END_OF_THE_MAIL.length)]).subarray(
+        -END_OF_THE_MAIL.length
+      )
+      const seam = Buffer.concat([tail, held])
+      const ended = seam.includes(END_OF_THE_MAIL)
+      held = Buffer.alloc(0)
+      const [plan] = wholeMailPlanned
+      if (typeof plan === 'object' && 'after' in plan && coming!.size > plan.after) {
+        wholeMailPlanned.shift()
+        if (plan.then === 'hangs up') socket.destroy()
+        else socket.pause()
+        return false
+      }
+      if (!ended) return false
+      const all = Buffer.concat(pieces)
+      const end = all.indexOf(END_OF_THE_MAIL)
+      const stuffed = all.subarray(2, end + 2).toString('latin1')
+      held = all.subarray(end + END_OF_THE_MAIL.length)
+      coming = undefined
+      takeWhole(Buffer.from(stuffed.replace(/^\.\./gm, '.'), 'latin1'))
+      return true
+    }
+
+    const does = (verb: string, text: string): void => {
+      const [, how, initial] = text.split(' ')
+      if (verb === 'EHLO')
+        return say(
+          `250-smtp.gmail.com at your service, [192.0.2.1]\r\n250-SIZE ${GMAIL_SENDS_UP_TO_BYTES}\r\n250-8BITMIME\r\n250-AUTH LOGIN PLAIN XOAUTH2 PLAIN-CLIENTTOKEN OAUTHBEARER XOAUTH\r\n250-ENHANCEDSTATUSCODES\r\n250-PIPELINING\r\n250 SMTPUTF8`
+        )
+      if (verb === 'AUTH' && /^PLAIN$/i.test(how)) {
+        if (initial) return signIn(initial)
+        waiting = true
+        return say('334 ')
+      }
+      if (verb === 'RSET') startOver()
+      if (verb === 'NOOP' || verb === 'RSET') return say('250 2.0.0 OK')
+      if (verb === 'QUIT') {
+        say('221 2.0.0 closing connection x - gsmtp')
+        return void socket.end()
+      }
+      if (!['MAIL', 'RCPT', 'DATA'].includes(verb))
+        return say('502 5.5.1 Unrecognized command. x - gsmtp')
+      if (!signedInAs) return say('530-5.7.0 Authentication Required.\r\n530 5.7.0 x - gsmtp')
+      const [, address = ''] = /<([^>]*)>/.exec(text) ?? []
+      if (verb === 'MAIL') {
+        const [, size = 0] = /SIZE=(\d+)/i.exec(text) ?? []
+        if (Number(size) > GMAIL_SENDS_UP_TO_BYTES)
+          return say("552 5.3.4 Your message exceeded Google's message size limits. x - gsmtp")
+        startOver()
+        from = address
+        return say('250 2.1.0 OK x - gsmtp')
+      }
+      if (from === undefined) return say('503 5.5.1 MAIL first. x - gsmtp')
+      if (verb === 'RCPT') {
+        if (refusedRecipients.has(address))
+          return say(
+            '550 5.1.1 The email account that you tried to reach does not exist. x - gsmtp'
+          )
+        to.push(address)
+        return say('250 2.1.5 OK x - gsmtp')
+      }
+      if (!to.length) return say('503 5.5.1 RCPT first. x - gsmtp')
+      const lineBreak = Buffer.from('\r\n')
+      coming = { pieces: [lineBreak], size: 0, tail: lineBreak }
+      say('354 Go ahead x - gsmtp')
+    }
+
+    socket.on('data', (chunk: Buffer) => {
+      held = held.length ? Buffer.concat([held, chunk]) : chunk
+      for (;;) {
+        if (coming && (!held.length || !mailIsWhole())) return
+        const end = held.indexOf('\r\n')
+        if (end < 0) return
+        const text = held.subarray(0, end).toString()
+        held = held.subarray(end + 2)
         if (waiting) {
           waiting = false
           signIn(text)
-        } else if (/^EHLO$/i.test(verb))
-          say(
-            '250-smtp.gmail.com at your service, [192.0.2.1]\r\n250-SIZE 35882577\r\n250-8BITMIME\r\n250-AUTH LOGIN PLAIN XOAUTH2 PLAIN-CLIENTTOKEN OAUTHBEARER XOAUTH\r\n250-ENHANCEDSTATUSCODES\r\n250-PIPELINING\r\n250 SMTPUTF8'
-          )
-        else if (/^AUTH$/i.test(verb) && /^PLAIN$/i.test(how)) {
-          if (initial) signIn(initial)
-          else {
-            waiting = true
-            say('334 ')
-          }
-        } else if (/^(NOOP|RSET)$/i.test(verb)) say('250 2.0.0 OK')
-        else if (/^QUIT$/i.test(verb)) {
-          say('221 2.0.0 closing connection x - gsmtp')
-          socket.end()
-        } else say('502 5.5.1 Unrecognized command. x - gsmtp')
+          continue
+        }
+        const verb = text.split(' ')[0].toUpperCase()
+        smtpCommands.push(verb === 'AUTH' ? 'AUTH' : text)
+        const due = dueNow(smtpPlanned, verb)
+        if (due === 'says nothing') continue
+        if (due === 'hangs up') return void socket.destroy()
+        if (due === 'says no') say('451 4.3.0 Temporary System Problem. Try again later. x - gsmtp')
+        else if (typeof due === 'object') say(due.says)
+        else {
+          if (typeof due === 'function') due()
+          does(verb, text)
+          if (due === 'does it and hangs up') return void socket.destroy()
+        }
       }
     })
     say('220 smtp.gmail.com ESMTP x - gsmtp')
   }
 
-  const listen = async (talk: (socket: Socket) => void): Promise<net.Server> => {
-    const server = net.createServer((socket) => {
+  const listen = async (
+    server: keyof typeof opened,
+    talk: (socket: Socket) => void
+  ): Promise<net.Server> => {
+    const listener = net.createServer((socket) => {
+      opened[server]++
       open.add(socket)
       socket.on('error', () => {})
       socket.on('close', () => open.delete(socket))
       if (silent) socket.resume()
       else talk(socket)
     })
-    await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready))
-    return server
+    await new Promise<void>((ready) => listener.listen(0, '127.0.0.1', ready))
+    return listener
   }
-  const listening = [await listen(talkImap), await listen(talkSmtp)]
+  const listening = [await listen('imap', talkImap), await listen('smtp', talkSmtp)]
   const [imap, smtp] = listening.map((s) => ({
     host: '127.0.0.1',
     port: (s.address() as AddressInfo).port,
@@ -612,25 +926,70 @@ export async function startFakeGmail(): Promise<FakeGmail> {
     servers: { imap, smtp },
     signIns,
     most,
+    opened,
+    sent,
+    smtpCommands,
     addMailbox(address, key, mails = []) {
-      const hidden = new Set<FakeFolder>()
-      const cameIn = new Map<string, number>()
-      const uidInItsFolder = ({ folder = 'mail' }: FakeMail): number => {
-        const uid = (cameIn.get(folder) ?? 0) + 1
-        cameIn.set(folder, uid)
-        return uid
+      const the = (id: string): Stored => {
+        const found = account.stored.find((m) => m.id === id)
+        if (!found) throw new Error(`the fake mailbox holds no mail ${id}`)
+        return found
+      }
+      const learnLabels = (labels: string[] = []): void => {
+        for (const l of labels)
+          if (!l.startsWith('\\') && !account.labelNames.includes(l)) account.labelNames.push(l)
       }
       const account: Account = {
         address,
         key,
-        stored: mails.map((m) => store(m, uidInItsFolder(m))),
+        stored: [],
+        uids: new Map(),
         commands: [],
         bytesSent: 0,
+        goneForGood: [],
         signedIn: 0,
-        hidden,
-        hide: (folder) => void hidden.add(folder),
-        readMark: (id) => account.stored.find((m) => m.id === id)!.seen
+        hidden: new Set<FakeFolder>(),
+        labelNames: [],
+        moves: true,
+        planned: [],
+        hide: (folder) => void account.hidden.add(folder),
+        cannotMove: () => void (account.moves = false),
+        readMark: (id) => the(id).flags.has('\\Seen'),
+        state: () =>
+          Object.fromEntries(
+            account.stored.map((m) => [
+              m.id,
+              { in: m.where, labels: [...m.labels].sort(), flags: [...m.flags].sort() }
+            ])
+          ),
+        idsIn: (place) =>
+          inPlace(
+            account,
+            typeof place === 'string' ? NAMED_AS_IN_A_SPANISH_GMAIL[place].path : place.label
+          ).map(({ m }) => m.id),
+        bytesOf: (id) => the(id).written.whole,
+        ownLabels: () => [...account.labelNames],
+        addLabel: (name) => learnLabels([name]),
+        putIn(mail) {
+          learnLabels(mail.labels)
+          account.stored.push(store(mail))
+        },
+        change(id, to) {
+          const old = the(id)
+          const changed = store({ ...old.mail, ...to })
+          account.stored[account.stored.indexOf(old)] = {
+            ...changed,
+            where: old.where,
+            labels: old.labels,
+            flags: old.flags
+          }
+        },
+        takeOut(id) {
+          account.stored.splice(account.stored.indexOf(the(id)), 1)
+        },
+        atNext: (verb, then, skipping = 0) => void account.planned.push({ verb, then, skipping })
       }
+      for (const mail of mails) account.putIn(mail)
       accounts.set(address, account)
       return account
     },
@@ -641,6 +1000,9 @@ export async function startFakeGmail(): Promise<FakeGmail> {
     saysNothing() {
       silent = true
     },
+    refusesRecipient: (address) => void refusedRecipients.add(address),
+    atNextSmtp: (verb, then, skipping = 0) => void smtpPlanned.push({ verb, then, skipping }),
+    atNextWholeMail: (then) => void wholeMailPlanned.push(then),
     connections: () => open.size,
     async close() {
       const closed = listening.map((s) => new Promise((done) => s.close(done)))
@@ -648,11 +1010,4 @@ export async function startFakeGmail(): Promise<FakeGmail> {
       await Promise.all(closed)
     }
   }
-}
-
-function internalDate(m: FakeMail): string {
-  const [, day, month, year, time] = /, (\d+) (\w+) (\d+) ([\d:]+)/.exec(
-    new Date(m.date ?? '2026-12-01T10:00:00Z').toUTCString()
-  )!
-  return `"${day}-${month}-${year} ${time} +0000"`
 }

@@ -6,7 +6,9 @@ import type {
   MessageStructureObject,
   SearchObject
 } from 'imapflow'
+import { Readable } from 'stream'
 import type { MailFolder } from './args'
+import { oneLine } from './seen'
 
 export interface MailServer {
   host: string
@@ -40,12 +42,23 @@ export class MailTrouble extends Error {
   }
 }
 
+export class Refused extends Error {}
+
 const CONNECT_WITHIN_MS = 12_000
 const SILENT_FOR_TOO_LONG_MS = 20_000
+const NAMES_NO_COMPUTER = '[127.0.0.1]'
 const FETCH_AT_ONCE_BYTES = 1024 * 1024
 const TEXT_MAX_BYTES = 1024 * 1024
 
-const ROLE_OF: Record<MailFolder, string> = { mail: '\\All', spam: '\\Junk', trash: '\\Trash' }
+export type GmailFolder = MailFolder | 'drafts' | 'sent'
+
+const ROLE_OF: Record<GmailFolder, string> = {
+  mail: '\\All',
+  spam: '\\Junk',
+  trash: '\\Trash',
+  drafts: '\\Drafts',
+  sent: '\\Sent'
+}
 
 const REFUSED_SIGN_IN = new Set(['AUTHENTICATIONFAILED', '535'])
 const NO_ANSWER_FROM_THE_SERVER = new Set([
@@ -82,7 +95,8 @@ function troubleOf(error: unknown): MailTrouble {
 export async function withMailbox<T>(
   server: MailServer,
   { address, key }: MailKey,
-  work: (mailbox: ImapFlow) => Promise<T>
+  work: (mailbox: ImapFlow) => Promise<T>,
+  until?: AbortSignal
 ): Promise<T> {
   const { ImapFlow } = await import('imapflow')
   const mailbox = new ImapFlow({
@@ -96,13 +110,17 @@ export async function withMailbox<T>(
     socketTimeout: SILENT_FOR_TOO_LONG_MS
   })
   mailbox.on('error', () => {})
+  const hangUp = (): void => mailbox.close()
+  until?.addEventListener('abort', hangUp)
   try {
+    if (until?.aborted) throw new MailTrouble('unreachable', 'TOO_LATE')
     await mailbox.connect()
     return await work(mailbox)
   } catch (error) {
-    throw troubleOf(error)
+    throw error instanceof Refused ? error : troubleOf(error)
   } finally {
     await mailbox.logout().catch(() => {})
+    until?.removeEventListener('abort', hangUp)
     mailbox.close()
   }
 }
@@ -111,6 +129,7 @@ export async function signInToSend(server: MailServer, { address, key }: MailKey
   const { createTransport } = await import('nodemailer')
   const sender = createTransport({
     ...server,
+    name: NAMES_NO_COMPUTER,
     auth: { user: address, pass: key },
     connectionTimeout: CONNECT_WITHIN_MS,
     greetingTimeout: CONNECT_WITHIN_MS,
@@ -125,19 +144,102 @@ export async function signInToSend(server: MailServer, { address, key }: MailKey
   }
 }
 
-export type FolderPaths = Partial<Record<MailFolder, string>>
+export type SendingEnded =
+  | { how: 'taken'; got: string[]; refused: string[]; why: string }
+  | { how: 'refused'; why: string }
+  | { how: 'cut-off' }
+  | { how: 'no-answer' }
+
+const HANDED_OVER_AT_ONCE_BYTES = 64 * 1024
+
+export async function sendWhole(
+  server: MailServer,
+  { address, key }: MailKey,
+  { to, bytes }: { to: string[]; bytes: Buffer },
+  until: AbortSignal
+): Promise<SendingEnded> {
+  const { default: SMTPConnection } = await import('nodemailer/lib/smtp-connection')
+  const connection = new SMTPConnection({
+    ...server,
+    name: NAMES_NO_COMPUTER,
+    connectionTimeout: CONNECT_WITHIN_MS,
+    greetingTimeout: CONNECT_WITHIN_MS
+  })
+  let handedOver = false
+  function* pieces(): Generator<Buffer> {
+    for (let at = 0; at < bytes.length; at += HANDED_OVER_AT_ONCE_BYTES)
+      yield bytes.subarray(at, at + HANDED_OVER_AT_ONCE_BYTES)
+    handedOver = true
+  }
+  let sending = false
+  try {
+    return await new Promise<SendingEnded>((resolve, reject) => {
+      const tooLate = (): void => reject(new MailTrouble('unreachable', 'TOO_LATE'))
+      if (until.aborted) return tooLate()
+      until.addEventListener('abort', tooLate)
+      connection.on('error', reject)
+      connection.on('end', () => reject(new MailTrouble('unreachable', 'CLOSED')))
+      connection.connect((unreachable) => {
+        if (unreachable) return reject(unreachable)
+        connection.login({ user: address, pass: key }, (notLetIn) => {
+          if (notLetIn) return reject(notLetIn)
+          sending = true
+          connection.send(
+            { from: address, to, size: bytes.length },
+            Readable.from(pieces(), { objectMode: false }),
+            (error, sent) => {
+              if (error) return reject(error)
+              const { accepted, rejected, rejectedErrors } = sent!
+              resolve({
+                how: 'taken',
+                got: accepted,
+                refused: rejected,
+                why: oneLine(rejectedErrors?.[0]?.response ?? '')
+              })
+            }
+          )
+        })
+      })
+    })
+  } catch (error) {
+    if (!sending) throw troubleOf(error)
+    const { responseCode, response } = error as { responseCode?: number; response?: string }
+    if (responseCode && responseCode >= 400)
+      return { how: 'refused', why: oneLine(response ?? String(responseCode)) }
+    return { how: handedOver ? 'no-answer' : 'cut-off' }
+  } finally {
+    connection.close()
+  }
+}
+
+export type FolderPaths = Partial<Record<GmailFolder, string>>
 
 // GMAIL§2
 export async function folderPaths(mailbox: ImapFlow): Promise<FolderPaths> {
   const listed = await mailbox.list()
-  const pathOf = (folder: MailFolder): string | undefined =>
+  const pathOf = (folder: GmailFolder): string | undefined =>
     listed.find((f) => f.specialUse === ROLE_OF[folder] && f.specialUseSource === 'extension')?.path
-  return { mail: pathOf('mail'), spam: pathOf('spam'), trash: pathOf('trash') }
+  return {
+    mail: pathOf('mail'),
+    spam: pathOf('spam'),
+    trash: pathOf('trash'),
+    drafts: pathOf('drafts'),
+    sent: pathOf('sent')
+  }
+}
+
+export async function ownLabels(mailbox: ImapFlow): Promise<string[]> {
+  const listed = await mailbox.list()
+  return listed.filter((f) => !f.specialUse && !f.flags.has('\\Noselect')).map((f) => f.path)
 }
 
 export async function openToRead(mailbox: ImapFlow, path: string): Promise<void> {
   const open = mailbox.mailbox && mailbox.mailbox.path
   if (open !== path) await mailbox.mailboxOpen(path, { readOnly: true })
+}
+
+export async function openToChange(mailbox: ImapFlow, path: string): Promise<void> {
+  await mailbox.mailboxOpen(path)
 }
 
 // GMAIL§3
@@ -148,6 +250,16 @@ export async function uidsOf(mailbox: ImapFlow, query: SearchObject): Promise<nu
 }
 
 const ASKED_AT_ONCE = 500
+const IDS_IN_ONE_SEARCH = 50
+
+export async function uidsOfIds(mailbox: ImapFlow, ids: readonly string[]): Promise<number[]> {
+  const uids: number[] = []
+  for (let i = 0; i < ids.length; i += IDS_IN_ONE_SEARCH) {
+    const some = ids.slice(i, i + IDS_IN_ONE_SEARCH).map((emailId) => ({ emailId }))
+    uids.push(...(await uidsOf(mailbox, some.length === 1 ? some[0] : { or: some })))
+  }
+  return uids
+}
 
 export async function datesOf(mailbox: ImapFlow, uids: number[]): Promise<FetchMessageObject[]> {
   const dated: FetchMessageObject[] = []
@@ -177,7 +289,68 @@ export function headsOf(mailbox: ImapFlow, uids: number[]): Promise<FetchMessage
   )
 }
 
+export async function marksOf(
+  mailbox: ImapFlow,
+  uids: number[]
+): Promise<Map<number, FetchMessageObject>> {
+  const mails = await mailbox.fetchAll(uids, { flags: true, labels: true }, { uid: true })
+  return new Map(mails.map((mail) => [mail.uid, mail]))
+}
+
+export type Mark = { flag: '\\Seen' } | { label: string }
+
+export async function changeMark(
+  mailbox: ImapFlow,
+  uids: number[],
+  mark: Mark,
+  on: boolean
+): Promise<void> {
+  const change = on ? 'messageFlagsAdd' : 'messageFlagsRemove'
+  await mailbox[change](uids, ['flag' in mark ? mark.flag : mark.label], {
+    uid: true,
+    useLabels: 'label' in mark
+  })
+}
+
+// ADR-0070
+export function checkItCanMove(mailbox: ImapFlow): void {
+  if (!mailbox.capabilities.has('MOVE'))
+    throw new Refused(
+      'Gmail offers no safe way to move a mail just now, and Koloft never deletes one instead.'
+    )
+}
+
+export async function moveTo(mailbox: ImapFlow, uids: number[], path: string): Promise<boolean> {
+  checkItCanMove(mailbox)
+  return !!(await mailbox.messageMove(uids, path, { uid: true }))
+}
+
+export async function namedInNewestSent(
+  mailbox: ImapFlow,
+  sentPath: string | undefined
+): Promise<string> {
+  if (!sentPath) return ''
+  await openToRead(mailbox, sentPath)
+  if (!mailbox.mailbox || !mailbox.mailbox.exists) return ''
+  const newest = await mailbox.fetchOne('*', { envelope: true })
+  return (newest && newest.envelope?.from?.[0]?.name) || ''
+}
+
+const REFERENCED_MAIL = /<[^<>\s]+>/g
+
+export async function referencesOf(mailbox: ImapFlow, uid: number): Promise<string[]> {
+  const mail = await mailbox.fetchOne(String(uid), { headers: ['references'] }, { uid: true })
+  return (mail && mail.headers?.toString('latin1').match(REFERENCED_MAIL)) || []
+}
+
 const FIRST_AND_ONLY_PART = '1'
+
+async function allOf(content: Readable | undefined): Promise<Buffer> {
+  if (!content) throw new MailTrouble('other', 'GONE')
+  const pieces: Buffer[] = []
+  for await (const piece of content) pieces.push(piece as Buffer)
+  return Buffer.concat(pieces)
+}
 
 async function bytesOf(
   mailbox: ImapFlow,
@@ -192,10 +365,7 @@ async function bytesOf(
     chunkSize: FETCH_AT_ONCE_BYTES,
     decodeText: false
   })
-  if (!content) throw new MailTrouble('other', 'GONE')
-  const pieces: Buffer[] = []
-  for await (const piece of content) pieces.push(piece as Buffer)
-  return Buffer.concat(pieces)
+  return allOf(content)
 }
 
 const CHARSET_NAMED_IN_HTML = /<meta[^>]{0,200}charset\s{0,9}=[\s"']{0,9}([\w-]+)/i
@@ -244,5 +414,19 @@ export async function attachmentBytes(
   maxBytes: number
 ): Promise<Buffer | 'too-large'> {
   const bytes = await bytesOf(mailbox, uid, part, maxBytes + 1)
+  return bytes.length > maxBytes ? 'too-large' : bytes
+}
+
+export async function wholeMail(
+  mailbox: ImapFlow,
+  uid: number,
+  maxBytes: number
+): Promise<Buffer | 'too-large'> {
+  const { content } = await mailbox.download(String(uid), undefined, {
+    uid: true,
+    maxBytes: maxBytes + 1,
+    chunkSize: FETCH_AT_ONCE_BYTES
+  })
+  const bytes = await allOf(content)
   return bytes.length > maxBytes ? 'too-large' : bytes
 }

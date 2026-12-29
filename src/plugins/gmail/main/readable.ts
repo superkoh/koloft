@@ -1,13 +1,15 @@
 import type { FetchMessageObject, MessageAddressObject, MessageStructureObject } from 'imapflow'
+import { oneLine, readable } from './seen'
 
 type Part = MessageStructureObject
 
 export interface MailParts {
   texts: Part[]
+  otherVersions: Part[]
   attachments: Part[]
 }
 
-const NOTHING: MailParts = { texts: [], attachments: [] }
+const NOTHING: MailParts = { texts: [], otherVersions: [], attachments: [] }
 
 const fileNameIn = (part: Part): string | undefined =>
   part.dispositionParameters?.filename || part.parameters?.name
@@ -20,6 +22,7 @@ const isBody = (part: Part, isOneVersion: boolean): boolean =>
 function together(all: MailParts[]): MailParts {
   return {
     texts: all.flatMap((p) => p.texts),
+    otherVersions: all.flatMap((p) => p.otherVersions),
     attachments: all.flatMap((p) => p.attachments)
   }
 }
@@ -28,8 +31,8 @@ export function partsOf(node: Part | undefined, isOneVersion = false): MailParts
   if (!node) return NOTHING
   if (!node.type.startsWith('multipart/'))
     return isBody(node, isOneVersion)
-      ? { texts: [node], attachments: [] }
-      : { texts: [], attachments: [node] }
+      ? { ...NOTHING, texts: [node] }
+      : { ...NOTHING, attachments: [node] }
   const holdsVersions = node.type === 'multipart/alternative'
   const inside = (node.childNodes ?? []).map((n, i) =>
     partsOf(n, holdsVersions || (isOneVersion && i === 0))
@@ -37,24 +40,14 @@ export function partsOf(node: Part | undefined, isOneVersion = false): MailParts
   if (!holdsVersions) return together(inside)
   const asPeopleSeeIt = inside.findLast((p) => p.texts.some((t) => t.type === 'text/html'))
   const shown = asPeopleSeeIt ?? inside.findLast((p) => p.texts.length > 0)
-  return { texts: shown?.texts ?? [], attachments: together(inside).attachments }
+  const { texts, otherVersions, attachments } = together(inside)
+  const shownTexts = shown?.texts ?? []
+  return {
+    texts: shownTexts,
+    otherVersions: [...otherVersions, ...texts.filter((t) => !shownTexts.includes(t))],
+    attachments
+  }
 }
-
-const NOT_FOR_READING =
-  /(?!\t|\n)\p{Cc}|[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]|[\u{e0000}-\u{e007f}]/gu
-
-const withoutTraps = (text: string): string =>
-  text.replace(/\r\n?/g, '\n').replace(NOT_FOR_READING, '')
-
-const readable = (text: string): string =>
-  withoutTraps(text)
-    .split('\n')
-    .map((line) => line.trimEnd())
-    .join('\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-
-const oneLine = (text: string): string => readable(text).replace(/\s+/g, ' ')
 
 const SKIPPED = new Set(['script', 'style', 'title', 'template', 'noscript'])
 const STARTS_A_LINE = new Set(
@@ -212,7 +205,7 @@ const who = ({ name, address }: MessageAddressObject): string =>
 
 const people = (all: MessageAddressObject[] | undefined): string => (all ?? []).map(who).join(', ')
 
-const whenOf = (mail: FetchMessageObject): string => {
+export const whenOf = (mail: FetchMessageObject): string => {
   const at = new Date(mail.internalDate ?? mail.envelope?.date ?? NaN)
   return Number.isNaN(at.getTime())
     ? 'no date'
@@ -254,11 +247,13 @@ export function attachmentName(part: Part): string {
     : `attachment.${part.type.split('/')[1] || 'bin'}`
 }
 
-const attachmentLine = (part: Part, i: number): string => {
-  const sent = part.size ?? 0
-  const real = part.encoding === 'base64' ? sent * 0.75 : sent
-  return `  ${i + 1}. ${oneLine(attachmentName(part))} (${part.type}, about ${roughSize(real)})`
-}
+const BYTES_IN_A_BASE64_CHARACTER = 0.75
+
+export const sizeAsAFile = ({ size = 0, encoding }: Part): number =>
+  encoding?.toLowerCase() === 'base64' ? size * BYTES_IN_A_BASE64_CHARACTER : size
+
+const attachmentLine = (part: Part, i: number): string =>
+  `  ${i + 1}. ${oneLine(attachmentName(part))} (${part.type}, about ${roughSize(sizeAsAFile(part))})`
 
 export function mailText(mail: FetchMessageObject, body: string, putAwayIn?: string): string {
   const { from, to, cc, replyTo, subject } = mail.envelope ?? {}

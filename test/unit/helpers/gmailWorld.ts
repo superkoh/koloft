@@ -1,14 +1,24 @@
 import path from 'path'
-import { onTestFinished } from 'vitest'
+import { expect, onTestFinished } from 'vitest'
 import type { AgentReply } from '@core/command'
-import type { ConnectorDefinition, ConnectorHealthResult } from '@core/connector'
+import type {
+  ConnectorDefinition,
+  ConnectorHealthResult,
+  WriteConfirmationPreview
+} from '@core/connector'
 import { gmailConnector } from '@plugins/gmail/main/connector'
-import { startFakeGmail, type FakeGmail, type FakeMail } from '../../e2e/helpers/fakeGmail'
+import {
+  startFakeGmail,
+  type FakeGmail,
+  type FakeMail,
+  type FakeMailbox
+} from '../../e2e/helpers/fakeGmail'
 import {
   ConnectorAccountStore,
   ConnectorCommandRouter,
   ConnectorRegistry,
   ConnectorSecretStore,
+  WriteAsks,
   filesOfSession
 } from '../../../src/main/connectors'
 import { GithubRepos } from '../../../src/main/githubRepos'
@@ -24,6 +34,8 @@ export async function fakeGmailForThisTest(): Promise<FakeGmail> {
   return fake
 }
 
+export type OwnerAnswers = (box: WriteConfirmationPreview) => boolean | Promise<boolean>
+
 export interface GmailWorld {
   fake: FakeGmail
   connector: ConnectorDefinition
@@ -32,17 +44,24 @@ export interface GmailWorld {
   connect(address: string, key: string): Promise<void>
   koloftGmail(...args: string[]): Promise<AgentReply>
   koloftGmailWhile(stillWaiting: () => boolean, ...args: string[]): Promise<AgentReply>
+  boxes: WriteConfirmationPreview[]
+  whenAsked(answers: OwnerAnswers): void
+  allowing(...args: string[]): Promise<AgentReply & { box: WriteConfirmationPreview }>
+  allowingAfter(
+    meanwhile: () => unknown,
+    ...args: string[]
+  ): Promise<AgentReply & { box: WriteConfirmationPreview }>
   health(): Promise<ConnectorHealthResult>
   turnOff(): void
   removeAccount(): void
   takeFromWorkspace(): void
 }
 
-export async function gmailWorld(): Promise<GmailWorld> {
+export async function gmailWorld(doneWithinMs?: number): Promise<GmailWorld> {
   const fake = await fakeGmailForThisTest()
   const folder = tempFolderGoneAfterTheTest('koloft-gmail-session-')
   const koloftsOwn = tempFolderGoneAfterTheTest('koloft-gmail-data-')
-  const connector = gmailConnector(fake.servers)
+  const connector = gmailConnector(fake.servers, doneWithinMs)
   const registry = new ConnectorRegistry()
   registry.register(connector)
   const accounts = new ConnectorAccountStore({
@@ -57,6 +76,25 @@ export async function gmailWorld(): Promise<GmailWorld> {
   const here = localHost(new GithubRepos({}), { moreSkillFoldersEveryAccountReads: () => [] })
   const askedToCheck: string[] = []
   let isOn = true
+  const boxes: WriteConfirmationPreview[] = []
+  let answers: OwnerAnswers = () => false
+  const asks = new WriteAsks({
+    show: () => {},
+    owner: { waitsOnTheOwner: () => {}, ownerAnswered: () => {} }
+  })
+  asks.listen({
+    async asked(id, { preview }) {
+      boxes.push(preview)
+      let allowed = false
+      try {
+        allowed = await answers(preview)
+      } finally {
+        asks.answer(id, allowed)
+      }
+    },
+    running: () => {},
+    ended: () => {}
+  })
   const router = new ConnectorCommandRouter({
     registry,
     accounts,
@@ -64,7 +102,8 @@ export async function gmailWorld(): Promise<GmailWorld> {
     isButler: () => false,
     isPluginOn: () => isOn,
     sessionFiles: (caller) => filesOfSession(caller, { of: () => here }),
-    checkAccountNow: (id) => askedToCheck.push(id)
+    checkAccountNow: (id) => askedToCheck.push(id),
+    confirmExternalWrite: asks.confirm
   })
   const run = (args: string[], stillWaiting?: () => boolean): Promise<AgentReply> => {
     const session = {
@@ -85,11 +124,26 @@ export async function gmailWorld(): Promise<GmailWorld> {
       stillWaiting
     })
   }
+  const allowingAfter: GmailWorld['allowingAfter'] = async (meanwhile, ...args) => {
+    const before = boxes.length
+    answers = async () => {
+      await meanwhile()
+      return true
+    }
+    const reply = await run(args)
+    if (boxes.length !== before + 1)
+      throw new Error(`${boxes.length - before} boxes opened, not one: ${reply.text}`)
+    return { ...reply, box: boxes[before] }
+  }
   return {
     fake,
     connector,
     folder,
     askedToCheck,
+    boxes,
+    whenAsked: (then) => void (answers = then),
+    allowing: (...args) => allowingAfter(() => {}, ...args),
+    allowingAfter,
     async connect(address, key) {
       const verified = await connector.setup!.verifyIdentity(key, address)
       if (!verified.ok) throw new Error(verified.error)
@@ -113,12 +167,28 @@ export async function gmailWorld(): Promise<GmailWorld> {
 }
 
 export async function gmailWith(
-  mails: FakeMail[]
-): Promise<GmailWorld & { mailbox: ReturnType<FakeGmail['addMailbox']> }> {
-  const world = await gmailWorld()
+  mails: FakeMail[],
+  doneWithinMs?: number
+): Promise<GmailWorld & { mailbox: FakeMailbox }> {
+  const world = await gmailWorld(doneWithinMs)
   const mailbox = world.fake.addMailbox(ADDRESS, KEY, mails)
   await world.connect(ADDRESS, KEY)
   mailbox.commands.length = 0
+  world.fake.smtpCommands.length = 0
+  world.fake.opened.smtp = 0
   mailbox.bytesSent = 0
   return { ...world, mailbox }
 }
+
+export function expectNothingGoneForGood(mailbox: FakeMailbox): void {
+  expect(mailbox.goneForGood).toEqual([])
+  expect(mailbox.commands.filter((c) => /EXPUNGE|^CLOSE|\\Deleted|^(UID )?COPY/i.test(c))).toEqual(
+    []
+  )
+}
+
+const CHANGES_A_MAILBOX = /^(UID )?(STORE|MOVE|COPY|EXPUNGE)|^(CLOSE|APPEND|CREATE|DELETE|RENAME)/i
+export const changesAskedOf = (mailbox: FakeMailbox): string[] =>
+  mailbox.commands.filter((c) => CHANGES_A_MAILBOX.test(c))
+
+export const HOSTILE_TO_A_BOX = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u

@@ -8,7 +8,7 @@ export const plugin: PluginManifest = {
   formatVersion: PLUGIN_FORMAT_VERSION,
   id: ID,
   name: 'Gmail',
-  does: 'Lets agents search and read your mail, and save attachments.',
+  does: 'Lets agents read your mail, and change or send mail after you allow it.',
   mandatory: false,
   needs: [],
   kind: 'connector',

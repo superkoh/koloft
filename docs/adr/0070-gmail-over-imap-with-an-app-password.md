@@ -16,6 +16,12 @@ person: the HTML one where there is one, turned into text in one pass that leave
 common ways of hiding text hide. A stranger could otherwise write words for an agent that the
 owner never sees. A stylesheet's rules are not followed, so this narrows the gap and does not
 close it; what a mail says is always marked as written by an outsider.
+Changing or sending asks the owner each time, and what they allow is fixed before the box opens:
+the ids of the mails, or the bytes of the mail. Archiving takes the Inbox label off, and trashing
+is IMAP's MOVE into Trash. Koloft never marks a mail as deleted, never sends EXPUNGE or CLOSE and
+never moves without MOVE, for which `imapflow` would copy and delete: an owner's Gmail setting can
+turn any of these into deleting for good. A mail is sent once and never tried again, and when
+Gmail had all of it but gave no answer, the session hears that it may have been sent.
 **Rejected**: The plain-text version of a mail first, which is shorter — nobody sees what it
 says. OAuth — a review for Koloft, or a Google Cloud project for each person. The Gmail API with
 an app password — it takes none. An MCP server for mail — the agent would hold the key, and
