@@ -285,6 +285,11 @@ method. A recheck adds its date, version and command to the bullet.
   (Tailscale.app): 199 files tagged by makehybrid, 0 by `create`.
 - **A launch in roughly the first half-minute after wake fails**: the network, the
   Keychain and file watches all need a moment to come back.
+- **An app's timers count the time the Mac slept.** `process.hrtime()` in Electron, the clock
+  libuv's timers run on, follows `mach_continuous_time`, not `mach_absolute_time`, so a
+  `setTimeout` of 90 s that a sleep cuts in half is overdue at the wake. Measured 2026-12-28,
+  Electron 43.9.1, libuv 1.52.1, macOS 27.2: 3,609,970 s against 3,609,969 s with sleep and
+  3,607,084 s without.
 - **macOS `grep -o` reads about 150 MB a second; `perl` reads the same file 8 times
   faster.** Finding the last `"modelId":"…"` in a 20 MiB transcript took 133 ms with
   `grep -h -o … | tail -n 1` (`LC_ALL=C` or `-F` first saved at most 40 ms), and 16 ms with

@@ -225,9 +225,10 @@
                   Pick a day and a time. At that time one run starts and the job turns itself off.
                   Once that run's session has started, the job leaves the list. Its run stays in
                   <a href="#history">History</a>. There you can run the job again, edit the job or
-                  delete the job. Give the job a new time and it is back in the list. If the time
-                  you picked is missed or skipped, or the run could not start, the job turns itself
-                  off too, but stays in the list.
+                  delete the job. Give the job a new time and it is back in the list. If Koloft was
+                  closed or the Mac was asleep at that time, the run starts once Koloft is back. If
+                  the run is skipped or could not start, the job turns itself off too, but stays in
+                  the list.
                 </td>
               </tr>
               <tr>
@@ -259,6 +260,44 @@
           folder stays until you close the tab; ⇧⌘R there picks the same session up again in the
           same copy, as an ordinary session, not a new run. If the agent quits before the run
           starts, its tab closes and History says <code>Could not start</code>.
+        </p>
+
+        <h2 id="missed">When Koloft was closed or the Mac was asleep</h2>
+        <p>
+          Jobs start only while Koloft is open and the Mac is awake. If a job's time came while they
+          were not, the job runs <b>once</b> when Koloft is back, however many times it missed. If
+          several jobs missed their time, they start one after another, about 20 seconds apart. If
+          the job's last run is still open, the run is skipped, as at any other time.
+        </p>
+        <div class="typed-table">
+          <table>
+            <thead>
+              <tr>
+                <th>when</th>
+                <th>what happens when Koloft is back</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Every day, Pick days, Repeat every…</td>
+                <td>One run for all the times missed. The next one starts at its usual time.</td>
+              </tr>
+              <tr>
+                <td>Once</td>
+                <td>The run starts, late.</td>
+              </tr>
+              <tr>
+                <td>After each run…</td>
+                <td>If the wait ran out, the next run starts.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Times from before you added the job, changed it or turned it on are not made up. In a
+          <a href="../remote/">remote folder</a>, a run waits up to three minutes for the machine to
+          answer, as the connection may need a moment after the Mac wakes. <code>Run now</code> does
+          not wait: it says at once that the machine cannot be reached.
         </p>
 
         <h2>Where it runs</h2>
@@ -494,8 +533,9 @@
               <tr>
                 <td>Missed — Koloft was closed or asleep</td>
                 <td>
-                  The time came while Koloft was closed, or while the Mac slept more than five
-                  minutes past it.
+                  The time came while Koloft was closed or the Mac was asleep, and Koloft was back
+                  more than five minutes later. The job then
+                  <a href="#missed">runs once</a>, and that run has a line of its own.
                 </td>
               </tr>
               <tr>
@@ -515,7 +555,12 @@
               </tr>
               <tr>
                 <td>Could not start — <i>why</i></td>
-                <td>The run never began. The line says why.</td>
+                <td>
+                  The run never began. The line says why. <code>the folder is missing</code> means
+                  the folder is really gone. If the machine of a
+                  <a href="../remote/">remote folder</a> did not answer, the line says so, such as
+                  <code>build-box cannot be reached: …</code>, with what went wrong.
+                </td>
               </tr>
             </tbody>
           </table>
@@ -537,14 +582,13 @@
           a line of its own.
         </p>
         <p id="inbox">
-          A run that could not start, or was missed, also puts a card in your
+          A run that could not start also puts a card in your
           <a href="../sessions/#inbox">Inbox</a>. <code>Scheduled task “…” could not start</code> is
-          marked High and says why. <code>Missed scheduled task “…”</code> has a
-          <code>Run in a new session</code> button, which starts a new session with the job's task.
-          More of the same kind for this job are added to the card that is already there. Once a run
-          of the job starts, or you turn the job off, delete it or remove its folder, the card moves
-          to <code>Done</code>. A run you start with <code>Run now</code> puts up no card. This
-          works for every agent, on your Mac and in a <a href="../remote/">remote folder</a>.
+          marked High and says why. More of them for this job are added to the card that is already
+          there. A missed time puts up no card, as the job runs by itself. Once a run of the job
+          starts, or you turn the job off, delete it or remove its folder, the card moves to
+          <code>Done</code>. A run you start with <code>Run now</code> puts up no card. This works
+          for every agent, on your Mac and in a <a href="../remote/">remote folder</a>.
         </p>
         <p>
           An agent may end its first turn after only saying what it will do. So when a Close it run
@@ -607,12 +651,9 @@
             >
           </li>
           <li>
-            <s class="struck">run a missed time later</s>
+            <s class="struck">wake the Mac, or run while Koloft is closed</s>
             <span class="why"
-              >(Jobs start only while Koloft is open. A time that came while Koloft was closed is
-              missed, even by a minute. If the Mac was asleep, a run up to five minutes late still
-              happens; later than that, it is missed. After each run… jobs do not follow the clock:
-              see <a href="#once-after">above</a>.)</span
+              >(a time that came then is <a href="#missed">made up</a> once Koloft is back)</span
             >
           </li>
           <li>

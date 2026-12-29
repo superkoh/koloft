@@ -37,6 +37,17 @@ import { seedEditFixture, type EditFixture } from './helpers/editFixture'
 import { EDIT, closeDiscardingEdits, editReady, typeAtEnd } from './helpers/editPane'
 import { browseRow, rowMenu, showBrowse } from './helpers/workbench'
 import { histLines, showRunHistory, shownHistLines } from './helpers/cron'
+import {
+  breakConnection,
+  healConnection,
+  installFakeRemote,
+  killFakeRemote,
+  machineHome,
+  REMOTE_WS_NAME,
+  remoteDir,
+  remoteKey,
+  seedRemoteWorkspace
+} from './helpers/remote'
 import { noAccountLine } from '../../src/shared/accountUsage'
 
 const JOB = 'Nightly report'
@@ -47,6 +58,9 @@ const APPROVAL_MARKER_MUST_SURVIVE_MS = 10_000
 const NO_LEFTOVER_ROW_SETTLE_MS = 5_000
 const CLEAR_OF_BOOT_TICK_MISS_WINDOW_MS = 30 * 60_000
 const HOLD_REBIND_MS = 60_000
+const HOUR = 60 * 60_000
+const FIRST_TICK_AND_ITS_LOOK_FOR_THE_FOLDER_MS = 25_000
+const NEXT_TICK_AND_A_REMOTE_START_MS = 60_000
 
 interface EdSeedJob {
   id?: string
@@ -58,6 +72,7 @@ interface EdSeedJob {
   backend?: string
   effort?: string
   createdAt?: number
+  timesCheckedUntil?: number
   enabled?: boolean
   history?: unknown[]
 }
@@ -93,6 +108,7 @@ function edWriteStore(env: E2EEnv, jobs: EdSeedJob[]): void {
       permission: 'same',
       enabled: j.enabled ?? true,
       createdAt: j.createdAt ?? 1000 + i,
+      ...(j.timesCheckedUntil === undefined ? {} : { timesCheckedUntil: j.timesCheckedUntil }),
       history: j.history ?? [],
       ...(j.model === undefined ? {} : { model: j.model }),
       ...(j.backend === undefined ? {} : { backend: j.backend }),
@@ -337,28 +353,75 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
     }
   })
 
-  test('BB-E04: a time that passed while Koloft was not running is a miss, not a catch-up', async ({
+  test('BB-E04: the times that passed while Koloft was not running are made up by one run when it is back, and History names them as missed', async ({
     env
   }) => {
     test.setTimeout(180_000)
     gitInit(env.workspaces.a)
-    const at = edHHMM(new Date(Date.now() - 3 * 60_000))
-    edWriteStore(env, [{ name: JOB, schedule: { kind: 'daily', at } }])
+    const at = edHHMM(new Date(Date.now() - 2 * HOUR))
+    const beforeBothMissedTimes = Date.now() - 27 * HOUR
+    edWriteStore(env, [
+      {
+        name: JOB,
+        schedule: { kind: 'daily', at },
+        timesCheckedUntil: beforeBothMissedTimes
+      }
+    ])
 
     const { app, page } = await edLaunch(env)
     try {
+      const [call] = await waitForCalls(env, 1)
+      expect(call.firstPrompt).toBe(TASK)
       await edOpenDialog(page, 'ws-a')
       await expect
-        .poll(async () => (await edHistStates(page))[0] ?? '', { timeout: 30_000 })
-        .toBe('Missed — Koloft was closed or asleep')
+        .poll(() => edHistStates(page), { timeout: 60_000 })
+        .toEqual(['Done — waiting for you', 'Missed 2 times — Koloft was closed or asleep'])
 
-      expect(readCalls(env)).toHaveLength(0)
-      await expect(wsRows(page, 'ws-a')).toHaveCount(0)
+      expect(readCalls(env)).toHaveLength(1)
+      await expect(wsRows(page, 'ws-a')).toHaveCount(1)
       await expect(edCard(page, JOB).locator('.job-when')).toHaveText(
         new RegExp(`· next (today|tomorrow) ${at}$`)
       )
     } finally {
       await app.close().catch(() => {})
+    }
+  })
+
+  test('BB-E40: a missed job on a machine that does not answer yet waits without a word, and runs once the connection is back', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    installFakeRemote(env)
+    fs.writeFileSync(
+      path.join(machineHome(env), '.claude.json'),
+      JSON.stringify({ projects: { [remoteDir(env)]: { hasTrustDialogAccepted: true } } })
+    )
+    seedRemoteWorkspace(env)
+    edWriteStore(env, [
+      {
+        name: JOB,
+        workspacePath: remoteKey(env),
+        schedule: { kind: 'daily', at: edHHMM(new Date(Date.now() - 2 * HOUR)) },
+        timesCheckedUntil: Date.now() - 3 * HOUR
+      }
+    ])
+    breakConnection(env)
+
+    const { app, page } = await edLaunch(env)
+    try {
+      await page.waitForTimeout(FIRST_TICK_AND_ITS_LOOK_FOR_THE_FOLDER_MS)
+      expect(edStore(env).jobs[0].history).toEqual([])
+      expect(readCalls(env)).toHaveLength(0)
+
+      healConnection(env)
+      await waitForCalls(env, 1, NEXT_TICK_AND_A_REMOTE_START_MS)
+      await edOpenDialog(page, REMOTE_WS_NAME)
+      await expect
+        .poll(() => edHistStates(page), { timeout: 60_000 })
+        .toEqual(['Done — waiting for you', 'Missed — Koloft was closed or asleep'])
+    } finally {
+      await app.close().catch(() => {})
+      killFakeRemote(env)
     }
   })
 
