@@ -35,6 +35,7 @@ vi.mock('child_process', async (importOriginal) => {
 import { MIN_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
 import { agyHomeOf, agyOnboardingFile, agyTokenFile } from '../../src/agents/agy/main/agyAccounts'
 import { start as startAgy } from '../../src/agents/agy/main/start'
+import { AGY_NOT_INSTALLED } from '../../src/agents/agy/shared/agyInstaller'
 import { AgentProgram } from '../../src/agents/kit/main/agentProgram'
 import { A_QUIT_ENDS_EVERYTHING, type SessionBackend } from '../../src/core/agent/sessionBackends'
 import { SessionRuntime } from '../../src/core/agent/sessionRuntime'
@@ -396,13 +397,14 @@ describe.each<{ why: string; says?: ListSays }>([
     says: { agy: good(LISTED), bad: { agy: [LISTED] } }
   }
 ])('while the list $why', ({ says }) => {
-  beforeEach(async () => {
+  const koloftReadsTheList = async (): Promise<void> => {
     if (says) await theListSays(says)
-  })
+  }
 
   it('a tab runs the person’s own agy as before, though a copy is on disk: nothing is downloaded, updated or said', async () => {
     thePersonHas(OLDER)
     koloftHas(LISTED)
+    await koloftReadsTheList()
     expect(await aTabThatStartsRuns('tab')).toBe(personsAgy())
     await whatRunsBehindTheTabsEnded()
     expect(installs()).toEqual([])
@@ -413,10 +415,17 @@ describe.each<{ why: string; says?: ListSays }>([
   it('a person’s own agy below the minimum is lifted by its own `agy update`, and the tab runs it', async () => {
     thePersonHas(TOO_OLD)
     fs.writeFileSync(inHome('update-brings'), agyThatSays(OLDER))
+    await koloftReadsTheList()
     expect(await aTabThatStartsRuns('tab')).toBe(personsAgy())
     expect(linesOf('updated')).toEqual([personsAgy()])
     expect(installs()).toEqual([])
   })
+})
+
+it('a tab started right after the person installed Antigravity in a folder of their PATH runs it, though the tab before was refused because there was none', async () => {
+  await expect(startTab('before')).rejects.toThrow(AGY_NOT_INSTALLED)
+  thePersonHas(OLDER)
+  expect(await aTabThatStartsRuns('after')).toBe(personsAgy())
 })
 
 // ADR-0066
@@ -698,6 +707,7 @@ describe('a person’s own agy newer than the listed version', () => {
       'antigravity-cli/settings.json'
     ])
     expect(await aTabThatStartsRuns('unknown value')).toBe(personsAgy())
+    await whatRunsBehindTheTabsEnded()
     expect(fs.readFileSync(settings, 'utf8')).toBe(asTheyLeftIt)
     expect(new Set(linesOf('files-beside-the-settings'))).toEqual(
       new Set(['./antigravity-cli/settings.json'])
