@@ -74,6 +74,7 @@ export interface TranscriptRecord {
   message?: {
     id?: string
     model?: string
+    stop_reason?: string | null
     content?: string | ContentBlock[]
     usage?: Usage
   }

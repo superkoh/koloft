@@ -5,7 +5,7 @@ import path from 'path'
 import { spawnSync } from 'child_process'
 import { REMOTE_OPEN_SHIM } from '../../src/main/openShimScript'
 import { REMOTE_AGENT_SHIM } from '../../src/main/agentShim'
-import { envOfABackgroundJob, envOfAForkCopy } from './helpers/backgroundJob'
+import { COPY_OR_TASK, envOfABackgroundJob } from './helpers/backgroundJob'
 
 let home: string
 let cwd: string
@@ -89,13 +89,14 @@ describe('open on a remote machine', () => {
   })
 
   // CC§5
-  it('a page or file a background copy opens goes to the real open and asks Koloft nothing; one a background session that is no copy opens still goes to Koloft', () => {
-    for (const target of ['page.html', 'https://a.example/'])
-      expect(runShim([target], 'tab-1', envOfAForkCopy())).toEqual({
-        stdout: '',
-        requests: [],
-        realArgs: [target]
-      })
+  it('a page or file a background copy or task opens goes to the real open and asks Koloft nothing; one another background session opens still goes to Koloft', () => {
+    for (const { who, itsEnv } of COPY_OR_TASK)
+      for (const target of ['page.html', 'https://a.example/'])
+        expect(runShim([target], 'tab-1', itsEnv()), who).toEqual({
+          stdout: '',
+          requests: [],
+          realArgs: [target]
+        })
     expect(
       runShim(['http://localhost:5173/a'], 'tab-1', envOfABackgroundJob({ state: 'running' }))
         .requests

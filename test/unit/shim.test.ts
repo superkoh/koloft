@@ -26,7 +26,7 @@ import {
   type ClaudeOfAVersion,
   type WhatItsUpdateDoes
 } from './helpers/claudeOfAVersion'
-import { envOfAForkCopy, NOT_A_COPY } from './helpers/backgroundJob'
+import { COPY_OR_TASK, NEITHER_COPY_NOR_TASK } from './helpers/backgroundJob'
 import { fileNamingTheRunningKoloft } from './helpers/holderFile'
 import { toldByTheStartHooks, type StartSource } from './helpers/toldAtStart'
 import {
@@ -702,22 +702,38 @@ describe('claude shim (multi-account pick section — U5)', () => {
   })
 
   it.each([
-    { what: 'setup-token (the login flow)', args: ['setup-token'] },
+    { what: 'setup-token (the login flow)', args: ['setup-token'], as: 'as typed' },
     {
-      what: 'attach, which opens a copy that runs in the background',
-      args: ['attach', '1a2b3c4d']
+      what: 'attach typed in a tab, which opens a session that runs in the background',
+      args: ['attach', '1a2b3c4d'],
+      passedOn: ['--settings', '/tmp/koloft-hooks.json', 'attach', '1a2b3c4d'],
+      as: 'with the settings of that tab, so a task typed in its list ← names the tab'
     },
-    { what: 'stop, which ends one', args: ['stop', '1a2b3c4d'] }
-  ])('$what is NEVER injected, never asks for a pick and is passed on as typed', ({ args }) => {
+    {
+      what: 'attach run by an agent',
+      args: ['attach', '1a2b3c4d'],
+      as: 'as typed',
+      itsEnv: { CLAUDECODE: '1' }
+    },
+    {
+      what: 'attach with no settings of a tab',
+      args: ['attach', '1a2b3c4d'],
+      as: 'as typed',
+      itsEnv: { KOLOFT_HOOK_SETTINGS: '' }
+    },
+    { what: 'stop, which ends one', args: ['stop', '1a2b3c4d'], as: 'as typed' }
+  ])('$what is NEVER injected, never asks for a pick and is passed on $as', (typed) => {
+    const { args, passedOn = args, itsEnv = {} } = typed
     token('bravo', 'tok-bravo')
     const r = runShim(args, {
       ...NO_ACCOUNT_PICKED_YET,
       KOLOFT_PICK_DIR: pickDir,
-      KOLOFT_PID_FILE: fileNamingTheRunningKoloft(base, process.pid)
+      KOLOFT_PID_FILE: fileNamingTheRunningKoloft(base, process.pid),
+      ...itsEnv
     })
     expect(fs.readdirSync(pickDir)).toHaveLength(0)
     expect(r.realEnv?.CLAUDE_CODE_OAUTH_TOKEN || undefined).toBeUndefined()
-    expect(r.realArgs).toEqual(args)
+    expect(r.realArgs).toEqual(passedOn)
     expect(r.reg).toBeNull()
   })
 
@@ -728,17 +744,20 @@ describe('claude shim (multi-account pick section — U5)', () => {
   }
 
   // CC§5 ADR-0052
-  it('claude -p run by a background copy asks for no account, which would be noted for the tab of another session, starts nothing and says why', async () => {
-    const r = await claudePInASession(envOfAForkCopy())
-    expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
-    expect(r.realArgs).toBeNull()
-    expect(r.stderr).toMatch(
-      /^koloft: claude did not start: .*\ba copy that runs in the background\b/
-    )
-    expect(fs.readdirSync(pickDir)).toEqual([])
-  })
+  it.each(COPY_OR_TASK)(
+    'claude -p run by $who asks for no account, which would be noted for the tab of another session, starts nothing and says why',
+    async ({ itsEnv }) => {
+      const r = await claudePInASession(itsEnv())
+      expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
+      expect(r.realArgs).toBeNull()
+      expect(r.stderr).toMatch(
+        /^koloft: claude did not start: this session runs in the background\b/
+      )
+      expect(fs.readdirSync(pickDir)).toEqual([])
+    }
+  )
 
-  it.each(NOT_A_COPY)(
+  it.each(NEITHER_COPY_NOR_TASK)(
     'claude -p run by $who runs on the account Koloft picks',
     async ({ itsEnv }) => {
       const r = await claudePInASession(itsEnv())

@@ -9,6 +9,7 @@ import {
   ERASED_BY_COMMAND_BACKSPACE,
   expectNoCodexWhileTheCheckIsOutNorAfter,
   FAKE_SESSION_TITLE,
+  goBackFromTheListToTheConversation,
   layoutOnDisk,
   openMenu,
   openPicker,
@@ -488,6 +489,7 @@ test('when Claude Code moves the conversation to a new session id, its one row s
   await theOneLiveRowHolds(before)
 
   const moved = await moveIt()
+  await goBackFromTheListToTheConversation(page)
   await runIn(page, centerTerm(page), 'go on after the move')
   await theOneLiveRowHolds(moved)
   await searchLeadsToTheRowAlone()
