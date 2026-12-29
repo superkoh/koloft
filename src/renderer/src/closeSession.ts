@@ -182,6 +182,8 @@ export function unexpectedExitNotice(
   return `${agent} session ended unexpectedly (${how})`
 }
 
+export const HOW_TO_START_AGAIN = '⇧⌘R starts it again'
+
 export function unexpectedExitWanted<
   T extends { kind: string; sessionId?: string; jobId?: string }
 >(
