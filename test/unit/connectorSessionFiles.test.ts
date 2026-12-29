@@ -8,6 +8,7 @@ import { filesOfSession } from '../../src/main/connectors'
 import { GithubRepos } from '../../src/main/githubRepos'
 import { Hosts } from '../../src/main/host/hosts'
 import { localHost } from '../../src/main/host/localHost'
+import { formatRemoteKey } from '../../src/shared/remoteKey'
 import {
   MACHINE,
   machineIn,
@@ -34,25 +35,49 @@ afterEach(async () => {
   await world.gone()
 })
 
+const asIs = (p: string): string => p
+const withItsMachine = (p: string): string => formatRemoteKey(MACHINE, p)
+
 describe.each([
-  { where: 'this Mac', machine: undefined },
-  { where: 'another machine over SSH', machine: MACHINE }
-])('the files a connector reads and saves for a session on $where', ({ machine }) => {
+  { where: 'this Mac', machine: undefined, remote: undefined, folderAs: asIs, cwdAs: asIs },
+  {
+    where: 'another machine over SSH',
+    machine: MACHINE,
+    remote: { host: MACHINE },
+    folderAs: asIs,
+    cwdAs: asIs
+  },
+  {
+    where: 'another machine that only its folder names',
+    machine: MACHINE,
+    remote: undefined,
+    folderAs: withItsMachine,
+    cwdAs: asIs
+  },
+  {
+    where: 'another machine that only its folder names, as does the folder of the command',
+    machine: MACHINE,
+    remote: undefined,
+    folderAs: withItsMachine,
+    cwdAs: withItsMachine
+  }
+])('the files a connector reads and saves for a session on $where', (session) => {
+  const { machine, remote, folderAs, cwdAs } = session
   function filesFrom(cwd = folder, sessionFolder = folder): SessionFiles {
     const caller: AgentCaller = {
       tabId: 'tab-1',
-      cwd,
+      cwd: cwdAs(cwd),
       session: {
         tabId: 'tab-1',
         backendId: 'claude',
         host: machine ? 'ssh' : 'local',
         sessionId: 's1',
         title: 'Session',
-        cwd: sessionFolder,
-        treeRoot: sessionFolder,
+        cwd: folderAs(sessionFolder),
+        treeRoot: folderAs(sessionFolder),
         alive: true,
         updatedAt: 1,
-        ...(machine && { remote: { host: machine } })
+        ...(remote && { remote })
       }
     }
     const run = shellOnThisMacAsTheMachine(

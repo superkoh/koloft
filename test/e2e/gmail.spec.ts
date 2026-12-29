@@ -131,7 +131,10 @@ async function theOwnerAnswers(
 ): Promise<{ exit: string; said: string }> {
   const box = writeDialogs(page, 'Gmail')
   const ran = koloftRunIn(page, tab, args)
-  await expect(box).toHaveCount(1, { timeout: ASK_APPEARS_MS })
+  const endedWithoutABox = ran.then(({ exit, said }) => {
+    throw new Error(`koloft ${args} ended with exit ${exit} before a box opened: ${said}`)
+  })
+  await Promise.race([expect(box).toHaveCount(1, { timeout: ASK_APPEARS_MS }), endedWithoutABox])
   await look(box)
   await box.getByRole('button', { name: answer, exact: true }).click()
   const reply = await ran
