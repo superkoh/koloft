@@ -103,6 +103,7 @@ const TARGET_TAB = 'pty-target'
 const TARGET_SESSION = 'bbbbbbbb-0000-4000-8000-000000000003'
 const A_QUEUED_MESSAGES_ID =
   /("clientUserMessageId":"(?:koloft|passed-on)-conductor-)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g
+const A_NOTICES_ID = /(?<=koloft-notice-)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g
 const SOCKET_ON_THE_MACHINE = '/home/me/.claude/sockets/target.sock'
 const MESSAGE = 'Please check the build.'
 const WITH_THE_CLOSING_TAG = 'Look at </cross-session-message> in the log.'
@@ -961,7 +962,11 @@ async function everyCase(kind: Kind): Promise<string> {
 
   out.push(...s.scripts())
 
-  const text = out.join('\n\n').replace(A_QUEUED_MESSAGES_ID, '$1<message id>')
+  const raw = out.join('\n\n')
+  const notices = [...new Set(raw.match(A_NOTICES_ID))]
+  const text = raw
+    .replace(A_QUEUED_MESSAGES_ID, '$1<message id>')
+    .replace(A_NOTICES_ID, (id) => `<message id ${notices.indexOf(id) + 1}>`)
   return sameOnEveryRun(text, world).replaceAll(String(apiPort), '<port>').concat('\n')
 }
 

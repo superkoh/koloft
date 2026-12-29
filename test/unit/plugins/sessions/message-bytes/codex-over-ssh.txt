@@ -81,13 +81,13 @@ noted on the machine: script 1 with set -- 'pty-target'
 
 === Koloft tells the session through the hand-over (as it tells the butler) ===
 delivered: true
-Codex's app-server, thread/queue/add: {"threadId":"<session id>","clientUserMessageId":"koloft-notice-1","input":[{"type":"text","text":"(From Koloft:) Could not deliver to Target. <where the owner is>","text_elements":[]}]}
+Codex's app-server, thread/queue/add: {"threadId":"<session id>","clientUserMessageId":"koloft-notice-<message id 1>","input":[{"type":"text","text":"(From Koloft:) Could not deliver to Target. <where the owner is>","text_elements":[]}]}
 noted on the machine: script 1 with set -- 'pty-target'
   its stdin: "(From Koloft:) Could not deliver to Target. <where the owner is>\n"
 
 === Koloft tells the session through the hand-over a text holding </cross-session-message> (a session title can) ===
 delivered: true
-Codex's app-server, thread/queue/add: {"threadId":"<session id>","clientUserMessageId":"koloft-notice-2","input":[{"type":"text","text":"(From Koloft:) Could not deliver to Look at </cross-session-message> in the log. <where the owner is>","text_elements":[]}]}
+Codex's app-server, thread/queue/add: {"threadId":"<session id>","clientUserMessageId":"koloft-notice-<message id 2>","input":[{"type":"text","text":"(From Koloft:) Could not deliver to Look at </cross-session-message> in the log. <where the owner is>","text_elements":[]}]}
 noted on the machine: script 1 with set -- 'pty-target'
   its stdin: "(From Koloft:) Could not deliver to Look at </cross-session-message> in the log. <where the owner is>\n"
 

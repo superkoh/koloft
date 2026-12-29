@@ -22,6 +22,7 @@ import {
   type CodexTransportOptions
 } from '../../../../src/agents/codex/main/codexTransport'
 import { SessionAsks } from '../../../../src/plugins/sessions/main/sessionAsks'
+import { HandOver } from '../../../../src/plugins/sessions/main/handOver'
 import { THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS } from '../../../../src/plugins/sessions/main/dialog'
 import { SessionRuntime } from '../../../../src/core/agent/sessionRuntime'
 import { keyedOn } from '@shared/remoteKey'
@@ -53,7 +54,7 @@ class Codex {
   private turn: { id: string; asks: boolean } | undefined
   private theEscTakesEffect: Promise<void> = Promise.resolve()
   readonly began: string[] = []
-  listCanBeRead: () => Promise<void> = async () => {}
+  listCanBeRead: (threadId?: string) => Promise<void> = async () => {}
 
   private say(method: string, params: object, id?: string): void {
     const { onFrame } = transports.at(-1)!.options
@@ -94,6 +95,8 @@ class Codex {
     this.say('turn/completed', { turn: { id, status } })
   }
 
+  idsWaiting = (): unknown[] => this.queue.map((message) => message.clientUserMessageId)
+  theOwnersLineRuns = (): void => this.begins(OWNERS_LINE, 'typed')
   waits = (): string[] => this.queue.map(({ input }) => input[0].text)
   theOwnersLineAsksForAnApproval = (): void => this.begins(OWNERS_LINE, 'typed', true)
   itsTurnEnds = (): void => {
@@ -119,14 +122,15 @@ class Codex {
     this.turn = undefined
   }
 
-  whatWaitsIsOnlySaidLater(): { now(): Promise<void>; never(): Promise<void> } {
+  whatWaitsIsOnlySaidLater(inThread = A): { now(): Promise<void>; never(): Promise<void> } {
     let said!: () => void
     let failed!: (error: Error) => void
     const answered = new Promise<void>((resolve, reject) => {
       said = resolve
       failed = reject
     })
-    this.listCanBeRead = () => answered
+    const ofTheOthers = this.listCanBeRead
+    this.listCanBeRead = (threadId) => (threadId === inThread ? answered : ofTheOthers(threadId))
     return {
       now: () => {
         said()
@@ -146,9 +150,13 @@ class Codex {
     }
   }
 
-  shows(threadId: string, method = 'thread/resume'): void {
+  shows(
+    threadId: string,
+    method = 'thread/resume',
+    itsOwnTurn?: { id: string; asks: boolean }
+  ): void {
     const { onFrame } = transports.at(-1)!.options
-    const turn = threadId === A ? this.turn : undefined
+    const turn = threadId === A ? this.turn : itsOwnTurn
     const id = randomUUID()
     const thread = {
       id: threadId,
@@ -171,7 +179,10 @@ class Codex {
     this.shows(A)
   }
 
-  answer = async (method: string, params: Partial<Waiting>): Promise<unknown> => {
+  answer = async (
+    method: string,
+    params: Partial<Waiting> & { threadId?: string }
+  ): Promise<unknown> => {
     if (method === 'thread/queue/add') {
       const { clientUserMessageId, input = [] } = params
       const queuedSubmission = { id: randomUUID(), clientUserMessageId, input }
@@ -179,8 +190,8 @@ class Codex {
       return { queuedSubmission }
     }
     if (method === 'thread/queue/list') {
-      const data = [...this.queue]
-      await this.listCanBeRead()
+      const data = params.threadId === A ? [...this.queue] : []
+      await this.listCanBeRead(params.threadId)
       return { data, nextCursor: null }
     }
     if (method === 'thread/queue/start') {
@@ -197,6 +208,7 @@ let codex: Codex
 let tabId: string
 let agent: ReturnType<typeof codexBackend>
 let asks: SessionAsks
+let handOver: HandOver
 
 function koloftWorksWith(koloft: CodexSessions): void {
   theSessionsAreNow(koloft)
@@ -228,6 +240,17 @@ function koloftWorksWith(koloft: CodexSessions): void {
     }
   })
   asks.watchAsks()
+  handOver = new HandOver({
+    backendOf: () => 'codex',
+    boundKey: (tab) => koloft.sessionIdOf(tab),
+    alive: () => true,
+    typable: (tab) => asks.typable(tab),
+    ready: async (_tab, ready) => ready(),
+    type: async () => false,
+    send: (_backend, tab, message) => agent.send(tab, message),
+    modeOf: () => 'prompting',
+    opensAsOnlyKoloftSends: () => true
+  })
   runtime.on('status', ({ tabId: tab, prev }) => {
     if (prev === 'approval') asks.dialogGone(tab, false)
   })
@@ -241,6 +264,9 @@ const send = (text: string): Promise<unknown> =>
     senderPermission: 'prompting',
     until: Date.now() + 1000
   })
+
+const koloftTells = (text: string): Promise<boolean> =>
+  handOver.tell({ key: A, name: 'A session', liveTab: () => tabId, open: async () => tabId }, text)
 
 const answers = (reply: string): Promise<string | undefined> =>
   asks.answerSession(tabId, reply, {
@@ -534,6 +560,102 @@ describe('a Codex tab Koloft came back to, before Codex has said which messages 
       await whatWaitsIsSaid[answered]()
       expect(wentIn()).toBe(true)
       expect(deps.error).not.toHaveBeenCalled()
+    }
+  )
+})
+
+// CODEX§17
+describe('a Codex tab whose owner goes to another conversation before Codex has said which messages wait in the one before', () => {
+  async function theOneBeforeIsStillReadAsTheNextOneOpens(messages: string[]) {
+    await anApprovalIsOpenWhile(messages, NEW_THEN_RESUME)
+    const whatWaitsBefore = codex.whatWaitsIsOnlySaidLater(NEXT_CONVERSATION)
+    const whatWaitsHere = codex.whatWaitsIsOnlySaidLater(A)
+    codex.shows(NEXT_CONVERSATION, 'thread/resume', { id: 'its own turn', asks: false })
+    codex.shows(A)
+    await whatWaitsBefore.now()
+    return whatWaitsHere
+  }
+
+  it('a slash command goes in at once to the new one', async () => {
+    await anApprovalIsOpenWhile(['check the links'], A_RESTART_ON_THIS_MAC)
+    codex.whatWaitsIsOnlySaidLater()
+    await A_RESTART_ON_THIS_MAC.comesBack()
+    expect(aSlashCommandGoesIn()).toBe(false)
+    codex.shows(NEXT_CONVERSATION, 'thread/start')
+    expect(aSlashCommandGoesIn()).toBe(true)
+  })
+
+  it('a slash command still waits for the message that waits in the new one, though Codex answers for the one before first', async () => {
+    const whatWaitsHere = await theOneBeforeIsStillReadAsTheNextOneOpens(['check the links'])
+    codex.itsTurnEnds()
+    expect(aSlashCommandGoesIn()).toBe(false)
+    await whatWaitsHere.now()
+    expect(aSlashCommandGoesIn()).toBe(false)
+    codex.theFirstWaitingBegins()
+    codex.itsTurnEnds()
+    expect(aSlashCommandGoesIn()).toBe(true)
+  })
+
+  it('words the owner gives with a no in the new one still go in behind the message that waits there, though Codex answers for the one before first', async () => {
+    const whatWaitsHere = await theOneBeforeIsStillReadAsTheNextOneOpens(['check the links'])
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const told = answers('no, use pnpm')
+    await whatWaitsHere.now()
+    await vi.advanceTimersByTimeAsync(LONGER_THAN_KOLOFT_WAITS_FOR_A_TURN_TO_END_MS)
+    expect(await told).toBeUndefined()
+    codex.everyWaitingOneRuns()
+    expect(codex.began).toEqual([OWNERS_LINE, 'check the links', 'no, use pnpm'])
+  })
+})
+
+// CODEX§17
+describe('a notice of Koloft’s own that waits when Koloft restarts, and one it gives after', () => {
+  async function bothWait({ opens, comesBack }: WayBack): Promise<void> {
+    await opens()
+    codex.theOwnersLineRuns()
+    expect(await koloftTells('the older notice')).toBe(true)
+    await comesBack()
+    await everyAnswerIsIn()
+    expect(await koloftTells('the newer notice')).toBe(true)
+    expect(codex.waits()).toEqual(['the older notice', 'the newer notice'])
+  }
+
+  it('have different ids', async () => {
+    await bothWait(A_RESTART_ON_THIS_MAC)
+    const [older, newer] = codex.idsWaiting()
+    expect(older).toMatch(/^koloft-notice-/)
+    expect(newer).toMatch(/^koloft-notice-/)
+    expect(newer).not.toBe(older)
+  })
+
+  it.each(RESTARTS)('$way: a slash command waits for both, and each runs once', async (wayBack) => {
+    await bothWait(wayBack)
+    codex.itsTurnEnds()
+    codex.theFirstWaitingBegins()
+    codex.itsTurnEnds()
+    expect(aSlashCommandGoesIn()).toBe(false)
+    codex.theFirstWaitingBegins()
+    codex.itsTurnEnds()
+    expect(aSlashCommandGoesIn()).toBe(true)
+    expect(codex.began).toEqual([OWNERS_LINE, 'the older notice', 'the newer notice'])
+  })
+
+  // CODEX§34
+  it.each(RESTARTS)(
+    '$way: when the Codex app-server is replaced while the older one runs, that one is sent again once and the newer one still runs once',
+    async (wayBack) => {
+      await bothWait(wayBack)
+      codex.itsTurnEnds()
+      codex.theFirstWaitingBegins()
+      codex.diesAndIsReplaced()
+      await everyAnswerIsIn()
+      codex.everyWaitingOneRuns()
+      expect(codex.began).toEqual([
+        OWNERS_LINE,
+        'the older notice',
+        'the newer notice',
+        'the older notice'
+      ])
     }
   )
 })
