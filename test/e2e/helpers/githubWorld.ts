@@ -390,6 +390,8 @@ export class GithubServer {
         return !thing.by.isBot && sameName(thing.by.login, who)
       case 'assignee':
         return thing.assignees.some((login) => sameName(login, who))
+      case 'repo':
+        return sameName(thing.repo, value)
       case 'user':
         return sameName(thing.repo.split('/')[0], who)
       case 'user-review-requested':
@@ -413,7 +415,13 @@ export class GithubServer {
     if (typeof first !== 'number' || first > MOST_IN_ONE_PAGE)
       throw new Error('GitHub gives at most 100 in one page.')
     const words = String(query).split(' ').filter(Boolean)
-    const found = this.things.filter((t) => words.every((w) => this.isFoundBy(t, w, viewer)))
+    const widenEachOther = words.filter((w) => /^(repo|user):/.test(w))
+    const narrow = words.filter((w) => !widenEachOther.includes(w))
+    const found = this.things.filter(
+      (t) =>
+        narrow.every((w) => this.isFoundBy(t, w, viewer)) &&
+        (!widenEachOther.length || widenEachOther.some((w) => this.isFoundBy(t, w, viewer)))
+    )
     if (words.includes('sort:updated-desc')) found.sort((a, b) => b.updatedAt - a.updatedAt)
     const from = after ? Number(String(after).replace('after-', '')) : 0
     const page = found.slice(from, from + first)

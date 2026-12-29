@@ -8,7 +8,7 @@ export const WRITE_DECLINED_REFUSAL =
   'The owner declined (or did not answer in time). Nothing was done. Do not retry on your own, and do not bypass this using another shell command.'
 
 export const WRITE_CONFIRMATION_UNAVAILABLE_REFUSAL =
-  'koloft: external write confirmation is not enabled yet. Nothing was sent.'
+  'koloft: external write confirmation is not enabled yet. Nothing was done.'
 
 export function connectorTurnedOffMessage(connectorName: string): string {
   return `koloft: ${connectorName} is turned off in Settings ▸ Connectors.`
