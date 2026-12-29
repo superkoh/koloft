@@ -99,6 +99,7 @@ function runRelay(
       env: { PATH: process.env.PATH, HOME: home, TMUX: '/tmp/fake-tmux,1,0' },
       stdio: ['pipe', 'pipe', 'inherit']
     })
+    child.stdin.on('error', () => {})
     let out = ''
     child.stdout.on('data', (c) => {
       out += c.toString('latin1')

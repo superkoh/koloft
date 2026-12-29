@@ -48,7 +48,7 @@ export interface TabThere {
 
 const runThere = (m: Machine, command: string, input = ''): Promise<BytesResult> =>
   new Promise((resolve) => {
-    execFile(
+    const { stdin } = execFile(
       '/bin/sh',
       ['-c', command],
       { env: { PATH: '/usr/bin:/bin', HOME: m.home }, encoding: 'buffer' },
@@ -58,7 +58,9 @@ const runThere = (m: Machine, command: string, input = ''): Promise<BytesResult>
           stdout,
           stderr: stderr.toString()
         })
-    ).stdin!.end(input)
+    )
+    stdin!.on('error', () => {})
+    stdin!.end(input)
   })
 
 export function codexThereIs(m: Machine, script: string): void {
