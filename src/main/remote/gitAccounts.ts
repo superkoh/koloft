@@ -363,7 +363,7 @@ export function absoluteLoginPath(stdout: string): string {
 }
 
 // PLATFORM§49
-export const MACHINE_GH = `cd "$1" 2>/dev/null || exit 1
+export const MACHINE_GH = `cd "$1" 2>/dev/null || { echo "$1 is no longer there: run koloft gh inside the folder the repository is in now, without --repo" >&2; exit 1; }
 cwd="$2"
 [ -n "$3" ] && PATH="$PATH:$3"
 shift 3

@@ -178,13 +178,20 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     return url ? ownerSlashNameOnAnyHost(url) : undefined
   }
 
-  const folderInside = (workspace: string, { slug, hosts }: Named): string | undefined => {
-    if (!slug) return undefined
+  const foldersInside = (
+    workspace: string,
+    { slug, hosts }: Named,
+    holdsTheAgent: (folder: string) => boolean = () => false
+  ): string[] => {
+    if (!slug) return []
     const [server = GITHUB_HOST] = hosts.map(serverNamed)
-    const folder =
-      inbox.folderOf(workspace, (name) => name === `${server}/${slug}`) ??
-      (hosts.length ? undefined : inbox.folderOf(workspace, (name) => name.endsWith(`/${slug}`)))
-    return folder === workspace ? undefined : folder
+    const itsOwnFirst = (isIt: (name: string) => boolean): string[] => {
+      const folders = inbox.foldersOf(workspace, isIt)
+      return [...folders.filter(holdsTheAgent), ...folders]
+    }
+    const onThatServer = itsOwnFirst((name) => name === `${server}/${slug}`)
+    const onAnyServer = hosts.length ? [] : itsOwnFirst((name) => name.endsWith(`/${slug}`))
+    return [...new Set([...onThatServer, ...onAnyServer])].filter((folder) => folder !== workspace)
   }
 
   const accountOfRepo = async (
@@ -194,8 +201,10 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
   ): Promise<GhAccount | undefined> => {
     const found = await Promise.all(
       d.pinnedPaths().map(async (ws) => {
-        const inside = folderInside(ws, { slug: repo, hosts })
-        const account = accounts.find((a) => a.id === d.accounts.picked(inside ?? ws))
+        const pickedIn = (folder: string): GhAccount | undefined =>
+          accounts.find((a) => a.id === d.accounts.picked(folder))
+        const inside = foldersInside(ws, { slug: repo, hosts }).map(pickedIn).find(Boolean)
+        const account = inside ?? pickedIn(ws)
         if (!account || inside) return account
         return (await repoOfWorkspace(ws))?.toLowerCase() === repo ? account : undefined
       })
@@ -232,21 +241,25 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
   const folderWithAnAccount = async (
     folders: string[],
     workspace: string | undefined,
-    args: string[]
+    args: string[],
+    cwd: string
   ): Promise<string | undefined> => {
-    const firstWithOne = async (some: string[]): Promise<string | undefined> => {
-      for (const folder of some) if (await d.accounts.of(folder)) return folder
+    const named = whatIsNamed(args)
+    const holdsTheAgent = (folder: string): boolean => isUnderAnyRoot(cwd, [barePath(folder)])
+    const insideWithOne = async (): Promise<string | undefined> => {
+      const inside = workspace ? foldersInside(workspace, named, holdsTheAgent) : []
+      for (const folder of inside) {
+        const account = await d.accounts.of(folder)
+        if (account && isGhPlatform(account.platform)) return folder
+      }
       return undefined
     }
-    const named = whatIsNamed(args)
-    const inside = (): string[] => {
-      const folder = workspace && folderInside(workspace, named)
-      return folder ? [folder] : []
-    }
-    const found = await firstWithOne([...inside(), ...folders])
-    if (found || !workspace || !named.slug) return found
+    const found = await insideWithOne()
+    if (found) return found
+    for (const folder of folders) if (await d.accounts.of(folder)) return folder
+    if (!workspace || !named.slug) return undefined
     await inbox.askAgain(workspace)
-    return firstWithOne(inside())
+    return insideWithOne()
   }
 
   // ADR-0036
@@ -281,7 +294,9 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
       ? [onMachine]
       : [...(inside ? [cwd] : []), ...(workspace ? [workspace] : [])]
     const isButler = d.butlerSide(tabId)
-    const signedInFor = isButler ? undefined : await folderWithAnAccount(folders, workspace, args)
+    const signedInFor = isButler
+      ? undefined
+      : await folderWithAnAccount(folders, workspace, args, cwd)
     const found = isButler
       ? await butlersAccount(args, accountRef)
       : await pickedAccount(signedInFor)

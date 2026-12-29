@@ -46,7 +46,7 @@ export interface GithubInbox {
   source: LineSource<GithubFeedContext>
   repositories(): Promise<InboxRepository[]>
   workspacesRescanned(): Promise<void>
-  folderOf: WorkspaceRepositories['folderOf']
+  foldersOf: WorkspaceRepositories['foldersOf']
   askAgain: WorkspaceRepositories['askAgain']
 }
 
@@ -115,7 +115,7 @@ export function githubInbox(d: SourceDeps): GithubInbox {
     },
     couldNotLook: (id) => d.checkAccount(id),
     folderFor: (workspace, thingId) =>
-      repositories.folderOf(workspace, (name) => name === repositoryOf(thingId)) ?? workspace,
+      repositories.foldersOf(workspace, (name) => name === repositoryOf(thingId))[0] ?? workspace,
     usedIn: (folder) => {
       const picked = d.accounts.picked(folder)
       if (!picked) return []
@@ -150,7 +150,7 @@ export function githubInbox(d: SourceDeps): GithubInbox {
       return repositories.shown()
     },
     workspacesRescanned,
-    folderOf: repositories.folderOf,
+    foldersOf: repositories.foldersOf,
     askAgain: repositories.askAgain
   }
 }

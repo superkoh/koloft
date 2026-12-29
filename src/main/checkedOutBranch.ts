@@ -5,6 +5,7 @@ import { barePath } from '@shared/remoteKey'
 import { sshSetting } from './gitClues'
 import { sshTarget, trimRepoPath } from './gitSshRemotes'
 import type { ScriptRunner } from './sessionWorktrees'
+import { parseWorktreeEntries, type WorktreeEntry } from './workspaceOps'
 
 const ASKING_GIT_TAKES_AT_MOST_MS = 5_000
 const ASKING_GIT_IN_HUNDREDS_OF_FOLDERS_TAKES_AT_MOST_MS = 20_000
@@ -135,6 +136,18 @@ export async function repositoriesInFolder(
     })
     .sort((a, b) => a.place - b.place)
     .map(({ folder, repo }) => ({ folder, repo }))
+}
+
+export async function worktreesOf(
+  dir: string,
+  machine: ScriptRunner
+): Promise<WorktreeEntry[] | undefined> {
+  const said = await machine.runScript(
+    'cd "$1" && git worktree list --porcelain',
+    [barePath(dir)],
+    ASKING_GIT_TAKES_AT_MOST_MS
+  )
+  return said === null ? undefined : parseWorktreeEntries(said)
 }
 
 export async function checkedOutBranchOf(

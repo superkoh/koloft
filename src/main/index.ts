@@ -48,7 +48,7 @@ import { SessionAccounts } from './sessionAccounts'
 import { SessionOwnPicks } from './sessionOwnPicks'
 import { folderOnOneOf, OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
 import { BackgroundFile } from './backgroundFile'
-import { checkedOutBranchOf, repositoriesInFolder } from './checkedOutBranch'
+import { checkedOutBranchOf, repositoriesInFolder, worktreesOf } from './checkedOutBranch'
 import { carriesTheWorkOn, replacesTheConversation } from './hookRouting'
 import { SessionsHeldByTabs } from './sessionsHeldByTabs'
 import { SavedUsage } from './savedUsage'
@@ -3914,10 +3914,13 @@ app.whenReady().then(() => {
         path: workspace.path,
         name: workspacePlace(workspace)
       })),
-    folderOnBranch: async (workspace, branches) => {
-      const worktrees = await sessionDeps.worktrees(workspace)
-      return folderOnOneOf(branches, workspace, worktrees, (folder) =>
-        askWhereItIs(folder, checkedOutBranchOf)
+    folderOnBranch: async (folder, branches) => {
+      const isAWorkspace = !!workspaceMgr?.pinnedPathList().includes(folder)
+      const worktrees = isAWorkspace
+        ? await sessionDeps.worktrees(folder)
+        : ((await askWhereItIs(folder, worktreesOf)) ?? [])
+      return folderOnOneOf(branches, folder, worktrees, (its) =>
+        askWhereItIs(its, checkedOutBranchOf)
       )
     },
     tickMs: cronTestMs('KOLOFT_INBOX_LINE_TICK_MS', LINE_TICK_MS),

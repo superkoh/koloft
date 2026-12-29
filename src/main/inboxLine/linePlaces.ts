@@ -13,7 +13,7 @@ export interface SidebarWorkspace {
 export interface LinePlacesDeps {
   source: LineSource
   sidebar(): SidebarWorkspace[]
-  folderOnBranch(workspace: string, branches: CheckedOut[]): Promise<string | undefined>
+  folderOnBranch(folder: string, branches: CheckedOut[]): Promise<string | undefined>
   thingOf(thingId: string): ThingInLine | undefined
 }
 
@@ -168,7 +168,9 @@ export function linePlaces({
     const folder = accounts.folderFor(workspace, card.key)
     const itsWork = await whereItsWorkIs(card, workspace, folder)
     const isInside = folder !== workspace
-    const inside = isInside ? barePath(itsWork).replace(`${barePath(workspace)}/`, '') : ''
+    const root = `${barePath(workspace)}/`
+    const its = barePath(itsWork)
+    const inside = !isInside ? '' : its.startsWith(root) ? its.slice(root.length) : its
     const task = taskFor(card, action, seen, { folder, inside })
     return {
       ok: true,

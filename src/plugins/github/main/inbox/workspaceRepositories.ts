@@ -43,7 +43,7 @@ export interface WorkspaceRepositories {
   areNowCalled(names: ReadonlyMap<string, string>): void
   list(): WorkspaceRepository[]
   shown(): InboxRepository[]
-  folderOf(workspace: string, isIt: (lowerCaseName: string) => boolean): string | undefined
+  foldersOf(workspace: string, isIt: (lowerCaseName: string) => boolean): string[]
 }
 
 const placeOf = (workspace: string, folder: string): string =>
@@ -145,16 +145,21 @@ export function workspaceRepositories(d: WorkspaceRepositoriesDeps): WorkspaceRe
 
   const ask = async (workspaces: string[]): Promise<void> => {
     await Promise.all(workspaces.map(askOneAtATime))
-    isFirstAskEver = false
     const pinned = new Set(d.pinnedPaths())
     for (const workspace of joined.keys()) if (!pinned.has(workspace)) joined.delete(workspace)
     for (const workspace of hasAnswered) if (!pinned.has(workspace)) hasAnswered.delete(workspace)
     keep()
   }
 
+  const askEveryOneOf = async (workspaces: string[]): Promise<void> => {
+    await ask(workspaces)
+    isFirstAskEver = false
+  }
+
   return {
-    askAll: () => ask(d.pinnedPaths()),
-    askNewOnes: () => ask(d.pinnedPaths().filter((workspace) => !hasAnswered.has(workspace))),
+    askAll: () => askEveryOneOf(d.pinnedPaths()),
+    askNewOnes: () =>
+      askEveryOneOf(d.pinnedPaths().filter((workspace) => !hasAnswered.has(workspace))),
     askAgain: (workspace) => ask([workspace]),
     inWorkspaces: () =>
       JSON.stringify(
@@ -167,11 +172,9 @@ export function workspaceRepositories(d: WorkspaceRepositoriesDeps): WorkspaceRe
     },
     list,
     shown,
-    folderOf: (workspace, isIt) => {
-      const its = joined
-        .get(workspace)
-        ?.find(({ repo }) => isIt(lower(repo)) || isIt(lower(nameNow(repo))))
-      return its && placeOf(workspace, its.folder)
-    }
+    foldersOf: (workspace, isIt) =>
+      (joined.get(workspace) ?? [])
+        .filter(({ repo }) => isIt(lower(repo)) || isIt(lower(nameNow(repo))))
+        .map(({ folder }) => placeOf(workspace, folder))
   }
 }
