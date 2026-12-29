@@ -66,6 +66,10 @@ interface PageField {
   readOnly?: boolean
   disabled?: boolean
   shadowRoot?: { activeElement: PageField | null } | null
+  contentDocument?: {
+    addEventListener(type: string, fn: (e: PageEvent) => void, capture: boolean): void
+  } | null
+  getAttribute?(name: string): string | null
   blur(): void
   focus(options: { preventScroll: boolean }): void
 }
@@ -81,6 +85,23 @@ const page = globalThis as unknown as {
   addEventListener(type: string, fn: (e: PageEvent) => void, capture: boolean): void
   setTimeout(fn: () => void, ms: number): unknown
 }
+
+// PLATFORM§8
+let toldOfAnEdit = false
+const tellOfTheFirstEdit = (e: PageEvent): void => {
+  if (!e.isTrusted || toldOfAnEdit) return
+  toldOfAnEdit = true
+  ipcRenderer.send('browser:page-edited')
+}
+const NO_PAGE_TO_LOAD = /^(about:blank|javascript:.*)?$/is
+const listenInTheBlankFrameTheCaretWentInto = (): void => {
+  const frame = caretHolder()
+  if (!frame?.contentDocument || frame.getAttribute?.('srcdoc')) return
+  if (NO_PAGE_TO_LOAD.test(frame.getAttribute?.('src') ?? ''))
+    frame.contentDocument.addEventListener('input', tellOfTheFirstEdit, true)
+}
+page.addEventListener('input', tellOfTheFirstEdit, true)
+page.addEventListener('blur', listenInTheBlankFrameTheCaretWentInto, true)
 
 const INPUT_TYPES_NO_WORD_IS_TYPED_IN = [
   'number',

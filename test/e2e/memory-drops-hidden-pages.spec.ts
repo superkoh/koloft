@@ -10,6 +10,7 @@ import {
   BROWSER,
   cdpEndpointOf,
   connectCdp,
+  crashGuest,
   guestByTitle,
   guestByUrl,
   guestContents,
@@ -111,6 +112,38 @@ async function openAndPlay(app: ElectronApplication, page: Page, name: string): 
   await openAndShow(page, name, PLAYS_A_TONE_ONCE_CLICKED)
   await (await guestByUrl(app, `/${name}`)).click('button')
   await expect.poll(() => audible(app, name), { timeout: 30_000 }).toBe(true)
+}
+
+const FILLS_ITS_BLANK_IFRAME_AS_OLD_TEXT_EDITORS_DO = `<iframe></iframe><script>
+  var editor = document.querySelector('iframe').contentDocument
+  editor.open()
+  editor.write('<body contenteditable style="height: 80px"></body>')
+  editor.close()
+</script>`
+
+const PUTS_A_VALUE_INTO_ITS_OWN_FIELD = `<input><script>
+  var field = document.querySelector('input')
+  field.value = 'by the script'
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+</script>`
+
+async function clickAndType(guest: Page, field: Locator, text: string): Promise<void> {
+  await field.click()
+  await guest.keyboard.type(text)
+}
+
+async function openAndTypeInItsField(
+  app: ElectronApplication,
+  page: Page,
+  name: string,
+  body = '<input>'
+): Promise<{ guest: Page; field: Locator }> {
+  await openAndShow(page, name, body)
+  const guest = await guestByUrl(app, `/${name}`)
+  const field = (body.includes('<iframe') ? guest.frameLocator('iframe') : guest).locator('input')
+  await clickAndType(guest, field, name)
+  await expect(field).toHaveValue(name)
+  return { guest, field }
 }
 
 test.describe('when memory turns critical, Koloft lets go of the Workbench web pages nobody can see', () => {
@@ -343,6 +376,130 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
       await agent?.close().catch(() => {})
       await quitAndClose(app)
     }
+  })
+
+  test('a hidden page in which the owner typed or ticked something stays with it — behind another tab, of another session, in front of the closed window, in an iframe of the same site, of another site or one the page wrote itself — while an untouched page and one whose own script filled its field go in the same moment', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const inFrame = new URL(pageNamed('in-frame', '<input>')).pathname
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a')
+    const otherSession = await openAndTypeInItsField(app, page, 'typed-other-session')
+
+    await startSessionIn(page, 'ws-b')
+    await openAndShow(page, 'untouched', '<input>')
+    await openAndShow(page, 'filled-by-script', PUTS_A_VALUE_INTO_ITS_OWN_FIELD)
+    await expect((await guestByUrl(app, '/filled-by-script')).locator('input')).toHaveValue(
+      'by the script'
+    )
+    await openAndShow(page, 'ticked', '<input type="checkbox">')
+    const box = (await guestByUrl(app, '/ticked')).locator('input')
+    await box.click()
+    await expect(box).toBeChecked()
+    const sameSite = await openAndTypeInItsField(
+      app,
+      page,
+      'typed-same-site-frame',
+      `<iframe src="${inFrame}"></iframe>`
+    )
+    const otherSite = await openAndTypeInItsField(
+      app,
+      page,
+      'typed-other-site-frame',
+      `<iframe src="${server.localhostUrl(inFrame)}"></iframe>`
+    )
+    await openAndShow(page, 'typed-written-frame', FILLS_ITS_BLANK_IFRAME_AS_OLD_TEXT_EDITORS_DO)
+    const editorPage = await guestByUrl(app, '/typed-written-frame')
+    const editor = editorPage.frameLocator('iframe').locator('body')
+    await clickAndType(editorPage, editor, 'typed-written-frame')
+    await expect(editor).toHaveText('typed-written-frame')
+    const inFront = await openAndTypeInItsField(app, page, 'typed-in-front')
+    const touched = [
+      'ticked',
+      'typed-in-front',
+      'typed-other-session',
+      'typed-other-site-frame',
+      'typed-same-site-frame',
+      'typed-written-frame'
+    ]
+    await expect
+      .poll(() => pagesAlive(app))
+      .toEqual([...touched, 'filled-by-script', 'untouched'].sort())
+
+    await closeTheWindow(app)
+    memoryPressure(env, 4)
+    await expect
+      .poll(() => pagesAlive(app), { timeout: TWO_READINGS_FIVE_SECONDS_APART_PLUS_ROOM_MS })
+      .toEqual(touched)
+    await expect(box).toBeChecked()
+    await expect(editor).toHaveText('typed-written-frame')
+    await expect(otherSession.field).toHaveValue('typed-other-session')
+    await expect(sameSite.field).toHaveValue('typed-same-site-frame')
+    await expect(otherSite.field).toHaveValue('typed-other-site-frame')
+    await expect(inFront.field).toHaveValue('typed-in-front')
+  })
+
+  test('a hidden page the owner typed in goes like any other once its form was sent, a link was followed, or the iframe with the text went to another page or was removed, also when another page crashed after typing, while a page that only changed its own address keeps the text', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const formSentTo = (url: string): string => `<form action="${url}"><input name="q"></form>`
+    const inFrame = new URL(
+      pageNamed('form-in-frame', formSentTo(server.localhostUrl('/sent-in-frame')))
+    ).pathname
+    pageNamed('sent-in-frame')
+    const frame = `<iframe src="${inFrame}"></iframe>`
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a')
+
+    const form = await openAndTypeInItsField(app, page, 'form', formSentTo(pageNamed('sent')))
+    await form.guest.keyboard.press('Enter')
+    await expect(form.guest.locator('p')).toHaveText('sent')
+
+    const link = `<input><a href="${pageNamed('followed')}">on</a>`
+    const linked = await openAndTypeInItsField(app, page, 'has-a-link', link)
+    await linked.guest.click('a')
+    await expect(linked.guest.locator('p')).toHaveText('followed')
+
+    const moved = await openAndTypeInItsField(app, page, 'frame-moved-on', frame)
+    await moved.guest.keyboard.press('Enter')
+    await expect(moved.guest.frameLocator('iframe').locator('p')).toHaveText('sent-in-frame')
+
+    const removed = await openAndTypeInItsField(app, page, 'frame-removed', frame)
+    await removed.guest.evaluate(() => document.querySelector('iframe')!.remove())
+
+    const samePage = await openAndTypeInItsField(app, page, 'new-address-only')
+    await samePage.guest.evaluate(() => history.pushState({}, '', '?step=2'))
+    await expect.poll(() => samePage.guest.url()).toContain('?step=2')
+
+    await openAndTypeInItsField(app, page, 'crashed')
+    await crashGuest(app, '/crashed')
+    await expect(page.locator(BROWSER.crashPlaceholder)).toBeVisible({ timeout: 30_000 })
+
+    await openAndShow(page, 'on-screen')
+    const aliveBesideTheCrashed = async (): Promise<string[]> =>
+      (await pagesAlive(app)).filter((name) => name !== 'crashed')
+    await expect
+      .poll(aliveBesideTheCrashed)
+      .toEqual([
+        'followed',
+        'frame-moved-on',
+        'frame-removed',
+        'new-address-only',
+        'on-screen',
+        'sent'
+      ])
+
+    memoryPressure(env, 4)
+    await expect
+      .poll(aliveBesideTheCrashed, { timeout: TWO_READINGS_FIVE_SECONDS_APART_PLUS_ROOM_MS })
+      .toEqual(['new-address-only', 'on-screen'])
+    await expect(samePage.field).toHaveValue('new-address-only')
   })
 })
 

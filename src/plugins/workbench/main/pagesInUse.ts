@@ -17,6 +17,7 @@ export interface PagesInUseDeps {
   drivenFromAnotherMachine(guestId: number): boolean
   windowOnScreen(): boolean
   soundedLately(page: WebContents): boolean
+  holdsAnEdit(page: WebContents): boolean
 }
 
 export function pagesInUse(d: PagesInUseDeps): BrowserPagesInUse {
@@ -45,6 +46,7 @@ export function pagesInUse(d: PagesInUseDeps): BrowserPagesInUse {
       page.debugger.isAttached() ||
       page.isDevToolsOpened() ||
       d.soundedLately(page) ||
+      d.holdsAnEdit(page) ||
       d.drivenFromAnotherMachine(page.id)
     )
       guestIds.add(page.id)
