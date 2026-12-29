@@ -96,6 +96,14 @@ method. A recheck adds its date, version and command to the bullet.
   takes bash's "started by sshd" branch, sources `~/.bashrc` and skips `BASH_ENV`.
   Node's `spawnSync` pipes on macOS count as a socket; with `stdio: ['ignore', …]` the
   same `bash -c` read `BASH_ENV`. (2026-11-15, macOS 27.0, a scratch node script.)
+- **macOS's own bash can miss a `BASH_ENV` file whose path ends in a backslash.** It seems
+  to read on past the end of such a path (inferred from what it prints): with a path of 111
+  characters, `bash -lc` skipped the file in 6 of 300 runs, wrote `bad substitution: no
+  closing` and random bytes, and still ended with 0 within 15 ms. The other 32 lengths from
+  88 to 120, and the same file without the backslash, had no miss in 300 and 1,000 runs. How
+  busy the Mac is plays no part. Koloft's own file escapes that backslash, and read the
+  user's file in 400 of 400 runs. (2026-12-28, macOS 27.2, bash 3.2.57, scratch node
+  scripts and `codexOpenShim.test.ts`.)
 - **`zsh -lc` skips `~/.zshrc`** (a login shell that is not interactive), so a
   `command -v` run through it can miss a tool that every interactive session finds.
   Only `zsh -l -i` loads the user's full profile. (2026-09-24, macOS 27.0, zsh with a
