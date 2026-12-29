@@ -66,6 +66,7 @@ export const runOnMachine: MachineRun = (_machine, script, args = [], opts = {})
     child.stdout.on('data', (d) => (said.stdout += d))
     child.stderr.on('data', (d) => (said.stderr += d))
     child.on('close', (code) => done({ code, ...said }))
+    child.stdin.on('error', () => {})
     child.stdin.end(opts.input ?? '')
   })
 

@@ -36,6 +36,7 @@ import {
 import { errorText } from '@core/errorText'
 import {
   CodexObservation,
+  SENT_AGAIN,
   codexTurns,
   userThread,
   type CodexEvent,
@@ -913,7 +914,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       void this.learnCommandsStillRunning(bound, event.thread.id)
       const itsServerRanBefore = !bound.info || bound.info.nativeSessionId === event.thread.id
       if (itsServerRanBefore) void this.learnTurnsStillRunningUnseen(bound)
-      if (event.change === 'switch') void this.takeUpItsHelpers(bound)
+      if (event.change === 'switch') {
+        void this.takeUpItsHelpers(bound)
+        if (event.thread.status?.type === 'active' || bound.startsWhatWaited)
+          void this.learnWhatStillWaits(bound, event.thread.id)
+      }
       // CODEX§34
       if (bound.info?.nativeSessionId === event.thread.id) {
         this.rejoined(bound)
@@ -3179,7 +3184,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           `Codex stopped twice in the middle of a message Koloft gave it, so Koloft did not send it a third time: "${cut.text.slice(0, MESSAGE_SHOWN_IN_A_NOTICE_CHARS)}"`
         )
       else
-        this.queueInto(run.tabId, cut.text, `${cut.clientId}-again`, true).catch((error) =>
+        this.queueInto(run.tabId, cut.text, `${cut.clientId}${SENT_AGAIN}`, true).catch((error) =>
           this.deps.error(String(error))
         )
     }
@@ -3229,6 +3234,24 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     } catch (error) {
       run.observer.queueRefused(clientId)
       throw error
+    }
+  }
+
+  // CODEX§17
+  private async learnWhatStillWaits(run: CodexRun, threadId: string): Promise<void> {
+    run.observer.queueBeingRead = threadId
+    try {
+      for await (const queued of everyPage(run.transport, 'thread/queue/list', { threadId })) {
+        const { clientUserMessageId, input } = record(queued)
+        const id = String(clientUserMessageId)
+        const text = Array.isArray(input) ? input.map((part) => record(part).text).join('') : ''
+        if (wentThroughKoloft(id)) run.observer.stillQueued(threadId, id, text)
+      }
+    } catch {
+      return
+    } finally {
+      if (run.observer.queueBeingRead === threadId) run.observer.queueBeingRead = undefined
+      this.deps.pty.wakeReady(run.tabId)
     }
   }
 
