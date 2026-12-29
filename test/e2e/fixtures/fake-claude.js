@@ -1693,6 +1693,7 @@ function startATask(text) {
       template: 'claude',
       interactiveLineage: true,
       originCwd: cwd,
+      createdAt: new Date().toISOString(),
       intent: text,
       ...itsFlags(settings)
     })

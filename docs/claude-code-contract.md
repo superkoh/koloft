@@ -2738,6 +2738,8 @@ the removal if Koloft quits first.
     before the registry entry loses `spare: true` and goes from `idle` to `busy` (5 of 5 tasks,
     read every 4 ms). The entry's `name` is the `jobId` until the first answer, also while the task
     asks for a yes; `intent` in `state.json` holds the words typed from the start.
+    `createdAt` there is the moment Enter was pressed, not when the spare began: 2 to 8 ms after
+    it, 3 of 3 tasks each on 2.1.358 and 2.1.293.
   - The file is there when the task's first hook (UserPromptSubmit) runs. The task's states read
     as those of a copy: `status` `busy`, then `idle`; `waiting` with `needs` `approve Bash:
     <command>` or `answer: <question>`. Its `name` is 8 characters of its id until its first

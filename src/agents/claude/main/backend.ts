@@ -232,7 +232,7 @@ export interface ClaudeBackendDeps {
   store(): ClaudeSessionStore | null
   remoteTargets(): { host: string; paths: string[] }[]
   sessionRebound(prevId: string, nextId: string, source: string): void
-  sessionOfTheTabThatWas(tabId: string): string | undefined
+  sessionTheTabHeld(tabId: string, when: number): string | undefined
   machines: Pick<
     KoloftMachines,
     | 'connected'
@@ -511,7 +511,7 @@ export class ClaudeBackend implements SessionBackend {
   private readonly jobJoinedBy = new Map<string, string>()
   readonly copies = new BackgroundCopies({
     parentsFile: () => path.join(this.d.userData(), 'background-copies.json'),
-    sessionInTab: (tabId) => this.d.sessionOfTheTabThatWas(tabId),
+    sessionInTab: (tabId, when) => this.d.sessionTheTabHeld(tabId, when),
     mayShow: (sessionId, parentId) =>
       [sessionId, parentId].some(
         (id) => this.boundThisRun.has(id) || !!this.d.store()?.isMember(id)

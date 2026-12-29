@@ -48,7 +48,8 @@ import { SessionAccounts } from './sessionAccounts'
 import { SessionOwnPicks } from './sessionOwnPicks'
 import { folderOnOneOf, OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
 import { checkedOutBranchOf, repoOfFolder } from './checkedOutBranch'
-import { carriesTheWorkOn } from './hookRouting'
+import { carriesTheWorkOn, replacesTheConversation } from './hookRouting'
+import { SessionsHeldByTabs } from './sessionsHeldByTabs'
 import { SavedUsage } from './savedUsage'
 import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from './savedHomeUsage'
 import {
@@ -575,7 +576,6 @@ const workbenchReaderDocs: PluginStartDeps['workbench']['readerDocs'] = {
   localFile,
   changed: () => sendSessions(onSessionsChanged())
 }
-const lastSessionInTab = new Map<string, string>()
 const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   turnEnded: (tabId, turn, endedAfterTheNextBegan) => {
     const owedAsItsTextCame = attention.owesItsReply(tabId)
@@ -617,7 +617,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     else if (!idleCompaction && !startedOver) nudge.sessionBound(tabId, key)
     void askAgainIfKoloftClosedItsQuestion(tabId)
     announceNow(SESSION_BOUND, { tabId, key, idleCompaction, startedOver, branched })
-    lastSessionInTab.set(tabId, key)
+    sessionsHeldByTabs.bound(tabId, key)
     startedSessions.bound(tabId, key, branched)
     ptyMgr.agentBound(tabId)
     ptyMgr.wakeReady(tabId)
@@ -958,6 +958,8 @@ const tabIdsOf = (tabId: string): string[] =>
     earlierTabIds.get(tabId) ?? sleepers.get(tabId)?.tabIds ?? [],
     startedUnderOf(tabId)
   )
+
+const sessionsHeldByTabs = new SessionsHeldByTabs(tabIdsOf)
 
 function carryTabIds(newId: string, ids: string[], started: string | undefined): void {
   earlierTabIds.set(newId, carriedTabIds(newId, earlierTabIds.get(newId) ?? [], ids, started))
@@ -3594,12 +3596,13 @@ app.whenReady().then(() => {
     pastedPicturesDir,
     leftBehind,
     sessionOfTab,
-    sessionOfTheTabThatWas: (tabId) =>
-      [...lastSessionInTab].findLast(([tab]) => tabIdsOf(tab).includes(tabId))?.[1] ??
+    sessionTheTabHeld: (tabId, when) =>
+      sessionsHeldByTabs.heldAt(tabId, when) ??
       savedOpenTabs.tabs.find((tab) => tab.tabIds?.includes(tabId))?.sessionId,
     sessionRebound: (prevId, nextId, source) => {
       workspaceMgr?.onSessionRebind(prevId, nextId, source)
       if (carriesTheWorkOn(source)) sessionsOnThings?.carriedOn(prevId, nextId)
+      if (replacesTheConversation(source)) sessionsHeldByTabs.carriedOn(prevId, nextId)
     },
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     projectSettings: projectSettingsAsks,

@@ -53,10 +53,12 @@ const itsFlags = (settings: string): object => ({
   interactiveLineage: true,
   respawnFlags: ['--permission-mode', 'default', '--settings', settings]
 })
-const typedIn = (tabId: string, suffix = '.json'): object => ({
+const TYPED_AT = '2026-09-21T08:00:00.123Z'
+const typedIn = (tabId: string, suffix = '.json', intent = 'run the tests'): object => ({
   template: 'claude',
   originCwd: '/repo',
-  intent: 'run the tests',
+  createdAt: TYPED_AT,
+  intent,
   ...itsFlags(`/hooks/${tabId}${suffix}`)
 })
 const MOVED = {
@@ -121,6 +123,7 @@ function koloft() {
     [TAB_OF_THE_WINDOW, WINDOW],
     [TAB_OF_THE_OTHER_WINDOW, ANOTHER_WINDOW]
   ])
+  const sessionInTab = vi.fn((tabId: string, _when: number) => sessionIn.get(tabId))
   const joinedJobs = new Set<string>()
   const tabs = new Map<string, string>()
   const told: [string, SessionEvent][] = []
@@ -134,7 +137,7 @@ function koloft() {
   const changed = vi.fn()
   const copies = new BackgroundCopies({
     parentsFile: () => claudeFile('koloft-parents.json'),
-    sessionInTab: (tabId) => sessionIn.get(tabId),
+    sessionInTab,
     mayShow: (sessionId, parentId) => listed.has(sessionId) || listed.has(parentId),
     joined: (jobId) => joinedJobs.has(jobId),
     adopt: (ids) => ids.forEach((id) => adopted.add(id)),
@@ -150,6 +153,7 @@ function koloft() {
     copies,
     listed,
     sessionIn,
+    sessionInTab,
     joinedJobs,
     tabs,
     told,
@@ -197,7 +201,7 @@ describe.each(Object.entries(PLACES))('the copies /fork made that still run, %s'
     expect(copies.rowOf('not-from-koloft')).toEqual({})
   })
 
-  it('a task typed in the list ← opens is shown under the session of the tab it was typed in, with two tabs open in one folder, and under the copy or task a tab shows when it was typed there; the spare process it runs in is shown only once it has begun the task, never as a finished turn, and its first question is told with the words typed; a task started outside Koloft, or typed in a tab Koloft does not know, is never shown', async () => {
+  it('a task typed in the list ← opens is shown under the session the tab it was typed in held at that moment, with two tabs open in one folder, and under the copy or task a tab shows when it was typed there; the spare process it runs in is shown only once it has begun the task, never as a finished turn, and its first question is told with the words typed, a long prompt cut like a row’s title; a task started outside Koloft, or typed in a tab Koloft does not know, is never shown', async () => {
     const spare = await aCopy({
       sessionId: TASK,
       status: 'idle',
@@ -216,14 +220,20 @@ describe.each(Object.entries(PLACES))('the copies /fork made that still run, %s'
       respawnFlags: ['--agent', 'claude']
     })
     await taskOf('c4', 'with-the-owners-own-settings', typedIn('settings'))
-    const { copies, sessionIn, adopted, listed, told } = koloft()
+    const { copies, sessionIn, sessionInTab, adopted, listed, told } = koloft()
 
     await look(copies)
     expect([...adopted]).toEqual(['in-the-other-tab'])
+    expect(sessionInTab).toHaveBeenCalledWith(TAB_OF_THE_OTHER_WINDOW, Date.parse(TYPED_AT))
     expect(copies.rowOf(TASK)).toEqual({})
     expect(copies.rowOf('in-the-other-tab').parentId).toBe(ANOTHER_WINDOW)
 
-    const took = typedIn(TAB_OF_THE_WINDOW, WITH_THE_INTERRUPT_HOOK)
+    const itsFirst60Characters = 'Run the whole test suite and tell me which of the cases fail'
+    const took = typedIn(
+      TAB_OF_THE_WINDOW,
+      WITH_THE_INTERRUPT_HOOK,
+      `${itsFirst60Characters}, then fix them one by one`
+    )
     writeJob({ ...spare, from: took })
     await look(copies)
     expect(copies.rowOf(TASK)).toEqual({})
@@ -246,7 +256,7 @@ describe.each(Object.entries(PLACES))('the copies /fork made that still run, %s'
         {
           type: 'unseen-turn',
           key: TASK,
-          title: 'run the tests',
+          title: `${itsFirst60Characters}…`,
           turn: 'approval',
           asked: 'Bash: ls'
         }

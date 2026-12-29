@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'util'
 import { PLAN_READY, type InBackground } from '@shared/types'
 import type { SessionEvent } from '@shared/sessionEvent'
 import { PrivateRecordFile } from '@core/privateFile'
+import { cutToATitle } from './sessionAggregate'
 import {
   BACKGROUND_COPY_LINE,
   processStartUtc,
@@ -28,6 +29,7 @@ interface BackgroundCopy extends InBackground {
   cwd: string
   forkedFrom?: string
   typedInTab?: string
+  typedAt?: number
   name?: string
   promptedAt?: unknown
   statusUpdatedAt?: unknown
@@ -47,6 +49,7 @@ interface JobEntry {
 
 interface JobState {
   forkParentSessionId?: unknown
+  createdAt?: unknown
   intent?: unknown
   originCwd?: unknown
   respawnFlags?: unknown
@@ -91,7 +94,8 @@ function copyFrom(entry: JobEntry, state: JobState): BackgroundCopy | undefined 
     cwd,
     forkedFrom,
     typedInTab: tabItWasTypedIn(state),
-    name: typeof name === 'string' ? name : undefined,
+    typedAt: typeof state.createdAt === 'string' ? Date.parse(state.createdAt) : undefined,
+    name: typeof name === 'string' ? cutToATitle(name) : undefined,
     status,
     ...(asks && { asks }),
     promptedAt,
@@ -119,7 +123,7 @@ const jsonIn = async (file: string): Promise<Record<string, unknown>> =>
 
 export interface BackgroundCopiesDeps {
   parentsFile(): string
-  sessionInTab(tabId: string): string | undefined
+  sessionInTab(tabId: string, when: number): string | undefined
   mayShow(sessionId: string, parentId: string): boolean
   joined(jobId: string): boolean
   adopt(sessionIds: string[]): void
@@ -241,13 +245,13 @@ export class BackgroundCopies {
   }
 
   private parentOf(copy: BackgroundCopy, itsSessionBefore: string | undefined): string | undefined {
-    const { sessionId, forkedFrom, typedInTab } = copy
+    const { sessionId, forkedFrom, typedInTab, typedAt = Date.now() } = copy
     const parents = this.parents.get()
     return (
       parents[sessionId] ??
       (itsSessionBefore && parents[itsSessionBefore]) ??
       forkedFrom ??
-      (typedInTab && this.d.sessionInTab(typedInTab))
+      (typedInTab && this.d.sessionInTab(typedInTab, typedAt))
     )
   }
 
