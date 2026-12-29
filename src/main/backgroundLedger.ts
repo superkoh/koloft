@@ -30,7 +30,7 @@ export class BackgroundLedger {
   private taskLabels = new Map<string, string>()
   private monitors = new Set<string>()
   private toolLabels = new Map<string, string>()
-  private saidToHaveEnded = new Set<string>()
+  private lastSaidToHaveEndedAt = new Map<string, number>()
 
   labelOf(taskId: string): string | undefined {
     return this.taskLabels.get(taskId)
@@ -40,8 +40,9 @@ export class BackgroundLedger {
     return this.monitors.has(taskId)
   }
 
-  hasEnded(taskId: string): boolean {
-    return this.saidToHaveEnded.has(taskId)
+  hasEnded(taskId: string, sinceMs = 0): boolean {
+    const endedAt = this.lastSaidToHaveEndedAt.get(taskId)
+    return endedAt !== undefined && endedAt >= sinceMs
   }
 
   noteToolLabel(toolUseId: string, label: string): void {
@@ -98,11 +99,11 @@ export class BackgroundLedger {
     return gone
   }
 
-  noteEnded(taskIds: Iterable<string>): void {
+  noteEnded(taskIds: Iterable<string>, at = Date.now()): void {
     for (const id of taskIds) {
       this.monitors.delete(id)
       this.taskLabels.delete(id)
-      this.saidToHaveEnded.add(id)
+      this.lastSaidToHaveEndedAt.set(id, Math.max(at, this.lastSaidToHaveEndedAt.get(id) ?? 0))
     }
   }
 }
