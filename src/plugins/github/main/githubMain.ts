@@ -196,8 +196,8 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
       d.pinnedPaths().map(async (ws) => {
         const inside = folderInside(ws, { slug: repo, hosts })
         const account = accounts.find((a) => a.id === d.accounts.picked(inside ?? ws))
-        const isIt = !!inside || (await repoOfWorkspace(ws))?.toLowerCase() === repo
-        return account && isIt ? account : undefined
+        if (!account || inside) return account
+        return (await repoOfWorkspace(ws))?.toLowerCase() === repo ? account : undefined
       })
     )
     return found.find((a) => a?.host === GITHUB_HOST) ?? found.find(Boolean)
