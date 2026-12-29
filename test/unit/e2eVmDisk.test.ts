@@ -84,7 +84,7 @@ exec /usr/bin/grep "$@"
 `,
   pgrep: `#!/bin/sh
 [ ! -f "$FAKE_VM/link-breaks-at-the-look" ] || exit ${EXIT_OF_SSH_WHOSE_LINK_BROKE}
-[ -f "$FAKE_VM/tests-go-on" ]
+[ -f "$FAKE_VM/tests-go-on" ] && /usr/bin/grep -q -- "$2" "$FAKE_VM/tests-go-on"
 `,
   pkill: `#!/bin/sh
 /usr/bin/touch "$FAKE_VM/told-to-stop"
@@ -94,6 +94,7 @@ exec /bin/ls "$@"
 `,
   ps: `#!/bin/sh
 echo /sbin/launchd
+[ ! -f "$FAKE_VM/tests-go-on" ] || /bin/cat "$FAKE_VM/tests-go-on"
 `,
   df: `#!/bin/sh
 echo "$(/usr/bin/basename "$2") looks at the free space" >> "$FAKE_VM/events"
@@ -114,7 +115,7 @@ case "$1 $2" in
     done
     exec "/bin/$@" ;;
   "chown admin"|"lsof -d") exit 0 ;;
-  "launchctl asuser") exec /bin/sh "$FAKE_VM/tests" ;;
+  "launchctl asuser") exec /bin/sh "$FAKE_VM/tests" "$@" ;;
   "/bin/zsh "*/prepare.sh) exit 0 ;;
   *) refuse "$@" ;;
 esac
@@ -355,11 +356,15 @@ describe('two runs from different worktrees that copy into the test VM at the sa
   })
 })
 
+const GO_ON = `for script; do :; done
+echo "node cli.js test --workers=1 --test-list \${script%run.sh}list.txt" > "$FAKE_VM/tests-go-on"`
+
 const TESTS_IN_THE_VM = {
   passAndEnd: 'exit 0',
   passAndEndJustBeforeTheLinkBreaks: 'touch "$FAKE_VM/link-breaks-at-the-look"',
   loseTheLinkForGood: 'touch "$FAKE_VM/link-is-down"',
-  goOnAfterTheirLinkBroke: `touch "$FAKE_VM/tests-go-on"; exit ${EXIT_OF_SSH_WHOSE_LINK_BROKE}`,
+  goOnWhileTheLinkIsDown: `${GO_ON}; touch "$FAKE_VM/link-is-down"`,
+  goOnAfterTheirLinkBroke: `${GO_ON}; exit ${EXIT_OF_SSH_WHOSE_LINK_BROKE}`,
   endWithTheirLink: `exit ${EXIT_OF_SSH_WHOSE_LINK_BROKE}`,
   runUntilToldToStop: `while [ ! -f "$FAKE_VM/told-to-stop" ] && ${THIS_TEST_RUNS}; do /bin/sleep 0.05; done`
 }
@@ -372,14 +377,18 @@ function vmToRunTestsIn() {
     oldestFirst: [MINE],
     copied: [MINE]
   })
-  const runTests = async (tests: Tests, stoppedByTheUser = false) => {
+  const macHalf = path.join(vm, 'mac-half-runs')
+  const onlyMacHalf = path.join(vm, 'only-the-mac-half-runs')
+  const runTests = async (tests: Tests, { stoppedByTheUser = false, hasAMacHalf = false } = {}) => {
     fs.writeFileSync(
       path.join(vm, 'tests'),
       `PATH=/usr/bin:/bin\necho started\n${TESTS_IN_THE_VM[tests]}\n`
     )
     const cwd = path.join(copies, MINE)
     const seen = path.join(vm, 'seen.json')
-    const said = await run(`(async () => {
+    let printed = ''
+    const said = await run(
+      `(async () => {
   const { once } = await import('node:events')
   const fs = await import('node:fs')
   const guest = await vm.runInVm({
@@ -405,20 +414,40 @@ function vmToRunTestsIn() {
   const [exitCode] = await closed
   const heldOnceTheirSshEnded = testsHeld()
   const reportCanStillBeRead = fs.existsSync(guest.report)
+  while (${hasAMacHalf} && fs.existsSync(${JSON.stringify(macHalf)})) {
+    fs.writeFileSync(${JSON.stringify(onlyMacHalf)}, '')
+    await new Promise((r) => setTimeout(r, 50))
+  }
   guest.forget()
   fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({
     exitCode, heldWhileTheyRan, heldOnceTheirSshEnded, heldAfterTheRun: testsHeld(),
     reportCanStillBeRead, report: guest.report
   }))
-})()`)
-    return { said, ...JSON.parse(fs.readFileSync(seen, 'utf8')) }
+})()`,
+      (soFar) => (printed = soFar)
+    )
+    return { said, printed, ...JSON.parse(fs.readFileSync(seen, 'utf8')) }
   }
-  const linkIsBack = () => fs.rmSync(path.join(vm, 'link-breaks-at-the-look'))
-  return { runs, runTests, linkIsBack }
+  const runTestsWhoseMacHalfGoesOnDuring = async (tests: Tests, during: () => Promise<void>) => {
+    fs.writeFileSync(macHalf, '')
+    const duringTheMacHalf = async () => {
+      try {
+        await vi.waitFor(() => expect(fs.existsSync(onlyMacHalf)).toBe(true), CHILD_DEADLINE_MS)
+        await during()
+      } finally {
+        fs.rmSync(macHalf)
+      }
+    }
+    await Promise.all([runTests(tests, { hasAMacHalf: true }), duringTheMacHalf()])
+  }
+  const gone = (name: string) => fs.rmSync(path.join(vm, name), { force: true })
+  const linkIsBack = () => ['link-is-down', 'link-breaks-at-the-look'].forEach(gone)
+  const testsAreGone = () => gone('tests-go-on')
+  return { runs, runTests, runTestsWhoseMacHalfGoesOnDuring, linkIsBack, testsAreGone }
 }
 
-const runTests = (tests: Tests, stoppedByTheUser?: boolean) =>
-  vmToRunTestsIn().runTests(tests, stoppedByTheUser)
+const runTests = (tests: Tests, how?: { stoppedByTheUser: boolean }) =>
+  vmToRunTestsIn().runTests(tests, how)
 
 const LOST_CONNECTION = /connection to \S+ was lost/
 
@@ -444,7 +473,7 @@ describe('a run whose tests go on in the test VM over ssh', () => {
   })
 
   it('says nothing of a lost connection when the user stopped it, though ssh ends the same way', async () => {
-    const run = await runTests('runUntilToldToStop', true)
+    const run = await runTests('runUntilToldToStop', { stoppedByTheUser: true })
     expect(run.exitCode).toBe(EXIT_OF_SSH_WHOSE_LINK_BROKE)
     expect(run.said).toBe('')
     expect(run.heldAfterTheRun).toBe(0)
@@ -477,6 +506,21 @@ describe('a run whose tests go on in the test VM over ssh', () => {
     linkIsBack()
     expect((await runTests('passAndEnd')).exitCode).toBe(0)
     expect(fs.readdirSync(runs)).toEqual([])
+  })
+
+  it('has its tests counted and told to stop by another run when they outlive the connection, even while its Mac half goes on, and its folder cleared once they are gone', async () => {
+    const vm = vmToRunTestsIn()
+    await vm.runTestsWhoseMacHalfGoesOnDuring('goOnWhileTheLinkIsDown', async () => {
+      const [cutOff] = fs.readdirSync(vm.runs)
+      vm.linkIsBack()
+      const another = await vm.runTests('passAndEnd')
+      expect(another.printed).toContain(`other runs in it hold 1 (run ${cutOff}`)
+      expect(another.printed).toContain(`told the tests run ${cutOff} left in ${VM_NAME} to stop`)
+      expect(fs.readdirSync(vm.runs)).toEqual([cutOff])
+    })
+    vm.testsAreGone()
+    expect((await vm.runTests('passAndEnd')).exitCode).toBe(0)
+    expect(fs.readdirSync(vm.runs)).toEqual([])
   })
 
   it('has ssh give up on a VM that shows no sign of life for about a minute', () => {
