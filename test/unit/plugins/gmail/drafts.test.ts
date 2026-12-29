@@ -508,7 +508,7 @@ describe('a draft with a plain and an HTML version', () => {
     ['less or more', 'Only if < 10 boxes.', 'Only if > 10 boxes.']
   ])('that differ only in %s shows both', async (_, plain, html) => {
     const { allowing } = await gmailWith([
-      inTwoVersions(plain, `<p>${html.replace('>', '&gt;')}</p>`)
+      inTwoVersions(plain, `<p>${html.replaceAll('>', '&gt;')}</p>`)
     ])
     const { box } = await allowing('send-draft', DRAFT_ID)
     expect(box.body).toContain(plain)
