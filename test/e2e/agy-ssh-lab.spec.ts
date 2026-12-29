@@ -22,7 +22,7 @@ import {
 import { defaultControlDir } from '../../src/main/remote/ssh'
 import { BROWSER } from './helpers/browser'
 import { hostResolverSwitch, startEchoServer } from './helpers/fixtureServer'
-import { boundRemoteSession } from './helpers/remote'
+import { boundRemoteSession, itsFirstTurnHasEndedOnItsRow } from './helpers/remote'
 import { koloftInSession } from './helpers/remoteTab'
 import { aClaudeTabToSendFrom } from './helpers/agyUnread'
 import { realAgysAsksOfOneReplyAreAnsweredOneByOne } from './helpers/agyAsksAtOnce'
@@ -1087,6 +1087,8 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         await expect(row).toHaveClass(/\bst-waiting\b/, {
           timeout: A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS
         })
+        await itsFirstTurnHasEndedOnItsRow(page, tabId)
+        await expect(row).toHaveClass(/\bst-waiting\b/)
         await expect(row.locator('.ws-tab-title')).toHaveText(TITLE)
         const { id } = await boundAgyOn(page, 'kt-key')
         await expect

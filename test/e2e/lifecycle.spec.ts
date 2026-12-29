@@ -818,8 +818,10 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
         const wsName = kind.remote ? REMOTE_WS_NAME : 'ws-a'
         try {
           if (kind.remote) await startRemoteTab(page, env, kind.backend)
-          else if (kind.backend === 'claude') await startSessionIn(page, 'ws-a')
-          else await startLocalTab(page, kind.backend)
+          else if (kind.backend === 'claude') {
+            await startSessionIn(page, 'ws-a')
+            await waitStartupTurnOver(page, 'ws-a')
+          } else await startLocalTab(page, kind.backend)
           const closing = wsRows(page, wsName).first()
           await startSessionIn(page, 'ws-b')
           await switchToRow(page, closing)
