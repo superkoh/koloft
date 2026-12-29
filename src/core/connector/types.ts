@@ -172,8 +172,13 @@ export type ConnectorActionClassification =
     }
   | ({ tier: 'refused' } & Omit<ConnectorRunResult, 'ok'>)
 
+export interface SessionFile {
+  whereItReallyIs: string
+  bytes: Buffer
+}
+
 export interface SessionFiles {
-  read(file: string): Promise<Buffer>
+  read(file: string): Promise<SessionFile>
   saveNew(name: string, bytes: Buffer): Promise<string>
 }
 
