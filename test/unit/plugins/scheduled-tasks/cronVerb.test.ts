@@ -367,6 +367,7 @@ describe('koloft cron: changing tasks', () => {
 
   it.each([
     ['for want of an account', 'no-account', 'the reason the account check gave'],
+    ['as its machine does not answer', 'unreachable', 'devbox cannot be reached: ssh timed out'],
     ['because no account has its model', 'model', 'No Codex account has Luna (set in: this task)']
   ] as const)('run refused %s answers with the real reason', async (_case, reason, why) => {
     const c = cron([job()])

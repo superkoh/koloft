@@ -599,12 +599,13 @@ test('High card notifications route by focus, click opens and focuses the exact 
   expect((await osOutlets(app)).notifications.length).toBe(notifCountBeforeFocused)
 })
 
-test('scheduled tasks post High failure cards (withdrawn on bind) and Normal missed cards that run once in a new session', async ({
+test('a scheduled task that could not start puts up a High card, which leaves once a run of it starts; one that missed its time runs by itself and puts up none', async ({
   env
 }) => {
   test.setTimeout(150_000)
   fs.mkdirSync(env.userData, { recursive: true })
-  const past = new Date(Date.now() - 3 * 60_000)
+  const HOUR = 60 * 60_000
+  const past = new Date(Date.now() - 2 * HOUR)
   const missedHHMM = `${String(past.getHours()).padStart(2, '0')}:${String(past.getMinutes()).padStart(2, '0')}`
   seedSettings(env, {
     hintsOff: true,
@@ -613,6 +614,7 @@ test('scheduled tasks post High failure cards (withdrawn on bind) and Normal mis
       enabled: { claude: false, codex: true, agy: false }
     }
   })
+  installCodex(env)
   fs.writeFileSync(
     path.join(env.userData, 'cron.json'),
     JSON.stringify({
@@ -636,11 +638,12 @@ test('scheduled tasks post High failure cards (withdrawn on bind) and Normal mis
           workspacePath: env.workspaces.a,
           name: 'Morning sync',
           task: 'Sync morning updates',
-          backend: 'claude',
+          backend: 'codex',
           schedule: { kind: 'daily', at: missedHHMM },
           permission: 'same',
           enabled: true,
-          createdAt: Date.now() - 24 * 60 * 60_000,
+          createdAt: Date.now() - 24 * HOUR,
+          timesCheckedUntil: Date.now() - 3 * HOUR,
           history: []
         }
       ]
@@ -656,8 +659,8 @@ test('scheduled tasks post High failure cards (withdrawn on bind) and Normal mis
     const failCard = inboxCard(page, 'Scheduled task “Nightly check” could not start')
     await expect(failCard).toBeVisible({ timeout: 30_000 })
     await expect(failCard.locator('.ibx-lvp')).toHaveText('High')
-    const missCard = inboxCard(page, 'Missed scheduled task “Morning sync”')
-    await expect(missCard).toBeVisible({ timeout: 30_000 })
+    await expect.poll(() => codexCalls(env).length, { timeout: NEW_SESSION_STARTS_MS }).toBe(1)
+    await expect(inboxCard(page, /Morning sync/)).toHaveCount(0)
     await expect.poll(async () => (await osOutlets(app)).dockBadge, { timeout: 10_000 }).toBe('1')
     expect(
       (await osOutlets(app)).notifications.some(
@@ -676,12 +679,8 @@ test('scheduled tasks post High failure cards (withdrawn on bind) and Normal mis
       })
     )
 
-    await missCard.locator('.ibx-btn', { hasText: 'Run in a new session' }).click()
-    await waitForCalls(env, 1, NEW_SESSION_STARTS_MS)
-    await expect(missCard).toHaveCount(0)
-
     await page.evaluate(() => window.api.cron.runNow('job-fail'))
-    await waitForCalls(env, 2, NEW_SESSION_STARTS_MS)
+    await waitForCalls(env, 1, NEW_SESSION_STARTS_MS)
     await expect(failCard).toHaveCount(0, { timeout: 20_000 })
     await expect.poll(async () => (await osOutlets(app)).dockBadge, { timeout: 10_000 }).toBe('')
     expect(
