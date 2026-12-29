@@ -10,6 +10,7 @@ import {
   SAM,
   ago,
   inboxOfGithub,
+  type GivenInbox,
   type InboxOfGithub,
   type Sidebar
 } from './helpers/githubInbox'
@@ -31,10 +32,16 @@ const mine = { by: DANA, assignees: [SAM.login], createdAt: ago(7 * DAY) }
 
 async function koloftWith(
   sidebar: Sidebar,
-  update?: { brings: string; showsForTheFirstTime: string }
+  update?: { brings: string; showsForTheFirstTime: string },
+  given: (inbox: () => InboxOfGithub) => GivenInbox = () => ({})
 ) {
   const olderVersion = inboxOfGithub({ sidebar: {} })
-  const inbox = inboxOfGithub({ sidebar, inbox: { lookNow: () => koloft.macWakes() } })
+  const more = given(() => inbox)
+  const inbox: InboxOfGithub = inboxOfGithub({
+    sidebar,
+    ...more,
+    inbox: { lookNow: () => koloft.macWakes(), ...more.inbox }
+  })
   const mac = newMac()
   const open = ({ source }: InboxOfGithub) =>
     mac.openKoloft({ alsoFrom: [source], withoutTheService: true })
@@ -140,6 +147,27 @@ describe('the Inbox when the workspaces or their repositories change', () => {
 
     await koloft.sidebarChanges({ '/work/till': TILL })
     expect(koloft.waiting()).toEqual(['A wish', 'Last week’s outage', 'Old outage', 'Shop is down'])
+    expect(koloft.mac.rang).toEqual(['Shop is down'])
+  })
+
+  it('after such an update, a koloft gh that looks again at one workspace while the first look at another still runs: what arrived there while Koloft was closed still rings', async () => {
+    let saidByGh = ''
+    const koloft = await koloftWith(
+      { '/work/shop': SHOP, '/work/all': { till: TILL } },
+      { brings: 'Shop is down', showsForTheFirstTime: 'Last week’s outage' },
+      (inbox) => ({
+        workspace: '/work/all',
+        inbox: {
+          repositoriesIn: async (workspace) => {
+            if (workspace === '/work/all') return [{ folder: 'till', repo: TILL }]
+            saidByGh ||= (await inbox().koloftGh('pr', 'list', '--repo', 'acme/new')).text
+            return [{ folder: '', repo: SHOP }]
+          }
+        }
+      })
+    )
+    expect(saidByGh).toContain('no GitHub account is picked')
+    expect(koloft.waiting()).toContain('Shop is down')
     expect(koloft.mac.rang).toEqual(['Shop is down'])
   })
 

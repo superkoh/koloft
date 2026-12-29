@@ -215,7 +215,11 @@ describe('koloft gh in a workspace folder that holds several repositories', () =
     storefront: { repo: 'github.com/acme/shop', picked: BOB },
     '.github': { repo: 'github.com/acme/.github', picked: CAROL },
     free: { repo: 'github.com/acme/free', picked: undefined },
-    new: { repo: 'github.com/acme/new', picked: CAROL }
+    new: { repo: 'github.com/acme/new', picked: CAROL },
+    'copy-1': { repo: 'github.com/acme/twice', picked: undefined },
+    'copy-2': { repo: 'github.com/acme/twice', picked: CAROL },
+    'copy-3': { repo: 'github.com/acme/twice', picked: BOB },
+    'on-gitlab': { repo: 'gitlab.com/acme/tool', picked: FRANK_ON_GITLAB }
   }
   type Inside = keyof typeof REPOSITORIES
   const onThisMac = (): string => {
@@ -241,7 +245,7 @@ describe('koloft gh in a workspace folder that holds several repositories', () =
       workspace: folder,
       butler: given.butler,
       pinned: [folder],
-      known: [BOB, CAROL, ERIN, GINA],
+      known: [BOB, CAROL, ERIN, GINA, FRANK_ON_GITLAB],
       picked: Object.fromEntries(
         names.flatMap((name) => {
           const { picked } = REPOSITORIES[name]
@@ -289,6 +293,30 @@ describe('koloft gh in a workspace folder that holds several repositories', () =
     )
 
     it.each([
+      ['at the top, the first clone with an account picked', '', 'acme/twice', 'carol'],
+      [
+        'inside a clone, that one, though another is listed first',
+        '/copy-3/src',
+        'acme/twice',
+        'bob'
+      ],
+      ['inside a clone with no account, the first with one', '/copy-1', 'acme/twice', 'carol'],
+      [
+        'the folder the agent is in, where only a clone from GitLab has the name',
+        '/storefront',
+        'acme/tool',
+        'bob'
+      ]
+    ])(
+      'several clones of the named repository, or none from a GitHub server: the account is the one of %s',
+      async (_whose, from, repo, signedInAs) => {
+        const k = await koloftIn(folderOf(), { cwd: `${onThisMac()}${from}` })
+        const { text } = await k.call('gh', [...PR_LIST, '--repo', repo])
+        expect(k.ran, text).toMatchObject([{ on, signedInAs }])
+      }
+    )
+
+    it.each([
       ['a GitHub account', [BOB.id]],
       ['no GitHub account', []]
     ])(
@@ -317,8 +345,11 @@ describe('koloft gh in a workspace folder that holds several repositories', () =
     })
   })
 
-  it.each(NAMING_ONE_INSIDE)(
-    'the butler’s %j runs as %s, the account of the repository inside that it names, not as the default account',
+  it.each([...NAMING_ONE_INSIDE, [[...PR_LIST, '--repo', 'acme/twice'], 'carol']] as [
+    string[],
+    string
+  ][])(
+    'the butler’s %j runs as %s, the account of the repository inside that it names, of the first clone that has one, not as the default account',
     async (args, signedInAs) => {
       const k = await koloftIn(onThisMac(), { butler: true, cwd: root })
       const { text } = await k.call('gh', args)

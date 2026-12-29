@@ -372,7 +372,7 @@ ${MACHINE_TOKEN_FROM_HELPER}
 [ -n "$tok" ] || exit ${GH_SIGNED_OUT}
 command -v gh >/dev/null 2>&1 || exit ${GH_MISSING}
 ${GH_TOKEN_EXPORTS}
-cd "$cwd" 2>/dev/null || exit 1
+cd "$cwd" 2>/dev/null || { echo "$cwd is no longer there: run koloft gh in a folder that exists" >&2; exit 1; }
 exec gh "$@"`
 
 export function machineGhMissing(code: number | null): boolean {

@@ -13,16 +13,19 @@ import {
   world,
   type RunningKoloft
 } from './helpers/gitAccountsWorld'
-import { checkedOutBranchOf, repositoriesInFolder } from '../../src/main/checkedOutBranch'
+import {
+  checkedOutBranchOf,
+  repositoriesInFolder,
+  worktreesOf
+} from '../../src/main/checkedOutBranch'
 import { linePlaces, type LinePlaces } from '../../src/main/inboxLine/linePlaces'
 import { folderOnOneOf } from '../../src/main/sessionsOnThings'
 import { THIS_MAC, type ScriptRunner } from '../../src/main/sessionWorktrees'
-import { parseWorktreeEntries } from '../../src/main/workspaceOps'
 import { githubInbox, type GithubInbox } from '../../src/plugins/github/main/inbox/source'
 import type { SavedRepositories } from '../../src/plugins/github/main/inbox/workspaceRepositories'
 import { DEFAULT_GITHUB_INBOX } from '../../src/plugins/github/shared/settings'
 import type { InboxAction, InboxCard } from '../../src/shared/inbox'
-import { barePath, formatRemoteKey } from '../../src/shared/remoteKey'
+import { formatRemoteKey } from '../../src/shared/remoteKey'
 
 eachCaseHasAFreshMacAndMachine()
 
@@ -138,12 +141,10 @@ function placesOf(
   return linePlaces({
     source,
     sidebar: () => [{ path: workspace, name: 'all' }],
-    folderOnBranch: (folder, branches) => {
-      const [, ...linked] = parseWorktreeEntries(
-        git(barePath(folder), 'worktree', 'list', '--porcelain')
-      )
-      return folderOnOneOf(branches, folder, linked, (dir) => checkedOutBranchOf(dir, on))
-    },
+    folderOnBranch: async (folder, branches) =>
+      folderOnOneOf(branches, folder, (await worktreesOf(folder, on)) ?? [], (its) =>
+        checkedOutBranchOf(its, on)
+      ),
     thingOf: (id) => ({
       id,
       source: source.id,
@@ -168,12 +169,14 @@ it.each([
   ['on this Mac', undefined, () => world, THIS_MAC],
   ['on another machine', MACHINE, () => machineHome, THE_MACHINE]
 ])(
-  'a card of a repository inside a workspace folder that holds several, %s: its session starts in that workspace folder and is told the clone inside, of several the one named like the repository and never a linked worktree, but for a pull request the worktree that has its branch checked out; once the owner ticked the account for it, the next card of that repository asks nothing, also after a restart, one of its neighbour still asks, and Settings counts the workspace as using the account, once for however many of them',
+  'a card of a repository inside a workspace folder that holds several, %s: its session starts in that workspace folder and is told the clone inside, of several the one named like the repository and never a linked worktree, but for a pull request the worktree that has its branch checked out, by its full path where that lies outside the workspace folder; once the owner ticked the account for it, the next card of that repository asks nothing, also after a restart, one of its neighbour still asks, and Settings counts the workspace as using the account, once for however many of them',
   async (_where, machine, home, on) => {
     const folder = path.join(home(), 'all')
     for (const name of ['shop', 'a-copy-of-shop', 'shop.old'])
       cloneOf('shop', path.join(folder, name))
     linkedWorktree(path.join(folder, 'shop'), path.join(folder, 'a-login-fix'), 'fix/login')
+    const outside = path.join(home(), 'backup', folder, 'tax-fix')
+    linkedWorktree(path.join(folder, 'shop'), outside, 'fix/tax')
     cloneOf('till', path.join(folder, 'till-main'))
     linkedWorktree(path.join(folder, 'till-main'), path.join(folder, 'a-till-fix'), 'fix/till')
     const workspace = machine ? formatRemoteKey(machine, folder) : folder
@@ -209,9 +212,13 @@ it.each([
       expect(started).toEqual({ ok: true, workspace, task: aboutTheFolder('shop') })
       expect(started).toMatchObject({ task: expect.stringContaining(WORK_ON_IT.run.task) })
 
-      expect(
-        await placesOf(inbox, workspace, on, 'fix/login').beforeStart(cardOf('shop'), WORK_ON_IT)
-      ).toEqual({ ok: true, workspace, task: aboutTheFolder('a-login-fix') })
+      for (const [branch, worktree] of [
+        ['fix/login', 'a-login-fix'],
+        ['fix/tax', outside]
+      ])
+        expect(
+          await placesOf(inbox, workspace, on, branch).beforeStart(cardOf('shop'), WORK_ON_IT)
+        ).toEqual({ ok: true, workspace, task: aboutTheFolder(worktree) })
 
       expect(await again.placesFor(cardOf('till'))).toMatchObject([{ workspace, tick: {} }])
       for (const ticked of [false, true])
@@ -248,7 +255,7 @@ it('a card of a repository whose linked worktree lies beside its clone, under th
   }
 })
 
-it('Settings counts anew which workspaces use an account when the folder around one of them becomes a workspace too, and when a folder inside that one goes away', async () => {
+it('Settings counts anew which workspaces use an account when the folder around one of them becomes a workspace too, when only that one stays in the sidebar, and when the folder inside goes away', async () => {
   const outer = path.join(world, 'all')
   const shop = path.join(outer, 'shop')
   cloneOf('shop', shop)
@@ -269,9 +276,40 @@ it('Settings counts anew which workspaces use an account when the folder around 
     await sidebarChanges()
     expect(shownAsUsedBy(koloft)).toEqual([shop, outer])
 
+    pinned.splice(0, 1)
+    await sidebarChanges()
+    expect(shownAsUsedBy(koloft)).toEqual([outer])
+
     fs.rmSync(shop, { recursive: true })
     await inbox.repositories()
-    expect(shownAsUsedBy(koloft)).toEqual([shop])
+    expect(shownAsUsedBy(koloft)).toEqual([])
+  } finally {
+    koloft.service.stop()
+  }
+})
+
+it('a folder inside a workspace folder that was a linked worktree and is now a clone of its own has no account until the owner picks one for it, not the account of the repository it belonged to', async () => {
+  const workspace = path.join(world, 'all')
+  const inside = path.join(workspace, 'shop')
+  const elsewhere = path.join(world, 'elsewhere')
+  cloneOf('shop', elsewhere)
+  linkedWorktree(elsewhere, inside, 'fix/login')
+  const koloft = launchKoloft()
+  try {
+    expect(await signIn(koloft)).toEqual({ saved: true })
+    const inbox = inboxOf(koloft, [workspace], THIS_MAC)
+    const { accounts } = inbox.source
+    await koloft.service.refreshRepoKeys([workspace])
+    await inbox.workspacesRescanned()
+    expect(await accounts.useIn(inside, SAMS_ACCOUNT)).toBe(true)
+    expect(accounts.usedIn(inside)).toEqual([SAMS_ACCOUNT])
+    expect(shownAsUsedBy(koloft)).toEqual([workspace])
+
+    git(elsewhere, 'worktree', 'remove', inside)
+    cloneOf('shop', inside)
+    await inbox.repositories()
+    expect(accounts.usedIn(inside)).toEqual([])
+    expect(shownAsUsedBy(koloft)).toEqual([])
   } finally {
     koloft.service.stop()
   }
