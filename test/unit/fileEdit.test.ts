@@ -374,6 +374,33 @@ describe('createFile', () => {
     await expect(createFile(dir, '.env')).resolves.toMatchObject({ size: 0 })
   })
 
+  it('writes the bytes it is given, whatever they are, and never over a file that is there', async () => {
+    const bytes = Buffer.from([0, 255, 10, 13, 0, 128])
+    const made = await createFile(dir, 'pic.bin', bytes)
+    expect(fs.readFileSync(made.path)).toEqual(bytes)
+    expect(made).toMatchObject(fingerprint(made.path))
+    await expect(createFile(dir, 'config.env', bytes)).rejects.toThrow('KOLOFT_EXISTS')
+    expect(fs.readFileSync(file, 'utf8')).toBe('KEY=one\n')
+  })
+
+  it('leaves no half file when the disk fills up halfway through the write', async () => {
+    const open = fs.promises.open.bind(fs.promises)
+    vi.spyOn(fs.promises, 'open').mockImplementation(async (...args) => {
+      const handle = await open(...args)
+      const writeFile = handle.writeFile.bind(handle)
+      handle.writeFile = async (data) => {
+        await writeFile((data as Buffer).subarray(0, 3))
+        expect(fs.readdirSync(dir)).toContain('half.bin')
+        throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' })
+      }
+      return handle
+    })
+    await expect(createFile(dir, 'half.bin', Buffer.from('whole file'))).rejects.toThrow(
+      'KOLOFT_WRITE_FAILED'
+    )
+    expect(fs.readdirSync(dir)).toEqual(['config.env'])
+  })
+
   it('says the folder is gone when the directory does not exist', async () => {
     await expect(createFile(path.join(dir, 'no-such-dir'), 'a.txt')).rejects.toThrow(
       'KOLOFT_DIR_GONE'

@@ -14,6 +14,8 @@ import {
   CONNECTOR_SECRET_MAX_BYTES,
   CONNECTOR_SECRET_TOO_LARGE,
   connectorSecretTooLarge,
+  type ConnectorIdentityField,
+  type ConnectorKeyPage,
   type ConnectorPasteAskView,
   type ConnectorSecretSubmitResult
 } from '@core/connector'
@@ -27,7 +29,9 @@ export interface ConnectorSecretModalProps {
   placeholder: string
   acceptJsonFile: boolean
   submitLabel: string
-  onSubmit(rawSecret: string): Promise<ConnectorSecretSubmitResult>
+  identity?: ConnectorIdentityField
+  keyPage?: ConnectorKeyPage
+  onSubmit(rawSecret: string, identity?: string): Promise<ConnectorSecretSubmitResult>
   onCancel(): void
   overTerminalShown?: boolean
 }
@@ -38,18 +42,21 @@ export function ConnectorSecretModal({
   placeholder,
   acceptJsonFile,
   submitLabel,
+  identity,
+  keyPage,
   onSubmit,
   onCancel,
   overTerminalShown
 }: ConnectorSecretModalProps): JSX.Element {
   const overTerminal = overTerminalShown !== undefined
+  const [who, setWho] = useState(identity?.locked ?? '')
   const [pasted, setPasted] = useState('')
   const [fileName, setFileName] = useState<string | null>(null)
   const [fileContent, setFileContent] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const firstToFill = useRef<HTMLInputElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   const onCancelRef = useRef(onCancel)
@@ -57,7 +64,7 @@ export function ConnectorSecretModal({
 
   // PLATFORM§25
   useLayoutEffect(() => {
-    const input = inputRef.current
+    const input = firstToFill.current
     if (busy || !input || overTerminalShown === false) return undefined
     if (overTerminal) return focusOnceNoDialogIsOpen(input)
     input.focus()
@@ -118,7 +125,8 @@ export function ConnectorSecretModal({
   }
 
   const payload = fileContent ?? pasted
-  const canSubmit = !busy && payload.trim().length > 0
+  const canSubmit = !busy && payload.trim().length > 0 && (!identity || who.trim().length > 0)
+  const whoIsTyped = !!identity && !identity.locked
 
   const handleSubmit = async (e: FormEvent): Promise<void> => {
     e.preventDefault()
@@ -130,7 +138,7 @@ export function ConnectorSecretModal({
     setBusy(true)
     setError(null)
     try {
-      const result = await onSubmit(payload)
+      const result = await (identity ? onSubmit(payload, who) : onSubmit(payload))
       if (!result.ok) {
         setError(result.error)
         return
@@ -175,10 +183,36 @@ export function ConnectorSecretModal({
         <form onSubmit={(e) => void handleSubmit(e)}>
           <div className="modal-body">
             <p className="field-hint">{hint}</p>
+            {keyPage && (
+              <button
+                type="button"
+                className="mini"
+                style={{ alignSelf: 'flex-start' }}
+                onClick={() => window.api.browser.openExternal(keyPage.url)}
+              >
+                {keyPage.label}
+              </button>
+            )}
+            {identity && (
+              <input
+                ref={whoIsTyped ? firstToFill : undefined}
+                className="set-input"
+                autoComplete="off"
+                spellCheck={false}
+                disabled={busy || !whoIsTyped}
+                placeholder={identity.placeholder}
+                aria-label={identity.placeholder}
+                value={who}
+                onChange={(e) => {
+                  setWho(e.target.value)
+                  if (error) setError(null)
+                }}
+              />
+            )}
             <input
-              ref={inputRef}
+              ref={whoIsTyped ? undefined : firstToFill}
               type="password"
-              className="inp"
+              className="set-input"
               autoComplete="off"
               spellCheck={false}
               disabled={busy}
@@ -302,7 +336,11 @@ function usePasteOverTerminal(on: boolean): (tabId: string) => OverTerminal | un
         placeholder={ask.placeholder}
         acceptJsonFile={ask.acceptJsonFile}
         submitLabel={ask.submitLabel}
-        onSubmit={(rawSecret) => window.api.connectors.submitPasteAsk(ask.id, rawSecret)}
+        identity={ask.identity}
+        keyPage={ask.keyPage}
+        onSubmit={(rawSecret, identity) =>
+          window.api.connectors.submitPasteAsk(ask.id, rawSecret, identity)
+        }
         onCancel={() => window.api.connectors.cancelPasteAsk(ask.id)}
         overTerminalShown={shown}
       />

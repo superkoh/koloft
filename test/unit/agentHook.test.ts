@@ -59,6 +59,7 @@ function fixtureRepo(): string {
     'docs/antigravity-cli-contract.md': '# Antigravity\n',
     'docs/claude-code-contract.md': '# CC\n',
     'docs/codex-cli-contract.md': '# Codex\n',
+    'docs/gmail-contract.md': '# Gmail\n',
     'docs/platform-contract.md': '# Platform\n'
   })
   execFileSync('git', ['-C', dir, 'add', '-A'], { env: GIT_ENV })

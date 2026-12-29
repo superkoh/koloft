@@ -354,11 +354,15 @@ export function ConnectorsPane(): JSX.Element {
                       <ConnectorAccountRow
                         key={account.id}
                         account={account}
-                        canReconnect={service.supportsGuidedSetup}
+                        canReconnect={service.supportsGuidedSetup || !!service.paste}
                         reconnecting={startingKey === reconnectKey}
                         disableReconnect={startingKey !== null}
                         removal={activeRemoval?.id === account.id ? activeRemoval : null}
-                        onReconnect={() => void startGuidedSetup(service, 'reconnect', account)}
+                        onReconnect={() =>
+                          service.supportsGuidedSetup
+                            ? void startGuidedSetup(service, 'reconnect', account)
+                            : openPasteModal(service, 'reconnect', account.id, account.label)
+                        }
                         onAskRemove={() =>
                           setRemoval((cur) => unlessBusy(cur) ?? { id: account.id })
                         }
@@ -385,6 +389,17 @@ export function ConnectorsPane(): JSX.Element {
                     onClick={() => openPasteModal(service, 'add')}
                   >
                     I already have a key
+                  </button>
+                </div>
+              )}
+              {!service.supportsGuidedSetup && service.paste && (
+                <div className="acct-foot">
+                  <button
+                    type="button"
+                    className="mini"
+                    onClick={() => openPasteModal(service, 'add')}
+                  >
+                    {service.paste.openLabel ?? 'Connect account'}
                   </button>
                 </div>
               )}
@@ -440,11 +455,19 @@ export function ConnectorsPane(): JSX.Element {
           placeholder={pasteModal.service.paste?.placeholder ?? 'Paste key or token…'}
           acceptJsonFile={pasteModal.service.paste?.acceptJsonFile ?? true}
           submitLabel={pasteModal.service.paste?.submitLabel ?? 'Save credential'}
-          onSubmit={async (rawSecret) => {
+          identity={
+            pasteModal.service.paste?.identity && {
+              ...pasteModal.service.paste.identity,
+              locked: pasteModal.targetAccountLabel
+            }
+          }
+          keyPage={pasteModal.service.paste?.keyPage}
+          onSubmit={async (rawSecret, identity) => {
             const result = await window.api.connectors.submitSecret({
               connectorId: pasteModal.service.id,
               mode: pasteModal.mode,
               ...(pasteModal.targetAccountId && { targetAccountId: pasteModal.targetAccountId }),
+              ...(identity && { identity }),
               rawSecret
             })
             if (result.ok) setPasteModal(null)

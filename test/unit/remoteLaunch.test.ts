@@ -679,6 +679,54 @@ describe('the Workbench shell of a remote session', () => {
     expect(kept.filter((f) => !fs.existsSync(f))).toEqual([])
   })
 
+  const PROGRAMS_THE_CLEAN_UP_CALLS = ['ps', 'sed', 'find', 'cat', 'rm']
+  const anotherTabIsSentBeforeAndAfterEachCall = (idStart: string): string => `#!/bin/sh
+sent() {
+  for f in "tabs/${idStart}-$1-script.sh" "hook-sessions/${idStart}-$1-shell.status.jsonl"; do
+    : > "$HOME/.koloft/$f"
+    echo "$f" >> "$HOME/sent"
+  done
+}
+program=\${0##*/}
+sent "$program-$$-before"
+PATH=/usr/bin:/bin "$program" "$@"
+c=$?
+sent "$program-$$-after"
+exit $c
+`
+
+  it('sending a tab removes what ended tabs left on the machine, and never the start script of another tab, or the hook files of a shell tab, sent there at any moment of that clean-up', () => {
+    const r = remote()
+    typeLine(r, shellLine(r))
+    fs.mkdirSync(koloft(r, 'hook-sessions'), { recursive: true })
+    const noProcessNamesIt = `pty-${crypto.randomBytes(4).toString('hex')}`
+    const aWeekAndADayAgo = new Date(Date.now() - 8 * 24 * 60 * 60_000)
+    const leftByEndedTabs = [
+      `tabs/${noProcessNamesIt}-0.sh`,
+      `hook-sessions/${noProcessNamesIt}-0.status.jsonl`,
+      `hook-sessions/${noProcessNamesIt}-1.status.jsonl`
+    ]
+    for (const f of leftByEndedTabs) {
+      fs.writeFileSync(koloft(r, f), 'x')
+      fs.utimesSync(koloft(r, f), aWeekAndADayAgo, aWeekAndADayAgo)
+    }
+    const machineBin = path.join(r.machineHome, '.local', 'bin')
+    fs.mkdirSync(machineBin, { recursive: true })
+    for (const program of PROGRAMS_THE_CLEAN_UP_CALLS)
+      fs.writeFileSync(
+        path.join(machineBin, program),
+        anotherTabIsSentBeforeAndAfterEachCall(noProcessNamesIt),
+        { mode: 0o755 }
+      )
+    expect(typeLine(r, shellLine(r)).status).toBe(0)
+
+    const sent = fs.readFileSync(path.join(r.machineHome, 'sent'), 'utf8').trim().split('\n')
+    for (const program of PROGRAMS_THE_CLEAN_UP_CALLS)
+      expect(sent.join('\n')).toContain(`${noProcessNamesIt}-${program}-`)
+    expect(sent.filter((f) => !fs.existsSync(koloft(r, f)))).toEqual([])
+    expect(leftByEndedTabs.filter((f) => fs.existsSync(koloft(r, f)))).toEqual([])
+  })
+
   const machineTmuxThatSays = (says: string, exit = 1): string =>
     `#!/bin/sh\nprintf '%s\\n' ${JSON.stringify(says)} >&2\nexit ${exit}\n`
   const WEEK_OLD_OF_A_GONE_SESSION = 'k-gone.agy-log'

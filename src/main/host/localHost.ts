@@ -97,6 +97,13 @@ async function readText(p: string): Promise<string> {
   return buf.toString('utf8')
 }
 
+async function readBytes(p: string, maxBytes = Infinity): Promise<Buffer> {
+  const st = await fs.promises.stat(p)
+  if (!st.isFile()) throw new Error('KOLOFT_NOT_FILE')
+  if (st.size > maxBytes) throw new Error('KOLOFT_TOO_LARGE')
+  return fs.promises.readFile(p)
+}
+
 export function localHost(github: GithubRepos, deps: LocalHostDeps): Host {
   return {
     listDir,
@@ -131,7 +138,7 @@ export function localHost(github: GithubRepos, deps: LocalHostDeps): Host {
     gitFileDiff,
     gitFileDiffFull,
     readText,
-    readBytes: (p) => fs.promises.readFile(p),
+    readBytes,
     openForEdit: (p) => openForEdit(p),
     writeText: (p, text, expect, opts) => writeText(p, text, expect, opts),
     createFile,

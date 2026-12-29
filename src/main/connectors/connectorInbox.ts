@@ -251,7 +251,7 @@ export class ConnectorInboxBridge {
         verb: def.verb,
         mandatory: manifest?.mandatory ?? false,
         needs: manifest?.needs ?? [],
-        supportsGuidedSetup: Boolean(def.setup),
+        supportsGuidedSetup: Boolean(def.setup?.steps),
         ...(def.setup?.paste && { paste: { ...def.setup.paste } }),
         accounts
       }
