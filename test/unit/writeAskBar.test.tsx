@@ -138,7 +138,7 @@ describe('WriteAskBar', () => {
   it('disables controls while running and shows error with Dismiss when failed', () => {
     const { rerender } = render(<WriteAskBar asks={[makeAsk({ phase: 'running' })]} shown={true} />)
     expect(screen.getByRole('button', { name: 'Decline' }).hasAttribute('disabled')).toBe(true)
-    expect(screen.getByRole('button', { name: 'Sending…' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Working…' }).hasAttribute('disabled')).toBe(true)
 
     rerender(
       <WriteAskBar

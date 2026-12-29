@@ -32,6 +32,7 @@ import {
   ASK_APPEARS_MS,
   STARTS_AND_ANSWERS_MS,
   discordCardsFor,
+  discordFilesIn,
   expectCardEnded,
   pressCard,
   seedDiscordBinding,
@@ -44,6 +45,7 @@ import { TEST_CONNECTOR_ID } from '../../src/main/connectors/testConnector'
 import {
   WRITE_ALLOWED,
   WRITE_BODY_PREVIEW_LIMIT,
+  WRITE_DECLINED,
   WRITE_DECLINED_ON_THE_COMPUTER,
   WRITE_STOPPED_WAITING
 } from '../../src/plugins/discord/main/writeCards'
@@ -338,7 +340,7 @@ test.describe('connector external-write confirmations (WriteAsks)', () => {
     }
   })
 
-  test('posts Discord approval cards when away, syncs Allow/Decline/failures/timeouts in both directions, and keeps key fields intact when truncating long bodies', async ({
+  test('posts Discord approval cards when away, syncs Allow/Decline/failures/timeouts in both directions, keeps key fields intact when truncating a long body, sends the whole of it first as a file, and offers no Allow on the phone when that file cannot be sent', async ({
     env
   }) => {
     seedDiscordBinding(env)
@@ -366,6 +368,7 @@ test.describe('connector external-write confirmations (WriteAsks)', () => {
       await expect(writeDialogs(page)).toHaveCount(1, { timeout: ASK_APPEARS_MS })
       await page.waitForTimeout(NO_CARD_WINDOW_MS)
       expect(discordCardsFor(fake, 'phone@partner.com')).toEqual([])
+      expect(discordFilesIn(fake)).toEqual([])
 
       fs.writeFileSync(presenceFile, 'idle')
       const phoneCard = await waitDiscordCard(fake, 'phone@partner.com')
@@ -373,12 +376,47 @@ test.describe('connector external-write confirmations (WriteAsks)', () => {
       expect(phoneCard.content).toContain('**Target:** phone@partner.com')
       expect(phoneCard.content).toContain('**Attachments:** spec.pdf')
       expect(phoneCard.content).toContain('truncated — 120 more characters')
+      const [filePost, ...otherFiles] = discordFilesIn(fake)
+      expect(otherFiles).toEqual([])
+      expect(fake.posted.indexOf(filePost)).toBeLessThan(fake.posted.indexOf(phoneCard))
+      expect(filePost.files).toHaveLength(1)
+      const [fullText] = filePost.files
+      expect(fullText.name).toMatch(/\.txt$/)
+      expect(phoneCard.content).toContain(fullText.name)
+      expect(fullText.text.split('\n')).toEqual(
+        expect.arrayContaining([
+          `Account: ${ACCOUNT_LABEL}`,
+          'Target: phone@partner.com',
+          'Attachments: spec.pdf',
+          longBody
+        ])
+      )
 
       pressCard(fake, phoneCard, 'Allow')
       await expect(writeDialogs(page)).toHaveCount(0)
       await expectCardEnded(fake, phoneCard, WRITE_ALLOWED)
       await expect.poll(() => sentRecords(logFile).length).toBe(1)
-      expect(sentRecords(logFile)[0].target).toBe('phone@partner.com')
+      expect(sentRecords(logFile)[0]).toMatchObject({
+        target: 'phone@partner.com',
+        body: longBody
+      })
+
+      fake.refuseFiles = true
+      await runIn(
+        page,
+        centerTerm(page),
+        `/koloft test-connector send too-long@partner.com -- ${longBody}`
+      )
+      const macOnlyCard = await waitDiscordCard(fake, 'too-long@partner.com')
+      expect(fake.failedPosts).toEqual([{ channelId: macOnlyCard.channelId, how: 'forbidden' }])
+      expect(macOnlyCard.buttons?.map((b) => b.label)).toEqual(['Decline'])
+      expect(macOnlyCard.content).toContain('open it on your Mac')
+      await expect(writeDialogs(page).first().getByRole('button', { name: 'Allow' })).toBeVisible()
+      pressCard(fake, macOnlyCard, 'Decline')
+      await expect(writeDialogs(page)).toHaveCount(0)
+      await expectCardEnded(fake, macOnlyCard, WRITE_DECLINED)
+      expect(sentRecords(logFile).length).toBe(1)
+      fake.refuseFiles = false
 
       await runIn(
         page,
@@ -402,6 +440,7 @@ test.describe('connector external-write confirmations (WriteAsks)', () => {
       await expect(writeDialogs(page).first().getByRole('alert')).toContainText('503-upstream')
       await writeDialogs(page).first().getByRole('button', { name: 'Dismiss' }).click()
       await expect(writeDialogs(page)).toHaveCount(0)
+      expect(discordFilesIn(fake)).toEqual([filePost])
     } finally {
       await quitAndClose(app)
       await fake.close()

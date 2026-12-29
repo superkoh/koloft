@@ -21,7 +21,7 @@ export interface WriteAskView extends WriteAsk {
 }
 
 export type WriteAskEnd =
-  | { how: 'sent'; at: WriteAskAnsweredAt }
+  | { how: 'done'; at: WriteAskAnsweredAt }
   | { how: 'left-to-the-session'; at: WriteAskAnsweredAt }
   | { how: 'declined'; at: WriteAskAnsweredAt }
   | { how: 'failed'; at: WriteAskAnsweredAt; error: string }
@@ -44,6 +44,7 @@ export interface ExternalWriteRequest {
   account: { label: string }
   preview: WriteConfirmationPreview
   caller: AgentCaller
+  commandStartedAt: number
 }
 
 export type ConfirmExternalWrite = (
@@ -54,4 +55,5 @@ export type ConfirmExternalWrite = (
 export const WRITE_ALLOW_LABEL = 'Allow'
 export const WRITE_DECLINE_LABEL = 'Decline'
 export const WRITE_DISMISS_LABEL = 'Dismiss'
+export const WRITE_WORKING = 'Working…'
 export const WRITE_NOTHING_DONE_NOTE = 'Nothing is done until you allow it.'
