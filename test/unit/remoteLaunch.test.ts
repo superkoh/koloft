@@ -1128,41 +1128,50 @@ describe('U-TAB-*: the tab script on the machine', () => {
     { doing: 'starting the agent afresh', mode: 'start' },
     { doing: 'attaching again', mode: 'attach' }
   ])(
-    '$doing under a tmux name removes the reports an agent of an earlier tab left under that name, or under its old one when its conversation then moved to this session, once no process runs that tab’s script as an agent’s pane, even while the tmux server it started or its own launch shell still names it, and keeps those of a tab still running there, those under another name or of another moved conversation, and the earlier tab’s other hook files',
+    '$doing under a tmux name removes the reports an agent of an earlier tab left under that name, or left as it moved to that conversation by a /clear and said nothing since, or under its old name when Claude Code then moved its conversation to this session, once no process runs that tab’s script as an agent’s pane, even while the tmux server it started or its own launch shell still names it, and keeps those of a tab still running there, those under another name or of another session, and the earlier tab’s other hook files',
     async ({ mode }) => {
       const b = box(spec())
       const hooks = path.join(b.home, '.koloft', 'hook-sessions')
       fs.mkdirSync(hooks, { recursive: true })
-      const reported = (tab: string, tmux: string, movedTo?: string): string[] => {
-        const line = (event: string, sessionId: string, tmuxThen: string): string =>
-          `{"tabId":"${tab}","event":"${event}","sessionId":"${sessionId}","message":"","tmux":"${tmuxThen}"}\n`
+      const reported = (tab: string, ...lines: string[]): string[] => {
         const files = [`${tab}.status.jsonl`, `${tab}.json`].map((n) => path.join(hooks, n))
         for (const f of files)
-          fs.writeFileSync(
-            f,
-            movedTo
-              ? line('start', 'sess0', tmux) + line('prompt', movedTo, '')
-              : line('prompt', 'sess1', tmux)
-          )
+          fs.writeFileSync(f, lines.map((l) => `{"tabId":"${tab}",${l}}\n`).join(''))
         return files
       }
+      const start = (sessionId: string, source: string): string =>
+        `"event":"start","sessionId":"${sessionId}","transcriptPath":"","cwd":"/","reason":"","source":"${source}","account":"","tmux":"k-before","inStatusLog":true`
+      const under = (tab: string, tmux: string): string[] =>
+        reported(tab, `"event":"ask","sessionId":"sess1","tmux":"${tmux}"`)
+      const clearedInto = (tab: string, sessionId: string): string[] =>
+        reported(tab, start(sessionId, 'clear'))
+      const movedInto = (tab: string, sessionId: string): string[] =>
+        reported(
+          tab,
+          start('before', 'startup'),
+          `"event":"prompt","sessionId":"${sessionId}","message":"","tmux":""`
+        )
       const gone = [
-        ...reported('pty-dead-1', 'k-sess1'),
-        ...reported('pty-dead-2', 'k-sess0', 'sess1')
+        ...under('pty-dead-1', 'k-sess1'),
+        ...clearedInto('pty-dead-2', 'sess1'),
+        ...movedInto('pty-dead-3', 'sess1')
       ]
       const said = path.join(hooks, 'pty-dead-1.said')
       fs.writeFileSync(said, 'owner words\n')
       const kept = [
-        ...reported('pty-live-1', 'k-sess1'),
-        ...reported('pty-live-2', 'k-sess0', 'sess1'),
-        ...reported('pty-else-1', 'k-other'),
-        ...reported('pty-else-2', 'k-sess0', 'sess2'),
+        ...under('pty-live-1', 'k-sess1'),
+        ...clearedInto('pty-live-2', 'sess1'),
+        ...movedInto('pty-live-3', 'sess1'),
+        ...under('pty-else-1', 'k-other'),
+        ...clearedInto('pty-else-2', 'sess2'),
+        ...movedInto('pty-else-3', 'sess2'),
         said
       ]
       const script = (tab: string): string => path.join(b.tabs, `${tab}.sh`)
       const showing = [
         `sh ${script('pty-live-1')} run`,
         `sh ${script('pty-live-2')} run`,
+        `sh ${script('pty-live-3')} run`,
         `tmux -L koloft new-session -d -s k-sess1 sh ${script('pty-dead-1')} run`,
         `sh ${script('pty-dead-1')} start 80 24`
       ]

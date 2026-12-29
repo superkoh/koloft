@@ -66,6 +66,7 @@ export const HANDOVER_CHARS_A_HOOK_PASSES_WHOLE =
   HOOK_CONTEXT_REACHES_THE_MODEL_WHOLE_UP_TO_CHARS - CHARS_LEFT_FOR_THE_REPLY_LANGUAGE_WORDS
 
 export const START_IN_STATUS_LOG = 'inStatusLog'
+export const TMUX_NAME_AFTER_THE_START = 'tmuxNow'
 export const FROM_SESSION_FIELD = 'fromSession'
 export const TO_SESSION_FIELD = 'toSession'
 export const SENT_TO_A_SESSION_EVENT = 'sent'
@@ -165,13 +166,15 @@ case "$event" in
     # CC§5
     if [ "$event" = "start" ] && [ -n "$CLAUDE_JOB_DIR" ] && { [ "$src" = "fork" ] || [ "$src" = "startup" ]; }; then exit 0; fi
     acct="$(printf '%s' "$ANT_ACCOUNT" | tr -d '"\\\\[:cntrl:]')"
+    named=""
     if [ "$event" = "start" ] && [ "$KOLOFT_TMUX_FOLLOW" = "1" ] && [ -n "$TMUX" ] && [ -n "$sid" ]; then
       # ADR-0044
       nf="$HOME/.koloft/tabs/$tab.tmux"
       name_tmux_session "$nf" "k-$sid" "$(cat "$nf" 2>/dev/null)"
+      named="$(cat "$nf" 2>/dev/null)"
     fi
     logged=""
-    [ "$event" = "start" ] && logged=',"${START_IN_STATUS_LOG}":true'
+    [ "$event" = "start" ] && logged=',"${START_IN_STATUS_LOG}":true,"${TMUX_NAME_AFTER_THE_START}":"'"\${named:-$tm}"'"'
     note="$(printf '{"tabId":"%s","event":"%s","sessionId":"%s","transcriptPath":"%s","cwd":"%s","reason":"%s","source":"%s","account":"%s","tmux":"%s"%s}' "$tab" "$event" "$sid" "$tp" "$cwd" "$reason" "$src" "$acct" "$tm" "$logged")"
     printf '%s\\n' "$note" > "$reg/$tab.json"
     # CC§1

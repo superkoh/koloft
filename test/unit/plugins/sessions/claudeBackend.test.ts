@@ -220,7 +220,7 @@ function machineBackend(
         binds.push([id, sid])
       },
       remoteOf: (id: string) => tabs[id],
-      setRemoteTmuxName: () => {},
+      setRemoteTmuxName: heard('setRemoteTmuxName'),
       noteWhenItStopped: () => {},
       noteWhenItWasAsked: () => {},
       setSessionCrons: heard('setSessionCrons'),
@@ -562,9 +562,12 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
       { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
       ...turnsOfALongDay,
-      { ...lastRun('start', 'sid-new'), source: 'clear' }
+      lastRun('prompt', 'sid-of-pty-a'),
+      lastRun('stop', 'sid-of-pty-a', { bgl: 'b1:shell' })
     ])
-    await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-new'), { timeout: 5000 })
+    await vi.waitFor(() => expect(tasksLeftHeardOnceTheLogIsRead(m)).toHaveLength(1), {
+      timeout: 5000
+    })
     expect(turnsOf(m.events, 'pty-a')).toEqual([])
   })
 
@@ -585,9 +588,12 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
       m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
         { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
         ...turnsOfALongDay,
-        { ...lastRun('start', 'sid-new'), source: 'clear' }
+        lastRun('prompt', 'sid-of-pty-a'),
+        lastRun('stop', 'sid-of-pty-a', { bgl: 'b1:shell' })
       ])
-      await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-new'), { timeout: 10_000 })
+      await vi.waitFor(() => expect(tasksLeftHeardOnceTheLogIsRead(m)).toHaveLength(1), {
+        timeout: 10_000
+      })
       expect(opensOfTheLog).toBeGreaterThan(2)
       expect(turnsOf(m.events, 'pty-a')).toEqual([])
     } finally {
@@ -797,12 +803,43 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
   })
 
   // CC§5
-  it('goes on reporting a conversation its tab had followed to a new session id before Koloft quit, whose lines name no tmux session: no ended turn again, the turn left open once, and what comes after live', async () => {
+  it('follows at once a conversation the claude still running there had moved to a new session id before Koloft quit and that ran a turn while Koloft was closed, without reporting that turn, and reports the next one', async () => {
+    const m = machineBackend(['pty-a'])
+    m.writeTranscript('sid-of-pty-a', [
+      { type: 'user', sessionId: 'sid-of-pty-a' },
+      { type: 'continued-in', continuedInSessionId: 'sid-moved' }
+    ])
+    m.writeTranscript('sid-moved', [{ type: 'user', sessionId: 'sid-moved' }])
+    m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup', tmuxNow: 'k-sa' },
+      ...endedTurn('sid-of-pty-a', 'stop')
+    ])
+    const aTurnInTheBackground = [
+      lastRun('prompt', 'sid-moved', { tmux: '' }),
+      lastRun('stop', 'sid-moved', { tmux: '' })
+    ]
+    m.appendLog('pty-gone.status.jsonl', aTurnInTheBackground)
+    await vi.waitFor(() => expect(m.binds).toEqual([['pty-a', 'sid-moved']]), { timeout: 5000 })
+    expect(turnsOf(m.events, 'pty-a')).toEqual([])
+    m.appendLog('pty-gone.status.jsonl', aTurnInTheBackground)
+    await vi.waitFor(() => expect(turnsOf(m.events, 'pty-a')).toEqual(['prompt', 'stop']), {
+      timeout: 5000
+    })
+    expect(m.binds).toEqual([['pty-a', 'sid-moved']])
+  })
+
+  // CC§5
+  it('goes on reporting a conversation its tab had followed to a new session id before Koloft quit, whose lines name no tmux session, and never takes that tab back to the old one, whose start the log begins with: no ended turn again, the turn left open once, and what comes after live', async () => {
     const m = machineBackend()
     m.closeTab('pty-a')
     m.attachAnotherTab(A_TAB_ATTACHED_LATER, 'k-sid-moved', 'sid-moved')
+    m.writeTranscript('sid-of-pty-a', [
+      { type: 'user', sessionId: 'sid-of-pty-a' },
+      { type: 'continued-in', continuedInSessionId: 'sid-moved' }
+    ])
+    m.writeTranscript('sid-moved', [{ type: 'user', sessionId: 'sid-moved' }])
     m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
-      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup', tmuxNow: 'k-sa' },
       ...endedTurn('sid-of-pty-a', 'stop'),
       lastRun('prompt', 'sid-moved', { tmux: '' }),
       lastRun('stop', 'sid-moved', { tmux: '' }),
@@ -815,6 +852,8 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
       lastRun('prompt', 'sid-moved', { tmux: '' })
     ])
     await vi.waitFor(() => expect(turns()).toEqual(['prompt', 'stop', 'prompt']), { timeout: 5000 })
+    expect(m.binds).toEqual([])
+    expect(m.trackerHeard.filter(([method]) => method === 'setRemoteTmuxName')).toEqual([])
   })
 
   // CC§5
@@ -845,10 +884,10 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
       lastRun('prompt', 'sid-of-pty-a'),
       lastRun('stop', 'sid-of-pty-a', { bgl: 'b1:local_bash,a2:subagent' })
     ])
-    const tasksLeft = (): unknown[] =>
-      m.trackerHeard.filter(([method]) => method === 'rememberTasksItsLastTurnLeft')
-    await vi.waitFor(() => expect(tasksLeft()).not.toEqual([]), { timeout: 5000 })
-    expect(tasksLeft()).toEqual([
+    await vi.waitFor(() => expect(tasksLeftHeardOnceTheLogIsRead(m)).not.toEqual([]), {
+      timeout: 5000
+    })
+    expect(tasksLeftHeardOnceTheLogIsRead(m)).toEqual([
       [
         'rememberTasksItsLastTurnLeft',
         'pty-a',
@@ -880,6 +919,11 @@ const AN_OPEN_QUESTION = {
 const STILL_RUNNING_THERE = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
 const A_LONG_PROMPT = 'x'.repeat(2000)
 const TURNS_IN_A_LOG_LONGER_THAN_ONE_READ = 200
+
+const tasksLeftHeardOnceTheLogIsRead = ({
+  trackerHeard
+}: Pick<ReturnType<typeof machineBackend>, 'trackerHeard'>): unknown[] =>
+  trackerHeard.filter(([method]) => method === 'rememberTasksItsLastTurnLeft')
 
 function lastRun(event: string, sid: string, more: object = {}): object {
   return { tabId: 'pty-gone', event, sessionId: sid, message: '', tmux: 'k-sa', ...more }

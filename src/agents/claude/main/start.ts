@@ -36,6 +36,7 @@ import {
 import { writeLineInTurn } from './crossSessionMessage'
 import { ClaudeSessionStore, liveSessionsOf } from './claudeSessionStore'
 import { PROJECTS_ROOT, SessionTracker } from './sessionTracker'
+import { WorkAtRest } from './workAtRest'
 import createTranscriptSearchWorker from './transcriptSearchWorker?nodeWorker'
 
 const leavesNothingToCleanUp = (): void => {}
@@ -82,6 +83,8 @@ export const start: StartAgent = (koloft) => {
   tracker.pidOf = (tabId) => pty.pidOf(tabId)
   tracker.ranOnOf = (id) => koloft.homeAccounts.sessionAccounts()?.of(agent.id, id)
   tracker.dialogJustClosed = (tabId) => dialogs.justClosedADialog(tabId)
+  const workAtRest = new WorkAtRest(path.join(userData, 'claude-work-at-rest.json'))
+  tracker.atRestBeforeThisRun = (sessionId) => workAtRest.of(agent.id, sessionId)
   const savedUsage = new SavedUsage(path.join(userData, 'usage-snapshots.json'))
   const { pickForLaunch, pickedAccountEnv, accounts } = claudeAccountsOf({
     ptyMgr: pty,
@@ -280,6 +283,7 @@ export const start: StartAgent = (koloft) => {
           tracker.on('update', () => {
             k.stored.changed()
             built.noteFactsForTheNextKoloft()
+            workAtRest.note(tracker.workAtRest())
           })
           tracker.on('relocated', (moved) => k.relocated(moved))
           tracker.on('tool-done', ({ tabId, ...call }) => k.toolDone(tabId, call))
@@ -323,6 +327,7 @@ export const start: StartAgent = (koloft) => {
       quitting = true
       store?.dispose()
       savedUsage.flushSync()
+      workAtRest.flushSync()
     }
   }
 }
