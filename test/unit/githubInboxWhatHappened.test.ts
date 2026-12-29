@@ -21,7 +21,9 @@ import {
   SAM_AT_HOME,
   SAMS_ACCOUNT,
   ago,
-  inboxOfGithub
+  inboxOfGithub,
+  type InboxOfGithub,
+  type Sidebar
 } from './helpers/githubInbox'
 
 const SHOP = 'acme/shop'
@@ -167,7 +169,11 @@ describe('why a thing left GitHub’s list', () => {
   }
 
   async function threeThingsInTheLine() {
-    const inbox = inboxOfGithub()
+    const sidebar: Sidebar = {
+      '/work/shop': 'github.com/Acme/Shop',
+      '/work/till': 'github.com/acme/till'
+    }
+    const inbox = inboxOfGithub({ sidebar })
     const { github } = inbox
     const world: World = {
       assigned: github.issue(SHOP, 412, { by: DANA, assignees: [SAM.login], createdAt: LAST_WEEK }),
@@ -175,7 +181,7 @@ describe('why a thing left GitHub’s list', () => {
       mine: github.pull(SHOP, 405, { by: SAM, createdAt: LAST_WEEK })
     }
     expect(await inbox.look()).toHaveLength(3)
-    return { inbox, world, idOf: (which: keyof World) => github.idOf(world[which]) }
+    return { inbox, sidebar, world, idOf: (which: keyof World) => github.idOf(world[which]) }
   }
 
   it.each<[string, keyof World, (world: World) => void, string]>([
@@ -260,39 +266,35 @@ describe('why a thing left GitHub’s list', () => {
     expect(await inbox.goneBecause([idOf(which)])).toEqual({ [idOf(which)]: null })
   })
 
-  it.each<[string, Partial<GithubInboxSettings>]>([
+  it.each<[string, (inbox: InboxOfGithub, sidebar: Sidebar) => void]>([
     [
-      'Only these',
-      {
-        repositories: 'only-listed',
-        repositoryLists: { 'only-listed': ['https://github.com/Acme/Till'], 'all-but-listed': [] }
-      }
+      'its repository is switched off',
+      ({ settings }) => void (settings.repositoriesOff = ['github.com/acme/shop'])
     ],
     [
-      'All except these',
-      {
-        repositories: 'all-but-listed',
-        repositoryLists: { 'only-listed': [SHOP], 'all-but-listed': ['Acme/Shop'] }
-      }
+      'the workspace of its repository is taken off the sidebar',
+      (_inbox, sidebar) => void delete sidebar['/work/shop']
     ]
   ])(
-    'its repository is left out by "%s": all its things leave without a word, one closed since too, those of another repository stay, and allowed again they are back',
+    '%s: all its things leave without a word, one closed since too, those of another repository stay, and once that is undone they are back',
     async (_which, leavesOutTheShop) => {
-      const { inbox, world, idOf } = await threeThingsInTheLine()
+      const { inbox, sidebar, world, idOf } = await threeThingsInTheLine()
       const till = inbox.github.idOf(
         inbox.github.issue('acme/till', 7, { by: DANA, assignees: [SAM.login] })
       )
       const waiting = [idOf('toReview'), idOf('mine')]
       world.assigned.closed = true
-      const before = { ...inbox.settings }
-      Object.assign(inbox.settings, leavesOutTheShop)
+      const before = { settings: { ...inbox.settings }, sidebar: { ...sidebar } }
+      leavesOutTheShop(inbox, sidebar)
+      expect((await inbox.look()).map((t) => t.id)).toEqual([till])
       expect(await inbox.goneBecause([idOf('assigned'), ...waiting, till])).toEqual({
         [idOf('assigned')]: null,
         [idOf('toReview')]: null,
         [idOf('mine')]: null
       })
 
-      Object.assign(inbox.settings, before)
+      Object.assign(inbox.settings, before.settings)
+      Object.assign(sidebar, before.sidebar)
       expect((await inbox.look()).map((t) => t.id).sort()).toEqual([...waiting, till].sort())
     }
   )
@@ -317,7 +319,10 @@ describe('why a thing left GitHub’s list', () => {
   })
 
   it('one GitHub cannot find any more leaves without a word, and the others asked about with it still say why they left, however many there are', async () => {
-    const inbox = inboxOfGithub()
+    const inbox = inboxOfGithub({
+      sidebar: { '/work/shop': `github.com/${SHOP}`, '/work/gone': 'github.com/acme/gone' }
+    })
+    await inbox.look()
     const closed = Array.from({ length: 120 }, (_, i) =>
       inbox.github.idOf(inbox.github.issue(SHOP, i + 1, { by: DANA, closed: true }))
     )
@@ -329,17 +334,20 @@ describe('why a thing left GitHub’s list', () => {
     })
   })
 
-  it('after its repository got another name the old card leaves without a word, so the thing has one card', async () => {
-    const inbox = inboxOfGithub()
+  it('after its repository got another name, which the clone does not know yet, the old card leaves without a word and the thing comes in with its workspace, so it has one card', async () => {
+    const inbox = inboxOfGithub({
+      sidebar: { '/work/shop': `github.com/${SHOP}`, '/work/till': 'github.com/acme/till' }
+    })
     const waits = { by: DANA, assignees: [SAM.login], createdAt: LAST_WEEK }
     inbox.github.issue(SHOP, 412, waits)
     inbox.github.issue('acme/till', 7, waits)
     const before = (await inbox.look()).map((t) => t.id)
     inbox.github.rename(SHOP, 'acme/store')
-    const after = (await inbox.look()).map((t) => t.id)
-    const left = before.filter((id) => !after.includes(id))
-    expect(left).toEqual(['github.com/acme/shop#412'])
-    expect(after).toHaveLength(2)
+    const after = (await inbox.look()).map((t) => [t.id, t.workspaces])
+    expect(Object.fromEntries(after)).toEqual({
+      'github.com/acme/store#412': ['/work/shop'],
+      'github.com/acme/till#7': ['/work/till']
+    })
     expect(await inbox.goneBecause(before)).toEqual({ 'github.com/acme/shop#412': null })
   })
 })
@@ -390,6 +398,7 @@ describe('an answer of GitHub that is not a full answer', () => {
   it('a whole search the account may not read fails the look', async () => {
     const { inbox } = withOneThing()
     inbox.github.answersInstead = (question) => {
+      if (!question.includes('search(')) return undefined
       const [as, ...others] = [...question.matchAll(/(\w+): search\(/g)].map(([, name]) => name)
       const data = Object.fromEntries(others.map((name) => [name, NOTHING_FOUND]))
       return answers({ ...data, [as]: null }, [

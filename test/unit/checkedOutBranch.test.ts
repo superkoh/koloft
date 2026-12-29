@@ -453,9 +453,12 @@ describe('which repository a folder holds', () => {
     expect(await repoOfFolder(dir, THIS_MAC)).toBe(repo)
   })
 
-  it('without a remote, or gone, it holds none; when its machine does not answer that is not known', async () => {
-    for (const dir of [repoOn('main'), path.join(tmp, 'gone')])
+  it('one that is no repository or has no remote holds none; for one that is gone, as on an unplugged disk, or whose machine does not answer, that is not known', async () => {
+    const plain = path.join(tmp, 'plain')
+    fs.mkdirSync(plain)
+    for (const dir of [plain, repoOn('main')])
       expect(await repoOfFolder(dir, THIS_MAC), dir).toBeNull()
+    expect(await repoOfFolder(path.join(tmp, 'gone'), THIS_MAC)).toBeUndefined()
     expect(await repoOfFolder(tmp, { ...THIS_MAC, runScript: async () => null })).toBeUndefined()
   })
 })

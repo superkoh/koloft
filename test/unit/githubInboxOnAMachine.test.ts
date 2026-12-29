@@ -8,7 +8,7 @@ import {
   machineHome,
   runOnMachine
 } from './helpers/gitAccountsWorld'
-import { githubInboxSource } from '../../src/plugins/github/main/inbox/source'
+import { githubInbox } from '../../src/plugins/github/main/inbox/source'
 import { DEFAULT_GITHUB_INBOX } from '../../src/plugins/github/shared/settings'
 import { formatRemoteKey } from '../../src/shared/remoteKey'
 
@@ -23,7 +23,9 @@ it('a workspace on another machine can use the account only once that machine is
   const noRepository = formatRemoteKey(MACHINE, machineHome)
   const { service, ...koloft } = launchKoloft()
   try {
-    const { accounts } = githubInboxSource({
+    const {
+      source: { accounts }
+    } = githubInbox({
       settings: () => ({ ...DEFAULT_GITHUB_INBOX, accounts: [SAMS_ACCOUNT] }),
       gh: async () => {
         throw new Error('This case asks GitHub nothing.')
@@ -32,6 +34,9 @@ it('a workspace on another machine can use the account only once that machine is
       whyItCannotUse: (ws, id) => service.whyItCannotUse(ws, id),
       pick: (ws, id) => service.pick(ws, id),
       repoOf: async () => undefined,
+      savedRepositories: { load: () => ({}), save: () => {} },
+      lookNow: () => {},
+      repositoriesChanged: () => {},
       pinnedPaths: () => [workspace],
       accounts: {
         ready: async () => {},
