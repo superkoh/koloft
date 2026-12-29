@@ -67,6 +67,9 @@ interface PageField {
   defaultValue?: string
   checked?: boolean
   defaultChecked?: boolean
+  options?: Iterable<{ defaultSelected: boolean }>
+  selectedIndex?: number
+  multiple?: boolean
   readOnly?: boolean
   disabled?: boolean
   shadowRoot?: { activeElement: PageField | null } | null
@@ -110,16 +113,21 @@ const somethingWasEdited = (e: PageEvent): void => {
   tellWhetherAnEditIsLeft()
 }
 const itsPageIsGone = (e: PageEvent): void => {
-  if (windowsWithAnEdit.delete(e.currentTarget)) tellWhetherAnEditIsLeft()
+  if (e.isTrusted && windowsWithAnEdit.delete(e.currentTarget)) tellWhetherAnEditIsLeft()
 }
-const differsFromWhatThePageSet = (field: PageField): boolean =>
-  field.checked !== field.defaultChecked ||
-  ((field.tagName === 'TEXTAREA' || TYPED_INPUT_TYPES.has(field.type ?? '')) &&
-    field.value !== field.defaultValue)
+const differsFromWhatThePageSet = (field: PageField): boolean => {
+  if (field.options) {
+    const given = [...field.options].findIndex((option) => option.defaultSelected)
+    return field.selectedIndex !== (given < 0 && !field.multiple ? 0 : given)
+  }
+  if (field.type === 'checkbox' || field.type === 'radio')
+    return field.checked !== field.defaultChecked
+  return field.value !== field.defaultValue
+}
 const editsCameBackWithTheBackButton = (e: PageEvent): void => {
   const { document, performance } = e.currentTarget
   if (performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') return
-  if ([...document.querySelectorAll('input, textarea')].some(differsFromWhatThePageSet))
+  if ([...document.querySelectorAll('input, textarea, select')].some(differsFromWhatThePageSet))
     somethingWasEdited(e)
 }
 const EVENTS_OF_AN_EDIT = ['input', 'beforeinput', 'paste', 'drop']

@@ -158,6 +158,8 @@ const PASTES_A_DRAFT_ITSELF_WHATEVER_THE_CLIPBOARD_HOLDS = `<div contenteditable
   })
 </script>`
 
+const PICK_LIST = '<select><option>one</option><option>two</option></select>'
+
 async function clickAndType(guest: Page, field: Locator, text: string): Promise<void> {
   await field.click()
   await guest.keyboard.type(text)
@@ -430,17 +432,6 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
     await waitBooted(page)
     await startSessionIn(page, 'ws-a')
     const otherSession = await openAndTypeInItsField(app, page, 'typed-other-session')
-
-    await startSessionIn(page, 'ws-b')
-    await openAndShow(page, 'untouched', '<input>')
-    await openAndShow(page, 'filled-by-script', PUTS_A_VALUE_INTO_ITS_OWN_FIELD)
-    await expect((await guestByUrl(app, '/filled-by-script')).locator('input')).toHaveValue(
-      'by the script'
-    )
-    await openAndShow(page, 'ticked', '<input type="checkbox">')
-    const box = (await guestByUrl(app, '/ticked')).locator('input')
-    await box.click()
-    await expect(box).toBeChecked()
     const sameSite = await openAndTypeInItsField(
       app,
       page,
@@ -458,6 +449,17 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
     const editor = editorPage.frameLocator('iframe').locator('body')
     await clickAndType(editorPage, editor, 'typed-written-frame')
     await expect(editor).toHaveText('typed-written-frame')
+
+    await startSessionIn(page, 'ws-b')
+    await openAndShow(page, 'untouched', '<input>')
+    await openAndShow(page, 'filled-by-script', PUTS_A_VALUE_INTO_ITS_OWN_FIELD)
+    await expect((await guestByUrl(app, '/filled-by-script')).locator('input')).toHaveValue(
+      'by the script'
+    )
+    await openAndShow(page, 'ticked', '<input type="checkbox">')
+    const box = (await guestByUrl(app, '/ticked')).locator('input')
+    await box.click()
+    await expect(box).toBeChecked()
     await openAndShow(page, 'typed-by-script-editor', TYPES_ITS_OWN_TEXT_AS_NEW_EDITORS_DO)
     const ownTyping = await guestByUrl(app, '/typed-by-script-editor')
     const typedInto = ownTyping.locator('div')
@@ -503,7 +505,7 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
     await expect(inFront.field).toHaveValue('typed-in-front')
   })
 
-  test('a hidden page the owner typed in goes like any other once its form was sent, a link was followed, or the iframe with the text went to another page or was removed, also when another page crashed after typing, or the owner went on and came Back to a page they never touched, while a page that only changed its own address keeps the text, and so does one the owner came Back to, where the browser put the text in again', async ({
+  test('a hidden page the owner typed in goes like any other once its form was sent, a link was followed, or the iframe with the text went to another page or was removed, also when another page crashed after typing, or the owner went on and came Back to a page they never touched, while a page that only changed its own address and only pretended to be left keeps the text, and so does one the owner came Back to, where the browser put in again the text they typed or the choice they made', async ({
     app,
     page,
     env
@@ -536,16 +538,29 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
     await expect(cameBack.guest.locator('p')).toHaveText('typed-and-back')
     await expect(cameBack.field).toHaveValue('typed-and-back')
 
+    await openAndShow(page, 'picked-and-back', `${PICK_LIST}${link}`)
+    const picked = await guestByUrl(app, '/picked-and-back')
+    const pickList = picked.locator('select')
+    await picked.click('p')
+    await pickList.focus()
+    await picked.keyboard.type('two')
+    await expect(pickList).toHaveValue('two')
+    await followTheLink(picked)
+    await navButton(page, 'Back').click()
+    await expect(picked.locator('p')).toHaveText('picked-and-back')
+    await expect(pickList).toHaveValue('two')
+
     await openAndShow(
       page,
       'untouched-and-back',
-      `<input type="checkbox"><input value="set by the page">${link}`
+      `<input type="checkbox"><input value="set by the page">${PICK_LIST}${link}`
     )
     const untouched = await guestByUrl(app, '/untouched-and-back')
     await followTheLink(untouched)
     await navButton(page, 'Back').click()
     await expect(untouched.locator('p')).toHaveText('untouched-and-back')
 
+    await startSessionIn(page, 'ws-b')
     const moved = await openAndTypeInItsField(app, page, 'frame-moved-on', frame)
     await moved.guest.keyboard.press('Enter')
     await expect(moved.guest.frameLocator('iframe').locator('p')).toHaveText('sent-in-frame')
@@ -556,6 +571,7 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
     const samePage = await openAndTypeInItsField(app, page, 'new-address-only')
     await samePage.guest.evaluate(() => history.pushState({}, '', '?step=2'))
     await expect.poll(() => samePage.guest.url()).toContain('?step=2')
+    await samePage.guest.evaluate(() => window.dispatchEvent(new Event('pagehide')))
 
     await openAndTypeInItsField(app, page, 'crashed')
     await crashGuest(app, '/crashed')
@@ -572,6 +588,7 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
         'frame-removed',
         'new-address-only',
         'on-screen',
+        'picked-and-back',
         'sent',
         'typed-and-back',
         'untouched-and-back'
@@ -580,9 +597,10 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
     memoryPressure(env, 4)
     await expect
       .poll(aliveBesideTheCrashed, { timeout: TWO_READINGS_FIVE_SECONDS_APART_PLUS_ROOM_MS })
-      .toEqual(['new-address-only', 'on-screen', 'typed-and-back'])
+      .toEqual(['new-address-only', 'on-screen', 'picked-and-back', 'typed-and-back'])
     await expect(samePage.field).toHaveValue('new-address-only')
     await expect(cameBack.field).toHaveValue('typed-and-back')
+    await expect(pickList).toHaveValue('two')
   })
 })
 

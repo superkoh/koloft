@@ -3,7 +3,7 @@ import type { WebPages } from './webPages'
 
 // PLATFORM§8
 export class EditedPages {
-  private frames = new WeakMap<WebContents, Set<number>>()
+  private frames = new WeakMap<WebContents, Map<number, string>>()
 
   constructor(pages: WebPages) {
     pages.onEveryTabPage((page) => {
@@ -17,9 +17,11 @@ export class EditedPages {
 
   reported(page: WebContents, frame: WebFrameMain | null, holdsAnEdit: boolean): void {
     if (!frame) return
-    const edited = this.frames.get(page) ?? new Set()
-    if (holdsAnEdit) edited.add(frame.frameTreeNodeId)
-    else edited.delete(frame.frameTreeNodeId)
+    const edited = this.frames.get(page) ?? new Map<number, string>()
+    const teller = `${frame.processId}:${frame.routingId}`
+    const lateGoodbyeOfThePageBefore = edited.get(frame.frameTreeNodeId) !== teller
+    if (holdsAnEdit) edited.set(frame.frameTreeNodeId, teller)
+    else if (!lateGoodbyeOfThePageBefore) edited.delete(frame.frameTreeNodeId)
     this.frames.set(page, edited)
   }
 
