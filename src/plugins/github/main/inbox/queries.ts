@@ -1,4 +1,5 @@
 import type { GithubInboxSettings } from '../../shared/settings'
+import type { WhereToSearch } from './chosenRepositories'
 
 export const CLOSING_PULLS_FIELD = 'closedByPullRequestsReferences'
 
@@ -120,20 +121,27 @@ const nodesOf = (knowsClosingPulls: boolean): string => `
   ) { nodes { ${EVENTS_OF_A_PULL} } }
 }`
 
-export function searchesFor(s: GithubInboxSettings, now: number): Partial<Record<Kind, string>> {
+export function searchesFor(
+  s: GithubInboxSettings,
+  { everywhere, onMine }: WhereToSearch,
+  now: number
+): SearchPage[] {
   const after = s.myPullsAfterHours
   const openedBefore =
     after === 'never' || after === 0
       ? ''
       : ` created:<${new Date(now - after * HOUR_MS).toISOString().replace(/\.\d+Z$/, 'Z')}`
-  return {
-    ...(s.issuesAssigned && { 'issue-assigned': 'is:issue assignee:@me' }),
-    ...(s.issuesOthersOpened && { 'issue-others-opened': 'is:issue user:@me -author:@me' }),
-    ...(s.issuesIOpened && { 'issue-i-opened': 'is:issue author:@me' }),
-    ...(s.pullsToReview && { 'pull-to-review': 'is:pr user-review-requested:@me' }),
-    ...(s.pullsOthersOpened && { 'pull-others-opened': 'is:pr user:@me -author:@me' }),
-    ...(after !== 'never' && { 'my-pull': `is:pr author:@me${openedBefore}` })
-  }
+  const searches: [Kind, boolean, string, string | null][] = [
+    ['issue-assigned', s.issuesAssigned, 'is:issue assignee:@me', everywhere],
+    ['issue-others-opened', s.issuesOthersOpened, 'is:issue -author:@me', onMine],
+    ['issue-i-opened', s.issuesIOpened, 'is:issue author:@me', everywhere],
+    ['pull-to-review', s.pullsToReview, 'is:pr user-review-requested:@me', everywhere],
+    ['pull-others-opened', s.pullsOthersOpened, 'is:pr -author:@me', onMine],
+    ['my-pull', after !== 'never', `is:pr author:@me${openedBefore}`, everywhere]
+  ]
+  return searches.flatMap(([kind, on, what, where]) =>
+    on && where !== null ? { kind, search: what + where } : []
+  )
 }
 
 export interface SearchPage {

@@ -6,6 +6,7 @@ import { plugin } from '../../plugin'
 import { GITHUB_HOST } from '../../shared/accountLabel'
 import type { GithubInboxSettings } from '../../shared/settings'
 import { checkedOutBranch } from '../openItems'
+import { isOnAChosenRepository } from './chosenRepositories'
 import { HOUR_MS } from './queries'
 import type {
   ClosingPullNode,
@@ -166,6 +167,8 @@ function whoTakesCareOf(
     .flatMap((pull) => {
       const id = thingIdOf(pull.url)
       const waitsItsHours =
+        !!id &&
+        isOnAChosenRepository(id, s) &&
         !!pull.author &&
         owner.isInTheInbox(pull.author.login) &&
         myPullNow(pull.createdAt, s, untilItsAccountHasLooked) === 'comes-in-later'

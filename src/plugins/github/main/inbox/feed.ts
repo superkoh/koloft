@@ -1,6 +1,7 @@
 import { LEAVES_WITHOUT_A_WORD, type InboxFeed, type WhyItIsGone } from '@core/inboxLine'
 import { thingIdOf } from '@shared/githubUrl'
 import type { GithubInboxSettings } from '../../shared/settings'
+import { isOnAChosenRepository, whereToSearch } from './chosenRepositories'
 import { askGithub, FieldNotKnown, type Answered, type AskGh } from './askGithub'
 import {
   aliasOf,
@@ -116,10 +117,7 @@ export function githubFeed({
     now: number
   ): Promise<Wanted[]> => {
     const found = new Found(ctx.owner, s, now)
-    let pages = Object.entries(searchesFor(s, now)).map(([kind, search]): SearchPage => ({
-      kind: kind as Kind,
-      search
-    }))
+    let pages = searchesFor(s, whereToSearch(s, ctx.host, ctx.owner.login), now)
     for (let nth = 0; nth < PAGES_PER_SEARCH_WHEN_BOTS_FILL_THEM && pages.length; nth++) {
       const data = await askPages(ctx, pages)
       const next: (SearchPage & { oldest: number })[] = []
@@ -162,11 +160,12 @@ export function githubFeed({
 
     goneBecause: async ({ gh, owner }, ids) => {
       const s = settings()
-      const asked = ids.flatMap((id) => {
-        const address = addressOf(id)
-        return address ? { id, address } : []
-      })
       const gone: Record<string, WhyItIsGone> = {}
+      const asked = ids.flatMap((id) => {
+        if (!isOnAChosenRepository(id, s)) gone[id] = LEAVES_WITHOUT_A_WORD
+        const address = addressOf(id)
+        return address && !(id in gone) ? { id, address } : []
+      })
       for (let from = 0; from < asked.length; from += ITEMS_IN_ONE_ASK) {
         const some = asked.slice(from, from + ITEMS_IN_ONE_ASK)
         const query = stillWaitsQuery(some.map(({ address }) => address))
