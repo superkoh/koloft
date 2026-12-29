@@ -13,30 +13,40 @@ import {
   type Sidebar
 } from './helpers/githubInbox'
 import { ON_A_MACHINE } from './helpers/githubPlugin'
-import { UNTIL_THE_FIRST_LOOK, newMac, nextLook, pass } from './helpers/inboxLine'
+import { HOUR, MINUTE, UNTIL_THE_FIRST_LOOK, newMac, nextLook, pass } from './helpers/inboxLine'
 
 const SHOP = 'github.com/acme/shop'
 const TILL = 'github.com/acme/till'
 const STORE = 'github.com/acme/store'
 const mine = { by: DANA, assignees: [SAM.login], createdAt: ago(7 * DAY) }
 
-async function koloftWith(sidebar: Sidebar) {
+async function koloftWith(sidebar: Sidebar, given: { arrivedDuringTheUpdate?: string } = {}) {
+  const olderVersion = inboxOfGithub({ sidebar: {} })
   const inbox = inboxOfGithub({ sidebar, inbox: { lookNow: () => koloft.macWakes() } })
   const mac = newMac()
-  const highOnTheTill = (number: number, title: string, createdAt = Date.now()): void => {
+  const open = ({ source }: InboxOfGithub) =>
+    mac.openKoloft({ alsoFrom: [source], withoutTheService: true })
+  const high = (repo: string, number: number, title: string, createdAt = Date.now()): void => {
     mac.ai.says(title, { level: 'high' })
-    inbox.github.issue('acme/till', number, { ...mine, title, createdAt })
+    inbox.github.issue(repo, number, { ...mine, title, createdAt })
   }
   inbox.github.issue('acme/shop', 1, { ...mine, title: 'A wish' })
-  highOnTheTill(2, 'Old outage', ago(7 * DAY))
-  const koloft = mac.openKoloft({ alsoFrom: [inbox.source], withoutTheService: true })
+  high('acme/till', 2, 'Old outage', ago(7 * DAY))
+  if (given.arrivedDuringTheUpdate) {
+    const before = open(olderVersion)
+    await pass(UNTIL_THE_FIRST_LOOK)
+    before.quit()
+    high('acme/shop', 3, given.arrivedDuringTheUpdate)
+    await pass(HOUR)
+  }
+  const koloft = open(inbox)
   await pass(UNTIL_THE_FIRST_LOOK)
   const titles = (state: 'needs-you' | 'closed'): string[] =>
     cardsIn(koloft.inbox.all(), state, {}, Date.now()).map((card) => card.title)
   return {
     inbox,
     mac,
-    highOnTheTill,
+    high,
     waiting: () => titles('needs-you').sort(),
     done: () => titles('closed'),
     sidebarChanges: async (change: Sidebar): Promise<void> => {
@@ -75,7 +85,7 @@ describe('the Inbox when the workspaces or their repositories change', () => {
       expect(koloft.waiting()).toEqual(['A wish', 'Old outage'])
       expect(koloft.mac.rang).toEqual([])
 
-      koloft.highOnTheTill(3, 'New outage')
+      koloft.high('acme/till', 3, 'New outage')
       await nextLook()
       expect(koloft.mac.rang).toEqual(['New outage'])
     }
@@ -100,6 +110,34 @@ describe('the Inbox when the workspaces or their repositories change', () => {
     expect(koloft.waiting()).toEqual(['A wish', 'Old outage'])
     expect(koloft.done()).toEqual([])
     expect(koloft.mac.rang).toEqual([])
+  })
+
+  it('after an update from a version that knew no repositories: what arrived while Koloft was closed rings at the first look; a workspace added later brings its old things in without a sound', async () => {
+    const koloft = await koloftWith(
+      { '/work/shop': SHOP },
+      { arrivedDuringTheUpdate: 'Shop is down' }
+    )
+    expect(koloft.waiting()).toEqual(['A wish', 'Shop is down'])
+    expect(koloft.mac.rang).toEqual(['Shop is down'])
+
+    await koloft.sidebarChanges({ '/work/till': TILL })
+    expect(koloft.waiting()).toEqual(['A wish', 'Old outage', 'Shop is down'])
+    expect(koloft.mac.rang).toEqual(['Shop is down'])
+  })
+
+  it('a clone that is given the new name its repository has on GitHub is no new repository: a thing that came since the last look rings', async () => {
+    const koloft = await koloftWith({ '/work/shop': SHOP })
+    await koloft.sidebarChanges({ '/work/till': TILL })
+    koloft.inbox.github.rename('acme/till', 'acme/store')
+    await nextLook()
+    koloft.high('acme/store', 3, 'New outage')
+    await pass(MINUTE)
+    expect(koloft.waiting()).toEqual(['A wish', 'Old outage'])
+
+    await koloft.sidebarChanges({ '/work/till': STORE })
+    await nextLook()
+    expect(koloft.waiting()).toEqual(['A wish', 'New outage', 'Old outage'])
+    expect(koloft.mac.rang).toEqual(['New outage'])
   })
 
   it('nothing new in the sidebar: GitHub is not asked before its time', async () => {

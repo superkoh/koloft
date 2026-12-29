@@ -39,9 +39,12 @@ export function workspaceRepositories(d: WorkspaceRepositoriesDeps): WorkspaceRe
   const joined = new Map(Object.entries(saved.workspaces ?? {}))
   const calledNow = new Map(Object.entries(saved.calledNow ?? {}))
   const hasAnswered = new Set<string>()
+  let isFirstAskEver = !saved.workspaces
   let kept = ''
 
   const nameNow = (name: string): string => calledNow.get(lower(name)) ?? name
+  const isSameRepository = (a: string, b: string): boolean =>
+    lower(nameNow(a)) === lower(nameNow(b))
   const everyName = (): string[] => [
     ...new Set([...[...joined.values()].map(({ repo }) => repo), ...d.off()].map(lower))
   ]
@@ -86,6 +89,13 @@ export function workspaceRepositories(d: WorkspaceRepositoriesDeps): WorkspaceRe
     d.changed(shown())
   }
 
+  const joins = (workspace: string, repo: string): void => {
+    const its = joined.get(workspace)
+    if (its?.repo === repo) return
+    const since = its && isSameRepository(its.repo, repo) ? its.since : Date.now()
+    joined.set(workspace, { repo, since: isFirstAskEver ? 0 : since })
+  }
+
   const ask = async (workspaces: string[]): Promise<void> => {
     await Promise.all(
       workspaces.map(async (workspace) => {
@@ -93,10 +103,10 @@ export function workspaceRepositories(d: WorkspaceRepositoriesDeps): WorkspaceRe
         if (repo === undefined) return
         hasAnswered.add(workspace)
         if (repo === null || !SERVER_OWNER_NAME.test(repo)) joined.delete(workspace)
-        else if (joined.get(workspace)?.repo !== repo)
-          joined.set(workspace, { repo, since: Date.now() })
+        else joins(workspace, repo)
       })
     )
+    isFirstAskEver = false
     const pinned = new Set(d.pinnedPaths())
     for (const workspace of joined.keys()) if (!pinned.has(workspace)) joined.delete(workspace)
     for (const workspace of hasAnswered) if (!pinned.has(workspace)) hasAnswered.delete(workspace)
