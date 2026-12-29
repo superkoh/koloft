@@ -185,12 +185,19 @@ async function boundAgy(page: Page): Promise<{ tabId: string; id: string }> {
   return found!
 }
 
+async function agyConversationOnceItsRowReadsWaitingAfterTheFirstTurn(
+  page: Page
+): Promise<{ tabId: string; id: string }> {
+  const ended = await agyConversationOnceFirstTurnEnded(page)
+  await expect(agyRows(page)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+  return ended
+}
+
 async function anAgyTabBesideAClaudeOne(page: Page, env: E2EEnv): Promise<AgyTabWithASender> {
   const senderTab = await aClaudeTabToSendFrom(page)
   await startAgy(page, env)
   await runIn(page, centerTerm(page), 'first turn')
-  const { tabId, id } = await agyConversationOnceFirstTurnEnded(page)
-  await expect(agyRows(page)).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+  const { tabId, id } = await agyConversationOnceItsRowReadsWaitingAfterTheFirstTurn(page)
   return { page, env, home: env.home, agyTab: tabId, agyId: id, senderTab }
 }
 
@@ -1063,7 +1070,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await waitBooted(page)
       const first = await startAgy(page, env)
       await runIn(page, centerTerm(page), 'held elsewhere')
-      const { id } = await agyConversationOnceFirstTurnEnded(page)
+      const { id } = await agyConversationOnceItsRowReadsWaitingAfterTheFirstTurn(page)
       await sendShortcut(app, 'shortcut:close-tab')
       await expect.poll(() => processAlive(first.pid)).toBe(false)
       await expect(agyRows(page)).toHaveClass(/cold/)
@@ -1103,7 +1110,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       const first = await startAgy(page, env)
       await runIn(page, centerTerm(page), 'keep me')
       await expect(agyRows(page)).toContainText('keep me', { timeout: 30_000 })
-      const { id } = await agyConversationOnceFirstTurnEnded(page)
+      const { id } = await agyConversationOnceItsRowReadsWaitingAfterTheFirstTurn(page)
       await sendShortcut(app, 'shortcut:close-tab')
       await expect.poll(() => processAlive(first.pid)).toBe(false)
       await expect(agyRows(page)).toHaveClass(/cold/)
@@ -1273,7 +1280,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await waitBooted(page)
       const first = await startAgy(page, env)
       await runIn(page, centerTerm(page), 'keep me running')
-      const { id } = await agyConversationOnceFirstTurnEnded(page)
+      const { id } = await agyConversationOnceItsRowReadsWaitingAfterTheFirstTurn(page)
       await openMenu(page, agyRows(page))
       await page.locator('.menu .mi', { hasText: 'Keep running' }).click()
       await expect(agyRows(page).locator('.ws-tab-resident')).toBeVisible()
@@ -1391,7 +1398,7 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
       await expect.poll(() => sessionCalls(env).length).toBe(1)
       first = sessionCalls(env)[0]
       await runIn(page, centerTerm(page), 'keep the tree')
-      id = (await agyConversationOnceFirstTurnEnded(page)).id
+      id = (await agyConversationOnceItsRowReadsWaitingAfterTheFirstTurn(page)).id
       fs.writeFileSync(path.join(first.cwd, 'kept.txt'), 'committed on the branch')
       gitCommitAll(first.cwd)
       await sendShortcut(app, 'shortcut:close-tab')

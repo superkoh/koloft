@@ -1,7 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentCaller } from '@core/command'
 import {
   CONNECTOR_WRITE_ASK_WAIT_MS,
@@ -60,6 +60,13 @@ function makeAccount(overrides: Partial<ConnectorAccountMeta> = {}): ConnectorAc
   }
 }
 
+const PREVIEW = {
+  accountLabel: 'alice@example.com',
+  actionSummary: 'Send email',
+  target: 'bob@partner.com',
+  body: 'Hello Bob'
+}
+
 function makeDefinition(overrides: Partial<ConnectorDefinition> = {}): ConnectorDefinition {
   return {
     id: 'mail-svc',
@@ -70,14 +77,10 @@ function makeDefinition(overrides: Partial<ConnectorDefinition> = {}): Connector
     checkHealth: async () => 'ok',
     classify: () => ({
       tier: 'external-write',
-      preview: {
-        accountLabel: 'alice@example.com',
-        actionSummary: 'Send email',
-        target: 'bob@partner.com',
-        body: 'Hello Bob'
-      }
+      preview: PREVIEW,
+      run: async () => ({ ok: true, text: 'Sent' })
     }),
-    run: async () => ({ ok: true, text: 'Sent' }),
+    run: async () => ({ ok: true, text: 'Read' }),
     ...overrides
   }
 }
@@ -89,6 +92,7 @@ function makeRequest(overrides: Partial<ExternalWriteRequest> = {}): ExternalWri
     connector,
     account,
     caller: overrides.caller ?? makeCaller(),
+    commandStartedAt: overrides.commandStartedAt ?? Date.now(),
     preview: overrides.preview ?? {
       accountLabel: account.label,
       actionSummary: 'Send email to bob@partner.com',
@@ -170,7 +174,7 @@ describe('WriteAsks state machine', () => {
     const outcome = await pending
     expect(outcome).toEqual({ decision: 'approved', result: { ok: true, text: 'Message sent' } })
     expect(views()).toEqual([])
-    expect(endedEvents).toEqual([{ id, end: { how: 'sent', at: 'computer' } }])
+    expect(endedEvents).toEqual([{ id, end: { how: 'done', at: 'computer' } }])
   })
 
   it('an ask with nothing for Koloft to run ends as left to the session once allowed', async () => {
@@ -447,9 +451,14 @@ describe('WriteAsks state machine', () => {
     expect(endedEvents).toContainEqual({ id: first.id, end: { how: 'tab-closed' } })
   })
 
-  it('integrates with ConnectorCommandRouter and enforces confirmation regardless of skipPermissions', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-write-asks-'))
-    try {
+  describe('behind a connector command', () => {
+    let dir: string
+    beforeEach(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-write-asks-'))
+    })
+    afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
+
+    function mailRouter(classify: ConnectorDefinition['classify'], asks: WriteAsks) {
       const manifest: PluginManifest = {
         formatVersion: PLUGIN_FORMAT_VERSION,
         id: 'mail-svc',
@@ -461,9 +470,7 @@ describe('WriteAsks state machine', () => {
         commands: [{ verb: 'mail-svc', waitsForOwner: true }]
       }
       const registry = new ConnectorRegistry([manifest])
-      const run = vi.fn(async () => ({ ok: true, text: 'Dispatched' }))
-      registry.register(makeDefinition({ run }))
-
+      registry.register(makeDefinition({ classify }))
       const accounts = new ConnectorAccountStore({
         file: () => path.join(dir, 'connectors.json')
       })
@@ -474,9 +481,7 @@ describe('WriteAsks state machine', () => {
         status: 'ok'
       })
       accounts.setAccountsIn('/tmp/ws-a', 'mail-svc', [added.id])
-
-      const { asks, views } = setupAsks()
-      const router = new ConnectorCommandRouter({
+      return new ConnectorCommandRouter({
         registry,
         accounts,
         secrets: new ConnectorSecretStore({
@@ -488,6 +493,12 @@ describe('WriteAsks state machine', () => {
         isPluginOn: () => true,
         confirmExternalWrite: asks.confirm
       })
+    }
+
+    it('integrates with ConnectorCommandRouter and enforces confirmation regardless of skipPermissions', async () => {
+      const run = vi.fn(async () => ({ ok: true, text: 'Dispatched' }))
+      const { asks, views } = setupAsks()
+      const router = mailRouter(() => ({ tier: 'external-write', preview: PREVIEW, run }), asks)
 
       const caller = makeCaller()
       const declinedPromise = router.dispatch('mail-svc', ['send'], caller)
@@ -507,8 +518,27 @@ describe('WriteAsks state machine', () => {
       expect(approvedReply.exit).toBe(0)
       expect(approvedReply.text).toBe('Dispatched')
       expect(run).toHaveBeenCalledTimes(1)
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true })
-    }
+    })
+
+    it('a slow preparation leaves the box less time: it goes 10 minutes after the command started, not after the box appeared', async () => {
+      vi.useFakeTimers()
+      const preparesMs = 4 * 60_000
+      const run = vi.fn(async () => ({ ok: true, text: 'should not run' }))
+      const { asks, views } = setupAsks()
+      const router = mailRouter(async () => {
+        await new Promise((prepared) => setTimeout(prepared, preparesMs))
+        return { tier: 'external-write', preview: PREVIEW, run }
+      }, asks)
+
+      const reply = router.dispatch('mail-svc', ['send'], makeCaller())
+      await vi.advanceTimersByTimeAsync(preparesMs)
+      expect(views()).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(CONNECTOR_WRITE_ASK_WAIT_MS - preparesMs - 1)
+      expect(views()).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(views()).toEqual([])
+      expect(await reply).toEqual({ exit: 1, text: WRITE_DECLINED_REFUSAL })
+      expect(run).not.toHaveBeenCalled()
+    })
   })
 })

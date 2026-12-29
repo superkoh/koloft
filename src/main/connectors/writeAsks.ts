@@ -112,7 +112,10 @@ export class WriteAsks {
     this.d.owner.waitsOnTheOwner(ask.tabId)
     for (const listener of this.listeners) listener.asked(id, ask)
 
-    timer = setTimeout(() => this.endPending(id, { how: 'timeout' }), waitMs)
+    timer = setTimeout(
+      () => this.endPending(id, { how: 'timeout' }),
+      request.commandStartedAt + waitMs - Date.now()
+    )
     watch = setInterval(() => {
       if (!stillWaiting()) this.endPending(id, { how: 'stopped-waiting' })
     }, checkMs)
@@ -143,7 +146,7 @@ export class WriteAsks {
       this.entries.delete(id)
       this.d.show(this.views())
       this.notifyEnded(id, {
-        how: execute ? 'sent' : 'left-to-the-session',
+        how: execute ? 'done' : 'left-to-the-session',
         at: resolution.at
       })
       return { decision: 'approved', result }
