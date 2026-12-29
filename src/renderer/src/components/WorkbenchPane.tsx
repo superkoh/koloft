@@ -13,7 +13,7 @@ import {
 import { IconDownload, IconMore } from '../icons'
 import { folderFileOf, loopbackPortOf, routeFor } from '@shared/browserRoute'
 import { CDP_GUEST_ID_RETRIES, CDP_GUEST_ID_RETRY_MS } from '@shared/cdpBudget'
-import { isWebPagePath, previewKindForPath } from '@shared/preview'
+import { isWebPagePath } from '@shared/preview'
 import { BACKEND_LABEL, backendIdOf } from '@shared/sessionBackend'
 import { isWorkspaceWorkbenchKey } from '@shared/workbenchState'
 import type {
@@ -566,7 +566,7 @@ export const WorkbenchPane = memo(function WorkbenchPane({
       const used = { guestIds: new Set(inUse.guestIds), owners: new Set(inUse.owners) }
       for (const s of useStore.getState().sessions)
         if (s.tabId && (s.status === 'working' || s.status === 'approval')) used.owners.add(s.tabId)
-      const pages = new Set(
+      const going = new Set(
         [...els.current].flatMap(([id, el]) => {
           const owner = webIndexRef.current.get(id)?.owner
           const goes = mayDropForMemory(
@@ -582,34 +582,22 @@ export const WorkbenchPane = memo(function WorkbenchPane({
           return goes ? [id] : []
         })
       )
-      const pdfs = new Set(
-        (statesRef.current[now.ownerTab ?? '']?.tabs ?? [])
-          .filter(
-            (t) =>
-              bodies.current.has(t.id) &&
-              previewKindForPath(t.path ?? '') === 'pdf' &&
-              !(panelOnScreen && t.id === now.activeId)
-          )
-          .map((t) => t.id)
-      )
-      for (const id of [...pages, ...pdfs]) droppedForMemory.current.add(id)
-      for (const id of pages)
+      if (!going.size) return
+      for (const id of going) {
+        droppedForMemory.current.add(id)
         patchRuntime(id, { loading: false, canBack: false, canForward: false })
-      if (pages.size) setLive((prev) => prev.filter((id) => !pages.has(id)))
-      if (pdfs.size) setVisited((prev) => prev.filter((id) => !pdfs.has(id)))
+      }
+      setLive((prev) => prev.filter((id) => !going.has(id)))
     })
   }, [mounting, patchRuntime])
 
   const activeWebUrl = activeTab?.kind === 'web' ? activeTab.url : undefined
   useLayoutEffect(() => {
     const dropped = droppedForMemory.current
-    for (const id of dropped) if (live.includes(id)) dropped.delete(id)
-    if (!visible || !windowOnScreen || !activeTab) return
-    if (activeTab.kind === 'file' && dropped.delete(activeTab.id))
-      setVisited((prev) => (prev.includes(activeTab.id) ? prev : [...prev, activeTab.id]))
-    if (sessionCold || !activeWebUrl) return
+    for (const id of dropped) if (live.includes(id) || !webIndex.has(id)) dropped.delete(id)
+    if (!visible || !windowOnScreen || sessionCold || !activeTab || !activeWebUrl) return
     if (dropped.delete(activeTab.id)) applyLive(activeTab.id, activeWebUrl)
-  }, [visible, windowOnScreen, sessionCold, activeTab?.id, activeWebUrl, live, applyLive])
+  }, [visible, windowOnScreen, sessionCold, activeTab?.id, activeWebUrl, live, webIndex, applyLive])
 
   const enterEdit = useCallback(
     (tabId: string, path: string, created?: EditFingerprint, tabIsNew = false): void => {
