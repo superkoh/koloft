@@ -1015,6 +1015,7 @@ export class CodexObservation {
       const named = isApproval({ method }) || 'questions' in stored ? stored : undefined
       this.asks.asked({ id, method, threadId, params: p, named })
       this.mainTurn = isApproval({ method }) ? 'approval' : 'input'
+      if (this.mainTurn === 'input') this.markBackgroundCommands(threadId)
       this.publishActivity()
     } else if (method === 'item/started') {
       const file = codexEditTarget(item)

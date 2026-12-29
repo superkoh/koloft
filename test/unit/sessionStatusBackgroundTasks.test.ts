@@ -157,31 +157,42 @@ describe('run-state from the typed task list: each task judged by what it is, an
     expect(parked(tracker, 'tabL18a')).toBeUndefined()
   }, 12_000)
 
-  it("on a remote tab, a tool call in flight the machine's heartbeat reports for this session holds a quiet subagent as working past the silence cap, even when the machine cannot list programs (no ps), and the dot rests once the machine no longer reports it", async () => {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    tracker.track('tabL18r', cwd, { host: 'devbox', projectsRoot, tmuxName: 'k-' + SID })
-    const file = writeJsonl(cwd, SID, initialLines(cwd))
-    tracker.bindSession('tabL18r', file, SID, cwd)
-    await waitFor(tracker, (s) => s.tabId === 'tabL18r' && s.title === 'do some work')
-    writeSubagentJsonl(cwd, SID, 'agent-a1.jsonl', [subagentRec(Date.now())])
-    tracker.toolShellsOnMachineSaid(
-      'devbox',
-      machineSaid([machineShell('bfg'), machineShell('bzz', {}, 'another-session')], false),
-      Date.now()
-    )
-    tracker.setStatus('tabL18r', 'working')
-    await tracker.reportTurnEnd('tabL18r', [{ id: 'a1', type: 'subagent' }])
-    await sleep(SILENCE_MS + SCAN_MS + 200)
-    expect(status(tracker, 'tabL18r')).toBe('working')
-    tracker.toolShellsOnMachineSaid(
-      'devbox',
-      machineSaid([machineShell('bzz', {}, 'another-session')], false),
-      Date.now()
-    )
-    await waitFor(tracker, (s) => s.tabId === 'tabL18r' && s.status === 'waiting', 6000)
-    expect(parked(tracker, 'tabL18r')).toBeUndefined()
-  }, 12_000)
+  it.each([
+    ['the machine no longer reports it', 'tabL18r', true],
+    [
+      'the machine has not answered for so long that its last answer is too old to trust',
+      'tabL18s',
+      false
+    ]
+  ])(
+    "on a remote tab, a tool call in flight the machine's heartbeat reports for this session holds a quiet subagent as working past the silence cap, even when the machine cannot list programs (no ps), and the dot rests once %s; whether its work is over is answered then, or refused with the machine that cannot be reached",
+    async (_once, tab, answers) => {
+      const cwd = makeWorkspace()
+      const tracker = newTracker()
+      tracker.track(tab, cwd, { host: 'devbox', projectsRoot, tmuxName: 'k-' + SID })
+      const file = writeJsonl(cwd, SID, initialLines(cwd))
+      tracker.bindSession(tab, file, SID, cwd)
+      await waitFor(tracker, (s) => s.tabId === tab && s.title === 'do some work')
+      writeSubagentJsonl(cwd, SID, 'agent-a1.jsonl', [subagentRec(Date.now())])
+      tracker.toolShellsOnMachineSaid(
+        'devbox',
+        machineSaid([machineShell('bfg'), machineShell('bzz', {}, 'another-session')], false),
+        Date.now()
+      )
+      tracker.setStatus(tab, 'working')
+      await tracker.reportTurnEnd(tab, [{ id: 'a1', type: 'subagent' }])
+      await sleep(SILENCE_MS + SCAN_MS + 200)
+      expect(status(tracker, tab)).toBe('working')
+      const said = machineSaid([machineShell('bzz', {}, 'another-session')], false)
+      tracker.toolShellsOnMachineSaid('devbox', answers ? said : null, Date.now())
+      await waitFor(tracker, (s) => s.tabId === tab && s.status === 'waiting', 6000)
+      expect(parked(tracker, tab)).toBeUndefined()
+      const stillWorking = runtimeOf(tracker).stillWorking(tab)
+      if (answers) expect(await stillWorking).toBe(false)
+      else await expect(stillWorking).rejects.toThrow('Koloft cannot reach devbox')
+    },
+    12_000
+  )
 
   it("on a remote tab, a reported shell the machine's heartbeat keeps finding holds working past the silence cap, a heartbeat taken before the turn ended does not end it, and the dot rests once Claude says it ended", async () => {
     const tracker = await remoteTabWithAShell('tabR1', 'npm test')
