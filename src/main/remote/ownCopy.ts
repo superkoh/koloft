@@ -22,11 +22,12 @@ const A_START_WAITS_FOR_A_DOWNLOAD_AT_MOST_S = 15
 const A_START_WAITS_WHEN_ONLY_A_BAD_VERSION_IS_THERE_S = 5 * 60
 export const DOWNLOAD_GIVES_UP_AFTER_MIN = 60
 const DOWNLOAD_AGAIN_AFTER_MIN = 10
+const A_HOPELESS_DOWNLOAD_AGAIN_AFTER_MIN = 24 * 60
 const A_COPY_NOBODY_USED_IS_KEPT_FOR_MIN = 24 * 60
 const FREE_DISK_A_DOWNLOAD_NEEDS_KB = 1024 * 1024
 
 export const newestOwnCopyFirstOnPath = (command: string): string =>
-  `for copy in "${REMOTE_HOME}/${ownCopyFolderName(command)}"/[0-9]*; do PATH="$copy:$PATH"; done`
+  `copies="${REMOTE_HOME}/${ownCopyFolderName(command)}"; for copy in $(ls "$copies" 2>/dev/null | sort -t . -k 1,1n -k 2,2n -k 3,3n); do PATH="$copies/$copy:$PATH"; done`
 
 // ADR-0066 ADR-0067
 export const OWN_COPY_FNS = `${STILL_IN_BACKGROUND_FN}
@@ -71,7 +72,7 @@ download_the_copy() {
 get_the_wanted_copy() {
   download="$copies/.$want.download"
   if ! still_in_background "$download" ${DOWNLOAD_GIVES_UP_AFTER_MIN}; then
-    [ -e "$copies/.$want.hopeless" ] ||
+    [ -n "$(find "$copies/.$want.hopeless" -mmin -${A_HOPELESS_DOWNLOAD_AGAIN_AFTER_MIN} 2>/dev/null)" ] ||
       find "$download" -mmin +${DOWNLOAD_AGAIN_AFTER_MIN} -exec rm -f {} + 2>/dev/null
     start_in_background_once "$download" download_the_copy
   fi
