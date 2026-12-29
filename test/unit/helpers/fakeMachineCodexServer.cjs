@@ -17,12 +17,16 @@ wss.on('connection', (ws) => {
   )
   ws.on('message', (data) => {
     const frame = JSON.parse(String(data))
-    fs.appendFileSync(S + '.heard.jsonl', JSON.stringify(frame) + '\n')
-    if (frame.id === undefined) return
     const { loaded, threads } = state()
     const thread = threads[frame.params?.threadId] ?? {}
     // CODEX§47
-    if (frame.method === 'thread/resume' && thread.rollout === false)
+    const refused = frame.method === 'thread/resume' && thread.rollout === false
+    fs.appendFileSync(
+      S + '.heard.jsonl',
+      JSON.stringify(refused ? { ...frame, refused } : frame) + '\n'
+    )
+    if (frame.id === undefined) return
+    if (refused)
       return ws.send(
         JSON.stringify({
           id: frame.id,

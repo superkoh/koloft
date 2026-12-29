@@ -91,7 +91,7 @@ export function openAndHear(
 
 const WITHOUT_THE_CARRIAGE_RETURNS_MACOS_NOW_AND_THEN_DOUBLES = 'stty -opost'
 
-const numberedLines = (count: number): string =>
+export const numberedLines = (count: number): string =>
   `perl -CS -Mutf8 -e 'print "$_ 长行 é🙂\\n" for 1..${count}'`
 
 export const saysNumberedLines = (terminals: Terminals, count: number): Heard =>

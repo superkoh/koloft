@@ -26,3 +26,6 @@ deleting a branch are not on it, by the owner's choice.
   program of the session's own): the owner chose a guard against a slip, not a wall.
 - Showing GitHub's own refusal in the dialog for plain `gh`: the wrapper would have to catch
   gh's output, and its colours and progress bars would change.
+- Naming to gh, after Allow, the repository the dialog showed, instead of only reading the
+  folder's remotes again: with no repository named, `gh repo delete` ignores `--yes` and
+  `gh secret` refuses a folder with several remotes. A name would switch both stops off.
