@@ -20,7 +20,11 @@ ssh -G -- "$server" 2>/dev/null || exit 0`
 const ITS_MAIN_REMOTE_SH = `remote=origin
 git remote get-url origin >/dev/null 2>&1 || remote=$(git remote 2>/dev/null)`
 
-const REPO_OF_A_FOLDER_SH = `cd "$1" 2>/dev/null || exit 0
+const REPO_OF_A_FOLDER_SH = `cd "$1" 2>/dev/null || exit 1
+says=$(LC_ALL=C git rev-parse --git-dir 2>&1) || case $says in
+  *'not a git repository (or any'*) exit 0 ;;
+  *) exit 1 ;;
+esac
 ${ITS_MAIN_REMOTE_SH}
 ${REPO_AND_SSH_SETTINGS_SH}`
 

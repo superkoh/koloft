@@ -11,12 +11,14 @@ import {
   HOUR,
   KIM,
   NOW,
+  NO_REPOSITORY,
   SAM,
   SAM_AT_HOME,
   SAMS_ACCOUNT,
   ago,
   buttonsByNumber,
   inboxOfGithub,
+  type GivenInbox,
   type InboxOfGithub
 } from './helpers/githubInbox'
 
@@ -129,68 +131,53 @@ describe('what GitHub puts in the line', () => {
     }
   )
 
-  const SHOP_AT_WORK = `${COMPANY_SERVER}/Acme/Shop`
   const [SHOP, SHOP_ADMIN, NOTES] = ['Acme/Shop', 'acme/shop-admin', MINE].map(
     (repository) => `github.com/${repository}`
   )
+  const SHOP_AT_WORK = `${COMPANY_SERVER}/Acme/Shop`
 
-  it.each<[string, GithubInboxSettings['repositories'], string[], string[]]>([
+  it.each<[string, string[], string[], string[]]>([
     [
-      'All, with lists left from before: every repository',
-      'all',
-      ['acme/shop'],
+      'every repository has a workspace and is switched on, as at first: things of each',
+      [SHOP, SHOP_ADMIN, NOTES, SHOP_AT_WORK],
+      [],
       [SHOP, SHOP_ADMIN, NOTES, SHOP_AT_WORK]
     ],
+    ['no repository has one: nothing', [], [], []],
     [
-      'Only these, a name typed in other letters and one GitHub does not know: the first, on github.com',
-      'only-listed',
-      ['acme/SHOP', 'acme/never-was'],
+      'one has, its clone written in other letters: things of that one, none of the same name on the company server',
+      ['github.com/ACME/shop'],
+      [],
       [SHOP]
     ],
-    ['Only these, my own one: that one', 'only-listed', ['Sam-Work/Notes'], [NOTES]],
     [
-      'Only these, with the address of the company server first: that one there',
-      'only-listed',
-      ['Git.Acme.test/acme/shop'],
+      'only the one on the company server has: things of that one',
+      [SHOP_AT_WORK],
+      [],
       [SHOP_AT_WORK]
     ],
     [
-      'Only these, pasted as web addresses: those',
-      'only-listed',
-      [
-        'https://github.com/Acme/Shop.git',
-        'https://www.github.com/acme/shop-admin/',
-        `https://${COMPANY_SERVER}/acme/shop`
-      ],
-      [SHOP, SHOP_ADMIN, SHOP_AT_WORK]
-    ],
-    ['Only these, with an empty list: none', 'only-listed', [], []],
-    [
-      'All except these: every other one, that of the same name on the company server too',
-      'all-but-listed',
-      ['acme/SHOP', 'https://github.com/sam-work/notes'],
-      [SHOP_ADMIN, SHOP_AT_WORK]
+      'the one on github.com is switched off: things of every other one',
+      [SHOP, SHOP_ADMIN, NOTES, SHOP_AT_WORK],
+      [SHOP],
+      [SHOP_ADMIN, NOTES, SHOP_AT_WORK]
     ],
     [
-      'All except these, with the address of the company server first: every one but that',
-      'all-but-listed',
-      ['Git.Acme.test/acme/shop'],
+      'the one on the company server is switched off: things of every other one',
+      [SHOP, SHOP_ADMIN, NOTES, SHOP_AT_WORK],
+      [SHOP_AT_WORK],
       [SHOP, SHOP_ADMIN, NOTES]
     ]
   ])(
-    'Repositories set to %s, and from those only what the switches let in',
-    async (_what, repositories, typed, comeIn) => {
-      const theOtherList = ['acme/shop-admin']
+    'repositories and workspaces: %s, and from those only what the switches let in',
+    async (_what, workspacesOf, off, comeIn) => {
       const atWork = account(SAM.login, { host: COMPANY_SERVER })
       const inbox = inboxOfGithub({
         known: [SAMS_ACCOUNT, atWork],
-        settings: {
-          repositories,
-          repositoryLists: {
-            'only-listed': theOtherList,
-            'all-but-listed': theOtherList,
-            ...(repositories !== 'all' && { [repositories]: typed })
-          }
+        settings: { repositoriesOff: off.map((repository) => repository.toLowerCase()) },
+        sidebar: {
+          '/work/plain-folder': NO_REPOSITORY,
+          ...Object.fromEntries(workspacesOf.map((repository, i) => [`/work/${i}`, repository]))
         }
       })
       const ofOthers = [
@@ -227,13 +214,14 @@ describe('what GitHub puts in the line', () => {
     expect(buttonsByNumber(await inbox.look())).toEqual({ 3: 'Finish it', 4: 'Work on it' })
   })
 
-  it('an issue two of my accounts see has one name; the same owner, repository and number on two servers are two things, each started in the workspace of its own server', async () => {
+  it('an issue two of my accounts see has one name; the same owner, repository and number on two servers are two things, each started in a workspace of its own server; a card knows both workspaces of its repository', async () => {
     const atHome = account(SAM_AT_HOME.login)
     const atWork = account(SAM.login, { host: COMPANY_SERVER })
     const inbox = inboxOfGithub({
       known: [SAMS_ACCOUNT, atHome, atWork],
       sidebar: {
         '/work/public-shop': 'github.com/Acme/Shop',
+        '/work/second-clone': 'github.com/acme/shop',
         '/work/company-shop': `${COMPANY_SERVER}/acme/shop`,
         '/work/other': 'github.com/acme/other'
       }
@@ -243,8 +231,8 @@ describe('what GitHub puts in the line', () => {
 
     const seen = await Promise.all([SAMS_ACCOUNT, atHome, atWork].map((who) => inbox.look(who)))
     expect(seen.flat().map(({ id, workspaces }) => ({ id, workspaces }))).toEqual([
-      { id: 'github.com/acme/shop#12', workspaces: ['/work/public-shop'] },
-      { id: 'github.com/acme/shop#12', workspaces: ['/work/public-shop'] },
+      { id: 'github.com/acme/shop#12', workspaces: ['/work/public-shop', '/work/second-clone'] },
+      { id: 'github.com/acme/shop#12', workspaces: ['/work/public-shop', '/work/second-clone'] },
       { id: `${COMPANY_SERVER}/acme/shop#12`, workspaces: ['/work/company-shop'] }
     ])
   })
@@ -282,17 +270,24 @@ describe('what GitHub puts in the line', () => {
     expect(seen).toHaveLength(116)
   })
 
-  it.each<[string, GithubInboxSettings['repositories'], string[]]>([
-    ['Only these, the quiet ones', 'only-listed', ['acme/quiet', 'sam-work/quiet']],
-    ['All except these, the busy ones', 'all-but-listed', ['acme/busy', 'sam-work/busy']]
+  it.each<[string, Pick<GivenInbox, 'settings' | 'sidebar'>]>([
+    [
+      'the busy ones are switched off',
+      { settings: { repositoriesOff: ['github.com/acme/busy', 'github.com/sam-work/busy'] } }
+    ],
+    [
+      'the busy ones have no workspace',
+      {
+        sidebar: {
+          '/work/quiet': 'github.com/acme/quiet',
+          '/work/my-quiet': 'github.com/sam-work/quiet'
+        }
+      }
+    ]
   ])(
     '%s: an old issue assigned to me and an old pull request on my own repository come in behind 600 newer ones on each busy repository, of which GitHub sends none',
-    async (_what, repositories, typed) => {
-      const inbox = inboxOfGithub()
-      Object.assign(inbox.settings, {
-        repositories,
-        repositoryLists: { ...inbox.settings.repositoryLists, [repositories]: typed }
-      })
+    async (_what, given) => {
+      const inbox = inboxOfGithub(given)
       const put = (repository: 'quiet' | 'busy', n: number): void => {
         const made = { by: DANA, createdAt: ago(9 * DAY), updatedAt: ago(n * 60_000) }
         inbox.github.issue(`acme/${repository}`, n, { ...made, assignees: [SAM.login] })
@@ -316,6 +311,6 @@ describe('what GitHub puts in the line', () => {
     for (let n = 2; n <= 800; n++)
       inbox.github.pull(MINE, n, { by: BOT, createdAt: ago(9 * DAY), updatedAt: ago(n) })
     expect((await inbox.look()).map(numberOf)).toEqual([1])
-    expect(inbox.asked).toHaveLength(5)
+    expect(inbox.asked.filter(({ question }) => question.includes('search('))).toHaveLength(5)
   })
 })

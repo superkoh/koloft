@@ -392,8 +392,6 @@ export class GithubServer {
         return thing.assignees.some((login) => sameName(login, who))
       case 'repo':
         return sameName(thing.repo, value)
-      case 'user':
-        return sameName(thing.repo.split('/')[0], who)
       case 'user-review-requested':
         return thing.kind === 'pull' && thing.asks.some((login) => sameName(login, who))
       case 'review-requested':
@@ -415,7 +413,7 @@ export class GithubServer {
     if (typeof first !== 'number' || first > MOST_IN_ONE_PAGE)
       throw new Error('GitHub gives at most 100 in one page.')
     const words = String(query).split(' ').filter(Boolean)
-    const widenEachOther = words.filter((w) => /^(repo|user):/.test(w))
+    const widenEachOther = words.filter((w) => w.startsWith('repo:'))
     const narrow = words.filter((w) => !widenEachOther.includes(w))
     const found = this.things.filter(
       (t) =>

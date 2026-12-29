@@ -24,7 +24,7 @@ export const koloftIsRunning = (pidFile: string | undefined): string =>
   pidFile ? pidIn(shq(pidFile)) : 'true'
 
 const WHY_NOT_FOR_A_BACKGROUND_COPY =
-  'koloft: this session is a copy that runs in the background, and what it asks Koloft would reach the tab of another session. Nothing was done. Tell the owner what you wanted Koloft for.'
+  'koloft: this session runs in the background, and what it asks Koloft would reach the tab of another session. Nothing was done. Tell the owner what you wanted Koloft for.'
 
 // CC§5 ADR-0052
 export const REFUSE_A_BACKGROUND_COPY = `if ${A_BACKGROUND_COPY_RUNS_THIS}; then

@@ -80,6 +80,7 @@ export interface Thing {
   branches?: CheckedOut[]
   takenCareOfBy?: TakesCareOfIt[]
   neverHigh?: true
+  old?: true
   finishedBecause?: WhyItIsGone
   missing?: boolean
 }
@@ -139,6 +140,7 @@ const asInTheLine = (t: Thing): LineThing => ({
   branches: t.branches,
   takenCareOfBy: t.takenCareOfBy,
   neverHigh: t.neverHigh,
+  old: t.old,
   card: {
     blocks: [{ type: 'quote', who: 'Sender', text: t.text }, ...t.blocks],
     actions: t.actions
@@ -235,7 +237,9 @@ export class FakeAi {
   }
 
   readonly score: LineScorer = async (ask) => {
-    const idOf = new Map([...ask.things].map(([key, thing]) => [key, thing.facts.id]))
+    const idOf = new Map(
+      [...ask.things].map(([key, thing]) => [key, thing.facts.id ?? thing.title])
+    )
     this.asks.push({ ids: [...idOf.values()], matters: ask.matters, at: Date.now() })
     this.mostAtOnce = Math.max(this.mostAtOnce, ++this.asksNow)
     const said = new Map(this.said)

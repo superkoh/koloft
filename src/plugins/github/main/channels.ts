@@ -6,6 +6,7 @@ import type {
   PrChecks,
   PrWorktreeResult
 } from '@shared/types'
+import type { InboxRepository } from '../shared/inboxRepositories'
 import { CHANNELS } from '../shared/ipc'
 
 export interface Lookup {
@@ -22,6 +23,7 @@ export interface Lookup {
 export interface ChannelDeps {
   lookup(root: string): Lookup
   prWorktree(root: string, pr: number, branch: string): Promise<PrWorktreeResult>
+  inboxRepositories(): Promise<InboxRepository[]>
 }
 
 const BAD_REQUEST: PrWorktreeResult = { ok: false, reason: 'bad request' }
@@ -64,6 +66,7 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     if (typeof root !== 'string' || !root) return { state: 'no-repo' }
     return deps.lookup(root).openItems(root)
   })
+  ipc.handle(CHANNELS.inboxRepositories, () => deps.inboxRepositories())
   ipc.handle(CHANNELS.prWorktree, async (root: unknown, pr: unknown, branch: unknown) => {
     if (typeof root !== 'string' || !root || !Number.isInteger(pr) || typeof branch !== 'string')
       return BAD_REQUEST

@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { spawnSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
-import { envOfABackgroundJob, envOfAForkCopy, REFUSED_AS_A_COPY } from './helpers/backgroundJob'
+import {
+  COPY_OR_TASK,
+  envOfABackgroundJob,
+  REFUSED_IN_THE_BACKGROUND
+} from './helpers/backgroundJob'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 
 const thisMac = vi.hoisted(() => ({ userData: '', node: '' }))
@@ -138,16 +142,17 @@ function agentsSession(kind: (typeof KINDS)[number]) {
 
 // CC§5 ADR-0052
 describe.each(KINDS)('playwright-cli run %s by a session in the background', (kind) => {
-  it('starts nothing in a copy made with /fork, which has the tab id of another session, and says so', () => {
+  it('starts nothing in a copy made with /fork or a task typed in the list ← opens, which has the tab id of another session, and says so', () => {
     const s = agentsSession(kind)
-    expect(s.runIn(envOfAForkCopy(), 'open', A)).toEqual({
-      code: 1,
-      said: expect.stringMatching(REFUSED_AS_A_COPY)
-    })
+    for (const { who, itsEnv } of COPY_OR_TASK)
+      expect(s.runIn(itsEnv(), 'open', A), who).toEqual({
+        code: 1,
+        said: expect.stringMatching(REFUSED_IN_THE_BACKGROUND)
+      })
     expect(s.run(...EVAL).said).toContain(NOT_OPEN)
   })
 
-  it('runs as ever in one that is no copy', () => {
+  it('runs as ever in one that is neither', () => {
     const s = agentsSession(kind)
     const { code, said } = s.runIn(envOfABackgroundJob({ state: 'running' }), 'open', A)
     expect({ code, said }).toEqual({ code: 0, said: expect.stringContaining(A) })

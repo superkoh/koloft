@@ -1,5 +1,4 @@
 import type { GithubInboxSettings } from '../../shared/settings'
-import type { WhereToSearch } from './chosenRepositories'
 
 export const CLOSING_PULLS_FIELD = 'closedByPullRequestsReferences'
 
@@ -121,9 +120,18 @@ const nodesOf = (knowsClosingPulls: boolean): string => `
   ) { nodes { ${EVENTS_OF_A_PULL} } }
 }`
 
+export interface RepositoryAddress {
+  owner: string
+  name: string
+}
+
+// PLATFORM§32
+const anyOf = (repositories: RepositoryAddress[]): string =>
+  repositories.map(({ owner, name }) => ` repo:${owner}/${name}`).join('')
+
 export function searchesFor(
   s: GithubInboxSettings,
-  { everywhere, onMine }: WhereToSearch,
+  { all, mine }: Record<'all' | 'mine', RepositoryAddress[]>,
   now: number
 ): SearchPage[] {
   const after = s.myPullsAfterHours
@@ -131,16 +139,16 @@ export function searchesFor(
     after === 'never' || after === 0
       ? ''
       : ` created:<${new Date(now - after * HOUR_MS).toISOString().replace(/\.\d+Z$/, 'Z')}`
-  const searches: [Kind, boolean, string, string | null][] = [
-    ['issue-assigned', s.issuesAssigned, 'is:issue assignee:@me', everywhere],
-    ['issue-others-opened', s.issuesOthersOpened, 'is:issue -author:@me', onMine],
-    ['issue-i-opened', s.issuesIOpened, 'is:issue author:@me', everywhere],
-    ['pull-to-review', s.pullsToReview, 'is:pr user-review-requested:@me', everywhere],
-    ['pull-others-opened', s.pullsOthersOpened, 'is:pr -author:@me', onMine],
-    ['my-pull', after !== 'never', `is:pr author:@me${openedBefore}`, everywhere]
+  const searches: [Kind, boolean, string, RepositoryAddress[]][] = [
+    ['issue-assigned', s.issuesAssigned, 'is:issue assignee:@me', all],
+    ['issue-others-opened', s.issuesOthersOpened, 'is:issue -author:@me', mine],
+    ['issue-i-opened', s.issuesIOpened, 'is:issue author:@me', all],
+    ['pull-to-review', s.pullsToReview, 'is:pr user-review-requested:@me', all],
+    ['pull-others-opened', s.pullsOthersOpened, 'is:pr -author:@me', mine],
+    ['my-pull', after !== 'never', `is:pr author:@me${openedBefore}`, all]
   ]
   return searches.flatMap(([kind, on, what, where]) =>
-    on && where !== null ? { kind, search: what + where } : []
+    on && where.length ? { kind, search: what + anyOf(where) } : []
   )
 }
 
@@ -168,17 +176,23 @@ export function lookQuery(
   return `query { ${asked.join('\n')} }`
 }
 
-export interface ItemAddress {
-  owner: string
-  name: string
+export interface ItemAddress extends RepositoryAddress {
   number: number
 }
 
-const itemQuery = ({ owner, name, number }: ItemAddress, fields: string): string =>
-  `repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) {
-  isArchived
-  item: issueOrPullRequest(number: ${number}) { ${fields} }
-}`
+const repositoryQuery = ({ owner, name }: RepositoryAddress, fields: string): string =>
+  `repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${fields} }`
+
+// PLATFORM§32
+export const calledNowQuery = (repositories: RepositoryAddress[]): string =>
+  `query { ${repositories.map((its, i) => `r${i}: ${repositoryQuery(its, 'nameWithOwner')}`).join('\n')} }`
+
+const itemQuery = (item: ItemAddress, fields: string): string =>
+  repositoryQuery(
+    item,
+    `isArchived
+  item: issueOrPullRequest(number: ${item.number}) { ${fields} }`
+  )
 
 const STILL_WAITS = `
 ... on Issue {

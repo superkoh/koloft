@@ -40,6 +40,7 @@ import {
   centerTerm,
   continuedInOf,
   FAKE_SESSION_TITLE,
+  goBackFromTheListToTheConversation,
   killSession,
   listeningPortsOf,
   newSessionInWith,
@@ -517,6 +518,7 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
       await expect(row).toContainText(FAKE_SESSION_TITLE)
 
       await switchToRow(page2, row)
+      await goBackFromTheListToTheConversation(page2)
       await runIn(page2, centerTerm(page2), TURN_LONGER_THAN_ONE_MIRROR_PULL)
       await expect.poll(() => sessionInRow(page2, row), { timeout: 60_000 }).toBe(moved)
       await expect(row).toHaveClass(/\bst-working\b/, { timeout: 60_000 })
@@ -551,6 +553,7 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
       await runIn(page, centerTerm(page), '/move-to-background')
       await expect.poll(() => continuedInOf(beforeTranscript), { timeout: 30_000 }).toBeTruthy()
       const moved = `k-${continuedInOf(beforeTranscript)}`
+      await goBackFromTheListToTheConversation(page)
       await runIn(page, centerTerm(page), 'go on after the move')
       await expect.poll(() => liveTmuxSessions(env), { timeout: 30_000 }).toEqual([moved])
 
