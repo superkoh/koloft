@@ -26,7 +26,11 @@ const LONGER_THAN_ITS_RECONNECT_AND_SEVERAL_SUBSCRIBING_ROUNDS_MS =
   5000 + SEVERAL_SUBSCRIBING_ROUNDS_MS
 const AN_SSH_RUN_ENDS_WITHIN_MS = 5000
 const WHILE_THE_STOP_WAITS_ON_A_SERVER_THAT_IGNORES_TERM_MS = 400
-const TWO_LOOKS_AND_MORE_MS = 3 * ONE_LOOK_AND_ITS_ANSWERS_MS + A_CROWDED_MAC_GETS_THERE_WITHIN_MS
+const BOTH_PROGRAMS_START_WITHIN_MS = 2 * A_CROWDED_MAC_GETS_THERE_WITHIN_MS
+const TWO_LOOKS_AND_MORE_MS =
+  BOTH_PROGRAMS_START_WITHIN_MS +
+  3 * ONE_LOOK_AND_ITS_ANSWERS_MS +
+  A_CROWDED_MAC_GETS_THERE_WITHIN_MS
 const INSTANCE = 'test-instance'
 const FAKE_SERVER = path.join(__dirname, 'helpers', 'fakeMachineCodexServer.cjs')
 const RUN_THE_FAKE_SERVER = [
@@ -247,14 +251,13 @@ describe('the keeper beside a Codex server on another machine, while no Koloft i
               heard.slice(kept).filter(isARound).length
             ]
       }
+      const itsFirstLook = (): number => machine.heard().findIndex(({ id }) => id === 'k-1-loaded')
       await expect
-        .poll(() => [resumesOf('held').length >= 1, resumesOf('fresh').length >= 2], {
+        .poll(() => [itsFirstLook() >= 0, resumesOf('fresh').length >= 2], {
           timeout: SEVERAL_ROUNDS * A_SUBSCRIBING_ROUND_AND_ITS_LOOK_MS
         })
         .toEqual([true, true])
-      const heardFirst = machine.heard()
-      const itsFirstLook = heardFirst.findIndex(({ id }) => id === 'k-1-loaded')
-      const beforeItsFirstLook = itsFirstLook < 0 ? heardFirst : heardFirst.slice(0, itsFirstLook)
+      const beforeItsFirstLook = machine.heard().slice(0, itsFirstLook())
       expect(THREADS.map((thread) => beforeItsFirstLook.some(isAResumeOf(thread)))).toEqual([
         true,
         true
@@ -275,7 +278,7 @@ describe('the keeper beside a Codex server on another machine, while no Koloft i
         )
       expect(stillThere(machine)).toEqual([true, true, true])
     },
-    TWO_LOOKS_AND_MORE_MS
+    BOTH_PROGRAMS_START_WITHIN_MS + (2 + 2 * SEVERAL_ROUNDS) * A_SUBSCRIBING_ROUND_AND_ITS_LOOK_MS
   )
 
   it.concurrent(
