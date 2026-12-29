@@ -402,7 +402,7 @@ export class CodexObservation {
   private startedToolItems = new Set<string>()
   private queuedByKoloft = new Map<string, QueuedByKoloft>()
   private messagesRead = new Set<string>()
-  queueIsBeingRead = false
+  queueBeingRead: string | undefined
   private steersNotReadYet = new Set<string>()
   private serverWasReplaced = false
   private endedUnseen = new Map<string, string>()
@@ -452,7 +452,7 @@ export class CodexObservation {
   }
 
   queueDrained(): boolean {
-    if (this.queueIsBeingRead) return false
+    if (this.threadId && this.queueBeingRead === this.threadId) return false
     for (const sent of this.queuedByKoloft.values()) if (!sent.started) return false
     return true
   }

@@ -3239,7 +3239,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   // CODEX§17
   private async learnWhatStillWaits(run: CodexRun, threadId: string): Promise<void> {
-    run.observer.queueIsBeingRead = true
+    run.observer.queueBeingRead = threadId
     try {
       for await (const queued of everyPage(run.transport, 'thread/queue/list', { threadId })) {
         const { clientUserMessageId, input } = record(queued)
@@ -3250,7 +3250,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     } catch {
       return
     } finally {
-      run.observer.queueIsBeingRead = false
+      if (run.observer.queueBeingRead === threadId) run.observer.queueBeingRead = undefined
       this.deps.pty.wakeReady(run.tabId)
     }
   }
