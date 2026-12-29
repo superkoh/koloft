@@ -1,10 +1,10 @@
 import { LEAVES_WITHOUT_A_WORD, type InboxFeed, type WhyItIsGone } from '@core/inboxLine'
-import { thingIdOf } from '@shared/githubUrl'
+import { serverNamed, thingIdOf } from '@shared/githubUrl'
 import type { GithubInboxSettings } from '../../shared/settings'
-import { isOnAChosenRepository, whereToSearch } from './chosenRepositories'
 import { askGithub, FieldNotKnown, type Answered, type AskGh } from './askGithub'
 import {
   aliasOf,
+  calledNowQuery,
   CLOSING_PULLS_FIELD,
   lookQuery,
   readMoreQuery,
@@ -16,11 +16,13 @@ import {
   type MoreNode,
   type Page,
   type PullNode,
+  type RepositoryAddress,
   type SearchPage,
   type StillWaits
 } from './queries'
 import { thingOf, wordsOf } from './thingOf'
 import { kindNow, sameLogin, whyItLeft, type Owner } from './whatComesIn'
+import type { WorkspaceRepositories, WorkspaceRepository } from './workspaceRepositories'
 
 export const THINGS_PER_ACCOUNT = 200
 const PER_PAGE = 100
@@ -35,7 +37,7 @@ export interface GithubFeedContext {
 
 export interface GithubFeedDeps {
   settings(): GithubInboxSettings
-  workspacesByRepo(): Promise<Map<string, string[]>>
+  repositories: WorkspaceRepositories
 }
 
 type Item = ItemNode | PullNode
@@ -44,12 +46,20 @@ const isItem = (node: Page['nodes'][number]): node is Item => !!node && 'url' in
 
 const newestFirst = (a: Item, b: Item): number => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
 
+function ownerAndName(repository: string): RepositoryAddress {
+  const [, owner, name] = repository.split('/')
+  return { owner, name }
+}
+
 export function addressOf(thingId: string): ItemAddress | undefined {
   const [, owner, name, number] = /^[^/]+\/([^/]+)\/([^#]+)#(\d+)$/.exec(thingId) ?? []
   return number ? { owner, name, number: Number(number) } : undefined
 }
 
-const isOnItsOwnersRepository = ({ owner: its }: ItemAddress, owner: Owner): boolean =>
+const repositoryOf = (thingId: string): string =>
+  thingId.slice(0, thingId.lastIndexOf('#')).toLowerCase()
+
+const isOnItsOwnersRepository = ({ owner: its }: RepositoryAddress, owner: Owner): boolean =>
   sameLogin(its, owner.login)
 
 interface Wanted {
@@ -91,7 +101,7 @@ class Found {
 
 export function githubFeed({
   settings,
-  workspacesByRepo
+  repositories
 }: GithubFeedDeps): InboxFeed<GithubFeedContext> {
   const doNotKnowClosingPulls = new Set<string>()
   const cameInAs = new Map<string, Kind>()
@@ -111,13 +121,36 @@ export function githubFeed({
     }
   }
 
+  const askWhatTheyAreCalledNow = async ({ gh, host }: GithubFeedContext): Promise<void> => {
+    const server = serverNamed(host)
+    const names = repositories.namesOn(server)
+    const now = new Map<string, string>()
+    for (let from = 0; from < names.length; from += ITEMS_IN_ONE_ASK) {
+      const some = names.slice(from, from + ITEMS_IN_ONE_ASK)
+      const { data } = await askGithub(gh, calledNowQuery(some.map(ownerAndName)))
+      some.forEach((name, i) => {
+        const its = data[`r${i}`] as { nameWithOwner: string } | null
+        if (its) now.set(name, `${server}/${its.nameWithOwner}`)
+      })
+    }
+    repositories.areNowCalled(now)
+  }
+
+  const thoseOn = (): Map<string, WorkspaceRepository> =>
+    new Map(repositories.list().flatMap((its) => (its.isOn ? [[its.name.toLowerCase(), its]] : [])))
+
   const findAll = async (
     ctx: GithubFeedContext,
     s: GithubInboxSettings,
+    on: ReadonlyMap<string, WorkspaceRepository>,
     now: number
   ): Promise<Wanted[]> => {
     const found = new Found(ctx.owner, s, now)
-    let pages = searchesFor(s, whereToSearch(s, ctx.host, ctx.owner.login), now)
+    const searchable = [...on.keys()]
+      .filter((name) => name.startsWith(`${serverNamed(ctx.host)}/`))
+      .map(ownerAndName)
+    const mine = searchable.filter((its) => isOnItsOwnersRepository(its, ctx.owner))
+    let pages = searchesFor(s, { all: searchable, mine }, now)
     for (let nth = 0; nth < PAGES_PER_SEARCH_WHEN_BOTS_FILL_THEM && pages.length; nth++) {
       const data = await askPages(ctx, pages)
       const next: (SearchPage & { oldest: number })[] = []
@@ -141,8 +174,10 @@ export function githubFeed({
     look: async (ctx) => {
       const s = settings()
       const now = Date.now()
-      const [wanted, workspaces] = await Promise.all([findAll(ctx, s, now), workspacesByRepo()])
-      const things = wanted
+      await repositories.askAll()
+      await askWhatTheyAreCalledNow(ctx)
+      const on = thoseOn()
+      const things = (await findAll(ctx, s, on, now))
         .sort((a, b) => newestFirst(a.item, b.item))
         .slice(0, THINGS_PER_ACCOUNT)
         .flatMap(({ item, kind }) => {
@@ -150,7 +185,7 @@ export function githubFeed({
             owner: ctx.owner,
             settings: s,
             now,
-            workspacesOn: (repo) => workspaces.get(repo.toLowerCase()) ?? []
+            repositoryOn: (repo) => on.get(repo.toLowerCase())
           })
           if (thing) cameInAs.set(thing.id, kind)
           return thing ?? []
@@ -160,9 +195,10 @@ export function githubFeed({
 
     goneBecause: async ({ gh, owner }, ids) => {
       const s = settings()
+      const on = thoseOn()
       const gone: Record<string, WhyItIsGone> = {}
       const asked = ids.flatMap((id) => {
-        if (!isOnAChosenRepository(id, s)) gone[id] = LEAVES_WITHOUT_A_WORD
+        if (!on.has(repositoryOf(id))) gone[id] = LEAVES_WITHOUT_A_WORD
         const address = addressOf(id)
         return address && !(id in gone) ? { id, address } : []
       })

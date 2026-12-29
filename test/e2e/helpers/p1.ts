@@ -1147,6 +1147,10 @@ export async function runIn(page: Page, term: Locator, cmd: string): Promise<voi
   await page.keyboard.press('Enter')
 }
 
+// CC§5
+export const goBackFromTheListToTheConversation = (page: Page): Promise<void> =>
+  runIn(page, centerTerm(page), '')
+
 export const TWO_LINE_PROMPT = 'first line\nsecond line'
 
 export async function sendTwoLinesJoinedByShiftEnter(page: Page, term: Locator): Promise<void> {
