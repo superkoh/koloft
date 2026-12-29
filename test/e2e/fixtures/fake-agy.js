@@ -58,6 +58,7 @@ const SYSTEM_MESSAGE_PREFIX =
 const WRITTEN_BY_FAKE = 'written by fake agy\n'
 const EDITED_LINE = 'edited by fake agy'
 const PLAN_ARTIFACT = 'implementation_plan.md'
+const PLAN_IS_READY = 'The plan is ready for review.'
 const WRITTEN_LIST = 'Files the agent wrote this turn:\n'
 const CANCELLED = Symbol('cancelled')
 const STOPPED_BY_THE_OWNER = 'USER_CANCELED'
@@ -1175,6 +1176,7 @@ function stopBlockedWith(outs) {
   }
   return undefined
 }
+const askToApproveThePlan = () => sendFrame('blocked', 'permission', 'Approve plan')
 async function finishTurn(turn, reply, options = {}) {
   const c = turn.conv
   await modelCall(turn, { content: reply })
@@ -1201,7 +1203,7 @@ async function finishTurn(turn, reply, options = {}) {
   if (ending === 'done') {
     sendFrame('done', null, reply)
     term.idleOnNextKey = true
-  } else if (ending === 'plan') sendFrame('blocked', 'permission', 'Approve plan')
+  } else if (ending === 'plan') askToApproveThePlan()
 }
 async function failTurn(turn, error) {
   const c = turn.conv
@@ -2115,7 +2117,7 @@ async function planScenario(turn) {
   })
   if (result.denied) return finishTurn(turn, `Denied: ${result.denied}`)
   review = { conv: c, name: PLAN_ARTIFACT }
-  await finishTurn(turn, 'The plan is ready for review.', {
+  await finishTurn(turn, PLAN_IS_READY, {
     ending: 'plan',
     agentState: 'reviewing'
   })
@@ -2699,6 +2701,17 @@ function setupKey(key) {
     } else if (no) quit(0, false)
   }
 }
+function lastTurnEndedOnAPlan(id) {
+  const steps = readTranscript(id)
+  const lastTurn = steps.slice(steps.findLastIndex((s) => s.type === 'USER_INPUT'))
+  return lastTurn.some((s) => s.content === PLAN_IS_READY)
+}
+// AGY§40
+function showThePlanAgain() {
+  review = { conv: conversation, name: PLAN_ARTIFACT }
+  askToApproveThePlan()
+  setAgentState('reviewing')
+}
 function enterPrompt() {
   phase = 'prompt'
   say(
@@ -2706,9 +2719,12 @@ function enterPrompt() {
   )
   if (acceptEdits) say('Accept-edits mode: file edits auto-approved')
   if (planMode) say('Plan mode: research & plan only')
-  sendFrame('idle')
-  term.agentState = 'idle'
-  runScripts()
+  if (conversation && lastTurnEndedOnAPlan(conversation.id)) showThePlanAgain()
+  else {
+    sendFrame('idle')
+    term.agentState = 'idle'
+    runScripts()
+  }
   const first = flag('-i', '--prompt-interactive')
   if (typeof first === 'string' && first) submit(first)
   drainQueue()

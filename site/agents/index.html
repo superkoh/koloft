@@ -191,7 +191,8 @@
             turn, <a href="../sessions/#turn-failed">stopped on an error</a> (<code class="nowrap"
               >turn failed</code
             >, with the error after it), or idle; then the closed and sleeping ones, with when each
-            was last active and its id. A session started with
+            was last active and its id. A sleeping one also says how to wake it, and whether it
+            still asks you something. A session started with
             <code class="nowrap">session new</code> also says who started it:
             <code class="nowrap">started by: you</code>, or the starter's name. An open session of
             any agent also says where its transcript is (the file that holds its whole
@@ -448,6 +449,37 @@
           While Koloft is closed, it cannot ask you, so a session that kept running cannot run one
           of the commands Koloft asks about first.
         </p>
+        <h3 id="gmail">Gmail</h3>
+        <p>
+          Once you <a href="../accounts/#gmail">connect a Gmail mailbox</a> and pick it for a
+          folder, sessions there can use <code>koloft gmail</code>.
+        </p>
+        <ul class="dash">
+          <li>
+            without asking you: <code>search</code> with the words you would type in Gmail's own
+            search box, <code>read</code> one mail or its whole conversation, and
+            <code>save</code> an attachment into the session's folder. Reading does not mark a mail
+            as read
+          </li>
+          <li>
+            only after you press <code>Allow</code>: <code>send</code>, <code>reply</code> and
+            <code>forward</code> a mail, save a <code>draft</code> or send one, and archive, label,
+            mark as read or unread, or trash up to 500 mails at once, take a label off, or put mails
+            back in the Inbox
+          </li>
+        </ul>
+        <p>
+          For these, the same <code>Confirm external write</code> box opens over the session's
+          terminal. It shows every address and the name of every attached file, and the text, or one
+          line for each mail. When that is long, click <code>Show full text</code> to see all of it.
+          <code>Decline</code>, or no answer in 10 minutes, and nothing is done. While you are away,
+          the question can come to <a href="../discord/#yes-no-cards">Discord</a> too.
+        </p>
+        <p>
+          <code>koloft gmail</code> cannot delete a mail for good. What a mail says is given to the
+          agent marked as written by someone else, not by you. Every agent gets this, on your Mac
+          and in a remote folder.
+        </p>
 
         <h2 id="plugins">Settings ▸ Plugins</h2>
         <p>
@@ -489,8 +521,9 @@
           <li>
             GitHub's switch is in Settings ▸ Connectors, under
             <code>Code hosting (Git &amp; GitHub)</code>, next to your
-            <a href="../accounts/#git-accounts">git accounts</a>. With it off, git push and pull in
-            a terminal keep working
+            <a href="../accounts/#git-accounts">git accounts</a>, and
+            <a href="../accounts/#gmail">Gmail's</a> is there too. With GitHub's off, git push and
+            pull in a terminal keep working
           </li>
           <li>
             Turn a plugin off and its <code>koloft</code> command, if it has one, is refused in
