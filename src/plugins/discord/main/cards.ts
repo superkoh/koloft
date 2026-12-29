@@ -29,6 +29,12 @@ export interface Card {
   buttons?: CardButton[]
 }
 
+const CLOSES_A_CODE_BLOCK = /`{3,}/g
+const UNSEEN_GAP = '\u200b'
+
+export const withoutFences = (text: string): string =>
+  text.replace(CLOSES_A_CODE_BLOCK, (ticks) => [...ticks].join(UNSEEN_GAP))
+
 export const CONDUCTOR_ACCENT = 0x99aab5
 export const INBOX_HIGH_ACCENT = 0xed4245
 const ACCENTS = [0x5865f2, 0x57f287, 0xfee75c, 0xeb459e, 0xed4245, 0x3ba55c, 0xf47b67, 0x00a8fc]

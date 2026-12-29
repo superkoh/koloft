@@ -129,6 +129,86 @@ describe('what GitHub puts in the line', () => {
     }
   )
 
+  const SHOP_AT_WORK = `${COMPANY_SERVER}/Acme/Shop`
+  const [SHOP, SHOP_ADMIN, NOTES] = ['Acme/Shop', 'acme/shop-admin', MINE].map(
+    (repository) => `github.com/${repository}`
+  )
+
+  it.each<[string, GithubInboxSettings['repositories'], string[], string[]]>([
+    [
+      'All, with lists left from before: every repository',
+      'all',
+      ['acme/shop'],
+      [SHOP, SHOP_ADMIN, NOTES, SHOP_AT_WORK]
+    ],
+    [
+      'Only these, a name typed in other letters and one GitHub does not know: the first, on github.com',
+      'only-listed',
+      ['acme/SHOP', 'acme/never-was'],
+      [SHOP]
+    ],
+    ['Only these, my own one: that one', 'only-listed', ['Sam-Work/Notes'], [NOTES]],
+    [
+      'Only these, with the address of the company server first: that one there',
+      'only-listed',
+      ['Git.Acme.test/acme/shop'],
+      [SHOP_AT_WORK]
+    ],
+    [
+      'Only these, pasted as web addresses: those',
+      'only-listed',
+      [
+        'https://github.com/Acme/Shop.git',
+        'https://www.github.com/acme/shop-admin/',
+        `https://${COMPANY_SERVER}/acme/shop`
+      ],
+      [SHOP, SHOP_ADMIN, SHOP_AT_WORK]
+    ],
+    ['Only these, with an empty list: none', 'only-listed', [], []],
+    [
+      'All except these: every other one, that of the same name on the company server too',
+      'all-but-listed',
+      ['acme/SHOP', 'https://github.com/sam-work/notes'],
+      [SHOP_ADMIN, SHOP_AT_WORK]
+    ],
+    [
+      'All except these, with the address of the company server first: every one but that',
+      'all-but-listed',
+      ['Git.Acme.test/acme/shop'],
+      [SHOP, SHOP_ADMIN, NOTES]
+    ]
+  ])(
+    'Repositories set to %s, and from those only what the switches let in',
+    async (_what, repositories, typed, comeIn) => {
+      const theOtherList = ['acme/shop-admin']
+      const atWork = account(SAM.login, { host: COMPANY_SERVER })
+      const inbox = inboxOfGithub({
+        known: [SAMS_ACCOUNT, atWork],
+        settings: {
+          repositories,
+          repositoryLists: {
+            'only-listed': theOtherList,
+            'all-but-listed': theOtherList,
+            ...(repositories !== 'all' && { [repositories]: typed })
+          }
+        }
+      })
+      const ofOthers = [
+        [inbox.github, 'Acme/Shop'],
+        [inbox.github, 'acme/shop-admin'],
+        [inbox.company, 'Acme/Shop']
+      ] as const
+      for (const [server, repository] of ofOthers) {
+        server.issue(repository, 1, { by: DANA, assignees: [SAM.login] })
+        server.issue(repository, 2, { by: DANA })
+      }
+      inbox.github.issue(MINE, 1, { by: DANA })
+      inbox.github.issue(MINE, 2, { by: SAM })
+      const seen = [...(await inbox.look()), ...(await inbox.look(atWork))]
+      expect(byName(seen.map(({ id }) => id))).toEqual(byName(comeIn.map((r) => `${r}#1`)))
+    }
+  )
+
   it('my other account is me, not somebody else, though it is not on in the Inbox: its issue on my repository stays out, and its pull request that asks for my review is one of my own', async () => {
     const inbox = inboxOfGithub({ known: [SAMS_ACCOUNT, account(SAM_AT_HOME.login)] })
     inbox.settings.accounts = [SAMS_ACCOUNT.id]
@@ -201,6 +281,34 @@ describe('what GitHub puts in the line', () => {
     expect(seen).toContain(5000)
     expect(seen).toHaveLength(116)
   })
+
+  it.each<[string, GithubInboxSettings['repositories'], string[]]>([
+    ['Only these, the quiet ones', 'only-listed', ['acme/quiet', 'sam-work/quiet']],
+    ['All except these, the busy ones', 'all-but-listed', ['acme/busy', 'sam-work/busy']]
+  ])(
+    '%s: an old issue assigned to me and an old pull request on my own repository come in behind 600 newer ones on each busy repository, of which GitHub sends none',
+    async (_what, repositories, typed) => {
+      const inbox = inboxOfGithub()
+      Object.assign(inbox.settings, {
+        repositories,
+        repositoryLists: { ...inbox.settings.repositoryLists, [repositories]: typed }
+      })
+      const put = (repository: 'quiet' | 'busy', n: number): void => {
+        const made = { by: DANA, createdAt: ago(9 * DAY), updatedAt: ago(n * 60_000) }
+        inbox.github.issue(`acme/${repository}`, n, { ...made, assignees: [SAM.login] })
+        inbox.github.pull(`sam-work/${repository}`, n, made)
+      }
+      for (let n = 1; n <= 600; n++) put('busy', n)
+      put('quiet', 700)
+      expect(byName((await inbox.look()).map(({ id }) => id))).toEqual([
+        'github.com/acme/quiet#700',
+        'github.com/sam-work/quiet#700'
+      ])
+      const sent = inbox.asked.map(({ as, question }) => inbox.github.answer(as, question).body)
+      expect(sent.join()).toContain('/quiet/')
+      expect(sent.join()).not.toContain('/busy/')
+    }
+  )
 
   it('a repository full of what bots opened is read five pages deep at most, and what was found by then comes in', async () => {
     const inbox = inboxOfGithub()

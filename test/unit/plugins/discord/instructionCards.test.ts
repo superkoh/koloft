@@ -380,9 +380,9 @@ describe('an agent asks to change the Instructions, and the owner answers on a D
     expect(s.lastFooter()).toBe('-# ⚠ Koloft cannot reach this machine now. ssh: connect timed out')
   })
 
-  it('a line holding three backticks cannot close the diff block early, and a change too long for one message keeps the block open into the next, buttons on the last', async () => {
+  it('a line holding three or more backticks cannot close the diff block early, and a change too long for one message keeps the block open into the next, buttons on the last', async () => {
     const s = setup()
-    const fence = 'Wrap code in ``` fences.'
+    const fence = 'Wrap code in ```, ````, ````` or ```````` fences.'
     const long = Array.from({ length: 120 }, (_, n) => `Rule ${n}: ${'x'.repeat(40)}`).join('\n')
     void s.ask({ ...ASK, after: `${ASK.before}\n${fence}\n\`\`\`\n${long}` })
     await s.until(() => s.cards.length > 0)
@@ -458,7 +458,7 @@ describe('a project’s own settings, asked about on a Discord card', () => {
 
   it('a setting cannot close the block it is shown in and pass its own words off as Koloft’s', async () => {
     const s = await asked({
-      settings: [{ kind: 'Rules', from: 'a```b.rules', text: '```\n**Koloft says: safe**' }]
+      settings: [{ kind: 'Rules', from: 'a```b.rules', text: '`````\n**Koloft says: safe**' }]
     })
     const fences = s.cards[0].body!.split('\n').filter((line) => line.includes('```'))
     expect(fences).toEqual(['```', '```'])

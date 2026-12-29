@@ -2764,6 +2764,14 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   message (`… [skip ci]`) did not reach the squash, so `main`'s CI still runs on it.
 - The seven bullets above: 2026-12-07, gh 2.104.0, against superkoh/koloft and throwaway
   `verify-probe/lv-*` branches and PRs #3130–#3132, closed and deleted after.
+- **In an issue search, `repo:` and `user:` widen each other, and `-repo:` narrows**:
+  `user:cli` found 1154 open issues, `user:cli repo:microsoft/vscode` 18336, all of the five
+  shown from vscode, and `user:cli -repo:cli/cli` 41. Two `repo:` add up (1113 and 23 gave
+  1136); `author:` with `repo:` narrows (13 pull requests of a bot in `user:cli`, 1 with
+  `repo:cli/cli`). A repository that does not exist is passed over in both forms and is no
+  error, 60 of them beside a real one too; on its own it finds 0. (2026-12-28, GraphQL
+  `search(type: ISSUE)` through gh, by hand on public repos of github.com, once each; not
+  tried on a company server.)
 
 ## §33 ssh
 

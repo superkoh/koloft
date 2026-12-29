@@ -272,7 +272,8 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     account: string,
     host: string | undefined,
     folder: string,
-    caller: AgentCaller
+    caller: AgentCaller,
+    commandStartedAt: number
   ): Promise<ExternalWriteRequest> => ({
     connector: { id: plugin.id, name: plugin.name },
     account: { label: account },
@@ -282,7 +283,8 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
       target: await targetOf(ask, folder, host),
       body: ''
     },
-    caller
+    caller,
+    commandStartedAt
   })
 
   const runOnceAllowed = async (
@@ -291,6 +293,7 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     accountRef: string | undefined,
     caller: AgentCaller
   ): Promise<GhRan | GhNotRun> => {
+    const startedAt = Date.now()
     const asked = await ghFor(args, accountRef, caller)
     if (!asked.ok) return { notRun: asked.error }
     const { account, folder } = asked.value
@@ -300,7 +303,7 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
       return { ok: false, text: why }
     }
     const outcome = await d.confirmExternalWrite(
-      await requestFor(ask, accountShown(account), account.host, folder, caller),
+      await requestFor(ask, accountShown(account), account.host, folder, caller, startedAt),
       async () => {
         if (!pluginStateOf(plugin.id).on) return stop(TURNED_OFF_WHILE_WAITING)
         const now = await ghFor(args, accountRef, caller)
@@ -326,6 +329,7 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
   })
 
   const askForPlainGh: AgentVerb = async (args, caller) => {
+    const startedAt = Date.now()
     const ask = pluginStateOf(plugin.id).on ? ghAskOf(args) : undefined
     if (!ask) return answered('')
     await d.accounts.ready()
@@ -336,7 +340,7 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     const ownSignIn = remote ? THE_MACHINES_OWN_SIGN_IN : THIS_MACS_OWN_SIGN_IN
     const shown = account ? accountShown(account) : ownSignIn
     const { decision } = await d.confirmExternalWrite(
-      await requestFor(ask, shown, account?.host, folder, caller)
+      await requestFor(ask, shown, account?.host, folder, caller, startedAt)
     )
     return decision === 'approved'
       ? answered('')

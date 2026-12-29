@@ -146,6 +146,7 @@ export interface FakeDiscord {
   closeCodes: number[]
   posted: FakePost[]
   failPostsIn: Record<string, PostFailure>
+  refuseFiles: boolean
   failedPosts: { channelId: string; how: PostFailure }[]
   reactions: FakeReaction[]
   edits: FakePost[]
@@ -246,6 +247,7 @@ export async function startFakeDiscord(env: E2EEnv, token = 'fake-token'): Promi
     closeCodes: [],
     posted: [],
     failPostsIn: {},
+    refuseFiles: false,
     failedPosts: [],
     reactions: [],
     edits: [],
@@ -483,7 +485,12 @@ export async function startFakeDiscord(env: E2EEnv, token = 'fake-token'): Promi
       return { status: 204 }
     }
     const message = MESSAGE_ROUTE.exec(route)
-    const failure = message && req.method === 'POST' ? fake.failPostsIn[message[1]] : undefined
+    const refusedFile =
+      fake.refuseFiles && req.headers['content-type']?.startsWith('multipart/form-data')
+    const failure =
+      message && req.method === 'POST'
+        ? (fake.failPostsIn[message[1]] ?? (refusedFile ? 'forbidden' : undefined))
+        : undefined
     if (message && failure) {
       await bodyOf(req)
       fake.failedPosts.push({ channelId: message[1], how: failure })
