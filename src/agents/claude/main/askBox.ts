@@ -203,6 +203,8 @@ function sameQuestion(box: Box, input: Record<string, unknown>): Look {
   return looks.find((l) => l !== 'another') ?? 'another'
 }
 
+export const showsABox = (screen: string[]): boolean => !!boxOn(screen)
+
 // CC§14
 export function looksLike(
   lines: string[],

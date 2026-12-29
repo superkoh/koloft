@@ -990,6 +990,23 @@ describe('asks of a Claude Code too old to report its box', () => {
     expect(t.answeredYes).toEqual([a.name])
   })
 
+  // CC§8
+  it.each([
+    ['a teammate’s ask', ofATeammate(command('make a'))],
+    ['the ask of a helper that has ended since', ofAHelper(command('make a'))]
+  ])(
+    '%s, answered in the terminal, is over soon after Claude’s next turn stops, though an idle teammate is still on the list of what runs',
+    async (_whose, a) => {
+      const t = claudeTab({ reportsItsBox: false })
+      await askAtOnce(t, [a])
+      await t.later()
+      t.personPresses('1')
+      t.turnStops({ besideAnIdleTeammate: true })
+      await t.later()
+      expect(t.named()).toBeUndefined()
+    }
+  )
+
   it('a helper’s ask left once Claude’s own question beside it is over is told as asked and takes a yes', async () => {
     const [q, b] = [question('Which colour?', 'Red', 'Green'), ofAHelper(command('make b'))]
     const t = claudeTab({ reportsItsBox: false })

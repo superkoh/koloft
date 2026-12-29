@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { isDeepStrictEqual } from 'util'
-import type { AskPayload, SessionEvent } from '@shared/sessionEvent'
+import type { AskPayload, ReportedTask, SessionEvent } from '@shared/sessionEvent'
 import type { ToolCall } from '@core/moment'
 import type { ModeClass } from '@core/agent/sessionBackends'
 import { keysFor, typedPieces } from '@core/typeKeys'
@@ -40,6 +40,7 @@ import {
   fits,
   looksLike,
   NO_BOX,
+  showsABox,
   theOneInTheBox,
   type BoxWords,
   type Look
@@ -577,6 +578,21 @@ export class ClaudeAsks implements AgentAsks {
     if (answered.some((a) => !this.waiting(tab).includes(a)))
       for (const l of this.listeners) l.gone(tab)
     void this.nameTheOneOnScreen(tab)
+    if (event.type === 'stop') void this.endWhatNoListedIdKeeps(tab, event.reported)
+  }
+
+  // CC§8
+  private async endWhatNoListedIdKeeps(tab: string, listed?: ReportedTask[]): Promise<void> {
+    const unsure = this.waiting(tab).filter(
+      (a) => !a.hook && listed && !listed.some((t) => t.id === a.payload.agent_id)
+    )
+    if (!unsure.length) return
+    await sleep(A_TAKEN_KEY_CHANGES_THE_SCREEN_WITHIN_MS)
+    const screen = await this.d.screen(tab)
+    if (!screen || showsABox(screen) || this.boxes.has(tab)) return
+    this.overWhere(tab, (a) => unsure.includes(a))
+    this.asksChanged(tab)
+    this.tellWhatWaitsNow(tab)
   }
 
   tabWaitsNoMore(tab: string): void {

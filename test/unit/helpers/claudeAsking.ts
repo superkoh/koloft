@@ -295,13 +295,16 @@ export function claudeAsking(
     }
   }
 
-  function turnStops(): void {
+  function turnStops({ besideAnIdleTeammate = false } = {}): void {
     const stillRun = waiting.filter(isAHelpers).map((a) => a.payload.agent_id!)
     claude.heard(TAB, {
       type: 'stop',
-      reported: stillRun.map((id) =>
-        id === TEAMMATE.agentId ? TEAMMATE.task : { id, type: 'subagent' }
-      )
+      reported: [
+        ...(besideAnIdleTeammate ? [TEAMMATE.task] : []),
+        ...stillRun.map((id) =>
+          id === TEAMMATE.agentId ? TEAMMATE.task : { id, type: 'subagent' }
+        )
+      ]
     })
   }
 
