@@ -328,6 +328,8 @@ const onItsWay = (ask: OpenClaudeAsk): boolean =>
 const theTurnIsOver = (s: AskServices): boolean => s.turnOver() && !s.awaitsInput()
 
 const ofAHelper = (ask: OpenClaudeAsk): boolean => !!ask.payload.agent_id
+// CC§8
+const TASKS_WHOSE_ID_IS_NOT_THEIR_HELPERS = new Set(['workflow', 'teammate'])
 
 // CC§14
 const mayBeDrawn = (ask: OpenClaudeAsk): boolean => !ask.hook || !ofAHelper(ask)
@@ -568,7 +570,7 @@ export class ClaudeAsks implements AgentAsks {
     const mayStillRun = (helper: string): boolean =>
       event.type === 'prompt' ||
       !event.reported ||
-      event.reported.some((t) => t.id === helper || t.type === 'workflow')
+      event.reported.some((t) => t.id === helper || TASKS_WHOSE_ID_IS_NOT_THEIR_HELPERS.has(t.type))
     const answered = this.waiting(tab).filter((a) => a.typedAt !== undefined)
     this.overWhere(tab, (a) => !a.hook && !(a.payload.agent_id && mayStillRun(a.payload.agent_id)))
     this.tellWhatWaitsNow(tab)

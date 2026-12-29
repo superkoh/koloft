@@ -117,6 +117,12 @@ export const ofAHelper = (asked: Ask): Ask => ({
   ...asked,
   payload: { ...asked.payload, agent_id: `helper-${++helpers}` }
 })
+// CC§8
+const TEAMMATE = { agentId: 'amate1-c67194339cdf63e7', task: { id: 'td0vxjzpg', type: 'teammate' } }
+export const ofATeammate = (asked: Ask): Ask => ({
+  ...asked,
+  payload: { ...asked.payload, agent_id: TEAMMATE.agentId }
+})
 const isAHelpers = (a: Ask): boolean => !!a.payload.agent_id
 
 const AN_EMPTY_MESSAGE_BOX = ['─'.repeat(WINDOW.columns), '❯ ', '─'.repeat(WINDOW.columns)]
@@ -293,7 +299,9 @@ export function claudeAsking(
     const stillRun = waiting.filter(isAHelpers).map((a) => a.payload.agent_id!)
     claude.heard(TAB, {
       type: 'stop',
-      reported: stillRun.map((id) => ({ id, type: 'subagent' }))
+      reported: stillRun.map((id) =>
+        id === TEAMMATE.agentId ? TEAMMATE.task : { id, type: 'subagent' }
+      )
     })
   }
 

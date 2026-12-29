@@ -438,6 +438,7 @@ export function hookSettings(
     disableAllHooks: false,
     skipDangerousModePermissionPrompt: true,
     env: { CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '' },
+    teammateMode: 'in-process',
     hooks: {
       // CC§15
       PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: cmd('shell-before') }] }],

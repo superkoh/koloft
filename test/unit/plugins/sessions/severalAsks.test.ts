@@ -25,6 +25,7 @@ import {
   notebookEdit,
   nothingIsSeen,
   ofAHelper,
+  ofATeammate,
   plan,
   question,
   questionOfManyPicks,
@@ -970,6 +971,22 @@ describe('asks of a Claude Code too old to report its box', () => {
     expect(await t.answer('yes', cardOfB)).toContain(NO_LONGER_OPEN)
     expect(t.keys).toEqual([])
     expect(await t.answer('yes')).toBeUndefined()
+    expect(t.answeredYes).toEqual([a.name])
+  })
+
+  // CC§8
+  it('a teammate’s ask still waits after Claude’s own turn stops, though the list of what still runs names the teammate by another id than its ask: the tab is said to wait for approval again, and a yes runs it', async () => {
+    const a = ofATeammate(command('make a'))
+    const t = claudeTab({ reportsItsBox: false })
+    await askAtOnce(t, [a])
+    await t.later()
+    const card = t.idOf(a)
+    const saidBefore = t.timesSaidToWait()
+    t.turnStops()
+    await t.later()
+    expect(t.timesSaidToWait()).toBeGreaterThan(saidBefore)
+    expect(t.named()).toBe(a.name)
+    expect(await t.answer('yes', card)).toBeUndefined()
     expect(t.answeredYes).toEqual([a.name])
   })
 
