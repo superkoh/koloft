@@ -116,6 +116,7 @@ const runOnMachine: MachineRun = async (_m, script, args = [], opts = {}) => {
         said.stdout = said.stdout.replace(/^timeout\n/m, '')
       done({ code, ...said })
     })
+    child.stdin.on('error', () => {})
     child.stdin.end(opts.input ?? '')
   })
 }

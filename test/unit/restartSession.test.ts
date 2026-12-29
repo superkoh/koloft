@@ -1,10 +1,19 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { CARRY_ON } from '../../src/core/sessionMessages'
-import type { CreateTabOptions, ResumeFailure, SessionInfo, WorkspaceRows } from '@shared/types'
-import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
+import type {
+  AccountMeta,
+  CreateTabOptions,
+  ResumeFailure,
+  SessionInfo,
+  WorkspaceRows
+} from '@shared/types'
+import { ACCOUNT_KINDS_OF, NO_USABLE_ACCOUNT } from '@shared/accountUsage'
+import { SESSION_BACKENDS, turnedOffLine } from '@shared/sessionBackend'
+import { DEFAULT_SETTINGS } from '@shared/settingsOps'
 import {
   useStore,
   consumeRestartExit,
+  endedTabCanStartAgain,
   keptTabsToClose,
   workbenchOwnerLive
 } from '../../src/renderer/src/store'
@@ -39,6 +48,7 @@ let refusedBecause: string | undefined
 let mainTrackerSessions: SessionInfo[]
 let transcriptOnDisk: boolean
 let noAccount: string | null
+let accounts: AccountMeta[]
 let probeFails: boolean
 let probed: string[]
 
@@ -87,6 +97,14 @@ beforeEach(() => {
   mainTrackerSessions = []
   transcriptOnDisk = true
   noAccount = null
+  accounts = SESSION_BACKENDS.map((agent) => ({
+    name: agent,
+    kind: ACCOUNT_KINDS_OF[agent][0],
+    enabled: true,
+    fable: 'unknown',
+    status: 'ok',
+    addedAt: 0
+  }))
   probeFails = false
   probed = []
   probeGate = null
@@ -114,6 +132,7 @@ beforeEach(() => {
           return createGate ? createGate.promise.then(() => done) : done
         }
       },
+      accounts: { list: () => Promise.resolve(accounts) },
       workbench: { get: async () => ({ open: false, tabs: [] }), setState: () => {} },
       terminal: {
         create: (opts: CreateTabOptions) => {
@@ -138,7 +157,8 @@ beforeEach(() => {
     workbenchFetched: {},
     toast: null,
     workspaceRows: [],
-    resumeDialog: null
+    resumeDialog: null,
+    settings: DEFAULT_SETTINGS
   })
   for (const t of allEditTabs()) endEdit(t.ownerTabId, t.tabId)
 })
@@ -1581,6 +1601,97 @@ describe('restartActiveSession: resume anchor', () => {
     expect(created).toEqual([])
     expect(relaunched).toEqual([{ kind: 'claude', cwd: '/w' }])
   })
+})
+
+describe('the ⇧⌘R line on the last screen of a stopped tab', () => {
+  const launch: CreateTabOptions = { kind: 'codex', cwd: '/w' }
+  const sessionId = 'codex:local:thread-stopped'
+
+  it.each([
+    { tab: 'with a conversation', sessionId, onDisk: true, starts: true },
+    {
+      tab: 'with a conversation, its agent switched off',
+      sessionId,
+      onDisk: true,
+      launch,
+      agentOff: true,
+      starts: true
+    },
+    {
+      tab: 'with a conversation, no usable account',
+      sessionId,
+      onDisk: true,
+      launch,
+      signedOut: true,
+      starts: false
+    },
+    { tab: 'with no conversation', sessionId, launch, starts: true },
+    {
+      tab: 'with no conversation, its agent switched off',
+      sessionId,
+      launch,
+      agentOff: true,
+      starts: false
+    },
+    {
+      tab: 'with no conversation, no usable account',
+      sessionId,
+      launch,
+      signedOut: true,
+      starts: false
+    },
+    { tab: 'with no conversation, no launch to repeat', sessionId, starts: false },
+    { tab: 'that never had a session', launch, starts: true },
+    {
+      tab: 'that never had a session, its agent switched off',
+      launch,
+      agentOff: true,
+      starts: false
+    },
+    {
+      tab: 'that never had a session, no usable account',
+      launch,
+      signedOut: true,
+      starts: false
+    }
+  ])(
+    'a tab $tab: promises a start ($starts) exactly when ⇧⌘R makes one',
+    async ({ tab, sessionId, onDisk, launch, agentOff, signedOut, starts }) => {
+      const id = `stopped ${tab}`
+      const s = useStore.getState()
+      const { sessionMethods } = DEFAULT_SETTINGS
+      useStore.setState({
+        workspaceRows: [{ workspace: { path: '/w' }, rows: [] }] as unknown as WorkspaceRows[],
+        settings: {
+          ...DEFAULT_SETTINGS,
+          sessionMethods: {
+            ...sessionMethods,
+            enabled: { ...sessionMethods.enabled, codex: !agentOff }
+          }
+        }
+      })
+      s.addTab({ id, kind: 'codex', title: 'Codex', cwd: '/w', alive: true, launch })
+      if (sessionId) s.setSessions([session(id, { backendId: 'codex', sessionId })])
+      expect(s.keepEndedTab(id, 'exited (code 1)', true)).toBe(true)
+      s.setSessions([])
+      transcriptOnDisk = !!onDisk
+      if (signedOut) {
+        noAccount = NO_USABLE_ACCOUNT.codex
+        accounts = accounts.map((a) => (a.name === 'codex' ? { ...a, status: 'expired' } : a))
+      }
+      const refused = agentOff ? turnedOffLine('codex') : noAccount
+      if (refused) relaunchAnswers = () => Promise.reject(new Error(refused))
+
+      expect(await endedTabCanStartAgain(id)).toBe(starts)
+
+      s.restartActiveSession()
+      await settle()
+      await settle()
+      expect(useStore.getState().tabs).toMatchObject([
+        starts ? { id: 'pty-new', alive: true } : { id, alive: false }
+      ])
+    }
+  )
 })
 
 // ADR-0069
