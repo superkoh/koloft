@@ -240,18 +240,15 @@ function relativeAgo(tsMs: number, nowMs: number): string {
   return `${s}s ago`
 }
 
+export const cutToATitle = (text: string): string =>
+  text.length > TITLE_MAX ? text.slice(0, TITLE_MAX) + '…' : text
+
 function titleFor(meta: SessionMeta, nowMs: number): string {
   if (meta.customTitle) return meta.customTitle
   if (meta.aiTitle) return meta.aiTitle
   if (meta.summary) return meta.summary
-  if (meta.firstUserText) {
-    const t = meta.firstUserText
-    return t.length > TITLE_MAX ? t.slice(0, TITLE_MAX) + '…' : t
-  }
-  if (meta.commandArgsText) {
-    const t = meta.commandArgsText
-    return t.length > TITLE_MAX ? t.slice(0, TITLE_MAX) + '…' : t
-  }
+  if (meta.firstUserText) return cutToATitle(meta.firstUserText)
+  if (meta.commandArgsText) return cutToATitle(meta.commandArgsText)
   if (meta.commandNameText) return meta.commandNameText
   return relativeAgo(Date.parse(meta.timestamp), nowMs)
 }

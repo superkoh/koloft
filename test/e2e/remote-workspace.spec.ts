@@ -68,6 +68,7 @@ import {
   FAKE_SESSION_TITLE,
   gitCommitAll,
   gitInit,
+  goBackFromTheListToTheConversation,
   layoutOnDisk,
   menuItemTexts,
   nativeIdInRow,
@@ -2034,6 +2035,7 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
       await runIn(page, centerTerm(page), '/move-to-background')
       const continuedIn = (): string | undefined => continuedInOf(beforeTranscript)
       await expect.poll(continuedIn, { timeout: 30_000 }).toBeTruthy()
+      await goBackFromTheListToTheConversation(page)
       await runIn(page, centerTerm(page), 'go on after the move')
       await expect.poll(boundOf, { timeout: 60_000 }).toBe(continuedIn())
       await expect
