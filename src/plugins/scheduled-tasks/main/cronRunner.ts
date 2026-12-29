@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { AgentExit, LeftTab, TabEnded, TurnEnded } from '@core/moment'
 import { isAbsoluteOnHost, isRemoteKey, parseRemoteKey } from '@shared/remoteKey'
+import type { MovedRow } from '@shared/movedRow'
 import { scopeName } from '@shared/scope'
 import type { InboxLink } from '@shared/inbox'
 import { openerLabel, type LaunchNotice, type SettingToOpen } from '@shared/pickAgain'
@@ -1726,6 +1727,25 @@ export class CronRunner {
       this.forget(j.id)
       this.bumpEpoch(j.id)
       this.withdrawJobCards(j.id, 'Workspace removed')
+    }
+    this.saveJobs()
+    this.refreshFolders()
+    this.push()
+  }
+
+  moveWorkspace({ from, to }: MovedRow): void {
+    const moving = this.jobs.filter((j) => j.workspacePath === from)
+    if (moving.length === 0) return
+    const runThereAlready = this.jobs
+      .filter((j) => j.workspacePath === to && j.enabled)
+      .map((j) => j.name)
+    const now = new Date(this.d.now())
+    for (const job of moving) {
+      job.workspacePath = to
+      if (runThereAlready.includes(job.name) || oncePassed(job, now)) job.enabled = false
+      this.restartWait(job.id)
+      this.countFromNow(job)
+      this.withdrawFailedCard(job.id, 'Workspace moved')
     }
     this.saveJobs()
     this.refreshFolders()

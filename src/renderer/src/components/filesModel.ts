@@ -1,4 +1,5 @@
 import type { GitFileStatus } from '@shared/types'
+import { movedPath } from '@shared/movedRow'
 
 export type FilesTab = 'changes' | 'browse'
 
@@ -73,6 +74,24 @@ export const expandedKey = (root: string): string => 'koloft.ft.expanded:' + roo
 export const bookmarksKey = (root: string): string => 'koloft.ft.bookmarks:' + root
 export const recentKey = (root: string): string => 'koloft.ft.recent:' + root
 export const showIgnoredKey = (root: string): string => 'koloft.ft.showIgnored:' + root
+
+const KEPT_FOR_A_FOLDER = /^(koloft\.ft\.\w+:)(.+)$/
+
+export function bringWhatWasKeptForMovedFolders(moved: Record<string, string>): void {
+  for (const [from, to] of Object.entries(moved))
+    for (const key of Object.keys(localStorage)) {
+      const [, what, root] = KEPT_FOR_A_FOLDER.exec(key) ?? []
+      const movedRoot = root && movedPath(root, { from, to })
+      if (movedRoot === root || localStorage.getItem(what + movedRoot) !== null) continue
+      try {
+        const kept = JSON.parse(localStorage.getItem(key)!, (_, value: unknown) =>
+          typeof value === 'string' ? movedPath(value, { from, to }) : value
+        )
+        localStorage.setItem(what + movedRoot, JSON.stringify(kept))
+        localStorage.removeItem(key)
+      } catch {}
+    }
+}
 
 export function pushRecent(list: readonly string[], path: string): string[] {
   return [path, ...list.filter((p) => p !== path)].slice(0, RECENT_CAP)

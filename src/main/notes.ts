@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { app } from 'electron'
 import { encodeCwd } from '@shared/cwdKey'
+import { isAnOldHome } from './movedHome'
 
 export interface HomeAndWorkspaces {
   home: string
@@ -46,7 +47,7 @@ function newestNoteOfAnOldHome(
   return [...new Set([...namesInWorkspacePaths, ...namesInNoteFolders])]
     .map((name) => homesFolder + name)
     .filter((oldHome) => !onlyAListedPathIsSure || workspacePaths.includes(oldHome + underHome))
-    .filter((oldHome) => !fs.existsSync(oldHome))
+    .filter((oldHome) => isAnOldHome(oldHome, home))
     .map((oldHome) => notesFileFor(baseDir, oldHome + underHome))
     .filter((note) => hasText(note) || fs.existsSync(settledMark(note)))
     .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0]

@@ -78,8 +78,14 @@ describe('a workspace whose path differs from an old one only by the home folder
     }
   )
 
-  it('gets nothing while the old home folder still exists', () => {
-    fs.mkdirSync(path.join(homes, 'alice'))
+  it.each([
+    ['still exists', (alice: string) => fs.mkdirSync(alice)],
+    [
+      'is a link to a disk that is not plugged in',
+      (alice: string) => fs.symlinkSync(path.join(homes, 'usb', 'alice'), alice)
+    ]
+  ])('gets nothing while the old home folder %s', (_how, make) => {
+    make(path.join(homes, 'alice'))
     writeNote(path.join(homes, 'alice', APP), 'old note')
     expect(openedNote(path.join(bob, APP))).toBe('')
   })

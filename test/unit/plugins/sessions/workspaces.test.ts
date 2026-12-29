@@ -339,6 +339,48 @@ describe('WorkspaceManager: move (the sidebar drag order)', () => {
   })
 })
 
+describe('WorkspaceManager: a row whose folder moved to a new home', () => {
+  const tabsIn = (ws: string, url: string): SessionWorkbenchState => ({
+    open: true,
+    tabs: [
+      { kind: 'file', title: 'a.md', path: `${ws}/a.md` },
+      { kind: 'web', title: 'Page', url: `${url}/docs/index.html#top` },
+      { kind: 'web', title: 'Issues', url: 'https://example.test/issues' },
+      { kind: 'file', title: 'hosts', path: '/etc/hosts' }
+    ]
+  })
+  const FROM = '/Users/alice/我的 app'
+  const FROM_URL = 'file:///Users/alice/%E6%88%91%E7%9A%84%20app'
+  const TO = '/Users/bob/我的 app'
+  const TO_URL = 'file:///Users/bob/%E6%88%91%E7%9A%84%20app'
+
+  it('keeps its place in the sidebar and its Workbench tabs, each leading to the new path', () => {
+    layout.workspaces = [{ path: FROM }, { path: plain }, { path: TO }]
+    layout.workspacePanels = { [FROM]: tabsIn(FROM, FROM_URL), [plain]: tabsIn(FROM, FROM_URL) }
+
+    mgr.moveToItsNewPath({ from: FROM, to: TO })
+
+    expect(layout.workspaces).toEqual([{ path: TO }, { path: plain }])
+    expect(layout.workspacePanels).toEqual({
+      [TO]: tabsIn(TO, TO_URL),
+      [plain]: tabsIn(FROM, FROM_URL)
+    })
+  })
+
+  it('shows the Workbench tabs opened at the new path when there are some', () => {
+    const opened: SessionWorkbenchState = {
+      open: true,
+      tabs: [{ kind: 'web', title: 'New', url: 'https://example.test/new' }]
+    }
+    layout.workspaces = [{ path: FROM }, { path: TO }]
+    layout.workspacePanels = { [FROM]: tabsIn(FROM, FROM_URL), [TO]: opened }
+
+    mgr.moveToItsNewPath({ from: FROM, to: TO })
+
+    expect(mgr.workbenchState(workspaceWorkbenchKey(TO)).tabs[0]).toEqual(opened.tabs[0])
+  })
+})
+
 describe('WorkspaceManager: freshness stamping', () => {
   it('reads the engine at the moment it writes the rows, for every workspace', async () => {
     const base = {

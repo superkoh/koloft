@@ -8,6 +8,7 @@ import type {
   FolderClaim,
   FolderUse,
   LayoutV6,
+  PersistedTab,
   ProjectInfo,
   SessionRow,
   SessionWorkbenchState,
@@ -32,6 +33,8 @@ import { dirExistsSync } from '../../../main/resumePlan'
 import { isGitCheckoutAsync } from '../../../main/projectInfo'
 import { movesTheTabToANewConversation } from '../../../main/hookRouting'
 import { barePath, isRemoteKey, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
+import { fileUrlFor } from '@shared/browserRoute'
+import { movedPath, type MovedRow } from '@shared/movedRow'
 import {
   isWorkspaceWorkbenchKey,
   workspaceOfWorkbenchKey,
@@ -55,6 +58,15 @@ function addUse(into: Map<string, DiscoveredFolder>, at: string, use: Discovered
   for (const [agent, u] of Object.entries(use.agents) as [BackendId, FolderUse][])
     agents[agent] = mergeUse(agents[agent], u)
   into.set(at, { path: at, ...mergeUse(prev, use), agents })
+}
+
+function movedTab(tab: PersistedTab, row: MovedRow): PersistedTab {
+  const asUrls = { from: fileUrlFor(row.from), to: fileUrlFor(row.to) }
+  return {
+    ...tab,
+    ...(tab.path && { path: movedPath(tab.path, row) }),
+    ...(tab.url && { url: movedPath(tab.url, asUrls) })
+  }
 }
 
 const MAC_SCRATCH_ROOTS = ['/tmp', '/private/tmp', '/var/folders', '/private/var/folders']
@@ -340,6 +352,21 @@ export class WorkspaceManager {
     this.deps.saveLayout(this.layout)
     this.rowsCache = this.inLayoutOrder(this.rowsCache)
     this.deps.pushRows(this.rowsCache)
+  }
+
+  moveToItsNewPath(row: MovedRow): void {
+    const { [row.from]: old, ...workspacePanels } = this.layout.workspacePanels ?? {}
+    if (old && !workspacePanels[row.to]?.tabs.length)
+      workspacePanels[row.to] = { ...old, tabs: old.tabs.map((tab) => movedTab(tab, row)) }
+    this.layout = {
+      ...this.layout,
+      workspaces: this.layout.workspaces
+        .filter((w) => w.path !== row.to)
+        .map((w) => (w.path === row.from ? { path: row.to } : w)),
+      workspacePanels
+    }
+    this.deps.saveLayout(this.layout)
+    this.scheduleRescan()
   }
 
   private inLayoutOrder(rows: WorkspaceRows[]): WorkspaceRows[] {

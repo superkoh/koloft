@@ -121,6 +121,10 @@ function disabledRow(value: unknown): ManagedExtension | null {
   }
 }
 
+function sameFolderIn(store: string, extensionPath: string): string {
+  return path.join(store, extensionPath.split(`/${path.basename(store)}/`).pop()!)
+}
+
 export function readDisabledState(store: string): ManagedExtension[] {
   let parsed: unknown
   try {
@@ -132,7 +136,8 @@ export function readDisabledState(store: string): ManagedExtension[] {
   const rows: ManagedExtension[] = []
   for (const entry of parsed) {
     const row = disabledRow(entry)
-    if (row && fs.existsSync(row.path)) rows.push(row)
+    const at = row && [row.path, sameFolderIn(store, row.path)].find((p) => fs.existsSync(p))
+    if (at) rows.push({ ...row, path: at })
   }
   return rows
 }
