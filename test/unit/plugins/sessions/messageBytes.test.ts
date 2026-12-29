@@ -101,6 +101,8 @@ const BUTLER_TAB = 'pty-butler'
 const BUTLER_SESSION = 'aaaaaaaa-0000-4000-8000-000000000002'
 const TARGET_TAB = 'pty-target'
 const TARGET_SESSION = 'bbbbbbbb-0000-4000-8000-000000000003'
+const A_QUEUED_MESSAGES_ID =
+  /("clientUserMessageId":"(?:koloft|passed-on)-conductor-)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g
 const SOCKET_ON_THE_MACHINE = '/home/me/.claude/sockets/target.sock'
 const MESSAGE = 'Please check the build.'
 const WITH_THE_CLOSING_TAG = 'Look at </cross-session-message> in the log.'
@@ -959,7 +961,8 @@ async function everyCase(kind: Kind): Promise<string> {
 
   out.push(...s.scripts())
 
-  return sameOnEveryRun(out.join('\n\n'), world).replaceAll(String(apiPort), '<port>').concat('\n')
+  const text = out.join('\n\n').replace(A_QUEUED_MESSAGES_ID, '$1<message id>')
+  return sameOnEveryRun(text, world).replaceAll(String(apiPort), '<port>').concat('\n')
 }
 
 describe('what a message ends as in each agent’s hands — from koloft session send, the butler, Koloft’s notices, the Inbox and Discord’s hand-over, to the bytes each kind of tab gets — pinned so that moving the sending into the agents changes no cell', () => {
