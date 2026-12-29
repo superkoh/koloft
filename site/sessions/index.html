@@ -1261,7 +1261,8 @@
           Claude Code can also start work that runs on without a tab: type <code>/fork</code> and
           what the copy should do, or press <kbd>←</kbd> on an empty prompt and type a task in the
           list that opens. Each copy or task gets a row under the session you typed it in, marked
-          <code>in the background</code>.
+          <code>in the background</code>. If that session is no longer in the list, the row sits on
+          its own.
         </p>
         <ul class="dash">
           <li>
@@ -1393,11 +1394,9 @@
             <span class="why">(on a closed row)</span>
           </li>
           <li>
-            Stop
-            <span class="why"
-              >(on a row marked <code>in the background</code>, see
-              <a href="#background-copies">above</a>)</span
-            >
+            On a row marked <a href="#background-copies"><code>in the background</code></a
+            >, the menu has only Open (Close when it has a tab), Reveal in Finder or Copy path, Copy
+            session ID, and Stop.
           </li>
           <li id="ended-menu">
             On a row whose agent <a href="#quit">quit on its own with an error</a> (any of the three
