@@ -1086,10 +1086,7 @@ export const useStore = create<AppState>((set, get) => ({
       let hasTranscript = false
       let noAccount: string | null = null
       try {
-        ;[hasTranscript, noAccount] = await Promise.all([
-          window.api.sessions.transcriptExists(resumeId),
-          window.api.sessions.noAccountToResume(resumeId)
-        ])
+        ;[hasTranscript, noAccount] = await whatAResumeNeeds(resumeId)
       } catch {
         restarting.delete(oldId)
         return
@@ -1725,6 +1722,24 @@ export function launchToStartAgain(launch: CreateTabOptions, landedIn: string): 
   return madeAWorktree
     ? { ...exact, cwd: landedIn, worktree: undefined, worktreeResourceId: undefined }
     : exact
+}
+
+const whatAResumeNeeds = (
+  sessionId: string
+): Promise<[hasTranscript: boolean, noAccount: string | null]> =>
+  Promise.all([
+    window.api.sessions.transcriptExists(sessionId),
+    window.api.sessions.noAccountToResume(sessionId)
+  ])
+
+export async function endedTabCanStartAgain(tabId: string): Promise<boolean> {
+  const tab = useStore.getState().tabs.find((t) => t.id === tabId && t.ended)
+  if (!tab) return false
+  if (tab.sessionId) {
+    const [hasTranscript, noAccount] = await whatAResumeNeeds(tab.sessionId)
+    if (hasTranscript) return !noAccount
+  }
+  return !!tab.launch
 }
 
 export function keptTabsToClose(s: Pick<AppState, 'tabs' | 'sessions'>): Tab[] {

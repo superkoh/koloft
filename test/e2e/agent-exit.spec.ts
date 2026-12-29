@@ -66,8 +66,8 @@ const AGENT = {
   }
 } as const
 
-const PRINTF_FULLSCREEN_SCREEN_WITH_MOUSE_AND_FOCUS_REPORTS =
-  '\\033[?1049h\\033[?1000h\\033[?1002h\\033[?1003h\\033[?1004h\\033[?1006h'
+const PRINTF_FULLSCREEN_SCREEN_FULL_OF_E_WITH_MOUSE_AND_FOCUS_REPORTS =
+  '\\033[?1049h\\033[?1000h\\033[?1002h\\033[?1003h\\033[?1004h\\033[?1006h\\033#8'
 const WHEEL_TICKS_OF_SEVERAL_LINES = 300
 
 const screenModes = (page: Page, id: string): Promise<{ mouse: string; buffer: string }> =>
@@ -109,7 +109,9 @@ test.describe('an agent that exits on its own keeps its tab: the row says so, th
         const [tabId] = await termIds(page)
         await expect
           .poll(() => terminalText(page, tabId))
-          .toContain(`[Koloft] ${agent.label} closed before the session started (exit code 3)`)
+          .toContain(
+            `[Koloft] ${agent.label} closed before the session started (exit code 3)\n[Koloft] ⇧⌘R starts it again\n`
+          )
         expect(await terminalText(page, tabId)).toContain(`${agent.label} fixture startup failure`)
         await expect.poll(() => loggedExits(env)).toHaveLength(1)
         expect(loggedExits(env)[0]).toContain(`${backend} tab ${tabId} exited with code 3`)
@@ -220,7 +222,7 @@ test.describe('an agent that exits on its own keeps its tab: the row says so, th
   })
 
   // CC§12
-  test('a fullscreen Claude that turned on mouse and focus reports and then died leaves a screen a mouse drag selects text on, and whose wheel types nothing into the dead program', async ({
+  test('a fullscreen Claude that turned on mouse and focus reports and then died leaves a screen where nothing it drew shows behind Koloft’s two lines, a mouse drag selects text, and the wheel types nothing into the dead program', async ({
     env
   }) => {
     const app = await launchApp(env)
@@ -233,7 +235,7 @@ test.describe('an agent that exits on its own keeps its tab: the row says so, th
       const [tabId] = await termIds(page)
       await page.evaluate(
         ([id, line]) => window.api.terminal.write(id, line),
-        [tabId, `/sh printf '${PRINTF_FULLSCREEN_SCREEN_WITH_MOUSE_AND_FOCUS_REPORTS}'\r`]
+        [tabId, `/sh printf '${PRINTF_FULLSCREEN_SCREEN_FULL_OF_E_WITH_MOUSE_AND_FOCUS_REPORTS}'\r`]
       )
       await expect.poll(() => terminalText(page, tabId)).toContain('sh exit=0')
       expect(await screenModes(page, tabId)).toEqual({ mouse: 'any', buffer: 'alternate' })
@@ -245,7 +247,9 @@ test.describe('an agent that exits on its own keeps its tab: the row says so, th
       })
       await expect
         .poll(() => terminalText(page, tabId))
-        .toContain('[Koloft] Claude session ended unexpectedly (exit code 3)')
+        .toMatch(
+          /^\[Koloft\] Claude session ended unexpectedly \(exit code 3\)\n\[Koloft\] ⇧⌘R starts it again\nE+$/m
+        )
       expect(await screenModes(page, tabId)).toEqual({ mouse: 'none', buffer: 'alternate' })
 
       await page.evaluate((id) => {

@@ -58,6 +58,7 @@ import {
   openInterceptedFile,
   workbenchOwnerLive,
   consumeRestartExit,
+  endedTabCanStartAgain,
   keptTabsToClose,
   launchAndAddTab,
   launchToStartAgain,
@@ -96,8 +97,13 @@ import {
   welcomeTarget
 } from './sessionRows'
 import { beginLayoutDrag, endLayoutDrag } from './resizeGate'
-import { unexpectedExitNotice, unexpectedExitWanted } from './closeSession'
-import { lastLinesOnceWritten, markProgramEnded, writeOnScreen } from './terminalScreens'
+import { HOW_TO_START_AGAIN, unexpectedExitNotice, unexpectedExitWanted } from './closeSession'
+import {
+  koloftScreenLine,
+  lastLinesOnceWritten,
+  markProgramEnded,
+  writeOnScreen
+} from './terminalScreens'
 import { requestCloseSession, requestCloseTab } from './closeFlow'
 import {
   allDirty,
@@ -1119,9 +1125,11 @@ export default function App(): JSX.Element {
         const notice = unexpectedExitNotice(e, tab.kind, tabEverBound(tab.id))
         useStore.getState().showToast(notice)
         if (useStore.getState().keepEndedTab(e.id, endedRowNote(e), e.unexpected)) {
-          void lastLinesOnceWritten(e.id, LAST_SCREEN_LINES_LOGGED).then((lines) => {
+          void lastLinesOnceWritten(e.id, LAST_SCREEN_LINES_LOGGED).then(async (lines) => {
             window.api.terminal.logUnexpectedExit({ id: e.id, lines })
-            writeOnScreen(e.id, `\x1b[0m\r\n[Koloft] ${notice}\r\n`)
+            writeOnScreen(e.id, `\x1b[0m\r\n${koloftScreenLine(notice)}`)
+            if (await endedTabCanStartAgain(e.id).catch(() => false))
+              writeOnScreen(e.id, koloftScreenLine(HOW_TO_START_AGAIN))
           })
           return
         }

@@ -73,7 +73,7 @@ import { workspaceName } from '@shared/workspaceName'
 import { releaseSettledResumes } from '../resumeFlow'
 import { offerForceCloseUnlessMainHasBoundIt, openSessionRow } from '../sessionClick'
 import { requestCloseSession, requestCloseTab } from '../closeFlow'
-import { fullCloseTarget } from '../closeSession'
+import { HOW_TO_START_AGAIN, fullCloseTarget } from '../closeSession'
 import { ipcErrorText, isSessionKind, launchErrorMessage, type SessionBackend } from '../agentUi'
 import { freshnessShown } from '@shared/freshnessOps'
 import { behindBadge } from '../freshnessView'
@@ -133,7 +133,7 @@ function handEndedSessionToNew(
 }
 
 const endedRowTip = (cmdWClosesForGood: boolean): string =>
-  `Click to see its last screen · ⇧⌘R starts it again · ⌘W closes it${cmdWClosesForGood ? ' for good' : ''}`
+  `Click to see its last screen · ${HOW_TO_START_AGAIN} · ⌘W closes it${cmdWClosesForGood ? ' for good' : ''}`
 
 const GIB = 2 ** 30
 const SMALLEST_MEMORY_SHOWN_GB = 0.05

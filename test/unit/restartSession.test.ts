@@ -5,6 +5,7 @@ import { NO_USABLE_ACCOUNT } from '@shared/accountUsage'
 import {
   useStore,
   consumeRestartExit,
+  endedTabCanStartAgain,
   keptTabsToClose,
   workbenchOwnerLive
 } from '../../src/renderer/src/store'
@@ -1581,6 +1582,48 @@ describe('restartActiveSession: resume anchor', () => {
     expect(created).toEqual([])
     expect(relaunched).toEqual([{ kind: 'claude', cwd: '/w' }])
   })
+})
+
+describe('the ⇧⌘R line on the last screen of a stopped tab', () => {
+  const launch: CreateTabOptions = { kind: 'codex', cwd: '/w' }
+  const sessionId = 'codex:local:thread-stopped'
+
+  it.each([
+    { tab: 'with a conversation', sessionId, onDisk: true, starts: true },
+    {
+      tab: 'with a conversation no account can carry on',
+      sessionId,
+      onDisk: true,
+      launch,
+      noUsableAccount: NO_USABLE_ACCOUNT.codex,
+      starts: false
+    },
+    { tab: 'whose session never had a conversation', sessionId, launch, starts: true },
+    { tab: 'that died before its session started', launch, starts: true },
+    { tab: 'with neither a conversation nor a way it was started', sessionId, starts: false }
+  ])(
+    'a tab $tab promises a start ($starts) exactly when ⇧⌘R makes one',
+    async ({ tab, sessionId, onDisk, launch, noUsableAccount, starts }) => {
+      const id = `stopped ${tab}`
+      const s = useStore.getState()
+      useStore.setState({
+        workspaceRows: [{ workspace: { path: '/w' }, rows: [] }] as unknown as WorkspaceRows[]
+      })
+      s.addTab({ id, kind: 'codex', title: 'Codex', cwd: '/w', alive: true, launch })
+      if (sessionId) s.setSessions([session(id, { backendId: 'codex', sessionId })])
+      expect(s.keepEndedTab(id, 'exited (code 1)', true)).toBe(true)
+      s.setSessions([])
+      transcriptOnDisk = !!onDisk
+      noAccount = noUsableAccount ?? null
+
+      expect(await endedTabCanStartAgain(id)).toBe(starts)
+
+      s.restartActiveSession()
+      await settle()
+      await settle()
+      expect(created.length + relaunched.length).toBe(starts ? 1 : 0)
+    }
+  )
 })
 
 // ADR-0069
