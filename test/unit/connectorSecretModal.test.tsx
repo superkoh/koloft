@@ -1,16 +1,21 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import {
   CONNECTOR_SECRET_MAX_BYTES,
   CONNECTOR_SECRET_TOO_LARGE,
+  type ConnectorIdentityField,
+  type ConnectorPasteAskView,
   type ConnectorSecretSubmitResult
 } from '@core/connector'
-import { ConnectorSecretModal } from '../../src/renderer/src/components/ConnectorSecretModal'
+import {
+  CONNECTOR_PASTE_OWNER_ASKS,
+  ConnectorSecretModal
+} from '../../src/renderer/src/components/ConnectorSecretModal'
 
 afterEach(() => cleanup())
 
-type Submit = (raw: string) => Promise<ConnectorSecretSubmitResult>
+type Submit = (raw: string, identity?: string) => Promise<ConnectorSecretSubmitResult>
 
 function dialog(onSubmit: Submit, overTerminalShown?: boolean) {
   return (
@@ -124,5 +129,115 @@ describe('the secure paste / import dialog', () => {
     expect(document.activeElement).not.toBe(keyField())
     other.remove()
     wrap.remove()
+  })
+})
+
+describe('the form of a service that wants an address and a key', () => {
+  const KEY_PAGE = { label: 'Open the key page', url: 'https://acme.test/keys' }
+  const openExternal = vi.fn()
+  const addressField = (): HTMLInputElement => screen.getByPlaceholderText('you@acme.test')
+  const connect = (): HTMLButtonElement => screen.getByRole('button', { name: 'Connect' })
+  const saves = (): Submit => async () => ({ ok: true, accountId: 'a', label: 'a', mode: 'add' })
+
+  const form = (onSubmit: Submit, identity: ConnectorIdentityField) => (
+    <ConnectorSecretModal
+      title="Connect a mailbox"
+      hint="Paste it"
+      placeholder="Paste key"
+      acceptJsonFile={false}
+      submitLabel="Connect"
+      identity={identity}
+      keyPage={KEY_PAGE}
+      onSubmit={onSubmit}
+      onCancel={() => {}}
+    />
+  )
+
+  beforeEach(() => {
+    openExternal.mockClear()
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: { browser: { openExternal } }
+    })
+  })
+
+  it('the owner starts in the address, can only submit once both are filled in, and both are handed over', async () => {
+    const onSubmit = vi.fn(saves())
+    render(form(onSubmit, { placeholder: 'you@acme.test' }))
+    expect(document.activeElement).toBe(addressField())
+    fireEvent.change(keyField(), { target: { value: 'the-key' } })
+    expect(connect().disabled).toBe(true)
+    fireEvent.change(addressField(), { target: { value: '  ' } })
+    expect(connect().disabled).toBe(true)
+    fireEvent.change(addressField(), { target: { value: 'sam@acme.test' } })
+    fireEvent.click(connect())
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('the-key', 'sam@acme.test'))
+  })
+
+  it('the page that gives the key opens in the system browser, and pressing its button submits nothing', () => {
+    const onSubmit = vi.fn(saves())
+    render(form(onSubmit, { placeholder: 'you@acme.test' }))
+    fireEvent.change(addressField(), { target: { value: 'sam@acme.test' } })
+    fireEvent.change(keyField(), { target: { value: 'the-key' } })
+    fireEvent.click(screen.getByRole('button', { name: KEY_PAGE.label }))
+    expect(openExternal.mock.calls).toEqual([[KEY_PAGE.url]])
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('a locked address cannot be changed: the owner starts in the key, and the address is handed over with it', async () => {
+    const onSubmit = vi.fn(saves())
+    render(form(onSubmit, { placeholder: 'you@acme.test', locked: 'sam@acme.test' }))
+    expect(addressField().value).toBe('sam@acme.test')
+    expect(addressField().disabled).toBe(true)
+    expect(document.activeElement).toBe(keyField())
+    fireEvent.change(keyField(), { target: { value: 'the-key' } })
+    fireEvent.click(connect())
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('the-key', 'sam@acme.test'))
+  })
+
+  it('standing over the terminal of the tab that asked, it has the same address, key and page button, and answers that ask with both', async () => {
+    const ask: ConnectorPasteAskView = {
+      id: 'ask-1',
+      tabId: 'tab-asked',
+      connectorId: 'mail-svc',
+      connectorName: 'Mail Service',
+      mode: 'add',
+      title: 'Connect a mailbox',
+      hint: 'Paste it',
+      placeholder: 'Paste key',
+      acceptJsonFile: false,
+      submitLabel: 'Connect',
+      identity: { placeholder: 'you@acme.test' },
+      keyPage: KEY_PAGE
+    }
+    const submitPasteAsk = vi.fn().mockResolvedValue({ ok: false, error: 'Refused.' })
+    Object.assign(window.api, {
+      connectors: {
+        listPasteAsks: async () => [ask],
+        onPasteAsks: () => () => {},
+        submitPasteAsk,
+        cancelPasteAsk: vi.fn()
+      }
+    })
+    function Terminal({ tabId }: { tabId: string }) {
+      CONNECTOR_PASTE_OWNER_ASKS.useWatch(true)
+      const over = CONNECTOR_PASTE_OWNER_ASKS.useOverTerminal(true)(tabId)
+      return <div className="term-wrap">{over?.(true)}</div>
+    }
+    const other = render(<Terminal tabId="tab-other" />)
+    await act(async () => {})
+    expect(screen.queryByRole('dialog')).toBeNull()
+    other.unmount()
+
+    render(<Terminal tabId="tab-asked" />)
+    await screen.findByRole('dialog', { name: 'Connect a mailbox' })
+    fireEvent.click(screen.getByRole('button', { name: KEY_PAGE.label }))
+    expect(openExternal).toHaveBeenCalledWith(KEY_PAGE.url)
+    fireEvent.change(addressField(), { target: { value: 'sam@acme.test' } })
+    fireEvent.change(keyField(), { target: { value: 'the-key' } })
+    fireEvent.click(connect())
+    await waitFor(() =>
+      expect(submitPasteAsk).toHaveBeenCalledWith('ask-1', 'the-key', 'sam@acme.test')
+    )
   })
 })

@@ -8,7 +8,7 @@ import { LEDGERS } from './ledgers.mjs'
 const ROOT = path.resolve(import.meta.dirname, '..')
 const ADR_DIR = 'docs/adr'
 const CODE_FILE = /\.(ts|tsx|js|mjs|cjs|css)$/
-const MARKERS = /^(?:(?:ADR-\d{4}|AGY§\d+|CC§\d+|CODEX§\d+|PLATFORM§\d+)(?: |$))+$/
+const MARKERS = /^(?:(?:ADR-\d{4}|AGY§\d+|CC§\d+|CODEX§\d+|GMAIL§\d+|PLATFORM§\d+)(?: |$))+$/
 const DIRECTIVES = [
   /^@ts-expect-error$/,
   /^prettier-ignore$/,

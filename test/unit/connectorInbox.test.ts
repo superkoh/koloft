@@ -5,7 +5,8 @@ import path from 'path'
 import type {
   ConnectorDefinition,
   ConnectorHealthResult,
-  ConnectorsSnapshot
+  ConnectorsSnapshot,
+  ConnectorVerifyResult
 } from '@core/connector'
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '@core/plugin'
 import { Inbox } from '../../src/plugins/inbox/main/inbox'
@@ -386,6 +387,40 @@ describe('ConnectorInboxBridge + Inbox + ConnectorAccountChecks', () => {
     releaseDelete!(true)
     expect(await removing).toEqual({ ok: true })
   })
+})
+
+it('Settings is told to set a service up through an AI session only when the service has written steps; one with only a form is handed over with that form', () => {
+  const ids = ['steps-svc', 'form-svc', 'plain-svc']
+  const plugins = ids.map((id) => makeManifest(id, id, id))
+  const registry = new ConnectorRegistry(plugins)
+  const def = (id: string): ConnectorDefinition => makeDef(id, id, id, async () => 'ok')
+  const verifyIdentity = async (): Promise<ConnectorVerifyResult> => ({ ok: false, error: 'no' })
+  const paste = {
+    openLabel: 'Connect mailbox',
+    identity: { placeholder: 'you@acme.test' },
+    keyPage: { label: 'Open the key page', url: 'https://acme.test/keys' }
+  }
+  registry.register({ ...def('steps-svc'), setup: { steps: 'Make an app.', verifyIdentity } })
+  registry.register({ ...def('form-svc'), setup: { paste, verifyIdentity } })
+  registry.register(def('plain-svc'))
+  const { store: secrets } = memorySecrets()
+  const bridge = new ConnectorInboxBridge({
+    inbox: new Inbox({
+      now: Date.now,
+      startSession: async () => ({ ok: false, why: 'unused' }),
+      notifyHighCard: () => {},
+      changed: () => {}
+    }),
+    registry,
+    accounts: new ConnectorAccountStore({ file: () => path.join(tmpDir, 'connectors.json') }),
+    secrets,
+    plugins
+  })
+  expect(bridge.snapshot().services.map((s) => [s.id, s.supportsGuidedSetup, s.paste])).toEqual([
+    ['steps-svc', true, undefined],
+    ['form-svc', false, paste],
+    ['plain-svc', false, undefined]
+  ])
 })
 
 describe('who feeds the Inbox from the connected accounts', () => {

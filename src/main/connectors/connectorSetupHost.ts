@@ -195,7 +195,7 @@ export class ConnectorSetupHost {
     targetAccountId?: string
   }): Promise<ConnectorSetupStartResult> {
     const def = this.deps.registry.get(input.connectorId)
-    if (!def || !def.setup) {
+    if (!def || !def.setup?.steps) {
       return {
         ok: false,
         code: 'not-found',
@@ -295,6 +295,7 @@ export class ConnectorSetupHost {
     mode: ConnectorSetupMode
     targetAccountId?: string
     rawSecret: string
+    identity?: string
     tabId?: string
     stillValid?: () => boolean
   }): Promise<ConnectorSecretSubmitResult> {
@@ -316,7 +317,7 @@ export class ConnectorSetupHost {
       timer = setTimeout(() => resolve(null), CONNECTOR_VERIFY_TIMEOUT_MS)
     })
     try {
-      verified = await Promise.race([def.setup.verifyIdentity(rawSecret), timedOut])
+      verified = await Promise.race([def.setup.verifyIdentity(rawSecret, input.identity), timedOut])
     } catch {
       return { ok: false, error: `Could not verify this ${def.name} credential.` }
     } finally {
@@ -392,7 +393,11 @@ export class ConnectorSetupHost {
     this.emitSetupSessions()
   }
 
-  async submitPasteAsk(askId: string, rawSecret: string): Promise<ConnectorSecretSubmitResult> {
+  async submitPasteAsk(
+    askId: string,
+    rawSecret: string,
+    identity?: string
+  ): Promise<ConnectorSecretSubmitResult> {
     const pending = this.pasteAsks.get(askId)
     if (!pending) {
       return { ok: false, error: 'This credential prompt is no longer waiting.' }
@@ -407,6 +412,7 @@ export class ConnectorSetupHost {
         mode: pending.view.mode,
         targetAccountId: pending.view.targetAccountId,
         rawSecret,
+        identity,
         tabId: pending.view.tabId,
         stillValid: () => this.pasteAsks.has(askId)
       })
@@ -448,7 +454,11 @@ export class ConnectorSetupHost {
         `Paste your ${def.name} credential or choose a .json file. Koloft locks it and keeps it on this Mac without showing it to the session.`,
       placeholder: spec?.placeholder ?? 'Paste key or token…',
       acceptJsonFile: spec?.acceptJsonFile ?? true,
-      submitLabel: spec?.submitLabel ?? 'Save credential'
+      submitLabel: spec?.submitLabel ?? 'Save credential',
+      ...(spec?.identity && {
+        identity: { ...spec.identity, locked: session.targetAccountLabel }
+      }),
+      ...(spec?.keyPage && { keyPage: spec.keyPage })
     }
   }
 

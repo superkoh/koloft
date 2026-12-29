@@ -107,9 +107,10 @@ export class OpenSessionsOnThings implements SessionsOnThings {
     const startedFor = new Set<string>()
     const branches = new Set<string>()
     for (const t of this.d.tabs()) {
-      const on = this.kept.of(t.kind, idOf(t))
-      if (on?.startedFor) startedFor.add(sameThing(on.startedFor))
-      if (on?.branch) branches.add(sameBranch(on.branch))
+      const keptForItsTab = this.kept.of(t.kind, t.tabId)
+      const on = { ...keptForItsTab, ...this.kept.of(t.kind, idOf(t)) }
+      if (on.startedFor) startedFor.add(sameThing(on.startedFor))
+      if (on.branch) branches.add(sameBranch(on.branch))
     }
     return new Set(
       things

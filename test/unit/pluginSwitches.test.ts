@@ -84,7 +84,8 @@ describe('which plugins are on', () => {
       discord: false,
       todo: true,
       passwords: true,
-      'docs-writing': true
+      'docs-writing': true,
+      gmail: true
     })
     expect(states(setUp).discord).toBe(true)
   })

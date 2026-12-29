@@ -422,18 +422,19 @@ describe('Codex open shim BASH_ENV file', () => {
       `~${username}/${path.relative(fs.realpathSync(homedir), file)}`,
       `~+/${path.relative(process.cwd(), file)}`,
       `${home}/own"env`,
-      `${home}/own\\"env`,
-      `${home}/own-env\\`
+      `${home}/own\\"env`
     ]
-    for (const own of ways) {
+    // PLATFORM§2
+    const bashItselfReadsPastItsEnd = `${home}/own-env\\`
+    for (const own of ways)
       expect(runBash('-lc', home, own).stdout, `bash itself: ${own}`).toContain('own=1')
+    for (const own of [...ways, bashItselfReadsPastItsEnd])
       expect(bashWithOwnBashEnv('-lc', home, own), own).toEqual({
         shimIsFirst: true,
         rc: 'rc=',
         fromOwnFile: 'own=1',
         stderr: ''
       })
-    }
   })
 
   it("puts the shim first without a word of error when the user's own BASH_ENV names a file that is not there", () => {

@@ -133,6 +133,7 @@ import {
   CONNECTOR_PASTE_ASK_WAIT_MS,
   CONNECTOR_SETUP_VERB,
   CONNECTOR_WRITE_ASK_WAIT_MS,
+  connectedFact,
   connectorsOf,
   type ConnectorSetupMode
 } from '@core/connector'
@@ -160,6 +161,7 @@ import {
   ConnectorSetupHost,
   WriteAsks,
   createTestConnectorDefinition,
+  filesOfSession,
   runtimePluginsWithTestConnector,
   testConnectorEnabled,
   pickSetupBackend,
@@ -3716,7 +3718,10 @@ app.whenReady().then(() => {
     userData,
     realpath: realpathSafe,
     butler: () => loadSettings().butler,
-    roleFacts: () => bindingNow.butlerRoleFacts(),
+    roleFacts: () => [
+      ...bindingNow.butlerRoleFacts(),
+      ...new Set(connectorAccounts?.listAccounts().map((a) => connectedFact(a.connectorId)))
+    ],
     loadSession: () => loadSettings().butlerSession,
     saveSession: (butlerSession) => void commitSettings({ butlerSession }),
     backend: assistBackendChoice,
@@ -3833,6 +3838,7 @@ app.whenReady().then(() => {
     accounts: connectorAccounts,
     secrets: connectorSecrets,
     isButler: (caller) => isButlerNow(caller.tabId),
+    sessionFiles: (caller) => filesOfSession(caller, hosts),
     workspaceOfTab: pinnedWorkspaceOfTab,
     confirmExternalWrite: writeAsksNow.confirm,
     checkAccountNow: (accountId) => void connectorChecks?.checkOne(accountId, { force: true })
@@ -3857,7 +3863,10 @@ app.whenReady().then(() => {
     secrets: connectorSecrets,
     plugins: runtimePlugins,
     onChanged: (snapshot) => sendToRenderer(CH.connectors.update, snapshot),
-    onAccountsChanged: () => inboxLine?.followSettings(),
+    onAccountsChanged: () => {
+      inboxLine?.followSettings()
+      butlerHearsSoon()
+    },
     onReconnected: () => inboxLine?.lookNow()
   })
   connectorChecks = new ConnectorAccountChecks({
@@ -3934,7 +3943,10 @@ app.whenReady().then(() => {
     accounts: connectorAccounts,
     secrets: connectorSecrets,
     reconnectAccount: (accountId, patch) => setupInbox.reconnectAccount(accountId, patch),
-    onAccountsChanged: () => setupInbox.notifyChanged(),
+    onAccountsChanged: () => {
+      setupInbox.notifyChanged()
+      butlerHearsSoon()
+    },
     onSetupSessionsChanged: (sessions) => sendToRenderer(CH.connectors.setupSessions, sessions),
     onPasteAsksChanged: (asks) => sendToRenderer(CH.connectors.pasteAsks, asks),
     owner: ownerWaits,
@@ -4249,7 +4261,7 @@ app.whenReady().then(() => {
     pinnedPaths: () => workspaceMgr?.pinnedPathList() ?? [],
     isPinned: (p) => workspaceMgr?.isPinned(p) ?? false,
     dirExists: (p) => hosts.of(p).dirExistsOrThrow(p),
-    gitDirExists: (root) => hosts.of(root).dirExists(`${root}/.git`),
+    gitDirExists: (root) => hosts.of(root).dirExistsOrThrow(`${root}/.git`),
     worktreeNameTaken: async (root, name) =>
       (await sessionBackends.worktreeNamesTakenIn(root))(name),
     listRunFolders,
@@ -6301,6 +6313,7 @@ function registerIpc(): void {
       connectorId: r.connectorId,
       mode: r.mode,
       ...(isText(r.targetAccountId) && { targetAccountId: r.targetAccountId }),
+      ...(isText(r.identity) && { identity: r.identity }),
       rawSecret: r.rawSecret
     })
   })
@@ -6309,10 +6322,16 @@ function registerIpc(): void {
     () => connectorSetupHost?.listSetupSessions() ?? []
   )
   ipcMain.handle(CH.connectors.listPasteAsks, () => connectorSetupHost?.listPasteAsks() ?? [])
-  ipcMain.handle(CH.connectors.submitPasteAsk, (_e, askId: unknown, rawSecret: unknown) =>
-    connectorSetupHost && isText(askId) && typeof rawSecret === 'string'
-      ? connectorSetupHost.submitPasteAsk(askId, rawSecret)
-      : { ok: false, error: 'Invalid credential submission.' }
+  ipcMain.handle(
+    CH.connectors.submitPasteAsk,
+    (_e, askId: unknown, rawSecret: unknown, identity: unknown) =>
+      connectorSetupHost && isText(askId) && typeof rawSecret === 'string'
+        ? connectorSetupHost.submitPasteAsk(
+            askId,
+            rawSecret,
+            isText(identity) ? identity : undefined
+          )
+        : { ok: false, error: 'Invalid credential submission.' }
   )
   ipcMain.on(CH.connectors.cancelPasteAsk, (_e, askId: unknown) => {
     if (isText(askId)) connectorSetupHost?.cancelPasteAsk(askId)
@@ -6820,7 +6839,8 @@ const startedPlugins: PluginsStarted = startPlugins(
     passwords: {
       secretCommand,
       pageCommand
-    }
+    },
+    gmail: {}
   }
 )
 const {
