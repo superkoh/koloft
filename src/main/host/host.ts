@@ -56,7 +56,7 @@ export interface Host {
   gitFileDiffFull(file: string, base?: string, untracked?: boolean): Promise<DiffResult>
   fileExists(file: string): Promise<boolean>
   readText(file: string): Promise<string>
-  readBytes(file: string): Promise<Buffer>
+  readBytes(file: string, maxBytes?: number): Promise<Buffer>
   openForEdit(file: string): Promise<EditOpenResult>
   writeText(
     file: string,
@@ -64,7 +64,7 @@ export interface Host {
     expect: unknown,
     opts?: { force?: unknown; eol?: unknown }
   ): Promise<EditWriteResult>
-  createFile(dir: string, name: string): Promise<EditCreateResult>
+  createFile(dir: string, name: string, bytes?: Buffer): Promise<EditCreateResult>
   watchDir(
     root: string,
     onChange: DirChangeListener,

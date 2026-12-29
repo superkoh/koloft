@@ -67,21 +67,34 @@ export interface ConnectorOAuthCaptureSpec {
   ): Promise<{ ok: true; rawSecret: string } | { ok: false; error: string }>
 }
 
+export interface ConnectorKeyPage {
+  label: string
+  url: string
+}
+
+export interface ConnectorIdentityField {
+  placeholder: string
+  locked?: string
+}
+
 export interface ConnectorPasteViewSpec {
   title?: string
   hint?: string
   placeholder?: string
   acceptJsonFile?: boolean
   submitLabel?: string
+  openLabel?: string
+  identity?: { placeholder: string }
+  keyPage?: ConnectorKeyPage
 }
 
 export interface ConnectorSetupSpec {
-  steps: string
+  steps?: string
   reconnectSteps?: string
   pageCapture?: ConnectorPageCaptureSpec
   oauth?: ConnectorOAuthCaptureSpec
   paste?: ConnectorPasteViewSpec
-  verifyIdentity(rawSecret: string): Promise<ConnectorVerifyResult>
+  verifyIdentity(rawSecret: string, identity?: string): Promise<ConnectorVerifyResult>
 }
 
 export interface ConnectorSetupMeta {
@@ -109,6 +122,8 @@ export interface ConnectorPasteAskView {
   placeholder: string
   acceptJsonFile: boolean
   submitLabel: string
+  identity?: ConnectorIdentityField
+  keyPage?: ConnectorKeyPage
 }
 
 export type ConnectorSetupStartResult =
@@ -157,12 +172,18 @@ export type ConnectorActionClassification =
     }
   | ({ tier: 'refused' } & Omit<ConnectorRunResult, 'ok'>)
 
+export interface SessionFiles {
+  read(file: string): Promise<Buffer>
+  saveNew(name: string, bytes: Buffer): Promise<string>
+}
+
 export interface ConnectorRunContext {
   account: ConnectorAccountMeta
   secret: string | null
   caller: AgentCaller
   workspaceKey: string
   isButler: boolean
+  files: SessionFiles
 }
 
 export interface ConnectorRunResult {
@@ -170,6 +191,7 @@ export interface ConnectorRunResult {
   text: string
   exit?: number
   untrusted?: boolean
+  koloftSays?: string
   ifCut?: string
   signInRefused?: boolean
 }
@@ -195,6 +217,8 @@ export interface ConnectorDefinition {
   ): ConnectorActionClassification | Promise<ConnectorActionClassification>
   run(args: string[], ctx: ConnectorRunContext): Promise<ConnectorRunResult>
 }
+
+export const connectedFact = (connectorId: string): string => `${connectorId}-connected`
 
 export const connectorsOf = (startedPlugins: object): ConnectorDefinition[] =>
   Object.values(startedPlugins).flatMap(

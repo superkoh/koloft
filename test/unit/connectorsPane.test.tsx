@@ -47,7 +47,17 @@ const DEFAULT_SNAPSHOT: ConnectorsSnapshot = {
           usedBy: []
         }
       ]
-    }
+    },
+    ...PLUGINS.filter((p) => p.kind === 'connector' && p.id !== 'github').map((p) => ({
+      id: p.id,
+      name: p.name,
+      does: p.does,
+      verb: p.commands![0].verb,
+      mandatory: p.mandatory,
+      needs: p.needs,
+      supportsGuidedSetup: false,
+      accounts: []
+    }))
   ],
   bindings: { '/tmp/ws-a': { 'mail-svc': ['m1'] } }
 }
@@ -282,12 +292,93 @@ describe('ConnectorsPane: connecting an account of a connector with guided setup
     expect(api.startSetup).not.toHaveBeenCalled()
   })
 
-  it('a connector without guided setup offers no Connect account, key or Reconnect buttons', async () => {
+  it('a connector with neither guided setup nor a form offers no Connect account, key or Reconnect buttons', async () => {
     installMockApi()
     render(<ConnectorsPane />)
     await screen.findByText('personal@acme.test')
     for (const name of ['Connect account', 'I already have a key', 'Reconnect'])
       expect(screen.queryByRole('button', { name })).toBeNull()
+  })
+})
+
+describe('ConnectorsPane: a service that connects by one form, with no written steps', () => {
+  const KEY_PAGE = { label: 'Open the key page', url: 'https://acme.test/keys' }
+  const FORM: ConnectorsSnapshot = {
+    ...DEFAULT_SNAPSHOT,
+    services: [
+      {
+        ...DEFAULT_SNAPSHOT.services[0],
+        paste: {
+          title: 'Connect a mailbox',
+          placeholder: '16-letter key',
+          acceptJsonFile: false,
+          submitLabel: 'Connect',
+          openLabel: 'Connect mailbox',
+          identity: { placeholder: 'you@acme.test' },
+          keyPage: KEY_PAGE
+        }
+      }
+    ]
+  }
+  const field = (name: string): HTMLInputElement => screen.getByPlaceholderText(name)
+  const type = (name: string, value: string): boolean =>
+    fireEvent.change(field(name), { target: { value } })
+  const press = (name: string): boolean => fireEvent.click(screen.getByRole('button', { name }))
+
+  it('its own button opens the form at once and starts no AI session; the address goes along with the key, a refusal stays in the form, and a saved one closes it', async () => {
+    const api = installMockApi(FORM)
+    act(() => useStore.getState().setSettingsOpen(true))
+    render(<ConnectorsPane />)
+    await screen.findByRole('button', { name: 'Connect mailbox' })
+    for (const name of ['Connect account', 'I already have a key'])
+      expect(screen.queryByRole('button', { name })).toBeNull()
+
+    press('Connect mailbox')
+    expect(screen.getByRole('dialog', { name: 'Connect a mailbox' })).toBeTruthy()
+    expect(document.querySelector('input[type="file"]')).toBeNull()
+    type('you@acme.test', 'sam@acme.test')
+    type('16-letter key', 'bad')
+    api.submitSecret.mockResolvedValueOnce({ ok: false, error: 'The service refused this.' })
+    press('Connect')
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toBe('The service refused this.')
+    )
+    expect(field('you@acme.test').value).toBe('sam@acme.test')
+
+    type('16-letter key', 'good')
+    press('Connect')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(api.submitSecret).toHaveBeenLastCalledWith({
+      connectorId: 'mail-svc',
+      mode: 'add',
+      identity: 'sam@acme.test',
+      rawSecret: 'good'
+    })
+    expect(api.startSetup).not.toHaveBeenCalled()
+    expect(useStore.getState().settingsOpen).toBe(true)
+  })
+
+  it('Reconnect opens the same form for that account, with its address filled in and locked, and starts no AI session', async () => {
+    const api = installMockApi(FORM)
+    render(<ConnectorsPane />)
+    await screen.findByText('personal@acme.test')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Reconnect' })[1])
+
+    expect(field('you@acme.test').value).toBe('personal@acme.test')
+    expect(field('you@acme.test').disabled).toBe(true)
+    expect(screen.getByRole('button', { name: KEY_PAGE.label })).toBeTruthy()
+    type('16-letter key', 'new-key')
+    press('Connect')
+    await waitFor(() =>
+      expect(api.submitSecret).toHaveBeenCalledWith({
+        connectorId: 'mail-svc',
+        mode: 'reconnect',
+        targetAccountId: 'm2',
+        identity: 'personal@acme.test',
+        rawSecret: 'new-key'
+      })
+    )
+    expect(api.startSetup).not.toHaveBeenCalled()
   })
 })
 

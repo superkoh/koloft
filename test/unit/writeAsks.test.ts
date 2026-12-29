@@ -490,6 +490,7 @@ describe('WriteAsks state machine', () => {
           remove: async () => true
         }),
         isButler: () => false,
+        sessionFiles: () => ({ read: async () => Buffer.alloc(0), saveNew: async () => '' }),
         isPluginOn: () => true,
         confirmExternalWrite: asks.confirm
       })

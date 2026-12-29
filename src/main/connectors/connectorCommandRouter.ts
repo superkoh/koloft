@@ -22,7 +22,8 @@ import {
   type ConnectorAccountMeta,
   type ConnectorDefinition,
   type ConnectorRunContext,
-  type ConnectorRunResult
+  type ConnectorRunResult,
+  type SessionFiles
 } from '@core/connector'
 import { pluginStateOf } from '@core/switches'
 import { formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
@@ -35,6 +36,7 @@ export interface ConnectorCommandRouterDeps {
   accounts: ConnectorAccountStore
   secrets: ConnectorSecretStore
   isButler: (caller: AgentCaller) => boolean
+  sessionFiles: (caller: AgentCaller) => SessionFiles
   workspaceOfTab?: (tabId: string) => string | undefined
   isPluginOn?: (connectorId: string) => boolean
   confirmExternalWrite?: ConfirmExternalWrite
@@ -81,7 +83,8 @@ export class ConnectorCommandRouter {
   private finish(account: ConnectorAccountMeta, result: ConnectorRunResult): AgentReply {
     if (result.signInRefused) this.deps.checkAccountNow?.(account.id)
     const trimmed = cutForATurn(result.text, result.ifCut)
-    const body = result.untrusted ? wrapUntrustedOutput(trimmed) : trimmed
+    const shown = result.untrusted ? wrapUntrustedOutput(trimmed) : trimmed
+    const body = result.koloftSays ? `${shown}\n${result.koloftSays}` : shown
     if (!result.ok) {
       const exit = result.exit && result.exit !== 0 ? result.exit : 1
       return refused(body, exit)
@@ -141,7 +144,14 @@ export class ConnectorCommandRouter {
       }
     }
 
-    const ctx: ConnectorRunContext = { account, secret, caller, workspaceKey, isButler }
+    const ctx: ConnectorRunContext = {
+      account,
+      secret,
+      caller,
+      workspaceKey,
+      isButler,
+      files: this.deps.sessionFiles(caller)
+    }
     const classification = await def.classify(rest, ctx)
     if (classification.tier === 'refused') {
       return this.finish(account, { ok: false, ...classification })
