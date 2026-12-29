@@ -23,6 +23,7 @@ import {
   runIn,
   startSessionIn,
   termIds,
+  terminalText,
   waitBooted,
   wsRows
 } from './helpers/p1'
@@ -43,6 +44,8 @@ import { SHOW_PLAN_AGAIN } from '../../src/plugins/sessions/shared/nudgeWords'
 const MESSAGE_DELIVERED_MS = 90_000
 const EXIT_CASE_MS = 240_000
 const EXIT_SEEN_MS = 60_000
+
+const HOW_TO_START_AGAIN = '[Koloft] ⇧⌘R starts it again'
 
 const fileText = (file: string): string =>
   fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
@@ -85,7 +88,7 @@ test.describe('unexpected-exit sidebar context menu', () => {
   test.afterEach(({ env }) => killFakeRemote(env))
 
   for (const kind of KINDS)
-    test(`${kind.name}: unexpected exit shows the 4-item menu with ⌘W beside Close for good, and a tip saying ⌘W closes it for good; Start again carries on, and Hand to a new session starts the same backend in the same workspace and clears the exit mark`, async ({
+    test(`${kind.name}: unexpected exit shows the 4-item menu with ⌘W beside Close for good, and a tip saying ⌘W closes it for good; its last screen says once, right under how the session ended, that ⇧⌘R starts it again; Start again carries on without that line, and Hand to a new session starts the same backend in the same workspace and clears the exit mark`, async ({
       env
     }) => {
       seedSettings(env, { hintsOff: true })
@@ -114,6 +117,12 @@ test.describe('unexpected-exit sidebar context menu', () => {
           .poll(async () => (await page.evaluate(() => window.api.inbox.list())).cards.length)
           .toBe(0)
 
+        const [stopped] = await termIds(page)
+        await row.click()
+        await expect
+          .poll(() => terminalText(page, stopped), { timeout: EXIT_SEEN_MS })
+          .toMatch(/^\[Koloft\] .* session ended.*\n\[Koloft\] ⇧⌘R starts it again$/m)
+
         await page.mouse.move(0, 0)
         await expect(row).toHaveAttribute('title', /⌘W closes it for good$/)
         await openMenu(page, row)
@@ -123,6 +132,9 @@ test.describe('unexpected-exit sidebar context menu', () => {
           'Close',
           'Close for good⌘W'
         ])
+        expect(await termIds(page)).toEqual([stopped])
+        expect(kind.launches(env)).toHaveLength(1)
+        expect((await terminalText(page, stopped)).split(HOW_TO_START_AGAIN)).toHaveLength(2)
         await page.locator('.menu .mi', { hasText: /^Start again/ }).click()
 
         await expect
@@ -130,6 +142,10 @@ test.describe('unexpected-exit sidebar context menu', () => {
           .toContain(squeezed('Carry on where you left off'))
         await expect(row).toHaveClass(/st-waiting|st-idle|st-working/, { timeout: 60_000 })
         await expect.poll(() => kind.launches(env).length).toBe(2)
+        await expect.poll(() => termIds(page)).not.toContain(stopped)
+        const [runningAgain] = await termIds(page)
+        await expect.poll(() => terminalText(page, runningAgain)).toMatch(/\S/)
+        expect(await terminalText(page, runningAgain)).not.toContain(HOW_TO_START_AGAIN)
 
         killSession(kind.launches(env)[1].pid, env)
         await expect(row.locator('.ws-tab-sub')).toContainText(/killed|exited/, {
