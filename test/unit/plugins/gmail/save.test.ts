@@ -55,6 +55,16 @@ describe('koloft gmail save', () => {
     expect(fs.readdirSync(folder)).toEqual([saved])
   })
 
+  it('writes nothing when it is given up on while the attachment is fetched', async () => {
+    const { koloftGmailWhile, folder, mailbox } = await gmailWith([
+      mailWith(file('film.mp4', Buffer.alloc(MB)))
+    ])
+    const nothingFetchedYet = (): boolean => mailbox.bytesSent < MB
+    expect((await koloftGmailWhile(nothingFetchedYet, 'save', ID, '1')).exit).toBe(1)
+    expect(mailbox.bytesSent).toBeGreaterThan(MB)
+    expect(fs.readdirSync(folder)).toEqual([])
+  })
+
   it('refuses more than 32 MB and leaves nothing behind', async () => {
     const { koloftGmail, folder } = await gmailWith([
       mailWith(file('film.mp4', Buffer.alloc(32 * MB + 1)))

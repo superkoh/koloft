@@ -85,7 +85,7 @@
   },
   {
     "file": "src/plugins/gmail/prompts/help.ts",
-    "text": "One mail, or with --conversation every mail of its conversation, oldest first. A long text comes in parts.",
+    "text": "One mail, or with --conversation every mail of its conversation, oldest first, those in spam and trash too. A long text comes in parts.",
     "namesAnAgent": false,
     "reason": "--conversation is koloft gmail's flag for a whole mail conversation, not an agent's"
   },

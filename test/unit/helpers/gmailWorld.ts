@@ -31,6 +31,7 @@ export interface GmailWorld {
   askedToCheck: string[]
   connect(address: string, key: string): Promise<void>
   koloftGmail(...args: string[]): Promise<AgentReply>
+  koloftGmailWhile(stillWaiting: () => boolean, ...args: string[]): Promise<AgentReply>
   health(): Promise<ConnectorHealthResult>
 }
 
@@ -61,6 +62,25 @@ export async function gmailWorld(): Promise<GmailWorld> {
     sessionFiles: (caller) => filesOfSession(caller, { of: () => here }),
     checkAccountNow: (id) => askedToCheck.push(id)
   })
+  const run = (args: string[], stillWaiting?: () => boolean): Promise<AgentReply> => {
+    const session = {
+      tabId: 'tab-1',
+      backendId: 'claude' as const,
+      host: 'local' as const,
+      sessionId: 'session-1',
+      title: 'Session',
+      cwd: folder,
+      treeRoot: folder,
+      alive: true,
+      updatedAt: 1
+    }
+    return router.dispatch(connector.id, args, {
+      tabId: 'tab-1',
+      cwd: path.sep,
+      session,
+      stillWaiting
+    })
+  }
   return {
     fake,
     connector,
@@ -76,20 +96,8 @@ export async function gmailWorld(): Promise<GmailWorld> {
         id
       ])
     },
-    async koloftGmail(...args) {
-      const session = {
-        tabId: 'tab-1',
-        backendId: 'claude' as const,
-        host: 'local' as const,
-        sessionId: 'session-1',
-        title: 'Session',
-        cwd: folder,
-        treeRoot: folder,
-        alive: true,
-        updatedAt: 1
-      }
-      return router.dispatch(connector.id, args, { tabId: 'tab-1', cwd: path.sep, session })
-    },
+    koloftGmail: (...args) => run(args),
+    koloftGmailWhile: (stillWaiting, ...args) => run(args, stillWaiting),
     health: async () => {
       const [account] = accounts.listAccounts(connector.id)
       return connector.checkHealth(account, locked.get(account.id) ?? null)

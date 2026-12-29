@@ -37,9 +37,18 @@ function cutToBytes(text: string, bytes: number): string {
   return out
 }
 
+function withoutDotsAround(name: string): string {
+  const isDotOrSpace = (char: string): boolean => char === '.' || !char.trim()
+  let from = 0
+  let to = name.length
+  while (from < to && isDotOrSpace(name[from])) from++
+  while (from < to && isDotOrSpace(name[to - 1])) to--
+  return name.slice(from, to)
+}
+
 export function nameAStrangerMayGive(raw: string): string {
   const last = raw.split(/[\\/]/).pop() ?? ''
-  const clean = last.replace(NOT_FOR_A_FILE_NAME, '').replace(/^[.\s]+|[.\s]+$/g, '')
+  const clean = withoutDotsAround(last.replace(NOT_FOR_A_FILE_NAME, ''))
   if (!clean) return 'attachment'
   const extension = cutToBytes(path.extname(clean), NAME_BYTES_THAT_LEAVE_ROOM_FOR_A_NUMBER / 2)
   const stem = path.basename(clean, path.extname(clean))

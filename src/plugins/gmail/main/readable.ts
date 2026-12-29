@@ -30,8 +30,8 @@ export function partsOf(node: Part | undefined): MailParts {
     return isBody(node) ? { texts: [node], attachments: [] } : { texts: [], attachments: [node] }
   const inside = (node.childNodes ?? []).map(partsOf)
   if (node.type !== 'multipart/alternative') return together(inside)
-  const plain = inside.find((p) => p.texts.some((t) => t.type === 'text/plain' && t.size))
-  const shown = plain ?? inside.findLast((p) => p.texts.length > 0)
+  const asPeopleSeeIt = inside.findLast((p) => p.texts.some((t) => t.type === 'text/html'))
+  const shown = asPeopleSeeIt ?? inside.findLast((p) => p.texts.length > 0)
   return { texts: shown?.texts ?? [], attachments: together(inside).attachments }
 }
 
@@ -51,7 +51,7 @@ const readable = (text: string): string =>
 
 const oneLine = (text: string): string => readable(text).replace(/\s+/g, ' ')
 
-const SKIPPED = new Set(['script', 'style', 'head', 'title', 'template', 'noscript'])
+const SKIPPED = new Set(['script', 'style', 'title', 'template', 'noscript'])
 const STARTS_A_LINE = new Set(
   'address article aside blockquote center dd div dl dt fieldset figure footer form h1 h2 h3 h4 h5 h6 header hr li main nav ol p pre section table tr ul'.split(
     ' '
@@ -59,16 +59,57 @@ const STARTS_A_LINE = new Set(
 )
 const HAS_ROOM_AROUND = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote'])
 
-const NO_SIZE = /^(0+(\.0*)?|\.0+)([a-z]+|%)?(\s*!important)?$/
-const NOT_SHOWN = /(^|;)\s*display\s*:\s*none/i
+function withoutComments(css: string): string {
+  return css
+    .split('/*')
+    .map((piece, i) => {
+      if (i === 0) return piece
+      const end = piece.indexOf('*/')
+      return end < 0 ? '' : piece.slice(end + 2)
+    })
+    .join('')
+}
 
-function fontIsZero(style: string, inherited: boolean): boolean {
+const IMPORTANT = '!important'
+
+function rulesIn(style: string): Map<string, string> {
+  const written = withoutComments(style.toLowerCase())
+    .split(';')
+    .map((rule) => {
+      const colon = rule.indexOf(':')
+      return { name: rule.slice(0, colon).trim(), value: rule.slice(colon + 1).trim() }
+    })
+  const isImportant = ({ value }: { value: string }): boolean => value.endsWith(IMPORTANT)
+  const lastWins = [...written.filter((r) => !isImportant(r)), ...written.filter(isImportant)]
+  const rules = new Map<string, string>()
+  for (const { name, value } of lastWins) {
+    rules.delete(name)
+    rules.set(name, value.replace(IMPORTANT, '').trim())
+  }
+  return rules
+}
+
+const isNothing = (value: string | undefined): boolean => parseFloat(value ?? '') === 0
+
+function hides(rules: Map<string, string>): boolean {
+  const clips = [rules.get('overflow'), rules.get('overflow-y')].some((v) => v?.includes('hidden'))
+  return (
+    !!rules.get('display')?.startsWith('none') ||
+    !!rules.get('visibility')?.startsWith('hidden') ||
+    isNothing(rules.get('opacity')) ||
+    (clips && (isNothing(rules.get('height')) || isNothing(rules.get('max-height'))))
+  )
+}
+
+const GOES_BY_THE_PARENT = /^(inherit|larger|smaller|[\d.]+(em|%))/
+
+function fontIsZero(rules: Map<string, string>, inherited: boolean): boolean {
+  const makesZero = (size: string): boolean =>
+    isNothing(size) || (inherited && GOES_BY_THE_PARENT.test(size))
   let zero = inherited
-  for (const rule of style.toLowerCase().split(';')) {
-    const colon = rule.indexOf(':')
-    const name = rule.slice(0, colon).trim()
-    if (name === 'font-size') zero = NO_SIZE.test(rule.slice(colon + 1).trim())
-    else if (name === 'font') zero = false
+  for (const [name, value] of rules) {
+    if (name === 'font-size') zero = makesZero(value)
+    else if (name === 'font') zero = value.split(/\s+/).some(makesZero)
   }
   return zero
 }
@@ -120,11 +161,11 @@ export async function textFromHtml(html: string): Promise<TextFromHtml> {
   const parser = new Parser({
     onopentag(name, at) {
       if (STARTS_A_LINE.has(name)) breakLine(HAS_ROOM_AROUND.has(name))
-      const style = at.style ?? ''
+      const rules = rulesIn(at.style ?? '')
       open.push({
         skipped: now().skipped || SKIPPED.has(name),
-        hidden: now().hidden || 'hidden' in at || NOT_SHOWN.test(style),
-        zeroFont: fontIsZero(style, now().zeroFont)
+        hidden: now().hidden || 'hidden' in at || hides(rules),
+        zeroFont: fontIsZero(rules, now().zeroFont)
       })
       if (name === 'a' && !link && /^\s*(https?|mailto):/i.test(at.href ?? ''))
         link = { href: at.href.trim(), words: '', depth: open.length }
@@ -170,15 +211,17 @@ const whenOf = (mail: FetchMessageObject): string => {
 const labelsOf = (mail: FetchMessageObject): string =>
   [...(mail.labels ?? [])].map((l) => oneLine(l.replace(/^\\/, ''))).join(', ')
 
-const SUBJECT_SHOWN_IN_A_LIST = 160
+const SENDER_SHOWN_IN_A_LIST = 80
+const SUBJECT_SHOWN_IN_A_LIST = 120
+const LABELS_SHOWN_IN_A_LIST = 80
 
 export function listLine(mail: FetchMessageObject): string {
   const { attachments } = partsOf(mail.bodyStructure)
-  const labels = labelsOf(mail)
+  const labels = labelsOf(mail).slice(0, LABELS_SHOWN_IN_A_LIST)
   return [
     mail.emailId,
     whenOf(mail),
-    people(mail.envelope?.from?.slice(0, 1)),
+    people(mail.envelope?.from?.slice(0, 1)).slice(0, SENDER_SHOWN_IN_A_LIST),
     oneLine(mail.envelope?.subject ?? '').slice(0, SUBJECT_SHOWN_IN_A_LIST) || '(no subject)',
     ...(mail.flags?.has('\\Seen') ? [] : ['unread']),
     ...(labels ? [`labels: ${labels}`] : []),
@@ -206,7 +249,7 @@ const attachmentLine = (part: Part, i: number): string => {
   return `  ${i + 1}. ${oneLine(attachmentName(part))} (${part.type}, about ${roughSize(real)})`
 }
 
-export function mailText(mail: FetchMessageObject, body: string): string {
+export function mailText(mail: FetchMessageObject, body: string, putAwayIn?: string): string {
   const { from, to, cc, replyTo, subject } = mail.envelope ?? {}
   const { attachments } = partsOf(mail.bodyStructure)
   const labels = labelsOf(mail)
@@ -220,6 +263,7 @@ export function mailText(mail: FetchMessageObject, body: string): string {
     ...(cc?.length ? [`Cc: ${people(cc)}`] : []),
     `Subject: ${oneLine(subject ?? '') || '(no subject)'}`,
     ...(labels ? [`Labels: ${labels}`] : []),
+    ...(putAwayIn ? [`In: ${putAwayIn}`] : []),
     `Read: ${mail.flags?.has('\\Seen') ? 'yes' : 'no'}`,
     ...(attachments.length ? ['Attachments:', ...attachments.map(attachmentLine)] : []),
     '',

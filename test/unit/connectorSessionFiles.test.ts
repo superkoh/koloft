@@ -17,6 +17,7 @@ import {
 } from './helpers/agentTabs'
 
 const LIMIT_BYTES = 32 * 1024 * 1024
+const A_NAME_IS_CLEANED_WELL_WITHIN_MS = 3000
 const LONGEST_NAME_A_DISK_TAKES_BYTES = 255
 
 let world: World
@@ -149,6 +150,15 @@ describe.each([
     }
     expect(fs.readdirSync(folder)).toHaveLength(3)
   })
+
+  it.each(['.', ' '])(
+    'a name with a very long run of %j inside does not hold the app up',
+    async (filler) => {
+      const began = performance.now()
+      expect(await savedAs(`a${filler.repeat(300_000)}b`)).toMatch(/^a/)
+      expect(performance.now() - began).toBeLessThan(A_NAME_IS_CLEANED_WELL_WITHIN_MS)
+    }
+  )
 
   it('a save that cannot be made says that nothing was saved, and where', async () => {
     fs.chmodSync(folder, 0o555)

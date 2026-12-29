@@ -7,7 +7,8 @@ export interface FakePart {
   type: string
   text?: string | Buffer
   encoding?: '7bit' | 'base64' | 'quoted-printable'
-  charset?: string
+  charset?: string | null
+  flowed?: boolean
   disposition?: 'attachment' | 'inline'
   filename?: string
   parts?: FakePart[]
@@ -181,10 +182,12 @@ function layOut(part: FakePart, at: string, sections: Map<string, Buffer>): Laid
   }
   const content = onTheWire(part)
   const disposition = part.disposition ?? (part.filename === undefined ? undefined : 'attachment')
-  const charset = kind === 'TEXT' ? (part.charset ?? 'UTF-8') : undefined
+  const { charset: named = 'UTF-8' } = part
+  const charset = kind === 'TEXT' && named !== null ? named : undefined
+  const format = part.flowed ? 'flowed' : undefined
   const encoding = part.encoding ?? '7bit'
   const mime = {
-    'Content-Type': `${part.type}${charset ? `; charset="${charset}"` : ''}`,
+    'Content-Type': `${part.type}${charset ? `; charset="${charset}"` : ''}${format ? `; format=${format}` : ''}`,
     'Content-Transfer-Encoding': encoding,
     'Content-Disposition': disposition
   }
@@ -192,7 +195,7 @@ function layOut(part: FakePart, at: string, sections: Map<string, Buffer>): Laid
   if (at) sections.set(`${at}.MIME`, headerLines(mime))
   const structure = `(${[
     `"${kind}" "${sub}"`,
-    params({ CHARSET: charset, NAME: part.filename }),
+    params({ CHARSET: charset, FORMAT: format, NAME: part.filename }),
     'NIL NIL',
     `"${encoding.toUpperCase()}"`,
     content.length,
@@ -611,10 +614,16 @@ export async function startFakeGmail(): Promise<FakeGmail> {
     most,
     addMailbox(address, key, mails = []) {
       const hidden = new Set<FakeFolder>()
+      const cameIn = new Map<string, number>()
+      const uidInItsFolder = ({ folder = 'mail' }: FakeMail): number => {
+        const uid = (cameIn.get(folder) ?? 0) + 1
+        cameIn.set(folder, uid)
+        return uid
+      }
       const account: Account = {
         address,
         key,
-        stored: mails.map((m, i) => store(m, i + 1)),
+        stored: mails.map((m) => store(m, uidInItsFolder(m))),
         commands: [],
         bytesSent: 0,
         signedIn: 0,

@@ -125,8 +125,10 @@ export async function signInToSend(server: MailServer, { address, key }: MailKey
   }
 }
 
+export type FolderPaths = Partial<Record<MailFolder, string>>
+
 // GMAIL§2
-export async function folderPaths(mailbox: ImapFlow): Promise<Partial<Record<MailFolder, string>>> {
+export async function folderPaths(mailbox: ImapFlow): Promise<FolderPaths> {
   const listed = await mailbox.list()
   const pathOf = (folder: MailFolder): string | undefined =>
     listed.find((f) => f.specialUse === ROLE_OF[folder] && f.specialUseSource === 'extension')?.path
@@ -134,7 +136,8 @@ export async function folderPaths(mailbox: ImapFlow): Promise<Partial<Record<Mai
 }
 
 export async function openToRead(mailbox: ImapFlow, path: string): Promise<void> {
-  await mailbox.mailboxOpen(path, { readOnly: true })
+  const open = mailbox.mailbox && mailbox.mailbox.path
+  if (open !== path) await mailbox.mailboxOpen(path, { readOnly: true })
 }
 
 // GMAIL§3
@@ -142,6 +145,21 @@ export async function uidsOf(mailbox: ImapFlow, query: SearchObject): Promise<nu
   const found = await mailbox.search(query, { uid: true })
   if (!found) throw new MailTrouble('other', 'SEARCH')
   return found.sort((a, b) => a - b)
+}
+
+const ASKED_AT_ONCE = 500
+
+export async function datesOf(mailbox: ImapFlow, uids: number[]): Promise<FetchMessageObject[]> {
+  const dated: FetchMessageObject[] = []
+  for (let i = 0; i < uids.length; i += ASKED_AT_ONCE)
+    dated.push(
+      ...(await mailbox.fetchAll(
+        uids.slice(i, i + ASKED_AT_ONCE),
+        { internalDate: true },
+        { uid: true }
+      ))
+    )
+  return dated
 }
 
 export function headsOf(mailbox: ImapFlow, uids: number[]): Promise<FetchMessageObject[]> {
@@ -165,14 +183,14 @@ async function bytesOf(
   mailbox: ImapFlow,
   uid: number,
   part: MessageStructureObject,
-  maxBytes: number,
-  decodeText: boolean
+  maxBytes: number
 ): Promise<Buffer> {
+  if (!part.size) return Buffer.alloc(0)
   const { content } = await mailbox.download(String(uid), part.part ?? FIRST_AND_ONLY_PART, {
     uid: true,
     maxBytes,
     chunkSize: FETCH_AT_ONCE_BYTES,
-    decodeText
+    decodeText: false
   })
   if (!content) throw new MailTrouble('other', 'GONE')
   const pieces: Buffer[] = []
@@ -180,14 +198,41 @@ async function bytesOf(
   return Buffer.concat(pieces)
 }
 
+const CHARSET_NAMED_IN_HTML = /<meta[^>]{0,200}charset\s{0,9}=[\s"']{0,9}([\w-]+)/i
+const WHERE_HTML_NAMES_IT_BYTES = 4096
+
+function inCharset(
+  { bytes, cut }: { bytes: Buffer; cut: boolean },
+  charset: string,
+  strict = false
+): string | undefined {
+  try {
+    return new TextDecoder(charset, { fatal: strict }).decode(bytes, { stream: cut })
+  } catch {
+    return undefined
+  }
+}
+
+function decoded(fetched: { bytes: Buffer; cut: boolean }, part: MessageStructureObject): string {
+  const start = fetched.bytes.toString('latin1', 0, WHERE_HTML_NAMES_IT_BYTES)
+  const named =
+    part.parameters?.charset ??
+    (part.type === 'text/html' ? CHARSET_NAMED_IN_HTML.exec(start)?.[1] : undefined)
+  return (
+    (named && inCharset(fetched, named)) ??
+    inCharset(fetched, 'utf-8', true) ??
+    inCharset(fetched, 'windows-1252')!
+  )
+}
+
 export async function textOf(
   mailbox: ImapFlow,
   uid: number,
   part: MessageStructureObject
 ): Promise<{ text: string; cut: boolean }> {
-  if (!part.size) return { text: '', cut: false }
-  const bytes = await bytesOf(mailbox, uid, part, TEXT_MAX_BYTES, true)
-  return { text: bytes.toString('utf8'), cut: bytes.length >= TEXT_MAX_BYTES }
+  const got = await bytesOf(mailbox, uid, part, TEXT_MAX_BYTES + 1)
+  const cut = got.length > TEXT_MAX_BYTES
+  return { text: decoded({ bytes: got.subarray(0, TEXT_MAX_BYTES), cut }, part), cut }
 }
 
 export async function attachmentBytes(
@@ -196,7 +241,6 @@ export async function attachmentBytes(
   part: MessageStructureObject,
   maxBytes: number
 ): Promise<Buffer | 'too-large'> {
-  if (!part.size) return Buffer.alloc(0)
-  const bytes = await bytesOf(mailbox, uid, part, maxBytes + 1, false)
+  const bytes = await bytesOf(mailbox, uid, part, maxBytes + 1)
   return bytes.length > maxBytes ? 'too-large' : bytes
 }

@@ -39,6 +39,10 @@ const OLD_OFFER: FakeMail = {
 }
 const ALL = [PRICE_LIST, NEWS, LOTTERY, OLD_OFFER]
 
+const A_DAY_MS = 86_400_000
+const LONGEST_LINE_A_SERVER_MUST_TAKE = 8000
+const idOf = (i: number): string => String(1850000000000000000n + BigInt(i))
+
 const linesWithIds = (text: string): string[] =>
   text.split('\n').filter((line) => /^\d{19}\b/.test(line))
 const idsIn = (text: string): string[] => linesWithIds(text).map((line) => line.slice(0, 19))
@@ -96,7 +100,7 @@ describe('koloft gmail search', () => {
 
   it('shows the newest 50 of 60 and says that there are 60', async () => {
     const many = Array.from({ length: 60 }, (_, i) => ({
-      id: String(1850000000000000000n + BigInt(i)),
+      id: idOf(i),
       subject: `Mail ${i}`,
       date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString()
     }))
@@ -120,14 +124,14 @@ describe('koloft gmail search', () => {
     expect(idsIn(text)).toEqual(['1850000000000000011', '1850000000000000010'])
   })
 
-  it.each(['spam', 'trash'] as const)(
+  it.each(['mail', 'spam', 'trash'] as const)(
     'with more than 50 in %s, shows the 50 with the newest dates, also when the oldest came in last',
     async (folder) => {
       const newestFirst = Array.from({ length: 60 }, (_, i) => ({
-        id: String(1850000000000000000n + BigInt(i)),
+        id: idOf(i),
         folder,
         subject: `Offer ${i}`,
-        date: new Date(Date.UTC(2026, 11, 20) - i * 86_400_000).toISOString()
+        date: new Date(Date.UTC(2026, 11, 20) - i * A_DAY_MS).toISOString()
       }))
       const { koloftGmail } = await gmailWith(newestFirst)
       const { text } = await koloftGmail('search', 'offer', '--in', folder)
@@ -135,6 +139,39 @@ describe('koloft gmail search', () => {
       expect(text).toMatch(/\b50\b.*\b60\b/)
     }
   )
+
+  it('of 2,100 hits compares the 2,000 that came in last, says so, and asks in short lines', async () => {
+    const mails = Array.from({ length: 4200 }, (_, i) => ({
+      id: idOf(i),
+      subject: i % 2 ? 'Offer' : 'Lunch',
+      date: new Date(Date.UTC(2000, 0, 1) + i * A_DAY_MS).toISOString()
+    }))
+    const newestOfAll = '2026-12-27T10:00:00Z'
+    const [tooFarBack, justInReach] = [mails[1], mails[201]]
+    tooFarBack.date = newestOfAll
+    justInReach.date = newestOfAll
+    const { koloftGmail, mailbox } = await gmailWith(mails)
+    const { text } = await koloftGmail('search', 'offer')
+    expect(idsIn(text)).toHaveLength(50)
+    expect(idsIn(text)[0]).toBe(justInReach.id)
+    expect(idsIn(text)).not.toContain(tooFarBack.id)
+    expect(text).toMatch(/\b2,?000\b.*\b2,?100\b/)
+    const longest = Math.max(...mailbox.commands.map((line) => line.length))
+    expect(longest).toBeLessThan(LONGEST_LINE_A_SERVER_MUST_TAKE)
+  })
+
+  it('huge names and many labels push no mail out of the list', async () => {
+    const mails = Array.from({ length: 50 }, (_, i) => ({
+      id: idOf(i),
+      from: `${'Very'.repeat(500)} <a${i}@example.org>`,
+      subject: 'Offer '.repeat(200),
+      labels: Array.from({ length: 60 }, (_, n) => `Label number ${n}`)
+    }))
+    const { koloftGmail } = await gmailWith(mails)
+    const { text } = await koloftGmail('search', 'offer')
+    expect(idsIn(text).sort()).toEqual(mails.map((m) => m.id))
+    expect(text).toMatch(/\b50 in all/)
+  })
 
   it.each(['from:nobody', 'in:spam price'])(
     'when %s finds nothing in the ordinary mail, says that spam and trash were left out and how to look there',
