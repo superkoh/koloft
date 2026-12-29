@@ -561,9 +561,12 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
       { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
       ...turnsOfALongDay,
-      { ...lastRun('start', 'sid-new'), source: 'clear' }
+      lastRun('prompt', 'sid-of-pty-a'),
+      lastRun('stop', 'sid-of-pty-a', { bgl: 'b1:shell' })
     ])
-    await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-new'), { timeout: 5000 })
+    await vi.waitFor(() => expect(tasksLeftHeardOnceTheLogIsRead(m)).toHaveLength(1), {
+      timeout: 5000
+    })
     expect(turnsOf(m.events, 'pty-a')).toEqual([])
   })
 
@@ -584,9 +587,12 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
       m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
         { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
         ...turnsOfALongDay,
-        { ...lastRun('start', 'sid-new'), source: 'clear' }
+        lastRun('prompt', 'sid-of-pty-a'),
+        lastRun('stop', 'sid-of-pty-a', { bgl: 'b1:shell' })
       ])
-      await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-new'), { timeout: 10_000 })
+      await vi.waitFor(() => expect(tasksLeftHeardOnceTheLogIsRead(m)).toHaveLength(1), {
+        timeout: 10_000
+      })
       expect(opensOfTheLog).toBeGreaterThan(2)
       expect(turnsOf(m.events, 'pty-a')).toEqual([])
     } finally {
@@ -814,10 +820,10 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
       lastRun('prompt', 'sid-of-pty-a'),
       lastRun('stop', 'sid-of-pty-a', { bgl: 'b1:local_bash,a2:subagent' })
     ])
-    const tasksLeft = (): unknown[] =>
-      m.trackerHeard.filter(([method]) => method === 'rememberTasksItsLastTurnLeft')
-    await vi.waitFor(() => expect(tasksLeft()).not.toEqual([]), { timeout: 5000 })
-    expect(tasksLeft()).toEqual([
+    await vi.waitFor(() => expect(tasksLeftHeardOnceTheLogIsRead(m)).not.toEqual([]), {
+      timeout: 5000
+    })
+    expect(tasksLeftHeardOnceTheLogIsRead(m)).toEqual([
       [
         'rememberTasksItsLastTurnLeft',
         'pty-a',
@@ -849,6 +855,11 @@ const AN_OPEN_QUESTION = {
 const STILL_RUNNING_THERE = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
 const A_LONG_PROMPT = 'x'.repeat(2000)
 const TURNS_IN_A_LOG_LONGER_THAN_ONE_READ = 200
+
+const tasksLeftHeardOnceTheLogIsRead = ({
+  trackerHeard
+}: Pick<ReturnType<typeof machineBackend>, 'trackerHeard'>): unknown[] =>
+  trackerHeard.filter(([method]) => method === 'rememberTasksItsLastTurnLeft')
 
 function lastRun(event: string, sid: string, more: object = {}): object {
   return { tabId: 'pty-gone', event, sessionId: sid, message: '', tmux: 'k-sa', ...more }

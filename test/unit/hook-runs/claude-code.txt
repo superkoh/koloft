@@ -3,10 +3,10 @@
 (nothing)
 === in the registration folder ===
 new pty-t1.json:
-{"tabId":"pty-t1","event":"start","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","transcriptPath":"<root>/transcript.jsonl","cwd":"<repo>","reason":"","source":"startup","account":"work","tmux":"","inStatusLog":true}
+{"tabId":"pty-t1","event":"start","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","transcriptPath":"<root>/transcript.jsonl","cwd":"<repo>","reason":"","source":"startup","account":"work","tmux":"","inStatusLog":true,"tmuxNow":""}
 
 new pty-t1.status.jsonl:
-{"tabId":"pty-t1","event":"start","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","transcriptPath":"<root>/transcript.jsonl","cwd":"<repo>","reason":"","source":"startup","account":"work","tmux":"","inStatusLog":true}
+{"tabId":"pty-t1","event":"start","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","transcriptPath":"<root>/transcript.jsonl","cwd":"<repo>","reason":"","source":"startup","account":"work","tmux":"","inStatusLog":true,"tmuxNow":""}
 
 ##### prompt, typed by the owner
 === printed ===
@@ -112,10 +112,10 @@ appended to pty-t1.status.jsonl:
 (nothing)
 === in the registration folder ===
 rewritten pty-t1.json:
-{"tabId":"pty-t1","event":"start","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","transcriptPath":"<root>/transcript.jsonl","cwd":"<repo>","reason":"","source":"compact","account":"work","tmux":"","inStatusLog":true}
+{"tabId":"pty-t1","event":"start","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","transcriptPath":"<root>/transcript.jsonl","cwd":"<repo>","reason":"","source":"compact","account":"work","tmux":"","inStatusLog":true,"tmuxNow":""}
 
 appended to pty-t1.status.jsonl:
-{"tabId":"pty-t1","event":"start","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","transcriptPath":"<root>/transcript.jsonl","cwd":"<repo>","reason":"","source":"compact","account":"work","tmux":"","inStatusLog":true}
+{"tabId":"pty-t1","event":"start","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","transcriptPath":"<root>/transcript.jsonl","cwd":"<repo>","reason":"","source":"compact","account":"work","tmux":"","inStatusLog":true,"tmuxNow":""}
 {"tabId":"pty-t1","event":"compacted","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","tmux":""}
 
 ##### notify (waiting on a permission)
