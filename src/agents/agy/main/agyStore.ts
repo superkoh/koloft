@@ -454,8 +454,9 @@ class StepsUntilAnAnswer {
 
   thatStandAfter(step: TranscriptStep): TranscriptStep[] {
     const answered = isAnAnswer(step)
-    const settled = answered || step.type === 'USER_INPUT'
-    if (!settled && (this.held.length || isHalfAnAnswer(step))) {
+    const stillTrying =
+      !answered && (step.type === 'PLANNER_RESPONSE' || step.type === 'ERROR_MESSAGE')
+    if (stillTrying && (this.held.length || isHalfAnAnswer(step))) {
       this.held.push(step)
       return []
     }

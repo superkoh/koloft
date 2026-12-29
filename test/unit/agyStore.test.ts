@@ -745,6 +745,32 @@ describe('the transcript (AGY§8)', () => {
         search: ['go', ...kept, 'and now?', 'NEXT-REPLY']
       })
     })
+
+    it('that agy gave up on stays when agy goes on by itself once a background command ends, and only the words said since the last read are the last reply', async () => {
+      const steps: StepFixture[] = [
+        owner('go'),
+        reply('', 'run_command'),
+        { type: 'GENERIC', status: 'RUNNING', content: 'Command is running in the background.' },
+        dropped,
+        triedAgain,
+        { type: 'SYSTEM_MESSAGE', status: 'DONE', content: '[Message] sender=c1/task-2 ended' },
+        reply('LATER')
+      ]
+      appendTranscript(transcript, steps)
+      const whole = `${HALF}\n\nLATER`
+      expect(await wholeReads()).toEqual({
+        turns: [whole],
+        inOrder: ['go', HALF, 'LATER'],
+        search: ['go', HALF, 'LATER']
+      })
+      await followedWithEverySetOfReads(steps, (told) => {
+        const halfWasTold = told.length > 1
+        expect(told).toEqual([
+          ...(halfWasTold ? [{ asked: 'go', reply: HALF, lastReply: HALF }] : []),
+          { asked: 'go', reply: whole, lastReply: halfWasTold ? 'LATER' : whole }
+        ])
+      })
+    })
   })
 
   // AGY§14
