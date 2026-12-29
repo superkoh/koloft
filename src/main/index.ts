@@ -1338,6 +1338,7 @@ function hideMainWindow(win: BrowserWindow): void {
   } else win.hide()
 }
 
+// PLATFORM§5
 function windowOnScreen(): boolean {
   if (!mainWindow || hiddenByClose || mainWindow.isMinimized()) return false
   return OFF_SCREEN_TEST || mainWindow.isVisible()

@@ -1,8 +1,8 @@
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
-import { test, expect, launchApp, quitAndClose } from './helpers/app'
-import { koloftReadMemoryPressure, memoryPressure, seedSettings } from './helpers/env'
+import { test, expect, launchApp, osOutlets, quitAndClose } from './helpers/app'
+import { koloftReadMemoryPressure, memoryPressure, seedSettings, type E2EEnv } from './helpers/env'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
 import { centerTerm, runIn, startSessionIn, switchToRow, waitBooted, wsRows } from './helpers/p1'
@@ -16,7 +16,7 @@ import {
   popupPages
 } from './helpers/browser'
 import { hostResolverSwitch, startEchoServer, type FixtureServer } from './helpers/fixtureServer'
-import { wbFrozenTabs, wbTabByTitle } from './helpers/workbench'
+import { openFileTab, wbFrozenTabs, wbTabByTitle } from './helpers/workbench'
 import { REMOTE_WS_NAME, killFakeRemote, launchWithRemote, machineHome } from './helpers/remote'
 import { installOnTheMachine, koloftInSession, startRemoteTab } from './helpers/remoteTab'
 
@@ -55,6 +55,68 @@ async function pagesAlive(app: ElectronApplication): Promise<string[]> {
     .map((g) => /^https?:\/\/[^/]+\/([^?#]*)/.exec(g.url)?.[1] ?? '')
     .filter(Boolean)
     .sort()
+}
+
+async function pdfsAlive(app: ElectronApplication): Promise<string[]> {
+  return (await guestContents(app))
+    .map((g) => /^koloft-file:.*\/([^/?#]+\.pdf)/.exec(g.url)?.[1] ?? '')
+    .filter(Boolean)
+}
+
+async function audible(app: ElectronApplication, name: string): Promise<boolean | undefined> {
+  return (await guestContents(app)).find((g) => g.url.endsWith(`/${name}`))?.audible
+}
+
+async function closeTheWindow(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+  await expect.poll(async () => (await osOutlets(app)).windowHidden).toBe(true)
+}
+
+async function bringTheWindowBackFromTheDock(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ app }) => app.emit('activate'))
+  await expect.poll(async () => (await osOutlets(app)).windowHidden).toBe(false)
+}
+
+async function tellTheWindowIsMinimized(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].isMinimized = () => true
+  })
+}
+
+// PLATFORM§5
+async function tellTheWindowIsRestored(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    win.isMinimized = () => false
+    win.emit('restore')
+    win.emit('show')
+  })
+}
+
+async function memoryIsNoLongerCritical(env: E2EEnv): Promise<void> {
+  memoryPressure(env, 2)
+  await expect
+    .poll(() => koloftReadMemoryPressure(env, 2), {
+      timeout: TWO_READINGS_FIVE_SECONDS_APART_PLUS_ROOM_MS
+    })
+    .toBe(true)
+}
+
+const PLAYS_A_TONE_ONCE_CLICKED = `<button>play</button><script>
+  var volume
+  document.querySelector('button').onclick = function () {
+    var audio = new AudioContext()
+    var tone = audio.createOscillator()
+    volume = audio.createGain()
+    tone.connect(volume).connect(audio.destination)
+    tone.start()
+  }
+</script>`
+
+async function openAndPlay(app: ElectronApplication, page: Page, name: string): Promise<void> {
+  await openAndShow(page, name, PLAYS_A_TONE_ONCE_CLICKED)
+  await (await guestByUrl(app, `/${name}`)).click('button')
+  await expect.poll(() => audible(app, name), { timeout: 30_000 }).toBe(true)
 }
 
 test.describe('when memory turns critical, Koloft lets go of the Workbench web pages nobody can see', () => {
@@ -203,6 +265,125 @@ test.describe('when memory turns critical, Koloft lets go of the Workbench web p
       expect(
         await opener.evaluate(() => (window as unknown as { popup: Window }).popup.closed)
       ).toBe(false)
+    } finally {
+      await agent?.close().catch(() => {})
+      await quitAndClose(app)
+    }
+  })
+
+  test('the page in front goes too while the window is minimized or closed to the Dock, and loads again by itself, with no click, when the owner brings the window back, also once memory is no longer critical', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(300_000)
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a')
+    await openAndShow(page, 'in-front')
+    await expect.poll(() => pagesAlive(app)).toEqual(['in-front'])
+
+    await tellTheWindowIsMinimized(app)
+    memoryPressure(env, 4)
+    await expect
+      .poll(() => pagesAlive(app), { timeout: TWO_READINGS_FIVE_SECONDS_APART_PLUS_ROOM_MS })
+      .toEqual([])
+    expect(server.count('/in-front')).toBe(1)
+    await tellTheWindowIsRestored(app)
+    await expect.poll(() => server.count('/in-front'), { timeout: 30_000 }).toBe(2)
+    await expect((await guestByUrl(app, '/in-front')).locator('p')).toHaveText('in-front')
+
+    await closeTheWindow(app)
+    await expect
+      .poll(() => pagesAlive(app), { timeout: TWO_READINGS_FIVE_SECONDS_APART_PLUS_ROOM_MS })
+      .toEqual([])
+    await memoryIsNoLongerCritical(env)
+    expect(server.count('/in-front')).toBe(2)
+    await bringTheWindowBackFromTheDock(app)
+    await expect.poll(() => server.count('/in-front'), { timeout: 30_000 }).toBe(3)
+    await expect((await guestByUrl(app, '/in-front')).locator('p')).toHaveText('in-front')
+  })
+
+  test('a PDF in a file tab goes while its tab is behind another one, stays while it is in front, goes while the window is closed, and is shown again each time the owner comes back to it', async ({
+    app,
+    page,
+    env
+  }) => {
+    test.setTimeout(300_000)
+    const pdf = path.join(env.workspaces.a, 'paper.pdf')
+    fs.writeFileSync(pdf, Buffer.from(await (await fetch(server.url('/doc.pdf'))).arrayBuffer()))
+    const pdfOnThePanel = page.locator(`${BROWSER.surface} webview[src*="paper.pdf"]`)
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a')
+    await openFileTab(page, env, pdf)
+    await expect(pdfOnThePanel).toBeVisible({ timeout: 30_000 })
+    await openAndShow(page, 'beside-the-pdf')
+    await expect.poll(() => pagesAlive(app)).toEqual(['beside-the-pdf'])
+    await expect.poll(() => pdfsAlive(app)).toEqual(['paper.pdf'])
+
+    memoryPressure(env, 4)
+    await expect
+      .poll(() => pdfsAlive(app), { timeout: TWO_READINGS_FIVE_SECONDS_APART_PLUS_ROOM_MS })
+      .toEqual([])
+    expect(await pagesAlive(app)).toEqual(['beside-the-pdf'])
+
+    await loadedTab(page, 'paper.pdf').click()
+    await expect(pdfOnThePanel).toBeVisible()
+    await expect.poll(() => pdfsAlive(app), { timeout: 30_000 }).toEqual(['paper.pdf'])
+    await expect
+      .poll(() => pagesAlive(app), { timeout: TWO_READINGS_FIVE_SECONDS_APART_PLUS_ROOM_MS })
+      .toEqual([])
+    expect(await pdfsAlive(app)).toEqual(['paper.pdf'])
+
+    await closeTheWindow(app)
+    await expect
+      .poll(() => pdfsAlive(app), { timeout: TWO_READINGS_FIVE_SECONDS_APART_PLUS_ROOM_MS })
+      .toEqual([])
+    await memoryIsNoLongerCritical(env)
+    await bringTheWindowBackFromTheDock(app)
+    await expect(pdfOnThePanel).toBeVisible()
+    await expect.poll(() => pdfsAlive(app), { timeout: 30_000 }).toEqual(['paper.pdf'])
+  })
+
+  test('while the window is closed, a page that plays sound stays, also through a silent stretch of the music, and so do a page an agent drives and the page in front that waits for the owner’s password, while a page nobody uses goes in the same moment', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    seedSettings(env, { hintsOff: true })
+    const presence = path.join(env.home, 'presence.txt')
+    fs.writeFileSync(presence, 'active')
+    env.launchEnv.KOLOFT_TEST_PRESENCE_FILE = presence
+    const app = await launchApp(env)
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    let agent: Awaited<ReturnType<typeof connectCdp>> | undefined
+    try {
+      await startSessionIn(page, 'ws-b')
+      await openAndPlay(app, page, 'music')
+      await openAndPlay(app, page, 'music-gone-silent')
+      await openAndShow(page, 'not-used')
+
+      await startSessionIn(page, 'ws-a')
+      agent = await connectCdp(page, await cdpEndpointOf(env))
+      const driven = await agent.contexts()[0].newPage()
+      await driven.goto(pageNamed('driven-unseen'))
+
+      await startSessionIn(page, 'ws-b')
+      await openAndShow(page, 'password', '<input type="password" id="pw">')
+      await runIn(page, centerTerm(page), '/koloft secret page "#pw"')
+      await expect(page.locator(SECRET_BAR)).toBeVisible({ timeout: 30_000 })
+      const inUse = ['driven-unseen', 'music', 'music-gone-silent', 'password']
+      await expect.poll(() => pagesAlive(app)).toEqual([...inUse, 'not-used'].sort())
+
+      await closeTheWindow(app)
+      await (await guestByUrl(app, '/music-gone-silent')).evaluate('volume.gain.value = 0')
+      await expect.poll(() => audible(app, 'music-gone-silent'), { timeout: 30_000 }).toBe(false)
+      memoryPressure(env, 4)
+      await expect
+        .poll(() => pagesAlive(app), { timeout: TWO_READINGS_FIVE_SECONDS_APART_PLUS_ROOM_MS })
+        .toEqual(inUse)
+      expect(await audible(app, 'music-gone-silent')).toBe(false)
+      expect(await audible(app, 'music')).toBe(true)
+      expect(await driven.title()).toBe('driven-unseen')
     } finally {
       await agent?.close().catch(() => {})
       await quitAndClose(app)
