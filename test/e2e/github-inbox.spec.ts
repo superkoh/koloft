@@ -40,8 +40,10 @@ async function withBobOnGithub(
   const questions = await reachableForTheFakeGh(world, { [BOB_TOKEN]: BOB.login })
   try {
     cloneOf(`https://github.com/${SHOP}.git`, env.workspaces.b)
-    for (const [repository, workspace] of Object.entries(alsoCloned))
+    for (const [repository, workspace] of Object.entries(alsoCloned)) {
+      fs.mkdirSync(workspace, { recursive: true })
       cloneOf(`https://github.com/${repository}.git`, workspace)
+    }
     addAccount(env, signIns, BOB.login, BOB_TOKEN, [env.workspaces.b])
     setGithubFixture(env, { [env.workspaces.b]: { owner: 'bob', repo: 'shop' } })
     installFakeGh(env, { questionsGoTo: questions.url })
@@ -201,5 +203,57 @@ test('a repository switched off in Settings ▸ Inbox takes its cards away, thos
       await nothingIsInDone(page)
     },
     { [TILL]: env.workspaces.a }
+  )
+})
+
+test('a workspace folder that holds two repositories side by side: each has its own switch in Settings ▸ Inbox, and one switched off takes its cards away; “Work on it” on a card of the other asks once which account to use there, and starts the session in the workspace folder, told which folder inside it is about; the next card of that repository starts at once', async ({
+  env
+}) => {
+  const STORE = 'acme/store'
+  const world = new GithubServer()
+  world.issue(STORE, 11, { by: DANA, title: 'The shelf is empty', assignees: [BOB.login] })
+  world.issue(STORE, 12, { by: DANA, title: 'The door sticks', assignees: [BOB.login] })
+  world.issue(TILL, 7, { by: DANA, title: 'The till is slow', assignees: [BOB.login] })
+  bobIsInTheInbox(env)
+  const startedIn = (): string[] => readCalls(env).map((call) => fs.realpathSync(call.cwd))
+  const outer = fs.realpathSync(env.workspaces.a)
+
+  await withBobOnGithub(
+    env,
+    world,
+    async (page) => {
+      await expectCards(page, ['The shelf is empty', 'The door sticks', 'The till is slow'])
+      await turnInTheInbox(page, TILL, { on: false })
+      await expectCards(page, ['The shelf is empty', 'The door sticks'])
+      await turnInTheInbox(page, STORE, { on: false })
+      await expectCards(page, [])
+      await turnInTheInbox(page, STORE, { on: true })
+      await expectCards(page, ['The shelf is empty', 'The door sticks'])
+
+      const shelf = card(page, 'The shelf is empty')
+      await shelf.getByRole('button', { name: 'Work on it' }).click()
+      await expect(shelf).toContainText('Start the session in which workspace?')
+      await expect(shelf.locator('.ibx-places').getByRole('button')).toHaveText(['ws-a'])
+      await shelf.getByRole('button', { name: 'Always use bob in ws-a/store' }).click()
+      expect(startedIn()).toEqual([])
+      await shelf.getByRole('button', { name: 'Start', exact: true }).click()
+      await expect
+        .poll(startedIn, { timeout: A_STARTED_SESSION_LOGS_ITS_LAUNCH_WITHIN_MS })
+        .toEqual([outer])
+      const [{ firstPrompt }] = readCalls(env)
+      expect(firstPrompt).toContain('11')
+      expect(firstPrompt).toContain('folder store')
+      await expect(wsRows(page, 'ws-a')).toHaveCount(1)
+      await expectCards(page, ['The door sticks'])
+
+      await card(page, 'The door sticks').getByRole('button', { name: 'Work on it' }).click()
+      await expect
+        .poll(startedIn, { timeout: A_STARTED_SESSION_LOGS_ITS_LAUNCH_WITHIN_MS })
+        .toEqual([outer, outer])
+    },
+    {
+      [STORE]: path.join(env.workspaces.a, 'store'),
+      [TILL]: path.join(env.workspaces.a, 'till')
+    }
   )
 })

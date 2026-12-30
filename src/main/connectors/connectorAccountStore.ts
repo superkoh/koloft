@@ -9,6 +9,7 @@ import type {
 } from '@core/connector'
 import { PrivateRecordFile } from '@core/privateFile'
 import { formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
+import type { MovedRow } from '@shared/movedRow'
 import { projectInfoFor, realpathSafe } from '../projectInfo'
 import { worktreeFolderAround, worktreeHomeRoot } from '../resumePlan'
 
@@ -363,6 +364,16 @@ export class ConnectorAccountStore {
     delete data.bindings[wsKey]
     this.persist()
     return true
+  }
+
+  moveWorkspaceBindings({ from, to }: MovedRow): void {
+    const { bindings } = this.ensureLoaded()
+    const old = bindings[this.normalizeWs(from)]
+    if (!old) return
+    const wsKey = this.normalizeWs(to)
+    bindings[wsKey] = { ...old, ...bindings[wsKey] }
+    delete bindings[this.normalizeWs(from)]
+    this.persist()
   }
 
   workspacesUsingAccount(accountId: string): string[] {

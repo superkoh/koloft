@@ -186,11 +186,7 @@ import type {
 } from '@core/agent/ask'
 import type { ToolCall } from '@core/moment'
 import { oncePerName, watchAndSweepJsonDrops, watchJsonDrops } from '../../../main/jsonDrops'
-import {
-  isAHalfMadeWorktree,
-  makeOrRefillWorktree,
-  type ScriptRunner
-} from '../../../main/sessionWorktrees'
+import { isAHalfMadeWorktree, makeOrRefillWorktree } from '../../../main/sessionWorktrees'
 import { GIT_REF_RE } from '../../../main/gitSteps'
 import {
   dirExistsSync,
@@ -386,7 +382,7 @@ export async function rebuildWorktree(
     branch: string
     baseRef: string
   },
-  machine: ScriptRunner | undefined
+  machine: Pick<Machine, 'sh'> | undefined
 ): Promise<void> {
   const root = worktreeHomeRoot(spec.worktreePath)
   if (!root || !GIT_REF_RE.test(spec.branch) || !GIT_REF_RE.test(spec.baseRef))

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import { ensureNotesFile, notesFileFor } from '../../src/main/notes'
+import { ensureNotesFile, keepTheOldNoteToo, notesFileFor } from '../../src/main/notes'
 import { encodeCwd } from '@shared/cwdKey'
 
 const APP = 'Projects/app'
@@ -78,8 +78,14 @@ describe('a workspace whose path differs from an old one only by the home folder
     }
   )
 
-  it('gets nothing while the old home folder still exists', () => {
-    fs.mkdirSync(path.join(homes, 'alice'))
+  it.each([
+    ['still exists', (alice: string) => fs.mkdirSync(alice)],
+    [
+      'is a link to a disk that is not plugged in',
+      (alice: string) => fs.symlinkSync(path.join(homes, 'usb', 'alice'), alice)
+    ]
+  ])('gets nothing while the old home folder %s', (_how, make) => {
+    make(path.join(homes, 'alice'))
     writeNote(path.join(homes, 'alice', APP), 'old note')
     expect(openedNote(path.join(bob, APP))).toBe('')
   })
@@ -155,6 +161,40 @@ describe('a workspace whose path differs from an old one only by the home folder
     expect(openedNote(ws)).toBe('')
     expect(openedNote(ws, [otherProject])).toBe('')
     expect(openedNote(ws, [otherProject, sameProject])).toBe('old note')
+  })
+})
+
+describe('the note of a row that moves to its new path', () => {
+  it.each([
+    [
+      'is added once below a note written at the new path, also when that one happens to contain its word',
+      'test\n',
+      'run the latest build\n',
+      'run the latest build\n\ntest\n'
+    ],
+    [
+      'gives only the lines the new note does not have, however they are indented',
+      '# Plan\n## Now\n- [ ] sign\n- [ ] old\n',
+      '# Plan\n## Now\n- [ ] new\n  - [ ] sign\n',
+      '# Plan\n## Now\n- [ ] new\n  - [ ] sign\n\n- [ ] old\n'
+    ],
+    [
+      'adds nothing to a note that is already a copy of it',
+      '# Plan\n\n- [ ] ship',
+      '# Plan\n\n- [ ] ship',
+      '# Plan\n\n- [ ] ship'
+    ],
+    ['is not added to a note that is empty at the new path', 'old note\n', '', '']
+  ])('%s', (_what, atTheOldPath, atTheNewPath, after) => {
+    const row = { from: path.join(homes, 'alice', APP), to: path.join(bob, APP) }
+    const old = writeNote(row.from, atTheOldPath)
+    const file = writeNote(row.to, atTheNewPath)
+
+    keepTheOldNoteToo(base, row)
+    keepTheOldNoteToo(base, row)
+
+    expect(fs.readFileSync(file, 'utf8')).toBe(after)
+    expect(fs.readFileSync(old, 'utf8')).toBe(atTheOldPath)
   })
 })
 

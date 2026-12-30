@@ -646,14 +646,23 @@ describe.each([...SIDES, THROUGH_A_LINK])(
       expect(fs.existsSync(tree)).toBe(false)
     })
 
-    it('when making the folder got no answer, the next try still finds the renamed branch it was on', async () => {
-      git('branch', '-m', 'worktree-left', 'fix/abc')
-      commit(tree, 'left-work.txt')
-      deletedWhileLocked()
-      const noAnswer = { ...machineThatAnswers, runScript: async () => null }
-      await expect(reopen('left', noAnswer)).rejects.toThrow('No answer')
-      expect(await reopen()).toEqual({ tree: side.at(tree), branch: 'fix/abc' })
-    })
+    it.each([
+      { why: 'the command failed', code: 1, says: 'No answer came back' },
+      { why: 'the connection was lost', code: 255, says: 'The connection to this machine was lost' }
+    ])(
+      'when making the folder got no answer as $why, that is what is said, and the next try still finds the renamed branch it was on',
+      async ({ code, says }) => {
+        git('branch', '-m', 'worktree-left', 'fix/abc')
+        commit(tree, 'left-work.txt')
+        deletedWhileLocked()
+        const noAnswer = {
+          ...machineThatAnswers,
+          sh: async () => ({ code, stdout: Buffer.from(''), stderr: '' })
+        }
+        await expect(reopen('left', noAnswer)).rejects.toThrow(says)
+        expect(await reopen()).toEqual({ tree: side.at(tree), branch: 'fix/abc' })
+      }
+    )
 
     it.each([
       { its: 'with commits of its own', arrange: () => {} },

@@ -1,5 +1,7 @@
 import { onTestFinished, vi } from 'vitest'
 import type { LineThing, WhyItIsGone } from '../../../src/core/inboxLine'
+import { THE_FOLDER_ITSELF, type RepositoryInFolder } from '../../../src/core/repositoryInFolder'
+import type { AgentReply } from '../../../src/core/command'
 import type { GithubMain } from '../../../src/plugins/github/main/githubMain'
 import {
   DEFAULT_GITHUB_INBOX,
@@ -32,6 +34,7 @@ export interface InboxOfGithub {
   asked: { host: string; as: string; question: string }[]
   repositories(): Promise<InboxRepository[]>
   workspacesRescanned(): void
+  koloftGh(...args: string[]): Promise<AgentReply>
   look(who?: GitAccountView): Promise<LineThing[]>
   goneBecause(ids: string[], who?: GitAccountView): Promise<Record<string, WhyItIsGone>>
   readMore(id: string): Promise<string>
@@ -39,9 +42,21 @@ export interface InboxOfGithub {
 
 export const NO_REPOSITORY = null
 export const CANNOT_ANSWER_NOW = undefined
-export type Sidebar = Record<string, string | typeof NO_REPOSITORY | typeof CANNOT_ANSWER_NOW>
+type Holds = string | typeof NO_REPOSITORY | typeof CANNOT_ANSWER_NOW
+type FoldersInside = Record<string, Holds>
+export type Sidebar = Record<string, Holds | FoldersInside>
 
-export interface GivenInbox extends Pick<Setup, 'known' | 'picked' | 'keyNotReadable' | 'inbox'> {
+function repositoriesOf(entry: Holds | FoldersInside): RepositoryInFolder[] | undefined {
+  if (entry === CANNOT_ANSWER_NOW) return undefined
+  if (entry === NO_REPOSITORY) return []
+  if (typeof entry === 'string') return [{ folder: THE_FOLDER_ITSELF, repo: entry }]
+  return Object.entries(entry).map(([folder, repo]) => ({ folder, repo }))
+}
+
+export interface GivenInbox extends Pick<
+  Setup,
+  'known' | 'picked' | 'keyNotReadable' | 'inbox' | 'workspace'
+> {
   settings?: Partial<GithubInboxSettings>
   sidebar?: Sidebar
 }
@@ -69,9 +84,11 @@ export function inboxOfGithub(given: GivenInbox = {}): InboxOfGithub {
   const {
     inboxSource: source,
     inboxRepositories: repositories,
-    workspacesRescanned
+    workspacesRescanned,
+    call
   } = koloftWithGithub({
     cwd: '/work',
+    workspace: given.workspace,
     known: given.known ?? [SAMS_ACCOUNT],
     picked: given.picked ?? {},
     keyNotReadable: given.keyNotReadable,
@@ -80,7 +97,7 @@ export function inboxOfGithub(given: GivenInbox = {}): InboxOfGithub {
     },
     inbox: {
       settings: () => settings,
-      repoOf: async (workspace) => sidebar()[workspace],
+      repositoriesIn: async (workspace) => repositoriesOf(sidebar()[workspace]),
       gh: async (args, env) => {
         const question = questionOf(args)
         const [host, as] = [env.GH_HOST!, env.GH_TOKEN!]
@@ -101,6 +118,7 @@ export function inboxOfGithub(given: GivenInbox = {}): InboxOfGithub {
     asked,
     repositories,
     workspacesRescanned,
+    koloftGh: (...args) => call('gh', args),
     look: async (who) => (await source.feed.look(await open(who))).things,
     goneBecause: async (ids, who) => source.feed.goneBecause(await open(who), ids),
     readMore: async (id) => source.feed.readMore(await open(), id)

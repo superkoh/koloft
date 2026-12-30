@@ -310,9 +310,9 @@ export class GitMachineAccounts {
     return this.knownLoginPath(machine) ?? this.askLoginPath(machine)
   }
 
-  async gh(machine: string, repoDir: string, args: string[]): Promise<GhResult> {
+  async gh(machine: string, repoDir: string, args: string[], cwd: string): Promise<GhResult> {
     const ghWith = (loginPath: string): Promise<RunResult> =>
-      this.run(machine, MACHINE_GH, [repoDir, loginPath, ...args], {
+      this.run(machine, MACHINE_GH, [repoDir, cwd, loginPath, ...args], {
         timeoutMs: MACHINE_STEP_TIMEOUT_MS
       })
     const done = (r: RunResult): GhResult => ({ ...r, missing: machineGhMissing(r.code) })
