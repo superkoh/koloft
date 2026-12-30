@@ -288,7 +288,8 @@ export class StoppedNudge {
   }
 
   dialogShows(tabId: string, ask: PendingAsk): boolean | undefined {
-    const aQuestion = ask.what.kind === 'questions'
+    const aQuestion =
+      ask.what.kind === 'questions' && !ask.what.questions.some((q) => q.approvesATool)
     if (!this.openDialogReadYet.has(tabId)) return aQuestion ? undefined : false
     this.openDialogReadYet.set(tabId, true)
     if (!aQuestion) return false
