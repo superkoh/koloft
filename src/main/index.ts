@@ -2064,7 +2064,11 @@ async function assistBackendChoice(): Promise<AssistBackendChoice> {
     return { error: launch.notice.text }
   }
   const { model, effort } = launch.pick
-  return { ...choice, ...(model && { model }), ...(effort && { effort }) }
+  return {
+    ...choice,
+    ...(model && { model, modelOnAccounts: launch.onAccounts }),
+    ...(effort && { effort })
+  }
 }
 
 function logWhyButlerIsNotOn(
@@ -3812,6 +3816,7 @@ app.whenReady().then(() => {
           firstPrompt: l.firstPrompt,
           name: talksWithItsOwnTool(l.backend) ? asPeerName(l.title) : l.title,
           model: l.model,
+          modelOnAccounts: l.modelOnAccounts,
           effort: l.effort
         },
         l.title
