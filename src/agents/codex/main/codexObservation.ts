@@ -1389,6 +1389,7 @@ export class CodexObservation {
             : ['pendingInit', 'completed', 'interrupted', 'errored'].includes(String(status))
               ? 'waiting'
               : 'unknown'
+          if (state === 'waiting') this.childTurnOver(id)
           this.activities.set(key, {
             id: key,
             kind: 'agent',

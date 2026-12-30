@@ -589,7 +589,8 @@ one tool. 1 run per version and case, plus one per version without the restart.
   none of its `turn/started`, `turn/completed` or item events.
 - **A finished child nobody follows is closed 60 s after the connection dropped**:
   `notLoaded` and `thread/closed` came on the new connection, and `send_input` then
-  answered `agent with id <id> not found`.
+  answered `agent with id <id> not found`. A command that such a child started in its new
+  work, and left running, was alive before that close and gone after it (1 run per version).
 
 Not probed: Linux; a child of a child; `multi_agent_v2`, whose child leaves Koloft's list
 when it ends.

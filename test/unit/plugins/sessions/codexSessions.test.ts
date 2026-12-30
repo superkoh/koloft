@@ -2802,6 +2802,17 @@ describe('CodexSessions', () => {
         () => helperCommand('item/completed', 'completed')
       ],
       [
+        'has finished but left a command running, though only a wait of the main agent told Koloft that it finished',
+        () => {
+          helperCommand('item/started', 'inProgress')
+          inAMainTurn('wait', () => theMainAgentCalls('wait', 'completed'))
+          expect(helpersListed()).toEqual(
+            expect.arrayContaining([...FINISHED, 'command · npm run dev · unknown'])
+          )
+        },
+        () => helperCommand('item/completed', 'completed')
+      ],
+      [
         'does new work it was given after it had finished',
         () => {
           childEnds('first')
