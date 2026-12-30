@@ -4156,6 +4156,15 @@ inferred, not checked.
   `CLAUDE_CONFIG_DIR`, one 1,224-character background command, one short one and one
   Monitor; the 1,000 threshold is the 2.1.321 changelog's, only 1,224 was run. Not
   probed: the `attachment` path, which neither run wrote, and `TaskStop`'s result.)
+- **A background agent that ended runs again under the same id when it gets a message.**
+  Measured 2026-12-29, CC 2.1.358 (linux-arm64, npm package) in Docker, `claude -p` with
+  `stream-json` input kept open, a stand-in Messages API, 1 run: an `Agent` call with
+  `run_in_background` was acked `async_launched` with its `agentId`; its end came as a
+  `<task-notification>` with that id as `<task-id>` and `<status>completed`. A `SendMessage`
+  `{to: <agentId>}` answered `{"success":true,"message":"Resuming agent …","resumedAgentId":
+  <agentId>,…}`, with no `status` and no `agentId`, and the next Stop's `background_tasks` listed
+  `{"id":<agentId>,"type":"subagent","status":"running","description":<the first call's>}`. Its
+  second end came as a second `completed` notification for the same `<task-id>`.
 - **A teammate never gets a `<task-notification>`** (measured: 149 `teammate_spawned`
   acks across 41 recent transcripts, zero named by one). It reports through an
   `Another Claude session sent a message: <teammate-message …>` record, which carries

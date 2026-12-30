@@ -397,6 +397,7 @@ export interface AppSettings {
   onboardingSeen: boolean
   assist: AssistSetting
   newProjectFolders: Record<string, string>
+  movedWorkspaces: Record<string, string>
   hintsSeen: string[]
   hintsOff: boolean
   gitAccounts: GitAccount[]
@@ -510,6 +511,7 @@ export const APP_DEFAULT_SETTINGS: AppSettings = {
   onboardingSeen: false,
   assist: {},
   newProjectFolders: {},
+  movedWorkspaces: {},
   hintsSeen: [],
   hintsOff: false,
   gitAccounts: [],
@@ -1197,6 +1199,7 @@ export interface BrowserCdpAttached {
 export interface BrowserPagesInUse {
   guestIds: number[]
   owners: string[]
+  windowOnScreen: boolean
 }
 
 export interface BrowserOverlayOpen {
