@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { LEAVES_WITHOUT_A_WORD, inboxSourcesOf, type LineSource } from '@core/inboxLine'
+import type { InboxLink } from '@shared/inbox'
 import {
   DAY,
   HOME,
@@ -23,6 +24,11 @@ beforeEach(() => {
 })
 
 const cardId = (koloft: Koloft, id: string): string => koloft.card(id).id
+const linkTo = (session: string, title: string): InboxLink => ({
+  label: `Open “${title}”`,
+  to: { type: 'session', session },
+  auto: true
+})
 
 describe('a thing that waits outside', () => {
   it('is one card with the level and the reason of the AI, the reason first', async () => {
@@ -343,6 +349,21 @@ describe('a session on a thing', () => {
     expect(koloft.done()).toEqual([])
   })
 
+  it('closed: the card that is back has no link to it any more, and the next session on the thing is the one it names and links to', async () => {
+    const { mac, koloft } = await handedToASession()
+    expect(koloft.done()[0].links).toEqual([linkTo('s1', 'New session')])
+    mac.sessions.closesOn('bug')
+    await nextLook()
+    await nextLook()
+    expect(koloft.card('bug').links).toEqual([])
+
+    mac.sessions.opensOn('bug', { sessionRef: 's2', title: 'Second try' })
+    await pass(0)
+    expect(koloft.done()).toMatchObject([
+      { status: 'On it: “Second try”', links: [linkTo('s2', 'Second try')] }
+    ])
+  })
+
   it('closed, and the thing is gone from the next look: the card stays in Done', async () => {
     const { mac, koloft, mail } = await handedToASession()
     mail.changes('bug', { finishedBecause: 'It was merged' })
@@ -384,15 +405,19 @@ describe('a session on a thing', () => {
     expect(koloft.waitingIds()).toEqual(['offer'])
   })
 
-  it('opened elsewhere: the card of the thing goes to Done and says so, the others stay', async () => {
+  it('opened elsewhere: the card of the thing goes to Done and names the session with a link to it, the others stay', async () => {
     const { mac, koloft, mail } = await koloftWithOneAccount()
     mail.arriveMany(2)
     await nextLook()
-    mac.sessions.opensOn('mail-1')
+    mac.sessions.opensOn('mail-1', { sessionRef: 's7', title: 'Answer the mail' })
     await pass(0)
     expect(koloft.waitingIds()).toEqual(['mail-2'])
     expect(koloft.done()).toMatchObject([
-      { title: 'Title of mail-1', status: 'A session is on it' }
+      {
+        title: 'Title of mail-1',
+        status: 'On it: “Answer the mail”',
+        links: [linkTo('s7', 'Answer the mail')]
+      }
     ])
   })
 

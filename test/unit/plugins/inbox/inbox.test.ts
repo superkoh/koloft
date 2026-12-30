@@ -187,6 +187,26 @@ describe('Inbox core (two states, InboxService, settled tombstones)', () => {
     expect(src.post(sampleCard({ key: 'a' }))).toMatchObject({ status: 'created' })
   })
 
+  it('a card withdrawn because a session took it links to that session after its own links, and the link follows the session once that has its id', () => {
+    const h = harness()
+    const src = h.inbox.register({ id: 'github', name: 'GitHub' })
+    const onGithub = {
+      label: 'Open on GitHub',
+      to: { type: 'browser' as const, url: 'https://github.com/acme/shop/issues/1' }
+    }
+    src.post(sampleCard({ links: [onGithub] }))
+    src.withdraw('pr-1', 'On it: “Fix it”', { sessionRef: 'tab-3', title: 'Fix it' })
+    const linkTo = (session: string): object => ({
+      label: 'Open “Fix it”',
+      to: { type: 'session', session },
+      auto: true
+    })
+    expect(h.inbox.all()[0]).toMatchObject({ outcome: 'withdrawn', status: 'On it: “Fix it”' })
+    expect(h.inbox.all()[0].links).toEqual([onGithub, linkTo('tab-3')])
+    h.inbox.rekeySessionLink('tab-3', 'claude:local:sess-3')
+    expect(h.inbox.all()[0].links).toEqual([onGithub, linkTo('claude:local:sess-3')])
+  })
+
   it('press starts a new session immediately with no undo delay, never appends card blocks or old footer, moves the card straight to Done with an Open session link, and guards against double-press or dismiss while starting', async () => {
     let finishLaunch!: (o: StartSessionOutcome) => void
     const startedReqs: StartSessionRequest[] = []

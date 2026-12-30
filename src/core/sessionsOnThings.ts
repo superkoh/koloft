@@ -8,8 +8,13 @@ export interface ThingRef {
   branches?: CheckedOut[]
 }
 
+export interface SessionOnIt {
+  sessionRef: string
+  title: string
+}
+
 export interface SessionsOnThings {
   ready(): boolean
-  on(things: ThingRef[]): Promise<Set<string>>
+  on(things: ThingRef[]): Promise<Map<string, SessionOnIt>>
   onChanged(listener: () => void): () => void
 }

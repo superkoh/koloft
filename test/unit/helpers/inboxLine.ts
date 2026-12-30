@@ -15,7 +15,7 @@ import {
   type TakesCareOfIt,
   type WhyItIsGone
 } from '@core/inboxLine'
-import type { CheckedOut, SessionsOnThings, ThingRef } from '@core/sessionsOnThings'
+import type { CheckedOut, SessionOnIt, SessionsOnThings, ThingRef } from '@core/sessionsOnThings'
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '@core/plugin'
 import {
   cardsIn,
@@ -278,15 +278,16 @@ export class FakeAi {
 
 export class FakeSessions implements SessionsOnThings {
   isReady = true
-  private readonly workedOn = new Set<string>()
+  private readonly workedOn = new Map<string, SessionOnIt>()
   private readonly listeners = new Set<() => void>()
 
   ready(): boolean {
     return this.isReady
   }
 
-  async on(things: ThingRef[]): Promise<Set<string>> {
-    return new Set(things.map((t) => t.id).filter((id) => this.workedOn.has(id)))
+  async on(things: ThingRef[]): Promise<Map<string, SessionOnIt>> {
+    const asked = new Set(things.map((t) => t.id))
+    return new Map([...this.workedOn].filter(([id]) => asked.has(id)))
   }
 
   onChanged(listener: () => void): () => void {
@@ -294,8 +295,8 @@ export class FakeSessions implements SessionsOnThings {
     return () => this.listeners.delete(listener)
   }
 
-  opensOn(id: string): void {
-    this.workedOn.add(id)
+  opensOn(id: string, session = { sessionRef: `s-${id}`, title: `Work on ${id}` }): void {
+    this.workedOn.set(id, session)
     this.tell()
   }
 
@@ -484,7 +485,7 @@ export class Koloft {
       title: 'New session'
     }
     if (outcome.ok && this.pressed && this.mac.seesWhatSessionsAreOn)
-      this.mac.sessions.opensOn(this.pressed)
+      this.mac.sessions.opensOn(this.pressed, outcome)
     return outcome
   }
 

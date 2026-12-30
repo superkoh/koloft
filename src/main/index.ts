@@ -307,6 +307,7 @@ import {
   MODEL_AT_CAPACITY,
   sessionsAskingTheOwner,
   BROWSER_PARTITION,
+  PENDING_SESSION_TITLE,
   PLACEHOLDER_TITLES,
   exitedAbnormally,
   GIT_PLATFORMS,
@@ -939,7 +940,8 @@ function sidebarTitle(s: SessionInfo): string | undefined {
   return shownTitle(s.title)
 }
 function shownTitle(title: string | undefined): string | undefined {
-  return title && !Object.values(PLACEHOLDER_TITLES).includes(title) ? title : undefined
+  const standsIn = [PENDING_SESSION_TITLE, ...Object.values(PLACEHOLDER_TITLES)]
+  return title && !standsIn.includes(title) ? title : undefined
 }
 
 const sleepersDeps: PluginStartDeps['sessions']['sleepers'] = {
@@ -1030,7 +1032,8 @@ function tabsOfSessions(): TabOfASession[] {
     tabId,
     sessionId: t.sessionId,
     kind: t.kind,
-    folder: t.treeRoot
+    folder: t.treeRoot,
+    title: shownTitle(t.title)
   })
   return [
     ...[...awake].map(tabOf),
@@ -3563,6 +3566,10 @@ app.whenReady().then(() => {
     file: path.join(userData, 'session-things.json'),
     ready: openTabsKnown,
     tabs: tabsOfSessions,
+    sidebarRows: () =>
+      projectRows().flatMap(({ rows }) =>
+        rows.map(({ id, title, mtime }) => ({ id, title: shownTitle(title), mtime }))
+      ),
     branchOf: (folder) => askWhereItIs(folder, checkedOutBranchOf),
     now: () => Date.now()
   })
@@ -5438,7 +5445,7 @@ async function createSession(options: CreateTabOptions): Promise<CreateTabResult
   const made = await sessionBackends.create(await withPastedPicturesOnItsMachine(options))
   const thing =
     options.startedFor ?? (options.picksUpFrom && sessionsOnThings?.startedFor(options.picksUpFrom))
-  if (made.ok && kind && thing) sessionsOnThings?.started(made.id, kind, thing)
+  if (made.ok && kind && thing) sessionsOnThings?.started(made.id, kind, thing, options.name)
   return made
 }
 

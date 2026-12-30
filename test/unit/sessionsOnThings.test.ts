@@ -2,10 +2,14 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import type { CheckedOut, ThingRef } from '../../src/core/sessionsOnThings'
+import type { CheckedOut, SessionOnIt, ThingRef } from '../../src/core/sessionsOnThings'
 import { BackgroundFile } from '../../src/main/backgroundFile'
-import { OpenSessionsOnThings, type TabOfASession } from '../../src/main/sessionsOnThings'
-import { SESSION_BACKENDS, sessionKey } from '../../src/shared/sessionBackend'
+import {
+  OpenSessionsOnThings,
+  type SidebarRowOfASession,
+  type TabOfASession
+} from '../../src/main/sessionsOnThings'
+import { BACKEND_LABEL, SESSION_BACKENDS, sessionKey } from '../../src/shared/sessionBackend'
 
 const SHOP = 'github.com/acme/shop'
 const ISSUE: ThingRef = { id: `${SHOP}#412` }
@@ -26,12 +30,14 @@ function koloft() {
   })
   const checkedOut = new Map<string, CheckedOut | null | undefined>()
   let tabs: TabOfASession[] = []
+  let sidebar: SidebarRowOfASession[] = []
   let now = 1_000 * A_MINUTE
   const start = (): OpenSessionsOnThings =>
     new OpenSessionsOnThings({
       file: path.join(dir, 'session-things.json'),
       ready: () => k.isReady,
       tabs: () => tabs,
+      sidebarRows: () => sidebar,
       branchOf: async (folder) => {
         k.asked.push(folder)
         await Promise.resolve()
@@ -52,9 +58,10 @@ function koloft() {
       tabs = shown
       k.things.tabsChanged()
     },
-    startFor: (thing: string, t: TabOfASession): void => {
+    sidebarShows: (...rows: SidebarRowOfASession[]): void => void (sidebar = rows),
+    startFor: (thing: string, t: TabOfASession, name?: string): void => {
       tabs = [...tabs, { ...t, sessionId: NOT_TOLD_YET }]
-      k.things.started(t.tabId, t.kind, thing)
+      k.things.started(t.tabId, t.kind, thing, name)
     },
     restart: (): void => {
       k.things.flushSync()
@@ -81,7 +88,7 @@ const tab = (
 ): TabOfASession => ({ tabId: `tab-${sessionId}`, sessionId, kind: 'claude', folder, ...more })
 
 const on = async (things: OpenSessionsOnThings, ...refs: ThingRef[]): Promise<string[]> => [
-  ...(await things.on(refs))
+  ...(await things.on(refs)).keys()
 ]
 
 describe('a session started for an issue or pull request', () => {
@@ -156,6 +163,64 @@ describe('a session started for an issue or pull request', () => {
         { id: 'github.com/acme/shop#41' }
       )
     ).toEqual(['github.com/Acme/shop#412'])
+  })
+})
+
+describe('the session that a thing’s card names and links to', () => {
+  const sessionOn = async (
+    things: OpenSessionsOnThings,
+    thing: ThingRef
+  ): Promise<SessionOnIt | undefined> => (await things.on([thing])).get(thing.id)
+
+  it.each(
+    SESSION_BACKENDS.flatMap((kind) => ['local', 'devbox'].map((sourceId) => ({ kind, sourceId })))
+  )(
+    'a $kind session, $sourceId, is found by its tab until it has told its id, then by that; it is called by its title, before it has one by the name it was started with, else by its agent',
+    async ({ kind, sourceId }) => {
+      const k = koloft()
+      const id = sessionKey({ backendId: kind, sourceId, nativeSessionId: 'first' })
+      const t = tab(id, k.folder, { kind, tabId: 't1' })
+      const isOnIt = (): Promise<SessionOnIt | undefined> => sessionOn(k.things, ISSUE)
+
+      k.startFor(ISSUE.id, t, 'Fix the total')
+      expect(await isOnIt()).toEqual({ sessionRef: 't1', title: 'Fix the total' })
+      k.show(t)
+      k.sidebarShows({ id, mtime: 1 })
+      expect(await isOnIt()).toEqual({ sessionRef: id, title: 'Fix the total' })
+      k.show({ ...t, title: 'Totals in cents' })
+      expect(await isOnIt()).toEqual({ sessionRef: id, title: 'Totals in cents' })
+      k.show({ ...t, asleep: true })
+      k.sidebarShows({ id, title: 'Renamed by me', mtime: 2 })
+      expect(await isOnIt()).toEqual({ sessionRef: id, title: 'Renamed by me' })
+
+      k.show()
+      k.startFor(PR.id, { ...t, tabId: 't2' })
+      expect(await sessionOn(k.things, PR)).toEqual({
+        sessionRef: 't2',
+        title: BACKEND_LABEL[kind]
+      })
+    }
+  )
+
+  it('is the one used last when two are on it, in whatever way each is on it and in whatever order their tabs are; one that only just started is the last used', async () => {
+    const k = koloft()
+    const startedForIt = tab('s1', k.folder)
+    const elsewhere = `${k.folder}-2`
+    const onItsBranch = tab('s2', elsewhere)
+    k.checkOut(ON_THE_PR_BRANCH, elsewhere)
+    k.startFor(PR.id, startedForIt)
+    for (const tabs of [
+      [startedForIt, onItsBranch],
+      [onItsBranch, startedForIt]
+    ]) {
+      k.show(...tabs)
+      k.sidebarShows({ id: 's1', mtime: 1 }, { id: 's2', mtime: 2 })
+      expect((await sessionOn(k.things, PR))?.sessionRef).toBe('s2')
+      k.sidebarShows({ id: 's1', mtime: 3 }, { id: 's2', mtime: 2 })
+      expect((await sessionOn(k.things, PR))?.sessionRef).toBe('s1')
+    }
+    k.startFor(PR.id, tab('s3', k.folder))
+    expect((await sessionOn(k.things, PR))?.sessionRef).toBe('tab-s3')
   })
 })
 

@@ -24,6 +24,7 @@ import {
   type PickedPlace,
   type SettledRecord
 } from '@shared/inbox'
+import type { SessionOnIt } from '@core/sessionsOnThings'
 import { errorText } from '@core/errorText'
 import type {
   BeforeStartHook,
@@ -64,6 +65,15 @@ function settledKey(source: string, key: string): string {
 function autoSessionOf(card: InboxCard): string | undefined {
   const auto = card.links.find((l) => l.auto && l.to.type === 'session')
   return auto && auto.to.type === 'session' ? auto.to.session : undefined
+}
+
+function linkToItsSession(card: InboxCard, { sessionRef, title }: SessionOnIt): void {
+  const opens: InboxLink = {
+    label: `Open “${title}”`,
+    to: { type: 'session', session: sessionRef },
+    auto: true
+  }
+  card.links = [...card.links.filter((l) => !l.auto), opens].slice(-INBOX_LIMIT.links)
 }
 
 function whatAPressMeans(card: InboxCardBody, actionId: string): unknown {
@@ -169,7 +179,7 @@ export class Inbox implements InboxService {
     this.host.changed()
     return {
       post: (input, options) => this.post(def.id, input, options),
-      withdraw: (key, reason) => this.withdraw(def.id, key, reason),
+      withdraw: (key, reason, takenBy) => this.withdraw(def.id, key, reason, takenBy),
       remove: (key) => this.remove(def.id, key),
       list: (filter) => this.listForSource(def.id, filter),
       openInTheWholeInbox: () => this.all().filter((c) => c.state === 'needs-you').length,
@@ -379,12 +389,13 @@ export class Inbox implements InboxService {
     return { status: 'created', id: card.id, warnings }
   }
 
-  private withdraw(sourceId: string, key: string, reason?: string): boolean {
+  private withdraw(sourceId: string, key: string, reason?: string, takenBy?: SessionOnIt): boolean {
     this.requireSource(sourceId)
     const card = this.findCard(sourceId, key)
     if (!card || card.state !== 'needs-you') return false
     card.press = null
     card.note = null
+    if (takenBy) linkToItsSession(card, takenBy)
     const cleanReason = reason?.trim() || null
     this.closeCard(card, 'withdrawn', cleanReason ?? 'Closed', 'source', cleanReason)
     this.host.changed()
@@ -609,12 +620,7 @@ export class Inbox implements InboxService {
       this.host.changed()
       return
     }
-    const opened: InboxLink = {
-      label: `Open “${outcome.title}”`,
-      to: { type: 'session', session: outcome.sessionRef },
-      auto: true
-    }
-    card.links = [...card.links.filter((l) => !l.auto), opened].slice(-INBOX_LIMIT.links)
+    linkToItsSession(card, outcome)
     card.note = null
     this.closeCard(
       card,

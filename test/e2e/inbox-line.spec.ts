@@ -6,7 +6,14 @@ import { codexCalls, fakeCodexLog } from './helpers/codex'
 import { useTestConnector } from './helpers/connectorSetup'
 import { agySessionCalls, installAgentFor, seedSettings, type E2EEnv } from './helpers/env'
 import { closeSettings, openSettings, settingsNavItems } from './helpers/extensions'
-import { readCalls, sendShortcut, waitBooted, wsRows, type AgentName } from './helpers/p1'
+import {
+  readCalls,
+  rowTitled,
+  sendShortcut,
+  waitBooted,
+  wsRows,
+  type AgentName
+} from './helpers/p1'
 import type { ConnectorStoreFile } from '../../src/core/connector'
 import type { LineThing } from '../../src/core/inboxLine'
 import { TEST_CONNECTOR_ID } from '../../src/main/connectors/testConnector'
@@ -45,7 +52,12 @@ const LAUNCH_FOLDERS: Record<BackendId, (env: E2EEnv) => string[]> = {
 const titleOf = (from: string): string => `Mail from ${from}`
 const taskOf = (from: string): string => `Write a reply to thread-${from}.`
 
-function mailFrom(from: string, minutesAgo: number, backend: BackendId = 'claude'): OutsideThing {
+function mailFrom(
+  from: string,
+  minutesAgo: number,
+  backend: BackendId = 'claude',
+  startedFor?: string
+): OutsideThing {
   const at = Date.now() - minutesAgo * MINUTE_MS
   return {
     id: `thread-${from}`,
@@ -62,7 +74,13 @@ function mailFrom(from: string, minutesAgo: number, backend: BackendId = 'claude
           id: 'reply',
           label: 'Write a reply',
           style: 'main',
-          run: { type: 'new-session', name: `Reply to ${from}`, task: taskOf(from), backend }
+          run: {
+            type: 'new-session',
+            name: `Reply to ${from}`,
+            task: taskOf(from),
+            backend,
+            startedFor
+          }
         }
       ]
     }
@@ -382,20 +400,25 @@ test('while no service feeds the Inbox its page is in Settings all the same, and
   await expect(paletteRows(page).filter({ hasText: 'Settings ▸ Inbox' })).toBeVisible()
 })
 
-test('a card’s button asks which workspace while none uses the account; the picked one starts the session and with the tick uses the account from then on, so the next cards start there without asking, on Claude Code, Codex and Antigravity; each card goes to Done with its session and stays there until someone else moves the thing', async ({
+test('a card’s button asks which workspace while none uses the account; the picked one starts the session and with the tick uses the account from then on, so the next cards start there without asking, on Claude Code, Codex and Antigravity; each card goes to Done with its session and stays there until someone else moves the thing; the card of another thing that session is for goes to Done too, names the session and links to its tab', async ({
   env
 }) => {
   test.setTimeout(A_CASE_THAT_STARTS_EVERY_AGENT_TAKES_MS)
   seedAccount(env)
+  seedSettings(env, { hintsOff: true })
   for (const backend of SESSION_BACKENDS)
     installAgentFor(env, BACKEND_LABEL[backend] as AgentName, env.workspaces.b)
   const mailOf = (backend: BackendId): string => `the-${backend}-mail`
-  const mails = SESSION_BACKENDS.map((backend, i) => mailFrom(mailOf(backend), i, backend))
+  const invoiceOf = (backend: BackendId): string => `the-${backend}-invoice`
+  const invoices = SESSION_BACKENDS.map((backend, i) => mailFrom(invoiceOf(backend), 10 + i))
+  const mails = SESSION_BACKENDS.map((backend, i) =>
+    mailFrom(mailOf(backend), i, backend, invoices[i].id)
+  )
   theAiRanks(
     env,
-    mails.map((mail) => [mail, { score: 50 }])
+    [...mails, ...invoices].map((mail) => [mail, { score: 50 }])
   )
-  waitsOutside(env, mails)
+  waitsOutside(env, [...mails, ...invoices])
 
   const app = await launchApp(env)
   try {
@@ -434,17 +457,32 @@ test('a card’s button asks which workspace while none uses the account; the pi
 
     const seenByALaterLook = mailFrom('ann', 0)
     theAiRanks(env, [[seenByALaterLook, { score: 50 }]])
-    waitsOutside(env, [...mails, seenByALaterLook])
+    waitsOutside(env, [...mails, ...invoices, seenByALaterLook])
     await expectCards(page, ['ann'])
     await showTab(page, 'closed')
     for (const backend of SESSION_BACKENDS)
       await expect(inboxCard(page, mailOf(backend)).locator('.ibx-dstat')).toContainText(
         `Handed to “Reply to ${mailOf(backend)}”`
       )
+    for (const backend of SESSION_BACKENDS) {
+      const itsSession = `Reply to ${mailOf(backend)}`
+      const invoice = inboxCard(page, invoiceOf(backend))
+      await expect(invoice.locator('.ibx-dstat')).toContainText(`On it: “${itsSession}”`)
+      await invoice.getByRole('button', { name: `Open “${itsSession}”` }).click()
+      await expect(page.locator('.inbox-page')).toHaveCount(0)
+      await expect(rowTitled(page, itsSession)).toHaveClass(/\bactive\b/)
+      await page.locator('.ibx-entry').click()
+      await showTab(page, 'closed')
+    }
 
     const now = Date.now()
     const [moved, ...untouched] = mails
-    waitsOutside(env, [{ ...moved, at: now, othersAt: now }, ...untouched, seenByALaterLook])
+    waitsOutside(env, [
+      { ...moved, at: now, othersAt: now },
+      ...untouched,
+      ...invoices,
+      seenByALaterLook
+    ])
     await showTab(page, 'needs-you')
     await expect(inboxCard(page, mailOf(SESSION_BACKENDS[0]))).toBeVisible({
       timeout: SHOWS_WITHIN_MS
