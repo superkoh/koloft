@@ -670,7 +670,7 @@ const LAUNCH: Record<BackendId, (cwd: string) => Launch> = {
     const { pty, started } = recordingPty(TAB)
     const sessions = codexSessionsIn(world, pty, {
       ranOnTheMachine: [],
-      run: () => ({ code: 1, stdout: '', stderr: '' })
+      run: () => ({ code: 0, stdout: '', stderr: '' })
     })
     stops.push(() => sessions.stopAll())
     await sessions.launch({ kind: 'codex', cwd, tabId: TAB, ...opts })

@@ -4096,6 +4096,126 @@ describe('CronRunner — switching off, deleting, and losing a workspace', () =>
   })
 })
 
+describe('CronRunner — a workspace that moved to a new home folder', () => {
+  const MOVED = { from: '/ws/alice', to: '/ws/bob' }
+
+  it('its tasks run next at their next normal time, in the new folder, with the card about the missing folder gone, and moving again changes nothing', async () => {
+    const theirs = makeJob({ id: 'theirs', workspacePath: '/ws/alice' })
+    const other = makeJob({ id: 'other', workspacePath: '/ws/a', enabled: false })
+    const h = makeHarness([theirs, other])
+    h.runner.start()
+    h.flags.dir = false
+    await h.tick(at(10, 0, 20))
+    await h.tick(at(10, 0, 20, 1))
+    const cards = (): number => h.inbox.all().filter((c) => c.state === 'needs-you').length
+    expect(cards()).toBe(1)
+    h.flags.dir = true
+
+    h.setClock(at(12, 0, 0, 1))
+    h.runner.moveWorkspace(MOVED)
+    h.runner.moveWorkspace(MOVED)
+
+    expect(cards()).toBe(0)
+    expect(h.loadedAgain().map((j) => [j.id, j.workspacePath, j.enabled])).toEqual([
+      ['theirs', '/ws/bob', true],
+      ['other', '/ws/a', false]
+    ])
+    await h.tick(at(9, 59, 0, 2))
+    expect(h.launches).toEqual([])
+    await h.tick(at(10, 0, 20, 2))
+    expect(h.launches).toMatchObject([{ jobId: 'theirs', cwd: '/ws/bob' }])
+  })
+
+  it.each<[string, CronJob['schedule'], CronJob['history'], boolean]>([
+    [
+      'every hour is written missed for each time that passed',
+      { kind: 'every', n: 1, unit: 'hours' },
+      [{ dueAt: at(9, 0), state: 'missed', count: 2, until: at(10, 0) }],
+      true
+    ],
+    [
+      'every day is written missed',
+      { kind: 'daily', at: '10:00' },
+      [{ dueAt: at(10, 0), state: 'missed' }],
+      true
+    ],
+    [
+      'a while after each run, which has no set time to miss, waits again',
+      { kind: 'after', n: 30, unit: 'minutes' },
+      [],
+      true
+    ],
+    [
+      'once is written missed and is off',
+      { kind: 'once', date: '2026-09-02', at: '10:00' },
+      [{ dueAt: at(10, 0), state: 'missed' }],
+      false
+    ]
+  ])(
+    'when its folder was gone and Koloft closed until three minutes after its time, a task that runs %s, and does not run now',
+    async (_when, schedule, history, enabled) => {
+      const checked = at(8, 30)
+      const h = makeHarness([
+        makeJob({
+          workspacePath: '/ws/alice',
+          schedule,
+          timesCheckedUntil: checked,
+          waitFrom: checked
+        })
+      ])
+      h.setClock(at(10, 3))
+      h.runner.start()
+      h.runner.moveWorkspace(MOVED)
+      await h.tick(at(10, 3, 20))
+      expect(h.launches).toEqual([])
+      expect(h.loadedAgain()).toMatchObject([{ history, enabled }])
+    }
+  )
+
+  it('a task the user had already made again at the new path does not run twice: the one that comes over is switched off, and nothing of it is lost', async () => {
+    const line = { dueAt: at(10, 0, 0, -1), state: 'missed' as const }
+    const h = makeHarness([
+      makeJob({ id: 'old', workspacePath: '/ws/alice', history: [line] }),
+      makeJob({ id: 'only-old', name: 'Weekly tidy', workspacePath: '/ws/alice' }),
+      makeJob({ id: 'made-again', workspacePath: '/ws/bob' })
+    ])
+    h.setClock(at(9, 0))
+    h.runner.start()
+    h.runner.moveWorkspace(MOVED)
+    h.runner.moveWorkspace(MOVED)
+
+    await h.tick(at(10, 0, 20))
+    expect(h.launches.map((l) => l.jobId).sort()).toEqual(['made-again', 'only-old'])
+    expect(h.loadedAgain().find((j) => j.id === 'old')).toMatchObject({
+      workspacePath: '/ws/bob',
+      enabled: false,
+      history: [line]
+    })
+  })
+
+  it.each<[string, Partial<CronJob>]>([
+    ['is switched off', {}],
+    [
+      'ran once and is done',
+      { schedule: { kind: 'once', date: '2026-09-01', at: '10:00' }, leftTheList: true }
+    ]
+  ])(
+    'a task goes on running after it comes over when the one of the same name at the new path %s',
+    async (_how, over) => {
+      const h = makeHarness([
+        makeJob({ id: 'old', workspacePath: '/ws/alice' }),
+        makeJob({ id: 'not-running', workspacePath: '/ws/bob', enabled: false, ...over })
+      ])
+      h.setClock(at(9, 0))
+      h.runner.start()
+      h.runner.moveWorkspace(MOVED)
+
+      await h.tick(at(10, 0, 20))
+      expect(h.launches).toMatchObject([{ jobId: 'old', cwd: '/ws/bob' }])
+    }
+  )
+})
+
 describe('CronRunner — the state it hands the dialog', () => {
   it('counts run folders per job for a git workspace only', async () => {
     const h = makeHarness([makeJob()])

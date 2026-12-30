@@ -20,5 +20,5 @@ every agent and person with one file, but the owner rejected running the checks 
 git. One hook file read by every agent — no agent reads another's file, and Codex and
 Antigravity read neither `.claude/settings.json` nor each other's. Pointing Codex and
 Antigravity straight at the three scripts — their input and output differ from Claude's
-(an Antigravity hook that prints anything on a pass blocks the tool, AGY§12; a Codex edit
-is one patch naming several files).
+(before 1.5.30 an Antigravity hook that printed `{}` on a pass blocked the tool, AGY§12;
+a Codex edit is one patch naming several files).

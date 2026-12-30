@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { knowPluginStates } from '@core/switches'
 import { cardsIn } from '@shared/inbox'
 import type { SavedRepositories } from '../../src/plugins/github/main/inbox/workspaceRepositories'
 import {
@@ -9,11 +10,20 @@ import {
   SAM,
   ago,
   inboxOfGithub,
+  type GivenInbox,
   type InboxOfGithub,
   type Sidebar
 } from './helpers/githubInbox'
 import { ON_A_MACHINE } from './helpers/githubPlugin'
-import { HOUR, MINUTE, UNTIL_THE_FIRST_LOOK, newMac, nextLook, pass } from './helpers/inboxLine'
+import {
+  HOUR,
+  MINUTE,
+  UNTIL_THE_FIRST_LOOK,
+  heldBack,
+  newMac,
+  nextLook,
+  pass
+} from './helpers/inboxLine'
 
 const SHOP = 'github.com/acme/shop'
 const TILL = 'github.com/acme/till'
@@ -22,10 +32,16 @@ const mine = { by: DANA, assignees: [SAM.login], createdAt: ago(7 * DAY) }
 
 async function koloftWith(
   sidebar: Sidebar,
-  update?: { brings: string; showsForTheFirstTime: string }
+  update?: { brings: string; showsForTheFirstTime: string },
+  given: (inbox: () => InboxOfGithub) => GivenInbox = () => ({})
 ) {
   const olderVersion = inboxOfGithub({ sidebar: {} })
-  const inbox = inboxOfGithub({ sidebar, inbox: { lookNow: () => koloft.macWakes() } })
+  const more = given(() => inbox)
+  const inbox: InboxOfGithub = inboxOfGithub({
+    sidebar,
+    ...more,
+    inbox: { lookNow: () => koloft.macWakes(), ...more.inbox }
+  })
   const mac = newMac()
   const open = ({ source }: InboxOfGithub) =>
     mac.openKoloft({ alsoFrom: [source], withoutTheService: true })
@@ -74,6 +90,11 @@ async function koloftWith(
 describe('the Inbox when the workspaces or their repositories change', () => {
   it.each<[string, Sidebar, Sidebar]>([
     ['a workspace is added', {}, { '/work/till': TILL }],
+    [
+      'a workspace folder that holds several repositories is added',
+      {},
+      { '/work/all': { till: TILL, store: STORE } }
+    ],
     [
       'the machine of a workspace connects for the first time',
       { [ON_A_MACHINE.workspace]: CANNOT_ANSWER_NOW },
@@ -129,6 +150,27 @@ describe('the Inbox when the workspaces or their repositories change', () => {
     expect(koloft.mac.rang).toEqual(['Shop is down'])
   })
 
+  it('after such an update, a koloft gh that looks again at one workspace while the first look at another still runs: what arrived there while Koloft was closed still rings', async () => {
+    let saidByGh = ''
+    const koloft = await koloftWith(
+      { '/work/shop': SHOP, '/work/all': { till: TILL } },
+      { brings: 'Shop is down', showsForTheFirstTime: 'Last week’s outage' },
+      (inbox) => ({
+        workspace: '/work/all',
+        inbox: {
+          repositoriesIn: async (workspace) => {
+            if (workspace === '/work/all') return [{ folder: 'till', repo: TILL }]
+            saidByGh ||= (await inbox().koloftGh('pr', 'list', '--repo', 'acme/new')).text
+            return [{ folder: '', repo: SHOP }]
+          }
+        }
+      })
+    )
+    expect(saidByGh).toContain('no GitHub account is picked')
+    expect(koloft.waiting()).toContain('Shop is down')
+    expect(koloft.mac.rang).toEqual(['Shop is down'])
+  })
+
   it('a clone that is given the new name its repository has on GitHub is no new repository: a thing that came since the last look rings', async () => {
     const koloft = await koloftWith({ '/work/shop': SHOP })
     await koloft.sidebarChanges({ '/work/till': TILL })
@@ -144,12 +186,55 @@ describe('the Inbox when the workspaces or their repositories change', () => {
     expect(koloft.mac.rang).toEqual(['New outage'])
   })
 
+  it('a folder inside a workspace folder that gets another name on disk is no new repository: a thing that came since the last look rings', async () => {
+    const koloft = await koloftWith({ '/work/shop': SHOP })
+    await koloft.sidebarChanges({ '/work/all': { till: TILL } })
+    koloft.high('acme/till', 3, 'New outage')
+    await pass(MINUTE)
+    expect(koloft.waiting()).toEqual(['A wish', 'Old outage'])
+
+    await koloft.sidebarChanges({ '/work/all': { 'old-till': TILL } })
+    await nextLook()
+    expect(koloft.waiting()).toEqual(['A wish', 'New outage', 'Old outage'])
+    expect(koloft.mac.rang).toEqual(['New outage'])
+  })
+
   it('nothing new in the sidebar: GitHub is not asked before its time', async () => {
     const koloft = await koloftWith({ '/work/shop': SHOP })
     await koloft.sidebarChanges({})
     const asked = koloft.inbox.asked.length
     await koloft.sidebarChanges({})
     expect(koloft.inbox.asked).toHaveLength(asked)
+  })
+})
+
+describe('looking which repositories a workspace folder holds', () => {
+  afterEach(() => knowPluginStates({}))
+
+  it('is done once however often the sidebar is read again while it runs, and not at all while the GitHub plugin is off', async () => {
+    const { wait, letGo } = heldBack()
+    const looks: string[] = []
+    const inbox = inboxOfGithub({
+      sidebar: { '/work/all': {} },
+      inbox: {
+        repositoriesIn: async (workspace) => {
+          looks.push(workspace)
+          await wait
+          return [{ folder: 'shop', repo: SHOP }]
+        }
+      }
+    })
+    knowPluginStates({ github: { on: false } })
+    inbox.workspacesRescanned()
+    expect(looks).toEqual([])
+
+    knowPluginStates({ github: { on: true } })
+    for (let i = 0; i < 3; i++) inbox.workspacesRescanned()
+    const shown = inbox.repositories()
+    expect(looks).toEqual(['/work/all'])
+    await letGo()
+    expect((await shown).map(({ name }) => name)).toEqual([SHOP])
+    expect(looks).toEqual(['/work/all'])
   })
 })
 
@@ -170,9 +255,9 @@ describe('the repositories of my workspaces', () => {
     expect(await inbox.repositories()).toHaveLength(1)
   })
 
-  it('a workspace that cannot answer now, as its machine is not connected or its disk is unplugged, keeps its row and its cards, also across a restart; one that never answered has none until it does; one that answers it holds no repository loses them', async () => {
+  function koloftOnOneDisk(): (sidebar: Sidebar) => InboxOfGithub {
     let onDisk: Partial<SavedRepositories> = {}
-    const opened = (sidebar: Sidebar): InboxOfGithub => {
+    return (sidebar) => {
       const inbox = inboxOfGithub({
         sidebar,
         inbox: {
@@ -182,10 +267,52 @@ describe('the repositories of my workspaces', () => {
           }
         }
       })
-      inbox.github.issue('acme/shop', 1, mine)
-      inbox.github.issue('acme/till', 2, mine)
+      for (const [i, name] of ['shop', 'till', 'store'].entries())
+        inbox.github.issue(`acme/${name}`, i + 1, mine)
       return inbox
     }
+  }
+
+  it('each repository in a workspace folder that holds several is a row with its own switch, and its cards start in that folder; once one is a workspace of its own its cards start only there, and it is still one row', async () => {
+    const ALL = '/work/all'
+    const sidebar: Sidebar = { [ALL]: { shop: SHOP, till: TILL, docs: NO_REPOSITORY } }
+    const inbox = koloftOnOneDisk()(sidebar)
+    const startIn = async (): Promise<Record<string, string[] | undefined>> =>
+      Object.fromEntries((await inbox.look()).map(({ id, workspaces }) => [id, workspaces]))
+    expect(await names(inbox)).toEqual([SHOP, TILL])
+    expect(await startIn()).toEqual({ [`${SHOP}#1`]: [ALL], [`${TILL}#2`]: [ALL] })
+
+    inbox.settings.repositoriesOff = [TILL]
+    expect(await startIn()).toEqual({ [`${SHOP}#1`]: [ALL] })
+    expect(await names(inbox)).toEqual([SHOP, TILL])
+
+    inbox.settings.repositoriesOff = []
+    sidebar['/work/shop'] = SHOP
+    expect(await startIn()).toEqual({ [`${SHOP}#1`]: ['/work/shop'], [`${TILL}#2`]: [ALL] })
+    expect(await names(inbox)).toEqual([SHOP, TILL])
+  })
+
+  it('in a workspace folder that holds several, only the one that cannot be told now keeps its last answer, the others follow what is there; when the whole folder cannot be told all keep theirs; both also across a restart', async () => {
+    const opened = koloftOnOneDisk()
+    const sidebar: Sidebar = { '/work/all': { shop: SHOP, till: TILL } }
+    const before = opened(sidebar)
+    expect(await ids(before)).toEqual([`${SHOP}#1`, `${TILL}#2`])
+    const hasTheShopAndTheStore = async (inbox: InboxOfGithub): Promise<void> => {
+      expect(await ids(inbox)).toEqual([`${SHOP}#1`, `${STORE}#3`])
+      expect(await names(inbox)).toEqual([SHOP, STORE])
+    }
+
+    sidebar['/work/all'] = { shop: CANNOT_ANSWER_NOW, store: STORE }
+    await hasTheShopAndTheStore(before)
+    await hasTheShopAndTheStore(opened(sidebar))
+
+    sidebar['/work/all'] = CANNOT_ANSWER_NOW
+    await hasTheShopAndTheStore(before)
+    await hasTheShopAndTheStore(opened(sidebar))
+  })
+
+  it('a workspace that cannot answer now, as its machine is not connected or its disk is unplugged, keeps its row and its cards, also across a restart; one that never answered has none until it does; one that answers it holds no repository loses them', async () => {
+    const opened = koloftOnOneDisk()
     const OLD = ON_A_MACHINE.workspace
     const NEVER_ANSWERED = '/Volumes/disk/till'
     const sidebar: Sidebar = { [OLD]: SHOP, [NEVER_ANSWERED]: CANNOT_ANSWER_NOW }
