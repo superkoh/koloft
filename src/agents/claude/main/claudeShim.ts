@@ -54,8 +54,21 @@ const CLAUDE_FLAGS_FOLLOWED_BY_A_VALUE = [
   '--system-prompt-snapshot'
 ].join('|')
 
+// CC§5
+const CLAUDE_SUBCOMMANDS_THAT_NEVER_REACH_THE_MODEL = [
+  'accept-program',
+  'gateway',
+  'kill',
+  'logs',
+  'purge',
+  'rm',
+  'stop',
+  'upgrade'
+].join('|')
+
 export const CLAUDE_UTIL_TERMINAL_REFUSAL = `if [ "$KOLOFT_UTIL" = "1" ]; then
   utilok=0
+  case "$1" in ${CLAUDE_SUBCOMMANDS_THAT_NEVER_REACH_THE_MODEL}|auto-mode|plugins) utilok=1 ;; esac
   valflag=0
   for a in "$@"; do
     if [ "$valflag" = "1" ]; then
@@ -160,7 +173,7 @@ fi
 inj=()
 noinj=0
 hasperm=0
-hasp=0
+nosession=0
 valflag=0
 for a in "$@"; do
   if [ "$valflag" = "1" ]; then
@@ -170,14 +183,17 @@ for a in "$@"; do
   case "$a" in
     --version|-v|-h|--help|--help-all|mcp|config|doctor|update|install|setup-token) noinj=1 ;;
     ${[...agent.flagsThatSkipItsPermissionPrompts, '--permission-mode', '--permission-mode=*'].join('|')}) hasperm=1 ;;
-    -p|--print) hasp=1 ;;
+    -p|--print) nosession=1 ;;
   esac
   case "$a" in
     ${CLAUDE_FLAGS_FOLLOWED_BY_A_VALUE}) valflag=1 ;;
   esac
 done
 # CC§5
-case "$1" in attach|stop) noinj=1 ;; esac
+case "$1" in
+  attach|${CLAUDE_SUBCOMMANDS_THAT_NEVER_REACH_THE_MODEL}) noinj=1 ;;
+  auto-mode|plugin|plugins) case "$2" in critique|details|eval) nosession=1 ;; *) noinj=1 ;; esac ;;
+esac
 ${PICK_ACCOUNT_FNS}
 ${UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN}
 if [ "$noinj" = "0" ] && [ "$KOLOFT_ACCOUNT_PICKED" != "1" ]; then
@@ -229,7 +245,7 @@ if [ "$noinj" = "0" ] && [ "$KOLOFT_ACCOUNT_PICKED" != "1" ]; then
   export ANT_ACCOUNT="$pacct"
   [ -n "$pbanner" ] && printf '%s\\n' "$pbanner" >&2
   [ -n "$pwarn" ] && printf '%s\\n' "$pwarn" >&2
-  if [ "$pflag" = "1" ] && [ "$hasperm" = "0" ] && [ "$hasp" = "0" ]; then
+  if [ "$pflag" = "1" ] && [ "$hasperm" = "0" ] && [ "$nosession" = "0" ]; then
     inj+=(${agent.flagsThatSkipItsPermissionPrompts.join(' ')})
   fi
 fi

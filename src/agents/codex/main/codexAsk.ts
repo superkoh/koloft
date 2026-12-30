@@ -74,7 +74,8 @@ function toolApprovalOf(p: Record<string, unknown>): Question | undefined {
     question: [p.message, ...(params.length ? ['', ...params] : [])].join('\n'),
     options,
     takesOwnWords: false,
-    picksSeveral: false
+    picksSeveral: false,
+    approvesATool: true
   }
 }
 
