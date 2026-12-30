@@ -48,7 +48,7 @@ import { SessionAccounts } from './sessionAccounts'
 import { SessionOwnPicks } from './sessionOwnPicks'
 import { folderOnOneOf, OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
 import { BackgroundFile } from './backgroundFile'
-import { checkedOutBranchOf, repoOfFolder } from './checkedOutBranch'
+import { checkedOutBranchOf, repositoriesInFolder, worktreesOf } from './checkedOutBranch'
 import { carriesTheWorkOn, replacesTheConversation } from './hookRouting'
 import { SessionsHeldByTabs } from './sessionsHeldByTabs'
 import { SavedUsage } from './savedUsage'
@@ -220,7 +220,8 @@ import {
 import { allLimitedNotice } from './accountPicker'
 import { accountModels } from './accountModels'
 import { flushLayout, loadLayout, saveLayout } from './layout'
-import { ensureNotesFile, notesBaseDir } from './notes'
+import { rowsLeftUnderAnOldHome, settingsOfTheMovedRow } from './movedHome'
+import { ensureNotesFile, keepTheOldNoteToo, notesBaseDir } from './notes'
 import { rowsToAdopt } from '@shared/firstRun'
 import {
   isWorkspaceWorkbenchKey,
@@ -1139,6 +1140,29 @@ function markedSessionsOf(wsPath: string): string[] {
 }
 function owedSessionsOf(wsPath: string): string[] {
   return nudge.owedList().filter((id) => workspaceMgr?.workspaceOf(id) === wsPath)
+}
+function bringRowsFromAnOldHome(): void {
+  const pinned = workspaceMgr?.pinnedPathList() ?? []
+  for (const row of rowsLeftUnderAnOldHome(pinned, realpathSafe(os.homedir()))) {
+    try {
+      commitSettings(settingsOfTheMovedRow(loadSettings(), row))
+      flushSettings()
+      gitAccounts?.changed()
+      cronRunner?.moveWorkspace(row)
+      if (connectorInbox) connectorInbox.moveWorkspaceBindings(row)
+      else connectorAccounts?.moveWorkspaceBindings(row)
+      notesFileOfScope(row.to)
+      keepTheOldNoteToo(notesBaseDir(), row)
+    } catch (err) {
+      console.error('[koloft] could not move a workspace from an old home folder:', err)
+      continue
+    }
+    void workspaceMgr?.firstScan.then(() => {
+      for (const id of markedSessionsOf(row.from)) attention.clearSession(id)
+      for (const id of owedSessionsOf(row.from)) nudge.forgetSession(id)
+      workspaceMgr?.moveToItsNewPath(row)
+    })
+  }
 }
 function attentionSubjectOf(tabId: string): AttentionSubject {
   const s = sessionOfTab(tabId)
@@ -2563,9 +2587,10 @@ const githubMain: PluginStartDeps['github']['main'] = {
     ready: loginEnvReady,
     picked: (root) => gitAccounts?.pickedAccount(root),
     of: async (root) => gitAccounts?.accountOf(root),
+    mayBeUsedIn: async (wsPath, foldersInside) => gitAccounts?.mayBeUsedIn(wsPath, foldersInside),
     all: () => gitAccounts?.views() ?? [],
     ghEnvOf: async (id) => gitAccounts?.ghEnvOf(id),
-    machineGh: async (root, args) => (await gitAccounts?.machineGh(root, args)) ?? null
+    machineGh: async (root, args, cwd) => (await gitAccounts?.machineGh(root, args, cwd)) ?? null
   },
   ghOnThisMac: ghRead,
   inbox: {
@@ -2575,7 +2600,7 @@ const githubMain: PluginStartDeps['github']['main'] = {
     whyItCannotUse: async (wsPath, id) =>
       gitAccounts ? gitAccounts.whyItCannotUse(wsPath, id) : 'not-signed-in',
     pick: async (wsPath, id) => gitAccounts?.pick(wsPath, id),
-    repoOf: (wsPath) => askWhereItIs(wsPath, repoOfFolder),
+    repositoriesIn: (wsPath) => askWhereItIs(wsPath, repositoriesInFolder),
     savedRepositories: {
       load: () => readJson(inboxRepositoriesFile()),
       save: (repositories) => inboxRepositoriesOnDisk.write(JSON.stringify(repositories))
@@ -3913,10 +3938,13 @@ app.whenReady().then(() => {
         path: workspace.path,
         name: workspacePlace(workspace)
       })),
-    folderOnBranch: async (workspace, branches) => {
-      const worktrees = await sessionDeps.worktrees(workspace)
-      return folderOnOneOf(branches, workspace, worktrees, (folder) =>
-        askWhereItIs(folder, checkedOutBranchOf)
+    folderOnBranch: async (folder, branches) => {
+      const isAWorkspace = !!workspaceMgr?.pinnedPathList().includes(folder)
+      const worktrees = isAWorkspace
+        ? await sessionDeps.worktrees(folder)
+        : ((await askWhereItIs(folder, worktreesOf)) ?? [])
+      return folderOnOneOf(branches, folder, worktrees, (its) =>
+        askWhereItIs(its, checkedOutBranchOf)
       )
     },
     tickMs: cronTestMs('KOLOFT_INBOX_LINE_TICK_MS', LINE_TICK_MS),
@@ -4394,6 +4422,7 @@ app.whenReady().then(() => {
   screen.on('display-metrics-changed', requestWebglRepair)
 
   markKeyAccountsSavedOnDisk()
+  bringRowsFromAnOldHome()
   createWindow()
   takeErrorsNobodyCaught()
   startUpdateNotifier((offer) => sendToRenderer(CH.update.offer, offer))
@@ -6241,6 +6270,11 @@ function registerIpc(): void {
   })
   const addWorkspacePath = (p: string): WorkspaceAddResult | undefined => {
     const r = workspaceMgr?.add(p)
+    if (r?.code === 'added') {
+      const { [r.path]: _, ...movedWorkspaces } = loadSettings().movedWorkspaces
+      commitSettings({ movedWorkspaces })
+      bringRowsFromAnOldHome()
+    }
     const remote = parseRemoteKey(p)
     if (remote && r?.code === 'added') remoteSync?.pokeNow(remote.host)
     return r

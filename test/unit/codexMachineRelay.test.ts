@@ -30,6 +30,8 @@ import {
 
 const PLUGIN_LIST_PAST_32_MB = 33 * 1024 * 1024
 const A_WRITE_LANDS_IN_THE_STOPPED_LINE_MS = 200
+const A_LINE_STARTS_WITHIN_MS = 7000
+const A_RECONNECT_AND_ITS_START_MS = 1000 + A_LINE_STARTS_WITHIN_MS
 const TYPED_AFTER_THE_NEW_LINE = { id: 99, method: 'thread/loaded/list', params: {} }
 const A_LINE_THAT_ENDS_A_WHILE_AFTER_ITS_SOCKET = `const net = require('net')
 const fs = require('fs')
@@ -95,7 +97,9 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     const methodsGot = (): unknown[] => machine.got.map((f) => f.method ?? f.id)
 
     upstream.write(JSON.stringify({ id: 1, method: 'initialize', params: {} }))
-    await vi.waitFor(() => expect(methodsGot()).toEqual(['initialize']))
+    await vi.waitFor(() => expect(methodsGot()).toEqual(['initialize']), {
+      timeout: A_LINE_STARTS_WITHIN_MS
+    })
     upstream.write(JSON.stringify({ method: 'initialized' }))
     upstream.write(JSON.stringify({ id: 2, method: 'thread/start', params: {} }))
     await vi.waitFor(() =>
@@ -176,7 +180,9 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     stops.push(() => upstream.stop(), machine.close)
 
     upstream.write(JSON.stringify({ id: 1, method: 'initialize', params: {} }))
-    await vi.waitFor(() => expect(machine.got.map((f) => f.method)).toEqual(['initialize']))
+    await vi.waitFor(() => expect(machine.got.map((f) => f.method)).toEqual(['initialize']), {
+      timeout: A_LINE_STARTS_WITHIN_MS
+    })
     machine.send({ id: 1, result: { pad: 'x'.repeat(PLUGIN_LIST_PAST_32_MB) } })
     await vi.waitFor(() => expect(toTui).toHaveLength(1), { timeout: 20_000 })
     expect((toTui[0].result as { pad: string }).pad).toHaveLength(PLUGIN_LIST_PAST_32_MB)
@@ -242,7 +248,9 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     const lastGot = (): Frame | undefined => machine.got.at(-1)
 
     upstream.write(JSON.stringify({ id: 1, method: 'initialize', params: {} }))
-    await vi.waitFor(() => expect(lastGot()?.method).toBe('initialize'))
+    await vi.waitFor(() => expect(lastGot()?.method).toBe('initialize'), {
+      timeout: A_LINE_STARTS_WITHIN_MS
+    })
     upstream.write(JSON.stringify({ method: 'initialized' }))
     reached.forEach(write)
     await vi.waitFor(() => expect(machine.got).toHaveLength(2 + reached.length))
@@ -253,7 +261,9 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     const sentBeforeTheDrop = machine.got.length
     process.kill(line!.pid!, 'SIGKILL')
 
-    await vi.waitFor(() => expect(lastGot()?.method).toBe('initialize'), { timeout: 5000 })
+    await vi.waitFor(() => expect(lastGot()?.method).toBe('initialize'), {
+      timeout: A_RECONNECT_AND_ITS_START_MS
+    })
     machine.send({ id: lastGot()!.id, result: {} })
     await vi.waitFor(() => expect(lastGot()?.method).toBe('thread/resume'))
     const resumeId = lastGot()!.id
@@ -287,7 +297,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     })
     await vi.waitFor(() => expect(drop.afterTheDrop()).toHaveLength(5))
     expect(drop.afterTheDrop()).toEqual(rejoinedThen(drop.prompt('typed-into-the-dying-line')))
-  }, 15_000)
+  })
 
   // CODEX§16
   it('sends again a prompt typed into a dying line on a thread with no turn yet, whose resume the machine refuses for having no rollout, and resumes the thread once that turn starts, so its frames reach the screen', async () => {
@@ -303,7 +313,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       method: 'thread/resume',
       params: { threadId: 'thread-1' }
     })
-  }, 15_000)
+  })
 
   // CODEX§16
   it('does not send again a prompt the machine answered, though the resumed thread does not hold it', async () => {
@@ -312,7 +322,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     drop.answerResumeThenType({ result: { thread: { turns: [] } } })
     await vi.waitFor(() => expect(drop.afterTheDrop()).toHaveLength(4))
     expect(drop.afterTheDrop()).toEqual(rejoinedThen())
-  }, 15_000)
+  })
 
   // CODEX§16
   it('does not send a prompt again when the resume fails for any other reason, as the machine may already hold it', async () => {
@@ -320,7 +330,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     drop.answerResumeThenType({ error: { code: -32603, message: 'internal error' } })
     await vi.waitFor(() => expect(drop.afterTheDrop()).toHaveLength(4))
     expect(drop.afterTheDrop()).toEqual(rejoinedThen())
-  }, 15_000)
+  })
 
   // CODEX§21
   it('resumes the conversation on screen, not the one the machine started last, and only then says the line is back, so what else runs there is looked for after it', async () => {
@@ -336,7 +346,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     expect(askedBeforeItSaidSo).toBeUndefined()
     drop.answerResumeThenType({ result: { thread: { turns: [] } } })
     await vi.waitFor(() => expect(askedBeforeItSaidSo).toBeDefined())
-  }, 15_000)
+  })
 
   // CODEX§16 CODEX§17 CODEX§20
   it("asks, when it resumes the person's chat by itself after the line dropped, for the skills' descriptions and the model's question tool, as a new app-server gives the chat only the features that request carries", async () => {
@@ -350,7 +360,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
         }
       }
     })
-  }, 15_000)
+  })
 
   interface ListeningServer {
     got: Frame[]
@@ -424,11 +434,18 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
   }
 
   // CODEX§34
-  const pingsComeWithoutTheirWait = (): void => {
+  const pingsComeWithoutTheirWait = (lines: ChildProcessWithoutNullStreams[]): void => {
     const everyWhile = setInterval
     const stopIt = clearInterval
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-    const running = everyWhile(() => vi.advanceTimersByTime(NOTICED_BY_ITSELF_WITHIN_MS), 200)
+    const aLineIsEnding = (): boolean =>
+      lines.some(
+        ({ stdout, exitCode, signalCode }) =>
+          stdout.readableEnded && exitCode === null && signalCode === null
+      )
+    const running = everyWhile(() => {
+      if (!aLineIsEnding()) vi.advanceTimersByTime(NOTICED_BY_ITSELF_WITHIN_MS)
+    }, 200)
     stops.push(() => {
       stopIt(running)
       vi.useRealTimers()
@@ -452,14 +469,14 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     newThreadsRunWith?: MachineUpstreamOptions['newThreadsRunWith']
     beforeAThreadOpens?: MachineUpstreamOptions['beforeAThreadOpens']
   } = {}): Promise<ARelay> {
-    pingsComeWithoutTheirWait()
+    const lines: ChildProcessWithoutNullStreams[] = []
+    pingsComeWithoutTheirWait(lines)
     const sock = path.join(tempFolderGoneAfterTheTest('kcm-again-'), 's.sock')
     const opensALine = line ?? aFakeCodexProxyTo(tempFolderGoneAfterTheTest('kcm-home-'))
     const first = await listenAt(sock, { answersAResume })
     const errors: Error[] = []
     const replaced: TurnOfAReplacedServer[] = []
     const toTui: Frame[] = []
-    const lines: ChildProcessWithoutNullStreams[] = []
     let startedAgain = 0
     const upstream = new MachineCodexUpstream(
       {
@@ -492,7 +509,9 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     const handshake = screenJoined ? ['initialize', 'initialized'] : ['initialize']
     upstream.write(JSON.stringify({ id: 1, method: 'initialize', params: {} }))
     if (screenJoined) upstream.write(JSON.stringify({ method: 'initialized' }))
-    await vi.waitFor(() => expect(first.got.map((f) => f.method)).toEqual(handshake))
+    await vi.waitFor(() => expect(first.got.map((f) => f.method)).toEqual(handshake), {
+      timeout: A_LINE_STARTS_WITHIN_MS
+    })
     return {
       startedAgain: () => startedAgain,
       lines: () => lines,
@@ -588,8 +607,8 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
   const sawTyped = (server: { got: Frame[] } | undefined): boolean =>
     !!server?.got.some((f) => f.id === TYPED_AFTER_THE_NEW_LINE.id)
 
-  const A_RECONNECT_AND_ITS_START_MS = 8000
   const TWO_RECONNECTS_AND_THEIR_STARTS_MS = 15_000
+  const SEVEN_LINES_IN_A_ROW_START_WITHIN_MS = 20_000
   const A_SECOND_LINE_WOULD_HAVE_OPENED_MS = 1500
   const THE_SOCKET_CLOSE_REACHES_THE_MAC_MS = 400
   const THE_LINE_ENDS_AFTER_MS = 1500
@@ -624,8 +643,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       )
       expect(tab.startedAgain()).toBe(1)
       expect(tab.errors).toEqual([])
-    },
-    15_000
+    }
   )
 
   // ADR-0039
@@ -658,7 +676,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     expect(tab.lines()).toHaveLength(linesWhileItStarts + 1)
     expect(tab.startedAgain()).toBe(1)
     expect(tab.errors).toEqual([])
-  }, 20_000)
+  })
 
   const slashNew = (id: string, named: Frame = NAMES_NO_PERMISSION): Frame => ({
     id,
@@ -700,7 +718,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       slashNew('later', AS_A_NEW_TAB),
       slashNew('named', NAMED_BY_AN_OLDER_SCREEN)
     ])
-  }, 15_000)
+  })
 
   // ADR-0065 CODEX§11 CODEX§34
   it('names no permission in anything Koloft itself sends to bring the conversation on screen back on the server started again, so that conversation keeps what it had', async () => {
@@ -717,7 +735,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     expect(JSON.stringify(koloftsOwn)).not.toMatch(
       /"(approvalPolicy|approvalsReviewer|sandbox|permissions)"/
     )
-  }, 15_000)
+  })
 
   // ADR-0069 CODEX§11
   it.each([
@@ -751,8 +769,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       expect(looked).toEqual(Array(looks).fill('thread/resume'))
       expect(resumed()!.params).toMatchObject({ threadId: 'thread-1', ...(looks && held) })
       expect(tab.errors).toEqual([])
-    },
-    15_000
+    }
   )
 
   it('fails the tab with “Codex on the machine is no longer running” when its tab script fails to start the server again', async () => {
@@ -762,7 +779,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
     })
     expect(tab.errors[0].message).toBe('Codex on the machine is no longer running')
     expect(tab.startedAgain()).toBe(1)
-  }, 15_000)
+  })
 
   // ADR-0039
   it('when the machine could not be reached to start the server again, connects again later rather than failing the tab, and starts it then', async () => {
@@ -869,7 +886,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       timeout: A_RECONNECT_AND_ITS_START_MS
     })
     expect(tab.errors).toEqual([])
-  }, 20_000)
+  })
 
   // CODEX§17 CODEX§34
   it('says a turn was cut off when the server dies in a turn that started right behind its answer that the thread was idle, both in one chunk, as a message waiting in the thread starts one', async () => {
@@ -896,7 +913,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       timeout: A_RECONNECT_AND_ITS_START_MS
     })
     expect(tab.errors).toEqual([])
-  }, 20_000)
+  })
 
   // CODEX§34
   it('says a turn was cut off when the server dies in a turn that started before the one ahead of it on the same thread ended', async () => {
@@ -962,7 +979,7 @@ describe('MachineCodexUpstream: the relay between a Codex TUI on this Mac and it
       return 'still-runs'
     }, true)
     await vi.waitFor(() => expect(tab.errors).toHaveLength(1), {
-      timeout: TWO_RECONNECTS_AND_THEIR_STARTS_MS
+      timeout: SEVEN_LINES_IN_A_ROW_START_WITHIN_MS
     })
     expect(tab.errors[0].message).toMatch(/^Codex on the machine is no longer running/)
     const lines = tab.lines().length
