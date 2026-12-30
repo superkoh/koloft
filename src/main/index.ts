@@ -615,6 +615,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   },
   didSomething: (tabId) => nudge.didSomething(tabId),
   bound: (tabId, key, idleCompaction, startedOver, branched) => {
+    leftOpenNotBackYet.delete(key)
     const session = sessionOfTab(tabId)
     if (session) {
       sessionAccounts?.note([session])
@@ -653,6 +654,10 @@ backendHooks.endsItsTurnsQuietly = (sessionId) =>
 backendHooks.ownerWantsWhatIsNextAsked = () => loadSettings().sessionsAskWhatIsNext
 backendHooks.turnOver = (tabId) => runtime.turnOver(tabId)
 backendHooks.askingOf = askingOf
+backendHooks.agentLeftRunningUnder = (sessionId) => {
+  const left = leftOpenNotBackYet.has(sessionId) ? savedTabOf(sessionId) : undefined
+  return left?.startedUnder ?? left?.tabIds?.at(-1)
+}
 backendHooks.modelBusy = (tabId) => {
   void secretAskerName(tabId).then((who) =>
     sendToRenderer(CH.toast.show, `${who} — ${MODEL_AT_CAPACITY}.`)
@@ -954,6 +959,7 @@ let sessionOwnPicks: SessionOwnPicks | undefined
 let sessionsOnThings: OpenSessionsOnThings | undefined
 let savedOpenTabs: OpenTabs = { tabs: [] }
 let openTabsRestored = false
+const leftOpenNotBackYet = new Set<string>()
 const RESUMED_TAB_READY_MS = 30_000
 const earlierTabIds = new Map<string, string[]>()
 const carriedAgentStart = new Map<string, string>()
@@ -5479,6 +5485,7 @@ function restoreOpenTabs(): string | undefined {
   const wereAwake = [...plan.awake.map((t) => t.sessionId), ...plan.keepRunningOnly]
   cronRunner?.expectReopened(wereAwake)
   const awake = wereAwake.filter((id) => !ranOnWithoutKoloft(id))
+  for (const id of awake) leftOpenNotBackYet.add(id)
   void resumeAwake(awake, savedOpenTabs.active).finally(() => {
     openTabsRestored = true
     rememberOpenTabs()
@@ -5486,7 +5493,7 @@ function restoreOpenTabs(): string | undefined {
     cronRunner?.sweepLeftFolders()
   })
   tabLifecycle.emit('slept')
-  return activeAsleep ?? liveTabOfSession(savedOpenTabs.active)
+  return activeAsleep ?? (savedOpenTabs.active && tabThatRanOn(savedOpenTabs.active))
 }
 
 const savedTabOf = (sessionId: string): OpenTab | undefined =>
@@ -5497,8 +5504,17 @@ function carrySavedTabIds(sessionId: string, tabId: string): void {
   if (saved?.tabIds) carryTabIds(tabId, saved.tabIds, saved.startedUnder)
 }
 
+function tabThatRanOn(sessionId: string): string | undefined {
+  return (
+    liveTabOfSession(sessionId) ??
+    savedTabOf(sessionId)?.tabIds?.find(
+      (id) => ranOnWhileKoloftWasGone.has(id) && ptyMgr.get(id)?.alive
+    )
+  )
+}
+
 function ranOnWithoutKoloft(sessionId: string): boolean {
-  const tabId = liveTabOfSession(sessionId)
+  const tabId = tabThatRanOn(sessionId)
   if (!tabId) return false
   cronRunner?.reopenedIn(sessionId, tabId)
   carrySavedTabIds(sessionId, tabId)
@@ -5592,7 +5608,7 @@ async function resumeRow(
     kind: row.backendId,
     cwd: res.cwd,
     title: row.title,
-    sessionId: row.id
+    sessionId: sessionOfTab(res.id)?.sessionId || row.id
   }
   sendToRenderer(CH.terminal.spawned, spawned)
   return { ok: true, tabId: res.id }

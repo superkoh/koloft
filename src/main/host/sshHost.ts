@@ -37,6 +37,7 @@ import {
   killSessionCmd,
   LEFT_TO_ANOTHER_TAB,
   renameSessionCmd,
+  sessionStartedUnderCmd,
   resizeStandInCmd,
   launchLine,
   MACHINE_PICTURES_DIR,
@@ -581,7 +582,8 @@ export class SshHost implements Host, Machine {
     open: (named) => this.openTmux(named),
     end: (tmuxName, tabId) => this.endTmux(tmuxName, tabId),
     endedByKoloft: (sessionId) => this.tmuxEndedByKoloft(sessionId),
-    rename: (tabId, from, to) => this.renameTmux(tabId, from, to)
+    rename: (tabId, from, to) => this.renameTmux(tabId, from, to),
+    sessionStartedUnder: (tabId) => this.tmuxSessionStartedUnder(tabId)
   }
   private git: GitOps
   private killedSessions = new Set<string>()
@@ -1002,6 +1004,12 @@ export class SshHost implements Host, Machine {
     } finally {
       if (this.renamesOnTheWire.get(from) === to) this.renamesOnTheWire.delete(from)
     }
+  }
+
+  private async tmuxSessionStartedUnder(tabId: string): Promise<string | undefined> {
+    await this.deps.tabs.firstHeartbeatDone()
+    const r = await this.deps.run(sessionStartedUnderCmd(tabId))
+    return (r.code === 0 && r.stdout.toString('utf8').trim()) || undefined
   }
 
   async answerRequest(requestId: string, reply: string | null): Promise<void> {

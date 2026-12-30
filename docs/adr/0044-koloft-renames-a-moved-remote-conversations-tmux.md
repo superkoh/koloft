@@ -58,6 +58,14 @@ however this tab's agent ended. Only a tab's first attach after a restart knows 
 yet, and it must reach the session the tab before it started. Its kill, last, tries the names in both files in the same order
 and skips only a session tmux says another tab started, so a session whose starter tmux cannot
 tell is still ended.
+A conversation can also move while no Koloft is there (a `/clear` or `/branch` that waited behind
+a turn), so the id saved for an open tab may name a conversation nobody runs, while the tab's
+agent goes on under another `k-` name. Before a saved tab is opened again, Koloft asks tmux which
+session was started by the tab that started this one's agent, and attaches to that one. It asks
+tmux, not the name files, for the reason above. The tab is first bound to the conversation it
+held, then makes the moves the hook lines tell, as a tab on this Mac does: what is kept under the
+old id (work at rest, account, picks, the "Keep running" mark) goes along, and each conversation
+left on the way gets a row, also one left by `/clear`, since nobody was there to see it go.
 When the rename fails (another session has that name, PLATFORM§35), the file goes back to
 the name the tab's session still has, so a reconnect still attaches to it and a close does
 not end the other session. Claude Code's hook puts back what the file held, as Koloft

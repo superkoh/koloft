@@ -133,7 +133,8 @@ import {
   launchClaudeOnMachine,
   type ClaudeHereDeps,
   type ClaudeLaunch,
-  type ClaudeOnMachineDeps
+  type ClaudeOnMachineDeps,
+  type MachineTab
 } from './claudeLaunch'
 import { publicClaudeSession } from './publicClaudeSession'
 import type { ClaudeSessionInfo } from './claudeSessionInfo'
@@ -216,7 +217,17 @@ import {
   type WorktreesBeingPrepared
 } from '../../../main/worktreesBeingPrepared'
 
-type ClaudeTabSpec = ClaudeLaunch & { tabId?: string; cols?: number; rows?: number }
+interface LeftWithoutKoloft {
+  sessionId: string
+  agentStartedUnder: string
+}
+
+type ClaudeTabSpec = ClaudeLaunch & {
+  tabId?: string
+  cols?: number
+  rows?: number
+  movedFrom?: LeftWithoutKoloft
+}
 
 export interface ClaudeBackendDeps {
   pty: PtyManager
@@ -329,6 +340,22 @@ function whereItsTurnsStand(linesOfItsSession: StatusLine[]): {
     else if (endsATurn(line)) openTurnFrom = -1
   })
   return { openTurnFrom, stoppedSince }
+}
+
+// CC§5
+function movesItsTabHasNotMade(
+  lines: StatusLine[],
+  held: string | undefined,
+  fromBeforeThisRun: ReadonlySet<StatusLine>
+): ReadonlySet<StatusLine> {
+  const starts = lines.filter(startsAConversation)
+  const heldSince = starts.findLastIndex(
+    (start) => start.sessionId === held && fromBeforeThisRun.has(start)
+  )
+  if (heldSince >= 0) return new Set(starts.slice(heldSince + 1))
+  if (held && lines.at(-1)?.sessionId === held) return new Set()
+  const last = starts.at(-1)
+  return new Set(starts.filter((start) => start === last || !fromBeforeThisRun.has(start)))
 }
 
 // CC§8
@@ -465,6 +492,7 @@ export class ClaudeBackend implements SessionBackend {
   readonly worktreeRecords = KEEPS_NO_WORKTREE_RECORDS
   private hookRegDir = ''
   private readsAgainWhatAskedBefore = false
+  private makesMovesNobodySaw = false
   private statusLogCursors = new Map<string, AppendCursor>()
   private statusLogDraining = new Map<string, Promise<void>>()
   private statusLogsHeld = new Map<
@@ -1621,13 +1649,19 @@ export class ClaudeBackend implements SessionBackend {
     const held = this.sessionIdOf(tabId)
     // CC§5
     const isWhereTheLogEnds = !!held && lines.at(-1)?.sessionId === held
+    const moves = movesItsTabHasNotMade(lines, held, fromBeforeThisRun)
+    this.makesMovesNobodySaw = true
     for (const [i, line] of lines.entries()) {
+      if (moves.has(line)) {
+        this.handleStatusLine(line)
+        continue
+      }
       const ofAConversationItLeft = isWhereTheLogEnds
         ? !!line.sessionId && line.sessionId !== held
         : i < lastStartAt && !ownsHookReport(line, this.sessionIdOf(tabId))
-      if (!ofAConversationItLeft)
-        this.handleStatusLine(line, line === lastStart ? 'all' : 'itsState')
+      if (!ofAConversationItLeft) this.handleStatusLine(line, 'itsState')
     }
+    this.makesMovesNobodySaw = false
     if (lastStart) this.d.tracker.itsStartIsFromBeforeThisRun(tabId)
     const sessionId = this.sessionIdOf(tabId)
     if (sessionId) void this.neverRead.tell(sessionId)
@@ -2011,7 +2045,8 @@ export class ClaudeBackend implements SessionBackend {
         tracker.setRemoteTmuxName(obj.tabId, tmuxSessionName(nextId))
       this.d.sessionRebound(prevId, nextId, obj.source || '')
       if (replacesTheConversation(obj.source || '')) {
-        store?.dropOwnership(prevId, `replaced by ${nextId} (${obj.source})`)
+        if (!this.makesMovesNobodySaw)
+          store?.dropOwnership(prevId, `replaced by ${nextId} (${obj.source})`)
         this.copies.carriedOn(prevId, nextId)
       }
     }
@@ -2156,10 +2191,12 @@ export class ClaudeBackend implements SessionBackend {
       }
       if (!dirExistsSync(cwd)) return { ok: false, code: 'cwd-missing' }
     }
+    const holdsNow = machine && (await this.whatItsClaudeHoldsNow(machine, req))
     const r = await this.createTab({
       root: home ?? cwd,
       cwd,
-      resumeSessionId: sid,
+      resumeSessionId: holdsNow?.sessionId ?? sid,
+      movedFrom: holdsNow?.movedFrom,
       worktree,
       cols: req.cols,
       rows: req.rows,
@@ -2172,6 +2209,20 @@ export class ClaudeBackend implements SessionBackend {
       effort: req.effort
     })
     return r.ok ? { ok: true, id: r.id, cwd: r.cwd } : { ok: false, code: r.code }
+  }
+
+  // ADR-0044
+  private async whatItsClaudeHoldsNow(
+    machine: Machine,
+    { sessionId: held, agentStartedUnder }: SessionResumeRequest
+  ): Promise<{ sessionId: string; movedFrom: LeftWithoutKoloft } | undefined> {
+    if (!agentStartedUnder) return undefined
+    const sessionId = await machine.tmux.sessionStartedUnder(agentStartedUnder)
+    if (!sessionId || sessionId === held || this.aliveTabFor(sessionId)) return undefined
+    if (this.goneFromTheMachine(machine.name, sessionId))
+      await this.d.machines.hooksPulledFromNowOn(machine.name)
+    if (this.goneFromTheMachine(machine.name, sessionId)) return undefined
+    return { sessionId, movedFrom: { sessionId: held, agentStartedUnder } }
   }
 
   private async refuseANameAnotherAgentHolds(where: string, name: string): Promise<void> {
@@ -2319,7 +2370,8 @@ export class ClaudeBackend implements SessionBackend {
     const store = this.d.store()
     const onMachine = this.d.hosts.machineOf(spec.root)
     const ws = spec.resumeSessionId ? store?.workspaceOf(spec.resumeSessionId) : undefined
-    const keptPick = this.d.keptPickOf(spec.resumeSessionId)
+    const { movedFrom } = spec
+    const keptPick = this.d.keptPickOf(movedFrom?.sessionId ?? spec.resumeSessionId)
     const effort = spec.effort ?? keptPick?.effort
     const resumes = spec.resumeSessionId
     const joinsItsTmux =
@@ -2397,9 +2449,12 @@ export class ClaudeBackend implements SessionBackend {
         if (this.d.machines.mirrorPulledThisRun(machine.tracking.host))
           this.noteWhereTheStatusLogsStandAsATabAttaches(machine.hookMirror)
         else this.mirrorsAwaitingTheirFirstPull.add(machine.hookMirror)
-        const ranOn = tracker.ranOnOf(machine.attachTo)
+        const held = movedFrom?.sessionId ?? machine.attachTo
+        const ranOn = tracker.ranOnOf(held)
         if (ranOn?.kind) tracker.setPickedAccount(handle.id, ranOn.name, ranOn.kind)
-        this.bindAtOnce(handle.id, machine.attachTo, machine.cwd)
+        this.bindAtOnce(handle.id, held, machine.cwd)
+        if (movedFrom)
+          await this.followWhereItsClaudeWent(handle.id, machine, movedFrom.agentStartedUnder)
       } else if (!spec.resumeSessionId) {
         store?.launchStarted(
           handle.id,
@@ -2428,6 +2483,24 @@ export class ClaudeBackend implements SessionBackend {
     if (workspace) this.launchedInWorkspace.set(handle.id, workspace)
     else this.launchedInWorkspace.delete(handle.id)
     return { ok: true, id: handle.id, cwd: plan.cwd }
+  }
+
+  private async followWhereItsClaudeWent(
+    tabId: string,
+    { hookMirror, attachTo, cwd }: MachineTab,
+    agentStartedUnder: string
+  ): Promise<void> {
+    await this.drainStatusLog(statusLogOf(hookMirror, agentStartedUnder))
+    if (this.sessionIdOf(tabId) === attachTo) return
+    this.makesMovesNobodySaw = true
+    this.handleHookRegistration({
+      tabId,
+      event: 'start',
+      source: MOVED_CONVERSATION_SOURCE,
+      sessionId: attachTo,
+      cwd
+    })
+    this.makesMovesNobodySaw = false
   }
 
   private bindAtOnce(tabId: string, sessionId: string, cwd: string, transcript = ''): void {

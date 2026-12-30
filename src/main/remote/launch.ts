@@ -151,6 +151,14 @@ const EXIT_OF_A_SHELL_HUNG_UP_ON = 129
 const tabThatStartedTheSession = (name: string): string =>
   `tmux -L koloft list-panes -s -t "=${name}:" -F '#{pane_start_command}' 2>/dev/null | sed -n 's|.*${TAB_SCRIPT_DIR_RE}/\\(${A_CHARACTER_NEEDING_NO_QUOTING}*\\)\\.sh[\\\\"]* run.*|\\1|p' | head -n 1`
 
+// ADR-0044
+export function sessionStartedUnderCmd(tabId: string): string {
+  assertSafeNames(tabId)
+  return remoteAnswerCommand(
+    `tmux -L koloft list-panes -a -F '#{session_name} #{pane_start_command}' 2>/dev/null | sed -n 's|^${tmuxSessionName('')}\\([^ ]*\\) .*${TAB_SCRIPT_DIR_RE}/${tabId}\\.sh[\\\\"]* run.*|\\1|p' | head -n 1`
+  )
+}
+
 const anotherTabsSession = (name: string, tab: string): string =>
   `{ s=$(${tabThatStartedTheSession(name)}); [ -n "$s" ] && [ "$s" != ${tab} ] && [ "$s" != "$b" ]; }`
 

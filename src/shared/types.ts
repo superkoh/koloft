@@ -1843,6 +1843,7 @@ export interface SessionResumeRequest {
   effort?: CronEffort
   firstPrompt?: string
   byHand?: boolean
+  agentStartedUnder?: string
 }
 
 export const UNREACHABLE_NOTICE =
