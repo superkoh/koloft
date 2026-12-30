@@ -83,7 +83,8 @@ function koloft() {
     killTab: () => {},
     pushRows: (rows) => (shown = rows),
     hiddenRow: (id) => id === BUTLER,
-    parentOf: (id) => started.aboveInTheList(id)
+    parentOf: (id) => started.aboveInTheList(id),
+    aboveWhenRemoved: (id) => started.aboveWhenRemoved(id)
   })
   const look = (): void =>
     copies.heardFromMachine(
@@ -129,13 +130,17 @@ function koloft() {
       started.bound(tabOf(id), id)
       listed.delete(id)
       copies.carriedOn(id, next)
+      started.carriedOn(id, next)
       listed.add(next)
       started.bound(tabOf(id), next)
     },
-    comesBack(id: string): void {
-      listed.add(id)
+    tabGoesOnIn(id: string, next: string, branched = false): void {
       started.bound(tabOf(id), id)
+      listed.add(next)
+      started.bound(tabOf(id), next, branched)
     },
+    isListedAgain: (id: string): void => void listed.add(id),
+    itsTabBinds: (id: string): void => started.bound(tabOf(id), id),
     shownNow: (): SessionRow[] => shown[0].rows,
     removes: archive,
     closesForGood(id: string, whileClosing: () => void): void {
@@ -275,11 +280,36 @@ it.each<Link>(['typed', 'forked'])(
   }
 )
 
-it('a session removed from the list and brought back with Restore session stands at the top level with the task typed in it, also after its /clear and once Koloft was started again', async () => {
+it.each(['/resume', '/branch'])(
+  'what moved up under a session stays under it when %s takes its tab to another conversation, like a task typed in that session itself; and a session that moved up keeps its place when /resume in its own tab opens another one, which stands at the top level; also once Koloft was started again',
+  async (typed) => {
+    listed.add('A')
+    sidebar.links('typed', 'A', 'typed in A')
+    sidebar.links('started', 'A', 'S')
+    sidebar.links('typed', 'S', 'T')
+    sidebar.links('forked', 'A', 'C')
+    sidebar.links('started', 'C', 'K')
+    sidebar.removes('S')
+    sidebar.removes('C')
+    const A = { 'typed in A': {}, T: {}, K: {} }
+    expect(await tree()).toEqual({ A })
+
+    sidebar.tabGoesOnIn('A', 'opened in the tab of A', typed === '/branch')
+    expect(await tree()).toEqual({ A, 'opened in the tab of A': {} })
+    sidebar.tabGoesOnIn('K', 'opened in the tab of K')
+    const after = { A, 'opened in the tab of A': {}, 'opened in the tab of K': {} }
+    expect(await tree()).toEqual(after)
+    expect(await treeAfterARestart()).toEqual(after)
+  }
+)
+
+it('a session removed from the list and brought back with Restore session stands at the top level with the task typed in it, before its tab has started too, and after its /clear and once Koloft was started again', async () => {
   await build(['A', ['started', 'S'], ['typed', 'T']])
   sidebar.removes('S')
   expect(await treeAfterARestart()).toEqual(nested(['A', 'T']))
-  sidebar.comesBack('S')
+  sidebar.isListedAgain('S')
+  expect(await tree()).toEqual({ A: {}, S: { T: {} } })
+  sidebar.itsTabBinds('S')
   expect(await tree()).toEqual({ A: {}, S: { T: {} } })
   sidebar.clears('S', 'S-after-clear')
   const afterItsClear = { A: {}, 'S-after-clear': { T: {} } }

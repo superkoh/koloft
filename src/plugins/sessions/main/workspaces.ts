@@ -105,6 +105,7 @@ export interface WorkspaceManagerDeps {
   hiddenRow?(id: string): boolean
   answeredAboutItsSettings?(wsPath: string): boolean
   parentOf?(rowId: string): string | undefined
+  aboveWhenRemoved?(sessionId: string): string | undefined
   conductorsRoot?: string
   scratchRoots?: readonly string[]
   claimedFolder?: FolderClaim
@@ -224,7 +225,7 @@ export class WorkspaceManager {
       let above = itsOwn
       while (above !== undefined && !shown.has(above) && !seen.has(above)) {
         seen.add(above)
-        above = this.linkedTo(above, whereNow)
+        above = this.linkedTo(above, whereNow) ?? this.deps.aboveWhenRemoved?.(above)
       }
       return above ?? itsOwn
     }

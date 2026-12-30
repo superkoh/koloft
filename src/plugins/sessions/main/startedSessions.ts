@@ -33,14 +33,13 @@ export class StartedSessions {
     this.sessionOfTab.set(tabId, sessionId)
     if (previous && previous !== sessionId) {
       for (const [child, parent] of Object.entries(parents)) {
-        if (parent !== previous) continue
+        if (parent !== previous || isRowPlace(child)) continue
         parents[child] = sessionId
         changed = true
       }
-      for (const link of ['', ROW_MOVED_UP]) {
-        if (!parents[link + previous]) continue
-        parents[link + sessionId] = parents[link + previous]
-        if (!branched) delete parents[link + previous]
+      if (parents[previous]) {
+        parents[sessionId] = parents[previous]
+        if (!branched) delete parents[previous]
         changed = true
       }
     }
@@ -85,8 +84,27 @@ export class StartedSessions {
   }
 
   aboveInTheList(rowId: string): string | undefined {
+    return this.parentOfRow(rowId) ?? this.parents()[ROW_MOVED_UP + rowId]
+  }
+
+  aboveWhenRemoved(sessionId: string): string | undefined {
+    return this.parents()[REMOVED + sessionId]
+  }
+
+  carriedOn(from: string, to: string): void {
     const parents = this.parents()
-    return this.parentOfRow(rowId) ?? parents[ROW_MOVED_UP + rowId] ?? parents[REMOVED + rowId]
+    let changed = false
+    for (const [key, above] of Object.entries(parents)) {
+      if (above !== from || !isRowPlace(key)) continue
+      parents[key] = to
+      changed = true
+    }
+    if (parents[ROW_MOVED_UP + from]) {
+      parents[ROW_MOVED_UP + to] = parents[ROW_MOVED_UP + from]
+      delete parents[ROW_MOVED_UP + from]
+      changed = true
+    }
+    if (changed) this.save()
   }
 
   forget(sessionId: string, rowAbove?: string): void {

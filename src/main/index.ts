@@ -3596,6 +3596,7 @@ app.whenReady().then(() => {
     replaced: (oldKey: string, newKey: string) => {
       workspaceMgr?.moveResident(oldKey, newKey)
       sessionsOnThings?.carriedOn(oldKey, newKey)
+      startedSessions.carriedOn(oldKey, newKey)
     },
     forked: (fromKey: string, newKey: string) => sessionsOnThings?.carriedOn(fromKey, newKey),
     events: (tabId: string, event: SessionEvent) => sessionBackends.observe(tabId, event),
@@ -3666,7 +3667,10 @@ app.whenReady().then(() => {
     sessionRebound: (prevId, nextId, source) => {
       workspaceMgr?.onSessionRebind(prevId, nextId, source)
       if (carriesTheWorkOn(source)) sessionsOnThings?.carriedOn(prevId, nextId)
-      if (replacesTheConversation(source)) sessionsHeldByTabs.carriedOn(prevId, nextId)
+      if (replacesTheConversation(source)) {
+        sessionsHeldByTabs.carriedOn(prevId, nextId)
+        startedSessions.carriedOn(prevId, nextId)
+      }
     },
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     projectSettings: projectSettingsAsks,
@@ -3746,6 +3750,7 @@ app.whenReady().then(() => {
     },
     hiddenRow: (id) => sessionBackends.isKoloftsOwnSession(id),
     parentOf: (rowId) => startedSessions.aboveInTheList(rowId),
+    aboveWhenRemoved: (sessionId) => startedSessions.aboveWhenRemoved(sessionId),
     conductorsRoot: path.join(userData, 'conductors'),
     scratchRoots: scratchRootsAround(os.homedir(), os.tmpdir()),
     claimedFolder: butlersFolderClaim(userData)
