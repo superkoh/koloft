@@ -223,12 +223,13 @@ export class WorkspaceManager {
       this.deps.parentOf?.(id) ?? whereNow({ id, cwd: '' }).parentId
     return (id) => {
       const seen = new Set([id])
-      let above = linkOf(id)
+      const itsOwn = linkOf(id)
+      let above = itsOwn
       while (above !== undefined && !shown.has(above) && !seen.has(above)) {
         seen.add(above)
-        above = linkOf(above) ?? above
+        above = linkOf(above)
       }
-      return above
+      return above ?? itsOwn
     }
   }
 
