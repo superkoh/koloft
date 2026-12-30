@@ -1540,10 +1540,12 @@ export class CodexObservation {
         })
         changed = true
       } else if (item.kind === 'completed' || item.kind === 'interrupted') {
-        if (item.kind === 'completed') this.markBackgroundCommands(id)
-        else this.stoppedOnPurpose.add(id)
-        this.helperOver(id, root)
-        changed = this.activities.delete(key)
+        if (item.kind === 'interrupted') this.stoppedOnPurpose.add(id)
+        this.childTurnOver(id)
+        this.unseen.helperOver(root, id)
+        const child = this.activities.get(key)
+        if (child) Object.assign(child, { state: 'waiting', visible: false })
+        changed = child !== undefined
       }
     } else if (
       (method === 'item/started' || method === 'item/completed') &&
