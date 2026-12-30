@@ -1,5 +1,11 @@
 import type { TextBlock } from '@core/plugin'
-import { SESSION_BACKENDS } from '@shared/sessionBackend'
+import { agentsThatSay } from '@core/agent/registry'
+import { kindsOf, SESSION_BACKENDS, whenAny } from '@shared/sessionBackend'
+
+const KINDS_THAT_STILL_ASK_BEFORE_COMMANDS = kindsOf(
+  agentsThatSay('asksBeforeEvenAPlainCommandWhenItMayEditFiles'),
+  'and'
+)
 
 export const TEXT: readonly TextBlock[] = [
   { slot: 'koloft-skill-cron', text: 'list, add, change or run scheduled tasks, ' },
@@ -28,7 +34,7 @@ When it runs: --every 30m, --every 2h, --daily 09:00, --weekly mon,wed,fri@09:00
     In a workspace on another machine, a run waits up to 3 minutes for that machine to answer, then says it cannot be reached.
 Options: --backend ${SESSION_BACKENDS.join('|')}, --model <model>, --effort low|medium|high|xhigh|max, --permission same|acceptEdits|skipAll, --when-done open|close
     same (the default): the same permission as a session started from the sidebar's + button. With Skip permission prompts off in Settings ▸ Accounts, a run then waits on each ask until someone answers.
-    acceptEdits: may change files without asking.
+    acceptEdits: may change files without asking.${whenAny(KINDS_THAT_STILL_ASK_BEFORE_COMMANDS, (kinds) => ` In ${kinds}, a run still asks before each command and waits until someone answers: for a task that runs commands on its own, use skipAll, or same with Skip permission prompts on.`)}
     skipAll: never asks for permission.
     --when-done close: once the run has finished all its work, its tab, its sidebar row and its worktree go, so the next run is not skipped. A run that asks something, still has work running, or would lose a change or a commit stays open. The default, open, leaves it open for you.
 
