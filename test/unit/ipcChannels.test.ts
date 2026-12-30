@@ -6,7 +6,12 @@ import { PLUGINS } from '@plugins/list'
 
 const SRC = path.join(__dirname, '..', '..', 'src')
 const read = (...p: string[]): string => fs.readFileSync(path.join(SRC, ...p), 'utf8')
-const MAIN = read('main', 'index.ts')
+const INDEX = read('main', 'index.ts')
+const CHANNEL_FILES = fs
+  .readdirSync(path.join(SRC, 'main'))
+  .filter((name) => name.endsWith('Channels.ts'))
+  .map((name) => ({ name, text: read('main', name) }))
+const MAIN = [INDEX, ...CHANNEL_FILES.map((f) => f.text)].join('\n')
 const PRELOAD = read('preload', 'index.ts')
 const SANDBOXED = [read('preload', 'guest.ts'), read('preload', 'extAlias.ts')]
 const RENDERER_SIDE = [PRELOAD, ...SANDBOXED].join('\n')
@@ -88,10 +93,13 @@ const rendererListens = new Set([
   ...fromPlugins('listen')
 ])
 const mainHandles = new Set([
-  ...channels(MAIN, String.raw`ipcMain\.handle`),
+  ...channels(MAIN, String.raw`\bipc(?:Main)?\.handle`),
   ...fromPlugins('handle')
 ])
-const mainOns = new Set([...channels(MAIN, String.raw`ipcMain\.on`), ...fromPlugins('on')])
+const mainOns = new Set([
+  ...channels(MAIN, String.raw`\bipc(?:Main)?\.on(?:Event)?`),
+  ...fromPlugins('on')
+])
 const menuMapStart = MAIN.indexOf('const MENU_SHORTCUT_CHANNEL')
 const menuMap = MAIN.slice(menuMapStart, MAIN.indexOf('\n}\n', menuMapStart))
 const PLUGIN_MAINS = PLUGIN_PARTS.map((p) => p.main).join('\n')
@@ -156,6 +164,17 @@ describe('IPC channels', () => {
       for (const name of registers)
         expect({ [name]: start.includes(`${name}(ipc`) }).toEqual({ [name]: true })
       if (p.preload) expect(BRIDGES).toContain(`from './${p.id}/preload/bridge'`)
+    }
+  })
+
+  it('main registers the channels of every file that holds some of its own', () => {
+    for (const { name, text } of CHANNEL_FILES) {
+      const registers = [...text.matchAll(/export function (register\w*)\(ipc: MainIpc/g)]
+      expect({ [name]: registers.length > 0 }).toEqual({ [name]: true })
+      for (const [, register] of registers)
+        expect({ [register]: INDEX.includes(`${register}(pluginIpc,`) }).toEqual({
+          [register]: true
+        })
     }
   })
 
