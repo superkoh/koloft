@@ -799,8 +799,10 @@ describe('PtyManager on a remote tab whose line reconnects by itself, while that
     last.ended({ exitCode: 0 })
   })
 
-  it('a tab that ends while the list is on screen says so to whoever keeps its last screen, after showing at once what the machine said last; one that ends with its session back does not', async () => {
-    const endsAfter = async (lastOutput: string): Promise<{ shown: string; listed: boolean }> => {
+  it('a tab that ends while the list is on screen says so to whoever keeps its last screen and gives that screen to nobody who asks what it said, after showing at once what the machine said last; one that ends with its session back does not', async () => {
+    const endsAfter = async (
+      lastOutput: string
+    ): Promise<{ shown: string; listed: boolean; said?: string[] }> => {
       const { mgr, id, last, shown } = agentReads(RECONNECTING_LINE)
       mgr.write(id, 'words')
       await vi.advanceTimersByTimeAsync(SSH_GIVES_UP_AFTER_MS)
@@ -811,14 +813,57 @@ describe('PtyManager on a remote tab whose line reconnects by itself, while that
       })
       last.said(lastOutput)
       last.ended({ exitCode: 1 })
-      return atItsEnd
+      return { ...atItsEnd, said: await mgr.screenSinceItsLaunch(id) }
     }
     const listOnScreen = await endsAfter('no such session')
     expect(listOnScreen.shown).toContain('no such session')
     expect(listOnScreen.listed).toBe(true)
+    expect(listOnScreen.said).toBeUndefined()
     const sessionBack = await endsAfter(TMUX_ATTACHES + 'agent is back')
     expect(sessionBack.shown).toContain('agent is back')
     expect(sessionBack.listed).toBe(false)
+    expect(sessionBack.said).toEqual(['> '])
+  })
+})
+
+describe('PtyManager.screenSinceItsLaunch: what a tab said since Koloft typed the line that starts its agent', () => {
+  const COLS = 80
+  const LAUNCH = `exec claude --settings ${'/koloft/hooks/pty-1.json'.repeat(4)}`
+  const wrapped = (line: string): string[] => line.match(new RegExp(`.{1,${COLS}}`, 'g')) ?? ['']
+  const launchedTab = (
+    screen?: string[]
+  ): { terminal: FakeTerminal; since: () => Promise<string[] | undefined> } => {
+    const mgr = new PtyManager(terminals)
+    mgr.screenOf = async () => screen
+    const { id } = mgr.create({
+      kind: 'claude',
+      koloftShim: SHIM,
+      cwd: os.tmpdir(),
+      setupCommand: 'clear',
+      launchCommand: LAUNCH
+    })
+    return { terminal: terminals.last, since: () => mgr.screenSinceItsLaunch(id) }
+  }
+
+  it('gives the lines below the typed line, however that line wraps, with each line the screen broke whole again', async () => {
+    const error = `Error: refused ${'0a1b2c3d'.repeat(8)} today`.padEnd(100, '!')
+    expect(wrapped(`me@mac ~ % ${LAUNCH}`).length).toBeGreaterThan(1)
+    const tab = launchedTab([
+      'Last login: Fri Oct  9 on ttys004',
+      ...wrapped(`me@mac ~ % ${LAUNCH}`),
+      ...wrapped(error),
+      'Bye'
+    ])
+    expect(await tab.since()).toEqual([error, 'Bye'])
+  })
+
+  it('gives the first output of a tab that ended before the window drew it, without the colours, and nothing for one still open that the window cannot read', async () => {
+    const tab = launchedTab()
+    tab.terminal.said(`\x1b[?2004hme@mac ~ % ${LAUNCH}\x1b[?2004l\r\r\n`)
+    tab.terminal.said('\x1b[31mError: \x1b[1mno such file\x1b[0m\r\n')
+    expect(await tab.since()).toBeUndefined()
+    tab.terminal.ended({ exitCode: 1 })
+    expect((await tab.since())?.filter(Boolean)).toEqual(['Error: no such file'])
   })
 })
 
