@@ -48,7 +48,7 @@ import { SessionAccounts } from './sessionAccounts'
 import { SessionOwnPicks } from './sessionOwnPicks'
 import { folderOnOneOf, OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
 import { BackgroundFile } from './backgroundFile'
-import { checkedOutBranchOf, repoOfFolder } from './checkedOutBranch'
+import { checkedOutBranchOf, repositoriesInFolder, worktreesOf } from './checkedOutBranch'
 import { carriesTheWorkOn, replacesTheConversation } from './hookRouting'
 import { SessionsHeldByTabs } from './sessionsHeldByTabs'
 import { SavedUsage } from './savedUsage'
@@ -2563,9 +2563,10 @@ const githubMain: PluginStartDeps['github']['main'] = {
     ready: loginEnvReady,
     picked: (root) => gitAccounts?.pickedAccount(root),
     of: async (root) => gitAccounts?.accountOf(root),
+    mayBeUsedIn: async (wsPath, foldersInside) => gitAccounts?.mayBeUsedIn(wsPath, foldersInside),
     all: () => gitAccounts?.views() ?? [],
     ghEnvOf: async (id) => gitAccounts?.ghEnvOf(id),
-    machineGh: async (root, args) => (await gitAccounts?.machineGh(root, args)) ?? null
+    machineGh: async (root, args, cwd) => (await gitAccounts?.machineGh(root, args, cwd)) ?? null
   },
   ghOnThisMac: ghRead,
   inbox: {
@@ -2575,7 +2576,7 @@ const githubMain: PluginStartDeps['github']['main'] = {
     whyItCannotUse: async (wsPath, id) =>
       gitAccounts ? gitAccounts.whyItCannotUse(wsPath, id) : 'not-signed-in',
     pick: async (wsPath, id) => gitAccounts?.pick(wsPath, id),
-    repoOf: (wsPath) => askWhereItIs(wsPath, repoOfFolder),
+    repositoriesIn: (wsPath) => askWhereItIs(wsPath, repositoriesInFolder),
     savedRepositories: {
       load: () => readJson(inboxRepositoriesFile()),
       save: (repositories) => inboxRepositoriesOnDisk.write(JSON.stringify(repositories))
@@ -3913,10 +3914,13 @@ app.whenReady().then(() => {
         path: workspace.path,
         name: workspacePlace(workspace)
       })),
-    folderOnBranch: async (workspace, branches) => {
-      const worktrees = await sessionDeps.worktrees(workspace)
-      return folderOnOneOf(branches, workspace, worktrees, (folder) =>
-        askWhereItIs(folder, checkedOutBranchOf)
+    folderOnBranch: async (folder, branches) => {
+      const isAWorkspace = !!workspaceMgr?.pinnedPathList().includes(folder)
+      const worktrees = isAWorkspace
+        ? await sessionDeps.worktrees(folder)
+        : ((await askWhereItIs(folder, worktreesOf)) ?? [])
+      return folderOnOneOf(branches, folder, worktrees, (its) =>
+        askWhereItIs(its, checkedOutBranchOf)
       )
     },
     tickMs: cronTestMs('KOLOFT_INBOX_LINE_TICK_MS', LINE_TICK_MS),

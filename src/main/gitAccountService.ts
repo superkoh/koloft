@@ -545,11 +545,18 @@ export class GitAccountService {
     this.accountsChanged()
   }
 
+  async mayBeUsedIn(wsPath: string, foldersInside: string[]): Promise<void> {
+    if (await this.keys.holds(wsPath, foldersInside)) this.accountsChanged()
+  }
+
   views(): GitAccountView[] {
-    const usedBy = (a: GitAccount, machine?: string): string[] =>
-      this.picksIn(machine)
-        .filter((p) => p.account === a.id)
-        .flatMap((p) => this.keys.workspacesOf(p.repo))
+    const usedBy = (a: GitAccount, machine?: string): string[] => [
+      ...new Set(
+        this.picksIn(machine)
+          .filter((p) => p.account === a.id)
+          .flatMap((p) => this.keys.workspacesOf(p.repo))
+      )
+    ]
     return [...this.scopes].flatMap(([machine, s]) =>
       s.accounts.map((a) => ({
         ...a,
@@ -642,11 +649,11 @@ export class GitAccountService {
   }
 
   // ADR-0036
-  async machineGh(root: string, args: string[]): Promise<GhResult | null> {
+  async machineGh(root: string, args: string[], cwd = barePath(root)): Promise<GhResult | null> {
     const at = parseRemoteKey(root)
     const a = at && (await this.accountOf(root))
     if (!at || !a || !isGhPlatform(a.platform)) return null
-    return this.onMachine.gh(at.host, at.path, args)
+    return this.onMachine.gh(at.host, at.path, args, cwd)
   }
 
   // PLATFORM§33
