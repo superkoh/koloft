@@ -105,6 +105,7 @@ export interface WorkspaceManagerDeps {
   hiddenRow?(id: string): boolean
   answeredAboutItsSettings?(wsPath: string): boolean
   parentOf?(rowId: string): string | undefined
+  aboveWhenRemoved?(sessionId: string): string | undefined
   conductorsRoot?: string
   scratchRoots?: readonly string[]
   claimedFolder?: FolderClaim
@@ -211,13 +212,23 @@ export class WorkspaceManager {
     this.scheduleRescan()
   }
 
-  private withParents(rows: SessionRow[]): SessionRow[] {
-    const parentOf = this.deps.parentOf
-    if (!parentOf) return rows
-    return rows.map((r) => {
-      const parentId = parentOf(r.id)
-      return parentId ? { ...r, parentId } : r
-    })
+  linkedTo(id: string, whereNow = this.deps.agents.whereNow()): string | undefined {
+    return this.deps.parentOf?.(id) ?? whereNow({ id, cwd: '' }).parentId
+  }
+
+  private parentsAmong(rows: WorkspaceRows[]): (id: string) => string | undefined {
+    const whereNow = this.deps.agents.whereNow()
+    const shown = new Set(rows.flatMap((w) => w.rows.map((r) => r.id)))
+    return (id) => {
+      const seen = new Set([id])
+      const itsOwn = this.linkedTo(id, whereNow)
+      let above = itsOwn
+      while (above !== undefined && !shown.has(above) && !seen.has(above)) {
+        seen.add(above)
+        above = this.linkedTo(above, whereNow) ?? this.deps.aboveWhenRemoved?.(above)
+      }
+      return above ?? itsOwn
+    }
   }
 
   remoteTargets(): { host: string; paths: string[] }[] {
@@ -411,7 +422,7 @@ export class WorkspaceManager {
 
   hideWhileClosing(sessionId: string): void {
     this.closingForGood.set(sessionId, (this.closingForGood.get(sessionId) ?? 0) + 1)
-    this.rowsCache = this.withoutClosing(this.rowsCache)
+    this.rowsCache = this.stampLive(this.withoutClosing(this.rowsCache))
     this.deps.pushRows(this.rowsCache)
   }
 
@@ -694,7 +705,7 @@ export class WorkspaceManager {
               }
             : {})
         },
-        rows: this.withParents([...answers.flatMap((answer) => answer.starting), ...rows])
+        rows: [...answers.flatMap((answer) => answer.starting), ...rows]
       })
     }
 
@@ -702,9 +713,8 @@ export class WorkspaceManager {
     if (everywhere) this.dropWhatNoAgentKeeps()
 
     const ordered = this.inLayoutOrder(payload)
-    this.rowsCache = this.withoutClosing(
-      this.stampLive(ordered, await this.revealDirsExisting(ordered))
-    )
+    const dirsThere = await this.revealDirsExisting(ordered)
+    this.rowsCache = this.stampLive(this.withoutClosing(ordered), dirsThere)
     this.wsBySession = wsBySession
     this.deps.pushRows(this.rowsCache)
     this.firstScanDone()
@@ -755,6 +765,7 @@ export class WorkspaceManager {
 
   private stampLive(rows: WorkspaceRows[], dirOk = new Map<string, boolean>()): WorkspaceRows[] {
     const whereNow = this.deps.agents.whereNow()
+    const parentOf = this.parentsAmong(rows)
     return rows.map((e) => ({
       ...e,
       workspace: {
@@ -771,7 +782,7 @@ export class WorkspaceManager {
         const revealDir = this.revealDirOf(where.dir, !!e.workspace.remote, dirOk)
         const moved = wt && wt !== r.worktree
         const resident = this.isResident(r.id)
-        const parentId = r.parentId ?? where.parentId
+        const parentId = parentOf(r.id)
         const { inBackground } = where
         if (
           !moved &&
