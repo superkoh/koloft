@@ -35,6 +35,7 @@ const APP_KEPT_ON_RESET: readonly (keyof AppSettings)[] = [
   'sessionMethods',
   'assist',
   'newProjectFolders',
+  'movedWorkspaces',
   'gitAccounts',
   'gitPicks',
   'gitSuggestionsDismissed',
@@ -48,6 +49,7 @@ const APP_KEPT_ON_RESET: readonly (keyof AppSettings)[] = [
 
 const APP_WRITTEN_BY_MAIN_ONLY: readonly (keyof AppSettings)[] = [
   'accounts',
+  'movedWorkspaces',
   'gitAccounts',
   'gitPicks',
   'gitSuggestionsDismissed',
@@ -92,6 +94,7 @@ export function sanitizeLoadedSettings(raw: unknown): Settings {
   const pickedAssistBefore = backendIdOf((doc.assist as { backend?: unknown } | null)?.backend)
   merged.assist = sanitizeAssist(merged.assist)
   merged.newProjectFolders = textsIn(merged.newProjectFolders)
+  merged.movedWorkspaces = textsIn(merged.movedWorkspaces)
   merged.sessionDefaults = sanitizeSessionDefaults(merged.sessionDefaults)
   merged.projectSettingsAnswers = cleanProjectSettingsAnswers(merged.projectSettingsAnswers)
   merged.koloftPicks = cleanPicks(merged.koloftPicks)
