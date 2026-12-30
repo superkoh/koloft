@@ -619,6 +619,10 @@ one child and ended its turn; the child answered 6 s later. 1 run per version an
   versions, `app-server --listen ws://…`, the second client 1 s after the first had dropped; 1 run
   per version and spawn kind): `thread/read` says `systemError`, before and after a
   `thread/resume` of the child, where a finished one says `idle`.
+- **An interrupted child looks finished for a moment, and for good to a later reader** (measured
+  2026-12-30, both versions and spawn kinds, `turn/interrupt` sent for the child's turn; 1 run
+  each): `idle` comes first and `turn/completed` with `status: "interrupted"` up to 1 ms after it;
+  no `subAgentActivity` tells of it, and `thread/read` then says `idle`.
 - **A `multi_agent_v2` child that has ended takes new work** (1 run per version): the main agent's
   `followup_task` came as `item/started` and `item/completed` of a `subAgentActivity` with `kind:
   "interacted"`, then the child's `active` and `turn/started`; no `kind: "started"` came again.
@@ -627,8 +631,8 @@ one child and ended its turn; the child answered 6 s later. 1 run per version an
 Not probed: Linux; a main agent with an active goal, whose turns Codex starts by itself.
 
 Koloft dependents: `SessionRuntime.parkedWork` and `CronRunner.whatHoldsItOpen`: a scheduled run
-that closes when done need not wait for a turn after its helpers have finished, and stays open over
-one that failed, as nobody told of it.
+that closes when done need not wait for a turn after its helpers have finished. It stays open over
+one that failed or was interrupted.
 
 ### A background command whose conversation the tab left
 

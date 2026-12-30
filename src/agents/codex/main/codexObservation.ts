@@ -1395,7 +1395,7 @@ export class CodexObservation {
             kind: 'agent',
             label: this.activities.get(key)?.label ?? childAgentLabel(id),
             state,
-            failed: !works && status === 'errored',
+            unfinished: !works && (status === 'errored' || status === 'interrupted'),
             owner: id,
             root,
             visible: true
@@ -1474,7 +1474,7 @@ export class CodexObservation {
         if (type === 'active') this.childTurns.set(owner, this.childTurns.get(owner))
         else this.childTurnOver(owner)
         if (child && (type === 'active' || type === 'systemError'))
-          child.failed = type === 'systemError'
+          child.unfinished = type === 'systemError'
         if (child)
           child.state =
             type === 'active'
@@ -1488,14 +1488,15 @@ export class CodexObservation {
       } else if (method === 'turn/started') {
         const turn = record(params.turn)
         if (typeof turn.id === 'string') this.childTurns.set(owner, turn.id)
-        if (child) Object.assign(child, { state: 'working', failed: false })
+        if (child) Object.assign(child, { state: 'working', unfinished: false })
         changed = true
       } else if (method === 'turn/completed') {
         const turn = record(params.turn)
         const itsTurn = this.childTurns.get(owner)
         if (typeof turn.id !== 'string' || (itsTurn !== undefined && itsTurn !== turn.id)) return
         this.childTurnOver(owner)
-        if (child) Object.assign(child, { state: 'waiting', failed: turn.status === 'failed' })
+        if (child)
+          Object.assign(child, { state: 'waiting', unfinished: turn.status !== 'completed' })
         changed = true
       }
     }
@@ -1516,7 +1517,7 @@ export class CodexObservation {
   private publishActivity(): void {
     const items = [...this.activities.values()]
       .filter((item) => item.visible && (item.root === this.threadId || item.kind === 'command'))
-      .map(({ id, kind, label, state, failed, processId, root }) => ({
+      .map(({ id, kind, label, state, unfinished, processId, root }) => ({
         id,
         kind,
         label,
@@ -1524,7 +1525,7 @@ export class CodexObservation {
         ...(processId && { stoppable: true }),
         ...(root !== this.threadId && { ofALeftConversation: true }),
         ...(kind === 'agent' && state === 'waiting' && { letsTheSessionSleep: true }),
-        ...(failed && { failed })
+        ...(unfinished && { unfinished })
       }))
     this.emit({ type: 'background-changed', items })
     this.letGoOfThreadsWhoseCommandsEnded()
