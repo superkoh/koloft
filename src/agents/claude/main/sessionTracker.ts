@@ -1172,6 +1172,7 @@ export class SessionTracker extends EventEmitter<{
       if (list === undefined) return
       t.reportedAt = Date.now()
       t.reported = [...list]
+      t.ledger.noteStillAtWork(list.map((task) => task.id))
     }
     takeTheList()
     try {
@@ -1924,6 +1925,7 @@ export class SessionTracker extends EventEmitter<{
     this.rememberWhatItWasToldToCheckBeforeThisRun(t)
     t.reportedAt = Date.now()
     t.reported = list.filter((task) => !t.ledger.hasEnded(task.id, listedAtMs))
+    t.ledger.noteStillAtWork(t.reported.map((task) => task.id))
     await this.refreshProcs(t, true)
     if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     this.applyStatus(t, 'ended', this.judgeReported(t))

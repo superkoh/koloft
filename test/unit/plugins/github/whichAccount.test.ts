@@ -1,7 +1,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_GITHUB_INBOX } from '../../../../src/plugins/github/shared/settings'
 import { formatRemoteKey } from '../../../../src/shared/remoteKey'
 import {
   account,
@@ -205,6 +206,156 @@ describe('koloft gh in an ordinary session', () => {
     expect(said).toMatch(/KOLOFT-UNTRUSTED-START[^]*HTTP 401: Bad credentials/)
     expect(said).not.toContain('could not be read')
   })
+})
+
+describe('koloft gh in a workspace folder that holds several repositories', () => {
+  const GINA = account('gina', { host: SERVER })
+  const REPOSITORIES = {
+    'at-work': { repo: `${SERVER}/acme/shop`, picked: GINA },
+    storefront: { repo: 'github.com/acme/shop', picked: BOB },
+    '.github': { repo: 'github.com/acme/.github', picked: CAROL },
+    free: { repo: 'github.com/acme/free', picked: undefined },
+    new: { repo: 'github.com/acme/new', picked: CAROL },
+    'copy-1': { repo: 'github.com/acme/twice', picked: undefined },
+    'copy-2': { repo: 'github.com/acme/twice', picked: CAROL },
+    'copy-3': { repo: 'github.com/acme/twice', picked: BOB },
+    'on-gitlab': { repo: 'gitlab.com/acme/tool', picked: FRANK_ON_GITLAB }
+  }
+  type Inside = keyof typeof REPOSITORIES
+  const onThisMac = (): string => {
+    const folder = path.join(root, 'all')
+    fs.mkdirSync(folder, { recursive: true })
+    return folder
+  }
+  const onAMachine = (): string => formatRemoteKey(MACHINE, onThisMac())
+
+  async function koloftIn(
+    folder: string,
+    given: { butler?: boolean; cwd?: string; inTheInbox?: string[]; notClonedYet?: Inside } = {}
+  ): Promise<KoloftWithGithub & { isCloned(): void }> {
+    const names = Object.keys(REPOSITORIES) as Inside[]
+    let missing = given.notClonedYet
+    const repositoriesIn = vi.fn(async () =>
+      names
+        .filter((name) => name !== missing)
+        .map((name) => ({ folder: name, repo: REPOSITORIES[name].repo }))
+    )
+    const k = koloft({
+      cwd: given.cwd ?? onThisMac(),
+      workspace: folder,
+      butler: given.butler,
+      pinned: [folder],
+      known: [BOB, CAROL, ERIN, GINA, FRANK_ON_GITLAB],
+      picked: Object.fromEntries(
+        names.flatMap((name) => {
+          const { picked } = REPOSITORIES[name]
+          return picked ? [[`${folder}/${name}`, picked]] : []
+        })
+      ),
+      owner: 'allows',
+      inbox: {
+        settings: () => ({
+          ...DEFAULT_GITHUB_INBOX,
+          accounts: given.inTheInbox ?? [BOB.id]
+        }),
+        repositoriesIn
+      }
+    })
+    k.workspacesRescanned()
+    await vi.waitFor(() => expect(repositoriesIn).toHaveResolved())
+    return { ...k, isCloned: () => void (missing = undefined) }
+  }
+
+  const NAMING_ONE_INSIDE: [string[], string][] = [
+    [[...PR_LIST, '--repo', 'acme/shop'], 'bob'],
+    [[...PR_LIST, '--repo', 'Acme/.GitHub'], 'carol'],
+    [[...PR_LIST, '--repo', `${SERVER}/acme/shop`], 'gina'],
+    [['pr', 'view', 'https://github.com/acme/.github/pull/3'], 'carol'],
+    [['issue', 'view', `https://${SERVER}/acme/shop/issues/5`], 'gina'],
+    [['release', 'delete', 'v1', '--repo', 'acme/.github'], 'carol'],
+    [['issue', 'delete', 'https://github.com/acme/.github/issues/5', '--yes'], 'carol']
+  ]
+
+  describe.each([
+    ['on this Mac', onThisMac, 'this Mac'],
+    ['on a machine', onAMachine, 'a machine']
+  ] as const)('%s', (_where, folderOf, on) => {
+    it.each(NAMING_ONE_INSIDE)(
+      '%j runs as %s, the account of the repository inside that it names, on github.com where it names no server, and in the folder the agent is in: at the top or inside any of them',
+      async (args, signedInAs) => {
+        const folder = folderOf()
+        for (const from of ['', '/storefront', '/.github', '/at-work/src']) {
+          const k = await koloftIn(folder, { cwd: `${onThisMac()}${from}` })
+          const { text } = await k.call('gh', args)
+          expect(k.ran, text).toEqual([{ on, where: `${folder}${from}`, args, signedInAs }])
+        }
+      }
+    )
+
+    it.each([
+      ['at the top, the first clone with an account picked', '', 'acme/twice', 'carol'],
+      [
+        'inside a clone, that one, though another is listed first',
+        '/copy-3/src',
+        'acme/twice',
+        'bob'
+      ],
+      ['inside a clone with no account, the first with one', '/copy-1', 'acme/twice', 'carol'],
+      [
+        'the folder the agent is in, where only a clone from GitLab has the name',
+        '/storefront',
+        'acme/tool',
+        'bob'
+      ]
+    ])(
+      'several clones of the named repository, or none from a GitHub server: the account is the one of %s',
+      async (_whose, from, repo, signedInAs) => {
+        const k = await koloftIn(folderOf(), { cwd: `${onThisMac()}${from}` })
+        const { text } = await k.call('gh', [...PR_LIST, '--repo', repo])
+        expect(k.ran, text).toMatchObject([{ on, signedInAs }])
+      }
+    )
+
+    it.each([
+      ['a GitHub account', [BOB.id]],
+      ['no GitHub account', []]
+    ])(
+      'with %s turned on in the Inbox, a repository inside is known without a look of the Inbox, and one cloned after Koloft looked is found when a command names it',
+      async (_what, inTheInbox) => {
+        const k = await koloftIn(folderOf(), { inTheInbox, notClonedYet: 'new' })
+        await k.call('gh', [...PR_LIST, '--repo', 'acme/shop'])
+        expect(k.ran).toMatchObject([{ signedInAs: 'bob' }])
+
+        k.isCloned()
+        const { text } = await k.call('gh', [...PR_LIST, '--repo', 'acme/new'])
+        expect(k.ran.slice(1), text).toMatchObject([{ signedInAs: 'carol' }])
+      }
+    )
+
+    it('at its top, does not run when it names none of them, and says to run it inside one or to name one; nor when no account is picked for the one it names', async () => {
+      const k = await koloftIn(folderOf())
+      for (const args of [PR_LIST, [...PR_LIST, '--repo', 'octo/other']]) {
+        const said = await refusal(k, args)
+        expect(said).toContain('gh did not run')
+        expect(said).toMatch(/inside one of them, or name one with --repo/)
+      }
+      expect(await refusal(k, [...PR_LIST, '--repo', 'acme/free'])).toContain(
+        'no GitHub account is picked'
+      )
+    })
+  })
+
+  it.each([...NAMING_ONE_INSIDE, [[...PR_LIST, '--repo', 'acme/twice'], 'carol']] as [
+    string[],
+    string
+  ][])(
+    'the butler’s %j runs as %s, the account of the repository inside that it names, of the first clone that has one, not as the default account',
+    async (args, signedInAs) => {
+      const k = await koloftIn(onThisMac(), { butler: true, cwd: root })
+      const { text } = await k.call('gh', args)
+      expect(k.ran, text).toMatchObject([{ on: 'this Mac', args, signedInAs }])
+    }
+  )
 })
 
 describe('koloft gh and a command that names a server', () => {

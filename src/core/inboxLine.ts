@@ -45,10 +45,11 @@ export interface LineAccounts<Ctx> {
   labelOf(accountId: string): string | undefined
   open(accountId: string, signal: AbortSignal): Promise<Ctx | null>
   couldNotLook(accountId: string): Promise<void>
-  usedIn(workspace: string): string[]
+  folderFor(workspace: string, thingId: string): string
+  usedIn(folder: string): string[]
   onePerWorkspace: boolean
-  whyNotIn(workspace: string, accountId: string): string | undefined | Promise<string | undefined>
-  useIn(workspace: string, accountId: string): boolean | Promise<boolean>
+  whyNotIn(folder: string, accountId: string): string | undefined | Promise<string | undefined>
+  useIn(folder: string, accountId: string): boolean | Promise<boolean>
 }
 
 export interface LineSource<Ctx = unknown> {
