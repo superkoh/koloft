@@ -618,7 +618,7 @@ the same.
 - **A finished child it does not resume is closed 60 s after the first client dropped**, for
   `multi_agent_v2` too.
 
-Koloft dependents: `CodexObservation.helpersToTakeUp` and `helpersStillLoaded`.
+Koloft dependents: `CodexSessions.takeUpItsHelpers` and `CodexObservation.helpersToTakeUp`.
 
 ### A background command whose conversation the tab left
 

@@ -372,6 +372,11 @@ interface Activity extends BackgroundItem {
   processId?: string
 }
 
+interface HelpersRead {
+  onTheRowBefore: string[]
+  statusToldSince: Map<string, unknown>
+}
+
 export class CodexObservation {
   private requests = new Map<
     string | number,
@@ -402,7 +407,7 @@ export class CodexObservation {
   private roots = new Set<string>()
   private childRoots = new Map<string, string>()
   private childTurns = new Map<string, string | undefined>()
-  private helperStatusTold = new Map<string, unknown>()
+  private helpersRead?: HelpersRead
   private activities = new Map<string, Activity>()
   private followedForItsCommands = new Map<string, string>()
   private printNoted = new Map<string, number>()
@@ -638,6 +643,7 @@ export class CodexObservation {
   // CODEX§34
   serverReplaced(itsTurn: TurnOfAReplacedServer): void {
     this.serversReplaced++
+    this.helpersRead = undefined
     this.activities.clear()
     this.followedForItsCommands.clear()
     this.childRoots.clear()
@@ -797,63 +803,54 @@ export class CodexObservation {
     return [...found]
   }
 
-  // CODEX§49
-  helpersToTakeUp(loaded: readonly unknown[]): string[] {
+  startReadingHelpers(): HelpersRead {
+    const onTheRowBefore = [...this.activities.values()]
+      .filter(({ kind, root }) => kind === 'agent' && root === this.threadId)
+      .map(({ owner }) => owner)
+    return (this.helpersRead = { onTheRowBefore, statusToldSince: new Map() })
+  }
+
+  // CODEX§4 CODEX§49
+  helpersToTakeUp(read: HelpersRead, ids: unknown[], loaded: readonly unknown[]): string[] {
     const root = this.threadId
-    if (!root) return []
+    if (!root || read !== this.helpersRead) return []
+    const statusNow = (id: string, asRead?: unknown): unknown =>
+      read.statusToldSince.get(id) ?? asRead
+    for (const id of read.onTheRowBefore) {
+      if (ids.includes(id) || statusNow(id)) continue
+      this.activities.delete(`agent:${id}`)
+      this.helperOver(id, root)
+    }
     const found = this.helpersAmong(loaded).filter((id) => this.childRoots.get(id) === root)
     if (this.theScreenReconnected) for (const id of found) this.asks.theScreenMustOpenFirst(id)
     this.theScreenReconnected = false
     const helpers = loaded
       .map(record)
       .filter(({ id }) => found.includes(id as string))
-      .map((helper): Record<string, unknown> => ({
-        ...helper,
-        status: this.helperStatusTold.get(helper.id as string) ?? helper.status
+      .map((helper) => ({
+        id: helper.id as string,
+        agentPath: agentPathOf(helper),
+        status: record(statusNow(helper.id as string, helper.status))
       }))
-      .filter(({ status }) => record(status).type !== 'notLoaded')
-    for (const helper of helpers) this.putOnTheRow(helper, root)
-    if (helpers.length) this.publishActivity()
-    return helpers
-      .filter(({ status }) => record(status).type === 'active')
-      .map(({ id }) => id as string)
-  }
-
-  // CODEX§4
-  helpersStillLoaded(threadIds: readonly unknown[]): void {
-    this.helperStatusTold.clear()
-    let changed = false
-    for (const [key, { kind, owner, root }] of this.activities) {
-      if (kind !== 'agent' || root !== this.threadId || threadIds.includes(owner)) continue
-      this.activities.delete(key)
-      this.helperOver(owner, root)
-      changed = true
+      .filter(({ status }) => status.type !== 'notLoaded')
+    for (const { id, agentPath, status } of helpers) {
+      const key = `agent:${id}`
+      const state = helperStateOf(status)
+      if (status.type === 'active') this.childTurns.set(id, undefined)
+      else this.childTurnOver(id)
+      const leavesTheRowOnceItEnds = agentPath !== undefined
+      this.activities.set(key, {
+        id: key,
+        kind: 'agent',
+        label: this.activities.get(key)?.label ?? childAgentLabel(id, agentPath),
+        state,
+        owner: id,
+        root,
+        visible: state !== 'waiting' || !leavesTheRowOnceItEnds
+      })
     }
-    if (changed) this.publishActivity()
-  }
-
-  // CODEX§4
-  private putOnTheRow(helper: Record<string, unknown>, root: string): void {
-    const id = helper.id as string
-    const key = `agent:${id}`
-    const agentPath = agentPathOf(helper)
-    const state = helperStateOf(helper.status)
-    if (record(helper.status).type === 'active') this.childTurns.set(id, undefined)
-    else this.childTurnOver(id)
-    const leavesTheRowOnceItEnds = agentPath !== undefined
-    if (state === 'waiting' && leavesTheRowOnceItEnds) {
-      this.activities.delete(key)
-      return
-    }
-    this.activities.set(key, {
-      id: key,
-      kind: 'agent',
-      label: this.activities.get(key)?.label ?? childAgentLabel(id, agentPath),
-      state,
-      owner: id,
-      root,
-      visible: true
-    })
+    this.publishActivity()
+    return helpers.map(({ id }) => id)
   }
 
   private printMayBeNoted(id: string, now: number): boolean {
@@ -1408,7 +1405,8 @@ export class CodexObservation {
   private observeActivity(method: string | undefined, params: Record<string, unknown>): void {
     const owner = typeof params.threadId === 'string' ? params.threadId : undefined
     if (!owner) return
-    if (method === 'thread/status/changed') this.helperStatusTold.set(owner, params.status)
+    if (method === 'thread/status/changed')
+      this.helpersRead?.statusToldSince.set(owner, params.status)
     const item = record(params.item)
     const root = this.rootOfItOrItsCommands(owner)
     if (!root) return
@@ -1530,15 +1528,21 @@ export class CodexObservation {
     } else if (this.childRoots.get(owner) === root) {
       const child = this.activities.get(`agent:${owner}`)
       if (method === 'thread/status/changed') {
-        if (record(params.status).type === 'active')
-          this.childTurns.set(owner, this.childTurns.get(owner))
+        const works = record(params.status).type === 'active'
+        if (works) this.childTurns.set(owner, this.childTurns.get(owner))
         else this.childTurnOver(owner)
-        if (child) child.state = helperStateOf(params.status)
+        if (child) {
+          child.state = helperStateOf(params.status)
+          child.visible ||= works
+        }
         changed = true
       } else if (method === 'turn/started') {
         const turn = record(params.turn)
         if (typeof turn.id === 'string') this.childTurns.set(owner, turn.id)
-        if (child) child.state = 'working'
+        if (child) {
+          child.state = 'working'
+          child.visible = true
+        }
         changed = true
       } else if (method === 'turn/completed') {
         const turn = record(params.turn)

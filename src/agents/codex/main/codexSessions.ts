@@ -1208,10 +1208,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   // CODEX§49
   private async takeUpItsHelpers(run: CodexRun): Promise<void> {
     const lineCameBackAt = Date.now()
+    const reading = run.observer.startReadingHelpers()
     const loaded = await run.transport.request('thread/loaded/list', {}).catch(() => undefined)
     const { data } = record(loaded)
     if (!Array.isArray(data)) return
-    run.observer.helpersStillLoaded(data)
     const threads = await Promise.all(
       data.map((threadId) =>
         run.transport.request('thread/read', { threadId, includeTurns: false }).then(
@@ -1222,7 +1222,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     )
     await Promise.allSettled(
       run.observer
-        .helpersToTakeUp(threads)
+        .helpersToTakeUp(reading, data, threads)
         .map((threadId) => run.transport.request('thread/resume', { threadId, excludeTurns: true }))
     )
     const asksHaveCome = run.transport.request('thread/loaded/list', {})
