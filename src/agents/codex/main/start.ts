@@ -62,6 +62,7 @@ export const start: StartAgent = (koloft) => {
         () => userData
       ),
       search: codexSearch(() => sessions),
+      tabFilesItsStoppedJobsStartFrom: () => [],
       terminalSaid: (tabId, data) => sessions?.terminalSaid(tabId, data),
       terminalEnded: () => {},
       machineChanged: () => {},

@@ -2749,12 +2749,30 @@ the removal if Koloft quits first.
     it. `/clear` there kept the job. `claude stop <jobId>` exited 0 and ended both.
   - In a git repository Claude Code tells a task to call EnterWorktree before it changes a file.
     The registry `cwd` is then the worktree; `cwd` and `originCwd` in `state.json` stay.
+- **What waking a stopped background session needs, seen in Koloft on a Mac.** 2026-12-29, CC
+  2.1.358 darwin-arm64, a throwaway `HOME`, a signed-in test account, tabs that skip permission
+  checks; one `/fork` copy, one task typed in the list, one conversation moved with ←.
+  - With the file after `--settings` in `respawnFlags` gone, the copy (`claude attach <jobId>`) and
+    the task (Enter in the list) both ended: `bg settled <jobId> (crashed): exit 1 before init …
+    Settings file not found: <file>`; the list said "That session exited · enter to resume it".
+    With the file there all three woke, ran a Bash command, and their hooks wrote their files.
+  - `respawnFlags` names one of the tab's two settings files, and the `--plugin-dir` folders.
+  - Without `skipDangerousModePermissionPrompt` in `~/.claude/settings.json` waking the copy was
+    refused: "--bg with bypassPermissions requires accepting the disclaimer first".
+  - A moved conversation stopped before a prompt was typed in it does not wake: "This session has no
+    saved transcript". One open in a tab does not either: "this session is running in another
+    terminal".
+  - `claude rm <jobId>` removed `jobs/<jobId>/`.
+  - `state.json` is replaced in one step: `state.json.tmp.<8 characters>` came and went beside it and
+    each write gave it a new file number. 36,222 reads in 48 s, over the start of a `/fork` copy,
+    found none cut off (2 writes seen).
 
 Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the
 background-move and background-job bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
 above. Koloft dependents: the fork gate and session_id
 extraction in `src/plugins/sessions/main/hooks.ts`'s injected script (marked `CC§5`);
-`src/agents/claude/main/backgroundCopies.ts`, which lists the copies, `backgroundJobs.ts`
+`src/agents/claude/main/backgroundCopies.ts`, which lists the copies and says which settings
+files the jobs still name, `backgroundJobs.ts`
 beside it, which stops one, and `claudeHooks.ts`, whose script keeps a copy's hooks off the
 window's tab and drops the `fork` and `startup` starts of a background process;
 `claudeSessionStore.ts` beside them, which lists neither a transcript with no conversation nor
@@ -7157,6 +7175,29 @@ below was one run.
   question, "Message from @peer: …", then "Declined to answer Claude's questions", and the
   next request was the same three parts as after Esc — the generic rejection text, not
   the hook's `message`. 1 run each.
+- **Esc on a command approval lets the waiting peer message in at once, and words sent
+  after it are read once, behind it.** 2026-12-29, CC 2.1.358, darwin-arm64, a node
+  pty, a throwaway `HOME` and `CLAUDE_CONFIG_DIR`, a stand-in Messages API whose first
+  answer was a `Bash` `touch`, `--permission-mode default`. A `prompting` envelope (§13)
+  was written to the socket about 1 s into the box, Esc pressed 1.5 s later.
+  - 16 of 16 runs: 7501 said `working` 0.06 s after the Esc, never `idle`, and the next
+    request held the rejection, `[Request interrupted by user for tool use]` and the waiting
+    message, in one `user` message. The refused command never ran. The transcript held the
+    message's `enqueue` as it arrived and a `dequeue` with no `content` after the Esc, no
+    `remove`. With nothing waiting 7501 said `idle`.
+  - A second message, "no, use pnpm", written 1 s after the Esc, was read once and after the
+    first in 6 of 6. With the first in a `Bash` `sleep 8` (3 runs) it joined that turn when
+    the command ended: a `remove` with `reason: "absorbed_mid_turn"`, one `queued_command`
+    attachment. With the first waiting 8 s on the model (3 runs) it was a turn of its own
+    after that one, with a second `dequeue`.
+  - The same second message written 2 to 3 ms after the Esc (4 of 4) went in one request
+    with the first, behind it.
+  - Not run: linux-arm64, an older version, a plan box, a typed line that waits.
+
+  Koloft dependents: `aMessageKoloftCannotSeeMayRunAfterANo` in
+  `src/agents/claude/agent.ts`, read by `sayOnceTheTurnIsOver` in
+  `src/plugins/sessions/main/sessionAsks.ts`: a tab still at work 15 s after a no gets the
+  owner's words in Claude's own queue.
 - **Koloft's own hook script and answer builder, run by a real claude** (2026-10-03, CC
   2.1.288, scratch `HOME`, haiku, the `PermissionRequest` entry exactly as
   `hookSettings()` writes it, the answer file written by `hookAnswer()`): with

@@ -4,6 +4,7 @@ export const CHANNELS = {
   list: 'inbox:list',
   press: 'inbox:press',
   startIn: 'inbox:start-in',
+  askWhere: 'inbox:ask-where',
   cancelWhere: 'inbox:cancel-where',
   retry: 'inbox:retry',
   answering: 'inbox:answering',

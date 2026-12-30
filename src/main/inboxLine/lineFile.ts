@@ -3,12 +3,13 @@ import type { TakesCareOfIt } from '@core/inboxLine'
 import type { ThingRef } from '@core/sessionsOnThings'
 import type { InboxLevel } from '@shared/inbox'
 import { BackgroundFile } from '../backgroundFile'
+import type { Job } from './lineJob'
 
 const WAITING_THINGS_KEPT = 2_000
 const ONLY_THE_OWNER_READS_IT = 0o600
 
 export interface Handled {
-  how: 'dismissed' | 'session' | 'gone' | 'taken-care-of'
+  how: 'dismissed' | 'session' | 'gone' | 'taken-care-of' | 'settled'
   at: number
   othersAt: number
   sessionSeen?: true
@@ -20,6 +21,7 @@ export interface Ranking {
   level: InboxLevel
   why: string
   skip: boolean
+  job?: Job
   rankedFrom: string
 }
 
@@ -39,6 +41,9 @@ export interface ThingInLine extends ThingRef {
   staysQuietWhenFirstRanked?: true
   handled?: Handled
   gone?: string
+  asksForAJob?: true
+  ownerSpokeLast?: true
+  neededTheOwnerFor?: string
 }
 
 export const keyInLine = (sourceId: string, thingId: string): string => `${sourceId}:${thingId}`
@@ -48,6 +53,7 @@ const mustBeRemembered = (thing: ThingInLine): boolean => !!thing.inInbox || !!t
 export class LineFile {
   readonly things: Map<string, ThingInLine>
   readonly accountsSeenBefore: Set<string>
+  readonly lastLookAt = new Map<string, number>()
   private readonly disk: BackgroundFile
   private saved = ''
 
@@ -77,7 +83,12 @@ export class LineFile {
     const waiting = [...this.things].filter(([, thing]) => !mustBeRemembered(thing))
     if (waiting.length <= WAITING_THINGS_KEPT) return
     waiting.sort(([, a], [, b]) => b.at - a.at)
-    for (const [key] of waiting.slice(WAITING_THINGS_KEPT)) this.things.delete(key)
+    for (const [key, thing] of waiting.slice(WAITING_THINGS_KEPT))
+      if (this.noAccountHandsItOverAnyMore(thing)) this.things.delete(key)
+  }
+
+  private noAccountHandsItOverAnyMore({ source, accounts, seenAt }: ThingInLine): boolean {
+    return accounts.every((id) => (this.lastLookAt.get(keyInLine(source, id)) ?? 0) > seenAt)
   }
 }
 

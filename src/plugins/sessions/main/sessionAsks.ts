@@ -1,6 +1,7 @@
 import type { BackendId, SessionStatus } from '@shared/types'
 import { composePrompt } from '@core/prompt'
 import { BACKEND_LABEL } from '@shared/sessionBackend'
+import { agentManifest } from '@core/agent/registry'
 import type { AgentAsks, AnswerOutcome, AskServices, PendingAsk } from '@core/agent/ask'
 import { sleep } from '@core/sleep'
 import type { ModeClass } from '@core/agent/sessionBackends'
@@ -85,6 +86,7 @@ const THE_TURNS_END_IS_LOOKED_FOR_EVERY_MS = 50
 
 export class SessionAsks {
   private awaitingTaken = new Map<string, Set<(taken: boolean) => void>>()
+  private waitsToSay = new Set<string>()
   private listeners: AskListener[] = []
 
   constructor(private d: SessionAskDeps) {}
@@ -239,11 +241,19 @@ export class SessionAsks {
       !asksAgain() &&
       (messagesWaitForItsTurn || this.d.turnOver(tab)) &&
       this.d.status(tab) !== 'approval'
+    this.waitsToSay.add(tab)
     const giveUpAt = Date.now() + THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS
     while (!asksAgain() && !takesAMessage() && Date.now() < giveUpAt)
       await sleep(THE_TURNS_END_IS_LOOKED_FOR_EVERY_MS)
-    if (!say || !takesAMessage()) return NO_TAKEN_WORDS_NOT_SENT
-    const notSent = await say(words, messagesWaitForItsTurn)
+    const backend = this.d.backendOf(tab)
+    const anotherMessageRuns =
+      !!backend &&
+      !asksAgain() &&
+      this.waitsToSay.has(tab) &&
+      this.d.status(tab) === 'working' &&
+      agentManifest(backend).flags.aMessageKoloftCannotSeeMayRunAfterANo
+    if (!say || !(takesAMessage() || anotherMessageRuns)) return NO_TAKEN_WORDS_NOT_SENT
+    const notSent = await say(words, messagesWaitForItsTurn || anotherMessageRuns)
     return notSent === undefined ? undefined : noTakenWordsNotSent(notSent)
   }
 
@@ -320,6 +330,7 @@ export class SessionAsks {
   }
 
   forget(tab: string): void {
+    this.waitsToSay.delete(tab)
     for (const settle of this.awaitingTaken.get(tab) ?? []) settle(false)
     for (const a of this.d.agents.everyAgent()) a.forgetAsks(tab)
   }

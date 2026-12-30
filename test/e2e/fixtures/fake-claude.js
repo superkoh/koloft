@@ -1148,7 +1148,8 @@ function lastPlanAsked() {
 }
 let turnHeld = false
 let dialogOnScreen = false
-const waitedOnTheDialog = []
+let peerTurnRuns = false
+const waitedForItsTurn = []
 const SAID_BY_KOLOFT = '(From Koloft:) '
 const DISCORD_LINE = '[Discord] '
 const backgroundStillRunning = new Map()
@@ -1171,7 +1172,7 @@ const takeFromTheQueue = (content) =>
   appendToTheQueueLog('remove', { reason: 'absorbed_mid_turn', content })
 // CC§13 CC§14
 function peerTurn(content) {
-  if (dialogOnScreen) return void waitedOnTheDialog.push(content)
+  if (dialogOnScreen || peerTurnRuns) return void waitedForItsTurn.push(content)
   if (turnHeld) {
     takeFromTheQueue(content)
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit', prompt: content })
@@ -1204,7 +1205,8 @@ function peerTurn(content) {
   const context = hookContext(
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit', prompt: content })
   )
-  if (fs.existsSync(path.join(home, 'fake-claude-peer-turn-held'))) {
+  const heldWhile = path.join(home, 'fake-claude-peer-turn-held')
+  if (fs.existsSync(heldWhile)) {
     append([
       {
         type: 'user',
@@ -1215,9 +1217,14 @@ function peerTurn(content) {
       }
     ])
     process.stdout.write('[fake-claude] working on a peer message\r\n')
-    return
+    peerTurnRuns = true
+    return void untilGone(heldWhile).then(() => {
+      peerTurnRuns = false
+      replyToThePeer(content)
+      takeWhatWaitedForItsTurn()
+    })
   }
-  append([
+  replyToThePeer(content, [
     {
       type: 'user',
       isMeta: true,
@@ -1228,7 +1235,12 @@ function peerTurn(content) {
       },
       cwd
     },
-    ...context,
+    ...context
+  ])
+}
+function replyToThePeer(content, before = []) {
+  append([
+    ...before,
     {
       type: 'assistant',
       timestamp: new Date().toISOString(),
@@ -1344,16 +1356,18 @@ function keysOnTheDialog(
       if (answer === undefined) return
       dialogKey = null
       messageBox?.closeDialog()
-      reportState(answer === INTERRUPTED ? 'state=idle' : 'state=working')
+      reportState(
+        answer === INTERRUPTED && !waitedForItsTurn.length ? 'state=idle' : 'state=working'
+      )
       resolve(answer)
     }
     messageBox?.openDialog({ rows, takeKeys: (keys) => dialogKey(keys) })
   })
 }
 const keyOnTheDialog = () => keysOnTheDialog((key) => key)
-function takeWhatWaitedOnTheDialog() {
+function takeWhatWaitedForItsTurn() {
   dialogOnScreen = false
-  for (const content of waitedOnTheDialog.splice(0)) peerTurn(content)
+  for (const content of waitedForItsTurn.splice(0)) peerTurn(content)
 }
 // CC§14
 const HOOKS_OF_ONE_REPLY_COME_APART_MS = 20
@@ -1378,7 +1392,7 @@ function askAllAtOnce(asks, over) {
     if (!shown) {
       dialogKey = null
       reportState(`state=${stateAfterTheLast}`)
-      return takeWhatWaitedOnTheDialog()
+      return takeWhatWaitedForItsTurn()
     }
     if (!first) notifyWhileItWaits((first = shown))
     dialogKey = press
@@ -1435,14 +1449,16 @@ function askAllAtOnce(asks, over) {
     )
   )
 }
-const untilExists = (file) =>
+const until = (isSo) =>
   new Promise((resolve) => {
     const tick = setInterval(() => {
-      if (!fs.existsSync(file)) return
+      if (!isSo()) return
       clearInterval(tick)
       resolve()
     }, 200)
   })
+const untilExists = (file) => until(() => fs.existsSync(file))
+const untilGone = (file) => until(() => !fs.existsSync(file))
 const DOWN_KEYS = ['\x1b[B', '\x1bOB']
 const UP_KEYS = ['\x1b[A', '\x1bOA']
 const BACK_A_TAB = '\x1b[Z'
@@ -2774,7 +2790,7 @@ function handleLine(line, peerMessage) {
     try {
       return await askOnce(...asked)
     } finally {
-      takeWhatWaitedOnTheDialog()
+      takeWhatWaitedForItsTurn()
     }
   }
   const askOnce = async (
