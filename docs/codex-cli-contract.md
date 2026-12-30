@@ -539,9 +539,13 @@ then end its turn. 1 run per version and spawn kind, plus one 150 s idle run per
   turn's start, and no `item/completed` came for it. `list` and `terminate` on the child
   then answered error `-32600` "thread not found".
 
-Not probed: the same over a remote machine's app-server; what `interrupt_agent` on a
-`multi_agent_v2` child, or a child reported `shutdown` or `notFound`, does to its
-commands; a `multi_agent_v2` child given a follow-up task after it ended.
+- **`interrupt_agent` leaves the child's commands running** (`multi_agent_v2`, measured
+  2026-12-30, codex-cli 0.161.0 and 0.180.0, 1 run each): 1.5 s after the child's
+  `turn/completed` `interrupted`, `list` on the child's thread still held its `sleep`, whose
+  `item/completed` came at its own time with `exitCode: 0`.
+
+Not probed: the same over a remote machine's app-server; what a child reported `shutdown` or
+`notFound` does to its commands.
 
 ### A finished child agent after its conversation is stopped and resumed
 
@@ -592,8 +596,61 @@ one tool. 1 run per version and case, plus one per version without the restart.
   answered `agent with id <id> not found`. A command that such a child started in its new
   work, and left running, was alive before that close and gone after it (1 run per version).
 
-Not probed: Linux; a child of a child; `multi_agent_v2`, whose child leaves Koloft's list
-when it ends.
+Not probed: Linux; a child of a child; `multi_agent_v2`, whose child leaves the row when
+it ends.
+
+### A child agent, read by a client that comes later
+
+Measured 2026-12-29, codex-cli 0.161.0 and 0.180.0 (darwin-arm64 npm packages), `codex
+app-server --listen ws://…` in a throwaway `CODEX_HOME` with a stand-in Responses server, no
+TUI. The first client started a parent whose model called `spawn_agent` once, then dropped; a
+second one came 1 s later and resumed the parent. `multi_agent_v1` and `multi_agent_v2`, the
+child at work, asking for an approval, or finished; 1 run per version and case, both versions
+the same.
+
+- **The child is loaded, and `thread/read` tells its state**: `active` with `activeFlags: []`
+  at work, `active` with `["waitingOnApproval"]` while it asks, `idle` once it has finished.
+- **`source` tells its name and how it was spawned**: `{subAgent: {thread_spawn:
+  {parent_thread_id, depth: 1, agent_path, agent_nickname, agent_role: null}}}`. `agent_path`
+  is `/root/<task_name>` for `multi_agent_v2` and `null` for `multi_agent_v1`. The nickname
+  (`Pauli`) is in the spawn's answer to the model and in no item of the parent.
+- **Once the second client resumed the child it hears its end** as the first one would have:
+  the child's `idle` and `turn/completed`, and for `multi_agent_v2` the parent's
+  `subAgentActivity` `kind: "completed"`, which on 0.161.0 came after them. A waiting approval
+  is sent to it again.
+- **A child's `thread/status/changed` comes also to a client that did not resume it.**
+- **A finished child it does not resume is closed 60 s after the first client dropped**, for
+  `multi_agent_v2` too.
+
+Koloft dependents: `CodexSessions.takeUpItsHelpers` and `CodexObservation.helpersToTakeUp`.
+
+### New work, or only a message, for a `multi_agent_v2` child
+
+Measured 2026-12-30, codex-cli 0.161.0 and 0.180.0 (darwin-arm64 npm packages), `codex
+app-server --stdio` in a throwaway `CODEX_HOME` with `[features] multi_agent_v2 = true` and a
+stand-in Responses server, no login. 1 run per version and case, 7 for the child still at
+work; both versions the same unless said.
+
+- **`followup_task` and `send_message` look the same on the parent**: `item/started`, then
+  `item/completed` `subAgentActivity` `kind: "interacted"` with the child's `agentPath`.
+  `started` never comes a second time for a child.
+- **`send_message` starts no turn**: after it nothing came on the thread of a finished child in
+  8 s, and a child at work ended its turn and took no other.
+- **`followup_task` to a child that finished, failed or was interrupted**: the `interacted`
+  pair, then within 3 ms the child's `active` and `turn/started`. It ends like the first time.
+- **`followup_task` to a child still at work**: the `interacted` pair at once. When the turn
+  that runs ends, `completed` comes on the parent as for any end, and 3 to 6 ms later the
+  child's `active` and `turn/started`, with no second `interacted`. In all 14 runs the parent's
+  `item/completed` of `completed` came before that `active`.
+- **Only the child's own `active` says it works again**, then.
+- **`interrupt_agent` while the child waits for an approval sends no `active` any more** (3 runs
+  per version): the parent's `interrupted` pair, the child's `idle` and `turn/completed`
+  `interrupted`, then `serverRequest/resolved`.
+- A `completed` item's `id` is `subagent-completed-<turn ID of the child>`.
+- A child whose turn failed goes to `systemError` and `turn/completed` `failed`, and no
+  `completed` or `interrupted` item comes for it.
+
+Koloft dependent: `CodexObservation.observeActivity`.
 
 ### A background command whose conversation the tab left
 

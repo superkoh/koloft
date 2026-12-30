@@ -1,9 +1,12 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi, type Mock } from 'vitest'
+import type { RepositoryInFolder } from '../../../../src/core/repositoryInFolder'
+import type { GithubInboxDeps } from '../../../../src/plugins/github/main/inbox/source'
 import { DEFAULT_GITHUB_INBOX } from '../../../../src/plugins/github/shared/settings'
 import { formatRemoteKey } from '../../../../src/shared/remoteKey'
+import type { GitAccountView } from '../../../../src/shared/types'
 import {
   account,
   ACCOUNT_GONE_THERE,
@@ -228,24 +231,51 @@ describe('koloft gh in a workspace folder that holds several repositories', () =
     return folder
   }
   const onAMachine = (): string => formatRemoteKey(MACHINE, onThisMac())
+  const OTHER_WORKSPACES = ['/other/one', '/other/two']
+  const STUCK_ON_A_MACHINE = formatRemoteKey(MACHINE, '/other/three')
+  type Look = () => Promise<RepositoryInFolder[]>
+  const holdsNone: Look = async () => []
+  const neverAnswers: Look = () => new Promise(() => {})
+  const goesWrong: Look = async () => {
+    throw new Error('EIO')
+  }
+  const AT_ONCE_MS = 0
+  const LONGEST_WAIT_FOR_WORKSPACES_MS = 3_000
+  const EVERY_ACCOUNT = [BOB, CAROL, ERIN, GINA, FRANK_ON_GITLAB]
+
+  afterEach(() => void vi.useRealTimers())
 
   async function koloftIn(
     folder: string,
-    given: { butler?: boolean; cwd?: string; inTheInbox?: string[]; notClonedYet?: Inside } = {}
-  ): Promise<KoloftWithGithub & { isCloned(): void }> {
+    given: {
+      butler?: boolean
+      cwd?: string
+      known?: GitAccountView[]
+      inTheInbox?: string[]
+      notClonedYet?: Inside
+    } = {}
+  ): Promise<
+    KoloftWithGithub & {
+      isCloned(inTheOthers?: Look): void
+      repositoriesIn: Mock<GithubInboxDeps['repositoriesIn']>
+    }
+  > {
     const names = Object.keys(REPOSITORIES) as Inside[]
     let missing = given.notClonedYet
-    const repositoriesIn = vi.fn(async () =>
-      names
+    let lookInTheOthers = holdsNone
+    const repositoriesIn = vi.fn(async (where: string) => {
+      if (where === STUCK_ON_A_MACHINE) return neverAnswers()
+      if (where !== folder) return lookInTheOthers()
+      return names
         .filter((name) => name !== missing)
         .map((name) => ({ folder: name, repo: REPOSITORIES[name].repo }))
-    )
+    })
     const k = koloft({
       cwd: given.cwd ?? onThisMac(),
       workspace: folder,
       butler: given.butler,
-      pinned: [folder],
-      known: [BOB, CAROL, ERIN, GINA, FRANK_ON_GITLAB],
+      pinned: [STUCK_ON_A_MACHINE, ...OTHER_WORKSPACES, folder],
+      known: given.known ?? EVERY_ACCOUNT,
       picked: Object.fromEntries(
         names.flatMap((name) => {
           const { picked } = REPOSITORIES[name]
@@ -263,7 +293,14 @@ describe('koloft gh in a workspace folder that holds several repositories', () =
     })
     k.workspacesRescanned()
     await vi.waitFor(() => expect(repositoriesIn).toHaveResolved())
-    return { ...k, isCloned: () => void (missing = undefined) }
+    return {
+      ...k,
+      repositoriesIn,
+      isCloned: (inTheOthers = holdsNone) => {
+        missing = undefined
+        lookInTheOthers = inTheOthers
+      }
+    }
   }
 
   const NAMING_ONE_INSIDE: [string[], string][] = [
@@ -349,11 +386,58 @@ describe('koloft gh in a workspace folder that holds several repositories', () =
     string[],
     string
   ][])(
-    'the butler’s %j runs as %s, the account of the repository inside that it names, of the first clone that has one, not as the default account',
+    'the butler’s %j runs as %s, the account of the repository inside that it names, of the first clone that has one, not as the default account, with no new look at the workspaces',
     async (args, signedInAs) => {
       const k = await koloftIn(onThisMac(), { butler: true, cwd: root })
+      k.repositoriesIn.mockClear()
       const { text } = await k.call('gh', args)
       expect(k.ran, text).toMatchObject([{ on: 'this Mac', args, signedInAs }])
+      expect(k.repositoriesIn).not.toHaveBeenCalled()
+    }
+  )
+
+  const CLONED_SINCE = 'acme/new'
+  const CLONED_NOWHERE = 'octo/other'
+  it.each([
+    [
+      'cloned after Koloft looked runs at once as the account picked for that clone, while the other workspaces hold none',
+      [CLONED_SINCE, holdsNone, EVERY_ACCOUNT, AT_ONCE_MS, 'carol']
+    ],
+    [
+      'cloned after Koloft looked runs at once as the account picked for that clone, while the other workspaces never answer',
+      [CLONED_SINCE, neverAnswers, EVERY_ACCOUNT, AT_ONCE_MS, 'carol']
+    ],
+    [
+      'cloned after Koloft looked runs at once as the account picked for that clone, while the other workspaces cannot be read',
+      [CLONED_SINCE, goesWrong, EVERY_ACCOUNT, AT_ONCE_MS, 'carol']
+    ],
+    [
+      'cloned nowhere runs as the default account, with no wait for a workspace on a machine',
+      [CLONED_NOWHERE, holdsNone, EVERY_ACCOUNT, AT_ONCE_MS, 'bob']
+    ],
+    [
+      'cloned nowhere runs as the default account within 3 seconds, while the other workspaces never answer',
+      [CLONED_NOWHERE, neverAnswers, EVERY_ACCOUNT, LONGEST_WAIT_FOR_WORKSPACES_MS, 'bob']
+    ],
+    [
+      'cloned nowhere runs as the only account with no wait for any workspace',
+      [CLONED_NOWHERE, neverAnswers, [BOB], AT_ONCE_MS, 'bob']
+    ]
+  ] as [string, [string, Look, GitAccountView[], number, string]][])(
+    'the butler’s command that names a repository %s',
+    async (_what, [repo, inTheOthers, known, afterMs, signedInAs]) => {
+      const k = await koloftIn(onThisMac(), {
+        butler: true,
+        cwd: root,
+        known,
+        inTheInbox: [],
+        notClonedYet: 'new'
+      })
+      k.isCloned(inTheOthers)
+      vi.useFakeTimers()
+      void k.call('gh', [...PR_LIST, '--repo', repo])
+      await vi.advanceTimersByTimeAsync(afterMs)
+      expect(k.ran).toMatchObject([{ on: 'this Mac', signedInAs }])
     }
   )
 })

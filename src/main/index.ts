@@ -56,6 +56,7 @@ import {
 } from './checkedOutBranch'
 import { carriesTheWorkOn, replacesTheConversation } from './hookRouting'
 import { SessionsHeldByTabs } from './sessionsHeldByTabs'
+import { skipSameSend } from './skipSameSend'
 import { SavedUsage } from './savedUsage'
 import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from './savedHomeUsage'
 import {
@@ -307,6 +308,7 @@ import {
   MODEL_AT_CAPACITY,
   sessionsAskingTheOwner,
   BROWSER_PARTITION,
+  PENDING_SESSION_TITLE,
   PLACEHOLDER_TITLES,
   exitedAbnormally,
   GIT_PLATFORMS,
@@ -939,7 +941,8 @@ function sidebarTitle(s: SessionInfo): string | undefined {
   return shownTitle(s.title)
 }
 function shownTitle(title: string | undefined): string | undefined {
-  return title && !Object.values(PLACEHOLDER_TITLES).includes(title) ? title : undefined
+  const standsIn = [PENDING_SESSION_TITLE, ...Object.values(PLACEHOLDER_TITLES)]
+  return title && !standsIn.includes(title) ? title : undefined
 }
 
 const sleepersDeps: PluginStartDeps['sessions']['sleepers'] = {
@@ -1030,7 +1033,8 @@ function tabsOfSessions(): TabOfASession[] {
     tabId,
     sessionId: t.sessionId,
     kind: t.kind,
-    folder: t.treeRoot
+    folder: t.treeRoot,
+    title: shownTitle(t.title)
   })
   return [
     ...[...awake].map(tabOf),
@@ -2063,7 +2067,11 @@ async function assistBackendChoice(): Promise<AssistBackendChoice> {
     return { error: launch.notice.text }
   }
   const { model, effort } = launch.pick
-  return { ...choice, ...(model && { model }), ...(effort && { effort }) }
+  return {
+    ...choice,
+    ...(model && { model, modelOnAccounts: launch.onAccounts }),
+    ...(effort && { effort })
+  }
 }
 
 function logWhyButlerIsNotOn(
@@ -3538,7 +3546,7 @@ app.whenReady().then(() => {
   runtime.on('turn-over', ({ tabId, over }: TurnOver) => {
     ptyMgr.wakeReady(tabId)
     announceNow(TURN_OVER, { tabId, over })
-    if (!over) return
+    if (!over) return sessionsOnThings?.used(tabId)
     sessionsOnThings?.turnEnded(tabId)
     const workspace = pinnedWorkspaceOfTab(tabId)
     if (workspace) freshness?.fetchSoon(workspace)
@@ -3563,6 +3571,14 @@ app.whenReady().then(() => {
     file: path.join(userData, 'session-things.json'),
     ready: openTabsKnown,
     tabs: tabsOfSessions,
+    sidebarRows: () =>
+      projectRows().flatMap(({ rows }) =>
+        rows.map(({ id, title, untitled, mtime }) => ({
+          id,
+          title: untitled ? undefined : shownTitle(title),
+          mtime: untitled ? 0 : mtime
+        }))
+      ),
     branchOf: (folder) => askWhereItIs(folder, checkedOutBranchOf),
     now: () => Date.now()
   })
@@ -3591,6 +3607,8 @@ app.whenReady().then(() => {
     replaced: (oldKey: string, newKey: string) => {
       workspaceMgr?.moveResident(oldKey, newKey)
       sessionsOnThings?.carriedOn(oldKey, newKey)
+      startedSessions.carriedOn(oldKey, newKey)
+      conversationReplaced(oldKey, newKey)
     },
     forked: (fromKey: string, newKey: string) => sessionsOnThings?.carriedOn(fromKey, newKey),
     events: (tabId: string, event: SessionEvent) => sessionBackends.observe(tabId, event),
@@ -3661,7 +3679,10 @@ app.whenReady().then(() => {
     sessionRebound: (prevId, nextId, source) => {
       workspaceMgr?.onSessionRebind(prevId, nextId, source)
       if (carriesTheWorkOn(source)) sessionsOnThings?.carriedOn(prevId, nextId)
-      if (replacesTheConversation(source)) sessionsHeldByTabs.carriedOn(prevId, nextId)
+      if (!replacesTheConversation(source)) return
+      sessionsHeldByTabs.carriedOn(prevId, nextId)
+      startedSessions.carriedOn(prevId, nextId)
+      conversationReplaced(prevId, nextId)
     },
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     projectSettings: projectSettingsAsks,
@@ -3696,6 +3717,9 @@ app.whenReady().then(() => {
     return m
   }
   const remoteRunning = (host: string): Set<string> => remoteSync?.alive(host) ?? new Set()
+  const sendRowsToWindow = skipSameSend<WorkspaceRows[]>((rows) =>
+    sendToRenderer(CH.workspace.rows, rows)
+  )
   const workspaces = buildWorkspaces({
     agents: sessionBackends.rows,
     loadLayout,
@@ -3705,7 +3729,7 @@ app.whenReady().then(() => {
     tabsIn: (wsPath) => sessionBackends.tabsIn(wsPath),
     killTab: (tabId) => void killTabPty(tabId),
     pushRows: (payload) => {
-      sendToRenderer(CH.workspace.rows, payload)
+      sendRowsToWindow(payload)
       syncAnswerable()
     },
     freshness: (wsPath) => freshness?.get(wsPath),
@@ -3737,7 +3761,8 @@ app.whenReady().then(() => {
         .then((whyNot) => whyNot && sendToRenderer(CH.toast.show, `"${title}": ${whyNot}`))
     },
     hiddenRow: (id) => sessionBackends.isKoloftsOwnSession(id),
-    parentOf: (rowId) => startedSessions.parentOfRow(rowId),
+    parentOf: (rowId) => startedSessions.aboveInTheList(rowId),
+    aboveWhenRemoved: (sessionId) => startedSessions.aboveWhenRemoved(sessionId),
     conductorsRoot: path.join(userData, 'conductors'),
     scratchRoots: scratchRootsAround(os.homedir(), os.tmpdir()),
     claimedFolder: butlersFolderClaim(userData)
@@ -3808,6 +3833,7 @@ app.whenReady().then(() => {
           firstPrompt: l.firstPrompt,
           name: talksWithItsOwnTool(l.backend) ? asPeerName(l.title) : l.title,
           model: l.model,
+          modelOnAccounts: l.modelOnAccounts,
           effort: l.effort
         },
         l.title
@@ -3855,7 +3881,7 @@ app.whenReady().then(() => {
         lines
       ),
     showsPromptBeforeBind,
-    bindDeadlineMs: cronBindDeadlineMs()
+    bindDeadlineMs: bindDeadlineMs(BUTLER_STARTS_WITHIN_MS)
   })
   const tabState = {
     backendOf: (tabId: string) => backendIdOf(ptyMgr.get(tabId)?.kind),
@@ -4383,7 +4409,7 @@ app.whenReady().then(() => {
         sessionBackends.ownerOfTab(tabId)?.accountItPicked(tabId),
         listAccounts()
       ),
-    bindDeadlineMs: cronBindDeadlineMs(),
+    bindDeadlineMs: bindDeadlineMs(A_RUN_THAT_CHECKS_OUT_A_HUGE_REPO_STARTS_WITHIN_MS),
     closeRecheckMs: cronTestMs('KOLOFT_CRON_CLOSE_RECHECK_MS', CRON_CLOSE_RECHECK_MS),
     setInterval,
     clearInterval,
@@ -5024,11 +5050,12 @@ function stopTabProcess(tabId: string, restarting = false): Promise<boolean> {
 }
 
 function archiveSession(id: string): boolean {
+  const rowAbove = workspaceMgr?.linkedTo(id)
   const archived = sessionBackends.archive(id)
   if (archived) {
     attention.clearSession(id)
     nudge.forgetSession(id)
-    startedSessions.forget(id)
+    startedSessions.forget(id, rowAbove)
     readerDocs.forget(id)
     sessionsOnThings?.forget(id)
   }
@@ -5438,7 +5465,7 @@ async function createSession(options: CreateTabOptions): Promise<CreateTabResult
   const made = await sessionBackends.create(await withPastedPicturesOnItsMachine(options))
   const thing =
     options.startedFor ?? (options.picksUpFrom && sessionsOnThings?.startedFor(options.picksUpFrom))
-  if (made.ok && kind && thing) sessionsOnThings?.started(made.id, kind, thing)
+  if (made.ok && kind && thing) sessionsOnThings?.started(made.id, kind, thing, options.name)
   return made
 }
 
@@ -5776,7 +5803,7 @@ async function startHelper(
   const opened = await butler?.open(A_HELPER_HAS_IT)
   if (!opened) return { ok: false, error: STILL_STARTING }
   if (!opened.ok) return opened
-  const parent = (await tabReady(opened.tabId, cronBindDeadlineMs(), false))
+  const parent = (await tabReady(opened.tabId, bindDeadlineMs(BUTLER_STARTS_WITHIN_MS), false))
     ? sessionOfTab(opened.tabId)
     : undefined
   if (!parent) return { ok: false, error: `${butlerNameNow()} did not get ready in time.` }
@@ -5851,7 +5878,8 @@ async function launchCronRun(req: LaunchRequest): Promise<LaunchResult> {
 
 const STILL_STARTING = 'Koloft is still starting — try again in a moment.'
 
-const CRON_BIND_DEADLINE_MS = 90_000
+const A_RUN_THAT_CHECKS_OUT_A_HUGE_REPO_STARTS_WITHIN_MS = 5 * 60_000
+const BUTLER_STARTS_WITHIN_MS = 90_000
 const CRON_CLOSE_RECHECK_MS = 60_000
 function cronTestMs(name: string, dflt: number): number {
   return (BACKGROUND_TEST && Number(process.env[name])) || dflt
@@ -5863,8 +5891,8 @@ function nonNegativeTestMs(name: string, dflt: number): number {
   const parsed = Number(raw)
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : dflt
 }
-function cronBindDeadlineMs(): number {
-  return cronTestMs('KOLOFT_CRON_BIND_DEADLINE_MS', CRON_BIND_DEADLINE_MS)
+function bindDeadlineMs(dflt: number): number {
+  return cronTestMs('KOLOFT_CRON_BIND_DEADLINE_MS', dflt)
 }
 
 const resumeProbes: ResumeProbes = {
@@ -6909,6 +6937,7 @@ const { TODO_NEWS } = startedPlugins.todo
 const {
   service: inboxService,
   rekeySessionLink,
+  conversationReplaced,
   openHighCount,
   focusCard,
   flushInbox

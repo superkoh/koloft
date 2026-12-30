@@ -86,6 +86,7 @@ import { aYesForAnAskTheOwnerAnsweredRunsNothingOfTheNext } from './helpers/code
 import { koloftInSession } from './helpers/remoteTab'
 import {
   aHelperBroughtBackKeepsItAwakeUntilClosed,
+  aFinishedHelperShowsForNewWorkButNotForAMessage,
   aHelperFinishes,
   anOldSessionAsksAgainUntilThePersonPicksTheModel,
   ASKS_TO_RUN_AN_MCP_TOOL,
@@ -103,11 +104,15 @@ import {
   modelPicks,
   restoreFrom,
   seedAnOldCodexSessionWhereAModelApproves,
+  SESSIONS_THAT_SPAWN_A_HELPER,
+  startsAHelperThatOutlastsTheCase,
   stopsFromItsCard,
+  theHelpersKeepTheirSessionsAwakeUntilTheyEnd,
   threadsLetGo,
   threadsOpenedWith,
   toolApprovalAnswers,
   type CodexWireLine,
+  type HelperAtWork,
   type ThreadOpenedWith
 } from './helpers/codex'
 import {
@@ -1714,6 +1719,55 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
     }
   })
 
+  // ADR-0039 CODEX§4
+  test('a helper agent still at work in a Codex session there when Koloft was quit to keep it running is on that row as working again once Koloft is back, under the name it had, whichever way Codex spawned it, and keeps the session from going to sleep until it ends', async ({
+    env
+  }) => {
+    test.setTimeout(360_000)
+    installCodexOnFakeRemote(env)
+    seedSettings(env, { hintsOff: true })
+    env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+    env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
+    const titled = (page: Page, title: string): Locator =>
+      wsRows(page, REMOTE_WS_NAME).filter({ hasText: title })
+    const left: (Omit<HelperAtWork, 'row'> & { title: string })[] = []
+    const first = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(first.page, env)
+      for (const { title, line, onceItEnds } of SESSIONS_THAT_SPAWN_A_HELPER) {
+        fs.writeFileSync(path.join(machineHome(env), 'fake-codex-next-title'), title)
+        await newSessionInWith(first.page, REMOTE_WS_NAME, 'Codex')
+        const row = titled(first.page, title)
+        await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
+        const serverTab = (await row.getAttribute('data-tab-id'))!
+        left.push({
+          title,
+          name: await startsAHelperThatOutlastsTheCase(first.page, row, machineHome(env), line),
+          onceItEnds,
+          itsSessionIsAwake: () => serverAlive(env, serverTab)
+        })
+      }
+      await startSessionIn(first.page, 'ws-a', { method: 'Claude' })
+      await waitStartupTurnOver(first.page, 'ws-a')
+      await keepsRunningAndQuits(first)
+    } finally {
+      await quitAndClose(first.app)
+    }
+
+    const again = await launchWithRemote(env)
+    try {
+      await switchToRow(again.page, wsRows(again.page, 'ws-a').first())
+      await theHelpersKeepTheirSessionsAwakeUntilTheyEnd({
+        page: again.page,
+        home: machineHome(env),
+        helpers: left.map((helper) => ({ ...helper, row: titled(again.page, helper.title) })),
+        pastTheirSleepTimeMs: 2 * (WAITING_TO_IDLE_MS + IDLE_TO_SLEEP_MS)
+      })
+    } finally {
+      await quitAndClose(again.app)
+    }
+  })
+
   // ADR-0039
   test('E-RC-33: “Stop all & quit” while the script that starts the app-server of a remote Codex tab still runs on the machine leaves no app-server and no keeper there, though that script goes on after the stop and after its ssh line is gone', async ({
     env
@@ -2028,6 +2082,41 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
         await quitAndClose(app)
       }
     })
+
+  // CODEX§4
+  test('a helper with a task name that finished in a Codex session there is on its row as working again, under the same name, once it is given new work, not when it only gets a message, and keeps the session from going to sleep until it ends', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    installCodexOnFakeRemote(env)
+    env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+    env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
+    seedSettings(env, { hintsOff: true })
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      const { tabId } = await startRemoteCodex(page, env)
+      const row = wsRows(page, REMOTE_WS_NAME).first()
+      const home = machineHome(env)
+      const name = await aFinishedHelperShowsForNewWorkButNotForAMessage(page, row, home)
+      await startSessionIn(page, 'ws-a', { method: 'Claude' })
+      await theHelpersKeepTheirSessionsAwakeUntilTheyEnd({
+        page,
+        home,
+        helpers: [
+          {
+            row,
+            name,
+            onceItEnds: 'leaves the row',
+            itsSessionIsAwake: () => serverAlive(env, tabId!)
+          }
+        ],
+        pastTheirSleepTimeMs: 2 * (WAITING_TO_IDLE_MS + IDLE_TO_SLEEP_MS)
+      })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
 
   // CODEX§3 CODEX§25
   test('E-RC-20: Esc on an approval the app-server on the machine asks for takes the remote Codex row off waiting for approval at once, and Esc in the middle of a turn there takes it off working at once', async ({

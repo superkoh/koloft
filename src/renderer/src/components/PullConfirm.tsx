@@ -5,7 +5,7 @@ const LATE_PRESS_MS = 500
 
 function swallowPressesMeantForThisQuestion(): void {
   const swallow = (e: Event): void => e.stopImmediatePropagation()
-  for (const press of ['keydown', 'click']) {
+  for (const press of ['keydown', 'pointerdown', 'click']) {
     window.addEventListener(press, swallow, true)
     setTimeout(() => window.removeEventListener(press, swallow, true), LATE_PRESS_MS)
   }

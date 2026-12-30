@@ -24,6 +24,7 @@ import {
   type PickedPlace,
   type SettledRecord
 } from '@shared/inbox'
+import type { SessionOnIt } from '@core/sessionsOnThings'
 import { errorText } from '@core/errorText'
 import type {
   BeforeStartHook,
@@ -64,6 +65,17 @@ function settledKey(source: string, key: string): string {
 function autoSessionOf(card: InboxCard): string | undefined {
   const auto = card.links.find((l) => l.auto && l.to.type === 'session')
   return auto && auto.to.type === 'session' ? auto.to.session : undefined
+}
+
+const opensLabel = (title: string): string => `Open “${title}”`
+
+function linkToItsSession(card: InboxCard, { sessionRef, title }: SessionOnIt): void {
+  const opens: InboxLink = {
+    label: opensLabel(title),
+    to: { type: 'session', session: sessionRef },
+    auto: true
+  }
+  card.links = [...card.links.filter((l) => !l.auto), opens].slice(-INBOX_LIMIT.links)
 }
 
 function whatAPressMeans(card: InboxCardBody, actionId: string): unknown {
@@ -169,7 +181,7 @@ export class Inbox implements InboxService {
     this.host.changed()
     return {
       post: (input, options) => this.post(def.id, input, options),
-      withdraw: (key, reason) => this.withdraw(def.id, key, reason),
+      withdraw: (key, reason, takenBy) => this.withdraw(def.id, key, reason, takenBy),
       remove: (key) => this.remove(def.id, key),
       list: (filter) => this.listForSource(def.id, filter),
       openInTheWholeInbox: () => this.all().filter((c) => c.state === 'needs-you').length,
@@ -379,16 +391,32 @@ export class Inbox implements InboxService {
     return { status: 'created', id: card.id, warnings }
   }
 
-  private withdraw(sourceId: string, key: string, reason?: string): boolean {
+  private withdraw(sourceId: string, key: string, reason?: string, takenBy?: SessionOnIt): boolean {
     this.requireSource(sourceId)
     const card = this.findCard(sourceId, key)
+    if (card?.state === 'closed' && takenBy) this.nameItsSessionNow(card, takenBy, reason)
     if (!card || card.state !== 'needs-you') return false
     card.press = null
     card.note = null
+    if (takenBy) linkToItsSession(card, takenBy)
     const cleanReason = reason?.trim() || null
     this.closeCard(card, 'withdrawn', cleanReason ?? 'Closed', 'source', cleanReason)
     this.host.changed()
     return true
+  }
+
+  private nameItsSessionNow(card: InboxCard, takenBy: SessionOnIt, reason = ''): void {
+    const named = card.links.find((l) => l.auto && l.to.type === 'session')
+    if (card.outcome !== 'withdrawn' || !named) return
+    const isTheSameSession = autoSessionOf(card) === takenBy.sessionRef
+    if (isTheSameSession && (takenBy.hasNoTitleYet || named.label === opensLabel(takenBy.title)))
+      return
+    linkToItsSession(card, takenBy)
+    card.status = cutStatus(reason)
+    card.history[0] = { ...card.history[0], status: card.status, why: reason }
+    const settled = this.settled.get(settledKey(card.source, card.key))
+    if (settled) settled.session = takenBy.sessionRef
+    this.host.changed()
   }
 
   private remove(sourceId: string, key: string): boolean {
@@ -609,12 +637,7 @@ export class Inbox implements InboxService {
       this.host.changed()
       return
     }
-    const opened: InboxLink = {
-      label: `Open “${outcome.title}”`,
-      to: { type: 'session', session: outcome.sessionRef },
-      auto: true
-    }
-    card.links = [...card.links.filter((l) => !l.auto), opened].slice(-INBOX_LIMIT.links)
+    linkToItsSession(card, outcome)
     card.note = null
     this.closeCard(
       card,
@@ -628,11 +651,19 @@ export class Inbox implements InboxService {
   }
 
   rekeySessionLink(from: string, to: string): void {
+    this.moveLinks(from, to, () => true)
+  }
+
+  conversationReplaced(from: string, by: string): void {
+    this.moveLinks(from, by, (link) => !!link.auto)
+  }
+
+  private moveLinks(from: string, to: string, moves: (link: InboxLink) => boolean): void {
     if (!from || from === to) return
     let moved = 0
     for (const c of this.cards.values()) {
       for (const l of c.links) {
-        if (l.to.type === 'session' && l.to.session === from) {
+        if (l.to.type === 'session' && l.to.session === from && moves(l)) {
           l.to = { type: 'session', session: to }
           moved++
         }

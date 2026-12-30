@@ -717,7 +717,7 @@ describe('CodexObservation', () => {
   })
 
   // CODEX§26
-  it('reads an MCP tool approval as one question with the choices Codex draws for it, and every parameter whole, laid out as Codex shows the first three', () => {
+  it('reads an MCP tool approval as one question, marked as a tool approval, with the choices Codex draws for it, and every parameter whole, laid out as Codex shows the first three', () => {
     const f = fixture()
     f.bind()
     const approval = (persist: unknown, params: { name: string; value: unknown }[]) => ({
@@ -770,7 +770,8 @@ describe('CodexObservation', () => {
           ].join('\n'),
           options: ['Allow', 'Allow for this session', 'Always allow', 'Cancel'],
           takesOwnWords: false,
-          picksSeveral: false
+          picksSeveral: false,
+          approvesATool: true
         }
       ]
     })
@@ -784,7 +785,8 @@ describe('CodexObservation', () => {
           question: 'Allow the probe MCP server to run tool "ping"?',
           options: ['Allow', 'Cancel'],
           takesOwnWords: false,
-          picksSeveral: false
+          picksSeveral: false,
+          approvesATool: true
         }
       ]
     })
@@ -937,6 +939,163 @@ describe('CodexObservation', () => {
     expect(f.background()).toEqual([expect.objectContaining({ label: 'lint_checker' })])
   })
 
+  // CODEX§4
+  describe('a helper with a task name', () => {
+    type Fixture = ReturnType<typeof fixture>
+    const AT_WORK = [
+      expect.objectContaining({ kind: 'agent', label: 'lint_checker', state: 'working' })
+    ]
+    const activity = (kind: string, id: string) => ({
+      item: {
+        type: 'subAgentActivity',
+        id,
+        kind,
+        agentThreadId: B,
+        agentPath: '/root/plan/lint_checker'
+      }
+    })
+    const helperIs = (f: Fixture, type: string) =>
+      f.server('thread/status/changed', {
+        threadId: B,
+        status: type === 'active' ? { type, activeFlags: [] } : { type }
+      })
+    const turnOver = (f: Fixture, id: string, status: string) =>
+      f.server('turn/completed', { threadId: B, turn: { id, status } })
+    const begins = (f: Fixture, id: string) => {
+      helperIs(f, 'active')
+      f.server('turn/started', { threadId: B, turn: { id } })
+    }
+    const ends = (f: Fixture, id: string) => {
+      f.server('item/started', activity('completed', `subagent-completed-${id}`))
+      helperIs(f, 'idle')
+      turnOver(f, id, 'completed')
+      f.server('item/completed', activity('completed', `subagent-completed-${id}`))
+    }
+    const endsAsCodex161TellsIt = (f: Fixture, id: string) => {
+      helperIs(f, 'idle')
+      turnOver(f, id, 'completed')
+      f.server('item/started', activity('completed', `subagent-completed-${id}`))
+      f.server('item/completed', activity('completed', `subagent-completed-${id}`))
+    }
+    const isInterrupted = (f: Fixture, id: string) => {
+      f.server('item/started', activity('interrupted', 'call-interrupt'))
+      f.server('item/completed', activity('interrupted', 'call-interrupt'))
+      helperIs(f, 'idle')
+      turnOver(f, id, 'interrupted')
+    }
+    const fails = (f: Fixture, id: string) => {
+      helperIs(f, 'systemError')
+      turnOver(f, id, 'failed')
+    }
+    const inAMainTurn = (f: Fixture, id: string, whatItDoes: () => void) => {
+      f.server('turn/started', { turn: { id } })
+      whatItDoes()
+      f.server('turn/completed', { turn: { id, status: 'completed' } })
+    }
+    const isSpokenTo = (f: Fixture) => {
+      f.server('item/started', activity('interacted', 'call-speak'))
+      f.server('item/completed', activity('interacted', 'call-speak'))
+    }
+    const withAHelperAtWork = () => {
+      const f = fixture()
+      f.bind()
+      inAMainTurn(f, 'main', () => {
+        f.server('item/started', activity('started', 'call-spawn'))
+        helperIs(f, 'idle')
+        f.server('item/completed', activity('started', 'call-spawn'))
+        begins(f, 'first')
+      })
+      expect(f.background()).toEqual(AT_WORK)
+      return f
+    }
+    const givenNewWorkAfterIt =
+      (itStops: (f: Fixture, id: string) => void, itEnds = ends) =>
+      (f: Fixture) => {
+        itStops(f, 'first')
+        inAMainTurn(f, 'more', () => {
+          isSpokenTo(f)
+          begins(f, 'second')
+        })
+        return itEnds
+      }
+
+    it.each<[string, (f: Fixture) => typeof ends]>([
+      ['after it finished', givenNewWorkAfterIt(ends)],
+      [
+        'after it finished, on a Codex that says so only after its turn is over',
+        givenNewWorkAfterIt(endsAsCodex161TellsIt, endsAsCodex161TellsIt)
+      ],
+      ['after its turn failed', givenNewWorkAfterIt(fails)],
+      ['after it was interrupted', givenNewWorkAfterIt(isInterrupted)],
+      [
+        'it was given while still at its first',
+        (f) => {
+          inAMainTurn(f, 'more', () => isSpokenTo(f))
+          expect(f.background()).toEqual(AT_WORK)
+          ends(f, 'first')
+          begins(f, 'second')
+          return ends
+        }
+      ]
+    ])(
+      'is listed as working again under its name, and keeps the session working, when it does new work %s, until that work ends',
+      (_when, doesNewWork) => {
+        const f = withAHelperAtWork()
+        const itEnds = doesNewWork(f)
+        expect(f.background()).toEqual(AT_WORK)
+        expect(f.status()).toBe('working')
+        itEnds(f, 'second')
+        expect(f.background()).toEqual([])
+        expect(f.status()).toBe('waiting')
+      }
+    )
+
+    it('makes the session ask for an approval it needs in new work given after it finished, and working again once the owner says yes', () => {
+      const f = withAHelperAtWork()
+      givenNewWorkAfterIt(ends)(f)
+      f.server('thread/status/changed', {
+        threadId: B,
+        status: { type: 'active', activeFlags: ['waitingOnApproval'] }
+      })
+      f.server(
+        'item/commandExecution/requestApproval',
+        { threadId: B, turnId: 'second', command: 'npm test' },
+        7
+      )
+      expect(f.status()).toBe('approval')
+      f.observer.receive('client', { id: 7, result: { decision: 'accept' } })
+      helperIs(f, 'active')
+      expect(f.status()).toBe('working')
+      expect(f.background()).toEqual(AT_WORK)
+    })
+
+    it.each<[string, (f: Fixture) => void]>([
+      [
+        'after it finished',
+        (f) => {
+          ends(f, 'first')
+          inAMainTurn(f, 'more', () => isSpokenTo(f))
+        }
+      ],
+      [
+        'while it works, once that work ends',
+        (f) => {
+          inAMainTurn(f, 'more', () => isSpokenTo(f))
+          expect(f.background()).toEqual(AT_WORK)
+          ends(f, 'first')
+        }
+      ]
+    ])(
+      'is not listed, and leaves the session waiting, when it gets a plain message %s',
+      (_when, getsAMessage) => {
+        const f = withAHelperAtWork()
+        getsAMessage(f)
+        expect(f.background()).toEqual([])
+        expect(f.status()).toBe('waiting')
+      }
+    )
+  })
+
   it('shows a surviving command as unclassified background while the turn itself lands waiting', () => {
     const f = fixture()
     f.bind()
@@ -1071,33 +1230,60 @@ describe('CodexObservation', () => {
       expect(f.observer.processOf(commandIn(f)!.id)).toEqual({ threadId: B, processId: '19270' })
     })
 
-    it('a child announced as sub-agent activity, whose end Codex sends before its last turn completes; its prints and its end still count', () => {
-      const f = fixture()
-      f.bind()
-      const activity = (kind: string) => ({
+    type Fixture = ReturnType<typeof fixture>
+    const isTold = (f: Fixture, method: string, kind: string) =>
+      f.server(method, {
         item: { type: 'subAgentActivity', id: 'call', kind, agentThreadId: B, agentPath: '/root/x' }
       })
-      f.server('item/started', activity('started'))
-      f.server('item/completed', activity('started'))
-      f.server('turn/started', { threadId: B, turn: { id: 'child' } })
-      f.server('item/started', { threadId: B, item: command })
-      f.server('item/started', activity('completed'))
+    const turnEnds = (f: Fixture, status: string) => {
       f.server('thread/status/changed', { threadId: B, status: { type: 'idle' } })
-      f.server('turn/completed', { threadId: B, turn: { id: 'child', status: 'completed' } })
-      f.server('item/completed', activity('completed'))
-      expect(f.background()).toEqual(listedWithStop)
-      const { id } = commandIn(f)!
-      expect(f.observer.processOf(id)).toEqual({ threadId: B, processId: '19270' })
-      f.server('item/commandExecution/outputDelta', { threadId: B, itemId: 'call_c3', delta: 'x' })
-      expect(f.events.filter((e) => e.type === 'background-printed')).toEqual([
-        { type: 'background-printed', ids: [id] }
-      ])
-      f.server('item/completed', {
-        threadId: B,
-        item: { ...command, status: 'failed', exitCode: -1 }
-      })
-      expect(f.background()).toEqual([])
-    })
+      f.server('turn/completed', { threadId: B, turn: { id: 'child', status } })
+    }
+
+    it.each<[string, (f: Fixture) => void, object]>([
+      [
+        'whose end Codex sends before its last turn completes',
+        (f) => {
+          isTold(f, 'item/started', 'completed')
+          turnEnds(f, 'completed')
+          isTold(f, 'item/completed', 'completed')
+        },
+        { status: 'failed', exitCode: -1 }
+      ],
+      [
+        'that the main agent interrupts',
+        (f) => {
+          isTold(f, 'item/started', 'interrupted')
+          isTold(f, 'item/completed', 'interrupted')
+          turnEnds(f, 'interrupted')
+        },
+        { status: 'completed', exitCode: 0 }
+      ]
+    ])(
+      'a child announced as sub-agent activity, %s; its prints and its end still count',
+      (_what, stops, itsEnd) => {
+        const f = fixture()
+        f.bind()
+        isTold(f, 'item/started', 'started')
+        isTold(f, 'item/completed', 'started')
+        f.server('turn/started', { threadId: B, turn: { id: 'child' } })
+        f.server('item/started', { threadId: B, item: command })
+        stops(f)
+        expect(f.background()).toEqual(listedWithStop)
+        const { id } = commandIn(f)!
+        expect(f.observer.processOf(id)).toEqual({ threadId: B, processId: '19270' })
+        f.server('item/commandExecution/outputDelta', {
+          threadId: B,
+          itemId: 'call_c3',
+          delta: 'x'
+        })
+        expect(f.events.filter((e) => e.type === 'background-printed')).toEqual([
+          { type: 'background-printed', ids: [id] }
+        ])
+        f.server('item/completed', { threadId: B, item: { ...command, ...itsEnd } })
+        expect(f.background()).toEqual([])
+      }
+    )
 
     it('and goes with its child when the session closes that child, as Codex ends the command then without a word', () => {
       const f = fixture()

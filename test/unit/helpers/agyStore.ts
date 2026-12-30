@@ -14,6 +14,7 @@ export interface SummaryFixture {
   agent_name?: string
   killed?: number
   app_data_dir?: string
+  non_top_level?: 0 | 1
   dbRemoved?: true
 }
 
@@ -31,6 +32,8 @@ const SUMMARY_COLUMNS = [
 ] as const
 
 export function writeSummaries(geminiDir: string, rows: SummaryFixture[]): void {
+  const sinceAgy164 = rows.some((row) => row.non_top_level !== undefined)
+  const columns = [...SUMMARY_COLUMNS, ...(sinceAgy164 ? ['non_top_level'] : [])]
   const file = summariesDb(geminiDir)
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const db = new DatabaseSync(file)
@@ -45,10 +48,10 @@ export function writeSummaries(geminiDir: string, rows: SummaryFixture[]): void 
       parent_conversation_id text not null default '',
       agent_name text not null default '',
       killed integer not null default 0,
-      app_data_dir text not null default ''
+      app_data_dir text not null default ''${sinceAgy164 ? ', non_top_level numeric not null default false' : ''}
     )`)
     const insert = db.prepare(
-      `insert or replace into conversation_summaries (${SUMMARY_COLUMNS.join(', ')}) values (${SUMMARY_COLUMNS.map(() => '?').join(', ')})`
+      `insert or replace into conversation_summaries (${columns.join(', ')}) values (${columns.map(() => '?').join(', ')})`
     )
     for (const row of rows) {
       if (!row.dbRemoved) {
@@ -66,12 +69,19 @@ export function writeSummaries(geminiDir: string, rows: SummaryFixture[]): void 
         row.parent_conversation_id ?? '',
         row.agent_name ?? '',
         row.killed ?? 0,
-        row.app_data_dir ?? ''
+        row.app_data_dir ?? '',
+        ...(sinceAgy164 ? [row.non_top_level ?? 0] : [])
       )
     }
   } finally {
     db.close()
   }
+}
+
+export function writeSettings(geminiDir: string, settings: unknown): void {
+  const file = path.join(geminiDir, 'antigravity-cli', 'settings.json')
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, JSON.stringify(settings))
 }
 
 export interface StepFixture {
