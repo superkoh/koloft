@@ -58,7 +58,10 @@ function pruneMarkersOfDeadTabs(regDir: string, peerOwnsTab: (tabId: string) => 
   }
 }
 
-export function setupHooks(peerOwnsTab: (tabId: string) => boolean): HookDirs {
+export function setupHooks(
+  peerOwnsTab: (tabId: string) => boolean,
+  settingsStoppedJobsStartFrom: readonly string[]
+): HookDirs {
   const base = app.getPath('userData')
   const hookDir = path.join(base, 'hooks')
   const settingsDir = path.join(hookDir, 'settings')
@@ -67,7 +70,13 @@ export function setupHooks(peerOwnsTab: (tabId: string) => boolean): HookDirs {
   fs.mkdirSync(settingsDir, { recursive: true })
   fs.mkdirSync(regDir, { recursive: true })
   const ofAPeersTab = (name: string): boolean => peerOwnsTab(name.split('.')[0])
-  for (const dir of [regDir, settingsDir]) pruneStale(dir, undefined, false, ofAPeersTab)
+  pruneStale(regDir, undefined, false, ofAPeersTab)
+  pruneStale(
+    settingsDir,
+    undefined,
+    false,
+    (name) => ofAPeersTab(name) || settingsStoppedJobsStartFrom.includes(name)
+  )
   pruneMarkersOfDeadTabs(regDir, peerOwnsTab)
 
   return { hookDir, settingsDir, regDir }
