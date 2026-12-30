@@ -216,7 +216,7 @@ function makeHarness(
     killed: (id: string) => {
       killedTabs.push(id)
     },
-    bindDeadlineMs: 90 * SEC,
+    bindDeadlineMs: 5 * MIN,
     closeRecheckMs: 1 * MIN,
     setInterval: ((cb: () => void, ms: number) => {
       const id = nextId++
@@ -1275,7 +1275,7 @@ describe('CronRunner — BB-E26: the first tick after the Mac wakes waits 30 sec
     })
     expect(h.killTab).toHaveBeenCalledTimes(1)
     expect(h.jobs[1].history).toMatchObject([
-      { state: 'failed', note: 'Claude did not start within 90 seconds' }
+      { state: 'failed', note: 'Claude did not start within 5 minutes' }
     ])
   })
 })
@@ -1666,18 +1666,18 @@ describe('CronRunner — #3605: a time that passed while Koloft was closed or th
     { sleep: 'a long sleep', asleep: at(10, 0, 40), awake: at(12, 0) },
     {
       sleep: 'a long sleep whose wake finds the start deadline overdue before the tick',
-      asleep: at(10, 1, 25),
+      asleep: at(10, 4, 55),
       awake: at(12, 0)
     },
-    { sleep: 'a sleep of 55 seconds', asleep: at(10, 0, 40), awake: at(10, 1, 35) },
+    { sleep: 'a sleep of 55 seconds', asleep: at(10, 4, 20), awake: at(10, 5, 15) },
     {
       sleep: 'a long sleep that falls while its screen is read at the start deadline',
-      asleep: at(10, 1, 30),
+      asleep: at(10, 5),
       awake: at(12, 0)
     },
     {
       sleep: 'a long sleep whose wake finds that screen read before the tick',
-      asleep: at(10, 1, 30),
+      asleep: at(10, 5),
       awake: at(12, 0),
       screenFirst: true
     }
@@ -1699,16 +1699,16 @@ describe('CronRunner — #3605: a time that passed while Koloft was closed or th
       }
       await h.sleepUntil(awake)
       screenIsRead([])
-      await h.fireTimers(awake + 89 * SEC)
+      await h.fireTimers(awake + 5 * MIN - 1 * SEC)
       expect(h.killTab).not.toHaveBeenCalled()
       expect(h.runner.state().live).toMatchObject([{ state: 'launching' }])
 
-      await h.fireTimers(awake + 90 * SEC)
+      await h.fireTimers(awake + 5 * MIN)
       screenIsRead([])
       await flush()
       expect(h.killTab).toHaveBeenCalledTimes(1)
       expect(h.jobs[0].history).toMatchObject([
-        { state: 'failed', note: 'Claude did not start within 90 seconds and said nothing' }
+        { state: 'failed', note: 'Claude did not start within 5 minutes and said nothing' }
       ])
     }
   )
@@ -4739,7 +4739,7 @@ describe('CronRunner — a job that runs once', () => {
       refused.flags.account = true
 
       const neverBound = await dueRunStarted()
-      await neverBound.fireTimers(at(10, 7))
+      await neverBound.fireTimers(at(10, 11))
 
       const skipped = makeHarness([makeJob(once('10:05'))])
       skipped.runner.start()
@@ -4766,7 +4766,7 @@ describe('CronRunner — a job that runs once', () => {
 
     it('a run that could not start keeps the job on the list even once the owner opened a session of their own in its folder and closed it, also after Koloft starts again', async () => {
       const h = await dueRunStarted()
-      await h.fireTimers(at(10, 7))
+      await h.fireTimers(at(10, 11))
       const [failed] = h.jobs[0].history
       expect(failed).toMatchObject({ state: 'failed', worktree: expect.any(String) })
       h.runner.onPtyExit('tab-owner', {
