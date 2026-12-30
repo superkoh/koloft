@@ -86,7 +86,7 @@ const THE_TURNS_END_IS_LOOKED_FOR_EVERY_MS = 50
 
 export class SessionAsks {
   private awaitingTaken = new Map<string, Set<(taken: boolean) => void>>()
-  private ended = new Set<string>()
+  private waitsToSay = new Set<string>()
   private listeners: AskListener[] = []
 
   constructor(private d: SessionAskDeps) {}
@@ -241,7 +241,7 @@ export class SessionAsks {
       !asksAgain() &&
       (messagesWaitForItsTurn || this.d.turnOver(tab)) &&
       this.d.status(tab) !== 'approval'
-    this.ended.delete(tab)
+    this.waitsToSay.add(tab)
     const giveUpAt = Date.now() + THE_TURN_ENDS_AFTER_A_NO_WITHIN_MS
     while (!asksAgain() && !takesAMessage() && Date.now() < giveUpAt)
       await sleep(THE_TURNS_END_IS_LOOKED_FOR_EVERY_MS)
@@ -249,7 +249,7 @@ export class SessionAsks {
     const anotherMessageRuns =
       !!backend &&
       !asksAgain() &&
-      !this.ended.has(tab) &&
+      this.waitsToSay.has(tab) &&
       this.d.status(tab) === 'working' &&
       agentManifest(backend).flags.aMessageKoloftCannotSeeMayRunAfterANo
     if (!say || !(takesAMessage() || anotherMessageRuns)) return NO_TAKEN_WORDS_NOT_SENT
@@ -330,7 +330,7 @@ export class SessionAsks {
   }
 
   forget(tab: string): void {
-    this.ended.add(tab)
+    this.waitsToSay.delete(tab)
     for (const settle of this.awaitingTaken.get(tab) ?? []) settle(false)
     for (const a of this.d.agents.everyAgent()) a.forgetAsks(tab)
   }
