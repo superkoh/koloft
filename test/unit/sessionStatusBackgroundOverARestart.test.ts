@@ -232,7 +232,7 @@ async function aTurnThatLeftACommand(
           cwd: `ssh://devbox${cwd}`,
           agentStartedUnder: tab
         })
-        expect(opened).toEqual({ ok: true, id: shown, cwd: expect.any(String) })
+        expect(opened).toMatchObject({ ok: true, id: shown, movedTo: conversation })
       }
     }
     koloftDies = () => {

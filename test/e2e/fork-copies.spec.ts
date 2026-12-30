@@ -95,11 +95,7 @@ const conversationOf = (home: string, pid: number): string =>
 async function takesTheMoveThatWaits(home: string, pid: number): Promise<string> {
   const before = conversationOf(home, pid)
   fs.writeFileSync(path.join(home, 'go-later'), '')
-  await expect.poll(() => conversationOf(home, pid), within).not.toBe(before).catch((e) => {
-    const io = path.join(home, '..', 'io')
-    if (fs.existsSync(io)) for (const f of fs.readdirSync(io)) if (f.endsWith('.out')) console.log('PANE', f, processAlive(pid), JSON.stringify(fs.readFileSync(path.join(io, f), 'utf8').slice(-3500)))
-    throw e
-  })
+  await expect.poll(() => conversationOf(home, pid), within).not.toBe(before)
   return conversationOf(home, pid)
 }
 
