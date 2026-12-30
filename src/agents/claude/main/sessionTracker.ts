@@ -26,7 +26,11 @@ import type { ToolShellsOnMachine } from './machineToolShells'
 import { sharedProcessTable } from '../../../main/processTable'
 import { envMs, turnOf, type SessionRuntime, type Turn } from '@core/agent/sessionRuntime'
 import type { ToolCall } from '@core/moment'
-import { readAppendedLines, type AppendCursor } from '../../../main/appendedLines'
+import {
+  readAppendedLines,
+  readAppendedLinesNow,
+  type AppendCursor
+} from '../../../main/appendedLines'
 import { capTouched, shellWrittenFiles, touchedItem } from '../../../main/touchedFiles'
 import {
   MACHINE_ASKS_AT_MOST_EVERY_MS,
@@ -97,6 +101,7 @@ const TURN_TEXT_WAIT_MS = envMs('KOLOFT_TURN_TEXT_WAIT_MS', 5000)
 const A_WAITING_LINE_STARTS_WITHIN_MS = envMs('KOLOFT_WAITING_LINE_STARTS_MS', 1000)
 const A_COMPACT_THAT_WAITED_IS_BELIEVED_FOR_MS = envMs('KOLOFT_COMPACT_THAT_WAITED_MS', 180_000)
 const A_STOP_WAITS_FOR_ITS_LINES_AT_MOST_MS = 60_000
+const A_REPLY_LEFT_BEHIND_IS_LOOKED_FOR_EVERY_MS = 250
 
 function machineAnswerIsTrusted(t: Pick<Tracked, 'machineAnsweredAt'>, now: number): boolean {
   return now - t.machineAnsweredAt < MACHINE_ANSWER_TRUSTED_FOR_MS
@@ -321,6 +326,12 @@ interface TranscriptLeft extends AppendCursor {
   file: string
 }
 
+interface TurnLeft extends TranscriptLeft {
+  read: TurnReader
+  failed?: string
+  stoppedWithEsc?: TalkTurn
+}
+
 export interface ConversationLeft {
   sessionId: string
   transcriptPath?: string
@@ -513,40 +524,52 @@ interface TurnsReadBack {
   inOrder: TurnInOrder[]
 }
 
-export function lastTurnsOfLines(lines: string[], n: number): TurnsReadBack & { started: number } {
-  const log = new TurnLog()
-  let started = 0
-  let ended: TalkTurn | undefined
-  for (const line of lines) {
-    const obj = parseRecord(line)
-    if (obj && aTaskNotificationOpensATurn(obj)) {
-      endTheTurnItsRecordsEnded(log, ended)
-      log.promptWithNoLine(recordTime(obj))
-    }
-    for (const piece of claudeTurnPieces(obj)) {
-      if (piece === 'tool') {
-        log.toolUsed()
-        continue
-      }
-      endTheTurnItsRecordsEnded(log, ended)
-      const before = log.open()
-      const itSaidNothingYet = !!before && saidNothing(before)
-      log.add(piece.line, piece.midTurn)
-      if (log.open() !== before || itSaidNothingYet) started++
-    }
-    if (obj) noteQuestions(log, obj, recordTime(obj), ended)
-    // CC§34
-    if (obj && obj.isSidechain !== true && obj.isApiErrorMessage === true) {
-      const open = log.open()
-      if (open) {
-        open.cutShort = 'failed'
-        const err = turnErrorLine(messageText(obj.message?.content) ?? undefined)
-        if (err) open.error = err
-      }
-    }
-    if (theTurnEndsHere(obj)) ended = log.open()
+interface TurnReader {
+  log: TurnLog
+  started: number
+  ended?: TalkTurn
+  replyDone: boolean
+}
+
+function readTurnLine(read: TurnReader, line: string): void {
+  const { log } = read
+  const obj = parseRecord(line)
+  if (obj && aTaskNotificationOpensATurn(obj)) {
+    endTheTurnItsRecordsEnded(log, read.ended)
+    const before = log.open()
+    log.promptWithNoLine(recordTime(obj))
+    if (log.open() !== before) read.replyDone = false
   }
-  return { turns: log.last(n), inOrder: log.inOrder(n), started }
+  for (const piece of claudeTurnPieces(obj)) {
+    if (piece === 'tool') {
+      read.replyDone = false
+      log.toolUsed()
+      continue
+    }
+    endTheTurnItsRecordsEnded(log, read.ended)
+    const before = log.open()
+    const itSaidNothingYet = !!before && saidNothing(before)
+    log.add(piece.line, piece.midTurn, obj?.isApiErrorMessage !== true)
+    if (log.open() !== before || itSaidNothingYet) read.started++
+    read.replyDone = piece.line.who === 'assistant' && !piece.moreFollows
+  }
+  if (obj) noteQuestions(log, obj, recordTime(obj), read.ended)
+  // CC§34
+  if (obj && obj.isSidechain !== true && obj.isApiErrorMessage === true) {
+    const open = log.open()
+    if (open) {
+      open.cutShort = 'failed'
+      const err = turnErrorLine(messageText(obj.message?.content) ?? undefined)
+      if (err) open.error = err
+    }
+  }
+  if (theTurnEndsHere(obj)) read.ended = log.open()
+}
+
+export function lastTurnsOfLines(lines: string[], n: number): TurnsReadBack & { started: number } {
+  const read: TurnReader = { log: new TurnLog(), started: 0, replyDone: false }
+  for (const line of lines) readTurnLine(read, line)
+  return { turns: read.log.last(n), inOrder: read.log.inOrder(n), started: read.started }
 }
 
 export const TRANSCRIPT_TAIL_FIRST_READ_BYTES = 64 * 1024
@@ -773,6 +796,7 @@ interface Tracked {
     stopsOfTheNext: KeptStop[]
     deadline: ReturnType<typeof setTimeout>
   }
+  stopsBeingRead: KeptStop[]
   stopsBeforeTheirLines: KeptStop[]
   theLastTurnToEndStoppedAt?: number
   lastTurnError?: string
@@ -931,6 +955,7 @@ export class SessionTracker extends EventEmitter<{
       rootPinAwaitingCatchup: false,
       turns: new TurnLog(),
       replyDone: false,
+      stopsBeingRead: [],
       stopsBeforeTheirLines: [],
       promptSinceLastStop: false,
       promptedSinceBind: false,
@@ -1218,8 +1243,12 @@ export class SessionTracker extends EventEmitter<{
     const turnsAfterIt = t.turnsAfterTheTurnReadAsHistoryTheNextStopEnds
     t.turnsAfterTheTurnReadAsHistoryTheNextStopEnds = undefined
     const sessionItCameFor = t.info.sessionId
+    const stop = { at: Date.now(), itsMachineSaysAt, failed }
+    if (turnsAfterIt === undefined) t.stopsBeingRead.push(stop)
     await this.parse(t).catch(() => {})
     if (this.tracked.get(tabId) !== t) return
+    if (turnsAfterIt === undefined && !t.stopsBeingRead.includes(stop)) return
+    t.stopsBeingRead = t.stopsBeingRead.filter((s) => s !== stop)
     const itsSessionIsStillBound = t.info.sessionId === sessionItCameFor
     if (turnsAfterIt !== undefined) {
       if (turnsAfterIt === 0) t.historyTurnAwaitsItsStop = false
@@ -1235,7 +1264,6 @@ export class SessionTracker extends EventEmitter<{
     const itsTurnWasCaughtUpAsHistory = t.historyTurnAwaitsItsStop
     t.historyTurnAwaitsItsStop = false
     const itsOwnStopCameAlready = t.stopsBeforeTheirLines.some((s) => s.itsTurn === turn)
-    const stop = { at: Date.now(), itsMachineSaysAt, failed }
     const waiting = turn && this.waitForTheLastWordsOf(t, turn)
     if (t.remote && hasAPromptOfItsOwn && turn?.reply && waiting) {
       waiting.stopsOfTheNext.push(stop)
@@ -1320,9 +1348,66 @@ export class SessionTracker extends EventEmitter<{
       t.turns.end(turn)
   }
 
-  private emitTurnEnded(t: Tracked, turn: TalkTurn, endedAfterTheNextBegan: boolean): void {
+  // CC§2
+  private endTheTurnItLeaves(t: Tracked, file: string): void {
+    const stop = t.stopsBeingRead.at(-1) ?? t.stopsBeforeTheirLines.at(-1) ?? t.endingTurn
+    t.stopsBeingRead = []
+    if (!stop || !t.caughtUp) return
+    const left: TurnLeft = {
+      file,
+      offset: t.readOffset,
+      tail: t.tailBuf,
+      read: { log: t.turns, started: 0, replyDone: t.replyDone },
+      failed: 'failed' in stop ? stop.failed : undefined,
+      stoppedWithEsc: t.turnStoppedWithEsc
+    }
+    try {
+      for (const line of readAppendedLinesNow(file, left)) readTurnLine(left.read, line)
+    } catch {}
+    if (this.itsReplyIsRead(left)) this.emitTheTurnItLeft(t, left, t.promptSinceLastStop)
+    else void this.waitForTheReplyItLeft(t, left)
+  }
+
+  private turnToEnd({ read, stoppedWithEsc }: TurnLeft): TalkTurn | undefined {
+    const open = read.log.open()
+    return open === stoppedWithEsc ? undefined : open
+  }
+
+  private itsReplyIsRead(left: TurnLeft): boolean {
+    const turn = this.turnToEnd(left)
+    return !!turn && (left.read.replyDone || left.read.ended === turn)
+  }
+
+  private async waitForTheReplyItLeft(t: Tracked, left: TurnLeft): Promise<void> {
+    const itsLinesAreStillToCome = !!t.remote && !this.turnToEnd(left)
+    const lastLookAt =
+      Date.now() +
+      (itsLinesAreStillToCome ? A_STOP_WAITS_FOR_ITS_LINES_AT_MOST_MS : TURN_TEXT_WAIT_MS)
+    while (!this.itsReplyIsRead(left) && Date.now() < lastLookAt) {
+      await sleep(A_REPLY_LEFT_BEHIND_IS_LOOKED_FOR_EVERY_MS)
+      const st = await this.statSafe(left.file)
+      const lines = st && (await readAppendedLines(left.file, st.size, left))
+      for (const line of lines ?? []) readTurnLine(left.read, line)
+    }
+    if (this.tracked.get(t.info.tabId) === t) this.emitTheTurnItLeft(t, left, true)
+  }
+
+  private emitTheTurnItLeft(t: Tracked, left: TurnLeft, theNextBegan: boolean): void {
+    const turn = this.turnToEnd(left)
+    if (!turn) return
+    this.markStopFailed(turn, left.failed)
+    left.read.log.end(turn)
+    this.emitTurnEnded(t, turn, theNextBegan, left.read.log)
+  }
+
+  private emitTurnEnded(
+    t: Tracked,
+    turn: TalkTurn,
+    endedAfterTheNextBegan: boolean,
+    log = t.turns
+  ): void {
     if (saidNothing(turn)) return
-    const lastReply = t.turns.lastReply(turn)
+    const lastReply = log.lastReply(turn)
     this.emit('turn-ended', {
       tabId: t.info.tabId,
       turn: { ...turn, said: [...turn.said] },
@@ -1720,6 +1805,7 @@ export class SessionTracker extends EventEmitter<{
       const { jsonlPath: left, sessionId: itLeft } = t.info
       const helpersThatGoOn = new Map<string, SubagentFile>()
       if (itsTasksGoOn && left && itLeft) {
+        this.endTheTurnItLeaves(t, left)
         t.leftSinceTheLastList.push({ file: left, offset: t.readOffset, tail: t.tailBuf })
         const folderLeft = left.replace(/\.jsonl$/, '')
         const folder = file.replace(/\.jsonl$/, '')
