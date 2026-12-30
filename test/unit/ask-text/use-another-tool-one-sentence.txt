@@ -10,7 +10,7 @@ never asks this: Claude Code's PermissionRequest hook always names its tool (too
 the sample: a file change approval whose item Koloft never saw start (`item/fileChange/requestApproval` carrying only `reason`), the one way a Codex approval reaches Koloft with a sentence only; not seen from a real Codex
 the raw ask: app-server frame: {"id":7,"method":"item/fileChange/requestApproval","params":{"threadId":"22222222-2222-4222-8222-222222222222","turnId":"t1","itemId":"call_unseen","reason":"Codex wants to write outside the workspace"}}
 the session row's small line: Asks: Codex wants to write outside the workspace
-Discord card: body: Codex asks for your approval: Codex wants to write outside the workspace
+Discord card: body: Codex asks for your approval: `Codex wants to write outside the workspace`
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 this ask's id: the app-server's request id: 7
@@ -47,7 +47,7 @@ the raw ask:
     7501 status: state=blocked, kind=permission, msg="Approve Schedule"
     its API's trajectory: {"trajectoryId":"t9","steps":[{"userInput":{"userConfig":{"plannerConfig":{"planModel":"M36"}}}},{"status":"CORTEX_STEP_STATUS_DONE"},{"status":"CORTEX_STEP_STATUS_WAITING","requestedInteraction":{"permission":{"resource":{"action":"schedule","target":"every hour"},"actionDescription":"Antigravity wants to set a timer"}}}]}
 the session row's small line: Asks: Antigravity wants to set a timer
-Discord card: body: Antigravity asks for your approval: Antigravity wants to set a timer
+Discord card: body: Antigravity asks for your approval: `Antigravity wants to set a timer`
 Discord card: footnote: -# Reply yes or no, or say what to do instead.
 Discord card: buttons: Yes | No
 this ask's id: the ids it had, in turn: 3f1c2b9e-0d4a-4c1e-9a7b-5e6f7a8b9c0d:2:

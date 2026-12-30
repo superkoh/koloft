@@ -1,4 +1,4 @@
-button.tbu [aria-label="1 account, highest 100%, 0 usable, 1 walled" aria-expanded="false"]
+button.tbu [data-menu="account-usage" aria-label="1 account, highest 100%, 0 usable, 1 walled" aria-expanded="false"]
   {display: flex; color: rgb(0, 0, 0); align-items: flex-end; font-family: Arial; font-size: 13.3333px; text-align: center; padding: 4px 3px 4px 3px; gap: 5px}
   span.tbu-group
     {display: flex; align-items: flex-end; gap: 5px}
