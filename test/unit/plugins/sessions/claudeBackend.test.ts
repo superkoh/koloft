@@ -61,6 +61,7 @@ import type { RemoteTab } from '../../../../src/main/host/host'
 import { askWiring } from '../../../../src/main/askWiring'
 import {
   claudeBackendIn,
+  filesUnder,
   MACHINE,
   machineIn,
   makeWorld,
@@ -182,6 +183,8 @@ function machineBackend(
   binds: [string, string][]
   events: unknown[]
   trackerHeard: [string, string, unknown][]
+  moved: [string, string, string][]
+  letGo: string[]
   writeTranscript(sid: string, records: object[]): void
   appendLog(name: string, lines: unknown[]): void
   appendLogBeforeKoloftQuit(name: string, lines: unknown[]): void
@@ -195,6 +198,8 @@ function machineBackend(
   const binds: [string, string][] = []
   const events: unknown[] = []
   const trackerHeard: [string, string, unknown][] = []
+  const moved: [string, string, string][] = []
+  const letGo: string[] = []
   const heard =
     (method: string) =>
     (id: string, what: unknown): void =>
@@ -243,11 +248,11 @@ function machineBackend(
       hooksPulledFromNowOn
     },
     showsDialogsClosing: () => false,
-    sessionRebound: () => {},
+    sessionRebound: (from: string, to: string, source: string) => moved.push([from, to, source]),
     store: () => ({
       onSessionStart: () => {},
       onSessionBound: () => {},
-      dropOwnership: () => {}
+      dropOwnership: (sid: string) => letGo.push(sid)
     }),
     userData: () => userData,
     liveRegistryOn: async () => NO_CLAUDE_LISTED_THERE,
@@ -271,6 +276,8 @@ function machineBackend(
     binds,
     events,
     trackerHeard,
+    moved,
+    letGo,
     writeTranscript: (sid, records) =>
       fs.writeFileSync(
         path.join(transcripts, `${sid}.jsonl`),
@@ -827,6 +834,33 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
       timeout: 5000
     })
     expect(m.binds).toEqual([['pty-a', 'sid-moved']])
+  })
+
+  // CC§5 ADR-0044
+  it('makes each move the claude still running there made while Koloft was closed, a /branch and then a /clear, so what is kept with the conversation goes along, and lets go of no conversation it left on the way; a /clear after that lets go of the one it left, as ever', async () => {
+    const m = machineBackend(['pty-a'])
+    m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      lastRun('prompt', 'sid-of-pty-a')
+    ])
+    m.appendLog('pty-gone.status.jsonl', [
+      lastRun('stop', 'sid-of-pty-a'),
+      { ...lastRun('start', 'sid-branch'), source: 'fork' },
+      { ...lastRun('start', 'sid-cleared'), source: 'clear' }
+    ])
+    await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-cleared'), { timeout: 5000 })
+    expect(m.binds).toEqual([
+      ['pty-a', 'sid-branch'],
+      ['pty-a', 'sid-cleared']
+    ])
+    expect(m.moved).toEqual([
+      ['sid-of-pty-a', 'sid-branch', 'fork'],
+      ['sid-branch', 'sid-cleared', 'clear']
+    ])
+    expect(m.letGo).toEqual([])
+    m.appendLog('pty-gone.status.jsonl', [{ ...lastRun('start', 'sid-next'), source: 'clear' }])
+    await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-next'), { timeout: 5000 })
+    expect(m.letGo).toEqual(['sid-cleared'])
   })
 
   // CC§5
@@ -1896,6 +1930,97 @@ describe('ClaudeBackend: resuming a session on a remote machine that ran in a wo
       planWith({ cwd: `${TREE}/src`, treeRoot: TREE, alive: false })
     ).resolves.toMatchObject({ action: 'direct' })
   })
+})
+
+// ADR-0044
+describe('ClaudeBackend: opening again a tab on a machine whose claude went on to another conversation while Koloft was closed', () => {
+  const HELD = STILL_RUNNING_THERE
+  const HOLDS_NOW = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+
+  function koloftOpenedAgain(world: World) {
+    const link = { answers: true, connected: true }
+    const conversationsOfTheTab: string[] = []
+    let remote: RemoteTab | undefined
+    const { started, pty } = recordingPty('pty-a')
+    const alive = (): ReadonlySet<string> => new Set(link.answers ? [HOLDS_NOW] : [])
+    const { run } = recordingSsh((cmd) =>
+      !cmd.includes('list-panes -a')
+        ? {}
+        : link.answers
+          ? { stdout: Buffer.from(HOLDS_NOW) }
+          : { code: 255, stderr: 'ssh: connect to host devbox port 22: Operation timed out' }
+    )
+    const backend = claudeBackendIn(
+      world,
+      { ...(pty as object), get: () => (remote ? { alive: true } : undefined) },
+      {
+        machine: { run, alive },
+        machines: { alive, connected: () => link.connected },
+        messages: { sessionOfTab: () => undefined } as unknown as ClaudeBackendDeps['messages'],
+        tracker: {
+          track: (_id: string, _cwd: string, tracking?: RemoteTab) => void (remote = tracking),
+          bindSession: (_id: string, _transcript: string, sid: string) =>
+            void conversationsOfTheTab.push(sid),
+          infoOf: () => ({ sessionId: conversationsOfTheTab.at(-1) }),
+          remoteOf: () => remote,
+          aliveTabFor: (sid: string) => (conversationsOfTheTab.at(-1) === sid ? 'pty-a' : null)
+        } as unknown as Partial<ClaudeBackendDeps['tracker']>
+      }
+    )
+    const opensTheRowItHeld = () =>
+      backend.resume({ sessionId: HELD, cwd: ON_THE_MACHINE, agentStartedUnder: 'pty-gone' })
+    return { link, started, conversationsOfTheTab, opensTheRowItHeld }
+  }
+
+  it('attaches to the claude that still runs, also when the machine’s hook lines do not tell where it went, and starts none on the conversation the tab held', async () => {
+    const world = makeWorld()
+    try {
+      const { started, conversationsOfTheTab, opensTheRowItHeld } = koloftOpenedAgain(world)
+      expect(await opensTheRowItHeld()).toMatchObject({ ok: true, id: 'pty-a' })
+      expect(conversationsOfTheTab).toEqual([HELD, HOLDS_NOW])
+      expect(started).toHaveLength(1)
+      const itsScripts = filesUnder(path.join(world.userData, 'remote', 'tabs'))
+      expect(itsScripts).toContain(tmuxSessionName(HOLDS_NOW))
+      expect(itsScripts + started[0].typedLine).not.toContain(HELD)
+    } finally {
+      await world.gone()
+    }
+  })
+
+  it('answers a second try that comes when the tab is already back with that tab, and starts no claude on the conversation the tab held', async () => {
+    const world = makeWorld()
+    try {
+      const { started, conversationsOfTheTab, opensTheRowItHeld } = koloftOpenedAgain(world)
+      await opensTheRowItHeld()
+      expect(await opensTheRowItHeld()).toMatchObject({ ok: true, id: 'pty-a', movedTo: HOLDS_NOW })
+      expect(started).toHaveLength(1)
+      expect(conversationsOfTheTab).toEqual([HELD, HOLDS_NOW])
+    } finally {
+      await world.gone()
+    }
+  })
+
+  it.each([
+    { how: 'does not answer which conversation that is', away: { answers: false } },
+    { how: 'answers, and is out of reach right after', away: { answers: true, connected: false } }
+  ])(
+    'opens nothing while the machine $how, and the next try, with the machine back, comes back on the claude that still runs',
+    async ({ away }) => {
+      const world = makeWorld()
+      try {
+        const { link, started, conversationsOfTheTab, opensTheRowItHeld } = koloftOpenedAgain(world)
+        Object.assign(link, away)
+        expect(await opensTheRowItHeld()).toMatchObject({ ok: false })
+        expect(started).toEqual([])
+        expect(conversationsOfTheTab).toEqual([])
+        Object.assign(link, { answers: true, connected: true })
+        expect(await opensTheRowItHeld()).toMatchObject({ ok: true })
+        expect(conversationsOfTheTab).toEqual([HELD, HOLDS_NOW])
+      } finally {
+        await world.gone()
+      }
+    }
+  )
 })
 
 // CC§11

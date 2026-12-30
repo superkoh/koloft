@@ -195,7 +195,8 @@ async function startOnTheMachine(
 async function untilItCameBackOnTheMachine(
   env: E2EEnv,
   agent: AgentName,
-  launchesBeforeQuit: number
+  launchesBeforeQuit: number,
+  attachesBeforeQuit = 0
 ): Promise<void> {
   const there = ON_THE_MACHINE[agent]
   if (there.launchesARestartAdds)
@@ -203,7 +204,9 @@ async function untilItCameBackOnTheMachine(
       .poll(() => there.launches(env), { timeout: 60_000 })
       .toBe(launchesBeforeQuit + there.launchesARestartAdds)
   else
-    await expect.poll(() => tabScriptAttaches(env), { timeout: 60_000 }).toBeGreaterThanOrEqual(1)
+    await expect
+      .poll(() => tabScriptAttaches(env), { timeout: 60_000 })
+      .toBeGreaterThan(attachesBeforeQuit)
 }
 
 // PLATFORM§33
@@ -621,7 +624,7 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
       }
     })
 
-    test(`a remote ${agent.label} session marked Keep running comes back by itself after a Koloft restart on the same conversation, ${there.afterARestart}`, async ({
+    test(`a remote ${agent.label} session marked Keep running comes back by itself after a Koloft restart on the same conversation, ${there.afterARestart}; also when the machine is away as Koloft opens, through a quit meanwhile, and answers again later`, async ({
       env
     }) => {
       test.setTimeout(300_000)
@@ -643,26 +646,49 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
         await quitAndClose(app)
       }
 
-      const app2 = await launchApp(env)
-      try {
-        const page2 = await app2.firstWindow()
-        await page2.waitForLoadState('domcontentloaded')
-        await waitBooted(page2)
-
-        const row = wsRows(page2, REMOTE_WS_NAME).first()
-        await untilItCameBackOnTheMachine(env, agent.label, launches)
+      let attaches = 0
+      const opensAgain = async (then: (page: Page) => Promise<void>): Promise<void> => {
+        attaches = tabScriptAttaches(env)
+        const again = await launchApp(env)
+        try {
+          const page = await again.firstWindow()
+          await waitBooted(page)
+          await then(page)
+        } finally {
+          await quitAndClose(again)
+        }
+      }
+      const waitsForItsMachine = async (page: Page): Promise<void> => {
+        await expect(page.locator('.toast-msg', { hasText: 'Could not start' })).toBeVisible({
+          timeout: 60_000
+        })
+        await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(1)
+        await expect(wsRows(page, REMOTE_WS_NAME)).toHaveClass(/\bcold\b/)
+        expect(there.launches(env)).toBe(launches)
+      }
+      const isBack = async (page: Page): Promise<void> => {
+        const row = wsRows(page, REMOTE_WS_NAME).first()
+        await untilItCameBackOnTheMachine(env, agent.label, launches, attaches)
         await expect(row).toHaveClass(/\bst-(working|waiting|idle)\b/, {
           timeout: IDLE_20S_HEARTBEAT_ROUND_TIMEOUT_MS
         })
         await expect(row.locator('.ws-tab-resident')).toBeVisible()
-        expect(await boundInTheRemoteRow(page2)).toBe(id)
+        expect(await boundInTheRemoteRow(page)).toBe(id)
         await expect.poll(() => there.runningThere(env), { timeout: 30_000 }).toHaveLength(1)
-        await page2.waitForTimeout(TMUX_ATTACH_SETTLE_MS)
-        expect(there.launches(env)).toBe(launches + there.launchesARestartAdds)
+        await page.waitForTimeout(TMUX_ATTACH_SETTLE_MS)
+        launches += there.launchesARestartAdds
+        expect(there.launches(env)).toBe(launches)
         expect(there.runningThere(env)).toHaveLength(1)
-      } finally {
-        await quitAndClose(app2)
       }
+
+      await opensAgain(isBack)
+      breakConnection(env)
+      await opensAgain(waitsForItsMachine)
+      await opensAgain(async (page) => {
+        await waitsForItsMachine(page)
+        healConnection(env)
+        await isBack(page)
+      })
     })
 
     test(`a remote ${agent.label} session marked Keep running never goes to sleep for being idle — it keeps running on the machine, never stopped and started again — while an ordinary one beside it does`, async ({

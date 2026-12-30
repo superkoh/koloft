@@ -11,8 +11,10 @@ import { expectBranchGone, runGit } from './helpers/gitFixture'
 import {
   boundSessionId,
   centerTerm,
+  crashesAndOpensAgain,
   FAKE_SESSION_TITLE,
   gitInit,
+  layoutOnDisk,
   menuItemTexts,
   oneStillRunning,
   openMenu,
@@ -35,15 +37,20 @@ import {
 } from './helpers/p1'
 import {
   addRemoteWorkspace,
+  breakConnection,
+  healConnection,
+  holdCallsNamingAllOf,
   installFakeRemote,
   killFakeRemote,
+  letHeldCallsThrough,
   machineHome,
   remoteDir,
   remoteKey,
-  REMOTE_WS_NAME
+  REMOTE_WS_NAME,
+  sshCommands
 } from './helpers/remote'
 import { koloftRunIn, rowOfTab, typeIn } from './helpers/remoteTab'
-import { openTabsFile } from './helpers/restartTabs'
+import { openTabsFile, theOpenTabAsKoloftSavedIt } from './helpers/restartTabs'
 import { WELCOME_PAGE } from './helpers/workbench'
 
 const LOCAL_CASE_TAKES_MS = 240_000
@@ -79,6 +86,28 @@ function runningJobs(home: string): Job[] {
 async function theOneJob(home: string): Promise<Job> {
   await expect.poll(() => runningJobs(home).length, within).toBe(1)
   return runningJobs(home)[0]
+}
+
+const conversationOf = (home: string, pid: number): string =>
+  JSON.parse(fs.readFileSync(path.join(home, '.claude', 'sessions', `${pid}.json`), 'utf8'))
+    .sessionId
+
+async function takesTheMoveThatWaits(home: string, pid: number): Promise<string> {
+  const before = conversationOf(home, pid)
+  fs.writeFileSync(path.join(home, 'go-later'), '')
+  await expect.poll(() => conversationOf(home, pid), within).not.toBe(before).catch((e) => {
+    const io = path.join(home, '..', 'io')
+    if (fs.existsSync(io)) for (const f of fs.readdirSync(io)) if (f.endsWith('.out')) console.log('PANE', f, processAlive(pid), JSON.stringify(fs.readFileSync(path.join(io, f), 'utf8').slice(-3500)))
+    throw e
+  })
+  return conversationOf(home, pid)
+}
+
+async function movesWait(page: Page, tabId: string, ...moves: string[]): Promise<void> {
+  for (const move of moves) {
+    await typeIn(page, tabId, `/later ${move}\r`)
+    await expect.poll(() => terminalText(page, tabId), within).toContain(`armed ${move}`)
+  }
 }
 
 const theCopysFirstLineIs = (home: string, line: string): void =>
@@ -425,6 +454,95 @@ for (const remote of [false, true]) {
       )
       await expect(opened).toHaveClass(/\bst-waiting\b/)
       expect(await boundSessionId(page, tab)).toBe(branch)
+    } finally {
+      await quitAndClose(app)
+      if (remote) killFakeRemote(env)
+    }
+  })
+}
+
+for (const remote of [false, true]) {
+  // CC§5 ADR-0044 ADR-0062
+  test(`a /branch and a /clear that waited behind the turn of a Claude Code session ${remote ? 'on a machine over SSH ' : ''}and took effect while Koloft was closed: once it is open again the one tab, with its Keep running mark, holds the conversation that runs, no second Claude is started, and both conversations left have a row at rest${remote ? '; when the machine is away as Koloft opens, nothing is started, and once it answers, the tab comes back by itself on the one that runs, also with a click on the old row meanwhile, which then rests' : ''}`, async ({
+    env
+  }) => {
+    test.setTimeout(remote ? REMOTE_CASE_TAKES_MS : LOCAL_CASE_TAKES_MS)
+    seedSettings(env, { hintsOff: true })
+    if (remote) installFakeRemote(env)
+    const home = remote ? machineHome(env) : env.home
+    const folder = remote ? remoteDir(env) : env.workspaces.a
+    const ws = remote ? REMOTE_WS_NAME : 'ws-a'
+    fs.writeFileSync(path.join(home, 'fake-claude-busy-ms'), String(REMOTE_CASE_TAKES_MS))
+    let app = await launchApp(env)
+    try {
+      let page = await app.firstWindow()
+      await waitBooted(page)
+      if (remote) await addRemoteWorkspace(page, env)
+      await startSessionIn(page, ws, { remote })
+      await waitStartupTurnOver(page, ws)
+      const [{ pid, sessionId: first }] = readCalls(env)
+      const itsTab = await tabOf(wsRows(page, ws))
+      await pickInMenu(page, wsRows(page, ws), 'Keep running')
+      await expect(wsRows(page, ws).locator('.ws-tab-resident')).toBeVisible()
+      await expect.poll(() => layoutOnDisk(env).resident, within).toEqual([first])
+      await movesWait(page, itsTab, '/branch', '/clear')
+      await typeIn(page, itsTab, '/busy\r')
+      await expect(wsRows(page, ws)).toHaveClass(/\bst-working\b/, within)
+      await theOpenTabAsKoloftSavedIt(env, first)
+
+      const holdsTheOneThatRuns = async (running: string, title: string): Promise<string> => {
+        const open = wsRows(page, ws).and(page.locator('[data-tab-id]'))
+        await expect(open).toHaveCount(1, within)
+        const tab = await tabOf(open)
+        await expect.poll(() => boundSessionId(page, tab), within).toBe(running)
+        await expect(open.locator('.ws-tab-resident')).toBeVisible()
+        await typeIn(page, tab, `${title}\r`)
+        await expect.poll(() => terminalText(page, tab), within).toContain(`handled: ${title}`)
+        expect(fs.readFileSync(transcriptFile(home, folder, running), 'utf8')).toContain(title)
+        await expect(open).toHaveClass(/\bst-waiting\b/, within)
+        expect(readCalls(env)).toHaveLength(1)
+        expect(processAlive(pid)).toBe(true)
+        return tab
+      }
+
+      let running = ''
+      ;({ app, page } = await crashesAndOpensAgain(app, env, async () => {
+        endTheBusyTurnOf(home, first)
+        await expect
+          .poll(() => fs.readFileSync(transcriptFile(home, folder, first), 'utf8'), within)
+          .toContain('Busy turn finished.')
+        await takesTheMoveThatWaits(home, pid)
+        running = await takesTheMoveThatWaits(home, pid)
+      }))
+      const tab = await holdsTheOneThatRuns(running, 'after two moves')
+      await expect(wsRows(page, ws)).toHaveCount(3)
+      for (const left of [FAKE_SESSION_TITLE, 'Set up the project notes (Branch)'])
+        await expect(wsRows(page, ws).filter({ hasText: left })).toHaveClass(/\bcold\b/)
+      if (!remote) return
+
+      await movesWait(page, tab, '/clear')
+      await theOpenTabAsKoloftSavedIt(env, running)
+      ;({ app, page } = await crashesAndOpensAgain(app, env, async () => {
+        breakConnection(env)
+        running = await takesTheMoveThatWaits(home, pid)
+      }))
+      await expect(page.locator('.toast-msg', { hasText: 'Could not start' })).toBeVisible(within)
+      const oldRow = wsRows(page, ws).filter({ hasText: 'after two moves' })
+      await expect(oldRow).toHaveClass(/\bcold\b/)
+      holdCallsNamingAllOf(env, ['list-panes -a -F'])
+      healConnection(env)
+      await expect
+        .poll(() => sshCommands(env, 'held').length, {
+          timeout: REMOTE_CASE_TAKES_MS / 4
+        })
+        .toBeGreaterThan(0)
+      await oldRow.click()
+      await expect(oldRow).toHaveClass(/\bst-pending\b/)
+      letHeldCallsThrough(env)
+      await holdsTheOneThatRuns(running, 'after a third move')
+      await expect(wsRows(page, ws)).toHaveCount(4)
+      await expect(oldRow).toHaveClass(/\bcold\b/)
+      await expect(oldRow).not.toHaveClass(/\bst-pending\b/)
     } finally {
       await quitAndClose(app)
       if (remote) killFakeRemote(env)
