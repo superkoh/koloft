@@ -56,6 +56,7 @@ import {
 } from './checkedOutBranch'
 import { carriesTheWorkOn, replacesTheConversation } from './hookRouting'
 import { SessionsHeldByTabs } from './sessionsHeldByTabs'
+import { skipSameSend } from './skipSameSend'
 import { SavedUsage } from './savedUsage'
 import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from './savedHomeUsage'
 import {
@@ -3696,6 +3697,9 @@ app.whenReady().then(() => {
     return m
   }
   const remoteRunning = (host: string): Set<string> => remoteSync?.alive(host) ?? new Set()
+  const sendRowsToWindow = skipSameSend<WorkspaceRows[]>((rows) =>
+    sendToRenderer(CH.workspace.rows, rows)
+  )
   const workspaces = buildWorkspaces({
     agents: sessionBackends.rows,
     loadLayout,
@@ -3705,7 +3709,7 @@ app.whenReady().then(() => {
     tabsIn: (wsPath) => sessionBackends.tabsIn(wsPath),
     killTab: (tabId) => void killTabPty(tabId),
     pushRows: (payload) => {
-      sendToRenderer(CH.workspace.rows, payload)
+      sendRowsToWindow(payload)
       syncAnswerable()
     },
     freshness: (wsPath) => freshness?.get(wsPath),
