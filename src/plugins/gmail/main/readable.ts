@@ -105,7 +105,8 @@ const rulesIn = (style: string): Rule[] =>
     })
 
 const isAnIndent = (rules: Rule[]): boolean =>
-  rules.some(([name, value]) => name === 'border' && value.startsWith('none'))
+  rules.some(([name, value]) => name === 'border' && value.startsWith('none')) &&
+  !rules.some(([name, value]) => name === 'border-left' && !value.startsWith('none'))
 
 const isNothing = (value: string): boolean => parseFloat(value) === 0
 

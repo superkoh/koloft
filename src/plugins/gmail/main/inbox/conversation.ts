@@ -66,11 +66,11 @@ export const withText = ({ newestFirst }: Conversation): Mail[] =>
   newestFirst.slice(0, MAILS_WITH_TEXT)
 
 const BEFORE_A_SUBJECT =
-  /^((re|fwd?|aw|wg|sv|vs|vb|antw|tr|rv|ref|odp|pd|enc|res|rif|i|r|回复|回覆|答复|转发|轉寄)(\[\d+\]|\(\d+\))?\s*[:：]\s*)+/i
+  /^((re|fwd?|aw|wg|sv|vs|vb|antw|tr|rv|ref|odp|pd|enc|res|rif|i|r|vl|回复|回覆|答复|转发|轉寄)(\[\d+\]|\(\d+\))?\s*[:：]\s*)+/i
 
-const BEFORE_A_FORWARDED_SUBJECT = /^(fwd?|wg|tr|rv|enc|i|vb|vs|转发|轉寄)\s*[:：]/i
+const BEFORE_A_FORWARDED_SUBJECT = /^(fwd?|wg|tr|rv|enc|i|vb|vs|vl|转发|轉寄)\s*[:：]/i
 
-export const isForwarded = ({ envelope }: FetchMessageObject): boolean =>
+const isForwarded = ({ envelope }: FetchMessageObject): boolean =>
   BEFORE_A_FORWARDED_SUBJECT.test(envelope?.subject?.trim() ?? '')
 
 export const isAnswer = (head: FetchMessageObject): boolean =>
@@ -86,8 +86,12 @@ const whoSays = (mail: Mail): string => (mail.isSent ? OWNER_IS_CALLED : nameOf(
 
 const minuteOf = ({ at }: Mail): string => new Date(at).toISOString().slice(0, 16).replace('T', ' ')
 
+const indented = (text: string): string => text.replaceAll('\n', '\n  ')
+
 const saidIn = (mails: Mail[], textOf: (uid: number) => string): string =>
-  mails.map((mail) => `${whoSays(mail)} (${minuteOf(mail)} UTC): ${textOf(mail.uid)}`).join('\n\n')
+  mails
+    .map((mail) => `${whoSays(mail)} (${minuteOf(mail)} UTC): ${indented(textOf(mail.uid))}`)
+    .join('\n\n')
 
 export const allSaidIn = (conversation: Conversation, textOf: (uid: number) => string): string =>
   saidIn(withText(conversation), textOf).slice(0, READ_MORE_CHARS)

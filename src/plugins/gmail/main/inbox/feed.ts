@@ -21,7 +21,6 @@ import { partsOf } from '../readable'
 import {
   allSaidIn,
   isAnswer,
-  isForwarded,
   mailIn,
   newestFirst,
   saysNothingNew,
@@ -30,7 +29,7 @@ import {
   type Conversation,
   type Mail
 } from './conversation'
-import { allWordsOf, ownWordsOf, type KindOfMail } from './ownWords'
+import { ownWordsOf, wordsWithAddressesOf } from './ownWords'
 
 const CONVERSATIONS_AT_MOST = 500
 const READ_OF_ONE_MAIL_BYTES = 64 * 1024
@@ -50,9 +49,6 @@ interface Known {
   words: Map<number, string>
   inTheInbox: Map<string, Conversation>
 }
-
-const kindOf = (head: FetchMessageObject): KindOfMail =>
-  isForwarded(head) ? 'forwarded' : isAnswer(head) ? 'answer' : 'other'
 
 const wholeSecond = (ms: number): number => Math.floor(ms / 1000)
 
@@ -122,11 +118,11 @@ export function gmailFeed({
         .filter(({ uid }) => !now.words.has(uid))
         .map(({ uid, head }) => ({ uid, parts: partsOf(head.bodyStructure).texts }))
       await startsOfTexts(mailbox, unread, bytes, async ({ uid, parts }, texts) => {
-        const kind = kindOf(now.heads.get(uid)!)
+        const answers = isAnswer(now.heads.get(uid)!)
         const isLastRead = bytes === READ_WHEN_ITS_START_SAYS_NOTHING_BYTES
-        if (!isLastRead && (await aCutTextSaysNothingYet(parts, texts, bytes, kind))) return
-        const own = await ownWordsOf(parts, texts, kind)
-        now.words.set(uid, own || (await allWordsOf(parts, texts)))
+        if (!isLastRead && (await aCutTextSaysNothingYet(parts, texts, bytes, answers))) return
+        const own = await ownWordsOf(parts, texts, answers)
+        now.words.set(uid, own || (answers ? '' : await wordsWithAddressesOf(parts, texts)))
       })
     }
   }
@@ -135,11 +131,11 @@ export function gmailFeed({
     parts: MessageStructureObject[],
     texts: string[],
     bytes: number,
-    kind: KindOfMail
+    answers: boolean
   ): Promise<boolean> {
     const share = shareOfOneText(bytes, parts)
     for (const [i, part] of parts.entries())
-      if ((part.size ?? 0) > share && !(await ownWordsOf([part], [texts[i]], kind))) return true
+      if ((part.size ?? 0) > share && !(await ownWordsOf([part], [texts[i]], answers))) return true
     return false
   }
 

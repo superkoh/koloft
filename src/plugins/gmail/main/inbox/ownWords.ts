@@ -4,31 +4,30 @@ import { asSeen, readable } from '../seen'
 
 const KEPT_CHARS = 4_000
 
-const HOLDS_A_TIME = /\d{1,2}[:.]\d{2}/
-const HOLDS_AN_ADDRESS = /\S@\S/
-const HOLDS_A_TIME_OR_YEAR = /\d{1,2}[:.]\d{2}|\b(19|20)\d{2}(?!\d)/
+const HOLDS_A_TIME_OR_ADDRESS = /\d{1,2}[:.]\d{2}(?![.\d])|\S@\S/
+const HOLDS_A_DAY = /\b(19|20)\d{2}(?!\d)|\b\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}\b/
 const ENDS_LIKE_AN_INTRODUCTION = /[:：]$/
 const ENDS_A_SENTENCE = /[.!?。！？]$/
 const INTRODUCES_AN_OLD_MAIL_WITHOUT_MARKS = /^On .{8,300} wrote:$/m
-const DIVIDER_BEFORE_AN_OLD_MAIL = /^-{2,20}[^\n-]{1,60}-{2,20}\n/
 const HEAD_OF_AN_OLD_MAIL =
   /^(?:-{2,20}[^\n-]{1,60}-{2,20}\n{1,3})?(?:From|Von|De|Da|Van|Från|Fra|发件人|寄件者)[^\S\n]{0,3}[:：].*(?:\n.*){0,5}?\n(?:Subject|Betreff|Asunto|Objet|Oggetto|Assunto|Onderwerp|Ämne|Emne|主题|主旨)[^\S\n]{0,3}[:：].*/m
 const LINES_AN_INTRODUCTION_CAN_TAKE = 3
 const LONGEST_LINE_OF_AN_INTRODUCTION = 300
 
-export type KindOfMail = 'forwarded' | 'answer' | 'other'
+const saysWhoWroteWhen = (text: string): boolean =>
+  HOLDS_A_DAY.test(text) && HOLDS_A_TIME_OR_ADDRESS.test(text)
 
 function dropItsIntroduction(before: string[]): void {
   const end = before.at(-1) === '' ? before.length - 1 : before.length
-  let startsAt: number | undefined
   for (let at = end - 1; at >= 0 && at >= end - LINES_AN_INTRODUCTION_CAN_TAKE; at--) {
     const line = before[at]
-    if (!line || line.length > LONGEST_LINE_OF_AN_INTRODUCTION) break
-    if (at === end - 1 ? !ENDS_LIKE_AN_INTRODUCTION.test(line) : ENDS_A_SENTENCE.test(line)) break
-    if (HOLDS_A_TIME.test(line) || HOLDS_AN_ADDRESS.test(line)) startsAt = at
-    if (HOLDS_A_TIME.test(line)) break
+    if (!line || line.length > LONGEST_LINE_OF_AN_INTRODUCTION) return
+    if (at === end - 1 ? !ENDS_LIKE_AN_INTRODUCTION.test(line) : ENDS_A_SENTENCE.test(line)) return
+    if (saysWhoWroteWhen(before.slice(at, end).join('\n'))) {
+      before.length = at
+      return
+    }
   }
-  if (startsAt !== undefined) before.length = startsAt
 }
 
 function withoutQuotes(text: string): string {
@@ -43,23 +42,11 @@ function withoutQuotes(text: string): string {
   return kept.join('\n')
 }
 
-function withoutUnmarkedOldMails(own: string, isAnswer: boolean): string {
-  const introduction = INTRODUCES_AN_OLD_MAIL_WITHOUT_MARKS.exec(own)
-  const head = HEAD_OF_AN_OLD_MAIL.exec(own)
-  const starts = [own.length]
-  if (
-    introduction &&
-    isAnswer &&
-    (HOLDS_A_TIME.test(introduction[0]) || HOLDS_AN_ADDRESS.test(introduction[0]))
-  )
-    starts.push(introduction.index)
-  if (
-    head &&
-    (isAnswer || DIVIDER_BEFORE_AN_OLD_MAIL.test(head[0])) &&
-    HOLDS_A_TIME_OR_YEAR.test(head[0])
-  )
-    starts.push(head.index)
-  return own.slice(0, Math.min(...starts))
+function withoutUnmarkedOldMails(own: string): string {
+  const starts = [INTRODUCES_AN_OLD_MAIL_WITHOUT_MARKS, HEAD_OF_AN_OLD_MAIL]
+    .map((oldMail) => oldMail.exec(own))
+    .flatMap((found) => (found && saysWhoWroteWhen(found[0]) ? found.index : []))
+  return own.slice(0, Math.min(own.length, ...starts))
 }
 
 async function shownIn(
@@ -77,17 +64,14 @@ async function shownIn(
 export async function ownWordsOf(
   parts: MessageStructureObject[],
   texts: string[],
-  kind: KindOfMail
+  isAnswer: boolean
 ): Promise<string> {
-  const quotes = kind === 'forwarded'
-  const shown = await shownIn(parts, texts, { quotes, addresses: false })
-  const own = quotes
-    ? shown
-    : readable(withoutUnmarkedOldMails(withoutQuotes(shown), kind === 'answer'))
+  const shown = await shownIn(parts, texts, { quotes: !isAnswer, addresses: false })
+  const own = isAnswer ? readable(withoutUnmarkedOldMails(withoutQuotes(shown))) : shown
   return own.slice(0, KEPT_CHARS)
 }
 
-export const allWordsOf = async (
+export const wordsWithAddressesOf = async (
   parts: MessageStructureObject[],
   texts: string[]
 ): Promise<string> =>
