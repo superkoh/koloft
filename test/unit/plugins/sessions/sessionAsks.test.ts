@@ -977,10 +977,12 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
   afterEach(() => vi.useRealTimers())
 
   const BASH = { tool_name: 'Bash', tool_input: { command: 'npm i' } }
+  const PLAN = { tool_name: 'ExitPlanMode', tool_input: { plan: 'Install with npm' } }
   const ESC = '\x1b'
   const NOT_IN_A_CLAUDE_MESSAGE = '</cross-session-message>'
+  const A_MESSAGE_THAT_WAITED_RUNS_FOR_MS = 20_000
 
-  function approvalOf(backend: 'claude' | 'codex' | 'agy') {
+  function approvalOf(backend: 'claude' | 'codex' | 'agy', claudeAsks: AskPayload = BASH) {
     const tab = {
       status: 'approval' as SessionStatus,
       approval: { id: 7 } as { id: number } | undefined,
@@ -994,7 +996,7 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
       queueDrained: () => !tab.othersWait
     })
     s.session.takesKeys = false
-    if (backend === 'claude') onAsk(s.asks, TAB, BASH)
+    if (backend === 'claude') onAsk(s.asks, TAB, claudeAsks)
     const theNoIsTaken = (next: SessionStatus): void => {
       tab.status = next
       tab.approval = undefined
@@ -1049,6 +1051,97 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
     expect(saidAsAMessage).toEqual(['no, use pnpm'])
     expect(saidBehindOthers).toEqual([true])
     expect(typed()).toEqual([ESC])
+  })
+
+  // CC§14
+  it.each([
+    ['a command', BASH],
+    ['a plan', PLAN]
+  ])(
+    'claude: words given with a no to %s go in once, behind a message that already waited and runs for 20 s, and the owner is told no error',
+    async (_, claudeAsks) => {
+      const { tab, theNoIsTaken, answer, saidAsAMessage, saidBehindOthers, typed } = approvalOf(
+        'claude',
+        claudeAsks
+      )
+      const answering = answer('no, use pnpm')
+      await vi.advanceTimersByTimeAsync(0)
+      theNoIsTaken('working')
+      await vi.advanceTimersByTimeAsync(A_MESSAGE_THAT_WAITED_RUNS_FOR_MS)
+      expect(await answering).toBeUndefined()
+      expect(saidAsAMessage).toEqual(['no, use pnpm'])
+      expect(saidBehindOthers).toEqual([true])
+      tab.status = 'waiting'
+      await vi.advanceTimersByTimeAsync(A_MESSAGE_THAT_WAITED_RUNS_FOR_MS)
+      expect(saidAsAMessage).toEqual(['no, use pnpm'])
+      expect(typed()).toEqual([ESC])
+    }
+  )
+
+  // CC§14
+  it.each([
+    ['nothing waits', 0],
+    ['the message that waited ends after 3 s', 3_000]
+  ])(
+    'claude: when %s, words given with a no go in at once after it, and not again while the turn they start runs on',
+    async (_, runsForMs) => {
+      const { tab, theNoIsTaken, answer, saidAsAMessage, saidBehindOthers } = approvalOf('claude')
+      const answering = answer('no, use pnpm')
+      await vi.advanceTimersByTimeAsync(0)
+      theNoIsTaken(runsForMs ? 'working' : 'waiting')
+      await vi.advanceTimersByTimeAsync(runsForMs)
+      tab.status = 'waiting'
+      await vi.advanceTimersByTimeAsync(100)
+      expect(saidAsAMessage).toEqual(['no, use pnpm'])
+      expect(saidBehindOthers).toEqual([false])
+      expect(await answering).toBeUndefined()
+      tab.status = 'working'
+      await vi.advanceTimersByTimeAsync(A_MESSAGE_THAT_WAITED_RUNS_FOR_MS)
+      expect(saidAsAMessage).toHaveLength(1)
+    }
+  )
+
+  // CC§14
+  it.each<[string, (tab: ReturnType<typeof approvalOf>) => void]>([
+    [
+      'it asks for another approval',
+      ({ asks, tab }) => {
+        onAsk(asks, TAB, { tool_name: 'Bash', tool_input: { command: 'make' } })
+        tab.status = 'approval'
+      }
+    ],
+    [
+      'it asks a question',
+      ({ asks, tab }) => {
+        onAsk(asks, TAB, QUESTION)
+        tab.status = 'approval'
+      }
+    ],
+    ['its tab is closed', ({ asks }) => asks.forget(TAB)]
+  ])(
+    'claude: words given with a no are not handed over, and the owner is told the no went in without them, when a message that already waited runs and %s',
+    async (_, happens) => {
+      const session = approvalOf('claude')
+      const answering = session.answer('no, use pnpm')
+      await vi.advanceTimersByTimeAsync(0)
+      session.theNoIsTaken('working')
+      await vi.advanceTimersByTimeAsync(5_000)
+      happens(session)
+      await vi.advanceTimersByTimeAsync(A_MESSAGE_THAT_WAITED_RUNS_FOR_MS)
+      expect(await answering).toBe(NO_TAKEN_WORDS_NOT_SENT)
+      expect(session.saidAsAMessage).toEqual([])
+      expect(session.typed()).toEqual([ESC])
+    }
+  )
+
+  // CC§14
+  it('claude: words that could not go in behind a message that runs on are reported with the reason, after the no that did go in', async () => {
+    const { theNoIsTaken, answer } = approvalOf('claude')
+    const answering = answer('no, use pnpm', 'Fix login did not take the message.')
+    await vi.advanceTimersByTimeAsync(0)
+    theNoIsTaken('working')
+    await vi.advanceTimersByTimeAsync(A_MESSAGE_THAT_WAITED_RUNS_FOR_MS)
+    expect(await answering).toBe(noTakenWordsNotSent('Fix login did not take the message.'))
   })
 
   it('words a Claude message cannot hold are refused with why before any key is pressed: nothing is sent, and the approval stays open for the next answer', async () => {
