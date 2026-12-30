@@ -20,8 +20,11 @@ export interface PageToolsDeps {
   underTest: boolean
 }
 
+const A_PAUSE_IN_THE_MUSIC_LASTS_AT_MOST_MS = 60_000
+
 export class PageTools {
   private mutedWhileHidden = mutedWhileHidden<WebContents>()
+  private silentSince = new WeakMap<WebContents, number>()
 
   constructor(private d: PageToolsDeps) {}
 
@@ -97,9 +100,16 @@ export class PageTools {
     })
   }
 
+  // PLATFORM§13
+  soundedLately(page: WebContents): boolean {
+    const since = this.silentSince.get(page) ?? -Infinity
+    return page.isCurrentlyAudible() || Date.now() - since < A_PAUSE_IN_THE_MUSIC_LASTS_AT_MOST_MS
+  }
+
   watchAudio(): void {
     this.d.pages.onEveryTabPage((contents) => {
       contents.on('audio-state-changed', (event) => {
+        if (!event.audible) this.silentSince.set(contents, Date.now())
         if (contents.session !== session.fromPartition(BROWSER_PARTITION)) return
         this.d.push(CHANNELS.audioState, {
           guestId: contents.id,

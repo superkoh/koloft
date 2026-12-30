@@ -691,6 +691,43 @@ describe('prepareCodexHome', () => {
     expect(fs.readFileSync(path.join(home, 'agents', 'ferret.toml'), 'utf8')).toBe("the home's")
   })
 
+  it("after the owner's home folder was renamed, a home's links into the old .codex lead to the same place in the new one, and a link the owner made to anywhere else stays", () => {
+    const homes = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-')))
+    onTestFinished(() => {
+      vi.restoreAllMocks()
+      fs.rmSync(homes, { recursive: true, force: true })
+    })
+    const elsewhere = '/not/in/any/home/prompts'
+    const openedBy = (person: string): string => {
+      const ofPerson = path.join(homes, person)
+      vi.spyOn(os, 'homedir').mockReturnValue(ofPerson)
+      const home = path.join(ofPerson, 'koloft', 'work')
+      prepareCodexHome(home, path.join(ofPerson, '.codex', 'config.toml'))
+      return home
+    }
+    fs.mkdirSync(path.join(homes, 'alice', '.codex'), { recursive: true })
+    fs.writeFileSync(path.join(homes, 'alice', '.codex', 'AGENTS.md'), 'Answer in Chinese.\n')
+    const linksOf = (home: string): Record<string, string> =>
+      Object.fromEntries(
+        fs.readdirSync(home).map((name) => [name, fs.readlinkSync(path.join(home, name))])
+      )
+    const before = openedBy('alice')
+    fs.symlinkSync(elsewhere, path.join(before, 'prompts'))
+    const { prompts: _, ...intoCodex } = linksOf(before)
+    expect(Object.keys(intoCodex)).toEqual(
+      expect.arrayContaining(['AGENTS.md', 'agents', 'config.toml', 'sessions'])
+    )
+
+    fs.renameSync(path.join(homes, 'alice'), path.join(homes, 'bob'))
+    const after = linksOf(openedBy('bob'))
+
+    const inBobs = (name: string): string => path.join(homes, 'bob', '.codex', name)
+    expect(after).toEqual({
+      ...Object.fromEntries(Object.keys(intoCodex).map((name) => [name, inBobs(name)])),
+      prompts: elsewhere
+    })
+  })
+
   // CODEX§17
   it("a home reads the owner's own AGENTS.md once the owner has one, and keeps an AGENTS.md of its own", () => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-')))
