@@ -12,9 +12,10 @@ import { GIT_TIMEOUT_MS } from './gitStatus'
 import { GIT_STEP_TIMEOUT_MS } from './gitSteps'
 import type { Machine } from './host/machine'
 import { projectInfoFor, realpathSafe } from './projectInfo'
-import { gaveNoAnswer, problemOf, sshLinkBroke } from './remote/ssh'
+import { gaveNoAnswer, machineOutOfReach, problemOf, sshLinkBroke } from './remote/ssh'
 import {
   dirExistsSync,
+  LinkLostWhileMakingAWorktree,
   MachineOutOfReach,
   worktreeFolderAround,
   worktreeHomeRoot
@@ -229,13 +230,21 @@ export const THIS_MAC: ScriptRunner = {
     )
 }
 
+const tellingALostLink = (machine: Pick<Machine, 'sh'>): ScriptRunner => ({
+  runScript: async (script, args, timeoutMs) => {
+    const r = await machine.sh(script, args, { timeoutMs })
+    if (machineOutOfReach(r)) throw new LinkLostWhileMakingAWorktree()
+    return r.code === 0 ? r.stdout.toString('utf8') : null
+  }
+})
+
 export async function makeOrRefillWorktree(
   root: string,
   worktreePath: string,
   on: { branch: string | null; base: string; rebuild: boolean },
-  machine?: ScriptRunner
+  machine?: Pick<Machine, 'sh'>
 ): Promise<typeof MADE | typeof THERE> {
-  const answer = await (machine ?? THIS_MAC).runScript(
+  const answer = await (machine ? tellingALostLink(machine) : THIS_MAC).runScript(
     MAKE_OR_REFILL_THE_WORKTREE_SH,
     [
       barePath(root),

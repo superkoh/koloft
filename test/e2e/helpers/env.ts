@@ -484,7 +484,9 @@ export function memoryPressure(env: E2EEnv, pressure: 1 | 2 | 4): void {
 
 export function koloftReadMemoryPressure(env: E2EEnv, pressure: 1 | 2 | 4): boolean {
   const log = path.join(env.userData, 'machine.log')
-  return fs.existsSync(log) && fs.readFileSync(log, 'utf8').includes(`memory pressure ${pressure}`)
+  if (!fs.existsSync(log)) return false
+  const readings = fs.readFileSync(log, 'utf8').match(/memory pressure \d/g)
+  return readings?.at(-1) === `memory pressure ${pressure}`
 }
 
 // AGY§4 AGY§5
