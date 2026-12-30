@@ -1279,6 +1279,7 @@ export interface ScreenRequest {
 export interface ScreenAnswer {
   requestId: string
   lines: string[] | null
+  unwrapped?: string[]
   sizedToPane: boolean
 }
 
@@ -1634,8 +1635,12 @@ export type CronSaveInput = Omit<
 export type CronSaveResult = { ok: true; job: CronJob } | { ok: false; errors: string[] }
 export type CronRunNowResult =
   | { ok: true }
-  | { ok: false; reason: 'skipped' | 'failed' | 'folder-missing' | 'not-ready' | 'unknown-job' }
-  | { ok: false; reason: 'no-account' | 'turned-off' | 'model' | 'unreachable'; why: string }
+  | { ok: false; reason: 'skipped' | 'not-ready' | 'unknown-job' }
+  | {
+      ok: false
+      reason: 'failed' | 'folder-missing' | 'no-account' | 'turned-off' | 'model' | 'unreachable'
+      why: string
+    }
 
 export type AuxMode = 'preview' | 'browser' | null
 

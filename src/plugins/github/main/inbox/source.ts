@@ -6,7 +6,7 @@ import { parseRemoteKey } from '@shared/remoteKey'
 import type { GitAccountView } from '@shared/types'
 import { plugin } from '../../plugin'
 import { accountLabel } from '../../shared/accountLabel'
-import type { InboxRepository } from '../../shared/inboxRepositories'
+import type { RepositoriesOfWorkspaces } from '../../shared/inboxRepositories'
 import type { GithubInboxSettings } from '../../shared/settings'
 import { githubFeed, repositoryOf, type GithubFeedContext } from './feed'
 import { sameLogin } from './whatComesIn'
@@ -26,13 +26,14 @@ export interface GithubInboxDeps {
   ): Promise<'not-signed-in' | 'no-repository' | undefined>
   pick(workspace: string, accountId: string): Promise<void>
   repositoriesIn: WorkspaceRepositoriesDeps['repositoriesIn']
+  switchedOffAreNow: WorkspaceRepositoriesDeps['switchedOffAreNow']
   savedRepositories: Pick<WorkspaceRepositoriesDeps, 'load' | 'save'>
   lookNow(): void
 }
 
 interface SourceDeps extends GithubInboxDeps {
   pinnedPaths(): string[]
-  repositoriesChanged(repositories: InboxRepository[]): void
+  repositoriesChanged(repositories: RepositoriesOfWorkspaces): void
   accounts: {
     ready(): Promise<void>
     picked(root: string): string | undefined
@@ -44,7 +45,7 @@ interface SourceDeps extends GithubInboxDeps {
 
 export interface GithubInbox {
   source: LineSource<GithubFeedContext>
-  repositories(): Promise<InboxRepository[]>
+  repositories(): Promise<RepositoriesOfWorkspaces>
   workspacesRescanned(): Promise<void>
   foldersOf: WorkspaceRepositories['foldersOf']
   askAgain: WorkspaceRepositories['askAgain']
@@ -67,6 +68,7 @@ export function githubInbox(d: SourceDeps): GithubInbox {
     repositoriesIn: d.repositoriesIn,
     accountsMayBeUsedIn: d.accounts.mayBeUsedIn,
     off: () => d.settings().repositoriesOff,
+    switchedOffAreNow: d.switchedOffAreNow,
     changed: d.repositoriesChanged
   })
   let lookedWith = repositories.inWorkspaces()

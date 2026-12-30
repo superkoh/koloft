@@ -3,19 +3,16 @@ import { execFile } from 'child_process'
 import type { BackendAvailability } from '@shared/types'
 import { AgentProgram } from '@agents/kit/main/agentProgram'
 import { thatTheirsIsNewer, type OwnCopy, type ToldOnce } from '@agents/kit/main/ownCopy'
+import {
+  theirsRunsAsTheCopyCannotReadAllSettings,
+  wantedOnAMachine
+} from '@agents/kit/main/ownCopyOnAMachine'
 import { isNewer } from '../../../main/releaseNotes'
 import type { OwnCopyWanted } from '../../../main/remote/ownCopy'
 import type { ListOfTestedVersions } from '../../../main/testedVersions'
 import { agent } from '../agent'
 import { forgetClaudeProbe, probeClaude } from './claudeProbe'
 import { CLAUDE_NOT_INSTALLED, claudeOwnCopy, claudeVersionsNow } from './claudeRuntime'
-
-export const theirsRunsAsTheCopyCannotReadAllSettings = (
-  product: string,
-  theirs: string,
-  ours: string
-): string =>
-  `This tab runs your own ${product} ${theirs}. Koloft is tested with ${ours}, but that version cannot read all of your settings.`
 
 export interface ClaudeForATab {
   mayMoveFiles?: boolean
@@ -171,8 +168,7 @@ export class ClaudeProgram {
 
   // ADR-0067
   wantedOnAMachine(): OwnCopyWanted | undefined {
-    const { wanted, isListed, allTakenBack } = claudeVersionsNow(this.d.list)
-    return isListed ? { version: wanted, takenBack: allTakenBack } : undefined
+    return wantedOnAMachine(claudeVersionsNow(this.d.list))
   }
 
   async envForAOneShot(): Promise<Record<string, string>> {

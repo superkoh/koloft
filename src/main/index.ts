@@ -48,7 +48,12 @@ import { SessionAccounts } from './sessionAccounts'
 import { SessionOwnPicks } from './sessionOwnPicks'
 import { folderOnOneOf, OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
 import { BackgroundFile } from './backgroundFile'
-import { checkedOutBranchOf, repositoriesInFolder, worktreesOf } from './checkedOutBranch'
+import {
+  checkedOutBranchOf,
+  repositoriesInFolder,
+  worktreesOf,
+  type AccountOnAServer
+} from './checkedOutBranch'
 import { carriesTheWorkOn, replacesTheConversation } from './hookRouting'
 import { SessionsHeldByTabs } from './sessionsHeldByTabs'
 import { SavedUsage } from './savedUsage'
@@ -250,6 +255,7 @@ import { GitFreshnessEngine } from './gitFreshness'
 import { COMMON_GIT_DIR, GitRepoKeys } from './gitRepoKey'
 import { GithubRepos, parseGithubFixture } from './githubRepos'
 import { ghRead, runGh } from './ghRun'
+import { listGitAccounts } from './gitAccounts'
 import { GitAccountService, newGitRequestDir, sweepStaleGitRequestDirs } from './gitAccountService'
 import { ExpiredGitAccountCards } from './expiredGitAccountCards'
 import { removeStaleLoginDirs } from './githubLogin'
@@ -556,6 +562,7 @@ followTerminalHosts({
 const ptyMgr = new PtyManager(terminalHost)
 ptyMgr.endsWithKoloft = (tabId) => !!connectorSetupHost?.isSetupTab(tabId)
 ptyMgr.screenOf = screenLines
+ptyMgr.unwrappedScreenOf = async (tabId) => (await screenAnswer(tabId))?.unwrapped
 const terminalOutput = new TerminalOutput({
   pause: (id) => ptyMgr.pause(id),
   resume: (id) => ptyMgr.resume(id),
@@ -2575,11 +2582,16 @@ async function pinnedPathsChecked(): Promise<{ path: string; missing: boolean }[
 
 async function askWhereItIs<T>(
   folder: string,
-  ask: (folder: string, machine: ScriptRunner) => Promise<T | undefined>
+  ask: (
+    folder: string,
+    machine: ScriptRunner,
+    accounts: AccountOnAServer[]
+  ) => Promise<T | undefined>
 ): Promise<T | undefined> {
   const machine = hosts.machineOf(folder)
   if (machine && !remoteSync?.connected(machine.name)) return undefined
-  return ask(folder, machine ?? THIS_MAC)
+  const accounts = [...listGitAccounts(), ...(machine ? listGitAccounts(machine.name) : [])]
+  return ask(folder, machine ?? THIS_MAC, accounts)
 }
 
 const INBOX_LOOK_WITHIN_MS = 30_000
@@ -2610,6 +2622,10 @@ const githubMain: PluginStartDeps['github']['main'] = {
       gitAccounts ? gitAccounts.whyItCannotUse(wsPath, id) : 'not-signed-in',
     pick: async (wsPath, id) => gitAccounts?.pick(wsPath, id),
     repositoriesIn: (wsPath) => askWhereItIs(wsPath, repositoriesInFolder),
+    switchedOffAreNow: (repositoriesOff) => {
+      const githubInbox = { ...loadSettings().githubInbox, repositoriesOff }
+      sendToRenderer(CH.settings.update, saveSettings({ githubInbox }))
+    },
     savedRepositories: {
       load: () => readJson(inboxRepositoriesFile()),
       save: (repositories) => inboxRepositoriesOnDisk.write(JSON.stringify(repositories))
@@ -3331,7 +3347,10 @@ app.whenReady().then(() => {
   startRelay()
   setRelayEnabled(loadSettings().browserControl, ptyTabIds())
 
-  const hookDirs = setupHooks((tabId) => anotherLiveInstanceOwns(tabId, pidAlive))
+  const hookDirs = setupHooks(
+    (tabId) => anotherLiveInstanceOwns(tabId, pidAlive),
+    agentsMain.tabFilesStoppedJobsStartFrom()
+  )
   const statusline = setupStatusline()
   const playwrightBin = setupPlaywrightCli(cdpEnvDir())
   playwrightCliBin = playwrightBin
@@ -4324,6 +4343,7 @@ app.whenReady().then(() => {
     ready: () =>
       everySessionThatRanOnIsBack && rendererReady && BrowserWindow.getAllWindows().length > 0,
     launch: launchCronRun,
+    screenSinceItsLaunch: (tabId) => ptyMgr.screenSinceItsLaunch(tabId),
     killTab: (tabId) => void killTabPty(tabId),
     stillWorking: async (tabId) =>
       sessionCommand.aMessageIsOnItsWay(tabId) || runtime.stillWorking(tabId),
@@ -4644,15 +4664,10 @@ async function screenLines(tabId: string): Promise<string[] | undefined> {
   return 'lines' in screen ? screen.lines : undefined
 }
 
-async function screenOf(tabId: string): Promise<SessionScreen> {
-  const handle = ptyMgr.get(tabId)
-  if (!handle) return { error: 'it is not open, so it has no screen.' }
-  if (!mainWindow || mainWindow.isDestroyed())
-    return {
-      error: 'the Koloft window is closed, so its screen cannot be read until it opens again.'
-    }
+async function screenAnswer(tabId: string): Promise<ScreenAnswer | null> {
+  if (!mainWindow || mainWindow.isDestroyed()) return null
   const requestId = crypto.randomUUID()
-  const answer = await new Promise<ScreenAnswer | null>((resolve) => {
+  return new Promise((resolve) => {
     const timer = setTimeout(() => {
       screenAsks.delete(requestId)
       resolve(null)
@@ -4666,6 +4681,16 @@ async function screenOf(tabId: string): Promise<SessionScreen> {
     terminalOutput.flush(tabId)
     sendToRenderer(CH.terminal.screen, request)
   })
+}
+
+async function screenOf(tabId: string): Promise<SessionScreen> {
+  const handle = ptyMgr.get(tabId)
+  if (!handle) return { error: 'it is not open, so it has no screen.' }
+  if (!mainWindow || mainWindow.isDestroyed())
+    return {
+      error: 'the Koloft window is closed, so its screen cannot be read until it opens again.'
+    }
+  const answer = await screenAnswer(tabId)
   if (!answer?.lines) return { error: 'the Koloft window did not show its screen.' }
   const notes: string[] = []
   if (windowOpenedAt > handle.startedAt)
@@ -5820,7 +5845,7 @@ async function launchCronRun(req: LaunchRequest): Promise<LaunchResult> {
     return tabId ? { ok: true, tabId } : { ok: false }
   } catch (err) {
     console.error('[koloft] a scheduled run could not be launched:', err)
-    return { ok: false }
+    return { ok: false, why: errorText(err) }
   }
 }
 

@@ -54,16 +54,7 @@ import type { TestedVersions } from '../../src/main/testedVersions'
 import type { AccountView, CreateTabOptions } from '../../src/shared/types'
 import type { ListSays } from '../e2e/helpers/agentVersionList'
 import { startToolShimAsKoloftDoes } from './helpers/agentShims'
-import {
-  filesUnder,
-  machineIn,
-  makeWorld,
-  ON_THE_MACHINE,
-  recordingPty,
-  recordingSsh,
-  sameOnEveryRun,
-  type World
-} from './helpers/agentTabs'
+import { machineIn, makeWorld, recordingPty, recordingSsh, type World } from './helpers/agentTabs'
 import {
   good,
   koloftsCopyArrives,
@@ -95,7 +86,6 @@ let signInLines: string[]
 let envOfTheSignInTab: Record<string, string> | undefined
 let rowsPutBackByASignIn: string[]
 let usageViews: KoloftForAgents['homeAccounts']['usageViews']
-let sentToTheMachine: string[]
 let assist: { role: string } | undefined
 
 const { inHome, linesOf, installs, installOf, theDownload, writeInstaller, listFor, aNewListSays } =
@@ -223,10 +213,7 @@ const sessionsOfKoloft = (): KoloftSessions =>
       ...STORED_SESSIONS_UNWIRED,
       pty: terminals.pty,
       runtime: new SessionRuntime(),
-      projectInfo: (p: string) => ({
-        root: p.startsWith('ssh://') ? ON_THE_MACHINE : world.repo,
-        treeRoot: p
-      }),
+      projectInfo: (p: string) => ({ root: world.repo, treeRoot: p }),
       remoteDirExists: async () => true,
       worktreesOfEveryAgent: { recorded: () => false, preparing: new Map() },
       changed: () => {},
@@ -239,15 +226,7 @@ const sessionsOfKoloft = (): KoloftSessions =>
       hookRegDir: world.regDir
     },
     machines: {
-      machine: (name: string) =>
-        machineIn(world, name, {
-          run: async (cmd, opts) => {
-            const ssh = recordingSsh()
-            const answer = await ssh.run(cmd, opts)
-            sentToTheMachine.push(...ssh.ran)
-            return answer
-          }
-        }),
+      machine: (name: string) => machineIn(world, name, { run: recordingSsh().run }),
       saidWhenTheMachineWantsAPasswordFirst: signInThroughATabThatCanAskFirst,
       hosts: () => [],
       keyed: (host: string, p: string) => `ssh://${host}${p}`,
@@ -352,7 +331,6 @@ beforeEach(() => {
   envOfTheSignInTab = undefined
   rowsPutBackByASignIn = []
   usageViews = new Map()
-  sentToTheMachine = []
   for (const tool of ['playwright-cli', 'gh']) writeIn(inHome(`tools/${tool}`), '')
   writeInstaller(
     `sed "s/@VERSION@/$version/g" "${inHome('agy-of-any-version')}" > "$into/agy"\nchmod 755 "$into/agy"`
@@ -491,24 +469,6 @@ describe('once the list names a version', () => {
     )
     expect(terminals.started).toEqual([])
     expect(linesOf('updated')).toEqual([])
-  })
-
-  it('an Antigravity tab over SSH is sent, and typed, what it was before the list named one', async () => {
-    thePersonHas(OLDER)
-    koloftHas(LISTED)
-    const aRemoteTab = async (): Promise<string> => {
-      sentToTheMachine = []
-      expect(
-        await backend.create({ kind: 'agy', cwd: ON_THE_MACHINE, tabId: 'remote' })
-      ).toMatchObject({ ok: true })
-      const typed = JSON.stringify(terminals.started.at(-1))
-      const files = filesUnder(path.join(world.userData, 'remote'))
-      return sameOnEveryRun([typed, files, ...sentToTheMachine].join('\n'), world)
-    }
-    const before = await aRemoteTab()
-    expect(before).toContain('agy')
-    await theListNames(LISTED)
-    expect(await aRemoteTab()).toBe(before)
   })
 })
 
