@@ -572,6 +572,8 @@ export async function startsAHelperThatOutlastsTheCase(
   await expect(oneStillRunning(row)).toHaveAttribute('title', /^agent · .+ · working$/m, {
     timeout: 30_000
   })
+  const itsTurnIsOverAndTheHelperStillWorks = /\bst-bg-run\b/
+  await expect(row).toHaveClass(itsTurnIsOverAndTheHelperStillWorks, { timeout: 30_000 })
   const shown = await oneStillRunning(row).getAttribute('title')
   return /^agent · (.+) · working$/m.exec(shown!)![1]
 }
