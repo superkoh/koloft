@@ -262,20 +262,34 @@ async function foldersOf(d: TodoVerbDeps, repo: string): Promise<string[]> {
 function workspaceLine(
   w: WorkspaceFacts,
   notes: Record<string, string>,
-  files: string | null,
+  { names, outOfReach }: FilesLook,
   now: number
 ): string {
   const note = notes[w.repo ?? w.path]
+  const used = w.lastUsed ? `last used ${ageLabel(w.lastUsed, now)}` : 'no sessions yet'
+  if (outOfReach && !w.repo)
+    return [
+      basename(w.path),
+      w.label,
+      used,
+      `${outOfReach}, so it does not know its GitHub repository, its to-do note or its files`
+    ].join(' · ')
+  const files = outOfReach ?? names.join(', ')
   return [
     basename(w.path),
     w.label,
     w.repo ? `GitHub ${w.repo}` : 'no GitHub repository',
-    w.lastUsed ? `last used ${ageLabel(w.lastUsed, now)}` : 'no sessions yet',
+    used,
     note === undefined
       ? 'no to-do note yet'
       : `to-do note${w.repo ? ` (for every workspace of ${w.repo})` : ''}: ${JSON.stringify(note)}`,
     ...(files ? [`files: ${files}`] : [])
   ].join(' · ')
+}
+
+interface FilesLook {
+  names: string[]
+  outOfReach?: string
 }
 
 function isProjectFile(name: string): boolean {
@@ -368,13 +382,13 @@ async function gather(d: TodoVerbDeps, me: BackendId): Promise<string> {
   }
   const [files, pullsOf, candidates] = await Promise.all([
     Promise.all(
-      workspaces.map((w) =>
+      workspaces.map(async (w): Promise<FilesLook> =>
         notes[w.repo ?? w.path] === undefined
           ? listedFiles(d, w.path).then(
-              (found) => found.map((f) => f.name).join(', '),
-              (error) => couldNotLook(w.path, error)
+              (found) => ({ names: found.map((f) => f.name) }),
+              (error) => ({ names: [], outOfReach: couldNotLook(w.path, error) })
             )
-          : null
+          : { names: [] }
       )
     ),
     pullsOfRepos(d, workspaces),

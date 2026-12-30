@@ -495,17 +495,15 @@ describe('koloft todo', () => {
     expect(section((await run([])).text, 'PULL REQUESTS')).toContain('too old to tell')
   })
 
-  it('shows each workspace with its to-do note, or, with none yet, the instruction and TODO files to look at, or that Koloft could not reach its machine to look', async () => {
+  it('shows each workspace with its to-do note, or, with none yet, the instruction and TODO files to look at', async () => {
     const { run } = harness({
       sidebar: sidebarOf([
         [SHOP, [row('s', { mtime: NOW - DAY })]],
-        [NOTES_WS, []],
-        [REMOTE, []]
+        [NOTES_WS, []]
       ]),
       sessions: [],
       repos: { [SHOP]: 'octo/shop' },
       notes: { 'octo/shop': 'Issues assigned to alice.' },
-      outOfReach: [REMOTE],
       files: {
         [NOTES_WS]: {
           'AGENTS.md': '',
@@ -523,7 +521,35 @@ describe('koloft todo', () => {
     expect(workspaces).toContain(
       'notes · /work/notes · no GitHub repository · no sessions yet · no to-do note yet · files: AGENTS.md, CLAUDE.md, GEMINI.md, TODO.md'
     )
-    expect(workspaces).toMatch(/^app · .*could not reach box .*Operation timed out/m)
+  })
+
+  it('for a workspace whose machine it could not reach, says so and why, and calls neither its GitHub repository nor its note absent; with the repository known from before, names it and says it has no note yet; one on a machine that answers is told like any other', async () => {
+    const known = formatRemoteKey('box', '/srv/known')
+    const answers = formatRemoteKey('hut', '/srv/answers')
+    const { run } = harness({
+      sidebar: sidebarOf([
+        [REMOTE, []],
+        [known, []],
+        [answers, []]
+      ]),
+      sessions: [],
+      repos: { [known]: 'octo/known' },
+      notes: { 'octo/app': 'Issues assigned to alice.' },
+      outOfReach: [REMOTE, known],
+      files: { [answers]: { 'TODO.md': '' } }
+    })
+    const lines = section((await run([])).text, 'WORKSPACES').split('\n')
+    const lineOf = (name: string): string => lines.find((l) => l.startsWith(`${name} · `)) ?? ''
+    const why = /could not reach box .*Operation timed out/
+
+    expect(lineOf('app')).toMatch(why)
+    expect(lineOf('app')).toMatch(/does not know.* GitHub repository.* to-do note/)
+    expect(lineOf('app')).not.toMatch(/no GitHub repository|no to-do note/)
+    expect(lineOf('known')).toMatch(why)
+    expect(lineOf('known')).toMatch(/ · GitHub octo\/known · .*no to-do note yet/)
+    expect(lineOf('answers')).toMatch(
+      / · no GitHub repository · .* · no to-do note yet · files: TODO\.md$/
+    )
   })
 
   it('names each MCP server, which agents reach it and from where, once even when two project files above one workspace set it up, and which ones the butler’s own agent can use from its folder', async () => {
