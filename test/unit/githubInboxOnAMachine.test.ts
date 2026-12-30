@@ -16,7 +16,8 @@ import {
 import {
   checkedOutBranchOf,
   repositoriesInFolder,
-  worktreesOf
+  worktreesOf,
+  type AccountOnAServer
 } from '../../src/main/checkedOutBranch'
 import { linePlaces, type LinePlaces } from '../../src/main/inboxLine/linePlaces'
 import { folderOnOneOf } from '../../src/main/sessionsOnThings'
@@ -25,7 +26,6 @@ import { githubInbox, type GithubInbox } from '../../src/plugins/github/main/inb
 import type { SavedRepositories } from '../../src/plugins/github/main/inbox/workspaceRepositories'
 import { DEFAULT_GITHUB_INBOX } from '../../src/plugins/github/shared/settings'
 import type { InboxAction, InboxCard } from '../../src/shared/inbox'
-import type { AccountOnAServer } from '../../src/shared/githubUrl'
 import { formatRemoteKey } from '../../src/shared/remoteKey'
 
 eachCaseHasAFreshMacAndMachine()

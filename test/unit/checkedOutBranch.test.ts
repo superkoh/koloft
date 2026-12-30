@@ -5,9 +5,8 @@ import path from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as asked from '../../src/main/checkedOutBranch'
 import { THIS_MAC, type ScriptRunner } from '../../src/main/sessionWorktrees'
-import type { AccountOnAServer } from '../../src/shared/githubUrl'
 
-const ACCOUNTS: AccountOnAServer[] = [
+const ACCOUNTS: asked.AccountOnAServer[] = [
   { platform: 'github', host: 'github.com', login: 'sam-work' },
   { platform: 'github', host: 'github.com', login: 'sam-home' },
   { platform: 'ghes', host: 'git.acme.com', login: 'sam-work' },
@@ -143,7 +142,11 @@ describe('which branch of which repository a folder has checked out', () => {
   )
 
   it.each<[string, Record<string, string>, string | undefined]>([
-    ['its only remote', { gh: 'git@github.com:acme/shop.git' }, 'github.com/acme/shop'],
+    [
+      'its only remote, whatever it is called',
+      { upstream: 'git@github.com:acme/shop.git' },
+      'github.com/acme/shop'
+    ],
     [
       'my own copy among several',
       {
@@ -500,6 +503,8 @@ describe('which repositories a folder holds', () => {
   const KIMS = 'https://github.com/kim-fox/shop.git'
   const LEES = 'https://github.com/lee-ray/shop.git'
   const THE_ORIGINAL = 'https://github.com/acme/shop.git'
+  const ON_HEROKU = 'https://git.heroku.com/shop.git'
+  const ON_GITLAB = 'https://gitlab.com/sam-lab/shop.git'
 
   it.each<[string, Record<string, string>, string | undefined, string]>([
     [
@@ -530,6 +535,18 @@ describe('which repositories a folder holds', () => {
       'github.com/lee-ray/shop'
     ],
     [
+      'my own copy, also where it is the one called upstream',
+      { heroku: ON_HEROKU, kim: KIMS, upstream: MINE },
+      undefined,
+      'github.com/Sam-Work/shop'
+    ],
+    [
+      'the original, where pushes go to it',
+      { kim: KIMS, upstream: THE_ORIGINAL },
+      'upstream',
+      'github.com/acme/shop'
+    ],
+    [
       'with no other clue, the one that is not called upstream',
       { kim: KIMS, upstream: THE_ORIGINAL },
       undefined,
@@ -537,9 +554,15 @@ describe('which repositories a folder holds', () => {
     ],
     [
       'the one on GitHub, though I am signed in to the other server too',
-      { hub: THE_ORIGINAL, lab: 'https://gitlab.com/sam-lab/shop.git' },
+      { hub: THE_ORIGINAL, lab: ON_GITLAB },
       undefined,
       'github.com/acme/shop'
+    ],
+    [
+      'the one on GitHub, though pushes go elsewhere',
+      { heroku: ON_HEROKU, kim: KIMS },
+      'heroku',
+      'github.com/kim-fox/shop'
     ],
     [
       'the one on the company’s GitHub server, not the one on a server Koloft knows nothing of',
@@ -562,16 +585,43 @@ describe('which repositories a folder holds', () => {
     }
   )
 
-  it('one with several remotes that nothing tells apart is a repository without a name, and says which it may be; the original is none of them', async () => {
-    const dir = cloneOf({ kim: KIMS, lee: LEES, upstream: THE_ORIGINAL })
-    expect(await repositoriesInFolder(dir, THIS_MAC)).toEqual([
-      {
-        folder: '',
-        repo: null,
-        mayBeOneOf: ['github.com/kim-fox/shop', 'github.com/lee-ray/shop']
-      }
-    ])
-  })
+  it.each<[string, Record<string, string>, string | undefined, string[]]>([
+    [
+      'two copies of others beside the original',
+      { kim: KIMS, lee: LEES, upstream: THE_ORIGINAL },
+      undefined,
+      ['github.com/acme/shop', 'github.com/kim-fox/shop', 'github.com/lee-ray/shop']
+    ],
+    [
+      'on GitHub only the original, though pushes go to Heroku',
+      { heroku: ON_HEROKU, upstream: THE_ORIGINAL },
+      'heroku',
+      ['git.heroku.com/shop', 'github.com/acme/shop']
+    ],
+    [
+      'on GitHub only the original, and a backup in a folder',
+      { backup: '/Volumes/backup/shop.git', upstream: THE_ORIGINAL },
+      undefined,
+      ['github.com/acme/shop']
+    ],
+    [
+      'on GitHub only the original, and my own copy on GitLab',
+      { lab: ON_GITLAB, upstream: THE_ORIGINAL },
+      undefined,
+      ['github.com/acme/shop', 'gitlab.com/sam-lab/shop']
+    ]
+  ])(
+    'one with several remotes and none called origin, %s, cannot be told: it has no name, and says which it may be',
+    async (_, remotes, pushDefault, mayBeOneOf) => {
+      const [its, ...others] = (await repositoriesInFolder(
+        cloneOf(remotes, pushDefault),
+        THIS_MAC
+      ))!
+      expect(others).toEqual([])
+      expect(its).toMatchObject({ folder: '', repo: null })
+      expect([...its.mayBeOneOf!].sort()).toEqual(mayBeOneOf)
+    }
+  )
 
   it('one whose origin is a folder on this computer is a repository without a name, though another remote is my own copy', async () => {
     const dir = cloneOf({ origin: '/srv/git/shop.git', mine: MINE })

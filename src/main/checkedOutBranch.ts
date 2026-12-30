@@ -125,26 +125,28 @@ function repoOnItsServer(
   return host && repo ? `${serverNamed(host)}/${repo}` : null
 }
 
-interface RemoteOnAServer {
+const ON_NO_SERVER = ''
+
+interface RemoteOfAClone {
   name: string
   repo: string
 }
 
 function itsOwnRemote(
-  remotes: RemoteOnAServer[],
+  remotes: RemoteOfAClone[],
   pushDefault: string,
   accounts: AccountOnAServer[]
-): RemoteOnAServer | undefined {
+): RemoteOfAClone | undefined {
   if (remotes.length < 2) return remotes[0]
   const isUnder = (places: string[], repo: string): boolean =>
     places.some((place) => repo.toLowerCase().startsWith(`${place.toLowerCase()}/`))
   const onGithub = accounts.filter(({ platform }) => isGhPlatform(platform))
   const myPlaces = onGithub.map(({ host, login }) => `${serverNamed(host)}/${login}`)
   const githubServers = ['github.com', ...onGithub.map(({ host }) => serverNamed(host))]
-  const isMine = ({ repo }: RemoteOnAServer): boolean => isUnder(myPlaces, repo)
-  const isOnGithub = ({ repo }: RemoteOnAServer): boolean => isUnder(githubServers, repo)
-  const isPushedTo = ({ name }: RemoteOnAServer): boolean => name === pushDefault
-  const isNotTheOriginal = ({ name }: RemoteOnAServer): boolean =>
+  const isMine = ({ repo }: RemoteOfAClone): boolean => isUnder(myPlaces, repo)
+  const isOnGithub = ({ repo }: RemoteOfAClone): boolean => isUnder(githubServers, repo)
+  const isPushedTo = ({ name }: RemoteOfAClone): boolean => name === pushDefault
+  const isNotTheOriginal = ({ name }: RemoteOfAClone): boolean =>
     name !== WHAT_THE_ORIGINAL_OF_A_FORK_IS_CALLED
   let left = remotes
   for (const fits of [isMine, isOnGithub, isPushedTo, isNotTheOriginal]) {
@@ -161,14 +163,13 @@ function repoSaidBy(
   [pushDefault, ...lines]: string[],
   accounts: AccountOnAServer[]
 ): Pick<RepositoryInFolder, 'mayBeOneOf'> & { repo: string | null } {
-  const remotes = lines.filter(Boolean).flatMap((line) => {
+  const remotes = lines.filter(Boolean).map((line) => {
     const [name, url, hostname] = line.split('\t')
-    const repo = repoOnItsServer(url, hostname, accounts)
-    return repo ? { name, repo } : []
+    return { name, repo: repoOnItsServer(url, hostname, accounts) ?? ON_NO_SERVER }
   })
   const its = itsOwnRemote(remotes, pushDefault, accounts)
-  if (its || !remotes.length) return { repo: its?.repo ?? null }
-  return { repo: null, mayBeOneOf: remotes.map(({ repo }) => repo) }
+  if (its || !remotes.length) return { repo: its?.repo || null }
+  return { repo: null, mayBeOneOf: remotes.flatMap(({ repo }) => repo || []) }
 }
 
 export async function repositoriesInFolder(
