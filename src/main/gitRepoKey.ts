@@ -2,9 +2,11 @@ import { execFile } from 'child_process'
 import fs from 'fs'
 import { isRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import { isGitCheckoutAsync } from './projectInfo'
+import { mapAtMost } from '@core/mapAtMost'
 import type { GitOut } from '@core/worktree'
 
 const REPO_KEY_GIT_TIMEOUT_MS = 5000
+const FOLDERS_ASKED_AT_ONCE = 8
 export const COMMON_GIT_DIR = ['rev-parse', '--path-format=absolute', '--git-common-dir']
 
 const plainGitOut: GitOut = (dir, args, timeoutMs = REPO_KEY_GIT_TIMEOUT_MS) =>
@@ -41,13 +43,15 @@ export class GitRepoKeys {
   private async keysOf(wsPaths: string[]): Promise<(string | null)[]> {
     const out: (string | null)[] = wsPaths.map(() => null)
     const byMachine = new Map<string, number[]>()
-    await Promise.all(
-      wsPaths.map(async (p, i) => {
-        const remote = parseRemoteKey(p)
-        if (!remote) out[i] = await repoKeyOf(p, this.gitOut)
-        else byMachine.set(remote.host, [...(byMachine.get(remote.host) ?? []), i])
-      })
-    )
+    const here: number[] = []
+    wsPaths.forEach((p, i) => {
+      const remote = parseRemoteKey(p)
+      if (!remote) here.push(i)
+      else byMachine.set(remote.host, [...(byMachine.get(remote.host) ?? []), i])
+    })
+    await mapAtMost(here, FOLDERS_ASKED_AT_ONCE, async (i) => {
+      out[i] = await repoKeyOf(wsPaths[i], this.gitOut)
+    })
     await Promise.all(
       [...byMachine].map(async ([machine, at]) => {
         const found = await this.remote(
@@ -61,6 +65,7 @@ export class GitRepoKeys {
   }
 
   private otherFolders = new Map<string, string>()
+  private foldersInside = new Map<string, string[]>()
 
   known(wsPath: string): string | null {
     return this.keys.get(wsPath) ?? this.otherFolders.get(wsPath) ?? null
@@ -88,10 +93,24 @@ export class GitRepoKeys {
   }
 
   set(wsPath: string, repoKey: string): void {
-    this.keys.set(wsPath, repoKey)
+    if (this.keys.has(wsPath)) this.keys.set(wsPath, repoKey)
+  }
+
+  async holds(wsPath: string, foldersInside: string[]): Promise<boolean> {
+    const before = this.foldersInside.get(wsPath) ?? []
+    const isAnotherList = before.join('\n') !== foldersInside.join('\n')
+    this.foldersInside.set(wsPath, foldersInside)
+    const keysBefore = foldersInside.map((folder) => this.known(folder))
+    const found = await this.keysOf(foldersInside)
+    foldersInside.forEach((folder, i) => found[i] && this.otherFolders.set(folder, found[i]))
+    return isAnotherList || foldersInside.some((folder, i) => this.known(folder) !== keysBefore[i])
   }
 
   workspacesOf(repoKey: string): string[] {
-    return [...this.keys].filter(([, key]) => key === repoKey).map(([wsPath]) => wsPath)
+    const isInside = (wsPath: string): boolean =>
+      !!this.foldersInside.get(wsPath)?.some((folder) => this.known(folder) === repoKey)
+    return [...this.keys]
+      .filter(([wsPath, key]) => key === repoKey || isInside(wsPath))
+      .map(([wsPath]) => wsPath)
   }
 }

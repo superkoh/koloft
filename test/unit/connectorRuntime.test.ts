@@ -343,6 +343,31 @@ describe('ConnectorAccountStore', () => {
     })
   })
 
+  it('when a workspace moves to a new home folder its picked accounts go along, except for a service with an account already picked at the new path', () => {
+    const file = path.join(tmpDir, 'connectors.json')
+    const from = path.join(tmpDir, 'alice', 'app')
+    const to = path.join(tmpDir, 'bob', 'app')
+    fs.mkdirSync(to, { recursive: true })
+    const open = (): ConnectorAccountStore => new ConnectorAccountStore({ file: () => file })
+    const store = open()
+    for (const id of ['old', 'new'])
+      for (const connectorId of ['mail', 'chat'])
+        store.addAccount({
+          id: `${id}-${connectorId}`,
+          connectorId,
+          identityKey: id,
+          label: id
+        })
+    store.setAccountsIn(from, 'mail', ['old-mail'])
+    store.setAccountsIn(from, 'chat', ['old-chat'])
+    store.setAccountsIn(to, 'mail', ['new-mail'])
+
+    store.moveWorkspaceBindings({ from, to })
+    store.moveWorkspaceBindings({ from, to })
+
+    expect(open().allBindings()).toEqual({ [to]: { mail: ['new-mail'], chat: ['old-chat'] } })
+  })
+
   it('inherits bindings for local/remote worktrees, handles symlinks and deleted paths, and cleans up on workspace removal', () => {
     const file = path.join(tmpDir, 'connectors.json')
     const mainRepo = path.join(tmpDir, 'repo')
