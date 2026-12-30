@@ -204,8 +204,7 @@
         </ul>
         <p>
           On a remote folder's machine, Koloft installs the Codex version the tab on your Mac runs,
-          and keeps a copy of Claude Code of its own there too. For Antigravity CLI, it uses the
-          machine's own, and installs or updates it only when it is missing or too old (see
+          and keeps its own copies of Claude Code and Antigravity CLI there too (see
           <a href="../remote/#installs">what Koloft installs there</a>).
         </p>
 
@@ -246,7 +245,8 @@
                   that lacks them, <code>gh</code> itself and the sign-in tool (Git Credential
                   Manager); a GitHub <a href="../accounts/#git-accounts">git account</a>'s sign-in,
                   and its token check; and <a href="#codex-copy">Koloft's own copy</a> of
-                  Antigravity CLI, when yours is another version than the tested one
+                  Antigravity CLI, when yours is another version than the tested one. A remote
+                  folder's machine fetches its copy from there too
                 </td>
               </tr>
               <tr>
@@ -321,8 +321,8 @@
                   ><br /><code>unofficial-builds.nodejs.org</code>
                 </td>
                 <td>
-                  only to put <code>agy</code> and Node on a remote folder's machine, and
-                  <code>claude</code> when Koloft cannot get its own copy there (<code
+                  only to put Node on a remote folder's machine, and <code>claude</code> or
+                  <code>agy</code> when Koloft cannot get its own copy there (<code
                     >unofficial-builds.nodejs.org</code
                   >
                   only on an old Linux); <code>codex</code> and <code>playwright-cli</code> come

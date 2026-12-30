@@ -12,6 +12,7 @@ export interface Question {
   options: Option[]
   takesOwnWords: boolean
   picksSeveral: boolean
+  approvesATool?: true
 }
 
 export type AskWhat =

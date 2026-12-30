@@ -133,6 +133,14 @@
           <code>All N past sessions…</code>, opens <code>Restore session…</code>. This works for
           every agent, on your Mac and in a <a href="../remote/">remote folder</a>.
         </p>
+        <p id="moved-home">
+          Did your home folder get another name, say because you moved to a new Mac and took
+          Koloft's data along? Add a project again at its new path. If it sits at the same place
+          inside your home folder as before, and the old home folder is gone, its old row moves to
+          the new path. What Koloft kept for the project comes along, such as its scheduled jobs,
+          its account picks, its <code>Session defaults…</code>, its Workbench tabs and its note.
+          Its old sessions do not. This is for folders on your Mac.
+        </p>
 
         <h2>Start and resume</h2>
         <ul class="dash">
@@ -389,9 +397,10 @@
           <li>
             Click the window's red button (or File ▸ Close Window, <kbd>⇧⌘W</kbd>) and the window
             only hides. Your sessions, terminals, web pages and scheduled jobs keep running; web
-            pages in the Workbench make no sound while it is hidden. Click Koloft in the Dock and
-            the window comes back as you left it. To stop Koloft,
-            <a href="#quit-koloft">quit it</a> (<kbd>⌘Q</kbd>).
+            pages in the Workbench make no sound while it is hidden, and
+            <a href="../workbench/#pages-and-memory">some may have to load again</a> if your Mac
+            almost runs out of memory. Click Koloft in the Dock and the window comes back as you
+            left it. To stop Koloft, <a href="#quit-koloft">quit it</a> (<kbd>⌘Q</kbd>).
           </li>
           <li id="quit">
             If the agent quits on its own with an error (it crashes, is killed, or fails to start),
@@ -870,7 +879,10 @@
             <mark class="hl">the repositories of the folders in your sidebar</mark> come in, folders
             on another machine too. <code>Repositories</code> in Settings ▸ Inbox lists them, each
             with a switch, all on at first. Turn one off and its cards leave the Inbox; turn it on
-            again and they come back.
+            again and they come back. When a folder is not a repository itself but has some directly
+            inside it, each of them gets its own switch. A repository can be tied to several servers
+            (git calls them remotes). When none is called <code>origin</code> and Koloft cannot tell
+            which of them is yours, a note under the list names the folder and says what to do.
           </li>
           <li>
             What comes in from them at first: open issues assigned to you, open issues and pull
@@ -912,7 +924,9 @@
             unless you tick <code>Always use bob in tidewatch</code> (with your names), which picks
             the account for that folder. There is no such box when the folder cannot use the
             account. For a pull request, the session starts in the worktree that already has its
-            branch, if there is one.
+            branch, if there is one. When your folder holds several repositories, the session starts
+            in that folder and is told which folder inside to go into. The box then names that one
+            too, like <code>Always use bob in projects/tidewatch</code>.
           </li>
           <li>
             While a session is on it, it has no card under <code>Needs you</code>: one you started
@@ -1313,11 +1327,13 @@
           the next folder's name pushes it away.
         </p>
         <p>
-          When the Mac is busy (macOS says memory is tight, or the processors have been very busy
-          for half a minute), each open session's row also shows about how much memory it and the
-          programs it started use on your Mac, like <code>≈1.2 GB</code>. For a session on another
-          machine, only what runs on your Mac is counted. Nothing waits or is held back: it is only
-          there so you can see which session is heavy.
+          When your Mac is almost out of memory (macOS calls it critical), the row of an open
+          session also shows about how much memory it and the programs it started use on your Mac,
+          like <code>≈1.2 GB</code>. For a session on another machine, only what runs on your Mac is
+          counted. Until there is room again, Koloft slows down programs, such as builds and tests,
+          that run on your Mac for a session you are not looking at. That session's row says
+          <code>slowed</code>; the agent itself is not slowed. Click the row, and its programs run
+          at full speed again.
         </p>
         <p>
           Drag a folder's name up or down to reorder the list. The number keys 1 to 9 in the
