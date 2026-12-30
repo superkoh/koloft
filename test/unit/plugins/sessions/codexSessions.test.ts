@@ -129,7 +129,7 @@ const runsTheRealScriptBeforeTheConfigIsRead: StandInSetup['sh'] = (script, args
 }
 
 function theTabsScriptWritesItsTrustInto(machineCodexHome: string): void {
-  const scriptFile = path.join(directory, 'pty-reserved.sh')
+  const scriptFile = path.join(directory, 'tabs', 'pty-reserved', 'pty-reserved.sh')
   const script = fs.readFileSync(scriptFile, 'utf8')
   fs.rmSync(scriptFile)
   const from = script.search(/^cd .* \|\| exit 3$/m)
@@ -3465,7 +3465,10 @@ describe('CodexSessions', () => {
       deps.remoteDirExists = async () => true
       deps.projectInfo = (p) => ({ root: p, treeRoot: p })
       await sessions.launch({ kind: 'codex', cwd: workspaceThere })
-      const tabScript = fs.readFileSync(path.join(directory, 'pty-reserved.sh'), 'utf8')
+      const tabScript = fs.readFileSync(
+        path.join(directory, 'tabs', 'pty-reserved', 'pty-reserved.sh'),
+        'utf8'
+      )
       const onTheMachine = {
         env: ownersEnv,
         kolofts: {
@@ -3760,7 +3763,7 @@ describe('CodexSessions', () => {
     const serverLine =
       on === 'a machine'
         ? fs
-            .readFileSync(path.join(directory, 'pty-reserved.sh'), 'utf8')
+            .readFileSync(path.join(directory, 'tabs', 'pty-reserved', 'pty-reserved.sh'), 'utf8')
             .split('\n')
             .find((l) => l.includes('codex app-server --listen'))!
         : transports.at(-1)!.options.configOverrides!.join('\n')
@@ -4208,9 +4211,9 @@ chmod 755 '${codexThere}'`
     await sessions.resume({ sessionId: key, cwd: there })
     expect(vi.mocked(deps.pty.create).mock.calls.at(-1)![0].resumeSessionId).toBe(key)
     expect(permissionFlagsOfTheLastScreen()).toEqual([])
-    expect(fs.readFileSync(path.join(directory, 'pty-reserved.sh'), 'utf8')).not.toMatch(
-      /approval_policy=|sandbox_mode=/
-    )
+    expect(
+      fs.readFileSync(path.join(directory, 'tabs', 'pty-reserved', 'pty-reserved.sh'), 'utf8')
+    ).not.toMatch(/approval_policy=|sandbox_mode=/)
 
     await sessions.launch({ kind: 'codex', cwd: repo })
     expect(permissionFlagsOfTheLastScreen()).toEqual([])
