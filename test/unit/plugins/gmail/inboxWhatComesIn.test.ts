@@ -112,6 +112,18 @@ describe('what rings', () => {
     expect(inbox.mac.rang).toEqual(['New outage', 'New leak'])
   })
 
+  it('one that comes after the first look in the very second the mailbox was turned on, as Gmail tells its time in whole seconds', async () => {
+    const { inbox } = await gmailInbox()
+    timePasses(700)
+    const atHome = inbox.connect(HOME_ADDRESS)
+    inbox.turnOn(atHome)
+    await inbox.settled()
+    timePasses(100)
+    inbox.theyWrite(atHome, 'Help', about(urgent(inbox, 'New leak'), '1'))
+    await inbox.nextLook()
+    expect(inbox.mac.rang).toEqual(['New leak'])
+  })
+
   it('not one of the conversations that were beyond the first 500 and move up a day later, as others were archived; a new one does', async () => {
     const { inbox, mailbox } = await gmailInbox({
       before: (inbox, mailbox) =>

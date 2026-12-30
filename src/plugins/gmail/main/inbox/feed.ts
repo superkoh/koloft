@@ -50,7 +50,7 @@ interface Known {
   inTheInbox: Map<string, Conversation>
 }
 
-const wholeSecond = (ms: number): number => Math.floor(ms / 1000)
+const inSeconds = (ms: number): number => Math.floor(ms / 1000)
 
 const thingId = (accountId: string, threadId: string): string => `${accountId}/${threadId}`
 const threadOf = (id: string): string => id.slice(id.lastIndexOf('/') + 1)
@@ -93,7 +93,7 @@ export function gmailFeed({
 
   // GMAIL§6
   async function conversationsIn(mailbox: ImapFlow, now: Known): Promise<Conversation[]> {
-    const after = `after:${wholeSecond(now.since)}`
+    const after = `after:${inSeconds(now.since)}`
     const inbox = new Set(await uidsOf(mailbox, { gmraw: `in:inbox ${after}` }))
     const sent = new Set(await uidsOf(mailbox, { gmraw: `in:sent ${after}` }))
     const found = new Set([...inbox, ...sent])
@@ -140,7 +140,7 @@ export function gmailFeed({
   }
 
   const isOld = ({ since, inTheInbox }: Known, { threadId, newestFirst }: Conversation): boolean =>
-    newestFirst[0].at < since + LOOKS_BACK_MS ||
+    inSeconds(newestFirst[0].at) < inSeconds(since + LOOKS_BACK_MS) ||
     inTheInbox.get(threadId)?.newestFirst[0].uid === newestFirst[0].uid
 
   const wordsIn =
@@ -188,9 +188,9 @@ export function gmailFeed({
         async (mailbox) => {
           await openAllMail(mailbox, account.id)
           const mails = await headsOf(mailbox, await uidsOfThreads(mailbox, notFound.map(threadOf)))
-          const since = wholeSecond(sinceOf(account.id)) * 1000
+          const since = inSeconds(sinceOf(account.id))
           const isStillThere = (head: FetchMessageObject): boolean =>
-            !!head.labels?.has('\\Inbox') && (mailIn(head, false)?.at ?? 0) >= since
+            !!head.labels?.has('\\Inbox') && inSeconds(mailIn(head, false)?.at ?? 0) >= since
           return new Set(mails.filter(isStillThere).map((m) => m.threadId))
         },
         signal
