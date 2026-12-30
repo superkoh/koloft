@@ -56,6 +56,7 @@ case "$1" in ""|-*) ;; *) skip=1 ;; esac
 
 if [ "$KOLOFT_UTIL" = "1" ]; then
   utilok=0
+  case "$1" in accept-program|gateway|kill|logs|purge|rm|stop|upgrade|auto-mode|plugins|respawn|ultrareview) utilok=1 ;; esac
   valflag=0
   for a in "$@"; do
     if [ "$valflag" = "1" ]; then
@@ -125,7 +126,7 @@ fi
 inj=()
 noinj=0
 hasperm=0
-hasp=0
+nosession=0
 valflag=0
 for a in "$@"; do
   if [ "$valflag" = "1" ]; then
@@ -135,14 +136,18 @@ for a in "$@"; do
   case "$a" in
     --version|-v|-h|--help|--help-all|mcp|config|doctor|update|install|setup-token) noinj=1 ;;
     --dangerously-skip-permissions|--permission-mode|--permission-mode=*) hasperm=1 ;;
-    -p|--print) hasp=1 ;;
+    -p|--print) nosession=1 ;;
   esac
   case "$a" in
     -w|--worktree|-r|--resume|--agent|--agents|--append-system-prompt|--append-system-prompt-file|--autocompact|--debug-file|--effort|--environment|--fallback-model|--input-format|--json-schema|--max-budget-usd|--max-turns|--model|-n|--name|--output-format|--permission-mode|--permission-prompts|--plugin-dir|--plugin-url|--remote-control-session-name-prefix|--session-id|--setting-sources|--settings|--system-prompt|--system-prompt-file|--system-prompt-snapshot) valflag=1 ;;
   esac
 done
 # CC§5
-case "$1" in attach|stop) noinj=1 ;; esac
+case "$1" in
+  attach|accept-program|gateway|kill|logs|purge|rm|stop|upgrade) noinj=1 ;;
+  auto-mode) if [ "$2" = "critique" ]; then nosession=1; else noinj=1; fi ;;
+  respawn|ultrareview) nosession=1 ;;
+esac
 refuse() { echo "koloft: $1" >&2; exit 78; }
 pick_field() { printf '%s\n' "$pjson" | sed -n 's/.*"'"$1"'":"\([^"]*\)".*/\1/p'; }
 pick_account() {
@@ -247,7 +252,7 @@ if [ "$noinj" = "0" ] && [ "$KOLOFT_ACCOUNT_PICKED" != "1" ]; then
   export ANT_ACCOUNT="$pacct"
   [ -n "$pbanner" ] && printf '%s\n' "$pbanner" >&2
   [ -n "$pwarn" ] && printf '%s\n' "$pwarn" >&2
-  if [ "$pflag" = "1" ] && [ "$hasperm" = "0" ] && [ "$hasp" = "0" ]; then
+  if [ "$pflag" = "1" ] && [ "$hasperm" = "0" ] && [ "$nosession" = "0" ]; then
     inj+=(--dangerously-skip-permissions)
   fi
 fi

@@ -701,7 +701,13 @@ describe('claude shim (multi-account pick section — U5)', () => {
     expect(r.realArgs).toEqual(['-p', 'hi'])
   })
 
-  it.each([
+  it.each<{
+    what: string
+    args: string[]
+    passedOn?: string[]
+    as: string
+    itsEnv?: Record<string, string>
+  }>([
     { what: 'setup-token (the login flow)', args: ['setup-token'], as: 'as typed' },
     {
       what: 'attach typed in a tab, which opens a session that runs in the background',
@@ -721,7 +727,25 @@ describe('claude shim (multi-account pick section — U5)', () => {
       as: 'as typed',
       itsEnv: { KOLOFT_HOOK_SETTINGS: '' }
     },
-    { what: 'stop, which ends one', args: ['stop', '1a2b3c4d'], as: 'as typed' }
+    { what: 'stop, which ends one', args: ['stop', '1a2b3c4d'], as: 'as typed' },
+    ...[
+      ['accept-program'],
+      ['auto-mode', 'config'],
+      ['auto-mode', 'defaults'],
+      ['auto-mode', 'reset'],
+      ['gateway'],
+      ['kill', '1a2b3c4d'],
+      ['logs', '1a2b3c4d'],
+      ['purge'],
+      ['rm', '1a2b3c4d'],
+      ['stop', '1a2b3c4d'],
+      ['upgrade']
+    ].map((args) => ({
+      what: `${args.join(' ')} in a Koloft terminal, which never reaches the model,`,
+      args,
+      as: 'as typed',
+      itsEnv: { KOLOFT_UTIL: '1' }
+    }))
   ])('$what is NEVER injected, never asks for a pick and is passed on $as', (typed) => {
     const { args, passedOn = args, itsEnv = {} } = typed
     token('bravo', 'tok-bravo')
@@ -959,7 +983,8 @@ describe('claude shim (Koloft terminal hard block — a product funnel, not a se
   it.each([
     [['--resume', 'abcdef01-2345-4678-8abc-def012345678']],
     [['-r']],
-    [['explain this repo']]
+    [['explain this repo']],
+    [['attach', '1a2b3c4d']]
   ])('T-BLK-01 interactive form %j is blocked, though it skips registration', (args) => {
     const r = runShim(args, UTIL)
     expect(r.status).toBe(1)
@@ -985,6 +1010,7 @@ describe('claude shim (Koloft terminal hard block — a product funnel, not a se
     [['update']],
     [['install']],
     [['plugin', 'list']],
+    [['plugins', 'list']],
     [['import']]
   ])('T-BLK-02 allow-list %j passes through untouched', (args) => {
     const r = runShim(args, UTIL)
@@ -1021,17 +1047,26 @@ describe('claude shim (Koloft terminal hard block — a product funnel, not a se
     expect(r.stderr).not.toContain('timed out')
   })
 
-  it('an allow-listed `-p` still gets a balanced account injected', async () => {
-    fs.writeFileSync(path.join(secretsKoloftHolds, 'bravo'), 'sk-ant-oat01-UTIL-P')
-    const r = await runShimPick(
-      ['-p', 'hi'],
-      { account: 'bravo', kind: 'oauth', banner: 'koloft: → bravo' },
-      UTIL
-    )
-    expect(r.status).toBe(0)
-    expect(r.realArgs).toEqual(['-p', 'hi'])
-    expect(r.realEnv?.CLAUDE_CODE_OAUTH_TOKEN).toBe('sk-ant-oat01-UTIL-P')
-  }, 30_000)
+  it.each([
+    [['-p', 'hi']],
+    [['auto-mode', 'critique']],
+    [['respawn', '1a2b3c4d']],
+    [['ultrareview']]
+  ])(
+    'an allow-listed %j, which can use the model, still gets a balanced account injected and no flag it was not typed with',
+    async (args) => {
+      fs.writeFileSync(path.join(secretsKoloftHolds, 'bravo'), 'sk-ant-oat01-UTIL-P')
+      const r = await runShimPick(
+        args,
+        { account: 'bravo', kind: 'oauth', banner: 'koloft: → bravo', skipFlag: true },
+        UTIL
+      )
+      expect(r.status).toBe(0)
+      expect(r.realArgs).toEqual(args)
+      expect(r.realEnv?.CLAUDE_CODE_OAUTH_TOKEN).toBe('sk-ant-oat01-UTIL-P')
+    },
+    30_000
+  )
 })
 
 describe('codex guard (Koloft terminal hard block — the same funnel as claude, CODEX§18)', () => {
