@@ -156,6 +156,7 @@ export function koloftWithGithub(setup: Setup & { cwd: string }): KoloftWithGith
         return a && accountKey(a.id, a.machine)
       },
       of: async (where) => pickedIn(where),
+      mayBeUsedIn: async () => {},
       all: () => accounts.known,
       ghEnvOf: async (id) => {
         const a = accounts.known.find((known) => known.id === id && !known.machine)
@@ -163,11 +164,16 @@ export function koloftWithGithub(setup: Setup & { cwd: string }): KoloftWithGith
           ? { GH_TOKEN: a.login, GH_HOST: a.host }
           : undefined
       },
-      machineGh: async (where, args) => {
+      machineGh: async (where, args, runsIn) => {
         const a = pickedIn(where)
         if (!a) return null
         if (setup.machineAnswers !== undefined) return setup.machineAnswers
-        ran.push({ on: 'a machine', where, args, signedInAs: a.login })
+        ran.push({
+          on: 'a machine',
+          where: formatRemoteKey(parseRemoteKey(where)!.host, runsIn),
+          args,
+          signedInAs: a.login
+        })
         return said.ok
           ? { code: 0, stdout: said.out, stderr: '', missing: false }
           : { code: 1, stdout: '', stderr: said.out, missing: false }
@@ -183,7 +189,7 @@ export function koloftWithGithub(setup: Setup & { cwd: string }): KoloftWithGith
       checkAccount: async () => {},
       whyItCannotUse: async () => 'not-signed-in',
       pick: async () => {},
-      repoOf: async () => null,
+      repositoriesIn: async () => [],
       savedRepositories: { load: () => ({}), save: () => {} },
       lookNow: () => {},
       ...setup.inbox

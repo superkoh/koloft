@@ -56,7 +56,7 @@ export function addressOf(thingId: string): ItemAddress | undefined {
   return number ? { owner, name, number: Number(number) } : undefined
 }
 
-const repositoryOf = (thingId: string): string =>
+export const repositoryOf = (thingId: string): string =>
   thingId.slice(0, thingId.lastIndexOf('#')).toLowerCase()
 
 const isOnItsOwnersRepository = ({ owner: its }: RepositoryAddress, owner: Owner): boolean =>
