@@ -99,7 +99,7 @@ import {
 } from '../../helpers/anotherMachine'
 
 const A_RESUME_THAT_DID_NOT_WAIT_HAS_STARTED_MS = 200
-const A_RESUME_THAT_HANGS_IS_GIVEN_UP_ON_MS = 30_000
+const A_RESUME_WAITS_FOR_CODEX_AT_MOST_MS = 5000
 
 const B = '22222222-2222-4222-8222-222222222222'
 
@@ -1177,13 +1177,14 @@ describe('CodexSessions', () => {
 
     // CODEX§14 CODEX§16
     it('one on another machine still moves to the newer version of its model, within five seconds, when the Codex that reads what plain codex last ran there never answers', async () => {
+      const asked = deferred<void>()
       vi.useFakeTimers()
-      const from = Date.now()
-      const resuming = resumedOnAnotherMachine(onSol('6.1'), () => new Promise(() => {}))
-      await vi.waitFor(() => expect(deps.pty.create).toHaveBeenCalled(), {
-        timeout: A_RESUME_THAT_HANGS_IS_GIVEN_UP_ON_MS
+      const resuming = resumedOnAnotherMachine(onSol('6.1'), () => {
+        asked.resolve()
+        return new Promise(() => {})
       })
-      expect(Date.now() - from).toBeLessThanOrEqual(5000)
+      await asked.promise
+      await vi.advanceTimersByTimeAsync(A_RESUME_WAITS_FOR_CODEX_AT_MOST_MS)
       await resuming
       expect(named()).toBe('gpt-6.2-sol at high')
     })
@@ -1221,15 +1222,17 @@ describe('CodexSessions', () => {
       vi.mocked(deps.homeOf).mockReturnValue('/homes/work')
       codexAnswers(onSol('6.1'), undefined)
       const others = mocks.request.getMockImplementation()!
-      mocks.request.mockImplementation((method: string, ...rest: unknown[]) =>
-        method === 'model/list' ? answer() : others(method, ...rest)
-      )
+      const asked = deferred<void>()
+      mocks.request.mockImplementation((method: string, ...rest: unknown[]) => {
+        if (method !== 'model/list') return others(method, ...rest)
+        asked.resolve()
+        return answer()
+      })
       addMember()
       vi.useFakeTimers()
       const resuming = sessions.resume({ sessionId: codexSessionKey(A), cwd: repo })
-      await vi.waitFor(() => expect(deps.pty.create).toHaveBeenCalled(), {
-        timeout: A_RESUME_THAT_HANGS_IS_GIVEN_UP_ON_MS
-      })
+      await asked.promise
+      await vi.advanceTimersByTimeAsync(A_RESUME_WAITS_FOR_CODEX_AT_MOST_MS)
       await resuming
       expect(named()).toBe('no model')
     })
@@ -6383,8 +6386,9 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
     })
     stops.push(() => upstream.stop(), server.close)
     upstream.write(JSON.stringify(frame))
-    await vi.waitFor(() => expect(server.got).toHaveLength(1))
-    return server.got[0].params as Fields
+    const { params } = await server.firstFrame
+    expect(server.got).toHaveLength(1)
+    return params as Fields
   }
 
   function inTheTab(tabId: string, place: Place, koloft = sessions) {
