@@ -2221,6 +2221,7 @@ export class ClaudeBackend implements SessionBackend {
     if (!sessionId || sessionId === held || this.aliveTabFor(sessionId)) return undefined
     if (this.goneFromTheMachine(machine.name, sessionId))
       await this.d.machines.hooksPulledFromNowOn(machine.name)
+    if (!this.d.machines.connected(machine.name)) throw new MachineOutOfReach()
     if (this.goneFromTheMachine(machine.name, sessionId)) return undefined
     return { sessionId, movedFrom: { sessionId: held, agentStartedUnder } }
   }

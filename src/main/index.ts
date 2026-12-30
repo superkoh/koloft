@@ -615,7 +615,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   },
   didSomething: (tabId) => nudge.didSomething(tabId),
   bound: (tabId, key, idleCompaction, startedOver, branched) => {
-    leftOpenNotBackYet.delete(key)
+    if (leftOpenNotBackYet.delete(key)) isBackIn(tabId, key)
     const session = sessionOfTab(tabId)
     if (session) {
       sessionAccounts?.note([session])
@@ -1097,8 +1097,6 @@ function syncRelayBindings(all: SessionInfo[]): void {
     )
       relayClientEvicted(s.tabId, 'a new session took over this tab')
     relayTabRebound(s.tabId, s.sessionId || null)
-    if (s.sessionId && opensLater.delete(s.sessionId))
-      shellsGoToTheTabReopened(shellsLeftIn(savedTabOf(s.sessionId)), s.tabId)
   }
   for (const tabId of [...boundSessions.keys()]) {
     if (seen.has(tabId)) continue
@@ -3040,6 +3038,12 @@ function shellsGoToTheTabReopened(shells: ShellTabBack[], newTabId: string): voi
   }
 }
 
+function isBackIn(tabId: string, sessionId: string): void {
+  carrySavedTabIds(sessionId, tabId)
+  if (opensLater.delete(sessionId))
+    shellsGoToTheTabReopened(shellsLeftIn(savedTabOf(sessionId)), tabId)
+}
+
 function liveTabOfSession(sessionId: string | undefined): string | undefined {
   if (!sessionId) return undefined
   return (
@@ -4288,6 +4292,7 @@ app.whenReady().then(() => {
     onConnected: (host) => {
       void freshness?.machineUp(host)
       sessionsOnThings?.machineIsBack(host)
+      reopenWhatWaitedFor(host)
       void hosts.machine(host).runScript(REMOVE_THE_OWNER_ASLEEP_SWITCH_AN_OLDER_KOLOFT_LEFT, [])
     },
     onConnectedRound: (host) => {
@@ -5543,7 +5548,7 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
     if (reopenedTab) {
       carrySavedTabIds(id, reopenedTab)
       shellsGoToTheTabReopened(shells, reopenedTab)
-    } else if (row && shells.length) opensLater.add(id)
+    } else if (row && (shells.length || waitsForItsMachine(saved))) opensLater.add(id)
     else endShellsNobodyShows(shells.map((shell) => shell.id))
     if (!resumed?.ok) {
       if (resumed) sendToRenderer(CH.toast.show, resumed.error)
@@ -5555,6 +5560,19 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
     await tabReady(resumed.tabId, RESUMED_TAB_READY_MS, false)
   }
   await mapAtMost(ids, RESUMES_AT_ONCE, resumeOne)
+}
+
+const machineOfSavedTab = (saved: OpenTab | undefined): string | undefined =>
+  parseRemoteKey(saved?.cwd ?? '')?.host
+
+function waitsForItsMachine(saved: OpenTab | undefined): boolean {
+  const host = machineOfSavedTab(saved)
+  return !!host && !remoteSync?.connected(host)
+}
+
+function reopenWhatWaitedFor(host: string): void {
+  const waited = [...opensLater].filter((id) => machineOfSavedTab(savedTabOf(id)) === host)
+  void resumeAwake(waited, undefined)
 }
 
 function couldNotStart(title: string, reason?: string): string {

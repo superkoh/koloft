@@ -66,6 +66,8 @@ tmux, not the name files, for the reason above. The tab is first bound to the co
 held, then makes the moves the hook lines tell, as a tab on this Mac does: what is kept under the
 old id (work at rest, account, picks, the "Keep running" mark) goes along, and each conversation
 left on the way gets a row, also one left by `/clear`, since nobody was there to see it go.
+When the machine does not answer, Koloft opens nothing: opening the saved id blind could start a
+second agent beside the running one. It asks again once the machine is back, or on a click.
 When the rename fails (another session has that name, PLATFORM§35), the file goes back to
 the name the tab's session still has, so a reconnect still attaches to it and a close does
 not end the other session. Claude Code's hook puts back what the file held, as Koloft
