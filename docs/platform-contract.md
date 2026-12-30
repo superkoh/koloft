@@ -2816,6 +2816,14 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   not exist gives `null` and a `NOT_FOUND` error whose `path` is its alias, and the others
   asked with it are still answered. (2026-12-28, GraphQL through gh, by hand on github.com,
   once each; not tried on a company server.)
+- **`git@host:/owner/name.git` is the same request as `ssh://git@host/owner/name.git`**: for
+  both, git runs `git-upload-pack '/owner/name.git'` on the server, slash included (2026-12-29,
+  git 2.56.1 and OpenSSH in an Alpine container, a server that wrote down what it was asked).
+  GitHub documents the `ssh://` form, so it takes the other one too (inferred, not run
+  against GitHub).
+- **`ssh -G git.acme.com` prints the `HostName` of the SSH settings**, so with
+  `Host git.acme.com` / `HostName 127.0.0.1` it says `127.0.0.1`, while the clone works and
+  its remote still reads `git.acme.com` (same container).
 
 ## §33 ssh
 

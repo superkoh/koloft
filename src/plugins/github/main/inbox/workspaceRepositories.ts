@@ -1,5 +1,11 @@
 import { THE_FOLDER_ITSELF, type RepositoryInFolder } from '@core/repositoryInFolder'
-import type { InboxRepository } from '../../shared/inboxRepositories'
+import { parseRemoteKey } from '@shared/remoteKey'
+import { workspacePlace } from '@shared/workspaceName'
+import type {
+  CloneThatCannotBeTold,
+  InboxRepository,
+  RepositoriesOfWorkspaces
+} from '../../shared/inboxRepositories'
 
 const SERVER_OWNER_NAME = /^[^/\s]+\/[\w.-]+\/[\w.-]+$/
 
@@ -29,9 +35,10 @@ export interface WorkspaceRepositoriesDeps {
   repositoriesIn(workspace: string): Promise<RepositoryInFolder[] | undefined>
   accountsMayBeUsedIn(workspace: string, foldersInside: string[]): Promise<void>
   off(): string[]
+  switchedOffAreNow(names: string[]): void
   load(): Partial<SavedRepositories>
   save(repositories: SavedRepositories): void
-  changed(repositories: InboxRepository[]): void
+  changed(repositories: RepositoriesOfWorkspaces): void
 }
 
 export interface WorkspaceRepositories {
@@ -42,17 +49,23 @@ export interface WorkspaceRepositories {
   namesOn(server: string): string[]
   areNowCalled(names: ReadonlyMap<string, string>): void
   list(): WorkspaceRepository[]
-  shown(): InboxRepository[]
+  shown(): RepositoriesOfWorkspaces
   foldersOf(workspace: string, isIt: (lowerCaseName: string) => boolean): string[]
 }
 
 const placeOf = (workspace: string, folder: string): string =>
   folder === THE_FOLDER_ITSELF ? workspace : `${workspace}/${folder}`
 
+const shownAs = (workspace: string, folder: string): string => {
+  const remote = parseRemoteKey(workspace) ?? undefined
+  return placeOf(workspacePlace({ path: workspace, remote }), folder)
+}
+
 export function workspaceRepositories(d: WorkspaceRepositoriesDeps): WorkspaceRepositories {
   const saved = d.load()
   const joined = new Map(Object.entries(saved.held ?? {}))
   const calledNow = new Map(Object.entries(saved.calledNow ?? {}))
+  const cannotBeTold = new Map<string, CloneThatCannotBeTold[]>()
   const hasAnswered = new Set<string>()
   let isFirstAskEver = !saved.held
   let kept = ''
@@ -77,7 +90,7 @@ export function workspaceRepositories(d: WorkspaceRepositoriesDeps): WorkspaceRe
       const startIn = areItThemselves.length ? areItThemselves : all
       byName.set(name, {
         name: nameNow(all[0].repo),
-        names: [...new Set(all.map(({ repo }) => lower(repo)))],
+        names: [...new Set([name, ...all.map(({ repo }) => lower(repo))])],
         workspaces: [...new Set(startIn.map(({ workspace }) => workspace))],
         since: Math.min(...all.map(({ since }) => since)),
         isOn: true
@@ -92,7 +105,10 @@ export function workspaceRepositories(d: WorkspaceRepositoriesDeps): WorkspaceRe
     return [...byName.values()]
   }
 
-  const shown = (): InboxRepository[] => list().map(({ name, names }) => ({ name, names }))
+  const shown = (): RepositoriesOfWorkspaces => ({
+    listed: list().map(({ name, names }) => ({ name, names })),
+    cannotBeTold: d.pinnedPaths().flatMap((workspace) => cannotBeTold.get(workspace) ?? [])
+  })
 
   const keep = (): void => {
     const names = new Set(everyName())
@@ -128,6 +144,12 @@ export function workspaceRepositories(d: WorkspaceRepositoriesDeps): WorkspaceRe
     const held = heldNow(workspace, found)
     if (held.length) joined.set(workspace, held)
     else joined.delete(workspace)
+    cannotBeTold.set(
+      workspace,
+      found.flatMap(({ folder, mayBeOneOf }) =>
+        mayBeOneOf ? [{ place: shownAs(workspace, folder), mayBeOneOf }] : []
+      )
+    )
     const inside = held.filter(({ folder }) => folder !== THE_FOLDER_ITSELF)
     await d.accountsMayBeUsedIn(
       workspace,
@@ -168,6 +190,9 @@ export function workspaceRepositories(d: WorkspaceRepositoriesDeps): WorkspaceRe
     namesOn: (server) => everyName().filter((name) => name.startsWith(`${server}/`)),
     areNowCalled: (names) => {
       for (const [name, now] of names) calledNow.set(name, now)
+      const off = d.off()
+      const offNow = [...new Set(off.map((name) => lower(nameNow(name))))]
+      if (offNow.join('\n') !== off.join('\n')) d.switchedOffAreNow(offNow)
       keep()
     },
     list,

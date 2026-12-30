@@ -222,6 +222,7 @@ import { accountModels } from './accountModels'
 import { flushLayout, loadLayout, saveLayout } from './layout'
 import { rowsLeftUnderAnOldHome, settingsOfTheMovedRow } from './movedHome'
 import { ensureNotesFile, keepTheOldNoteToo, notesBaseDir } from './notes'
+import type { AccountOnAServer } from '@shared/githubUrl'
 import { rowsToAdopt } from '@shared/firstRun'
 import {
   isWorkspaceWorkbenchKey,
@@ -2571,13 +2572,19 @@ async function pinnedPathsChecked(): Promise<{ path: string; missing: boolean }[
   return (await workspaceMgr?.pinnedPathsCheckedOffTheMainThread()) ?? []
 }
 
+const accountsOfThisMac = (): AccountOnAServer[] => loadSettings().gitAccounts
+
 async function askWhereItIs<T>(
   folder: string,
-  ask: (folder: string, machine: ScriptRunner) => Promise<T | undefined>
+  ask: (
+    folder: string,
+    machine: ScriptRunner,
+    accounts: AccountOnAServer[]
+  ) => Promise<T | undefined>
 ): Promise<T | undefined> {
   const machine = hosts.machineOf(folder)
   if (machine && !remoteSync?.connected(machine.name)) return undefined
-  return ask(folder, machine ?? THIS_MAC)
+  return ask(folder, machine ?? THIS_MAC, accountsOfThisMac())
 }
 
 const INBOX_LOOK_WITHIN_MS = 30_000
@@ -2608,6 +2615,10 @@ const githubMain: PluginStartDeps['github']['main'] = {
       gitAccounts ? gitAccounts.whyItCannotUse(wsPath, id) : 'not-signed-in',
     pick: async (wsPath, id) => gitAccounts?.pick(wsPath, id),
     repositoriesIn: (wsPath) => askWhereItIs(wsPath, repositoriesInFolder),
+    switchedOffAreNow: (repositoriesOff) => {
+      const githubInbox = { ...loadSettings().githubInbox, repositoriesOff }
+      sendToRenderer(CH.settings.update, saveSettings({ githubInbox }))
+    },
     savedRepositories: {
       load: () => readJson(inboxRepositoriesFile()),
       save: (repositories) => inboxRepositoriesOnDisk.write(JSON.stringify(repositories))
@@ -5899,7 +5910,8 @@ const hosts = new Hosts(
       gh: async (args, root) => {
         await loginEnvReady()
         return runGh(args, await gitAccounts?.ghEnv(root))
-      }
+      },
+      accounts: accountsOfThisMac
     }),
     {
       moreSkillFoldersEveryAccountReads: (backend) =>
@@ -5942,7 +5954,8 @@ const hosts = new Hosts(
         gh: async (args, root) => {
           await loginEnvReady()
           return (await gitAccounts?.machineGh(root, args)) ?? runGh(args)
-        }
+        },
+        accounts: accountsOfThisMac
       },
       tabs: {
         userData: app.getPath('userData'),

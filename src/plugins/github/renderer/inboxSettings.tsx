@@ -8,7 +8,11 @@ import { useStore } from '@renderer/store'
 import '@renderer/accounts.css'
 import { plugin } from '../plugin'
 import { accountLabel, GITHUB_HOST } from '../shared/accountLabel'
-import { serverOfRepository, type InboxRepository } from '../shared/inboxRepositories'
+import {
+  serverOfRepository,
+  type InboxRepository,
+  type RepositoriesOfWorkspaces
+} from '../shared/inboxRepositories'
 import { LOOKS_EVERY_MIN, MY_PULLS_AFTER_HOURS, type GithubInboxSettings } from '../shared/settings'
 
 type OnOrOff = {
@@ -116,8 +120,8 @@ function OneOf<T extends string | number>({
   )
 }
 
-function useInboxRepositories(): InboxRepository[] | undefined {
-  const [repositories, setRepositories] = useState<InboxRepository[]>()
+function useInboxRepositories(): RepositoriesOfWorkspaces | undefined {
+  const [repositories, setRepositories] = useState<RepositoriesOfWorkspaces>()
   useEffect(() => {
     let alive = true
     const off = window.api.github.onInboxRepositories(setRepositories)
@@ -154,9 +158,12 @@ function RepositoryRow({ repository }: { repository: InboxRepository }): JSX.Ele
 }
 
 function Repositories({ servers }: { servers: string[] }): JSX.Element {
-  const theirs = useInboxRepositories()?.filter(({ name }) =>
-    servers.includes(serverOfRepository(name))
-  )
+  const all = useInboxRepositories()
+  const isTheirs = (name: string): boolean => servers.includes(serverOfRepository(name))
+  const theirs = all?.listed.filter(({ name }) => isTheirs(name))
+  const cannotBeTold = all?.cannotBeTold
+    .filter(({ mayBeOneOf }) => mayBeOneOf.some(isTheirs))
+    .map(({ place }) => place)
   return (
     <div className="set-row stack">
       <div className="set-lab">
@@ -177,6 +184,13 @@ function Repositories({ servers }: { servers: string[] }): JSX.Element {
             ))}
           </div>
         </div>
+      )}
+      {!!cannotBeTold?.length && (
+        <span className="acct-note">
+          Not in the list: <b>{cannotBeTold.join(', ')}</b>.{' '}
+          {cannotBeTold.length > 1 ? 'Each' : 'It'} has several remotes, and Koloft cannot tell
+          which one is yours. Name that one origin: git remote rename &lt;its name&gt; origin
+        </span>
       )}
     </div>
   )

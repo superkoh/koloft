@@ -1,8 +1,7 @@
 import type { RepositoryInFolder } from '@core/repositoryInFolder'
 import type { CheckedOut } from '@core/sessionsOnThings'
-import { serverNamed } from '@shared/githubUrl'
+import { ORIGIN, serverNamed, whichMayBeItsOwn, type AccountOnAServer } from '@shared/githubUrl'
 import { barePath } from '@shared/remoteKey'
-import { sshSetting } from './gitClues'
 import { sshTarget, trimRepoPath } from './gitSshRemotes'
 import type { ScriptRunner } from './sessionWorktrees'
 import { parseWorktreeEntries, type WorktreeEntry } from './workspaceOps'
@@ -10,18 +9,22 @@ import { parseWorktreeEntries, type WorktreeEntry } from './workspaceOps'
 const ASKING_GIT_TAKES_AT_MOST_MS = 5_000
 const ASKING_GIT_IN_HUNDREDS_OF_FOLDERS_TAKES_AT_MOST_MS = 20_000
 
-const REPO_AND_SSH_SETTINGS_SH = `url=$(git ls-remote --get-url "$remote" 2>/dev/null)
-printf '%s\\n' "$url"
-case $url in
-  ssh://*) server=\${url#ssh://}; server=ssh://\${server%%/*} ;;
-  *://*) exit 0 ;;
-  *:*) server=\${url%%:*} ;;
-  *) exit 0 ;;
-esac
-ssh -G -- "$server" 2>/dev/null | sed -n '/^hostname /p'`
+const REMOTES_AND_THEIR_SERVERS_SH = `printf '%s\\n' "$(git config --get remote.pushDefault 2>/dev/null)"
+printf '%s\\n' "$remotes" | while IFS= read -r remote; do
+  url=$(git ls-remote --get-url "$remote" 2>/dev/null)
+  case $url in
+    ssh://*) server=\${url#ssh://}; server=ssh://\${server%%/*} ;;
+    *://*) server= ;;
+    *:*) server=\${url%%:*} ;;
+    *) server= ;;
+  esac
+  [ -z "$server" ] ||
+    server=$(ssh -G -- "$server" 2>/dev/null </dev/null | sed -n 's/^hostname //p')
+  printf '%s\\t%s\\t%s\\n' "$remote" "$url" "$server"
+done`
 
-const ITS_MAIN_REMOTE_SH = `remote=origin
-git remote get-url origin >/dev/null 2>&1 || remote=$(git remote 2>/dev/null)`
+const ORIGIN_OR_EVERY_REMOTE_SH = `remotes=origin
+git remote get-url origin >/dev/null 2>&1 || remotes=$(git remote 2>/dev/null)`
 
 const TOLD = '0'
 const NO_REPOSITORY = '2'
@@ -34,8 +37,8 @@ its_repository() (
     *'not a git repository (or any'*) exit ${NO_REPOSITORY} ;;
     *) exit 1 ;;
   esac
-  ${ITS_MAIN_REMOTE_SH}
-  ${REPO_AND_SSH_SETTINGS_SH}
+  ${ORIGIN_OR_EVERY_REMOTE_SH}
+  ${REMOTES_AND_THEIR_SERVERS_SH}
 )
 answer() { printf '%s\\0%s\\0%s\\0%s\\0' "$@"; }
 says=$(its_repository)
@@ -66,9 +69,9 @@ follows=$(of_branch remote)
 merge=$(of_branch merge)
 own_push=$(of_branch pushRemote)
 push=\${own_push:-$(git config --get remote.pushDefault 2>/dev/null)}
-${ITS_MAIN_REMOTE_SH}
+${ORIGIN_OR_EVERY_REMOTE_SH}
 go_where_it_was_pushed() {
-  [ -n "$push" ] && git show-ref -q --verify "refs/remotes/$push/$name" && remote=$push
+  [ -n "$push" ] && git show-ref -q --verify "refs/remotes/$push/$name" && remotes=$push
 }
 its_commits_were_pushed_as() {
   pushed=$(git log -g --format='%H %gs' "refs/remotes/$follows/$1" 2>/dev/null |
@@ -81,43 +84,60 @@ case "$follows $merge" in
   *' refs/pull/'*/head)
     name=\${merge#refs/pull/}
     name=pr-\${name%/head}
-    remote=$follows ;;
+    remotes=$follows ;;
   *" refs/heads/$name")
-    remote=$follows
+    remotes=$follows
     go_where_it_was_pushed ;;
   *)
     theirs=\${merge#refs/heads/}
     go_where_it_was_pushed
     if case $own_push in *:*) [ "$own_push" = "$follows" ] ;; *) false ;; esac || {
-      ! git show-ref -q --verify "refs/remotes/$remote/$name" && its_commits_were_pushed_as "$theirs"
+      ! git show-ref -q --verify "refs/remotes/$remotes/$name" && its_commits_were_pushed_as "$theirs"
     }; then
       name=$theirs
-      remote=$follows
+      remotes=$follows
     fi ;;
 esac
 printf '%s\\n' "$name"
-${REPO_AND_SSH_SETTINGS_SH}`
+${REMOTES_AND_THEIR_SERVERS_SH}`
 
-export function repoOnItsServer(url: string, sshG = ''): string | null {
-  const ssh = sshTarget(url)
+// PLATFORM§32
+const SLASH_BEFORE_THE_OWNER_IN_AN_SSH_ADDRESS = /^([^/:]+:)\/(?!\/)/
+
+function repoOnItsServer(
+  url: string,
+  hostname: string,
+  accounts: AccountOnAServer[]
+): string | null {
+  const ssh = sshTarget(url.replace(SLASH_BEFORE_THE_OWNER_IN_AN_SSH_ADDRESS, '$1'))
   if (!ssh && !URL.canParse(url)) return null
+  const written = ssh?.dest.slice(ssh.dest.indexOf('@') + 1).toLowerCase()
+  const isAServerOfAnAccount = accounts.some(({ host }) => host.toLowerCase() === written)
   const { host, pathname } = ssh
-    ? {
-        host: sshSetting(sshG, 'hostname') ?? ssh.dest.slice(ssh.dest.indexOf('@') + 1),
-        pathname: ssh.path
-      }
+    ? { host: isAServerOfAnAccount ? written : hostname || written, pathname: ssh.path }
     : new URL(url)
   const repo = trimRepoPath(pathname)
   return host && repo ? `${serverNamed(host)}/${repo}` : null
 }
 
-function repoSaidBy([url = '', ...sshG]: string[]): string | null {
-  return repoOnItsServer(url, sshG.join('\n'))
+function repoSaidBy(
+  [pushDefault, ...lines]: string[],
+  accounts: AccountOnAServer[]
+): Pick<RepositoryInFolder, 'mayBeOneOf'> & { repo: string | null } {
+  const remotes = lines.filter(Boolean).map((line) => {
+    const [name, url, hostname] = line.split('\t')
+    return { name, url, repo: repoOnItsServer(url, hostname, accounts) }
+  })
+  const onAServer = remotes.filter(({ name, repo }) => repo || name === ORIGIN)
+  const [its, ...others] = whichMayBeItsOwn(onAServer, pushDefault, accounts)
+  if (!others.length) return { repo: its?.repo ?? null }
+  return { repo: null, mayBeOneOf: [its, ...others].map(({ repo }) => repo!) }
 }
 
 export async function repositoriesInFolder(
   dir: string,
-  machine: ScriptRunner
+  machine: ScriptRunner,
+  accounts: AccountOnAServer[]
 ): Promise<RepositoryInFolder[] | undefined> {
   const said = await machine.runScript(
     REPOSITORIES_IN_A_FOLDER_SH,
@@ -129,13 +149,13 @@ export async function repositoriesInFolder(
   return answers
     .map(([, itIs, folder, status, says]) => {
       const isKnown = status === TOLD || status === NO_REPOSITORY
-      const repo = isKnown ? repoSaidBy(says.split('\n')) : undefined
-      const isNamedAfterIt = !!repo?.toLowerCase().endsWith(`/${folder.toLowerCase()}`)
+      const said = isKnown ? repoSaidBy(says.split('\n'), accounts) : { repo: undefined }
+      const isNamedAfterIt = !!said.repo?.toLowerCase().endsWith(`/${folder.toLowerCase()}`)
       const isClone = itIs === A_CLONE
-      return { folder, repo, place: Number(!isClone) * 2 + Number(!isNamedAfterIt) }
+      return { its: { folder, ...said }, place: Number(!isClone) * 2 + Number(!isNamedAfterIt) }
     })
     .sort((a, b) => a.place - b.place)
-    .map(({ folder, repo }) => ({ folder, repo }))
+    .map(({ its }) => its)
 }
 
 export async function worktreesOf(
@@ -152,7 +172,8 @@ export async function worktreesOf(
 
 export async function checkedOutBranchOf(
   dir: string,
-  machine: ScriptRunner
+  machine: ScriptRunner,
+  accounts: AccountOnAServer[]
 ): Promise<CheckedOut | null | undefined> {
   const said = await machine.runScript(
     WHERE_ITS_BRANCH_IS_PUSHED_SH,
@@ -161,6 +182,6 @@ export async function checkedOutBranchOf(
   )
   if (said === null) return undefined
   const [name, ...itsRepository] = said.split('\n')
-  const repo = repoSaidBy(itsRepository)
+  const { repo } = repoSaidBy(itsRepository, accounts)
   return name && repo ? { repo, name } : null
 }

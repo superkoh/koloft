@@ -23,18 +23,12 @@ import { GH_SIGNED_OUT, type GhResult } from '@core/gh'
 import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
 import { pluginStateOf } from '@core/switches'
 import { gitPlatformName, isGhPlatform } from '@shared/gitAccountOps'
-import { pickRemoteUrl, serverNamed } from '@shared/githubUrl'
+import { pickRemoteUrl, REMOTES_OF_A_CLONE, serverNamed } from '@shared/githubUrl'
 import { barePath, formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import type { GitAccount, GitAccountView } from '@shared/types'
 import { plugin } from '../plugin'
 import { GithubCountsSweep, githubCountsData } from './countsSweep'
-import {
-  ghAskOf,
-  ownerSlashNameOnAnyHost,
-  REMOTES_GH_READS,
-  repoGhActsOn,
-  type GhAsk
-} from './ghAsks'
+import { ghAskOf, ownerSlashNameOnAnyHost, repoGhActsOn, type GhAsk } from './ghAsks'
 import { whatIsNamed, type Named } from './ghNamed'
 import { GITHUB_HOST } from '../shared/accountLabel'
 import { CHANNELS } from '../shared/ipc'
@@ -174,7 +168,8 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
       .map(ghAccount)
 
   const repoOfWorkspace = async (wsPath: string): Promise<string | undefined> => {
-    const url = pickRemoteUrl((await d.repos(wsPath).git(wsPath, REMOTES_GH_READS)) ?? '')
+    const remotes = (await d.repos(wsPath).git(wsPath, REMOTES_OF_A_CLONE)) ?? ''
+    const url = pickRemoteUrl(remotes, d.accounts.all())
     return url ? ownerSlashNameOnAnyHost(url) : undefined
   }
 
@@ -325,7 +320,7 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
 
   const targetOf = async (ask: GhAsk, folder: string, host?: string): Promise<Target> => {
     if ('target' in ask) return { shown: ask.target, changesWithTheRepository: ask.target }
-    const remotes = (await d.repos(folder).git(folder, REMOTES_GH_READS)) ?? undefined
+    const remotes = (await d.repos(folder).git(folder, REMOTES_OF_A_CLONE)) ?? undefined
     const repo = repoGhActsOn(remotes ?? '', ask.repoOfTheFolder, host)
     return { shown: repo ?? barePath(folder), changesWithTheRepository: repo ?? remotes }
   }

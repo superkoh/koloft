@@ -1,7 +1,13 @@
 import { execFile as execFileCb } from 'child_process'
 import { promisify } from 'util'
 import { ghJsonArray, slug, type Gh, type GhResult, type GithubFixture } from '@core/gh'
-import { parseGithubRemote, pickRemoteUrl, type GithubRepo } from '@shared/githubUrl'
+import {
+  parseGithubRemote,
+  pickRemoteUrl,
+  REMOTES_OF_A_CLONE,
+  type AccountOnAServer,
+  type GithubRepo
+} from '@shared/githubUrl'
 import { credentialGuardEnv, FETCH_TIMEOUT_MS, LOCAL_TIMEOUT_MS } from './gitFreshness'
 
 const execFile = promisify(execFileCb)
@@ -24,6 +30,7 @@ export interface GithubReposOptions {
   gitBin?: string
   git?: (root: string, args: string[], network: boolean) => Promise<string | null>
   gh?: (args: string[], root: string) => Promise<GhResult>
+  accounts?: () => AccountOnAServer[]
   now?: () => number
 }
 
@@ -50,8 +57,8 @@ export class GithubRepos {
   async repoOf(root: string, force: boolean): Promise<GithubRepo | null> {
     let known = this.repos.get(root)
     if (force || !known || this.now() - known.at >= TTL_MS) {
-      const out = await this.git(root, ['config', '--get-regexp', '^remote\\..*\\.url'])
-      const url = out === null ? null : pickRemoteUrl(out)
+      const out = await this.git(root, REMOTES_OF_A_CLONE)
+      const url = out === null ? null : pickRemoteUrl(out, this.opts.accounts?.() ?? [])
       known = { at: this.now(), repo: url ? parseGithubRemote(url) : null }
       this.repos.set(root, known)
     }
