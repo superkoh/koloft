@@ -238,7 +238,9 @@ import {
 } from './resumePlan'
 import { worktreeNameTaken, type GitOut, type TidyResult } from '@core/worktree'
 import { shq } from '@shared/shellQuote'
-import { ResourceGuard, ownerTyped } from './resourceGuard'
+import { OwnerInput } from './ownerInput'
+import { ResourceGuard } from './resourceGuard'
+import { registerTerminalChannels } from './terminalChannels'
 import { readTheMachine, signalLog } from './machineRoom'
 import { STUCK_AFTER_MS, StallWatchWhileFocused, answerTheStuckWatch } from './mainThreadStalls'
 import createMainThreadStuckWorker from './mainThreadStuckWorker?nodeWorker'
@@ -253,7 +255,7 @@ import { ExpiredGitAccountCards } from './expiredGitAccountCards'
 import { removeStaleLoginDirs } from './githubLogin'
 import { addPrWorktree, commitAll, GIT_REF_RE, pushBranch, readReadiness } from './gitSteps'
 import { restoredWindowGeometry, trackWindowState } from './windowState'
-import { fullscreenOption, usableSessionScreen, windowMinWidth } from './windowBounds'
+import { fullscreenOption, windowMinWidth } from './windowBounds'
 import { closeAllFileWatchers, closeAllDirWatchers } from './fileWatch'
 import { sanitizeBase } from './gitStatus'
 import { Hosts } from './host/hosts'
@@ -386,10 +388,10 @@ import {
 } from '@plugins/butler/api'
 import { pluginStateOf, switchesThatAct, whereItWasSwitched } from '@core/switches'
 import { pickByLayers, takesOwnDefaults } from '@shared/sessionDefaults'
-import type { ModelOnAccounts, OwnPick, TabCreateAnswer } from '@shared/types'
+import type { ModelOnAccounts, OwnPick } from '@shared/types'
 import { projectDefaults } from './projectDefaults'
 import type { WebPage } from '@core/webPage'
-import { clicksTheMouse, pressesAKey, typeKeys, typesWords } from '@core/typeKeys'
+import { typeKeys } from '@core/typeKeys'
 import { CH, type Channel } from '@shared/ipcChannels'
 import { sleep } from '@core/sleep'
 import type { McpServer } from '@shared/types'
@@ -615,7 +617,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
     if (startedOver) nudge.forget(tabId, true)
     followItsAsk(tabId)
     const sleepingTab = sleepers.tabOf(key)
-    if (sleepingTab && keyPressedAt.has(sleepingTab)) nudge.ownerTookOver(tabId, key)
+    if (sleepingTab && ownerInput.pressedAKey(sleepingTab)) nudge.ownerTookOver(tabId, key)
     else if (!idleCompaction && !startedOver) nudge.sessionBound(tabId, key)
     void askAgainIfKoloftClosedItsQuestion(tabId)
     announceNow(SESSION_BOUND, { tabId, key, idleCompaction, startedOver, branched })
@@ -743,7 +745,7 @@ const nudgeDeps: PluginStartDeps['sessions']['nudge'] = {
   lastRun: loadLastRunPendingNudges(),
   ownerHasUnsentWords: (tabId) =>
     slashDeps.ownerHasUnsentWords(tabId) || (userIsComposing() && isTheTabTheOwnerPicked(tabId)),
-  ownerSentAPromptAt: (tabId) => promptSentAt.get(tabId),
+  ownerSentAPromptAt: (tabId) => ownerInput.sentAPromptAt(tabId),
   koloftSpokeToItAt: (tabId) => ptyMgr.koloftReachedAt(tabId),
   aMessageIsOnItsWay: (tabId) => sessionCommand.aMessageIsOnItsWay(tabId),
   waitsOnAnother: (tabId) => {
@@ -811,11 +813,11 @@ const slashDeps: PluginStartDeps['sessions']['slash'] = {
     const host = remoteHostOfTab(tabId)
     return host ? remoteSync?.nextPullDone(host) : undefined
   },
-  ownerPressedAKeySince: (tabId, at) => (keyPressedAt.get(tabId) ?? 0) >= at,
-  ownerPressedEnterSince: (tabId, at) => (enterPressedAt.get(tabId) ?? 0) >= at,
+  ownerPressedAKeySince: (tabId, at) => ownerInput.pressedAKeySince(tabId, at),
+  ownerPressedEnterSince: (tabId, at) => ownerInput.pressedEnterSince(tabId, at),
   timesKoloftReached: (tabId) => ptyMgr.timesKoloftReached(tabId),
-  ownerTypedWordsSince: (tabId, at) => (wordsTypedAt.get(tabId) ?? 0) >= at,
-  ownerHasUnsentWords: (tabId) => (wordsTypedAt.get(tabId) ?? 0) > (enterPressedAt.get(tabId) ?? 0),
+  ownerTypedWordsSince: (tabId, at) => ownerInput.typedWordsSince(tabId, at),
+  ownerHasUnsentWords: (tabId) => ownerInput.hasUnsentWords(tabId),
   ready: (tabId, ready, ms) => ptyMgr.whenReady(tabId, ready, ms),
   exclusive: (tabId, typing) => ptyMgr.exclusive(tabId, typing),
   typeNow: (tabId, keys, stillWanted) =>
@@ -1116,7 +1118,7 @@ function settleWokenSleepers(all: SessionInfo[]): void {
   const woken = sleepers.settle(all)
   for (const { oldId, newId, tab } of woken) {
     attention.rehome(oldId, newId)
-    if (keyPressedAt.has(oldId)) {
+    if (ownerInput.pressedAKey(oldId)) {
       attention.askedAgain(newId)
       nudge.ownerTookOver(newId, tab.sessionId)
     }
@@ -1266,7 +1268,7 @@ async function sendFirstPromptAfterResume(tabId: string, prompt: string): Promis
   if (
     runtime.statusOf(tabId) === 'approval' ||
     slashDeps.ownerHasUnsentWords(tabId) ||
-    (promptSentAt.get(tabId) ?? 0) >= startedAt
+    (ownerInput.sentAPromptAt(tabId) ?? 0) >= startedAt
   )
     return
   await sessionCommand.tellFromKoloft(tabId, prompt)
@@ -3478,11 +3480,7 @@ app.whenReady().then(() => {
       carriedAgentStart.delete(e.id)
       markAttached(e.id, false)
     }
-    ownerTouchedAt.delete(e.id)
-    keyPressedAt.delete(e.id)
-    enterPressedAt.delete(e.id)
-    wordsTypedAt.delete(e.id)
-    promptSentAt.delete(e.id)
+    ownerInput.forget(e.id)
     if (hookRegDir) forgetAssistMarkers(hookRegDir, e.id)
     guard?.forget(e.id)
     if (exited?.utilMachine) forgetShellOnMachine(exited.utilMachine, e.id)
@@ -3855,7 +3853,7 @@ app.whenReady().then(() => {
     ...tabState,
     turnOver: (tabId) => runtime.turnOver(tabId),
     showsPromptBeforeBind,
-    ownerTouchedSince,
+    ownerTouchedSince: (tabId, at) => ownerInput.touchedSince(tabId, at),
     agents: sessionBackends
   })
   sessionAsks = asks
@@ -5687,41 +5685,17 @@ function askUnreadablySoon(tabId: string): void {
     discordRelay()?.asksUnreadably(tabId)
 }
 
-const keyPressedAt = new Map<string, number>()
-const enterPressedAt = new Map<string, number>()
-const wordsTypedAt = new Map<string, number>()
-const ownerTouchedAt = new Map<string, number>()
-
-// CC§14
-function touchesADialog(tabId: string, data: string): boolean {
-  if (pressesAKey(data)) return true
-  const backend = backendIdOf(ptyMgr.get(tabId)?.kind)
-  return (
-    clicksTheMouse(data) && !!backend && agentManifest(backend).flags.aMouseClickCanAnswerItsDialog
-  )
-}
-
-const promptSentAt = new Map<string, number>()
-
-function enterPressed(tabId: string, at: number): void {
-  enterPressedAt.set(tabId, at)
-  const status = runtime.statusOf(tabId)
-  const answersAnAsk =
-    status === 'approval' || runtime.awaitsInput(tabId) || !!sessionAsks?.askNow(tabId)
-  if (!answersAnAsk) attention.askedAgain(tabId)
-  if (status !== 'working' && !answersAnAsk) promptSentAt.set(tabId, at)
-  if (runtime.turnOver(tabId) && !answersAnAsk) sessionCommand.ownerTookOver(tabId)
-}
-
-function ownerTouchedSince(tabId: string, at: number): boolean {
-  const touched = ownerTouchedAt.get(tabId)
-  return touched !== undefined && touched >= at && touched > (promptSentAt.get(tabId) ?? 0)
-}
-
-function ownerTouched(tabId: string): void {
-  if (!backendIdOf(ptyMgr.get(tabId)?.kind)) return
-  discordRooms()?.handsOn(tabId)
-}
+const ownerInput = new OwnerInput({
+  agentOf: (tabId) => backendIdOf(ptyMgr.get(tabId)?.kind),
+  statusOf: (tabId) => runtime.statusOf(tabId),
+  awaitsInput: (tabId) => runtime.awaitsInput(tabId),
+  hasAnAsk: (tabId) => !!sessionAsks?.askNow(tabId),
+  asksTheOwner,
+  turnOver: (tabId) => runtime.turnOver(tabId),
+  askedAgain: (tabId) => attention.askedAgain(tabId),
+  tookOver: (tabId) => sessionCommand.ownerTookOver(tabId),
+  handsOn: (tabId) => discordRooms()?.handsOn(tabId)
+})
 
 function rowOfKey(key: string | undefined): SessionRow | undefined {
   return (workspaceMgr?.rows() ?? []).flatMap((w) => w.rows).find((r) => r.id === key)
@@ -6009,92 +5983,23 @@ async function mayOpenTheButlerByHand(o: {
 }
 
 function registerIpc(): void {
-  ipcMain.handle(
-    CH.terminal.create,
-    async (_e, opts: CreateTabOptions): Promise<TabCreateAnswer> => {
-      if (opts.kind !== 'shell') {
-        const own = await ownersLaunch(opts)
-        if ('notice' in own) return { ok: false, code: 'model', notice: own.notice }
-        if (opts.byHand && !(await mayStartByHand(opts.kind, opts.cwd)))
-          return { ok: false, code: 'called-off' }
-        return createSession(own)
-      }
-      const requested = typeof opts.cwd === 'string' ? opts.cwd : ''
-      const launch = hosts.of(requested).shell(requested)
-      const handle = ptyMgr.create({
-        kind: 'shell',
-        koloftShim: true,
-        cwd: launch.spawnCwd,
-        shownCwd: launch.cwd,
-        cols: opts.cols,
-        rows: opts.rows,
-        setupCommand: setupLine(),
-        launchCommand: launch.launchCommand,
-        resized: launch.resized,
-        shell: launch.shell,
-        util: opts.util === true,
-        utilMachine: opts.util === true ? parseRemoteKey(requested)?.host : undefined,
-        ownerTabId: typeof opts.ownerTabId === 'string' ? opts.ownerTabId : undefined
-      })
-      if (handle.utilMachine) remoteSync?.typedInto(handle.utilMachine)
-      if (handle.util) terminalOutput.keepForAReload(handle.id)
-      return { ok: true, id: handle.id, cwd: launch.cwd }
-    }
-  )
-
-  ipcMain.on(CH.terminal.write, (_e, id: string, data: string) => {
-    const live = sleepers.liveTabOf(id)
-    const now = Date.now()
-    if (ownerTyped(data)) void guard?.free(live)
-    if (ownerTyped(data) && data.includes('\r')) enterPressed(live, now)
-    if (ownerTyped(data)) ownerTouched(live)
-    if (touchesADialog(id, data)) ownerTouchedAt.set(live, now)
-    if (pressesAKey(data)) keyPressedAt.set(live, now)
-    if (typesWords(data) && !asksTheOwner(live)) wordsTypedAt.set(live, now)
-    sleepers.write(id, data)
-  })
-  ipcMain.handle(
-    CH.machine.free,
-    (_e, tabId: string) => guard?.free(sleepers.liveTabOf(tabId)) ?? false
-  )
-  ipcMain.handle(CH.machine.now, () => guard?.state() ?? null)
-  ipcMain.handle(CH.terminal.paste, (_e, id: string, text: string, typedAfter?: string) => {
-    const live = sleepers.liveTabOf(id)
-    const now = Date.now()
-    void guard?.free(live)
-    if (typedAfter?.includes('\r')) enterPressed(live, now)
-    ownerTouched(live)
-    ownerTouchedAt.set(live, now)
-    keyPressedAt.set(live, now)
-    wordsTypedAt.set(live, now)
-    if (sleepers.heldPaste(id, text, typedAfter)) return
-    return ptyMgr.paste(live, text, typedAfter)
-  })
-  ipcMain.on(CH.terminal.copy, (_e, text: unknown) => {
-    if (typeof text === 'string' && text) clipboard.writeText(text)
-  })
-  ipcMain.on(CH.terminal.ack, (_e, id: string, ackedUtf16Units: unknown) =>
-    terminalOutput.ack(id, ackedUtf16Units)
-  )
-  ipcMain.on(CH.terminal.attach, (_e, id: string) => terminalOutput.attach(id))
-  ipcMain.on(CH.terminal.onScreen, (_e, id: unknown, onScreen: unknown) => {
-    if (typeof id === 'string' && typeof onScreen === 'boolean')
-      terminalOutput.onScreen(id, onScreen)
-  })
-  ipcMain.handle(CH.terminal.flowStats, () => terminalOutput.stats())
-  ipcMain.on(
-    CH.terminal.resize,
-    (_e, id: string, cols: number, rows: number, sessionScreen: unknown) => {
-      ptyMgr.resize(id, cols, rows)
-      const fitted = sessionScreen === true && usableSessionScreen({ cols, rows })
-      if (fitted) ptyMgr.sessionScreen = fitted
-    }
-  )
-  ipcMain.on(CH.terminal.sessionScreen, (e) => {
-    e.returnValue = ptyMgr.sessionScreen ?? null
-  })
-  ipcMain.on(CH.terminal.kill, (_e, id: string, restarting: unknown) => {
-    if (!terminalsRunOn) void killTabPty(id, restarting === true)
+  registerTerminalChannels(pluginIpc, {
+    ptyMgr,
+    terminalOutput,
+    sleepers,
+    ownerInput,
+    guard: () => guard,
+    hostOf: (folder) => hosts.of(folder),
+    ownersLaunch,
+    mayStartByHand,
+    createSession,
+    setupLine: () => setupLine(),
+    typedOnMachine: (host) => remoteSync?.typedInto(host),
+    copy: (text) => clipboard.writeText(text),
+    terminalsRunOn: () => terminalsRunOn,
+    killTab: (tabId, restarting) => void killTabPty(tabId, restarting),
+    screenAsks,
+    logUnexpectedExit
   })
   ipcMain.on(CH.tabs.moved, (_e, oldTabId: unknown, newTabId: unknown) => {
     if (typeof oldTabId !== 'string' || typeof newTabId !== 'string') return
@@ -6541,20 +6446,6 @@ function registerIpc(): void {
   })
 
   ipcMain.on(CH.shortcut.window, (e, cmd: WindowCommand) => applyWindowCommand(e.sender, cmd))
-
-  ipcMain.on(CH.terminal.screenDone, (_e, answer: unknown) => {
-    const a = answer as ScreenAnswer
-    if (!a || typeof a.requestId !== 'string') return
-    const pending = screenAsks.get(a.requestId)
-    if (!pending) return
-    screenAsks.delete(a.requestId)
-    pending(a)
-  })
-  ipcMain.on(CH.terminal.unexpectedExit, (_e, screen: unknown) => {
-    const s = screen as UnexpectedExitScreen
-    if (!s || typeof s.id !== 'string' || !Array.isArray(s.lines)) return
-    logUnexpectedExit({ id: s.id, lines: s.lines.map(String) })
-  })
 
   ipcMain.handle(CH.git.commit, (_e, root: unknown, message: unknown) => {
     if (typeof root !== 'string' || !root || typeof message !== 'string') return BAD_GIT_STEP
