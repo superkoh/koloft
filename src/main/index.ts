@@ -3737,7 +3737,7 @@ app.whenReady().then(() => {
         .then((whyNot) => whyNot && sendToRenderer(CH.toast.show, `"${title}": ${whyNot}`))
     },
     hiddenRow: (id) => sessionBackends.isKoloftsOwnSession(id),
-    parentOf: (rowId) => startedSessions.parentOfRow(rowId),
+    parentOf: (rowId) => startedSessions.aboveInTheList(rowId),
     conductorsRoot: path.join(userData, 'conductors'),
     scratchRoots: scratchRootsAround(os.homedir(), os.tmpdir()),
     claimedFolder: butlersFolderClaim(userData)
@@ -5024,11 +5024,12 @@ function stopTabProcess(tabId: string, restarting = false): Promise<boolean> {
 }
 
 function archiveSession(id: string): boolean {
+  const rowAbove = workspaceMgr?.rowAbove(id)
   const archived = sessionBackends.archive(id)
   if (archived) {
     attention.clearSession(id)
     nudge.forgetSession(id)
-    startedSessions.forget(id)
+    startedSessions.forget(id, rowAbove)
     readerDocs.forget(id)
     sessionsOnThings?.forget(id)
   }

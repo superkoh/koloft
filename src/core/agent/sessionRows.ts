@@ -45,7 +45,7 @@ export interface WhereASessionIs {
   inBackground?: InBackground
 }
 
-export type WhereNow = (row: BackendSessionRow) => WhereASessionIs
+export type WhereNow = (row: Pick<BackendSessionRow, 'id' | 'cwd'>) => WhereASessionIs
 
 export interface SessionRowsSource {
   rowsReady(): Promise<void>
@@ -107,7 +107,7 @@ export interface RowsOfEveryAgent {
   isMember(id: string): boolean
   agentDidNotLoad(id: string): boolean
   usedFolders(): Promise<DiscoveredFolder[]>
-  whereNow(): (row: SessionRow) => WhereASessionIs
+  whereNow(): (row: Pick<SessionRow, 'id' | 'cwd'> & { backendId?: BackendId }) => WhereASessionIs
   liveKey(): string
 }
 
@@ -179,7 +179,10 @@ export function rowsOfEveryAgent(
       (await Promise.all(agents().map((agent) => agent.rows.usedFolders()))).flat(),
     whereNow: () => {
       const readers = new Map(agents().map((agent) => [agent.id, agent.rows.whereNow()]))
-      return (row) => readers.get(row.backendId)?.(row) ?? {}
+      return (row) => {
+        const agent = row.backendId ?? identityOf(row.id)?.backendId
+        return (agent && readers.get(agent)?.(row)) ?? {}
+      }
     },
     liveKey: () => {
       const keys = agents().map((agent) => agent.rows.liveKey())

@@ -2,6 +2,8 @@ import { PrivateRecordFile } from '@core/privateFile'
 
 type ParentBySession = Record<string, string>
 
+const REMOVED = 'removed:'
+
 export class StartedSessions {
   private parentOfWaitingTab = new Map<string, string>()
   private sessionOfTab = new Map<string, string>()
@@ -75,15 +77,23 @@ export class StartedSessions {
     return boundSession && Object.hasOwn(parents, boundSession) ? parents[boundSession] : undefined
   }
 
-  forget(sessionId: string): void {
+  aboveInTheList(rowId: string): string | undefined {
+    return this.parentOfRow(rowId) ?? this.parents()[REMOVED + rowId]
+  }
+
+  forget(sessionId: string, rowAbove?: string): void {
     const parents = this.parents()
-    const grandparent = parents[sessionId]
+    const grandparent = parents[sessionId] ?? rowAbove
     let changed = Object.hasOwn(parents, sessionId)
     delete parents[sessionId]
     for (const [child, parent] of Object.entries(parents)) {
       if (parent !== sessionId) continue
       if (grandparent === undefined) delete parents[child]
       else parents[child] = grandparent
+      changed = true
+    }
+    if (grandparent !== undefined) {
+      parents[REMOVED + sessionId] = grandparent
       changed = true
     }
     if (changed) this.save()
