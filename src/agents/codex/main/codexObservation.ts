@@ -814,10 +814,9 @@ export class CodexObservation {
   helpersToTakeUp(read: HelpersRead, ids: unknown[], loaded: readonly unknown[]): string[] {
     const root = this.threadId
     if (!root || read !== this.helpersRead) return []
-    const statusNow = (id: string, asRead?: unknown): unknown =>
-      read.statusToldSince.get(id) ?? asRead
     for (const id of read.onTheRowBefore) {
-      if (ids.includes(id) || statusNow(id)) continue
+      const { type: told } = record(read.statusToldSince.get(id))
+      if (told ? told !== 'notLoaded' : ids.includes(id)) continue
       this.activities.delete(`agent:${id}`)
       this.helperOver(id, root)
     }
@@ -830,7 +829,7 @@ export class CodexObservation {
       .map((helper) => ({
         id: helper.id as string,
         agentPath: agentPathOf(helper),
-        status: record(statusNow(helper.id as string, helper.status))
+        status: record(read.statusToldSince.get(helper.id as string) ?? helper.status)
       }))
       .filter(({ status }) => status.type !== 'notLoaded')
     for (const { id, agentPath, status } of helpers) {
