@@ -6,7 +6,7 @@ import type {
   PrChecks,
   PrWorktreeResult
 } from '@shared/types'
-import type { InboxRepository } from '../shared/inboxRepositories'
+import type { RepositoriesOfWorkspaces } from '../shared/inboxRepositories'
 import { CHANNELS } from '../shared/ipc'
 
 export interface GithubBridge {
@@ -18,8 +18,8 @@ export interface GithubBridge {
     failingChecksText(root: string, pr: number): Promise<string | null>
     openItems(root: string): Promise<GithubOpenItems>
     prWorktree(root: string, pr: number, branch: string): Promise<PrWorktreeResult>
-    inboxRepositories(): Promise<InboxRepository[]>
-    onInboxRepositories(cb: (repositories: InboxRepository[]) => void): () => void
+    inboxRepositories(): Promise<RepositoriesOfWorkspaces>
+    onInboxRepositories(cb: (repositories: RepositoriesOfWorkspaces) => void): () => void
   }
 }
 

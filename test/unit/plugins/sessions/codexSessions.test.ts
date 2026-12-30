@@ -129,7 +129,7 @@ const runsTheRealScriptBeforeTheConfigIsRead: StandInSetup['sh'] = (script, args
 }
 
 function theTabsScriptWritesItsTrustInto(machineCodexHome: string): void {
-  const scriptFile = path.join(directory, 'pty-reserved.sh')
+  const scriptFile = path.join(directory, 'tabs', 'pty-reserved', 'pty-reserved.sh')
   const script = fs.readFileSync(scriptFile, 'utf8')
   fs.rmSync(scriptFile)
   const from = script.search(/^cd .* \|\| exit 3$/m)
@@ -2686,6 +2686,269 @@ describe('CodexSessions', () => {
     expect(closes).toEqual([launched.id])
   })
 
+  // CODEX§4
+  describe('a Codex session with a helper that Codex never says is over', () => {
+    const CHILD = '33333333-3333-4333-8333-333333333333'
+    const USUAL_TIME_TO_SLEEP_MS = 34 * 60_000
+    const FAR_PAST_IT_MS = 3 * USUAL_TIME_TO_SLEEP_MS
+    const APPROVAL = 7
+    let slept: string[]
+
+    const server = (method: string, params: Record<string, unknown>, id?: number): void =>
+      transports.at(-1)!.options.onFrame('server', {
+        method,
+        ...(id !== undefined && { id }),
+        params: { threadId: A, ...params }
+      })
+    const childStatus = (type: string, activeFlags: string[] = []): void =>
+      server('thread/status/changed', { threadId: CHILD, status: { type, activeFlags } })
+    const childTurn = (method: 'turn/started' | 'turn/completed', id: string): void =>
+      server(method, { threadId: CHILD, turn: { id, status: 'completed' } })
+    const childStarts = (turn: string): void => {
+      childStatus('active')
+      childTurn('turn/started', turn)
+    }
+    const childEnds = (turn: string): void => {
+      childStatus('idle')
+      childTurn('turn/completed', turn)
+    }
+    const theMainAgentCalls = (tool: string, childIs: string): void =>
+      server('item/completed', {
+        item: {
+          type: 'collabAgentToolCall',
+          id: `call ${tool}`,
+          tool,
+          status: 'completed',
+          senderThreadId: A,
+          receiverThreadIds: [CHILD],
+          agentsStates: { [CHILD]: { status: childIs } }
+        }
+      })
+    const inAMainTurn = (id: string, whatItDoes: () => void): void => {
+      server('turn/started', { turn: { id } })
+      whatItDoes()
+      server('turn/completed', { turn: { id, status: 'completed' } })
+    }
+    const askedOfTheOwner = (method: string, flag: string): void => {
+      childStatus('active', [flag])
+      server(method, { threadId: CHILD, command: 'npm test', questions: [] }, APPROVAL)
+    }
+    const theOwnerAnswers = (result: object): void => {
+      transports.at(-1)!.options.onFrame('client', { id: APPROVAL, result })
+      childStatus('active')
+      childEnds('first')
+    }
+    const helperCommand = (method: string, status: string): void =>
+      server(method, {
+        threadId: CHILD,
+        item: { type: 'commandExecution', id: 'dev', command: 'npm run dev', status }
+      })
+    const helpersListed = (): unknown =>
+      sessions
+        .list()
+        .at(-1)
+        ?.background?.map(({ kind, label, state }) => `${kind} · ${label} · ${state}`)
+    const FINISHED = ['agent · Agent 33333333 · waiting']
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      slept = []
+      deps.runtime.on('auto-close', ({ tabId }: { tabId: string }) => slept.push(tabId))
+    })
+
+    async function aSessionThatSpawnedAHelper(): Promise<string> {
+      const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
+      bind()
+      inAMainTurn('main', () => {
+        theMainAgentCalls('spawnAgent', 'pendingInit')
+        childStarts('first')
+      })
+      return id
+    }
+
+    async function sleepsOnlyAfterTheUsualTime(tabId: string): Promise<void> {
+      await vi.advanceTimersByTimeAsync(USUAL_TIME_TO_SLEEP_MS - 1)
+      expect(slept).toEqual([])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(slept).toEqual([tabId])
+    }
+
+    it('goes to sleep after the usual 30 idle minutes once the helper has finished, and until then its row still lists the helper as waiting', async () => {
+      const tab = await aSessionThatSpawnedAHelper()
+      childEnds('first')
+      expect(helpersListed()).toEqual(FINISHED)
+      await sleepsOnlyAfterTheUsualTime(tab)
+      expect(helpersListed()).toEqual(FINISHED)
+    })
+
+    it.each<[string, () => void, () => void]>([
+      ['still works', () => {}, () => childEnds('first')],
+      [
+        'waits on an approval',
+        () => askedOfTheOwner('item/commandExecution/requestApproval', 'waitingOnApproval'),
+        () => theOwnerAnswers({ decision: 'accept' })
+      ],
+      [
+        'waits on an answer to its question',
+        () => askedOfTheOwner('item/tool/requestUserInput', 'waitingOnUserInput'),
+        () => theOwnerAnswers({ answers: {} })
+      ],
+      [
+        'has finished but left a command running',
+        () => {
+          helperCommand('item/started', 'inProgress')
+          childEnds('first')
+        },
+        () => helperCommand('item/completed', 'completed')
+      ],
+      [
+        'has finished but left a command running, though only a wait of the main agent told Koloft that it finished',
+        () => {
+          helperCommand('item/started', 'inProgress')
+          inAMainTurn('wait', () => theMainAgentCalls('wait', 'completed'))
+          expect(helpersListed()).toEqual(
+            expect.arrayContaining([...FINISHED, 'command · npm run dev · unknown'])
+          )
+        },
+        () => helperCommand('item/completed', 'completed')
+      ],
+      [
+        'does new work it was given after it had finished',
+        () => {
+          childEnds('first')
+          inAMainTurn('more', () => {
+            theMainAgentCalls('sendInput', 'completed')
+            childStarts('second')
+          })
+        },
+        () => childEnds('second')
+      ],
+      [
+        'does new work it was given after it had finished, though Codex calls it finished once more after that work started',
+        () => {
+          childEnds('first')
+          inAMainTurn('more', () => {
+            childStarts('second')
+            theMainAgentCalls('sendInput', 'completed')
+          })
+          expect(helpersListed()).toEqual(['agent · Agent 33333333 · working'])
+        },
+        () => childEnds('second')
+      ]
+    ])(
+      'stays awake while the helper %s, and goes to sleep the usual time after that is over',
+      async (_what, begins, isOver) => {
+        const tab = await aSessionThatSpawnedAHelper()
+        begins()
+        await vi.advanceTimersByTimeAsync(FAR_PAST_IT_MS)
+        expect(slept).toEqual([])
+        isOver()
+        expect(helpersListed()).toEqual(FINISHED)
+        await vi.advanceTimersByTimeAsync(USUAL_TIME_TO_SLEEP_MS)
+        expect(slept).toEqual([tab])
+      }
+    )
+
+    it('counts the helper as finished once the main agent waited for it and Codex says it completed, though the end of its turn never reached Koloft', async () => {
+      const tab = await aSessionThatSpawnedAHelper()
+      inAMainTurn('wait', () => theMainAgentCalls('wait', 'completed'))
+      expect(helpersListed()).toEqual(FINISHED)
+      await sleepsOnlyAfterTheUsualTime(tab)
+    })
+
+    describe('on a server that ran on while Koloft was away', () => {
+      async function koloftIsBackWhileTheHelperIs(status: 'idle' | 'active'): Promise<string> {
+        const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
+        theServerHolds(transports[0], { [A]: {}, [CHILD]: { helperOf: A, status } })
+        bind(0, A, repo, 1, 'thread/resume')
+        await vi.advanceTimersByTimeAsync(0)
+        expect(helpersListed()).toBeUndefined()
+        return id
+      }
+
+      it.each([
+        [
+          'before',
+          [() => theMainAgentCalls('sendInput', 'completed'), () => childStatus('active')]
+        ],
+        ['after', [() => childStatus('active'), () => theMainAgentCalls('sendInput', 'completed')]]
+      ])(
+        'stays awake while a helper that had finished does new work, of which only its status is told, when Codex calls it finished %s that work starts, and goes to sleep the usual time after it ends',
+        async (_when, inThisOrder) => {
+          const tab = await koloftIsBackWhileTheHelperIs('idle')
+          inAMainTurn('more', () => inThisOrder.forEach((happens) => happens()))
+          expect(helpersListed()).toEqual(['agent · Agent 33333333 · working'])
+          await vi.advanceTimersByTimeAsync(FAR_PAST_IT_MS)
+          expect(slept).toEqual([])
+          childStatus('idle')
+          expect(helpersListed()).toEqual(FINISHED)
+          await sleepsOnlyAfterTheUsualTime(tab)
+        }
+      )
+
+      it('stays awake while a command runs that a helper left behind in a turn already under way when Koloft came back, and goes to sleep once the command has ended', async () => {
+        const tab = await koloftIsBackWhileTheHelperIs('active')
+        helperCommand('item/started', 'inProgress')
+        childEnds('begun while Koloft was away')
+        expect(helpersListed()).toEqual(['command · npm run dev · unknown'])
+        await vi.advanceTimersByTimeAsync(FAR_PAST_IT_MS)
+        expect(slept).toEqual([])
+        helperCommand('item/completed', 'completed')
+        expect(helpersListed()).toBeUndefined()
+        await vi.advanceTimersByTimeAsync(USUAL_TIME_TO_SLEEP_MS)
+        expect(slept).toEqual([tab])
+      })
+    })
+
+    describe('that the main agent brought back with resume_agent after the session slept and woke', () => {
+      async function aWokenSessionWhoseHelperIsBack(): Promise<string> {
+        const first = await aSessionThatSpawnedAHelper()
+        childEnds('first')
+        await sessions.stop(first)
+        await sessions.resume({ sessionId: codexSessionKey(A), cwd: repo })
+        bind(1, A, repo, 1, 'thread/resume')
+        inAMainTurn('back', () => {
+          childStatus('idle')
+          theMainAgentCalls('resumeAgent', 'pendingInit')
+        })
+        return sessions.list()[0].tabId!
+      }
+
+      it('lists the helper as waiting and goes to sleep after the usual time while it has no work', async () => {
+        const tab = await aWokenSessionWhoseHelperIsBack()
+        expect(helpersListed()).toEqual(FINISHED)
+        await sleepsOnlyAfterTheUsualTime(tab)
+      })
+
+      it('takes the helper off its row once the main agent closes it', async () => {
+        await aWokenSessionWhoseHelperIsBack()
+        expect(helpersListed()).toEqual(FINISHED)
+        inAMainTurn('over', () => {
+          childStatus('notLoaded')
+          theMainAgentCalls('closeAgent', 'completed')
+        })
+        expect(helpersListed()).toBeUndefined()
+      })
+
+      it.each([
+        ['before', [() => theMainAgentCalls('sendInput', 'pendingInit'), () => childStarts('new')]],
+        ['after', [() => childStarts('new'), () => theMainAgentCalls('sendInput', 'pendingInit')]]
+      ])(
+        'stays awake while the helper does the new work it was sent, told %s that work starts, and goes to sleep the usual time after it ends',
+        async (_when, inThisOrder) => {
+          const tab = await aWokenSessionWhoseHelperIsBack()
+          inAMainTurn('more', () => inThisOrder.forEach((happens) => happens()))
+          expect(helpersListed()).toEqual(['agent · Agent 33333333 · working'])
+          await vi.advanceTimersByTimeAsync(FAR_PAST_IT_MS)
+          expect(slept).toEqual([])
+          childEnds('new')
+          expect(helpersListed()).toEqual(FINISHED)
+          await sleepsOnlyAfterTheUsualTime(tab)
+        }
+      )
+    })
+  })
+
   it('shows the files a Codex patch wrote on the session, and counts the patch as a live write only once its file is in the list', async () => {
     await sessions.launch({ kind: 'codex', cwd: repo })
     bind()
@@ -3465,7 +3728,10 @@ describe('CodexSessions', () => {
       deps.remoteDirExists = async () => true
       deps.projectInfo = (p) => ({ root: p, treeRoot: p })
       await sessions.launch({ kind: 'codex', cwd: workspaceThere })
-      const tabScript = fs.readFileSync(path.join(directory, 'pty-reserved.sh'), 'utf8')
+      const tabScript = fs.readFileSync(
+        path.join(directory, 'tabs', 'pty-reserved', 'pty-reserved.sh'),
+        'utf8'
+      )
       const onTheMachine = {
         env: ownersEnv,
         kolofts: {
@@ -3760,7 +4026,7 @@ describe('CodexSessions', () => {
     const serverLine =
       on === 'a machine'
         ? fs
-            .readFileSync(path.join(directory, 'pty-reserved.sh'), 'utf8')
+            .readFileSync(path.join(directory, 'tabs', 'pty-reserved', 'pty-reserved.sh'), 'utf8')
             .split('\n')
             .find((l) => l.includes('codex app-server --listen'))!
         : transports.at(-1)!.options.configOverrides!.join('\n')
@@ -4208,9 +4474,9 @@ chmod 755 '${codexThere}'`
     await sessions.resume({ sessionId: key, cwd: there })
     expect(vi.mocked(deps.pty.create).mock.calls.at(-1)![0].resumeSessionId).toBe(key)
     expect(permissionFlagsOfTheLastScreen()).toEqual([])
-    expect(fs.readFileSync(path.join(directory, 'pty-reserved.sh'), 'utf8')).not.toMatch(
-      /approval_policy=|sandbox_mode=/
-    )
+    expect(
+      fs.readFileSync(path.join(directory, 'tabs', 'pty-reserved', 'pty-reserved.sh'), 'utf8')
+    ).not.toMatch(/approval_policy=|sandbox_mode=/)
 
     await sessions.launch({ kind: 'codex', cwd: repo })
     expect(permissionFlagsOfTheLastScreen()).toEqual([])

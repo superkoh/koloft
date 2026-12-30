@@ -10,12 +10,21 @@ const home = await vi.hoisted(async () => {
   return (process.env.HOME = nfs.mkdtempSync(npath.join(nos.tmpdir(), 'koloft-bg-copies-')))
 })
 
+vi.mock('electron', () => ({ app: { getPath: () => home } }))
+
 import { PLAN_READY, type InBackground } from '@shared/types'
 import type { SessionEvent } from '@shared/sessionEvent'
-import { BackgroundCopies } from '../../src/agents/claude/main/backgroundCopies'
-import { WITH_THE_INTERRUPT_HOOK } from '../../src/agents/claude/shared/interruptHookSettings'
+import {
+  BackgroundCopies,
+  settingsFilesNamedByJobs
+} from '../../src/agents/claude/main/backgroundCopies'
+import {
+  FOR_KOLOFTS_COPY,
+  WITH_THE_INTERRUPT_HOOK
+} from '../../src/agents/claude/shared/interruptHookSettings'
 import { processStartUtc } from '../../src/agents/claude/main/claudeSessionRegistry'
 import { claudeHeartbeat } from '../../src/agents/claude/main/machineTmp'
+import { setupHooks } from '../../src/plugins/sessions/main/hooks'
 import { envOutsideATab } from './helpers/envOutsideATab'
 
 const WINDOW = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa'
@@ -671,4 +680,38 @@ describe('a look that could not see the copies', () => {
     await copies.lookHere()
     expect(copies.rowOf(COPY).inBackground).toBeUndefined()
   })
+})
+
+// CC§5
+it('the settings file a stopped background session is started again from stays through each start of Koloft, however old, while Claude Code still has the job of that session, also beside a job file cut off half way; it goes at the next start once the job is gone, as does an old one no job ever named', async () => {
+  const koloftStarts = (): string => setupHooks(() => false, settingsFilesNamedByJobs()).settingsDir
+  const settingsDir = koloftStarts()
+  const left = (): string[] => fs.readdirSync(settingsDir).sort()
+  const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000)
+  const anOldFile = (name: string): string => {
+    const file = path.join(settingsDir, name)
+    fs.writeFileSync(file, '{}')
+    fs.utimesSync(file, twoDaysAgo, twoDaysAgo)
+    return file
+  }
+  const OF_THE_MOVED = 'pty-moved.json'
+  const OF_THE_COPY = `pty-forked${WITH_THE_INTERRUPT_HOOK}`
+  const OF_THE_TASK = `pty-listed${FOR_KOLOFTS_COPY}${WITH_THE_INTERRUPT_HOOK}`
+  for (const [jobId, from, settings] of [
+    ['d1', MOVED, OF_THE_MOVED],
+    ['d2', FORKED, OF_THE_COPY],
+    ['d3', typedIn('pty-listed'), OF_THE_TASK]
+  ] as const)
+    stopped(await aCopy({ jobId, from: { ...from, ...itsFlags(anOldFile(settings)) } }))
+  anOldFile('pty-no-job.json')
+  fs.mkdirSync(claudeFile('jobs', 'd0'))
+  fs.writeFileSync(claudeFile('jobs', 'd0', 'state.json'), '{"respawnFlags":["--sett')
+
+  koloftStarts()
+  koloftStarts()
+  expect(left()).toEqual([OF_THE_COPY, OF_THE_TASK, OF_THE_MOVED].sort())
+
+  fs.rmSync(claudeFile('jobs', 'd1'), { recursive: true })
+  koloftStarts()
+  expect(left()).toEqual([OF_THE_COPY, OF_THE_TASK].sort())
 })

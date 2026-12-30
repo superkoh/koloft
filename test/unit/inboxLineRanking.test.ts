@@ -12,6 +12,7 @@ import {
   koloftWithOneAccount,
   nextLook,
   pass,
+  passFromLookToLook,
   reopen,
   wordsOn,
   type Koloft,
@@ -304,7 +305,7 @@ describe('the AI cannot rank', () => {
     const { mac, mail } = await koloftWithOneAccount()
     mail.arrives('odd')
     mac.ai.says('odd', NOT_RANKED)
-    await pass(2 * DAY)
+    await passFromLookToLook(2 * DAY)
     const waits = mac.ai.asks.slice(1).map(({ at }, i) => at - mac.ai.asks[i].at)
     expect(waits.length).toBeGreaterThan(3)
     expect(waits.length).toBeLessThan(12)
@@ -323,7 +324,7 @@ describe('the AI cannot rank', () => {
     const { mac, koloft, mail } = all
     mail.arrives('odd')
     mac.ai.says('odd', NOT_RANKED)
-    await pass(DAY)
+    await passFromLookToLook(DAY)
     mac.ai.says('odd', {})
     await nextLook()
     expect(koloft.waitingIds()).toEqual([])

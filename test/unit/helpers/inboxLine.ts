@@ -39,7 +39,7 @@ import {
   ConnectorRegistry,
   ConnectorSecretStore
 } from '../../../src/main/connectors'
-import { InboxLine, connectorLineSource } from '../../../src/main/inboxLine'
+import { InboxLine, LINE_TICK_MS, connectorLineSource } from '../../../src/main/inboxLine'
 import type { LineScorer, Score, Scored, ScoreAsk } from '../../../src/main/inboxLine/lineScorer'
 import { folderOnOneOf } from '../../../src/main/sessionsOnThings'
 import { tempFolderGoneAfterTheTest } from './tempFolder'
@@ -599,6 +599,14 @@ export const pass = async (ms: number): Promise<void> => {
 }
 
 export const nextLook = (): Promise<void> => pass(UNTIL_THE_NEXT_LOOK)
+
+export async function passFromLookToLook(ms: number): Promise<void> {
+  const end = Date.now() + ms
+  while (Date.now() < end) {
+    vi.setSystemTime(Date.now() + UNTIL_THE_NEXT_LOOK - LINE_TICK_MS)
+    await pass(LINE_TICK_MS)
+  }
+}
 
 export async function macSleepsFor(ms: number, koloft: Koloft): Promise<void> {
   vi.setSystemTime(Date.now() + ms)

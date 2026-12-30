@@ -471,7 +471,7 @@ test('a bare /fork made in a terminal outside Koloft and picked in Restore sessi
 })
 
 // CC§5
-test('a task typed just before Koloft quit has its row under its own session once Koloft is open again, while the tab of that session is still asleep', async ({
+test('a task typed just before Koloft quit has its row under its own session once Koloft is open again, while the tab of that session is still asleep; the settings file its job names is kept however old, and an equally old one no job names is gone', async ({
   env
 }) => {
   test.setTimeout(LOCAL_CASE_TAKES_MS)
@@ -489,9 +489,18 @@ test('a task typed just before Koloft quit has its row under its own session onc
     openTabsFile(env),
     JSON.stringify({ tabs: [asleep('Write the docs', 'pty-another'), left] })
   )
+  const settingsDir = path.join(env.userData, 'hooks', 'settings')
+  fs.mkdirSync(settingsDir, { recursive: true })
+  const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000)
+  const [namedByTheJob, namedByNoJob] = [ITS_TAB, 'pty-no-job'].map((tabId) => {
+    const file = path.join(settingsDir, `${tabId}.json`)
+    fs.writeFileSync(file, '{}')
+    fs.utimesSync(file, twoDaysAgo, twoDaysAgo)
+    return file
+  })
   const tabOfTheLastRun = spawn(
     path.join(env.fakeBin, 'claude'),
-    ['--settings', path.join(env.home, `${ITS_TAB}.json`), '--resume', left.sessionId],
+    ['--settings', namedByTheJob, '--resume', left.sessionId],
     { cwd: env.workspaces.a, env: env.launchEnv, stdio: ['pipe', 'ignore', 'ignore'] }
   )
   tabOfTheLastRun.stdin.write('/move-to-background\rrun the tests\r')
@@ -509,6 +518,8 @@ test('a task typed just before Koloft quit has its row under its own session onc
     await expect(task.locator('.ws-tab-sub')).toContainText(IN_THE_BACKGROUND)
     await expect(itsSession).toHaveClass(/\bst-idle\b/)
     await expect(rows).toHaveCount(3)
+    expect(fs.existsSync(namedByNoJob)).toBe(false)
+    expect(fs.existsSync(namedByTheJob)).toBe(true)
   } finally {
     await quitAndClose(app)
   }
