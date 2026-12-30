@@ -41,13 +41,34 @@ only downloaded the public release.
   `--sandbox`, `--model`, `--effort`, `--add-dir`, `--agent`, `-i`, `-p`,
   `--output-format`, `--input-format`, `--print-timeout`, `--json-schema`. `-p` with
   `-i` exits 2.
-- Subcommands (`agy --help`, 1.3.6, Linux, 2026-10-17): `agent`/`agents`, `changelog`,
-  `help`, `install`, `mcp`, `mic-serve`, `models`, `plugin`/`plugins`,
-  `remote-control`, `update` — none opens the TUI. Flags that take a value: `--add-dir`,
-  `--agent`, `--conversation`, `--effort`, `-i`/`--prompt-interactive`,
-  `--input-format`, `--json-schema`, `--log-file`, `--mode`, `--model`,
-  `--output-format`, `--print-timeout`, `--project`; `-p`/`--print`/`--prompt` run one
-  prompt without the TUI. Flags parse Go-style, so `--flag=value` works too.
+- Subcommands (`agy --help`, the same list on 1.6.4, 1.6.5 and 1.6.6, macOS; 1.4 to
+  1.6.3 not checked): `acp`, `agent`/`agents`, `agentview`, `changelog`,
+  `conversations`, `help`, `install`, `login`, `logout`, `mcp`, `mic-serve`, `models`,
+  `plugin`/`plugins`, `remote-control`, `server`, `update`, `usage`. 1.3.6 (Linux,
+  2026-10-17) had no `acp`, `agentview`, `conversations`, `login`, `logout`, `server` or
+  `usage`; none of its subcommands opened the TUI.
+- **`agy agentview` opens the TUI**, as `agy` alone does: both sent OSC 7501, `?1049h`
+  and `?2004h`. The other six new ones sent none of the three: `login` prints a web
+  address and waits for a pasted code (the container had no browser), `login --status`
+  exits 1; `logout` exits 0 (`Not currently signed in.`); `conversations` prints its
+  help, `conversations list` exits 0; `server status` exits 0 (`Status: inactive`),
+  `server` and `server run` print the sign-in address; `usage` exits 1; `acp` waits on
+  standard input. Measured 2026-12-30, agy 1.6.6 linux-arm64, Docker with no network,
+  signed out, a python pty, one run each, watched for 8 s. Signed in: not probed.
+- **`agy acp` calls the model, on the account `--gemini_dir` names.** `agy
+  --gemini_dir=<dir> acp`, driven over its JSON-RPC (`initialize`, `session/new`,
+  `session/prompt`), sent the fake Gemini server the prompt with the key it was given and
+  made nothing under `HOME`. `acp --login` signs in, then exits (its `--help`; not run).
+  The word after `-p` is the prompt even when it names a subcommand: `agy -p usage` and
+  `agy -p login` each got the model's answer. `server run` on the API-key route exits:
+  `shared CLI server requires saved CLI credentials (not signed in; …)`; `usage`
+  there exits 2, `not available with a Gemini API key`. Measured 2026-12-30, agy 1.6.6
+  linux-arm64 (sha512 checked), Docker with no network, one run each.
+- Flags that take a value: `--add-dir`, `--agent`, `--conversation`, `--effort`,
+  `-i`/`--prompt-interactive`, `--input-format`, `--json-schema`, `--log-file`,
+  `--mode`, `--model`, `--output-format`, `--print-timeout`, `--project`;
+  `-p`/`--print`/`--prompt` run one prompt without the TUI. Flags parse Go-style, so
+  `--flag=value` works too.
 - Hidden flags, missing from `--help` but working: `--gemini_dir=<absolute path>`
   (§4) and `--csrf_token=<value>` (§16). `--app_data_dir` exists too: an absolute path
   fails with "must not be absolute", a relative one lands under the gemini dir.
@@ -3033,6 +3054,15 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     non-workspace access" row.
   - In this mode an edit of a file outside shows 1 Yes / 2 Yes, and always allow
     non-workspace access / 3 No, on both. The tables here and in §14 are the default mode.
+  - `mkdir made` and `touch made` in the folder ask like any other command ("Run this
+    command?") and make nothing until answered, while `write_file` there runs with no ask
+    (1.6.6, Linux arm64, Docker `--network none`, the TUI, 2 runs each, 2026-12-30). In
+    `-p` both come back as `denied_actions: [{"action":"command"}]`, 1 run each. Controls:
+    in the default mode the same `write_file` asks; with `--dangerously-skip-permissions`
+    the same `touch` runs.
+
+    Koloft dependent: the flag `asksBeforeEvenAPlainCommandWhenItMayEditFiles` in
+    `src/agents/agy/agent.ts`; the Scheduled jobs form and the `koloft cron` help say it.
 - (1.4.2, build `1.4.2-4835981233356800`, Linux arm64, Docker, fake Gemini server,
   tmux, 2026-10-18) `--dangerously-skip-permissions` alone, with no
   `allowNonWorkspaceAccess` key, asked nothing: a file created and edited under

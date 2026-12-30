@@ -86,6 +86,7 @@ import { aYesForAnAskTheOwnerAnsweredRunsNothingOfTheNext } from './helpers/code
 import { koloftInSession } from './helpers/remoteTab'
 import {
   aHelperBroughtBackKeepsItAwakeUntilClosed,
+  aFinishedHelperShowsForNewWorkButNotForAMessage,
   aHelperFinishes,
   anOldSessionAsksAgainUntilThePersonPicksTheModel,
   ASKS_TO_RUN_AN_MCP_TOOL,
@@ -2081,6 +2082,41 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
         await quitAndClose(app)
       }
     })
+
+  // CODEX§4
+  test('a helper with a task name that finished in a Codex session there is on its row as working again, under the same name, once it is given new work, not when it only gets a message, and keeps the session from going to sleep until it ends', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    installCodexOnFakeRemote(env)
+    env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+    env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
+    seedSettings(env, { hintsOff: true })
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(page, env)
+      const { tabId } = await startRemoteCodex(page, env)
+      const row = wsRows(page, REMOTE_WS_NAME).first()
+      const home = machineHome(env)
+      const name = await aFinishedHelperShowsForNewWorkButNotForAMessage(page, row, home)
+      await startSessionIn(page, 'ws-a', { method: 'Claude' })
+      await theHelpersKeepTheirSessionsAwakeUntilTheyEnd({
+        page,
+        home,
+        helpers: [
+          {
+            row,
+            name,
+            onceItEnds: 'leaves the row',
+            itsSessionIsAwake: () => serverAlive(env, tabId!)
+          }
+        ],
+        pastTheirSleepTimeMs: 2 * (WAITING_TO_IDLE_MS + IDLE_TO_SLEEP_MS)
+      })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
 
   // CODEX§3 CODEX§25
   test('E-RC-20: Esc on an approval the app-server on the machine asks for takes the remote Codex row off waiting for approval at once, and Esc in the middle of a turn there takes it off working at once', async ({

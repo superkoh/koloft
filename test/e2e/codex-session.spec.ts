@@ -70,6 +70,7 @@ import {
 } from './helpers/projectSettings'
 import { showRunHistory } from './helpers/cron'
 import {
+  aFinishedHelperShowsForNewWorkButNotForAMessage,
   aHelperBroughtBackKeepsItAwakeUntilClosed,
   aHelperFinishes,
   anOldSessionAsksAgainUntilThePersonPicksTheModel,
@@ -89,6 +90,7 @@ import {
   seedAnOldCodexSessionWhereAModelApproves,
   startCodex,
   stopsFromItsCard,
+  theHelpersKeepTheirSessionsAwakeUntilTheyEnd,
   threadsLetGo,
   toolApprovalAnswers,
   type CodexCall,
@@ -1394,6 +1396,36 @@ test.describe('Codex sessions through the real method chooser, process transport
         await quitAndClose(app)
       }
     })
+
+  // CODEX§4
+  test('a helper with a task name that finished in a Codex session is on its row as working again, under the same name, once it is given new work, not when it only gets a message, and keeps the session from going to sleep until it ends', async ({
+    env
+  }) => {
+    test.setTimeout(150_000)
+    installCodex(env)
+    env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+    env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const { pid } = await startCodex(page, env)
+      const row = codexRows(page)
+      const name = await aFinishedHelperShowsForNewWorkButNotForAMessage(page, row, env.home)
+      await startSessionIn(page, 'ws-b', { method: 'Claude' })
+      await theHelpersKeepTheirSessionsAwakeUntilTheyEnd({
+        page,
+        home: env.home,
+        helpers: [
+          { row, name, onceItEnds: 'leaves the row', itsSessionIsAwake: () => processAlive(pid) }
+        ],
+        pastTheirSleepTimeMs: 2 * (WAITING_TO_IDLE_MS + IDLE_TO_SLEEP_MS)
+      })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
 
   test('a Codex worktree tab that goes to sleep keeps its untouched worktree and wakes in it, and closing it while asleep takes the worktree with it', async ({
     env
