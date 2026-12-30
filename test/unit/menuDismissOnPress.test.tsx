@@ -96,9 +96,11 @@ describe('a menu kept by useDismissOnOutside closes on any press outside it, bef
     expect(menuShown()).toBe(false)
   })
 
-  it('a press inside the menu, or on the trigger that opened it, leaves it to their own click', () => {
+  it('a press inside the menu, left or right, or a left press on the trigger that opened it, leaves it to their own click', () => {
     render(<Page />)
     fireEvent.pointerDown(screen.getByText('Newest'))
+    expect(menuShown()).toBe(true)
+    fireEvent.pointerDown(screen.getByText('Newest'), { button: 2 })
     expect(menuShown()).toBe(true)
     const trigger = screen.getByRole('button', { name: 'Sort' })
     fireEvent.pointerDown(trigger)
@@ -192,12 +194,16 @@ describe.each([
     expect(screen.queryByText(heading)).toBeNull()
   })
 
-  it('leaves a press inside it, or on what opened it, to that press’s own click', async () => {
+  it('stays through a press inside it, left or right, and a left press on what opened it, but a right press there closes it', async () => {
     const trigger = await open()
     fireEvent.pointerDown(screen.getByText(heading))
     expect(screen.queryByText(heading)).not.toBeNull()
+    fireEvent.pointerDown(screen.getByText(heading), { button: 2 })
+    expect(screen.queryByText(heading)).not.toBeNull()
     fireEvent.pointerDown(trigger)
     expect(screen.queryByText(heading)).not.toBeNull()
+    fireEvent.pointerDown(trigger, { button: 2 })
+    expect(screen.queryByText(heading)).toBeNull()
   })
 })
 
