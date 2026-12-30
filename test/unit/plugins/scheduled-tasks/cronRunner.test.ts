@@ -89,6 +89,7 @@ function makeHarness(
     quitting: boolean
     inUse: string[]
     ticksSlowedTo: number
+    screen: string[] | undefined
   }
   tidied: Map<string, TidyResult>
   tidyRun: ReturnType<typeof vi.fn>
@@ -135,7 +136,8 @@ function makeHarness(
     turnsEndWithTheirMoment: true,
     quitting: false,
     inUse: [] as string[],
-    ticksSlowedTo: 0
+    ticksSlowedTo: 0,
+    screen: undefined as string[] | undefined
   }
   const tidied = new Map<string, TidyResult>()
   const tidyRun = vi.fn(
@@ -190,6 +192,7 @@ function makeHarness(
     ready: () => flags.ready,
     endpointAccountWithModelOf: () => undefined,
     launch,
+    screenSinceItsLaunch: () => flags.screen,
     killTab,
     stillWorking: async () => flags.busy,
     parkedWork: () => flags.parked,
@@ -510,15 +513,19 @@ describe('CronRunner — starting one run', () => {
 })
 
 describe('CronRunner — reasons a run does not start', () => {
-  it('writes "the folder is missing" and never launches', async () => {
+  it('writes which folder is missing and never launches', async () => {
     const h = makeHarness([makeJob()])
     h.flags.dir = false
-    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'folder-missing' })
+    expect(await h.runner.runNow('j1')).toEqual({
+      ok: false,
+      reason: 'folder-missing',
+      why: 'the folder is missing: /ws/a'
+    })
     expect(h.launch).not.toHaveBeenCalled()
     expect(h.jobs[0].history).toEqual([
-      { dueAt: T0, state: 'failed', note: 'the folder is missing', manual: true }
+      { dueAt: T0, state: 'failed', note: 'the folder is missing: /ws/a', manual: true }
     ])
-    expect(h.toasts).toEqual(['⏰ Nightly report could not start: the folder is missing'])
+    expect(h.toasts).toEqual(['⏰ Nightly report could not start: the folder is missing: /ws/a'])
     expect(h.save).toHaveBeenCalled()
   })
 
@@ -568,18 +575,32 @@ describe('CronRunner — reasons a run does not start', () => {
     expect(h.launches.map((l) => l.backend)).toEqual(['codex'])
   })
 
-  it('writes "Claude exited before it started" as failed, never skipped, when the launch itself is refused', async () => {
-    const h = makeHarness([makeJob()], { launch: vi.fn(() => ({ ok: false }) as LaunchResult) })
-    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'failed' })
-    expect(h.jobs[0].history[0]).toEqual({
-      dueAt: T0,
-      state: 'failed',
-      note: 'Claude exited before it started',
-      manual: true
-    })
-    expect(h.toasts).toEqual(['⏰ Nightly report could not start: Claude exited before it started'])
-    expect(h.runner.state().live).toEqual([])
-  })
+  it.each<{ how: string; refused: LaunchResult; note: string; why: string }>([
+    {
+      how: 'gives no reason',
+      refused: { ok: false },
+      note: 'Codex exited before it started',
+      why: 'Codex exited before it started'
+    },
+    {
+      how: 'is refused by git',
+      refused: {
+        ok: false,
+        why: "Preparing worktree (new branch 'worktree-nightly-report-260902-1000')\nfatal: cannot lock ref 'refs/heads/worktree-nightly-report-260902-1000': Permission denied\n"
+      },
+      note: "Codex did not start: fatal: cannot lock ref 'refs/heads/worktree-nightly-report-260902-1000': Permission denied",
+      why: "fatal: cannot lock ref 'refs/heads/worktree-nightly-report-260902-1000': Permission denied"
+    }
+  ])(
+    'a session that could not even be made is written as failed, never skipped, and one that $how says so in the history, the toast and the reply',
+    async ({ refused, note, why }) => {
+      const h = makeHarness([makeJob({ backend: 'codex' })], { launch: vi.fn(() => refused) })
+      expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'failed', why })
+      expect(h.jobs[0].history[0]).toEqual({ dueAt: T0, state: 'failed', note, manual: true })
+      expect(h.toasts).toEqual([`⏰ Nightly report could not start: ${note}`])
+      expect(h.runner.state().live).toEqual([])
+    }
+  )
 })
 
 describe('CronRunner — #1357: a scheduled refusal that keeps holding folds into one History line', () => {
@@ -629,7 +650,7 @@ describe('CronRunner — #1357: a scheduled refusal that keeps holding folds int
       account?: false
       why: string
     }[] = [
-      { name: 'folder-missing', dir: false, why: 'the folder is missing' },
+      { name: 'folder-missing', dir: false, why: 'the folder is missing: /ws/a' },
       {
         name: 'unsupported-agent',
         job: { backend: 'retired-agent' as BackendId },
@@ -745,7 +766,7 @@ describe('CronRunner — #1357: a scheduled refusal that keeps holding folds int
     ])
   })
 
-  it('a refusal while a launched run that never started still waits on its trust check to write its "did not start" line starts a new line and toast, and that line is still written once the check settles', async () => {
+  it('a refusal while a launched run that never started still waits on its trust check starts a new line and toast above the "did not start" line, which is on record before the check settles and gets the trust hint once it does', async () => {
     let resolveTrust!: (trusted: boolean) => void
     const h = makeHarness([makeJob(HOURLY)], {
       bootTime: at(10, 30),
@@ -761,32 +782,34 @@ describe('CronRunner — #1357: a scheduled refusal that keeps holding folds int
     expect(h.launch).toHaveBeenCalledTimes(1)
     await h.fireTimers(at(12, 0, 25))
     expect(h.runner.state().live).toEqual([])
+    const notes = (): unknown[] => h.loadedAgain()[0].history.map((l) => [l.dueAt, l.note, l.count])
+    expect(notes()).toEqual([
+      [at(12, 0), 'Claude did not start within 5 seconds', undefined],
+      [at(11, 0), ACCOUNT_CHECK_REASON, undefined]
+    ])
 
     h.flags.account = false
     await h.tick(at(13, 0, 20))
     expect(h.launch).toHaveBeenCalledTimes(1)
-    expect(h.jobs[0].history).toEqual([
-      { dueAt: at(13, 0), state: 'failed', note: ACCOUNT_CHECK_REASON },
-      { dueAt: at(11, 0), state: 'failed', note: ACCOUNT_CHECK_REASON }
-    ])
     expect(couldNotStart(h.toasts)).toEqual(
       Array(2).fill(`⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`)
     )
 
-    resolveTrust(true)
+    resolveTrust(false)
     await flush()
-    expect(h.jobs[0].history.map((l) => [l.dueAt, l.state, l.note, l.count])).toEqual(
-      expect.arrayContaining([
-        [at(13, 0), 'failed', ACCOUNT_CHECK_REASON, undefined],
-        [at(12, 0), 'failed', 'Claude did not start', undefined],
-        [at(11, 0), 'failed', ACCOUNT_CHECK_REASON, undefined]
-      ])
-    )
-    expect(h.jobs[0].history).toHaveLength(3)
+    expect(notes()).toEqual([
+      [at(13, 0), ACCOUNT_CHECK_REASON, undefined],
+      [
+        at(12, 0),
+        'Claude did not start within 5 seconds — Koloft cannot see that Claude trusts this folder; start one session here first',
+        undefined
+      ],
+      [at(11, 0), ACCOUNT_CHECK_REASON, undefined]
+    ])
     expect(couldNotStart(h.toasts)).toEqual([
       `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`,
       `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`,
-      '⏰ Nightly report could not start: Claude did not start'
+      '⏰ Nightly report could not start: Claude did not start within 5 seconds'
     ])
   })
 
@@ -819,17 +842,19 @@ describe('CronRunner — #1357: a scheduled refusal that keeps holding folds int
         expect.objectContaining({
           dueAt: at(11, 0),
           state: 'failed',
-          note: 'Antigravity did not start'
+          note: 'Antigravity did not start within 5 seconds'
         })
       ])
       expect(couldNotStart(h.toasts)).toEqual([
-        '⏰ Nightly report could not start: Antigravity did not start'
+        '⏰ Nightly report could not start: Antigravity did not start within 5 seconds'
       ])
       const open = (): ReturnType<Inbox['all']> =>
         h.inbox.all().filter((c) => c.state === 'needs-you')
       expect(open()).toHaveLength(1)
       expect(open()[0].key).toBe(`failed:j1:${at(11, 0)}`)
-      expect(open()[0].blocks).toEqual([{ type: 'text', text: 'Antigravity did not start' }])
+      expect(open()[0].blocks).toEqual([
+        { type: 'text', text: 'Antigravity did not start within 5 seconds' }
+      ])
 
       h.flags.account = false
       await h.tick(at(12, 0, 20))
@@ -844,24 +869,21 @@ describe('CronRunner — #1357: a scheduled refusal that keeps holding folds int
       })
       expect(h.jobs[0].history).toHaveLength(2)
       expect(couldNotStart(h.toasts)).toEqual([
-        '⏰ Nightly report could not start: Antigravity did not start',
+        '⏰ Nightly report could not start: Antigravity did not start within 5 seconds',
         `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`
       ])
     }
   )
 
   it('editing a task that stays on withdraws its open card as "Task changed", so the next refusal for the same reason starts a new line, toast and card, and later ones fold into that line', async () => {
-    const MISSING = 'the folder is missing'
-    const h = makeHarness([makeJob(HOURLY)], { bootTime: at(10, 30) })
-    h.flags.dir = false
+    const OFF = turnedOffLine('claude')
+    const h = makeHarness([makeJob(HOURLY)], { bootTime: at(10, 30), turnedOff: () => OFF })
     h.runner.start()
     await h.tick(at(11, 0, 20))
     await h.tick(at(12, 0, 20))
     const open = (): ReturnType<Inbox['all']> =>
       h.inbox.all().filter((c) => c.state === 'needs-you')
-    expect(open()[0].blocks).toEqual([
-      { type: 'text', text: `Failed 2 times in a row: ${MISSING}.` }
-    ])
+    expect(open()[0].blocks).toEqual([{ type: 'text', text: `Failed 2 times in a row: ${OFF}.` }])
 
     h.setClock(at(12, 30))
     const saved = h.runner.save({
@@ -884,24 +906,22 @@ describe('CronRunner — #1357: a scheduled refusal that keeps holding folds int
     await h.tick(at(12, 30, 10))
     await h.tick(at(13, 0, 20))
     expect(h.jobs[0].history.slice(0, 2)).toEqual([
-      { dueAt: at(13, 0), state: 'failed', note: MISSING },
-      { dueAt: at(11, 0), state: 'failed', note: MISSING, count: 2, until: at(12, 0) }
+      { dueAt: at(13, 0), state: 'failed', note: OFF },
+      { dueAt: at(11, 0), state: 'failed', note: OFF, count: 2, until: at(12, 0) }
     ])
-    expect(h.toasts).toEqual(Array(2).fill(`⏰ Nightly report could not start: ${MISSING}`))
+    expect(h.toasts).toEqual(Array(2).fill(`⏰ Nightly report could not start: ${OFF}`))
     expect(open()).toHaveLength(1)
     expect(open()[0].key).toBe(`failed:j1:${at(13, 0)}`)
-    expect(open()[0].blocks).toEqual([{ type: 'text', text: MISSING }])
+    expect(open()[0].blocks).toEqual([{ type: 'text', text: OFF }])
 
     await h.tick(at(14, 0, 20))
     expect(h.jobs[0].history).toEqual([
-      { dueAt: at(13, 0), state: 'failed', note: MISSING, count: 2, until: at(14, 0) },
-      { dueAt: at(11, 0), state: 'failed', note: MISSING, count: 2, until: at(12, 0) }
+      { dueAt: at(13, 0), state: 'failed', note: OFF, count: 2, until: at(14, 0) },
+      { dueAt: at(11, 0), state: 'failed', note: OFF, count: 2, until: at(12, 0) }
     ])
     expect(h.toasts).toHaveLength(2)
     expect(open()).toHaveLength(1)
-    expect(open()[0].blocks).toEqual([
-      { type: 'text', text: `Failed 2 times in a row: ${MISSING}.` }
-    ])
+    expect(open()[0].blocks).toEqual([{ type: 'text', text: `Failed 2 times in a row: ${OFF}.` }])
   })
 
   it('a launch that fails once Koloft tries to start the agent never folds and is never folded into: a refused launch call and a tab whose agent exits before it starts each get their own line and toast, in a git folder or not', async () => {
@@ -1254,7 +1274,9 @@ describe('CronRunner — BB-E26: the first tick after the Mac wakes waits 30 sec
       note: 'devbox cannot be reached: ssh: timed out'
     })
     expect(h.killTab).toHaveBeenCalledTimes(1)
-    expect(h.jobs[1].history).toMatchObject([{ state: 'failed', note: 'Claude did not start' }])
+    expect(h.jobs[1].history).toMatchObject([
+      { state: 'failed', note: 'Claude did not start within 90 seconds' }
+    ])
   })
 })
 
@@ -1647,23 +1669,47 @@ describe('CronRunner — #3605: a time that passed while Koloft was closed or th
       asleep: at(10, 1, 25),
       awake: at(12, 0)
     },
-    { sleep: 'a sleep of 55 seconds', asleep: at(10, 0, 40), awake: at(10, 1, 35) }
+    { sleep: 'a sleep of 55 seconds', asleep: at(10, 0, 40), awake: at(10, 1, 35) },
+    {
+      sleep: 'a long sleep that falls while its screen is read at the start deadline',
+      asleep: at(10, 1, 30),
+      awake: at(12, 0)
+    },
+    {
+      sleep: 'a long sleep whose wake finds that screen read before the tick',
+      asleep: at(10, 1, 30),
+      awake: at(12, 0),
+      screenFirst: true
+    }
   ])(
     'a run cut by $sleep as it started gets its whole time to start again after the wake, and is stopped only when that is over too',
-    async ({ asleep, awake }) => {
-      const h = makeHarness([makeJob({ schedule: { kind: 'daily', at: '21:00' } })])
+    async ({ asleep, awake, screenFirst }) => {
+      let screenIsRead = (_screen: string[]): void => {}
+      const h = makeHarness([makeJob({ schedule: { kind: 'daily', at: '21:00' } })], {
+        screenSinceItsLaunch: () => new Promise((r) => (screenIsRead = r))
+      })
       h.runner.start()
       await h.runner.runNow('j1')
       await h.fireTimers(asleep)
 
+      if (screenFirst) {
+        h.setClock(awake)
+        screenIsRead([])
+        await flush()
+      }
       await h.sleepUntil(awake)
+      screenIsRead([])
       await h.fireTimers(awake + 89 * SEC)
       expect(h.killTab).not.toHaveBeenCalled()
       expect(h.runner.state().live).toMatchObject([{ state: 'launching' }])
 
       await h.fireTimers(awake + 90 * SEC)
+      screenIsRead([])
+      await flush()
       expect(h.killTab).toHaveBeenCalledTimes(1)
-      expect(h.jobs[0].history).toMatchObject([{ state: 'failed', note: 'Claude did not start' }])
+      expect(h.jobs[0].history).toMatchObject([
+        { state: 'failed', note: 'Claude did not start within 90 seconds and said nothing' }
+      ])
     }
   )
 })
@@ -1799,13 +1845,13 @@ describe('CronRunner — a due in a workspace on a machine that does not answer'
     expect(gaveUp(h.jobs[0])).toBe(true)
   })
 
-  it('a folder the machine says is gone is missing at once, with no wait', async () => {
+  it('a folder the machine says is gone is missing at once, with no wait, and the line names the folder and the machine', async () => {
     const h = onAMachine()
     h.machine.answers = true
     h.flags.dir = false
     await h.fireTimers(at(10, 0, 20))
     expect(h.jobs[0].history).toEqual([
-      { dueAt: T0, state: 'failed', note: 'the folder is missing' }
+      { dueAt: T0, state: 'failed', note: 'the folder is missing: /home/me/app on devbox' }
     ])
   })
 
@@ -1886,7 +1932,10 @@ describe('CronRunner — a live run growing up', () => {
     expect(h.runner.state().live[0].state).toBe('launching')
     await h.fireTimers(T0 + 5 * SEC)
     expect(h.killTab).toHaveBeenCalledTimes(1)
-    expect(h.jobs[0].history[0]).toMatchObject({ state: 'failed', note: 'Claude did not start' })
+    expect(h.jobs[0].history[0]).toMatchObject({
+      state: 'failed',
+      note: 'Claude did not start within 5 seconds'
+    })
   })
 
   it('a new turn after done goes back to running', async () => {
@@ -2002,20 +2051,141 @@ describe('CronRunner — a live run growing up', () => {
     }
   )
 
-  it('a pty exit before it ever bound reads "Claude exited before it started"', async () => {
-    const h = await started()
-    h.runner.onPtyExit('tab-1')
-    expect(h.jobs[0].history[0]).toMatchObject({
-      state: 'failed',
+  const DIED_ON_AN_ERROR = [
+    '',
+    'node:internal/modules/run_main:128',
+    "Error: EACCES: permission denied, open '/home/me/.config/x'",
+    '    at Object.openSync (node:fs:573:18)',
+    'Error: a later one'
+  ]
+  it.each<{
+    how: string
+    backend: BackendId
+    exit?: Parameters<CronRunner['onPtyExit']>[2]
+    screen?: string[]
+    note: string
+  }>([
+    {
+      how: 'was closed by hand',
+      backend: 'claude',
+      screen: DIED_ON_AN_ERROR,
       note: 'Claude exited before it started'
-    })
-    expect(h.toasts).toEqual([
-      '⏰ Nightly report started',
-      '⏰ Nightly report could not start: Claude exited before it started'
-    ])
-    await h.runner.runNow('j1')
-    expect(h.launch).toHaveBeenCalledTimes(2)
-  })
+    },
+    {
+      how: 'exited normally',
+      backend: 'claude',
+      exit: { exitCode: 0 },
+      screen: DIED_ON_AN_ERROR,
+      note: 'Claude exited before it started'
+    },
+    {
+      how: 'exited on an error',
+      backend: 'claude',
+      exit: { exitCode: 7, unexpected: true },
+      screen: DIED_ON_AN_ERROR,
+      note: "Claude exited (code 7) before it started: Error: EACCES: permission denied, open '/home/me/.config/x'"
+    },
+    {
+      how: 'exited on an error that Koloft’s own line only points at',
+      backend: 'codex',
+      exit: { exitCode: 255, unexpected: true },
+      screen: [
+        '[Koloft] Codex could not be found, fetching it',
+        'ssh: connect to host devbox port 22: Operation timed out',
+        '[Koloft] could not connect or push files — see the error above'
+      ],
+      note: 'Codex exited (code 255) before it started: ssh: connect to host devbox port 22: Operation timed out'
+    },
+    {
+      how: 'got no account from Koloft',
+      backend: 'claude',
+      exit: { exitCode: 78, unexpected: true },
+      screen: ['koloft: picking an account took too long. Try again.'],
+      note: 'Claude exited (code 78) before it started: koloft: picking an account took too long. Try again.'
+    },
+    {
+      how: 'died under a warning and above the goodbyes of tmux and ssh',
+      backend: 'claude',
+      exit: { exitCode: 137, unexpected: true },
+      screen: [
+        'bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)',
+        'zsh: killed     claude',
+        '[exited]',
+        'Shared connection to devbox closed.'
+      ],
+      note: 'Claude exited (code 137) before it started: zsh: killed claude'
+    },
+    {
+      how: 'was cut off by its machine',
+      backend: 'agy',
+      exit: { exitCode: 255, unexpected: true },
+      screen: ['Connection to devbox closed by remote host.', 'Connection to devbox closed.'],
+      note: 'Antigravity exited (code 255) before it started: Connection to devbox closed by remote host.'
+    },
+    {
+      how: 'exited on an error whose first line is only a heading',
+      backend: 'codex',
+      exit: { exitCode: 101, unexpected: true },
+      screen: [
+        "thread 'main' panicked at src/main.rs:5:",
+        'called `Option::unwrap()` on a `None` value',
+        'note: run with `RUST_BACKTRACE=1` to display a backtrace'
+      ],
+      note: "Codex exited (code 101) before it started: thread 'main' panicked at src/main.rs:5: called `Option::unwrap()` on a `None` value"
+    },
+    {
+      how: 'was killed with no screen to read',
+      backend: 'agy',
+      exit: { exitCode: 0, signal: 9, unexpected: true },
+      note: 'Antigravity was killed (signal 9) before it started'
+    }
+  ])(
+    'a run whose tab $how before it ever bound reads "$note"',
+    async ({ backend, exit, screen, note }) => {
+      const h = makeHarness([makeJob({ backend })])
+      h.flags.screen = screen
+      await h.runner.runNow('j1')
+      h.runner.onPtyExit('tab-1', undefined, exit)
+      expect(h.jobs[0].history[0]).toMatchObject({ state: 'failed', note })
+      expect(h.toasts).toEqual([
+        '⏰ Nightly report started',
+        `⏰ Nightly report could not start: ${note}`
+      ])
+      await h.runner.runNow('j1')
+      expect(h.launch).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it.each([
+    { secret: 'a Claude account token', is: `sk-ant-oat01-${'Ab3_'.repeat(20)}` },
+    { secret: 'the first letters of a key', is: 'sk-ant-abc' },
+    { secret: 'a tab pass', is: '0a1b2c3d'.repeat(8) },
+    { secret: 'an API key in two parts', is: `${'0a1b2c3d'.repeat(4)}.QwErTyUiOp123456` },
+    { secret: 'a base64 key', is: `Ab3+/${'Cd4/'.repeat(9)}==` },
+    { secret: 'an address with a login', is: 'https://me:hunter@example.com/x', leaks: 'hunter' },
+    { secret: 'a login header', is: 'Authorization: Basic bWU6aHVudGVy', leaks: 'bWU6aHVudGVy' },
+    { secret: 'a key given as an option', is: '--api-key hunter', leaks: 'hunter' },
+    { secret: 'a quoted value', is: 'token: "correct horse battery"', leaks: 'horse' },
+    { secret: 'a value with & in it', is: 'PASS=correct&horse', leaks: 'horse' },
+    { secret: 'any cookie of a header', is: 'Cookie: theme=dark; sid=hunter', leaks: 'hunter' },
+    { secret: 'the answer to a question', is: 'password for me: hunter', leaks: 'hunter' },
+    { secret: 'a value in escaped JSON', is: String.raw`{\"token\":\"hunter\"}`, leaks: 'hunter' }
+  ])(
+    'the error of a run that could not start never carries $secret into the saved file, a toast or a card',
+    async ({ is, leaks }) => {
+      const h = makeHarness([makeJob()], { bootTime: T0 - 1 * MIN })
+      h.flags.screen = [`Error: refused ${is}`]
+      h.runner.start()
+      await h.tick(at(10, 0, 20))
+      h.runner.onPtyExit('tab-1', undefined, { exitCode: 1, unexpected: true })
+      await flush()
+
+      expect(h.loadedAgain()[0].history[0].note).toMatch(/: Error: refused .*…/)
+      const told = JSON.stringify([h.loadedAgain(), h.toasts, h.inbox.all(), h.highNotices])
+      expect(h.inbox.all()).toHaveLength(1)
+      for (const part of leaks ? [leaks] : is.split(/[./]+/)) expect(told).not.toContain(part)
+    }
+  )
 
   it('with "Close it" on, a finished run that would lose nothing closes for good and writes "finished" once; the next due starts instead of being skipped', async () => {
     const h = makeHarness([makeJob({ autoClose: true })])
@@ -2926,24 +3096,101 @@ describe('CronRunner — BB-N02: the runner never writes into a session', () => 
     expect(h.notify).not.toHaveBeenCalled()
     expect(h.jobs[0].history[0]).toMatchObject({
       state: 'failed',
-      note: 'Claude did not start'
+      note: 'Claude did not start within 5 seconds'
     })
-    expect(h.toasts.at(-1)).toBe('⏰ Nightly report could not start: Claude did not start')
+    expect(h.toasts.at(-1)).toBe(
+      '⏰ Nightly report could not start: Claude did not start within 5 seconds'
+    )
     expect(h.runner.state().live).toEqual([])
   })
 
   // CC§9
-  it('names the untrusted folder in the deadline row, and only there', async () => {
-    const h = makeHarness([makeJob()], { bindDeadlineMs: 5 * SEC, trusted: () => false })
+  it.each<{ shows: string; screen: string[]; what: string }>([
+    {
+      shows: 'a trust question',
+      screen: [
+        '────────────────────────────────────────',
+        ' Accessing workspace:',
+        '',
+        ' /ws/a',
+        '',
+        ' Quick safety check: Is this a project you created or one you trust?',
+        '',
+        ' ❯ 1. Yes, I trust this folder',
+        '   2. No, exit',
+        '',
+        ' Enter to confirm · Esc to cancel'
+      ],
+      what: 'Claude did not start within 5 seconds; its screen said “Quick safety check: Is this a project you created or one you trust?”'
+    },
+    {
+      shows: 'a sign-in menu',
+      screen: [
+        'koloft: → work · 5h 20%',
+        '│ Select login method:                   │',
+        '│ ❯ 1. Claude account with subscription  │',
+        '│   2. Anthropic Console account         │',
+        '│   3. I cannot sign in                  │'
+      ],
+      what: 'Claude did not start within 5 seconds; its screen said “Select login method:”'
+    },
+    {
+      shows: 'a prompt that opens like a key hint',
+      screen: ["Enter passphrase for key '/home/me/.ssh/id_ed25519':"],
+      what: "Claude did not start within 5 seconds; its screen said “Enter passphrase for key '/home/me/.ssh/id_ed25519':”"
+    },
+    {
+      shows: 'an error below an older heading',
+      screen: [
+        'Accessing workspace:',
+        ' /ws/a',
+        'API Error: Connection refused',
+        'Retrying in 5 s'
+      ],
+      what: 'Claude did not start within 5 seconds; its screen said “API Error: Connection refused”'
+    },
+    {
+      shows: 'something that is no question',
+      screen: ['Fetching settings', '⠋ Connecting…', '', '? for shortcuts'],
+      what: 'Claude did not start within 5 seconds; its screen said “Connecting…”'
+    },
+    {
+      shows: 'only the line Koloft prints about the account',
+      screen: ['koloft: probe failed, round-robin → work', ''],
+      what: 'Claude did not start within 5 seconds and said nothing'
+    }
+  ])(
+    'a run whose screen shows $shows at the start deadline says so in its row and toast, and only the row names the untrusted folder',
+    async ({ screen, what }) => {
+      const h = makeHarness([makeJob()], { bindDeadlineMs: 5 * SEC, trusted: () => false })
+      h.flags.screen = screen
+      await h.runner.runNow('j1')
+      await h.fireTimers(T0 + 5 * SEC)
+
+      expect(h.jobs[0].history[0]).toMatchObject({
+        state: 'failed',
+        note: `${what} — Koloft cannot see that Claude trusts this folder; start one session here first`
+      })
+      expect(h.toasts.at(-1)).toBe(`⏰ Nightly report could not start: ${what}`)
+      expect(h.notify).not.toHaveBeenCalled()
+    }
+  )
+
+  it('a run that starts while Koloft reads its screen at the start deadline is not stopped', async () => {
+    let screenIsRead!: (screen: string[]) => void
+    const h = makeHarness([makeJob()], {
+      bindDeadlineMs: 5 * SEC,
+      screenSinceItsLaunch: () => new Promise((r) => (screenIsRead = r))
+    })
     await h.runner.runNow('j1')
     await h.fireTimers(T0 + 5 * SEC)
+    h.runner.onBound('tab-1', 'sess-1')
+    screenIsRead(['Connecting…'])
+    await flush()
 
-    expect(h.jobs[0].history[0]).toMatchObject({
-      state: 'failed',
-      note: 'Claude did not start — Koloft cannot see that Claude trusts this folder; start one session here first'
-    })
-    expect(h.toasts.at(-1)).toBe('⏰ Nightly report could not start: Claude did not start')
-    expect(h.notify).not.toHaveBeenCalled()
+    expect(h.killTab).not.toHaveBeenCalled()
+    expect(h.runner.state().live).toMatchObject([{ tabId: 'tab-1', state: 'running' }])
+    expect(h.jobs[0].history).toEqual([])
   })
 })
 
@@ -2964,7 +3211,7 @@ describe('CronRunner — a Codex job', () => {
     expect(trusted).toHaveBeenCalledWith('/ws/a', 'codex')
     expect(h.jobs[0].history[0]).toMatchObject({
       state: 'failed',
-      note: 'Codex did not start — Koloft cannot see that Codex trusts this folder; start one session here first'
+      note: 'Codex did not start within 5 seconds — Koloft cannot see that Codex trusts this folder; start one session here first'
     })
   })
 
@@ -3552,7 +3799,7 @@ describe('CronRunner — #22: Koloft tidies a run’s folder once nothing uses i
       {
         dueAt: T0,
         state: 'failed',
-        note: 'Claude did not start',
+        note: 'Claude did not start within 5 seconds',
         worktree: RUN,
         manual: true
       }
@@ -3683,8 +3930,11 @@ describe('CronRunner — #22: Koloft tidies a run’s folder once nothing uses i
       expect(h.jobs[0].history[0]).toMatchObject({ state: 'quit', removed: true })
     })
 
-    it('a run that quits before it started is not kept: its folder is tidied at once', async () => {
-      const h = makeHarness([makeJob()])
+    it('a run that quits before it started is on record and its folder tidied at once, and the reason its screen gives later joins that line', async () => {
+      let screenIsRead!: (screen: string[]) => void
+      const h = makeHarness([makeJob()], {
+        screenSinceItsLaunch: () => new Promise((r) => (screenIsRead = r))
+      })
       await h.runner.runNow('j1')
       h.tidied.set(RUN, REMOVED)
       h.flags.folders = [RUN]
@@ -3692,7 +3942,15 @@ describe('CronRunner — #22: Koloft tidies a run’s folder once nothing uses i
       h.runner.onPtyExit('tab-1', { treeRoot: folderOf(RUN) }, crash)
       await flush()
       expect(h.tidyRun.mock.calls).toEqual([['/ws/a', RUN, undefined]])
-      expect(h.jobs[0].history[0].state).toBe('failed')
+      const onRecord = { state: 'failed', worktree: RUN, removed: true }
+      const what = 'Claude exited (code 1) before it started'
+      expect(h.loadedAgain()[0].history).toMatchObject([{ ...onRecord, note: what }])
+
+      screenIsRead(['Error: no such file'])
+      await flush()
+      expect(h.loadedAgain()[0].history).toMatchObject([
+        { ...onRecord, note: `${what}: Error: no such file` }
+      ])
     })
 
     it('after ⇧⌘R resumes the session in the kept tab, closing it waits for that session’s process to end before the folder goes, and a second crash keeps it again', async () => {
@@ -4669,7 +4927,7 @@ describe('CronRunner — a job that runs again a while after each run ends', () 
     await h.tick(at(10, 30))
     await h.tick(at(10, 31))
     expect(h.jobs[0].history).toEqual([
-      { dueAt: at(10, 30), state: 'failed', note: 'the folder is missing' }
+      { dueAt: at(10, 30), state: 'failed', note: 'the folder is missing: /ws/a' }
     ])
     await h.tick(at(10, 59))
     expect(h.jobs[0].history[0].count).toBeUndefined()
@@ -4678,12 +4936,12 @@ describe('CronRunner — a job that runs again a while after each run ends', () 
       {
         dueAt: at(10, 30),
         state: 'failed',
-        note: 'the folder is missing',
+        note: 'the folder is missing: /ws/a',
         count: 2,
         until: at(11, 0)
       }
     ])
-    expect(h.toasts).toEqual(['⏰ Nightly report could not start: the folder is missing'])
+    expect(h.toasts).toEqual(['⏰ Nightly report could not start: the folder is missing: /ws/a'])
   })
 
   it('a wait that ran out while Koloft was closed runs as soon as it is back, and is never missed', async () => {
@@ -4885,7 +5143,7 @@ describe('CronRunner — Inbox cards', () => {
       {
         name: 'folder-missing',
         flags: { dir: false },
-        expectedText: 'the folder is missing',
+        expectedText: 'the folder is missing: /ws/a',
         expectAccountLink: false
       },
       {
@@ -4961,7 +5219,9 @@ describe('CronRunner — Inbox cards', () => {
 
     await h.fireTimers(T0 + 10 * MIN + 5 * SEC)
     expect(h.notify).not.toHaveBeenCalled()
-    expect(h.toasts.at(-1)).toBe('⏰ Nightly report could not start: Claude did not start')
+    expect(h.toasts.at(-1)).toBe(
+      '⏰ Nightly report could not start: Claude did not start within 5 seconds'
+    )
     expect(h.inbox.all()).toHaveLength(1)
     expect(h.inbox.all()[0]).toMatchObject({
       key: `failed:j1:${T0 + 10 * MIN}`,
@@ -4970,7 +5230,7 @@ describe('CronRunner — Inbox cards', () => {
     })
     expect(h.inbox.all()[0].blocks[0]).toEqual({
       type: 'text',
-      text: 'Claude did not start — Koloft cannot see that Claude trusts this folder; start one session here first'
+      text: 'Claude did not start within 5 seconds — Koloft cannot see that Claude trusts this folder; start one session here first'
     })
 
     h.inbox.dismiss(h.inbox.all()[0].id)

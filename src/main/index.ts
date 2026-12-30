@@ -562,6 +562,7 @@ followTerminalHosts({
 const ptyMgr = new PtyManager(terminalHost)
 ptyMgr.endsWithKoloft = (tabId) => !!connectorSetupHost?.isSetupTab(tabId)
 ptyMgr.screenOf = screenLines
+ptyMgr.unwrappedScreenOf = async (tabId) => (await screenAnswer(tabId))?.unwrapped
 const terminalOutput = new TerminalOutput({
   pause: (id) => ptyMgr.pause(id),
   resume: (id) => ptyMgr.resume(id),
@@ -4339,6 +4340,7 @@ app.whenReady().then(() => {
     ready: () =>
       everySessionThatRanOnIsBack && rendererReady && BrowserWindow.getAllWindows().length > 0,
     launch: launchCronRun,
+    screenSinceItsLaunch: (tabId) => ptyMgr.screenSinceItsLaunch(tabId),
     killTab: (tabId) => void killTabPty(tabId),
     stillWorking: async (tabId) =>
       sessionCommand.aMessageIsOnItsWay(tabId) || runtime.stillWorking(tabId),
@@ -4659,15 +4661,10 @@ async function screenLines(tabId: string): Promise<string[] | undefined> {
   return 'lines' in screen ? screen.lines : undefined
 }
 
-async function screenOf(tabId: string): Promise<SessionScreen> {
-  const handle = ptyMgr.get(tabId)
-  if (!handle) return { error: 'it is not open, so it has no screen.' }
-  if (!mainWindow || mainWindow.isDestroyed())
-    return {
-      error: 'the Koloft window is closed, so its screen cannot be read until it opens again.'
-    }
+async function screenAnswer(tabId: string): Promise<ScreenAnswer | null> {
+  if (!mainWindow || mainWindow.isDestroyed()) return null
   const requestId = crypto.randomUUID()
-  const answer = await new Promise<ScreenAnswer | null>((resolve) => {
+  return new Promise((resolve) => {
     const timer = setTimeout(() => {
       screenAsks.delete(requestId)
       resolve(null)
@@ -4681,6 +4678,16 @@ async function screenOf(tabId: string): Promise<SessionScreen> {
     terminalOutput.flush(tabId)
     sendToRenderer(CH.terminal.screen, request)
   })
+}
+
+async function screenOf(tabId: string): Promise<SessionScreen> {
+  const handle = ptyMgr.get(tabId)
+  if (!handle) return { error: 'it is not open, so it has no screen.' }
+  if (!mainWindow || mainWindow.isDestroyed())
+    return {
+      error: 'the Koloft window is closed, so its screen cannot be read until it opens again.'
+    }
+  const answer = await screenAnswer(tabId)
   if (!answer?.lines) return { error: 'the Koloft window did not show its screen.' }
   const notes: string[] = []
   if (windowOpenedAt > handle.startedAt)
@@ -5835,7 +5842,7 @@ async function launchCronRun(req: LaunchRequest): Promise<LaunchResult> {
     return tabId ? { ok: true, tabId } : { ok: false }
   } catch (err) {
     console.error('[koloft] a scheduled run could not be launched:', err)
-    return { ok: false }
+    return { ok: false, why: errorText(err) }
   }
 }
 

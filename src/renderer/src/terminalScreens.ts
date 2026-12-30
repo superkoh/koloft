@@ -37,6 +37,18 @@ function screenLines(term: Terminal): string[] {
   return lines
 }
 
+function unwrappedScreenLines(term: Terminal): string[] {
+  const buffer = term.buffer.active
+  const lines: string[] = []
+  for (let y = buffer.baseY; y < buffer.baseY + term.rows; y++) {
+    const line = buffer.getLine(y)
+    const text = line?.translateToString(true) ?? ''
+    if (line?.isWrapped && lines.length) lines[lines.length - 1] += text
+    else lines.push(text)
+  }
+  return lines
+}
+
 function answerScreenRequests(): void {
   if (answering) return
   answering = true
@@ -50,6 +62,7 @@ function answerScreenRequests(): void {
       window.api.terminal.answerScreen({
         requestId,
         lines: screenLines(s.term),
+        unwrapped: unwrappedScreenLines(s.term),
         sizedToPane: s.sizedToPane
       })
     }
