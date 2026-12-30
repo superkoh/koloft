@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { CronJob, CronSaveInput, CronState, LiveRun } from '../../../../src/shared/types'
+import { BACKEND_LABEL, SESSION_BACKENDS } from '../../../../src/shared/sessionBackend'
+import { DEFAULT_SETTINGS } from '../../../../src/shared/settingsOps'
+import type {
+  BackendId,
+  CronJob,
+  CronSaveInput,
+  CronState,
+  LiveRun
+} from '../../../../src/shared/types'
 
 const HERE = '/ws/app'
 const THERE = 'ssh://devbox/home/me/api'
@@ -315,4 +323,70 @@ describe('the History row of a one-time job that left the list', () => {
     expect(closed).toBe(0)
     expect(planned).toEqual([])
   })
+})
+
+describe('the permission a new job is given', () => {
+  const SAME = 'Same as my other sessions'
+  const MAY_EDIT = 'Let it edit files without asking'
+  const NEVER_ASK = 'Never ask'
+  const ASKS_BEFORE_COMMANDS_WHEN_IT_MAY_EDIT: Record<BackendId, boolean> = {
+    claude: false,
+    codex: false,
+    agy: true
+  }
+  const commandsStillAskIn = (agent: string): RegExp =>
+    new RegExp(
+      `^${agent} still asks before it runs a command.*"${NEVER_ASK}".*"${SAME}" with Skip permission prompts on in Settings ▸ Accounts`
+    )
+
+  const choose = (chip: string): void =>
+    void fireEvent.click(screen.getByRole('button', { name: chip }))
+  const linesUnderPermissions = (): string[] =>
+    [
+      ...screen.getByRole('button', { name: NEVER_ASK }).closest('.fcol')!.querySelectorAll('p')
+    ].map((p) => p.textContent!)
+
+  it.each([
+    ['off', false, (agent: string) => `${agent} asks before risky steps`],
+    ['on', true, () => 'skips all permission checks']
+  ])(
+    'with Skip permission prompts %s, says that commands still ask, and what to pick instead, in place of what the other sessions do, only while the job may edit files and runs in an agent that asks before commands even then',
+    (_onOrOff, skipPermissions, otherSessions) => {
+      useStore.setState({
+        settings: {
+          ...DEFAULT_SETTINGS,
+          skipPermissions,
+          sessionMethods: {
+            ...DEFAULT_SETTINGS.sessionMethods,
+            enabled: { claude: true, codex: true, agy: true }
+          }
+        }
+      })
+      openDialog()
+      choose('＋ New job')
+      choose(MAY_EDIT)
+      for (const agent of [...SESSION_BACKENDS, ...SESSION_BACKENDS]) {
+        const name = BACKEND_LABEL[agent]
+        const usual = [
+          expect.stringMatching(
+            `^Today that means: ${otherSessions(name)}.*"Never ask" can change files anywhere`
+          )
+        ]
+        choose(name)
+        expect(linesUnderPermissions(), name).toEqual(
+          ASKS_BEFORE_COMMANDS_WHEN_IT_MAY_EDIT[agent]
+            ? [
+                expect.stringMatching(commandsStillAskIn(name)),
+                expect.stringMatching(/^"Never ask" can change files anywhere/)
+              ]
+            : usual
+        )
+        for (const permission of [NEVER_ASK, SAME]) {
+          choose(permission)
+          expect(linesUnderPermissions(), `${name}, ${permission}`).toEqual(usual)
+        }
+        choose(MAY_EDIT)
+      }
+    }
+  )
 })
