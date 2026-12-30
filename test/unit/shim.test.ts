@@ -987,7 +987,8 @@ describe('claude shim (Koloft terminal hard block — a product funnel, not a se
     [['-r']],
     [['explain this repo']],
     [['attach', '1a2b3c4d']],
-    [['respawn', '1a2b3c4d']]
+    [['respawn', '1a2b3c4d']],
+    [['ultrareview']]
   ])('T-BLK-01 interactive form %j is blocked, though it skips registration', (args) => {
     const r = runShim(args, UTIL)
     expect(r.status).toBe(1)
@@ -1054,7 +1055,7 @@ describe('claude shim (Koloft terminal hard block — a product funnel, not a se
     [['auto-mode', 'critique']],
     [['plugin', 'eval']],
     [['plugins', 'eval']],
-    [['ultrareview']]
+    [['plugin', 'details', 'some-plugin']]
   ])(
     'an allow-listed %j, which can use the model, still gets a balanced account injected and no flag it was not typed with',
     async (args) => {

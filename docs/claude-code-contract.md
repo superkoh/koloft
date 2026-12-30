@@ -2591,7 +2591,13 @@ the removal if Koloft quits first.
     `CLAUDE_CODE_OAUTH_TOKEN` when one was set, on the helper's key when not.
   - `ultrareview` with an API key: "It needs a claude.ai sign-in", exit 1. With a made-up
     `CLAUDE_CODE_OAUTH_TOKEN` and no key it got past that and stopped at "Couldn't load feature
-    settings". A review that runs was not probed.
+    settings". A review that runs was not probed. The binary also holds "This sign-in lacks the
+    access it needs. Unset CLAUDE_CODE_OAUTH_TOKEN if it's set" (`grep`), and such a token
+    has `user:inference` only (§7).
+  - `plugins details <name>` of a plugin with one skill made two calls under `/v1/messages`, on
+    the key in use as `critique` does; with no sign-in it made none and printed the same
+    numbers. `plugins init`, `validate`, `enable`, `disable`, `update`, `prune` and
+    `marketplace list` made none.
   - `respawn <id>` and `respawn --all` print "restarted <id>" and exit 0 with no model call, 5
     runs; a turn cut off by it was not sent again in the next 6 s. Afterwards a prompt typed in
     the job ran on the key of the running background service, not on the key `respawn` was
