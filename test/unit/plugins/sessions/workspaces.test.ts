@@ -33,6 +33,10 @@ import {
 } from '@shared/types'
 import { workspaceWorkbenchKey } from '@shared/workbenchState'
 
+const A_LIST_COMES_WITHIN_ON_A_CROWDED_MAC_MS = 8000
+const eventually = (check: () => void): Promise<void> =>
+  vi.waitFor(check, { timeout: A_LIST_COMES_WITHIN_ON_A_CROWDED_MAC_MS })
+
 let root: string
 let projectsRoot: string
 let repo: string
@@ -43,6 +47,7 @@ let pushed: WorkspaceRows[][]
 let saves: number
 let dropped: string[]
 let mgr: WorkspaceManager
+let everyMgr: WorkspaceManager[] = []
 let claude: ClaudeSessionStore
 let conductorIds: Set<string>
 
@@ -117,6 +122,7 @@ function managerAndStore({
     remoteRunning: managers.remoteRunning
   })
   claude = store
+  everyMgr.push(manager)
   return manager
 }
 
@@ -128,6 +134,11 @@ function startRows(): void {
 function disposeRows(): void {
   mgr.dispose()
   claude.dispose()
+}
+
+async function scansUnderWayEnd(): Promise<void> {
+  const scanning = everyMgr.splice(0) as unknown as { scanning: boolean }[]
+  await eventually(() => expect(scanning.filter((m) => m.scanning)).toHaveLength(0))
 }
 
 function own(...ids: string[]): void {
@@ -211,7 +222,7 @@ async function holdNextRescan(
     return real(...a)
   })
   void internals.rescan()
-  await vi.waitFor(() => expect(spy).toHaveBeenCalled())
+  await eventually(() => expect(spy).toHaveBeenCalled())
   return release
 }
 
@@ -273,6 +284,7 @@ describe('pinned paths before the first rescan', () => {
 
 afterEach(async () => {
   disposeRows()
+  await scansUnderWayEnd()
   await BackgroundFile.whenAllWritten()
   fs.rmSync(root, { recursive: true, force: true })
 })
@@ -333,7 +345,7 @@ describe('WorkspaceManager: move (the sidebar drag order)', () => {
     mgr.move(plain, repo)
     const afterMove = pushed.length
     release()
-    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(afterMove))
+    await eventually(() => expect(pushed.length).toBeGreaterThan(afterMove))
     for (const push of pushed.slice(afterMove - 1)) {
       expect(push.map((e) => e.workspace.path)).toEqual([plain, repo])
     }
@@ -484,7 +496,7 @@ describe('WorkspaceManager: which pushes reach the window', () => {
 
     const pushes = pushed.length
     mgr.refresh()
-    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(pushes))
+    await eventually(() => expect(pushed.length).toBeGreaterThan(pushes))
     mgr.restampLive()
     expect(sent).toHaveLength(1)
   })
@@ -497,7 +509,7 @@ describe('WorkspaceManager: which pushes reach the window', () => {
 
     writeJsonl(repo, 'second')
     claude.onSessionBound('second')
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(sent[sent.length - 1][0].rows.map((r) => r.id).sort()).toEqual(['first', 'second'])
     )
 
@@ -509,9 +521,9 @@ describe('WorkspaceManager: which pushes reach the window', () => {
     const third = path.join(root, 'third')
     fs.mkdirSync(third)
     mgr.add(third)
-    await vi.waitFor(() => expect(order()).toEqual([repo, plain, third]))
+    await eventually(() => expect(order()).toEqual([repo, plain, third]))
     mgr.removeConfirmed(third)
-    await vi.waitFor(() => expect(order()).toEqual([repo, plain]))
+    await eventually(() => expect(order()).toEqual([repo, plain]))
   })
 })
 
@@ -524,7 +536,7 @@ describe('WorkspaceManager: owned-only sidebar (decided 2026-08-09)', () => {
     expect(layout.panels['ext-1']).toBeUndefined()
 
     claude.onSessionBound('ext-1')
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['ext-1']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['ext-1']))
     expect(layout.members).toEqual(['ext-1'])
     expect(layout.panels['ext-1']).toEqual(SEEDED)
   })
@@ -538,9 +550,7 @@ describe('WorkspaceManager: owned-only sidebar (decided 2026-08-09)', () => {
     expect(latest(repo).rows).toEqual([])
 
     writeJsonl(repo, 'first-1')
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['first-1']), {
-      timeout: 5000
-    })
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['first-1']))
   })
 
   // PLATFORM§40
@@ -559,9 +569,7 @@ describe('WorkspaceManager: owned-only sidebar (decided 2026-08-09)', () => {
       expect(latest(repo).rows).toEqual([])
 
       writeJsonl(repo, 'missed-1')
-      await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['missed-1']), {
-        timeout: 8000
-      })
+      await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['missed-1']))
     } finally {
       vi.restoreAllMocks()
     }
@@ -585,7 +593,7 @@ describe('WorkspaceManager: a rescan never blocks the main process on the transc
     ] as const
     const spies = blocking.map((name) => vi.spyOn(fs, name))
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.title)).toEqual(['Named']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.title)).toEqual(['Named']))
     expect(latest(plain).rows.map((r) => r.id)).toEqual(['s2'])
     const underProjects = spies.flatMap((s) =>
       s.mock.calls.map((c) => String(c[0])).filter((p) => p.startsWith(projectsRoot))
@@ -601,7 +609,7 @@ describe('WorkspaceManager: cold-row title parity with the live tracker', () => 
     fs.writeFileSync(path.join(projectsRoot, encodeCwd(repo), 's1.title'), 'Fresh AI name\n')
     own('s1')
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.title)).toEqual(['Fresh AI name']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.title)).toEqual(['Fresh AI name']))
   })
 
   it('names a closed session by its latest session name, so a /rename past the head scan still shows after a restart', async () => {
@@ -620,10 +628,7 @@ describe('WorkspaceManager: cold-row title parity with the live tracker', () => 
     )
     own('s1')
     startRows()
-    await vi.waitFor(
-      () => expect(latest(repo).rows.map((r) => r.title)).toEqual(['改名后的标题']),
-      { timeout: 5000 }
-    )
+    await eventually(() => expect(latest(repo).rows.map((r) => r.title)).toEqual(['改名后的标题']))
   })
 
   const ITS_FIRST_MESSAGE = 'could you have a look at this'
@@ -677,7 +682,7 @@ describe('WorkspaceManager: cold-row title parity with the live tracker', () => 
       await mgr.firstScan
       expect(latest(repo).rows.map((r) => r.title)).toEqual([ITS_FIRST_MESSAGE])
       mgr.refresh()
-      await vi.waitFor(() =>
+      await eventually(() =>
         expect(latest(repo).rows.map((r) => r.title)).toEqual(['Fix the login form'])
       )
     } finally {
@@ -691,7 +696,7 @@ describe('WorkspaceManager: what a rescan asks git', () => {
     const rescanned = async (): Promise<void> => {
       const before = pushed.length
       mgr.refresh()
-      await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(before))
+      await eventually(() => expect(pushed.length).toBeGreaterThan(before))
     }
     await withFailingGitOnPath(async (gitCalls) => {
       const listed = (): string[] => gitCalls().filter((l) => l.includes('worktree list'))
@@ -718,7 +723,7 @@ describe('WorkspaceManager: which transcript writes rescan the list', () => {
     own('live', 'cold')
     bindings.set('live', 'tab-live')
     startRows()
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(
         latest(repo)
           .rows.map((r) => r.id)
@@ -739,7 +744,7 @@ describe('WorkspaceManager: which transcript writes rescan the list', () => {
     expect(pushed.length).toBe(before)
 
     append('cold')
-    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(before))
+    await eventually(() => expect(pushed.length).toBeGreaterThan(before))
   })
 
   it("a line appended to a stopped session's transcript re-reads that file alone and lists no other project folder, and deleting the transcript still drops the session", async () => {
@@ -748,16 +753,16 @@ describe('WorkspaceManager: which transcript writes rescan the list', () => {
     const elsewhere = path.join(root, 'elsewhere')
     writeJsonl(elsewhere, 'other')
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['cold']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['cold']))
     const coldFile = path.join(projectsRoot, encodeCwd(repo), 'cold.jsonl')
     fs.utimesSync(coldFile, 1_000_000, 1_000_000)
-    await settle()
+    await eventually(() => expect(latest(repo).rows[0].mtime).toBe(1_000_000_000))
     const mtimeBefore = latest(repo).rows[0].mtime
     const listed = vi.spyOn(fs.promises, 'readdir')
     const statted = vi.spyOn(fs.promises, 'stat')
 
     fs.appendFileSync(coldFile, JSON.stringify({ type: 'assistant' }) + '\n')
-    await vi.waitFor(() => expect(latest(repo).rows[0].mtime).toBeGreaterThan(mtimeBefore))
+    await eventually(() => expect(latest(repo).rows[0].mtime).toBeGreaterThan(mtimeBefore))
     expect(listed.mock.calls.map((c) => String(c[0]))).not.toContain(
       path.join(projectsRoot, encodeCwd(elsewhere))
     )
@@ -766,7 +771,7 @@ describe('WorkspaceManager: which transcript writes rescan the list', () => {
     )
 
     fs.rmSync(coldFile)
-    await vi.waitFor(() => expect(dropped).toEqual(['cold: no transcript found and not running']))
+    await eventually(() => expect(dropped).toEqual(['cold: no transcript found and not running']))
   })
 
   it("removing a stopped session's title sidecar brings back the transcript's own title", async () => {
@@ -776,11 +781,11 @@ describe('WorkspaceManager: which transcript writes rescan the list', () => {
     const sidecar = path.join(bucket, 'cold.title')
     fs.writeFileSync(sidecar, 'Sidecar name\n')
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.title)).toEqual(['Sidecar name']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.title)).toEqual(['Sidecar name']))
     await settle()
 
     fs.rmSync(sidecar)
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.title)).toEqual(['a session']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.title)).toEqual(['a session']))
   })
 
   it("a mirror pull that grows a running remote session's transcript rescans nothing; one that grows a stopped session's, or brings the running one in under its worktree's folder, still does", async () => {
@@ -793,7 +798,7 @@ describe('WorkspaceManager: which transcript writes rescan the list', () => {
     layout.workspaces = [{ path: RKEY }]
     mgr = remoteMgr()
     startRows()
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(
         latest(RKEY)
           .rows.map((r) => r.id)
@@ -811,12 +816,12 @@ describe('WorkspaceManager: which transcript writes rescan the list', () => {
     expect(pushed.length).toBe(before)
 
     append('cold')
-    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(before), { timeout: 5000 })
+    await eventually(() => expect(pushed.length).toBeGreaterThan(before))
 
     await settle()
     const beforeMove = pushed.length
     fs.renameSync(mirrorJsonlPath('live'), mirrorJsonlPath('live', worktree))
-    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(beforeMove), { timeout: 5000 })
+    await eventually(() => expect(pushed.length).toBeGreaterThan(beforeMove))
   })
 
   it("a claimed folder is listed with its claim though it is not pinned, and a rescan shows its rows' changes", async () => {
@@ -854,7 +859,7 @@ describe('WorkspaceManager: which transcript writes rescan the list', () => {
 
     helper.title = 'Helper, renamed'
     mgr.refresh()
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(latest(claimed).rows.map((r) => r.title)).toEqual(['Helper, renamed'])
     )
   })
@@ -863,22 +868,22 @@ describe('WorkspaceManager: which transcript writes rescan the list', () => {
     writeJsonl(repo, 'cold')
     own('cold')
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['cold']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['cold']))
     const coldFile = path.join(projectsRoot, encodeCwd(repo), 'cold.jsonl')
     fs.utimesSync(coldFile, 1_000_000, 1_000_000)
-    await settle()
+    await eventually(() => expect(latest(repo).rows[0].mtime).toBe(1_000_000_000))
     own('never-written')
     const savesBefore = saves
     const mtimeBefore = latest(repo).rows[0].mtime
 
     fs.appendFileSync(coldFile, JSON.stringify({ type: 'assistant' }) + '\n')
-    await vi.waitFor(() => expect(latest(repo).rows[0].mtime).toBeGreaterThan(mtimeBefore))
+    await eventually(() => expect(latest(repo).rows[0].mtime).toBeGreaterThan(mtimeBefore))
     expect(dropped).toEqual([])
     expect(saves).toBe(savesBefore)
     expect(layout.members).toContain('never-written')
 
     mgr.refresh()
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(dropped).toEqual(['never-written: no transcript found and not running'])
     )
     expect(layout.members).toEqual(['cold'])
@@ -912,7 +917,7 @@ describe('WorkspaceManager: orphan worktree bucket (D2)', () => {
       pushRows: (p) => pushed.push(p)
     })
     startRows()
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(latest(repoDir).rows).toMatchObject([
         { id: 'wt-1', worktree: 'bugfix', cwd: wtDir, running: false, invalidCwd: true }
       ])
@@ -944,7 +949,7 @@ describe('WorkspaceManager: transcript bucket origin (§1✎)', () => {
     writeJsonl(repoDir, 'root-1')
     writeJsonl(wtDir, 'wt-1')
     startRowsOf(repoDir)
-    await vi.waitFor(() => expect(claude.findRow('wt-1')).toBeDefined())
+    await eventually(() => expect(claude.findRow('wt-1')).toBeDefined())
     expect(claude.bucketDirOf('root-1')).toBe(repoDir)
     expect(claude.bucketDirOf('wt-1')).toBe(wtDir)
     expect(claude.bucketDirOf('never-seen')).toBeUndefined()
@@ -975,7 +980,7 @@ describe('WorkspaceManager: transcript bucket origin (§1✎)', () => {
     }
     startRowsOf(repoDir)
 
-    await vi.waitFor(() => expect(claude.transcriptFileOf('twin-b')).toBeDefined())
+    await eventually(() => expect(claude.transcriptFileOf('twin-b')).toBeDefined())
     expect(claude.transcriptFileOf('twin-a')).toBe(copyIn(wtDir, 'twin-a'))
     expect(claude.transcriptFileOf('twin-b')).toBe(copyIn(repoDir, 'twin-b'))
   })
@@ -1018,10 +1023,10 @@ describe('WorkspaceManager: archive (decided 2026-08-09 — Close session retire
     writeJsonl(repo, 'done-1')
     own('done-1')
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['done-1']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['done-1']))
 
     expect(claude.archiveSession('done-1')).toBe(true)
-    await vi.waitFor(() => expect(latest(repo).rows).toEqual([]))
+    await eventually(() => expect(latest(repo).rows).toEqual([]))
     expect(layout.panels['done-1']).toBeUndefined()
     expect(fs.existsSync(path.join(projectsRoot, encodeCwd(repo), 'done-1.jsonl'))).toBe(true)
   })
@@ -1031,7 +1036,7 @@ describe('WorkspaceManager: archive (decided 2026-08-09 — Close session retire
     own('live-1')
     bindings.set('live-1', 'tab-9')
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['live-1']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['live-1']))
 
     expect(claude.archiveSession('live-1')).toBe(false)
     expect(layout.panels['live-1']).toBeDefined()
@@ -1044,7 +1049,7 @@ describe('WorkspaceManager: a session being closed for good', () => {
     own('going')
     bindings.set('going', 'tab-1')
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['going']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['going']))
 
     mgr.hideWhileClosing('going')
     mgr.hideWhileClosing('going')
@@ -1058,7 +1063,7 @@ describe('WorkspaceManager: a session being closed for good', () => {
     await mgr.whenScanned()
     expect(latest(repo).rows).toEqual([])
     mgr.closingEnded('going')
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['going']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['going']))
   })
 })
 
@@ -1068,9 +1073,9 @@ describe('WorkspaceManager: a session leaving its worktree', () => {
     own('wt-1')
     bindings.set('wt-1', 'tab-1')
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['wt-1']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['wt-1']))
     claude.leavingWorktree('wt-1', 'tab-1')
-    await vi.waitFor(() => expect(latest(repo).rows).toEqual([]))
+    await eventually(() => expect(latest(repo).rows).toEqual([]))
     claude.leftWorktree('wt-1', removed)
     await mgr.whenScanned()
   }
@@ -1090,7 +1095,7 @@ describe('WorkspaceManager: a session leaving its worktree', () => {
     claude.dropOwnership('wt-1', 'claude ended (prompt_input_exit)')
     await mgr.whenScanned()
     claude.adopt(['wt-1'])
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['wt-1']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['wt-1']))
   })
 
   it('comes back as soon as another tab binds it', async () => {
@@ -1098,7 +1103,7 @@ describe('WorkspaceManager: a session leaving its worktree', () => {
     await itsTabIsGone()
     bindings.set('wt-1', 'tab-2')
     mgr.sessionsChanged()
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['wt-1']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['wt-1']))
   })
 
   it('comes back as a cold member when its SessionEnd never drops it', async () => {
@@ -1108,7 +1113,7 @@ describe('WorkspaceManager: a session leaving its worktree', () => {
       await itsTabIsGone()
       expect(latest(repo).rows).toEqual([])
       vi.advanceTimersByTime(10_000)
-      await vi.waitFor(() =>
+      await eventually(() =>
         expect(latest(repo).rows).toMatchObject([{ id: 'wt-1', running: false }])
       )
     } finally {
@@ -1120,7 +1125,7 @@ describe('WorkspaceManager: a session leaving its worktree', () => {
     await leftItsWorktree(false)
     bindings.delete('wt-1')
     mgr.sessionsChanged()
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(latest(repo).rows).toMatchObject([{ id: 'wt-1', running: false }])
     )
     expect(dropped).toEqual([])
@@ -1132,10 +1137,10 @@ describe('WorkspaceManager: pending launches', () => {
     writeJsonl(repo, 'old-one')
     own('old-one')
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows).toHaveLength(1))
+    await eventually(() => expect(latest(repo).rows).toHaveLength(1))
 
     claude.launchStarted('tab-1', repo)
-    await vi.waitFor(() => {
+    await eventually(() => {
       const rows = latest(repo).rows
       expect(rows).toHaveLength(2)
       expect(rows[0]).toMatchObject({
@@ -1152,7 +1157,7 @@ describe('WorkspaceManager: pending launches', () => {
     bindings.set('new-one', 'tab-1')
     claude.onSessionBound('new-one')
     mgr.sessionsChanged()
-    await vi.waitFor(() => {
+    await eventually(() => {
       const rows = latest(repo).rows
       expect(rows.map((r) => r.id)).toEqual(['new-one', 'old-one'])
       expect(rows.some((r) => r.pending)).toBe(false)
@@ -1160,14 +1165,14 @@ describe('WorkspaceManager: pending launches', () => {
 
     bindings.delete('new-one')
     mgr.sessionsChanged()
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.running)).toEqual([false, false]))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.running)).toEqual([false, false]))
     expect(latest(repo).rows.some((r) => r.pending)).toBe(false)
   })
 
   it('never sends a list with both the Starting… row and the session’s own row when the tab binds while that list is being read, and counts that tab as running in it', async () => {
     startRows()
     claude.launchStarted('tab-1', repo)
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['tab-1']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['tab-1']))
 
     own('new-one')
     const release = await holdNextRescan()
@@ -1175,7 +1180,7 @@ describe('WorkspaceManager: pending launches', () => {
     bindings.set('new-one', 'tab-1')
     release()
 
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['new-one']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['new-one']))
     const doubled = pushed.some((p) =>
       p.some((w) => ['tab-1', 'new-one'].every((id) => w.rows.some((r) => r.id === id)))
     )
@@ -1189,7 +1194,7 @@ describe('WorkspaceManager: pending launches', () => {
     bindings.set('first-turn', 'tab-1')
     claude.onSessionStart('tab-1', repo)
     claude.onSessionBound('first-turn')
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['first-turn']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['first-turn']))
 
     expect(fs.existsSync(path.join(projectsRoot, encodeCwd(repo)))).toBe(false)
     expect(mgr.workspaceOf('first-turn')).toBe(repo)
@@ -1198,7 +1203,7 @@ describe('WorkspaceManager: pending launches', () => {
   it('knows the workspace of a launching tab by its tab id from the list that shows its Starting… row, and still after it binds, until a list places the session itself', async () => {
     startRows()
     claude.launchStarted('tab-1', repo)
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['tab-1']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['tab-1']))
     expect(mgr.workspaceOf('tab-1')).toBe(repo)
 
     const release = await holdNextRescan()
@@ -1207,22 +1212,22 @@ describe('WorkspaceManager: pending launches', () => {
     expect(mgr.workspaceOf('tab-1')).toBe(repo)
     release()
 
-    await vi.waitFor(() => expect(mgr.workspaceOf('first-turn')).toBe(repo))
+    await eventually(() => expect(mgr.workspaceOf('first-turn')).toBe(repo))
   })
 
   it('drops the pending row when the launching pty dies (Cancel / early exit)', async () => {
     startRows()
     claude.launchStarted('tab-1', repo)
-    await vi.waitFor(() => expect(latest(repo).rows).toHaveLength(1))
+    await eventually(() => expect(latest(repo).rows).toHaveLength(1))
 
     claude.launchEnded('tab-1')
-    await vi.waitFor(() => expect(latest(repo).rows).toEqual([]))
+    await eventually(() => expect(latest(repo).rows).toEqual([]))
   })
 
   it('told that a tab ended which is not one of its starting tabs, as another agent’s tab or a plain terminal is, asks for no new list and keeps the Starting… row of the tab that is', async () => {
     startRows()
     claude.launchStarted('tab-1', repo)
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['tab-1']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['tab-1']))
     const askedForANewList = vi.spyOn(mgr, 'refresh')
 
     claude.launchEnded('a-tab-of-another-agent')
@@ -1230,7 +1235,7 @@ describe('WorkspaceManager: pending launches', () => {
 
     claude.launchEnded('tab-1')
     expect(askedForANewList).toHaveBeenCalledTimes(1)
-    await vi.waitFor(() => expect(latest(repo).rows).toEqual([]))
+    await eventually(() => expect(latest(repo).rows).toEqual([]))
   })
 
   // CC§2
@@ -1252,13 +1257,13 @@ describe('WorkspaceManager: pending launches', () => {
     })
     startRows()
     claude.launchStarted('tab-1', repoDir)
-    await vi.waitFor(() => expect(latest(repoDir).rows).toHaveLength(1))
+    await eventually(() => expect(latest(repoDir).rows).toHaveLength(1))
     expect(latest(repoDir).rows[0].worktree).toBe('main')
 
     bindings.set('s1', 'tab-1')
     claude.onSessionStart('tab-1', wtDir)
     mgr.sessionsChanged()
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(latest(repoDir).rows[0]).toMatchObject({
         id: 's1',
         worktree: 'bugfix',
@@ -1289,7 +1294,7 @@ describe('WorkspaceManager: pending launches', () => {
     })
     startRows()
     claude.launchStarted('tab-1', repo)
-    await vi.waitFor(() => expect(latest(repo).rows).toHaveLength(2))
+    await eventually(() => expect(latest(repo).rows).toHaveLength(2))
     bindings.set('s1', 'tab-2')
     expect(latest(repo).rows.find((r) => r.id === 's1')?.running).toBe(false)
 
@@ -1361,7 +1366,7 @@ describe('WorkspaceManager: per-session Workbench state (T-AGG-09②, T-AUX-02/0
     mgr.setWorkbenchState('s1', state)
     expect(mgr.workbenchState('s1')).toEqual(state)
 
-    await vi.waitFor(() => expect(layout.panels.s1).toEqual(state), { timeout: 3000 })
+    await eventually(() => expect(layout.panels.s1).toEqual(state))
     expect(restart().workbenchState('s1')).toEqual(state)
   })
 
@@ -1410,13 +1415,13 @@ describe('WorkspaceManager: per-session Workbench state (T-AGG-09②, T-AUX-02/0
 
     const before = pushed.length
     mgr.onRemoteChanged()
-    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(before))
+    await eventually(() => expect(pushed.length).toBeGreaterThan(before))
     expect(mgr.workbenchState(key)).toEqual(state)
 
     members.delete(key)
     const later = pushed.length
     mgr.onRemoteChanged()
-    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(later))
+    await eventually(() => expect(pushed.length).toBeGreaterThan(later))
     expect(mgr.workbenchState(key)).toEqual(SEEDED)
   })
 
@@ -1466,7 +1471,7 @@ describe('WorkspaceManager: working-set eviction (D1/D2)', () => {
     own('live-1')
     bindings.set('live-1', 'tab-9')
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['live-1']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['live-1']))
 
     expect(claude.archiveSession('live-1')).toBe(false)
     claude.dropOwnership('live-1', 'test')
@@ -1490,7 +1495,7 @@ describe('WorkspaceManager: working-set eviction (D1/D2)', () => {
 
     bindings.delete('fresh-1')
     mgr.sessionsChanged()
-    await vi.waitFor(() => expect(layout.panels['fresh-1']).toBeUndefined())
+    await eventually(() => expect(layout.panels['fresh-1']).toBeUndefined())
     expect(dropped).toEqual(['fresh-1: no transcript found and not running'])
   })
 
@@ -1504,7 +1509,7 @@ describe('WorkspaceManager: working-set eviction (D1/D2)', () => {
     claude.onSessionBound('fresh-2')
     const beforeRelease = pushed.length
     release()
-    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(beforeRelease))
+    await eventually(() => expect(pushed.length).toBeGreaterThan(beforeRelease))
 
     expect(dropped).toEqual([])
     expect(mgr.isMember('fresh-2')).toBe(true)
@@ -1520,7 +1525,7 @@ describe('WorkspaceManager: working-set eviction (D1/D2)', () => {
     claude.onSessionBound('fresh-3')
     const beforeRelease = pushed.length
     release()
-    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(beforeRelease))
+    await eventually(() => expect(pushed.length).toBeGreaterThan(beforeRelease))
 
     expect(dropped).toEqual([])
     expect(mgr.isMember('fresh-3')).toBe(true)
@@ -1531,7 +1536,7 @@ describe('WorkspaceManager: working-set eviction (D1/D2)', () => {
     writeJsonl(repo, 'b-1')
     own('a-1', 'b-1')
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows).toHaveLength(2))
+    await eventually(() => expect(latest(repo).rows).toHaveLength(2))
 
     expect(claude.archiveSession('a-1')).toBe(true)
     claude.dropOwnership('b-1', 'claude ended (prompt_input_exit)')
@@ -1545,11 +1550,11 @@ describe('WorkspaceManager: working-set eviction (D1/D2)', () => {
     writeJsonl(repo, 'gone-1')
     own('gone-1')
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['gone-1']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['gone-1']))
     expect(latest(repo).workspace.hasHistory).toBe(false)
 
     claude.dropOwnership('gone-1', 'test')
-    await vi.waitFor(() => expect(latest(repo).rows).toEqual([]))
+    await eventually(() => expect(latest(repo).rows).toEqual([]))
     expect(latest(repo).workspace.hasHistory).toBe(true)
     expect(fs.existsSync(path.join(projectsRoot, encodeCwd(repo), 'gone-1.jsonl'))).toBe(true)
     expect(claude.historyRows(repo).map((r) => r.id)).toEqual(['gone-1'])
@@ -1876,7 +1881,7 @@ describe('WorkspaceManager: a rescan re-reads only the transcript heads that cha
     )
     for (const id of ['quiet-1', 'grows-1', 'settled-1']) own(id)
     startRows()
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(
         latest(repo)
           .rows.map((r) => r.id)
@@ -1897,7 +1902,7 @@ describe('WorkspaceManager: a rescan re-reads only the transcript heads that cha
     const jsonlOpened = (): string[] => [...new Set(everyJsonlOpening())]
     bindings.set('quiet-1', 'tab-q')
     mgr.sessionsChanged()
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(latest(repo).rows.find((r) => r.id === 'quiet-1')?.running).toBe(true)
     )
     expect(jsonlOpened()).toEqual([])
@@ -1908,7 +1913,7 @@ describe('WorkspaceManager: a rescan re-reads only the transcript heads that cha
     )
     bindings.set('grows-1', 'tab-g')
     mgr.sessionsChanged()
-    await vi.waitFor(() => expect(titleOf('grows-1')).toBe('later summary'))
+    await eventually(() => expect(titleOf('grows-1')).toBe('later summary'))
     expect(jsonlOpened()).toEqual(['grows-1.jsonl'])
 
     fs.appendFileSync(
@@ -1917,7 +1922,7 @@ describe('WorkspaceManager: a rescan re-reads only the transcript heads that cha
     )
     bindings.set('settled-1', 'tab-s')
     mgr.sessionsChanged()
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(latest(repo).rows.find((r) => r.id === 'settled-1')?.running).toBe(true)
     )
     expect(everyJsonlOpening().filter((name) => name !== 'grows-1.jsonl')).toEqual([
@@ -1958,13 +1963,13 @@ describe('WorkspaceManager: a rescan re-reads only the transcript heads that cha
     fs.chmodSync(file, 0o000)
     own('locked-1')
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['locked-1']))
+    await eventually(() => expect(latest(repo).rows.map((r) => r.id)).toEqual(['locked-1']))
     expect(latest(repo).rows[0].title).not.toBe('a session')
 
     fs.chmodSync(file, 0o644)
     bindings.set('locked-1', 'tab-l')
     mgr.sessionsChanged()
-    await vi.waitFor(() => expect(latest(repo).rows[0].title).toBe('a session'))
+    await eventually(() => expect(latest(repo).rows[0].title).toBe('a session'))
   })
 })
 
@@ -2194,7 +2199,7 @@ describe('remote workspace: pinning', () => {
       remoteGit: () => ({ isGit: false, worktrees: [], real: '/mnt/disk2/api' })
     })
     startRows()
-    await vi.waitFor(() => expect(latest(RKEY).rows.length).toBe(1))
+    await eventually(() => expect(latest(RKEY).rows.length).toBe(1))
     expect(latest(RKEY).rows[0].id).toBe('sym')
   })
 
@@ -2221,7 +2226,7 @@ describe('remote workspace: pending launches', () => {
     startRows()
     claude.launchStarted('tab-local', repo)
     claude.launchStarted('tab-remote', repo, undefined, 'devbox')
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(latest(repo).rows.map((r) => r.id)).toEqual(['tab-local'])
       expect(latest(sameDirOnDevbox).rows.map((r) => r.id)).toEqual(['tab-remote'])
     })
@@ -2233,7 +2238,7 @@ describe('remote workspace: pending launches', () => {
     mgr = remoteMgr({ remoteRunning: () => alive })
     startRows()
     claude.launchStarted('tab-1', RPATH, undefined, 'devbox', 'picked-1')
-    await vi.waitFor(() => expect(latest(RKEY).rows.map((r) => r.id)).toEqual(['tab-1']))
+    await eventually(() => expect(latest(RKEY).rows.map((r) => r.id)).toEqual(['tab-1']))
 
     alive.add('picked-1')
     writeMirrorJsonl('picked-1')
@@ -2242,7 +2247,7 @@ describe('remote workspace: pending launches', () => {
 
     bindings.set('picked-1', 'tab-1')
     claude.onSessionBound('picked-1')
-    await vi.waitFor(() => expect(latest(RKEY).rows.map((r) => r.id)).toEqual(['picked-1']))
+    await eventually(() => expect(latest(RKEY).rows.map((r) => r.id)).toEqual(['picked-1']))
   })
 
   it('a picked session id keeps its own row where its launch shows no Starting… row', async () => {
@@ -2261,12 +2266,12 @@ describe('remote workspace: pending launches', () => {
     mgr = remoteMgr({ remoteGit: () => ({ isGit: false, worktrees: [], real }) })
     startRows()
     claude.launchStarted('tab-1', RPATH, undefined, 'devbox')
-    await vi.waitFor(() => expect(latest(RKEY).rows.map((r) => r.id)).toEqual(['tab-1']))
+    await eventually(() => expect(latest(RKEY).rows.map((r) => r.id)).toEqual(['tab-1']))
 
     real = '/mnt/disk2/api'
     const before = pushed.length
     mgr.onRemoteChanged()
-    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(before))
+    await eventually(() => expect(pushed.length).toBeGreaterThan(before))
     expect(latest(RKEY).rows).toMatchObject([{ id: 'tab-1', pending: true }])
   })
 })
@@ -2281,7 +2286,7 @@ describe('remote workspace: reading the mirror', () => {
     own('abc')
     mgr = remoteMgr()
     startRows()
-    await vi.waitFor(() => expect(latest(RKEY).rows.length).toBe(1))
+    await eventually(() => expect(latest(RKEY).rows.length).toBe(1))
     const row = latest(RKEY).rows[0]
     expect(row.id).toBe('abc')
     expect(row.invalidCwd).toBe(false)
@@ -2297,9 +2302,7 @@ describe('remote workspace: reading the mirror', () => {
     expect(latest(RKEY).rows).toEqual([])
 
     writeMirrorJsonl('first-1')
-    await vi.waitFor(() => expect(latest(RKEY).rows.map((r) => r.id)).toEqual(['first-1']), {
-      timeout: 5000
-    })
+    await eventually(() => expect(latest(RKEY).rows.map((r) => r.id)).toEqual(['first-1']))
   })
 
   it('offers a search every Claude row of every pinned workspace, listed or removed, local or mirrored, with the transcript it came from', async () => {
@@ -2309,7 +2312,7 @@ describe('remote workspace: reading the mirror', () => {
     own('abc', 'listed')
     mgr = remoteMgr()
     startRows()
-    await vi.waitFor(() => expect(latest(RKEY).rows.length).toBe(1))
+    await eventually(() => expect(latest(RKEY).rows.length).toBe(1))
     expect(
       claude
         .searchableRows()
@@ -2371,21 +2374,21 @@ describe('remote workspace: reading the mirror', () => {
       mgr.onRemoteChanged()
     }
     aPersonGoesOnIn('moved')
-    await vi.waitFor(() => expect(searchable()).toEqual(['moved-here', 'moved-there']))
+    await eventually(() => expect(searchable()).toEqual(['moved-here', 'moved-there']))
     expect(restorable()).toEqual([['moved-here'], ['moved-there']])
 
     const inTheWorktreesFolder = mirrorJsonlPath('moved-there', worktreeThere)
     fs.mkdirSync(path.dirname(inTheWorktreesFolder), { recursive: true })
     fs.renameSync(mirrorJsonlPath('moved-there'), inTheWorktreesFolder)
     mgr.onRemoteChanged()
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(claude.transcriptFileOf('moved-there')).toBe(inTheWorktreesFolder)
     )
     expect(searchable()).toEqual(['moved-here', 'moved-there'])
     expect(restorable()).toEqual([['moved-here'], ['moved-there']])
 
     aPersonGoesOnIn('old')
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(searchable()).toEqual(['moved-here', 'moved-there', 'old-here', 'old-there'])
     )
   })
@@ -2396,8 +2399,8 @@ describe('remote workspace: reading the mirror', () => {
     own('abc', 'local1', 'ghost')
     mgr = remoteMgr()
     startRows()
-    await vi.waitFor(() => expect(latest(RKEY).rows.length).toBe(1))
-    await vi.waitFor(() => expect(Object.keys(layout.panels).sort()).toEqual(['abc', 'local1']))
+    await eventually(() => expect(latest(RKEY).rows.length).toBe(1))
+    await eventually(() => expect(Object.keys(layout.panels).sort()).toEqual(['abc', 'local1']))
     expect(latest(repo).rows.map((r) => r.id)).toEqual(['local1'])
   })
 
@@ -2412,12 +2415,12 @@ describe('remote workspace: reading the mirror', () => {
     })
     startRows()
     const kept = ['abc', 'local1', 'running-only']
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect([...reported]).toEqual(expect.arrayContaining([...kept, 'deleted']))
     )
     fs.rmSync(path.join(projectsRoot, encodeCwd(repo), 'deleted.jsonl'))
     mgr.refresh()
-    await vi.waitFor(() => expect(reported.has('deleted')).toBe(false))
+    await eventually(() => expect(reported.has('deleted')).toBe(false))
     expect([...reported]).toEqual(expect.arrayContaining(kept))
   })
 
@@ -2431,10 +2434,10 @@ describe('remote workspace: reading the mirror', () => {
         order.push(ids.has('local1') ? 'listed' : 'gone')
     })
     startRows()
-    await vi.waitFor(() => expect(order).toContain('listed'))
+    await eventually(() => expect(order).toContain('listed'))
     fs.rmSync(path.join(projectsRoot, encodeCwd(repo), 'local1.jsonl'))
     mgr.refresh()
-    await vi.waitFor(() => expect(order).toContain('gone'))
+    await eventually(() => expect(order).toContain('gone'))
     expect(order.slice(order.indexOf('dropped local1'))).toEqual(['dropped local1', 'gone'])
   })
 
@@ -2446,7 +2449,7 @@ describe('remote workspace: reading the mirror', () => {
       remoteConnected: () => true
     })
     startRows()
-    await vi.waitFor(() => expect(latest(RKEY).rows.length).toBe(1))
+    await eventually(() => expect(latest(RKEY).rows.length).toBe(1))
     expect(latest(RKEY).rows[0].running).toBe(true)
     expect(latest(RKEY).workspace.remote?.connected).toBe(true)
     expect(claude.historyRows(RKEY)).toEqual([])
@@ -2466,7 +2469,7 @@ describe('remote workspace: reading the mirror', () => {
 
     openInKoloftThere.add('inner')
     mgr.onRemoteChanged()
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(
         latest(RKEY)
           .rows.map((r) => [r.id, r.running])
@@ -2503,7 +2506,7 @@ describe('remote workspace: reading the mirror', () => {
       additionalRunningOnTheMachine: (ws: string) => (ws === RKEY ? [key] : [])
     })
     startRows()
-    await vi.waitFor(() => expect(latest(RKEY).rows.map((r) => r.id)).toEqual([key]))
+    await eventually(() => expect(latest(RKEY).rows.map((r) => r.id)).toEqual([key]))
     expect(latest(RKEY).rows[0].running).toBe(true)
   })
 
@@ -2521,7 +2524,7 @@ describe('remote workspace: reading the mirror', () => {
       })
     })
     startRows()
-    await vi.waitFor(() => expect(latest(RKEY).rows.length).toBe(2))
+    await eventually(() => expect(latest(RKEY).rows.length).toBe(2))
     expect(latest(RKEY).workspace.isGit).toBe(true)
     expect(
       latest(RKEY)
@@ -2543,7 +2546,7 @@ describe('remote workspace: reading the mirror', () => {
       })
     })
     startRows()
-    await vi.waitFor(() => expect(latest(RKEY).rows.map((r) => r.worktree)).toEqual(['unplugged']))
+    await eventually(() => expect(latest(RKEY).rows.map((r) => r.worktree)).toEqual(['unplugged']))
     expect(await mgr.worktrees(RKEY)).toEqual([])
   })
 
@@ -2553,7 +2556,7 @@ describe('remote workspace: reading the mirror', () => {
     own('abc', 'local1')
     mgr = remoteMgr()
     startRows()
-    await vi.waitFor(() => expect(latest(RKEY).rows.length).toBe(1))
+    await eventually(() => expect(latest(RKEY).rows.length).toBe(1))
     expect(mgr.workspaceOf('abc')).toBe(RKEY)
     expect(mgr.workspaceOf('local1')).toBe(repo)
     expect(mgr.remoteTargets()).toEqual([{ host: 'devbox', paths: [RPATH] }])
@@ -2580,7 +2583,7 @@ describe('remote workspace: reading the mirror', () => {
       endOnTheMachine: (host: string, id: string) => killedRemote.push(`${host}/${id}`)
     })
     startRows()
-    await vi.waitFor(() => expect(latest(RKEY).rows.length).toBe(1))
+    await eventually(() => expect(latest(RKEY).rows.length).toBe(1))
 
     expect(mgr.remove(RKEY)).toEqual({ running: 1, jobs: 0, removed: false })
     mgr.removeConfirmed(RKEY)
@@ -2605,7 +2608,7 @@ describe('remote workspace: reading the mirror', () => {
       endOnTheMachine: (host: string, id: string) => killedRemote.push(`${host}/${id}`)
     })
     startRows()
-    await vi.waitFor(() => expect(latest(RKEY).rows.length).toBe(1))
+    await eventually(() => expect(latest(RKEY).rows.length).toBe(1))
 
     mgr.removeConfirmed(RKEY)
     expect(killedTabs).toEqual(['tab-1'])
@@ -2623,7 +2626,7 @@ describe('remote workspace: reading the mirror', () => {
     own('remote1', 'localdup')
     mgr = remoteMgr()
     startRows()
-    await vi.waitFor(() => expect(latest(RKEY).rows.length).toBeGreaterThan(0))
+    await eventually(() => expect(latest(RKEY).rows.length).toBeGreaterThan(0))
     expect(latest(RKEY).rows.map((r) => r.id)).toEqual(['remote1'])
   })
 })
@@ -2703,7 +2706,7 @@ describe('mixed session backends', () => {
     bindings.delete(codexKey)
     extra[0].running = false
     mgr.sessionsChanged()
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(latest(repo).rows.find((r) => r.id === codexKey)).toMatchObject({
         running: false,
         worktree: 'codex-feature',
@@ -2915,7 +2918,7 @@ describe('WorkspaceManager: a running session that moved', () => {
     live.set('resumed-1', { treeRoot: repo })
     mgr = liveMgr()
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.length).toBe(3))
+    await eventually(() => expect(latest(repo).rows.length).toBe(3))
     const rows = latest(repo).rows
     expect(rows.find((r) => r.id === 'left-1')).toMatchObject({ worktree: 'main', revealDir: repo })
     expect(rows.find((r) => r.id === 'in-1')).toMatchObject({ worktree: 'eng', revealDir: wt })
@@ -2939,7 +2942,7 @@ describe('WorkspaceManager: a running session that moved', () => {
     live.set('moving', { treeRoot: repo })
     mgr = liveMgr()
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.length).toBe(1))
+    await eventually(() => expect(latest(repo).rows.length).toBe(1))
     expect(latest(repo).rows[0]).toMatchObject({ worktree: 'main', revealDir: repo })
     await settle()
     mgr.sessionsChanged()
@@ -3049,7 +3052,7 @@ describe('WorkspaceManager: a running session that moved', () => {
     live.set('live-2', { treeRoot: gone, worktree: 'pulled', relocated: true })
     mgr = liveMgr()
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.length).toBe(1))
+    await eventually(() => expect(latest(repo).rows.length).toBe(1))
     expect(latest(repo).rows[0]).toMatchObject({ worktree: 'pulled' })
     expect(latest(repo).rows[0].revealDir).toBeUndefined()
   })
@@ -3064,7 +3067,7 @@ describe('WorkspaceManager: a running session that moved', () => {
     }
     mgr = liveMgr()
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.length).toBe(1))
+    await eventually(() => expect(latest(repo).rows.length).toBe(1))
     expect(latest(repo).rows[0]).toMatchObject({
       worktree: 'main',
       revealDir: repo,
@@ -3101,7 +3104,7 @@ describe('WorkspaceManager: a running session that moved', () => {
     layout = { ...layout, workspaces: [{ path: repo }], members: [id], panels: { [id]: SEEDED } }
     mgr = liveMgr()
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.length).toBe(1))
+    await eventually(() => expect(latest(repo).rows.length).toBe(1))
     const row = latest(repo).rows[0]
     expect(row).toMatchObject({ worktree: 'main', cwd: repo, invalidCwd: false })
     expect(row.worktreeState).toBeUndefined()
@@ -3141,7 +3144,7 @@ describe('WorkspaceManager: a running session that moved', () => {
     layout = { ...layout, workspaces: [{ path: repo }], members: [id], panels: { [id]: SEEDED } }
     mgr = liveMgr()
     startRows()
-    await vi.waitFor(() => expect(latest(repo).rows.length).toBe(1))
+    await eventually(() => expect(latest(repo).rows.length).toBe(1))
     const row = latest(repo).rows[0]
     expect(row).toMatchObject({ worktree: 'main', cwd: repo })
     expect(row.worktreeState).toBeUndefined()
@@ -3159,7 +3162,7 @@ describe('WorkspaceManager: a running session that moved', () => {
     }
     mgr = liveMgr()
     startRows()
-    await vi.waitFor(() => expect(latest(repoDir).rows.length).toBe(1))
+    await eventually(() => expect(latest(repoDir).rows.length).toBe(1))
     expect(latest(repoDir).rows[0]).toMatchObject({ worktree: 'vanished', invalidCwd: true })
     expect(latest(repoDir).rows[0].revealDir).toBeUndefined()
   })
@@ -3183,7 +3186,7 @@ describe('WorkspaceManager: a running session that moved', () => {
       })
     })
     startRows()
-    await vi.waitFor(() => expect(latest(RKEY).rows.length).toBe(1))
+    await eventually(() => expect(latest(RKEY).rows.length).toBe(1))
     expect(latest(RKEY).rows[0]).toMatchObject({ worktree: 'feature', revealDir: wtPath })
   })
 })
