@@ -7966,7 +7966,7 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
                 stdout: heardOf(cmd, sweepLeavesThere.map((k) => `${k}\n`).join(''))
               }
             if (cmd === serverOfThreadCmd('test', A) || cmd === serverOfThreadCmd('test', B))
-              return { code: 0, stdout: stillRunningAs }
+              return answersOf.get(cmd) ?? { code: 0, stdout: stillRunningAs }
             return answersOf.get(cmd) ?? { code: 0 }
           }
         })
@@ -8264,6 +8264,25 @@ describe('a Codex tab on another machine, whose server runs on there without Kol
     expect(stopsOf('pty-from-the-last-koloft')).toBe(1)
     expect(stopsOf(launched.id)).toBe(0)
   })
+
+  // ADR-0039
+  it.each([
+    ['ssh timed out', null],
+    ['the link broke', SSH_LINK_BROKE_EXIT]
+  ])(
+    'resumed while the machine gives no answer to which server still holds it, as %s, is refused, saying the machine could not be asked, no tab starts, and the next resume joins the server that still runs there',
+    async (_, code) => {
+      stillRunningAs = 'pty-from-the-last-koloft\n'
+      answersOf.set(serverOfThreadCmd('test', A), { code })
+      const resumed = (): ReturnType<CodexSessions['launch']> =>
+        sessions.launch({ kind: 'codex', cwd: remoteRepo, resumeSessionId: key })
+      await expect(resumed()).rejects.toThrow(/^Could not ask box whether /)
+      expect(deps.pty.create).not.toHaveBeenCalled()
+
+      answersOf.clear()
+      expect(scriptOf((await resumed()).id)).toContain('/cx/test/pty-from-the-last-koloft"')
+    }
+  )
 
   // ADR-0069
   describe('in a project there whose own .codex folder lets Codex do more', () => {

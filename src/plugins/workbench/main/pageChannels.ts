@@ -135,6 +135,7 @@ export function registerPageChannels(ipc: MainIpc, deps: PageChannelDeps): void 
 export const pagePushes = (ipc: MainIpc) => ({
   open: (request: BrowserOpenRequest): boolean => ipc.push(CHANNELS.pageOpen, request),
   memoryCritical: (inUse: BrowserPagesInUse): boolean => ipc.push(CHANNELS.memoryCritical, inUse),
+  windowShown: (): boolean => ipc.push(CHANNELS.windowShown),
   extensionsChanged: (): boolean => ipc.push(CHANNELS.extChanged),
   extensionAsks: (request: ExtensionPermissionRequest): boolean =>
     ipc.push(CHANNELS.extPermissionRequest, request)

@@ -2,6 +2,7 @@ import type { ReportedTask } from '@shared/sessionEvent'
 import type { ToolUseResult } from './transcriptRecord'
 
 const TOOL_LABEL_CAP = 64
+const NAMES_OF_ENDED_HELPERS_KEPT = 500
 const TOOL_LABEL_CHARS = 120
 
 // CC§8
@@ -28,6 +29,8 @@ export function isBackgroundSpawnAck(tur: ToolUseResult | undefined): tur is Too
 
 export class BackgroundLedger {
   private taskLabels = new Map<string, string>()
+  private helpers = new Set<string>()
+  private endedHelpers = new Set<string>()
   private monitors = new Set<string>()
   private toolLabels = new Map<string, string>()
   private lastSaidToHaveEndedAt = new Map<string, number>()
@@ -69,6 +72,7 @@ export class BackgroundLedger {
     if (task) {
       const cmd = toolUseIds.map((id) => this.toolLabels.get(id)).find((c) => c)
       if (cmd) this.taskLabels.set(task.id, cmd)
+      if (task.type === 'subagent') this.helpers.add(task.id)
     }
     for (const id of toolUseIds) this.toolLabels.delete(id)
     return task
@@ -102,8 +106,24 @@ export class BackgroundLedger {
   noteEnded(taskIds: Iterable<string>, at = Date.now()): void {
     for (const id of taskIds) {
       this.monitors.delete(id)
-      this.taskLabels.delete(id)
+      if (this.helpers.has(id)) this.keepTheNameOfAnEndedHelper(id)
+      else this.taskLabels.delete(id)
       this.lastSaidToHaveEndedAt.set(id, Math.max(at, this.lastSaidToHaveEndedAt.get(id) ?? 0))
     }
+  }
+
+  // CC§8
+  noteStillAtWork(taskIds: string[]): void {
+    for (const id of taskIds) this.endedHelpers.delete(id)
+  }
+
+  private keepTheNameOfAnEndedHelper(id: string): void {
+    this.endedHelpers.delete(id)
+    this.endedHelpers.add(id)
+    if (this.endedHelpers.size <= NAMES_OF_ENDED_HELPERS_KEPT) return
+    const [longestEnded] = this.endedHelpers
+    this.endedHelpers.delete(longestEnded)
+    this.helpers.delete(longestEnded)
+    this.taskLabels.delete(longestEnded)
   }
 }

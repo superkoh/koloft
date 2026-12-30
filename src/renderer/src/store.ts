@@ -45,7 +45,7 @@ import { basename } from '@shared/preview'
 import { resolveOnHost } from '@shared/remoteKey'
 import { routeFor } from '@shared/browserRoute'
 import type { LoginFlowState } from './components/settings/loginFlow'
-import type { FilesTab } from './components/filesModel'
+import { bringWhatWasKeptForMovedFolders, type FilesTab } from './components/filesModel'
 import type { ResumeDialogState } from './resumeFlow'
 import type { FullCloseTarget } from './closeSession'
 import { endEditsOf, rekeyOwner } from './editRegistry'
@@ -1243,7 +1243,10 @@ export const useStore = create<AppState>((set, get) => ({
     selectOnceListed = null
     set({ centrePage })
   },
-  setSettings: (settings) => set({ settings }),
+  setSettings: (settings) => {
+    bringWhatWasKeptForMovedFolders(settings.movedWorkspaces)
+    set({ settings })
+  },
   setSettingsOpen: (settingsOpen) =>
     set((s) =>
       settingsOpen

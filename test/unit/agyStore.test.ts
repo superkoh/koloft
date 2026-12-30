@@ -586,6 +586,193 @@ describe('the transcript (AGY§8)', () => {
     })
   })
 
+  // AGY§22
+  describe('a try at an answer that broke off halfway', () => {
+    const HALF = 'HALF-ONE HALF-TWO '
+    const usedByOneTry = { input_tokens: 100, output_tokens: 10, cache_read_tokens: 1 }
+    const owner = (words: string): StepFixture => ({
+      type: 'USER_INPUT',
+      status: 'DONE',
+      content: ownerTyped(words)
+    })
+    const reply = (content: string, ...tools: string[]): StepFixture => ({
+      type: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      content,
+      tool_calls: tools.map((name) => ({ name, args: {} })),
+      ...usedByOneTry
+    })
+    const toolResult: StepFixture = { type: 'GENERIC', status: 'DONE', content: 'ok' }
+    const half = (error: string): StepFixture => ({
+      type: 'PLANNER_RESPONSE',
+      status: 'ERROR',
+      error,
+      error_code: 2,
+      content: HALF,
+      ...usedByOneTry
+    })
+    const dropped = half('unexpected EOF')
+    const stoppedWithEsc = half('context canceled by user')
+    const failure = (error: string): StepFixture => ({
+      type: 'ERROR_MESSAGE',
+      status: 'DONE',
+      error,
+      error_code: 2
+    })
+    const triedAgain = failure('API error (attempt 1): unexpected EOF')
+    const saidNothingAtAll = failure('model output error: model output must contain either')
+
+    const wholeReads = async (): Promise<{
+      turns: string[]
+      inOrder: string[]
+      search: string[]
+    }> => {
+      const search: string[] = []
+      await saidInTranscript(transcript, (text) => void search.push(text))
+      const inOrder = await readAgyTurnsInOrder(transcript, 5)
+      return {
+        turns: (await readAgyTurns(transcript, 5)).map((t) => t.reply),
+        inOrder: inOrder.flatMap((t) => t.lines).map((l) => (l.who === 'question' ? '' : l.text)),
+        search
+      }
+    }
+
+    async function followedWithEverySetOfReads(
+      steps: StepFixture[],
+      check: (told: { asked: string; reply: string; lastReply: string }[]) => void
+    ): Promise<void> {
+      const tries = steps.filter((s) => s.type === 'PLANNER_RESPONSE').length
+      for (let readsAfter = 0; readsAfter < 2 ** (steps.length - 1); readsAfter++) {
+        fs.rmSync(transcript, { force: true })
+        const follower = new TranscriptFollower(transcript)
+        const told: Parameters<typeof check>[0] = []
+        let tokens
+        for (const [i, step] of steps.entries()) {
+          appendTranscript(transcript, [step])
+          if (i < steps.length - 1 && !(readsAfter & (1 << i))) continue
+          const read = await follower.catchUp()
+          tokens = read.tokens
+          for (const turn of read.turns.filter((t) => t.reply))
+            told.push({
+              asked: turn.said[0].text,
+              reply: turn.reply,
+              lastReply: follower.lastReply(turn)
+            })
+        }
+        check(told)
+        expect(tokens).toEqual({ input: 100 * tries, output: 10 * tries, cacheRead: tries })
+      }
+    }
+
+    it.each([
+      ['is dropped once', [dropped, triedAgain], [], 'GOOD-REPLY'],
+      [
+        'is dropped twice, with a try that said nothing between',
+        [dropped, triedAgain, reply(''), saidNothingAtAll, dropped, triedAgain],
+        [],
+        'GOOD-REPLY'
+      ],
+      [
+        'is dropped after a tool, and the next try first uses another tool',
+        [reply('Looking.', 'ls'), toolResult, dropped, triedAgain, reply('', 'touch'), toolResult],
+        ['Looking.'],
+        'GOOD-REPLY'
+      ]
+    ])(
+      'that %s is gone once a later try answers, from the reply, the lines in order, search and what following the file tells last, while its tokens still count',
+      async (_how, before, earlier, answer) => {
+        const steps = [owner('go'), ...before, reply(answer)]
+        appendTranscript(transcript, steps)
+        const said = [...earlier, answer]
+        expect(await wholeReads()).toEqual({
+          turns: [said.join('\n\n')],
+          inOrder: ['go', ...said],
+          search: ['go', ...said]
+        })
+        await followedWithEverySetOfReads(steps, (told) => {
+          expect(told.at(-1)).toEqual({
+            asked: 'go',
+            reply: said.join('\n\n'),
+            lastReply: answer
+          })
+          expect(told.filter((t) => t.reply.includes(`${HALF}\n\n${answer}`))).toEqual([])
+        })
+      }
+    )
+
+    it.each([
+      ['the owner stopped with Esc', [stoppedWithEsc], [HALF]],
+      [
+        'the owner stopped with Esc after an earlier try had been dropped and answered with a tool',
+        [dropped, triedAgain, reply('Looking.', 'ls'), toolResult, stoppedWithEsc],
+        ['Looking.', HALF]
+      ],
+      ['agy gave up on when the next try failed at once', [dropped, triedAgain], [HALF]],
+      [
+        'agy gave up on after more halves',
+        [dropped, triedAgain, dropped, triedAgain, dropped],
+        [HALF, HALF, HALF]
+      ],
+      [
+        'agy gave up on after tries that said nothing',
+        [dropped, triedAgain, reply(''), saidNothingAtAll, reply('')],
+        [HALF]
+      ]
+    ])('that %s stays, also once the next message is answered', async (_how, broken, kept) => {
+      const first = [owner('go'), ...broken]
+      const next = [owner('and now?'), reply('NEXT-REPLY')]
+      appendTranscript(transcript, first)
+      expect(await wholeReads()).toEqual({
+        turns: [kept.join('\n\n')],
+        inOrder: ['go', ...kept],
+        search: ['go', ...kept]
+      })
+      await followedWithEverySetOfReads(first, (told) => {
+        expect(told.at(-1)?.reply).toBe(kept.join('\n\n'))
+        expect(told.at(-1)?.lastReply.endsWith(HALF)).toBe(true)
+      })
+      await followedWithEverySetOfReads([...first, ...next], (told) => {
+        const ofTheFirst = told.filter((t) => t.asked === 'go')
+        expect(ofTheFirst.at(-1)?.reply).toBe(kept.join('\n\n'))
+        expect(new Set(ofTheFirst.map((t) => t.reply)).size).toBe(ofTheFirst.length)
+        expect(told.slice(ofTheFirst.length)).toEqual([
+          { asked: 'and now?', reply: 'NEXT-REPLY', lastReply: 'NEXT-REPLY' }
+        ])
+      })
+      expect(await wholeReads()).toEqual({
+        turns: [kept.join('\n\n'), 'NEXT-REPLY'],
+        inOrder: ['go', ...kept, 'and now?', 'NEXT-REPLY'],
+        search: ['go', ...kept, 'and now?', 'NEXT-REPLY']
+      })
+    })
+
+    it('that agy gave up on stays when agy goes on by itself once a background command ends, and only the words said since the last read are the last reply', async () => {
+      const steps: StepFixture[] = [
+        owner('go'),
+        reply('', 'run_command'),
+        { type: 'GENERIC', status: 'RUNNING', content: 'Command is running in the background.' },
+        dropped,
+        triedAgain,
+        { type: 'SYSTEM_MESSAGE', status: 'DONE', content: '[Message] sender=c1/task-2 ended' },
+        reply('LATER')
+      ]
+      appendTranscript(transcript, steps)
+      const whole = `${HALF}\n\nLATER`
+      expect(await wholeReads()).toEqual({
+        turns: [whole],
+        inOrder: ['go', HALF, 'LATER'],
+        search: ['go', HALF, 'LATER']
+      })
+      await followedWithEverySetOfReads(steps, (told) => {
+        const halfWasTold = told.length > 1
+        expect(told).toEqual([
+          ...(halfWasTold ? [{ asked: 'go', reply: HALF, lastReply: HALF }] : []),
+          { asked: 'go', reply: whole, lastReply: halfWasTold ? 'LATER' : whole }
+        ])
+      })
+    })
+  })
+
   // AGY§14
   it('marks a turn cutShort as interrupted when its ask_question was skipped on every question, with or without a line saying how long it took, or cancelled, and clears it on the next turn', async () => {
     const follower = new TranscriptFollower(transcript)

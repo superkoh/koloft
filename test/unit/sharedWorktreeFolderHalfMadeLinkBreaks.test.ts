@@ -30,7 +30,7 @@ describe('a worktree folder on another machine whose git does not speak English,
     { how: 'another agent, from its record', shape: HALF_MADE_SHAPES[0] },
     { how: 'another agent, with no record', shape: HALF_MADE_SHAPES[1] }
   ] as const)(
-    'half made, $shape, loses nothing by $how whichever call fails, or whichever two in a row: Claude Code starts in it only once it is whole, or the owner is told the machine did not answer, and the next resume puts back in place only the missing files of the branch of the session and the .worktreeinclude ones',
+    'half made, $shape, loses nothing by $how whichever call fails, or whichever two in a row: Claude Code starts in it only once it is whole, or the owner is told the machine did not answer, or, once the rebuild was asked for, that the connection was lost and to resume the session again to go on, and the next resume puts back in place only the missing files of the branch of the session and the .worktreeinclude ones',
     async ({ how, shape }) => {
       const machine = onAMachineWhoseLinkBreaks()
       const { s, half, resume } = await halfMadeFooOn(machine.side, shape, how)
@@ -43,6 +43,15 @@ describe('a worktree folder on another machine whose git does not speak English,
       })
       expect(answers).toContainEqual(
         expect.objectContaining({ ok: false, message: UNREACHABLE_NOTICE })
+      )
+      expect(answers).toContainEqual(
+        expect.objectContaining({
+          ok: false,
+          code: 'rebuild-failed',
+          reason: expect.stringMatching(
+            /connection to this machine was lost.*resume the session again to go on/
+          )
+        })
       )
     },
     EVERY_STRETCH_TAKES_UP_TO_MS
