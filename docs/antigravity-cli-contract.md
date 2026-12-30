@@ -845,9 +845,23 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
 
   In all 19 turns the reply line was on disk before `done`; the narrowest gap was 0.9 ms.
   So Koloft reads an Antigravity turn's reply from the transcript at `done` without
-  waiting for it. A remote tab runs this Linux build. Not measured: the macOS build (a
-  local tab on a Mac), agy 1.5.17 and later, a turn that ends after tool calls, a real
-  Google model.
+  waiting for it. A remote tab runs this Linux build. Not measured: a turn that ends after
+  tool calls, a real Google model.
+- **At `done` the transcript holds all of the turn and nothing of the next one (macOS
+  build).** 2026-12-30, agy 1.6.6, macOS arm64, `sandbox-exec` with only localhost open, the
+  API-key route against a fake Gemini server (answers after 500 ms), a python pty,
+  `AGY_CLI_OSC7501=on`, the transcript polled every ~1 ms; two runs, 14 `done` frames. The
+  next line was typed with its Enter about 30 ms or 330 ms after `done`:
+  - the reply line was on disk 4.8 … 16.0 ms before `done`;
+  - the next `USER_INPUT` line came only after that Enter, −4.4 … +6.1 ms from its `working`
+    (+34 and +36 ms for the first prompt of a launch). So a `working` that has arrived does
+    not mean its prompt is in the transcript yet;
+  - a line typed and sent while a turn ran went into the same run: its `USER_INPUT` came
+    15 … 19 ms after the first reply, with one `done` at the end of both and no `done` or
+    `working` between them (1.5.10 on Linux sent both, §16).
+
+  Koloft dependent: at `done` a local tab notes how long the transcript is and reads no
+  further, so a turn that begins during that read is left for its own `done`.
 
 ## §11 Status line and window title scripts
 

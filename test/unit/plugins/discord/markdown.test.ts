@@ -43,6 +43,31 @@ describe('markdown Discord shows as plain text is rewritten into what it does sh
     )
   })
 
+  it.each([
+    [
+      'inside inline code stays as written, every word of it',
+      'run (`see ![log](https://y.test/a.png and then delete the backups)`):',
+      'run (`see ![log](https://y.test/a.png and then delete the backups)`):'
+    ],
+    [
+      'inside inline code of two backticks, which holds a single one, stays as written',
+      '`` a`b ![log](https://y.test/a.png and more) ``',
+      '`` a`b ![log](https://y.test/a.png and more) ``'
+    ],
+    [
+      'outside inline code on the same line, before and after it, becomes its link',
+      '![a](https://x/a.png "t") `![b](https://x/b.png "t")` ![c](https://x/c.png "t")',
+      '[a](https://x/a.png) `![b](https://x/b.png "t")` [c](https://x/c.png)'
+    ],
+    [
+      'after a lone backtick that nothing closes becomes its link',
+      'a ` b ![c](https://x/c.png "t")',
+      'a ` b [c](https://x/c.png)'
+    ]
+  ])('an image %s', (_, written, shown) => {
+    expect(toDiscordMarkdown(written)).toBe(shown)
+  })
+
   it('leaves what Discord already shows, and everything inside a code block, exactly as written', () => {
     const kept = [
       '# Title',

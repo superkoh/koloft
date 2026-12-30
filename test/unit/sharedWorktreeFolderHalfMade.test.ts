@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { setTimeout as sleep } from 'timers/promises'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   CLAUDE_WITH_NO_RECORD,
   directory,
@@ -18,9 +19,12 @@ import {
   type HowResumed
 } from './helpers/sharedWorktreeFolder'
 import { barePath } from '../../src/shared/remoteKey'
+import { A_FOLDER_BEING_PREPARED } from '../../src/core/agent/worktreeRecords'
+import { THIS_MAC } from '../../src/main/sessionWorktrees'
 import { restorePath } from './helpers/gitShim'
 import {
   filesIn,
+  gitHeldAsItWritesAFile,
   gitIn,
   gitStoppedDuringARefill,
   HALF_MADE_SHAPES,
@@ -219,6 +223,62 @@ describe.each(SIDES)('a worktree folder an interrupted rebuild left half made, $
       )
       expect(filesIn(tree)).toEqual(before)
       expect(git('branch', '--list', 'worktree-foo')).toBe('')
+    }
+  )
+})
+
+describe('a worktree folder git needs more than an hour to make again, on this Mac', () => {
+  const AN_HOUR_MS = 60 * 60_000
+  const A_LIMIT_ON_THE_SCRIPT_THE_FAKE_CLOCK_CANNOT_REACH_IS_CUT_TO_MS = 500
+  const A_RESUME_THAT_DOES_NOT_WAIT_ANSWERS_WITHIN_MS = 1000
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+  })
+  afterEach(() => void vi.useRealTimers())
+
+  it.each(
+    (['half made', 'gone'] as const).flatMap((folder) => [
+      { folder, how: BOUND_RESUMES[0].how, secondSays: [] },
+      {
+        folder,
+        how: BOUND_RESUMES[1].how,
+        secondSays: [expect.objectContaining({ ok: false, message: A_FOLDER_BEING_PREPARED })]
+      }
+    ])
+  )(
+    '$folder: neither the resume that began it nor a second one gives up, starts a second git or starts the agent in the unfinished folder; once git is done the agent starts in the whole folder, by $how',
+    async ({ folder, how, secondSays }) => {
+      const { s, tree, half, resume } = await halfMadeFooOn(SIDES[0], HALF_MADE_SHAPES[0], how)
+      if (folder === 'gone') fs.rmSync(tree, { recursive: true })
+      const { gitsHeld, letGo } = gitHeldAsItWritesAFile(directory, repo)
+      const { runScript } = THIS_MAC
+      vi.spyOn(THIS_MAC, 'runScript').mockImplementation((script, args, timeoutMs) =>
+        runScript(
+          script,
+          args,
+          timeoutMs && A_LIMIT_ON_THE_SCRIPT_THE_FAKE_CLOCK_CANNOT_REACH_IS_CUT_TO_MS
+        )
+      )
+      const said: { first: unknown[]; second: unknown[] } = { first: [], second: [] }
+      const first = resume().then((answer) => void said.first.push(answer))
+      await vi.waitFor(() => expect(gitsHeld()).toHaveLength(1), { timeout: 10_000 })
+      const theGit = gitsHeld()
+
+      vi.advanceTimersByTime(AN_HOUR_MS)
+      const second = resume().then((answer) => void said.second.push(answer))
+      await sleep(A_RESUME_THAT_DOES_NOT_WAIT_ANSWERS_WITHIN_MS)
+      expect(said).toEqual({ first: [], second: secondSays })
+      expect(s.launched).toEqual([])
+      expect(gitsHeld()).toEqual(theGit)
+
+      letGo()
+      await Promise.all([first, second])
+      expect(said.first).toEqual([expect.objectContaining({ ok: true })])
+      if (folder === 'gone') half.expectMadeAnew({ branch: 'worktree-foo' })
+      else half.expectFinishedInPlace({ branch: 'worktree-foo' })
+      expect(s.launched.length > 0).toBe(how.includes('Claude Code'))
+      for (const launch of s.launched) expect(launch).toEqual(WHOLE_AT_LAUNCH)
     }
   )
 })

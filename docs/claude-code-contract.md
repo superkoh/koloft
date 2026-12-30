@@ -2572,6 +2572,45 @@ the removal if Koloft quits first.
   session matching '<id>'" and exit 1 to all four; 2.1.355 did each one with exit 0. The
   short id worked for `logs` and `stop` on both, and `claude agents --json --all` gave the
   same fields. `claude attach` was not run. Koloft calls none of them (`grep`).
+- **Of the subcommands `claude --help` lists, only `attach` and `agents` without `--json` open
+  a full-screen interface; `auto-mode critique` calls the model.** 2026-12-30, CC 2.1.358
+  linux-arm64, the e2e SSH lab image (Docker, `--network none`, user `node`), a throwaway
+  `HOME` with an `apiKeyHelper` key, a stand-in Messages API at `api.anthropic.com` inside the
+  container, a python pty, 4 to 20 s each, one run each unless said. `claude` alone sent `?2004h`
+  and OSC 7501, `attach` and `agents` those two and `?1049h`. Not probed: `auth`, `doctor`,
+  `install`, `mcp` and `setup-token`.
+  - None of the three marks and no `/v1/messages` call: `accept-program` (exit 0, "Nothing to
+    accept."), `auto-mode` alone, `auto-mode config` and `defaults`, `auto-mode reset` (asks
+    `[y/N]`), `gateway` (exit 1 without a usable `--config`; a running gateway was not probed),
+    `logs`, `stop`, `kill`, `rm`, `purge <path>`, `plugins`, `plugins list`, `upgrade` (no
+    network) and `import` ("not yet available in this build"). `logs`, `stop`, `kill`, `rm` and
+    `respawn` with no id print their usage and exit 1.
+  - `purge` with no path, with `-i`, `-y` or `--dry-run` too, asks which project in a short list
+    drawn in place: `?2004h` and OSC 7501, no `?1049h`, no model call.
+  - `auto-mode critique` called the model once, on `ANTHROPIC_API_KEY` or
+    `CLAUDE_CODE_OAUTH_TOKEN` when one was set, on the helper's key when not.
+  - `ultrareview` with an API key: "It needs a claude.ai sign-in", exit 1. With a made-up
+    `CLAUDE_CODE_OAUTH_TOKEN` and no key it got past that and stopped at "Couldn't load feature
+    settings". A review that runs was not probed. The binary also holds "This sign-in lacks the
+    access it needs. Unset CLAUDE_CODE_OAUTH_TOKEN if it's set" (`grep`), and such a token
+    has `user:inference` only (§7).
+  - `plugins details <name>` of a plugin with one skill made two calls under `/v1/messages`, on
+    the key in use as `critique` does; with no sign-in it made none and printed the same
+    numbers. `plugins init`, `validate`, `enable`, `disable`, `update`, `prune` and
+    `marketplace list` made none.
+  - `respawn <id>` and `respawn --all` print "restarted <id>" and exit 0 with no model call, 5
+    runs; a turn cut off by it was not sent again in the next 6 s. Afterwards a prompt typed in
+    the job ran on the key of the running background service, not on the key `respawn` was
+    given; with no service running, `respawn` started one, and the prompt ran on `respawn`'s key.
+  - The service keeps the environment of whoever started it, `KOLOFT_UTIL` too. `respawn` and
+    `agents`, each run with `KOLOFT_UTIL=1 KOLOFT_TAB_ID=workbench` and no service running,
+    started one that held both, and so did the processes of a job then started by a `claude
+    --bg` with only `KOLOFT_TAB_ID=tab-2` (`/proc/<pid>/environ`, one run each). `logs` and
+    `stop` started none.
+  - `--dangerously-skip-permissions` before `logs`, `stop`, `rm`, `respawn`, `ultrareview` or
+    `auto-mode critique` changed nothing.
+  - 2.1.293 and 2.1.352, the same way without a job: the same, except that 2.1.293 has no
+    `accept-program` (new in 2.1.337, §31), takes the word as a prompt and opens a session.
 - **`claude --resume <id>` of a running background session becomes the attach only without
   options; with the options Koloft passes it is refused.** 2026-12-24, CC 2.1.358
   linux-arm64, the e2e SSH lab image (Docker, `--network none`, user `node`), tmux 3.3a, a
