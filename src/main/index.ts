@@ -5660,6 +5660,7 @@ function tabTypable(tabId: string, ms: number, turnEnded: boolean): Promise<bool
 }
 
 const A_START_TAKES_AT_MOST_MS = 30_000
+const KOLOFT_WROTE_IT = /^(?:\[Koloft\]|koloft:) /
 
 let troubleLog: ((line: string) => void) | undefined
 function logTrouble(line: string): void {
@@ -5681,7 +5682,7 @@ async function logAStartThatHangs(tab: PtyHandle): Promise<void> {
   const { id, kind, util, proc } = tab
   if (!backendIdOf(kind) || util || (await tabTypable(id, A_START_TAKES_AT_MOST_MS, false))) return
   const screen = await ptyMgr.screenSinceItsLaunch(id)
-  if (!tab.alive || screen?.some((line) => line.trim())) return
+  if (!tab.alive || screen?.some((line) => line.trim() && !KOLOFT_WROTE_IT.test(line))) return
   const opened = proc.pid === undefined ? 'its terminal was asked for' : 'its terminal opened'
   logSlowStart(kind, `${tab.startStep ?? opened}${screen ? '' : ' (its screen could not be read)'}`)
 }
