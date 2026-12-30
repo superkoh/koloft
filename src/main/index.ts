@@ -2456,7 +2456,7 @@ const sessionDeps: SessionVerbDeps = {
   stop: killTabFromMain,
   stopInBackground: (id) => sessionBackends.stopInBackground(id),
   answer: answerSession,
-  undelivered: (callerTab, target, why, itSentThis) => {
+  undelivered: (callerTab, target, why, sentBy) => {
     const callerChannel = discordBinding()?.channelOfTab(callerTab)
     const channelId =
       callerChannel ?? (target.overseer ? discordBinding()?.channel()?.channelId : undefined)
@@ -2466,10 +2466,10 @@ const sessionDeps: SessionVerbDeps = {
     const relay = discordRelay()
     if (channelId && relay?.reaches(butlerTab ?? callerTab)) relay.say(channelId, `⚠ ${text}`)
     else sendToRenderer(CH.toast.show, text)
-    if (callerChannel)
+    const sender = sentBy && allSessions().find((s) => s.alive && s.sessionId === sentBy)?.tabId
+    if (callerChannel || (sender && isButlerNow(sender)))
       void handOver?.tell(butlerRecipient(), `[Koloft] ${text}`, discordMarks('plain'))
-    else if (itSentThis && sessionOfTab(callerTab)?.alive)
-      void sessionCommand.tellFromKoloft(callerTab, `[Koloft] ${text}`)
+    else if (sender) void sessionCommand.tellFromKoloft(sender, `[Koloft] ${text}`)
   },
   command: async (callerTab, target, text, tellCaller) =>
     target.overseer &&

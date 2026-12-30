@@ -533,7 +533,7 @@ export interface SessionVerbDeps extends Pick<
     reader: Required<Pick<AnswerReader, 'byASession' | 'sayAsItsOwnMessage'>> &
       Pick<AnswerReader, 'askId'>
   ): Promise<string | undefined>
-  undelivered(callerTab: string, target: Target, why: string, itSentThis?: boolean): void
+  undelivered(callerTab: string, target: Target, why: string, sentBy?: string): void
   command(
     callerTab: string,
     target: Target,
@@ -1566,6 +1566,7 @@ export function sessionVerb(
       const asking = askingWhenSent && d.asking(tab)
       return answered(asking ? `${sent} ${readsItAfterTheQuestion(t.name)}` : sent)
     }
+    const sentBy = itSentThis ? caller.session.sessionId : undefined
     const until = Date.now() + WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS
     const sent =
       t.tabId && !opens
@@ -1573,7 +1574,7 @@ export function sessionVerb(
         : onceOpenInLine(t, until, (tab) => sendBy(until, tab))
     void sent.catch((error: unknown) => {
       onFailed?.()
-      d.undelivered(caller.tabId, t, errorText(error), itSentThis)
+      d.undelivered(caller.tabId, t, errorText(error), sentBy)
     })
     return answered(`Will deliver when ${t.name} is ready.`)
   }

@@ -89,6 +89,7 @@ const psOptions = () => ({
   env: psEnvironment(),
   maxBuffer: 8 * 1024 * 1024,
   timeout: PS_DEADLINE_MS,
+  killSignal: 'SIGKILL' as const,
   encoding: 'utf8' as const
 })
 
