@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
+import type { ReportedTask } from '@shared/sessionEvent'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -60,8 +61,33 @@ import {
 useRunStateTrackers()
 
 // CC§8
+const wokenRecs = (toolUseId: string, cwd: string): unknown[] => {
+  const said = { success: true, resumedAgentId: agentTaskId(toolUseId) }
+  const sent = `${toolUseId}_msg_${Date.now()}`
+  return [
+    commandUseRec(sent, cwd, { to: agentTaskId(toolUseId), message: 'once more' }, 'SendMessage'),
+    {
+      type: 'user',
+      timestamp: new Date().toISOString(),
+      toolUseResult: said,
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: sent, content: JSON.stringify(said) }]
+      },
+      cwd
+    }
+  ]
+}
+
+const startAndEnd = (id: string, cwd: string, description: string): unknown[] => [
+  commandUseRec(id, cwd, { description }, 'Agent'),
+  spawnRec(id, cwd),
+  attachNotifRec(id, cwd)
+]
+
+// CC§8
 describe('run-state from the typed task list: each task judged by what it is, and what is parked shows as a badge, not the dot', () => {
-  it('a running background subagent is listed by the description its Agent call gave', async () => {
+  it('a running background subagent is listed by the description its Agent call gave, also each time it has finished and a message wakes it', async () => {
     const cwd = makeWorkspace()
     const tracker = newTracker()
     const file = await bindCaughtUp(tracker, 'tabL7', cwd, initialLines(cwd))
@@ -72,9 +98,59 @@ describe('run-state from the typed task list: each task judged by what it is, an
     ])
     await tracker.reportTurnEnd('tabL7', [{ id: 'atoolu_ag', type: 'subagent' }])
     expect(status(tracker, 'tabL7')).toBe('working')
-    expect(parked(tracker, 'tabL7')).toEqual([
-      { id: 'atoolu_ag', kind: 'agent', label: 'Review the diff', state: 'working' }
+    const listed = [{ id: 'atoolu_ag', kind: 'agent', label: 'Review the diff', state: 'working' }]
+    expect(parked(tracker, 'tabL7')).toEqual(listed)
+    for (let wake = 0; wake < 2; wake++) {
+      appendJsonl(file, [attachNotifRec('toolu_ag', cwd)])
+      await waitFor(tracker, (s) => s.tabId === 'tabL7' && s.status === 'waiting', 6000)
+      expect(parked(tracker, 'tabL7')).toBeUndefined()
+      tracker.setStatus('tabL7', 'working')
+      appendJsonl(file, wokenRecs('toolu_ag', cwd))
+      await tracker.reportTurnEnd('tabL7', [{ id: 'atoolu_ag', type: 'subagent' }])
+      expect(parked(tracker, 'tabL7')).toEqual(listed)
+    }
+  }, 15_000)
+
+  it('a subagent woken by a message keeps its description while it works, however many others start and finish meanwhile', async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    const file = await bindCaughtUp(tracker, 'tabL7w', cwd, initialLines(cwd))
+    tracker.setStatus('tabL7w', 'working')
+    appendJsonl(file, startAndEnd('toolu_woken', cwd, 'Count the apples'))
+    appendJsonl(file, wokenRecs('toolu_woken', cwd))
+    await tracker.reportTurnEnd('tabL7w', [{ id: 'atoolu_woken', type: 'subagent' }])
+    for (let i = 0; i < 500; i++) appendJsonl(file, startAndEnd(`toolu_o${i}`, cwd, `Other ${i}`))
+    tracker.setStatus('tabL7w', 'working')
+    await tracker.reportTurnEnd('tabL7w', [{ id: 'atoolu_woken', type: 'subagent' }])
+    expect(parked(tracker, 'tabL7w')).toEqual([
+      { id: 'atoolu_woken', kind: 'agent', label: 'Count the apples', state: 'working' }
     ])
+  })
+
+  it('a subagent woken by a message before Koloft restarted keeps its description while it works on after that, however many others start and finish before the next turn ends', async () => {
+    const cwd = makeWorkspace()
+    const tracker = newTracker()
+    const file = await bindCaughtUp(tracker, 'tabL7r', cwd, [
+      ...initialLines(cwd),
+      ...startAndEnd('toolu_woken', cwd, 'Count the apples'),
+      ...wokenRecs('toolu_woken', cwd)
+    ])
+    const left: ReportedTask[] = [{ id: 'atoolu_woken', type: 'subagent' }]
+    const listed = [
+      { id: 'atoolu_woken', kind: 'agent', label: 'Count the apples', state: 'working' }
+    ]
+    await tracker.rememberTasksItsLastTurnLeft('tabL7r', left, [], Date.now())
+    expect(parked(tracker, 'tabL7r')).toEqual(listed)
+
+    tracker.setStatus('tabL7r', 'working')
+    const others = Array.from({ length: 500 }, (_, i) =>
+      startAndEnd(`toolu_o${i}`, cwd, `Other ${i}`)
+    )
+    const aiTitle = 'All others are done'
+    appendJsonl(file, [...others.flat(), { type: 'ai-title', aiTitle, sessionId: SID }])
+    await waitFor(tracker, (s) => s.tabId === 'tabL7r' && s.title === aiTitle)
+    await tracker.reportTurnEnd('tabL7r', left)
+    expect(parked(tracker, 'tabL7r')).toEqual(listed)
   })
 
   it('a reported shell is trusted when the OS cannot be asked (no pid wired)', async () => {
