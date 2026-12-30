@@ -744,6 +744,8 @@ export class TranscriptFollower {
     onlyEnded = false,
     sizeWhenAsked = Infinity
   ): Promise<TurnsAndTokens> {
+    const lastStillRuns = onlyEnded || this.anotherRunsAfterIt
+    this.anotherRunsAfterIt = false
     const unreadable = { turns: [], ...this.tokensSoFar() }
     const size = (await fs.promises.stat(this.file).catch(() => undefined))?.size
     if (size === undefined || (asHistory && size === 0)) return unreadable
@@ -780,10 +782,9 @@ export class TranscriptFollower {
     for (const turn of history) this.toldReply.set(turn, this.asItStands(turn).reply)
     if (asHistory) this.readAsHistory = history
     this.historyUnread = false
-    const due = last && !onlyEnded && !this.anotherRunsAfterIt ? [...ended, last] : ended
+    const due = last && !lastStillRuns ? [...ended, last] : ended
     if (this.toTellAgain && !due.includes(this.toTellAgain)) due.unshift(this.toTellAgain)
     this.toTellAgain = undefined
-    this.anotherRunsAfterIt = false
     const snapshots: Turn[] = []
     for (const turn of due) {
       const copy = this.asItStands(turn)
