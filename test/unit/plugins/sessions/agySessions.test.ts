@@ -21,7 +21,7 @@ import { localGitOut } from '../../../../src/main/host/localHost'
 import { seedRepo } from '../../helpers/gitShim'
 import { commitIncludeRules, HALF_MADE_SHAPES, leaveHalfMade } from '../../helpers/halfMadeWorktree'
 import { agySessionKey } from '../../../../src/agents/agy/main/agySessionKey'
-import { type SummaryRow } from '../../../../src/agents/agy/main/agyStore'
+import { leaveOutScriptedRuns, type SummaryRow } from '../../../../src/agents/agy/main/agyStore'
 import type { AgyMachineLaunch, AgyMachinePlan } from '../../../../src/agents/agy/main/agyTab'
 import { AGY_DROP_COST_SH, AGY_KEEP_COST_SH } from '../../../../src/agents/agy/main/agyTab'
 import type { Machine } from '../../../../src/main/host/machine'
@@ -4402,6 +4402,26 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     machine.alive.add(B)
     expect(await sessions.historyRows(REMOTE_WS)).toEqual([])
     expect(runningInPalette()).toEqual([true])
+  })
+
+  // AGY§8 AGY§29
+  it('a conversation a script started there, never opened in this Koloft and left out as the setting is off there, is listed as running there while its tmux session still runs, and left out once that is gone', async () => {
+    const scripted: SummaryRow = {
+      conversation_id: B,
+      title: 'Scripted',
+      preview: '',
+      workspace_uris: JSON.stringify(['file:///home/me/proj']),
+      last_modified_time: '2026-10-16 08:00:00+00:00',
+      step_count: 2,
+      non_top_level: 1
+    }
+    machine.rows = leaveOutScriptedRuns([scripted], true)
+    machine.alive.add(B)
+    await sessions.refreshHistory()
+    expect(sessions.rows(REMOTE_WS).map((row) => row.id)).toEqual([agySessionKey(B, 'devbox')])
+    expect(sessions.sessionsRunningOnTheMachine(REMOTE_WS)).toEqual([agySessionKey(B, 'devbox')])
+    machine.alive.delete(B)
+    expect(sessions.rows(REMOTE_WS)).toEqual([])
   })
 
   it('a remote tab tracks child subagents, timers, and title.subagents over mirrored hooks without flipping main status on child Stop, and restores subagents on reattach', async () => {

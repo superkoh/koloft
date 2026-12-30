@@ -575,7 +575,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     )
   }
 
-  private isLeftOut(key: string): boolean {
+  protected isLeftOut(key: string): boolean {
     if (!this.history.get(key)?.leftOutOfLists) return false
     const member = this.store.getMember(key)
     return !member || !!member.neverOpenedHere

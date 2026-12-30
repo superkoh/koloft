@@ -964,6 +964,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     return agyTranscript(this.geminiOf(this.cwdOf(key)), this.nativeId(key))
   }
 
+  // AGY§8 AGY§29
+  protected override isLeftOut(key: string): boolean {
+    const host = hostOfKey(key)
+    return super.isLeftOut(key) && (!host || this.goneFromTheMachine(host, key))
+  }
+
   usesHost(host: string): boolean {
     return (
       [...this.runs.values()].some((r) => r.remote?.host === host) ||
