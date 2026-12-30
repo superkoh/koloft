@@ -321,8 +321,14 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
     })
     expect(edit.split('\n')[0]).toBe('Claude asks to edit: `` /tmp/x `\u200b`\u200b` ``')
     expect(fenceLines(edit)).toBe(2)
-    const flipped = dialogText({ tool_name: 'Bash', tool_input: { command: 'echo a\u202eb' } })
-    expect(flipped).toBe('Claude asks to run:\n```\necho a<U+202E>b\n```')
+    const unseen = 'a\u202eb\u00adc\u061cd\u2061e\u{e0041}f'
+    const named = 'a<U+202E>b<U+00AD>c<U+061C>d<U+2061>e<U+E0041>f'
+    expect(dialogText({ tool_name: 'Bash', tool_input: { command: unseen } })).toBe(
+      `Claude asks to run:\n\`\`\`\n${named}\n\`\`\``
+    )
+    expect(dialogText({ tool_name: 'Note', tool_input: { note: unseen } })).toBe(
+      `Claude asks to use \`Note\`:\n\`\`\`\n{"note":"${named}"}\n\`\`\``
+    )
   })
 
   const firstLine = (text: string): string => text.split('\n')[0]
@@ -348,7 +354,12 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
       'tidy\n```\nrm',
       '`` tidy `\u200b`\u200b` rm ``'
     ],
-    ['a hidden direction flip', '/a\u202eb', '`/a<U+202E>b`']
+    ['a hidden direction flip', '/a\u202eb', '`/a<U+202E>b`'],
+    [
+      'other characters nobody sees',
+      'a\u00adb\u061cc\u2061d\u{e0041}e',
+      '`a<U+00AD>b<U+061C>c<U+2061>d<U+E0041>e`'
+    ]
   ])(
     'the tool name, the path and the reason on the first line of an approval show exactly as they are, as code: %s',
     (_, said, shown) => {

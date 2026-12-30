@@ -23,14 +23,13 @@ const asksTo = (who: string, verb: string, what: string): string =>
 type Approval = Extract<AskWhat, { kind: 'approval' }>
 
 const FENCE = '```'
-const UNSEEN_OR_STARTS_A_LINE_UNSEEN =
-  /\r(?!\n)|[\u0085\u200b-\u200f\u2028-\u202e\u2060\u2066-\u2069\ufeff]/g
+const UNSEEN_OR_STARTS_A_LINE_UNSEEN = /\r(?!\n)|[\u0085\u2028\u2029\p{Cf}]/gu
 const MAY_START_ANY_LINE = /\r\n?|[\n\u0085\u2028\u2029]/g
 const A_BACKTICK_NEXT_TO_ANOTHER = /`(?=`)/g
 const KEPT_APART = '`\u200b'
 
 const named = (c: string): string =>
-  `<U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}>`
+  `<U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`
 
 function asCodeAsItIs(text: string): string {
   const shown = text
