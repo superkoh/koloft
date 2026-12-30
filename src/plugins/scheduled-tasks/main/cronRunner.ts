@@ -1560,7 +1560,8 @@ export class CronRunner {
     const line = lineOf(run)
     if (run.state === 'launching') {
       const how = exit?.unexpected ? endedRowNote(exit) : 'exited'
-      const what = `${BACKEND_LABEL[backend]} ${how} before it started`
+      const was = exit?.unexpected && exit.signal ? 'was ' : ''
+      const what = `${BACKEND_LABEL[backend]} ${was}${how} before it started`
       const screen = exit?.unexpected ? this.screenOf(run) : undefined
       this.writeFailedStart(run, job, epoch, screen, (lines) => {
         const error = lines && errorOn(lines)

@@ -543,6 +543,7 @@ export class PtyManager extends EventEmitter {
     if (!handle) return undefined
     const launchLine = this.launchLineOf.get(handle)?.trim().split('\r').at(-1) ?? ''
     const screen = await this.screenOf(id)
+    if (this.screenListsWhatWasTyped(id)) return undefined
     if (screen?.some((line) => line.trim()))
       return joinWrapped(linesBelow(launchLine, screen), handle.proc.cols)
     if (handle.alive) return screen
