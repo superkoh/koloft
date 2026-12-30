@@ -446,6 +446,7 @@ body {
   left: 50%;
   transform: translateX(-50%);
   z-index: 120;
+  width: max-content;
   max-width: 70vw;
   display: flex;
   align-items: center;
@@ -480,9 +481,11 @@ body {
 }
 .toast .toast-msg {
   min-width: 0;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
   overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .toast.notice .mini {
   flex: 0 0 auto;

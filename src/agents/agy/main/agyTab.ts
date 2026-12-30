@@ -20,7 +20,14 @@ import { NOTICE_ENV, remoteNoticeFile } from '../../../main/hookFiles'
 import { type StandingInstructions } from '../../../main/standingInstructions'
 import { CSRF_ENV, CSRF_ENV_TAKEN_SINCE, CSRF_FLAG, CSRF_HEADER, SERVICE, WAITING } from './agyApi'
 import { AGY_LOGS_FOLDER } from '../shared/agyBrain'
+import {
+  AGY_CHOSEN_IN_THE_TAB,
+  takeTheChoiceHandedOver,
+  takeTheChosenAgy,
+  VERSION_CHOSEN_IN_THE_TAB
+} from './agyCopyOnAMachine'
 import { AGY_VERSION_FILE } from './agyMinimum'
+import type { OwnCopyWanted } from '../../../main/remote/ownCopy'
 import { VERSION_AT_LEAST_AWK } from '../../../main/cliMinimums'
 import { remoteAnswerCommand, remoteShCommand } from '../../../main/remote/install'
 import type { TabProgram } from '../../../main/host/machine'
@@ -137,6 +144,8 @@ export interface AgyTabSpec {
   start?: string
   koloftSkill: boolean
   docsSkill: boolean
+  ownCopy?: OwnCopyWanted
+  tellThatTheirsIsNewer?: boolean
 }
 
 const START_OF_THIS_RUN = '"$T.start.$$.json"'
@@ -185,9 +194,10 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     ...(s.start ? [`${AGY_START_ENV}=${START_OF_THIS_RUN}`] : []),
     `export ${exported.join(' ')}`,
     // AGY§16
-    `c=${shq(`${CSRF_FLAG}=${s.apiToken}`)}; awk -v a="$(cat "$M/${AGY_VERSION_FILE}" 2>/dev/null)" -v b=${CSRF_ENV_TAKEN_SINCE} ${shq(VERSION_AT_LEAST_AWK)} && { ${CSRF_ENV}=${shq(s.apiToken)}; export ${CSRF_ENV}; c=; }`,
+    ...takeTheChoiceHandedOver(`$(cat "$M/${AGY_VERSION_FILE}" 2>/dev/null)`),
+    `c=${shq(`${CSRF_FLAG}=${s.apiToken}`)}; awk -v a=${VERSION_CHOSEN_IN_THE_TAB} -v b=${CSRF_ENV_TAKEN_SINCE} ${shq(VERSION_AT_LEAST_AWK)} && { ${CSRF_ENV}=${shq(s.apiToken)}; export ${CSRF_ENV}; c=; }`,
     [
-      'set -- agy',
+      `set -- ${AGY_CHOSEN_IN_THE_TAB}`,
       `--gemini_dir=${remoteAgyHome(s.account)}`,
       '${c:+"$c"}',
       ...s.args.map(shq)
@@ -199,7 +209,15 @@ export function agyTab(s: AgyTabSpec): TabProgram {
   return {
     run: run.map((line) => `  ${line}\n`).join(''),
     ensureTool: agent.command,
-    beforeTmux: '',
+    ownCopy: s.ownCopy,
+    beforeTmux: s.ownCopy
+      ? takeTheChosenAgy({
+          tabId: s.tabId,
+          themesIn: [`"${REMOTE_GEMINI}"`, remoteAgyHome(s.account)],
+          log: `${REMOTE_HOOK_DIR}/${agyLogName(s.tabId)}`,
+          tellThatTheirsIsNewer: !!s.tellThatTheirsIsNewer
+        })
+      : '',
     whenItEnds: s.start ? `rm -f ${START_OF_THIS_RUN}` : '',
     envThatWouldSignItInAsAnotherAccount: AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
     files: {

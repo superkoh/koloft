@@ -39,12 +39,12 @@ import { claudeArgv } from './claudeArgs'
 import { isAJobThatMayEditFiles } from './jobMoves'
 import { modelToResumeOn, type ModelToResumeOn } from './resumeModel'
 import type { OwnCopyWanted } from '../../../main/remote/ownCopy'
+import { alsoTell } from '@agents/kit/main/ownCopyOnAMachine'
 import {
-  alsoTell,
   CLAUDE_CHOSEN_IN_THE_TAB,
   HAND_THE_CHOICE_TO_THE_TAB,
   NO_COPY_CHOSEN,
-  takeTheChosenCopy
+  takeTheChosenClaude
 } from './claudeCopyOnAMachine'
 import { KOLOFTS_CLAUDE_ENV } from './advisorOnFable'
 import type { ClaudeForATab } from './claudeProgram'
@@ -402,7 +402,7 @@ const OWNER_TEXT_VAR = 'koloft_owner_text'
 export const claudeTabProgram = (tab: ClaudeTabPlace, c: ClaudeTab): TabProgram => ({
   run: claudeRun(tab.tabId, c),
   ownCopy: c.ownCopy,
-  beforeTmux: `${takeTheChosenCopy(tab.tabId, c.ownCopy, !!c.tellThatTheirsIsNewer, tab.loginPath)}${c.trustFolder ? trustOnTheMachine(tab.cwd) : ''}${c.pictureFolder ? trustOnTheMachine(c.pictureFolder) : ''}${c.onAGateway ? KEEP_A_SAVED_KEY_FROM_THE_GATEWAY : ''}${claudeFirstRun(tab)}${c.ownCopy || c.onAGateway ? HAND_THE_CHOICE_TO_THE_TAB : ''}`,
+  beforeTmux: `${takeTheChosenClaude(tab.tabId, c.ownCopy, !!c.tellThatTheirsIsNewer, tab.loginPath)}${c.trustFolder ? trustOnTheMachine(tab.cwd) : ''}${c.pictureFolder ? trustOnTheMachine(c.pictureFolder) : ''}${c.onAGateway ? KEEP_A_SAVED_KEY_FROM_THE_GATEWAY : ''}${claudeFirstRun(tab)}${c.ownCopy || c.onAGateway ? HAND_THE_CHOICE_TO_THE_TAB : ''}`,
   whenItEnds: '',
   envThatWouldSignItInAsAnotherAccount: CLAUDE_AUTH_ENV_VARS,
   files: {

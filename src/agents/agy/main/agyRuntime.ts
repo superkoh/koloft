@@ -31,8 +31,9 @@ const AGY: Omit<CliSpec, 'testedLine'> = {
 }
 
 // AGY§43
-const GOOGLE_SIGNS_AS_TEAM = 'EQHXZ8M8AV'
-const RELEASES = 'https://github.com/google-antigravity/antigravity-cli/releases/download'
+export const GOOGLE_SIGNS_AS_TEAM = 'EQHXZ8M8AV'
+export const AGY_RELEASES =
+  'https://github.com/google-antigravity/antigravity-cli/releases/download'
 
 // AGY§3 AGY§43
 export const NEVER_UPDATES_ITSELF = { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }
@@ -42,7 +43,7 @@ const downloadCommand = (version: string): string => `set -e
 unpacking="$KOLOFT_COPY_FOLDER/unpacking"
 rm -rf "$unpacking"
 mkdir "$unpacking"
-curl -fsSL -o "$unpacking/agy.tar.gz" ${shq(`${RELEASES}/${version}/agy_cli_mac_${process.arch}.tar.gz`)}
+curl -fsSL -o "$unpacking/agy.tar.gz" ${shq(`${AGY_RELEASES}/${version}/agy_cli_mac_${process.arch}.tar.gz`)}
 /usr/bin/tar -xzf "$unpacking/agy.tar.gz" -C "$unpacking"
 mv -f "$unpacking/antigravity" "$KOLOFT_COPY_FOLDER/agy"
 rm -rf "$unpacking"`

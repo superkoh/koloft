@@ -504,6 +504,7 @@ export function useAgySessions(): void {
       remote: {
         machine: () =>
           ({
+            name: 'devbox',
             packageName: () => 'm-test',
             tabFiles: (tabId: string) => ({
               dir: path.join(home, 'remote', 'tabs', tabId),
