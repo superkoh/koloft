@@ -2859,6 +2859,42 @@ day after its last use; `tabFilesItsLaterProcessesRead` in
   plain truthiness test (`if(!a.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS&&!t())return!1`, read
   with `strings`; the same test in 2.1.309, minified names aside, 2026-10-23), so `"0"`
   would leave teams on; only `""` was run.
+- **A company's managed settings turn agent teams back on over that empty string, and a
+  teammate in a pane of its own then runs the tab's hooks under its own session id.**
+  2026-12-29, CC 2.1.358 and 2.1.293, linux-arm64 in Docker with no network, a throwaway
+  `HOME`, a stand-in Messages API whose model called the Agent tool with a `name`, the
+  settings and hook script Koloft writes for a tab, logging hooks beside them, one run per
+  case and version unless it says more. Managed settings were
+  `/etc/claude-code/managed-settings.json` with
+  `"env": {"CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"}`.
+  - The same `env` in the user's own settings: `async_launched`, an ordinary subagent
+    (2.1.358 only). In managed settings: `teammate_spawned`. `claude --agent-teams` is
+    refused ("unknown option", 2.1.358).
+  - With no `teammateMode` set (2.1.358) the teammate runs inside the same `claude`. Its
+    `PermissionRequest` has the session's own `session_id`, an `agent_id`
+    (`amate1-<16 hex>`) and the teammate's name as `agent_type`; one `permission_prompt`
+    Notification follows about 6 s later, also with the session's id and with no `agent_id`.
+  - With `teammateMode` `tmux`, inside tmux or not, or `auto` inside tmux, the teammate is a
+    second `claude` started with `--agent-id`, `--parent-session-id` and the same
+    `--settings` file (`auto` and outside tmux: 2.1.358 only). It fires `SessionStart`
+    `source=startup` with a new `session_id`, `PreToolUse`, `PostToolUse`, `Stop` and
+    `TeammateIdle`, but no `PermissionRequest` in either `claude`. The box is drawn in the
+    first one ("from the mate1 agent"), which fires two Notifications with its own id:
+    `{"message":"mate1 needs permission for Bash","notification_type":
+    "worker_permission_prompt"}` about 1 s after the call and `permission_prompt` 6 s later
+    (2.1.358). On 2.1.293 the pane's `claude` ran in auto mode and asked nothing.
+  - So that `startup` moved the Koloft tab to the teammate's conversation, and both
+    Notifications were then dropped as another session's.
+  - `"teammateMode": "in-process"` in the `--settings` file beats `tmux` in the user's
+    `settings.json` and in `~/.claude.json`, on both versions, and every hook then has the
+    session's own id. `hookSettings` writes it. The 2.1.358 binary says the key is ignored
+    in managed settings (read, not run).
+  - A teammate that asks while the session's own turn goes on (2.1.358 and 2.1.293, inside the
+    same `claude`): `PermissionRequest`, the Notification 6 s later, then the session's
+    `Stop` with the box still open, listing the teammate as `t…:teammate`, an id that is not
+    its `agent_id`. No other Notification came in the 9 s watched. Where no box is reported on
+    7501, `heard` in `claudeAsks.ts` ends the ask at that `Stop`, as no listed id is its own.
+  - Not run: macOS, a `claude` in iTerm2 panes, and a Koloft tab in the real app.
 - **The status JSON carries `effort: { level }`** (the session's thinking effort:
   low / medium / high / xhigh / max; Ultracode reports as xhigh). Read from the
   status-object builder in the installed 2.1.263 binary via `strings`, 2026-09-06.
