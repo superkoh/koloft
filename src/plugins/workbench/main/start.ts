@@ -13,6 +13,7 @@ import { compositionDone, userIsComposing } from './userComposition'
 import { PageDialogs } from './pageDialogs'
 import { PageDownloads } from './pageDownloads'
 import { PageRouting, type PageRoutingDeps } from './pageRouting'
+import { EditedPages } from './editedPages'
 import { pagePushes, registerPageChannels } from './pageChannels'
 import { pagesInUse, type PagesInUseDeps } from './pagesInUse'
 import { PageTools, type PageToolsDeps } from './pageTools'
@@ -34,6 +35,7 @@ type BuiltHere =
   | 'modalPages'
   | 'signInWindowOpeners'
   | 'soundedLately'
+  | 'holdsAnEdit'
 
 export type WorkbenchPagesDeps = Omit<
   WebPagesDeps & SitePermissionsDeps & PageRoutingDeps & PageToolsDeps & PagesInUseDeps,
@@ -73,6 +75,7 @@ function buildPages(ipc: MainIpc, d: WorkbenchPagesDeps) {
     openFile: pushOpenRequest
   })
   const pageTools = new PageTools({ ...d, push, pages: webPages })
+  const editedPages = new EditedPages(webPages)
   const pageDownloads = new PageDownloads({
     push,
     startedFrom: (page) => pageRouting.downloadStartedFrom(page)
@@ -83,7 +86,8 @@ function buildPages(ipc: MainIpc, d: WorkbenchPagesDeps) {
     held: () => [...pageDownloads.pagesDownloading(), ...sitePermissions.pagesHeld()],
     modalPages: () => pageDialogs.modalPages(),
     signInWindowOpeners: () => pageRouting.signInWindowOpeners(),
-    soundedLately: (page) => pageTools.soundedLately(page)
+    soundedLately: (page) => pageTools.soundedLately(page),
+    holdsAnEdit: (page) => editedPages.holdsAnEdit(page)
   }
   return {
     webPages,
@@ -93,6 +97,7 @@ function buildPages(ipc: MainIpc, d: WorkbenchPagesDeps) {
     pageRouting,
     pageTools,
     popupTabs,
+    editedPages,
     pagesInUse: () => pagesInUse(inUse),
     pushOpenRequest,
     pushToPages: pagePushes(ipc)
