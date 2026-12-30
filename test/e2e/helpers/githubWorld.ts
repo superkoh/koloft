@@ -257,6 +257,10 @@ export class GithubServer {
     for (const thing of this.things) if (sameName(thing.repo, repo)) thing.repo = to
   }
 
+  someoneTakesTheOldName(repo: string): void {
+    this.oldNames.delete(repo.toLowerCase())
+  }
+
   private usual(what: string, number: number, { createdAt = Date.now() }: Partial<OnGithub>) {
     return {
       title: `${what} ${number}`,

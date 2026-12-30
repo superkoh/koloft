@@ -85,6 +85,8 @@ import { answerAsItsScreenSays } from './helpers/answerByCode'
 import { aYesForAnAskTheOwnerAnsweredRunsNothingOfTheNext } from './helpers/codexAsks'
 import { koloftInSession } from './helpers/remoteTab'
 import {
+  aHelperBroughtBackKeepsItAwakeUntilClosed,
+  aHelperFinishes,
   anOldSessionAsksAgainUntilThePersonPicksTheModel,
   ASKS_TO_RUN_AN_MCP_TOOL,
   eachAnswerReachesTheAskTheRowNames,
@@ -1974,46 +1976,58 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       .toContain('Codex fixture answered: /busy')
   })
 
-  test('E-RC-06: an idle remote Codex session goes to sleep — its app-server on the machine ends while its row, the hollow ring of its unseen turn and its tab stay — and clicking it wakes the same thread on a new server there', async ({
-    env
-  }) => {
-    test.setTimeout(240_000)
-    installCodexOnFakeRemote(env)
-    env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
-    env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
-    const { app, page } = await launchWithRemote(env)
-    try {
-      await addRemoteWorkspace(page, env)
-      const first = await startRemoteCodex(page, env)
-      const threadId = tuiCalls(env)[0].sessionId
-      const remoteRow = wsRows(page, REMOTE_WS_NAME).first()
-      await startSessionIn(page, 'ws-a', { method: 'Claude' })
-      const localRow = wsRows(page, 'ws-a').first()
-      await expect(localRow).toHaveClass(/st-waiting|st-idle/, { timeout: 30_000 })
-      await localRow.click()
-      const asleepTab = await remoteRow.getAttribute('data-tab-id')
-      expect(asleepTab).toBe(first.tabId)
+  // CODEX§4
+  for (const withAHelper of [false, true])
+    test(`E-RC-06: an idle remote Codex session${withAHelper ? ' whose helper finished and was never closed' : ''} goes to sleep — its app-server on the machine ends while its row, the hollow ring of its unseen turn and its tab stay — and clicking it wakes the same thread on a new server there${withAHelper ? ', where that helper, brought back with new work, keeps it awake until it is closed' : ''}`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      installCodexOnFakeRemote(env)
+      env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+      env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
+      const { app, page } = await launchWithRemote(env)
+      try {
+        await addRemoteWorkspace(page, env)
+        const first = await startRemoteCodex(page, env)
+        const threadId = tuiCalls(env)[0].sessionId
+        const remoteRow = wsRows(page, REMOTE_WS_NAME).first()
+        if (withAHelper) await aHelperFinishes(page, remoteRow, machineHome(env))
+        await startSessionIn(page, 'ws-a', { method: 'Claude' })
+        const localRow = wsRows(page, 'ws-a').first()
+        await expect(localRow).toHaveClass(/st-waiting|st-idle/, { timeout: 30_000 })
+        await localRow.click()
+        const asleepTab = await remoteRow.getAttribute('data-tab-id')
+        expect(asleepTab).toBe(first.tabId)
 
-      await expect(remoteRow.locator('.ws-tab-unread.just-done')).toHaveCount(1)
-      await expect.poll(() => serverAlive(env, first.tabId!), { timeout: 60_000 }).toBe(false)
-      await expect(remoteRow).toHaveClass(/\bst-idle\b/)
-      await expect(remoteRow.locator('.ws-tab-unread.just-done')).toHaveCount(1)
-      expect(await termIds(page)).toContain(asleepTab)
-      expect(tuiCalls(env)).toHaveLength(1)
+        await expect(remoteRow.locator('.ws-tab-unread.just-done')).toHaveCount(1)
+        await expect.poll(() => serverAlive(env, first.tabId!), { timeout: 60_000 }).toBe(false)
+        await expect(remoteRow).toHaveClass(/\bst-idle\b/)
+        await expect(remoteRow.locator('.ws-tab-unread.just-done')).toHaveCount(1)
+        expect(await termIds(page)).toContain(asleepTab)
+        expect(tuiCalls(env)).toHaveLength(1)
 
-      await remoteRow.click()
-      await expect.poll(() => machineServers(env).length, { timeout: 60_000 }).toBe(2)
-      await expect.poll(() => tuiCalls(env).length, { timeout: 60_000 }).toBe(2)
-      expect(tuiCalls(env)[1]).toMatchObject({ method: 'thread/resume', sessionId: threadId })
-      await expect(remoteRow).not.toHaveAttribute('data-tab-id', asleepTab ?? '', {
-        timeout: 30_000
-      })
-      await expect(remoteRow).toHaveClass(/st-waiting|st-idle/, { timeout: 30_000 })
-      await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(asleepTab)
-    } finally {
-      await quitAndClose(app)
-    }
-  })
+        await remoteRow.click()
+        await expect.poll(() => machineServers(env).length, { timeout: 60_000 }).toBe(2)
+        await expect.poll(() => tuiCalls(env).length, { timeout: 60_000 }).toBe(2)
+        expect(tuiCalls(env)[1]).toMatchObject({ method: 'thread/resume', sessionId: threadId })
+        await expect(remoteRow).not.toHaveAttribute('data-tab-id', asleepTab ?? '', {
+          timeout: 30_000
+        })
+        await expect(remoteRow).toHaveClass(/st-waiting|st-idle/, { timeout: 30_000 })
+        await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(asleepTab)
+        if (withAHelper)
+          await aHelperBroughtBackKeepsItAwakeUntilClosed({
+            page,
+            row: remoteRow,
+            home: machineHome(env),
+            otherRow: localRow,
+            pastItsSleepTimeMs: 2 * (WAITING_TO_IDLE_MS + IDLE_TO_SLEEP_MS),
+            alive: () => serverAlive(env, machineServers(env)[1].tabId!)
+          })
+      } finally {
+        await quitAndClose(app)
+      }
+    })
 
   // CODEX§3 CODEX§25
   test('E-RC-20: Esc on an approval the app-server on the machine asks for takes the remote Codex row off waiting for approval at once, and Esc in the middle of a turn there takes it off working at once', async ({

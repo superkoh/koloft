@@ -28,6 +28,7 @@ export const PARTS_THE_TEST_DOES_NOT_USE = {
   search: NO_SEARCH,
   machinePackage: NOTHING_FOR_THE_MACHINE,
   heartbeat: null,
+  tabFilesItsStoppedJobsStartFrom: () => [],
   terminalSaid: () => {},
   terminalEnded: () => {},
   machineChanged: () => {},

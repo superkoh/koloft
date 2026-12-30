@@ -3,7 +3,7 @@ import { writeClaudeHookScript } from '../../../src/agents/claude/main/claudeHoo
 import { writeCodexReplyLanguageScript } from '../../../src/agents/codex/main/codexHooks'
 
 export function setupHookScripts(peerOwnsTab: (tabId: string) => boolean = () => false) {
-  const dirs = setupHooks(peerOwnsTab)
+  const dirs = setupHooks(peerOwnsTab, [])
   return {
     ...dirs,
     hookScript: writeClaudeHookScript(dirs.hookDir),
