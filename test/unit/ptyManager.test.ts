@@ -860,14 +860,28 @@ describe('PtyManager.screenSinceItsLaunch: what a tab said since Koloft typed th
     expect(await tab.since()).toEqual(['Error: no such file', 'Bye'])
   })
 
-  it('gives the first output of a tab that ended before the window drew it, without the colours, and nothing for one still open that the window cannot read', async () => {
-    const tab = launchedTab()
-    tab.terminal.said(`\x1b[?2004hme@mac ~ % ${LAUNCH}\x1b[?2004l\r\r\n`)
-    tab.terminal.said('\x1b[31mError: \x1b[1mno such file\x1b[0m\r\n')
-    expect(await tab.since()).toBeUndefined()
-    tab.terminal.ended({ exitCode: 1 })
-    expect((await tab.since())?.filter(Boolean)).toEqual(['Error: no such file'])
-  })
+  it.each([
+    { drew: 'nothing', drawn: undefined },
+    { drew: 'only the typed line', drawn: [...wrapped(`me@mac ~ % ${LAUNCH}`), ''] }
+  ])(
+    'gives the first output, without the colours, of a tab that ended when the window had drawn $drew, and none of it while the tab is open or when the typed line cannot be told from it',
+    async ({ drawn }) => {
+      const said = async (tab: ReturnType<typeof launchedTab>): Promise<string[] | undefined> =>
+        (await tab.since())?.filter(Boolean)
+      const none = drawn && []
+      const tab = launchedTab(drawn)
+      tab.terminal.said(`\x1b[?2004hme@mac ~ % ${LAUNCH}\x1b[?2004l\r\r\n`)
+      tab.terminal.said('\x1b[31mError: \x1b[1mno such file\x1b[0m\r\n')
+      expect(await said(tab)).toEqual(none)
+      tab.terminal.ended({ exitCode: 1 })
+      expect(await said(tab)).toEqual(['Error: no such file'])
+
+      const repainted = launchedTab(drawn)
+      repainted.terminal.said(`me@mac ~ % ${LAUNCH.slice(0, 70)}\x1b[K${LAUNCH.slice(60)}\r\n`)
+      repainted.terminal.ended({ exitCode: 1 })
+      expect(await said(repainted)).toEqual(none)
+    }
+  )
 })
 
 describe('PtyManager opens a session tab at the size the session screen was last fitted to', () => {

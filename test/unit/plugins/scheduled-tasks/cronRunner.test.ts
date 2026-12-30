@@ -2104,6 +2104,36 @@ describe('CronRunner — a live run growing up', () => {
       note: 'Claude exited (code 78) before it started: koloft: picking an account took too long. Try again.'
     },
     {
+      how: 'died under a warning and above the goodbyes of tmux and ssh',
+      backend: 'claude',
+      exit: { exitCode: 137, unexpected: true },
+      screen: [
+        'bash: warning: setlocale: LC_ALL: cannot change locale (C.UTF-8)',
+        'zsh: killed     claude',
+        '[exited]',
+        'Shared connection to devbox closed.'
+      ],
+      note: 'Claude exited (code 137) before it started: zsh: killed claude'
+    },
+    {
+      how: 'was cut off by its machine',
+      backend: 'agy',
+      exit: { exitCode: 255, unexpected: true },
+      screen: ['Connection to devbox closed by remote host.', 'Connection to devbox closed.'],
+      note: 'Antigravity exited (code 255) before it started: Connection to devbox closed by remote host.'
+    },
+    {
+      how: 'exited on an error whose first line is only a heading',
+      backend: 'codex',
+      exit: { exitCode: 101, unexpected: true },
+      screen: [
+        "thread 'main' panicked at src/main.rs:5:",
+        'called `Option::unwrap()` on a `None` value',
+        'note: run with `RUST_BACKTRACE=1` to display a backtrace'
+      ],
+      note: "Codex exited (code 101) before it started: thread 'main' panicked at src/main.rs:5: called `Option::unwrap()` on a `None` value"
+    },
+    {
       how: 'was killed with no screen to read',
       backend: 'agy',
       exit: { exitCode: 0, signal: 9, unexpected: true },
@@ -2135,7 +2165,11 @@ describe('CronRunner — a live run growing up', () => {
     { secret: 'an address with a login', is: 'https://me:hunter@example.com/x', leaks: 'hunter' },
     { secret: 'a login header', is: 'Authorization: Basic bWU6aHVudGVy', leaks: 'bWU6aHVudGVy' },
     { secret: 'a key given as an option', is: '--api-key hunter', leaks: 'hunter' },
-    { secret: 'a quoted value', is: 'token: "correct horse battery"', leaks: 'horse' }
+    { secret: 'a quoted value', is: 'token: "correct horse battery"', leaks: 'horse' },
+    { secret: 'a value with & in it', is: 'PASS=correct&horse', leaks: 'horse' },
+    { secret: 'any cookie of a header', is: 'Cookie: theme=dark; sid=hunter', leaks: 'hunter' },
+    { secret: 'the answer to a question', is: 'password for me: hunter', leaks: 'hunter' },
+    { secret: 'a value in escaped JSON', is: String.raw`{\"token\":\"hunter\"}`, leaks: 'hunter' }
   ])(
     'the error of a run that could not start never carries $secret into the saved file, a toast or a card',
     async ({ is, leaks }) => {
@@ -3095,9 +3129,25 @@ describe('CronRunner — BB-N02: the runner never writes into a session', () => 
         'koloft: → work · 5h 20%',
         '│ Select login method:                   │',
         '│ ❯ 1. Claude account with subscription  │',
-        '│   2. Anthropic Console account         │'
+        '│   2. Anthropic Console account         │',
+        '│   3. I cannot sign in                  │'
       ],
       what: 'Claude did not start within 5 seconds; its screen said “Select login method:”'
+    },
+    {
+      shows: 'a prompt that opens like a key hint',
+      screen: ["Enter passphrase for key '/home/me/.ssh/id_ed25519':"],
+      what: "Claude did not start within 5 seconds; its screen said “Enter passphrase for key '/home/me/.ssh/id_ed25519':”"
+    },
+    {
+      shows: 'an error below an older heading',
+      screen: [
+        'Accessing workspace:',
+        ' /ws/a',
+        'API Error: Connection refused',
+        'Retrying in 5 s'
+      ],
+      what: 'Claude did not start within 5 seconds; its screen said “API Error: Connection refused”'
     },
     {
       shows: 'something that is no question',

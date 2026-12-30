@@ -13,7 +13,7 @@ const FRAME_AROUND_A_LINE = /^[\s\p{So}|❯›>•]+|[\s\p{So}|]+$/gu
 const HAS_A_WORD = /\p{L}{2}/u
 
 const LOGIN_IN_AN_ADDRESS = /(?<=:\/\/)\S+(?=@)/g
-const AUTHORIZATION = /(?<=\b(?:authorization|cookie)\\*["']?\s*[=:]\s*)[^\s,;][^,;]*/gi
+const AUTHORIZATION = /(?<=\b(?:authorization|cookie)\\*["']?\s*[=:]\s*)\S.*/gi
 const VALUE_OF_A_SECRET =
   /(?<=(?:key|token|secret|pass(?:w(?:or)?d)?|pwd|credentials?)(?: for [^:=]*)?\\*["']?\s*[=:]\s*\\*|--[\w-]*(?:key|token|secret|password)\s+|\bcode=|\bbearer\s+)(?:"[^"]*"|'[^']*'|\S+)/gi
 const KEY_OF_A_KNOWN_KIND = /\b(?:sk-|gh[a-z]_|github_pat_|glpat-|xox[a-z]-|AKIA|AIza)[\w-]+/g
@@ -72,9 +72,12 @@ export function errorOn(screen: string[]): string | undefined {
 }
 
 export function lastWordsOn(screen: string[]): string | undefined {
-  const words = wordsOn(screen).filter((line) => !AN_OPTION_OR_A_KEY_HINT.test(line))
+  const all = wordsOn(screen)
+  const words = all.filter(
+    (line) => ASKS_SOMETHING.test(line) || !AN_OPTION_OR_A_KEY_HINT.test(line)
+  )
   const asked = words.findLastIndex((line) => ASKS_SOMETHING.test(line))
   const errorSince = words.slice(asked + 1).findLast(tellsOfAnError)
-  const said = errorSince ?? words.at(asked)
+  const said = errorSince ?? words.at(asked) ?? all.at(-1)
   return said && shortAndWithNoSecret(said)
 }
