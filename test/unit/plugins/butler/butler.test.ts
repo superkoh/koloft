@@ -20,7 +20,7 @@ import {
   linesCameNews,
   linesGoneNews
 } from '../../../../src/plugins/butler/prompts/role'
-import type { BackendId, ButlerSession } from '@shared/types'
+import type { BackendId, ButlerSession, ModelOnAccounts } from '@shared/types'
 import type { InstructionsVersion } from '../../../../src/core/ownerInstructions'
 import { DISCORD_BOUND } from '../../../../src/plugins/discord/api'
 import { connectedFact } from '../../../../src/core/connector'
@@ -57,6 +57,8 @@ let started: {
   title: string
   backend: BackendId
   firstPrompt?: string
+  model?: string
+  modelOnAccounts?: ModelOnAccounts
 }[]
 let resumed: string[]
 let killed: string[]
@@ -116,7 +118,9 @@ function make(): Butler {
         ownerText: l.ownerText,
         title: l.title,
         backend: l.backend,
-        firstPrompt: l.firstPrompt
+        firstPrompt: l.firstPrompt,
+        model: l.model,
+        modelOnAccounts: l.modelOnAccounts
       })
       await new Promise<void>((r) => (release = r))
       return `tab-${started.length}`
@@ -1111,6 +1115,19 @@ describe('the butler', () => {
       'Alfred goes back to Claude’s own model or thinking, so it starts a new conversation.'
     ])
     expect(session.carried).toEqual({ model: 'opus' })
+  })
+
+  it('a new conversation starts with the accounts its model was already found on, so the model is not looked up a second time; with no model set, it is given no accounts, not an empty list that would read as no account having it', async () => {
+    const modelOnAccounts = { work: 'gpt-6.1-sol', home: 'gpt-6.3-sol' }
+    choice = { backend: 'codex', model: 'gpt-6.3-sol', modelOnAccounts }
+    const c = make()
+    c.onPtyExit(await opened(c))
+    expect(started[0]).toMatchObject({ model: 'gpt-6.3-sol', modelOnAccounts })
+
+    choice = { backend: 'codex', modelOnAccounts: {} }
+    await opened(c)
+    expect(started[1].model).toBeUndefined()
+    expect(started[1].modelOnAccounts).toBeUndefined()
   })
 
   // CODEX§11

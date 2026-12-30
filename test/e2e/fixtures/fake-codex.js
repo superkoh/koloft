@@ -404,13 +404,14 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
   }
   const threadsWorkingHere = new Set()
   const backgroundTerminals = new Map()
+  const helperThreads = new Map()
   const serve = (write, { initializedByEachConnection = false } = {}) => {
     let initialized = initializedByEachConnection
     let active
     let activeTurn
     let pendingApproval
     const spawnedChildren = new Map()
-    const helperThreads = new Map()
+    const spawnedTasks = new Map()
     const loadedHere = new Set()
     const live = new Map()
     const lettingGo = new Map()
@@ -585,6 +586,105 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           (held * n) / 4
         )
       setTimeout(() => complete(thread, turn), held)
+    }
+    // CODEX§4
+    const loadHelper = (thread, childId, agentPath = null) => {
+      const helper = {
+        ...newThread(thread.cwd),
+        id: childId,
+        parentThreadId: thread.id,
+        source: {
+          subAgent: {
+            thread_spawn: {
+              parent_thread_id: thread.id,
+              depth: 1,
+              agent_path: agentPath,
+              agent_nickname: 'Pauli',
+              agent_role: null
+            }
+          }
+        }
+      }
+      let turn
+      const is = (value) => {
+        helper.status = value
+        event('thread/status/changed', { threadId: childId, status: value })
+      }
+      helperThreads.set(childId, helper)
+      loadedHere.add(childId)
+      is({ type: 'idle' })
+      return {
+        turnId: () => turn.id,
+        starts: () => {
+          turn = { id: crypto.randomUUID(), status: 'inProgress', items: [], error: null }
+          is({ type: 'active', activeFlags: [] })
+          event('turn/started', { threadId: childId, turn })
+        },
+        ends: (status = 'completed') => {
+          is({ type: 'idle' })
+          event('turn/completed', { threadId: childId, turn: { ...turn, status } })
+        }
+      }
+    }
+    const spawnTask = (thread, turn, taskName) => {
+      const childId = crypto.randomUUID()
+      const agentPath = `/root/${taskName}`
+      const tells = (method, kind, inTurn = turn, id = `${kind}-${inTurn.id}`) =>
+        event(method, {
+          threadId: thread.id,
+          turnId: inTurn.id,
+          item: {
+            type: 'subAgentActivity',
+            id,
+            kind,
+            agentThreadId: childId,
+            agentPath
+          }
+        })
+      tells('item/started', 'started')
+      tells('item/completed', 'started')
+      const helper = loadHelper(thread, childId, agentPath)
+      helper.starts()
+      const task = {
+        childId,
+        turnId: helper.turnId(),
+        starts: helper.starts,
+        isSpokenToIn: (laterTurn) => {
+          tells('item/started', 'interacted', laterTurn)
+          tells('item/completed', 'interacted', laterTurn)
+        },
+        isInterrupted: () => {
+          tells('item/started', 'interrupted')
+          tells('item/completed', 'interrupted')
+          helper.ends('interrupted')
+        },
+        ends: () => {
+          const id = `subagent-completed-${helper.turnId()}`
+          tells('item/started', 'completed', turn, id)
+          helper.ends()
+          tells('item/completed', 'completed', turn, id)
+        }
+      }
+      spawnedTasks.set(thread.id, task)
+      return task
+    }
+    const endsOnceItsTimeIsUp = (childId, ends) => {
+      const helper = helperThreads.get(childId)
+      const began = Date.now()
+      const looks = setInterval(() => {
+        const closed = helperThreads.get(childId) !== helper
+        const worksForMs = Number(read('fake-codex-child-ms', '4000') || Infinity)
+        if (!closed && Date.now() - began < worksForMs) return
+        clearInterval(looks)
+        if (!closed) ends()
+      }, 50)
+    }
+    // CODEX§4
+    const followUp = (thread, turn, task) => {
+      task.isSpokenToIn(turn)
+      task.starts()
+      setTimeout(() => complete(thread, turn), 120)
+      endsOnceItsTimeIsUp(task.childId, task.ends)
     }
     // CODEX§4 CODEX§49
     const helpersAsks = new Map()
@@ -779,40 +879,19 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       }
       const helperLeftRunning = /^\/helper-bg (.+)$/s.exec(text)
       if (helperLeftRunning) {
-        const childId = crypto.randomUUID()
-        const childTurn = { id: crypto.randomUUID(), status: 'inProgress', items: [] }
-        const activity = (kind) => ({
-          threadId: thread.id,
-          turnId: turn.id,
-          item: {
-            type: 'subAgentActivity',
-            id: `helper-${kind}-${turn.id}`,
-            kind,
-            agentThreadId: childId,
-            agentPath: '/root/dev_server'
-          }
-        })
-        const childStatus = (value) => {
-          helper.status = value
-          event('thread/status/changed', { threadId: childId, status: value })
-        }
-        const helper = { ...newThread(thread.cwd), id: childId, parentThreadId: thread.id }
-        helperThreads.set(childId, helper)
-        loadedHere.add(childId)
-        event('item/started', activity('started'))
-        event('item/completed', activity('started'))
-        childStatus({ type: 'active', activeFlags: [] })
-        event('turn/started', { threadId: childId, turn: childTurn })
+        const helper = spawnTask(thread, turn, 'dev_server')
         complete(thread, turn)
-        leaveRunning(childId, childTurn.id, helperLeftRunning[1].trim())
+        leaveRunning(helper.childId, helper.turnId, helperLeftRunning[1].trim())
+        setTimeout(helper.ends, 120)
+        return
+      }
+      const interruptedHelperLeftRunning = /^\/interrupted-helper-bg (.+)$/s.exec(text)
+      if (interruptedHelperLeftRunning) {
+        const helper = spawnTask(thread, turn, 'dev_server')
+        leaveRunning(helper.childId, helper.turnId, interruptedHelperLeftRunning[1].trim())
         setTimeout(() => {
-          event('item/started', activity('completed'))
-          childStatus({ type: 'idle' })
-          event('turn/completed', {
-            threadId: childId,
-            turn: { ...childTurn, status: 'completed' }
-          })
-          event('item/completed', activity('completed'))
+          helper.isInterrupted()
+          complete(thread, turn)
         }, 120)
         return
       }
@@ -965,17 +1044,13 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
             agentsStates: { [childId]: { status: 'pendingInit' } }
           }
         })
+        const helper = loadHelper(thread, childId)
+        helper.starts()
         setTimeout(() => complete(thread, turn), 120)
-        setTimeout(
-          () => event('thread/status/changed', { threadId: childId, status: { type: 'idle' } }),
-          Number(read('fake-codex-child-ms', '4000'))
-        )
+        endsOnceItsTimeIsUp(childId, helper.ends)
       } else if (text === 'bring child back' && helperSpawnedIn(thread.id)) {
         // CODEX§4
         const childId = helperSpawnedIn(thread.id)
-        const childTurn = { id: crypto.randomUUID(), status: 'inProgress', items: [], error: null }
-        const childIs = (type) =>
-          event('thread/status/changed', { threadId: childId, status: { type, activeFlags: [] } })
         const calls = (tool) =>
           event('item/completed', {
             threadId: thread.id,
@@ -991,26 +1066,17 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
             }
           })
         spawnedChildren.set(thread.id, childId)
-        childIs('idle')
+        const helper = loadHelper(thread, childId)
         calls('resumeAgent')
         calls('sendInput')
-        childIs('active')
-        event('turn/started', { threadId: childId, turn: childTurn })
+        helper.starts()
         setTimeout(() => complete(thread, turn), 120)
-        setTimeout(
-          () => {
-            if (spawnedChildren.get(thread.id) !== childId) return
-            childIs('idle')
-            event('turn/completed', {
-              threadId: childId,
-              turn: { ...childTurn, status: 'completed' }
-            })
-          },
-          Number(read('fake-codex-child-ms', '4000'))
-        )
+        endsOnceItsTimeIsUp(childId, helper.ends)
       } else if (text === 'close child' && spawnedChildren.has(thread.id)) {
         const childId = spawnedChildren.get(thread.id)
         // CODEX§4
+        helperThreads.delete(childId)
+        loadedHere.delete(childId)
         event('thread/status/changed', { threadId: childId, status: { type: 'notLoaded' } })
         event('item/completed', {
           threadId: thread.id,
@@ -1028,29 +1094,21 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         spawnedChildren.delete(thread.id)
         setTimeout(() => complete(thread, turn), 120)
       } else if (text.startsWith('spawn task ')) {
-        // CODEX§4
-        const childId = crypto.randomUUID()
-        const activity = (kind) => ({
-          threadId: thread.id,
-          turnId: turn.id,
-          item: {
-            type: 'subAgentActivity',
-            id: `${kind}-${turn.id}`,
-            kind,
-            agentThreadId: childId,
-            agentPath: `/root/${text.slice('spawn task '.length).trim()}`
-          }
-        })
-        event('item/started', activity('started'))
-        event('item/completed', activity('started'))
+        const helper = spawnTask(thread, turn, text.slice('spawn task '.length).trim())
         setTimeout(() => complete(thread, turn), 120)
-        setTimeout(
-          () => {
-            event('item/started', activity('completed'))
-            event('item/completed', activity('completed'))
-          },
-          Number(read('fake-codex-child-ms', '4000'))
-        )
+        endsOnceItsTimeIsUp(helper.childId, helper.ends)
+      } else if (text === 'message task' && spawnedTasks.has(thread.id)) {
+        // CODEX§4
+        spawnedTasks.get(thread.id).isSpokenToIn(turn)
+        setTimeout(() => complete(thread, turn), 120)
+      } else if (text === 'follow up task' && spawnedTasks.has(thread.id)) {
+        followUp(thread, turn, spawnedTasks.get(thread.id))
+      } else if (text.startsWith('spawn and follow up task ')) {
+        const task = spawnTask(thread, turn, text.slice('spawn and follow up task '.length).trim())
+        setTimeout(() => {
+          task.ends()
+          followUp(thread, turn, task)
+        }, 120)
       } else if (text === '/busy')
         setTimeout(() => complete(thread, turn), Number(read('fake-codex-busy-ms', '15000')))
       else if (text === '/stream-drops') dropStreamUntilTurnFails(thread, turn)
@@ -1058,7 +1116,27 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       else if (text.includes(SAID_BY_KOLOFT) || !/\bhold\b/.test(text))
         setTimeout(() => complete(thread, turn), 120)
     }
-    return (line) => {
+    // CODEX§4
+    const letGoLater = (threadId) => {
+      clearTimeout(lettingGo.get(threadId))
+      const letGo = () => {
+        const works =
+          threadsWorkingHere.has(threadId) || helperThreads.get(threadId)?.status.type === 'active'
+        if (works || !loadedHere.delete(threadId)) return
+        live.delete(threadId)
+        helperThreads.delete(threadId)
+        for (const [processId, { child, threadId: owner }] of backgroundTerminals)
+          if (owner === threadId) {
+            backgroundTerminals.delete(processId)
+            child.kill()
+          }
+        event('thread/status/changed', { threadId, status: { type: 'notLoaded' } })
+        event('thread/closed', { threadId })
+      }
+      const heldMs = Number(read('fake-codex-holds-a-left-thread-ms', '60000'))
+      lettingGo.set(threadId, setTimeout(letGo, heldMs).unref())
+    }
+    const receive = (line) => {
       let frame
       try {
         frame = JSON.parse(line)
@@ -1256,22 +1334,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       }
       if (method === 'thread/unsubscribe') {
         result(id, { status: 'unsubscribed' })
-        clearTimeout(lettingGo.get(p.threadId))
-        const letGo = () => {
-          if (threadsWorkingHere.has(p.threadId) || !loadedHere.delete(p.threadId)) return
-          live.delete(p.threadId)
-          helperThreads.delete(p.threadId)
-          // CODEX§4
-          for (const [processId, { child, threadId }] of backgroundTerminals)
-            if (threadId === p.threadId) {
-              backgroundTerminals.delete(processId)
-              child.kill()
-            }
-          event('thread/status/changed', { threadId: p.threadId, status: { type: 'notLoaded' } })
-          event('thread/closed', { threadId: p.threadId })
-        }
-        const heldMs = Number(read('fake-codex-holds-a-left-thread-ms', '60000'))
-        lettingGo.set(p.threadId, setTimeout(letGo, heldMs).unref())
+        letGoLater(p.threadId)
         return
       }
       // CODEX§17
@@ -1551,6 +1614,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       }
       if (id !== undefined) result(id, {})
     }
+    return { receive, letGoLater }
   }
   // CODEX§17
   const endInterruptingItsTurns = () => {
@@ -1570,6 +1634,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
     const askedBy = new Map()
     const turnOwners = new Map()
     const unanswered = new Map()
+    const heardFromItsStart = new WeakSet()
     let subscriptions = 0
     const idKey = (id) => JSON.stringify(id)
     const give = (connection, line) => {
@@ -1594,7 +1659,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       return latest
     }
     const EVERY_CONNECTION_HEARS = ['thread/started', 'thread/status/changed']
-    const receive = serve(
+    const { receive, letGoLater } = serve(
       (line, frame) => {
         if (frame.method === undefined) {
           const waiting = askedBy.get(idKey(frame.id))
@@ -1625,9 +1690,16 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         if (frame.method === 'turn/completed')
           for (const [key, request] of unanswered)
             if (request.frame.params?.threadId === threadId) unanswered.delete(key)
+        // CODEX§4
+        const loadedHelper = helperThreads.get(threadId)
+        if (loadedHelper && !heardFromItsStart.has(loadedHelper)) {
+          heardFromItsStart.add(loadedHelper)
+          for (const c of connections)
+            if (c.threads.has(loadedHelper.parentThreadId)) c.threads.set(threadId, ++subscriptions)
+        }
         const subscribers = [...connections].filter((c) => c.threads.has(threadId))
         const hearers =
-          EVERY_CONNECTION_HEARS.includes(frame.method) || !subscribers.length
+          EVERY_CONNECTION_HEARS.includes(frame.method) || (!subscribers.length && !loadedHelper)
             ? [...connections]
             : subscribers
         for (const c of hearers) if (c.initialized && !c.optOut.has(frame.method)) give(c, line)
@@ -1694,7 +1766,13 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       }
       connections.add(connection)
       ws.on('message', (data) => heard(connection, String(data)))
-      ws.on('close', () => connections.delete(connection))
+      ws.on('close', () => {
+        connections.delete(connection)
+        // CODEX§4
+        for (const threadId of connection.threads.keys())
+          if (helperThreads.has(threadId) && ![...connections].some((c) => c.threads.has(threadId)))
+            letGoLater(threadId)
+      })
     }
     if (overTcp) {
       const tokenHash = argValue('--ws-token-sha256')
@@ -1747,7 +1825,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       })
     }
   } else {
-    const receive = serve((line) => process.stdout.write(line + '\n'))
+    const { receive } = serve((line) => process.stdout.write(line + '\n'))
     readline.createInterface({ input: process.stdin }).on('line', receive)
     process.stdin.on('end', endInterruptingItsTurns)
     process.on('SIGTERM', endInterruptingItsTurns)

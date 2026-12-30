@@ -1,4 +1,5 @@
 // ADR-0058
+import type { SessionOnIt } from '@core/sessionsOnThings'
 import type {
   InboxAction,
   InboxCard,
@@ -54,7 +55,7 @@ export interface InboxCardView {
 
 export interface InboxSourceHandle {
   post(input: InboxCardInput, options?: PostOptions): PostResult
-  withdraw(key: string, reason?: string): boolean
+  withdraw(key: string, reason?: string, takenBy?: SessionOnIt): boolean
   remove(key: string): boolean
   list(filter?: { state?: InboxState }): InboxCardView[]
   openInTheWholeInbox(): number

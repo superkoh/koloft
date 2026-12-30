@@ -132,15 +132,19 @@ const answersGivenToAgyOnTheMachine = (env: E2EEnv): unknown[] =>
 const machineAgyApp = (env: E2EEnv): string =>
   path.join(machineHome(env), '.gemini', 'antigravity-cli')
 
-function agyConversationMadeInAPlainSshTerminal(env: E2EEnv, prompt: string): string {
+function machineUserSets(env: E2EEnv, more: object): void {
   const ownersSettings = path.join(machineAgyApp(env), 'settings.json')
   fs.writeFileSync(
     ownersSettings,
     JSON.stringify({
       ...(JSON.parse(fs.readFileSync(ownersSettings, 'utf8')) as object),
-      modelProvider: 'gemini'
+      ...more
     })
   )
+}
+
+function agyConversationMadeInAPlainSshTerminal(env: E2EEnv, prompt: string): string {
+  machineUserSets(env, { modelProvider: 'gemini' })
   const printed = execFileSync(
     process.execPath,
     [FAKE_AGY, '-p', prompt, '--output-format', 'json'],
@@ -1604,7 +1608,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
   })
 
   // AGY§8
-  test('an agy conversation started in a plain ssh terminal on the machine while Koloft is open turns Restore session on for the remote workspace with nothing else done, and deleting its .db there turns it off again', async ({
+  test('an agy conversation started in a plain ssh terminal on the machine while Koloft is open turns Restore session on for the remote workspace with nothing else done, agy’s own setting on the machine that hides what scripts started turns it off until it is on again, and deleting its .db there turns it off for good', async ({
     env
   }) => {
     setUp(env)
@@ -1624,9 +1628,20 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await expect.poll(beats, { timeout: 60_000 }).toBeGreaterThan(beatsWhenTheTabClosed)
       expect(await restoreOffered(page, REMOTE_WS_NAME)).toBe(false)
 
+      const deleteItsDb = (id: string): void =>
+        fs.unlinkSync(path.join(machineAgyApp(env), 'conversations', `${id}.db`))
       const id = agyConversationMadeInAPlainSshTerminal(env, 'started in a plain ssh terminal')
       await expect.poll(() => restoreOffered(page, REMOTE_WS_NAME), { timeout: 30_000 }).toBe(true)
-      fs.unlinkSync(path.join(machineAgyApp(env), 'conversations', `${id}.db`))
+      machineUserSets(env, { showHeadlessSessions: false })
+      const whileHidden = agyConversationMadeInAPlainSshTerminal(
+        env,
+        'started while they are hidden'
+      )
+      await expect.poll(() => restoreOffered(page, REMOTE_WS_NAME), { timeout: 30_000 }).toBe(false)
+      machineUserSets(env, { showHeadlessSessions: undefined })
+      deleteItsDb(whileHidden)
+      await expect.poll(() => restoreOffered(page, REMOTE_WS_NAME), { timeout: 30_000 }).toBe(true)
+      deleteItsDb(id)
       await expect.poll(() => restoreOffered(page, REMOTE_WS_NAME), { timeout: 30_000 }).toBe(false)
     } finally {
       await quitAndClose(app)

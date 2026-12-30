@@ -269,6 +269,34 @@ export function writeSkillsList(home: string, owners: OwnersSkills | undefined):
   else fs.rmSync(file, { force: true })
 }
 
+// AGY§8
+const SHOWS_SCRIPTED_RUNS = 'showHeadlessSessions'
+
+// AGY§4 AGY§8
+export function hidesScriptedRuns(
+  owners: Record<string, unknown>,
+  accounts: Record<string, unknown>[]
+): boolean {
+  if (SHOWS_SCRIPTED_RUNS in owners) return owners[SHOWS_SCRIPTED_RUNS] === false
+  return accounts.some(
+    (own) =>
+      own[SHOWS_SCRIPTED_RUNS] === false &&
+      !strings(own[COPIED_FROM_THE_USERS]).includes(SHOWS_SCRIPTED_RUNS)
+  )
+}
+
+// AGY§4 AGY§8
+export function hidesScriptedRunsHere(
+  userData: string,
+  accountNames: string[],
+  ownersGemini: string
+): boolean {
+  return hidesScriptedRuns(
+    readJson(agySettingsFile(ownersGemini)),
+    accountNames.map((name) => readJson(agySettingsFile(agyHomeOf(userData, name))))
+  )
+}
+
 // AGY§27
 const NO_FLICKERING_RENDERING = { altScreenMode: 'always' }
 

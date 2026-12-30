@@ -20,6 +20,7 @@ import {
 import {
   agyCalls,
   agyTranscriptOf,
+  asleepOnlyAfterItsNudgeMs,
   installAgy,
   installCodex,
   ownersGemini,
@@ -30,7 +31,13 @@ import {
   type AgyCall,
   type E2EEnv
 } from './helpers/env'
-import { codexCalls, codexPromptsSent, type CodexWireLine } from './helpers/codex'
+import {
+  codexAnswers,
+  codexCalls,
+  codexPromptsSent,
+  fakeCodexLog,
+  type CodexWireLine
+} from './helpers/codex'
 import { holdTheQueueOfTurnsCutOffIn, promptsAnswered } from './helpers/codexQueue'
 import { cronDialog, histLines, showJobs, shownHistLines, showRunHistory } from './helpers/cron'
 import { expectBranchGone, runGit } from './helpers/gitFixture'
@@ -46,6 +53,7 @@ import {
   killSession,
   landsOnTheWorkspaceRow,
   menuItemTexts,
+  oneStillRunning,
   openMenu,
   openWorktreeSession,
   processAlive,
@@ -252,7 +260,7 @@ const CLEAR_OF_ANY_MISS_IN_THIS_TEST_MS = 30 * 60_000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 const LEFT_ALONE_BEFORE_KOLOFT_TELLS_IT_TO_ASK_MS = 3000
-const ASKING_TO_ASLEEP_MS = 8000
+const ASKING_TO_ASLEEP_MS = asleepOnlyAfterItsNudgeMs(LEFT_ALONE_BEFORE_KOLOFT_TELLS_IT_TO_ASK_MS)
 const ANOTHER_ROUND_OF_IDLE_SLEEP_MS = WAITING_TO_IDLE_MS + IDLE_TO_SLEEP_MS * 2
 
 async function waitTurnStopSoTheTranscriptExistsBeforeClose(
@@ -1936,6 +1944,18 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       endIt: stopTheQuietCommand
     },
     {
+      agent: 'Codex',
+      what: `${A_CHECKED_COMMAND}, left by a helper agent the run interrupted`,
+      setUp: (env) => {
+        installCodex(env)
+        gitInit(env.workspaces.a)
+        aCommandOnlyWaitsSoon(env)
+      },
+      task: (env) => `/interrupted-helper-bg ${untilThere(env, A_QUIET_COMMAND_STOPS_ONCE_THERE)}`,
+      waits: A_QUIET_COMMAND_NAMED,
+      endIt: stopTheQuietCommand
+    },
+    {
       agent: 'Antigravity',
       what: 'a daemon',
       setUp: (env) => {
@@ -2063,6 +2083,44 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       }
     })
   }
+
+  // CODEX§4
+  test('with "Close it" on, a Codex run whose turn ended while a helper that had finished does new work stays open, with that helper on its row, until the helper ends, and then closes', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    installCodex(env)
+    gitInit(env.workspaces.a)
+    env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+    const helperWorksForMs = path.join(env.home, 'fake-codex-child-ms')
+    fs.writeFileSync(helperWorksForMs, LONGER_THAN_ANY_ONE_TEST_MS)
+    const task = 'spawn and follow up task lint_checker'
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const dlg = await openCron(page, 'ws-a')
+      await createClosingJob(dlg, { agent: 'Codex', name: 'Nightly report', task })
+      await clickRunNow(page, 'Nightly report')
+      await expect
+        .poll(() => codexAnswers(fakeCodexLog(env, 'fake-codex-wire.jsonl')), { timeout: 60_000 })
+        .toEqual([`Codex fixture answered: ${task}`])
+      await page.waitForTimeout(SEVERAL_CLOSE_CHECKS_MS)
+      expect(await histStates(page)).toEqual([expect.not.stringMatching(/^Done/)])
+      await expect(oneStillRunning(cronRows(page, 'ws-a'))).toHaveAttribute(
+        'title',
+        /^agent · lint_checker · working$/m
+      )
+
+      fs.writeFileSync(helperWorksForMs, '0')
+      await expect
+        .poll(() => histStates(page), { timeout: A_RUN_CLOSES_ITSELF_WITHIN_MS })
+        .toEqual(['Done — closed itself'])
+      await expect(cronRows(page, 'ws-a')).toHaveCount(0, { timeout: 30_000 })
+    } finally {
+      await quitAndClose(app)
+    }
+  })
 
   test('with "Close it" on, once 3 runs of a job are left waiting on work they left, the next run is skipped and the owner told each time; one of them ending lets the next run start again', async ({
     env

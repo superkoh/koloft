@@ -118,6 +118,7 @@ export const agent = {
     commandsItRunsCanHaveATerminalOfTheirOwn: false,
     // PLATFORM§58
     runsCommandsInASandboxWhereSudoCannotStart: false,
+    asksBeforeEvenAPlainCommandWhenItMayEditFiles: false,
     // CC§14
     questionToolTakesNoOptionDescriptions: false,
     // CC§4
