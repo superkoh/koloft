@@ -60,6 +60,7 @@ import { MISS_WINDOW_MS, TICK_MS, WAKE_DELAY_MS, owedRun, type Owed } from './cr
 import type { TidyResult } from '@core/worktree'
 import { errorText } from '@core/errorText'
 import { AGENT_NO_LONGER_SUPPORTED_NOTE, MAX_HISTORY } from './cronStore'
+import { errorOn, lastWordsOn } from './whyItDidNotStart'
 
 const CLOSE_CHECK_FAILS_IN_A_ROW_BEFORE_SAYING_SO = 3
 const MAX_WORKTREE_NAME = 64
@@ -123,7 +124,8 @@ export async function worktreeNameFor(
   return withSuffix(base, `-${randomBytes(2).toString('hex')}`)
 }
 
-export type LaunchResult = { ok: true; tabId: string } | { ok: false; refused?: LaunchNotice }
+export type LaunchResult =
+  { ok: true; tabId: string } | { ok: false; refused?: LaunchNotice; why?: string }
 
 export type RunTabExit = AgentExit & Partial<Pick<TabEnded, 'asleep'>>
 
@@ -202,6 +204,7 @@ export interface RunnerDeps {
   trusted(wsPath: string, backend: BackendId): MaybeAsync<boolean>
   ready(): boolean
   launch(req: LaunchRequest): LaunchResult | Promise<LaunchResult>
+  screenSinceItsLaunch(tabId: string): MaybeAsync<string[] | undefined>
   killTab(tabId: string): void
   stillWorking(tabId: string): Promise<boolean>
   parkedWork(tabId: string): string[]
@@ -425,7 +428,7 @@ export class CronRunner {
   private closeChecksFailedInARow = new Map<string, number>()
   private saidCouldNotCheck = new Map<string, string>()
   private killedRuns = new Map<string, string>()
-  private deadlineLinesToWrite = new Map<string, string>()
+  private failedStartsToWrite = new Map<string, string>()
   private kept = new Map<string, KeptTab>()
   private windowShowsTabs = false
   private inFlight = new Set<string>()
@@ -582,13 +585,18 @@ export class CronRunner {
   }
 
   private async lookAtFolder({ workspacePath }: CronJob): Promise<FolderLook> {
+    const remote = parseRemoteKey(workspacePath)
     try {
-      if (!(await this.d.dirExists(workspacePath)))
-        return { reason: 'folder-missing', note: 'the folder is missing' }
+      if (!(await this.d.dirExists(workspacePath))) {
+        const folder = remote ? `${remote.path} on ${remote.host}` : workspacePath
+        return { reason: 'folder-missing', note: `the folder is missing: ${folder}` }
+      }
       return { git: await this.d.gitDirExists(workspacePath) }
     } catch (error) {
-      const machine = parseRemoteKey(workspacePath)?.host
-      return { reason: 'unreachable', note: `${machine} cannot be reached: ${errorText(error)}` }
+      return {
+        reason: 'unreachable',
+        note: `${remote?.host} cannot be reached: ${errorText(error)}`
+      }
     }
   }
 
@@ -674,7 +682,7 @@ export class CronRunner {
         const { reason, note } = folder
         if (!this.isCurrentRun(job, epoch)) return { ok: false, reason: 'skipped' }
         this.refuse(job, dueAt, manual, note, undefined, epoch)
-        return reason === 'unreachable' ? { ok: false, reason, why: note } : { ok: false, reason }
+        return { ok: false, reason, why: note }
       }
 
       const backend = cronBackend(job)
@@ -715,21 +723,19 @@ export class CronRunner {
         manual
       })
       if (!res.ok) {
-        if (!this.isCurrentRun(job, epoch) || this.d.quitting())
-          return { ok: false, reason: 'failed' }
-        if (res.refused) this.refuse(job, dueAt, manual, res.refused.text, res.refused.opens, epoch)
-        else
-          this.fail(
-            job,
-            dueAt,
-            manual,
-            `${BACKEND_LABEL[backend]} exited before it started`,
-            undefined,
-            epoch
-          )
-        return res.refused
-          ? { ok: false, reason: 'model', why: res.refused.text }
-          : { ok: false, reason: 'failed' }
+        const label = BACKEND_LABEL[backend]
+        const error = res.why && errorOn(res.why.split('\n'))
+        const note = error
+          ? `${label} did not start: ${error}`
+          : `${label} exited before it started`
+        const failed = { ok: false, reason: 'failed', why: error || note } as const
+        if (!this.isCurrentRun(job, epoch) || this.d.quitting()) return failed
+        if (res.refused) {
+          this.refuse(job, dueAt, manual, res.refused.text, res.refused.opens, epoch)
+          return { ok: false, reason: 'model', why: res.refused.text }
+        }
+        this.fail(job, dueAt, manual, note, undefined, epoch)
+        return failed
       }
       const run: LiveRun = {
         jobId: job.id,
@@ -848,7 +854,7 @@ export class CronRunner {
     if (newest?.state !== 'failed' || newest.note !== note || newest.manual) return undefined
     const ranSince =
       [...this.live.values()].some((r) => r.jobId === job.id && r.dueAt > newest.dueAt) ||
-      [...this.deadlineLinesToWrite.values()].includes(job.id)
+      [...this.failedStartsToWrite.values()].includes(job.id)
     const cardFrom = this.openFailedCard(job.id)?.firstDueAt
     const itsCardIsOpen = cardFrom !== undefined && cardFrom <= newest.dueAt
     return ranSince || !itsCardIsOpen ? undefined : newest
@@ -939,7 +945,18 @@ export class CronRunner {
     const run = this.live.get(tabId)
     if (!run || run.state !== 'launching') return
     if (this.justWoke()) return this.armBindDeadline(tabId)
-    const epoch = this.runEpoch.get(tabId) ?? this.epochOf(run.jobId)
+    whenSettled(this.screenOf(run), (screen) => {
+      if (this.live.get(tabId) === run && run.state === 'launching') this.giveUpOn(run, screen)
+    })
+  }
+
+  private screenOf(run: LiveRun): MaybeAsync<string[] | undefined> {
+    return orIfFailed(() => this.d.screenSinceItsLaunch(run.tabId), undefined)
+  }
+
+  private giveUpOn(run: LiveRun, screen: string[] | undefined): void {
+    const { tabId } = run
+    const epoch = this.epochOfRun(run)
     this.killRun(tabId)
     const job = this.byId(run.jobId)
     const backend = job && cronBackend(job)
@@ -948,20 +965,42 @@ export class CronRunner {
       return
     }
     const label = BACKEND_LABEL[backend]
-    this.deadlineLinesToWrite.set(tabId, job.id)
+    const said = screen && lastWordsOn(screen)
+    const itsScreen = said ? `; its screen said “${said}”` : ' and said nothing'
+    const late = `${label} did not start within ${Math.round(this.d.bindDeadlineMs / 1000)} seconds`
+    const what = `${late}${screen ? itsScreen : ''}`
     // CC§9 CODEX§14
     const trust = orIfFailed(
       () => this.d.trusted(job.workspacePath, backend),
       UNKNOWN_TRUST_READS_AS
     )
-    whenSettled(trust, (trusted) => {
-      this.deadlineLinesToWrite.delete(tabId)
+    this.writeFailedStart(run, job, epoch, trust, (trusted) => ({
+      what,
+      hint: trusted
+        ? ''
+        : ` — Koloft cannot see that ${label} trusts this folder; start one session here first`
+    }))
+  }
+
+  private epochOfRun(run: LiveRun): number {
+    return this.runEpoch.get(run.tabId) ?? this.epochOf(run.jobId)
+  }
+
+  private writeFailedStart<T>(
+    run: LiveRun,
+    job: CronJob,
+    epoch: number,
+    answer: MaybeAsync<T>,
+    say: (answer: T) => { what: string; hint?: string }
+  ): void {
+    this.failedStartsToWrite.set(run.tabId, job.id)
+    whenSettled(answer, (settled) => {
+      this.failedStartsToWrite.delete(run.tabId)
       if (this.byId(job.id) !== job) return
-      const note = trusted
-        ? `${label} did not start`
-        : `${label} did not start — Koloft cannot see that ${label} trusts this folder; start one session here first`
+      const { what, hint = '' } = say(settled)
+      const note = `${what}${hint}`
       this.writeHistory(job, { ...lineOf(run), state: 'failed', note })
-      this.d.toast(`⏰ ${job.name} could not start: ${label} did not start`)
+      this.d.toast(`⏰ ${job.name} could not start: ${what}`)
       if (!run.manual && this.isCurrentRun(job, epoch)) this.postFailedCard(job, run.dueAt, note)
     })
   }
@@ -1498,7 +1537,7 @@ export class CronRunner {
   }
 
   private closeOut(run: LiveRun, exit: RunTabExit | undefined): void {
-    const epoch = this.runEpoch.get(run.tabId) ?? this.epochOf(run.jobId)
+    const epoch = this.epochOfRun(run)
     this.clearTimer(run.tabId)
     this.dropRun(run)
     this.refreshFolders()
@@ -1510,10 +1549,13 @@ export class CronRunner {
     }
     const line = lineOf(run)
     if (run.state === 'launching') {
-      const note = `${BACKEND_LABEL[backend]} exited before it started`
-      this.writeHistory(job, { ...line, state: 'failed', note })
-      this.d.toast(`⏰ ${job.name} could not start: ${note}`)
-      if (!run.manual && this.isCurrentRun(job, epoch)) this.postFailedCard(job, run.dueAt, note)
+      const how = exit?.unexpected ? endedRowNote(exit) : 'exited'
+      const what = `${BACKEND_LABEL[backend]} ${how} before it started`
+      const screen = exit?.unexpected ? this.screenOf(run) : undefined
+      this.writeFailedStart(run, job, epoch, screen, (lines) => {
+        const error = lines && errorOn(lines)
+        return { what: error ? `${what}: ${error}` : what }
+      })
     } else if (exit?.unexpected) {
       const how = endedRowNote(exit)
       this.writeHistory(

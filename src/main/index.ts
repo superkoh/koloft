@@ -4290,6 +4290,7 @@ app.whenReady().then(() => {
     ready: () =>
       everySessionThatRanOnIsBack && rendererReady && BrowserWindow.getAllWindows().length > 0,
     launch: launchCronRun,
+    screenSinceItsLaunch: (tabId) => ptyMgr.screenSinceItsLaunch(tabId),
     killTab: (tabId) => void killTabPty(tabId),
     stillWorking: async (tabId) =>
       sessionCommand.aMessageIsOnItsWay(tabId) || runtime.stillWorking(tabId),
@@ -5808,7 +5809,7 @@ async function launchCronRun(req: LaunchRequest): Promise<LaunchResult> {
     return tabId ? { ok: true, tabId } : { ok: false }
   } catch (err) {
     console.error('[koloft] a scheduled run could not be launched:', err)
-    return { ok: false }
+    return { ok: false, why: errorText(err) }
   }
 }
 
