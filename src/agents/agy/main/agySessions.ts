@@ -361,6 +361,7 @@ interface AgyRun extends StoredRun {
   exitedAskToIdle?: boolean
   stopError?: string
   turnSeq?: number
+  cancelledSinceATurnEnded?: number
   lastTool?: { name: string; key: string }
   schedules?: Map<string, AgySchedule>
   commands?: Map<string, AgyCommand>
@@ -2264,6 +2265,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     run.exitedAskToIdle = false
     run.stopError = undefined
     run.turnSeq = 0
+    run.cancelledSinceATurnEnded = 0
     run.pendingSpawns = undefined
     run.recentSpawns = undefined
     run.knownChildren = undefined
@@ -3387,6 +3389,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   private emitState(run: AgyRun, status: ProgramStatus): void {
     // AGY§10 AGY§16
     const declinedAsk = status.state === 'idle' && run.terminalState === 'blocked'
+    if (declinedAsk || (status.state === 'idle' && run.terminalState === 'working'))
+      run.cancelledSinceATurnEnded = (run.cancelledSinceATurnEnded ?? 0) + 1
     if (status.state === 'done' || status.state === 'error' || declinedAsk) {
       run.turnEndedOnTerminal = true
     } else if (status.state === 'working') {
@@ -3481,7 +3485,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       if (failed !== undefined) this.emitFailedTurn(run, failed, nextBegan())
       return
     }
-    const read = await run.transcript.catchUp(nextBegan).catch(() => undefined)
+    const cancelledBefore = run.cancelledSinceATurnEnded
+    run.cancelledSinceATurnEnded = 0
+    const read = await run.transcript.catchUp(nextBegan, cancelledBefore).catch(() => undefined)
     if (run.info?.nativeSessionId !== id) return
     if (!read) {
       if (failed !== undefined) this.emitFailedTurn(run, failed, nextBegan())
