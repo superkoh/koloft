@@ -1062,11 +1062,7 @@ function writeUserInput(c, text, userConfig) {
     content,
     userConfig
   })
-  updateSummary(c.id, {
-    last_user_input_time: dbTime(),
-    last_user_input_step_index: index,
-    ...(printMode ? {} : { non_top_level: 0 })
-  })
+  updateSummary(c.id, { last_user_input_time: dbTime(), last_user_input_step_index: index })
   return index
 }
 function startSession(c) {
@@ -1089,6 +1085,8 @@ function startSession(c) {
 function beginUserTurn(turn, text) {
   const c = turn.conv
   writeUserInput(c, planMode ? `/plan ${text}` : text, turn.origin.cascadeConfig)
+  // AGY§8
+  if (turn.origin.typed) updateSummary(c.id, { non_top_level: 0 })
   startSession(c)
   scheduleTitle(c, text)
   setLastConversation(c.id)

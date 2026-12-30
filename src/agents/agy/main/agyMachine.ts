@@ -146,19 +146,25 @@ export class AgyMachineOutOfReach extends Error {}
 
 interface ListedOnAMachine {
   rows: SummaryRow[]
-  ownersSettings: Record<string, unknown>
-  accountsSettings: Record<string, unknown>[]
+  ownersSettings: unknown
+  accountsSettings: unknown[]
 }
 
-export async function agyConversations(machine: Machine): Promise<SummaryRow[]> {
-  const r = await machine.run(listAgyCmd())
+export async function agyConversations(
+  machine: Machine,
+  accountNames: string[]
+): Promise<SummaryRow[]> {
+  const r = await machine.run(listAgyCmd(accountNames))
   if (needsSignIn(r)) throw new WantsSignIn(problemOf(r))
   if (sshLinkBroke(r)) throw new AgyMachineOutOfReach(problemOf(r))
   if (r.code !== 0) throw new Error(problemOf(r))
   const { rows, ownersSettings, accountsSettings } = JSON.parse(
     r.stdout.toString('utf8')
   ) as ListedOnAMachine
-  return leaveOutScriptedRuns(rows, hidesScriptedRuns(ownersSettings, accountsSettings))
+  return leaveOutScriptedRuns(
+    rows,
+    hidesScriptedRuns(record(ownersSettings), accountsSettings.map(record))
+  )
 }
 
 export async function launchAgy(machine: Machine, spec: AgyMachineLaunch): Promise<AgyMachinePlan> {

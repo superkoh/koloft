@@ -78,7 +78,7 @@ export function writeSummaries(geminiDir: string, rows: SummaryFixture[]): void 
   }
 }
 
-export function writeSettings(geminiDir: string, settings: Record<string, unknown>): void {
+export function writeSettings(geminiDir: string, settings: unknown): void {
   const file = path.join(geminiDir, 'antigravity-cli', 'settings.json')
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, JSON.stringify(settings))

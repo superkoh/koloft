@@ -331,11 +331,11 @@ exec "${REMOTE_NODE}" --no-warnings --experimental-sqlite --input-type=module -e
 }
 
 // AGY§8
-export function listAgyCmd(): string {
+export function listAgyCmd(accountNames: string[]): string {
   return remoteAnswerCommand(
     `[ -x "${REMOTE_NODE}" ] || { echo "Koloft's Node is not on this machine yet." >&2; exit 1; }
-exec "${REMOTE_NODE}" --no-warnings --experimental-sqlite --input-type=module -e ${shq(AGY_LIST_JS)} "${REMOTE_GEMINI}/${AGY_APP_DIR}" "${REMOTE_HOME}/agy" "$1" "$2"`,
-    [TOP_LEVEL_ROWS, TOP_LEVEL_ROWS_BEFORE_1_6_4]
+exec "${REMOTE_NODE}" --no-warnings --experimental-sqlite --input-type=module -e ${shq(AGY_LIST_JS)} "${REMOTE_GEMINI}/${AGY_APP_DIR}" "${REMOTE_HOME}/agy" "$@"`,
+    [TOP_LEVEL_ROWS, TOP_LEVEL_ROWS_BEFORE_1_6_4, ...accountNames]
   )
 }
 

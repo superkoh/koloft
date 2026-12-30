@@ -355,7 +355,7 @@ export function historyEntries(rows: SummaryRow[]): HistoryEntry[] {
 // AGY§8
 export const AGY_LIST_JS = `import fs from 'fs'
 import { DatabaseSync } from 'node:sqlite'
-const [dir, accounts, sql, sqlBefore] = process.argv.slice(1)
+const [dir, accounts, sql, sqlBefore, ...accountNames] = process.argv.slice(1)
 const db = dir + '/conversation_summaries.db'
 let rows = []
 if (fs.existsSync(db)) {
@@ -401,12 +401,11 @@ const settingsIn = (folder) => {
     return {}
   }
 }
-const accountFolders = fs.existsSync(accounts) ? fs.readdirSync(accounts) : []
 process.stdout.write(
   JSON.stringify({
     rows,
     ownersSettings: settingsIn(dir),
-    accountsSettings: accountFolders.map((name) => settingsIn(accounts + '/' + name + '/${AGY_APP_DIR}'))
+    accountsSettings: accountNames.map((name) => settingsIn(accounts + '/' + name + '/${AGY_APP_DIR}'))
   })
 )
 `

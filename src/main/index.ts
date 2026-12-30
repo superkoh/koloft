@@ -3588,7 +3588,6 @@ app.whenReady().then(() => {
     changed: sessionsChanged,
     pinnedWorkspaces: () => workspaceMgr?.listedPathList() ?? [],
     rereadRows: () => workspaceMgr?.refresh(),
-    reopensInATab,
     replaced: (oldKey: string, newKey: string) => {
       workspaceMgr?.moveResident(oldKey, newKey)
       sessionsOnThings?.carriedOn(oldKey, newKey)
@@ -5492,12 +5491,6 @@ function restoreOpenTabs(): string | undefined {
   tabLifecycle.emit('slept')
   return activeAsleep ?? liveTabOfSession(savedOpenTabs.active)
 }
-
-const reopensInATab = (sessionId: string): boolean =>
-  !!sleepers.tabOf(sessionId) ||
-  !!workspaceMgr?.isResident(sessionId) ||
-  opensLater.has(sessionId) ||
-  (!openTabsRestored && !!savedTabOf(sessionId))
 
 const savedTabOf = (sessionId: string): OpenTab | undefined =>
   savedOpenTabs.tabs.find((t) => t.sessionId === sessionId)

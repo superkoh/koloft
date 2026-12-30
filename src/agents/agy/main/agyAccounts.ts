@@ -286,12 +286,14 @@ export function hidesScriptedRuns(
 }
 
 // AGY§4 AGY§8
-export function hidesScriptedRunsHere(userData: string, ownersGemini: string): boolean {
-  const homes = path.join(userData, AGY_HOMES)
-  const accounts = fs.existsSync(homes) ? fs.readdirSync(homes) : []
+export function hidesScriptedRunsHere(
+  userData: string,
+  accountNames: string[],
+  ownersGemini: string
+): boolean {
   return hidesScriptedRuns(
     readJson(agySettingsFile(ownersGemini)),
-    accounts.map((name) => readJson(agySettingsFile(path.join(homes, name))))
+    accountNames.map((name) => readJson(agySettingsFile(agyHomeOf(userData, name))))
   )
 }
 

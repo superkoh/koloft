@@ -10,7 +10,6 @@ export const STORED_SESSIONS_UNWIRED: Pick<
   | 'remoteDirExists'
   | 'remoteTreeIo'
   | 'skipPermissions'
-  | 'reopensInATab'
 > = {
   workspaceInstructions: async () => [],
   replaced: () => {},
@@ -18,6 +17,5 @@ export const STORED_SESSIONS_UNWIRED: Pick<
   leftWorktree: async () => {},
   remoteDirExists: async () => false,
   remoteTreeIo: () => TREE_IO_ON_THIS_MAC,
-  skipPermissions: () => false,
-  reopensInATab: () => false
+  skipPermissions: () => false
 }

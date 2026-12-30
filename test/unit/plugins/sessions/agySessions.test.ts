@@ -21,7 +21,7 @@ import { localGitOut } from '../../../../src/main/host/localHost'
 import { seedRepo } from '../../helpers/gitShim'
 import { commitIncludeRules, HALF_MADE_SHAPES, leaveHalfMade } from '../../helpers/halfMadeWorktree'
 import { agySessionKey } from '../../../../src/agents/agy/main/agySessionKey'
-import { leaveOutScriptedRuns, type SummaryRow } from '../../../../src/agents/agy/main/agyStore'
+import { type SummaryRow } from '../../../../src/agents/agy/main/agyStore'
 import type { AgyMachineLaunch, AgyMachinePlan } from '../../../../src/agents/agy/main/agyTab'
 import { AGY_DROP_COST_SH, AGY_KEEP_COST_SH } from '../../../../src/agents/agy/main/agyTab'
 import type { Machine } from '../../../../src/main/host/machine'
@@ -96,7 +96,7 @@ vi.mock('../../../../src/agents/agy/main/agyMachine', async (importOriginal) => 
     const { agyConversations } = await vi.importActual<
       typeof import('../../../../src/agents/agy/main/agyMachine')
     >('../../../../src/agents/agy/main/agyMachine')
-    return agyConversations(standInMachine('devbox', { run: () => listingRefused }))
+    return agyConversations(standInMachine('devbox', { run: () => listingRefused }), [])
   },
   agySend: (...args: unknown[]) => overSsh.send(...args),
   callAgyApi: (...args: unknown[]) => overSsh.call(...args),
@@ -2250,7 +2250,7 @@ describe('AgySessions search (AGY§8)', () => {
 describe('conversations a script started with agy -p, which agy can keep out of its lists (AGY§8)', () => {
   const OFF = { showHeadlessSessions: false }
   const ON = { showHeadlessSessions: true }
-  const accountFolder = (): string => path.join(home, 'userData', 'agy-homes', 'work')
+  const accountFolder = (name: string): string => path.join(home, 'userData', 'agy-homes', name)
   const scriptedRunAndATypedOne = (): void => {
     const inRepo = { workspace_uris: JSON.stringify([pathToFileURL(repo).href]) }
     writeSummaries(gemini, [
@@ -2270,6 +2270,7 @@ describe('conversations a script started with agy -p, which agy can keep out of 
     when: string
     owners?: Record<string, unknown>
     accounts?: Record<string, unknown>
+    removedAccounts?: Record<string, unknown>
     shows: string[]
   }>([
     { when: 'listed when nobody touched the setting', shows: BOTH },
@@ -2289,57 +2290,38 @@ describe('conversations a script started with agy -p, which agy can keep out of 
       when: "listed when an account's off is only what Koloft copied from the owner, who took it out since",
       accounts: { ...OFF, koloftCopiedFromTheUsers: ['showHeadlessSessions'] },
       shows: BOTH
+    },
+    {
+      when: 'listed when only the folder of an account taken out of Koloft says off',
+      removedAccounts: OFF,
+      shows: BOTH
     }
-  ])('are $when; their usage keeps its place either way', async ({ owners, accounts, shows }) => {
+  ])('are $when; their usage keeps its place either way', async (at) => {
+    const { owners, accounts, removedAccounts, shows } = at
     scriptedRunAndATypedOne()
     if (owners) writeSettings(gemini, owners)
-    if (accounts) writeSettings(accountFolder(), accounts)
+    if (accounts) writeSettings(accountFolder('work'), accounts)
+    if (removedAccounts) writeSettings(accountFolder('removed-from-koloft'), removedAccounts)
     expect((await sessions.historyRows(repo)).map((row) => row.id).sort()).toEqual(shows)
     expect(await sessions.localHistoryFolders()).toHaveLength(shows.length)
     expect(sessions.sessionPlaces()(A)?.workspace).toBe(repo)
   })
 
-  it('one Koloft already kept leaves the list too but is not gone: it is listed while a tab runs it, and it is back once the setting is on again', async () => {
+  it('one taken in when its folder was pinned but never opened is left out too; once opened in a tab it stays on the list, tab or not, until its owner closes it', async () => {
     scriptedRunAndATypedOne()
-    storedMember(A)
+    await sessions.refreshHistory()
+    sessions.adopt([agySessionKey(A)])
     writeSettings(gemini, OFF)
     await sessions.refreshHistory()
     expect(listed()).toEqual(TYPED_ONLY)
-    expect(sessions.threadGone(agySessionKey(A))).toBe(false)
-    expect(await sessions.transcriptExists(agySessionKey(A))).toBe(true)
 
     const { id } = await sessions.resume({ sessionId: agySessionKey(A), cwd: repo })
+    title(id, { conversation_id: A })
+    await hooksTaken(id)
     expect(listed()).toEqual(BOTH)
     await sessions.stop(id)
-    expect(listed()).toEqual(TYPED_ONLY)
-
-    writeSettings(gemini, {})
-    await sessions.refreshHistoryStartedNow()
     expect(listed()).toEqual(BOTH)
-  })
-
-  it('one that a sleeping tab still holds stays on the list, so the tab can wake on it, and leaves once no tab holds it', async () => {
-    scriptedRunAndATypedOne()
-    storedMember(A)
-    writeSettings(gemini, OFF)
-    let asleepInATab = true
-    sessions['deps'].reopensInATab = (key) => asleepInATab && key === agySessionKey(A)
-    await sessions.refreshHistory()
-    expect(listed()).toEqual(BOTH)
-    const probes = {
-      dirExists: async () => true,
-      halfMade: async () => false,
-      occupantOf: () => null,
-      ...gitProbes(localGitOut)
-    }
-    const backend = agyBackend(
-      sessions,
-      probes,
-      () => probes,
-      () => false
-    )
-    expect(await backend.resumePlan(agySessionKey(A))).toEqual({ action: 'direct', cwd: repo })
-    asleepInATab = false
+    sessions.archive(agySessionKey(A))
     expect(listed()).toEqual(TYPED_ONLY)
   })
 })
@@ -4420,25 +4402,6 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     machine.alive.add(B)
     expect(await sessions.historyRows(REMOTE_WS)).toEqual([])
     expect(runningInPalette()).toEqual([true])
-  })
-
-  // AGY§8 AGY§29
-  it('a conversation a script started there, left out as the setting is off there, is listed while its tmux session still runs there with no tab', async () => {
-    const scripted: SummaryRow = {
-      conversation_id: B,
-      title: 'Scripted',
-      preview: '',
-      workspace_uris: JSON.stringify(['file:///home/me/proj']),
-      last_modified_time: '2026-10-16 08:00:00+00:00',
-      step_count: 2,
-      non_top_level: 1
-    }
-    machine.rows = leaveOutScriptedRuns([scripted], true)
-    await sessions.refreshHistory()
-    expect(sessions.rows(REMOTE_WS)).toEqual([])
-    machine.alive.add(B)
-    expect(sessions.rows(REMOTE_WS).map((row) => row.id)).toEqual([agySessionKey(B, 'devbox')])
-    expect(sessions.sessionsRunningOnTheMachine(REMOTE_WS)).toEqual([agySessionKey(B, 'devbox')])
   })
 
   it('a remote tab tracks child subagents, timers, and title.subagents over mirrored hooks without flipping main status on child Stop, and restores subagents on reattach', async () => {

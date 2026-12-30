@@ -79,7 +79,7 @@ describe('the command Koloft runs on a remote machine to list its Antigravity co
     fs.symlinkSync(process.execPath, path.join(bin, 'node'))
   }
   const listed = async (): Promise<HistoryEntry[]> => {
-    const rows = await agyConversations(standInMachine('devbox', { run: onMachine }))
+    const rows = await agyConversations(standInMachine('devbox', { run: onMachine }), ['work'])
     return historyEntries(rows).filter((entry) => !entry.leftOutOfLists)
   }
 
@@ -130,7 +130,7 @@ describe('the command Koloft runs on a remote machine to list its Antigravity co
     ])
   })
 
-  it("leaves out the runs a script started there with agy -p once the machine user's own settings or a Koloft account's there turn them off, and lists them all on an agy before 1.6.4, which does not say which those are", async () => {
+  it("leaves out the runs a script started there with agy -p once the machine user's own settings or those of an account Koloft still has turn them off, still lists the machine when one of those files holds no settings, and lists them all on an agy before 1.6.4, which does not say which those are", async () => {
     nodeOfKoloftThere()
     const gemini = path.join(home, '.gemini')
     const inProj = { workspace_uris: JSON.stringify(['file:///home/me/proj']) }
@@ -139,8 +139,12 @@ describe('the command Koloft runs on a remote machine to list its Antigravity co
       { conversation_id: 'scripted', ...inProj, non_top_level: 1 },
       { conversation_id: 'typed', ...inProj, non_top_level: 0 }
     ])
+    const accountFolder = (name: string): string => path.join(home, '.koloft', 'agy', name)
+    writeSettings(accountFolder('removed-from-koloft'), { showHeadlessSessions: false })
+    writeSettings(accountFolder('work'), null)
+    writeSettings(gemini, null)
     expect(await ids()).toEqual(['scripted', 'typed'])
-    writeSettings(path.join(home, '.koloft', 'agy', 'work'), { showHeadlessSessions: false })
+    writeSettings(accountFolder('work'), { showHeadlessSessions: false })
     expect(await ids()).toEqual(['typed'])
     writeSettings(gemini, { showHeadlessSessions: true })
     expect(await ids()).toEqual(['scripted', 'typed'])

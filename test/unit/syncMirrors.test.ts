@@ -218,7 +218,7 @@ async function targetOf(c: Case): Promise<RemoteTarget> {
       })
       const agy = agySessionsIn(world, recordingPty('agy-tab').pty, {
         pinnedMachines: () => [...agyListsOn],
-        machine: { run: async (cmd) => answered(cmd === listAgyCmd() ? listed : '') }
+        machine: { run: async (cmd) => answered(cmd === listAgyCmd([]) ? listed : '') }
       })
       stops.push(
         () => codex.stopAll(),

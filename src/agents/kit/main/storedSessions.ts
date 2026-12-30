@@ -124,7 +124,6 @@ export interface StoredSessionDeps {
   changed(): void
   pinnedWorkspaces(): string[]
   rereadRows(): void
-  reopensInATab(sessionId: string): boolean
   replaced(oldKey: string, newKey: string): void
   forked(fromKey: string, newKey: string): void
   leftWorktree(resource: WorktreeResource): Promise<void>
@@ -475,7 +474,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   async localHistoryFolders(): Promise<DiscoveredFolder[]> {
     if (this.refreshing || !this.listedAt.has(undefined)) await this.refreshHistory()
     return [...this.history].flatMap(([key, t]) => {
-      if (hostOfKey(key) || this.archivedIds.has(key) || t.leftOutOfLists) return []
+      if (hostOfKey(key) || this.archivedIds.has(key) || this.isLeftOut(key)) return []
       const use = { sessions: 1, mtime: this.mtimeOf(t) }
       return [{ path: t.cwd, ...use, agents: { [this.id]: use } }]
     })
@@ -547,7 +546,8 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         cwd: t.cwd,
         title: this.titleOf(key, t),
         createdAt: t.createdAt ? t.createdAt * 1000 : mtime,
-        updatedAt: mtime
+        updatedAt: mtime,
+        neverOpenedHere: true
       })
       adopted++
     }
@@ -575,12 +575,10 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     )
   }
 
-  protected isLeftOut(key: string): boolean {
-    return (
-      !!this.history.get(key)?.leftOutOfLists &&
-      !this.readsRunning(key) &&
-      !this.deps.reopensInATab(key)
-    )
+  private isLeftOut(key: string): boolean {
+    if (!this.history.get(key)?.leftOutOfLists) return false
+    const member = this.store.getMember(key)
+    return !member || !!member.neverOpenedHere
   }
 
   rows(workspace: string): BackendSessionRow[] {
