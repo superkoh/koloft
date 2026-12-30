@@ -3033,6 +3033,15 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     non-workspace access" row.
   - In this mode an edit of a file outside shows 1 Yes / 2 Yes, and always allow
     non-workspace access / 3 No, on both. The tables here and in §14 are the default mode.
+  - `mkdir made` and `touch made` in the folder ask like any other command ("Run this
+    command?") and make nothing until answered, while `write_file` there runs with no ask
+    (1.6.6, Linux arm64, Docker `--network none`, the TUI, 2 runs each, 2026-12-30). In
+    `-p` both come back as `denied_actions: [{"action":"command"}]`, 1 run each. Controls:
+    in the default mode the same `write_file` asks; with `--dangerously-skip-permissions`
+    the same `touch` runs.
+
+    Koloft dependent: the flag `asksBeforeEvenAPlainCommandWhenItMayEditFiles` in
+    `src/agents/agy/agent.ts`; the Scheduled jobs form and the `koloft cron` help say it.
 - (1.4.2, build `1.4.2-4835981233356800`, Linux arm64, Docker, fake Gemini server,
   tmux, 2026-10-18) `--dangerously-skip-permissions` alone, with no
   `allowNonWorkspaceAccess` key, asked nothing: a file created and edited under
