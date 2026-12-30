@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { useState } from 'react'
-import { render, cleanup, fireEvent, screen } from '@testing-library/react'
+import { render, cleanup, fireEvent, screen, act } from '@testing-library/react'
 import type { SessionInfo, WorkspaceRows } from '../../src/shared/types'
 import type { LaunchMenu } from '../../src/shared/sessionBackend'
 import { useDismissOnOutside } from '../../src/renderer/src/components/menuPlace'
@@ -211,6 +211,10 @@ it('the “Add time zone” pop-up opens from its + with the cursor in its searc
 })
 
 describe('the workspace freshness pop-up around a pull', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   const pressPull = (): void => {
     fireEvent.click(screen.getByRole('button', { name: /^Pull · fast-forward/ }))
   }
@@ -232,5 +236,30 @@ describe('the workspace freshness pop-up around a pull', () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     expect(screen.queryByText('Pull into main?')).toBeNull()
     expect(screen.queryByText(FRESHNESS_HEADING)).not.toBeNull()
+  })
+
+  it('is back to say why when the question closes by itself, and a press still meant for the question does not close it, while one a second later does', async () => {
+    await openFreshness([busyInTheRepo])
+    pressPull()
+    screen.getByText('Pull into main?')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { workspace } = behindItsOrigin
+    const foundDirty = {
+      ...behindItsOrigin,
+      workspace: { ...workspace, freshness: { ...workspace.freshness!, dirty: true } }
+    }
+    act(() => useStore.setState({ workspaceRows: [foundDirty] }))
+    expect(screen.queryByText('Pull into main?')).toBeNull()
+    const why = /^Koloft only pulls into a clean tree/
+    screen.getByText(why)
+
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByText(why)).not.toBeNull()
+    fireEvent.click(document.body)
+    expect(screen.queryByText(why)).not.toBeNull()
+
+    act(() => vi.advanceTimersByTime(1000))
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByText(why)).toBeNull()
   })
 })
