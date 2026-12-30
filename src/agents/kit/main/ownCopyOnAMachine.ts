@@ -55,7 +55,7 @@ if [ -n "$${COPY}" ]; then
   koloft_folder=\${${COPY}%/*}; koloft_ours=\${koloft_folder##*/}
   koloft_limited() {
     if command -v timeout >/dev/null 2>&1; then timeout ${A_LOOK_AT_THE_SETTINGS_TAKES_AT_MOST_S} "$@"
-    else perl -e 'alarm shift; exec @ARGV' ${A_LOOK_AT_THE_SETTINGS_TAKES_AT_MOST_S} "$@"; fi
+    else perl -e '$s = shift; $p = fork; if (!$p) { exec @ARGV; exit 127 } $SIG{ALRM} = sub { kill "KILL", $p }; alarm $s; waitpid $p, 0; exit($? ? 1 : 0)' ${A_LOOK_AT_THE_SETTINGS_TAKES_AT_MOST_S} "$@"; fi
   }
 ${c.beforeTheLook}
   if [ -n "$koloft_theirs" ]; then

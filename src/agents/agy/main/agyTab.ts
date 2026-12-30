@@ -213,7 +213,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     beforeTmux: s.ownCopy
       ? takeTheChosenAgy({
           tabId: s.tabId,
-          gemini: REMOTE_GEMINI,
+          themesIn: [`"${REMOTE_GEMINI}"`, remoteAgyHome(s.account)],
           log: `${REMOTE_HOOK_DIR}/${agyLogName(s.tabId)}`,
           tellThatTheirsIsNewer: !!s.tellThatTheirsIsNewer
         })

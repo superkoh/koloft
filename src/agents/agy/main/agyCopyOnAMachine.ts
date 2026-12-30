@@ -43,10 +43,10 @@ const UPDATES_OFF = Object.entries(NEVER_UPDATES_ITSELF)
 // AGY§44
 const readsTheSettingsOf = (
   tabId: string,
-  gemini: string
+  themesIn: string[]
 ): string => `  koloft_reads_the_settings() {
-    look=$(mktemp -d) && mkdir -p "$look/${AGY_APP_DIR}" && cp "${remoteTabPath(tabId)}.settings.json" "$look/${AGY_APP_DIR}/settings.json" || return 1
-    ln -s "${gemini}/${THEMES}" "$look/${THEMES}"
+    look=$(mktemp -d) && mkdir -p "$look/${THEMES}" && cp "${remoteTabPath(tabId)}.settings.json" "$look/${AGY_APP_DIR}/settings.json" || return 1
+    for themes in ${themesIn.map((home) => `${home}/${THEMES}`).join(' ')}; do cp -RL "$themes/." "$look/${THEMES}" 2>/dev/null; done
     koloft_limited env PATH=/nonexistent ${AGY_KEY_ENV}=none ${UPDATES_OFF} HTTPS_PROXY=${NO_NETWORK} https_proxy=${NO_NETWORK} "$${COPY}" --gemini_dir="$look" --log-file="$look/agy.log" models </dev/null >/dev/null 2>&1
     grep -q 'CLI settings initialized' "$look/agy.log" 2>/dev/null && ! grep -q 'failed to load cli settings' "$look/agy.log"
     reads=$?
@@ -56,14 +56,14 @@ const readsTheSettingsOf = (
 
 export const takeTheChosenAgy = (s: {
   tabId: string
-  gemini: string
+  themesIn: string[]
   log: string
   tellThatTheirsIsNewer: boolean
 }): string => `${takeTheChosenCopy({
   product: agent.productName,
   tabId: s.tabId,
   tellThatTheirsIsNewer: s.tellThatTheirsIsNewer,
-  beforeTheLook: readsTheSettingsOf(s.tabId, s.gemini),
+  beforeTheLook: readsTheSettingsOf(s.tabId, s.themesIn),
   cannotReadTheSettings: '! koloft_reads_the_settings'
 })}[ -z "$${COPY}" ] || ${ACCOUNT_ENV_HELD_IN_MEMORY}="$${ACCOUNT_ENV_HELD_IN_MEMORY}
 ${AGY_PROGRAM_ENV}='$${COPY}'"

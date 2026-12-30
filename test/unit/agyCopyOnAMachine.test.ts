@@ -525,17 +525,28 @@ describe('a person’s own agy there, newer than the listed version', () => {
   )
 
   it.each([
-    { signedIn: 'with a key', account: ON_A_KEY },
-    { signedIn: 'on the web', account: SIGNED_IN_ON_THE_WEB }
+    { signedIn: 'with a key', account: ON_A_KEY, liesIn: ['.gemini'], place: '~/.gemini' },
+    {
+      signedIn: 'on the web',
+      account: SIGNED_IN_ON_THE_WEB,
+      liesIn: ['.gemini'],
+      place: '~/.gemini'
+    },
+    {
+      signedIn: 'with a key',
+      account: ON_A_KEY,
+      liesIn: ['.koloft', 'agy', 'work'],
+      place: 'the account’s own folder, where an older Koloft left it'
+    }
   ])(
-    'gives way to the copy on an account signed in $signedIn when the settings name a color theme the person made, which stays theirs',
-    async ({ account }) => {
+    'gives way to the copy on an account signed in $signedIn when the settings name a color theme the person made, which lies in $place, and is theirs to use from then on too',
+    async ({ account, liesIn }) => {
       koloftHas(LISTED)
-      const theme = inHome('.gemini', 'antigravity-cli', 'themes', 'mine.json')
-      write(theme, '{}')
+      write(inHome(...liesIn, 'antigravity-cli', 'themes', 'mine.json'), '{}')
       write(personsSettings(), '{"colorScheme":"mine"}')
       expect(await tab({}, account)).toMatchObject({ status: 0, ran: copyOf(LISTED) })
-      expect(fs.readFileSync(theme, 'utf8')).toBe('{}')
+      const theirThemes = inHome('.gemini', 'antigravity-cli', 'themes')
+      expect(fs.readFileSync(path.join(theirThemes, 'mine.json'), 'utf8')).toBe('{}')
     }
   )
 })

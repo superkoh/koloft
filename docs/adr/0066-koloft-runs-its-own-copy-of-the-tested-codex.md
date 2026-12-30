@@ -28,9 +28,8 @@ one GitHub gives for the file, AGY§44), and on a Mac also the signature. The Li
 carry none, so there the checksum guards against a broken download, not against the maker's
 download host (CC§45, AGY§44). On the Mac each version lies in a folder of its own, since two
 Kolofts with other tested versions can share one userData (ADR-0004) and a tab may still be
-starting on the version before; a version that no process holds open and that no running
-Koloft has used for 1 day is removed. Each running Koloft marks the copy it points to every
-hour and at
+starting on the version before; a version that no process holds open and that no running Koloft
+has used for 1 day is removed. Each running Koloft marks the copy it points to every hour and at
 each tab start. The code is shared by all agents (`OwnCopy`): an agent gives
 the command that fetches one version and the program file that is there once it is complete,
 since not every agent has an installer that takes a version. The wanted version is asked for

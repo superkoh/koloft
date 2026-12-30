@@ -341,6 +341,7 @@ const NO_CONVERSATION_DEAD_NOTICE = 'Nothing to resume — this session never ha
 const RELAUNCH_REFUSED_NOTICE = 'Could not start the session again'
 const restoreLaunches = new Set<string>()
 const TOAST_STAYS_AT_LEAST_MS = 4000
+const TOAST_STAYS_AT_MOST_MS = 15_000
 const READING_A_CHARACTER_TAKES_MS = 50
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 const closedTermPtys = new Set<string>()
@@ -1346,7 +1347,10 @@ export const useStore = create<AppState>((set, get) => ({
         toastTimer = null
         set({ toast: null, toastReveal: null })
       },
-      Math.max(TOAST_STAYS_AT_LEAST_MS, msg.length * READING_A_CHARACTER_TAKES_MS)
+      Math.min(
+        TOAST_STAYS_AT_MOST_MS,
+        Math.max(TOAST_STAYS_AT_LEAST_MS, msg.length * READING_A_CHARACTER_TAKES_MS)
+      )
     )
     set({ toast: msg, toastReveal: reveal ?? null })
   },

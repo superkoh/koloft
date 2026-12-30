@@ -3909,6 +3909,7 @@ only `settings.json` answers in 0.05 to 0.2 s, with the two log lines of §43, a
 in the home folder. With `"modelProvider": "gemini"` and no `GEMINI_API_KEY` it stops before it
 reads them; a made-up key is enough. 1.4.0 and 1.5.32 run the settings' title and status-line
 commands while they answer; `PATH=/nonexistent` stops those that are found by name.
+A running agy goes on after `SIGALRM` (1.6.4, 1.6.5), so `alarm` before `exec` sets no time limit.
 
 **A whole tab.** Koloft's own start script, in a container that had agy 1.4.0, 1.5.32, 1.6.5
 or none at `~/.local/bin/agy`:
@@ -3919,6 +3920,8 @@ or none at `~/.local/bin/agy`:
 - A conversation made on 1.4.0 and one made on 1.6.5 each opened on 1.6.4 with their history
   and took a turn.
 - With no network the tab opened on the 1.4.0 that was there, with its token in the flag.
+- A `colorScheme` whose file lay only in the account's own `themes` folder, before the start moved
+  it to `~/.gemini`, still opened 1.6.4 beside a newer 1.6.5.
 - Where the person's own agy ran the tab, it went on updating itself as before (1.5.32).
 
 Not observed: a real sign-in, a Mac as the machine for a whole tab, x64 beyond `--version`.
