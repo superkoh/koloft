@@ -3607,6 +3607,7 @@ app.whenReady().then(() => {
     replaced: (oldKey: string, newKey: string) => {
       workspaceMgr?.moveResident(oldKey, newKey)
       sessionsOnThings?.carriedOn(oldKey, newKey)
+      startedSessions.carriedOn(oldKey, newKey)
       conversationReplaced(oldKey, newKey)
     },
     forked: (fromKey: string, newKey: string) => sessionsOnThings?.carriedOn(fromKey, newKey),
@@ -3680,6 +3681,7 @@ app.whenReady().then(() => {
       if (carriesTheWorkOn(source)) sessionsOnThings?.carriedOn(prevId, nextId)
       if (!replacesTheConversation(source)) return
       sessionsHeldByTabs.carriedOn(prevId, nextId)
+      startedSessions.carriedOn(prevId, nextId)
       conversationReplaced(prevId, nextId)
     },
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
@@ -3759,7 +3761,8 @@ app.whenReady().then(() => {
         .then((whyNot) => whyNot && sendToRenderer(CH.toast.show, `"${title}": ${whyNot}`))
     },
     hiddenRow: (id) => sessionBackends.isKoloftsOwnSession(id),
-    parentOf: (rowId) => startedSessions.parentOfRow(rowId),
+    parentOf: (rowId) => startedSessions.aboveInTheList(rowId),
+    aboveWhenRemoved: (sessionId) => startedSessions.aboveWhenRemoved(sessionId),
     conductorsRoot: path.join(userData, 'conductors'),
     scratchRoots: scratchRootsAround(os.homedir(), os.tmpdir()),
     claimedFolder: butlersFolderClaim(userData)
@@ -5047,11 +5050,12 @@ function stopTabProcess(tabId: string, restarting = false): Promise<boolean> {
 }
 
 function archiveSession(id: string): boolean {
+  const rowAbove = workspaceMgr?.linkedTo(id)
   const archived = sessionBackends.archive(id)
   if (archived) {
     attention.clearSession(id)
     nudge.forgetSession(id)
-    startedSessions.forget(id)
+    startedSessions.forget(id, rowAbove)
     readerDocs.forget(id)
     sessionsOnThings?.forget(id)
   }

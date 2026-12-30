@@ -321,6 +321,53 @@ for (const remote of [false, true]) {
   })
 }
 
+// CC§5
+test('a task typed in the list of a session that koloft session new started moves under the session above when the one between is removed from the list, and is still there once Koloft was started again', async ({
+  env
+}) => {
+  test.setTimeout(LOCAL_CASE_TAKES_MS)
+  seedSettings(env, { hintsOff: true })
+  const task = (page: Page, above: string): Locator =>
+    page.locator(`.ws-tab:has-text("${above}") + ${COPIES}`).filter({ hasText: 'count the files' })
+  let app = await launchApp(env)
+  try {
+    let page = await app.firstWindow()
+    await waitBooted(page)
+    const rows = wsRows(page, 'ws-a')
+    await startSessionIn(page, 'ws-a')
+    await waitStartupTurnOver(page, 'ws-a')
+    const above = await tabOf(rows)
+    const started = await koloftRunIn(
+      page,
+      above,
+      'session new --backend claude --name between -- hi'
+    )
+    expect(started.exit).toBe('0')
+    const between = rowsUnder(page, above)
+    await expect(between.locator('.ws-tab-title')).toHaveText('between', within)
+    await expect(between).toHaveClass(/\bst-waiting\b/, within)
+    await switchToRow(page, between)
+    await typeInTheList(page, await tabOf(between), 'count the files')
+    await expect(task(page, 'between')).toHaveClass(/\bst-waiting\b/, within)
+
+    const itsRow = rows.filter({ hasText: 'between' })
+    await pickInMenu(page, itsRow, /^Close$/)
+    await expect(itsRow).toHaveClass(/\bcold\b/, within)
+    await pickInMenu(page, itsRow, 'Remove from list')
+    await expect(rows).toHaveCount(2, within)
+    await expect(task(page, FAKE_SESSION_TITLE)).toHaveCount(1)
+
+    await quitAndClose(app)
+    app = await launchApp(env)
+    page = await app.firstWindow()
+    await waitBooted(page)
+    await expect(task(page, FAKE_SESSION_TITLE)).toHaveCount(1, within)
+    await expect(wsRows(page, 'ws-a')).toHaveCount(2)
+  } finally {
+    await quitAndClose(app)
+  }
+})
+
 for (const remote of [false, true]) {
   // CC§5 ADR-0052
   test(`koloft session close run by a /fork copy ${remote ? 'on a machine over SSH ' : ''}does nothing and says why, and the tab the copy was made in stays open; the same command run by the session of that tab closes it`, async ({
