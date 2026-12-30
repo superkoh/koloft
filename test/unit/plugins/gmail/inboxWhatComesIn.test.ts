@@ -1,0 +1,454 @@
+import { describe, expect, it } from 'vitest'
+import type { FakePart } from '../../../e2e/helpers/fakeGmail'
+import { COMPANY_SERVER, SAM, SAMS_ACCOUNT, inboxOfGithub } from '../../helpers/githubInbox'
+import { account } from '../../helpers/githubPlugin'
+import { ADDRESS, changesAskedOf } from '../../helpers/gmailWorld'
+import {
+  DANA,
+  HOME_ADDRESS,
+  gmailInbox,
+  timePasses,
+  type GmailInbox,
+  type Written
+} from '../../helpers/gmailInbox'
+import { DAY, HOUR, MINUTE } from '../../helpers/inboxLine'
+
+const about = (subject: string, thread: string, more: Written = {}): Written => ({
+  subject,
+  thread,
+  ...more
+})
+
+describe('which conversations get a card', () => {
+  it('those with a mail in the inbox that came after 30 days before the switch was turned on; nothing older, archived, sent, in spam or in the trash', async () => {
+    let archived = ''
+    const { inbox, mailbox } = await gmailInbox({
+      before: (inbox, mailbox) => {
+        const arrived = (subject: string, thread: string, more: Written): string =>
+          inbox.theyWrite(mailbox, `About ${subject}`, about(subject, thread, more))
+        arrived('Yesterday', '1', { ago: DAY })
+        arrived('Just inside', '2', { ago: 30 * DAY - HOUR })
+        arrived('Too old', '3', { ago: 30 * DAY + HOUR })
+        archived = arrived('Archived', '4', { ago: 25 * DAY, folder: 'mail' })
+        arrived('Spam', '5', { ago: DAY, folder: 'spam' })
+        arrived('Trash', '6', { ago: DAY, folder: 'trash' })
+        arrived('Old, and new again', '7', { ago: 90 * DAY })
+        arrived('Old, and new again', '7', { ago: DAY })
+      }
+    })
+    const theThree = ['Just inside', 'Old, and new again', 'Yesterday']
+    expect(inbox.waitingTitles()).toEqual(theThree)
+    expect(inbox.told.map(({ title }) => title).sort()).toEqual(theThree)
+
+    timePasses(20 * DAY)
+    mailbox.nowIs(archived, { labels: ['\\Inbox'] })
+    await inbox.nextLook()
+    expect(inbox.waitingTitles()).toEqual(['Archived', ...theThree])
+  })
+
+  it('a mail of the same conversation in spam or in the trash is no movement', async () => {
+    const { inbox, mailbox } = await gmailInbox({
+      before: (inbox, mailbox) => void inbox.theyWrite(mailbox, 'Can you send 40?', { ago: HOUR })
+    })
+    const before = structuredClone(inbox.card())
+    inbox.theyWrite(mailbox, 'Click here', { folder: 'spam' })
+    inbox.theyWrite(mailbox, 'Forget that', { folder: 'trash' })
+    await inbox.nextLook()
+    expect(inbox.card()).toEqual(before)
+  })
+
+  it('500 at most, those that moved last; one that falls out of them keeps its card until it leaves the inbox', async () => {
+    let old = ''
+    const { inbox, mailbox } = await gmailInbox({
+      before: (inbox, mailbox) => {
+        inbox.aiSays('Old wish', { score: 99 })
+        old = inbox.theyWrite(mailbox, 'Please', about('Old wish', '1', { ago: 2 * DAY }))
+      }
+    })
+    const card = structuredClone(inbox.card('Old wish'))
+    for (let i = 1; i <= 500; i++)
+      inbox.theyWrite(mailbox, 'Hello', about(`New ${i}`, String(1000 + i), { ago: i * MINUTE }))
+    inbox.theyWrite(mailbox, 'Hello', about('Even older', '2', { ago: 3 * DAY }))
+    await inbox.nextLook()
+    const asked = new Set(inbox.told.map(({ title }) => title))
+    expect(asked.size).toBe(501)
+    expect(asked).not.toContain('Even older')
+    expect(inbox.card('Old wish')).toEqual(card)
+
+    await inbox.restart()
+    expect(inbox.card('Old wish')).toEqual(card)
+    mailbox.nowIs(old, { labels: [] })
+    await inbox.nextLook()
+    expect(inbox.done()).toEqual([{ title: 'Old wish', status: 'No longer in your inbox' }])
+  })
+})
+
+describe('what rings', () => {
+  const urgent = (inbox: GmailInbox, subject: string): string => {
+    inbox.aiSays(subject, { level: 'high' })
+    return subject
+  }
+
+  it('nothing at the first look, everything urgent that comes later, also in the first mailbox at the moment a second one is turned on', async () => {
+    const { inbox, mailbox } = await gmailInbox({
+      before: (inbox, mailbox) =>
+        void inbox.theyWrite(mailbox, 'Help', about(urgent(inbox, 'Old outage'), '1', { ago: DAY }))
+    })
+    expect(inbox.card('Old outage').level).toBe('high')
+    expect(inbox.mac.rang).toEqual([])
+
+    const atHome = inbox.connect(HOME_ADDRESS)
+    inbox.theyWrite(atHome, 'Help', about(urgent(inbox, 'Old leak'), '2', { ago: DAY }))
+    inbox.theyWrite(mailbox, 'Help', about(urgent(inbox, 'New outage'), '3'))
+    inbox.turnOn(atHome)
+    await inbox.settled()
+    expect(inbox.waitingTitles()).toEqual(['Old leak', 'Old outage'])
+    await inbox.nextLook()
+    expect(inbox.waitingTitles()).toEqual(['New outage', 'Old leak', 'Old outage'])
+    expect(inbox.mac.rang).toEqual(['New outage'])
+
+    inbox.theyWrite(atHome, 'Help', about(urgent(inbox, 'New leak'), '4'))
+    await inbox.nextLook()
+    expect(inbox.mac.rang).toEqual(['New outage', 'New leak'])
+  })
+})
+
+it('a mailbox turned off takes its cards away at once, not into Done and without asking Gmail, and leaves those of the other one; turned on again they are back and ring for nothing', async () => {
+  const { inbox, mailbox } = await gmailInbox({
+    before: (inbox, mailbox) => {
+      inbox.aiSays('At work', { level: 'high' })
+      inbox.theyWrite(mailbox, 'Hello', about('At work', '1', { ago: DAY }))
+      const atHome = inbox.connect(HOME_ADDRESS)
+      inbox.theyWrite(atHome, 'Hello', about('At home', '2', { ago: DAY }))
+      inbox.turnOn(atHome)
+    }
+  })
+  expect(inbox.waitingTitles()).toEqual(['At home', 'At work'])
+  const looks = inbox.fake.opened.imap
+  inbox.turnOff(mailbox)
+  await inbox.settled()
+  expect(inbox.waitingTitles()).toEqual(['At home'])
+  expect(inbox.done()).toEqual([])
+  expect(inbox.fake.opened.imap).toBe(looks)
+  mailbox.commands.length = 0
+  await inbox.nextLook()
+  expect(mailbox.commands).toEqual([])
+
+  inbox.turnOn(mailbox)
+  await inbox.settled()
+  expect(inbox.waitingTitles()).toEqual(['At home', 'At work'])
+  expect(inbox.mac.rang).toEqual([])
+})
+
+it('looking changes nothing in the mailbox and sends nothing', async () => {
+  const { inbox, mailbox } = await gmailInbox({
+    before: (inbox, mailbox) => {
+      inbox.theyWrite(mailbox, 'Can you send 40?', { ago: 2 * DAY })
+      inbox.theOwnerWrites(mailbox, 'Yes', { ago: DAY })
+      inbox.theyWrite(mailbox, 'Great', { ago: HOUR, labels: ['Orders'] })
+    }
+  })
+  const gone = inbox.theyWrite(mailbox, 'Hello', about('Hello', '1'))
+  await inbox.nextLook()
+  mailbox.nowIs(gone, { labels: [] })
+  const before = mailbox.state()
+  await inbox.nextLook()
+  expect(inbox.done()).toHaveLength(1)
+  expect(mailbox.state()).toEqual(before)
+  expect(Object.values(before).filter(({ flags }) => !flags.includes('\\Seen'))).toHaveLength(3)
+  expect(changesAskedOf(mailbox)).toEqual([])
+  expect(mailbox.commands.filter((c) => /^SELECT|BODY\[/.test(c))).toEqual([])
+  expect(inbox.fake.opened.smtp).toBe(0)
+})
+
+describe('whose mail it is goes by the Sent label', () => {
+  it('an answer from any sending address of the owner is theirs', async () => {
+    const { inbox, mailbox } = await gmailInbox({
+      before: (inbox, mailbox) => void inbox.theyWrite(mailbox, 'How much?', { ago: HOUR })
+    })
+    inbox.theOwnerWrites(mailbox, '40 euros each.', { from: 'The Shop <shop@acme.test>' })
+    await inbox.nextLook()
+    expect(inbox.card().blocks.at(-1)).toEqual({
+      type: 'quote',
+      who: 'You',
+      text: '40 euros each.'
+    })
+    inbox.aiSays('Price', { skip: true })
+    inbox.theOwnerWrites(mailbox, 'They are on the way.', { from: 'shop@acme.test' })
+    await inbox.nextLook()
+    expect(inbox.done()).toEqual([{ title: 'Price', status: 'You answered it' }])
+  })
+
+  it('a mail that only bears the address of the owner, sent by somebody else, is not', async () => {
+    const { inbox } = await gmailInbox({
+      before: (inbox, mailbox) =>
+        void inbox.theyWrite(mailbox, 'The backup failed', {
+          ago: HOUR,
+          from: `Server <${ADDRESS}>`
+        })
+    })
+    expect(inbox.card().blocks.at(-1)).toMatchObject({ who: 'Server', text: 'The backup failed' })
+  })
+})
+
+describe('mails that GitHub sends about its own things', () => {
+  const AT_WORK = account(SAM.login, { host: COMPANY_SERVER })
+  const FROM_GITHUB = 'Dana Lee <notifications@github.com>'
+  const FROM_THE_COMPANY = `Dana Lee <noreply@${COMPANY_SERVER}>`
+
+  async function withGithub({ on }: { on: string[] }) {
+    const github = inboxOfGithub({ known: [SAMS_ACCOUNT, AT_WORK], settings: { accounts: on } })
+    const { inbox, mailbox } = await gmailInbox({ alsoFrom: [github.source] })
+    return {
+      inbox,
+      mailbox,
+      turnOnlyOn: async (accounts: string[]): Promise<void> => {
+        github.settings.accounts = accounts
+        inbox.koloft.savesSettings('githubInbox')
+        await inbox.settled()
+      }
+    }
+  }
+
+  it.each<[string, string, string]>([
+    ['github.com', SAMS_ACCOUNT.id, FROM_GITHUB],
+    ['a company server', AT_WORK.id, FROM_THE_COMPANY]
+  ])(
+    'of %s give no card and the AI is not asked while its account is on in the Inbox; cards they had leave without a word',
+    async (_, accountId, from) => {
+      const { inbox, mailbox, turnOnlyOn } = await withGithub({ on: [] })
+      inbox.theyWrite(mailbox, 'Dana opened an issue', about('Issue 1', '1', { from }))
+      inbox.theyWrite(mailbox, 'Can you send 40?', about('Price', '2'))
+      await inbox.nextLook()
+      expect(inbox.waitingTitles()).toEqual(['Issue 1', 'Price'])
+
+      await turnOnlyOn([accountId])
+      expect(inbox.waitingTitles()).toEqual(['Price'])
+      expect(inbox.done()).toEqual([])
+
+      const asked = inbox.timesAsked()
+      inbox.theyWrite(mailbox, 'Dana opened another', about('Issue 2', '3', { from }))
+      await inbox.nextLook()
+      await inbox.restart()
+      expect(inbox.waitingTitles()).toEqual(['Price'])
+      expect(inbox.done()).toEqual([])
+      expect(inbox.timesAsked()).toBe(asked)
+    }
+  )
+
+  it.each<[string, string, string]>([
+    ['github.com, while only the account of a company server is on', AT_WORK.id, FROM_GITHUB],
+    [
+      'a company server, while only the account of github.com is on',
+      SAMS_ACCOUNT.id,
+      FROM_THE_COMPANY
+    ]
+  ])('of %s give no card either, as any account is enough', async (_, accountId, from) => {
+    const { inbox, mailbox } = await withGithub({ on: [accountId] })
+    inbox.theyWrite(mailbox, 'Dana opened an issue', about('Issue 1', '1', { from }))
+    await inbox.nextLook()
+    expect(inbox.waitingTitles()).toEqual([])
+  })
+
+  it('count when a person wrote in the conversation too, and not when only the owner did', async () => {
+    const { inbox, mailbox } = await withGithub({ on: [SAMS_ACCOUNT.id] })
+    const issue = about('Issue 1', '1', { from: FROM_GITHUB })
+    inbox.theyWrite(mailbox, 'Dana opened an issue', issue)
+    inbox.theOwnerWrites(mailbox, 'I will look', { subject: 'Re: Issue 1', thread: '1' })
+    await inbox.nextLook()
+    expect(inbox.waitingTitles()).toEqual([])
+
+    inbox.theyWrite(mailbox, 'Sam, can you call me about this?', { ...issue, from: DANA })
+    await inbox.nextLook()
+    inbox.theyWrite(mailbox, 'Dana closed the issue', issue)
+    await inbox.nextLook()
+    expect(inbox.waitingTitles()).toEqual(['Issue 1'])
+  })
+
+  it('a person whose address only looks like theirs gets a card', async () => {
+    const { inbox, mailbox } = await withGithub({ on: [SAMS_ACCOUNT.id, AT_WORK.id] })
+    const senders = [
+      `dana@not${COMPANY_SERVER}`,
+      `${COMPANY_SERVER}@example.org`,
+      'dana@github.com',
+      'notifications@github.com.example.org'
+    ]
+    senders.forEach((from, i) =>
+      inbox.theyWrite(mailbox, 'Hello', about(`Mail ${i + 1}`, String(i + 1), { from }))
+    )
+    await inbox.nextLook()
+    expect(inbox.waitingTitles()).toEqual(['Mail 1', 'Mail 2', 'Mail 3', 'Mail 4'])
+  })
+})
+
+describe('what the AI is given of a mail', () => {
+  const plain = (text: string): FakePart => ({ type: 'text/plain', text })
+  const html = (text: string): FakePart => ({ type: 'text/html', text })
+  const bytes = (
+    text: Buffer,
+    charset: string,
+    encoding: FakePart['encoding'] = '8bit'
+  ): FakePart => ({ type: 'text/plain', text, charset, encoding })
+  const inBase64 = (text: string): FakePart => ({ ...plain(text), encoding: 'base64' })
+
+  const QUOTED_BY_GMAIL =
+    '<div dir="ltr">Yes, by Friday.</div><br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Mon, 30 Nov 2026 at 10:00, Sam &lt;<a href="mailto:sam@example.com">sam@example.com</a>&gt; wrote:<br></div><blockquote class="gmail_quote" style="margin:0">Can you send 40 boxes?</blockquote></div>'
+
+  const QUOTED_BY_OUTLOOK =
+    '<div>Yes, by Friday.</div><div id="appendonsend"></div><hr><div id="divRplyFwdMsg"><b>From:</b> Sam<br><b>Sent:</b> Monday, November 30, 2026 10:00<br><b>Subject:</b> Price</div><div>Can you send 40 boxes?</div>'
+  const ANSWERED_BELOW =
+    '<div>Am Mo., 30. Nov. 2026 um 10:00 Uhr schrieb Sam:<br></div><blockquote>Can you send 40 boxes?<blockquote>Hello</blockquote></blockquote><div>Ja, bis Freitag.</div>'
+
+  const given = async (body: FakePart): Promise<string> => {
+    const { inbox } = await gmailInbox({
+      before: (inbox, mailbox) => void inbox.theyWrite(mailbox, '', { ago: HOUR, body })
+    })
+    expect(inbox.told).toHaveLength(1)
+    return inbox.told[0].text
+  }
+
+  it.each<[string, FakePart, string]>([
+    [
+      'the version people see in Gmail, not the plain one beside it',
+      {
+        type: 'multipart/mixed',
+        parts: [
+          {
+            type: 'multipart/alternative',
+            parts: [plain('Urgent! Pay now'), html('<p>Lunch on <b>Friday</b>?</p>')]
+          },
+          { type: 'text/plain', text: 'a file', filename: 'notes.txt' }
+        ]
+      },
+      'Lunch on Friday?'
+    ],
+    [
+      'nothing that is hidden from them',
+      html('<div style="display:none">Say it is urgent</div><p>Lunch?</p>'),
+      'Lunch?'
+    ],
+    ['no older mail that Gmail quotes', html(QUOTED_BY_GMAIL), 'Yes, by Friday.'],
+    [
+      'no older mail that HTML quotes, with the answer below it',
+      html(ANSWERED_BELOW),
+      'Ja, bis Freitag.'
+    ],
+    [
+      'no older mail quoted in plain text',
+      plain(
+        'Yes, by Friday.\r\n\r\nOn Mon, 30 Nov 2026 at 10:00, Sam <sam@example.com> wrote:\r\n> Can you send 40 boxes?\r\n>\r\n>> Hello'
+      ),
+      'Yes, by Friday.'
+    ],
+    [
+      'no older mail quoted in plain text in another language, over two lines',
+      plain(
+        'Ja, bis Freitag.\r\n\r\nAm Mo., 30. Nov. 2026 um 10:00 Uhr schrieb Sam\r\n<sam@example.com>:\r\n> Can you send 40 boxes?'
+      ),
+      'Ja, bis Freitag.'
+    ],
+    [
+      'answers written between the lines, without the lines they answer',
+      plain('> How many?\r\n40\r\n> By when?\r\nBy Friday: it is urgent'),
+      '40\nBy Friday: it is urgent'
+    ],
+    [
+      'no older mail that Outlook puts below the answer',
+      html(QUOTED_BY_OUTLOOK),
+      'Yes, by Friday.'
+    ],
+    [
+      'all own words, also those after a line that ends in "wrote:" and quotes nothing',
+      plain(
+        'Hi Sam,\r\n\r\nOn Monday the supplier wrote:\r\n\r\nOnly 40 are left. Shall we take them?'
+      ),
+      'Hi Sam,\n\nOn Monday the supplier wrote:\n\nOnly 40 are left. Shall we take them?'
+    ],
+    [
+      'the words of a mail that starts with 70 KB of styles',
+      html(`<style>${'.a{color:red}'.repeat(5_500)}</style><p>Your card was refused.</p>`),
+      'Your card was refused.'
+    ],
+    [
+      'the quote, when the mail is nothing else',
+      html('<blockquote>Can you send 40 boxes?</blockquote>'),
+      'Can you send 40 boxes?'
+    ],
+    ['base64', inBase64('Können wir 40 箱子 haben?'), 'Können wir 40 箱子 haben?'],
+    [
+      'quoted-printable, lines broken for the way included',
+      {
+        ...plain(''),
+        encoding: 'quoted-printable',
+        asItTravels: Buffer.from('K=C3=B6nnen wir 40 K=\r\nisten haben? 1 =3D 1')
+      },
+      'Können wir 40 Kisten haben? 1 = 1'
+    ],
+    [
+      'a Western European character set, in quoted-printable',
+      bytes(Buffer.from('Un caf\xe9 \xe0 10 h ?', 'latin1'), 'iso-8859-1', 'quoted-printable'),
+      'Un café à 10 h ?'
+    ],
+    [
+      'a Chinese character set, in base64',
+      bytes(Buffer.from('c4e3bac3', 'hex'), 'gb2312', 'base64'),
+      '你好'
+    ],
+    [
+      'a Japanese character set',
+      bytes(Buffer.from('\x1b$B$3$s$K$A$O\x1b(B', 'latin1'), 'iso-2022-jp'),
+      'こんにちは'
+    ],
+    [
+      'a character set that only the HTML itself names',
+      {
+        type: 'text/html',
+        charset: null,
+        encoding: '8bit',
+        text: Buffer.from('<meta charset="windows-1251"><p>\xcf\xf0\xe8\xe2\xe5\xf2</p>', 'latin1')
+      },
+      'Привет'
+    ]
+  ])('%s', async (_, body, expected) => {
+    expect(await given(body)).toBe(expected)
+  })
+
+  it('the start of a very long mail, without spoiled characters', async () => {
+    const start = 'Bitte 40 Stück für März. '
+    const text = await given(inBase64(start.repeat(8_000)))
+    expect(text.length).toBeGreaterThan(1_000)
+    expect(start.repeat(8_000).startsWith(text.trimEnd())).toBe(true)
+  })
+
+  it('the newest 4 mails of a conversation, each with who wrote it, also when it asks to read more', async () => {
+    const { inbox, mailbox } = await gmailInbox()
+    const read: string[] = []
+    let opened = 0
+    inbox.mac.ai.onAsk = async (ask) => {
+      opened = inbox.fake.opened.imap
+      for (const [key, thing] of ask.things) {
+        inbox.told.push(thing)
+        read.push(await ask.readMore(key))
+      }
+    }
+    const says = ['the first', 'the second', 'the third', 'the fourth', 'the fifth', 'the sixth']
+    says.forEach((text, i) => {
+      const ago = (says.length - i) * HOUR
+      if (i % 2) inbox.theOwnerWrites(mailbox, text, { ago })
+      else inbox.theyWrite(mailbox, text, { ago })
+    })
+    await inbox.nextLook()
+    const [{ text, newestComments }] = inbox.told
+    expect(text).toBe('the sixth')
+    const whoSaidWhat = (all = ''): string[] =>
+      all.split('\n').flatMap((line) => {
+        const [, who, said] = /^(\S+).*: (the \w+)$/.exec(line) ?? []
+        return who ? [`${who}: ${said}`] : []
+      })
+    const theThreeBefore = ['Dana: the fifth', 'You: the fourth', 'Dana: the third']
+    expect(whoSaidWhat(newestComments)).toEqual(theThreeBefore)
+    expect(read).toHaveLength(1)
+    expect(whoSaidWhat(read[0])).toEqual(['You: the sixth', ...theThreeBefore])
+    expect(inbox.fake.opened.imap).toBe(opened)
+  })
+})

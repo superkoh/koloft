@@ -13,6 +13,7 @@ import { bridge as scheduledTasks, type CronBridge } from './scheduled-tasks/pre
 import { bridge as github, type GithubBridge } from './github/preload/bridge'
 import { bridge as discord, type DiscordBridge } from './discord/preload/bridge'
 import { bridge as passwords, type SecretBridge } from './passwords/preload/bridge'
+import { bridge as gmail, type GmailBridge } from './gmail/preload/bridge'
 
 export type PluginBridges = SessionsBridge &
   WorkbenchBridge &
@@ -22,7 +23,8 @@ export type PluginBridges = SessionsBridge &
   CronBridge &
   GithubBridge &
   DiscordBridge &
-  SecretBridge
+  SecretBridge &
+  GmailBridge
 
 export type KoloftApi = CoreApi & PluginBridges
 
@@ -35,5 +37,6 @@ export const pluginBridges = (ipc: PreloadIpc): PluginBridges => ({
   ...scheduledTasks(ipc),
   ...github(ipc),
   ...discord(ipc),
-  ...passwords(ipc)
+  ...passwords(ipc),
+  ...gmail(ipc)
 })

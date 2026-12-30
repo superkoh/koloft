@@ -6,35 +6,29 @@ import { codexCalls, fakeCodexLog } from './helpers/codex'
 import { useTestConnector } from './helpers/connectorSetup'
 import { agySessionCalls, installAgentFor, seedSettings, type E2EEnv } from './helpers/env'
 import { closeSettings, openSettings, settingsNavItems } from './helpers/extensions'
+import {
+  SHOWS_WITHIN_MS,
+  aLineMinuteIsShort,
+  openInboxPage,
+  showTab,
+  theAiAnswers,
+  theAiRanks
+} from './helpers/inboxPage'
 import { readCalls, sendShortcut, waitBooted, wsRows, type AgentName } from './helpers/p1'
 import type { ConnectorStoreFile } from '../../src/core/connector'
 import type { LineThing } from '../../src/core/inboxLine'
 import { TEST_CONNECTOR_ID } from '../../src/main/connectors/testConnector'
-import type { InboxLevel } from '../../src/shared/inbox'
 import { BACKEND_LABEL, SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
 
 const ACCOUNT_ID = 'acc-work'
 const ACCOUNT = 'work@acme.test'
-const LOOKS_EVERY_TICK_MS = '100'
-const A_LINE_MINUTE_TAKES_MS = '50'
-const SHOWS_WITHIN_MS = 25_000
 const A_STARTED_AGENT_LOGS_ITS_LAUNCH_WITHIN_MS = 90_000
 const A_CASE_THAT_STARTS_ONE_AGENT_TAKES_MS = 150_000
 const A_CASE_THAT_STARTS_EVERY_AGENT_TAKES_MS = 240_000
 const MINUTE_MS = 60_000
 
 type OutsideThing = LineThing & { gone?: string }
-
-interface Rank {
-  score: number
-  level?: InboxLevel
-  why?: string
-  skip?: boolean
-  do?: string
-  by?: 'session' | 'owner'
-  where?: string
-}
 
 const LAUNCH_FOLDERS: Record<BackendId, (env: E2EEnv) => string[]> = {
   claude: (env) => readCalls(env).map((c) => c.cwd),
@@ -78,21 +72,6 @@ function waitsOutside(env: E2EEnv, things: OutsideThing[]): void {
 const theServiceIsDown = (env: E2EEnv): void =>
   fs.writeFileSync(feedFile(env), JSON.stringify({ [ACCOUNT]: { things: [], broken: true } }))
 
-const theAiAnswers = (env: E2EEnv, answer: string): void =>
-  fs.writeFileSync(path.join(env.home, 'fake-claude-assist-reply'), answer)
-
-function theAiRanks(env: E2EEnv, asked: [OutsideThing, Rank][]): void {
-  const inTheOrderTheyAreAsked = [...asked].sort(([a], [b]) => b.at - a.at)
-  const things = inTheOrderTheyAreAsked.map(([, rank], i) => ({
-    id: `t${i + 1}`,
-    level: 'normal',
-    skip: false,
-    why: 'it waits for you',
-    ...rank
-  }))
-  theAiAnswers(env, JSON.stringify({ things }))
-}
-
 const wordsTheAiRankedBy = (env: E2EEnv): string[] =>
   fakeCodexLog<{ argv: string[] }>(env, 'fake-claude-print-calls.jsonl')
     .flatMap((call) => call.argv)
@@ -122,9 +101,7 @@ function seedAccount(
   })
   seedSettings(env, { inbox })
   env.launchEnv.KOLOFT_TEST_CONNECTOR_FEED_FILE = feedFile(env)
-  env.launchEnv.KOLOFT_INBOX_LINE_TICK_MS = LOOKS_EVERY_TICK_MS
-  env.launchEnv.KOLOFT_INBOX_LINE_FIRST_LOOK_MS = LOOKS_EVERY_TICK_MS
-  env.launchEnv.KOLOFT_INBOX_LINE_MINUTE_MS = A_LINE_MINUTE_TAKES_MS
+  aLineMinuteIsShort(env)
 }
 
 const accountsUsedIn = (env: E2EEnv, workspace: string): string[] | undefined =>
@@ -137,8 +114,7 @@ const accountsUsedIn = (env: E2EEnv, workspace: string): string[] | undefined =>
 async function openInbox(app: ElectronApplication): Promise<Page> {
   const page = await app.firstWindow()
   await waitBooted(page)
-  await page.locator('.ibx-entry').click()
-  await expect(page.locator('.inbox-page')).toBeVisible()
+  await openInboxPage(page)
   return page
 }
 
@@ -154,9 +130,6 @@ async function expectCards(page: Page, from: string[]): Promise<void> {
     timeout: SHOWS_WITHIN_MS
   })
 }
-
-const showTab = (page: Page, tab: 'needs-you' | 'closed'): Promise<void> =>
-  page.locator(`.ibx-seg button[data-tab="${tab}"]`).click()
 
 async function openPalette(app: ElectronApplication, page: Page): Promise<Locator> {
   await sendShortcut(app, 'shortcut:command-palette')

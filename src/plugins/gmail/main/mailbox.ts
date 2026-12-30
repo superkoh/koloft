@@ -1,6 +1,7 @@
 // ADR-0070
 import type {
   FetchMessageObject,
+  FetchQueryObject,
   ImapFlow,
   ImapFlowError,
   MessageStructureObject,
@@ -8,6 +9,7 @@ import type {
 } from 'imapflow'
 import { Readable } from 'stream'
 import type { MailFolder } from './args'
+import { groupedBy } from './grouped'
 import { oneLine } from './seen'
 
 export interface MailServer {
@@ -30,6 +32,8 @@ export interface MailKey {
   address: string
   key: string
 }
+
+export const keyIn = (secret: string | null): MailKey => JSON.parse(secret ?? '{}') as MailKey
 
 export type SignInTrouble = 'refused' | 'unreachable' | 'other'
 
@@ -262,42 +266,50 @@ export async function uidsOf(mailbox: ImapFlow, query: SearchObject): Promise<nu
 const ASKED_AT_ONCE = 500
 const IDS_IN_ONE_SEARCH = 50
 
-export async function uidsOfIds(mailbox: ImapFlow, ids: readonly string[]): Promise<number[]> {
+async function uidsOfAny(mailbox: ImapFlow, queries: SearchObject[]): Promise<number[]> {
   const uids: number[] = []
-  for (let i = 0; i < ids.length; i += IDS_IN_ONE_SEARCH) {
-    const some = ids.slice(i, i + IDS_IN_ONE_SEARCH).map((emailId) => ({ emailId }))
+  for (let i = 0; i < queries.length; i += IDS_IN_ONE_SEARCH) {
+    const some = queries.slice(i, i + IDS_IN_ONE_SEARCH)
     uids.push(...(await uidsOf(mailbox, some.length === 1 ? some[0] : { or: some })))
   }
   return uids
 }
 
-export async function datesOf(mailbox: ImapFlow, uids: number[]): Promise<FetchMessageObject[]> {
-  const dated: FetchMessageObject[] = []
+export const uidsOfIds = (mailbox: ImapFlow, ids: readonly string[]): Promise<number[]> =>
+  uidsOfAny(
+    mailbox,
+    ids.map((emailId) => ({ emailId }))
+  )
+
+export const uidsOfThreads = (mailbox: ImapFlow, threadIds: readonly string[]): Promise<number[]> =>
+  uidsOfAny(
+    mailbox,
+    threadIds.map((threadId) => ({ threadId }))
+  )
+
+export async function fetchInTurns(
+  mailbox: ImapFlow,
+  uids: number[],
+  query: FetchQueryObject
+): Promise<FetchMessageObject[]> {
+  const mails: FetchMessageObject[] = []
   for (let i = 0; i < uids.length; i += ASKED_AT_ONCE)
-    dated.push(
-      ...(await mailbox.fetchAll(
-        uids.slice(i, i + ASKED_AT_ONCE),
-        { internalDate: true },
-        { uid: true }
-      ))
-    )
-  return dated
+    mails.push(...(await mailbox.fetchAll(uids.slice(i, i + ASKED_AT_ONCE), query, { uid: true })))
+  return mails
 }
 
-export function headsOf(mailbox: ImapFlow, uids: number[]): Promise<FetchMessageObject[]> {
-  return mailbox.fetchAll(
-    uids,
-    {
-      flags: true,
-      envelope: true,
-      internalDate: true,
-      labels: true,
-      threadId: true,
-      bodyStructure: true
-    },
-    { uid: true }
-  )
-}
+export const datesOf = (mailbox: ImapFlow, uids: number[]): Promise<FetchMessageObject[]> =>
+  fetchInTurns(mailbox, uids, { internalDate: true })
+
+export const headsOf = (mailbox: ImapFlow, uids: number[]): Promise<FetchMessageObject[]> =>
+  fetchInTurns(mailbox, uids, {
+    flags: true,
+    envelope: true,
+    internalDate: true,
+    labels: true,
+    threadId: true,
+    bodyStructure: true
+  })
 
 export async function marksOf(
   mailbox: ImapFlow,
@@ -417,6 +429,67 @@ export async function textOf(
   const got = await bytesOf(mailbox, uid, part, TEXT_MAX_BYTES + 1)
   const cut = got.length > TEXT_MAX_BYTES
   return { text: decoded({ bytes: got.subarray(0, TEXT_MAX_BYTES), cut }, part), cut }
+}
+
+const TEXTS_FETCHED_AT_ONCE = 25
+
+const fromQuotedPrintable = (bytes: Buffer): Buffer =>
+  Buffer.from(
+    bytes
+      .toString('latin1')
+      .replace(/=[ \t]*\r?\n|=[0-9a-f]?$/gi, '')
+      .replace(/=([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))),
+    'latin1'
+  )
+
+function unpacked(bytes: Buffer, { encoding }: MessageStructureObject): Buffer {
+  const how = encoding?.toLowerCase()
+  if (how === 'base64') return Buffer.from(bytes.toString('latin1'), 'base64')
+  return how === 'quoted-printable' ? fromQuotedPrintable(bytes) : bytes
+}
+
+export interface TextsWanted {
+  uid: number
+  parts: MessageStructureObject[]
+}
+
+// GMAIL§6
+export async function startsOfTexts(
+  mailbox: ImapFlow,
+  wanted: TextsWanted[],
+  maxBytesOfAMail: number,
+  take: (one: TextsWanted, texts: string[]) => Promise<void>
+): Promise<void> {
+  const numbersOf = ({ parts }: TextsWanted): string[] =>
+    parts.map(({ part }) => part ?? FIRST_AND_ONLY_PART)
+  const alike = groupedBy(
+    wanted.filter(({ parts }) => parts.length),
+    (one) => numbersOf(one).join(' ')
+  )
+  for (const group of alike.values()) {
+    const numbers = numbersOf(group[0])
+    const maxLength = Math.ceil(maxBytesOfAMail / numbers.length)
+    for (let i = 0; i < group.length; i += TEXTS_FETCHED_AT_ONCE) {
+      const some = group.slice(i, i + TEXTS_FETCHED_AT_ONCE)
+      const mails = await mailbox.fetchAll(
+        some.map(({ uid }) => uid),
+        { bodyParts: numbers.map((key) => ({ key, maxLength })) },
+        { uid: true }
+      )
+      const byUid = new Map(
+        mails.filter((mail) => mail.bodyParts).map((mail) => [mail.uid, mail.bodyParts])
+      )
+      for (const one of some) {
+        const fetched = byUid.get(one.uid)
+        if (!fetched) throw new MailTrouble('other', 'GONE')
+        const texts = one.parts.map((part, n) => {
+          const bytes = fetched.get(numbers[n]) || Buffer.alloc(0)
+          return decoded({ bytes: unpacked(bytes, part), cut: bytes.length >= maxLength }, part)
+        })
+        await take(one, texts)
+      }
+    }
+  }
 }
 
 export async function attachmentBytes(

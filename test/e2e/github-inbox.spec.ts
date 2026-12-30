@@ -1,12 +1,22 @@
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { Locator, Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { installFakeGh, seedSettings, setGithubFixture, type E2EEnv } from './helpers/env'
-import { EXT, closeSettings, openSettings } from './helpers/extensions'
+import { closeSettings } from './helpers/extensions'
 import { BOB_TOKEN, addAccount, cloneOf, withFakeGithubFor } from './helpers/githubAccounts'
 import { GithubServer, reachableForTheFakeGh, type Person } from './helpers/githubWorld'
+import {
+  aLineMinuteIsShort,
+  card,
+  expectCards,
+  nothingIsInDone,
+  openInboxPage,
+  openInboxSettings,
+  showTab,
+  turnInTheInbox
+} from './helpers/inboxPage'
 import { gitInit, readCalls, waitBooted, wsRows } from './helpers/p1'
 
 const BOB: Person = { login: 'bob' }
@@ -14,9 +24,6 @@ const DANA: Person = { login: 'dana-lee', name: 'Dana Lee' }
 const SHOP = 'bob/shop'
 const TILL = 'acme/till'
 const DAY_MS = 86_400_000
-const LOOKS_EVERY_TICK_MS = '100'
-const A_LINE_MINUTE_TAKES_MS = '50'
-const SHOWS_WITHIN_MS = 25_000
 const A_STARTED_SESSION_LOGS_ITS_LAUNCH_WITHIN_MS = 60_000
 const MOST_THINGS_IN_ONE_ASK = 10
 
@@ -50,15 +57,12 @@ async function withBobOnGithub(
     installFakeGh(env, { questionsGoTo: questions.url })
     theAiFindsEverythingOrdinary(env)
     seedSettings(env, { hintsOff: true })
-    env.launchEnv.KOLOFT_INBOX_LINE_TICK_MS = LOOKS_EVERY_TICK_MS
-    env.launchEnv.KOLOFT_INBOX_LINE_FIRST_LOOK_MS = LOOKS_EVERY_TICK_MS
-    env.launchEnv.KOLOFT_INBOX_LINE_MINUTE_MS = A_LINE_MINUTE_TAKES_MS
+    aLineMinuteIsShort(env)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
-      await page.locator('.ibx-entry').click()
-      await expect(page.locator('.inbox-page')).toBeVisible()
+      await openInboxPage(page)
       await body(page)
     } finally {
       await quitAndClose(app)
@@ -79,34 +83,6 @@ function cloneWithRemotes(dir: string, remotes: Record<string, string>): void {
 
 const bobIsInTheInbox = (env: E2EEnv): void =>
   seedSettings(env, { githubInbox: { accounts: ['github.com/bob'] } })
-
-const cards = (page: Page): Locator => page.locator('.inbox-page .ibx-item')
-const card = (page: Page, title: string): Locator =>
-  cards(page).filter({ has: page.locator('.ibx-what', { hasText: title }) })
-
-async function expectCards(page: Page, titles: string[]): Promise<void> {
-  await expect
-    .poll(async () => (await cards(page).locator('.ibx-what').allTextContents()).sort(), {
-      timeout: SHOWS_WITHIN_MS
-    })
-    .toEqual([...titles].sort())
-}
-
-const showTab = (page: Page, tab: 'needs-you' | 'closed'): Promise<void> =>
-  page.locator(`.ibx-seg button[data-tab="${tab}"]`).click()
-
-async function openInboxSettings(page: Page): Promise<Locator> {
-  await openSettings(page)
-  await page.locator(EXT.nav, { hasText: 'Inbox' }).click()
-  return page.locator('.set-main')
-}
-
-async function turnInTheInbox(page: Page, name: string, { on }: { on: boolean }): Promise<void> {
-  const its = (await openInboxSettings(page)).getByRole('switch', { name, exact: true })
-  await expect(its).toBeChecked({ checked: !on })
-  await its.setChecked(on)
-  await closeSettings(page)
-}
 
 test('once a GitHub account is turned on in Settings ▸ Inbox, an issue assigned to me, a pull request that asks for my review and my own old pull request are cards with a button each; “Work on it” starts a session in the workspace of that repository with the number and the address of the issue, and the card goes to Done; an issue assigned to me in a repository no workspace has stays out', async ({
   env
@@ -195,12 +171,6 @@ test('a repository switched off in Settings ▸ Inbox takes its cards away, thos
   bobIsInTheInbox(env)
 
   const all = ['The total is wrong', 'The receipt is empty', 'The till is slow']
-  const nothingIsInDone = async (page: Page): Promise<void> => {
-    await showTab(page, 'closed')
-    await expect(page.getByText('Nothing finished in the last 7 days.')).toBeVisible()
-    await showTab(page, 'needs-you')
-  }
-
   await withBobOnGithub(
     env,
     world,

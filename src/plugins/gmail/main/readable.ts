@@ -152,12 +152,17 @@ export interface TextFromHtml {
   cut: boolean
 }
 
+export const QUOTE_MARK = '>'
 const PARSED_AT_ONCE_CHARS = 64 * 1024
 const DEEPER_THAN_ANY_REAL_MAIL = 1000
 const IS_FOLLOWED = /^\s*(https?|mailto):/i
 
 // ADR-0070
-export async function textFromHtml(html: string, everything = false): Promise<TextFromHtml> {
+export async function textFromHtml(
+  html: string,
+  everything = false,
+  { quotesAndAddresses = true } = {}
+): Promise<TextFromHtml> {
   const { Parser } = await import('htmlparser2')
   const out: string[] = []
   let end = '\n\n'
@@ -194,15 +199,22 @@ export async function textFromHtml(html: string, everything = false): Promise<Te
   const parser = new Parser({
     onopentag(name, at) {
       if (STARTS_A_LINE.has(name)) breakLine(HAS_ROOM_AROUND.has(name))
+      const isLeftOut = !quotesAndAddresses && name === 'blockquote'
+      if (isLeftOut && !now().skipped) put(QUOTE_MARK)
       const rules = rulesIn(at.style ?? '')
       open.push({
-        skipped: now().skipped || SKIPPED.has(name),
+        skipped: now().skipped || SKIPPED.has(name) || isLeftOut,
         hidden: now().hidden || 'hidden' in at || hides(rules),
         ...lookOf(name, rules, now())
       })
       hidSome ||=
         everything && (!isToldInWords(name, at) || (name === 'a' && !!link && 'href' in at))
-      if (name === 'a' && !link && (everything ? /\S/ : IS_FOLLOWED).test(at.href ?? ''))
+      if (
+        name === 'a' &&
+        quotesAndAddresses &&
+        !link &&
+        (everything ? /\S/ : IS_FOLLOWED).test(at.href ?? '')
+      )
         link = { href: at.href.trim(), words: '', depth: open.length }
       if (name === 'br') put('\n')
       else if (name === 'li') add('- ')
