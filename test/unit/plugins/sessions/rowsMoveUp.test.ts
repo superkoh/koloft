@@ -101,7 +101,7 @@ function koloft() {
 
   function archive(id: string): void {
     stops(id)
-    const rowAbove = manager.rowAbove(id)
+    const rowAbove = manager.linkedTo(id)
     listed.delete(id)
     copies.forget(id)
     started.forget(id, rowAbove)
@@ -131,6 +131,10 @@ function koloft() {
       copies.carriedOn(id, next)
       listed.add(next)
       started.bound(tabOf(id), next)
+    },
+    comesBack(id: string): void {
+      listed.add(id)
+      started.bound(tabOf(id), id)
     },
     shownNow: (): SessionRow[] => shown[0].rows,
     removes: archive,
@@ -191,6 +195,12 @@ const MIXED: Chain[] = [
   ['A', ['started', 'B'], ['typed', 'C'], ['started', 'D']],
   ['A', ['forked', 'B'], ['started', 'C'], ['typed', 'D']]
 ]
+const ORDERS = {
+  'first B then C': [['B'], ['C'], ['A']],
+  'first C then B': [['C'], ['B'], ['A']],
+  'B and right after it C': [['B', 'C'], ['A']],
+  'C and right after it B': [['C', 'B'], ['A']]
+}
 const LEAVES: Record<string, (id: string, nowShown: Nested) => void> = {
   'taken off with Remove from list': (id) => sidebar.removes(id),
   'closed for good': (id, nowShown) =>
@@ -203,19 +213,24 @@ const LEAVES: Record<string, (id: string, nowShown: Nested) => void> = {
 it.each(
   Object.keys(LEAVES).flatMap((how) =>
     MIXED.flatMap((chain) =>
-      [
-        ['B', 'C'],
-        ['C', 'B']
-      ].map((order) => ({ how, chain, order, links: chain.slice(1).join(' > ') }))
+      Object.entries(ORDERS).map(([when, order]) => ({
+        how,
+        when,
+        chain,
+        order,
+        links: chain.slice(1).join(' > ')
+      }))
     )
   )
 )(
-  'in a chain of four, A > $links, what sat under a row $how moves under the next one up at once, first $order.0 then $order.1, and stays there once Koloft was started again; it is at the top level only when A is gone too',
+  'in a chain of four, A > $links, what sat under a row $how moves under the next one up at once, $when, and stays there once Koloft was started again; it is at the top level only when A is gone too',
   async ({ how, chain, order }) => {
     let left = await build(chain)
-    for (const id of [...order, 'A']) {
-      left = left.filter((other) => other !== id)
-      LEAVES[how](id, nested(left))
+    for (const beforeTheNextLook of order) {
+      for (const id of beforeTheNextLook) {
+        left = left.filter((other) => other !== id)
+        LEAVES[how](id, nested(left))
+      }
       expect(await tree()).toEqual(nested(left))
       expect(await treeAfterARestart()).toEqual(nested(left))
     }
@@ -236,18 +251,41 @@ it.each(SESSION_BACKENDS)(
 )
 
 it.each<Link>(['typed', 'forked'])(
-  'a session with koloft session new still belongs to the one that started it once both moved up, and the %s one it moved up with does not become started by the session above',
+  'a session with koloft session new still belongs to the one that started it once both moved up, and the %s one it moved up with does not become started by the session above; nor does the first once that one is removed too, though it then sits under the session above, also after its own /clear and once Koloft was started again',
   async (link) => {
     await build(['A', ['started', 'S'], [link, 'T'], ['started', 'K']])
     sidebar.removes('S')
     expect(await treeAfterARestart()).toEqual(nested(['A', 'T', 'K']))
     const startedBy = (id: string, caller: string): boolean =>
       sidebar.started.startedBy({ sessionId: id }, { sessionId: caller })
-    expect(sidebar.started.startersOf({ sessionId: 'T' })).toEqual([])
-    expect(startedBy('T', 'A')).toBe(false)
+    const startedByNobody = (id: string): void => {
+      expect(sidebar.started.startersOf({ sessionId: id })).toEqual([])
+      expect(startedBy(id, 'A')).toBe(false)
+    }
+    startedByNobody('T')
     expect(startedBy('K', 'T')).toBe(true)
+
+    sidebar.removes('T')
+    expect(await treeAfterARestart()).toEqual(nested(['A', 'K']))
+    startedByNobody('K')
+    sidebar.clears('K', 'K-after-clear')
+    expect(await tree()).toEqual(nested(['A', 'K-after-clear']))
+    expect(await treeAfterARestart()).toEqual(nested(['A', 'K-after-clear']))
+    startedByNobody('K-after-clear')
   }
 )
+
+it('a session removed from the list and brought back with Restore session stands at the top level with the task typed in it, also after its /clear and once Koloft was started again', async () => {
+  await build(['A', ['started', 'S'], ['typed', 'T']])
+  sidebar.removes('S')
+  expect(await treeAfterARestart()).toEqual(nested(['A', 'T']))
+  sidebar.comesBack('S')
+  expect(await tree()).toEqual({ A: {}, S: { T: {} } })
+  sidebar.clears('S', 'S-after-clear')
+  const afterItsClear = { A: {}, 'S-after-clear': { T: {} } }
+  expect(await tree()).toEqual(afterItsClear)
+  expect(await treeAfterARestart()).toEqual(afterItsClear)
+})
 
 it('a task typed in a session Assist started is not marked as started by Assist once that session is removed', async () => {
   sidebar.links('started', BUTLER, 'S')
