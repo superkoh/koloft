@@ -543,6 +543,48 @@ Not probed: the same over a remote machine's app-server; what `interrupt_agent` 
 `multi_agent_v2` child, or a child reported `shutdown` or `notFound`, does to its
 commands; a `multi_agent_v2` child given a follow-up task after it ended.
 
+### A finished child agent after its conversation is stopped and resumed
+
+Measured 2026-12-29, codex-cli 0.161.0 and 0.180.0 (darwin-arm64 npm packages), a bare
+`codex app-server --stdio` (no Koloft `-c` list) in a throwaway `CODEX_HOME` whose model
+was a stand-in Responses server on localhost, `[features]` at its defaults, so the spawn
+went through `multi_agent_v1`. The parent called `spawn_agent` and ended its turn; the
+child answered 2 to 3 s later and ended its own; no `close_agent`. The app-server then got
+SIGTERM, a new one sent `thread/resume` for the parent, and a new turn had the model call
+one tool. 1 run per version and case, plus one per version without the restart.
+
+- **The child's result is kept.** The first model request after the resume holds the
+  parent's earlier messages and a `user` message `<subagent_notification>` with the child's
+  `agent_path` (its thread ID) and `status: {completed: "<its last message>"}`, though the
+  parent had taken no turn since the child ended.
+- **The child is not loaded**: `thread/loaded/list` holds the parent alone. What the model
+  gets back from each tool, on both versions:
+
+  | Tool, with the old child's ID | Answer to the model |
+  | --- | --- |
+  | `send_input` | `agent with id <id> not found` |
+  | `close_agent` | `agent with id <id> not found` |
+  | `wait_agent` | `{"status":{"<id>":"not_found"},"timed_out":false}`, at once |
+  | `resume_agent` | `{"status":"pending_init"}` |
+
+  The turn went on and completed each time. On 0.161.0 the refused call is a
+  `collabAgentToolCall` with `status: "failed"` and `agentsStates[<child>].status:
+  "notFound"`; on 0.180.0 a refused `sendInput` or `closeAgent` sends no item, and a
+  refused `wait` is a `failed` item with no receivers.
+- **`resume_agent` brings the child back.** Its item (`tool: "resumeAgent"`) completes with
+  `pendingInit` after the child's `thread/status/changed` to `idle`, and no turn starts.
+  `send_input`, `wait_agent` and `close_agent` then work as before the stop.
+- **`send_input` to a finished child gives the state from before the new work.** Its
+  completed item says `completed` (or `pendingInit` after a `resume_agent`), then come the
+  child's `active` and `turn/started`. In 1 of 4 runs (0.161.0) that item came after the
+  child's `turn/started`, so an `agentsStates` value can be older than the child's own
+  events.
+- The real TUI (`codex resume <id>` in a Python PTY, 1 run per version) redrew the
+  conversation, showed no error, and took the next prompt.
+
+Not probed: Linux; a child of a child; `multi_agent_v2`, whose child leaves Koloft's list
+when it ends.
+
 ### A background command whose conversation the tab left
 
 Measured 2026-12-28, codex-cli 0.161.0 and 0.180.0 (darwin-arm64) and 0.180.0

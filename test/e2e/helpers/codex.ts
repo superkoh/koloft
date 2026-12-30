@@ -9,16 +9,20 @@ import {
   centerTerm,
   closeActiveTab,
   newSessionInWith,
+  oneStillRunning,
   openMenu,
   restoreOffered,
   runIn,
   sendShortcut,
   startSessionIn,
+  switchToRow,
   termIds,
   terminalText,
   waitStartupTurnOver,
   wsRows
 } from './p1'
+
+const HELPER_OUTLASTS_THE_CASE_MS = 600_000
 
 export interface CodexCall {
   pid: number
@@ -496,6 +500,52 @@ export function threadsLetGo(wire: CodexWireLine[]): unknown[] {
 }
 
 export const CODEX_KEEPS_A_THREAD_NOBODY_FOLLOWS_MS = 5000
+
+// CODEX§4
+export async function aHelperFinishes(page: Page, row: Locator, home: string): Promise<void> {
+  fs.writeFileSync(path.join(home, 'fake-codex-child-ms'), '1000')
+  await runIn(page, centerTerm(page), 'spawn child')
+  const badge = row.locator('.ws-tab-parked')
+  await expect(badge).toHaveText('⏸ 1', { timeout: 30_000 })
+  await expect(badge).toHaveAttribute('title', /^agent · Agent [0-9a-f]{8} · waiting$/m)
+  await expect(row).toHaveClass(/st-waiting|st-idle/)
+}
+
+// CODEX§4
+export async function aHelperBroughtBackKeepsItAwakeUntilClosed({
+  page,
+  row,
+  home,
+  otherRow,
+  pastItsSleepTimeMs,
+  alive
+}: {
+  page: Page
+  row: Locator
+  home: string
+  otherRow: Locator
+  pastItsSleepTimeMs: number
+  alive: () => boolean
+}): Promise<void> {
+  fs.writeFileSync(path.join(home, 'fake-codex-child-ms'), String(HELPER_OUTLASTS_THE_CASE_MS))
+  await runIn(page, centerTerm(page), 'bring child back')
+  const running = oneStillRunning(row)
+  await expect(running).toBeVisible({ timeout: 30_000 })
+  await expect(row).toHaveClass(/\bst-working\b/)
+  await running.click()
+  await expect(page.locator('.tbu-pop.parked')).toContainText(/agent · Agent [0-9a-f]{8} · working/)
+  await page.keyboard.press('Escape')
+
+  await switchToRow(page, otherRow)
+  await page.waitForTimeout(pastItsSleepTimeMs)
+  expect(alive()).toBe(true)
+  await expect(row).toHaveClass(/\bst-working\b/)
+  await expect(running).toBeVisible()
+
+  await switchToRow(page, row)
+  await runIn(page, centerTerm(page), 'close child')
+  await expect(row.locator('.ws-tab-parked')).toHaveCount(0, { timeout: 30_000 })
+}
 
 export async function leavesTwoConversationsUntilCodexClosesTheSecond({
   page,

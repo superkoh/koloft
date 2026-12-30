@@ -137,6 +137,11 @@ const limitsNamedIn = ({ approvalPolicy, sandbox, permissions, sandboxPolicy }) 
 }
 const limitsFile = (id) => path.join(sessions, id + '.limits')
 const rememberLimits = (id, limits) => fs.writeFileSync(limitsFile(id), JSON.stringify(limits))
+// CODEX§4
+const helperFile = (id) => path.join(sessions, id + '.helper')
+const rememberHelper = (id, childId) => fs.writeFileSync(helperFile(id), childId)
+const helperSpawnedIn = (id) =>
+  fs.existsSync(helperFile(id)) ? fs.readFileSync(helperFile(id), 'utf8') : undefined
 const saidToThisServer = (key) =>
   argv.map((arg) => new RegExp(`^${key}="([\\w-]+)"$`).exec(arg)?.[1]).find(Boolean) ??
   topLevelStringInConfig(key)
@@ -945,6 +950,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         // CODEX§4
         const childId = crypto.randomUUID()
         spawnedChildren.set(thread.id, childId)
+        rememberHelper(thread.id, childId)
         event('item/completed', {
           threadId: thread.id,
           turnId: turn.id,
@@ -962,6 +968,44 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         setTimeout(() => complete(thread, turn), 120)
         setTimeout(
           () => event('thread/status/changed', { threadId: childId, status: { type: 'idle' } }),
+          Number(read('fake-codex-child-ms', '4000'))
+        )
+      } else if (text === 'bring child back' && helperSpawnedIn(thread.id)) {
+        // CODEX§4
+        const childId = helperSpawnedIn(thread.id)
+        const childTurn = { id: crypto.randomUUID(), status: 'inProgress', items: [], error: null }
+        const childIs = (type) =>
+          event('thread/status/changed', { threadId: childId, status: { type, activeFlags: [] } })
+        const calls = (tool) =>
+          event('item/completed', {
+            threadId: thread.id,
+            turnId: turn.id,
+            item: {
+              type: 'collabAgentToolCall',
+              id: `${tool}-${turn.id}`,
+              tool,
+              status: 'completed',
+              senderThreadId: thread.id,
+              receiverThreadIds: [childId],
+              agentsStates: { [childId]: { status: 'pendingInit' } }
+            }
+          })
+        spawnedChildren.set(thread.id, childId)
+        childIs('idle')
+        calls('resumeAgent')
+        calls('sendInput')
+        childIs('active')
+        event('turn/started', { threadId: childId, turn: childTurn })
+        setTimeout(() => complete(thread, turn), 120)
+        setTimeout(
+          () => {
+            if (spawnedChildren.get(thread.id) !== childId) return
+            childIs('idle')
+            event('turn/completed', {
+              threadId: childId,
+              turn: { ...childTurn, status: 'completed' }
+            })
+          },
           Number(read('fake-codex-child-ms', '4000'))
         )
       } else if (text === 'close child' && spawnedChildren.has(thread.id)) {

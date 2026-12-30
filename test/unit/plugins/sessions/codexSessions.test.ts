@@ -2686,6 +2686,206 @@ describe('CodexSessions', () => {
     expect(closes).toEqual([launched.id])
   })
 
+  // CODEX§4
+  describe('a Codex session with a helper that Codex never says is over', () => {
+    const CHILD = '33333333-3333-4333-8333-333333333333'
+    const USUAL_TIME_TO_SLEEP_MS = 34 * 60_000
+    const FAR_PAST_IT_MS = 3 * USUAL_TIME_TO_SLEEP_MS
+    const APPROVAL = 7
+    let slept: string[]
+
+    const server = (method: string, params: Record<string, unknown>, id?: number): void =>
+      transports.at(-1)!.options.onFrame('server', {
+        method,
+        ...(id !== undefined && { id }),
+        params: { threadId: A, ...params }
+      })
+    const childStatus = (type: string, activeFlags: string[] = []): void =>
+      server('thread/status/changed', { threadId: CHILD, status: { type, activeFlags } })
+    const childTurn = (method: 'turn/started' | 'turn/completed', id: string): void =>
+      server(method, { threadId: CHILD, turn: { id, status: 'completed' } })
+    const childStarts = (turn: string): void => {
+      childStatus('active')
+      childTurn('turn/started', turn)
+    }
+    const childEnds = (turn: string): void => {
+      childStatus('idle')
+      childTurn('turn/completed', turn)
+    }
+    const theMainAgentCalls = (tool: string, childIs: string): void =>
+      server('item/completed', {
+        item: {
+          type: 'collabAgentToolCall',
+          id: `call ${tool}`,
+          tool,
+          status: 'completed',
+          senderThreadId: A,
+          receiverThreadIds: [CHILD],
+          agentsStates: { [CHILD]: { status: childIs } }
+        }
+      })
+    const inAMainTurn = (id: string, whatItDoes: () => void): void => {
+      server('turn/started', { turn: { id } })
+      whatItDoes()
+      server('turn/completed', { turn: { id, status: 'completed' } })
+    }
+    const askedOfTheOwner = (method: string, flag: string): void => {
+      childStatus('active', [flag])
+      server(method, { threadId: CHILD, command: 'npm test', questions: [] }, APPROVAL)
+    }
+    const theOwnerAnswers = (result: object): void => {
+      transports.at(-1)!.options.onFrame('client', { id: APPROVAL, result })
+      childStatus('active')
+      childEnds('first')
+    }
+    const helperCommand = (method: string, status: string): void =>
+      server(method, {
+        threadId: CHILD,
+        item: { type: 'commandExecution', id: 'dev', command: 'npm run dev', status }
+      })
+    const helpersListed = (): unknown =>
+      sessions
+        .list()
+        .at(-1)
+        ?.background?.map(({ kind, label, state }) => `${kind} · ${label} · ${state}`)
+    const FINISHED = ['agent · Agent 33333333 · waiting']
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      slept = []
+      deps.runtime.on('auto-close', ({ tabId }: { tabId: string }) => slept.push(tabId))
+    })
+
+    async function aSessionThatSpawnedAHelper(): Promise<string> {
+      const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
+      bind()
+      inAMainTurn('main', () => {
+        theMainAgentCalls('spawnAgent', 'pendingInit')
+        childStarts('first')
+      })
+      return id
+    }
+
+    async function sleepsOnlyAfterTheUsualTime(tabId: string): Promise<void> {
+      await vi.advanceTimersByTimeAsync(USUAL_TIME_TO_SLEEP_MS - 1)
+      expect(slept).toEqual([])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(slept).toEqual([tabId])
+    }
+
+    it('goes to sleep after the usual 30 idle minutes once the helper has finished, and until then its row still lists the helper as waiting', async () => {
+      const tab = await aSessionThatSpawnedAHelper()
+      childEnds('first')
+      expect(helpersListed()).toEqual(FINISHED)
+      await sleepsOnlyAfterTheUsualTime(tab)
+      expect(helpersListed()).toEqual(FINISHED)
+    })
+
+    it.each<[string, () => void, () => void]>([
+      ['still works', () => {}, () => childEnds('first')],
+      [
+        'waits on an approval',
+        () => askedOfTheOwner('item/commandExecution/requestApproval', 'waitingOnApproval'),
+        () => theOwnerAnswers({ decision: 'accept' })
+      ],
+      [
+        'waits on an answer to its question',
+        () => askedOfTheOwner('item/tool/requestUserInput', 'waitingOnUserInput'),
+        () => theOwnerAnswers({ answers: {} })
+      ],
+      [
+        'has finished but left a command running',
+        () => {
+          helperCommand('item/started', 'inProgress')
+          childEnds('first')
+        },
+        () => helperCommand('item/completed', 'completed')
+      ],
+      [
+        'does new work it was given after it had finished',
+        () => {
+          childEnds('first')
+          inAMainTurn('more', () => {
+            theMainAgentCalls('sendInput', 'completed')
+            childStarts('second')
+          })
+        },
+        () => childEnds('second')
+      ],
+      [
+        'does new work it was given after it had finished, though Codex calls it finished once more after that work started',
+        () => {
+          childEnds('first')
+          inAMainTurn('more', () => {
+            childStarts('second')
+            theMainAgentCalls('sendInput', 'completed')
+          })
+        },
+        () => childEnds('second')
+      ]
+    ])(
+      'stays awake while the helper %s, and goes to sleep the usual time after that is over',
+      async (_what, begins, isOver) => {
+        const tab = await aSessionThatSpawnedAHelper()
+        begins()
+        await vi.advanceTimersByTimeAsync(FAR_PAST_IT_MS)
+        expect(slept).toEqual([])
+        isOver()
+        expect(helpersListed()).toEqual(FINISHED)
+        await vi.advanceTimersByTimeAsync(USUAL_TIME_TO_SLEEP_MS)
+        expect(slept).toEqual([tab])
+      }
+    )
+
+    describe('that the main agent brought back with resume_agent after the session slept and woke', () => {
+      async function aWokenSessionWhoseHelperIsBack(): Promise<string> {
+        const first = await aSessionThatSpawnedAHelper()
+        childEnds('first')
+        await sessions.stop(first)
+        await sessions.resume({ sessionId: codexSessionKey(A), cwd: repo })
+        bind(1, A, repo, 1, 'thread/resume')
+        inAMainTurn('back', () => {
+          childStatus('idle')
+          theMainAgentCalls('resumeAgent', 'pendingInit')
+        })
+        return sessions.list()[0].tabId!
+      }
+
+      it('lists the helper as waiting and goes to sleep after the usual time while it has no work', async () => {
+        const tab = await aWokenSessionWhoseHelperIsBack()
+        expect(helpersListed()).toEqual(FINISHED)
+        await sleepsOnlyAfterTheUsualTime(tab)
+      })
+
+      it('takes the helper off its row once the main agent closes it', async () => {
+        await aWokenSessionWhoseHelperIsBack()
+        expect(helpersListed()).toEqual(FINISHED)
+        inAMainTurn('over', () => {
+          childStatus('notLoaded')
+          theMainAgentCalls('closeAgent', 'completed')
+        })
+        expect(helpersListed()).toBeUndefined()
+      })
+
+      it.each([
+        ['before', [() => theMainAgentCalls('sendInput', 'pendingInit'), () => childStarts('new')]],
+        ['after', [() => childStarts('new'), () => theMainAgentCalls('sendInput', 'pendingInit')]]
+      ])(
+        'stays awake while the helper does the new work it was sent, told %s that work starts, and goes to sleep the usual time after it ends',
+        async (_when, inThisOrder) => {
+          const tab = await aWokenSessionWhoseHelperIsBack()
+          inAMainTurn('more', () => inThisOrder.forEach((happens) => happens()))
+          expect(helpersListed()).toEqual(['agent · Agent 33333333 · working'])
+          await vi.advanceTimersByTimeAsync(FAR_PAST_IT_MS)
+          expect(slept).toEqual([])
+          childEnds('new')
+          expect(helpersListed()).toEqual(FINISHED)
+          await sleepsOnlyAfterTheUsualTime(tab)
+        }
+      )
+    })
+  })
+
   it('shows the files a Codex patch wrote on the session, and counts the patch as a live write only once its file is in the list', async () => {
     await sessions.launch({ kind: 'codex', cwd: repo })
     bind()

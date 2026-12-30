@@ -850,6 +850,7 @@ export interface BackgroundItem {
   quietMs?: number
   stoppable?: boolean
   ofALeftConversation?: boolean
+  letsTheSessionSleep?: boolean
 }
 
 export type WorkInHand = 'working' | 'approval' | 'background'

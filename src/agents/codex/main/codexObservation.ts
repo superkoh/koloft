@@ -1346,7 +1346,9 @@ export class CodexObservation {
       const receivers = Array.isArray(item.receiverThreadIds) ? item.receiverThreadIds : []
       for (const id of receivers) {
         if (typeof id !== 'string' || id === root) continue
-        if (item.tool === 'spawnAgent' && item.status === 'completed') this.childRoots.set(id, root)
+        const spawned = item.tool === 'spawnAgent'
+        if ((spawned || item.tool === 'resumeAgent') && item.status === 'completed')
+          this.childRoots.set(id, root)
         if (this.childRoots.get(id) !== root) continue
         const status = record(record(item.agentsStates)[id]).status
         const key = `agent:${id}`
@@ -1359,12 +1361,13 @@ export class CodexObservation {
               if (activity.owner === id) this.activities.delete(activity.id)
           this.helperOver(id, root)
         } else {
-          const state =
-            status === 'running' || status === 'pendingInit'
-              ? 'working'
-              : status === 'completed' || status === 'interrupted' || status === 'errored'
-                ? 'waiting'
-                : 'unknown'
+          const isInATurn =
+            this.childTurns.has(id) || status === 'running' || (spawned && status === 'pendingInit')
+          const state = isInATurn
+            ? 'working'
+            : ['pendingInit', 'completed', 'interrupted', 'errored'].includes(String(status))
+              ? 'waiting'
+              : 'unknown'
           this.activities.set(key, {
             id: key,
             kind: 'agent',
@@ -1487,7 +1490,8 @@ export class CodexObservation {
         label,
         state,
         ...(processId && { stoppable: true }),
-        ...(root !== this.threadId && { ofALeftConversation: true })
+        ...(root !== this.threadId && { ofALeftConversation: true }),
+        ...(kind === 'agent' && state === 'waiting' && { letsTheSessionSleep: true })
       }))
     this.emit({ type: 'background-changed', items })
     this.letGoOfThreadsWhoseCommandsEnded()
