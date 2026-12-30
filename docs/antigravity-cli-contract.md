@@ -55,6 +55,15 @@ only downloaded the public release.
   `server` and `server run` print the sign-in address; `usage` exits 1; `acp` waits on
   standard input. Measured 2026-12-30, agy 1.6.6 linux-arm64, Docker with no network,
   signed out, a python pty, one run each, watched for 8 s. Signed in: not probed.
+- **`agy acp` calls the model, on the account `--gemini_dir` names.** `agy
+  --gemini_dir=<dir> acp`, driven over its JSON-RPC (`initialize`, `session/new`,
+  `session/prompt`), sent the fake Gemini server the prompt with the key it was given and
+  made nothing under `HOME`. `acp --login` signs in, then exits (its `--help`; not run).
+  The word after `-p` is the prompt even when it names a subcommand: `agy -p usage` and
+  `agy -p login` each got the model's answer. `server run` on the API-key route exits:
+  `shared CLI server requires saved CLI credentials (not signed in; …)`; `usage`
+  there exits 2, `not available with a Gemini API key`. Measured 2026-12-30, agy 1.6.6
+  linux-arm64 (sha512 checked), Docker with no network, one run each.
 - Flags that take a value: `--add-dir`, `--agent`, `--conversation`, `--effort`,
   `-i`/`--prompt-interactive`, `--input-format`, `--json-schema`, `--log-file`,
   `--mode`, `--model`, `--output-format`, `--print-timeout`, `--project`;
