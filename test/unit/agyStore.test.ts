@@ -449,6 +449,23 @@ describe('the transcript (AGY§8)', () => {
     expect((await follower.catchUp()).turns.map((t) => t.reply)).toEqual(['two'])
   })
 
+  it('when the next turn begins during a read that does not find its prompt yet, the last turn there is the one that just ended and comes out at that read, also when an earlier turn already told closes in it', async () => {
+    const follower = new TranscriptFollower(transcript)
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('first') },
+      { type: 'PLANNER_RESPONSE', content: 'one' }
+    ])
+    expect((await follower.catchUp()).turns.map((t) => t.reply)).toEqual(['one'])
+    appendTranscript(transcript, [
+      { type: 'USER_INPUT', content: ownerTyped('second') },
+      { type: 'PLANNER_RESPONSE', content: 'two' }
+    ])
+    let nextBegan = false
+    const read = follower.catchUp(() => nextBegan)
+    nextBegan = true
+    expect((await read).turns.map((t) => t.reply)).toEqual(['two'])
+  })
+
   it('a resumed conversation whose transcript was not there to read when it was opened gives only its last turn at the first read, not its history', async () => {
     const follower = new TranscriptFollower(transcript, Promise.resolve())
     expect((await follower.catchUp()).turns).toEqual([])

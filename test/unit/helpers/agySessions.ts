@@ -129,7 +129,8 @@ export async function koloftRelaunchedWithWhatItRemembered(): Promise<void> {
 
 export async function koloftUpdatedWhileTheTabRanOn(
   tabId: string,
-  asSaved: (facts: Record<string, unknown>) => Record<string, unknown>
+  asSaved: (facts: Record<string, unknown>) => Record<string, unknown>,
+  whileKoloftWasClosed = (): void => {}
 ): Promise<void> {
   let saved = ''
   Object.assign(pty, {
@@ -139,13 +140,11 @@ export async function koloftUpdatedWhileTheTabRanOn(
   sessions.noteFactsForTheNextKoloft()
   sessions['runs'].clear()
   pty.removeAllListeners()
+  const logBytesWhenKoloftLeft = fs.statSync(tabEnv(tabId).KOLOFT_AGY_LOG!).size
+  whileKoloftWasClosed()
   await koloftRelaunchedWithWhatItRemembered()
   sessions = new AgySessions(path.join(home, 'agy-sessions.json'), sessions['deps'])
-  sessions.takeBack({
-    tabId,
-    facts: asSaved(JSON.parse(saved)),
-    logBytesWhenKoloftLeft: fs.statSync(tabEnv(tabId).KOLOFT_AGY_LOG!).size
-  })
+  sessions.takeBack({ tabId, facts: asSaved(JSON.parse(saved)), logBytesWhenKoloftLeft })
 }
 
 export let server: http.Server
