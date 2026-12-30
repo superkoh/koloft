@@ -3,6 +3,7 @@ import type { OneShotTarget } from '@core/agent/agentsMain'
 import type { ModelOnAccounts } from '@shared/types'
 import { accountsWithItsModel, modelOnTheAccount } from '@agents/kit/main/homeAccountPicker'
 import type { StartAgent } from '../../../main/agentServices'
+import { listAccounts } from '../../../main/accounts'
 import { watchHistoryOf } from '../../../main/historyWatch'
 import {
   agyAccountEnv,
@@ -123,6 +124,7 @@ export const start: StartAgent = (koloft) => {
         testedVersions,
         scriptsDir: path.join(userData, 'agy-scripts'),
         ownersGemini,
+        accountNames: () => listAccounts().flatMap((a) => (a.kind === 'agy-home' ? [a.name] : [])),
         keepSkillsIn: k.keepSkillsIn,
         docsWritingOn: k.docsWritingOn,
         pickHome: pickAgyHome,

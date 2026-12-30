@@ -16,9 +16,13 @@ import {
   codexCalls,
   codexPromptContexts,
   fakeCodexLog,
+  SESSIONS_THAT_SPAWN_A_HELPER,
   startCodex,
+  startsAHelperThatOutlastsTheCase,
+  theHelpersKeepTheirSessionsAwakeUntilTheyEnd,
   type CodexHookOutput,
-  type CodexWireLine
+  type CodexWireLine,
+  type HelperAtWork
 } from './helpers/codex'
 import {
   agySessionCalls,
@@ -73,6 +77,8 @@ const LONGER_THAN_ANY_ONE_TEST_MS = '1000000'
 const KOLOFT_ENDS_WITHIN_MS = 30_000
 const WORK_SHOWS_ITSELF_WITHIN_MS = 30_000
 const RESUMED_WITHIN_MS = 60_000
+const WAITING_TO_IDLE_MS = 1000
+const IDLE_TO_SLEEP_MS = 3000
 const AT_REST_LONG_ENOUGH_MS = 4000
 const SEVERAL_TIMES_THAT_REST_MS = 12_000
 const A_SECOND_COPY_WOULD_HAVE_STARTED_MS = 12_000
@@ -839,6 +845,44 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
     }
   })
 
+  // ADR-0062 CODEX§4
+  test('a helper agent still at work in a Codex session here when Koloft was quit to keep it running is on that row as working again once Koloft is back, under the name it had, whichever way Codex spawned it, and keeps the session from going to sleep until it ends', async ({
+    env
+  }) => {
+    test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
+    env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+    env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
+    installCodex(env)
+    codexTrustsWorkspaceA(env)
+    codexScreenReconnectsAsTheRealOne(env)
+    let { app, page, pid } = await opens(env)
+    try {
+      const left: (Omit<HelperAtWork, 'row'> & { tab: string })[] = []
+      for (const { title, line, onceItEnds } of SESSIONS_THAT_SPAWN_A_HELPER) {
+        const codex = await codexTitled(page, env, title)
+        left.push({
+          tab: codex.tab,
+          name: await startsAHelperThatOutlastsTheCase(page, row(page, codex.tab), env.home, line),
+          onceItEnds,
+          itsSessionIsAwake: () => processAlive(codex.pid)
+        })
+      }
+      const onScreen = await claudeTitled(page, env, 'ws-b', 'On screen')
+
+      await keepsRunningAndQuits({ app, page, pid })
+      ;({ app, page, pid } = await opens(env))
+      await switchToRow(page, row(page, onScreen.tab))
+      await theHelpersKeepTheirSessionsAwakeUntilTheyEnd({
+        page,
+        home: env.home,
+        helpers: left.map((helper) => ({ ...helper, row: row(page, helper.tab) })),
+        pastTheirSleepTimeMs: 2 * (WAITING_TO_IDLE_MS + IDLE_TO_SLEEP_MS)
+      })
+    } finally {
+      await app.close().catch(() => {})
+    }
+  })
+
   // ADR-0062
   test('what rests long enough without Koloft is stopped, a finished session and an empty terminal, and the session is resumed when Koloft opens; one that waits for an approval or an answer, whose ask is as old as it was and not told of again, or still runs something, and a terminal that runs a command, are kept', async ({
     env
@@ -1002,8 +1046,8 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
     env
   }) => {
     test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
-    env.launchEnv.KOLOFT_IDLE_MS = '1000'
-    env.launchEnv.KOLOFT_IDLE_CLOSE_MS = '3000'
+    env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+    env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
     env.launchEnv.KOLOFT_STOPS_WHAT_RESTS_MS = String(AT_REST_LONG_ENOUGH_MS)
     gitInit(env.workspaces.a)
     let { app, page, pid } = await opens(env)
