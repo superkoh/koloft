@@ -451,6 +451,7 @@ describe('resolvePending', () => {
       {
         id: 's1',
         title: PLACEHOLDER_SESSION_TITLE,
+        untitled: true,
         worktree: 'main',
         cwd: WS,
         running: true,
@@ -478,6 +479,7 @@ describe('resolvePending', () => {
       {
         id: 's1',
         title: PLACEHOLDER_SESSION_TITLE,
+        untitled: true,
         worktree: 'bugfix',
         cwd: WT,
         running: true,

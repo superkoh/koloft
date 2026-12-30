@@ -130,7 +130,8 @@ export class OpenSessionsOnThings implements SessionsOnThings {
       const title = t.asleep ? (inTheSidebar ?? t.title) : (t.title ?? inTheSidebar)
       return {
         sessionRef: idOf(t),
-        title: title ?? this.startedAs.get(t.tabId) ?? BACKEND_LABEL[t.kind]
+        title: title ?? this.startedAs.get(t.tabId) ?? BACKEND_LABEL[t.kind],
+        ...(title === undefined && { hasNoTitleYet: true })
       }
     }
     return new Map(

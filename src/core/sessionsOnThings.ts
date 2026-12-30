@@ -11,6 +11,7 @@ export interface ThingRef {
 export interface SessionOnIt {
   sessionRef: string
   title: string
+  hasNoTitleYet?: true
 }
 
 export interface SessionsOnThings {

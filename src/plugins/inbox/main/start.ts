@@ -20,6 +20,7 @@ export const start: PluginStart<
   {
     service: InboxService
     rekeySessionLink: (from: string, to: string) => void
+    conversationReplaced: (from: string, by: string) => void
     openHighCount: () => number
     focusCard: (cardId: string) => boolean
     flushInbox: StopOnQuit
@@ -54,6 +55,7 @@ export const start: PluginStart<
   return {
     service: inbox,
     rekeySessionLink: (from, to) => inbox.rekeySessionLink(from, to),
+    conversationReplaced: (from, by) => inbox.conversationReplaced(from, by),
     openHighCount: () =>
       inbox.snapshot().cards.filter((c) => c.state === 'needs-you' && c.level === 'high').length,
     focusCard,

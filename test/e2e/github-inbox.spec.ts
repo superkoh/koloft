@@ -14,6 +14,7 @@ import {
   readCalls,
   runIn,
   sessionInRow,
+  shownCenterTerm,
   startSessionIn,
   switchToRow,
   untilTheRowHoldsANewSession,
@@ -207,14 +208,15 @@ test('an issue whose session I closed is back in Needs you; once I open that ses
     await showTab(page, 'closed')
     await expectCards(page, ['The total is wrong'])
     await expect(issue.locator('.ibx-dstat')).toContainText('On it: “Fix the total”')
+    const itsTab = await itsSession.getAttribute('data-tab-id')
     const pressItsLink = async (): Promise<void> => {
       await issue.getByRole('button', { name: 'Open “Fix the total”' }).click()
       await expect(page.locator('.inbox-page')).toHaveCount(0)
       await expect(itsSession).toHaveClass(/\bactive\b/)
+      await expect.poll(async () => (await shownCenterTerm(page))?.id).toBe(itsTab)
     }
     await pressItsLink()
 
-    const itsTab = (await itsSession.getAttribute('data-tab-id'))!
     const beforeTheClear = await sessionInRow(page, itsSession)
     await runIn(page, centerTerm(page), '/clear')
     await untilTheRowHoldsANewSession(page, itsSession, beforeTheClear)
@@ -224,7 +226,6 @@ test('an issue whose session I closed is back in Needs you; once I open that ses
     await showTab(page, 'closed')
     const shownSince = await everyDialogAndToastFromNowOn(page)
     await pressItsLink()
-    await expect(itsSession).toHaveAttribute('data-tab-id', itsTab)
     expect(await shownSince()).toEqual([])
   })
 })

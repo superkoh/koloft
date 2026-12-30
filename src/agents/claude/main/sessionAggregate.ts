@@ -326,6 +326,7 @@ export function resolvePending(
       out.rows.push({
         id: l.sessionId,
         title: PLACEHOLDER_SESSION_TITLE,
+        untitled: true,
         worktree,
         cwd: dir,
         running: true,

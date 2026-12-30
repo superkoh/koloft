@@ -10,12 +10,15 @@ import {
   pickToPress,
   whereKeys,
   type InboxCardInput,
+  type InboxLink,
   type InboxPlace
 } from '../../../../src/shared/inbox'
 import { Inbox, type InboxHost } from '../../../../src/plugins/inbox/main/inbox'
 import { INBOX_FILE_VERSION, migrateV1ToV2 } from '../../../../src/plugins/inbox/main/inboxFile'
+import type { SessionOnIt } from '../../../../src/core/sessionsOnThings'
 import type {
   HighCardNotice,
+  InboxSourceHandle,
   PlacesForHook,
   StartSessionOutcome,
   StartSessionRequest
@@ -187,14 +190,14 @@ describe('Inbox core (two states, InboxService, settled tombstones)', () => {
     expect(src.post(sampleCard({ key: 'a' }))).toMatchObject({ status: 'created' })
   })
 
-  it('a card withdrawn because a session took it links to that session after its own links, and the link follows the session once that has its id', () => {
+  it('a card withdrawn because a session took it links to that session after its own links; every link to its tab follows it once it has its id, after a /clear only the link Koloft made', () => {
     const h = harness()
     const src = h.inbox.register({ id: 'github', name: 'GitHub' })
-    const onGithub = {
-      label: 'Open on GitHub',
-      to: { type: 'browser' as const, url: 'https://github.com/acme/shop/issues/1' }
-    }
-    src.post(sampleCard({ links: [onGithub] }))
+    const toWhatWasSaid = (session: string): InboxLink => ({
+      label: 'Read what it said',
+      to: { type: 'session', session }
+    })
+    src.post(sampleCard({ links: [toWhatWasSaid('tab-3')] }))
     src.withdraw('pr-1', 'On it: “Fix it”', { sessionRef: 'tab-3', title: 'Fix it' })
     const linkTo = (session: string): object => ({
       label: 'Open “Fix it”',
@@ -202,10 +205,50 @@ describe('Inbox core (two states, InboxService, settled tombstones)', () => {
       auto: true
     })
     expect(h.inbox.all()[0]).toMatchObject({ outcome: 'withdrawn', status: 'On it: “Fix it”' })
-    expect(h.inbox.all()[0].links).toEqual([onGithub, linkTo('tab-3')])
-    h.inbox.rekeySessionLink('tab-3', 'claude:local:sess-3')
-    expect(h.inbox.all()[0].links).toEqual([onGithub, linkTo('claude:local:sess-3')])
+    expect(h.inbox.all()[0].links).toEqual([toWhatWasSaid('tab-3'), linkTo('tab-3')])
+    h.inbox.rekeySessionLink('tab-3', 'sess-3')
+    expect(h.inbox.all()[0].links).toEqual([toWhatWasSaid('sess-3'), linkTo('sess-3')])
+    h.inbox.conversationReplaced('sess-3', 'after-clear')
+    expect(h.inbox.all()[0].links).toEqual([toWhatWasSaid('sess-3'), linkTo('after-clear')])
+    expect(h.inbox.settledRecords()[0].session).toBe('after-clear')
   })
+
+  const onIt = { sessionRef: 's1', title: 'Fix it' }
+  type Closes = (inbox: Inbox, source: InboxSourceHandle) => void
+  it.each<[string, Closes, Partial<SessionOnIt>]>([
+    [
+      'names the very same session already',
+      (_, source) => source.withdraw('pr-1', 'On it: “Fix it”', onIt),
+      onIt
+    ],
+    [
+      'was closed for another reason',
+      (_, source) => source.withdraw('pr-1', 'It was merged'),
+      { title: 'New name' }
+    ],
+    ['was dismissed', (inbox) => inbox.dismiss('c1'), { title: 'New name' }],
+    [
+      'was handed to that session, renamed since',
+      (inbox) => inbox.press('c1', 'review', {}),
+      { sessionRef: 'tab-1', title: 'New name' }
+    ]
+  ])(
+    'word of the session on a thing changes nothing on a card in Done that %s, and announces nothing',
+    async (_, closes, now) => {
+      const h = harness()
+      const source = h.inbox.register({ id: 'github', name: 'GitHub' })
+      source.post(sampleCard())
+      closes(h.inbox, source)
+      await vi.waitFor(() => expect(h.inbox.all()[0].state).toBe('closed'))
+      const before = structuredClone(h.inbox.savedState())
+      const announced = h.changes()
+      h.advance(DAY)
+      const session = { ...onIt, ...now }
+      source.withdraw('pr-1', `On it: “${session.title}”`, session)
+      expect(h.inbox.savedState()).toEqual(before)
+      expect(h.changes()).toBe(announced)
+    }
+  )
 
   it('press starts a new session immediately with no undo delay, never appends card blocks or old footer, moves the card straight to Done with an Open session link, and guards against double-press or dismiss while starting', async () => {
     let finishLaunch!: (o: StartSessionOutcome) => void

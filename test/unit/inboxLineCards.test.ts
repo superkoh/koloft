@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { LEAVES_WITHOUT_A_WORD, inboxSourcesOf, type LineSource } from '@core/inboxLine'
+import type { SessionOnIt } from '@core/sessionsOnThings'
 import type { InboxLink } from '@shared/inbox'
 import {
   DAY,
@@ -419,6 +420,32 @@ describe('a session on a thing', () => {
         links: [linkTo('s7', 'Answer the mail')]
       }
     ])
+  })
+
+  it('on a card in Done: the card says who is on it now, by its title once it has one, by its new name, and by the other session that is still on it; not by a stand-in for a title it had, and it stays closed since the same moment', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount()
+    mail.arrives('bug')
+    await nextLook()
+    const session: SessionOnIt = { sessionRef: 's1', title: 'Claude Code', hasNoTitleYet: true }
+    mac.sessions.opensOn('bug', session)
+    await pass(0)
+    const [{ closedAt, history }] = koloft.done()
+    const nowNames = async (title: string, ref: string): Promise<void> => {
+      await nextLook()
+      const status = `On it: “${title}”`
+      expect(koloft.done()).toMatchObject([{ status, links: [linkTo(ref, title)], closedAt }])
+      expect(koloft.done()[0].history).toHaveLength(history.length)
+      expect(koloft.done()[0].history[0]).toMatchObject({ at: closedAt, status })
+    }
+    await nowNames('Claude Code', 's1')
+    Object.assign(session, { title: 'Fix the login', hasNoTitleYet: undefined })
+    await nowNames('Fix the login', 's1')
+    session.title = 'Login, renamed'
+    await nowNames('Login, renamed', 's1')
+    Object.assign(session, { title: 'Claude Code', hasNoTitleYet: true })
+    await nowNames('Login, renamed', 's1')
+    mac.sessions.opensOn('bug', { sessionRef: 's2', title: 'Codex', hasNoTitleYet: true })
+    await nowNames('Codex', 's2')
   })
 
   it('while it is not known which sessions are open, no card comes, goes or changes; once it is, the line catches up', async () => {

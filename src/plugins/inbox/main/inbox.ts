@@ -67,9 +67,11 @@ function autoSessionOf(card: InboxCard): string | undefined {
   return auto && auto.to.type === 'session' ? auto.to.session : undefined
 }
 
+const opensLabel = (title: string): string => `Open “${title}”`
+
 function linkToItsSession(card: InboxCard, { sessionRef, title }: SessionOnIt): void {
   const opens: InboxLink = {
-    label: `Open “${title}”`,
+    label: opensLabel(title),
     to: { type: 'session', session: sessionRef },
     auto: true
   }
@@ -392,6 +394,7 @@ export class Inbox implements InboxService {
   private withdraw(sourceId: string, key: string, reason?: string, takenBy?: SessionOnIt): boolean {
     this.requireSource(sourceId)
     const card = this.findCard(sourceId, key)
+    if (card?.state === 'closed' && takenBy) this.nameItsSessionNow(card, takenBy, reason)
     if (!card || card.state !== 'needs-you') return false
     card.press = null
     card.note = null
@@ -400,6 +403,20 @@ export class Inbox implements InboxService {
     this.closeCard(card, 'withdrawn', cleanReason ?? 'Closed', 'source', cleanReason)
     this.host.changed()
     return true
+  }
+
+  private nameItsSessionNow(card: InboxCard, takenBy: SessionOnIt, reason = ''): void {
+    const named = card.links.find((l) => l.auto && l.to.type === 'session')
+    if (card.outcome !== 'withdrawn' || !named) return
+    const isTheSameSession = autoSessionOf(card) === takenBy.sessionRef
+    if (isTheSameSession && (takenBy.hasNoTitleYet || named.label === opensLabel(takenBy.title)))
+      return
+    linkToItsSession(card, takenBy)
+    card.status = cutStatus(reason)
+    card.history[0] = { ...card.history[0], status: card.status, why: reason }
+    const settled = this.settled.get(settledKey(card.source, card.key))
+    if (settled) settled.session = takenBy.sessionRef
+    this.host.changed()
   }
 
   private remove(sourceId: string, key: string): boolean {
@@ -634,11 +651,19 @@ export class Inbox implements InboxService {
   }
 
   rekeySessionLink(from: string, to: string): void {
+    this.moveLinks(from, to, () => true)
+  }
+
+  conversationReplaced(from: string, by: string): void {
+    this.moveLinks(from, by, (link) => !!link.auto)
+  }
+
+  private moveLinks(from: string, to: string, moves: (link: InboxLink) => boolean): void {
     if (!from || from === to) return
     let moved = 0
     for (const c of this.cards.values()) {
       for (const l of c.links) {
-        if (l.to.type === 'session' && l.to.session === from) {
+        if (l.to.type === 'session' && l.to.session === from && moves(l)) {
           l.to = { type: 'session', session: to }
           moved++
         }

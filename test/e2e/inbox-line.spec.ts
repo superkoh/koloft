@@ -13,6 +13,7 @@ import {
   runIn,
   sendShortcut,
   sessionInRow,
+  shownCenterTerm,
   untilTheRowHoldsANewSession,
   waitBooted,
   wsRows,
@@ -471,26 +472,24 @@ test('a card’s button asks which workspace while none uses the account; the pi
       )
 
     const nameOf = (backend: BackendId): string => `Reply to ${mailOf(backend)}`
-    const pressTheLinkOf = async (from: string, backend: BackendId): Promise<void> => {
-      await inboxCard(page, from)
-        .getByRole('button', { name: `Open “${nameOf(backend)}”` })
-        .click()
+    const itsLinkShowsTheTab = async (from: string, tabId: string): Promise<void> => {
+      await inboxCard(page, from).locator('.ibx-link').click()
       await expect(page.locator('.inbox-page')).toHaveCount(0)
+      await expect.poll(async () => (await shownCenterTerm(page))?.id).toBe(tabId)
     }
     const backToDone = async (): Promise<void> => {
       await page.locator('.ibx-entry').click()
       await showTab(page, 'closed')
     }
-    const rowOfItsTab = new Map<BackendId, Locator>()
+    const tabOf = new Map<BackendId, string>()
     for (const backend of SESSION_BACKENDS) {
       await expect(inboxCard(page, invoiceOf(backend)).locator('.ibx-dstat')).toContainText(
         `On it: “${nameOf(backend)}”`
       )
-      const tabId = await rowTitled(page, nameOf(backend)).getAttribute('data-tab-id')
+      const tabId = (await rowTitled(page, nameOf(backend)).getAttribute('data-tab-id'))!
       const row = page.locator(`.ws .ws-tab[data-tab-id="${tabId}"]`)
-      rowOfItsTab.set(backend, row)
-      await pressTheLinkOf(invoiceOf(backend), backend)
-      await expect(row).toHaveClass(/\bactive\b/)
+      tabOf.set(backend, tabId)
+      await itsLinkShowsTheTab(invoiceOf(backend), tabId)
 
       await expect(row).toHaveClass(/\bst-waiting\b/, {
         timeout: AN_AGENT_IS_DONE_WITHIN_MS
@@ -504,8 +503,7 @@ test('a card’s button asks which workspace while none uses the account; the pi
     }
     for (const cardOf of [mailOf, invoiceOf])
       for (const backend of SESSION_BACKENDS) {
-        await pressTheLinkOf(cardOf(backend), backend)
-        await expect(rowOfItsTab.get(backend)!).toHaveClass(/\bactive\b/)
+        await itsLinkShowsTheTab(cardOf(backend), tabOf.get(backend)!)
         await backToDone()
       }
 

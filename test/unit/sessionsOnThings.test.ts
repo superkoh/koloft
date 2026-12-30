@@ -175,7 +175,7 @@ describe('the session that a thing’s card names and links to', () => {
   it.each(
     SESSION_BACKENDS.flatMap((kind) => ['local', 'devbox'].map((sourceId) => ({ kind, sourceId })))
   )(
-    'a $kind session, $sourceId, is found by its tab until it has told its id, then by that; it is called by its title, asleep by the one in the sidebar, before it has one by the name it was started with, else by its agent',
+    'a $kind session, $sourceId, is found by its tab until it has told its id, then by that; it is called by its title, asleep by the one in the sidebar, before it has one by the name it was started with, else by its agent, and then it is told that this is no title yet',
     async ({ kind, sourceId }) => {
       const k = koloft()
       const id = sessionKey({ backendId: kind, sourceId, nativeSessionId: 'first' })
@@ -183,10 +183,18 @@ describe('the session that a thing’s card names and links to', () => {
       const isOnIt = (): Promise<SessionOnIt | undefined> => sessionOn(k.things, ISSUE)
 
       k.startFor(ISSUE.id, t, 'Fix the total')
-      expect(await isOnIt()).toEqual({ sessionRef: 't1', title: 'Fix the total' })
+      expect(await isOnIt()).toEqual({
+        sessionRef: 't1',
+        title: 'Fix the total',
+        hasNoTitleYet: true
+      })
       k.show(t)
       k.sidebarShows({ id, mtime: 1 })
-      expect(await isOnIt()).toEqual({ sessionRef: id, title: 'Fix the total' })
+      expect(await isOnIt()).toEqual({
+        sessionRef: id,
+        title: 'Fix the total',
+        hasNoTitleYet: true
+      })
       k.show({ ...t, title: 'Totals in cents' })
       expect(await isOnIt()).toEqual({ sessionRef: id, title: 'Totals in cents' })
       k.show({ ...t, title: 'Totals in cents', asleep: true })
@@ -197,7 +205,8 @@ describe('the session that a thing’s card names and links to', () => {
       k.startFor(PR.id, { ...t, tabId: 't2' })
       expect(await sessionOn(k.things, PR)).toEqual({
         sessionRef: 't2',
-        title: BACKEND_LABEL[kind]
+        title: BACKEND_LABEL[kind],
+        hasNoTitleYet: true
       })
     }
   )

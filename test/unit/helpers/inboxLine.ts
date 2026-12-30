@@ -295,7 +295,10 @@ export class FakeSessions implements SessionsOnThings {
     return () => this.listeners.delete(listener)
   }
 
-  opensOn(id: string, session = { sessionRef: `s-${id}`, title: `Work on ${id}` }): void {
+  opensOn(
+    id: string,
+    session: SessionOnIt = { sessionRef: `s-${id}`, title: `Work on ${id}` }
+  ): void {
     this.workedOn.set(id, session)
     this.tell()
   }
