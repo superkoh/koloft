@@ -88,6 +88,11 @@ export class ReplyTails {
     if (state) state.afterTool = ''
   }
 
+  copy(from: Turn, to: Turn): void {
+    const state = this.states.get(from)
+    if (state) this.states.set(to, { ...state })
+  }
+
   lastReply(turn: Turn): string {
     const state = this.states.get(turn)
     return state ? state.afterTool || state.lastNonEmpty : ''

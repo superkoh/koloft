@@ -437,6 +437,11 @@ promise nobody handled to the same log, with no toast.
   was read mid-way at 0.02 s and 0.63 s and whole by 1.26 s.
   ⌘Q then got the unsaved-edits answer from the hidden renderer and showed the window
   with the question. Same machine and version as above, two runs.
+- **`isVisible()` is false for a minimized window and after ⌘H, and `show` fires on every way
+  back.** `minimize()` fires `minimize` then `hide`; `restore()` fires `restore` then `show`;
+  `app.hide()` fires `hide` and `app.show()` `show`. A window under another one of the same
+  app keeps `isVisible()` true and fires nothing. Same machine, version and day as the last
+  entry on sound in §13.
 - **After `render-process-gone` Electron does not reload the window by itself**; it stays
   dead until main calls `webContents.reload()`.
 - **`did-start-navigation` for a hard reload fires while the OLD document still runs**,
@@ -1014,6 +1019,14 @@ Unless marked otherwise, from the 2026-08-18 spikes run against this app's own E
 - **`isCurrentlyAudible()` gives false positives under load** (measured with 4 workers:
   audible for seconds on a guest whose `play()` was refused and which stayed muted).
   `isAudioMuted()` is the dependable signal.
+- **A guest muted with `setAudioMuted(true)` in a hidden or minimized window still reads
+  `isCurrentlyAudible()` true while it plays, and false about 2 s after the sound stops**,
+  a silent stretch of the music included. Read once a second: an `<audio>` element and a
+  WebAudio tone, muted from the start or as the window was hidden, read true all 330 s after
+  `hide()`, 30 s minimized and 10 s after `app.hide()`; a page with no sound never did. A
+  WebAudio gain of 0 and a `pause()` both read false from the second reading on, and true
+  again a second after the sound came back. Measured 2026-12-29, Electron 43.9.1,
+  macOS 27.2, a scratch app with a shown window in a macOS VM started with no sound.
 
 ## §14 `<webview>` guests: passing as Chrome
 

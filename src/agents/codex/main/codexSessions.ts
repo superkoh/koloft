@@ -1391,6 +1391,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const r = await this.machine(machine).run(
       serverOfThreadCmd(this.machineDeps().instance, threadId)
     )
+    if (r.code !== 0 && !needsSignIn(r))
+      throw new Error(
+        `Could not ask ${machine} whether this session still runs there: ${problemOf(r)}`
+      )
     const [key = '', ...env] = r.code === 0 ? r.stdout.toString('utf8').trim().split('\n') : []
     if (!key) return { serverKey: tabId }
     assertSafeNames(key)

@@ -1705,7 +1705,7 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
   })
 
   // AGY§14 AGY§16
-  test('the butler answers a remote Antigravity session’s approval with koloft session answer yes, and agy on the machine writes the file; other words to a command it asks to run next reach agy there as a no that carries them, in the same turn, so the command never runs; a question there that takes several picks is answered by naming them, and a one-question list by an option’s name', async ({
+  test('the butler answers a remote Antigravity session’s approval with koloft session answer yes, and agy on the machine writes the file; other words to a command it asks to run next reach agy there as a no that carries them, in the same turn, so the command never runs; a question there that takes several picks is answered by naming them, and a one-question list by an option’s name or in the butler’s own words', async ({
     env
   }) => {
     test.setTimeout(REMOTE_ANSWER_CASE_MS)
@@ -1760,23 +1760,30 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       await expect
         .poll(() => terminalText(page, agy.tabId), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
         .toContain('Picked: Apple, Cherry')
-      await expect(row).toHaveClass(/st-waiting/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
 
-      await page.evaluate(
-        (t) => window.api.terminal.write(t, '/ask Which colour?|Red|Green\r'),
-        agy.tabId
-      )
-      await expect(row).toHaveClass(/\bst-approval\b/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-      await expect(row.locator('.ws-tab-act')).toHaveText('Asks: Which colour?')
-      fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, agy.id)} Green`)
-      await expect
-        .poll(() => terminalText(page, agy.tabId), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
-        .toContain('Picked: Green')
+      for (const [reply, picked] of [
+        ['Green', 'Picked: Green'],
+        ['"Purple please"', 'Picked: Purple please']
+      ] as const) {
+        await expect(row).toHaveClass(/st-waiting/, { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+        await page.evaluate(
+          (t) => window.api.terminal.write(t, '/ask Which colour?|Red|Green\r'),
+          agy.tabId
+        )
+        await expect(row).toHaveClass(/\bst-approval\b/, {
+          timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS
+        })
+        await expect(row.locator('.ws-tab-act')).toHaveText('Asks: Which colour?')
+        fake.say(OWNER, `/koloft ${await howTheButlerAnswers(page, agy.id)} ${reply}`)
+        await expect
+          .poll(() => terminalText(page, agy.tabId), { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS })
+          .toContain(picked)
+      }
     })
   })
 
   // AGY§14
-  test('the butler answers a local Antigravity session’s one-question list by an option’s name and a question that takes several picks by naming them, with koloft session answer; other words to a command it asks to run reach agy through its API as a no that carries them, in the same turn', async ({
+  test('the butler answers a local Antigravity session’s one-question list by an option’s name or in its own words, and a question that takes several picks by naming them, with koloft session answer; other words to a command it asks to run reach agy through its API as a no that carries them, in the same turn', async ({
     env
   }) => {
     installAgy(env)
@@ -1793,6 +1800,12 @@ test.describe('Discord flow: the owner talks to the butler in its channel, and t
       const row = wsRows(page, 'ws-a')
       for (const [line, named, reply, picked] of [
         ['/ask Which colour?|Red|Green', 'Asks: Which colour?', 'Green', 'Picked: Green'],
+        [
+          '/ask Which colour?|Red|Green',
+          'Asks: Which colour?',
+          '"Purple please"',
+          'Picked: Purple please'
+        ],
         [
           '/ask +Which fruits?|Apple|Banana|Cherry',
           'Asks: Which fruits?',
