@@ -2818,68 +2818,46 @@ describe('CronRunner — a live run growing up', () => {
     expect(h.notify.mock.calls).toEqual([['Nightly report', `Skipped — ${RUNS_STILL_WAIT}`]])
   })
 
-  describe(`"Run now" on a "Close it" job while ${RUNS_LEFT_WAITING_AT_MOST} runs are left waiting on work they left`, () => {
-    const skipped = { state: 'skipped', runsStillWaiting: RUNS_LEFT_WAITING_AT_MOST }
-    const kinds = [
-      {
-        kind: 'an after-each-run job',
-        job: { schedule: { kind: 'after', n: 60, unit: 'minutes' }, waitFrom: T0 },
-        dueAt: at(11, 0, 20),
-        afterTheNextHour: { count: 1 }
-      },
-      {
-        kind: 'an hourly job',
-        job: { ...HOURLY, timesCheckedUntil: T0 },
-        dueAt: at(11, 0),
-        afterTheNextHour: { count: 2, until: at(12, 0) }
+  it.each([
+    {
+      kind: 'an after-each-run job',
+      job: { schedule: { kind: 'after', n: 60, unit: 'minutes' }, waitFrom: T0 },
+      anHourLater: { count: 3, until: at(11, 1) }
+    },
+    {
+      kind: 'an hourly job',
+      job: { ...HOURLY, timesCheckedUntil: T0 },
+      anHourLater: { count: 4, until: at(12, 0) }
+    }
+  ] satisfies { kind: string; job: Partial<CronJob>; anHourLater: Partial<HistoryLine> }[])(
+    `"Run now" on $kind with "Close it" on, while ${RUNS_LEFT_WAITING_AT_MOST} runs are left waiting on work they left, counts on the one line of its skips and is told each time; the line is marked manual only until the job is also skipped by itself, which is not told again`,
+    async ({ job, anHourLater }) => {
+      const h = makeHarness([makeJob({ ...job, autoClose: true })])
+      const line = {
+        dueAt: at(10, 10),
+        state: 'skipped',
+        runsStillWaiting: RUNS_LEFT_WAITING_AT_MOST
       }
-    ] satisfies { job: Partial<CronJob>; [k: string]: unknown }[]
+      h.runner.start()
+      await leaveRunsWaiting(h)
 
-    it.each(kinds)(
-      'pressed after $kind was skipped by itself, is refused and told each time on one manual line, and the line of the skip by itself stays that, with nothing told again',
-      async ({ job, dueAt, afterTheNextHour }) => {
-        const h = makeHarness([makeJob({ ...job, autoClose: true })])
-        h.runner.start()
-        await leaveRunsWaiting(h)
-        await h.tick(at(11, 0, 20))
-        expect(h.notify).toHaveBeenCalledTimes(1)
+      h.setClock(at(10, 10))
+      expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'skipped' })
+      expect(h.jobs[0].history).toEqual([{ ...line, count: 1, manual: true }])
+      await h.tick(at(11, 0, 20))
+      expect(h.jobs[0].history).toEqual([{ ...line, count: 2, until: expect.any(Number) }])
+      expect(h.notify).toHaveBeenCalledTimes(1)
 
-        h.setClock(at(11, 1))
-        expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'skipped' })
-        h.setClock(at(11, 2))
-        expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'skipped' })
-        await h.tick(at(12, 0, 20))
-
-        expect(h.jobs[0].history).toEqual([
-          { ...skipped, dueAt: at(11, 1), count: 2, until: at(11, 2), manual: true },
-          { ...skipped, dueAt, ...afterTheNextHour }
-        ])
-        expect(h.toasts).toEqual(Array(3).fill(`⏰ Nightly report skipped: ${RUNS_STILL_WAIT}`))
-        expect(h.notify.mock.calls).toEqual(
-          Array(3).fill(['Nightly report', `Skipped — ${RUNS_STILL_WAIT}`])
-        )
-      }
-    )
-
-    it.each(kinds)(
-      'pressed before $kind falls due, leaves the skip by itself a line of its own, told to the owner',
-      async ({ job, dueAt }) => {
-        const h = makeHarness([makeJob({ ...job, autoClose: true })])
-        h.runner.start()
-        await leaveRunsWaiting(h)
-        h.setClock(at(10, 10))
-        expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'skipped' })
-        await h.tick(at(11, 0, 20))
-
-        expect(h.jobs[0].history).toEqual([
-          { ...skipped, dueAt, count: 1 },
-          { ...skipped, dueAt: at(10, 10), count: 1, manual: true }
-        ])
-        expect(h.toasts).toHaveLength(2)
-        expect(h.notify).toHaveBeenCalledTimes(2)
-      }
-    )
-  })
+      h.setClock(at(11, 1))
+      expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'skipped' })
+      await h.tick(at(12, 0, 20))
+      expect(h.jobs[0].history).toEqual([{ ...line, ...anHourLater }])
+      expect(h.toasts).toEqual(Array(2).fill(`⏰ Nightly report skipped: ${RUNS_STILL_WAIT}`))
+      expect(h.notify.mock.calls).toEqual(
+        Array(2).fill(['Nightly report', `Skipped — ${RUNS_STILL_WAIT}`])
+      )
+    }
+  )
 
   it('with "Close it" on, a finished run that left work waiting and a session it started still open names the open session first, as the one the owner may have to close', async () => {
     const h = makeHarness([makeJob({ autoClose: true })])

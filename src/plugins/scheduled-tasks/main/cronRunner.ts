@@ -576,7 +576,8 @@ export class CronRunner {
   }
 
   private waitsForARunToEnd(job: CronJob): boolean {
-    return !!this.openRun(job.id) || !!this.skipLineForTheRunsStillWaitingNow(job, false)
+    const skipped = this.skipLineForTheRunsStillWaitingNow(job)
+    return !!this.openRun(job.id) || (!!skipped && !skipped.manual)
   }
 
   private openRun(jobId: string): LiveRun | HistoryLine | undefined {
@@ -589,14 +590,11 @@ export class CronRunner {
     )
   }
 
-  private skipLineForTheRunsStillWaitingNow(
-    job: CronJob,
-    manual: boolean
-  ): HistoryLine | undefined {
+  private skipLineForTheRunsStillWaitingNow(job: CronJob): HistoryLine | undefined {
     const waitingRuns = this.runsStillWaiting(job.id)
-    if (waitingRuns.length < RUNS_LEFT_WAITING_AT_MOST) return undefined
-    const newest = job.history.find((h) => !h.runsStillWaiting || !!h.manual === manual)
+    const newest = job.history[0]
     const isForThem =
+      waitingRuns.length >= RUNS_LEFT_WAITING_AT_MOST &&
       newest?.state === 'skipped' &&
       newest.runsStillWaiting &&
       waitingRuns.every((r) => newest.dueAt >= r.dueAt)
@@ -811,11 +809,12 @@ export class CronRunner {
   private skippedForRunsStillWaiting(job: CronJob, dueAt: number, manual: boolean): boolean {
     const waiting = this.runsStillWaiting(job.id).length
     if (waiting < RUNS_LEFT_WAITING_AT_MOST) return false
-    const line = this.skipLineForTheRunsStillWaitingNow(job, manual)
+    const line = this.skipLineForTheRunsStillWaitingNow(job)
     if (line) {
       line.count = (line.count ?? 1) + 1
       line.until = dueAt
       line.runsStillWaiting = waiting
+      if (!manual) delete line.manual
       this.saveJobs()
       this.push()
       if (!manual) return true
