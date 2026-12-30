@@ -129,6 +129,7 @@ export interface KoloftStoredSessions {
   changed(): void
   pinnedWorkspaces(): string[]
   rereadRows(): void
+  reopensInATab(sessionId: string): boolean
   replaced(oldKey: string, newKey: string): void
   forked(fromKey: string, newKey: string): void
   events(tabId: string, event: SessionEvent): void

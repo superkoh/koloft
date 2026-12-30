@@ -6,26 +6,31 @@ import path from 'path'
 import { spawn, spawnSync } from 'child_process'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Machine } from '../../src/main/host/machine'
-import { agyPendingAsk, agyReply, agySend } from '../../src/agents/agy/main/agyMachine'
+import {
+  agyConversations,
+  agyPendingAsk,
+  agyReply,
+  agySend
+} from '../../src/agents/agy/main/agyMachine'
 import { pendingOf, replyToQuestions } from '../../src/agents/agy/main/agyApi'
 import {
   agyTranscript,
   annotationFile,
   historyEntries,
   parseAnnotationTitle,
-  type SummaryRow
+  summariesDb
 } from '../../src/agents/agy/main/agyStore'
+import type { HistoryEntry } from '../../src/agents/kit/main/storedSessions'
 import {
   AGY_BRAIN_FLAGS,
   agyApiCmd,
   agyTitleCmd,
-  listAgyCmd,
   parseAgyConfig,
   readAgyConfigCmd,
   type AgyApiAction
 } from '../../src/agents/agy/main/agyTab'
 import { answerOf } from '../../src/main/remote/ssh'
-import { appendTranscript, writeSummaries } from './helpers/agyStore'
+import { appendTranscript, writeSettings, writeSummaries } from './helpers/agyStore'
 import {
   boxToRun,
   momentOf,
@@ -68,12 +73,19 @@ afterEach(() => {
 })
 
 describe('the command Koloft runs on a remote machine to list its Antigravity conversations (AGY§8)', () => {
-  it("lists the machine's conversations with nothing of Koloft's there but its Node, leaving out one whose own db was deleted, and fails while that Node is missing, so a machine not ready yet never reads as one with no conversations", () => {
-    const cmd = listAgyCmd()
-    expect(onMachine(cmd).code).not.toBe(0)
+  const nodeOfKoloftThere = (): void => {
     const bin = path.join(home, '.koloft', 'node', 'bin')
     fs.mkdirSync(bin, { recursive: true })
     fs.symlinkSync(process.execPath, path.join(bin, 'node'))
+  }
+  const listed = async (): Promise<HistoryEntry[]> => {
+    const rows = await agyConversations(standInMachine('devbox', { run: onMachine }))
+    return historyEntries(rows).filter((entry) => !entry.leftOutOfLists)
+  }
+
+  it("lists the machine's conversations with nothing of Koloft's there but its Node, leaving out one whose own db was deleted, and fails while that Node is missing, so a machine not ready yet never reads as one with no conversations", async () => {
+    await expect(listed()).rejects.toThrow()
+    nodeOfKoloftThere()
     writeSummaries(path.join(home, '.gemini'), [
       {
         conversation_id: 'c1',
@@ -107,8 +119,7 @@ describe('the command Koloft runs on a remote machine to list its Antigravity co
     fs.utimesSync(c4, usedAt, usedAt)
     fs.mkdirSync(path.dirname(annotationFile(gemini, 'c4')), { recursive: true })
     fs.writeFileSync(annotationFile(gemini, 'c4'), 'title:"Caught up by hand"\n')
-    const rows = JSON.parse(onMachine(cmd).stdout) as SummaryRow[]
-    expect(historyEntries(rows)).toEqual([
+    expect(await listed()).toEqual([
       expect.objectContaining({ id: 'c1', name: 'On the box', cwd: '/home/me/proj' }),
       expect.objectContaining({
         id: 'c4',
@@ -119,10 +130,33 @@ describe('the command Koloft runs on a remote machine to list its Antigravity co
     ])
   })
 
+  it("leaves out the runs a script started there with agy -p once the machine user's own settings or a Koloft account's there turn them off, and lists them all on an agy before 1.6.4, which does not say which those are", async () => {
+    nodeOfKoloftThere()
+    const gemini = path.join(home, '.gemini')
+    const inProj = { workspace_uris: JSON.stringify(['file:///home/me/proj']) }
+    const ids = async (): Promise<string[]> => (await listed()).map((entry) => entry.id).sort()
+    writeSummaries(gemini, [
+      { conversation_id: 'scripted', ...inProj, non_top_level: 1 },
+      { conversation_id: 'typed', ...inProj, non_top_level: 0 }
+    ])
+    expect(await ids()).toEqual(['scripted', 'typed'])
+    writeSettings(path.join(home, '.koloft', 'agy', 'work'), { showHeadlessSessions: false })
+    expect(await ids()).toEqual(['typed'])
+    writeSettings(gemini, { showHeadlessSessions: true })
+    expect(await ids()).toEqual(['scripted', 'typed'])
+    writeSettings(gemini, { showHeadlessSessions: false })
+    expect(await ids()).toEqual(['typed'])
+
+    fs.rmSync(summariesDb(gemini))
+    writeSummaries(gemini, [
+      { conversation_id: 'scripted', ...inProj },
+      { conversation_id: 'typed', ...inProj }
+    ])
+    expect(await ids()).toEqual(['scripted', 'typed'])
+  })
+
   it('reads one conversation title on the remote machine even when step_count is 0, falling back to its annotations pbtxt', () => {
-    const bin = path.join(home, '.koloft', 'node', 'bin')
-    fs.mkdirSync(bin, { recursive: true })
-    fs.symlinkSync(process.execPath, path.join(bin, 'node'))
+    nodeOfKoloftThere()
     const remoteGemini = path.join(home, '.gemini')
     writeSummaries(remoteGemini, [
       { conversation_id: 'c-zero', title: 'Zero step title', step_count: 0 },

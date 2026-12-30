@@ -155,7 +155,7 @@ const BRIEF_MESSAGES = {
   error: 'Agent stopped with an error'
 }
 const SUMMARIES_DDL =
-  "CREATE TABLE IF NOT EXISTS `conversation_summaries` (`conversation_id` text,`title` text NOT NULL DEFAULT '',`preview` text NOT NULL DEFAULT '',`step_count` integer NOT NULL DEFAULT 0,`last_modified_time` datetime NOT NULL,`workspace_uris` text NOT NULL,`status` text NOT NULL DEFAULT '',`source` text NOT NULL DEFAULT '',`project_id` text NOT NULL DEFAULT '',`agent_name` text NOT NULL DEFAULT '',`parent_conversation_id` text NOT NULL DEFAULT '',`nesting_depth` integer NOT NULL DEFAULT 0,`battle_id` text NOT NULL DEFAULT '',`winning_conversation_id` text NOT NULL DEFAULT '',`not_fully_idle` numeric NOT NULL DEFAULT false,`killed` numeric NOT NULL DEFAULT false,`last_user_input_time` datetime NOT NULL,`last_user_input_step_index` integer NOT NULL DEFAULT -1,`app_data_dir` text NOT NULL DEFAULT '',`raw_summary` blob,`group_id` text NOT NULL DEFAULT '',PRIMARY KEY (`conversation_id`));" +
+  "CREATE TABLE IF NOT EXISTS `conversation_summaries` (`conversation_id` text,`title` text NOT NULL DEFAULT '',`preview` text NOT NULL DEFAULT '',`step_count` integer NOT NULL DEFAULT 0,`last_modified_time` datetime NOT NULL,`workspace_uris` text NOT NULL,`status` text NOT NULL DEFAULT '',`source` text NOT NULL DEFAULT '',`project_id` text NOT NULL DEFAULT '',`agent_name` text NOT NULL DEFAULT '',`parent_conversation_id` text NOT NULL DEFAULT '',`nesting_depth` integer NOT NULL DEFAULT 0,`battle_id` text NOT NULL DEFAULT '',`winning_conversation_id` text NOT NULL DEFAULT '',`not_fully_idle` numeric NOT NULL DEFAULT false,`killed` numeric NOT NULL DEFAULT false,`last_user_input_time` datetime NOT NULL,`last_user_input_step_index` integer NOT NULL DEFAULT -1,`app_data_dir` text NOT NULL DEFAULT '',`raw_summary` blob,`group_id` text NOT NULL DEFAULT '',`non_top_level` numeric NOT NULL DEFAULT false,PRIMARY KEY (`conversation_id`));" +
   'CREATE INDEX IF NOT EXISTS `idx_conversation_summaries_last_user_input_time` ON `conversation_summaries`(`last_user_input_time`);'
 const CONVERSATION_DDL =
   'CREATE TABLE IF NOT EXISTS steps (idx integer PRIMARY KEY, step_type integer, status integer, step_payload blob);' +
@@ -1062,7 +1062,11 @@ function writeUserInput(c, text, userConfig) {
     content,
     userConfig
   })
-  updateSummary(c.id, { last_user_input_time: dbTime(), last_user_input_step_index: index })
+  updateSummary(c.id, {
+    last_user_input_time: dbTime(),
+    last_user_input_step_index: index,
+    ...(printMode ? {} : { non_top_level: 0 })
+  })
   return index
 }
 function startSession(c) {
@@ -3147,7 +3151,7 @@ async function headless() {
     const last = readJson(paths.lastConversations, {})[workspace]
     if (conversationExists(last)) conversation = loadConversation(last)
   }
-  if (!conversation) conversation = conversationRecord(createConversation())
+  if (!conversation) conversation = conversationRecord(createConversation({ non_top_level: 1 }))
   const c = conversation
   c.lockFd = holdPresence(c.id)
   const turn = { conv: c, invocation: 0, origin: { print: true } }

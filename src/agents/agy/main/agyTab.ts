@@ -1,7 +1,7 @@
 import { shq } from '@shared/shellQuote'
 import { record } from '@core/unknownValue'
 import { agent } from '../agent'
-import { AGY_APP_DIR, AGY_LIST_JS, TOP_LEVEL_ROWS } from './agyStore'
+import { AGY_APP_DIR, AGY_LIST_JS, TOP_LEVEL_ROWS, TOP_LEVEL_ROWS_BEFORE_1_6_4 } from './agyStore'
 import {
   AGY_ENV_THAT_SIGNS_IN_AS_ANOTHER_ACCOUNT,
   AGY_KEY_ENV,
@@ -334,8 +334,8 @@ exec "${REMOTE_NODE}" --no-warnings --experimental-sqlite --input-type=module -e
 export function listAgyCmd(): string {
   return remoteAnswerCommand(
     `[ -x "${REMOTE_NODE}" ] || { echo "Koloft's Node is not on this machine yet." >&2; exit 1; }
-exec "${REMOTE_NODE}" --no-warnings --experimental-sqlite --input-type=module -e ${shq(AGY_LIST_JS)} "${REMOTE_GEMINI}/${AGY_APP_DIR}" "$1"`,
-    [TOP_LEVEL_ROWS]
+exec "${REMOTE_NODE}" --no-warnings --experimental-sqlite --input-type=module -e ${shq(AGY_LIST_JS)} "${REMOTE_GEMINI}/${AGY_APP_DIR}" "${REMOTE_HOME}/agy" "$1" "$2"`,
+    [TOP_LEVEL_ROWS, TOP_LEVEL_ROWS_BEFORE_1_6_4]
   )
 }
 
