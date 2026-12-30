@@ -967,7 +967,13 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         })
         setTimeout(() => complete(thread, turn), 120)
         setTimeout(
-          () => event('thread/status/changed', { threadId: childId, status: { type: 'idle' } }),
+          () => {
+            const fails = flag('fake-codex-child-fails')
+            const type = fails ? 'systemError' : 'idle'
+            event('thread/status/changed', { threadId: childId, status: { type } })
+            const itsTurn = { id: crypto.randomUUID(), status: 'failed', items: [] }
+            if (fails) event('turn/completed', { threadId: childId, turn: itsTurn })
+          },
           Number(read('fake-codex-child-ms', '4000'))
         )
       } else if (text === 'bring child back' && helperSpawnedIn(thread.id)) {

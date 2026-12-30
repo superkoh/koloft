@@ -1854,6 +1854,12 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   })
 
+  const letTheHelperAgentFail = (home: string): void =>
+    fs.writeFileSync(path.join(home, 'fake-codex-child-fails'), '')
+  const closeTheHelperAgent: EndWhatItLeft = async (page, _env, tabs) => {
+    for (const tab of tabs)
+      await page.evaluate((id) => window.api.terminal.write(id, 'close child\r'), tab)
+  }
   const stopTheDaemon: EndWhatItLeft = async (_page, env) =>
     fs.writeFileSync(path.join(env.home, 'stop-daemon'), '')
   const claudeLeavesAQuietShellOutlastingTheCase = (env: E2EEnv, home: string): void => {
@@ -1908,6 +1914,18 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       },
       task: () => '/bg-shell',
       waits: 'command · npm test$'
+    },
+    {
+      agent: 'Codex',
+      what: 'a helper agent whose last turn failed',
+      setUp: (env) => {
+        installCodex(env)
+        gitInit(env.workspaces.a)
+        letTheHelperAgentFail(env.home)
+      },
+      task: () => 'spawn child',
+      waits: 'agent · .+',
+      endIt: closeTheHelperAgent
     },
     {
       agent: 'Codex',
@@ -1969,6 +1987,18 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       },
       task: () => '/bg-shell',
       waits: 'command · npm test$'
+    },
+    {
+      agent: 'Codex',
+      remote: true,
+      what: 'a helper agent whose last turn failed',
+      setUp: (env) => {
+        installCodexOnFakeRemote(env)
+        letTheHelperAgentFail(machineHome(env))
+      },
+      task: () => 'spawn child',
+      waits: 'agent · .+',
+      endIt: closeTheHelperAgent
     },
     {
       agent: 'Codex',

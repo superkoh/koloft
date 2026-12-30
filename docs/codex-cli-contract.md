@@ -615,6 +615,10 @@ one child and ended its turn; the child answered 6 s later. 1 run per version an
   (6 of 6 ends) and just after it on 0.161.0 (5 of 6).
 - **A `multi_agent_v2` child whose model request was refused never comes as `completed`** (3 runs
   per version, 8 s watched): only its own `systemError` and a `failed` `turn/completed`.
+- **A failed child still reads as failed to a client that comes later** (measured 2026-12-30, both
+  versions, `app-server --listen ws://…`, the second client 1 s after the first had dropped; 1 run
+  per version and spawn kind): `thread/read` says `systemError`, before and after a
+  `thread/resume` of the child, where a finished one says `idle`.
 - **A `multi_agent_v2` child that has ended takes new work** (1 run per version): the main agent's
   `followup_task` came as `item/started` and `item/completed` of a `subAgentActivity` with `kind:
   "interacted"`, then the child's `active` and `turn/started`; no `kind: "started"` came again.
@@ -623,7 +627,8 @@ one child and ended its turn; the child answered 6 s later. 1 run per version an
 Not probed: Linux; a main agent with an active goal, whose turns Codex starts by itself.
 
 Koloft dependents: `SessionRuntime.parkedWork` and `CronRunner.whatHoldsItOpen`: a scheduled run
-that closes when done need not wait for a turn after its helpers have ended.
+that closes when done need not wait for a turn after its helpers have finished, and stays open over
+one that failed, as nobody told of it.
 
 ### A background command whose conversation the tab left
 

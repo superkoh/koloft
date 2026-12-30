@@ -494,6 +494,13 @@ describe('CodexObservation: a conversation the tab moved away from while it work
   )
 })
 
+const A_FAILED_CHILD = expect.objectContaining({
+  kind: 'agent',
+  state: 'waiting',
+  failed: true,
+  letsTheSessionSleep: true
+})
+
 describe('CodexObservation', () => {
   it('binds only foreground user threads with valid identities', () => {
     for (const extra of [
@@ -922,7 +929,7 @@ describe('CodexObservation', () => {
   })
 
   // CODEX§4
-  it.each([
+  describe.each([
     {
       how: 'a tool call',
       started: {
@@ -947,9 +954,8 @@ describe('CodexObservation', () => {
         item: { type: 'subAgentActivity', id: 'call', kind: 'completed', agentThreadId: B }
       }
     }
-  ])(
-    'a turn that ended over a child spawned by $how still works while the child works or asks, and has nothing left to wait for once the child is done, though nobody closed it',
-    async ({ started, ended, takesNewWork }) => {
+  ])('a turn that ended over a child spawned by $how', ({ started, ended, takesNewWork }) => {
+    const overAChild = () => {
       const f = fixture()
       f.bind()
       const held = async () => ({
@@ -963,16 +969,25 @@ describe('CodexObservation', () => {
         })
         f.server('turn/started', { threadId: B, turn: { id } })
       }
-      const childEnds = (id: string) => {
+      const childEnds = (id: string, status = 'completed') => {
         if (ended) f.server('item/started', ended)
         f.server('thread/status/changed', { threadId: B, status: { type: 'idle' } })
-        f.server('turn/completed', { threadId: B, turn: { id, status: 'completed' } })
+        f.server('turn/completed', { threadId: B, turn: { id, status } })
         if (ended) f.server('item/completed', ended)
+      }
+      const childFails = (id: string) => {
+        f.server('thread/status/changed', { threadId: B, status: { type: 'systemError' } })
+        f.server('turn/completed', { threadId: B, turn: { id, status: 'failed' } })
       }
       f.server('turn/started', { turn: { id: 'main' } })
       f.server('item/completed', started)
       childStarts('child')
       f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
+      return { f, held, childStarts, childEnds, childFails }
+    }
+
+    it('still works while the child works or asks, and has nothing left to wait for once the child is done, though nobody closed it', async () => {
+      const { f, held, childStarts, childEnds } = overAChild()
       expect(await held()).toEqual({ working: true, waitsOn: [] })
       for (const [id, ask] of [
         'item/commandExecution/requestApproval',
@@ -987,10 +1002,54 @@ describe('CodexObservation', () => {
       if (!takesNewWork) return
       childStarts('new work')
       expect(await held()).toEqual({ working: true, waitsOn: [] })
-      childEnds('new work')
+      childEnds('new work', 'interrupted')
       expect(await held()).toEqual({ working: false, waitsOn: [] })
-    }
-  )
+    })
+
+    it('waits on the child once its last turn failed, though the session may sleep over it, until new work it was given ends well', async () => {
+      const { held, childStarts, childEnds, childFails } = overAChild()
+      childFails('child')
+      const waitsOnTheChild = { working: false, waitsOn: [A_FAILED_CHILD] }
+      expect(await held()).toEqual(waitsOnTheChild)
+      childStarts('new work')
+      expect(await held()).toEqual({ working: true, waitsOn: [] })
+      childFails('new work')
+      expect(await held()).toEqual(waitsOnTheChild)
+      childStarts('more work')
+      childEnds('more work')
+      expect(await held()).toEqual({ working: false, waitsOn: [] })
+    })
+  })
+
+  // CODEX§4
+  it('a child known to have failed only from what a later tool call says of it is waited on, until new work it was given ends well', async () => {
+    const f = fixture()
+    f.bind()
+    const calls = (tool: string, status: string) =>
+      f.server('item/completed', {
+        item: {
+          type: 'collabAgentToolCall',
+          id: tool,
+          tool,
+          status: 'completed',
+          senderThreadId: A,
+          receiverThreadIds: [B],
+          agentsStates: { [B]: { status } }
+        }
+      })
+    f.server('turn/started', { turn: { id: 'main' } })
+    calls('spawnAgent', 'pendingInit')
+    calls('wait', 'errored')
+    f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
+    expect(f.runtime.parkedWork(TAB)).toEqual([A_FAILED_CHILD])
+    expect(await f.runtime.stillWorking(TAB)).toBe(false)
+    f.server('turn/started', { threadId: B, turn: { id: 'new work' } })
+    expect(f.runtime.parkedWork(TAB)).toEqual([])
+    expect(await f.runtime.stillWorking(TAB)).toBe(true)
+    f.server('turn/completed', { threadId: B, turn: { id: 'new work', status: 'completed' } })
+    expect(f.runtime.parkedWork(TAB)).toEqual([])
+    expect(await f.runtime.stillWorking(TAB)).toBe(false)
+  })
 
   // CODEX§4
   it('names a child announced as sub-agent activity by the last part of its agent path', () => {
