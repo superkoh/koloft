@@ -39,6 +39,7 @@ import {
   seedJsonl,
   startSessionIn,
   terminalText,
+  transcriptFile,
   turnOffSessionsAskingWhatIsNext,
   wsGroup,
   wsRows,
@@ -686,7 +687,7 @@ test('when a message opens a closed Claude Code or Codex session on this Mac, or
     await page.waitForTimeout(LAYOUT_SAVE_DEBOUNCE_SETTLE_MS)
     ;({ app, page } = await crashesAndOpensAgain(app, env))
     await expect(rowOfTab(page, sender.tab)).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
-    await startSessionIn(page, 'ws-b')
+    const stillOpen = await opened(() => startSessionIn(page, 'ws-b'))
 
     const sendsTo = async (id: string): Promise<void> =>
       expect(await koloftInSession(page, sender.tab, `session send ${id} hello`)).toBe('0')
@@ -714,7 +715,13 @@ test('when a message opens a closed Claude Code or Codex session on this Mac, or
     await expect
       .poll(() => troublesLogged(env).at(-1), { timeout: 30_000 })
       .toMatch(/^Could not deliver to .+: \S/)
-    await startSessionIn(page, 'ws-b')
+    expect(await koloftInSession(page, stillOpen.tab, `session send ${claude.id} sent later`)).toBe(
+      '0'
+    )
+    const itsTranscript = transcriptFile(env.home, env.workspaces.a, claude.id)
+    await expect
+      .poll(() => fs.readFileSync(itsTranscript, 'utf8'), { timeout: 60_000 })
+      .toContain('sent later')
     expect(openedAgain(sender.id)).toBeUndefined()
   } finally {
     await quitAndClose(app)
