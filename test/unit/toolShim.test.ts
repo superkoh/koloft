@@ -154,7 +154,7 @@ describe('a tab closed at the very moment a file is still being written into its
       const written = new Promise<void>((done) =>
         fs.writeFile(path.join(shimDir, 'agy-cost'), '0.42', () => done())
       )
-      expect(() => tab.release()).not.toThrow()
+      tab.release()
       await written
       expect([shimDir, requestDir].filter((dir) => fs.existsSync(dir))).toEqual([])
     }
