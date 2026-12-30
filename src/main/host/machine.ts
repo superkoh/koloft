@@ -26,6 +26,7 @@ export interface TabContent {
   ownerWords?: string
   standing?: StandingInstructions
   loginPath?: string
+  agentStartedUnder?: string
   program: TabProgram
 }
 

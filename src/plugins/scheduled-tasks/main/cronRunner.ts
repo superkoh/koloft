@@ -1138,8 +1138,8 @@ export class CronRunner {
     void this.d.tellToCarryOn(tabId).then(tellingOver, () => tellingOver('undelivered'))
   }
 
-  reopeningOver(): void {
-    this.reopening.clear()
+  reopeningOver(reopenedLater: ReadonlySet<string> = new Set()): void {
+    for (const id of this.reopening) if (!reopenedLater.has(id)) this.reopening.delete(id)
     if (!this.dropReopenMarks()) return
     this.saveJobs()
     this.push()

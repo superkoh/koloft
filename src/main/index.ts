@@ -617,6 +617,7 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   },
   didSomething: (tabId) => nudge.didSomething(tabId),
   bound: (tabId, key, idleCompaction, startedOver, branched) => {
+    if (!sessionBackends.resumeUnderWay(key)) isOpenAgain(key, tabId)
     const session = sessionOfTab(tabId)
     if (session) {
       sessionAccounts?.note([session])
@@ -660,10 +661,8 @@ backendHooks.agentLeftRunningUnder = (sessionId) => {
   return left?.startedUnder ?? left?.tabIds?.at(-1)
 }
 backendHooks.isBackIn = (sessionId, tabId) => {
-  if (!leftOpenNotBackYet.delete(sessionId)) return
-  carrySavedTabIds(sessionId, tabId)
-  if (opensLater.delete(sessionId))
-    shellsGoToTheTabReopened(shellsLeftIn(savedTabOf(sessionId)), tabId)
+  if (leftOpenNotBackYet.has(sessionId)) carrySavedTabIds(sessionId, tabId)
+  isOpenAgain(sessionId, tabId)
 }
 backendHooks.modelBusy = (tabId) => {
   void secretAskerName(tabId).then((who) =>
@@ -3040,6 +3039,7 @@ async function renewWhatItsHooksTellIt(tabId: string): Promise<void> {
 }
 
 const opensLater = new Set<string>()
+const waitForTheirMachine = new Set<string>()
 
 const shellsLeftIn = (saved: OpenTab | undefined): ShellTabBack[] =>
   shellsComingBack(ptyMgr.list(), new Set(saved?.tabIds)).back
@@ -3049,6 +3049,13 @@ function shellsGoToTheTabReopened(shells: ShellTabBack[], newTabId: string): voi
     ptyMgr.moveOwner(shell.ownerTabId, newTabId)
     sendToRenderer(CH.terminal.shellBack, { ...shell, ownerTabId: newTabId })
   }
+}
+
+function isOpenAgain(sessionId: string, tabId: string): void {
+  leftOpenNotBackYet.delete(sessionId)
+  waitForTheirMachine.delete(sessionId)
+  if (opensLater.delete(sessionId))
+    shellsGoToTheTabReopened(shellsLeftIn(savedTabOf(sessionId)), tabId)
 }
 
 function liveTabOfSession(sessionId: string | undefined): string | undefined {
@@ -5523,7 +5530,7 @@ function restoreOpenTabs(): string | undefined {
   void resumeAwake(awake, savedOpenTabs.active).finally(() => {
     openTabsRestored = true
     rememberOpenTabs()
-    cronRunner?.reopeningOver()
+    cronRunner?.reopeningOver(waitForTheirMachine)
     cronRunner?.sweepLeftFolders()
   })
   tabLifecycle.emit('slept')
@@ -5561,6 +5568,8 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
   const rows = workspaceMgr.rows().flatMap((w) => w.rows)
   const resumeOne = async (id: string): Promise<void> => {
     const row = rows.find((r) => r.id === id)
+    const saved = savedTabOf(id)
+    const wasAway = isAwayTheMachineOf(saved)
     const resumed = row
       ? await resumeRow(row, { rebuildGoneWorktree: false }).catch(() => ({
           ok: false as const,
@@ -5568,14 +5577,19 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
         }))
       : undefined
     const reopenedTab = resumed?.ok && ptyMgr.get(resumed.tabId)?.alive ? resumed.tabId : undefined
-    cronRunner?.reopenedIn(id, reopenedTab)
-    const saved = savedTabOf(id)
+    const waits = !!row && !reopenedTab && isAwayTheMachineOf(saved)
+    if (row && !reopenedTab && wasAway && !waits) return resumeOne(id)
+    if (waits) waitForTheirMachine.add(id)
+    else cronRunner?.reopenedIn(id, reopenedTab)
     const shells = shellsLeftIn(saved)
     if (reopenedTab) {
       carrySavedTabIds(id, reopenedTab)
       shellsGoToTheTabReopened(shells, reopenedTab)
-    } else if (row && (shells.length || waitsForItsMachine(saved))) opensLater.add(id)
-    else endShellsNobodyShows(shells.map((shell) => shell.id))
+    } else if (waits || (row && shells.length)) opensLater.add(id)
+    else {
+      opensLater.delete(id)
+      endShellsNobodyShows(shells.map((shell) => shell.id))
+    }
     if (!resumed?.ok) {
       if (resumed) sendToRenderer(CH.toast.show, resumed.error)
       else if (saved && startupErrors[saved.kind])
@@ -5591,13 +5605,14 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
 const machineOfSavedTab = (saved: OpenTab | undefined): string | undefined =>
   parseRemoteKey(saved?.cwd ?? '')?.host
 
-function waitsForItsMachine(saved: OpenTab | undefined): boolean {
+function isAwayTheMachineOf(saved: OpenTab | undefined): boolean {
   const host = machineOfSavedTab(saved)
   return !!host && !remoteSync?.connected(host)
 }
 
 function reopenWhatWaitedFor(host: string): void {
-  const waited = [...opensLater].filter((id) => machineOfSavedTab(savedTabOf(id)) === host)
+  const waited = [...waitForTheirMachine].filter((id) => machineOfSavedTab(savedTabOf(id)) === host)
+  for (const id of waited) waitForTheirMachine.delete(id)
   void resumeAwake(waited, undefined)
 }
 

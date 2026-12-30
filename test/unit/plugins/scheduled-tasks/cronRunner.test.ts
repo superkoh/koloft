@@ -3646,6 +3646,16 @@ describe('CronRunner — quitting', () => {
     expect(h.runner.state().live.map((r) => r.tabId)).toEqual(['tab-1'])
   })
 
+  it('a run whose tab waits for its machine as the reopening ends is still that task’s run, holding the next one, and is taken back once the tab is', async () => {
+    const h = await relaunchedAfterQuittingOnARun(makeJob())
+    h.runner.expectReopened(['s1'])
+    h.runner.reopeningOver(new Set(['s1']))
+    h.setClock(T0 + 1 * MIN)
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'skipped' })
+    h.runner.reopenedIn('s1', 'tab-back')
+    expect(h.runner.state().live).toMatchObject([{ tabId: 'tab-back', sessionId: 's1' }])
+  })
+
   it('with "Close it" on, a reopened run whose turn had ended closes for good at the next check once it would lose nothing', async () => {
     const h = await relaunchedAfterQuittingOnARun(makeJob({ autoClose: true }), {
       turnOverBeforeQuit: true

@@ -1009,7 +1009,7 @@ export class SshHost implements Host, Machine {
   private async tmuxSessionStartedUnder(tabId: string): Promise<string | undefined> {
     await this.deps.tabs.firstHeartbeatDone()
     const r = await this.deps.run(sessionStartedUnderCmd(tabId))
-    if (r.code !== 0) throw new Error(problemOf(r))
+    if (r.code === null || machineOutOfReach(r)) throw new Error(problemOf(r))
     return r.stdout.toString('utf8').trim() || undefined
   }
 

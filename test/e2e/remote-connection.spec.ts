@@ -15,6 +15,7 @@ import { TAB_IDS_KEPT_PER_TAB } from '../../src/main/tabIds'
 import {
   addRemoteWorkspace,
   breakConnection,
+  breakLinkOnCallsNaming,
   dropTabLinkWhileItsSessionLives,
   healConnection,
   killFakeRemote,
@@ -130,6 +131,7 @@ const ON_THE_MACHINE: Record<
     launchesARestartAdds: number
     runningThere: (env: E2EEnv) => string[]
     afterARestart: string
+    comesBackWithItsFolderGone: boolean
     drawnOnlyOnceItTakesKeys: string
   }
 > = {
@@ -139,6 +141,7 @@ const ON_THE_MACHINE: Record<
     launchesARestartAdds: 0,
     runningThere: liveTmuxSessions,
     afterARestart: 'attached to the same claude there, never a second one',
+    comesBackWithItsFolderGone: true,
     drawnOnlyOnceItTakesKeys: '[fake-claude] session'
   },
   Codex: {
@@ -147,6 +150,7 @@ const ON_THE_MACHINE: Record<
     launchesARestartAdds: 1,
     runningThere: codexServersAliveThere,
     afterARestart: 'its thread resumed on one new app-server there, as the idle one ended at quit',
+    comesBackWithItsFolderGone: false,
     drawnOnlyOnceItTakesKeys: 'Codex fixture ready'
   },
   Antigravity: {
@@ -155,6 +159,7 @@ const ON_THE_MACHINE: Record<
     launchesARestartAdds: 0,
     runningThere: liveTmuxSessions,
     afterARestart: 'attached to the same agy there, never a second one',
+    comesBackWithItsFolderGone: false,
     drawnOnlyOnceItTakesKeys: 'Antigravity CLI'
   }
 }
@@ -191,6 +196,8 @@ async function startOnTheMachine(
   })
   return boundInTheRemoteRow(page)
 }
+
+const WHICH_SESSION_RUNS_UNDER_A_TAB = '#{session_name} #{pane_start_command}'
 
 async function untilItCameBackOnTheMachine(
   env: E2EEnv,
@@ -624,7 +631,7 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
       }
     })
 
-    test(`a remote ${agent.label} session marked Keep running comes back by itself after a Koloft restart on the same conversation, ${there.afterARestart}; also when the machine is away as Koloft opens, through a quit meanwhile, and answers again later`, async ({
+    test(`a remote ${agent.label} session marked Keep running comes back by itself after a Koloft restart on the same conversation, ${there.afterARestart}; also when the machine is away as Koloft opens, through a quit meanwhile, and answers again later, or while the first try still fails; ${there.comesBackWithItsFolderGone ? 'also with its folder gone by then' : 'when its folder is gone by then, that is said once and not again at the next reconnect'}`, async ({
       env
     }) => {
       test.setTimeout(300_000)
@@ -681,6 +688,7 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
         expect(there.runningThere(env)).toHaveLength(1)
       }
 
+      breakLinkOnCallsNaming(env, WHICH_SESSION_RUNS_UNDER_A_TAB, 1, 1)
       await opensAgain(isBack)
       breakConnection(env)
       await opensAgain(waitsForItsMachine)
@@ -688,6 +696,25 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
         await waitsForItsMachine(page)
         healConnection(env)
         await isBack(page)
+      })
+
+      breakConnection(env)
+      await opensAgain(async (page) => {
+        await waitsForItsMachine(page)
+        fs.renameSync(remoteDir(env), `${remoteDir(env)}-moved-away`)
+        healConnection(env)
+        if (there.comesBackWithItsFolderGone) return isBack(page)
+        const saysItsFolderIsGone = page.locator('.toast-msg', { hasText: 'its folder is gone' })
+        await expect(saysItsFolderIsGone).toBeVisible({ timeout: 60_000 })
+        await expect(saysItsFolderIsGone).toHaveCount(0, { timeout: 30_000 })
+        const dot = page.locator('.ws-conn')
+        breakConnection(env)
+        await expect(dot).not.toHaveClass(/\bon\b/, { timeout: 60_000 })
+        healConnection(env)
+        await expect(dot).toHaveClass(/\bon\b/, { timeout: 60_000 })
+        await page.waitForTimeout(TMUX_ATTACH_SETTLE_MS)
+        expect(await saysItsFolderIsGone.count()).toBe(0)
+        expect(there.launches(env)).toBe(launches)
       })
     })
 

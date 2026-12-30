@@ -2236,6 +2236,22 @@ ${meanwhile}
   })
 
   // ADR-0044
+  it('a tab that had to ask for the password first, so Koloft could not ask the machine, attaches to the session its agent moved to, also on a reconnect, and starts none; with no agent of that tab there it starts its own', () => {
+    const b = box(spec({ tabId: 'OLD' }))
+    startedByOld(b)
+    writeTabPackage(b.tabs, spec({ tabId: 'NEW', agentStartedUnder: 'OLD' }))
+    agentRenames(b, 'k-sess2')
+    for (const verb of ['start', 'attach']) {
+      expect(b.runTab('NEW', verb).status).toBe(0)
+      expect(b.tmux().slice(-4)).toEqual(['attach', '-d', '-t', 'k-sess2'])
+    }
+    expect(b.tmux()).not.toContain('new-session')
+    liveThere(b)
+    b.runTab('NEW', 'start')
+    expect(b.tmux()).toContain('new-session')
+  })
+
+  // ADR-0044
   it('a tab taken back after a Koloft restart whose agent ended while its link was down, and whose name another tab’s session took since, does not reconnect to that session but ends with its own agent’s code', () => {
     const b = box(spec({ tabId: 'OLD' }), { claudeExit: 3 })
     startedByOld(b)

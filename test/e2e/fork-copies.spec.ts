@@ -44,6 +44,7 @@ import {
   killFakeRemote,
   letHeldCallsThrough,
   machineHome,
+  mirrorProjectDir,
   remoteDir,
   remoteKey,
   REMOTE_WS_NAME,
@@ -565,6 +566,10 @@ for (const remote of [false, true]) {
 
       await movesWait(page, tab, '/clear')
       await theOpenTabAsKoloftSavedIt(env, running)
+      const itsCopyHere = path.join(mirrorProjectDir(env), `${running}.jsonl`)
+      await expect
+        .poll(() => fs.existsSync(itsCopyHere) && fs.readFileSync(itsCopyHere, 'utf8'), within)
+        .toContain('after two moves')
       ;({ app, page } = await crashesAndOpensAgain(app, env, async () => {
         breakConnection(env)
         running = await takesTheMoveThatWaits(home, pid)

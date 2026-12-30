@@ -68,6 +68,8 @@ old id (work at rest, account, picks, the "Keep running" mark) goes along, and e
 left on the way gets a row, also one left by `/clear`, since nobody was there to see it go.
 When the machine does not answer, Koloft opens nothing: opening the saved id blind could start a
 second agent beside the running one. It asks again once the machine is back, or on a click.
+A machine that first wants a password cannot be asked either, but there the tab itself takes the
+password, so the tab's script asks tmux the same before it starts anything, and attaches.
 When the rename fails (another session has that name, PLATFORM§35), the file goes back to
 the name the tab's session still has, so a reconnect still attaches to it and a close does
 not end the other session. Claude Code's hook puts back what the file held, as Koloft

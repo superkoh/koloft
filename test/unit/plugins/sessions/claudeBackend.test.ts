@@ -864,6 +864,25 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
   })
 
   // CC§5
+  it('never walks a tab attached again in the same run of Koloft back through the conversations from before the one it holds', async () => {
+    const m = machineBackend()
+    m.closeTab('pty-a')
+    m.attachAnotherTab(A_TAB_ATTACHED_LATER, 'k-sid-cleared', 'sid-cleared')
+    m.appendLog('pty-gone.status.jsonl', [
+      { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
+      { ...lastRun('start', 'sid-branch'), source: 'fork' },
+      { ...lastRun('start', 'sid-cleared'), source: 'clear', tmux: 'k-sid-cleared' },
+      lastRun('prompt', 'sid-cleared', { tmux: 'k-sid-cleared' }),
+      lastRun('prompt', 'sid-forked', { tmux: 'k-sid-cleared' })
+    ])
+    await vi.waitFor(() => expect(turnsOf(m.events, A_TAB_ATTACHED_LATER)).toEqual(['prompt']), {
+      timeout: 5000
+    })
+    expect(m.binds).toEqual([])
+    expect(m.boundTo.get(A_TAB_ATTACHED_LATER)).toBe('sid-cleared')
+  })
+
+  // CC§5
   it('goes on reporting a conversation its tab had followed to a new session id before Koloft quit, whose lines name no tmux session, and never takes that tab back to the old one, whose start the log begins with: no ended turn again, the turn left open once, and what comes after live; when that background process ends, the tab stays, as the claude in its window is still open', async () => {
     const m = machineBackend()
     m.closeTab('pty-a')
@@ -1936,52 +1955,96 @@ describe('ClaudeBackend: resuming a session on a remote machine that ran in a wo
 describe('ClaudeBackend: opening again a tab on a machine whose claude went on to another conversation while Koloft was closed', () => {
   const HELD = STILL_RUNNING_THERE
   const HOLDS_NOW = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+  const IN_BETWEEN = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+  const TREE = '/srv/repo/.claude/worktrees/gone'
+  const DOES_NOT_ANSWER = 'ssh: connect to host devbox port 22: Operation timed out'
+  const WANTS_A_PASSWORD = 'dev@devbox: Permission denied (publickey,password).'
 
   function koloftOpenedAgain(world: World) {
-    const link = { answers: true, connected: true }
+    const link = { says: '', listsIt: true, looksInTime: true, ranInAWorktree: false }
+    const asked: string[] = []
+    const events: unknown[] = []
+    const heard = (what: unknown): void => void events.push(what)
     const conversationsOfTheTab: string[] = []
     let remote: RemoteTab | undefined
     const { started, pty } = recordingPty('pty-a')
-    const alive = (): ReadonlySet<string> => new Set(link.answers ? [HOLDS_NOW] : [])
-    const { run } = recordingSsh((cmd) =>
-      !cmd.includes('list-panes -a')
-        ? {}
-        : link.answers
-          ? { stdout: Buffer.from(HOLDS_NOW) }
-          : { code: 255, stderr: 'ssh: connect to host devbox port 22: Operation timed out' }
-    )
+    const alive = (): ReadonlySet<string> => new Set(link.says || !link.listsIt ? [] : [HOLDS_NOW])
+    const { run } = recordingSsh((cmd) => {
+      asked.push(cmd)
+      if (link.says) return { code: 255, stderr: link.says }
+      if (cmd.includes('list-panes -a')) return { stdout: Buffer.from(HOLDS_NOW) }
+      return cmd.includes(TREE) ? { code: 1 } : {}
+    })
     const backend = claudeBackendIn(
       world,
-      { ...(pty as object), get: () => (remote ? { alive: true } : undefined) },
+      {
+        ...(pty as object),
+        get: (id: string) => (remote && id === 'pty-a' ? { alive: true } : undefined)
+      },
       {
         machine: { run, alive },
-        machines: { alive, connected: () => link.connected },
+        machines: {
+          alive,
+          connected: () => !link.says,
+          hooksPulledFromNowOn: async () => link.looksInTime
+        },
+        remoteTargets: () => [{ host: MACHINE, paths: [] }],
         messages: { sessionOfTab: () => undefined } as unknown as ClaudeBackendDeps['messages'],
+        events: (_id: string, event: SessionEvent) => heard(event.type),
+        store: {
+          findRow: () =>
+            link.ranInAWorktree
+              ? { worktreeState: { worktreePath: TREE, worktreeBranch: 'worktree-gone' } }
+              : undefined,
+          onSessionStart: () => {},
+          onSessionBound: () => {},
+          dropOwnership: () => heard('its row let go'),
+          workspaceOf: () => undefined,
+          isMember: () => true,
+          isListedWorkspace: () => false
+        } as unknown as ReturnType<ClaudeBackendDeps['store']>,
         tracker: {
           track: (_id: string, _cwd: string, tracking?: RemoteTab) => void (remote = tracking),
           bindSession: (_id: string, _transcript: string, sid: string) =>
             void conversationsOfTheTab.push(sid),
-          infoOf: () => ({ sessionId: conversationsOfTheTab.at(-1) }),
+          list: () =>
+            remote
+              ? [{ tabId: 'pty-a', alive: true, sessionId: conversationsOfTheTab.at(-1) }]
+              : [],
+          theTurnOpenAtTheCatchUpGoesOn: () => {},
+          noteWhenItStopped: () => {},
+          noteWhenItWasAsked: () => {},
+          setRemoteTmuxName: (_id: string, tmuxName: string) => {
+            if (remote) remote = { ...remote, tmuxName }
+          },
+          infoOf: () => ({
+            sessionId: conversationsOfTheTab.at(-1),
+            jsonlPath: path.join(world.home, `${conversationsOfTheTab.at(-1)}.jsonl`)
+          }),
           remoteOf: () => remote,
           aliveTabFor: (sid: string) => (conversationsOfTheTab.at(-1) === sid ? 'pty-a' : null)
         } as unknown as Partial<ClaudeBackendDeps['tracker']>
       }
     )
-    const opensTheRowItHeld = () =>
-      backend.resume({ sessionId: HELD, cwd: ON_THE_MACHINE, agentStartedUnder: 'pty-gone' })
-    return { link, started, conversationsOfTheTab, opensTheRowItHeld }
+    const opensTheRowItHeld = (mode?: 'rebuild') =>
+      backend.resume({ sessionId: HELD, cwd: ON_THE_MACHINE, mode, agentStartedUnder: 'pty-gone' })
+    const itsScripts = (): string => filesUnder(path.join(world.userData, 'remote', 'tabs'))
+    return {
+      ...{ backend, link, asked, events, started },
+      ...{ conversationsOfTheTab, opensTheRowItHeld, itsScripts }
+    }
   }
 
   it('attaches to the claude that still runs, also when the machine’s hook lines do not tell where it went, and starts none on the conversation the tab held', async () => {
     const world = makeWorld()
     try {
-      const { started, conversationsOfTheTab, opensTheRowItHeld } = koloftOpenedAgain(world)
+      const { started, conversationsOfTheTab, opensTheRowItHeld, itsScripts } =
+        koloftOpenedAgain(world)
       expect(await opensTheRowItHeld()).toMatchObject({ ok: true, id: 'pty-a' })
       expect(conversationsOfTheTab).toEqual([HELD, HOLDS_NOW])
       expect(started).toHaveLength(1)
-      const itsScripts = filesUnder(path.join(world.userData, 'remote', 'tabs'))
-      expect(itsScripts).toContain(tmuxSessionName(HOLDS_NOW))
-      expect(itsScripts + started[0].typedLine).not.toContain(HELD)
+      expect(itsScripts()).toContain(tmuxSessionName(HOLDS_NOW))
+      expect(itsScripts() + started[0].typedLine).not.toContain(HELD)
     } finally {
       await world.gone()
     }
@@ -2001,10 +2064,13 @@ describe('ClaudeBackend: opening again a tab on a machine whose claude went on t
   })
 
   it.each([
-    { how: 'does not answer which conversation that is', away: { answers: false } },
-    { how: 'answers, and is out of reach right after', away: { answers: true, connected: false } }
+    { how: 'does not answer which conversation that is', away: { says: DOES_NOT_ANSWER } },
+    {
+      how: 'is slow: Koloft’s list lacks it and no new look ends in time',
+      away: { listsIt: false, looksInTime: false }
+    }
   ])(
-    'opens nothing while the machine $how, and the next try, with the machine back, comes back on the claude that still runs',
+    'opens nothing while the machine $how; the next try, with the machine well again, comes back on the claude that still runs',
     async ({ away }) => {
       const world = makeWorld()
       try {
@@ -2013,7 +2079,7 @@ describe('ClaudeBackend: opening again a tab on a machine whose claude went on t
         expect(await opensTheRowItHeld()).toMatchObject({ ok: false })
         expect(started).toEqual([])
         expect(conversationsOfTheTab).toEqual([])
-        Object.assign(link, { answers: true, connected: true })
+        Object.assign(link, { says: '', listsIt: true, looksInTime: true })
         expect(await opensTheRowItHeld()).toMatchObject({ ok: true })
         expect(conversationsOfTheTab).toEqual([HELD, HOLDS_NOW])
       } finally {
@@ -2021,6 +2087,86 @@ describe('ClaudeBackend: opening again a tab on a machine whose claude went on t
       }
     }
   )
+
+  it('opens the tab of a machine that wants a password first, on the conversation it held, with a script that asks the machine itself where the claude went', async () => {
+    const world = makeWorld()
+    try {
+      const { link, opensTheRowItHeld, itsScripts } = koloftOpenedAgain(world)
+      link.says = WANTS_A_PASSWORD
+      expect(await opensTheRowItHeld()).toMatchObject({ ok: true, id: 'pty-a' })
+      expect(itsScripts()).toContain(tmuxSessionName(HELD))
+      expect(itsScripts()).toContain('/pty-gone')
+    } finally {
+      await world.gone()
+    }
+  })
+
+  it('does not make the deleted worktree of the conversation it held again when the claude went on to another one', async () => {
+    const world = makeWorld()
+    try {
+      const { link, asked, conversationsOfTheTab, opensTheRowItHeld } = koloftOpenedAgain(world)
+      link.ranInAWorktree = true
+      expect(await opensTheRowItHeld('rebuild')).toMatchObject({ ok: true, movedTo: HOLDS_NOW })
+      expect(conversationsOfTheTab).toEqual([HELD, HOLDS_NOW])
+      expect(asked.filter((cmd) => cmd.includes(TREE))).toEqual([])
+    } finally {
+      await world.gone()
+    }
+  })
+
+  // CC§5
+  it.each([
+    {
+      how: 'whose log here ends before the last move ends on the conversation the machine names, and hears what it does there',
+      log: [HELD, IN_BETWEEN],
+      goesOnUnder: undefined,
+      goesThrough: [HELD, HOLDS_NOW]
+    },
+    {
+      how: 'whose log here shows the conversation the machine names went on under a new id stays on that one',
+      log: [HELD, HOLDS_NOW],
+      goesOnUnder: IN_BETWEEN,
+      goesThrough: [HELD, HOLDS_NOW, IN_BETWEEN]
+    }
+  ])('a tab $how', async ({ log, goesOnUnder, goesThrough }) => {
+    const world = makeWorld()
+    try {
+      const { backend, events, conversationsOfTheTab, opensTheRowItHeld } = koloftOpenedAgain(world)
+      const itsLog = logOfTheClaudeStillRunningThere(world)
+      const writes = (event: string, sid: string, more: object = {}): void =>
+        fs.appendFileSync(
+          itsLog,
+          `${JSON.stringify(lastRun(event, sid, { tmux: tmuxSessionName(sid), ...more }))}\n`
+        )
+      log.forEach((sid, i) => writes('start', sid, { source: i ? 'clear' : 'startup' }))
+      if (goesOnUnder) {
+        fs.writeFileSync(
+          path.join(world.home, `${HOLDS_NOW}.jsonl`),
+          `${JSON.stringify({ type: 'continued-in', continuedInSessionId: goesOnUnder })}\n`
+        )
+        fs.writeFileSync(path.join(world.home, `${goesOnUnder}.jsonl`), '{}\n')
+        writes('prompt', goesOnUnder, { tmux: '' })
+      }
+      expect(await opensTheRowItHeld()).toMatchObject({ ok: true })
+      expect(conversationsOfTheTab).toEqual(goesThrough)
+      backend.watchRemoteHookMirrors()
+      if (goesOnUnder) writes('stop', goesOnUnder, { tmux: '' })
+      else {
+        const nameItHadThen = {
+          tmux: tmuxSessionName(IN_BETWEEN),
+          tmuxNow: tmuxSessionName(HOLDS_NOW)
+        }
+        writes('start', HOLDS_NOW, { source: 'clear', ...nameItHadThen })
+        writes('prompt', HOLDS_NOW)
+        writes('stop', HOLDS_NOW)
+      }
+      await vi.waitFor(() => expect(events).toContain('stop'), { timeout: 5000 })
+      expect(conversationsOfTheTab).toEqual(goesThrough)
+      expect(events).not.toContain('its row let go')
+    } finally {
+      await world.gone()
+    }
+  })
 })
 
 // CC§11

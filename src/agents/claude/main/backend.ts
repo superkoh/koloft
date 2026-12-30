@@ -217,16 +217,11 @@ import {
   type WorktreesBeingPrepared
 } from '../../../main/worktreesBeingPrepared'
 
-interface LeftWithoutKoloft {
-  sessionId: string
-  agentStartedUnder: string
-}
-
 type ClaudeTabSpec = ClaudeLaunch & {
   tabId?: string
   cols?: number
   rows?: number
-  movedFrom?: LeftWithoutKoloft
+  movedFrom?: string
 }
 
 export interface ClaudeBackendDeps {
@@ -352,7 +347,9 @@ function movesItsTabHasNotMade(
   const heldSince = starts.findLastIndex(
     (start) => start.sessionId === held && fromBeforeThisRun.has(start)
   )
-  if (heldSince >= 0) return new Set(starts.slice(heldSince + 1))
+  const madeSince =
+    heldSince >= 0 ? heldSince : starts.findLastIndex((start) => start.sessionId === held)
+  if (madeSince >= 0) return new Set(starts.slice(madeSince + 1))
   if (held && lines.at(-1)?.sessionId === held) return new Set()
   const last = starts.at(-1)
   return new Set(starts.filter((start) => start === last || !fromBeforeThisRun.has(start)))
@@ -2157,6 +2154,13 @@ export class ClaudeBackend implements SessionBackend {
       preparedKeyOf(host.keyed(bound?.worktreePath ?? cwd))
     )
     const machine = this.d.hosts.machineOf(home ?? asked)
+    const { agentStartedUnder } = req
+    const movedTo =
+      machine && agentStartedUnder
+        ? await this.whereItsClaudeWent(machine, sid, agentStartedUnder)
+        : undefined
+    const openIn = movedTo && this.aliveTabFor(movedTo)
+    if (openIn) return { ok: true, id: openIn, cwd, movedTo }
     const treeThere = async (tree: string): Promise<boolean> =>
       (await host.dirExists(tree)) && !(await isAHalfMadeWorktree(tree, machine))
     const folderThere = (dir: string): Promise<boolean> =>
@@ -2165,10 +2169,18 @@ export class ClaudeBackend implements SessionBackend {
       holdingTheFolder(worktreesBeingPrepared, preparedKeyOf(host.keyed(spec.worktreePath)), () =>
         rebuildWorktree(spec, machine)
       )
-    if (mode === 'direct' && bound && (await isAHalfMadeWorktree(bound.worktreePath, machine))) {
+    if (
+      !movedTo &&
+      mode === 'direct' &&
+      bound &&
+      (await isAHalfMadeWorktree(bound.worktreePath, machine))
+    ) {
       const { worktreePath, worktreeBranch, originalHeadCommit } = bound
       await rebuild({ worktreePath, branch: worktreeBranch, baseRef: originalHeadCommit })
-    } else if (await rebuildsTheWorktree(req.mode, async () => rebuildable && folderThere(cwd))) {
+    } else if (
+      !movedTo &&
+      (await rebuildsTheWorktree(req.mode, async () => rebuildable && folderThere(cwd)))
+    ) {
       const plan = home
         ? await this.machineResumePlan(host, sid)
         : await this.localWorktreePlan(sid)
@@ -2191,15 +2203,12 @@ export class ClaudeBackend implements SessionBackend {
       }
       if (!dirExistsSync(cwd)) return { ok: false, code: 'cwd-missing' }
     }
-    const holdsNow = machine && (await this.whatItsClaudeHoldsNow(machine, req))
-    const movedTo = holdsNow?.sessionId
-    const openIn = movedTo && this.aliveTabFor(movedTo)
-    if (openIn) return { ok: true, id: openIn, cwd, movedTo }
     const r = await this.createTab({
       root: home ?? cwd,
       cwd,
       resumeSessionId: movedTo ?? sid,
-      movedFrom: holdsNow?.movedFrom,
+      movedFrom: movedTo && sid,
+      agentStartedUnder,
       worktree,
       cols: req.cols,
       rows: req.rows,
@@ -2215,18 +2224,16 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   // ADR-0044
-  private async whatItsClaudeHoldsNow(
+  private async whereItsClaudeWent(
     machine: Machine,
-    { sessionId: held, agentStartedUnder }: SessionResumeRequest
-  ): Promise<{ sessionId: string; movedFrom: LeftWithoutKoloft } | undefined> {
-    if (!agentStartedUnder) return undefined
-    const sessionId = await machine.tmux.sessionStartedUnder(agentStartedUnder)
-    if (!sessionId || sessionId === held) return undefined
-    if (this.goneFromTheMachine(machine.name, sessionId))
-      await this.d.machines.hooksPulledFromNowOn(machine.name)
-    if (!this.d.machines.connected(machine.name)) throw new MachineOutOfReach()
-    if (this.goneFromTheMachine(machine.name, sessionId)) return undefined
-    return { sessionId, movedFrom: { sessionId: held, agentStartedUnder } }
+    held: string,
+    agentStartedUnder: string
+  ): Promise<string | undefined> {
+    const holds = await machine.tmux.sessionStartedUnder(agentStartedUnder)
+    if (!holds || holds === held) return undefined
+    if (!this.goneFromTheMachine(machine.name, holds)) return holds
+    if (!(await this.d.machines.hooksPulledFromNowOn(machine.name))) throw new MachineOutOfReach()
+    return this.goneFromTheMachine(machine.name, holds) ? undefined : holds
   }
 
   private async refuseANameAnotherAgentHolds(where: string, name: string): Promise<void> {
@@ -2375,7 +2382,7 @@ export class ClaudeBackend implements SessionBackend {
     const onMachine = this.d.hosts.machineOf(spec.root)
     const ws = spec.resumeSessionId ? store?.workspaceOf(spec.resumeSessionId) : undefined
     const { movedFrom } = spec
-    const keptPick = this.d.keptPickOf(movedFrom?.sessionId ?? spec.resumeSessionId)
+    const keptPick = this.d.keptPickOf(movedFrom ?? spec.resumeSessionId)
     const effort = spec.effort ?? keptPick?.effort
     const resumes = spec.resumeSessionId
     const joinsItsTmux =
@@ -2453,12 +2460,12 @@ export class ClaudeBackend implements SessionBackend {
         if (this.d.machines.mirrorPulledThisRun(machine.tracking.host))
           this.noteWhereTheStatusLogsStandAsATabAttaches(machine.hookMirror)
         else this.mirrorsAwaitingTheirFirstPull.add(machine.hookMirror)
-        const held = movedFrom?.sessionId ?? machine.attachTo
+        const held = movedFrom ?? machine.attachTo
         const ranOn = tracker.ranOnOf(held)
         if (ranOn?.kind) tracker.setPickedAccount(handle.id, ranOn.name, ranOn.kind)
         this.bindAtOnce(handle.id, held, machine.cwd)
-        if (movedFrom)
-          await this.followWhereItsClaudeWent(handle.id, machine, movedFrom.agentStartedUnder)
+        if (movedFrom && spec.agentStartedUnder)
+          await this.followWhereItsClaudeWent(handle.id, machine, spec.agentStartedUnder)
       } else if (!spec.resumeSessionId) {
         store?.launchStarted(
           handle.id,
@@ -2495,7 +2502,7 @@ export class ClaudeBackend implements SessionBackend {
     agentStartedUnder: string
   ): Promise<void> {
     await this.drainStatusLog(statusLogOf(hookMirror, agentStartedUnder))
-    if (this.sessionIdOf(tabId) === attachTo) return
+    if (!attachTo || this.boundThisRun.has(attachTo)) return
     this.makesMovesNobodySaw = true
     this.handleHookRegistration({
       tabId,
@@ -2505,6 +2512,7 @@ export class ClaudeBackend implements SessionBackend {
       cwd
     })
     this.makesMovesNobodySaw = false
+    this.d.tracker.setRemoteTmuxName(tabId, tmuxSessionName(attachTo))
   }
 
   private bindAtOnce(tabId: string, sessionId: string, cwd: string, transcript = ''): void {
