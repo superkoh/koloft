@@ -3717,8 +3717,14 @@ the plan waiting. Each run copied the seed's folder and resumed it with `--conve
   project's own files, and none asked with `ask_question` in its place.
 - So on a local tab the plan waits again either way. Koloft sends the message only once
   the tab is bound and quiet and only while it does not show an ask; the frame comes at the
-  launch, so the tab most likely already shows the plan and nothing is sent (inferred from
-  the code, not checked in a running Koloft). If it is sent, the second row holds.
+  launch, so the tab already shows the plan and nothing is sent (the order below). If it is
+  sent, the second row holds.
+- The order at a resume, 2026-12-29, agy 1.6.5 (macOS arm64, a temp HOME, the API-key route
+  against a fake Gemini server, a title script that logs its input), 12 resumes: "Approve
+  plan" came in all 12, 0.14–0.22 s after the launch. A frame before it, 12–18 ms earlier,
+  was `idle` in 9, `working` in 2, and there was none in 1. The title script first said
+  `authenticating` with no conversation, then, about 0.3 s after the frame, `reviewing` with
+  the conversation's id; never `idle`.
 - Koloft sends its message through `SendUserCascadeMessage` (§16), not as typed keys; what
   the model is given is the same text. Not run that way.
 - In a first seed run without "do not ask me with a question", the model wrote the plan with

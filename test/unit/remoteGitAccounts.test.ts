@@ -260,38 +260,42 @@ describe('a suggestion for a repository on a machine', () => {
     return { suggestion, trips }
   }
 
-  it('takes one trip to the machine and finds what a trip per step finds', async () => {
-    fs.mkdirSync(path.join(home, '.config/gh'), { recursive: true })
-    fs.writeFileSync(
-      path.join(home, '.config/gh/hosts.yml'),
-      'github.com:\n    oauth_token: gho_SECRET\n    user: bob\n'
-    )
-    const repos = [
-      repo('gh', 'https://github.com/acme/app.git', [
-        ['credential.https://github.com.helper', '!gh auth git-credential']
-      ]),
-      repo('configured', 'https://github.com/acme/app.git', [
+  it.each<[string, string, string[][], string]>([
+    [
+      'gh',
+      'https://github.com/acme/app.git',
+      [['credential.https://github.com.helper', '!gh auth git-credential']],
+      'gh-user'
+    ],
+    [
+      'configured',
+      'https://github.com/acme/app.git',
+      [
         ['credential.https://github.com.username', 'bob'],
         ['credential.https://github.com.helper', '!printf "password=gho_%s\\n" FROM_HELPER']
-      ]),
-      repo('in-url', 'https://bob@github.com/acme/app.git'),
-      repo('ssh', 'git@github.com:acme/app.git')
-    ]
-    const found: GitAccountSuggestion[] = []
-    for (const dir of repos) {
-      const one = await suggestOnMachine(dir, true)
+      ],
+      'config-user'
+    ],
+    ['in-url', 'https://bob@github.com/acme/app.git', [], 'url-user'],
+    ['ssh', 'git@github.com:acme/app.git', [], 'none']
+  ])(
+    'takes one trip to the machine and finds what a trip per step finds: %s, %s',
+    async (name, url, config, expected) => {
+      fs.mkdirSync(path.join(home, '.config/gh'), { recursive: true })
+      fs.writeFileSync(
+        path.join(home, '.config/gh/hosts.yml'),
+        'github.com:\n    oauth_token: gho_SECRET\n    user: bob\n'
+      )
+      const dir = repo(name, url, config)
+      const [one, perStep] = [await suggestOnMachine(dir, true), await suggestOnMachine(dir, false)]
       expect(one.trips).toHaveLength(1)
       expect(one.trips.join('')).not.toMatch(/gho_SECRET|gho_FROM_HELPER/)
-      expect(one.suggestion).toEqual((await suggestOnMachine(dir, false)).suggestion)
-      found.push(one.suggestion)
+      expect(one.suggestion).toEqual(perStep.suggestion)
+      expect('reason' in one.suggestion ? one.suggestion.reason : one.suggestion.kind).toBe(
+        expected
+      )
     }
-    expect(found.map((s) => ('reason' in s ? s.reason : s.kind))).toEqual([
-      'gh-user',
-      'config-user',
-      'url-user',
-      'none'
-    ])
-  })
+  )
 })
 
 describe("the picked repositories' remote URLs a sync reads on a machine", () => {
