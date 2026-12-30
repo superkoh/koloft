@@ -13,11 +13,16 @@ import {
 import {
   centerTerm,
   crashesAndOpensAgain,
+  killSession,
+  koloftMessagesIn,
+  messagingSocketIn,
   newSessionInWith,
+  readAllCalls,
   REPLY_HANDED_OVER_BUT_IT_ECHOES_A_TAG,
   runIn,
   startSessionIn,
   terminalText,
+  transcriptFile,
   waitBooted,
   waitConductorStarted,
   waitRemoteFakeClaudeStartupTurnsEnded,
@@ -39,6 +44,7 @@ import {
   installFakeRemote,
   installRemoteAgy,
   killFakeRemote,
+  machineClaudeTranscript,
   machineCodexLog,
   machineHome,
   mirrorProjectsRoot,
@@ -46,7 +52,11 @@ import {
   REMOTE_HOST,
   REMOTE_WS_NAME
 } from './helpers/remote'
+import { howTheButlerAnswers } from './helpers/answerByCode'
+import { koloftRunIn } from './helpers/remoteTab'
 import type { BackendId, SessionInfo } from '../../src/shared/types'
+import { crossSessionLine, writeLine } from '../../src/agents/claude/main/crossSessionMessage'
+import { mirrorHookDir } from '../../src/main/remote/paths'
 import { agentSessionId, identityOf } from '../../src/shared/sessionBackend'
 import { agentManifest } from '../../src/core/agent/registry'
 import { nudgeWords } from '../../src/plugins/sessions/main/stoppedNudge'
@@ -235,6 +245,85 @@ const promptsRun = (wire: CodexWireLine[]): string[] =>
       ? (frame.params.item as { content: { text: string }[] }).content.map((part) => part.text)
       : []
   )
+
+const OWNERS_NO = 'no, use pnpm'
+const FROM_ANOTHER_SESSION = 'check the links'
+
+interface ClaudeWhereAMessageWaits {
+  session: SessionInfo
+  queued(): string[]
+  read(): string[]
+  theWaitingOneEnds(): void
+}
+
+// CC§13 CC§14
+async function claudeAsksWhileAMessageWaits(
+  page: Page,
+  env: E2EEnv,
+  remote: boolean
+): Promise<ClaudeWhereAMessageWaits> {
+  const within = { timeout: STARTS_AND_ANSWERS_MS }
+  await startSessionIn(page, remote ? REMOTE_WS_NAME : 'ws-a', { remote })
+  const session = await sessionOf(page, 'claude')
+  const { sessionId, tabId } = session
+  const statusIs = (status: SessionInfo['status']): Promise<void> =>
+    expect.poll(async () => (await sessionOf(page, 'claude')).status, within).toBe(status)
+  await statusIs('waiting')
+  if (remote)
+    await waitRemoteFakeClaudeStartupTurnsEnded(page, mirrorProjectsRoot(env), [sessionId])
+
+  await page.evaluate((id) => window.api.terminal.write(id, '/bash npm i\r'), tabId)
+  await statusIs('approval')
+  const hooks = remote
+    ? mirrorHookDir(env.userData, REMOTE_HOST)
+    : path.join(env.userData, 'hook-sessions')
+  await expect
+    .poll(() => fs.readFileSync(path.join(hooks, `${tabId}.status.jsonl`), 'utf8'), within)
+    .toContain('"event":"notify"')
+
+  const claudeHome = remote ? machineHome(env) : env.home
+  const messages = (): ReturnType<typeof koloftMessagesIn> =>
+    koloftMessagesIn(
+      remote
+        ? machineClaudeTranscript(env, sessionId)
+        : transcriptFile(env.home, env.workspaces.a, sessionId)
+    )
+  const before = messages().queued.length
+  const runsWhile = path.join(claudeHome, 'fake-claude-peer-turn-held')
+  fs.writeFileSync(runsWhile, '')
+  await writeLine(
+    messagingSocketIn(claudeHome, sessionId)!,
+    crossSessionLine('prompting', FROM_ANOTHER_SESSION, 'from-another-session')
+  )
+  const queued = (): string[] => messages().queued.slice(before)
+  await expect.poll(queued, within).toEqual([FROM_ANOTHER_SESSION])
+  expect(messages().read).toEqual([])
+  return {
+    session,
+    queued,
+    read: () => messages().read,
+    theWaitingOneEnds: () => fs.rmSync(runsWhile)
+  }
+}
+
+async function roomThatShowsItsApproval(
+  page: Page,
+  fake: FakeDiscord,
+  { sessionId }: SessionInfo
+): Promise<FakeThread> {
+  fake.say(OWNER, `/koloft discord thread open ${sessionId}`)
+  const room = await theRoom(fake)
+  const butler = (await page.evaluate(() => window.api.sessions.list())).find((s) => s.overseer)!
+  await expect
+    .poll(() => terminalText(page, butler.tabId), { timeout: STARTS_AND_ANSWERS_MS })
+    .toContain(`<#${room.id}>`)
+  await expect
+    .poll(() => inRoom(fake, room.id).some((p) => p.includes('Claude asks to run')), {
+      timeout: STARTS_AND_ANSWERS_MS
+    })
+    .toBe(true)
+  return room
+}
 
 function installCodexItsScreenReconnects(env: E2EEnv): void {
   installCodex(env)
@@ -625,6 +714,92 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
         } finally {
           await quitAndClose(app)
         }
+      })
+    })
+
+  // CC§13 CC§14
+  test('“no, use pnpm” from the butler to the approval of a Claude session at the Mac, while a message from another session waits there and then runs longer than Koloft waits for a turn to end, is read once, behind that message; the command never runs, and koloft session answer reports no error', async ({
+    env
+  }) => {
+    env.launchEnv.KOLOFT_FAKE_PROGRAM_STATUS = '1'
+    await withTheButler(env, async (page) => {
+      const within = { timeout: STARTS_AND_ANSWERS_MS }
+      const claude = await claudeAsksWhileAMessageWaits(page, env, false)
+      const { sessionId, tabId } = claude.session
+      const butler = (await page.evaluate(() => window.api.sessions.list())).find(
+        (s) => s.overseer
+      )!
+      const answer = `${await howTheButlerAnswers(page, sessionId)} "${OWNERS_NO}"`
+
+      const { exit, said } = await koloftRunIn(page, butler.tabId, answer)
+      expect(exit, said).toBe('0')
+      const theNo = expect.stringMatching(new RegExp(` ${OWNERS_NO}$`))
+      expect(claude.queued()).toEqual([FROM_ANOTHER_SESSION, theNo])
+      expect(claude.read()).toEqual([FROM_ANOTHER_SESSION])
+
+      claude.theWaitingOneEnds()
+      await expect.poll(claude.read, within).toEqual([FROM_ANOTHER_SESSION, theNo])
+      expect(claude.queued()).toHaveLength(2)
+      expect(await terminalText(page, tabId)).not.toContain('Ran: npm i')
+    })
+  })
+
+  // CC§13 CC§14
+  test('“no, use pnpm” the owner writes in the room of a Claude session on another machine to its approval, while a message from another session waits there and then runs longer than Koloft waits for a turn to end, is read once, behind that message; the command never runs, the reply comes back in the room, and the room is never told the words were not sent', async ({
+    env
+  }) => {
+    test.setTimeout(300_000)
+    env.launchEnv.KOLOFT_FAKE_PROGRAM_STATUS = '1'
+    await withTheButlerAndARemoteWorkspace(env, async (page, fake) => {
+      const within = { timeout: STARTS_AND_ANSWERS_MS }
+      const claude = await claudeAsksWhileAMessageWaits(page, env, true)
+      const room = await roomThatShowsItsApproval(page, fake, claude.session)
+      const theNo = `[Discord] ${OWNERS_NO}`
+
+      fake.say(OWNER, OWNERS_NO, { channelId: room.id })
+      await expect.poll(claude.queued, within).toEqual([FROM_ANOTHER_SESSION, theNo])
+      expect(claude.read()).toEqual([FROM_ANOTHER_SESSION])
+
+      claude.theWaitingOneEnds()
+      await expect.poll(claude.read, within).toEqual([FROM_ANOTHER_SESSION, theNo])
+      await expect
+        .poll(() => inRoom(fake, room.id).some((p) => p.includes(theNo)), within)
+        .toBe(true)
+      expect(claude.queued()).toHaveLength(2)
+      expect(inRoom(fake, room.id).join('\n')).not.toContain(NO_TAKEN_WORDS_NOT_SENT)
+      expect(await terminalText(page, claude.session.tabId)).not.toContain('Ran: npm i')
+    })
+  })
+
+  for (const { ends, remote, crashes } of [
+    { ends: 'the owner closes a Claude session at the Mac', remote: false, crashes: false },
+    { ends: 'the owner closes a Claude session on another machine', remote: true, crashes: false },
+    { ends: 'a Claude session at the Mac crashes', remote: false, crashes: true }
+  ])
+    // CC§14
+    test(`when ${ends} while a message that waited there runs, “no, use pnpm” from its room to the approval before is not sent, the room is told so, and the session is not opened again`, async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      env.launchEnv.KOLOFT_FAKE_PROGRAM_STATUS = '1'
+      await (remote ? withTheButlerAndARemoteWorkspace : withTheButler)(env, async (page, fake) => {
+        const within = { timeout: STARTS_AND_ANSWERS_MS }
+        const claude = await claudeAsksWhileAMessageWaits(page, env, remote)
+        const room = await roomThatShowsItsApproval(page, fake, claude.session)
+        fake.say(OWNER, OWNERS_NO, { channelId: room.id })
+        await expect.poll(claude.read, within).toEqual([FROM_ANOTHER_SESSION])
+        const { sessionId, tabId } = claude.session
+        if (crashes) killSession(readAllCalls(env).find((c) => c.sessionId === sessionId)!.pid, env)
+        else await page.evaluate((id) => window.api.terminal.kill(id), tabId)
+
+        await expect
+          .poll(() => inRoom(fake, room.id).join('\n'), within)
+          .toContain(NO_TAKEN_WORDS_NOT_SENT)
+        expect(claude.queued()).toEqual([FROM_ANOTHER_SESSION])
+        const open = (await page.evaluate(() => window.api.sessions.list())).filter(
+          (s) => s.alive && !s.overseer
+        )
+        expect(open).toEqual([])
       })
     })
 
