@@ -12,6 +12,9 @@ export interface Job {
   workspace?: string
 }
 
+export const thoseWithANameOfTheirOwn = (sidebar: SidebarWorkspace[]): SidebarWorkspace[] =>
+  sidebar.filter(({ name }) => sidebar.filter((other) => other.name === name).length === 1)
+
 const idOf = (index: number): string => `w${index + 1}`
 
 export const mailsPart = (workspaces: SidebarWorkspace[]): string => `
@@ -46,7 +49,7 @@ export const buttonsFor = (job: Job, thingId: string, task: string): InboxAction
     ? []
     : [
         {
-          id: 'job',
+          id: `job: ${job.label}`,
           label: job.label,
           style: 'main',
           run: { type: 'new-session', task, startedFor: thingId }

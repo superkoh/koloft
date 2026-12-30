@@ -43,7 +43,7 @@ export interface ThingInLine extends ThingRef {
   gone?: string
   asksForAJob?: true
   ownerSpokeLast?: true
-  stillNeededTheOwnerAt?: number
+  neededTheOwnerFor?: string
 }
 
 export const keyInLine = (sourceId: string, thingId: string): string => `${sourceId}:${thingId}`
