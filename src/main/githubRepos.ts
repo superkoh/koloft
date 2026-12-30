@@ -1,7 +1,17 @@
 import { execFile as execFileCb } from 'child_process'
 import { promisify } from 'util'
-import { ghJsonArray, slug, type Gh, type GhResult, type GithubFixture } from '@core/gh'
+import {
+  ghJsonArray,
+  slug,
+  type Gh,
+  type GhResult,
+  type GithubFixture,
+  type RepoPlace
+} from '@core/gh'
 import { parseGithubRemote, pickRemoteUrl, type GithubRepo } from '@shared/githubUrl'
+import { remotesOfAClone, type AccountOnAServer } from './checkedOutBranch'
+import type { RepoOfAFolder } from './projectDefaults'
+import { THIS_MAC, type ScriptRunner } from './sessionWorktrees'
 import { credentialGuardEnv, FETCH_TIMEOUT_MS, LOCAL_TIMEOUT_MS } from './gitFreshness'
 
 const execFile = promisify(execFileCb)
@@ -19,7 +29,18 @@ export function parseGithubFixture(raw: string | undefined): GithubFixture | nul
   }
 }
 
+const USUAL_REMOTE = 'origin'
+
+const NOWHERE: RepoPlace = { repo: null, remote: USUAL_REMOTE, mayBePushedTo: false }
+
+function onGithub(repository: string): GithubRepo | null {
+  const [server, owner, repo, ...more] = repository.split('/')
+  return server === 'github.com' && repo && !more.length ? { owner, repo } : null
+}
+
 export interface GithubReposOptions {
+  machine?: ScriptRunner
+  accounts?: () => AccountOnAServer[]
   fixture?: GithubFixture | null
   gitBin?: string
   git?: (root: string, args: string[], network: boolean) => Promise<string | null>
@@ -29,7 +50,7 @@ export interface GithubReposOptions {
 
 // PLATFORM§1
 export class GithubRepos {
-  private repos = new Map<string, { at: number; repo: GithubRepo | null }>()
+  private places = new Map<string, { at: number; place: RepoPlace; accounts?: string }>()
   readonly fixture: GithubFixture | null
   private gitBin: string
 
@@ -47,15 +68,64 @@ export class GithubRepos {
     return repo ? slug(repo) : null
   }
 
-  async repoOf(root: string, force: boolean): Promise<GithubRepo | null> {
-    let known = this.repos.get(root)
-    if (force || !known || this.now() - known.at >= TTL_MS) {
-      const out = await this.git(root, ['config', '--get-regexp', '^remote\\..*\\.url'])
-      const url = out === null ? null : pickRemoteUrl(out)
-      known = { at: this.now(), repo: url ? parseGithubRemote(url) : null }
-      this.repos.set(root, known)
+  async repoOfAFolder(root: string, fresh: boolean): Promise<RepoOfAFolder> {
+    if (this.fixture) return { repo: await this.ownerSlashName(root) }
+    const { repo, amongSeveral } = await this.placeOf(root, fresh)
+    const slugOf = (repository: string): string[] => {
+      const its = onGithub(repository)
+      return its ? [slug(its)] : []
     }
-    return known.repo
+    return {
+      repo: repo && slug(repo),
+      ...(amongSeveral && { oneOf: amongSeveral.repos && amongSeveral.repos.flatMap(slugOf) })
+    }
+  }
+
+  async repoOf(root: string, force: boolean): Promise<GithubRepo | null> {
+    return (await this.placeOf(root, force)).repo
+  }
+
+  async pushRemote(root: string): Promise<string> {
+    const { remote, mayBePushedTo } = await this.placeOf(root, true)
+    return mayBePushedTo ? remote : USUAL_REMOTE
+  }
+
+  async placeOf(root: string, force: boolean): Promise<RepoPlace> {
+    const known = this.places.get(root)
+    const accounts = this.opts.accounts?.() ?? []
+    const accountsNow = JSON.stringify(accounts.map(({ host, login }) => [host, login]))
+    const isStillTrue =
+      known &&
+      this.now() - known.at < TTL_MS &&
+      (known.accounts === undefined || known.accounts === accountsNow)
+    if (isStillTrue && !force) return known.place
+    const out = await this.git(root, ['config', '--get-regexp', '^remote\\..*\\.url'])
+    const url = pickRemoteUrl(out ?? '')
+    if (url || !out) {
+      const place = url
+        ? { repo: parseGithubRemote(url), remote: USUAL_REMOTE, mayBePushedTo: true }
+        : NOWHERE
+      this.places.set(root, { at: this.now(), place })
+      return place
+    }
+    const place = await this.placeAmongSeveral(root, accounts)
+    if (place.amongSeveral?.repos)
+      this.places.set(root, { at: this.now(), place, accounts: accountsNow })
+    else this.places.delete(root)
+    return place
+  }
+
+  private async placeAmongSeveral(root: string, accounts: AccountOnAServer[]): Promise<RepoPlace> {
+    const said = await remotesOfAClone(root, this.opts.machine ?? THIS_MAC, accounts)
+    if (!said?.own)
+      return { ...NOWHERE, amongSeveral: { own: null, repos: said ? said.repos : null } }
+    const { name, repo, mayBePushedTo } = said.own
+    return {
+      repo: onGithub(repo),
+      remote: name,
+      mayBePushedTo,
+      amongSeveral: { own: repo, repos: said.repos }
+    }
   }
 
   async repoFor(root: string): Promise<GithubRepo | null> {

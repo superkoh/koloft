@@ -174,8 +174,11 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
       .map(ghAccount)
 
   const repoOfWorkspace = async (wsPath: string): Promise<string | undefined> => {
-    const url = pickRemoteUrl((await d.repos(wsPath).git(wsPath, REMOTES_GH_READS)) ?? '')
-    return url ? ownerSlashNameOnAnyHost(url) : undefined
+    const repos = d.repos(wsPath)
+    const url = pickRemoteUrl((await repos.git(wsPath, REMOTES_GH_READS)) ?? '')
+    if (url) return ownerSlashNameOnAnyHost(url)
+    const { amongSeveral } = await repos.placeOf(wsPath, false)
+    return amongSeveral?.own?.split('/').slice(1).join('/')
   }
 
   const foldersInside = (

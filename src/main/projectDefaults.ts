@@ -6,12 +6,21 @@ export const SET_ONCE_CONNECTED =
 
 export const A_FOLDER_WITH_NO_REPOSITORY_IS_ASKED_AGAIN_AFTER_MS = 5 * 60_000
 
+export interface RepoOfAFolder {
+  repo: string | null
+  oneOf?: string[] | null
+}
+
+const ON_NO_REPOSITORY: RepoOfAFolder = { repo: null }
+
 export interface ProjectDefaultsDeps {
   rootOf(dir: string): string
   reachable(root: string): Promise<unknown>
-  repoOf(root: string, fresh: boolean): Promise<string | null>
+  repoOf(root: string, fresh: boolean): Promise<RepoOfAFolder>
   saved(): Record<string, SessionDefaults>
   save(all: Record<string, SessionDefaults>): void
+  repositoryOf(root: string): string | undefined
+  rememberRepository(root: string, repo: string): void
   now(): number
 }
 
@@ -26,31 +35,58 @@ export interface ProjectDefaults {
 }
 
 export function projectDefaults(d: ProjectDefaultsDeps): ProjectDefaults {
-  const askedFresh = new Map<string, { at: number; repo: string | null }>()
-  const freshRepoOf = async (root: string): Promise<string | null> => {
-    const repo = await d.repoOf(root, true).catch(() => null)
-    askedFresh.set(root, { at: d.now(), repo })
-    return repo
+  const askedFresh = new Map<string, { at: number; its: RepoOfAFolder }>()
+  const freshRepoOf = async (root: string): Promise<RepoOfAFolder> => {
+    const its = await d.repoOf(root, true).catch(() => ON_NO_REPOSITORY)
+    askedFresh.set(root, { at: d.now(), its })
+    return its
   }
-  const repoOf = async (root: string): Promise<string | null> => {
-    const kept = await d.repoOf(root, false).catch(() => null)
-    if (kept) return kept
+  const repoOf = async (root: string): Promise<RepoOfAFolder> => {
+    const kept = await d.repoOf(root, false).catch(() => ON_NO_REPOSITORY)
+    if (kept.repo) return kept
     const asked = askedFresh.get(root)
     return asked && d.now() - asked.at < A_FOLDER_WITH_NO_REPOSITORY_IS_ASKED_AGAIN_AFTER_MS
-      ? asked.repo
+      ? asked.its
       : freshRepoOf(root)
+  }
+  const repoWithItsDefaults = (
+    saved: Record<string, SessionDefaults>,
+    root: string,
+    { repo, oneOf }: RepoOfAFolder
+  ): string | null => {
+    if (oneOf === undefined) return repo
+    const before = d.repositoryOf(root)
+    const stillHoldsThem = before && saved[before] && (oneOf === null || oneOf.includes(before))
+    return stillHoldsThem ? before : repo
+  }
+  const placeOfItsDefaults = (
+    saved: Record<string, SessionDefaults>,
+    root: string,
+    its: RepoOfAFolder
+  ): string => {
+    const repo = repoWithItsDefaults(saved, root, its)
+    const isTiedToTheFolder = its.oneOf !== undefined && saved[root]
+    return repo && saved[repo] && !isTiedToTheFolder ? repo : root
+  }
+  const remember = (root: string, its: RepoOfAFolder, place: string): void => {
+    const isARepository = its.oneOf !== undefined && place !== root
+    if (isARepository && d.repositoryOf(root) !== place) d.rememberRepository(root, place)
   }
   const savedFor = (
     saved: Record<string, SessionDefaults>,
     root: string,
-    repo: string | null
-  ): SessionDefaults | undefined => (repo && saved[repo]) || saved[root]
-  const checkedPlaceOf = async (dir: string): Promise<{ root: string; repo: string | null }> => {
+    its: RepoOfAFolder
+  ): SessionDefaults | undefined => {
+    const place = placeOfItsDefaults(saved, root, its)
+    remember(root, its, place)
+    return saved[place]
+  }
+  const checkedPlaceOf = async (dir: string): Promise<{ root: string; its: RepoOfAFolder }> => {
     const root = d.rootOf(dir)
     await d.reachable(root).catch(() => {
       throw new Error(SET_ONCE_CONNECTED)
     })
-    return { root, repo: await freshRepoOf(root) }
+    return { root, its: await freshRepoOf(root) }
   }
   return {
     of: async (dir) => {
@@ -67,24 +103,28 @@ export function projectDefaults(d: ProjectDefaultsDeps): ProjectDefaults {
       const saved = d.saved()
       if (Object.keys(saved).length === 0) return undefined
       try {
-        const { root, repo } = await checkedPlaceOf(dir)
-        return savedFor(saved, root, repo)
+        const { root, its } = await checkedPlaceOf(dir)
+        return savedFor(saved, root, its)
       } catch {
         return undefined
       }
     },
     read: async (dir) => {
-      const { root, repo } = await checkedPlaceOf(dir)
-      return savedFor(d.saved(), root, repo) ?? NO_DEFAULTS
+      const { root, its } = await checkedPlaceOf(dir)
+      return savedFor(d.saved(), root, its) ?? NO_DEFAULTS
     },
     write: async (dir, next) => {
-      const { root, repo } = await checkedPlaceOf(dir)
+      const { root, its } = await checkedPlaceOf(dir)
       const all = { ...d.saved() }
-      const kept = next(savedFor(all, root, repo))
+      const kept = next(savedFor(all, root, its))
+      const repo = repoWithItsDefaults(all, root, its)
+      const staysInTheFolder = its.oneOf !== undefined && repo && all[repo] && all[root]
+      const place = staysInTheFolder ? root : (repo ?? root)
       if (repo && !all[repo]) delete all[root]
-      if (kept) all[repo ?? root] = kept
-      else delete all[repo ?? root]
+      if (kept) all[place] = kept
+      else delete all[place]
       d.save(all)
+      if (kept) remember(root, its, place)
     }
   }
 }

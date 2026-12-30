@@ -22,7 +22,8 @@ function sameGithub(a: GithubInfo | null, b: GithubInfo | null): boolean {
     a.branch === b.branch &&
     a.pr === b.pr &&
     a.pending === b.pending &&
-    a.failed === b.failed
+    a.failed === b.failed &&
+    a.canPush === b.canPush
   )
 }
 
@@ -309,7 +310,7 @@ export function GithubMenu({
           {`Open pull request #${info.pr}`}
         </button>
       )}
-      {info.pr === null && info.branch !== null && (
+      {info.pr === null && info.branch !== null && info.canPush && (
         <button
           className="mi"
           role="menuitem"
