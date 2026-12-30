@@ -183,7 +183,7 @@ describe('the card of a thing with a job', () => {
     expect(startedIn(mac)).toEqual([SHOP.path])
   })
 
-  it('stays exactly as it was while newer words are not ranked yet, also after a restart; then words and button change together, and a press meant for the old button starts nothing', async () => {
+  it('stays exactly as it was while newer words are not ranked yet, also after a restart; then words and button change together, and a press meant for the old button, or for one with the same words that started elsewhere, starts nothing', async () => {
     const { mac, koloft, mail } = await aMailWithAJob({ guess: SHOP.path, usedIn: [SHOP] })
     const before = structuredClone(koloft.card('mail'))
     mac.ai.isOut = true
@@ -197,10 +197,19 @@ describe('the card of a thing with a job', () => {
     mac.ai.isOut = false
     mac.ai.says('mail', { job: { label: 'Send the invoice', by: 'session' } })
     await nextLook()
-    const now = again.card('mail')
+    const now = structuredClone(again.card('mail'))
     expect(now.actions.map((a) => a.label)).toEqual(['Send the invoice'])
     expect(wordsOn(now)).toContain('where is my invoice?')
     expect(() => again.inbox.press(now.id, before.actions[0].id, {})).toThrow(InboxError)
+
+    mac.ai.says('mail', {
+      job: { label: 'Send the invoice', by: 'session', workspace: SHOP.path }
+    })
+    mail.somebodyElseMoves('mail', { text: 'The one for the shop, please' })
+    await nextLook()
+    expect(again.card('mail').actions.map((a) => a.label)).toEqual(['Send the invoice'])
+    expect(again.card('mail').startsIn?.name).toBe(SHOP.name)
+    expect(() => again.inbox.press(now.id, now.actions[0].id, {})).toThrow(InboxError)
     await pass(0)
     expect(mac.started).toEqual([])
   })

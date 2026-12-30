@@ -16,7 +16,8 @@ import {
   wordsOn,
   type Koloft,
   type Mac,
-  type OneAccount
+  type OneAccount,
+  type Thing
 } from './helpers/inboxLine'
 
 beforeEach(() => {
@@ -25,6 +26,8 @@ beforeEach(() => {
 
 const RANKED_FROM_AS_SAVED_BEFORE_JOBS = '99d8b7695378a379dc2cdcf075f930a7'
 const MORE_THINGS_THAN_ARE_KEPT = 2_100
+const LONGER_THAN_ANY_WAIT_BEFORE_ASKING_AGAIN = 2 * DAY
+const A_JOB: Partial<Thing> = { asksForAJob: { task: 'Do what the button says' } }
 
 const scoredInTurn = (mac: Mac, ids: string[]): void =>
   ids.forEach((id, i) => mac.ai.says(id, { score: 90 - i }))
@@ -257,6 +260,27 @@ describe('the AI cannot rank', () => {
     expect(mac.ai.askedAbout()).not.toContain('older')
     await nextLook()
     expect(koloft.waitingIds()).toEqual(['older'])
+  })
+
+  it.each<[string, Partial<Thing>, Partial<Thing>]>([
+    ['a new thing with a job goes before many without one', A_JOB, {}],
+    ['a new thing without a job goes before many with one', {}, A_JOB]
+  ])('many things, whenever it is asked: %s', async (_, itsKind, theirKind) => {
+    const { mac, koloft, mail } = await koloftWithOneAccount()
+    for (const id of mail.arriveMany(40)) {
+      mail.changes(id, theirKind)
+      mac.ai.says(id, NOT_RANKED)
+    }
+    await pass(HOUR)
+    mac.outside.breaks()
+    await pass(LONGER_THAN_ANY_WAIT_BEFORE_ASKING_AGAIN)
+    mac.outside.works()
+    mail.arrives('new', itsKind)
+    const before = mac.ai.asks.length
+    await nextLook()
+    expect(mac.ai.asks[before].ids).toEqual(['new'])
+    expect(mac.ai.asks.length).toBeGreaterThan(before + 1)
+    expect(koloft.waitingIds()).toEqual(['new'])
   })
 
   it('one thing: the others come in, and only that one is asked about again, not at the next look but within the hour', async () => {
