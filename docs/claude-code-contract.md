@@ -2763,6 +2763,9 @@ the removal if Koloft quits first.
     saved transcript". One open in a tab does not either: "this session is running in another
     terminal".
   - `claude rm <jobId>` removed `jobs/<jobId>/`.
+  - `state.json` is replaced in one step: `state.json.tmp.<8 characters>` came and went beside it and
+    each write gave it a new file number. 36,222 reads in 48 s, over the start of a `/fork` copy,
+    found none cut off (2 writes seen).
 
 Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the
 background-move and background-job bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
