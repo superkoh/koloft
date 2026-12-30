@@ -8171,7 +8171,8 @@ one (`npm install -g @anthropic-ai/claude-code@2.1.250` into a user-writable pre
   - `DISABLE_UPDATES=1`: "Updates are disabled by your administrator", exit 0, at once.
   - No network: exit 1 after 2 s. `downloads.claude.ai` at an address that never answers: exit 1
     after 92 s, three tries, on 2.1.293 and 2.1.352 alike. Koloft gives a scheduled start
-    90 s (`CRON_BIND_DEADLINE_MS`) and a resumed tab 30 s (`RESUMED_TAB_READY_MS`).
+    5 min (`A_RUN_THAT_CHECKS_OUT_A_HUGE_REPO_STARTS_WITHIN_MS`) and a resumed tab 30 s
+    (`RESUMED_TAB_READY_MS`).
   - A npm install (`npm install -g`, 2.1.352 → 2.1.358, in Docker): 6 s, and for 5 of them there is
     no `claude` at its path, then one that does not run yet.
   - Its terminal closing ends `claude update`, a `trap '' HUP` before it or not. On the npm install
