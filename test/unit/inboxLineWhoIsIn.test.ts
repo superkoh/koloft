@@ -34,7 +34,7 @@ function line(
       ...(dismissedComeBack && { dismissedComeBack })
     },
     hasContent: () => true,
-    movedSinceItsJobWasWritten: () => false,
+    itsJobIsOutOfDate: () => false,
     sessionsOn: new Set(),
     startingASession: new Set(),
     ownerIsNotDoneWith: new Set(),

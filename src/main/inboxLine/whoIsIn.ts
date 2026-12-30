@@ -7,7 +7,7 @@ const DISMISSED_COME_BACK_AFTER_MS = DONE_KEPT_MS
 export interface LineNow {
   things: ReadonlyMap<string, ThingInLine>
   hasContent(key: string): boolean
-  movedSinceItsJobWasWritten(key: string): boolean
+  itsJobIsOutOfDate(key: string): boolean
   settings: InboxSettings
   sessionsOn: ReadonlySet<string>
   startingASession: ReadonlySet<string>
@@ -78,7 +78,7 @@ export function whoIsIn(line: LineNow): WhoIsIn {
     ([key, thing]) => !line.startingASession.has(key) && waitsForTheOwner(thing, line)
   )
   const mustBeRankedFirst = ([key, thing]: [string, ThingInLine]): boolean =>
-    !thing.ranking || (!thing.inInbox && line.movedSinceItsJobWasWritten(key))
+    !thing.ranking || (!thing.inInbox && line.itsJobIsOutOfDate(key))
   const ranked = open
     .filter((one) => !mustBeRankedFirst(one))
     .flatMap(([key, thing]): Ranked[] =>

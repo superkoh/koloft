@@ -484,7 +484,7 @@ export class InboxLine {
     return {
       things: file.things,
       hasContent: (key) => this.contents.has(key) && !this.refused.has(key),
-      movedSinceItsJobWasWritten: (key) => this.movedSinceItsJobWasWritten(file, key),
+      itsJobIsOutOfDate: (key) => this.itsJobIsOutOfDate(file, key),
       settings: this.deps.settings(),
       sessionsOn,
       startingASession,
@@ -494,7 +494,7 @@ export class InboxLine {
     }
   }
 
-  private movedSinceItsJobWasWritten(file: LineFile, key: string): boolean {
+  private itsJobIsOutOfDate(file: LineFile, key: string): boolean {
     const seen = this.contents.get(key)
     return (
       !!seen?.asksForAJob &&
@@ -719,7 +719,7 @@ export class InboxLine {
       if (!thing.inInbox || isIn.has(key)) continue
       const handle = this.services.get(thing.source)?.handle
       const nothingIsLeft = thing.asksForAJob && thing.ranking?.skip
-      if (nothingIsLeft && line.movedSinceItsJobWasWritten(key)) continue
+      if (nothingIsLeft && line.itsJobIsOutOfDate(key)) continue
       if (nothingIsLeft && thing.at > (thing.stillNeededTheOwnerAt ?? thing.at)) {
         handle?.withdraw(thing.id, thing.ownerSpokeLast ? THE_OWNER_ANSWERED : NOTHING_IS_LEFT)
         this.handled(thing, { how: 'settled', at: line.now, othersAt: thing.othersAt })

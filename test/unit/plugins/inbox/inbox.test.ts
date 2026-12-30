@@ -16,6 +16,7 @@ import { Inbox, type InboxHost } from '../../../../src/plugins/inbox/main/inbox'
 import { INBOX_FILE_VERSION, migrateV1ToV2 } from '../../../../src/plugins/inbox/main/inboxFile'
 import type {
   HighCardNotice,
+  PlacesForHook,
   StartSessionOutcome,
   StartSessionRequest
 } from '../../../../src/plugins/inbox/api'
@@ -688,6 +689,26 @@ describe('what a source may ask for with a card, and say around its cards', () =
     }
   )
 
+  it('the workspace a card says it starts in follows each post of its source, also out of Done; one written into the card itself, as a session could, is not taken', () => {
+    const h = harness()
+    const source = h.inbox.register({ id: 'mail', name: 'Mail' })
+    const shop = { workspace: '/ws/shop', name: 'shop' }
+    const docs = { workspace: '/ws/docs', name: 'docs' }
+    const startsIn = () => h.inbox.all()[0].startsIn
+
+    source.post({ ...mail(), startsIn: shop } as InboxCardInput)
+    expect(startsIn()).toBeUndefined()
+    source.post(mail(), { startsIn: shop })
+    expect(startsIn()).toEqual(shop)
+    source.post(mail(), {})
+    expect(startsIn()).toBeUndefined()
+
+    source.post(mail(), { startsIn: shop })
+    h.inbox.dismiss('c1')
+    source.post(mail(), { startsIn: docs, bringBack: true })
+    expect(startsIn()).toEqual(docs)
+  })
+
   it('a quiet post never rings: not a new High card, not one that becomes High, not one brought back; without quiet each rings', () => {
     const ringsFor = (quiet: boolean): number => {
       const h = harness()
@@ -777,7 +798,7 @@ describe('a source that offers workspaces for the new session', () => {
   function mailCard(
     opts: Parameters<typeof harness>[0] & {
       card?: InboxCardInput
-      placesFor?: () => Promise<InboxPlace[]>
+      placesFor?: PlacesForHook
     } = {}
   ) {
     const events: string[] = []
@@ -790,7 +811,7 @@ describe('a source that offers workspaces for the new session', () => {
           : { ok: true, sessionRef: 'tab-1', title: 'Review PR #1' }
       }
     })
-    const placesFor = vi.fn(opts.placesFor ?? (async () => [ACME, BLOG]))
+    const placesFor = vi.fn<PlacesForHook>(opts.placesFor ?? (async () => [ACME, BLOG]))
     const source = h.inbox.register({
       id: 'mail',
       name: 'Mail',
@@ -948,6 +969,23 @@ describe('a source that offers workspaces for the new session', () => {
     m.inbox.retry('c1')
     await vi.waitFor(() => expect(m.card().askingWhere).toEqual([ACME, BLOG]))
     expect(m.card().note).toBeNull()
+    expect(m.events).toEqual([])
+  })
+
+  it('the owner asks for the list where a press would start at once: also when finding it failed, Try again asks and starts nothing', async () => {
+    let offline = true
+    const m = mailCard({
+      placesFor: async (_card, _action, ownerPicks) => {
+        if (offline) throw new Error('the mail server did not answer')
+        return ownerPicks ? [ACME, BLOG] : []
+      }
+    })
+    m.inbox.askWhere('c1')
+    await vi.waitFor(() => expect(m.card().note?.retry).toBe(true))
+
+    offline = false
+    m.inbox.retry('c1')
+    await vi.waitFor(() => expect(m.card().askingWhere).toEqual([ACME, BLOG]))
     expect(m.events).toEqual([])
   })
 

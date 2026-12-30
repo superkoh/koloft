@@ -20,6 +20,7 @@ const LOOKS_EVERY_TICK_MS = '100'
 const A_LINE_MINUTE_TAKES_MS = '50'
 const SHOWS_WITHIN_MS = 25_000
 const A_STARTED_AGENT_LOGS_ITS_LAUNCH_WITHIN_MS = 90_000
+const A_CASE_THAT_STARTS_ONE_AGENT_TAKES_MS = 150_000
 const A_CASE_THAT_STARTS_EVERY_AGENT_TAKES_MS = 240_000
 const MINUTE_MS = 60_000
 
@@ -30,6 +31,9 @@ interface Rank {
   level?: InboxLevel
   why?: string
   skip?: boolean
+  do?: string
+  by?: 'session' | 'owner'
+  where?: string
 }
 
 const LAUNCH_FOLDERS: Record<BackendId, (env: E2EEnv) => string[]> = {
@@ -94,7 +98,11 @@ const wordsTheAiRankedBy = (env: E2EEnv): string[] =>
     .flatMap((call) => call.argv)
     .flatMap((arg) => /<owner-words>\n(.*)\n<\/owner-words>/.exec(arg)?.[1] ?? [])
 
-function seedAccount(env: E2EEnv, inbox: { cards?: number } = {}): void {
+function seedAccount(
+  env: E2EEnv,
+  inbox: { cards?: number } = {},
+  bindings: ConnectorStoreFile['bindings'] = {}
+): void {
   useTestConnector(env, {
     version: 1,
     accounts: [
@@ -110,7 +118,7 @@ function seedAccount(env: E2EEnv, inbox: { cards?: number } = {}): void {
         updatedAt: 1
       }
     ],
-    bindings: {}
+    bindings
   })
   seedSettings(env, { inbox })
   env.launchEnv.KOLOFT_TEST_CONNECTOR_FEED_FILE = feedFile(env)
@@ -442,6 +450,67 @@ test('a card’s button asks which workspace while none uses the account; the pi
       timeout: SHOWS_WITHIN_MS
     })
     await expect(page.locator('.inbox-page .ibx-item')).toHaveCount(2)
+  } finally {
+    await quitAndClose(app)
+  }
+})
+
+test('mails the AI writes a job for: one that only the owner can deal with has its link and Dismiss but no button for a job; another has the button the AI wrote and says where it starts, ▾ asks with that workspace picked, Cancel brings the card back, and one press starts the session there with the fixed task', async ({
+  env
+}) => {
+  test.setTimeout(A_CASE_THAT_STARTS_ONE_AGENT_TAKES_MS)
+  seedAccount(
+    env,
+    {},
+    { [fs.realpathSync(env.workspaces.b)]: { [TEST_CONNECTOR_ID]: [ACCOUNT_ID] } }
+  )
+  const task = 'Read the whole conversation first. Then do what the button says.'
+  const sign: OutsideThing = {
+    ...mailFrom('ann', 20),
+    asksForAJob: { task },
+    card: {
+      links: [{ label: 'Open the mail', to: { type: 'browser', url: 'https://mail.test/ann' } }]
+    }
+  }
+  const fix: OutsideThing = { ...mailFrom('bob', 10), asksForAJob: { task } }
+  theAiRanks(env, [
+    [sign, { score: 80, do: 'Sign the contract', by: 'owner', where: '' }],
+    [fix, { score: 60, do: 'Fix the checkout', by: 'session', where: 'w2' }]
+  ])
+  waitsOutside(env, [sign, fix])
+
+  const app = await launchApp(env)
+  try {
+    const page = await openInbox(app)
+    await expectCards(page, ['ann', 'bob'])
+    await expect(inboxCard(page, 'ann').locator('.ibx-acts').getByRole('button')).toHaveText([
+      'Open the mail ›',
+      'Dismiss'
+    ])
+
+    const card = inboxCard(page, 'bob')
+    const buttons = card.locator('.ibx-acts').getByRole('button')
+    const itsButtons = ['Starts in ws-b ▾', 'Fix the checkout']
+    await expect(buttons).toHaveText(itsButtons)
+    await buttons.first().click()
+    await expect(card).toContainText('Start the session in which workspace?')
+    const places = card.locator('.ibx-places').getByRole('button')
+    await expect(places).toHaveText(['ws-b', 'ws-a'])
+    await expect(places.and(page.locator('.on'))).toHaveText(['ws-b'])
+    await card.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(places).toHaveCount(0)
+    await expect(buttons).toHaveText(itsButtons)
+    expect(readCalls(env)).toEqual([])
+
+    await buttons.last().click()
+    await expect
+      .poll(() => LAUNCH_FOLDERS.claude(env).map((dir) => fs.realpathSync(dir)), {
+        timeout: A_STARTED_AGENT_LOGS_ITS_LAUNCH_WITHIN_MS
+      })
+      .toEqual([fs.realpathSync(env.workspaces.b)])
+    expect(readCalls(env)[0].firstPrompt).toContain(task)
+    await expectCards(page, ['ann'])
+    await expect(wsRows(page, 'ws-b')).toHaveCount(1)
   } finally {
     await quitAndClose(app)
   }

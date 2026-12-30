@@ -23,6 +23,9 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
+const RANKED_FROM_AS_SAVED_BEFORE_JOBS = '99d8b7695378a379dc2cdcf075f930a7'
+const MORE_THINGS_THAN_ARE_KEPT = 2_100
+
 const scoredInTurn = (mac: Mac, ids: string[]): void =>
   ids.forEach((id, i) => mac.ai.says(id, { score: 90 - i }))
 
@@ -42,6 +45,39 @@ describe('what the AI is asked about', () => {
     await nextLook()
     expect(mac.ai.askedAbout()).toEqual(['mail-1', 'mail-2'])
     expect(again.waitingIds()).toHaveLength(2)
+  })
+
+  it('a thing without a job not again after an upgrade from the version that knew no jobs', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount({ settings: { matters: 'Bills' } })
+    mail.arrives('review', {
+      text: `A long text ${'x'.repeat(600)}`,
+      comments: `Ann: a long comment ${'y'.repeat(600)}`,
+      facts: { kind: 'review asked of you' }
+    })
+    await nextLook()
+    koloft.quit()
+    const saved = JSON.parse((await mac.lineFileNow())!)
+    const [thing] = Object.values<{ ranking: { rankedFrom: string } }>(saved.things)
+    thing.ranking.rankedFrom = RANKED_FROM_AS_SAVED_BEFORE_JOBS
+    mac.putTheLineFileBack(JSON.stringify(saved))
+    const again = await reopen(mac)
+    await nextLook()
+    expect(mac.ai.askedAbout()).toEqual(['review'])
+    expect(again.waitingIds()).toEqual(['review'])
+  })
+
+  it('however many things a service hands over, each of them once; those it no longer hands over are forgotten', async () => {
+    const { mac, mail } = await koloftWithOneAccount()
+    const ids = mail.arriveMany(MORE_THINGS_THAN_ARE_KEPT)
+    await nextLook()
+    await nextLook()
+    await nextLook()
+    expect(mac.ai.askedAbout()).toHaveLength(ids.length)
+
+    for (const id of ids) mail.changes(id, { missing: true })
+    await nextLook()
+    const { things } = JSON.parse((await mac.lineFileNow())!)
+    expect(Object.keys(things).length).toBeLessThan(ids.length)
   })
 
   it.each([
