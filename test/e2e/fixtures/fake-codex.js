@@ -411,6 +411,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
     let activeTurn
     let pendingApproval
     const spawnedChildren = new Map()
+    const spawnedTasks = new Map()
     const loadedHere = new Set()
     const live = new Map()
     const lettingGo = new Map()
@@ -604,7 +605,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
           }
         }
       }
-      const turn = { id: crypto.randomUUID(), status: 'inProgress', items: [], error: null }
+      let turn
       const is = (value) => {
         helper.status = value
         event('thread/status/changed', { threadId: childId, status: value })
@@ -613,27 +614,28 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       loadedHere.add(childId)
       is({ type: 'idle' })
       return {
-        turnId: turn.id,
+        turnId: () => turn.id,
         starts: () => {
+          turn = { id: crypto.randomUUID(), status: 'inProgress', items: [], error: null }
           is({ type: 'active', activeFlags: [] })
           event('turn/started', { threadId: childId, turn })
         },
-        ends: () => {
+        ends: (status = 'completed') => {
           is({ type: 'idle' })
-          event('turn/completed', { threadId: childId, turn: { ...turn, status: 'completed' } })
+          event('turn/completed', { threadId: childId, turn: { ...turn, status } })
         }
       }
     }
     const spawnTask = (thread, turn, taskName) => {
       const childId = crypto.randomUUID()
       const agentPath = `/root/${taskName}`
-      const tells = (method, kind) =>
+      const tells = (method, kind, inTurn = turn, id = `${kind}-${inTurn.id}`) =>
         event(method, {
           threadId: thread.id,
-          turnId: turn.id,
+          turnId: inTurn.id,
           item: {
             type: 'subAgentActivity',
-            id: `${kind}-${turn.id}`,
+            id,
             kind,
             agentThreadId: childId,
             agentPath
@@ -643,15 +645,28 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       tells('item/completed', 'started')
       const helper = loadHelper(thread, childId, agentPath)
       helper.starts()
-      return {
+      const task = {
         childId,
-        turnId: helper.turnId,
+        turnId: helper.turnId(),
+        starts: helper.starts,
+        isSpokenToIn: (laterTurn) => {
+          tells('item/started', 'interacted', laterTurn)
+          tells('item/completed', 'interacted', laterTurn)
+        },
+        isInterrupted: () => {
+          tells('item/started', 'interrupted')
+          tells('item/completed', 'interrupted')
+          helper.ends('interrupted')
+        },
         ends: () => {
-          tells('item/started', 'completed')
+          const id = `subagent-completed-${helper.turnId()}`
+          tells('item/started', 'completed', turn, id)
           helper.ends()
-          tells('item/completed', 'completed')
+          tells('item/completed', 'completed', turn, id)
         }
       }
+      spawnedTasks.set(thread.id, task)
+      return task
     }
     const endsOnceItsTimeIsUp = (childId, ends) => {
       const helper = helperThreads.get(childId)
@@ -663,6 +678,13 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         clearInterval(looks)
         if (!closed) ends()
       }, 50)
+    }
+    // CODEX§4
+    const followUp = (thread, turn, task) => {
+      task.isSpokenToIn(turn)
+      task.starts()
+      setTimeout(() => complete(thread, turn), 120)
+      endsOnceItsTimeIsUp(task.childId, task.ends)
     }
     // CODEX§4 CODEX§49
     const helpersAsks = new Map()
@@ -861,6 +883,16 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         complete(thread, turn)
         leaveRunning(helper.childId, helper.turnId, helperLeftRunning[1].trim())
         setTimeout(helper.ends, 120)
+        return
+      }
+      const interruptedHelperLeftRunning = /^\/interrupted-helper-bg (.+)$/s.exec(text)
+      if (interruptedHelperLeftRunning) {
+        const helper = spawnTask(thread, turn, 'dev_server')
+        leaveRunning(helper.childId, helper.turnId, interruptedHelperLeftRunning[1].trim())
+        setTimeout(() => {
+          helper.isInterrupted()
+          complete(thread, turn)
+        }, 120)
         return
       }
       // CODEX§26
@@ -1065,6 +1097,18 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         const helper = spawnTask(thread, turn, text.slice('spawn task '.length).trim())
         setTimeout(() => complete(thread, turn), 120)
         endsOnceItsTimeIsUp(helper.childId, helper.ends)
+      } else if (text === 'message task' && spawnedTasks.has(thread.id)) {
+        // CODEX§4
+        spawnedTasks.get(thread.id).isSpokenToIn(turn)
+        setTimeout(() => complete(thread, turn), 120)
+      } else if (text === 'follow up task' && spawnedTasks.has(thread.id)) {
+        followUp(thread, turn, spawnedTasks.get(thread.id))
+      } else if (text.startsWith('spawn and follow up task ')) {
+        const task = spawnTask(thread, turn, text.slice('spawn and follow up task '.length).trim())
+        setTimeout(() => {
+          task.ends()
+          followUp(thread, turn, task)
+        }, 120)
       } else if (text === '/busy')
         setTimeout(() => complete(thread, turn), Number(read('fake-codex-busy-ms', '15000')))
       else if (text === '/stream-drops') dropStreamUntilTurnFails(thread, turn)

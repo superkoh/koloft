@@ -23,6 +23,7 @@ import {
 } from './p1'
 
 const HELPER_OUTLASTS_THE_CASE_MS = 600_000
+const A_HELPER_SHOWN_BY_MISTAKE_IS_ON_THE_ROW_WITHIN_MS = 3000
 
 export interface CodexCall {
   pid: number
@@ -576,6 +577,33 @@ export async function startsAHelperThatOutlastsTheCase(
   await expect(row).toHaveClass(itsTurnIsOverAndTheHelperStillWorks, { timeout: 30_000 })
   const shown = await oneStillRunning(row).getAttribute('title')
   return /^agent · (.+) · working$/m.exec(shown!)![1]
+}
+
+// CODEX§4
+export async function aFinishedHelperShowsForNewWorkButNotForAMessage(
+  page: Page,
+  row: Locator,
+  home: string
+): Promise<HelperAtWork['name']> {
+  const badge = row.locator('.ws-tab-parked')
+  const atRest = async (): Promise<void> => {
+    await expect(badge).toHaveCount(0, { timeout: 30_000 })
+    await expect(row).not.toHaveClass(/\bst-(working|bg-run)\b/, { timeout: 30_000 })
+  }
+  const spawned = await startsAHelperThatOutlastsTheCase(page, row, home, 'spawn task lint_checker')
+  fs.writeFileSync(path.join(home, 'fake-codex-child-ms'), '0')
+  await atRest()
+
+  await runIn(page, centerTerm(page), 'message task')
+  await expect
+    .poll(() => codexAnswers(fakeCodexLog({ home }, 'fake-codex-wire.jsonl')), { timeout: 30_000 })
+    .toContain('Codex fixture answered: message task')
+  await page.waitForTimeout(A_HELPER_SHOWN_BY_MISTAKE_IS_ON_THE_ROW_WITHIN_MS)
+  await atRest()
+
+  const again = await startsAHelperThatOutlastsTheCase(page, row, home, 'follow up task')
+  expect(again).toBe(spawned)
+  return again
 }
 
 export async function theHelpersKeepTheirSessionsAwakeUntilTheyEnd({
