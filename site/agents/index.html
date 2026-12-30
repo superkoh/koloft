@@ -399,7 +399,9 @@
             <a href="../accounts/#git-accounts">picked for the folder</a>, in the session's own
             folder, and print what it said. It never uses the sign-in <code>gh</code> itself has on
             your Mac: with no account picked, or one that expired, it does not run and says what to
-            do. Your butler can also name one of your accounts. Refused: <code>gh auth</code>,
+            do. In a folder that is not a repository itself but holds some, the agent runs it inside
+            one of them, or names one with <code>--repo</code>, and the account picked for that one
+            counts. Your butler can also name one of your accounts. Refused: <code>gh auth</code>,
             <code>alias</code>, <code>extension</code>, <code>config</code> and
             <code>copilot</code>, aliases and extensions, a <code>--jq</code> filter that reads the
             environment, and a <code>--</code>, since each could reach the GitHub sign-in. Your

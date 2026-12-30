@@ -556,10 +556,14 @@
               <tr>
                 <td>Could not start — <i>why</i></td>
                 <td>
-                  The run never began. The line says why. <code>the folder is missing</code> means
-                  the folder is really gone. If the machine of a
-                  <a href="../remote/">remote folder</a> did not answer, the line says so, such as
-                  <code>build-box cannot be reached: …</code>, with what went wrong.
+                  The run never began. The line says why.
+                  <code>the folder is missing: …</code> means the folder it names is really gone. If
+                  the machine of a <a href="../remote/">remote folder</a> did not answer, the line
+                  says so, such as <code>build-box cannot be reached: …</code>, with what went
+                  wrong. If the agent stopped with an error, the line usually ends with that error,
+                  like <code>Claude exited (code 1) before it started: …</code>. An agent has five
+                  minutes to start; if it does not, the line says so, usually with the last thing
+                  its screen said.
                 </td>
               </tr>
             </tbody>
