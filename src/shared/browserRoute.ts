@@ -34,7 +34,7 @@ function encodedPath(p: string): string {
   return p.split('/').map(encodeURIComponent).join('/')
 }
 
-function fileUrlFor(p: string): string {
+export function fileUrlFor(p: string): string {
   return `file://${encodedPath(p)}`
 }
 

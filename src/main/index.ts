@@ -220,7 +220,8 @@ import {
 import { allLimitedNotice } from './accountPicker'
 import { accountModels } from './accountModels'
 import { flushLayout, loadLayout, saveLayout } from './layout'
-import { ensureNotesFile, notesBaseDir } from './notes'
+import { rowsLeftUnderAnOldHome, settingsOfTheMovedRow } from './movedHome'
+import { ensureNotesFile, keepTheOldNoteToo, notesBaseDir } from './notes'
 import { rowsToAdopt } from '@shared/firstRun'
 import {
   isWorkspaceWorkbenchKey,
@@ -1139,6 +1140,29 @@ function markedSessionsOf(wsPath: string): string[] {
 }
 function owedSessionsOf(wsPath: string): string[] {
   return nudge.owedList().filter((id) => workspaceMgr?.workspaceOf(id) === wsPath)
+}
+function bringRowsFromAnOldHome(): void {
+  const pinned = workspaceMgr?.pinnedPathList() ?? []
+  for (const row of rowsLeftUnderAnOldHome(pinned, realpathSafe(os.homedir()))) {
+    try {
+      commitSettings(settingsOfTheMovedRow(loadSettings(), row))
+      flushSettings()
+      gitAccounts?.changed()
+      cronRunner?.moveWorkspace(row)
+      if (connectorInbox) connectorInbox.moveWorkspaceBindings(row)
+      else connectorAccounts?.moveWorkspaceBindings(row)
+      notesFileOfScope(row.to)
+      keepTheOldNoteToo(notesBaseDir(), row)
+    } catch (err) {
+      console.error('[koloft] could not move a workspace from an old home folder:', err)
+      continue
+    }
+    void workspaceMgr?.firstScan.then(() => {
+      for (const id of markedSessionsOf(row.from)) attention.clearSession(id)
+      for (const id of owedSessionsOf(row.from)) nudge.forgetSession(id)
+      workspaceMgr?.moveToItsNewPath(row)
+    })
+  }
 }
 function attentionSubjectOf(tabId: string): AttentionSubject {
   const s = sessionOfTab(tabId)
@@ -4398,6 +4422,7 @@ app.whenReady().then(() => {
   screen.on('display-metrics-changed', requestWebglRepair)
 
   markKeyAccountsSavedOnDisk()
+  bringRowsFromAnOldHome()
   createWindow()
   takeErrorsNobodyCaught()
   startUpdateNotifier((offer) => sendToRenderer(CH.update.offer, offer))
@@ -6245,6 +6270,11 @@ function registerIpc(): void {
   })
   const addWorkspacePath = (p: string): WorkspaceAddResult | undefined => {
     const r = workspaceMgr?.add(p)
+    if (r?.code === 'added') {
+      const { [r.path]: _, ...movedWorkspaces } = loadSettings().movedWorkspaces
+      commitSettings({ movedWorkspaces })
+      bringRowsFromAnOldHome()
+    }
     const remote = parseRemoteKey(p)
     if (remote && r?.code === 'added') remoteSync?.pokeNow(remote.host)
     return r

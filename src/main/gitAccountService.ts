@@ -571,7 +571,7 @@ export class GitAccountService {
     this.d.accountsChanged(this.views())
   }
 
-  private changed(): void {
+  changed(): void {
     this.reload()
     this.found.clear()
     this.accountsChanged()
