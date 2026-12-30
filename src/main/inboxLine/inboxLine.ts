@@ -14,11 +14,13 @@ import {
   INBOX_LIMIT,
   type InboxBlock,
   type InboxCardInput,
-  type InboxOutcomeKind
+  type InboxOutcomeKind,
+  type StartsIn
 } from '@shared/inbox'
 import { INBOX_LINE_SOURCE, type InboxSettings } from '@shared/inboxSettings'
 import { describeWhen } from '@shared/schedule'
 import type { InboxService, InboxSourceHandle } from '@plugins/inbox/api'
+import { JOB_PROMPT_VERSION, buttonsFor } from './lineJob'
 import { LineFile, keyInLine, type Handled, type ThingInLine } from './lineFile'
 import {
   accountsThatSee,
@@ -46,6 +48,8 @@ const FAILING_IS_SAID_AFTER_MIN = 10
 const HIGHEST_SCORE = 100
 const HASH_CHARS = 32
 const A_SESSION_IS_ON_IT = 'A session is on it'
+const THE_OWNER_ANSWERED = 'You answered it'
+const NOTHING_IS_LEFT = 'Nothing left to do'
 
 export interface InboxLineDeps {
   inbox: InboxService
@@ -99,7 +103,14 @@ const HOW_IT_WAS_HANDLED: Record<InboxOutcomeKind, Handled['how']> = {
 const rankedFrom = (thing: ThingToScore, matters: string): string =>
   crypto
     .createHash('sha256')
-    .update(JSON.stringify([whatIsScored(thing), thing.facts, matters]))
+    .update(
+      JSON.stringify([
+        whatIsScored(thing),
+        thing.facts,
+        matters,
+        ...(thing.asksForAJob ? [JOB_PROMPT_VERSION] : [])
+      ])
+    )
     .digest('hex')
     .slice(0, HASH_CHARS)
 
@@ -358,7 +369,7 @@ export class InboxLine {
     }
     const limited = async <T>(work: Promise<T>): Promise<T> => {
       try {
-        return await within(work, LOOK_WITHIN_MS, 'Looking took too long')
+        return await within(work, source.lookWithinMs ?? LOOK_WITHIN_MS, 'Looking took too long')
       } finally {
         goesOn(undefined)
       }
@@ -383,6 +394,7 @@ export class InboxLine {
     const seenBefore = keyInLine(source.id, account.id)
     const isFirstLook = !file.accountsSeenBefore.has(seenBefore)
     file.accountsSeenBefore.add(seenBefore)
+    file.lastLookAt.set(seenBefore, startedAt)
     for (const thing of seen) this.takeIn(file, source, account, thing, startedAt, isFirstLook)
     file.save()
     void this.score()
@@ -439,6 +451,8 @@ export class InboxLine {
     if (!isTheOneItIsReadThrough && this.contents.has(key)) return
     this.contents.set(key, seen)
     thing.takenCareOfBy = seen.takenCareOfBy
+    thing.asksForAJob = seen.asksForAJob && true
+    thing.ownerSpokeLast = seen.ownerSpokeLast
   }
 
   private async sessionsOn(file: LineFile): Promise<Set<string> | null> {
@@ -470,6 +484,7 @@ export class InboxLine {
     return {
       things: file.things,
       hasContent: (key) => this.contents.has(key) && !this.refused.has(key),
+      movedSinceItsJobWasWritten: (key) => this.movedSinceItsJobWasWritten(file, key),
       settings: this.deps.settings(),
       sessionsOn,
       startingASession,
@@ -477,6 +492,14 @@ export class InboxLine {
       otherCards: open - ours,
       now: Date.now()
     }
+  }
+
+  private movedSinceItsJobWasWritten(file: LineFile, key: string): boolean {
+    const seen = this.contents.get(key)
+    return (
+      !!seen?.asksForAJob &&
+      file.things.get(key)?.ranking?.rankedFrom !== rankedFrom(seen, this.deps.settings().matters)
+    )
   }
 
   private score(): Promise<void> {
@@ -515,13 +538,20 @@ export class InboxLine {
       const mayAsk = leftOut?.from !== from || line.now >= leftOut.askAgainAt
       return mayAsk && thing.ranking?.rankedFrom !== from
     })
-    const groups = inGroups(
-      changed.sort(
-        ([x, a], [y, b]) =>
-          (this.leftOut.get(x)?.times ?? 0) - (this.leftOut.get(y)?.times ?? 0) || b.at - a.at
-      ),
-      THINGS_IN_ONE_ASK
+    changed.sort(
+      ([x, a], [y, b]) =>
+        (this.leftOut.get(x)?.times ?? 0) - (this.leftOut.get(y)?.times ?? 0) || b.at - a.at
     )
+    const groups = [
+      ...inGroups(
+        changed.filter(([, seen]) => !seen.asksForAJob),
+        THINGS_IN_ONE_ASK
+      ),
+      ...inGroups(
+        changed.filter(([, seen]) => seen.asksForAJob),
+        THINGS_IN_ONE_ASK
+      )
+    ]
     let noAnswersInARow = 0
     const askInTurn = async (): Promise<void> => {
       for (let group = groups.shift(); group; group = groups.shift()) {
@@ -532,6 +562,7 @@ export class InboxLine {
         const { scores, anAiAnswered } = await this.deps.scorer({
           things: asked,
           matters,
+          ...(group[0][1].asksForAJob && { askForJobsIn: this.deps.sidebar() }),
           readMore: (key) => this.readMore(file, key, signal),
           signal
         })
@@ -545,7 +576,9 @@ export class InboxLine {
           if (!thing) continue
           const level =
             score.level === 'high' && this.contents.get(key)?.neverHigh ? 'normal' : score.level
-          thing.ranking = { ...score, level, rankedFrom: rankedFrom(asked.get(key)!, matters) }
+          const ranked = asked.get(key)!
+          thing.ranking = { ...score, level, rankedFrom: rankedFrom(ranked, matters) }
+          if (ranked.asksForAJob && !score.skip) thing.stillNeededTheOwnerAt = ranked.at
           if (thing.staysQuietWhenFirstRanked && level === 'high') thing.rang = true
           delete thing.staysQuietWhenFirstRanked
         }
@@ -684,8 +717,16 @@ export class InboxLine {
     const isIn = new Set(whoIsIn(line).in)
     for (const [key, thing] of file.things) {
       if (!thing.inInbox || isIn.has(key)) continue
-      this.services.get(thing.source)?.handle.remove(thing.id)
-      delete thing.inInbox
+      const handle = this.services.get(thing.source)?.handle
+      const nothingIsLeft = thing.asksForAJob && thing.ranking?.skip
+      if (nothingIsLeft && line.movedSinceItsJobWasWritten(key)) continue
+      if (nothingIsLeft && thing.at > (thing.stillNeededTheOwnerAt ?? thing.at)) {
+        handle?.withdraw(thing.id, thing.ownerSpokeLast ? THE_OWNER_ANSWERED : NOTHING_IS_LEFT)
+        this.handled(thing, { how: 'settled', at: line.now, othersAt: thing.othersAt })
+      } else {
+        handle?.remove(thing.id)
+        delete thing.inInbox
+      }
       this.posted.delete(key)
     }
     for (const key of isIn) if (!line.startingASession.has(key)) this.post(file, key)
@@ -696,14 +737,17 @@ export class InboxLine {
     const seen = this.contents.get(key)
     const service = this.services.get(thing.source)
     if (!seen || !service || !thing.ranking) return
+    if (seen.asksForAJob && !thing.ranking.job) return
     const { level, score } = thing.ranking
     const input = this.cardOf(service.source, thing, seen)
     const order = HIGHEST_SCORE - score
-    const text = JSON.stringify([input, order])
+    const startsIn = this.startsIn(thing)
+    const text = JSON.stringify([input, order, startsIn])
     if (!thing.inInbox || this.posted.get(key) !== text) {
       try {
         const result = service.handle.post(input, {
           order,
+          startsIn,
           bringBack: !!thing.handled,
           quiet: !!thing.rang
         })
@@ -730,12 +774,18 @@ export class InboxLine {
     if (level === 'high') thing.rang = true
   }
 
+  private startsIn({ ranking }: ThingInLine): StartsIn | undefined {
+    const guess = this.deps.sidebar().find(({ path }) => path === ranking?.job?.workspace)
+    return guess && { workspace: guess.path, name: guess.name }
+  }
+
   private cardOf(source: LineSource, thing: ThingInLine, seen: LineThing): InboxCardInput {
-    const { level, why } = thing.ranking!
+    const { level, why, job } = thing.ranking!
     const account = accountsThatSee(thing, source)[0]
     const blocks = keepWhatButtonsTake(seen.card.blocks ?? [], INBOX_LIMIT.blocks - 1)
     return {
       ...seen.card,
+      ...(job && seen.asksForAJob && { actions: buttonsFor(job, thing.id, seen.asksForAJob.task) }),
       key: thing.id,
       title: seen.title,
       level,
