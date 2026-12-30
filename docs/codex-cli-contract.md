@@ -617,6 +617,32 @@ run per case.
 So Koloft follows a left thread while a command of it runs, and unsubscribes it once the
 last one is over.
 
+### A helper's background command after the client that watched it is gone
+
+Measured 2026-12-29, codex-cli 0.180.0 (linux-arm64, npm package) in Docker, `codex
+app-server --listen ws://…` in a throwaway `CODEX_HOME`, a stand-in Responses server whose
+parent called `spawn_agent` (`multi_agent_v1`) and whose child ran one `exec_command` that
+sleeps about 300 s with `yield_time_ms: 1000`; both turns over, the only client gone, a second
+client 1 s later; no TUI; watched 100 s; 2 runs for each of the first two cases.
+
+- **Nobody follows the child: its command is killed 60 s later** (59 and 60 s), though the
+  second client had resumed the parent. `thread/status/changed` `notLoaded` and
+  `thread/closed` came for the child, no `item/completed`, and `list` then answered `-32600`
+  "thread not found". `thread/read` and `thread/backgroundTerminals/list` on the child do not
+  keep it.
+- **`thread/resume {threadId: <child>, excludeTurns: true}` keeps it**, also when nobody
+  resumed the parent: the parent's thread closed after 60 s and the child's command ran on,
+  still listed after 100 s.
+- **The resumed child tells its end**: a 40 s command's `item/completed` (`exitCode: 0`) came to
+  the second client on the child's thread (1 run).
+- `thread/read` gives the child's `parentThreadId`; the parent's own `list` is empty.
+
+One run on macOS on 2026-12-28 with the real TUI still saw such a command 80 s after Koloft was
+back; what the TUI follows there was not looked at.
+
+Koloft dependents: `CodexSessions.learnTurnsStillRunningUnseen` and
+`CodexObservation.followAHelperFoundLoaded` in `src/agents/codex/main`.
+
 ### Schema limits
 
 The 0.153.4 generated schemas declare:

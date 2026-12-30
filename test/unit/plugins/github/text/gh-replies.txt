@@ -33,7 +33,7 @@ title:	Fix login
 
 <<<KOLOFT-UNTRUSTED-END-<random>>>>
 $ koloft gh pr list  (a session, no account picked)
-  exit 1: koloft: gh did not run: no GitHub account is picked for this workspace. Ask the owner to rest the pointer on this workspace in the sidebar and pick one under Account in the card that opens; Settings ▸ Connectors ▸ Git accounts is where a new one is added. The card has no Account for a folder that is not a git repository with a remote, so koloft gh cannot run there.
+  exit 1: koloft: gh did not run: no GitHub account is picked for this workspace. Ask the owner to rest the pointer on this workspace in the sidebar and pick one under Account in the card that opens; Settings ▸ Connectors ▸ Git accounts is where a new one is added. The card has no Account for a folder that is not a git repository with a remote: if it holds several, run koloft gh inside one of them, or name one with --repo.
 $ koloft gh pr list  (a session, its account expired)
   exit 1: koloft: GitHub account "bob" has expired. Reconnect it in Settings ▸ Connectors.
 $ koloft gh pr list  (a session, its key cannot be read)

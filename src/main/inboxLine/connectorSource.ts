@@ -54,6 +54,7 @@ export function connectorLineSource(
         return { account, secret, signal }
       },
       couldNotLook: (accountId) => checkOne(accountId, { force: true }),
+      folderFor: (workspace) => workspace,
       usedIn: (workspace) => accounts.accountsIn(workspace, id),
       onePerWorkspace: false,
       whyNotIn: () => undefined,

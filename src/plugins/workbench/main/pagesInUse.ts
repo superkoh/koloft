@@ -15,6 +15,8 @@ export interface PagesInUseDeps {
   heldElsewhere(): PageHeldElsewhere[]
   ownerDriven(owner: string): boolean
   drivenFromAnotherMachine(guestId: number): boolean
+  windowOnScreen(): boolean
+  soundedLately(page: WebContents): boolean
 }
 
 export function pagesInUse(d: PagesInUseDeps): BrowserPagesInUse {
@@ -42,10 +44,14 @@ export function pagesInUse(d: PagesInUseDeps): BrowserPagesInUse {
       page.isLoading() ||
       page.debugger.isAttached() ||
       page.isDevToolsOpened() ||
-      page.isCurrentlyAudible() ||
+      d.soundedLately(page) ||
       d.drivenFromAnotherMachine(page.id)
     )
       guestIds.add(page.id)
   }
-  return { guestIds: [...guestIds], owners: [...owners] }
+  return {
+    guestIds: [...guestIds],
+    owners: [...owners],
+    windowOnScreen: d.windowOnScreen()
+  }
 }
