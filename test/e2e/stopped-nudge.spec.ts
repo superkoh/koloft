@@ -17,7 +17,12 @@ import {
   quitAndClose
 } from './helpers/app'
 import { holdTheQueueOfTurnsCutOffIn, promptsAnswered } from './helpers/codexQueue'
-import { installAgentFor, seedSettings, type E2EEnv } from './helpers/env'
+import {
+  asleepOnlyAfterItsNudgeMs,
+  installAgentFor,
+  seedSettings,
+  type E2EEnv
+} from './helpers/env'
 import {
   agyConversationOnceFirstTurnEnded,
   centerTerm,
@@ -238,6 +243,7 @@ async function isNudgedAgainAfterAnAnswerButNotAfterEsc(
 const WAITING_TO_IDLE_MS = 1_000
 const ASKING_TO_ASLEEP_MS = 8_000
 const TWO_SLEEP_CYCLES_MS = 2 * ASKING_TO_ASLEEP_MS
+const ASLEEP_ONLY_AFTER_ITS_NUDGE_MS = asleepOnlyAfterItsNudgeMs(LEFT_ALONE_FOR_MS)
 const AN_AGENT_PUT_TO_SLEEP_HAS_STOPPED_WITHIN_MS = 15_000
 const A_COMMAND_OUTLASTING_THE_CASE_MS = 600_000
 const RED_DOT = '.ws-tab-unread:not(.just-done)'
@@ -254,9 +260,9 @@ function asksWhenKoloftSpeaks(home: string, backend: BackendId): void {
   )
 }
 
-function sleepsSoonFromAQuestion(env: E2EEnv): void {
+function sleepsSoonFromAQuestion(env: E2EEnv, ms = ASKING_TO_ASLEEP_MS): void {
   env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
-  env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(ASKING_TO_ASLEEP_MS)
+  env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(ms)
 }
 
 function timesToldToAskAgain(backend: BackendId, home: string): number {
@@ -1178,7 +1184,7 @@ test.describe(() => {
       env
     }) => {
       nudgesAfter(env)
-      sleepsSoonFromAQuestion(env)
+      sleepsSoonFromAQuestion(env, ASLEEP_ONLY_AFTER_ITS_NUDGE_MS)
       seedSettings(env, { hintsOff: true })
       asksWhenKoloftSpeaks(env.home, backend)
       fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), '')
@@ -1202,7 +1208,7 @@ test.describe(() => {
         await expect.poll(() => savedAsleep(env, sessionId), { timeout: 60_000 }).toBe(true)
         await stillAsksWithItsRedDot(page, 'ws-a', sessionId)
         if (ownAsk) {
-          await page.waitForTimeout(ASKING_TO_ASLEEP_MS + LEFT_ALONE_FOR_MS)
+          await page.waitForTimeout(ASLEEP_ONLY_AFTER_ITS_NUDGE_MS + LEFT_ALONE_FOR_MS)
           expect(processAlive(ownAsk.pid)).toBe(true)
         }
         await opensAndIsAskedAgain(page, 'ws-a', sessionId, () =>
@@ -1417,7 +1423,7 @@ test.describe(() => {
       env
     }) => {
       nudgesAfter(env)
-      sleepsSoonFromAQuestion(env)
+      sleepsSoonFromAQuestion(env, ASLEEP_ONLY_AFTER_ITS_NUDGE_MS)
       installOnTheMachine(env, backend)
       const { app, page } = await launchWithRemote(env)
       try {
@@ -2015,7 +2021,7 @@ test.describe(() => {
     env
   }) => {
     nudgesAfter(env)
-    sleepsSoonFromAQuestion(env)
+    sleepsSoonFromAQuestion(env, ASLEEP_ONLY_AFTER_ITS_NUDGE_MS)
     seedSettings(env, { hintsOff: true })
     const app = await launchApp(env)
     try {
@@ -2052,7 +2058,7 @@ test.describe(() => {
       await expect(rowByTab(page, tabB)).not.toHaveClass(/\bactive\b/)
       await expect(rowByTab(page, tabA)).toHaveClass(/\bst-idle\b/, { timeout: 30_000 })
 
-      await page.waitForTimeout(TWO_SLEEP_CYCLES_MS)
+      await page.waitForTimeout(2 * ASLEEP_ONLY_AFTER_ITS_NUDGE_MS)
       expect(savedAsleep(env, sessionA)).toBe(false)
       expect(processAlive(callA.pid)).toBe(true)
       expect(timesNoted(env, sessionA, 'told to ask the owner')).toBe(beforeWait)
@@ -2081,7 +2087,7 @@ test.describe(() => {
     env
   }) => {
     nudgesAfter(env)
-    sleepsSoonFromAQuestion(env)
+    sleepsSoonFromAQuestion(env, ASLEEP_ONLY_AFTER_ITS_NUDGE_MS)
     seedSettings(env, { hintsOff: true })
     fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), '')
     const app = await launchApp(env)

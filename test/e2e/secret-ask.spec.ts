@@ -251,6 +251,7 @@ test.describe('Koloft asks the owner for a password in the session’s own tab, 
       await type(page, tab, '/koloft secret page "#pw"')
       await expect(page.locator(SECRET_BAR)).toContainText('needs your Password on this page')
       await expect(page.locator(`.ws-tab[data-tab-id="${tab}"]`)).toHaveClass(/\bst-approval\b/)
+      await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('WEBVIEW')
       await guest.locator('#pw').fill('typed-by-the-owner')
       await guest.locator('#go').click()
       await expect.poll(() => guest.title()).toBe('done')

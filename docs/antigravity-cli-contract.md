@@ -409,9 +409,12 @@ only downloaded the public release.
   agy running): each side refreshed on its own when the hour ran out (both files then
   held a new `expiry`, an hour on), and both kept answering turns after it; the Mac
   account's `/usage` probe still read signed in.
-- No token with `-p`: with stdin a terminal agy prints the URL, waits 60 s, then
-  exits 1; with stdin a pipe it exits 1 at once with `Error: authentication required.
-  Run 'agy' to log in, then retry.`
+- No token with `-p`: since 1.6.6 it exits 1 in 0.1 to 0.2 s whatever stdin is, with
+  `Error: authentication required. Run '<name> login' or '<name>' to log in, then retry.`
+  on stderr. Up to 1.6.5, with stdin a terminal or `/dev/null` it prints the URL, waits
+  60 s, then exits 1; with stdin a pipe it exits 1 at once with `… Run 'agy' to log in,
+  then retry.` (2026-12-30, 1.6.5 and 1.6.6, Linux arm64, Docker `--network none`, `-p hi`
+  and `-p /usage`, 3 runs each). Koloft dependent: its usage probe closes a pipe.
 - **API-key route**: `settings.json` `"modelProvider":"gemini"` plus `GEMINI_API_KEY`
   (and optionally `GOOGLE_GEMINI_BASE_URL`). With `modelProvider` but no key, the TUI
   and `-p` print `modelProvider is set to "gemini" in settings.json, but the
@@ -491,7 +494,21 @@ only downloaded the public release.
   1.6.4 added `non_top_level`, `pinned`, `coordinator`, `has_waiting_steps` and
   `spawner_conversation_id`. `non_top_level` is 1 for a conversation started by `-p` until
   it takes a turn in the TUI, then 0, also after a later `-p` (1.6.5, Linux arm64,
-  2026-12-29); only opening it changes nothing.
+  2026-12-29); only opening it changes nothing, nor does a turn sent with
+  `SendUserCascadeMessage` (1.6.6, Linux arm64, 2026-12-30, 2 runs).
+  - **`showHeadlessSessions` hides the ones still at 1 from `/resume`, by the
+    `settings.json` of the folder agy runs on.** `/config` "Show Headless Sessions" off
+    writes `false`; on again takes the key out. Two folders sharing one list of
+    conversations (§4), `false` in one of them only: that one's `/resume` left the run out,
+    the other's showed it, whichever of the two it was. 1.6.6, Linux arm64, Docker
+    `--network none`, tmux, a stand-in model server, 2026-12-30, 1 run each. 1.6.3's db has
+    no such column.
+
+    Koloft dependent: `hidesScriptedRuns` in `src/agents/agy/main/agyAccounts.ts`. Koloft
+    has one list for `~/.gemini` and every account folder, and copies the keys of
+    `~/.gemini` over each account's at a launch, so that file decides when it has the key;
+    else `false` in the folder of any account Koloft still has does, unless it is only such
+    a copy. One opened in a Koloft tab stays in the sidebar until it is closed there.
   - (1.4.0, `.schema`) Every column but `conversation_id` and `raw_summary` is `NOT
     NULL`; text columns default to `""`, so a top-level row's
     `parent_conversation_id` is `''`, never NULL. `last_modified_time` and
@@ -531,8 +548,9 @@ only downloaded the public release.
     any whose `.db` is there, so an unused `/new` stays. 1.5.31 and older deleted none.
     2026-12-29, macOS 1.4.7 to 1.6.5 and Linux 1.6.4 and 1.6.5, rows aged by rewriting
     their times. So the row alone does not say the conversation is still there; its `.db`
-    does. `-p --conversation <id>` of a deleted one warns `conversation "<id>" not found`
-    and starts a new conversation (1.3.6).
+    does, unless its title file is broken (`annotations/<id>.pbtxt`, below).
+    `-p --conversation <id>` of a deleted one warns `conversation "<id>" not found` and
+    starts a new conversation (1.3.6).
 - **`conversations/<id>.db`** (about 450 KB): tables `steps(idx, step_type, status,
   step_payload, …)`, `trajectory_meta`, `gen_metadata`, `executor_metadata`,
   `parent_references`, `trajectory_metadata_blob`, `battle_mode_infos`. Payloads are
@@ -639,8 +657,21 @@ only downloaded the public release.
   Any slash command, `/clear` and `/new` create the conversation at once.
 - `cache/last_conversations.json` = `{"<cwd>":"<id>"}`, updated at the first prompt
   and on resume; it is what `-c` reads. `annotations/<id>.pbtxt` holds one line,
-  `title:"…"`. `cache/conversation_metadata.json` is written when the `/resume` picker
-  opens.
+  `title:"…"`, and once a person has typed in the TUI also `last_user_view_time:{…}` and
+  `marked_as_unread:false`, which can be there before any title.
+  `cache/conversation_metadata.json` is written when the `/resume` picker opens.
+- **With a broken `annotations/<id>.pbtxt` the conversation does not resume.** 2026-12-30,
+  1.6.5 and 1.6.6, the API-key route against a fake server, the file overwritten by hand
+  with 24 null bytes or cut to `title:"MODEL MA`; macOS arm64 3 runs per case, Linux arm64
+  1, a whole file as the control.
+  - `--conversation=<id>` and `-c` say `conversation "<id>" not found` and start a new one,
+    on both, though the `.db` is there. A turn in an agy that has it open empties the `title`
+    of its row.
+  - A rename (the local API of §16, or `/rename`) mends the file since 1.6.6, and adds
+    `sensitivity_level:SENSITIVITY_LEVEL_REDACTED` to it; after one sent through another,
+    idle agy the conversation resumes. 1.6.5 answers `500 failed to unmarshal annotations`
+    and changes nothing.
+  - 1.6.6's notes name an unclean shutdown as a cause. Not seen: one that broke by itself.
 - Editing `annotations/<id>.pbtxt` with agy stopped: the next TUI's `/resume` showed
   the new title, but `conversation_summaries.db` kept the old one.
 - `history.jsonl` logs typed prompts and slash commands:
@@ -828,9 +859,23 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
 
   In all 19 turns the reply line was on disk before `done`; the narrowest gap was 0.9 ms.
   So Koloft reads an Antigravity turn's reply from the transcript at `done` without
-  waiting for it. A remote tab runs this Linux build. Not measured: the macOS build (a
-  local tab on a Mac), agy 1.5.17 and later, a turn that ends after tool calls, a real
-  Google model.
+  waiting for it. A remote tab runs this Linux build. Not measured: a turn that ends after
+  tool calls, a real Google model.
+- **At `done` the transcript holds all of the turn and nothing of the next one (macOS
+  build).** 2026-12-30, agy 1.6.6, macOS arm64, `sandbox-exec` with only localhost open, the
+  API-key route against a fake Gemini server (answers after 500 ms), a python pty,
+  `AGY_CLI_OSC7501=on`, the transcript polled every ~1 ms; two runs, 14 `done` frames. The
+  next line was typed with its Enter about 30 ms or 330 ms after `done`:
+  - the reply line was on disk 4.8 … 16.0 ms before `done`;
+  - the next `USER_INPUT` line came only after that Enter, −4.4 … +6.1 ms from its `working`
+    (+34 and +36 ms for the first prompt of a launch). So a `working` that has arrived does
+    not mean its prompt is in the transcript yet;
+  - a line typed and sent while a turn ran went into the same run: its `USER_INPUT` came
+    15 … 19 ms after the first reply, with one `done` at the end of both and no `done` or
+    `working` between them (1.5.10 on Linux sent both, §16).
+
+  Koloft dependent: at `done` a local tab notes how long the transcript is and reads no
+  further, so a turn that begins during that read is left for its own `done`.
 
 ## §11 Status line and window title scripts
 
@@ -935,8 +980,8 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   2026-12-29, 1.6.5, Linux arm64 in tmux. Koloft dependent: a tab's settings keep the
   owner's `terminalTitle` and write `title` anew at every launch, which clears
   `"enabled": false`.
-- 1.6.5's notes add `model.quota_bucket` to both scripts' JSON once a quota is loaded. Not
-  seen: the API-key route has no quota, and it needs a Google sign-in.
+- Since 1.6.5 `model.quota_bucket` names the bucket the model draws on, once a quota is
+  loaded (§23). The API-key route has no quota, so no such key.
 
 ## §12 Hooks
 
@@ -2041,6 +2086,12 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   sent to an idle agy for a conversation another process or nobody holds. A running
   agy in another process keeps the old `conversation_title` for its own scripts.
   `-p "/rename x"` is refused (exit 2, "print mode has no conversation manager").
+  - **A rename that lands while agy saves its own title is kept since 1.6.6; 1.6.5 answers
+    `200 {}` and loses it**, a typed `/rename` too. Shown only by holding agy at its read of
+    the old title (the pbtxt swapped for a named pipe): 1.6.5 lost all, 1.6.6 none (macOS
+    arm64 6 runs, Linux arm64 5, each way of renaming). At its natural speed neither lost one
+    in 230 API renames sent 10 ms before to 40 ms after the title answer, nor in 5 sent while
+    it was held back 4 s (macOS). 2026-12-30, the API-key route against a fake server.
 - `StreamAgentStateUpdates {"conversationId"}` (stream, measured 2026-11-18, agy 1.5.11
   macOS against a fake Gemini server with live `run_command` and `schedule` tasks and
   with a waiting permission prompt):
@@ -2231,7 +2282,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   compaction\n…"}` at the end. Screen: "Compacting conversation… (1s · esc to
   cancel)", then "N steps summarized · context 100 → ~17.0k (10 summary) · took 6s".
   7501 `working`, then `done` "Task complete"; `agent_state` stays `working`. Hooks:
-  `PreInvocation`, then `Stop` with `TERMINAL_CUSTOM_HOOK`; no `SessionStart`.
+  `PreInvocation`, then `Stop` with `TERMINAL_CUSTOM_HOOK`; no `SessionStart`. The same
+  on 1.6.6. `/compact <words>` goes on to one more model call after the `CHECKPOINT`: a
+  `PLANNER_RESPONSE` follows, `Stop` says `NO_TOOL_CALL`, and `done` holds the reply (1.6.5
+  and 1.6.6; 2026-12-30, macOS arm64 3 runs each, Linux arm64 1).
 - Automatic compaction starts from agy's own token estimate (status line
   `total_input_tokens`) passing `checkpointConfig.maxTokenLimit` (256000); a large
   `promptTokenCount` from the model did nothing. The screen shows only "Working...";
@@ -2255,7 +2309,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   saved each request, answered the summary call with a fixed summary and other calls
   with a numbered reply. The hook printed `sessionStartOutput(text)` with a codeword in
   it. The first request after `/compact` held exactly two user contents, a
-  `<CONTEXT_SUMMARY>` (the user's requests, the summary, the transcript paths) and the
+  `<CONTEXT_SUMMARY>` (the user's requests, among them each bare `/compact` up to 1.6.5
+  and none since 1.6.6, the summary, the transcript paths) and the
   new `<USER_REQUEST>`; the codeword was in no content and not in `systemInstruction`,
   in this and every later request, with or without a `--conversation` resume first (2
   runs each). The compaction request itself held the injected text and asks the model
@@ -2354,19 +2409,25 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   permission rules; 1 start-up failures (sign-in, bad model or effort, bad
   `--json-schema`, bad stream input, no API key); 2 usage errors, `-p` with `-i`, a
   CLI-only command in stream input; 3 a model or agent error or a
-  `--print-timeout` expiry, with an `AGY_ERROR:` line (§22).
+  `--print-timeout` expiry, with an `AGY_ERROR:` line (§22). A negative `--print-timeout`
+  exits 2 since 1.6.6; 1.6.5 ignored it (2026-12-30, Linux arm64, 2 runs each).
 - `--output-format json`: `{conversation_id, status:"SUCCESS"|"ERROR", response,
   duration_seconds, num_turns, usage{input_tokens, output_tokens, thinking_tokens,
   cache_read_tokens, total_tokens}}`, plus `error`, `finished_reason`
   (`error` or `print_timeout`, on failures), `denied_actions[{action, display_name}]`,
-  `json_schema`, `structured_output`, `command` when they apply.
+  `json_schema`, `structured_output`, `command` when they apply. A run refused before the
+  conversation loads (`--conversation <id>` with `-p /logout`, `/rename`, `/clear` or
+  `/usage`) carries that `conversation_id` since 1.6.6 and `""` on 1.6.5.
 - `--output-format stream-json`: `{"event":"init","conversation_id","init":{cwd,
   tools[], permission_mode, json_schema?}}`; `{"event":"step_update","step_update":{conversation_id,
   step_index, state:"ACTIVE"|"DONE"|"ERROR", step_type
   (user_input|agent_response|tool|finish|error_message), text_delta?, tool_name?,
   tool_info{name, parameters, error?}?, duration_seconds?, usage?}}`; a last
   `{"event":"result","result":{…as json…}}`; a slash command sends
-  `{"event":"command_result","command":{name, data}}` first.
+  `{"event":"command_result","command":{name, data}}` first. `init.tools` names
+  `read_file`, `write_file` and `edit_file` since 1.6.6; 1.6.5 named `view_file`,
+  `write_to_file` and `replace_file_content` there, though the model got the new names. On
+  both it leaves out `swarm` and `update_steps`, which the model does get.
 - Stdin: piped stdin without `-p` is the prompt. `--input-format stream-json` (with
   `--output-format stream-json`, no `-p`) reads lines
   `{"event":"user","message":{"role":"user","content":"…"}}`, one `result` per turn,
@@ -2609,6 +2670,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
 | Broken stream | none | `error` ~0.11 s after `working` | the parse error |
 | 429 | 8 tries (gaps 4–27 s) | `working` throughout ("Loading..."), `error` at ~140 s | the 429 text |
 | Stream cut off | 9 tries | `working`, `error` at ~152 s | "There was a network issue connecting to the server, please try again." |
+| Refused for the location (since 1.6.6) | none | `error` at once | "This feature is not available in your location." |
 
 - `Stop` hook: `terminationReason:"ERROR"`, `error:"generating and executing: …"`.
   The stream ends IDLE with `EXECUTOR_TERMINATION_REASON_ERROR`, after one
@@ -2662,6 +2724,22 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   "Task complete", where 1.6.4 sent the half. An unrecovered error still sends `error`. A
   blank reply is asked again without a pause, and with no limit seen (587 requests in 260
   s). 2026-12-29, macOS and Linux arm64, the API-key route against a fake server.
+- **A model refused for the location.** 2026-12-30, 1.6.6 against 1.6.5, Linux arm64,
+  Docker `--network none`, the API-key route against a fake server, 3 runs unless said.
+  - A 400 with Google's words ("User location is not supported for the API use."), before
+    the answer or in the middle of it: one request on both. 1.6.5 shows the raw error, 1.6.6
+    the sentence in the table; another 400 is shown raw on both.
+  - A 503 or 429 (429: 1 run) whose `details` hold an `ErrorInfo` with `reason:
+    LOCATION_NOT_ELIGIBLE`: 1.6.6 stops after one request, 1.6.5 retries. With only the
+    words and no reason, both retry (1 run).
+  - On 1.6.6 the `Stop` hook's `error` still holds the raw text while the `msg` of 7501
+    `error` holds the sentence. The transcript gets no `ERROR_MESSAGE` line; an answer cut in
+    the middle leaves its `PLANNER_RESPONSE` with `status:"ERROR"`. `-p` exits 3 with the
+    sentence in `error`, the raw text in `short_error` and `retryable:false`.
+  - Koloft dependent: a tab shows the hook's text before the `msg`, so it shows the raw one.
+  - An ordinary 503 and 429 are still retried on 1.6.6, each failed try with its
+    `ERROR_MESSAGE` line in the form above (the first two tries, 3 runs).
+  - Not probed: what Google's own server sends, and macOS.
 - `-p`: exit 3, `status:"ERROR"` with `error`, and on stderr `AGY_ERROR:
   {"short_error","status","error_code","code_kind","retryable","error_id"}`.
 
@@ -2683,8 +2761,9 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `builtin/skills/agy-customizations/SKILL.md`), while an MCP tool's reply from the same
   conversations was in `conversations/<id>.db` and the `brain/<id>/` transcripts.
 - `-p` runs these without a model call or a conversation (output as text, or as
-  `command.data` in json): `/help` (`commands[]`), `/config` (`config{…}`, 45 keys on 1.6.5:
-  agentMode, agentViewOnStart, allowNonWorkspaceAccess, altScreenMode,
+  `command.data` in json): `/help` (`commands[]`), `/config` (`config{…}`, 46 keys on 1.6.6:
+  agentMode, agentViewGrouping (new in 1.6.6), agentViewOnStart,
+  allowNonWorkspaceAccess, altScreenMode,
   artifactReviewPolicy, bots, clearScrollbackOnResize, colorScheme, copyOnSelect,
   customModelsConfig, darkColorScheme, disableSlashCommands, editor, editorMode,
   enableTerminalSandbox, gcp, hideActiveItems, historySize, lightColorScheme, model,
@@ -2695,7 +2774,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   trustedWorkspaces, usageIndicators, useG1Credits, useTerminalCursor, verbosity,
   vimInsertFirst),
   `/model` (`{id, label, effort, is_default}`), `/effort` (`{adjustable, current,
-  available[]}`), `/credits` (`{remaining_credits}`), `/hooks`, `/permissions`
+  available[]}`), `/credits` (`{remaining_credits}`; exit 2 on the API-key route),
+  `/hooks`, `/permissions`
   (`scope: project|shared|global`), `/skills`, and `/usage` = `/quota`. `-p /login`
   goes to the model as text; `-p /logout` and `-p /rename` exit 2.
 - `/usage` on the Google route reads `retrieveUserQuotaSummary {"project":…}` and
@@ -2729,17 +2809,29 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     printed. `agy models` prints only `id\tlabel`, with no model's `quotaInfo`. The
     status line and title scripts' input (§11) gains `email` and `quota`, every bucket
     keyed by its id (`{remaining_fraction, reset_time, reset_in_seconds}`), the same
-    under a Gemini and a Claude `--model`. So no output of agy ties a model to a
-    bucket: which bucket a model draws on is the server's, per model.
+    under a Gemini and a Claude `--model`. So up to 1.6.4 no output of agy ties a model
+    to a bucket: which bucket a model draws on is the server's, per model.
   - With no `--model`, `-p /model` and the status line name the first id of the
     server's `agentModelSorts`, whatever `defaultAgentModelId` says (a Gemini or a
     Claude id put first each came out first); `agy models` lists in the same order. A
     `model` key in `settings.json` showed in `-p /config` but did not change `-p
     /model`. On the real account (§21) every `agy models` list began with a Gemini id.
-  - Not checked: that the real server charges `claude-*` and `gpt-*` ids to the
-    buckets whose id starts `3p-` ("Claude and GPT models" on the real account) and
-    Gemini models to those starting `gemini-`. It is inferred from those names and the
-    group's; checking it needs a real account with one group used up.
+  - **On a real account the names hold: Gemini on `gemini-…`, Claude on `3p-…`.** Since
+    1.6.5 the scripts' input (§11) has `model.quota_bucket`, the key in `quota` of the
+    tightest bucket the selected model draws on. 2026-12-30, agy 1.6.6 on macOS arm64, a
+    copy of a signed-in account's token file in a folder of its own, `WSL_INTEROP` set, a
+    title script keeping only `model` and the keys of `quota`, one short turn per model:
+
+    | `--model` | `model.quota_bucket` | keys of `quota` |
+    |---|---|---|
+    | `gemini-4-hydrogen-low` | `gemini-5h` | `3p-5h`, `3p-weekly`, `gemini-5h`, `gemini-weekly` |
+    | `claude-sonnet-5-5-low` | `3p-weekly` | the same four |
+
+    It comes with `quota`, a moment after the first `idle` input that names the model and
+    before any turn, and stayed the same through the turn. Not run: a `gpt-*` id.
+
+    Koloft dependent: `quotaAModelDrawsOn` in `src/agents/agy/main/agyAccounts.ts` still
+    goes by the name, as it picks the account before any session runs.
 - **`-p /usage --output-format json` when there is little or nothing to list.** agy
   1.5.22 (the manifest's Linux arm64 build, sha512 checked) and 1.5.10, both the same
   unless said, Docker `--network none`, a scratch `HOME`, `--gemini_dir` and
@@ -2929,6 +3021,18 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   model's write and command still asked and ran once approved. `--mode auto`: no
   banner and both still asked on the API-key route.
   `--dangerously-skip-permissions`: no asks, also with `--sandbox`.
+- **What `accept-edits` lets through, and a folder opened through a symlink.** 2026-12-30,
+  1.6.5 and 1.6.6, Linux arm64 (Docker, the TUI and `-p`, 2 runs each) and macOS arm64 (1
+  run each), the API-key route against a fake server.
+  - A write or edit inside the folder runs with no ask. Still asked:
+    `.git/hooks/pre-commit`, a write outside, a write through a link in the folder that
+    leads out, and a command.
+  - With the folder opened through a symlink, 1.6.5 took everything in it for outside and
+    asked ("Reason: outside workspace"); 1.6.6 does as in a folder opened plainly. In the
+    default mode both ask for all of it, 1.6.6 without that reason or the "always allow
+    non-workspace access" row.
+  - In this mode an edit of a file outside shows 1 Yes / 2 Yes, and always allow
+    non-workspace access / 3 No, on both. The tables here and in §14 are the default mode.
 - (1.4.2, build `1.4.2-4835981233356800`, Linux arm64, Docker, fake Gemini server,
   tmux, 2026-10-18) `--dangerously-skip-permissions` alone, with no
   `allowNonWorkspaceAccess` key, asked nothing: a file created and edited under

@@ -20,6 +20,7 @@ import {
 import {
   agyCalls,
   agyTranscriptOf,
+  asleepOnlyAfterItsNudgeMs,
   installAgy,
   installCodex,
   ownersGemini,
@@ -253,7 +254,7 @@ const CLEAR_OF_ANY_MISS_IN_THIS_TEST_MS = 30 * 60_000
 const WAITING_TO_IDLE_MS = 1000
 const IDLE_TO_SLEEP_MS = 3000
 const LEFT_ALONE_BEFORE_KOLOFT_TELLS_IT_TO_ASK_MS = 3000
-const ASKING_TO_ASLEEP_MS = 8000
+const ASKING_TO_ASLEEP_MS = asleepOnlyAfterItsNudgeMs(LEFT_ALONE_BEFORE_KOLOFT_TELLS_IT_TO_ASK_MS)
 const ANOTHER_ROUND_OF_IDLE_SLEEP_MS = WAITING_TO_IDLE_MS + IDLE_TO_SLEEP_MS * 2
 
 async function waitTurnStopSoTheTranscriptExistsBeforeClose(

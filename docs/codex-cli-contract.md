@@ -615,14 +615,10 @@ one child and ended its turn; the child answered 6 s later. 1 run per version an
   (6 of 6 ends) and just after it on 0.161.0 (5 of 6).
 - **A `multi_agent_v2` child whose model request was refused never comes as `completed`** (3 runs
   per version, 8 s watched): only its own `systemError` and a `failed` `turn/completed`.
-- **A failed child still reads as failed to a client that comes later** (measured 2026-12-30, both
-  versions, `app-server --listen ws://…`, the second client 1 s after the first had dropped; 1 run
-  per version and spawn kind): `thread/read` says `systemError`, before and after a
-  `thread/resume` of the child, where a finished one says `idle`.
-- **An interrupted child looks finished for a moment, and for good to a later reader** (measured
-  2026-12-30, both versions and spawn kinds, `turn/interrupt` sent for the child's turn; 1 run
-  each): `idle` comes first and `turn/completed` with `status: "interrupted"` up to 1 ms after it;
-  no `subAgentActivity` tells of it, and `thread/read` then says `idle`.
+- **An interrupted child looks finished for a moment** (measured 2026-12-30, both versions and
+  spawn kinds, `turn/interrupt` sent for the child's turn; 1 run each): `idle` comes first and
+  `turn/completed` with `status: "interrupted"` up to 1 ms after it; no `subAgentActivity` tells
+  of it.
 - **A `multi_agent_v2` child that has ended takes new work** (1 run per version): the main agent's
   `followup_task` came as `item/started` and `item/completed` of a `subAgentActivity` with `kind:
   "interacted"`, then the child's `active` and `turn/started`; no `kind: "started"` came again.
@@ -633,6 +629,36 @@ Not probed: Linux; a main agent with an active goal, whose turns Codex starts by
 Koloft dependents: `SessionRuntime.parkedWork` and `CronRunner.whatHoldsItOpen`: a scheduled run
 that closes when done need not wait for a turn after its helpers have finished. It stays open over
 one that failed or was interrupted.
+
+### A child agent, read by a client that comes later
+
+Measured 2026-12-29, codex-cli 0.161.0 and 0.180.0 (darwin-arm64 npm packages), `codex
+app-server --listen ws://…` in a throwaway `CODEX_HOME` with a stand-in Responses server, no
+TUI. The first client started a parent whose model called `spawn_agent` once, then dropped; a
+second one came 1 s later and resumed the parent. `multi_agent_v1` and `multi_agent_v2`, the
+child at work, asking for an approval, or finished; 1 run per version and case, both versions
+the same.
+
+- **The child is loaded, and `thread/read` tells its state**: `active` with `activeFlags: []`
+  at work, `active` with `["waitingOnApproval"]` while it asks, `idle` once it has finished.
+- **`source` tells its name and how it was spawned**: `{subAgent: {thread_spawn:
+  {parent_thread_id, depth: 1, agent_path, agent_nickname, agent_role: null}}}`. `agent_path`
+  is `/root/<task_name>` for `multi_agent_v2` and `null` for `multi_agent_v1`. The nickname
+  (`Pauli`) is in the spawn's answer to the model and in no item of the parent.
+- **Once the second client resumed the child it hears its end** as the first one would have:
+  the child's `idle` and `turn/completed`, and for `multi_agent_v2` the parent's
+  `subAgentActivity` `kind: "completed"`, which on 0.161.0 came after them. A waiting approval
+  is sent to it again.
+- **How its last turn ended is told by `thread/turns/list`** `{threadId, limit: 1, sortDirection:
+  "desc", itemsView: "notLoaded"}` (measured 2026-12-30, the same setup, 1 run per version, spawn
+  kind and end): one turn with `status` `completed`, `failed` or `interrupted` and no items.
+  `thread/read` says `systemError` for a failed child, but `idle` for a finished and for an
+  interrupted one alike.
+- **A child's `thread/status/changed` comes also to a client that did not resume it.**
+- **A finished child it does not resume is closed 60 s after the first client dropped**, for
+  `multi_agent_v2` too.
+
+Koloft dependents: `CodexSessions.takeUpItsHelpers` and `CodexObservation.helpersToTakeUp`.
 
 ### A background command whose conversation the tab left
 

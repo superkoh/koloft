@@ -1208,20 +1208,27 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   // CODEX§49
   private async takeUpItsHelpers(run: CodexRun): Promise<void> {
     const lineCameBackAt = Date.now()
+    const reading = run.observer.startReadingHelpers()
     const loaded = await run.transport.request('thread/loaded/list', {}).catch(() => undefined)
     const { data } = record(loaded)
     if (!Array.isArray(data)) return
     const threads = await Promise.all(
-      data.map((threadId) =>
-        run.transport.request('thread/read', { threadId, includeTurns: false }).then(
-          (read) => record(read).thread,
-          () => undefined
-        )
-      )
+      data.map(async (threadId) => {
+        const newestTurn = { threadId, limit: 1, sortDirection: 'desc', itemsView: 'notLoaded' }
+        const [read, turns] = await Promise.all([
+          run.transport
+            .request('thread/read', { threadId, includeTurns: false })
+            .catch(() => undefined),
+          run.transport.request('thread/turns/list', newestTurn).catch(() => undefined)
+        ])
+        const { data: newest } = record(turns)
+        const lastTurn = Array.isArray(newest) ? record(newest[0]).status : undefined
+        return { ...record(record(read).thread), lastTurn }
+      })
     )
     await Promise.allSettled(
       run.observer
-        .helpersToTakeUp(threads)
+        .helpersToTakeUp(reading, data, threads)
         .map((threadId) => run.transport.request('thread/resume', { threadId, excludeTurns: true }))
     )
     const asksHaveCome = run.transport.request('thread/loaded/list', {})

@@ -2,10 +2,14 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import type { CheckedOut, ThingRef } from '../../src/core/sessionsOnThings'
+import type { CheckedOut, SessionOnIt, ThingRef } from '../../src/core/sessionsOnThings'
 import { BackgroundFile } from '../../src/main/backgroundFile'
-import { OpenSessionsOnThings, type TabOfASession } from '../../src/main/sessionsOnThings'
-import { SESSION_BACKENDS, sessionKey } from '../../src/shared/sessionBackend'
+import {
+  OpenSessionsOnThings,
+  type SidebarRowOfASession,
+  type TabOfASession
+} from '../../src/main/sessionsOnThings'
+import { BACKEND_LABEL, SESSION_BACKENDS, sessionKey } from '../../src/shared/sessionBackend'
 
 const SHOP = 'github.com/acme/shop'
 const ISSUE: ThingRef = { id: `${SHOP}#412` }
@@ -26,12 +30,14 @@ function koloft() {
   })
   const checkedOut = new Map<string, CheckedOut | null | undefined>()
   let tabs: TabOfASession[] = []
+  let sidebar: SidebarRowOfASession[] = []
   let now = 1_000 * A_MINUTE
   const start = (): OpenSessionsOnThings =>
     new OpenSessionsOnThings({
       file: path.join(dir, 'session-things.json'),
       ready: () => k.isReady,
       tabs: () => tabs,
+      sidebarRows: () => sidebar,
       branchOf: async (folder) => {
         k.asked.push(folder)
         await Promise.resolve()
@@ -52,9 +58,10 @@ function koloft() {
       tabs = shown
       k.things.tabsChanged()
     },
-    startFor: (thing: string, t: TabOfASession): void => {
+    sidebarShows: (...rows: SidebarRowOfASession[]): void => void (sidebar = rows),
+    startFor: (thing: string, t: TabOfASession, name?: string): void => {
       tabs = [...tabs, { ...t, sessionId: NOT_TOLD_YET }]
-      k.things.started(t.tabId, t.kind, thing)
+      k.things.started(t.tabId, t.kind, thing, name)
     },
     restart: (): void => {
       k.things.flushSync()
@@ -81,7 +88,7 @@ const tab = (
 ): TabOfASession => ({ tabId: `tab-${sessionId}`, sessionId, kind: 'claude', folder, ...more })
 
 const on = async (things: OpenSessionsOnThings, ...refs: ThingRef[]): Promise<string[]> => [
-  ...(await things.on(refs))
+  ...(await things.on(refs)).keys()
 ]
 
 describe('a session started for an issue or pull request', () => {
@@ -156,6 +163,117 @@ describe('a session started for an issue or pull request', () => {
         { id: 'github.com/acme/shop#41' }
       )
     ).toEqual(['github.com/Acme/shop#412'])
+  })
+})
+
+describe('the session that a thing’s card names and links to', () => {
+  const sessionOn = async (
+    things: OpenSessionsOnThings,
+    thing: ThingRef
+  ): Promise<SessionOnIt | undefined> => (await things.on([thing])).get(thing.id)
+
+  it.each(
+    SESSION_BACKENDS.flatMap((kind) => ['local', 'devbox'].map((sourceId) => ({ kind, sourceId })))
+  )(
+    'a $kind session, $sourceId, is found by its tab until it has told its id, then by that; it is called by its title, asleep by the one in the sidebar, before it has one by the name it was started with, else by its agent, and then it is told that this is no title yet',
+    async ({ kind, sourceId }) => {
+      const k = koloft()
+      const id = sessionKey({ backendId: kind, sourceId, nativeSessionId: 'first' })
+      const t = tab(id, k.folder, { kind, tabId: 't1' })
+      const isOnIt = (): Promise<SessionOnIt | undefined> => sessionOn(k.things, ISSUE)
+
+      k.startFor(ISSUE.id, t, 'Fix the total')
+      expect(await isOnIt()).toEqual({
+        sessionRef: 't1',
+        title: 'Fix the total',
+        hasNoTitleYet: true
+      })
+      k.show(t)
+      k.sidebarShows({ id, mtime: 1 })
+      expect(await isOnIt()).toEqual({
+        sessionRef: id,
+        title: 'Fix the total',
+        hasNoTitleYet: true
+      })
+      k.show({ ...t, title: 'Totals in cents' })
+      expect(await isOnIt()).toEqual({ sessionRef: id, title: 'Totals in cents' })
+      k.show({ ...t, title: 'Totals in cents', asleep: true })
+      k.sidebarShows({ id, title: 'Renamed by me', mtime: 2 })
+      expect(await isOnIt()).toEqual({ sessionRef: id, title: 'Renamed by me' })
+
+      k.show()
+      k.startFor(PR.id, { ...t, tabId: 't2' })
+      expect(await sessionOn(k.things, PR)).toEqual({
+        sessionRef: 't2',
+        title: BACKEND_LABEL[kind],
+        hasNoTitleYet: true
+      })
+    }
+  )
+
+  it('is the one used last when two are on it, right after a restart of Koloft by the time of their rows in the sidebar, in whatever way each is on it and in whatever order their tabs are', async () => {
+    const k = koloft()
+    const startedForIt = tab('s1', k.folder)
+    const elsewhere = `${k.folder}-2`
+    const onItsBranch = tab('s2', elsewhere)
+    k.checkOut(ON_THE_PR_BRANCH, elsewhere)
+    k.startFor(PR.id, startedForIt)
+    k.show(startedForIt)
+    for (const tabs of [
+      [startedForIt, onItsBranch],
+      [onItsBranch, startedForIt]
+    ]) {
+      k.restart()
+      k.show(...tabs)
+      k.sidebarShows({ id: 's1', mtime: 1 }, { id: 's2', mtime: 2 })
+      expect((await sessionOn(k.things, PR))?.sessionRef).toBe('s2')
+      k.sidebarShows({ id: 's1', mtime: 3 }, { id: 's2', mtime: 2 })
+      expect((await sessionOn(k.things, PR))?.sessionRef).toBe('s1')
+    }
+  })
+
+  it('after a restart of Koloft is not simply the one whose folder Koloft learns last', async () => {
+    const k = koloft()
+    const [usedLast, other] = [tab('s1', k.folder), tab('s2', k.folder)]
+    const folderNotKnownYet = { folder: undefined }
+    k.startFor(ISSUE.id, usedLast)
+    k.show(usedLast)
+    k.startFor(ISSUE.id, other)
+    k.show(usedLast, other)
+    k.restart()
+    k.sidebarShows({ id: 's1', mtime: 2 }, { id: 's2', mtime: 1 })
+    k.show({ ...usedLast, ...folderNotKnownYet }, { ...other, ...folderNotKnownYet })
+    k.show(usedLast, { ...other, ...folderNotKnownYet })
+    k.later(A_MINUTE)
+    k.show(usedLast, other)
+    expect((await sessionOn(k.things, ISSUE))?.sessionRef).toBe('s1')
+  })
+
+  it('is the one just opened, woken or given a turn, though its row in the sidebar still has an old time or none, until the row of the other one has a newer time', async () => {
+    const k = koloft()
+    const [first, second] = [tab('s1', k.folder), tab('s2', k.folder)]
+    const lastUsed = async (): Promise<string | undefined> =>
+      (await sessionOn(k.things, ISSUE))?.sessionRef
+    k.sidebarShows({ id: 's1', mtime: A_MINUTE }, { id: 's2', mtime: 0 })
+    k.show()
+    k.startFor(ISSUE.id, first)
+    k.show(first)
+    k.later(A_MINUTE)
+    k.startFor(ISSUE.id, second)
+    expect(await lastUsed()).toBe('tab-s2')
+    k.show(second, first)
+    expect(await lastUsed()).toBe('s2')
+
+    k.later(A_MINUTE)
+    k.things.used('tab-s1')
+    expect(await lastUsed()).toBe('s1')
+    k.later(A_MINUTE)
+    k.show({ ...second, asleep: true }, first)
+    expect(await lastUsed()).toBe('s1')
+    k.show(second, first)
+    expect(await lastUsed()).toBe('s2')
+    k.sidebarShows({ id: 's1', mtime: 2_000 * A_MINUTE }, { id: 's2', mtime: 0 })
+    expect(await lastUsed()).toBe('s1')
   })
 })
 

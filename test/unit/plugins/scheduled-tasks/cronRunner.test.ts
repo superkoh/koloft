@@ -32,6 +32,7 @@ import type {
   CronJob,
   CronSaveInput,
   CronState,
+  HistoryLine,
   LiveRun,
   SessionStatus
 } from '../../../../src/shared/types'
@@ -216,7 +217,7 @@ function makeHarness(
     killed: (id: string) => {
       killedTabs.push(id)
     },
-    bindDeadlineMs: 90 * SEC,
+    bindDeadlineMs: 5 * MIN,
     closeRecheckMs: 1 * MIN,
     setInterval: ((cb: () => void, ms: number) => {
       const id = nextId++
@@ -328,6 +329,21 @@ function makeHarness(
     },
     loadedAgain: () => sanitizeCron(JSON.parse(file), []).jobs
   }
+}
+
+const HOURLY: Partial<CronJob> = { schedule: { kind: 'every', n: 1, unit: 'hours' } }
+const RUNS_STILL_WAIT = `${RUNS_LEFT_WAITING_AT_MOST} runs are still waiting on work they left`
+
+async function leaveRunsWaiting(h: ReturnType<typeof makeHarness>): Promise<void> {
+  h.flags.parked = ['monitor · tail -f bot.log']
+  for (let i = 1; i <= RUNS_LEFT_WAITING_AT_MOST; i++) {
+    expect(await h.runner.runNow('j1')).toEqual({ ok: true })
+    h.runner.onBound(`tab-${i}`, `sess-${i}`)
+    h.runner.onStatus(`tab-${i}`, 'working', 'waiting')
+    await flush()
+  }
+  h.notify.mockClear()
+  h.toasts.length = 0
 }
 
 describe('worktreeNameFor (BB-E03: two runs never share a folder)', () => {
@@ -604,7 +620,6 @@ describe('CronRunner — reasons a run does not start', () => {
 })
 
 describe('CronRunner — #1357: a scheduled refusal that keeps holding folds into one History line', () => {
-  const HOURLY: Partial<CronJob> = { schedule: { kind: 'every', n: 1, unit: 'hours' } }
   const couldNotStart = (toasts: string[]): string[] =>
     toasts.filter((t) => t.includes('could not start'))
 
@@ -1275,7 +1290,7 @@ describe('CronRunner — BB-E26: the first tick after the Mac wakes waits 30 sec
     })
     expect(h.killTab).toHaveBeenCalledTimes(1)
     expect(h.jobs[1].history).toMatchObject([
-      { state: 'failed', note: 'Claude did not start within 90 seconds' }
+      { state: 'failed', note: 'Claude did not start within 5 minutes' }
     ])
   })
 })
@@ -1666,18 +1681,18 @@ describe('CronRunner — #3605: a time that passed while Koloft was closed or th
     { sleep: 'a long sleep', asleep: at(10, 0, 40), awake: at(12, 0) },
     {
       sleep: 'a long sleep whose wake finds the start deadline overdue before the tick',
-      asleep: at(10, 1, 25),
+      asleep: at(10, 4, 55),
       awake: at(12, 0)
     },
-    { sleep: 'a sleep of 55 seconds', asleep: at(10, 0, 40), awake: at(10, 1, 35) },
+    { sleep: 'a sleep of 55 seconds', asleep: at(10, 4, 20), awake: at(10, 5, 15) },
     {
       sleep: 'a long sleep that falls while its screen is read at the start deadline',
-      asleep: at(10, 1, 30),
+      asleep: at(10, 5),
       awake: at(12, 0)
     },
     {
       sleep: 'a long sleep whose wake finds that screen read before the tick',
-      asleep: at(10, 1, 30),
+      asleep: at(10, 5),
       awake: at(12, 0),
       screenFirst: true
     }
@@ -1699,16 +1714,16 @@ describe('CronRunner — #3605: a time that passed while Koloft was closed or th
       }
       await h.sleepUntil(awake)
       screenIsRead([])
-      await h.fireTimers(awake + 89 * SEC)
+      await h.fireTimers(awake + 5 * MIN - 1 * SEC)
       expect(h.killTab).not.toHaveBeenCalled()
       expect(h.runner.state().live).toMatchObject([{ state: 'launching' }])
 
-      await h.fireTimers(awake + 90 * SEC)
+      await h.fireTimers(awake + 5 * MIN)
       screenIsRead([])
       await flush()
       expect(h.killTab).toHaveBeenCalledTimes(1)
       expect(h.jobs[0].history).toMatchObject([
-        { state: 'failed', note: 'Claude did not start within 90 seconds and said nothing' }
+        { state: 'failed', note: 'Claude did not start within 5 minutes and said nothing' }
       ])
     }
   )
@@ -2781,6 +2796,68 @@ describe('CronRunner — a live run growing up', () => {
     h.runner.onPtyExit('tab-1')
     expect(await h.runner.runNow('j1')).toEqual({ ok: true })
   })
+
+  it(`a "Close it" job that runs every hour counts each hour it was due in one History line while ${RUNS_LEFT_WAITING_AT_MOST} runs are left waiting on work they left, and tells the owner once`, async () => {
+    const h = makeHarness([makeJob({ ...HOURLY, timesCheckedUntil: T0, autoClose: true })])
+    h.runner.start()
+    await leaveRunsWaiting(h)
+
+    await h.tick(at(11, 0, 20))
+    await h.tick(at(12, 0, 20))
+    await h.tick(at(13, 0, 20))
+    expect(h.jobs[0].history).toEqual([
+      {
+        dueAt: at(11, 0),
+        state: 'skipped',
+        count: 3,
+        until: at(13, 0),
+        runsStillWaiting: RUNS_LEFT_WAITING_AT_MOST
+      }
+    ])
+    expect(h.toasts).toEqual([`⏰ Nightly report skipped: ${RUNS_STILL_WAIT}`])
+    expect(h.notify.mock.calls).toEqual([['Nightly report', `Skipped — ${RUNS_STILL_WAIT}`]])
+  })
+
+  it.each([
+    {
+      kind: 'an after-each-run job',
+      job: { schedule: { kind: 'after', n: 60, unit: 'minutes' }, waitFrom: T0 },
+      anHourLater: { count: 3, until: at(11, 1) }
+    },
+    {
+      kind: 'an hourly job',
+      job: { ...HOURLY, timesCheckedUntil: T0 },
+      anHourLater: { count: 4, until: at(12, 0) }
+    }
+  ] satisfies { kind: string; job: Partial<CronJob>; anHourLater: Partial<HistoryLine> }[])(
+    `"Run now" on $kind with "Close it" on, while ${RUNS_LEFT_WAITING_AT_MOST} runs are left waiting on work they left, counts on the one line of its skips and is told each time; the line is marked manual only until the job is also skipped by itself, which is not told again`,
+    async ({ job, anHourLater }) => {
+      const h = makeHarness([makeJob({ ...job, autoClose: true })])
+      const line = {
+        dueAt: at(10, 10),
+        state: 'skipped',
+        runsStillWaiting: RUNS_LEFT_WAITING_AT_MOST
+      }
+      h.runner.start()
+      await leaveRunsWaiting(h)
+
+      h.setClock(at(10, 10))
+      expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'skipped' })
+      expect(h.jobs[0].history).toEqual([{ ...line, count: 1, manual: true }])
+      await h.tick(at(11, 0, 20))
+      expect(h.jobs[0].history).toEqual([{ ...line, count: 2, until: expect.any(Number) }])
+      expect(h.notify).toHaveBeenCalledTimes(1)
+
+      h.setClock(at(11, 1))
+      expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'skipped' })
+      await h.tick(at(12, 0, 20))
+      expect(h.jobs[0].history).toEqual([{ ...line, ...anHourLater }])
+      expect(h.toasts).toEqual(Array(2).fill(`⏰ Nightly report skipped: ${RUNS_STILL_WAIT}`))
+      expect(h.notify.mock.calls).toEqual(
+        Array(2).fill(['Nightly report', `Skipped — ${RUNS_STILL_WAIT}`])
+      )
+    }
+  )
 
   it('with "Close it" on, a finished run that left work waiting and a session it started still open names the open session first, as the one the owner may have to close', async () => {
     const h = makeHarness([makeJob({ autoClose: true })])
@@ -4739,7 +4816,7 @@ describe('CronRunner — a job that runs once', () => {
       refused.flags.account = true
 
       const neverBound = await dueRunStarted()
-      await neverBound.fireTimers(at(10, 7))
+      await neverBound.fireTimers(at(10, 11))
 
       const skipped = makeHarness([makeJob(once('10:05'))])
       skipped.runner.start()
@@ -4766,7 +4843,7 @@ describe('CronRunner — a job that runs once', () => {
 
     it('a run that could not start keeps the job on the list even once the owner opened a session of their own in its folder and closed it, also after Koloft starts again', async () => {
       const h = await dueRunStarted()
-      await h.fireTimers(at(10, 7))
+      await h.fireTimers(at(10, 11))
       const [failed] = h.jobs[0].history
       expect(failed).toMatchObject({ state: 'failed', worktree: expect.any(String) })
       h.runner.onPtyExit('tab-owner', {
@@ -4887,36 +4964,90 @@ describe('CronRunner — a job that runs again a while after each run ends', () 
     expect(h.jobs[0].waitFrom).toBe(at(10, 40))
   })
 
-  it(`a "Close it" job with ${RUNS_LEFT_WAITING_AT_MOST} runs left waiting on work they left is told once that its ticks are skipped, not on every tick, starts on the next tick once one of them ends, and is told again when a later run makes ${RUNS_LEFT_WAITING_AT_MOST} wait once more`, async () => {
+  it(`a "Close it" job with ${RUNS_LEFT_WAITING_AT_MOST} runs left waiting on work they left is recorded and told once, with nothing more counted or saved on later ticks, starts on the next tick once one of them ends, and is recorded and told once again when a later run makes ${RUNS_LEFT_WAITING_AT_MOST} wait once more`, async () => {
     const h = makeHarness([makeJob({ ...after(30), autoClose: true })])
-    h.flags.parked = ['monitor · tail -f bot.log']
     h.runner.start()
-    for (let i = 1; i <= RUNS_LEFT_WAITING_AT_MOST; i++) {
-      expect(await h.runner.runNow('j1')).toEqual({ ok: true })
-      h.runner.onBound(`tab-${i}`, `sess-${i}`)
-      h.runner.onStatus(`tab-${i}`, 'working', 'waiting')
-      await flush()
-    }
-    h.notify.mockClear()
+    await leaveRunsWaiting(h)
+    const skips = (): HistoryLine[] => h.jobs[0].history.filter((l) => l.state === 'skipped')
+    const skippedAt = (dueAt: number): HistoryLine => ({
+      dueAt,
+      state: 'skipped',
+      count: 1,
+      runsStillWaiting: RUNS_LEFT_WAITING_AT_MOST
+    })
+    const skipToasts = (): string[] => h.toasts.filter((t) => t.includes('skipped'))
+    const skipNotes = (): unknown[] =>
+      h.notify.mock.calls.filter(([, body]) => body.startsWith('Skipped'))
 
     await h.tick(at(10, 30))
+    h.save.mockClear()
+    await h.tick(at(10, 30, 20))
     await h.tick(at(10, 31))
-    await h.tick(at(10, 32))
     await h.tick(at(11, 30))
-    expect(h.notify).toHaveBeenCalledTimes(1)
+    expect(h.save).not.toHaveBeenCalled()
+    expect(skips()).toEqual([skippedAt(at(10, 30))])
+    expect(skipToasts()).toHaveLength(1)
+    expect(skipNotes()).toHaveLength(1)
     expect(h.launches).toHaveLength(RUNS_LEFT_WAITING_AT_MOST)
 
     h.runner.onPtyExit('tab-1')
-    await h.tick(at(11, 31))
+    await h.tick(at(11, 30, 20))
     expect(h.launches).toHaveLength(RUNS_LEFT_WAITING_AT_MOST + 1)
 
     const next = `tab-${RUNS_LEFT_WAITING_AT_MOST + 1}`
     h.runner.onBound(next, 'sess-next')
+    h.setClock(at(11, 40))
     h.runner.onStatus(next, 'working', 'waiting')
     await flush()
-    await h.tick(at(12, 30))
-    await h.tick(at(12, 31))
-    expect(h.notify.mock.calls.filter(([, body]) => body.startsWith('Skipped'))).toHaveLength(2)
+    await h.tick(at(12, 10))
+    await h.tick(at(12, 10, 20))
+    await h.tick(at(12, 40))
+    expect(skips()).toEqual([skippedAt(at(12, 10)), skippedAt(at(10, 30))])
+    expect(skipToasts()).toHaveLength(2)
+    expect(skipNotes()).toHaveLength(2)
+    expect(h.launches).toHaveLength(RUNS_LEFT_WAITING_AT_MOST + 1)
+  })
+
+  it(`a "Close it" job whose ${RUNS_LEFT_WAITING_AT_MOST} waiting runs were already told about is recorded and told once more when one of them stops waiting, a "Run now" run starts and closes itself meanwhile, and that one then waits again`, async () => {
+    const byHand = `tab-${RUNS_LEFT_WAITING_AT_MOST + 1}`
+    let openSessionsOfTheFirst = 0
+    const h = makeHarness([makeJob({ ...after(30), autoClose: true })], {
+      parkedWork: (tabId) => (tabId === byHand ? [] : ['monitor · tail -f bot.log']),
+      sessionsItStartedOpen: async (tabId) => (tabId === 'tab-1' ? openSessionsOfTheFirst : 0)
+    })
+    const turnOf = async (tabId: string): Promise<void> => {
+      h.runner.onStatus(tabId, 'waiting', 'working')
+      h.runner.onStatus(tabId, 'working', 'waiting')
+      await flush()
+    }
+    h.runner.start()
+    await leaveRunsWaiting(h)
+    await h.tick(at(10, 30))
+    expect(h.notify).toHaveBeenCalledTimes(1)
+
+    h.setClock(at(10, 40))
+    openSessionsOfTheFirst = 1
+    await turnOf('tab-1')
+    expect(await h.runner.runNow('j1')).toEqual({ ok: true })
+    h.runner.onBound(byHand, 'sess-by-hand')
+    await turnOf(byHand)
+    expect(h.closeForGood.mock.calls.map(([tab]) => tab)).toEqual([byHand])
+    openSessionsOfTheFirst = 0
+    await turnOf('tab-1')
+
+    await h.tick(at(11, 10))
+    await h.tick(at(11, 10, 20))
+    await h.tick(at(11, 40))
+    const skipped = { state: 'skipped', count: 1, runsStillWaiting: RUNS_LEFT_WAITING_AT_MOST }
+    expect(h.jobs[0].history).toEqual([
+      { ...skipped, dueAt: at(11, 10) },
+      expect.objectContaining({ state: 'finished', dueAt: at(10, 40), manual: true }),
+      { ...skipped, dueAt: at(10, 30) }
+    ])
+    expect(h.toasts.filter((t) => t.includes('skipped'))).toHaveLength(2)
+    expect(h.notify.mock.calls).toEqual(
+      Array(2).fill(['Nightly report', `Skipped — ${RUNS_STILL_WAIT}`])
+    )
     expect(h.launches).toHaveLength(RUNS_LEFT_WAITING_AT_MOST + 1)
   })
 
