@@ -62,6 +62,7 @@ export const CHANNELS = {
   takeInputMethodBackInPage: 'browser:take-input-method-back-in-page',
   memoryCritical: 'browser:memory-critical',
   windowShown: 'browser:window-shown',
+  pageEdited: 'browser:page-edited',
   certProceed: 'browser:cert-proceed',
   clearData: 'browser:clear-data',
   openExternal: 'browser:open-external',
