@@ -2820,6 +2820,7 @@ describe('CodexSessions', () => {
             childStarts('second')
             theMainAgentCalls('sendInput', 'completed')
           })
+          expect(helpersListed()).toEqual(['agent · Agent 33333333 · working'])
         },
         () => childEnds('second')
       ]
