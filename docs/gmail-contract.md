@@ -98,6 +98,9 @@ it. A bullet that names no date or method is inferred, not checked.
   commands: 29 seconds on a line with 0.2 seconds of delay and 8 MB a second, 51 seconds with 2 MB
   a second, and 86 seconds with 60 KB of HTML each. The next look took 8 commands and 2.6 seconds
   (measured 2026-12-29 on the stand-in server of the tests, not on Gmail).
+- On Gmail itself, with one real mailbox: a first look at 500 conversations took 16 and 19 seconds
+  in two runs, 14 to 17 of them for the texts, and every mail that `in:inbox` found had the label
+  `\Inbox` (measured 2026-12-30).
 - GitHub writes its notification mails from `notifications@github.com` (inferred, not checked). On
   a company's own GitHub server the sender is what its administrator set
   (docs.github.com/en/enterprise-server, "Email notification headers", read 2026-12-29), so Koloft
@@ -105,6 +108,6 @@ it. A bullet that names no date or method is inferred, not checked.
 
 ## Not tried yet
 
-How a draft and a snoozed mail look in the all-mail folder, and how long a first look takes on
-Gmail itself. Which error a hidden folder gives; and whether a `Bcc` line left in a mail reaches the other
-recipients.
+How a draft and a snoozed mail look in the all-mail folder, and a notice from GitHub: the mailbox
+tried on 2026-12-30 showed none of them. Which error a hidden folder gives; and whether a `Bcc`
+line left in a mail reaches the other recipients.
