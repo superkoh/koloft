@@ -227,6 +227,20 @@ function childAgentLabel(id: string, agentPath?: unknown): string {
   return codexTaskName(agentPath) ?? `Agent ${id.slice(0, 8)}`
 }
 
+// CODEX§4
+function helperStateOf(status: unknown): BackgroundItem['state'] {
+  const { type, activeFlags } = record(status)
+  if (type === 'active')
+    return Array.isArray(activeFlags) && activeFlags.length > 0 ? 'unknown' : 'working'
+  return type === 'idle' || type === 'notLoaded' || type === 'systemError' ? 'waiting' : 'unknown'
+}
+
+// CODEX§4
+function agentPathOf(thread: Record<string, unknown>): string | undefined {
+  const { thread_spawn: spawn } = record(record(thread.source).subAgent)
+  return nonEmptyString(record(spawn).agent_path)
+}
+
 const OPEN_ONE_TARGET = /^open\s+(?:'([^']+)'|"([^"]+)"|([^\s'"-]\S*))$/
 const OPEN_RAN = ['completed', 'failed']
 
@@ -388,6 +402,7 @@ export class CodexObservation {
   private roots = new Set<string>()
   private childRoots = new Map<string, string>()
   private childTurns = new Map<string, string | undefined>()
+  private helperStatusTold = new Map<string, unknown>()
   private activities = new Map<string, Activity>()
   private followedForItsCommands = new Map<string, string>()
   private printNoted = new Map<string, number>()
@@ -789,10 +804,56 @@ export class CodexObservation {
     const found = this.helpersAmong(loaded).filter((id) => this.childRoots.get(id) === root)
     if (this.theScreenReconnected) for (const id of found) this.asks.theScreenMustOpenFirst(id)
     this.theScreenReconnected = false
-    const threads = loaded.map(record)
-    return found.filter((helper) =>
-      threads.some(({ id, status }) => id === helper && record(status).type === 'active')
-    )
+    const helpers = loaded
+      .map(record)
+      .filter(({ id }) => found.includes(id as string))
+      .map((helper): Record<string, unknown> => ({
+        ...helper,
+        status: this.helperStatusTold.get(helper.id as string) ?? helper.status
+      }))
+      .filter(({ status }) => record(status).type !== 'notLoaded')
+    for (const helper of helpers) this.putOnTheRow(helper, root)
+    if (helpers.length) this.publishActivity()
+    return helpers
+      .filter(({ status }) => record(status).type === 'active')
+      .map(({ id }) => id as string)
+  }
+
+  // CODEX§4
+  helpersStillLoaded(threadIds: readonly unknown[]): void {
+    this.helperStatusTold.clear()
+    let changed = false
+    for (const [key, { kind, owner, root }] of this.activities) {
+      if (kind !== 'agent' || root !== this.threadId || threadIds.includes(owner)) continue
+      this.activities.delete(key)
+      this.helperOver(owner, root)
+      changed = true
+    }
+    if (changed) this.publishActivity()
+  }
+
+  // CODEX§4
+  private putOnTheRow(helper: Record<string, unknown>, root: string): void {
+    const id = helper.id as string
+    const key = `agent:${id}`
+    const agentPath = agentPathOf(helper)
+    const state = helperStateOf(helper.status)
+    if (record(helper.status).type === 'active') this.childTurns.set(id, undefined)
+    else this.childTurnOver(id)
+    const leavesTheRowOnceItEnds = agentPath !== undefined
+    if (state === 'waiting' && leavesTheRowOnceItEnds) {
+      this.activities.delete(key)
+      return
+    }
+    this.activities.set(key, {
+      id: key,
+      kind: 'agent',
+      label: this.activities.get(key)?.label ?? childAgentLabel(id, agentPath),
+      state,
+      owner: id,
+      root,
+      visible: true
+    })
   }
 
   private printMayBeNoted(id: string, now: number): boolean {
@@ -1347,6 +1408,7 @@ export class CodexObservation {
   private observeActivity(method: string | undefined, params: Record<string, unknown>): void {
     const owner = typeof params.threadId === 'string' ? params.threadId : undefined
     if (!owner) return
+    if (method === 'thread/status/changed') this.helperStatusTold.set(owner, params.status)
     const item = record(params.item)
     const root = this.rootOfItOrItsCommands(owner)
     if (!root) return
@@ -1468,19 +1530,10 @@ export class CodexObservation {
     } else if (this.childRoots.get(owner) === root) {
       const child = this.activities.get(`agent:${owner}`)
       if (method === 'thread/status/changed') {
-        const { type, activeFlags } = record(params.status)
-        const asks = Array.isArray(activeFlags) && activeFlags.length > 0
-        if (type === 'active') this.childTurns.set(owner, this.childTurns.get(owner))
+        if (record(params.status).type === 'active')
+          this.childTurns.set(owner, this.childTurns.get(owner))
         else this.childTurnOver(owner)
-        if (child)
-          child.state =
-            type === 'active'
-              ? asks
-                ? 'unknown'
-                : 'working'
-              : type === 'idle' || type === 'notLoaded' || type === 'systemError'
-                ? 'waiting'
-                : 'unknown'
+        if (child) child.state = helperStateOf(params.status)
         changed = true
       } else if (method === 'turn/started') {
         const turn = record(params.turn)

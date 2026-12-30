@@ -1211,6 +1211,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const loaded = await run.transport.request('thread/loaded/list', {}).catch(() => undefined)
     const { data } = record(loaded)
     if (!Array.isArray(data)) return
+    run.observer.helpersStillLoaded(data)
     const threads = await Promise.all(
       data.map((threadId) =>
         run.transport.request('thread/read', { threadId, includeTurns: false }).then(

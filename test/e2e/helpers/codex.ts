@@ -547,6 +547,72 @@ export async function aHelperBroughtBackKeepsItAwakeUntilClosed({
   await expect(row.locator('.ws-tab-parked')).toHaveCount(0, { timeout: 30_000 })
 }
 
+// CODEX§4
+export const SESSIONS_THAT_SPAWN_A_HELPER = [
+  { title: 'Spawned a child', line: 'spawn child', onceItEnds: 'waits' },
+  { title: 'Spawned a task', line: 'spawn task lint_checker', onceItEnds: 'leaves the row' }
+] as const
+
+export interface HelperAtWork {
+  row: Locator
+  name: string
+  onceItEnds: (typeof SESSIONS_THAT_SPAWN_A_HELPER)[number]['onceItEnds']
+  itsSessionIsAwake: () => boolean
+}
+
+export async function startsAHelperThatOutlastsTheCase(
+  page: Page,
+  row: Locator,
+  home: string,
+  line: string
+): Promise<string> {
+  fs.writeFileSync(path.join(home, 'fake-codex-child-ms'), String(HELPER_OUTLASTS_THE_CASE_MS))
+  const tabId = (await row.getAttribute('data-tab-id'))!
+  await page.evaluate(([id, typed]) => window.api.terminal.write(id, typed), [tabId, `${line}\r`])
+  await expect(oneStillRunning(row)).toHaveAttribute('title', /^agent · .+ · working$/m, {
+    timeout: 30_000
+  })
+  const shown = await oneStillRunning(row).getAttribute('title')
+  return /^agent · (.+) · working$/m.exec(shown!)![1]
+}
+
+export async function theHelpersKeepTheirSessionsAwakeUntilTheyEnd({
+  page,
+  home,
+  helpers,
+  pastTheirSleepTimeMs
+}: {
+  page: Page
+  home: string
+  helpers: HelperAtWork[]
+  pastTheirSleepTimeMs: number
+}): Promise<void> {
+  const within = { timeout: 60_000 }
+  const badgeSays = (badge: Locator, name: string, state: string): Promise<void> =>
+    expect(badge).toHaveAttribute('title', new RegExp(`^agent · ${name} · ${state}$`, 'm'), within)
+  const allShownAtWork = async (): Promise<void> => {
+    for (const { row, name } of helpers) {
+      await badgeSays(oneStillRunning(row), name, 'working')
+      await expect(row).toHaveClass(/\bst-working\b/)
+    }
+  }
+  const awake = (): boolean[] => helpers.map(({ itsSessionIsAwake }) => itsSessionIsAwake())
+
+  await allShownAtWork()
+  await page.waitForTimeout(pastTheirSleepTimeMs)
+  expect(awake()).toEqual(helpers.map(() => true))
+  await allShownAtWork()
+
+  fs.writeFileSync(path.join(home, 'fake-codex-child-ms'), '0')
+  for (const { row, name, onceItEnds } of helpers) {
+    const badge = row.locator('.ws-tab-parked')
+    if (onceItEnds === 'waits') await badgeSays(badge, name, 'waiting')
+    else await expect(badge).toHaveCount(0, within)
+    await expect(row).not.toHaveClass(/\bst-(working|bg-run)\b/, within)
+  }
+  await expect.poll(awake, within).toEqual(helpers.map(() => false))
+}
+
 export async function leavesTwoConversationsUntilCodexClosesTheSecond({
   page,
   row,

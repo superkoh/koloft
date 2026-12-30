@@ -595,6 +595,31 @@ one tool. 1 run per version and case, plus one per version without the restart.
 Not probed: Linux; a child of a child; `multi_agent_v2`, whose child leaves Koloft's list
 when it ends.
 
+### A child agent, read by a client that comes later
+
+Measured 2026-12-29, codex-cli 0.161.0 and 0.180.0 (darwin-arm64 npm packages), `codex
+app-server --listen ws://…` in a throwaway `CODEX_HOME` with a stand-in Responses server, no
+TUI. The first client started a parent whose model called `spawn_agent` once, then dropped; a
+second one came 1 s later and resumed the parent. `multi_agent_v1` and `multi_agent_v2`, the
+child at work, asking for an approval, or finished; 1 run per version and case, both versions
+the same.
+
+- **The child is loaded, and `thread/read` tells its state**: `active` with `activeFlags: []`
+  at work, `active` with `["waitingOnApproval"]` while it asks, `idle` once it has finished.
+- **`source` tells its name and how it was spawned**: `{subAgent: {thread_spawn:
+  {parent_thread_id, depth: 1, agent_path, agent_nickname, agent_role: null}}}`. `agent_path`
+  is `/root/<task_name>` for `multi_agent_v2` and `null` for `multi_agent_v1`. The nickname
+  (`Pauli`) is in the spawn's answer to the model and in no item of the parent.
+- **Once the second client resumed the child it hears its end** as the first one would have:
+  the child's `idle` and `turn/completed`, and for `multi_agent_v2` the parent's
+  `subAgentActivity` `kind: "completed"`, which on 0.161.0 came after them. A waiting approval
+  is sent to it again.
+- **A child's `thread/status/changed` comes also to a client that did not resume it.**
+- **A finished child it does not resume is closed 60 s after the first client dropped**, for
+  `multi_agent_v2` too.
+
+Koloft dependents: `CodexObservation.helpersToTakeUp` and `helpersStillLoaded`.
+
 ### A background command whose conversation the tab left
 
 Measured 2026-12-28, codex-cli 0.161.0 and 0.180.0 (darwin-arm64) and 0.180.0
