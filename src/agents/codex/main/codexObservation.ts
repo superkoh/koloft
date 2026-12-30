@@ -558,11 +558,20 @@ export class CodexObservation {
   }
 
   // CODEX§4
-  followIfItsCommandsRun(threadId: string): void {
+  followIfItsCommandsRun(threadId: string): boolean {
     const root = this.leftConversationOf(threadId)
-    if (!root || !this.runsACommandUnderIt(root)) return
+    if (!root || !this.runsACommandUnderIt(root)) return false
     this.followedForItsCommands.set(threadId, root)
     this.emit({ type: 'follow-left-thread', threadId, follow: true })
+    return true
+  }
+
+  // CODEX§4
+  followAHelperFoundLoaded(threadId: string, itsTurnRuns: boolean): void {
+    const root = this.childRoots.get(threadId)
+    if (root !== this.threadId && !itsTurnRuns) this.followIfItsCommandsRun(threadId)
+    else if (root && this.runsACommandUnderIt(root))
+      this.emit({ type: 'follow-left-thread', threadId, follow: true })
   }
 
   leftConversationOf(threadId: string): string | undefined {
@@ -754,27 +763,36 @@ export class CodexObservation {
     return this.unanswered
   }
 
+  helpersAmong(loaded: readonly unknown[]): string[] {
+    const found = new Set<string>()
+    const loadedIds = loaded.map((thread) => record(thread).id)
+    for (let known = -1; known !== found.size;) {
+      known = found.size
+      for (const { id, parentThreadId: parent } of loaded.map(record)) {
+        if (typeof id !== 'string' || typeof parent !== 'string' || found.has(id)) continue
+        const root =
+          this.rootOf(parent) ??
+          this.rootOfItOrItsCommands(id) ??
+          (loadedIds.includes(parent) ? undefined : parent)
+        if (!root) continue
+        this.childRoots.set(id, root)
+        found.add(id)
+      }
+    }
+    return [...found]
+  }
+
   // CODEX§49
   helpersToTakeUp(loaded: readonly unknown[]): string[] {
     const root = this.threadId
     if (!root) return []
-    const threads = loaded.map(record)
-    const found: Record<string, unknown>[] = []
-    for (let known = -1; known !== found.length;) {
-      known = found.length
-      for (const thread of threads) {
-        const { id, parentThreadId: parent } = thread
-        if (typeof id !== 'string' || typeof parent !== 'string' || found.includes(thread)) continue
-        if (parent !== root && this.childRoots.get(parent) !== root) continue
-        this.childRoots.set(id, root)
-        if (this.theScreenReconnected) this.asks.theScreenMustOpenFirst(id)
-        found.push(thread)
-      }
-    }
+    const found = this.helpersAmong(loaded).filter((id) => this.childRoots.get(id) === root)
+    if (this.theScreenReconnected) for (const id of found) this.asks.theScreenMustOpenFirst(id)
     this.theScreenReconnected = false
-    return found
-      .filter((thread) => record(thread.status).type === 'active')
-      .map((thread) => String(thread.id))
+    const threads = loaded.map(record)
+    return found.filter((helper) =>
+      threads.some(({ id, status }) => id === helper && record(status).type === 'active')
+    )
   }
 
   private printMayBeNoted(id: string, now: number): boolean {
@@ -864,7 +882,7 @@ export class CodexObservation {
         return
       }
       if (req.threadId && req.threadId !== this.threadId)
-        return this.followIfItsCommandsRun(req.threadId)
+        return void this.followIfItsCommandsRun(req.threadId)
       if (req.generation !== this.generation) return
       if (req.method === 'thread/unsubscribe') {
         this.unsubscribed = !f.error && record(f.result).status === 'unsubscribed'
