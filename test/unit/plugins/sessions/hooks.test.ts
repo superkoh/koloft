@@ -2013,14 +2013,17 @@ esac
   })
 
   // CC§6
-  it("turns Claude Code's agent teams off in every tab, on this Mac and on a remote machine, so a named subagent never becomes a teammate", () => {
-    const off = { CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '' }
-    expect(
-      JSON.parse(
-        fs.readFileSync(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabTM1'), 'utf8')
-      ).env
-    ).toEqual(off)
-    expect(machineHookSettings('tabTM2', '$HOME/.koloft/m', false, false).env).toEqual(off)
+  it("turns Claude Code's agent teams off in every tab, on this Mac and on a remote machine, and where a company's settings turn them back on keeps a teammate inside the tab's own claude, so what it asks reaches the tab that started it", () => {
+    const teamsOffAndAnyTeammateInside = {
+      env: { CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '' },
+      teammateMode: 'in-process'
+    }
+    const onThisMac = JSON.parse(
+      fs.readFileSync(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabTM1'), 'utf8')
+    )
+    const onAMachine = machineHookSettings('tabTM2', '$HOME/.koloft/m', false, false)
+    expect(onThisMac).toMatchObject(teamsOffAndAnyTeammateInside)
+    expect(onAMachine).toMatchObject(teamsOffAndAnyTeammateInside)
   })
 
   // CC§5
