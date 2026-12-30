@@ -3,8 +3,20 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { checkedOutBranchOf, repositoriesInFolder } from '../../src/main/checkedOutBranch'
-import { THIS_MAC } from '../../src/main/sessionWorktrees'
+import * as asked from '../../src/main/checkedOutBranch'
+import { THIS_MAC, type ScriptRunner } from '../../src/main/sessionWorktrees'
+import type { AccountOnAServer } from '../../src/shared/githubUrl'
+
+const ACCOUNTS: AccountOnAServer[] = [
+  { platform: 'github', host: 'github.com', login: 'sam-work' },
+  { platform: 'github', host: 'github.com', login: 'sam-home' },
+  { platform: 'ghes', host: 'git.acme.com', login: 'sam-work' },
+  { platform: 'gitlab', host: 'gitlab.com', login: 'sam-lab' }
+]
+const checkedOutBranchOf = (dir: string, machine: ScriptRunner) =>
+  asked.checkedOutBranchOf(dir, machine, ACCOUNTS)
+const repositoriesInFolder = (dir: string, machine: ScriptRunner) =>
+  asked.repositoriesInFolder(dir, machine, ACCOUNTS)
 
 let tmp = ''
 
@@ -13,7 +25,8 @@ const SSH_CONFIG_ALIASES = {
   'github-work': 'github.com',
   'github.com-work': 'github.com',
   'github-over-443': 'ssh.github.com',
-  forge: 'git.acme.dev'
+  forge: 'git.acme.dev',
+  'git.acme.com': '10.0.0.5'
 }
 
 function putAFakeSshFirstOnPath(): void {
@@ -58,12 +71,19 @@ function commit(dir: string, text: string): void {
   git(dir, 'commit', '-qm', text)
 }
 
-function repoOn(branch: string, remote?: string, remoteName = 'origin'): string {
+function repoOn(branch: string, remote?: string): string {
   const dir = fs.mkdtempSync(path.join(tmp, 'repo-'))
   git(dir, 'init', '-q', '-b', 'main')
   commit(dir, 'first')
   if (branch !== 'main') git(dir, 'checkout', '-q', '-b', branch)
-  if (remote) git(dir, 'remote', 'add', remoteName, remote)
+  if (remote) git(dir, 'remote', 'add', 'origin', remote)
+  return dir
+}
+
+function cloneOf(remotes: Record<string, string>, pushDefault?: string): string {
+  const dir = repoOn('fix/login')
+  for (const [name, url] of Object.entries(remotes)) git(dir, 'remote', 'add', name, url)
+  if (pushDefault) git(dir, 'config', 'remote.pushDefault', pushDefault)
   return dir
 }
 
@@ -96,7 +116,9 @@ describe('which branch of which repository a folder has checked out', () => {
     'git@github-work:acme/shop.git',
     'ssh://git@github-work/acme/shop.git',
     'git@github-over-443:acme/shop.git',
-    'git@github.com-work:acme/shop.git'
+    'git@github.com-work:acme/shop.git',
+    'git@github.com:/acme/shop.git',
+    'work:/acme/shop.git'
   ])('a remote written %s is github.com/acme/shop', async (remote) => {
     expect(inLowerCase(await checkedOutBranchOf(repoOn('fix/login', remote), THIS_MAC))).toEqual({
       repo: 'github.com/acme/shop',
@@ -105,26 +127,44 @@ describe('which branch of which repository a folder has checked out', () => {
   })
 
   it.each([
-    'https://git.acme.dev/acme/shop.git',
-    'ssh://git@git.acme.dev:2222/acme/shop.git',
-    'git@forge:acme/shop.git'
+    ['https://git.acme.dev/acme/shop.git', 'git.acme.dev'],
+    ['ssh://git@git.acme.dev:2222/acme/shop.git', 'git.acme.dev'],
+    ['git@forge:acme/shop.git', 'git.acme.dev'],
+    ['git@git.acme.com:acme/shop.git', 'git.acme.com'],
+    ['ssh://git@git.acme.com:2222/acme/shop.git', 'git.acme.com']
   ])(
-    'acme/shop on a company server, written %s, is that server’s repository, not GitHub’s',
-    async (remote) => {
+    'acme/shop on a company server, written %s, is a repository of %s, not of GitHub, nor of the address the SSH settings send it to',
+    async (remote, server) => {
       expect(await checkedOutBranchOf(repoOn('fix/login', remote), THIS_MAC)).toEqual({
-        repo: 'git.acme.dev/acme/shop',
+        repo: `${server}/acme/shop`,
         name: 'fix/login'
       })
     }
   )
 
-  it('a repository whose only remote is not called origin is known by that remote', async () => {
-    const dir = repoOn('fix/login', 'git@github.com:acme/shop.git', 'gh')
-    expect(await checkedOutBranchOf(dir, THIS_MAC)).toEqual({
-      repo: 'github.com/acme/shop',
-      name: 'fix/login'
-    })
-  })
+  it.each<[string, Record<string, string>, string | undefined]>([
+    ['its only remote', { gh: 'git@github.com:acme/shop.git' }, 'github.com/acme/shop'],
+    [
+      'my own copy among several',
+      {
+        mine: 'git@github.com:sam-work/shop.git',
+        acme: 'https://github.com/acme/shop.git'
+      },
+      'github.com/sam-work/shop'
+    ],
+    [
+      'none of several that are not mine',
+      { kim: 'https://github.com/kim-fox/shop.git', lee: 'https://github.com/lee-ray/shop.git' },
+      undefined
+    ]
+  ])(
+    'a branch that was never pushed, in a repository with no remote called origin, is known by %s',
+    async (_, remotes, repo) => {
+      expect(await checkedOutBranchOf(cloneOf(remotes), THIS_MAC)).toEqual(
+        repo ? { repo, name: 'fix/login' } : null
+      )
+    }
+  )
 
   it.each(['--merge', '--apply'])(
     'in the middle of a rebase (%s) a folder and a linked worktree are still on the branch being rebased',
@@ -448,11 +488,94 @@ describe('which repositories a folder holds', () => {
     ['git@forge:acme/shop.git', 'git.acme.dev/acme/shop']
   ])('with the remote %s it is %s, on any branch and on none', async (remote, repo) => {
     const dir = repoOn('fix/login', remote)
-    git(dir, 'remote', 'add', 'fork', 'https://github.com/dana-lee/shop.git')
+    git(dir, 'remote', 'add', 'fork', 'https://github.com/sam-work/shop.git')
     git(dir, 'config', 'remote.pushDefault', 'fork')
     expect(await repositoriesInFolder(dir, THIS_MAC)).toEqual(itself(repo))
     git(dir, 'checkout', '-q', '--detach')
     expect(await repositoriesInFolder(dir, THIS_MAC)).toEqual(itself(repo))
+  })
+
+  const MINE = 'git@github.com:Sam-Work/shop.git'
+  const MINE_TOO = 'https://github.com/sam-home/shop.git'
+  const KIMS = 'https://github.com/kim-fox/shop.git'
+  const LEES = 'https://github.com/lee-ray/shop.git'
+  const THE_ORIGINAL = 'https://github.com/acme/shop.git'
+
+  it.each<[string, Record<string, string>, string | undefined, string]>([
+    [
+      'my own copy, though pushes go to another one',
+      { kim: KIMS, mine: MINE, upstream: THE_ORIGINAL },
+      'kim',
+      'github.com/Sam-Work/shop'
+    ],
+    [
+      'my own copy on the company server, not one whose owner is only called like me at the start',
+      {
+        me: 'git@git.acme.com:sam-work/shop.git',
+        team: 'git@git.acme.com:sam-work-team/shop.git'
+      },
+      undefined,
+      'git.acme.com/sam-work/shop'
+    ],
+    [
+      'of two copies of mine the one pushes go to',
+      { home: MINE_TOO, work: MINE },
+      'home',
+      'github.com/sam-home/shop'
+    ],
+    [
+      'with none of mine, the one pushes go to',
+      { kim: KIMS, lee: LEES, upstream: THE_ORIGINAL },
+      'lee',
+      'github.com/lee-ray/shop'
+    ],
+    [
+      'with no other clue, the one that is not called upstream',
+      { kim: KIMS, upstream: THE_ORIGINAL },
+      undefined,
+      'github.com/kim-fox/shop'
+    ],
+    [
+      'the one on GitHub, though I am signed in to the other server too',
+      { hub: THE_ORIGINAL, lab: 'https://gitlab.com/sam-lab/shop.git' },
+      undefined,
+      'github.com/acme/shop'
+    ],
+    [
+      'the one on the company’s GitHub server, not the one on a server Koloft knows nothing of',
+      { company: 'git@git.acme.com:acme/shop.git', other: 'git@forge:acme/shop.git' },
+      undefined,
+      'git.acme.com/acme/shop'
+    ],
+    [
+      'the one repository that two remotes both lead to',
+      { https: THE_ORIGINAL, ssh: 'git@github-work:Acme/shop.git' },
+      undefined,
+      'github.com/acme/shop'
+    ]
+  ])(
+    'one with several remotes and none called origin is %s',
+    async (_, remotes, pushDefault, repo) => {
+      expect(await repositoriesInFolder(cloneOf(remotes, pushDefault), THIS_MAC)).toEqual(
+        itself(repo)
+      )
+    }
+  )
+
+  it('one with several remotes that nothing tells apart is a repository without a name, and says which it may be; the original is none of them', async () => {
+    const dir = cloneOf({ kim: KIMS, lee: LEES, upstream: THE_ORIGINAL })
+    expect(await repositoriesInFolder(dir, THIS_MAC)).toEqual([
+      {
+        folder: '',
+        repo: null,
+        mayBeOneOf: ['github.com/kim-fox/shop', 'github.com/lee-ray/shop']
+      }
+    ])
+  })
+
+  it('one whose origin is a folder on this computer is a repository without a name, though another remote is my own copy', async () => {
+    const dir = cloneOf({ origin: '/srv/git/shop.git', mine: MINE })
+    expect(await repositoriesInFolder(dir, THIS_MAC)).toEqual(itself(null))
   })
 
   const madeIn = (outer: string, name: string, remote?: string): string => {

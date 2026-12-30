@@ -1,6 +1,6 @@
 import type { RepositoryInFolder } from '@core/repositoryInFolder'
 import type { CheckedOut } from '@core/sessionsOnThings'
-import { ORIGIN, serverNamed, whichMayBeItsOwn, type AccountOnAServer } from '@shared/githubUrl'
+import { serverNamed, whichMayBeItsOwn, type AccountOnAServer } from '@shared/githubUrl'
 import { barePath } from '@shared/remoteKey'
 import { sshTarget, trimRepoPath } from './gitSshRemotes'
 import type { ScriptRunner } from './sessionWorktrees'
@@ -128,7 +128,7 @@ function repoSaidBy(
     const [name, url, hostname] = line.split('\t')
     return { name, url, repo: repoOnItsServer(url, hostname, accounts) }
   })
-  const onAServer = remotes.filter(({ name, repo }) => repo || name === ORIGIN)
+  const onAServer = remotes.filter(({ repo }) => repo)
   const [its, ...others] = whichMayBeItsOwn(onAServer, pushDefault, accounts)
   if (!others.length) return { repo: its?.repo ?? null }
   return { repo: null, mayBeOneOf: [its, ...others].map(({ repo }) => repo!) }

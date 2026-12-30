@@ -5,13 +5,25 @@ import { GithubRepos } from '../../src/main/githubRepos'
 const SHA = '1111111111111111111111111111111111111111'
 const root = '/work/widgets'
 
-function make(opts: { gh?: Gh; remote?: string } = {}): GithubRepos {
+function make(opts: { gh?: Gh; remote?: string; login?: string } = {}): GithubRepos {
   const remote = opts.remote ?? 'remote.origin.url git@github.com:acme/widgets.git\n'
   return new GithubRepos({
     git: async (_root, args) => (args.includes('--get-regexp') ? remote : null),
-    ...(opts.gh && { gh: (args) => opts.gh!(args) })
+    ...(opts.gh && { gh: (args) => opts.gh!(args) }),
+    ...(opts.login && {
+      accounts: () => [{ platform: 'github', host: 'github.com', login: opts.login! }]
+    })
   })
 }
+
+it('the repository of a clone with several remotes and none called origin is the copy of the account signed in now', async () => {
+  const remote =
+    'remote.kim.url git@github.com:kim-fox/widgets.git\nremote.sam.url git@github.com:sam-work/widgets.git\n'
+  expect(await make({ remote, login: 'sam-work' }).repoOf(root, false)).toEqual({
+    owner: 'sam-work',
+    repo: 'widgets'
+  })
+})
 
 describe('GithubRepos.mergedHeads', () => {
   const ghAnswering =

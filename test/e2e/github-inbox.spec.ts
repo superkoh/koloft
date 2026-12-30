@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Locator, Page } from '@playwright/test'
@@ -6,7 +7,7 @@ import { installFakeGh, seedSettings, setGithubFixture, type E2EEnv } from './he
 import { EXT, closeSettings, openSettings } from './helpers/extensions'
 import { BOB_TOKEN, addAccount, cloneOf, withFakeGithubFor } from './helpers/githubAccounts'
 import { GithubServer, reachableForTheFakeGh, type Person } from './helpers/githubWorld'
-import { readCalls, waitBooted, wsRows } from './helpers/p1'
+import { gitInit, readCalls, waitBooted, wsRows } from './helpers/p1'
 
 const BOB: Person = { login: 'bob' }
 const DANA: Person = { login: 'dana-lee', name: 'Dana Lee' }
@@ -67,6 +68,15 @@ async function withBobOnGithub(
   }
 }
 
+function cloneWithRemotes(dir: string, remotes: Record<string, string>): void {
+  fs.mkdirSync(dir, { recursive: true })
+  gitInit(dir)
+  for (const [name, repository] of Object.entries(remotes))
+    execFileSync('git', ['remote', 'add', name, `https://github.com/${repository}.git`], {
+      cwd: dir
+    })
+}
+
 const bobIsInTheInbox = (env: E2EEnv): void =>
   seedSettings(env, { githubInbox: { accounts: ['github.com/bob'] } })
 
@@ -85,10 +95,14 @@ async function expectCards(page: Page, titles: string[]): Promise<void> {
 const showTab = (page: Page, tab: 'needs-you' | 'closed'): Promise<void> =>
   page.locator(`.ibx-seg button[data-tab="${tab}"]`).click()
 
-async function turnInTheInbox(page: Page, name: string, { on }: { on: boolean }): Promise<void> {
+async function openInboxSettings(page: Page): Promise<Locator> {
   await openSettings(page)
   await page.locator(EXT.nav, { hasText: 'Inbox' }).click()
-  const its = page.locator('.set-main').getByRole('switch', { name, exact: true })
+  return page.locator('.set-main')
+}
+
+async function turnInTheInbox(page: Page, name: string, { on }: { on: boolean }): Promise<void> {
+  const its = (await openInboxSettings(page)).getByRole('switch', { name, exact: true })
   await expect(its).toBeChecked({ checked: !on })
   await its.setChecked(on)
   await closeSettings(page)
@@ -206,14 +220,18 @@ test('a repository switched off in Settings ▸ Inbox takes its cards away, thos
   )
 })
 
-test('a workspace folder that holds two repositories side by side: each has its own switch in Settings ▸ Inbox, and one switched off takes its cards away; “Work on it” on a card of the other asks once which account to use there, and starts the session in the workspace folder, told which folder inside it is about; the next card of that repository starts at once', async ({
+test('a workspace folder that holds two repositories side by side, one of them a clone of my own copy with no remote called origin: each has its own switch in Settings ▸ Inbox, and one switched off takes its cards away; nothing of the original of my copy comes in, and a third clone that cannot be told is named under the list; “Work on it” on a card of the other asks once which account to use there, and starts the session in the workspace folder, told which folder inside it is about; the next card of that repository starts at once', async ({
   env
 }) => {
   const STORE = 'acme/store'
+  const MY_TILL = 'bob/till'
   const world = new GithubServer()
   world.issue(STORE, 11, { by: DANA, title: 'The shelf is empty', assignees: [BOB.login] })
   world.issue(STORE, 12, { by: DANA, title: 'The door sticks', assignees: [BOB.login] })
-  world.issue(TILL, 7, { by: DANA, title: 'The till is slow', assignees: [BOB.login] })
+  world.issue(MY_TILL, 7, { by: DANA, title: 'The till is slow', assignees: [BOB.login] })
+  world.issue(TILL, 8, { by: DANA, title: 'The first till is slow', assignees: [BOB.login] })
+  cloneWithRemotes(path.join(env.workspaces.a, 'till'), { bob: MY_TILL, upstream: TILL })
+  cloneWithRemotes(path.join(env.workspaces.a, 'kit'), { dana: 'dana-lee/kit', kim: 'kim-fox/kit' })
   bobIsInTheInbox(env)
   const startedIn = (): string[] => readCalls(env).map((call) => fs.realpathSync(call.cwd))
   const outer = fs.realpathSync(env.workspaces.a)
@@ -223,7 +241,11 @@ test('a workspace folder that holds two repositories side by side: each has its 
     world,
     async (page) => {
       await expectCards(page, ['The shelf is empty', 'The door sticks', 'The till is slow'])
-      await turnInTheInbox(page, TILL, { on: false })
+      await expect(await openInboxSettings(page)).toContainText(
+        'Not in the list: ws-a/kit. It has several remotes'
+      )
+      await closeSettings(page)
+      await turnInTheInbox(page, MY_TILL, { on: false })
       await expectCards(page, ['The shelf is empty', 'The door sticks'])
       await turnInTheInbox(page, STORE, { on: false })
       await expectCards(page, [])
@@ -251,9 +273,6 @@ test('a workspace folder that holds two repositories side by side: each has its 
         .poll(startedIn, { timeout: A_STARTED_SESSION_LOGS_ITS_LAUNCH_WITHIN_MS })
         .toEqual([outer, outer])
     },
-    {
-      [STORE]: path.join(env.workspaces.a, 'store'),
-      [TILL]: path.join(env.workspaces.a, 'till')
-    }
+    { [STORE]: path.join(env.workspaces.a, 'store') }
   )
 })

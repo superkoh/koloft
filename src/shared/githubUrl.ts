@@ -38,7 +38,7 @@ export function parseGithubRemote(url: string): GithubRepo | null {
   return ownerRepoOf(decodeURIComponent(u.pathname))
 }
 
-export const ORIGIN = 'origin'
+const ORIGIN = 'origin'
 const WHAT_THE_ORIGINAL_OF_A_FORK_IS_CALLED = 'upstream'
 
 export type AccountOnAServer = Pick<GitAccount, 'platform' | 'host' | 'login'>
