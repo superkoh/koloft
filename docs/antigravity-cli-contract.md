@@ -966,8 +966,8 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   2026-12-29, 1.6.5, Linux arm64 in tmux. Koloft dependent: a tab's settings keep the
   owner's `terminalTitle` and write `title` anew at every launch, which clears
   `"enabled": false`.
-- 1.6.5's notes add `model.quota_bucket` to both scripts' JSON once a quota is loaded. Not
-  seen: the API-key route has no quota, and it needs a Google sign-in.
+- Since 1.6.5 `model.quota_bucket` names the bucket the model draws on, once a quota is
+  loaded (§23). The API-key route has no quota, so no such key.
 
 ## §12 Hooks
 
@@ -2795,17 +2795,29 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     printed. `agy models` prints only `id\tlabel`, with no model's `quotaInfo`. The
     status line and title scripts' input (§11) gains `email` and `quota`, every bucket
     keyed by its id (`{remaining_fraction, reset_time, reset_in_seconds}`), the same
-    under a Gemini and a Claude `--model`. So no output of agy ties a model to a
-    bucket: which bucket a model draws on is the server's, per model.
+    under a Gemini and a Claude `--model`. So up to 1.6.4 no output of agy ties a model
+    to a bucket: which bucket a model draws on is the server's, per model.
   - With no `--model`, `-p /model` and the status line name the first id of the
     server's `agentModelSorts`, whatever `defaultAgentModelId` says (a Gemini or a
     Claude id put first each came out first); `agy models` lists in the same order. A
     `model` key in `settings.json` showed in `-p /config` but did not change `-p
     /model`. On the real account (§21) every `agy models` list began with a Gemini id.
-  - Not checked: that the real server charges `claude-*` and `gpt-*` ids to the
-    buckets whose id starts `3p-` ("Claude and GPT models" on the real account) and
-    Gemini models to those starting `gemini-`. It is inferred from those names and the
-    group's; checking it needs a real account with one group used up.
+  - **On a real account the names hold: Gemini on `gemini-…`, Claude on `3p-…`.** Since
+    1.6.5 the scripts' input (§11) has `model.quota_bucket`, the key in `quota` of the
+    tightest bucket the selected model draws on. 2026-12-30, agy 1.6.6 on macOS arm64, a
+    copy of a signed-in account's token file in a folder of its own, `WSL_INTEROP` set, a
+    title script keeping only `model` and the keys of `quota`, one short turn per model:
+
+    | `--model` | `model.quota_bucket` | keys of `quota` |
+    |---|---|---|
+    | `gemini-4-hydrogen-low` | `gemini-5h` | `3p-5h`, `3p-weekly`, `gemini-5h`, `gemini-weekly` |
+    | `claude-sonnet-5-5-low` | `3p-weekly` | the same four |
+
+    It comes with `quota`, a moment after the first `idle` input that names the model and
+    before any turn, and stayed the same through the turn. Not run: a `gpt-*` id.
+
+    Koloft dependent: `quotaAModelDrawsOn` in `src/agents/agy/main/agyAccounts.ts` still
+    goes by the name, as it picks the account before any session runs.
 - **`-p /usage --output-format json` when there is little or nothing to list.** agy
   1.5.22 (the manifest's Linux arm64 build, sha512 checked) and 1.5.10, both the same
   unless said, Docker `--network none`, a scratch `HOME`, `--gemini_dir` and
