@@ -503,14 +503,14 @@ test.describe('attention markers come from real session-status transitions (shim
     await lineTo(page, tab, '/mcp-sign-in notes')
     await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
     await expect.poll(noticesSince).toBe(1)
+    const itsQuestion = 'MCP server "notes" needs you to sign in to use this tool. Sign in now?'
+    await expect(row.locator('.ws-tab-act')).toContainText(itsQuestion)
     await keysTo(page, tab, '2')
     await expect.poll(() => statusAsMainSeesIt(page, tab), { timeout: 30_000 }).toBe('working')
 
     await expect(row).toHaveClass(/\bst-approval\b/)
     await expect(row.locator(RED_DOT)).toHaveCount(1)
-    await expect(row.locator('.ws-tab-act')).toContainText(
-      'MCP server "notes" needs you to sign in to use this tool. Sign in now?'
-    )
+    await expect(row.locator('.ws-tab-act')).toContainText(itsQuestion)
     await expect(bellOf(page).locator('.ws-unread-count')).toHaveText('1')
     await expect.poll(() => dockBadge(app)).toBe('1')
 
