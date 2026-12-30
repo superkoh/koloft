@@ -8,6 +8,7 @@ import {
   remoteShellPidFile
 } from './paths'
 import { TAB_PASS_ENV } from '../tabPass'
+import { DOWNLOAD_GIVES_UP_AFTER_MIN, OWN_COPY_FNS } from './ownCopy'
 import { ECHO_THE_MARK } from './ssh'
 import {
   STAT_OF_NAME_TIME_AND_SIZE_SET_BEFORE_THE_SHELL_TABS,
@@ -21,8 +22,9 @@ export const NODE_VERSION = '22.12.0'
 
 export const REMOTE_GIT_DIR = '.koloft/git-accounts'
 
-export const FETCH_FN =
-  'fetch() { if command -v curl >/dev/null 2>&1; then curl -fsSL -o "$2" "$1"; else wget -qO "$2" "$1"; fi; }'
+const A_SILENT_LINE_IS_GIVEN_UP_AFTER_S = 60
+
+export const FETCH_FN = `fetch() { if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout ${A_SILENT_LINE_IS_GIVEN_UP_AFTER_S} --speed-limit 1 --speed-time ${A_SILENT_LINE_IS_GIVEN_UP_AFTER_S} -m ${DOWNLOAD_GIVES_UP_AFTER_MIN * 60} -o "$2" "$1"; else wget -t 2 -T ${A_SILENT_LINE_IS_GIVEN_UP_AFTER_S} -qO "$2" "$1"; fi; }`
 
 // PLATFORM§54 ADR-0036
 const GIT_ACCOUNTS_INCLUDE_LINE =
@@ -98,11 +100,14 @@ export const TRIES_AGAIN_AFTER_MINUTES = 24 * 60
 export const INSTALL_PKG = `say() { printf '[Koloft] %s\\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 ${FETCH_FN}
+matches_its_sum() {
+  ( cd "$1" && if have sha256sum; then sha256sum -c sum.txt; else shasum -a 256 -c sum.txt; fi ) >/dev/null 2>&1
+}
 fetch_checked() {
   fetch "$1/$2" "$4/$2" || return 1
   fetch "$1/$3" "$4/sums.txt" || return 1
   grep " $2\$" "$4/sums.txt" > "$4/sum.txt" || return 1
-  ( cd "$4" && if have sha256sum; then sha256sum -c sum.txt; else shasum -a 256 -c sum.txt; fi ) >/dev/null 2>&1 \\
+  matches_its_sum "$4" \\
     || { say "the $5 download failed its checksum"; return 1; }
 }
 
@@ -251,8 +256,9 @@ export function ensureSh(ensures: EnsureOnTheMachine[]): string {
   return `#!/bin/sh
 ${REMOTE_ENV_LINES}
 ${INSTALL_PKG}
+${OWN_COPY_FNS}
 
-program="$1"
+program="$1" want="$2" taken_back="$3" tab_files="$4" login_path="$5"
 needed=
 for tool in bash tmux rsync; do have "$tool" || needed="\${needed:+$needed }$tool"; done
 have "\${program:-${takenWithNoWord[0]?.command ?? ''}}" || have curl || have wget || needed="\${needed:+$needed }curl"

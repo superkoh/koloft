@@ -145,16 +145,14 @@ const usedByAProcess = (folder: string): Promise<boolean> =>
   )
 
 // PLATFORM§104
+export const signedByTeam = (team: string): string =>
+  `anchor apple generic and certificate leaf[subject.OU] = "${team}"`
+
 const signedBy = (team: string, program: string): Promise<boolean> =>
   new Promise((answer) =>
     execFile(
       '/usr/bin/codesign',
-      [
-        '--verify',
-        '--strict',
-        `-R=anchor apple generic and certificate leaf[subject.OU] = "${team}"`,
-        program
-      ],
+      ['--verify', '--strict', `-R=${signedByTeam(team)}`, program],
       (error) => answer(!error)
     )
   )

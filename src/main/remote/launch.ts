@@ -39,7 +39,7 @@ import {
 } from '../hookFiles'
 import { LAUNCHED_WITH_SUFFIX, STANDING_SUFFIX, writeStandingFiles } from '../standingInstructions'
 import { STATUS_RELAY_FILE } from './statusRelay'
-import type { TabContent } from '../host/machine'
+import type { TabContent, TabProgram } from '../host/machine'
 
 export interface MachinePackage {
   dir: string
@@ -162,6 +162,13 @@ const TMUX_LINES_DROPPED = `running=$(printf '%s\\n' "$running" | sed '/^[^ ]*tm
 const removeReportsOfDeadAgentsUnder = (tmuxName: string, sessionId: string): string =>
   `running=; grep -l -e "\\"tmux\\":\\"${tmuxName}\\"" -e "\\"event\\":\\"start\\",\\"sessionId\\":\\"${sessionId}\\"" -e "\\"sessionId\\":\\"${sessionId}\\",.*\\"tmux\\":\\"\\"" "${REMOTE_HOOK_DIR}"/*${STATUS_LOG_SUFFIX} 2>/dev/null | while IFS= read -r g; do [ -n "$running" ] || { ${PROCESSES_RUNNING_ON_THE_MACHINE}; [ -n "$running" ] || break; ${TMUX_LINES_DROPPED}; }; t=\${g##*/}; t=\${t%${STATUS_LOG_SUFFIX}}; case "$running" in *"/.koloft/tabs/$t.sh run"*) continue ;; esac; rm -f "$g" "${REMOTE_HOOK_DIR}/$t.json"; done`
 
+const whatToEnsure = ({ ensureTool, ownCopy }: TabProgram, loginPath = ''): string =>
+  ownCopy
+    ? ` '${ensureTool ?? ''}' ${shq(ownCopy.version)} ${shq(ownCopy.takenBack.join(' '))} "$T" ${shq(loginPath)}`
+    : ensureTool
+      ? ` ${ensureTool}`
+      : ''
+
 export function tabScript(spec: TabSpec): string {
   const program = spec.program
   const pastedUnquoted = [spec.tabId, spec.tmuxName, spec.machineName, program.ensureTool]
@@ -223,7 +230,7 @@ exited() {
 [ "$1" = attach ] && { ${theNameOfThisTabsSession}; [ -n "$n" ] || { E="${REMOTE_TABS_DIR}/$b"; false; exited; }; endsUnderTheTabThatStarted "$n"; ${renewsTheStandingFileOfTheTabThatStarted}${removeReportsOfDeadAgentsUnder('$n', '${n#k-}')}; ${passIntoATmuxThatHoldsOne(T, '$n', spec.tabId)}; unset ${TAB_PASS_ENV}; ${SETTINGS_ON_A_TMUX_ALREADY_RUNNING}tmux -L koloft -u attach -d -t "$n"; exited; }
 printf %s ${spec.tabId} > "${T}.started-by"
 unset ${ACCOUNT_ENV_HELD_IN_MEMORY}; ${ACCOUNT_ENV_HELD_IN_MEMORY}=$(cat "${T}.env" 2>/dev/null); rm -f "${T}.env"
-sh "$M/ensure.sh"${program.ensureTool ? ` ${program.ensureTool}` : ''} || exit $?
+sh "$M/ensure.sh"${whatToEnsure(program, spec.loginPath)} || exit $?
 cd ${shq(spec.cwd)}${spec.fallbackCwd ? ` || cd ${shq(spec.fallbackCwd)}` : ''} || exit 3
 rm -f "${H}.json" "${H}${STATUS_LOG_SUFFIX}" "${H}${LEVEL_SHOWN_SUFFIX}" "${T}.exit" "${T}.screen" "${T}.tmux" "${remoteHeldByFile(spec.tabId)}"
 ${removeReportsOfDeadAgentsUnder(spec.tmuxName, sessionIdOfTmux(spec.tmuxName) ?? spec.tmuxName)}

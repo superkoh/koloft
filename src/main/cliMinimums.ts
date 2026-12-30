@@ -1,8 +1,11 @@
 export const VERSION_AT_LEAST_AWK =
   'BEGIN { if (split(a, x, ".") != 3) exit 1; split(b, y, "."); for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit (x[i] + 0 < y[i] + 0); exit 0 }'
 
+export const SAYS_ITS_VERSION_SED =
+  '1s/^[^0-9]*\\([0-9][0-9]*\\.[0-9][0-9]*\\.[0-9][0-9]*\\).*/\\1/p'
+
 export const isAtLeastFn = (tool: string): string => `${tool}_is_at_least() {
-  kmin_v="$("$1" --version 2>/dev/null | sed -n '1s/^[^0-9]*\\([0-9][0-9]*\\.[0-9][0-9]*\\.[0-9][0-9]*\\).*/\\1/p')"
+  kmin_v="$("$1" --version 2>/dev/null | sed -n '${SAYS_ITS_VERSION_SED}')"
   [ -z "$kmin_v" ] && return 0
   awk -v a="$kmin_v" -v b="$2" '${VERSION_AT_LEAST_AWK}'
 }`

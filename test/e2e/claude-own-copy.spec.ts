@@ -13,14 +13,14 @@ import {
   installerThatPutsTheAskedVersionInPlace,
   koloftReadsItsListFrom,
   koloftsCopyIs,
-  rowInSettings
+  rowInSettings,
+  tabSays
 } from './helpers/ownCopy'
 import {
   processAlive,
   readCalls,
   snap,
   startSessionIn,
-  terminalText,
   waitBooted,
   waitForCalls,
   wsRows,
@@ -50,10 +50,7 @@ async function theTabOnScreenSays(page: Page, ...words: string[]): Promise<void>
   const tabId = (await wsRows(page, 'ws-a')
     .and(page.locator('.active'))
     .getAttribute('data-tab-id'))!
-  const saidWhateverTheWidth = async (): Promise<string> =>
-    (await terminalText(page, tabId)).replace(/\s/g, '')
-  for (const word of words)
-    await expect.poll(saidWhateverTheWidth, { timeout: 30_000 }).toContain(word.replace(/\s/g, ''))
+  await tabSays(page, tabId, ...words)
 }
 
 test.setTimeout(180_000)

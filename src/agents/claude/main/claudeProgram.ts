@@ -4,10 +4,18 @@ import type { BackendAvailability } from '@shared/types'
 import { AgentProgram } from '@agents/kit/main/agentProgram'
 import { thatTheirsIsNewer, type OwnCopy, type ToldOnce } from '@agents/kit/main/ownCopy'
 import { isNewer } from '../../../main/releaseNotes'
+import type { OwnCopyWanted } from '../../../main/remote/ownCopy'
 import type { ListOfTestedVersions } from '../../../main/testedVersions'
 import { agent } from '../agent'
 import { forgetClaudeProbe, probeClaude } from './claudeProbe'
 import { CLAUDE_NOT_INSTALLED, claudeOwnCopy, claudeVersionsNow } from './claudeRuntime'
+
+export const theirsRunsAsTheCopyCannotReadAllSettings = (
+  product: string,
+  theirs: string,
+  ours: string
+): string =>
+  `This tab runs your own ${product} ${theirs}. Koloft is tested with ${ours}, but that version cannot read all of your settings.`
 
 export interface ClaudeForATab {
   mayMoveFiles?: boolean
@@ -151,7 +159,7 @@ export class ClaudeProgram {
     const { binary, version, newerOfTheirs, givesWayToTheirs, updatesPlugins } = copy
     if (givesWayToTheirs)
       return {
-        toldInTheTab: `This tab runs your own ${product} ${newerOfTheirs}. Koloft is tested with ${version}, but that version cannot read all of your settings.`
+        toldInTheTab: theirsRunsAsTheCopyCannotReadAllSettings(product, newerOfTheirs!, version)
       }
     return {
       koloftsCopy: { binary, updatesPlugins },
@@ -159,6 +167,12 @@ export class ClaudeProgram {
         ? thatTheirsIsNewer(product, version, newerOfTheirs, this.cli.folderOf(version))
         : undefined
     }
+  }
+
+  // ADR-0067
+  wantedOnAMachine(): OwnCopyWanted | undefined {
+    const { wanted, isListed, allTakenBack } = claudeVersionsNow(this.d.list)
+    return isListed ? { version: wanted, takenBack: allTakenBack } : undefined
   }
 
   async envForAOneShot(): Promise<Record<string, string>> {
