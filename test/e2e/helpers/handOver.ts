@@ -1,10 +1,13 @@
+import fs from 'fs'
 import path from 'path'
 import type { Page } from '@playwright/test'
 import type { BackendId } from '../../../src/shared/types'
 import { expect } from './app'
 import { agyTranscriptOf, ownersGemini, type E2EEnv } from './env'
-import { hookContextsIn, readCalls, transcriptFile } from './p1'
+import { fakeCodexLog, type CodexWireLine } from './codex'
+import { hookContextsIn, koloftMessagesIn, readCalls, transcriptFile } from './p1'
 import { machineClaudeTranscript, machineHome } from './remote'
+import { rowOfTab, typeIn } from './remoteTab'
 
 const HANDOVER_STARTS = 'Koloft started you because '
 const FIRST_TURN_WITHIN = { timeout: 60_000 }
@@ -68,4 +71,73 @@ export async function itsSkillRunsAndItKnowsWhoStartedIt(
     kid.remote ? machineClaudeTranscript(env, id) : transcriptFile(env.home, env.workspaces.a, id),
     kid.parentId
   )
+}
+
+export const troublesLogged = (env: E2EEnv): string[] => {
+  const file = path.join(env.userData, 'session-troubles.log')
+  if (!fs.existsSync(file)) return []
+  return fs
+    .readFileSync(file, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => line.slice(line.indexOf(' ') + 1))
+}
+
+const MAKES_ITS_NEXT_START_FAIL: Record<BackendId, string> = {
+  claude: 'fake-claude-exit',
+  codex: 'fake-codex-server-fails-to-start',
+  agy: 'fake-agy-exit'
+}
+const AN_OPENING_THAT_FAILS_IS_TOLD_WITHIN = { timeout: 90_000 }
+const NOT_DELIVERED = '[Koloft] Could not deliver to '
+
+interface Sender {
+  backend: BackendId
+  tabId: string
+  parentId: string
+  remote: boolean
+}
+
+function promptsKoloftGaveIt(env: E2EEnv, kid: Sender, id: string): string[] {
+  const home = kid.remote ? machineHome(env) : env.home
+  if (kid.backend === 'claude')
+    return koloftMessagesIn(
+      kid.remote ? machineClaudeTranscript(env, id) : transcriptFile(home, env.workspaces.a, id)
+    ).read
+  if (kid.backend === 'codex')
+    return fakeCodexLog<CodexWireLine>({ home }, 'fake-codex-wire.jsonl').flatMap(
+      ({ direction, frame: { method, params } }) =>
+        direction === 'client' && method === 'thread/queue/add' && params?.threadId === id
+          ? (params.input as { text: string }[]).map(({ text }) => text)
+          : []
+    )
+  return agyTranscriptOf(env, id, kid.remote ? path.join(home, '.gemini') : ownersGemini(env))
+    .split('\n')
+    .filter((line) => line.includes('"type":"USER_INPUT"'))
+    .map((line) => (JSON.parse(line) as { content: string }).content)
+}
+
+export async function hearsOnceOfEachMessageItsClosedStarterNeverGot(
+  page: Page,
+  env: E2EEnv,
+  kid: Sender
+): Promise<void> {
+  const home = kid.remote ? machineHome(env) : env.home
+  fs.writeFileSync(path.join(home, MAKES_ITS_NEXT_START_FAIL[kid.backend]), '1')
+  const id = await page.evaluate(async (tabId) => {
+    const s = (await window.api.sessions.list()).find((x) => x.tabId === tabId)
+    return s?.nativeSessionId ?? s?.sessionId
+  }, kid.tabId)
+  const notices = (): string[] =>
+    promptsKoloftGaveIt(env, kid, id!).filter((said) => said.includes(NOT_DELIVERED))
+  for (const nth of [1, 2]) {
+    await typeIn(page, kid.tabId, `/koloft session send ${kid.parentId} report ${nth}\r`)
+    await expect.poll(() => notices().length, AN_OPENING_THAT_FAILS_IS_TOLD_WITHIN).toBe(nth)
+    await expect(rowOfTab(page, kid.tabId)).toHaveClass(/\bst-waiting\b/, FIRST_TURN_WITHIN)
+  }
+  const told = notices()
+  expect(told).toHaveLength(2)
+  for (const notice of told)
+    expect(notice).toMatch(/\(From Koloft:\) \[Koloft\] Could not deliver to .+: \S/)
+  expect(troublesLogged(env)).toContainEqual(expect.stringMatching(/^Could not deliver to .+: \S/))
 }

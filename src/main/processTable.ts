@@ -94,7 +94,11 @@ const psOptions = () => ({
 
 function readPs(): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile('ps', ['-axo', PS_COLUMNS], psOptions(), (err, stdout) => resolve(err ? null : stdout))
+    const givenUp = setTimeout(resolve, PS_DEADLINE_MS, null)
+    execFile('ps', ['-axo', PS_COLUMNS], psOptions(), (err, stdout) => {
+      clearTimeout(givenUp)
+      resolve(err ? null : stdout)
+    })
   })
 }
 

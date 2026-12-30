@@ -42,6 +42,7 @@ import { DISCORD_PREFIX } from '../../src/plugins/discord/api'
 import { switchPlugin } from './helpers/extensions'
 import {
   claudeIsToldTheHandoverOnce,
+  hearsOnceOfEachMessageItsClosedStarterNeverGot,
   itsSkillRunsAndItKnowsWhoStartedIt,
   TASK_THAT_RUNS_A_SKILL
 } from './helpers/handOver'
@@ -735,6 +736,29 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
           .poll(() => reportReached(env, backend, parentId), { timeout: 60_000 })
           .toMatch(/\(From the session \\".+\\", id \S+:\) all done/)
         expect(parentStartedAgain(env, backend, parentId)).toBe(true)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`a ${backend} child whose closed ${backend} starter cannot be started again hears from Koloft, once for each message it sent there, that it could not be delivered and why, also after the turns those notices start end, and session-troubles.log says so`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      installAgent(env, backend)
+      seedSettings(env, { hintsOff: true })
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const { parentId, kidTab } = await aChildWhoseParentTabWasClosed(page, env, backend)
+        await hearsOnceOfEachMessageItsClosedStarterNeverGot(page, env, {
+          backend,
+          tabId: kidTab,
+          parentId,
+          remote: false
+        })
       } finally {
         await quitAndClose(app)
       }

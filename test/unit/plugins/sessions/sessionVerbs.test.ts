@@ -9,6 +9,7 @@ import {
   sessionSays,
   sessionVerb,
   THAT_IS_YOU,
+  WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS,
   workspaceVerb,
   type ClosableSession,
   type SessionVerbDeps,
@@ -222,6 +223,7 @@ function harness(
   commands: { callerTab: string; key: string; text: string }[]
   tells: ((said: string) => void)[]
   undelivered: { callerTab: string; name: string; why: string }[]
+  sendersToTell: string[]
   startedSessions: StartedSessions
   picksAsked: PickAsked[]
   closeTab: (tabId: string) => void
@@ -232,6 +234,7 @@ function harness(
   const commands: { callerTab: string; key: string; text: string }[] = []
   const tells: ((said: string) => void)[] = []
   const undelivered: { callerTab: string; name: string; why: string }[] = []
+  const sendersToTell: string[] = []
   const launched: Launch[] = []
   const launchedForTheOwner: Launch[] = []
   const queued: { tabId: string; text: string; clientId?: string }[] = []
@@ -420,8 +423,9 @@ function harness(
         answers.push({ tabId, reply, askId, byASession })
         return conducting.answer?.(tabId, reply, sayAsItsOwnMessage, askId)
       },
-      undelivered: (callerTab, target, why) => {
+      undelivered: (callerTab, target, why, itSentThis) => {
         undelivered.push({ callerTab, name: target.name, why })
+        if (itSentThis) sendersToTell.push(callerTab)
       },
       command: async (callerTab, target, text, tellCaller) => {
         commands.push({ callerTab, key: target.key, text })
@@ -492,6 +496,7 @@ function harness(
     commands,
     tells,
     undelivered,
+    sendersToTell,
     startedSessions,
     picksAsked,
     closeTab: (tabId) => {
@@ -715,6 +720,15 @@ describe('a message handed over again, or lost, once its receiver was open again
     const notice = { callerTab: 'docs', name: 'Docs', why: WHY }
     expect(h.undelivered).toEqual([notice, notice])
     expect(h.lines).toEqual([])
+  })
+
+  it('is told to the owner alone when the notice of it cannot reach that session either, so no notice brings another', async () => {
+    const h = harness([docs, lead], {}, [], { unreachable: ['lead'] })
+    h.mayNotHaveArrived('docs', MESSAGE, WHY)
+    await vi.waitFor(() =>
+      expect(h.undelivered).toEqual([{ callerTab: 'lead', name: 'Lead', why: 'no message socket' }])
+    )
+    expect(h.sendersToTell).toEqual([])
   })
 })
 
@@ -2141,6 +2155,28 @@ describe('koloft session send', () => {
     expect(hFail.turnEnded('new-tab', 'All done.')).toBe(true)
     await vi.waitFor(() => expect(hFail.pressed).toHaveLength(1))
     expect(hFail.pressed[0].keys[0]).toContain('All done.')
+  })
+
+  it('a child is told that a report it sent its starter did not arrive, and is not told so again when the reply Koloft then hands over by itself does not arrive either', async () => {
+    const h = harness(
+      [
+        session('me', 'agy', { title: 'Lead', status: 'working' }),
+        session('new-tab', 'agy', { title: 'Check docs' })
+      ],
+      {},
+      [],
+      {
+        sidebar: sidebar([[WS, [row('me-session', { backendId: 'agy', running: true })]]]),
+        ready: (tab) => tab !== 'me'
+      }
+    )
+    await h.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], from('me'))
+    await h.verb(['send', 'me-session', 'done'], from('new-tab'))
+    await vi.waitFor(() => expect(h.undelivered).toHaveLength(1))
+    expect(h.sendersToTell).toEqual(['new-tab'])
+    expect(h.turnEnded('new-tab', 'All done.')).toBe(true)
+    await vi.waitFor(() => expect(h.undelivered).toHaveLength(2))
+    expect(h.sendersToTell).toEqual(['new-tab'])
   })
 
   it('a child reporting to its starter by peer name or via resume -- text is not handed over a second time, reporting to its starter never drops a reply owed to Assist, and a slow direct send neither doubles a turn that ends mid-send nor drops a newer debt', async () => {
@@ -4121,8 +4157,34 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
         why: expect.stringContaining('not get ready')
       }
       await vi.waitFor(() => expect(h.undelivered).toEqual([told, told]))
+      expect(h.sendersToTell).toEqual(['fix', 'fix'])
       expect(h.aMessageIsOnItsWay('butler')).toBe(false)
       expect(h.lines).toEqual([])
+    })
+
+    it('is reported to its sender 10 minutes after it was sent when the opening itself never ends, and one sent after that opens the session again and arrives', async () => {
+      vi.useFakeTimers()
+      try {
+        const opens = conducting({ resumed: new Promise(() => {}) })
+        const h = harness(live, {}, [], opens)
+        await h.verb(['send', 'old-id', 'message 1'], from('cx'))
+        await vi.advanceTimersByTimeAsync(WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS - 1)
+        expect(h.undelivered).toEqual([])
+        await vi.advanceTimersByTimeAsync(1)
+        expect(h.undelivered).toEqual([
+          { callerTab: 'cx', name: 'old-work', why: expect.stringContaining('did not open') }
+        ])
+        expect(h.sendersToTell).toEqual(['cx'])
+
+        opens.resumed = undefined
+        await h.verb(['send', 'old-id', 'message 2'], from('cx'))
+        await vi.advanceTimersByTimeAsync(0)
+        expect(h.resumed).toEqual(['old-id', 'old-id'])
+        expect(arrived(h)).toEqual(['message 2'])
+        expect(h.undelivered).toHaveLength(1)
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 
