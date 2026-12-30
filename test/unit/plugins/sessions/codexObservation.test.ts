@@ -65,6 +65,7 @@ function fixture(leftRunning?: ConstructorParameters<typeof CodexObservation>[2]
   const server = (method: string, params: object, id?: number) =>
     observer.receive('server', { id, method, params: { threadId: A, ...params } })
   return {
+    runtime,
     events,
     edges,
     raised,
@@ -919,6 +920,77 @@ describe('CodexObservation', () => {
     expect(f.turnDone()).toBe(1)
     expect(f.bound()).toHaveLength(1)
   })
+
+  // CODEX§4
+  it.each([
+    {
+      how: 'a tool call',
+      started: {
+        item: {
+          type: 'collabAgentToolCall',
+          id: 'spawn',
+          tool: 'spawnAgent',
+          status: 'completed',
+          senderThreadId: A,
+          receiverThreadIds: [B],
+          agentsStates: { [B]: { status: 'pendingInit' } }
+        }
+      },
+      takesNewWork: true
+    },
+    {
+      how: 'sub-agent activity',
+      started: {
+        item: { type: 'subAgentActivity', id: 'call', kind: 'started', agentThreadId: B }
+      },
+      ended: {
+        item: { type: 'subAgentActivity', id: 'call', kind: 'completed', agentThreadId: B }
+      }
+    }
+  ])(
+    'a turn that ended over a child spawned by $how still works while the child works or asks, and has nothing left to wait for once the child is done, though nobody closed it',
+    async ({ started, ended, takesNewWork }) => {
+      const f = fixture()
+      f.bind()
+      const held = async () => ({
+        working: await f.runtime.stillWorking(TAB),
+        waitsOn: f.runtime.parkedWork(TAB)
+      })
+      const childStarts = (id: string) => {
+        f.server('thread/status/changed', {
+          threadId: B,
+          status: { type: 'active', activeFlags: [] }
+        })
+        f.server('turn/started', { threadId: B, turn: { id } })
+      }
+      const childEnds = (id: string) => {
+        if (ended) f.server('item/started', ended)
+        f.server('thread/status/changed', { threadId: B, status: { type: 'idle' } })
+        f.server('turn/completed', { threadId: B, turn: { id, status: 'completed' } })
+        if (ended) f.server('item/completed', ended)
+      }
+      f.server('turn/started', { turn: { id: 'main' } })
+      f.server('item/completed', started)
+      childStarts('child')
+      f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
+      expect(await held()).toEqual({ working: true, waitsOn: [] })
+      for (const [id, ask] of [
+        'item/commandExecution/requestApproval',
+        'item/tool/requestUserInput'
+      ].entries()) {
+        f.server(ask, { threadId: B }, id)
+        expect(await held(), ask).toEqual({ working: true, waitsOn: [] })
+        f.observer.receive('client', { id, result: {} })
+      }
+      childEnds('child')
+      expect(await held()).toEqual({ working: false, waitsOn: [] })
+      if (!takesNewWork) return
+      childStarts('new work')
+      expect(await held()).toEqual({ working: true, waitsOn: [] })
+      childEnds('new work')
+      expect(await held()).toEqual({ working: false, waitsOn: [] })
+    }
+  )
 
   // CODEX§4
   it('names a child announced as sub-agent activity by the last part of its agent path', () => {
