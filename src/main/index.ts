@@ -56,6 +56,7 @@ import {
 } from './checkedOutBranch'
 import { carriesTheWorkOn, replacesTheConversation } from './hookRouting'
 import { SessionsHeldByTabs } from './sessionsHeldByTabs'
+import { skipSameSend } from './skipSameSend'
 import { SavedUsage } from './savedUsage'
 import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from './savedHomeUsage'
 import {
@@ -2063,7 +2064,11 @@ async function assistBackendChoice(): Promise<AssistBackendChoice> {
     return { error: launch.notice.text }
   }
   const { model, effort } = launch.pick
-  return { ...choice, ...(model && { model }), ...(effort && { effort }) }
+  return {
+    ...choice,
+    ...(model && { model, modelOnAccounts: launch.onAccounts }),
+    ...(effort && { effort })
+  }
 }
 
 function logWhyButlerIsNotOn(
@@ -3696,6 +3701,9 @@ app.whenReady().then(() => {
     return m
   }
   const remoteRunning = (host: string): Set<string> => remoteSync?.alive(host) ?? new Set()
+  const sendRowsToWindow = skipSameSend<WorkspaceRows[]>((rows) =>
+    sendToRenderer(CH.workspace.rows, rows)
+  )
   const workspaces = buildWorkspaces({
     agents: sessionBackends.rows,
     loadLayout,
@@ -3705,7 +3713,7 @@ app.whenReady().then(() => {
     tabsIn: (wsPath) => sessionBackends.tabsIn(wsPath),
     killTab: (tabId) => void killTabPty(tabId),
     pushRows: (payload) => {
-      sendToRenderer(CH.workspace.rows, payload)
+      sendRowsToWindow(payload)
       syncAnswerable()
     },
     freshness: (wsPath) => freshness?.get(wsPath),
@@ -3808,6 +3816,7 @@ app.whenReady().then(() => {
           firstPrompt: l.firstPrompt,
           name: talksWithItsOwnTool(l.backend) ? asPeerName(l.title) : l.title,
           model: l.model,
+          modelOnAccounts: l.modelOnAccounts,
           effort: l.effort
         },
         l.title
