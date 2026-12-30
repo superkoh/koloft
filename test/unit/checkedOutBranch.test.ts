@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { checkedOutBranchOf, repoOfFolder } from '../../src/main/checkedOutBranch'
+import { checkedOutBranchOf, repositoriesInFolder } from '../../src/main/checkedOutBranch'
 import { THIS_MAC } from '../../src/main/sessionWorktrees'
 
 let tmp = ''
@@ -439,7 +439,9 @@ describe('which branch of which repository a folder has checked out', () => {
   })
 })
 
-describe('which repository a folder holds', () => {
+describe('which repositories a folder holds', () => {
+  const itself = (repo: string | null) => [{ folder: '', repo }]
+
   it.each([
     ['https://github.com/acme/shop.git', 'github.com/acme/shop'],
     ['git@github-work:acme/shop.git', 'github.com/acme/shop'],
@@ -448,16 +450,60 @@ describe('which repository a folder holds', () => {
     const dir = repoOn('fix/login', remote)
     git(dir, 'remote', 'add', 'fork', 'https://github.com/dana-lee/shop.git')
     git(dir, 'config', 'remote.pushDefault', 'fork')
-    expect(await repoOfFolder(dir, THIS_MAC)).toBe(repo)
+    expect(await repositoriesInFolder(dir, THIS_MAC)).toEqual(itself(repo))
     git(dir, 'checkout', '-q', '--detach')
-    expect(await repoOfFolder(dir, THIS_MAC)).toBe(repo)
+    expect(await repositoriesInFolder(dir, THIS_MAC)).toEqual(itself(repo))
   })
 
-  it('one that is no repository or has no remote holds none', async () => {
+  const madeIn = (outer: string, name: string, remote?: string): string => {
+    const dir = path.join(outer, name)
+    fs.mkdirSync(outer, { recursive: true })
+    fs.renameSync(repoOn('main', remote), dir)
+    return dir
+  }
+
+  it('one that has no remote is a repository without a name, and one that is no repository holds none', async () => {
     const plain = path.join(tmp, 'plain')
     fs.mkdirSync(plain)
-    for (const dir of [plain, repoOn('main')])
-      expect(await repoOfFolder(dir, THIS_MAC), dir).toBeNull()
+    expect(await repositoriesInFolder(repoOn('main'), THIS_MAC)).toEqual(itself(null))
+    expect(await repositoriesInFolder(plain, THIS_MAC)).toEqual([])
+  })
+
+  it('one that is no repository itself holds each repository directly inside it, a hidden one and a linked worktree too, not one that lies deeper; it is asked in one go, and one inside that cannot be told does not keep the others from being told', async () => {
+    const all = path.join(tmp, 'all of acme')
+    const shop = madeIn(all, 'shop', 'https://github.com/acme/shop.git')
+    madeIn(all, '.github', 'git@github-work:acme/.github.git')
+    madeIn(all, 'the till', 'git@forge:acme/till.git')
+    madeIn(all, 'only here')
+    madeIn(path.join(all, 'archive'), 'old-shop', 'https://github.com/acme/old-shop.git')
+    git(shop, 'worktree', 'add', '-q', '-b', 'fix/login', path.join(all, 'shop-login'))
+    const lost = repoOn('main', 'https://github.com/acme/lost.git')
+    git(lost, 'worktree', 'add', '-q', '-b', 'fix/lost', path.join(all, 'lost-tree'))
+    fs.rmSync(lost, { recursive: true })
+    fs.writeFileSync(path.join(all, 'notes.md'), 'a file')
+
+    const runScript = vi.fn(THIS_MAC.runScript)
+    const found = await repositoriesInFolder(all, { runScript })
+    expect(Object.fromEntries(found!.map(({ folder, repo }) => [folder, repo]))).toStrictEqual({
+      shop: 'github.com/acme/shop',
+      '.github': 'github.com/acme/.github',
+      'the till': 'git.acme.dev/acme/till',
+      'only here': null,
+      'shop-login': 'github.com/acme/shop',
+      'lost-tree': undefined
+    })
+    expect(runScript).toHaveBeenCalledTimes(1)
+  })
+
+  it('one that is a repository itself holds only that one, with a remote or without, whatever lies inside it', async () => {
+    for (const [remote, repo] of [
+      ['https://github.com/acme/shop.git', 'github.com/acme/shop'],
+      [undefined, null]
+    ] as const) {
+      const dir = repoOn('main', remote)
+      madeIn(dir, 'vendored', 'https://github.com/acme/till.git')
+      expect(await repositoriesInFolder(dir, THIS_MAC)).toEqual(itself(repo))
+    }
   })
 
   const onlyOnPath = (program: string, text: string): void => {
@@ -494,12 +540,12 @@ describe('which repository a folder holds', () => {
     ]
   ])('when %s, which one it holds is not known', async (_why, happens) => {
     const dir = repoOn('main', 'https://github.com/acme/shop.git')
-    expect(await repoOfFolder(dir, THIS_MAC)).toBe('github.com/acme/shop')
+    expect(await repositoriesInFolder(dir, THIS_MAC)).toEqual(itself('github.com/acme/shop'))
     const asked = happens(dir) ?? dir
-    expect(await repoOfFolder(asked, THIS_MAC)).toBeUndefined()
+    expect(await repositoriesInFolder(asked, THIS_MAC)).toBeUndefined()
   })
 
   it('when its machine does not answer, that is not known', async () => {
-    expect(await repoOfFolder(tmp, { ...THIS_MAC, runScript: async () => null })).toBeUndefined()
+    expect(await repositoriesInFolder(tmp, { runScript: async () => null })).toBeUndefined()
   })
 })

@@ -34,9 +34,21 @@ export class ResumeRefused extends Error {
   }
 }
 
+export class LinkLostWhileMakingAWorktree extends Error {
+  constructor() {
+    super('The connection to this machine was lost while the worktree was being made')
+  }
+}
+
 const WHERE_GIT_SAYS_WHAT_WENT_WRONG = /^(?:fatal|error): /m
 
 export function rebuildRefused(error: unknown): ResumeRefused {
+  if (error instanceof LinkLostWhileMakingAWorktree)
+    return new ResumeRefused(
+      'rebuild-failed',
+      undefined,
+      `${error.message}. Once the machine is back, resume the session again to go on.`
+    )
   const said = errorText(error)
   const from = Math.max(0, said.search(WHERE_GIT_SAYS_WHAT_WENT_WRONG))
   const reason = turnErrorLine(said.slice(from)) || undefined

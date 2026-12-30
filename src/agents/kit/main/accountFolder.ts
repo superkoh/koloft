@@ -1,8 +1,23 @@
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
+import { pathUnderThisHome } from '../../../main/movedHome'
+
+function pointLinksFromAnOldHomeIntoThisOne(accountFolder: string): void {
+  if (!fs.existsSync(accountFolder)) return
+  for (const entry of fs.readdirSync(accountFolder, { withFileTypes: true })) {
+    if (!entry.isSymbolicLink()) continue
+    const link = path.join(accountFolder, entry.name)
+    const target = pathUnderThisHome(fs.readlinkSync(link), os.homedir())
+    if (!target) continue
+    fs.unlinkSync(link)
+    fs.symlinkSync(target, link)
+  }
+}
 
 export function setUpAccountFolder(agentName: string, home: string, setUp: () => void): void {
   try {
+    pointLinksFromAnOldHomeIntoThisOne(home)
     setUp()
   } catch (e) {
     const err = e as NodeJS.ErrnoException & { dest?: string }
@@ -52,6 +67,7 @@ function canBeCopied(own: string, owners: string): boolean {
 export function shareFolderOrLeaveItAsItWas(own: string, owners: string): void {
   try {
     fs.mkdirSync(owners, { recursive: true, mode: 0o700 })
+    pointLinksFromAnOldHomeIntoThisOne(path.dirname(own))
     const there = fs.lstatSync(own, { throwIfNoEntry: false })
     if (there) {
       const kept = `${own}${BEFORE_SHARED}`

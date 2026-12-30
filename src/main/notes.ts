@@ -2,6 +2,8 @@ import fs from 'fs'
 import path from 'path'
 import { app } from 'electron'
 import { encodeCwd } from '@shared/cwdKey'
+import type { MovedRow } from '@shared/movedRow'
+import { isAnOldHome } from './movedHome'
 
 export interface HomeAndWorkspaces {
   home: string
@@ -46,7 +48,7 @@ function newestNoteOfAnOldHome(
   return [...new Set([...namesInWorkspacePaths, ...namesInNoteFolders])]
     .map((name) => homesFolder + name)
     .filter((oldHome) => !onlyAListedPathIsSure || workspacePaths.includes(oldHome + underHome))
-    .filter((oldHome) => !fs.existsSync(oldHome))
+    .filter((oldHome) => isAnOldHome(oldHome, home))
     .map((oldHome) => notesFileFor(baseDir, oldHome + underHome))
     .filter((note) => hasText(note) || fs.existsSync(settledMark(note)))
     .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0]
@@ -74,6 +76,20 @@ export function ensureNotesFile(baseDir: string, wsPath: string, now: HomeAndWor
     console.error('[koloft] could not bring a note over from an old home folder:', err)
   }
   return file
+}
+
+export function keepTheOldNoteToo(baseDir: string, { from, to }: MovedRow): void {
+  const [old, now] = [from, to].map((wsPath) => notesFileFor(baseDir, wsPath))
+  if (!hasText(old) || !hasText(now)) return
+  const text = fs.readFileSync(now, 'utf8')
+  const there = new Set(text.split('\n').map((line) => line.trim()))
+  const missing = fs
+    .readFileSync(old, 'utf8')
+    .split('\n')
+    .filter((line) => !line.trim() || !there.has(line.trim()))
+    .join('\n')
+    .trim()
+  if (missing) fs.writeFileSync(now, `${text.trimEnd()}\n\n${missing}\n`)
 }
 
 export function notesBaseDir(): string {

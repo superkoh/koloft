@@ -33,6 +33,7 @@ type BuiltHere =
   | 'held'
   | 'modalPages'
   | 'signInWindowOpeners'
+  | 'soundedLately'
 
 export type WorkbenchPagesDeps = Omit<
   WebPagesDeps & SitePermissionsDeps & PageRoutingDeps & PageToolsDeps & PagesInUseDeps,
@@ -81,7 +82,8 @@ function buildPages(ipc: MainIpc, d: WorkbenchPagesDeps) {
     pages: webPages,
     held: () => [...pageDownloads.pagesDownloading(), ...sitePermissions.pagesHeld()],
     modalPages: () => pageDialogs.modalPages(),
-    signInWindowOpeners: () => pageRouting.signInWindowOpeners()
+    signInWindowOpeners: () => pageRouting.signInWindowOpeners(),
+    soundedLately: (page) => pageTools.soundedLately(page)
   }
   return {
     webPages,
