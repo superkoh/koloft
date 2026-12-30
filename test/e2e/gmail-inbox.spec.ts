@@ -76,6 +76,9 @@ const theAiSays = (env: E2EEnv, asked: [FakeMail, Rank][]): void =>
 const whatTheAiGot = (env: E2EEnv): string =>
   fs.readFileSync(path.join(env.home, 'fake-claude-assist-asked.txt'), 'utf8')
 
+const expectNoFilterForTheSender = (page: Page): Promise<void> =>
+  expect(page.locator('.ibx-fbar .ibx-pill .fk')).toHaveText(['Sort', 'Source', 'Account'])
+
 const withoutSpaces = (text: string): string => text.replace(/\s+/g, '')
 
 async function inAnApp(
@@ -148,7 +151,7 @@ test('Settings ▸ Inbox sends me to Connectors while no mailbox is connected; e
   })
 })
 
-test('a conversation in my inbox that needs me is one card with the mailbox and the person, its subject, the new words of its newest mail, “Open in Gmail” and the button the AI wrote; a newsletter gets none; what is old, archived, in spam or in the trash, or only from me never reaches the AI; and the mailbox stays as it was, unread mails too', async ({
+test('a conversation in my inbox that needs me is one card with the mailbox and the person, its subject, the new words of its newest mail, “Open in Gmail” and the button the AI wrote, and brings no filter for the person; a newsletter gets none; what is old, archived, in spam or in the trash, or only from me never reaches the AI; and the mailbox stays as it was, unread mails too', async ({
   env
 }) => {
   const gmail = await gmailFor(env)
@@ -188,6 +191,7 @@ test('a conversation in my inbox that needs me is one card with the mailbox and 
     await expectCards(page, ['Checkout is broken'])
     const its = card(page, 'Checkout is broken')
     await expect(its.locator('.ibx-tag')).toHaveText(`Gmail · ${ADDRESS} · Kim Fox`)
+    await expectNoFilterForTheSender(page)
     await expect(its.locator('.ibx-what')).toHaveText('Checkout is broken')
     await expect(its).toContainText('Here because: customers cannot pay')
     await expect(its.locator('.ibx-quote')).toHaveText(
@@ -434,6 +438,7 @@ test('a mail I answered goes to Done as “You answered it” once nothing is ow
   const inDone = async (page: Page, expected: Record<string, string>): Promise<void> => {
     await showTab(page, 'closed')
     await expectCards(page, Object.keys(expected))
+    await expectNoFilterForTheSender(page)
     for (const [subject, why] of Object.entries(expected))
       await expect(card(page, subject).locator('.ibx-dstat')).toContainText(why)
     await showTab(page, 'needs-you')

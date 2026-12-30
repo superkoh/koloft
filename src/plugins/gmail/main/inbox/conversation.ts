@@ -148,6 +148,7 @@ export function thingOf(
     ...(newest.isSent && { ownerSpokeLast: true }),
     card: {
       where: { from: other },
+      whereWithoutAFilter: ['from'],
       ...(text && { blocks: [{ type: 'quote', who: whoSays(newest), text }] }),
       links: [
         {
