@@ -160,7 +160,7 @@ export function fakeMachine(
     connected,
     machine: (name) =>
       standInMachine(name, {
-        tabFiles: () => ({ dir: directory, pushedLine: () => '' }),
+        tabFiles: (tabId) => ({ dir: path.join(directory, 'tabs', tabId), pushedLine: () => '' }),
         ...standIn
       }),
     keyed: (machine, onMachineFile) => keyedOn(machine, onMachineFile)!,
@@ -274,10 +274,7 @@ export async function aSavedSessionInAWorktreeOnAnotherMachine(
 ): Promise<{ key: string; worktreePath: string }> {
   seedRepo(repo)
   commitIncludeRules(repo)
-  deps.machine = fakeMachine({
-    tabFiles: (tabId) => ({ dir: path.join(directory, 'tabs', tabId), pushedLine: () => '' }),
-    run
-  })
+  deps.machine = fakeMachine({ run })
   deps.remoteTreeIo = io
   deps.remoteDirExists = dirExists
   sessions = new CodexSessions(path.join(directory, 'sessions-there.json'), deps)

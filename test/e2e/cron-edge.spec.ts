@@ -41,13 +41,15 @@ import {
   breakConnection,
   breakLinkOnCallsNaming,
   healConnection,
+  installCodexOnFakeRemote,
   installFakeRemote,
   killFakeRemote,
   machineHome,
   REMOTE_WS_NAME,
   remoteDir,
   remoteKey,
-  seedRemoteWorkspace
+  seedRemoteWorkspace,
+  writeExec
 } from './helpers/remote'
 import { noAccountLine } from '../../src/shared/accountUsage'
 
@@ -474,10 +476,11 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
       fs.renameSync(env.workspaces.a, `${env.workspaces.a}-gone`)
       await edRunNow(page)
 
-      await edExpectToast(page, `⏰ ${JOB} could not start: the folder is missing`)
+      const missing = `the folder is missing: ${env.workspaces.a}`
+      await edExpectToast(page, `⏰ ${JOB} could not start: ${missing}`)
       await expect
         .poll(async () => (await edHistStates(page))[0] ?? '', { timeout: 15_000 })
-        .toBe('Could not start — the folder is missing')
+        .toBe(`Could not start — ${missing}`)
       expect(readCalls(env)).toHaveLength(0)
     } finally {
       await app.close().catch(() => {})
@@ -525,10 +528,12 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
 
       fs.writeFileSync(env.claudeExitFile, '1')
       await edRunNow(page)
-      await edExpectToast(page, `⏰ ${JOB} could not start: Claude exited before it started`)
+      const died =
+        'Claude exited (code 1) before it started: [fake-claude] fatal: E2E_EARLY_EXIT simulated launch failure'
+      await edExpectToast(page, `⏰ ${JOB} could not start: ${died}`)
       await expect
         .poll(async () => (await edHistStates(page))[0] ?? '', { timeout: 15_000 })
-        .toBe('Could not start — Claude exited before it started')
+        .toBe(`Could not start — ${died}`)
 
       await page.waitForTimeout(NO_LEFTOVER_ROW_SETTLE_MS)
       await expect(wsRows(page, 'ws-a')).toHaveCount(0)
@@ -563,14 +568,16 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
       await edRunNow(page)
       const [call] = await waitForCalls(env, 1)
 
-      await edExpectToast(page, `⏰ ${JOB} could not start: Claude did not start`)
+      const hung =
+        'Claude did not start within 5 seconds; its screen said “[fake-claude] hanging: never binds”'
+      await edExpectToast(page, `⏰ ${JOB} could not start: ${hung}`)
       expect((await osOutlets(app)).notifications).toEqual([])
       // CC§9
       await expect
         .poll(async () => (await edHistStates(page))[0] ?? '', { timeout: 15_000 })
         .toBe(
-          'Could not start — Claude did not start — Koloft cannot see that Claude trusts this ' +
-            'folder; start one session here first'
+          `Could not start — ${hung} — Koloft cannot see that Claude trusts this folder; ` +
+            'start one session here first'
         )
       await expect.poll(() => termIds(page), { timeout: 15_000 }).toEqual(idsBefore)
       await expect(page.locator('.ws .ws-tab.st-pending')).toHaveCount(0)
@@ -662,6 +669,48 @@ test.describe('Scheduled jobs, edge cases (the main flow is cron.spec.ts): overl
       expect(await termIds(page)).toEqual([])
     } finally {
       await app.close().catch(() => {})
+    }
+  })
+
+  test('BB-E42: a Codex job on another machine where git cannot make its worktree does not start, and the toast and History give the reason git gave there', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    installFakeRemote(env)
+    installCodexOnFakeRemote(env)
+    gitInit(remoteDir(env))
+    seedRemoteWorkspace(env)
+    const why = 'fatal: could not create work tree dir: No space left on device'
+    writeExec(
+      path.join(machineHome(env), '.local', 'bin', 'git'),
+      `#!/bin/sh\ncase "$*" in *"worktree add"*) echo '${why}' >&2; exit 128 ;; esac\nexec /usr/bin/git "$@"\n`
+    )
+    edWriteStore(env, [
+      {
+        name: JOB,
+        workspacePath: remoteKey(env),
+        backend: 'codex',
+        schedule: { kind: 'daily', at: '03:00' }
+      }
+    ])
+
+    const { app, page } = await edLaunch(env)
+    try {
+      await edOpenDialog(page, REMOTE_WS_NAME)
+      await edRunNow(page)
+
+      await expect(
+        edToast(page).getByText(`⏰ ${JOB} could not start: Codex did not start: ${why}`, {
+          exact: true
+        })
+      ).toBeVisible({ timeout: NEXT_TICK_AND_A_REMOTE_START_MS })
+      await expect
+        .poll(async () => (await edHistStates(page))[0] ?? '', { timeout: 15_000 })
+        .toBe(`Could not start — Codex did not start: ${why}`)
+      expect(await termIds(page)).toEqual([])
+    } finally {
+      await app.close().catch(() => {})
+      killFakeRemote(env)
     }
   })
 

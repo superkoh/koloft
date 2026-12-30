@@ -68,6 +68,7 @@ const languageCard = (options: string[], title = 'Mail from Ann'): InboxCardInpu
 })
 
 let places: InboxPlace[]
+let placesTheOwnerPicksFrom: InboxPlace[] | null
 let startFails: boolean
 let started: StartSessionRequest[]
 let told: { workspace: string; ticked: boolean }[]
@@ -112,7 +113,8 @@ function windowJoinedToMain(): void {
   source = inbox.register({
     id: 'mail',
     name: 'Mail',
-    placesFor: async () => places,
+    placesFor: async (_card, _action, ownerPicks) =>
+      (ownerPicks && placesTheOwnerPicksFrom) || places,
     beforeStart: async (_card, _action, picked) => {
       if (picked) told.push({ ...picked })
       return { ok: true }
@@ -121,6 +123,7 @@ function windowJoinedToMain(): void {
 }
 
 beforeEach(() => {
+  placesTheOwnerPicksFrom = null
   startFails = false
   started = []
   told = []
@@ -328,6 +331,42 @@ describe('the question an Inbox card asks when its source offers workspaces', ()
     expect(button('Start').disabled).toBe(true)
     expect(button('acme-site').disabled).toBe(true)
   })
+})
+
+describe('a card that says which workspace it starts in', () => {
+  const STARTS_IN = 'Starts in docs ▾'
+
+  it.each(['open', 'closed up'])(
+    'on the %s card a click on it asks the same question with that workspace picked; Cancel brings the card back, and its button starts there without asking',
+    async (shape) => {
+      places = []
+      placesTheOwnerPicksFrom = [{ ...DOCS, picked: true }, ACME, BLOG]
+      if (shape === 'closed up') source.post(replyCard('m0', 'Mail from Bob'), { order: 0 })
+      source.post(replyCard('m1', 'Mail from Ann'), {
+        order: 1,
+        startsIn: { workspace: DOCS.workspace, name: DOCS.name }
+      })
+      render(<InboxPage />)
+      expect(!!button(STARTS_IN).closest('.ibx-item.focus')).toBe(shape === 'open')
+      click(button(STARTS_IN))
+      await screen.findByText(QUESTION)
+      expect(started).toEqual([])
+      expect(['docs', 'acme-site', 'blog'].map((name) => isOn(button(name)))).toEqual([
+        true,
+        false,
+        false
+      ])
+      expect(button('Start').disabled).toBe(false)
+
+      click(button('Cancel'))
+      expect(screen.queryByText(QUESTION)).toBeNull()
+      const card = within(button(STARTS_IN).closest('[data-cid]') as HTMLElement)
+      click(card.getByRole('button', { name: 'Write a reply' }))
+      await vi.waitFor(() => expect(started).toHaveLength(1))
+      expect(screen.queryByText(QUESTION)).toBeNull()
+      expect(told).toEqual([])
+    }
+  )
 })
 
 describe('a source knows which of its cards the owner is not done with', () => {

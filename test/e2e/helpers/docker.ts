@@ -607,6 +607,50 @@ exec cp "${releases}/\${url#https://downloads.claude.ai/claude-code-releases/}" 
   )
 }
 
+// AGY§43
+export function onlyThisAgyDownloadsOnTarget(env: E2EEnv, lab: SshLab, version: string): void {
+  const program = fs
+    .readFileSync(path.join(FIXTURES, 'fake-agy.js'), 'utf8')
+    .replace(/^#!.*$/m, '#!/usr/local/bin/node')
+    .replace(/(?<=\.trim\(\) : ')[^']+/, version)
+  const arm = /^(aarch64|arm64)$/.test(runOnTarget(lab, 'kuser', 'uname -m').trim())
+  const name = `agy_cli_linux_${arm ? 'arm64' : 'x64'}.tar.gz`
+  const made = path.join(env.home, 'for-the-machine')
+  fs.mkdirSync(made)
+  writeExec(path.join(made, 'antigravity'), program)
+  const archive = path.join(made, name)
+  execFileSync('tar', ['-czf', archive, '-C', made, 'antigravity'], {
+    env: { ...process.env, COPYFILE_DISABLE: '1' }
+  })
+  const digest = `sha256:${crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex')}`
+  const release = path.join(made, 'release.json')
+  fs.writeFileSync(
+    release,
+    JSON.stringify({ tag_name: version, assets: [{ name, label: '', digest }] }, null, 2)
+  )
+  const releases = '/home/kuser/agy-releases'
+  runOnTarget(lab, 'kuser', `mkdir -p ${releases}/${version} .local/bin`)
+  installOnTarget(lab, archive, `${releases}/${version}/${name}`)
+  installOnTarget(lab, release, `${releases}/${version}/release.json`)
+  const curl = path.join(made, 'curl')
+  writeExec(
+    curl,
+    `#!/bin/sh
+out= url=
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out="$2"; shift ;; https://*) url="$1" ;; esac
+  shift
+done
+case "$url" in
+  https://api.github.com/*/releases/tags/*) file="\${url##*/tags/}/release.json" ;;
+  *) file="\${url##*/releases/download/}" ;;
+esac
+exec cp "${releases}/$file" "$out"
+`
+  )
+  installOnTarget(lab, curl, '/home/kuser/.local/bin/curl')
+}
+
 export const FAKE_RESPONSES_PORT = 8090
 
 export function startFakeResponsesOnTarget(

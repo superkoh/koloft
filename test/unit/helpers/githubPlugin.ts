@@ -190,6 +190,7 @@ export function koloftWithGithub(setup: Setup & { cwd: string }): KoloftWithGith
       whyItCannotUse: async () => 'not-signed-in',
       pick: async () => {},
       repositoriesIn: async () => [],
+      switchedOffAreNow: () => {},
       savedRepositories: { load: () => ({}), save: () => {} },
       lookNow: () => {},
       ...setup.inbox

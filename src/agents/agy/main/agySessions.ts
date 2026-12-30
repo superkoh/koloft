@@ -108,6 +108,8 @@ import { isNewer } from '../../../main/releaseNotes'
 import type { ListOfTestedVersions } from '../../../main/testedVersions'
 import type { AgentProgram } from '@agents/kit/main/agentProgram'
 import { thatTheirsIsNewer } from '@agents/kit/main/ownCopy'
+import { wantedOnAMachine } from '@agents/kit/main/ownCopyOnAMachine'
+import { toldOnTheMachine } from './agyCopyOnAMachine'
 import { everyTabsPlaywrightOutputRealPath } from '../../../main/browserControlEnv'
 import {
   AgyApi,
@@ -1583,7 +1585,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         onboarding: readText(agyOnboardingFile(pick.home)),
         start: instructions ? sessionStartOutput(instructions) : undefined,
         koloftSkill: agentTools,
-        docsSkill: this.deps.docsWritingOn()
+        docsSkill: this.deps.docsWritingOn(),
+        ownCopy: wantedOnAMachine(agyVersionsNow(this.deps.testedVersions)),
+        tellThatTheirsIsNewer: !opts.conductor && !opts.scheduled && !opts.ownerWords
       }),
       portOffset: resource ? portOffset(resource.worktreeName) : undefined,
       standing: standingFor({
@@ -2375,6 +2379,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   private onLogLine(run: AgyRun, line: string): void {
     const tmuxName = tmuxNameTold(line)
     if (run.remote && tmuxName) run.remote.tmuxName = tmuxName
+    const told = run.remote && toldOnTheMachine(line)
+    if (told) this.deps.error(`On ${this.deps.remote.machine(run.remote!.host).name}: ${told}`)
     const read = agyLogLine(line)
     if (!read) return
     if ('hook' in read) this.learnBrain(run, read.hook.input.artifactDirectoryPath)

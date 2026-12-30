@@ -7,7 +7,10 @@ import {
   DEFAULT_GITHUB_INBOX,
   type GithubInboxSettings
 } from '../../../src/plugins/github/shared/settings'
-import type { InboxRepository } from '../../../src/plugins/github/shared/inboxRepositories'
+import type {
+  CloneThatCannotBeTold,
+  InboxRepository
+} from '../../../src/plugins/github/shared/inboxRepositories'
 import type { InboxRun } from '../../../src/shared/inbox'
 import type { GitAccountView } from '../../../src/shared/types'
 import { asGhPrintsIt, GithubServer, questionOf, type Person } from '../../e2e/helpers/githubWorld'
@@ -33,6 +36,7 @@ export interface InboxOfGithub {
   source: GithubMain['inboxSource']
   asked: { host: string; as: string; question: string }[]
   repositories(): Promise<InboxRepository[]>
+  cannotBeTold(): Promise<CloneThatCannotBeTold[]>
   workspacesRescanned(): void
   koloftGh(...args: string[]): Promise<AgentReply>
   look(who?: GitAccountView): Promise<LineThing[]>
@@ -42,15 +46,19 @@ export interface InboxOfGithub {
 
 export const NO_REPOSITORY = null
 export const CANNOT_ANSWER_NOW = undefined
-type Holds = string | typeof NO_REPOSITORY | typeof CANNOT_ANSWER_NOW
+type MayBeOneOf = string[]
+type Holds = string | MayBeOneOf | typeof NO_REPOSITORY | typeof CANNOT_ANSWER_NOW
 type FoldersInside = Record<string, Holds>
 export type Sidebar = Record<string, Holds | FoldersInside>
 
 function repositoriesOf(entry: Holds | FoldersInside): RepositoryInFolder[] | undefined {
   if (entry === CANNOT_ANSWER_NOW) return undefined
   if (entry === NO_REPOSITORY) return []
-  if (typeof entry === 'string') return [{ folder: THE_FOLDER_ITSELF, repo: entry }]
-  return Object.entries(entry).map(([folder, repo]) => ({ folder, repo }))
+  if (typeof entry === 'string' || Array.isArray(entry))
+    return repositoriesOf({ [THE_FOLDER_ITSELF]: entry })
+  return Object.entries(entry).map(([folder, holds]) =>
+    Array.isArray(holds) ? { folder, repo: null, mayBeOneOf: holds } : { folder, repo: holds }
+  )
 }
 
 export interface GivenInbox extends Pick<
@@ -83,7 +91,7 @@ export function inboxOfGithub(given: GivenInbox = {}): InboxOfGithub {
   const sidebar = (): Sidebar => given.sidebar ?? everyRepositoryHasAWorkspace()
   const {
     inboxSource: source,
-    inboxRepositories: repositories,
+    inboxRepositories,
     workspacesRescanned,
     call
   } = koloftWithGithub({
@@ -97,6 +105,7 @@ export function inboxOfGithub(given: GivenInbox = {}): InboxOfGithub {
     },
     inbox: {
       settings: () => settings,
+      switchedOffAreNow: (repositoriesOff) => void Object.assign(settings, { repositoriesOff }),
       repositoriesIn: async (workspace) => repositoriesOf(sidebar()[workspace]),
       gh: async (args, env) => {
         const question = questionOf(args)
@@ -116,7 +125,8 @@ export function inboxOfGithub(given: GivenInbox = {}): InboxOfGithub {
     settings,
     source,
     asked,
-    repositories,
+    repositories: async () => (await inboxRepositories()).listed,
+    cannotBeTold: async () => (await inboxRepositories()).cannotBeTold,
     workspacesRescanned,
     koloftGh: (...args) => call('gh', args),
     look: async (who) => (await source.feed.look(await open(who))).things,

@@ -326,8 +326,6 @@ const RUN_REFUSED: Record<
   string
 > = {
   skipped: 'the last run is still open.',
-  failed: 'the session exited before it started.',
-  'folder-missing': 'the workspace folder is missing.',
   'not-ready': 'Koloft is not ready yet. Try again in a moment.',
   'unknown-job': 'the task is gone.'
 }

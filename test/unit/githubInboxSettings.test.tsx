@@ -7,7 +7,10 @@ import { PLUGIN_SETTINGS } from '@plugins/settings'
 import { gitAccountId } from '@shared/gitAccountOps'
 import type { GitAccountView, Settings } from '@shared/types'
 import { GithubInboxSettingsBlock } from '../../src/plugins/github/renderer/inboxSettings'
-import type { InboxRepository } from '../../src/plugins/github/shared/inboxRepositories'
+import type {
+  InboxRepository,
+  RepositoriesOfWorkspaces
+} from '../../src/plugins/github/shared/inboxRepositories'
 import {
   DEFAULT_GITHUB_INBOX,
   type GithubInboxSettings
@@ -47,11 +50,19 @@ const REPOSITORIES: InboxRepository[] = [
   { name: `${COMPANY_SERVER}/acme/shop`, names: [`${COMPANY_SERVER}/acme/shop`] },
   { name: 'gitlab.com/acme/shop', names: ['gitlab.com/acme/shop'] }
 ]
+const CANNOT_BE_TOLD = [
+  { place: 'vendor-kit', mayBeOneOf: ['gitlab.com/lee-ray/kit', 'github.com/kim-fox/kit'] },
+  {
+    place: 'all/till',
+    mayBeOneOf: [`${COMPANY_SERVER}/kim-fox/till`, `${COMPANY_SERVER}/lee-ray/till`]
+  },
+  { place: 'lab-kit', mayBeOneOf: ['gitlab.com/kim-fox/kit', 'gitlab.com/lee-ray/kit'] }
+]
 const [SHOP, NOTES, SHOP_AT_WORK] = ['Acme/Shop', 'sam-work/notes', `${COMPANY_SERVER}/acme/shop`]
 
 let saved: GithubInboxSettings[]
 let tellAccounts: (all: GitAccountView[]) => void
-let tellRepositories: (all: InboxRepository[]) => void
+let tellRepositories: (all: RepositoriesOfWorkspaces) => void
 
 beforeEach(async () => {
   saved = []
@@ -69,7 +80,7 @@ beforeEach(async () => {
         }
       },
       github: {
-        inboxRepositories: async () => REPOSITORIES,
+        inboxRepositories: async () => ({ listed: REPOSITORIES, cannotBeTold: CANNOT_BE_TOLD }),
         onInboxRepositories: (listener: typeof tellRepositories) => {
           tellRepositories = listener
           return () => {}
@@ -224,11 +235,34 @@ describe('GitHub in Settings ▸ Inbox', () => {
       expect(shown()).toEqual({ [SHOP]: false, [NOTES]: true })
     })
 
+    const IT_HAS =
+      'It has several remotes, and Koloft cannot tell which one is yours. Name that one origin: git remote rename <its name> origin'
+
+    it.each<[string, string[], string]>([
+      ['github.com', [PUBLIC], `Not in the list: vendor-kit. ${IT_HAS}`],
+      ['the company server', [COMPANY], `Not in the list: all/till. ${IT_HAS}`],
+      [
+        'both',
+        [PUBLIC, COMPANY],
+        `Not in the list: vendor-kit, all/till. ${IT_HAS.replace('It', 'Each')}`
+      ]
+    ])(
+      'names each clone that cannot be told and may be on a server where an account is on, and how to help, as long as there is one: %s',
+      async (_what, accounts, says) => {
+        const note = (): string | null | undefined =>
+          screen.queryByText(/^Not in the list/)?.textContent
+        await turnOn(...accounts)
+        expect(note()).toBe(says)
+        act(() => tellRepositories({ listed: REPOSITORIES, cannotBeTold: [] }))
+        expect(note()).toBeUndefined()
+      }
+    )
+
     it('follows the workspaces while the page is open, and says so when none of them has a repository for an account that is on', async () => {
       await turnOn(PUBLIC)
-      act(() => tellRepositories(REPOSITORIES.slice(1)))
+      act(() => tellRepositories({ listed: REPOSITORIES.slice(1), cannotBeTold: [] }))
       expect(shown()).toEqual({ [NOTES]: true })
-      act(() => tellRepositories(REPOSITORIES.slice(2)))
+      act(() => tellRepositories({ listed: REPOSITORIES.slice(2), cannotBeTold: [] }))
       expect(screen.queryByRole('group', { name: 'Repositories' })).toBeNull()
       expect(screen.getByText(/None of your workspaces has a GitHub repository/)).toBeTruthy()
     })

@@ -89,6 +89,7 @@ export const start: StartAgent = (koloft) => {
         () => userData
       ),
       search: agySearch(() => sessions),
+      tabFilesItsStoppedJobsStartFrom: () => [],
       terminalSaid: () => {},
       terminalEnded: () => {},
       machineChanged: () => {},

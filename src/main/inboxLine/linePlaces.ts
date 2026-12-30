@@ -21,7 +21,11 @@ export type LineStartResult =
   { ok: true; workspace: string; task?: string } | { ok: false; why: string }
 
 export interface LinePlaces {
-  placesFor(card: Readonly<InboxCard>): Promise<InboxPlace[]>
+  placesFor(
+    card: Readonly<InboxCard>,
+    action?: Readonly<InboxAction>,
+    ownerPicks?: boolean
+  ): Promise<InboxPlace[]>
   beforeStart(
     card: Readonly<InboxCard>,
     action: Readonly<InboxAction>,
@@ -88,11 +92,18 @@ export function linePlaces({
 
   const whereToStart = (
     card: Readonly<InboxCard>,
-    seen: LineAccount[]
+    seen: LineAccount[],
+    ownerPicks = false
   ): { start: string } | { ask: SidebarWorkspace[] } => {
     const all = sidebar()
     const assigned = all.filter((w) => usesOneOf(seen, accounts.folderFor(w.path, card.key)))
-    const named = thingOf(card.key)?.workspaces
+    const { workspaces: named, asksForAJob } = thingOf(card.key) ?? {}
+    if (asksForAJob) {
+      const guess = all.filter((w) => w.path === card.startsIn?.workspace)
+      if (!ownerPicks && guess.length && assigned.includes(guess[0]))
+        return { start: guess[0].path }
+      return { ask: [...new Set([...guess, ...assigned, ...all])] }
+    }
     const candidates = named ? all.filter((w) => named.includes(w.path)) : assigned
     if (candidates.length === 1 && assigned.includes(candidates[0]))
       return { start: candidates[0].path }
@@ -180,13 +191,18 @@ export function linePlaces({
   }
 
   return {
-    placesFor: async (card) => {
+    placesFor: async (card, _action, ownerPicks) => {
       const seen = seenBy(card)
       if (!seen.length) return []
-      const where = whereToStart(card, seen)
+      const where = whereToStart(card, seen, ownerPicks)
       if (!('ask' in where)) return []
       namedInTheTick.set(card.key, seen[0])
-      return Promise.all(where.ask.map((w) => tickFor(w, card, seen)))
+      return Promise.all(
+        where.ask.map(async (w) => ({
+          ...(await tickFor(w, card, seen)),
+          ...(w.path === card.startsIn?.workspace && { picked: true as const })
+        }))
+      )
     },
     beforeStart: async (card, action, picked) => {
       const seen = seenBy(card)

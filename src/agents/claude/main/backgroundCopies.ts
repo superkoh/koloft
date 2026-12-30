@@ -71,11 +71,33 @@ function asksOf(status: InBackground['status'], needs: unknown): string | undefi
 }
 
 // CC§5
-function tabItWasTypedIn({ originCwd, respawnFlags }: JobState): string | undefined {
-  if (typeof originCwd !== 'string' || !Array.isArray(respawnFlags)) return undefined
+function settingsFileOf({ respawnFlags }: JobState): string | undefined {
+  if (!Array.isArray(respawnFlags)) return undefined
   const at = respawnFlags.indexOf('--settings')
   const settings: unknown = at < 0 ? undefined : respawnFlags[at + 1]
-  return typeof settings === 'string' ? path.basename(settings).split('.')[0] : undefined
+  return typeof settings === 'string' ? path.basename(settings) : undefined
+}
+
+function tabItWasTypedIn(state: JobState): string | undefined {
+  return typeof state.originCwd === 'string' ? settingsFileOf(state)?.split('.')[0] : undefined
+}
+
+// CC§5
+export function settingsFilesNamedByJobs(): string[] {
+  let jobs: string[]
+  try {
+    jobs = fs.readdirSync(JOBS_DIR)
+  } catch {
+    return []
+  }
+  return jobs.flatMap((job) => {
+    try {
+      const state = fs.readFileSync(path.join(JOBS_DIR, job, 'state.json'), 'utf8')
+      return settingsFileOf(JSON.parse(state)) ?? []
+    } catch {
+      return []
+    }
+  })
 }
 
 function copyFrom(entry: JobEntry, state: JobState): BackgroundCopy | undefined {
