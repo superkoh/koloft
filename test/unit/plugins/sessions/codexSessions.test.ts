@@ -2161,16 +2161,17 @@ describe('CodexSessions', () => {
       made
     )
 
-  it('closing a session for good a moment after a Codex session began taking its worktree over waits for that, then keeps the folder and names the starting session', async () => {
-    gitIn(repo, 'init', '-q', '--initial-branch=main')
-    fs.writeFileSync(path.join(repo, 'file.txt'), 'initial\n')
-    gitIn(repo, 'add', 'file.txt')
-    gitIn(repo, 'commit', '-q', '-m', 'base')
-    deps.projectInfo = (p) => ({ root: repo, treeRoot: p, worktreeName: path.basename(p) })
-    const { preparing } = deps.worktreesOfEveryAgent
-    for (let round = 0; round < 6; round++) {
-      const tree = path.join(repo, '.claude', 'worktrees', `foo-${round}`)
-      gitIn(repo, 'worktree', 'add', '-q', '-b', `worktree-foo-${round}`, tree)
+  it.each([1, 2, 3, 4, 5, 6])(
+    'closing a session for good a moment after a Codex session began taking its worktree over waits for that, then keeps the folder and names the starting session (try %i of 6)',
+    async () => {
+      gitIn(repo, 'init', '-q', '--initial-branch=main')
+      fs.writeFileSync(path.join(repo, 'file.txt'), 'initial\n')
+      gitIn(repo, 'add', 'file.txt')
+      gitIn(repo, 'commit', '-q', '-m', 'base')
+      deps.projectInfo = (p) => ({ root: repo, treeRoot: p, worktreeName: path.basename(p) })
+      const { preparing } = deps.worktreesOfEveryAgent
+      const tree = path.join(repo, '.claude', 'worktrees', 'foo')
+      gitIn(repo, 'worktree', 'add', '-q', '-b', 'worktree-foo', tree)
       const starting = sessions.launch({ kind: 'codex', cwd: tree })
       while (!preparing.has(tree)) await new Promise((r) => setImmediate(r))
       const left = await removingTheWorktree(
@@ -2182,7 +2183,7 @@ describe('CodexSessions', () => {
             await removeTree(localGitOut, {
               root: repo,
               treeRoot: tree,
-              worktreeName: `foo-${round}`,
+              worktreeName: 'foo',
               branches: []
             })
           return someoneIn
@@ -2193,7 +2194,7 @@ describe('CodexSessions', () => {
       expect(sessions.worktrees.records.at(tree)).toMatchObject({ state: 'ready' })
       expect(fs.existsSync(path.join(tree, 'file.txt'))).toBe(true)
     }
-  })
+  )
 
   it('a resume sent to the main folder does not keep its old untouched worktree while it starts, so closing the other tab there removes it', async () => {
     const made = await untouchedWorktreeFoo()
