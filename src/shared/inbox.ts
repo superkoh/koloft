@@ -120,7 +120,10 @@ export interface InboxPlace {
   name: string
   detail?: string
   tick?: Omit<InboxOption, 'id'>
+  picked?: true
 }
+
+export type StartsIn = Pick<InboxPlace, 'workspace' | 'name'>
 
 export interface PickedPlace {
   workspace: string
@@ -132,6 +135,7 @@ export interface InboxPress {
   answers: InboxAnswers
   try: number
   picked?: PickedPlace
+  asksWhere?: boolean
 }
 
 export interface InboxNote {
@@ -174,6 +178,7 @@ export interface InboxCard extends InboxCardBody {
   lastPress: InboxPress | null
   askingWhere?: InboxPlace[]
   order?: number
+  startsIn?: StartsIn
 }
 
 export interface InboxWords {

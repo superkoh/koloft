@@ -8,7 +8,8 @@ import type {
   InboxPlace,
   InboxState,
   InboxWords,
-  PickedPlace
+  PickedPlace,
+  StartsIn
 } from '@shared/inbox'
 
 export type BeforeStartResult =
@@ -22,7 +23,8 @@ export type BeforeStartHook = (
 
 export type PlacesForHook = (
   card: Readonly<InboxCard>,
-  action: Readonly<InboxAction>
+  action: Readonly<InboxAction>,
+  ownerPicks: boolean
 ) => Promise<InboxPlace[]>
 
 export type PostResult =
@@ -31,6 +33,7 @@ export type PostResult =
 
 export interface PostOptions {
   order?: number
+  startsIn?: StartsIn
   bringBack?: boolean
   quiet?: boolean
 }

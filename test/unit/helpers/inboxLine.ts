@@ -22,6 +22,8 @@ import {
   type InboxAction,
   type InboxBlock,
   type InboxCard,
+  type InboxLink,
+  type InboxPlace,
   type InboxWords
 } from '@shared/inbox'
 import { DEFAULT_INBOX_SETTINGS, type InboxSettings } from '@shared/inboxSettings'
@@ -76,11 +78,14 @@ export interface Thing {
   facts: Record<string, string>
   blocks: InboxBlock[]
   actions: InboxAction[]
+  links?: InboxLink[]
   workspaces?: string[]
   branches?: CheckedOut[]
   takenCareOfBy?: TakesCareOfIt[]
   neverHigh?: true
   old?: true
+  asksForAJob?: { task: string }
+  ownerSpokeLast?: true
   finishedBecause?: WhyItIsGone
   missing?: boolean
 }
@@ -141,9 +146,12 @@ const asInTheLine = (t: Thing): LineThing => ({
   takenCareOfBy: t.takenCareOfBy,
   neverHigh: t.neverHigh,
   old: t.old,
+  asksForAJob: t.asksForAJob,
+  ownerSpokeLast: t.ownerSpokeLast,
   card: {
     blocks: [{ type: 'quote', who: 'Sender', text: t.text }, ...t.blocks],
-    actions: t.actions
+    actions: t.actions,
+    links: t.links
   }
 })
 
@@ -217,10 +225,11 @@ export class OutsideService implements InboxFeed<ConnectorFeedContext> {
 }
 
 export const NOT_RANKED = null
+const ANSWER_IT: Score['job'] = { label: 'Answer it', by: 'session' }
 export type Said = Partial<Score> | typeof NOT_RANKED
 
 export class FakeAi {
-  readonly asks: { ids: string[]; matters: string; at: number }[] = []
+  readonly asks: { ids: string[]; matters: string; at: number; jobsIn?: string[] }[] = []
   isOut = false
   thinksUntil?: Promise<void>
   mostAtOnce = 0
@@ -240,7 +249,12 @@ export class FakeAi {
     const idOf = new Map(
       [...ask.things].map(([key, thing]) => [key, thing.facts.id ?? thing.title])
     )
-    this.asks.push({ ids: [...idOf.values()], matters: ask.matters, at: Date.now() })
+    this.asks.push({
+      ids: [...idOf.values()],
+      matters: ask.matters,
+      at: Date.now(),
+      jobsIn: ask.askForJobsIn?.map(({ name }) => name)
+    })
     this.mostAtOnce = Math.max(this.mostAtOnce, ++this.asksNow)
     const said = new Map(this.said)
     const isOut = this.isOut
@@ -252,7 +266,10 @@ export class FakeAi {
       [...idOf].flatMap(([key, id]) => {
         const answer = said.get(id)
         if (answer === NOT_RANKED) return []
-        return [[key, { score: 50, level: 'normal', why: `of ${id}`, skip: false, ...answer }]]
+        const job = ask.askForJobsIn && !answer?.skip ? { job: ANSWER_IT } : {}
+        return [
+          [key, { score: 50, level: 'normal', why: `of ${id}`, skip: false, ...job, ...answer }]
+        ]
       })
     )
     return { scores, anAiAnswered: true }
@@ -302,6 +319,7 @@ export class Mac {
   readonly started: StartSessionRequest[] = []
   settings: InboxSettings = { ...DEFAULT_INBOX_SETTINGS }
   looksEveryMin?: number
+  aLookMayTakeMs?: number
   sidebar: { path: string; name: string }[] = []
   worktrees: { of: string; folder: string; branch: string; pushedTo: CheckedOut }[] = []
   whyTheAccountCannotBeUsedIn: Record<string, string> = {}
@@ -443,6 +461,7 @@ export class Koloft {
         ...service,
         settingKeys: [A_SETTING_OF_THE_SERVICE],
         everyMin: () => mac.looksEveryMin ?? service.everyMin(),
+        lookWithinMs: mac.aLookMayTakeMs,
         accounts: {
           ...service.accounts,
           whyNotIn: async (workspace) => mac.whyTheAccountCannotBeUsedIn[workspace],
@@ -550,8 +569,22 @@ export class Koloft {
   }
 
   async pressReply(id: string): Promise<void> {
+    await this.press(id, 'reply')
+  }
+
+  async pressTheJob(id: string): Promise<void> {
+    await this.press(id, this.card(id).actions[0].id)
+  }
+
+  async askWhereToStart(id: string): Promise<InboxPlace[]> {
+    this.inbox.askWhere(this.card(id).id)
+    await pass(0)
+    return this.card(id).askingWhere ?? []
+  }
+
+  private async press(id: string, button: string): Promise<void> {
     this.pressed = id
-    this.inbox.press(this.card(id).id, 'reply', {})
+    this.inbox.press(this.card(id).id, button, {})
     await pass(0)
   }
 }

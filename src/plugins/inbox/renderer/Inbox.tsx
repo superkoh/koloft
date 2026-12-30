@@ -690,7 +690,9 @@ function AskWhere({
   when: JSX.Element
   links: JSX.Element | false
 }): JSX.Element {
-  const [workspace, setWorkspace] = useState(places.length === 1 ? places[0].workspace : null)
+  const [workspace, setWorkspace] = useState(
+    (places.length === 1 ? places[0] : places.find((p) => p.picked))?.workspace ?? null
+  )
   const [ticked, setTicked] = useState(false)
   const place = places.find((p) => p.workspace === workspace)
   return (
@@ -903,6 +905,20 @@ function Card({
     </button>
   )
 
+  const startsIn = card.startsIn && acts.length > 0 && (
+    <button
+      className="ibx-link"
+      disabled={!ready}
+      onClick={(e) => {
+        e.stopPropagation()
+        onOpen()
+        window.api.inbox.askWhere(card.id)
+      }}
+    >
+      Starts in {card.startsIn.name} ▾
+    </button>
+  )
+
   if (!open) {
     const first = out[0]
     const needsOpen = !first || !!first.takes?.length || !!card.askingWhere
@@ -922,7 +938,10 @@ function Card({
                   Open
                 </button>
               ) : (
-                button(first)
+                <>
+                  {startsIn}
+                  {button(first)}
+                </>
               ))}
           </div>
         </div>
@@ -975,6 +994,7 @@ function Card({
             More ▾
           </button>
         )}
+        {startsIn}
         {[...out].reverse().map(button)}
         {moreOpen && (
           <div className="ibx-menu up" data-menu={INBOX_MENU} onClick={stop}>

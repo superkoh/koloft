@@ -7,6 +7,7 @@ const DISMISSED_COME_BACK_AFTER_MS = DONE_KEPT_MS
 export interface LineNow {
   things: ReadonlyMap<string, ThingInLine>
   hasContent(key: string): boolean
+  itsJobIsOutOfDate(key: string): boolean
   settings: InboxSettings
   sessionsOn: ReadonlySet<string>
   startingASession: ReadonlySet<string>
@@ -23,7 +24,7 @@ export interface WhoIsIn {
 
 function comesBack(thing: ThingInLine, { settings, now }: LineNow): boolean {
   const { how, at, othersAt, sessionSeen, sessionOverAt } = thing.handled!
-  if (how === 'taken-care-of') return true
+  if (how === 'taken-care-of' || how === 'settled') return true
   if (how === 'gone') return thing.seenAt > at
   if (sessionSeen) return sessionOverAt !== undefined && thing.seenAt > sessionOverAt
   return (
@@ -76,7 +77,10 @@ export function whoIsIn(line: LineNow): WhoIsIn {
   const open = [...line.things].filter(
     ([key, thing]) => !line.startingASession.has(key) && waitsForTheOwner(thing, line)
   )
+  const mustBeRankedFirst = ([key, thing]: [string, ThingInLine]): boolean =>
+    !thing.ranking || (!thing.inInbox && line.itsJobIsOutOfDate(key))
   const ranked = open
+    .filter((one) => !mustBeRankedFirst(one))
     .flatMap(([key, thing]): Ranked[] =>
       thing.ranking && !thing.ranking.skip ? [[key, thing, thing.ranking]] : []
     )
@@ -92,6 +96,6 @@ export function whoIsIn(line: LineNow): WhoIsIn {
   return {
     in: [...starting, ...isIn],
     wait: ranked.map(([key]) => key).filter((key) => !isIn.has(key)),
-    notRanked: open.filter(([, thing]) => !thing.ranking).map(([key]) => key)
+    notRanked: open.filter(mustBeRankedFirst).map(([key]) => key)
   }
 }
