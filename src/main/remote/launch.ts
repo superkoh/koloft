@@ -164,7 +164,7 @@ const anotherTabsSession = (name: string, tab: string): string =>
 
 const PROCESSES_RUNNING_ON_THE_MACHINE = `running=$(ps -A -o args= 2>/dev/null) || running=$(for p in /proc/[0-9]*/cmdline; do tr '\\000' ' ' < "$p"; echo; done 2>/dev/null)`
 
-const TMUX_LINES_DROPPED = `running=$(printf '%s\\n' "$running" | sed '/^[^ ]*tmux /d')`
+const TMUX_LINES_DROPPED = `running=$(printf '%s\\n' "$running" | LC_ALL=C sed '/^[^ ]*tmux /d')`
 
 // PLATFORM§76 CC§5
 const removeReportsOfDeadAgentsUnder = (tmuxName: string, sessionId: string): string =>
@@ -371,7 +371,7 @@ for g in "${REMOTE_HOOK_DIR}"/pty-*-*.*; do
 done
 ${PROCESSES_RUNNING_ON_THE_MACHINE}
 [ -n "$running" ] || exit 0
-koloft_tmux=$(printf '%s\\n' "$running" | sed -n '/^[^ ]*tmux -L koloft /p')
+koloft_tmux=$(printf '%s\\n' "$running" | LC_ALL=C sed -n '/^[^ ]*tmux -L koloft /p')
 ${TMUX_LINES_DROPPED}
 for f in *.env *.auth.json; do
   [ -f "$f" ] && [ -n "$(find "$f" -mmin +${SECRET_FILES_NO_TAB_READS_AFTER_MIN} 2>/dev/null)" ] || continue

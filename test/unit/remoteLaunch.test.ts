@@ -556,9 +556,16 @@ describe('the Workbench shell of a remote session', () => {
     expect(kept.filter((f) => fs.existsSync(f))).toEqual(kept)
   })
 
-  it("sending a tab removes every file a remote tab that ended a week ago left on the machine, the owner's words and every other file of it in the hook folder too, and the hook files of such a tab whose script an older Koloft already removed, but keeps a hook-folder file no tab is named by, any of Claude Code's settings files, for the person's own or Koloft's copy, which a background session may still be started from, every file of a tab a running process names, of a tab taken back from one still running, and of a tab whose newest file is less than a week old", async () => {
+  const PS_LISTS_A_NAME_THAT_IS_NOT_UTF8_FIRST = `#!/bin/sh\nprintf 'caf\\351\\n'\n/bin/ps "$@"`
+
+  it("sending a tab removes every file a remote tab that ended a week ago left on the machine, the owner's words and every other file of it in the hook folder too, and the hook files of such a tab whose script an older Koloft already removed, but keeps a hook-folder file no tab is named by, any of Claude Code's settings files, for the person's own or Koloft's copy, which a background session may still be started from, every file of a tab a running process names, even one listed after a process whose name is not UTF-8, of a tab taken back from one still running, and of a tab whose newest file is less than a week old", async () => {
     const r = remote()
     typeLine(r, shellLine(r))
+    const machineBin = path.join(r.machineHome, '.local', 'bin')
+    fs.mkdirSync(machineBin, { recursive: true })
+    fs.writeFileSync(path.join(machineBin, 'ps'), `${PS_LISTS_A_NAME_THAT_IS_NOT_UTF8_FIRST}\n`, {
+      mode: 0o755
+    })
     const tabs = path.join(r.machineHome, '.koloft', 'tabs')
     const hooks = path.join(r.machineHome, '.koloft', 'hook-sessions')
     fs.mkdirSync(hooks, { recursive: true })
@@ -739,6 +746,9 @@ exit $c
   const A_DAY_OLD = 'k-fresh.agy-log'
   const EVERY_HOOK_FILE = [WEEK_OLD_OF_A_GONE_SESSION, WEEK_OLD_OF_A_LIVE_SESSION, A_DAY_OLD]
 
+  const psThatHidesKoloftTmuxServersOfOthers = (r: Remote): string =>
+    `${PS_LISTS_A_NAME_THAT_IS_NOT_UTF8_FIRST} | LC_ALL=C awk '!/^[^ ]*tmux -L koloft / || index($0, "${r.dir}/")'\n`
+
   const startKoloftTmuxServer = async (r: Remote): Promise<ChildProcess> => {
     const serverUp = path.join(r.dir, 'koloft-tmux-up')
     const server = spawn('/bin/sh', ['-c', `: > ${JSON.stringify(serverUp)}; sleep 30; :`], {
@@ -784,7 +794,7 @@ exit $c
       left: [A_DAY_OLD]
     }
   ])(
-    'sending a tab while $when keeps, of the week-old hook-folder files named for a tmux session that is gone or still runs and a day-old one, only $left',
+    'sending a tab while $when, on a machine that lists a process whose name is not UTF-8 first, keeps, of the week-old hook-folder files named for a tmux session that is gone or still runs and a day-old one, only $left',
     async ({ tmux, koloftTmuxServerRuns, left }) => {
       const r = remote()
       fs.mkdirSync(koloft(r, 'tabs'), { recursive: true })
@@ -802,6 +812,9 @@ exit $c
         mode: 0o755
       })
       fs.writeFileSync(path.join(machineBin, 'tmux'), tmux, { mode: 0o755 })
+      fs.writeFileSync(path.join(machineBin, 'ps'), psThatHidesKoloftTmuxServersOfOthers(r), {
+        mode: 0o755
+      })
       const server = koloftTmuxServerRuns ? await startKoloftTmuxServer(r) : undefined
       try {
         expect(typeLine(r, shellLine(r)).status).toBe(0)

@@ -1,6 +1,6 @@
 process.env.TZ = 'America/Los_Angeles'
 
-import { afterEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, onTestFinished, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import { pathToFileURL } from 'url'
@@ -85,6 +85,7 @@ import {
   hooksTaken,
   launch,
   boundTab,
+  koloftUpdatedWhileTheTabRanOn,
   FLASH_HIGH_AS_AGY_REPORTS_IT,
   callsAroundTheFlashPriceRise,
   namedWithNoVersion,
@@ -1523,6 +1524,181 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       type: 'turn-ended',
       turn: { reply: 'Step 1.\n\nStep 2.', cutShort: 'failed', error: 'Error 500' },
       lastReply: 'Step 2.'
+    })
+  })
+
+  // AGY§8 AGY§22
+  describe('a next turn that begins while the transcript of the one that just ended is still being read, on this Mac', () => {
+    const asked = (words: string): StepFixture => ({
+      type: 'USER_INPUT',
+      content: ownerTyped(words)
+    })
+    const answered = (words: string): StepFixture => ({ type: 'PLANNER_RESPONSE', content: words })
+    const DONE = state('done')
+    const FAILED = state('error', `:msg=${b64('Error 500')}`)
+
+    async function endsWithItsReadHeld(id: string, end: string): Promise<() => void> {
+      const transcript = agyTranscript(gemini, A)
+      const { stat } = fs.promises
+      let letGo!: () => void
+      const held = new Promise<void>((resolve) => (letGo = resolve))
+      const spy = vi.spyOn(fs.promises, 'stat').mockImplementation((async (
+        ...args: Parameters<typeof stat>
+      ) => {
+        if (args[0] === transcript) await held
+        return stat(...args)
+      }) as typeof stat)
+      const readGoesOn = (): void => {
+        spy.mockRestore()
+        letGo()
+      }
+      onTestFinished(readGoesOn)
+      say(id, end)
+      await vi.waitFor(() => expect(spy.mock.calls.map(([file]) => file)).toContain(transcript))
+      return readGoesOn
+    }
+
+    it.each([
+      { how: 'ended normally', end: DONE, asFailed: {} },
+      { how: 'failed', end: FAILED, asFailed: { cutShort: 'failed', error: 'Error 500' } }
+    ])(
+      'the turn that $how is reported once, as one read after the next began, and the running one only when it ends, once and whole',
+      async ({ end, asFailed }) => {
+        const id = await boundTab()
+        appendConversation(gemini, A, [asked('first'), answered('First answer.')])
+        say(id, state('working'))
+        const readGoesOn = await endsWithItsReadHeld(id, end)
+        appendConversation(gemini, A, [asked('second'), answered('Working on it...')])
+        say(id, state('working'))
+        readGoesOn()
+        await vi.waitFor(() => expect(events('usage')).toHaveLength(1))
+        const first = {
+          type: 'turn-ended',
+          turn: expect.objectContaining({ reply: 'First answer.', ...asFailed }),
+          endedAfterTheNextBegan: true
+        }
+        expect(events('turn-ended')).toEqual([first])
+
+        appendConversation(gemini, A, [answered('All fixed.')])
+        say(id, DONE)
+        await vi.waitFor(() => expect(events('usage')).toHaveLength(2))
+        expect(events('turn-ended')).toEqual([
+          first,
+          {
+            type: 'turn-ended',
+            turn: expect.objectContaining({ reply: 'Working on it...\n\nAll fixed.' })
+          }
+        ])
+        expect(events('turn-ended')[1]).not.toHaveProperty('turn.cutShort')
+      }
+    )
+
+    it('a turn that failed is reported at once with its own words when the next has begun but its prompt is not in the transcript yet', async () => {
+      const id = await boundTab()
+      appendConversation(gemini, A, [asked('first'), answered('Got this far.')])
+      say(id, state('working'))
+      const readGoesOn = await endsWithItsReadHeld(id, FAILED)
+      say(id, state('working'))
+      readGoesOn()
+      await vi.waitFor(() => expect(events('usage')).toHaveLength(1))
+      expect(events('turn-ended')).toEqual([
+        {
+          type: 'turn-ended',
+          turn: expect.objectContaining({
+            reply: 'Got this far.',
+            cutShort: 'failed',
+            error: 'Error 500'
+          }),
+          endedAfterTheNextBegan: true
+        }
+      ])
+    })
+
+    it.each([
+      {
+        where: 'is not in the transcript yet',
+        during: [],
+        after: [asked('second'), answered('All fixed.')],
+        whole: 'All fixed.'
+      },
+      {
+        where: 'is in the transcript already',
+        during: [asked('second'), answered('Working on it...')],
+        after: [answered('All fixed.')],
+        whole: 'Working on it...\n\nAll fixed.'
+      }
+    ])(
+      'a turn that failed after one the owner cancelled keeps its error on its own words, and the next waits for its own end, when the next has begun and its prompt $where',
+      async ({ during, after, whole }) => {
+        const id = await boundTab()
+        appendConversation(gemini, A, [asked('cancelled'), answered('Cancelled part.')])
+        say(id, state('working'))
+        say(id, state('idle'))
+        appendConversation(gemini, A, [asked('first'), answered('Got this far.')])
+        say(id, state('working'))
+        const readGoesOn = await endsWithItsReadHeld(id, FAILED)
+        appendConversation(gemini, A, during)
+        say(id, state('working'))
+        readGoesOn()
+        await vi.waitFor(() => expect(events('usage')).toHaveLength(1))
+        expect(events('turn-ended')).toMatchObject([
+          { turn: { reply: 'Cancelled part.' } },
+          { turn: { reply: 'Got this far.', cutShort: 'failed', error: 'Error 500' } }
+        ])
+        expect(events('turn-ended')[0]).not.toHaveProperty('turn.cutShort')
+
+        appendConversation(gemini, A, after)
+        say(id, DONE)
+        await vi.waitFor(() => expect(events('usage')).toHaveLength(2))
+        expect(events('turn-ended').slice(2)).toEqual([
+          { type: 'turn-ended', turn: expect.objectContaining({ reply: whole }) }
+        ])
+      }
+    )
+
+    it('the turn open when Koloft closed that ended while it was closed is reported once Koloft is back, as one read after the next began, and the one running now, which keeps writing, only when it ends', async () => {
+      const id = await boundTab()
+      appendConversation(gemini, A, [asked('first')])
+      hook(id, 'PreInvocation')
+      const transcript = agyTranscript(gemini, A)
+      const { stat } = fs.promises
+      const beforeEachRead = vi.spyOn(fs.promises, 'stat')
+      onTestFinished(() => beforeEachRead.mockRestore())
+      await koloftUpdatedWhileTheTabRanOn(
+        id,
+        (facts) => facts,
+        () => {
+          appendConversation(gemini, A, [answered('First answer.'), asked('second')])
+          hook(id, 'Stop', { fullyIdle: true })
+          hook(id, 'PreInvocation')
+          beforeEachRead.mockImplementation((async (...args: Parameters<typeof stat>) => {
+            if (args[0] === transcript) appendConversation(gemini, A, [answered('Still on it.')])
+            return stat(...args)
+          }) as typeof stat)
+        }
+      )
+      await vi.waitFor(() => expect(events('usage')).toHaveLength(1))
+      const first = {
+        type: 'turn-ended',
+        turn: expect.objectContaining({ reply: 'First answer.' }),
+        endedAfterTheNextBegan: true
+      }
+      expect(events('turn-ended')).toEqual([first])
+      expect(runtime.statusOf(id)).toBe('working')
+
+      beforeEachRead.mockRestore()
+      appendConversation(gemini, A, [answered('All fixed.')])
+      say(id, DONE)
+      await vi.waitFor(() => expect(events('usage')).toHaveLength(2))
+      expect(events('turn-ended')).toEqual([
+        first,
+        {
+          type: 'turn-ended',
+          turn: expect.objectContaining({
+            reply: expect.stringMatching(/^Still on it\.[^]*All fixed\.$/)
+          })
+        }
+      ])
     })
   })
 

@@ -35,7 +35,7 @@ function line(
     },
     hasContent: () => true,
     itsJobIsOutOfDate: () => false,
-    sessionsOn: new Set(),
+    sessionsOn: new Map(),
     startingASession: new Set(),
     ownerIsNotDoneWith: new Set(),
     otherCards: 0,
@@ -57,7 +57,7 @@ describe('who is in the Inbox', () => {
           worked: ORDINARY,
           dismissed: { ...ORDINARY, handled: { how: 'dismissed', at: NOW - DAY, othersAt: 0 } }
         },
-        { sessionsOn: new Set(['worked']) }
+        { sessionsOn: new Map([['worked', { sessionRef: 's1', title: 'Work on it' }]]) }
       )
     ).toEqual({ in: ['fine'], wait: [], notRanked: ['unranked'] })
   })

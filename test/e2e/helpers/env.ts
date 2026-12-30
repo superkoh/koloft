@@ -310,6 +310,12 @@ export function seedNoClaudeAccountButStillSetUp(env: E2EEnv): void {
   seedSettings(env, { accounts: [seededAccount(E2E_CODEX_ACCOUNT, 'codex-home')] })
 }
 
+const A_TURN_WITHOUT_WORDS_ENDS_AFTER_MS = 5_000
+const A_BUSY_MACHINE_IS_LATE_BY_AT_MOST_MS = 5_000
+
+export const asleepOnlyAfterItsNudgeMs = (nudgeAfterMs: number): number =>
+  A_TURN_WITHOUT_WORDS_ENDS_AFTER_MS + nudgeAfterMs + A_BUSY_MACHINE_IS_LATE_BY_AT_MOST_MS
+
 export function seedSettings(env: E2EEnv, patch: Record<string, unknown>): void {
   const file = path.join(env.userData, 'settings.json')
   const current = fs.existsSync(file)
