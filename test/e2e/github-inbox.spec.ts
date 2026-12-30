@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
-import { test, expect, launchApp, quitAndClose } from './helpers/app'
+import { test, expect, everyDialogAndToastFromNowOn, launchApp, quitAndClose } from './helpers/app'
 import { installFakeGh, seedSettings, setGithubFixture, type E2EEnv } from './helpers/env'
 import { EXT, closeSettings, openSettings } from './helpers/extensions'
 import { BOB_TOKEN, addAccount, cloneOf, withFakeGithubFor } from './helpers/githubAccounts'
@@ -13,8 +13,10 @@ import {
   gitInit,
   readCalls,
   runIn,
+  sessionInRow,
   startSessionIn,
   switchToRow,
+  untilTheRowHoldsANewSession,
   waitBooted,
   wsRows
 } from './helpers/p1'
@@ -170,7 +172,7 @@ test('once a GitHub account is turned on in Settings ▸ Inbox, an issue assigne
   })
 })
 
-test('an issue whose session I closed is back in Needs you; once I open that session again from the sidebar the card goes to Done by itself, names the session as I renamed it and has a link that shows its tab', async ({
+test('an issue whose session I closed is back in Needs you; once I open that session again from the sidebar the card goes to Done by itself, names the session as I renamed it and has a link that shows its tab, after a /clear in that tab too', async ({
   env
 }) => {
   test.setTimeout(A_CASE_THAT_OPENS_THREE_SESSIONS_TAKES_MS)
@@ -205,9 +207,25 @@ test('an issue whose session I closed is back in Needs you; once I open that ses
     await showTab(page, 'closed')
     await expectCards(page, ['The total is wrong'])
     await expect(issue.locator('.ibx-dstat')).toContainText('On it: “Fix the total”')
-    await issue.getByRole('button', { name: 'Open “Fix the total”' }).click()
-    await expect(page.locator('.inbox-page')).toHaveCount(0)
-    await expect(itsSession).toHaveClass(/\bactive\b/)
+    const pressItsLink = async (): Promise<void> => {
+      await issue.getByRole('button', { name: 'Open “Fix the total”' }).click()
+      await expect(page.locator('.inbox-page')).toHaveCount(0)
+      await expect(itsSession).toHaveClass(/\bactive\b/)
+    }
+    await pressItsLink()
+
+    const itsTab = (await itsSession.getAttribute('data-tab-id'))!
+    const beforeTheClear = await sessionInRow(page, itsSession)
+    await runIn(page, centerTerm(page), '/clear')
+    await untilTheRowHoldsANewSession(page, itsSession, beforeTheClear)
+    await switchToRow(page, wsRows(page, 'ws-a'))
+    await expect(itsSession).not.toHaveClass(/\bactive\b/)
+    await openInbox(page)
+    await showTab(page, 'closed')
+    const shownSince = await everyDialogAndToastFromNowOn(page)
+    await pressItsLink()
+    await expect(itsSession).toHaveAttribute('data-tab-id', itsTab)
+    expect(await shownSince()).toEqual([])
   })
 })
 

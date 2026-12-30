@@ -3541,6 +3541,7 @@ app.whenReady().then(() => {
   runtime.on('turn-over', ({ tabId, over }: TurnOver) => {
     ptyMgr.wakeReady(tabId)
     announceNow(TURN_OVER, { tabId, over })
+    sessionsOnThings?.used(tabId)
     if (!over) return
     sessionsOnThings?.turnEnded(tabId)
     const workspace = pinnedWorkspaceOfTab(tabId)
@@ -3568,7 +3569,11 @@ app.whenReady().then(() => {
     tabs: tabsOfSessions,
     sidebarRows: () =>
       projectRows().flatMap(({ rows }) =>
-        rows.map(({ id, title, mtime }) => ({ id, title: shownTitle(title), mtime }))
+        rows.map(({ id, title, untitled, mtime }) => ({
+          id,
+          title: untitled ? undefined : shownTitle(title),
+          mtime
+        }))
       ),
     branchOf: (folder) => askWhereItIs(folder, checkedOutBranchOf),
     now: () => Date.now()
@@ -3598,6 +3603,7 @@ app.whenReady().then(() => {
     replaced: (oldKey: string, newKey: string) => {
       workspaceMgr?.moveResident(oldKey, newKey)
       sessionsOnThings?.carriedOn(oldKey, newKey)
+      rekeySessionLink(oldKey, newKey)
     },
     forked: (fromKey: string, newKey: string) => sessionsOnThings?.carriedOn(fromKey, newKey),
     events: (tabId: string, event: SessionEvent) => sessionBackends.observe(tabId, event),
@@ -3668,7 +3674,9 @@ app.whenReady().then(() => {
     sessionRebound: (prevId, nextId, source) => {
       workspaceMgr?.onSessionRebind(prevId, nextId, source)
       if (carriesTheWorkOn(source)) sessionsOnThings?.carriedOn(prevId, nextId)
-      if (replacesTheConversation(source)) sessionsHeldByTabs.carriedOn(prevId, nextId)
+      if (!replacesTheConversation(source)) return
+      sessionsHeldByTabs.carriedOn(prevId, nextId)
+      rekeySessionLink(prevId, nextId)
     },
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     projectSettings: projectSettingsAsks,

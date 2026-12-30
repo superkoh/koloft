@@ -76,9 +76,9 @@ it('the link of a card whose session sleeps goes to its tab and wakes it', async
   expect(useStore.getState().activeTabId).toBe('t1')
 })
 
-it('the link of a card whose session was closed, or whose tab went on to another conversation, opens that session again from its row in the sidebar, whatever it is called now', async () => {
+it('the link of a card whose session was closed, or whose tab was switched to another one with /resume, opens that session again from its row in the sidebar, whatever it is called now', async () => {
   await pressTheLinkTo('left', {
-    tabs: [tab({ sessionId: 'the conversation after /clear' })],
+    tabs: [tab({ sessionId: 'the one picked with /resume' })],
     workspaceRows: sidebarWith('left')
   })
   await vi.waitFor(() => expect(planned).toEqual(['left']))

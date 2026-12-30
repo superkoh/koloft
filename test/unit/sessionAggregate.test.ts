@@ -273,6 +273,7 @@ describe('aggregateSessions', () => {
     expect(byId.get('args')).toBe('opus')
     expect(byId.get('cmd')).toBe('/release-dmg')
     expect(byId.get('bare')).toBe('2h ago')
+    expect(rows.filter((r) => r.untitled).map((r) => r.id)).toEqual(['bare'])
   })
 
   it('relative time formats Nd/Nh/Nm/Ns ago against injected now (T-AGG-03)', () => {

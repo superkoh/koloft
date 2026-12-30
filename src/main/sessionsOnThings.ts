@@ -39,7 +39,6 @@ interface OnThings {
 
 const BRANCH_ASKED_AGAIN_AFTER_MS = 60_000
 const FOLDERS_ASKED_AT_ONCE = 4
-const JUST_STARTED = Number.MAX_SAFE_INTEGER
 
 function savedOnThings(raw: unknown): OnThings | undefined {
   const saved = raw as OnThings | null | undefined
@@ -90,6 +89,7 @@ export class OpenSessionsOnThings implements SessionsOnThings {
   private readonly asking = new Map<string, Promise<void>>()
   private readonly listeners = new Set<() => void>()
   private readonly startedAs = new Map<string, string>()
+  private readonly tabUsedAt = new Map<string, number>()
   private seen: Map<string, TabOfASession> | undefined
 
   constructor(private readonly d: OpenSessionsOnThingsDeps) {
@@ -115,7 +115,8 @@ export class OpenSessionsOnThings implements SessionsOnThings {
     void this.ask(due)
     await Promise.all(this.asking.values())
     const rows = new Map(this.d.sidebarRows().map((row) => [row.id, row]))
-    const usedAt = (t: TabOfASession): number => rows.get(t.sessionId)?.mtime ?? JUST_STARTED
+    const usedAt = ({ tabId, sessionId }: TabOfASession): number =>
+      Math.max(this.tabUsedAt.get(tabId) ?? 0, rows.get(sessionId)?.mtime ?? 0)
     const lastUsedLast = this.d.tabs().toSorted((a, b) => usedAt(a) - usedAt(b))
     const lastOn = new Map<string, number>()
     for (const [i, t] of lastUsedLast.entries()) {
@@ -124,14 +125,14 @@ export class OpenSessionsOnThings implements SessionsOnThings {
       if (on.startedFor) lastOn.set(sameThing(on.startedFor), i)
       if (on.branch) lastOn.set(sameBranch(on.branch), i)
     }
-    const sessionIn = (t: TabOfASession): SessionOnIt => ({
-      sessionRef: idOf(t),
-      title:
-        t.title ??
-        rows.get(t.sessionId)?.title ??
-        this.startedAs.get(t.tabId) ??
-        BACKEND_LABEL[t.kind]
-    })
+    const sessionIn = (t: TabOfASession): SessionOnIt => {
+      const inTheSidebar = rows.get(t.sessionId)?.title
+      const title = t.asleep ? (inTheSidebar ?? t.title) : (t.title ?? inTheSidebar)
+      return {
+        sessionRef: idOf(t),
+        title: title ?? this.startedAs.get(t.tabId) ?? BACKEND_LABEL[t.kind]
+      }
+    }
     return new Map(
       things.flatMap(({ id, branches = [] }) => {
         const itsSessions = [sameThing(id), ...branches.map(sameBranch)].flatMap(
@@ -170,12 +171,18 @@ export class OpenSessionsOnThings implements SessionsOnThings {
       this.kept.set(t.kind, idOf(t), { ...this.kept.of(t.kind, idOf(t)), branch: undefined })
     const newOrWoke = tabs.filter((t) => {
       const was = before?.get(idOf(t))
-      return !was?.folder || (was.asleep && !t.asleep)
+      return !was || (was.asleep && !t.asleep)
     })
-    void this.ask([...movedOut, ...newOrWoke])
+    if (before) for (const { tabId } of newOrWoke) this.used(tabId)
+    const folderNowKnown = tabs.filter((t) => !before?.get(idOf(t))?.folder)
+    void this.ask([...movedOut, ...newOrWoke, ...folderNowKnown])
     const sameSessions =
       before?.size === this.seen.size && [...this.seen.keys()].every((id) => before.has(id))
     if (!sameSessions || movedOut.length) this.changed()
+  }
+
+  used(tabId: string): void {
+    this.tabUsedAt.set(tabId, this.d.now())
   }
 
   turnEnded(tabId: string): void {

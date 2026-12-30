@@ -243,14 +243,14 @@ function relativeAgo(tsMs: number, nowMs: number): string {
 export const cutToATitle = (text: string): string =>
   text.length > TITLE_MAX ? text.slice(0, TITLE_MAX) + '…' : text
 
-function titleFor(meta: SessionMeta, nowMs: number): string {
+function titleFor(meta: SessionMeta): string | undefined {
   if (meta.customTitle) return meta.customTitle
   if (meta.aiTitle) return meta.aiTitle
   if (meta.summary) return meta.summary
   if (meta.firstUserText) return cutToATitle(meta.firstUserText)
   if (meta.commandArgsText) return cutToATitle(meta.commandArgsText)
   if (meta.commandNameText) return meta.commandNameText
-  return relativeAgo(Date.parse(meta.timestamp), nowMs)
+  return undefined
 }
 
 export function aggregateSessions(buckets: Bucket[], deps: AggregateDeps): BackendSessionRow[] {
@@ -259,10 +259,12 @@ export function aggregateSessions(buckets: Bucket[], deps: AggregateDeps): Backe
   buckets.forEach((b, i) => {
     for (const f of deps.listJsonl(b.slug)) {
       const meta = deps.readMeta(b.slug, f.id)
+      const title = titleFor(meta)
       const row: BackendSessionRow = {
         id: f.id,
         createdAt: Date.parse(meta.timestamp) || 0,
-        title: titleFor(meta, nowMs),
+        title: title ?? relativeAgo(Date.parse(meta.timestamp), nowMs),
+        ...(title === undefined && { untitled: true }),
         // CC§2
         worktree: meta.worktreeState?.worktreeName ?? (i === 0 ? 'main' : path.basename(b.dir)),
         cwd: meta.cwd,
