@@ -18,6 +18,7 @@ import { rowsKeptInMemory } from '../../../../src/agents/kit/main/rowsKeptInMemo
 import { BackgroundFile } from '../../../../src/main/backgroundFile'
 import { rowsOfEveryAgent } from '../../../../src/core/agent/sessionRows'
 import { projectInfoFor } from '../../../../src/main/projectInfo'
+import { skipSameSend } from '../../../../src/main/skipSameSend'
 import { encodeCwd } from '@shared/cwdKey'
 import {
   PENDING_SESSION_TITLE,
@@ -430,6 +431,87 @@ describe('WorkspaceManager: freshness stamping', () => {
     await mgr.firstScan
     expect(latest(repo).workspace.freshness?.behind).toBe(7)
     expect(latest(plain).workspace.freshness?.behind).toBe(7)
+  })
+})
+
+describe('WorkspaceManager: which pushes reach the window', () => {
+  const freshness = {
+    state: 'ok' as const,
+    behind: 0,
+    ahead: 0,
+    branch: 'main',
+    head: 'a'.repeat(40),
+    defRef: 'origin/main',
+    onDefault: true,
+    dirty: false,
+    linked: false,
+    hasSubmodules: false,
+    fetchedAt: 1,
+    lastAttemptAt: 1
+  }
+  let sent: WorkspaceRows[][]
+  const order = (): string[] => sent[sent.length - 1].map((e) => e.workspace.path)
+
+  beforeEach(async () => {
+    freshness.behind = 0
+    sent = []
+    const sendToWindow = skipSameSend<WorkspaceRows[]>((rows) => sent.push(structuredClone(rows)))
+    writeJsonl(repo, 'first')
+    own('first')
+    mgr = managerAndStore({
+      projectsRoot,
+      remoteProjectsRoot: (host: string) => path.join(root, 'remote', host, 'projects'),
+      loadLayout: () => layout,
+      saveLayout: (l) => {
+        layout = l
+      },
+      projectInfo: projectInfoFor,
+      runningBindings: () => bindings,
+      killTab: () => {},
+      pushRows: (p) => {
+        pushed.push(p)
+        sendToWindow(p)
+      },
+      freshness: () => freshness
+    })
+    startRows()
+    await mgr.firstScan
+  })
+
+  it('sends the first list, and nothing for a rescan or a restamp that finds it as it was', async () => {
+    expect(sent).toHaveLength(1)
+    expect(sent[0].map((e) => e.rows.map((r) => r.id))).toEqual([['first'], []])
+
+    const pushes = pushed.length
+    mgr.refresh()
+    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(pushes))
+    mgr.restampLive()
+    expect(sent).toHaveLength(1)
+  })
+
+  it('sends a changed detail, a new session, and a workspace moved, moved back, added or removed', async () => {
+    freshness.behind = 3
+    mgr.restampLive()
+    expect(sent).toHaveLength(2)
+    expect(sent[1][0].workspace.freshness?.behind).toBe(3)
+
+    writeJsonl(repo, 'second')
+    claude.onSessionBound('second')
+    await vi.waitFor(() =>
+      expect(sent[sent.length - 1][0].rows.map((r) => r.id).sort()).toEqual(['first', 'second'])
+    )
+
+    mgr.move(plain, repo)
+    expect(order()).toEqual([plain, repo])
+    mgr.move(repo, plain)
+    expect(order()).toEqual([repo, plain])
+
+    const third = path.join(root, 'third')
+    fs.mkdirSync(third)
+    mgr.add(third)
+    await vi.waitFor(() => expect(order()).toEqual([repo, plain, third]))
+    mgr.removeConfirmed(third)
+    await vi.waitFor(() => expect(order()).toEqual([repo, plain]))
   })
 })
 
