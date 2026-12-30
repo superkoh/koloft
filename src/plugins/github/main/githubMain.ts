@@ -22,6 +22,7 @@ import {
 import { GH_SIGNED_OUT, type GhResult } from '@core/gh'
 import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
 import { pluginStateOf } from '@core/switches'
+import { within } from '@core/within'
 import { gitPlatformName, isGhPlatform } from '@shared/gitAccountOps'
 import { pickRemoteUrl, serverNamed } from '@shared/githubUrl'
 import { barePath, formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
@@ -77,6 +78,7 @@ export const REPOSITORY_NOT_READ =
   'koloft: gh did not run: Koloft could not read which repository this folder points at. Nothing was done. Name the repository in the command, or run it again.'
 
 const SWEEP_AT_ONCE_ON_TURNING_ON_MS = 0
+const LOOK_AGAIN_WITHIN_MS = 3_000
 
 export interface GithubMainDeps {
   commands: Commands
@@ -199,17 +201,28 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
     hosts: string[],
     accounts: GhAccount[]
   ): Promise<GhAccount | undefined> => {
+    const pickedIn = (folder: string): GhAccount | undefined =>
+      accounts.find((a) => a.id === d.accounts.picked(folder))
+    const pickedInside = (ws: string): GhAccount | undefined =>
+      foldersInside(ws, { slug: repo, hosts }).map(pickedIn).find(Boolean)
     const found = await Promise.all(
       d.pinnedPaths().map(async (ws) => {
-        const pickedIn = (folder: string): GhAccount | undefined =>
-          accounts.find((a) => a.id === d.accounts.picked(folder))
-        const inside = foldersInside(ws, { slug: repo, hosts }).map(pickedIn).find(Boolean)
+        const inside = pickedInside(ws)
         const account = inside ?? pickedIn(ws)
         if (!account || inside) return account
         return (await repoOfWorkspace(ws))?.toLowerCase() === repo ? account : undefined
       })
     )
-    return found.find((a) => a?.host === GITHUB_HOST) ?? found.find(Boolean)
+    const known = found.find((a) => a?.host === GITHUB_HOST) ?? found.find(Boolean)
+    if (known || accounts.length < 2) return known
+    const clonedSince = d
+      .pinnedPaths()
+      .filter((ws) => !parseRemoteKey(ws))
+      .map(async (ws) => {
+        await within(inbox.askAgain(ws), LOOK_AGAIN_WITHIN_MS, 'it gave no answer')
+        return pickedInside(ws) ?? Promise.reject(new Error('it holds no such clone'))
+      })
+    return Promise.any(clonedSince).catch(() => undefined)
   }
 
   const butlersAccount = async (

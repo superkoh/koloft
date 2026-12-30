@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type JSX,
@@ -12,11 +11,13 @@ import { IconReload, IconSettings } from '../icons'
 import type { AccountView } from '@shared/types'
 import { autoProbeDue, popoverX } from '@shared/accountUsage'
 import { useStore } from '../store'
+import { useDismissOnOutside } from './menuPlace'
 import { ShapePill, ShapeSections, groupsSpoken, oldestShown, shownGroups } from './usageFromShape'
 import '../topbarUsage.css'
 import '../accounts.css'
 
 const POP_W = 430
+const USAGE_CARD = 'account-usage'
 const HOVER_OPEN_MS = 150
 const HOVER_CLOSE_MS = 220
 
@@ -74,22 +75,7 @@ export function TopbarUsage(): JSX.Element | null {
     if (autoProbeDue(accountsRef.current, lastAutoProbe.current, Date.now())) void probe()
   }, [pop, probe])
 
-  // PLATFORM§25
-  useLayoutEffect(() => {
-    if (!pop) return
-    const close = (): void => setPop(null)
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setPop(null)
-    }
-    window.addEventListener('click', close)
-    window.addEventListener('blur', close)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('click', close)
-      window.removeEventListener('blur', close)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [pop])
+  useDismissOnOutside(!!pop, setPop, USAGE_CARD)
 
   useEffect(
     () => () => {
@@ -131,6 +117,7 @@ export function TopbarUsage(): JSX.Element | null {
       <button
         ref={btnRef}
         className="tbu"
+        data-menu={USAGE_CARD}
         aria-label={groupsSpoken(groups)}
         aria-expanded={pop !== null}
         onMouseEnter={enter}
@@ -153,6 +140,7 @@ export function TopbarUsage(): JSX.Element | null {
         createPortal(
           <div
             className="tbu-pop"
+            data-menu={USAGE_CARD}
             style={{ left: pop.x, bottom: pop.bottom }}
             onClick={(e) => e.stopPropagation()}
             onMouseEnter={cancel}

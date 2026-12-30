@@ -4,7 +4,7 @@
 the raw ask: PermissionRequest hook input: {"hook_event_name":"PermissionRequest","session_id":"11111111-1111-4111-8111-111111111111","tool_name":"mcp__probe__ping","tool_input":{"host":"example.com"}}
 the session row's small line: Wants to use: ping
 Discord card: body:
-    Claude asks to use mcp__probe__ping:
+    Claude asks to use `mcp__probe__ping`:
     ```
     {"host":"example.com"}
     ```
@@ -41,7 +41,7 @@ what reached the agent: the hook printed to Claude Code: {"hookSpecificOutput":{
 the raw ask: PermissionRequest hook input: {"hook_event_name":"PermissionRequest","session_id":"11111111-1111-4111-8111-111111111111","tool_name":"mcp__probe__ping","tool_input":{"host":"example.com"}}
 the session row's small line: Wants to use: ping
 Discord card: body:
-    Claude asks to use mcp__probe__ping:
+    Claude asks to use `mcp__probe__ping`:
     ```
     {"host":"example.com"}
     ```
@@ -123,7 +123,7 @@ the raw ask:
     its API's trajectory: {"trajectoryId":"t9","steps":[{"userInput":{"userConfig":{"plannerConfig":{"planModel":"M36"}}}},{"status":"CORTEX_STEP_STATUS_DONE"},{"status":"CORTEX_STEP_STATUS_WAITING","requestedInteraction":{"permission":{"resource":{"action":"mcp","target":"probe/ping"}}},"metadata":{"toolCall":{"id":"call_1","name":"call_mcp_tool","argumentsJson":"{\"ServerName\":\"probe\",\"ToolName\":\"ping\",\"Arguments\":{\"host\":\"example.com\"}}"}}}]}
 the session row's small line: Wants to use: ping
 Discord card: body:
-    Antigravity asks to use probe/ping:
+    Antigravity asks to use `probe/ping`:
     ```
     {"host":"example.com"}
     ```

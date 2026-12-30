@@ -1428,6 +1428,28 @@ describe('closing the session on screen selects the row of the workspace it was 
     expect(picked()).toEqual({ selectedWs: '/w/a', activeTabId: null })
   })
 
+  for (const [first, listComesFirst] of [
+    ['its tab', false],
+    ['the list, as a reload can bring it,', true]
+  ] as const)
+    it(`selects the workspace of a session listed by one push alone, running in a folder outside it, when the tab closes right after /clear gave it an id no row has yet; ${first} came first`, () => {
+      const id = `cleared-${listComesFirst}`
+      const bound = { ...session(id), backendId: 'codex' as const }
+      const s = useStore.getState()
+      const listed = (): void => s.setWorkspaceRows([workspace('/w/a', [`sid-${id}`])])
+      if (listComesFirst) listed()
+      s.addTab({ id: `${id}-left`, kind: 'claude', title: 'S', cwd: '/w/b', alive: true })
+      s.adoptTabs([{ id, kind: 'codex', cwd: '/elsewhere/wt', sessionId: `sid-${id}` }], id)
+      s.setSessions([bound])
+      if (!listComesFirst) listed()
+      s.setSessions([{ ...bound, sessionId: `sid-${id}-after-clear` }])
+      expect(useStore.getState().activeTabId).toBe(id)
+
+      useStore.getState().removeTab(id)
+
+      expect(picked()).toEqual({ selectedWs: '/w/a', activeTabId: null })
+    })
+
   it('falls back to the last tab left when the session’s workspace is being removed', () => {
     ;(globalThis as { window?: unknown }).window = {
       api: { workspace: { removeConfirmed: () => Promise.resolve() } }

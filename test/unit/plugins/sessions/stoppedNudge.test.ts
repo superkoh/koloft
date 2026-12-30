@@ -9,6 +9,7 @@ import {
 } from '../../../../src/plugins/sessions/main/stoppedNudge'
 import type { SessionStatus } from '../../../../src/shared/types'
 import { PLAN_IS_IN_ITS_SESSION, type PendingAsk } from '../../../../src/core/agent/ask'
+import { codexQuestionOf } from '../../../../src/agents/codex/main/codexAsk'
 import { SHOW_PLAN_AGAIN } from '../../../../src/plugins/sessions/shared/nudgeWords'
 
 const QUIET = NUDGED_AFTER_QUIET_MS
@@ -116,6 +117,18 @@ const question = (text: string, id = text): PendingAsk => ({
   }
 })
 const PERMISSION_BOX: PendingAsk = { id: 'p', what: { kind: 'approval', command: 'rm -rf build' } }
+const TOOL_APPROVAL: PendingAsk = {
+  id: 'm',
+  what: {
+    kind: 'questions',
+    ...codexQuestionOf('mcpServer/elicitation/request', {
+      mode: 'form',
+      message: 'Allow the probe MCP server to run tool "ping"?',
+      _meta: { codex_approval_kind: 'mcp_tool_call', persist: ['session', 'always'] },
+      requestedSchema: { type: 'object', properties: {} }
+    })!
+  }
+}
 
 describe('StoppedNudge — a session that stopped and is left alone is told to ask', () => {
   it('a session that finished a turn and is left alone for a few seconds is told to ask the owner, once, and not a moment sooner, whether or not the owner is looking at it', () => {
@@ -923,22 +936,28 @@ describe('StoppedNudge — which question is the nudge’s', () => {
     expect(askedAQuestion()).toBe(false)
   })
 
-  it("a permission box the nudged turn shows before its question does not use up the nudge's question, whether it closes first or is replaced by the question, and the question stays the nudge's however often it is looked at", () => {
-    for (const closesFirst of [true, false]) {
-      const { nudge, after, stoppedQuietly } = world()
-      stoppedQuietly()
-      after(QUIET)
-      nudge.turnStarted('t1')
-      nudge.dialogOpened('t1')
-      expect(nudge.dialogShows('t1', PERMISSION_BOX)).toBe(false)
-      if (closesFirst) {
-        nudge.dialogClosed('t1')
+  it.each([
+    ['a permission box', PERMISSION_BOX],
+    ["a tool's approval, which reaches Koloft as a question,", TOOL_APPROVAL]
+  ])(
+    "%s the nudged turn shows before its question is not the nudge's question and does not use it up, whether it closes first or is replaced by the question, and the question stays the nudge's however often it is looked at",
+    (_name, box) => {
+      for (const closesFirst of [true, false]) {
+        const { nudge, after, stoppedQuietly } = world()
+        stoppedQuietly()
+        after(QUIET)
+        nudge.turnStarted('t1')
         nudge.dialogOpened('t1')
+        expect(nudge.dialogShows('t1', box)).toBe(false)
+        if (closesFirst) {
+          nudge.dialogClosed('t1')
+          nudge.dialogOpened('t1')
+        }
+        expect(nudge.dialogShows('t1', question('Q'))).toBe(true)
+        expect(nudge.dialogShows('t1', question('Q'))).toBe(true)
       }
-      expect(nudge.dialogShows('t1', question('Q'))).toBe(true)
-      expect(nudge.dialogShows('t1', question('Q'))).toBe(true)
     }
-  })
+  )
 
   it("the nudge's open question does not count again when it comes back under another id, as Claude's does once its hook holds it, or after a permission box shown over it, while a new question in the same dialog does, and is not the nudge's", () => {
     const { nudge, after, stoppedQuietly, askedAQuestion } = world()
