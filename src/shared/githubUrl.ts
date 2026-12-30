@@ -1,6 +1,3 @@
-import { isGhPlatform } from './gitAccountOps'
-import type { GitAccount } from './types'
-
 export interface GithubRepo {
   owner: string
   repo: string
@@ -38,71 +35,18 @@ export function parseGithubRemote(url: string): GithubRepo | null {
   return ownerRepoOf(decodeURIComponent(u.pathname))
 }
 
-const ORIGIN = 'origin'
-const WHAT_THE_ORIGINAL_OF_A_FORK_IS_CALLED = 'upstream'
-
-export type AccountOnAServer = Pick<GitAccount, 'platform' | 'host' | 'login'>
-
-export interface RemoteOfAClone {
-  name: string
-  url: string
-  repo: string | null
-}
-
-export function whichMayBeItsOwn(
-  remotes: RemoteOfAClone[],
-  pushDefault: string | undefined,
-  accounts: AccountOnAServer[]
-): RemoteOfAClone[] {
-  const origin = remotes.find(({ name }) => name === ORIGIN)
-  if (origin) return [origin]
-  const isUnder = (places: string[], { repo }: RemoteOfAClone): boolean =>
-    places.some((place) => repo?.toLowerCase().startsWith(`${place.toLowerCase()}/`))
-  const onGithub = accounts.filter(({ platform }) => isGhPlatform(platform))
-  const mine = onGithub.map(({ host, login }) => `${serverNamed(host)}/${login}`)
-  const githubServers = ['github.com', ...onGithub.map(({ host }) => serverNamed(host))]
-  const allAreRead = remotes.every(({ repo }) => repo)
-  const clues: ((remote: RemoteOfAClone) => boolean)[] = [
-    (remote) => isUnder(mine, remote),
-    ({ name }) => name === pushDefault,
-    ({ name }) => name !== WHAT_THE_ORIGINAL_OF_A_FORK_IS_CALLED,
-    (remote) => allAreRead && isUnder(githubServers, remote)
-  ]
-  let left = remotes
-  for (const fits of clues) {
-    const fitting = left.filter(fits)
-    if (fitting.length) left = fitting
-  }
-  const [first, ...others] = left
-  const isTheSame = ({ repo }: RemoteOfAClone): boolean =>
-    !!repo && repo.toLowerCase() === first.repo?.toLowerCase()
-  return others.every(isTheSame) ? left.slice(0, 1) : left
-}
-
-export const REMOTES_OF_A_CLONE = [
-  'config',
-  '--get-regexp',
-  '^remote\\.(.*\\.(url|gh-resolved)|pushdefault)$'
-]
-
-export function pickRemoteUrl(configOut: string, accounts: AccountOnAServer[]): string | null {
+export function pickRemoteUrl(configOut: string): string | null {
   const urls = new Map<string, string>()
-  let pushDefault: string | undefined
   for (const line of configOut.split('\n')) {
     const sp = line.indexOf(' ')
     if (sp < 0) continue
-    const key = line.slice(0, sp)
-    const value = line.slice(sp + 1).trim()
-    if (key === 'remote.pushdefault') pushDefault = value
-    const m = /^remote\.(.+)\.url$/.exec(key)
-    if (m && value && !urls.has(m[1])) urls.set(m[1], value)
+    const m = /^remote\.(.+)\.url$/.exec(line.slice(0, sp))
+    const url = line.slice(sp + 1).trim()
+    if (m && url && !urls.has(m[1])) urls.set(m[1], url)
   }
-  const remotes = [...urls].map(([name, url]) => {
-    const onGithub = parseGithubRemote(url)
-    return { name, url, repo: onGithub && `github.com/${onGithub.owner}/${onGithub.repo}` }
-  })
-  const [its, ...others] = whichMayBeItsOwn(remotes, pushDefault, accounts)
-  return its && !others.length ? its.url : null
+  const origin = urls.get('origin')
+  if (origin) return origin
+  return urls.size === 1 ? [...urls.values()][0] : null
 }
 
 export function prNumbersByBranch(lsRemoteOut: string): Map<string, number> {

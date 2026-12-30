@@ -1,10 +1,15 @@
 import type { RepositoryInFolder } from '@core/repositoryInFolder'
 import type { CheckedOut } from '@core/sessionsOnThings'
-import { serverNamed, whichMayBeItsOwn, type AccountOnAServer } from '@shared/githubUrl'
+import { isGhPlatform } from '@shared/gitAccountOps'
+import { serverNamed } from '@shared/githubUrl'
 import { barePath } from '@shared/remoteKey'
+import type { GitAccount } from '@shared/types'
 import { sshTarget, trimRepoPath } from './gitSshRemotes'
 import type { ScriptRunner } from './sessionWorktrees'
 import { parseWorktreeEntries, type WorktreeEntry } from './workspaceOps'
+
+const WHAT_THE_ORIGINAL_OF_A_FORK_IS_CALLED = 'upstream'
+export type AccountOnAServer = Pick<GitAccount, 'platform' | 'host' | 'login'>
 
 const ASKING_GIT_TAKES_AT_MOST_MS = 5_000
 const ASKING_GIT_IN_HUNDREDS_OF_FOLDERS_TAKES_AT_MOST_MS = 20_000
@@ -120,18 +125,50 @@ function repoOnItsServer(
   return host && repo ? `${serverNamed(host)}/${repo}` : null
 }
 
+interface RemoteOnAServer {
+  name: string
+  repo: string
+}
+
+function itsOwnRemote(
+  remotes: RemoteOnAServer[],
+  pushDefault: string,
+  accounts: AccountOnAServer[]
+): RemoteOnAServer | undefined {
+  if (remotes.length < 2) return remotes[0]
+  const isUnder = (places: string[], repo: string): boolean =>
+    places.some((place) => repo.toLowerCase().startsWith(`${place.toLowerCase()}/`))
+  const onGithub = accounts.filter(({ platform }) => isGhPlatform(platform))
+  const myPlaces = onGithub.map(({ host, login }) => `${serverNamed(host)}/${login}`)
+  const githubServers = ['github.com', ...onGithub.map(({ host }) => serverNamed(host))]
+  const isMine = ({ repo }: RemoteOnAServer): boolean => isUnder(myPlaces, repo)
+  const isOnGithub = ({ repo }: RemoteOnAServer): boolean => isUnder(githubServers, repo)
+  const isPushedTo = ({ name }: RemoteOnAServer): boolean => name === pushDefault
+  const isNotTheOriginal = ({ name }: RemoteOnAServer): boolean =>
+    name !== WHAT_THE_ORIGINAL_OF_A_FORK_IS_CALLED
+  let left = remotes
+  for (const fits of [isMine, isOnGithub, isPushedTo, isNotTheOriginal]) {
+    const fitting = left.filter(fits)
+    if (fitting.length) left = fitting
+  }
+  const [its] = left
+  const isTheOnlyOne = left.every(({ repo }) => repo.toLowerCase() === its.repo.toLowerCase())
+  const mayBeCounted = [isMine, isPushedTo, isNotTheOriginal].some((fits) => fits(its))
+  return isTheOnlyOne && mayBeCounted ? its : undefined
+}
+
 function repoSaidBy(
   [pushDefault, ...lines]: string[],
   accounts: AccountOnAServer[]
 ): Pick<RepositoryInFolder, 'mayBeOneOf'> & { repo: string | null } {
-  const remotes = lines.filter(Boolean).map((line) => {
+  const remotes = lines.filter(Boolean).flatMap((line) => {
     const [name, url, hostname] = line.split('\t')
-    return { name, url, repo: repoOnItsServer(url, hostname, accounts) }
+    const repo = repoOnItsServer(url, hostname, accounts)
+    return repo ? { name, repo } : []
   })
-  const onAServer = remotes.filter(({ repo }) => repo)
-  const [its, ...others] = whichMayBeItsOwn(onAServer, pushDefault, accounts)
-  if (!others.length) return { repo: its?.repo ?? null }
-  return { repo: null, mayBeOneOf: [its, ...others].map(({ repo }) => repo!) }
+  const its = itsOwnRemote(remotes, pushDefault, accounts)
+  if (its || !remotes.length) return { repo: its?.repo ?? null }
+  return { repo: null, mayBeOneOf: remotes.map(({ repo }) => repo) }
 }
 
 export async function repositoriesInFolder(

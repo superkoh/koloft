@@ -48,7 +48,12 @@ import { SessionAccounts } from './sessionAccounts'
 import { SessionOwnPicks } from './sessionOwnPicks'
 import { folderOnOneOf, OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
 import { BackgroundFile } from './backgroundFile'
-import { checkedOutBranchOf, repositoriesInFolder, worktreesOf } from './checkedOutBranch'
+import {
+  checkedOutBranchOf,
+  repositoriesInFolder,
+  worktreesOf,
+  type AccountOnAServer
+} from './checkedOutBranch'
 import { carriesTheWorkOn, replacesTheConversation } from './hookRouting'
 import { SessionsHeldByTabs } from './sessionsHeldByTabs'
 import { SavedUsage } from './savedUsage'
@@ -222,7 +227,6 @@ import { accountModels } from './accountModels'
 import { flushLayout, loadLayout, saveLayout } from './layout'
 import { rowsLeftUnderAnOldHome, settingsOfTheMovedRow } from './movedHome'
 import { ensureNotesFile, keepTheOldNoteToo, notesBaseDir } from './notes'
-import type { AccountOnAServer } from '@shared/githubUrl'
 import { rowsToAdopt } from '@shared/firstRun'
 import {
   isWorkspaceWorkbenchKey,
@@ -251,6 +255,7 @@ import { GitFreshnessEngine } from './gitFreshness'
 import { COMMON_GIT_DIR, GitRepoKeys } from './gitRepoKey'
 import { GithubRepos, parseGithubFixture } from './githubRepos'
 import { ghRead, runGh } from './ghRun'
+import { listGitAccounts } from './gitAccounts'
 import { GitAccountService, newGitRequestDir, sweepStaleGitRequestDirs } from './gitAccountService'
 import { ExpiredGitAccountCards } from './expiredGitAccountCards'
 import { removeStaleLoginDirs } from './githubLogin'
@@ -2574,8 +2579,6 @@ async function pinnedPathsChecked(): Promise<{ path: string; missing: boolean }[
   return (await workspaceMgr?.pinnedPathsCheckedOffTheMainThread()) ?? []
 }
 
-const accountsOfThisMac = (): AccountOnAServer[] => loadSettings().gitAccounts
-
 async function askWhereItIs<T>(
   folder: string,
   ask: (
@@ -2586,7 +2589,8 @@ async function askWhereItIs<T>(
 ): Promise<T | undefined> {
   const machine = hosts.machineOf(folder)
   if (machine && !remoteSync?.connected(machine.name)) return undefined
-  return ask(folder, machine ?? THIS_MAC, accountsOfThisMac())
+  const accounts = [...listGitAccounts(), ...(machine ? listGitAccounts(machine.name) : [])]
+  return ask(folder, machine ?? THIS_MAC, accounts)
 }
 
 const INBOX_LOOK_WITHIN_MS = 30_000
@@ -5884,8 +5888,7 @@ const hosts = new Hosts(
       gh: async (args, root) => {
         await loginEnvReady()
         return runGh(args, await gitAccounts?.ghEnv(root))
-      },
-      accounts: accountsOfThisMac
+      }
     }),
     {
       moreSkillFoldersEveryAccountReads: (backend) =>
@@ -5928,8 +5931,7 @@ const hosts = new Hosts(
         gh: async (args, root) => {
           await loginEnvReady()
           return (await gitAccounts?.machineGh(root, args)) ?? runGh(args)
-        },
-        accounts: accountsOfThisMac
+        }
       },
       tabs: {
         userData: app.getPath('userData'),

@@ -1,18 +1,12 @@
-import { execFileSync } from 'child_process'
-import fs from 'fs'
-import os from 'os'
-import path from 'path'
-import { afterEach, beforeEach, describe, it, expect } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
   loginUrlFor,
   parseGithubRemote,
   pickRemoteUrl,
   prNumbersByBranch,
   pullsUrlOf,
-  REMOTES_OF_A_CLONE,
   repoUrlOf,
-  thingIdOf,
-  type AccountOnAServer
+  thingIdOf
 } from '@shared/githubUrl'
 
 describe('parseGithubRemote', () => {
@@ -46,55 +40,28 @@ describe('parseGithubRemote', () => {
 })
 
 describe('pickRemoteUrl', () => {
-  const ME: AccountOnAServer[] = [{ platform: 'github', host: 'github.com', login: 'sam-work' }]
-  const MINE = 'git@github.com:Sam-Work/shop.git'
-  const KIMS = 'https://github.com/kim-fox/shop.git'
-  const LEES = 'https://github.com/lee-ray/shop.git'
-  const THE_ORIGINAL = 'git@github.com:acme/shop.git'
+  const line = (name: string, url: string): string => `remote.${name}.url ${url}\n`
 
-  let clone: string
-  beforeEach(() => {
-    clone = fs.mkdtempSync(path.join(os.tmpdir(), 'pick-remote-url-'))
-    git('init', '-q')
-  })
-  afterEach(() => fs.rmSync(clone, { recursive: true, force: true }))
-  const git = (...args: string[]): string =>
-    execFileSync('git', args, {
-      cwd: clone,
-      encoding: 'utf8',
-      env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
-    })
-
-  it.each<[string, Record<string, string>, string | undefined, string | null]>([
-    [
-      'origin, though another is my own copy and pushes go there',
-      { mine: MINE, origin: THE_ORIGINAL },
-      'mine',
-      THE_ORIGINAL
-    ],
-    ['the only one, whatever it is called', { 'my.remote': THE_ORIGINAL }, undefined, THE_ORIGINAL],
-    [
-      'my own copy, though pushes go to another one',
-      { kim: KIMS, mine: MINE, upstream: THE_ORIGINAL },
-      'kim',
-      MINE
-    ],
-    ['the one pushes go to', { kim: KIMS, lee: LEES, upstream: THE_ORIGINAL }, 'lee', LEES],
-    ['the one not called upstream', { kim: KIMS, upstream: THE_ORIGINAL }, undefined, KIMS],
-    [
-      'none of several that nothing tells apart',
-      { kim: KIMS, lee: LEES, upstream: THE_ORIGINAL },
-      undefined,
-      null
-    ]
-  ])('of the remotes of a clone picks %s', (_, remotes, pushDefault, url) => {
-    for (const [name, its] of Object.entries(remotes)) git('remote', 'add', name, its)
-    if (pushDefault) git('config', 'remote.pushDefault', pushDefault)
-    expect(pickRemoteUrl(git(...REMOTES_OF_A_CLONE), ME)).toBe(url)
+  it('prefers origin', () => {
+    const out =
+      line('upstream', 'git@github.com:a/b.git') + line('origin', 'git@github.com:c/d.git')
+    expect(pickRemoteUrl(out)).toBe('git@github.com:c/d.git')
   })
 
-  it('picks none of a clone without a remote', () => {
-    expect(pickRemoteUrl('', ME)).toBeNull()
+  it('takes the only remote when it is not called origin', () => {
+    expect(pickRemoteUrl(line('gh', 'git@github.com:a/b.git'))).toBe('git@github.com:a/b.git')
+  })
+
+  it('gives up on two remotes with no origin', () => {
+    const out = line('upstream', 'git@github.com:a/b.git') + line('fork', 'git@github.com:c/d.git')
+    expect(pickRemoteUrl(out)).toBeNull()
+  })
+
+  it('survives a remote name with dots in it, and empty output', () => {
+    expect(pickRemoteUrl(line('my.remote', 'git@github.com:a/b.git'))).toBe(
+      'git@github.com:a/b.git'
+    )
+    expect(pickRemoteUrl('')).toBeNull()
   })
 })
 

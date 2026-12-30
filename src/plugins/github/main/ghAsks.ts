@@ -276,6 +276,8 @@ function mayBeOn(server: string, url: string): boolean {
 
 const REMOTE_NAMES_GH_TRIES_FIRST = ['upstream', 'github', 'origin']
 
+export const REMOTES_GH_READS = ['config', '--get-regexp', '^remote\\..*\\.(url|gh-resolved)$']
+
 // PLATFORM§32
 export function repoGhActsOn(
   configOut: string,
