@@ -7799,37 +7799,112 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
     }
   })
 
+  const HELPER = '33333333-3333-4333-8333-333333333333'
+  const FIRST_HELPER = '44444444-4444-4444-8444-444444444444'
+  type TakenBack = Awaited<ReturnType<typeof keepQuitThenTakeBack>>
+  const commandsShown = ({ events }: TakenBack): unknown =>
+    events.mock.calls.flatMap(([, e]) => (e.type === 'background-changed' ? [e.items] : [])).at(-1)
+  const commandEnds = ({ taken }: TakenBack, threadId: string, id: string): void =>
+    taken().options.onFrame('server', {
+      method: 'item/completed',
+      params: { threadId, item: { type: 'commandExecution', id, status: 'completed' } }
+    })
+
   // CODEX§4 CODEX§47
   it.each([
-    ['a conversation left idle runs', { runs: ['npm run dev'] }],
+    ['a conversation left idle runs', B, { [A]: {}, [B]: { runs: ['npm run dev'] } }],
     [
       'a conversation left in the middle of a turn runs',
-      { status: 'active', runs: ['npm run dev'] }
+      B,
+      { [A]: {}, [B]: { status: 'active', runs: ['npm run dev'] } }
+    ],
+    [
+      'a helper of the conversation on screen runs',
+      HELPER,
+      { [A]: {}, [HELPER]: { helperOf: A, runs: ['npm run dev'] } }
+    ],
+    [
+      'a helper of a conversation left with /new runs',
+      HELPER,
+      { [A]: {}, [B]: {}, [HELPER]: { helperOf: B, runs: ['npm run dev'] } }
+    ],
+    [
+      'a helper of a conversation left with /new, whose own thread Codex has closed, runs',
+      HELPER,
+      { [A]: {}, [HELPER]: { helperOf: B, runs: ['npm run dev'] } }
+    ],
+    [
+      'a helper of a helper of the conversation on screen runs',
+      HELPER,
+      {
+        [A]: {},
+        [HELPER]: { helperOf: FIRST_HELPER, runs: ['npm run dev'] },
+        [FIRST_HELPER]: { helperOf: A }
+      }
+    ],
+    [
+      'a helper of a helper of a conversation left with /new runs',
+      HELPER,
+      {
+        [A]: {},
+        [HELPER]: { helperOf: FIRST_HELPER, runs: ['npm run dev'] },
+        [FIRST_HELPER]: { helperOf: B },
+        [B]: {}
+      }
     ]
-  ] as [string, ThreadHeld][])(
-    'the next Koloft shows in the row, as stoppable, the background command %s, follows its thread, and drops the command once it ends',
-    async (_what, left) => {
+  ] as [string, string, Record<string, ThreadHeld>][])(
+    'the next Koloft shows in the row, as stoppable, the background command %s, follows its thread and each one above it that is not on screen, and drops the command once it ends',
+    async (_what, owner, held) => {
       const back = await keepQuitThenTakeBack()
       try {
-        theServerHolds(back.taken(), { [A]: {}, [B]: left })
-        const shown = (): unknown =>
-          back.events.mock.calls
-            .flatMap(([, e]) => (e.type === 'background-changed' ? [e.items] : []))
-            .at(-1)
+        theServerHolds(back.taken(), held)
         bind(transports.length - 1, A, repo, 1, 'thread/resume')
         await everyMockHasAnswered()
-        expect(shown()).toEqual([
+        expect(commandsShown(back)).toEqual([
           expect.objectContaining({ kind: 'command', label: 'npm run dev', stoppable: true })
         ])
-        expect(threadsKoloft('follows', back.taken())).toContain(B)
-        back.taken().options.onFrame('server', {
-          method: 'item/completed',
-          params: {
-            threadId: B,
-            item: { type: 'commandExecution', id: 'npm run dev', status: 'completed' }
-          }
+        expect(threadsKoloft('follows', back.taken())).toEqual(
+          expect.arrayContaining(Object.keys(held).filter((id) => id !== A))
+        )
+        commandEnds(back, owner, 'npm run dev')
+        expect(commandsShown(back)).toEqual([])
+      } finally {
+        await back.next.stopAll(A_QUIT_THAT_KEEPS_THEM)
+      }
+    }
+  )
+
+  // CODEX§4 CODEX§47
+  it.each([
+    [
+      'the helper alone while the turn of the conversation still runs, so its end or a question still reaches the owner',
+      { [B]: { status: 'active' }, [HELPER]: {} },
+      [HELPER]
+    ],
+    [
+      'the conversation alone while the turn of the helper still runs, so its end or a question still reaches the owner',
+      { [B]: {}, [HELPER]: { status: 'active' } },
+      [B]
+    ],
+    ['both when both are at rest', { [B]: {}, [HELPER]: {} }, [B, HELPER]]
+  ] as [string, Record<string, ThreadHeld>, string[]][])(
+    'once the last background command of a helper of a conversation left with /new ends, and not before, the next Koloft lets go of %s',
+    async (_what, held, letGo) => {
+      const back = await keepQuitThenTakeBack()
+      try {
+        theServerHolds(back.taken(), {
+          [A]: {},
+          [B]: held[B],
+          [HELPER]: { ...held[HELPER], helperOf: B, runs: ['npm run dev', 'npm test'] }
         })
-        expect(shown()).toEqual([])
+        bind(transports.length - 1, A, repo, 1, 'thread/resume')
+        await everyMockHasAnswered()
+        expect(threadsKoloft('follows', back.taken())).toEqual(expect.arrayContaining([B, HELPER]))
+        commandEnds(back, HELPER, 'npm test')
+        expect(threadsKoloft('lets go of', back.taken())).toEqual([])
+        commandEnds(back, HELPER, 'npm run dev')
+        expect(commandsShown(back)).toEqual([])
+        expect(threadsKoloft('lets go of', back.taken()).sort()).toEqual(letGo)
       } finally {
         await back.next.stopAll(A_QUIT_THAT_KEEPS_THEM)
       }
