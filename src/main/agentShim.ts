@@ -16,6 +16,7 @@ import {
   REFUSE_A_BACKGROUND_COPY
 } from './openShimScript'
 import { REMOTE_HOOK_DIR, REMOTE_LAST_LOOK_FILE } from './remote/paths'
+import { AN_SSH_CALL_IS_STOPPED_AFTER_MS } from './remote/ssh'
 import { TAB_PASS_ENV } from './tabPass'
 import { A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS } from '@plugins/sessions/main/dialog'
 import {
@@ -62,6 +63,8 @@ const SAFE_SHIM_VERB = /^[a-z0-9-]+$/
 // CC§43 CODEX§46 AGY§41
 const PAGE_PICTURES_REACH_DISCORD_WITHIN_MS = 10 * 60_000
 const GIT_LISTS_AND_ADDS_THE_WORKTREE_WITHIN_MS = 2 * GIT_TIMEOUT_MS
+const TODO_ASKS_A_SILENT_MACHINE_FOR_ITS_REPO_THEN_ITS_FILES_WITHIN_MS =
+  2 * AN_SSH_CALL_IS_STOPPED_AFTER_MS
 const ASSIST_TITLES_AND_GIT_ADDS_THE_WORKTREE_WITHIN_MS =
   ASSIST_ANSWERS_WITHIN_MS + GIT_LISTS_AND_ADDS_THE_WORKTREE_WITHIN_MS
 
@@ -148,6 +151,7 @@ limit=${waitsMs / pollMs}
 [ "$1" = session ] && [ "$2" = answer ] && limit=${(waitsMs + A_NO_AND_THE_WORDS_AFTER_IT_GO_IN_WITHIN_MS) / pollMs}
 [ "$1" = session ] && [ "$2" = close ] && limit=${(A_CLOSE_IS_ANSWERED_WITHIN_MS + THE_CLOSE_AND_ITS_ANSWER_TRAVEL_WITHIN_MS) / pollMs}
 [ "$1" = session ] && [ "$2" = new ] && limit=${Math.ceil(ASSIST_TITLES_AND_GIT_ADDS_THE_WORKTREE_WITHIN_MS / pollMs)}
+[ "$1" = todo ] && limit=${(waitsMs + TODO_ASKS_A_SILENT_MACHINE_FOR_ITS_REPO_THEN_ITS_FILES_WITHIN_MS) / pollMs}
 ${waitsForOwnerBranch(pollMs, waitVerbs)}${waitVerbs.includes(GH_VERB) ? everydayGhWaitsAsUsual(waitsMs / pollMs) : ''}while [ ! -f "$res" ] && [ "$waits" -lt "$limit" ]${koloftPidFile && ' && same_koloft'}; do sleep ${pollMs / 1000}; waits=$((waits+1)); done
 if [ ! -f "$res" ]; then
   rm -f "$req" 2>/dev/null
