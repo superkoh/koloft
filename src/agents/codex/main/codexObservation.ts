@@ -387,7 +387,7 @@ export class CodexObservation {
   private unanswered = false
   private roots = new Set<string>()
   private childRoots = new Map<string, string>()
-  private childTurns = new Map<string, string>()
+  private childTurns = new Map<string, string | undefined>()
   private activities = new Map<string, Activity>()
   private followedForItsCommands = new Map<string, string>()
   private printNoted = new Map<string, number>()
@@ -1379,9 +1379,12 @@ export class CodexObservation {
               if (activity.owner === id) this.activities.delete(activity.id)
           this.helperOver(id, root)
         } else {
-          const isInATurn =
-            this.childTurns.has(id) || status === 'running' || (spawned && status === 'pendingInit')
-          const state = isInATurn
+          const isInATurn = this.childTurns.has(id)
+          const works =
+            status === 'running' ||
+            (status === 'pendingInit' && (spawned || isInATurn)) ||
+            (item.tool === 'sendInput' && isInATurn)
+          const state = works
             ? 'working'
             : ['pendingInit', 'completed', 'interrupted', 'errored'].includes(String(status))
               ? 'waiting'
@@ -1463,34 +1466,41 @@ export class CodexObservation {
       return
     } else if (this.childRoots.get(owner) === root) {
       const child = this.activities.get(`agent:${owner}`)
-      if (!child) return
       if (method === 'thread/status/changed') {
-        const status = record(params.status)
-        const flags = Array.isArray(status.activeFlags) ? status.activeFlags : []
-        child.state =
-          status.type === 'active'
-            ? flags.length
-              ? 'unknown'
-              : 'working'
-            : status.type === 'idle' || status.type === 'notLoaded' || status.type === 'systemError'
-              ? 'waiting'
-              : 'unknown'
+        const { type, activeFlags } = record(params.status)
+        const asks = Array.isArray(activeFlags) && activeFlags.length > 0
+        if (type === 'active') this.childTurns.set(owner, this.childTurns.get(owner))
+        else this.childTurnOver(owner)
+        if (child)
+          child.state =
+            type === 'active'
+              ? asks
+                ? 'unknown'
+                : 'working'
+              : type === 'idle' || type === 'notLoaded' || type === 'systemError'
+                ? 'waiting'
+                : 'unknown'
         changed = true
       } else if (method === 'turn/started') {
         const turn = record(params.turn)
         if (typeof turn.id === 'string') this.childTurns.set(owner, turn.id)
-        child.state = 'working'
+        if (child) child.state = 'working'
         changed = true
       } else if (method === 'turn/completed') {
         const turn = record(params.turn)
-        if (typeof turn.id !== 'string' || this.childTurns.get(owner) !== turn.id) return
-        this.childTurns.delete(owner)
-        child.state = 'waiting'
-        this.markBackgroundCommands(owner)
+        const itsTurn = this.childTurns.get(owner)
+        if (typeof turn.id !== 'string' || (itsTurn !== undefined && itsTurn !== turn.id)) return
+        this.childTurnOver(owner)
+        if (child) child.state = 'waiting'
         changed = true
       }
     }
     if (changed) this.publishActivity()
+  }
+
+  private childTurnOver(owner: string): void {
+    this.childTurns.delete(owner)
+    this.markBackgroundCommands(owner)
   }
 
   private helperOver(threadId: string, root: string): void {

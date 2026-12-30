@@ -2838,6 +2838,57 @@ describe('CodexSessions', () => {
       }
     )
 
+    it('counts the helper as finished once the main agent waited for it and Codex says it completed, though the end of its turn never reached Koloft', async () => {
+      const tab = await aSessionThatSpawnedAHelper()
+      inAMainTurn('wait', () => theMainAgentCalls('wait', 'completed'))
+      expect(helpersListed()).toEqual(FINISHED)
+      await sleepsOnlyAfterTheUsualTime(tab)
+    })
+
+    describe('on a server that ran on while Koloft was away', () => {
+      async function koloftIsBackWhileTheHelperIs(status: 'idle' | 'active'): Promise<string> {
+        const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
+        theServerHolds(transports[0], { [A]: {}, [CHILD]: { helperOf: A, status } })
+        bind(0, A, repo, 1, 'thread/resume')
+        await vi.advanceTimersByTimeAsync(0)
+        expect(helpersListed()).toBeUndefined()
+        return id
+      }
+
+      it.each([
+        [
+          'before',
+          [() => theMainAgentCalls('sendInput', 'completed'), () => childStatus('active')]
+        ],
+        ['after', [() => childStatus('active'), () => theMainAgentCalls('sendInput', 'completed')]]
+      ])(
+        'stays awake while a helper that had finished does new work, of which only its status is told, when Codex calls it finished %s that work starts, and goes to sleep the usual time after it ends',
+        async (_when, inThisOrder) => {
+          const tab = await koloftIsBackWhileTheHelperIs('idle')
+          inAMainTurn('more', () => inThisOrder.forEach((happens) => happens()))
+          expect(helpersListed()).toEqual(['agent · Agent 33333333 · working'])
+          await vi.advanceTimersByTimeAsync(FAR_PAST_IT_MS)
+          expect(slept).toEqual([])
+          childStatus('idle')
+          expect(helpersListed()).toEqual(FINISHED)
+          await sleepsOnlyAfterTheUsualTime(tab)
+        }
+      )
+
+      it('stays awake while a command runs that a helper left behind in a turn already under way when Koloft came back, and goes to sleep once the command has ended', async () => {
+        const tab = await koloftIsBackWhileTheHelperIs('active')
+        helperCommand('item/started', 'inProgress')
+        childEnds('begun while Koloft was away')
+        expect(helpersListed()).toEqual(['command · npm run dev · unknown'])
+        await vi.advanceTimersByTimeAsync(FAR_PAST_IT_MS)
+        expect(slept).toEqual([])
+        helperCommand('item/completed', 'completed')
+        expect(helpersListed()).toBeUndefined()
+        await vi.advanceTimersByTimeAsync(USUAL_TIME_TO_SLEEP_MS)
+        expect(slept).toEqual([tab])
+      })
+    })
+
     describe('that the main agent brought back with resume_agent after the session slept and woke', () => {
       async function aWokenSessionWhoseHelperIsBack(): Promise<string> {
         const first = await aSessionThatSpawnedAHelper()

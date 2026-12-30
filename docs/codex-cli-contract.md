@@ -582,6 +582,15 @@ one tool. 1 run per version and case, plus one per version without the restart.
 - The real TUI (`codex resume <id>` in a Python PTY, 1 run per version) redrew the
   conversation, showed no error, and took the next prompt.
 
+- **On a new connection to the same server, a finished child's work shows only in its
+  `thread/status/changed`** (both versions, `app-server --listen ws://…`, the first client
+  dropped, the second sent `thread/resume` for the parent alone; 1 run per version and
+  case). `send_input` right after that worked and the child's `active` and `idle` came, but
+  none of its `turn/started`, `turn/completed` or item events.
+- **A finished child nobody follows is closed 60 s after the connection dropped**:
+  `notLoaded` and `thread/closed` came on the new connection, and `send_input` then
+  answered `agent with id <id> not found`.
+
 Not probed: Linux; a child of a child; `multi_agent_v2`, whose child leaves Koloft's list
 when it ends.
 
