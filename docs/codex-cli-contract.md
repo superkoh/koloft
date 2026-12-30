@@ -654,6 +654,13 @@ the same.
   kind and end): one turn with `status` `completed`, `failed` or `interrupted` and no items.
   `thread/read` says `systemError` for a failed child, but `idle` for a finished and for an
   interrupted one alike.
+- **A `multi_agent_v2` child its parent stopped with `interrupt_agent {target}` reads the same
+  as one interrupted by a client** (measured 2026-12-30, 1 run per version): the parent's
+  `subAgentActivity` `interrupted`, then up to 3 ms later the child's `idle` and `turn/completed`
+  `interrupted`; 3 s later `thread/read` says `idle` and `thread/turns/list` `interrupted`.
+- **A `collabAgentToolCall`'s `item/started` names the child but not its state** (measured
+  2026-12-30, 1 run per version): for `wait`, `sendInput`, `resumeAgent` and `closeAgent`
+  `agentsStates` is empty until `item/completed`.
 - **A child's `thread/status/changed` comes also to a client that did not resume it.**
 - **A finished child it does not resume is closed 60 s after the first client dropped**, for
   `multi_agent_v2` too.

@@ -236,7 +236,7 @@ function helperStateOf(status: unknown): BackgroundItem['state'] {
 }
 
 // CODEX§4
-function agentPathOf(thread: Record<string, unknown>): string | undefined {
+export function agentPathOf(thread: Record<string, unknown>): string | undefined {
   const { thread_spawn: spawn } = record(record(thread.source).subAgent)
   return nonEmptyString(record(spawn).agent_path)
 }
@@ -375,6 +375,7 @@ interface Activity extends BackgroundItem {
 interface HelpersRead {
   onTheRowBefore: string[]
   statusToldSince: Map<string, unknown>
+  completedSince: Set<string>
 }
 
 export class CodexObservation {
@@ -407,6 +408,7 @@ export class CodexObservation {
   private roots = new Set<string>()
   private childRoots = new Map<string, string>()
   private childTurns = new Map<string, string | undefined>()
+  private stoppedOnPurpose = new Set<string>()
   private helpersRead?: HelpersRead
   private activities = new Map<string, Activity>()
   private followedForItsCommands = new Map<string, string>()
@@ -803,11 +805,20 @@ export class CodexObservation {
     return [...found]
   }
 
+  private helperTurnsMayEndUnheard(): void {
+    for (const id of this.childTurns.keys()) this.childTurns.set(id, undefined)
+  }
+
   startReadingHelpers(): HelpersRead {
+    this.helperTurnsMayEndUnheard()
     const onTheRowBefore = [...this.activities.values()]
       .filter(({ kind, root }) => kind === 'agent' && root === this.threadId)
       .map(({ owner }) => owner)
-    return (this.helpersRead = { onTheRowBefore, statusToldSince: new Map() })
+    return (this.helpersRead = {
+      onTheRowBefore,
+      statusToldSince: new Map(),
+      completedSince: new Set()
+    })
   }
 
   // CODEX§4 CODEX§49
@@ -829,31 +840,62 @@ export class CodexObservation {
       .map((helper) => ({
         id: helper.id as string,
         agentPath: agentPathOf(helper),
-        lastTurn: helper.lastTurn,
+        lastTurn: record(helper.lastTurn).status,
         status: record(read.statusToldSince.get(helper.id as string) ?? helper.status)
       }))
       .filter(({ status }) => status.type !== 'notLoaded')
     for (const { id, agentPath, lastTurn, status } of helpers) {
       const key = `agent:${id}`
       const state = helperStateOf(status)
-      if (status.type === 'active') this.childTurns.set(id, undefined)
-      else this.childTurnOver(id)
-      const interrupted = status.type === 'idle' && lastTurn === 'interrupted'
-      const unfinished = status.type === 'systemError' || interrupted
-      const leavesTheRow = state === 'waiting' && !unfinished && agentPath !== undefined
+      if (status.type === 'active') {
+        this.childTurns.set(id, undefined)
+        this.stoppedOnPurpose.delete(id)
+      } else this.childTurnOver(id)
+      const readBeforeItsNews = read.statusToldSince.has(id)
+      const completed = readBeforeItsNews ? read.completedSince.has(id) : lastTurn === 'completed'
+      const finished = status.type === 'idle' && (completed || this.stoppedOnPurpose.has(id))
       this.activities.set(key, {
         id: key,
         kind: 'agent',
         label: this.activities.get(key)?.label ?? childAgentLabel(id, agentPath),
         state,
-        unfinished,
+        finished,
         owner: id,
         root,
-        visible: !leavesTheRow
+        visible: !finished || agentPath === undefined
       })
     }
     this.publishActivity()
     return helpers.map(({ id }) => id)
+  }
+
+  helpersToAskAbout(joined: string[]): string[] {
+    return [...this.activities.values()]
+      .filter(({ kind, root }) => kind === 'agent' && root === this.threadId)
+      .filter(({ owner, state, finished }) =>
+        state === 'waiting' ? !finished : joined.includes(owner) && this.isInAnUnknownTurn(owner)
+      )
+      .map(({ owner }) => owner)
+  }
+
+  helperLastTurnIs(
+    read: HelpersRead,
+    threadId: string,
+    turn: unknown,
+    agentPath: string | undefined
+  ): void {
+    if (read !== this.helpersRead) return
+    const { id, status } = record(turn)
+    if (status === 'inProgress' && typeof id === 'string' && this.isInAnUnknownTurn(threadId))
+      this.childTurns.set(threadId, id)
+    const helper = this.activities.get(`agent:${threadId}`)
+    if (status !== 'completed' || helper?.state !== 'waiting') return
+    Object.assign(helper, { finished: true, visible: agentPath === undefined })
+    this.publishActivity()
+  }
+
+  private isInAnUnknownTurn(threadId: string): boolean {
+    return this.childTurns.has(threadId) && this.childTurns.get(threadId) === undefined
   }
 
   private printMayBeNoted(id: string, now: number): boolean {
@@ -971,6 +1013,7 @@ export class CodexObservation {
         this.unseen.backOnScreen(thread.id)
         if (leftAtWork) this.unseen.leftBehind(leftAtWork, this.liveTurns, asksLeft)
         this.asks.leftTheConversation()
+        this.helperTurnsMayEndUnheard()
         this.unanswered = false
         this.serverWasReplaced = false
         this.queuedByKoloft.clear()
@@ -1408,8 +1451,15 @@ export class CodexObservation {
   private observeActivity(method: string | undefined, params: Record<string, unknown>): void {
     const owner = typeof params.threadId === 'string' ? params.threadId : undefined
     if (!owner) return
-    if (method === 'thread/status/changed')
+    if (method === 'thread/status/changed') {
       this.helpersRead?.statusToldSince.set(owner, params.status)
+      if (record(params.status).type === 'active') {
+        this.helpersRead?.completedSince.delete(owner)
+        this.stoppedOnPurpose.delete(owner)
+      }
+    }
+    if (method === 'turn/completed' && record(params.turn).status === 'completed')
+      this.helpersRead?.completedSince.add(owner)
     const item = record(params.item)
     const root = this.rootOfItOrItsCommands(owner)
     if (!root) return
@@ -1453,12 +1503,14 @@ export class CodexObservation {
               ? 'waiting'
               : 'unknown'
           if (state === 'waiting') this.childTurnOver(id)
+          const saysNoEnd = status === undefined || status === 'pendingInit'
+          const finished = saysNoEnd ? this.activities.get(key)?.finished : status === 'completed'
           this.activities.set(key, {
             id: key,
             kind: 'agent',
             label: this.activities.get(key)?.label ?? childAgentLabel(id),
             state,
-            unfinished: !works && (status === 'errored' || status === 'interrupted'),
+            finished: !works && finished,
             owner: id,
             root,
             visible: true
@@ -1489,6 +1541,7 @@ export class CodexObservation {
         changed = true
       } else if (item.kind === 'completed' || item.kind === 'interrupted') {
         if (item.kind === 'completed') this.markBackgroundCommands(id)
+        else this.stoppedOnPurpose.add(id)
         this.helperOver(id, root)
         changed = this.activities.delete(key)
       }
@@ -1541,21 +1594,20 @@ export class CodexObservation {
         if (child) {
           child.state = helperStateOf(params.status)
           child.visible ||= works
-          if (type === 'active' || type === 'systemError') child.unfinished = type === 'systemError'
+          if (type === 'active' || type === 'systemError') child.finished = false
         }
         changed = true
       } else if (method === 'turn/started') {
         const turn = record(params.turn)
         if (typeof turn.id === 'string') this.childTurns.set(owner, turn.id)
-        if (child) Object.assign(child, { state: 'working', unfinished: false })
+        if (child) Object.assign(child, { state: 'working', finished: false })
         changed = true
       } else if (method === 'turn/completed') {
         const turn = record(params.turn)
         const itsTurn = this.childTurns.get(owner)
         if (typeof turn.id !== 'string' || (itsTurn !== undefined && itsTurn !== turn.id)) return
         this.childTurnOver(owner)
-        if (child)
-          Object.assign(child, { state: 'waiting', unfinished: turn.status !== 'completed' })
+        if (child) Object.assign(child, { state: 'waiting', finished: turn.status === 'completed' })
         changed = true
       }
     }
@@ -1576,7 +1628,7 @@ export class CodexObservation {
   private publishActivity(): void {
     const items = [...this.activities.values()]
       .filter((item) => item.visible && (item.root === this.threadId || item.kind === 'command'))
-      .map(({ id, kind, label, state, unfinished, processId, root }) => ({
+      .map(({ id, kind, label, state, finished, processId, root }) => ({
         id,
         kind,
         label,
@@ -1584,7 +1636,7 @@ export class CodexObservation {
         ...(processId && { stoppable: true }),
         ...(root !== this.threadId && { ofALeftConversation: true }),
         ...(kind === 'agent' && state === 'waiting' && { letsTheSessionSleep: true }),
-        ...(unfinished && { unfinished })
+        ...(finished && { finished })
       }))
     this.emit({ type: 'background-changed', items })
     this.letGoOfThreadsWhoseCommandsEnded()

@@ -497,7 +497,6 @@ describe('CodexObservation: a conversation the tab moved away from while it work
 const AN_UNFINISHED_CHILD = expect.objectContaining({
   kind: 'agent',
   state: 'waiting',
-  unfinished: true,
   letsTheSessionSleep: true
 })
 
@@ -1064,18 +1063,18 @@ describe('CodexObservation', () => {
 
     it.each<[string, object, (f: Seen) => void, object[], object[]]>([
       [
-        'at rest once Codex unloads it',
+        'at rest and waited on once Codex unloads it',
         SPAWNED_BY_A_TOOL_CALL,
         (f) => says(f, 'notLoaded'),
         [AT_REST],
-        []
+        [AN_UNFINISHED_CHILD]
       ],
       [
-        'at rest, for one with a task name, once Codex unloads it',
+        'at rest and waited on, for one with a task name, once Codex unloads it',
         SPAWNED_AS_ACTIVITY,
         (f) => says(f, 'notLoaded'),
         [AT_REST],
-        []
+        [AN_UNFINISHED_CHILD]
       ],
       [
         'at rest and waited on once it has a system error',
@@ -1132,6 +1131,56 @@ describe('CodexObservation', () => {
         expect(await f.runtime.stillWorking(TAB)).toBe(false)
       }
     )
+  })
+
+  // CODEX§4
+  it.each<[string, string | undefined, object[]]>([
+    ['is waited on after its last turn failed', 'failed', [AN_UNFINISHED_CHILD]],
+    ['is waited on after its last turn was interrupted', 'interrupted', [AN_UNFINISHED_CHILD]],
+    ['is not waited on after its last turn completed', 'completed', []],
+    ['is waited on when Koloft knows nothing of its last turn', undefined, [AN_UNFINISHED_CHILD]]
+  ])(
+    'a child Codex had unloaded and the main agent brings back without new work %s',
+    async (_what, itsLastTurn, waitsOn) => {
+      const f = fixture()
+      f.bind()
+      const childIs = (type: string) =>
+        f.server('thread/status/changed', { threadId: B, status: { type } })
+      if (itsLastTurn) {
+        f.server('turn/started', { turn: { id: 'main' } })
+        f.server('item/completed', SPAWNED_BY_A_TOOL_CALL)
+        f.server('turn/started', { threadId: B, turn: { id: 'child' } })
+        f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
+        childIs(itsLastTurn === 'failed' ? 'systemError' : 'idle')
+        f.server('turn/completed', { threadId: B, turn: { id: 'child', status: itsLastTurn } })
+        childIs('notLoaded')
+        expect(f.runtime.parkedWork(TAB)).toEqual(waitsOn)
+      }
+      f.server('turn/started', { turn: { id: 'back' } })
+      const { item } = callOnTheChild('resumeAgent', 'pendingInit')
+      f.server('item/started', { item: { ...item, status: 'inProgress', agentsStates: {} } })
+      childIs('idle')
+      f.server('item/completed', { item })
+      f.server('turn/completed', { turn: { id: 'back', status: 'completed' } })
+      expect(f.background()).toEqual([expect.objectContaining({ state: 'waiting' })])
+      expect(f.runtime.parkedWork(TAB)).toEqual(waitsOn)
+      expect(await f.runtime.stillWorking(TAB)).toBe(false)
+    }
+  )
+
+  // CODEX§4
+  it('a child that says only that it is idle, after the tab went to another conversation, is at rest and waited on once the tab is back', async () => {
+    const f = fixture()
+    f.bind()
+    f.server('turn/started', { turn: { id: 'main' } })
+    f.server('item/completed', SPAWNED_BY_A_TOOL_CALL)
+    f.server('turn/started', { threadId: B, turn: { id: 'child' } })
+    f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
+    f.bind('44444444-4444-4444-8444-444444444444', 2)
+    f.server('thread/status/changed', { threadId: B, status: { type: 'idle' } })
+    f.bind(A, 3, 'thread/resume')
+    expect(f.runtime.parkedWork(TAB)).toEqual([AN_UNFINISHED_CHILD])
+    expect(await f.runtime.stillWorking(TAB)).toBe(false)
   })
 
   // CODEX§4
