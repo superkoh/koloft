@@ -1244,6 +1244,16 @@ describe('CodexObservation', () => {
       helperIs(f, 'idle')
       turnOver(f, id, 'interrupted')
     }
+    const isInterruptedByTheOwner = (f: Fixture, id: string) => {
+      helperIs(f, 'idle')
+      turnOver(f, id, 'interrupted')
+    }
+    const holdsNothing = async (f: Fixture) => {
+      expect(f.background()).toEqual([])
+      expect(f.status()).toBe('waiting')
+      expect(f.runtime.parkedWork(TAB)).toEqual([])
+      expect(await f.runtime.stillWorking(TAB)).toBe(false)
+    }
     const fails = (f: Fixture, id: string) => {
       helperIs(f, 'systemError')
       turnOver(f, id, 'failed')
@@ -1287,7 +1297,8 @@ describe('CodexObservation', () => {
         givenNewWorkAfterIt(endsAsCodex161TellsIt, endsAsCodex161TellsIt)
       ],
       ['after its turn failed', givenNewWorkAfterIt(fails)],
-      ['after it was interrupted', givenNewWorkAfterIt(isInterrupted)],
+      ['after the main agent interrupted it', givenNewWorkAfterIt(isInterrupted)],
+      ['after the owner interrupted it', givenNewWorkAfterIt(isInterruptedByTheOwner)],
       [
         'it was given while still at its first',
         (f) => {
@@ -1299,15 +1310,15 @@ describe('CodexObservation', () => {
         }
       ]
     ])(
-      'is listed as working again under its name, and keeps the session working, when it does new work %s, until that work ends',
-      (_when, doesNewWork) => {
+      'is listed as working again under its name, and keeps the session working, when it does new work %s, until that work ends; then it is off the list and holds nothing',
+      async (_when, doesNewWork) => {
         const f = withAHelperAtWork()
         const itEnds = doesNewWork(f)
         expect(f.background()).toEqual(AT_WORK)
         expect(f.status()).toBe('working')
+        expect(await f.runtime.stillWorking(TAB)).toBe(true)
         itEnds(f, 'second')
-        expect(f.background()).toEqual([])
-        expect(f.status()).toBe('waiting')
+        await holdsNothing(f)
       }
     )
 
@@ -1347,12 +1358,11 @@ describe('CodexObservation', () => {
         }
       ]
     ])(
-      'is not listed, and leaves the session waiting, when it gets a plain message %s',
-      (_when, getsAMessage) => {
+      'is not listed, leaves the session waiting and holds nothing, when it gets a plain message %s',
+      async (_when, getsAMessage) => {
         const f = withAHelperAtWork()
         getsAMessage(f)
-        expect(f.background()).toEqual([])
-        expect(f.status()).toBe('waiting')
+        await holdsNothing(f)
       }
     )
   })
@@ -1521,16 +1531,19 @@ describe('CodexObservation', () => {
         { status: 'completed', exitCode: 0 }
       ]
     ])(
-      'a child announced as sub-agent activity, %s; its prints and its end still count',
-      (_what, stops, itsEnd) => {
+      'a child announced as sub-agent activity, %s; its prints and its end still count, and until that end the session still works',
+      async (_what, stops, itsEnd) => {
         const f = fixture()
         f.bind()
+        f.server('turn/started', { turn: { id: 'main' } })
         isTold(f, 'item/started', 'started')
         isTold(f, 'item/completed', 'started')
         f.server('turn/started', { threadId: B, turn: { id: 'child' } })
         f.server('item/started', { threadId: B, item: command })
+        f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
         stops(f)
         expect(f.background()).toEqual(listedWithStop)
+        expect(await f.runtime.stillWorking(TAB)).toBe(true)
         const { id } = commandIn(f)!
         expect(f.observer.processOf(id)).toEqual({ threadId: B, processId: '19270' })
         f.server('item/commandExecution/outputDelta', {
@@ -1543,6 +1556,8 @@ describe('CodexObservation', () => {
         ])
         f.server('item/completed', { threadId: B, item: { ...command, ...itsEnd } })
         expect(f.background()).toEqual([])
+        expect(f.runtime.parkedWork(TAB)).toEqual([])
+        expect(await f.runtime.stillWorking(TAB)).toBe(false)
       }
     )
 

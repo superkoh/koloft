@@ -3395,6 +3395,21 @@ describe('CodexSessions', () => {
         expect(await deps.runtime.stillWorking(id)).toBe(false)
       })
 
+      it('lists and waits on a helper with a task name that had finished before the connection broke, and was given new work and interrupted in it meanwhile', async () => {
+        const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
+        bind()
+        inAMainTurn('main', () => {
+          v2Spawns()
+          childStarts('first')
+        })
+        v2Ends()
+        expect(helpersListed()).toBeUndefined()
+        expect(waitedOn(id)).toEqual([])
+        await theConnectionIsBackAndCodexHolds({ [CHILD]: { ...V2, ...INTERRUPTED } })
+        expect(helpersListed()).toEqual(V2_AT_REST)
+        expect(waitedOn(id)).toEqual(V2_AT_REST)
+      })
+
       async function aHelperStoppedOnPurposeBeforeTheConnectionBroke(): Promise<string> {
         const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
         bind()
