@@ -1160,7 +1160,8 @@ describe('codex and agy in a Koloft terminal run on an account from Settings ▸
     ['codex', ['exec', '--help']],
     ['agy', ['-p', '--help']],
     ['agy', ['mcp', 'add', 'srv', '--', 'npx', 'tool', '-p', '3000']],
-    ['agy', ['--model', '-p', 'mcp', 'list']]
+    ['agy', ['--model', '-p', 'mcp', 'list']],
+    ['agy', ['acp', '--login']]
   ] as const)(
     '%s %j never reaches the model, so it asks for no account and runs as it is',
     (bin, args) => {
@@ -1187,8 +1188,9 @@ describe('codex and agy in a Koloft terminal run on an account from Settings ▸
 
   it.each([
     ['codex', ['exec', 'say hi']],
-    ['agy', ['-p', 'say hi']]
-  ] as const)('%s with no usable account is refused and never starts', async (bin, args) => {
+    ['agy', ['-p', 'say hi']],
+    ['agy', ['acp']]
+  ] as const)('%s %j with no usable account is refused and never starts', async (bin, args) => {
     const r = await runShimPick([...args], { account: null }, UTIL, bin)
     expect(r.status).toBe(SHIM_FOUND_NO_ACCOUNT_EXIT)
     expect(r.stderr).toContain(NO_USABLE_ACCOUNT[bin])
@@ -1203,38 +1205,43 @@ describe('codex and agy in a Koloft terminal run on an account from Settings ▸
   })
 
   // AGY§6
-  it('agy -p on a Google account runs in that account’s folder, with the sign-in kept in it and no key, not even one the shell exported, nor the shell’s switch to Application Default Credentials', async () => {
-    const r = await runShimPick(
-      ['--model', 'x', '-p', 'say hi'],
-      { account: 'g1', home: '/koloft/agy-homes/g1', banner: 'koloft: → g1' },
-      { ...UTIL, GEMINI_API_KEY: 'from-a-profile', AGY_ADC_AUTH: '1' },
-      'agy'
-    )
-    expect(r.status).toBe(0)
-    expect(r.realArgs0).toEqual([
-      '--gemini_dir=/koloft/agy-homes/g1',
-      '--model',
-      'x',
-      '-p',
-      'say hi'
-    ])
-    expect(r.realEnv?.WSL_INTEROP).toBe('koloft')
-    expect(r.realEnv?.GEMINI_API_KEY).toBeUndefined()
-    expect(r.realEnv?.AGY_ADC_AUTH).toBeUndefined()
-  })
+  it.each([
+    [['--model', 'x', '-p', 'say hi']],
+    [['-p', 'usage']],
+    [['--prompt', 'login']],
+    [['acp']]
+  ])(
+    'agy %j on a Google account runs in that account’s folder, with the sign-in kept in it and no key, not even one the shell exported, nor the shell’s switch to Application Default Credentials',
+    async (args) => {
+      const r = await runShimPick(
+        args,
+        { account: 'g1', home: '/koloft/agy-homes/g1', banner: 'koloft: → g1' },
+        { ...UTIL, GEMINI_API_KEY: 'from-a-profile', AGY_ADC_AUTH: '1' },
+        'agy'
+      )
+      expect(r.status).toBe(0)
+      expect(r.realArgs0).toEqual(['--gemini_dir=/koloft/agy-homes/g1', ...args])
+      expect(r.realEnv?.WSL_INTEROP).toBe('koloft')
+      expect(r.realEnv?.GEMINI_API_KEY).toBeUndefined()
+      expect(r.realEnv?.AGY_ADC_AUTH).toBeUndefined()
+    }
+  )
 
-  it('agy -p on a key account gets the key Koloft hands over, never on stdio', async () => {
-    fs.writeFileSync(path.join(secretsKoloftHolds, 'k1'), 'AIza-NEVER-ON-STDIO')
-    const r = await runShimPick(
-      ['-p', 'say hi'],
-      { account: 'k1', home: '/koloft/agy-homes/k1', banner: 'koloft: → k1', kind: 'apikey' },
-      UTIL,
-      'agy'
-    )
-    expect(r.status).toBe(0)
-    expect(r.realEnv?.GEMINI_API_KEY).toBe('AIza-NEVER-ON-STDIO')
-    expect(r.stderr).not.toContain('NEVER-ON-STDIO')
-  })
+  it.each([[['-p', 'say hi']], [['acp']]])(
+    'agy %j on a key account gets the key Koloft hands over, never on stdio',
+    async (args) => {
+      fs.writeFileSync(path.join(secretsKoloftHolds, 'k1'), 'AIza-NEVER-ON-STDIO')
+      const r = await runShimPick(
+        args,
+        { account: 'k1', home: '/koloft/agy-homes/k1', banner: 'koloft: → k1', kind: 'apikey' },
+        UTIL,
+        'agy'
+      )
+      expect(r.status).toBe(0)
+      expect(r.realEnv?.GEMINI_API_KEY).toBe('AIza-NEVER-ON-STDIO')
+      expect(r.stderr).not.toContain('NEVER-ON-STDIO')
+    }
+  )
 
   it('agy -p on a key account whose key is missing is refused', async () => {
     const r = await runShimPick(
@@ -1256,7 +1263,8 @@ describe('agy guard (Koloft terminal hard block — the same funnel as claude an
     [[]],
     [['-i', 'fix the bug']],
     [['--model', 'models', '-c']],
-    [['--conversation', 'abc']]
+    [['--conversation', 'abc']],
+    [['agentview']]
   ])('an interactive form %j in a Koloft terminal is refused before the real agy runs', (args) => {
     const r = runShim(args, UTIL, 'agy')
     expect(r.status).toBe(1)
@@ -1264,14 +1272,20 @@ describe('agy guard (Koloft terminal hard block — the same funnel as claude an
     expect(r.realArgs).toBeNull()
   })
 
-  it.each([[['mcp', 'list']], [['update']], [['--version']]])(
-    'a form that opens no TUI %j passes through untouched',
-    (args) => {
-      const r = runShim(args, UTIL, 'agy')
-      expect(r.status).toBe(0)
-      expect(r.realArgs).toEqual(args)
-    }
-  )
+  it.each([
+    [['login']],
+    [['logout']],
+    [['usage']],
+    [['conversations', 'list']],
+    [['server', 'status']],
+    [['mcp', 'list']],
+    [['update']],
+    [['--version']]
+  ])('a form that opens no TUI %j passes through untouched', (args) => {
+    const r = runShim(args, UTIL, 'agy')
+    expect(r.status).toBe(0)
+    expect(r.realArgs).toEqual(args)
+  })
 })
 
 describe('claude shim (scheduled jobs: first prompt + session name ride env vars, never the typed command line — BB-E19 / §4.6)', () => {
