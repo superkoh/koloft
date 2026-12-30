@@ -766,7 +766,7 @@ describe('CronRunner — #1357: a scheduled refusal that keeps holding folds int
     ])
   })
 
-  it('a refusal while a launched run that never started still waits on its trust check to write its "did not start" line starts a new line and toast, and that line is still written once the check settles', async () => {
+  it('a refusal while a launched run that never started still waits on its trust check starts a new line and toast above the "did not start" line, which is on record before the check settles and gets the trust hint once it does', async () => {
     let resolveTrust!: (trusted: boolean) => void
     const h = makeHarness([makeJob(HOURLY)], {
       bootTime: at(10, 30),
@@ -782,28 +782,30 @@ describe('CronRunner — #1357: a scheduled refusal that keeps holding folds int
     expect(h.launch).toHaveBeenCalledTimes(1)
     await h.fireTimers(at(12, 0, 25))
     expect(h.runner.state().live).toEqual([])
+    const notes = (): unknown[] => h.loadedAgain()[0].history.map((l) => [l.dueAt, l.note, l.count])
+    expect(notes()).toEqual([
+      [at(12, 0), 'Claude did not start within 5 seconds', undefined],
+      [at(11, 0), ACCOUNT_CHECK_REASON, undefined]
+    ])
 
     h.flags.account = false
     await h.tick(at(13, 0, 20))
     expect(h.launch).toHaveBeenCalledTimes(1)
-    expect(h.jobs[0].history).toEqual([
-      { dueAt: at(13, 0), state: 'failed', note: ACCOUNT_CHECK_REASON },
-      { dueAt: at(11, 0), state: 'failed', note: ACCOUNT_CHECK_REASON }
-    ])
     expect(couldNotStart(h.toasts)).toEqual(
       Array(2).fill(`⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`)
     )
 
-    resolveTrust(true)
+    resolveTrust(false)
     await flush()
-    expect(h.jobs[0].history.map((l) => [l.dueAt, l.state, l.note, l.count])).toEqual(
-      expect.arrayContaining([
-        [at(13, 0), 'failed', ACCOUNT_CHECK_REASON, undefined],
-        [at(12, 0), 'failed', 'Claude did not start within 5 seconds', undefined],
-        [at(11, 0), 'failed', ACCOUNT_CHECK_REASON, undefined]
-      ])
-    )
-    expect(h.jobs[0].history).toHaveLength(3)
+    expect(notes()).toEqual([
+      [at(13, 0), ACCOUNT_CHECK_REASON, undefined],
+      [
+        at(12, 0),
+        'Claude did not start within 5 seconds — Koloft cannot see that Claude trusts this folder; start one session here first',
+        undefined
+      ],
+      [at(11, 0), ACCOUNT_CHECK_REASON, undefined]
+    ])
     expect(couldNotStart(h.toasts)).toEqual([
       `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`,
       `⏰ Nightly report could not start: ${ACCOUNT_CHECK_REASON}`,
@@ -1667,24 +1669,46 @@ describe('CronRunner — #3605: a time that passed while Koloft was closed or th
       asleep: at(10, 1, 25),
       awake: at(12, 0)
     },
-    { sleep: 'a sleep of 55 seconds', asleep: at(10, 0, 40), awake: at(10, 1, 35) }
+    { sleep: 'a sleep of 55 seconds', asleep: at(10, 0, 40), awake: at(10, 1, 35) },
+    {
+      sleep: 'a long sleep that falls while its screen is read at the start deadline',
+      asleep: at(10, 1, 30),
+      awake: at(12, 0)
+    },
+    {
+      sleep: 'a long sleep whose wake finds that screen read before the tick',
+      asleep: at(10, 1, 30),
+      awake: at(12, 0),
+      screenFirst: true
+    }
   ])(
     'a run cut by $sleep as it started gets its whole time to start again after the wake, and is stopped only when that is over too',
-    async ({ asleep, awake }) => {
-      const h = makeHarness([makeJob({ schedule: { kind: 'daily', at: '21:00' } })])
+    async ({ asleep, awake, screenFirst }) => {
+      let screenIsRead = (_screen: string[]): void => {}
+      const h = makeHarness([makeJob({ schedule: { kind: 'daily', at: '21:00' } })], {
+        screenSinceItsLaunch: () => new Promise((r) => (screenIsRead = r))
+      })
       h.runner.start()
       await h.runner.runNow('j1')
       await h.fireTimers(asleep)
 
+      if (screenFirst) {
+        h.setClock(awake)
+        screenIsRead([])
+        await flush()
+      }
       await h.sleepUntil(awake)
+      screenIsRead([])
       await h.fireTimers(awake + 89 * SEC)
       expect(h.killTab).not.toHaveBeenCalled()
       expect(h.runner.state().live).toMatchObject([{ state: 'launching' }])
 
       await h.fireTimers(awake + 90 * SEC)
+      screenIsRead([])
+      await flush()
       expect(h.killTab).toHaveBeenCalledTimes(1)
       expect(h.jobs[0].history).toMatchObject([
-        { state: 'failed', note: 'Claude did not start within 90 seconds' }
+        { state: 'failed', note: 'Claude did not start within 90 seconds and said nothing' }
       ])
     }
   )
@@ -2073,6 +2097,13 @@ describe('CronRunner — a live run growing up', () => {
       note: 'Codex exited (code 255) before it started: ssh: connect to host devbox port 22: Operation timed out'
     },
     {
+      how: 'got no account from Koloft',
+      backend: 'claude',
+      exit: { exitCode: 78, unexpected: true },
+      screen: ['koloft: picking an account took too long. Try again.'],
+      note: 'Claude exited (code 78) before it started: koloft: picking an account took too long. Try again.'
+    },
+    {
       how: 'was killed with no screen to read',
       backend: 'agy',
       exit: { exitCode: 0, signal: 9, unexpected: true },
@@ -2097,16 +2128,19 @@ describe('CronRunner — a live run growing up', () => {
 
   it.each([
     { secret: 'a Claude account token', is: `sk-ant-oat01-${'Ab3_'.repeat(20)}` },
+    { secret: 'the first letters of a key', is: 'sk-ant-abc' },
     { secret: 'a tab pass', is: '0a1b2c3d'.repeat(8) },
     { secret: 'an API key in two parts', is: `${'0a1b2c3d'.repeat(4)}.QwErTyUiOp123456` },
-    { secret: 'a GitHub token in an address', is: `ghp_${'Ab3d'.repeat(9)}`, inAnAddress: true }
+    { secret: 'a base64 key', is: `Ab3+/${'Cd4/'.repeat(9)}==` },
+    { secret: 'an address with a login', is: 'https://me:hunter@example.com/x', leaks: 'hunter' },
+    { secret: 'a login header', is: 'Authorization: Basic bWU6aHVudGVy', leaks: 'bWU6aHVudGVy' },
+    { secret: 'a key given as an option', is: '--api-key hunter', leaks: 'hunter' },
+    { secret: 'a quoted value', is: 'token: "correct horse battery"', leaks: 'horse' }
   ])(
     'the error of a run that could not start never carries $secret into the saved file, a toast or a card',
-    async ({ is, inAnAddress }) => {
+    async ({ is, leaks }) => {
       const h = makeHarness([makeJob()], { bootTime: T0 - 1 * MIN })
-      h.flags.screen = [
-        `Error: refused ${inAnAddress ? `https://me:${is}@example.com/x.git` : is} today`
-      ]
+      h.flags.screen = [`Error: refused ${is}`]
       h.runner.start()
       await h.tick(at(10, 0, 20))
       h.runner.onPtyExit('tab-1', undefined, { exitCode: 1, unexpected: true })
@@ -2115,7 +2149,7 @@ describe('CronRunner — a live run growing up', () => {
       expect(h.loadedAgain()[0].history[0].note).toMatch(/: Error: refused .*…/)
       const told = JSON.stringify([h.loadedAgain(), h.toasts, h.inbox.all(), h.highNotices])
       expect(h.inbox.all()).toHaveLength(1)
-      for (const part of is.split('.')) expect(told).not.toContain(part)
+      for (const part of leaks ? [leaks] : is.split(/[./]+/)) expect(told).not.toContain(part)
     }
   )
 
@@ -3067,12 +3101,12 @@ describe('CronRunner — BB-N02: the runner never writes into a session', () => 
     },
     {
       shows: 'something that is no question',
-      screen: ['Fetching settings', '⠋ Connecting…', ''],
+      screen: ['Fetching settings', '⠋ Connecting…', '', '? for shortcuts'],
       what: 'Claude did not start within 5 seconds; its screen said “Connecting…”'
     },
     {
       shows: 'only the line Koloft prints about the account',
-      screen: ['koloft: → work · 5h 20%', ''],
+      screen: ['koloft: probe failed, round-robin → work', ''],
       what: 'Claude did not start within 5 seconds and said nothing'
     }
   ])(
@@ -3846,8 +3880,11 @@ describe('CronRunner — #22: Koloft tidies a run’s folder once nothing uses i
       expect(h.jobs[0].history[0]).toMatchObject({ state: 'quit', removed: true })
     })
 
-    it('a run that quits before it started is not kept: its folder is tidied at once', async () => {
-      const h = makeHarness([makeJob()])
+    it('a run that quits before it started is on record and its folder tidied at once, and the reason its screen gives later joins that line', async () => {
+      let screenIsRead!: (screen: string[]) => void
+      const h = makeHarness([makeJob()], {
+        screenSinceItsLaunch: () => new Promise((r) => (screenIsRead = r))
+      })
       await h.runner.runNow('j1')
       h.tidied.set(RUN, REMOVED)
       h.flags.folders = [RUN]
@@ -3855,7 +3892,15 @@ describe('CronRunner — #22: Koloft tidies a run’s folder once nothing uses i
       h.runner.onPtyExit('tab-1', { treeRoot: folderOf(RUN) }, crash)
       await flush()
       expect(h.tidyRun.mock.calls).toEqual([['/ws/a', RUN, undefined]])
-      expect(h.jobs[0].history[0].state).toBe('failed')
+      const onRecord = { state: 'failed', worktree: RUN, removed: true }
+      const what = 'Claude exited (code 1) before it started'
+      expect(h.loadedAgain()[0].history).toMatchObject([{ ...onRecord, note: what }])
+
+      screenIsRead(['Error: no such file'])
+      await flush()
+      expect(h.loadedAgain()[0].history).toMatchObject([
+        { ...onRecord, note: `${what}: Error: no such file` }
+      ])
     })
 
     it('after ⇧⌘R resumes the session in the kept tab, closing it waits for that session’s process to end before the folder goes, and a second crash keeps it again', async () => {

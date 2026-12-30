@@ -4,7 +4,7 @@ const TELLS_OF_AN_ERROR =
   /error|fatal|fail|panic|denied|refused|cannot|can't|could not|not found|no such|unable|invalid|missing|timed out|closed by/i
 const POINTS_AT_THE_LINES_ABOVE = /\bsee (?:the error )?above$/
 const SAID_BY_KOLOFT = /^\[Koloft\]/
-const ACCOUNT_NOTICE_STARTS = 'koloft: '
+const TELLS_WHICH_ACCOUNT = /^koloft: (?:.*→|this account has no )/
 const ASKS_SOMETHING = /\S\?(?=\s|$)|[:：]$/
 const AN_OPTION_OR_A_KEY_HINT = /^(?:\d+\.\s|\?\s|(?:press )?(?:enter|esc)\b)/i
 const FRAME_AROUND_A_LINE = /^[\s\p{So}|❯›>•]+|[\s\p{So}|]+$/gu
@@ -38,7 +38,7 @@ const SECRETS = [
 ]
 
 function wordsOn(screen: string[]): string[] {
-  const accountNotice = screen.findLastIndex((line) => line.startsWith(ACCOUNT_NOTICE_STARTS))
+  const accountNotice = screen.findLastIndex((line) => TELLS_WHICH_ACCOUNT.test(line))
   return screen
     .slice(accountNotice + 1)
     .map((line) => line.replace(FRAME_AROUND_A_LINE, ''))

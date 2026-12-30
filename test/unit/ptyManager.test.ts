@@ -799,11 +799,15 @@ describe('PtyManager on a remote tab whose line reconnects by itself, while that
     last.ended({ exitCode: 0 })
   })
 
-  it('a tab that ends while the list is on screen says so to whoever keeps its last screen and gives that screen to nobody who asks what it said, after showing at once what the machine said last; one that ends with its session back does not', async () => {
+  it('a tab that ends while the list is on screen says so to whoever keeps its last screen and gives that screen to nobody who asks what it said, even when the tab is forgotten meanwhile, after showing at once what the machine said last; one that ends with its session back does not', async () => {
     const endsAfter = async (
       lastOutput: string
     ): Promise<{ shown: string; listed: boolean; said?: string[] }> => {
       const { mgr, id, last, shown } = agentReads(RECONNECTING_LINE)
+      mgr.unwrappedScreenOf = async () => {
+        mgr.reapDead()
+        return ['> ']
+      }
       mgr.write(id, 'words')
       await vi.advanceTimersByTimeAsync(SSH_GIVES_UP_AFTER_MS)
       last.said(RETRIES)
@@ -834,7 +838,7 @@ describe('PtyManager.screenSinceItsLaunch: what a tab said since Koloft typed th
     screen?: string[]
   ): { terminal: FakeTerminal; since: () => Promise<string[] | undefined> } => {
     const mgr = new PtyManager(terminals)
-    mgr.screenOf = async () => screen
+    mgr.unwrappedScreenOf = async () => screen
     const { id } = mgr.create({
       kind: 'claude',
       koloftShim: SHIM,
@@ -845,16 +849,15 @@ describe('PtyManager.screenSinceItsLaunch: what a tab said since Koloft typed th
     return { terminal: terminals.last, since: () => mgr.screenSinceItsLaunch(id) }
   }
 
-  it('gives the lines below the typed line, however that line wraps, with each line the screen broke whole again', async () => {
-    const error = `Error: refused ${'0a1b2c3d'.repeat(8)} today`.padEnd(100, '!')
+  it('gives the lines below the typed line, however that line wraps', async () => {
     expect(wrapped(`me@mac ~ % ${LAUNCH}`).length).toBeGreaterThan(1)
     const tab = launchedTab([
       'Last login: Fri Oct  9 on ttys004',
       ...wrapped(`me@mac ~ % ${LAUNCH}`),
-      ...wrapped(error),
+      'Error: no such file',
       'Bye'
     ])
-    expect(await tab.since()).toEqual([error, 'Bye'])
+    expect(await tab.since()).toEqual(['Error: no such file', 'Bye'])
   })
 
   it('gives the first output of a tab that ended before the window drew it, without the colours, and nothing for one still open that the window cannot read', async () => {
@@ -1182,7 +1185,7 @@ describe('a tab that runs on without Koloft', () => {
     terminal.notes.at(-1) ?? terminal.asked.outlivesKoloft!.note
 
   // ADR-0062
-  it('comes back in the next Koloft as the same tab, from the note of the first shipped version, with what a later one adds passed over', () => {
+  it('comes back in the next Koloft as the same tab, from the note of the first shipped version, with what a later one adds passed over, and gives no screen since a launch line this Koloft never typed', async () => {
     const note = JSON.stringify({
       id: 'pty-old-abcd-1',
       kind: 'claude',
@@ -1227,6 +1230,8 @@ describe('a tab that runs on without Koloft', () => {
       cwd: '/Users/me/work/src'
     })
     expect(names).toEqual([{ id: 'pty-old-abcd-2', name: 'vim' }])
+    manager.unwrappedScreenOf = async () => ['me@mac ~ % exec claude --resume the-session']
+    expect(await manager.screenSinceItsLaunch('pty-old-abcd-1')).toBeUndefined()
   })
 
   // ADR-0052
