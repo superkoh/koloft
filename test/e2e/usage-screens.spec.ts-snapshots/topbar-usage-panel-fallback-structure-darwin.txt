@@ -1,4 +1,4 @@
-div.tbu-pop [style="left: 8px; bottom: 42px;"]
+div.tbu-pop [data-menu="account-usage" style="left: 8px; bottom: 42px;"]
   {display: flex; position: fixed; background-color: rgb(28, 28, 31); box-shadow: rgba(0, 0, 0, 0.7) 0px 14px 40px -10px; width: 430px; max-height: 862px; flex-direction: column; font-size: 13px; z-index: 200; border-width: 1px; border-style: solid; border-color: rgba(255, 255, 255, 0.17); border-radius: 9px; padding: 6px; inset: auto auto 42px 8px}
   div.tbu-pop-head
     {display: flex; color: rgb(144, 139, 132); flex-shrink: 0; align-items: center; justify-content: space-between; font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 10.5px; letter-spacing: 0.84px; text-transform: uppercase; padding: 6px 8px 7px 8px}
