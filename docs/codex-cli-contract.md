@@ -596,8 +596,8 @@ one tool. 1 run per version and case, plus one per version without the restart.
   answered `agent with id <id> not found`. A command that such a child started in its new
   work, and left running, was alive before that close and gone after it (1 run per version).
 
-Not probed: Linux; a child of a child; `multi_agent_v2`, whose child leaves Koloft's list
-when it ends.
+Not probed: Linux; a child of a child; `multi_agent_v2`, whose child leaves the row when
+it ends.
 
 ### A child agent, read by a client that comes later
 
@@ -643,6 +643,9 @@ work; both versions the same unless said.
   child's `active` and `turn/started`, with no second `interacted`. In all 14 runs the parent's
   `item/completed` of `completed` came before that `active`.
 - **Only the child's own `active` says it works again**, then.
+- **`interrupt_agent` while the child waits for an approval sends no `active` any more** (3 runs
+  per version): the parent's `interrupted` pair, the child's `idle` and `turn/completed`
+  `interrupted`, then `serverRequest/resolved`.
 - A `completed` item's `id` is `subagent-completed-<turn ID of the child>`.
 - A child whose turn failed goes to `systemError` and `turn/completed` `failed`, and no
   `completed` or `interrupted` item comes for it.
