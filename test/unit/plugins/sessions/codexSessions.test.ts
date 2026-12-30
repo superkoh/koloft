@@ -2770,7 +2770,7 @@ describe('CodexSessions', () => {
     const WORKING = ['agent · Agent 33333333 · working']
     const V1: ThreadHeld = { helperOf: A }
     const V2: ThreadHeld = { helperOf: A, agentPath: '/root/lint_checker' }
-    const theMainAgentIsTold = (kind: 'started' | 'completed'): void =>
+    const theMainAgentIsTold = (kind: 'started' | 'interacted' | 'completed'): void =>
       server('item/completed', {
         item: {
           type: 'subAgentActivity',
@@ -3030,15 +3030,27 @@ describe('CodexSessions', () => {
         await sleepsOnlyAfterTheUsualTime(tab)
       })
 
-      it('lists a helper with a task name that was idle when Koloft read it under that name once it works, stays awake until it ends, and goes to sleep the usual time after', async () => {
+      it('lists a helper with a task name that was idle when Koloft read it under that name each time it is given new work, and stays awake until it ends; while it is finished it holds neither a scheduled run open nor the session awake past the usual time', async () => {
         const tab = await koloftIsBackAndFinds(V2)
-        expect(helpersListed()).toBeUndefined()
-        childStatus('active')
-        expect(helpersListed()).toEqual(['agent · lint_checker · working'])
-        await vi.advanceTimersByTimeAsync(FAR_PAST_IT_MS)
-        expect(slept).toEqual([])
-        v2Ends()
-        expect(helpersListed()).toBeUndefined()
+        const holdsNothing = async (): Promise<void> => {
+          expect(helpersListed()).toBeUndefined()
+          expect(deps.runtime.parkedWork(tab)).toEqual([])
+          expect(await deps.runtime.stillWorking(tab)).toBe(false)
+        }
+        await holdsNothing()
+        const doesNewWork = async (): Promise<void> => {
+          inAMainTurn('more', () => {
+            theMainAgentIsTold('interacted')
+            childStatus('active')
+          })
+          expect(helpersListed()).toEqual(['agent · lint_checker · working'])
+          await vi.advanceTimersByTimeAsync(FAR_PAST_IT_MS)
+          expect(slept).toEqual([])
+          v2Ends()
+          await holdsNothing()
+        }
+        await doesNewWork()
+        await doesNewWork()
         await sleepsOnlyAfterTheUsualTime(tab)
       })
 
