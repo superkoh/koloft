@@ -254,7 +254,7 @@ export async function makeOrRefillWorktree(
       on.rebuild ? '1' : '',
       machine ? '1' : ''
     ],
-    CHECKOUT_OF_A_HUGE_REPO_FITS_IN_MS + (machine ? COPY_OF_HUGE_INCLUDES_FITS_IN_MS : 0)
+    machine && CHECKOUT_OF_A_HUGE_REPO_FITS_IN_MS + COPY_OF_HUGE_INCLUDES_FITS_IN_MS
   )
   if (answer === null) throw new Error('No answer came back while the worktree was being made')
   const [outcome, ...rest] = answer.split('\n')

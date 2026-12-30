@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { execFileSync } from 'child_process'
 import { expect } from 'vitest'
+import { THIS_TEST_RUNS } from './endsWithThisTest'
 import { gitOnPath, programOnPath, realGit } from './gitShim'
 
 export const HALF_MADE_SHAPES = [
@@ -74,6 +75,7 @@ interface CheckedOutAt {
 export interface HalfMadeWorktree {
   expectItsCommittedFilesBackInPlace(on: CheckedOutAt): void
   expectFinishedInPlace(on: CheckedOutAt): void
+  expectMadeAnew(on: CheckedOutAt): void
   expectStillHalfMade(): void
   leaveHalfMadeAgain(): void
 }
@@ -108,12 +110,16 @@ export function leaveHalfMade(repo: string, tree: string, shape: HalfMadeShape):
     expect(gitIn(repo, 'rev-parse', 'HEAD')).toBe(mainHead)
   }
 
-  const expectItsCommittedFilesBackInPlace = ({ branch, head = tip }: CheckedOutAt): void => {
-    expectNothingLostNorLeftBeside()
+  const expectCheckedOut = ({ branch, head = tip }: CheckedOutAt): void => {
     expect(worktreesListed(repo)).toEqual(listedWhenWhole)
     expect(gitIn(tree, 'rev-parse', '--show-toplevel')).toBe(fs.realpathSync(tree))
     expect(gitIn(tree, 'branch', '--show-current')).toBe(branch)
     expect(gitIn(tree, 'rev-parse', 'HEAD')).toBe(head)
+  }
+
+  const expectItsCommittedFilesBackInPlace = ({ branch, head = tip }: CheckedOutAt): void => {
+    expectNothingLostNorLeftBeside()
+    expectCheckedOut({ branch, head })
     const changes = gitIn(tree, 'status', '--porcelain').split('\n')
     if (head === tip) {
       expect(filesIn(tree)).toMatchObject({ ...COMMITTED, ...left })
@@ -123,12 +129,20 @@ export function leaveHalfMade(repo: string, tree: string, shape: HalfMadeShape):
     }
   }
 
+  const expectTheIncludesInIt = (): void =>
+    expect(fs.readFileSync(path.join(tree, '.env'), 'utf8')).toBe(ENV_OF_THE_MAIN_CHECKOUT)
+
   return {
     leaveHalfMadeAgain: leaveItHalfMade,
     expectItsCommittedFilesBackInPlace,
     expectFinishedInPlace: (on) => {
       expectItsCommittedFilesBackInPlace(on)
-      expect(fs.readFileSync(path.join(tree, '.env'), 'utf8')).toBe(ENV_OF_THE_MAIN_CHECKOUT)
+      expectTheIncludesInIt()
+    },
+    expectMadeAnew: (on) => {
+      expectCheckedOut(on)
+      expect(gitIn(tree, 'status', '--porcelain')).toBe('')
+      expectTheIncludesInIt()
     },
     expectStillHalfMade: () => {
       expectNothingLostNorLeftBeside()
@@ -253,3 +267,36 @@ export const KILLS_BEFORE_IT_COULD_TIDY_UP = [
       )
   }
 ]
+
+export function gitHeldAsItWritesAFile(
+  tmp: string,
+  repo: string
+): { gitsHeld: () => number[]; letGo: () => void } {
+  const held = path.join(tmp, 'gits-held')
+  const goOn = path.join(tmp, 'git-may-go-on')
+  const filter = path.join(tmp, 'filter-that-holds-git')
+  fs.writeFileSync(held, '')
+  fs.writeFileSync(
+    filter,
+    `#!/bin/sh
+[ -e "${goOn}" ] || echo $PPID >> "${held}"
+while [ -e "${held}" ] && [ ! -e "${goOn}" ] && ${THIS_TEST_RUNS}; do sleep 0.02; done
+exec cat
+`,
+    { mode: 0o755 }
+  )
+  fs.writeFileSync(path.join(repo, '.git', 'info', 'attributes'), '* filter=holds\n')
+  gitIn(repo, 'config', 'filter.holds.smudge', filter)
+  const stillRuns = (pid: number): boolean => {
+    try {
+      return process.kill(pid, 0)
+    } catch {
+      return false
+    }
+  }
+  return {
+    gitsHeld: () =>
+      fs.readFileSync(held, 'utf8').split('\n').map(Number).filter(Boolean).filter(stillRuns),
+    letGo: () => fs.writeFileSync(goOn, '')
+  }
+}
