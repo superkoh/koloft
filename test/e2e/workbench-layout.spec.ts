@@ -679,3 +679,27 @@ test.describe('Workbench panel layout: T1 collapsed, T2 right column, T3 the TUI
     await expect.poll(() => layoutState(page)).toBe('T1')
   })
 })
+
+test('a notice that holds a raw error of thousands of characters takes at most four lines, and a click closes it at once', async ({
+  app,
+  page
+}) => {
+  await waitBooted(page)
+  const heightOfTheWordsOf = async (text: string): Promise<number> => {
+    await app.evaluate(
+      ({ BrowserWindow }, words) =>
+        BrowserWindow.getAllWindows()[0]?.webContents.send('toast:show', words),
+      text
+    )
+    const words = page.locator('.toast .toast-msg', { hasText: text })
+    return words.evaluate((el) => el.getBoundingClientRect().height)
+  }
+  const oneLine = await heightOfTheWordsOf('Folder is gone')
+  const rawError = 'fatal: unable to access the remote. '.repeat(200).trim()
+  expect(await heightOfTheWordsOf(rawError)).toBeLessThanOrEqual(4 * oneLine + 1)
+  await page.locator('.toast').click()
+  const LONG_BEFORE_IT_WOULD_LEAVE_BY_ITSELF_MS = 3000
+  await expect(page.locator('.toast')).toHaveCount(0, {
+    timeout: LONG_BEFORE_IT_WOULD_LEAVE_BY_ITSELF_MS
+  })
+})
