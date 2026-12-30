@@ -217,4 +217,24 @@ describe('an account stops working by itself', () => {
     await nextLook()
     expect(koloft.waitingIds()).toEqual(['offer'])
   })
+
+  it('a look of a service that named its own longer limit may take that long, and is dropped only after it', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount({
+      before: (mac) => (mac.aLookMayTakeMs = 4 * MINUTE)
+    })
+    const looksFor = (ms: number): void => {
+      mac.outside.onLook = () => new Promise((done) => setTimeout(done, ms))
+    }
+    mail.arrives('slow')
+    looksFor(3 * MINUTE)
+    await nextLook()
+    await pass(3 * MINUTE)
+    expect(koloft.waitingIds()).toEqual(['slow'])
+
+    mail.arrives('too-slow')
+    looksFor(5 * MINUTE)
+    await nextLook()
+    await pass(5 * MINUTE)
+    expect(koloft.waitingIds()).toEqual(['slow'])
+  })
 })

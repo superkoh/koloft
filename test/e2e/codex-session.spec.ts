@@ -70,6 +70,8 @@ import {
 } from './helpers/projectSettings'
 import { showRunHistory } from './helpers/cron'
 import {
+  aHelperBroughtBackKeepsItAwakeUntilClosed,
+  aHelperFinishes,
   anOldSessionAsksAgainUntilThePersonPicksTheModel,
   ASKS_TO_RUN_AN_MCP_TOOL,
   claudeRows,
@@ -1346,39 +1348,52 @@ test.describe('Codex sessions through the real method chooser, process transport
     }
   })
 
-  test('an idle Codex session goes to sleep: its CLI ends while its row and tab stay, and clicking it wakes the same thread in that tab', async ({
-    env
-  }) => {
-    installCodex(env)
-    env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
-    env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
-    seedSettings(env, { hintsOff: true })
-    const app = await launchApp(env)
-    try {
-      const page = await app.firstWindow()
-      await waitBooted(page)
-      await startCodex(page, env)
-      const first = codexCalls(env)[0]
-      await startSessionIn(page, 'ws-b', { method: 'Claude' })
-      await expect.poll(() => pendingAttention(page), { timeout: 25_000 }).toHaveLength(2)
-      await codexRows(page).click()
-      await wsRows(page, 'ws-b').first().click()
-      await expect.poll(() => processAlive(first.pid), { timeout: 40_000 }).toBe(false)
-      const asleepTab = await codexRows(page).getAttribute('data-tab-id')
-      await expect(codexRows(page)).toHaveClass(/\bst-idle\b/)
-      expect(await termIds(page)).toContain(asleepTab)
-      expect(codexCalls(env)).toHaveLength(1)
+  // CODEX§4
+  for (const withAHelper of [false, true])
+    test(`an idle Codex session${withAHelper ? ' whose helper finished and was never closed' : ''} goes to sleep: its CLI ends while its row and tab stay, and clicking it wakes the same thread in that tab${withAHelper ? ', where that helper, brought back with new work, keeps it awake until it is closed' : ''}`, async ({
+      env
+    }) => {
+      test.setTimeout(150_000)
+      installCodex(env)
+      env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+      env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
+      seedSettings(env, { hintsOff: true })
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        await startCodex(page, env)
+        const first = codexCalls(env)[0]
+        if (withAHelper) await aHelperFinishes(page, codexRows(page), env.home)
+        await startSessionIn(page, 'ws-b', { method: 'Claude' })
+        await expect.poll(() => pendingAttention(page), { timeout: 25_000 }).toHaveLength(2)
+        await codexRows(page).click()
+        await wsRows(page, 'ws-b').first().click()
+        await expect.poll(() => processAlive(first.pid), { timeout: 40_000 }).toBe(false)
+        const asleepTab = await codexRows(page).getAttribute('data-tab-id')
+        await expect(codexRows(page)).toHaveClass(/\bst-idle\b/)
+        expect(await termIds(page)).toContain(asleepTab)
+        expect(codexCalls(env)).toHaveLength(1)
 
-      await codexRows(page).click()
-      await expect.poll(() => codexCalls(env).length).toBe(2)
-      expect(codexCalls(env)[1].sessionId).toBe(first.sessionId)
-      await expect(codexRows(page)).not.toHaveAttribute('data-tab-id', asleepTab ?? '')
-      await expect(codexRows(page)).toHaveClass(/st-waiting|st-idle/, { timeout: 30_000 })
-      await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(asleepTab)
-    } finally {
-      await quitAndClose(app)
-    }
-  })
+        await codexRows(page).click()
+        await expect.poll(() => codexCalls(env).length).toBe(2)
+        expect(codexCalls(env)[1].sessionId).toBe(first.sessionId)
+        await expect(codexRows(page)).not.toHaveAttribute('data-tab-id', asleepTab ?? '')
+        await expect(codexRows(page)).toHaveClass(/st-waiting|st-idle/, { timeout: 30_000 })
+        await expect.poll(() => termIds(page), { timeout: 30_000 }).not.toContain(asleepTab)
+        if (withAHelper)
+          await aHelperBroughtBackKeepsItAwakeUntilClosed({
+            page,
+            row: codexRows(page),
+            home: env.home,
+            otherRow: wsRows(page, 'ws-b').first(),
+            pastItsSleepTimeMs: 2 * (WAITING_TO_IDLE_MS + IDLE_TO_SLEEP_MS),
+            alive: () => processAlive(codexCalls(env)[1].pid)
+          })
+      } finally {
+        await quitAndClose(app)
+      }
+    })
 
   test('a Codex worktree tab that goes to sleep keeps its untouched worktree and wakes in it, and closing it while asleep takes the worktree with it', async ({
     env

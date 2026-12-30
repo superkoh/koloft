@@ -119,6 +119,7 @@ export const agent = {
     sessionsOfItsKindOnOneMachineTalkWithTheirOwnTool: false,
     // CODEX§17
     mightNotTakeAMessageWhileItsTurnRuns: false,
+    aMessageKoloftCannotSeeMayRunAfterANo: false,
     // CODEX§12
     commandsItRunsCanHaveATerminalOfTheirOwn: true,
     // CODEX§12

@@ -21,6 +21,8 @@ export interface LineThing extends ThingRef {
   card: Omit<InboxCardInput, 'key' | 'level' | 'title'>
   workspaces?: string[]
   takenCareOfBy?: TakesCareOfIt[]
+  asksForAJob?: { task: string }
+  ownerSpokeLast?: true
 }
 
 export const LEAVES_WITHOUT_A_WORD = null
@@ -58,6 +60,7 @@ export interface LineSource<Ctx = unknown> {
   feed: InboxFeed<Ctx>
   accounts: LineAccounts<Ctx>
   everyMin(): number
+  lookWithinMs?: number
   settingKeys?: readonly string[]
 }
 

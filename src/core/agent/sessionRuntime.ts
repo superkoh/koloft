@@ -222,7 +222,7 @@ export class SessionRuntime extends EventEmitter<{
   }
 
   private holdsWork(e: RuntimeEntry): boolean {
-    return e.wakeupPending || e.background.length > 0
+    return e.wakeupPending || e.background.some((item) => !item.letsTheSessionSleep)
   }
 
   private entry(tabId: string): RuntimeEntry {

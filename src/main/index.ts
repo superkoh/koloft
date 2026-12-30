@@ -3347,7 +3347,10 @@ app.whenReady().then(() => {
   startRelay()
   setRelayEnabled(loadSettings().browserControl, ptyTabIds())
 
-  const hookDirs = setupHooks((tabId) => anotherLiveInstanceOwns(tabId, pidAlive))
+  const hookDirs = setupHooks(
+    (tabId) => anotherLiveInstanceOwns(tabId, pidAlive),
+    agentsMain.tabFilesStoppedJobsStartFrom()
+  )
   const statusline = setupStatusline()
   const playwrightBin = setupPlaywrightCli(cdpEnvDir())
   playwrightCliBin = playwrightBin

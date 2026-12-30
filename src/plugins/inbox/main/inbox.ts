@@ -266,13 +266,14 @@ export class Inbox implements InboxService {
   private bringBack(
     card: InboxCard,
     input: InboxCardInput,
-    { order, quiet }: PostOptions
+    { order, startsIn, quiet }: PostOptions
   ): string[] {
     const warnings: string[] = []
     const now = this.host.now()
     const { status } = card
     Object.assign(card, checkCardBody(input, warnings), {
       order,
+      startsIn,
       state: 'needs-you',
       stateSince: now,
       closedAt: null,
@@ -313,7 +314,7 @@ export class Inbox implements InboxService {
         existing.note = null
         delete existing.askingWhere
       }
-      Object.assign(existing, body, { order: options.order })
+      Object.assign(existing, body, { order: options.order, startsIn: options.startsIn })
       this.host.changed()
       if (becameHigh && !options.quiet) this.emitHighNotice(existing)
       return { status: 'updated', id: existing.id, warnings }
@@ -369,7 +370,8 @@ export class Inbox implements InboxService {
       press: null,
       note: null,
       lastPress: null,
-      ...(options.order !== undefined && { order: options.order })
+      ...(options.order !== undefined && { order: options.order }),
+      ...(options.startsIn && { startsIn: options.startsIn })
     }
     this.cards.set(card.id, card)
     this.host.changed()
@@ -485,7 +487,7 @@ export class Inbox implements InboxService {
     cardId: string,
     actionId: string,
     answers: InboxAnswers,
-    opts: { retry?: boolean; picked?: PickedPlace } = {}
+    opts: { retry?: boolean } & Pick<InboxPress, 'picked' | 'asksWhere'> = {}
   ): void {
     const card = this.cards.get(cardId)
     if (!card) fail('no such card')
@@ -503,7 +505,8 @@ export class Inbox implements InboxService {
       action: actionId,
       answers: taken,
       try: tries,
-      picked: opts.picked
+      picked: opts.picked,
+      asksWhere: opts.asksWhere
     }
     card.note = null
     delete card.askingWhere
@@ -523,6 +526,11 @@ export class Inbox implements InboxService {
     })
   }
 
+  askWhere(cardId: string): void {
+    const action = this.cards.get(cardId)?.actions[0]
+    if (action) this.press(cardId, action.id, {}, { asksWhere: true })
+  }
+
   cancelWhere(cardId: string): void {
     const card = this.cards.get(cardId)
     if (!card?.askingWhere) return
@@ -535,7 +543,8 @@ export class Inbox implements InboxService {
     if (card?.lastPress)
       this.press(cardId, card.lastPress.action, card.lastPress.answers, {
         retry: true,
-        picked: card.lastPress.picked
+        picked: card.lastPress.picked,
+        asksWhere: card.lastPress.asksWhere
       })
   }
 
@@ -562,7 +571,7 @@ export class Inbox implements InboxService {
     let outcome: StartSessionOutcome
     try {
       if (placesFor && !press.picked) {
-        const places = await placesFor(cardSnapshot, action)
+        const places = await placesFor(cardSnapshot, action, !!press.asksWhere)
         if (!stillActive()) return
         if (places.length) {
           card.press = null

@@ -10,6 +10,7 @@ import { installThen } from '../../../main/toolInstall'
 import { problemOf } from '../../../main/remote/ssh'
 import { agent } from '../agent'
 import { ClaudeBackend, machineHookSettings, type ClaudeBackendDeps } from './backend'
+import { settingsFilesNamedByJobs } from './backgroundCopies'
 import { ClaudeDialogWatch } from './claudeDialogWatch'
 import { ClaudeProgram } from './claudeProgram'
 import { aMomentLaterForAMove } from './jobMoves'
@@ -150,6 +151,7 @@ export const start: StartAgent = (koloft) => {
           }
         }
       ),
+      tabFilesItsStoppedJobsStartFrom: settingsFilesNamedByJobs,
       terminalSaid: (tabId, data) => dialogs.data(tabId, data),
       terminalEnded: (tabId) => dialogs.forget(tabId),
       machineChanged: (host) => tracker.fillMachineScratchpads(host),

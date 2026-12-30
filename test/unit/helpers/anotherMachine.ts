@@ -75,6 +75,24 @@ export const machineIoThatWantsASignIn: TreeIo = {
 const LINK_IS_UP = { from: Infinity, long: 0 }
 const STRETCHES_OF_FAILED_CALLS = [1, 2]
 export const EVERY_STRETCH_TAKES_UP_TO_MS = 120_000
+const ABOUT_HALF_THE_CALLS_OF_A_RESUME = 7
+const EVERY_STRETCH = { lengths: STRETCHES_OF_FAILED_CALLS, first: 1, last: Infinity }
+const EARLY = { first: 1, last: ABOUT_HALF_THE_CALLS_OF_A_RESUME }
+const LATE = { first: EARLY.last + 1, last: Infinity }
+export const EVERY_STRETCH_IN_PARTS = [
+  { fails: 'whichever early call', early: true, stretches: { lengths: [1], ...EARLY } },
+  { fails: 'whichever later call', early: false, stretches: { lengths: [1], ...LATE } },
+  {
+    fails: 'whichever two early calls in a row',
+    early: true,
+    stretches: { lengths: [2], ...EARLY }
+  },
+  {
+    fails: 'whichever two later calls in a row',
+    early: false,
+    stretches: { lengths: [2], ...LATE }
+  }
+]
 
 export function anotherMachineWhoseLinkBreaks() {
   let broken = LINK_IS_UP
@@ -114,11 +132,12 @@ export function anotherMachineWhoseLinkBreaks() {
     callsMadeSoFar: () => calls,
     async inEveryStretchOfCallsThatFails(
       whileItIsBroken: () => Promise<unknown>,
-      onceItIsBack: () => Promise<void>
+      onceItIsBack: () => Promise<void>,
+      { lengths, first, last } = EVERY_STRETCH
     ): Promise<unknown[]> {
       const answers: unknown[] = []
-      for (const long of STRETCHES_OF_FAILED_CALLS)
-        for (let from = 1, reached = true; reached; from++) {
+      for (const long of lengths)
+        for (let from = first, reached = true; reached && from <= last; from++) {
           calls = 0
           broken = { from, long }
           answers.push(await whileItIsBroken().catch(() => undefined))
