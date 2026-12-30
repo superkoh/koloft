@@ -494,7 +494,21 @@ only downloaded the public release.
   1.6.4 added `non_top_level`, `pinned`, `coordinator`, `has_waiting_steps` and
   `spawner_conversation_id`. `non_top_level` is 1 for a conversation started by `-p` until
   it takes a turn in the TUI, then 0, also after a later `-p` (1.6.5, Linux arm64,
-  2026-12-29); only opening it changes nothing.
+  2026-12-29); only opening it changes nothing, nor does a turn sent with
+  `SendUserCascadeMessage` (1.6.6, Linux arm64, 2026-12-30, 2 runs).
+  - **`showHeadlessSessions` hides the ones still at 1 from `/resume`, by the
+    `settings.json` of the folder agy runs on.** `/config` "Show Headless Sessions" off
+    writes `false`; on again takes the key out. Two folders sharing one list of
+    conversations (§4), `false` in one of them only: that one's `/resume` left the run out,
+    the other's showed it, whichever of the two it was. 1.6.6, Linux arm64, Docker
+    `--network none`, tmux, a stand-in model server, 2026-12-30, 1 run each. 1.6.3's db has
+    no such column.
+
+    Koloft dependent: `hidesScriptedRuns` in `src/agents/agy/main/agyAccounts.ts`. Koloft
+    has one list for `~/.gemini` and every account folder, and copies the keys of
+    `~/.gemini` over each account's at a launch, so that file decides when it has the key;
+    else `false` in the folder of any account Koloft still has does, unless it is only such
+    a copy. One opened in a Koloft tab stays in the sidebar until it is closed there.
   - (1.4.0, `.schema`) Every column but `conversation_id` and `raw_summary` is `NOT
     NULL`; text columns default to `""`, so a top-level row's
     `parent_conversation_id` is `''`, never NULL. `last_modified_time` and
@@ -845,9 +859,23 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
 
   In all 19 turns the reply line was on disk before `done`; the narrowest gap was 0.9 ms.
   So Koloft reads an Antigravity turn's reply from the transcript at `done` without
-  waiting for it. A remote tab runs this Linux build. Not measured: the macOS build (a
-  local tab on a Mac), agy 1.5.17 and later, a turn that ends after tool calls, a real
-  Google model.
+  waiting for it. A remote tab runs this Linux build. Not measured: a turn that ends after
+  tool calls, a real Google model.
+- **At `done` the transcript holds all of the turn and nothing of the next one (macOS
+  build).** 2026-12-30, agy 1.6.6, macOS arm64, `sandbox-exec` with only localhost open, the
+  API-key route against a fake Gemini server (answers after 500 ms), a python pty,
+  `AGY_CLI_OSC7501=on`, the transcript polled every ~1 ms; two runs, 14 `done` frames. The
+  next line was typed with its Enter about 30 ms or 330 ms after `done`:
+  - the reply line was on disk 4.8 … 16.0 ms before `done`;
+  - the next `USER_INPUT` line came only after that Enter, −4.4 … +6.1 ms from its `working`
+    (+34 and +36 ms for the first prompt of a launch). So a `working` that has arrived does
+    not mean its prompt is in the transcript yet;
+  - a line typed and sent while a turn ran went into the same run: its `USER_INPUT` came
+    15 … 19 ms after the first reply, with one `done` at the end of both and no `done` or
+    `working` between them (1.5.10 on Linux sent both, §16).
+
+  Koloft dependent: at `done` a local tab notes how long the transcript is and reads no
+  further, so a turn that begins during that read is left for its own `done`.
 
 ## §11 Status line and window title scripts
 

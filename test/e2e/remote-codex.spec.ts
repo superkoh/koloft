@@ -103,11 +103,15 @@ import {
   modelPicks,
   restoreFrom,
   seedAnOldCodexSessionWhereAModelApproves,
+  SESSIONS_THAT_SPAWN_A_HELPER,
+  startsAHelperThatOutlastsTheCase,
   stopsFromItsCard,
+  theHelpersKeepTheirSessionsAwakeUntilTheyEnd,
   threadsLetGo,
   threadsOpenedWith,
   toolApprovalAnswers,
   type CodexWireLine,
+  type HelperAtWork,
   type ThreadOpenedWith
 } from './helpers/codex'
 import {
@@ -1709,6 +1713,55 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       )
       expect(stillRunningOf(env, left)).toEqual(left)
       expect(machineServers(env)).toHaveLength(2)
+    } finally {
+      await quitAndClose(again.app)
+    }
+  })
+
+  // ADR-0039 CODEX§4
+  test('a helper agent still at work in a Codex session there when Koloft was quit to keep it running is on that row as working again once Koloft is back, under the name it had, whichever way Codex spawned it, and keeps the session from going to sleep until it ends', async ({
+    env
+  }) => {
+    test.setTimeout(360_000)
+    installCodexOnFakeRemote(env)
+    seedSettings(env, { hintsOff: true })
+    env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+    env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
+    const titled = (page: Page, title: string): Locator =>
+      wsRows(page, REMOTE_WS_NAME).filter({ hasText: title })
+    const left: (Omit<HelperAtWork, 'row'> & { title: string })[] = []
+    const first = await launchWithRemote(env)
+    try {
+      await addRemoteWorkspace(first.page, env)
+      for (const { title, line, onceItEnds } of SESSIONS_THAT_SPAWN_A_HELPER) {
+        fs.writeFileSync(path.join(machineHome(env), 'fake-codex-next-title'), title)
+        await newSessionInWith(first.page, REMOTE_WS_NAME, 'Codex')
+        const row = titled(first.page, title)
+        await expect(row).toHaveClass(/st-waiting/, { timeout: 60_000 })
+        const serverTab = (await row.getAttribute('data-tab-id'))!
+        left.push({
+          title,
+          name: await startsAHelperThatOutlastsTheCase(first.page, row, machineHome(env), line),
+          onceItEnds,
+          itsSessionIsAwake: () => serverAlive(env, serverTab)
+        })
+      }
+      await startSessionIn(first.page, 'ws-a', { method: 'Claude' })
+      await waitStartupTurnOver(first.page, 'ws-a')
+      await keepsRunningAndQuits(first)
+    } finally {
+      await quitAndClose(first.app)
+    }
+
+    const again = await launchWithRemote(env)
+    try {
+      await switchToRow(again.page, wsRows(again.page, 'ws-a').first())
+      await theHelpersKeepTheirSessionsAwakeUntilTheyEnd({
+        page: again.page,
+        home: machineHome(env),
+        helpers: left.map((helper) => ({ ...helper, row: titled(again.page, helper.title) })),
+        pastTheirSleepTimeMs: 2 * (WAITING_TO_IDLE_MS + IDLE_TO_SLEEP_MS)
+      })
     } finally {
       await quitAndClose(again.app)
     }

@@ -30,10 +30,12 @@ import {
   suggestionText,
   type PullNote
 } from '../freshnessView'
+import { useDismissOnOutside } from './menuPlace'
 import { PullConfirm } from './PullConfirm'
 import { gitPartsOf } from '../pluginUi'
 import '../accounts.css'
 
+export const FRESHNESS_CARD = 'workspace-freshness'
 const BLANK_ICON = <svg width={14} height={14} viewBox="0 0 24 24" />
 
 interface GitNote {
@@ -381,28 +383,16 @@ export function FreshnessPopover({
   const [failed, setFailed] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<number | null>(null)
 
+  useDismissOnOutside(!pulling && confirm === null, onClose, FRESHNESS_CARD)
   // PLATFORM§25
   useLayoutEffect(() => {
-    if (pulling) return
-    if (confirm !== null) {
-      const onKey = (e: KeyboardEvent): void => {
-        if (e.key === 'Escape') setConfirm(null)
-      }
-      window.addEventListener('keydown', onKey)
-      return () => window.removeEventListener('keydown', onKey)
-    }
+    if (confirm === null) return
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') setConfirm(null)
     }
-    window.addEventListener('click', onClose)
-    window.addEventListener('blur', onClose)
     window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('click', onClose)
-      window.removeEventListener('blur', onClose)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [confirm, pulling, onClose])
+    return () => window.removeEventListener('keydown', onKey)
+  }, [confirm])
 
   useEffect(() => {
     onBusy(pulling)
@@ -462,6 +452,7 @@ export function FreshnessPopover({
         <div
           ref={popRef}
           className="tbu-pop fx"
+          data-menu={FRESHNESS_CARD}
           style={{ left, top: fitTop }}
           onClick={(e) => e.stopPropagation()}
           onMouseEnter={onMouseEnter}

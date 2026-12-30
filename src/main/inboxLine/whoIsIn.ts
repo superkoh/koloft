@@ -1,4 +1,5 @@
 import { DONE_KEPT_MS, INBOX_LEVELS } from '@shared/inbox'
+import type { SessionOnIt } from '@core/sessionsOnThings'
 import type { InboxSettings } from '@shared/inboxSettings'
 import { keyInLine, type Ranking, type ThingInLine } from './lineFile'
 
@@ -9,7 +10,7 @@ export interface LineNow {
   hasContent(key: string): boolean
   itsJobIsOutOfDate(key: string): boolean
   settings: InboxSettings
-  sessionsOn: ReadonlySet<string>
+  sessionsOn: ReadonlyMap<string, SessionOnIt>
   startingASession: ReadonlySet<string>
   ownerIsNotDoneWith: ReadonlySet<string>
   otherCards: number

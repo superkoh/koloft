@@ -308,6 +308,7 @@ import {
   MODEL_AT_CAPACITY,
   sessionsAskingTheOwner,
   BROWSER_PARTITION,
+  PENDING_SESSION_TITLE,
   PLACEHOLDER_TITLES,
   exitedAbnormally,
   GIT_PLATFORMS,
@@ -940,7 +941,8 @@ function sidebarTitle(s: SessionInfo): string | undefined {
   return shownTitle(s.title)
 }
 function shownTitle(title: string | undefined): string | undefined {
-  return title && !Object.values(PLACEHOLDER_TITLES).includes(title) ? title : undefined
+  const standsIn = [PENDING_SESSION_TITLE, ...Object.values(PLACEHOLDER_TITLES)]
+  return title && !standsIn.includes(title) ? title : undefined
 }
 
 const sleepersDeps: PluginStartDeps['sessions']['sleepers'] = {
@@ -1031,7 +1033,8 @@ function tabsOfSessions(): TabOfASession[] {
     tabId,
     sessionId: t.sessionId,
     kind: t.kind,
-    folder: t.treeRoot
+    folder: t.treeRoot,
+    title: shownTitle(t.title)
   })
   return [
     ...[...awake].map(tabOf),
@@ -2064,7 +2067,11 @@ async function assistBackendChoice(): Promise<AssistBackendChoice> {
     return { error: launch.notice.text }
   }
   const { model, effort } = launch.pick
-  return { ...choice, ...(model && { model }), ...(effort && { effort }) }
+  return {
+    ...choice,
+    ...(model && { model, modelOnAccounts: launch.onAccounts }),
+    ...(effort && { effort })
+  }
 }
 
 function logWhyButlerIsNotOn(
@@ -3539,7 +3546,7 @@ app.whenReady().then(() => {
   runtime.on('turn-over', ({ tabId, over }: TurnOver) => {
     ptyMgr.wakeReady(tabId)
     announceNow(TURN_OVER, { tabId, over })
-    if (!over) return
+    if (!over) return sessionsOnThings?.used(tabId)
     sessionsOnThings?.turnEnded(tabId)
     const workspace = pinnedWorkspaceOfTab(tabId)
     if (workspace) freshness?.fetchSoon(workspace)
@@ -3564,6 +3571,14 @@ app.whenReady().then(() => {
     file: path.join(userData, 'session-things.json'),
     ready: openTabsKnown,
     tabs: tabsOfSessions,
+    sidebarRows: () =>
+      projectRows().flatMap(({ rows }) =>
+        rows.map(({ id, title, untitled, mtime }) => ({
+          id,
+          title: untitled ? undefined : shownTitle(title),
+          mtime: untitled ? 0 : mtime
+        }))
+      ),
     branchOf: (folder) => askWhereItIs(folder, checkedOutBranchOf),
     now: () => Date.now()
   })
@@ -3592,6 +3607,7 @@ app.whenReady().then(() => {
     replaced: (oldKey: string, newKey: string) => {
       workspaceMgr?.moveResident(oldKey, newKey)
       sessionsOnThings?.carriedOn(oldKey, newKey)
+      conversationReplaced(oldKey, newKey)
     },
     forked: (fromKey: string, newKey: string) => sessionsOnThings?.carriedOn(fromKey, newKey),
     events: (tabId: string, event: SessionEvent) => sessionBackends.observe(tabId, event),
@@ -3662,7 +3678,9 @@ app.whenReady().then(() => {
     sessionRebound: (prevId, nextId, source) => {
       workspaceMgr?.onSessionRebind(prevId, nextId, source)
       if (carriesTheWorkOn(source)) sessionsOnThings?.carriedOn(prevId, nextId)
-      if (replacesTheConversation(source)) sessionsHeldByTabs.carriedOn(prevId, nextId)
+      if (!replacesTheConversation(source)) return
+      sessionsHeldByTabs.carriedOn(prevId, nextId)
+      conversationReplaced(prevId, nextId)
     },
     messaged: (tabId, fromSessionId) => sessionCommand.messaged(tabId, fromSessionId),
     projectSettings: projectSettingsAsks,
@@ -3812,6 +3830,7 @@ app.whenReady().then(() => {
           firstPrompt: l.firstPrompt,
           name: talksWithItsOwnTool(l.backend) ? asPeerName(l.title) : l.title,
           model: l.model,
+          modelOnAccounts: l.modelOnAccounts,
           effort: l.effort
         },
         l.title
@@ -5442,7 +5461,7 @@ async function createSession(options: CreateTabOptions): Promise<CreateTabResult
   const made = await sessionBackends.create(await withPastedPicturesOnItsMachine(options))
   const thing =
     options.startedFor ?? (options.picksUpFrom && sessionsOnThings?.startedFor(options.picksUpFrom))
-  if (made.ok && kind && thing) sessionsOnThings?.started(made.id, kind, thing)
+  if (made.ok && kind && thing) sessionsOnThings?.started(made.id, kind, thing, options.name)
   return made
 }
 
@@ -6914,6 +6933,7 @@ const { TODO_NEWS } = startedPlugins.todo
 const {
   service: inboxService,
   rekeySessionLink,
+  conversationReplaced,
   openHighCount,
   focusCard,
   flushInbox

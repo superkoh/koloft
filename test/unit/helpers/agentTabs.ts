@@ -451,6 +451,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
     openShimRoot: path.join(world.home, 'agy-open'),
     scriptsDir: path.join(world.home, 'scripts'),
     ownersGemini: () => path.join(world.home, '.gemini'),
+    accountNames: () => [],
     keepSkillsIn,
     docsWritingOn,
     pickHome: () => ({ account: 'work', home: accountHome }),
