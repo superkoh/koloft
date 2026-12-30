@@ -41,6 +41,7 @@ import {
   showBrowse,
   waitPanelAttached
 } from './helpers/workbench'
+import { listMade, startListServer } from './helpers/agentVersionList'
 import { rowsWithSub } from './helpers/blackbox'
 import { koloftInSession } from './helpers/remoteTab'
 import { startFakeDiscord, type FakePost, type FakeThread } from './helpers/fakeDiscord'
@@ -58,6 +59,11 @@ import {
 import { lastTurnPermissionsIn, whoApprovedInTheLastTurnIn } from './helpers/codexRollout'
 import { descriptionsOfTheSkillsKoloftWrote } from './helpers/koloftSkills'
 import { showRunHistory } from './helpers/cron'
+import {
+  claudeTypedInTheWorkbenchShellIs,
+  koloftReadsItsListFrom,
+  tabSays
+} from './helpers/ownCopy'
 import { closeRefusedSinceGitCannotReadItsFolder, koloftRunIn } from './helpers/remoteTab'
 import { defaultControlDir } from '../../src/main/remote/ssh'
 import {
@@ -100,6 +106,7 @@ import {
   panelTerm,
   runIn,
   sendShortcut,
+  snap,
   startSessionIn,
   switchToRow,
   terminalText,
@@ -159,6 +166,7 @@ import {
   letKuserInstallWithNoPassword,
   loginsAccepted,
   oldSessionsCopiedFromTarget,
+  onlyThisClaudeDownloadsOnTarget,
   remoteKeyFor,
   runOnBastion,
   runOnTarget,
@@ -4401,6 +4409,102 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           (id) => `.claude/projects/-home-kuser-proj/${id}.jsonl`
         )
     )
+  })
+
+  // ADR-0066 ADR-0067 CC§44 CC§45
+  test("E-SSH-80: while the signed list names no Claude Code, a tab on a machine runs the person's own and Koloft puts none there; once it names one, the next tab runs that version from Koloft's own folder there, its self-update off, and says theirs is newer, while claude typed in the Workbench shell is still theirs; once that version is taken back for one that does not download, the next tab runs theirs and says why; every tab goes on with the program it started on", async ({
+    env
+  }) => {
+    const theirs = '99.0.0'
+    const listed = '98.0.0'
+    const listedInItsPlace = '98.1.0'
+    const theirProgram = '/home/kuser/.local/bin/claude'
+    const koloftsFolder = '/home/kuser/.koloft/claude-cli'
+    seedSettings(env, { hintsOff: true })
+    const server = await startListServer()
+    const start = Date.now()
+    server.serves(listMade(start, {}))
+    koloftReadsItsListFrom(server, env)
+    const koloftReadsThat = async (list: string): Promise<void> => {
+      server.serves(list)
+      const read = path.join(env.userData, 'agent-versions.txt')
+      await expect
+        .poll(() => fs.existsSync(read) && fs.readFileSync(read, 'utf8'), { timeout: 30_000 })
+        .toBe(list)
+    }
+    try {
+      await withLab(
+        env,
+        async ({ app, page, lab }) => {
+          const onTheMachine = (script: string): string => runOnTarget(lab, 'kuser', script).trim()
+          const started = (): ClaudeCall[] =>
+            onTheMachine('cat fake-claude-calls.jsonl 2>/dev/null || true')
+              .split('\n')
+              .filter(Boolean)
+              .map((line) => JSON.parse(line) as ClaudeCall)
+          const newTab = async (): Promise<ClaudeCall & { tabId: string }> => {
+            const before = started().length
+            await startSessionIn(page, 'kt-key', { remote: true })
+            await expect.poll(() => started().length, { timeout: 60_000 }).toBe(before + 1)
+            const call = started()[before]
+            const { tabId } = (await page.evaluate(() => window.api.sessions.list())).find(
+              (s) => s.sessionId === call.sessionId
+            )!
+            return { ...call, tabId }
+          }
+          const updatesItself = ({ argv }: ClaudeCall): boolean =>
+            JSON.parse(onTheMachine(`cat '${argv[argv.indexOf('--settings') + 1]}'`)).env
+              ?.DISABLE_AUTOUPDATER !== '1'
+          const theirSum = onTheMachine(`sha256sum ${theirProgram}`)
+          await addMachine(page, 'kt-key', 'kuser')
+          await expect(dot(page, 'kt-key')).toHaveClass(/\bon\b/, {
+            timeout: BACKGROUND_CONNECT_MS
+          })
+
+          const first = await newTab()
+          expect(first.program).toBe(theirProgram)
+          expect(updatesItself(first)).toBe(true)
+          expect(onTheMachine(`ls -A ${koloftsFolder} 2>/dev/null || true`)).toBe('')
+
+          await koloftReadsThat(
+            listMade(start + 1000, { claude: [{ version: listed, koloft: '0.1.0' }] })
+          )
+          const second = await newTab()
+          expect(second.program).toBe(`${koloftsFolder}/${listed}/claude`)
+          expect(updatesItself(second)).toBe(false)
+          await tabSays(page, second.tabId, `Claude Code ${listed}`, `Your own is ${theirs}`)
+          await snap(page, 'claude-own-copy-on-a-machine')
+          await claudeTypedInTheWorkbenchShellIs(app, page, theirs)
+
+          await koloftReadsThat(
+            listMade(start + 2000, {
+              claude: [listed, listedInItsPlace].map((version) => ({ version, koloft: '0.1.0' })),
+              bad: { claude: [listed] }
+            })
+          )
+          const third = await newTab()
+          expect(third.program).toBe(theirProgram)
+          await tabSays(
+            page,
+            third.tabId,
+            `This session runs Claude Code ${theirs}. Koloft is tested with ${listedInItsPlace}, which could not be put on this machine: the download from downloads.claude.ai failed.`
+          )
+          await snap(page, 'claude-own-copy-on-a-machine-did-not-download')
+
+          onTheMachine(`kill -0 ${first.pid} ${second.pid} ${third.pid}`)
+          expect(onTheMachine(`sha256sum ${theirProgram}`)).toBe(theirSum)
+        },
+        (lab) => {
+          onlyThisClaudeDownloadsOnTarget(env, lab, listed)
+          runOnTargetAsRoot(
+            lab,
+            `mv /usr/local/bin/claude ${theirProgram} && chown kuser:kuser ${theirProgram}`
+          )
+        }
+      )
+    } finally {
+      await server.stop()
+    }
   })
 
   async function answersReachTheirAsksOnTheMachine(

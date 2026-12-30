@@ -31,6 +31,7 @@ import type { Machine } from '../../../src/main/host/machine'
 import { signInThroughATabThatCanAskFirst, SshHost } from '../../../src/main/host/sshHost'
 import { answerOf, type BytesResult } from '../../../src/main/remote/ssh'
 import { tabPushed } from '../../../src/main/remote/launch'
+import type { OwnCopyWanted } from '../../../src/main/remote/ownCopy'
 import { keepSkillsIn } from '../../../src/main/agentPlugin'
 import { startToolShimAsKoloftDoes as startToolShim } from './agentShims'
 import { standInMachine, type MachineSaid } from './standInMachine'
@@ -231,6 +232,7 @@ export interface MachineSetup {
   firstHeartbeatDone?: () => Promise<void>
   pickAccount?: (launchKey: string, resumeSessionId?: string) => Promise<MachineAccount | undefined>
   noAccountMessage?: () => string
+  ownCopy?: () => OwnCopyWanted | undefined
   loginPath?: () => Promise<string>
   agentTools?: boolean
   skipPermissions?: boolean
@@ -339,6 +341,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
       docsWritingOn,
       pickAccount: c.machine.pickAccount ?? (async () => ({ env: {}, banner: '' })),
       noAccountMessage: c.machine.noAccountMessage ?? (() => NO_USABLE_ACCOUNT.claude),
+      ownCopy: c.machine.ownCopy ?? (() => undefined),
       hookSettings: c.machine.hookSettings ?? (() => ({}))
     },
     store: () =>

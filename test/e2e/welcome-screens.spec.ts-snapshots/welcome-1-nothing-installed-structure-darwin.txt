@@ -43,7 +43,7 @@ div.wl [data-step="1" role="dialog" aria-label="Welcome to Koloft"]
       {display: block; color: rgb(167, 162, 155); max-width: 640px; font-size: 17px; line-height: 1.5; text-align: center; transform: translate(0px, 0px); filter: blur(0px)}
       "Koloft runs Claude Code, Codex and Antigravity."
     div.wl-agents
-      {display: grid; grid-template-columns: repeat(4, minmax(150px, 214px)); transform: translate(0px, 0px); filter: blur(0px); margin: 26px 0px 0px 0px; gap: 20px}
+      {display: grid; transform: translate(0px, 0px); filter: blur(0px); margin: 26px 0px 0px 0px; gap: 20px}
       div.wl-agent.claude [style="animation-delay: 0ms;"]
         {display: flex; position: relative; background-image: linear-gradient(rgba(255, 255, 255, 0.043), rgba(255, 255, 255, 0.016)); flex-direction: column; align-items: center; transform: translate(0px, 0px); filter: blur(0px); border-width: 1px; border-style: solid; border-color: rgba(255, 255, 255, 0.08); border-radius: 18px; padding: 26px 16px 16px 16px; gap: 4px}
         div.wl-agent-mark

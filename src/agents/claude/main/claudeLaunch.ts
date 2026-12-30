@@ -10,8 +10,12 @@ import { agentPromptFile } from './claudePlugin'
 import type { RemoteTab } from '../../../main/host/host'
 import type { Machine, TabProgram } from '../../../main/host/machine'
 import { ownerTextOver, type LaunchIdentity } from '../../../main/launchPrompt'
-import { BESIDE_FIRST_PROMPT_SUFFIX, HAS_THE_INTERRUPT_HOOK_FN, settingsFiles } from './claudeHooks'
-import { WITH_THE_INTERRUPT_HOOK } from '../shared/interruptHookSettings'
+import {
+  BESIDE_FIRST_PROMPT_SUFFIX,
+  HAS_THE_INTERRUPT_HOOK_FN,
+  settingsFilesOnAMachine
+} from './claudeHooks'
+import { FOR_KOLOFTS_COPY, WITH_THE_INTERRUPT_HOOK } from '../shared/interruptHookSettings'
 import { noticeLine } from '../../../main/hookFiles'
 import { standingFor, type StandingInstructions } from '../../../main/standingInstructions'
 import { resolveSpawnCwd } from '../../../main/projectInfo'
@@ -33,14 +37,23 @@ import { mirrorProjectsRoot } from './claudeMirror'
 import { worktreeNameAround } from '../../../main/resumePlan'
 import { claudeArgv } from './claudeArgs'
 import { isAJobThatMayEditFiles } from './jobMoves'
-import { modelToResumeOn } from './resumeModel'
+import { modelToResumeOn, type ModelToResumeOn } from './resumeModel'
+import type { OwnCopyWanted } from '../../../main/remote/ownCopy'
+import {
+  alsoTell,
+  CLAUDE_CHOSEN_IN_THE_TAB,
+  HAND_THE_CHOICE_TO_THE_TAB,
+  NO_COPY_CHOSEN,
+  takeTheChosenCopy
+} from './claudeCopyOnAMachine'
+import { KOLOFTS_CLAUDE_ENV } from './advisorOnFable'
 import type { ClaudeForATab } from './claudeProgram'
 import { CLAUDE_AUTH_ENV_VARS } from './claudeAuthEnv'
 import { CLAUDE_IS_AT_LEAST_FN } from './claudeMinimum'
 import {
   A_SAVED_KEY_GOES_OUT_TOO,
   CLAUDE_STILL_UPDATING_FN,
-  TOLD_AT_START_ENV,
+  KEEPS_A_SAVED_KEY_FROM_A_GATEWAY_SINCE,
   UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN
 } from './savedKeyToGateway'
 import {
@@ -137,6 +150,7 @@ export interface ClaudeOnMachineDeps {
   docsWritingOn(): boolean
   pickAccount(launchKey: string, resumeSessionId?: string): Promise<MachineAccount | undefined>
   noAccountMessage(): string
+  ownCopy(): OwnCopyWanted | undefined
   hookSettings(
     tabId: string,
     machineDir: string,
@@ -146,14 +160,18 @@ export interface ClaudeOnMachineDeps {
   ): Record<string, unknown>
 }
 
+type ClaudeLaunchOnItsModel = ClaudeLaunch & Pick<ModelToResumeOn, 'unlessTheCopyNamesIt'>
+
 async function onTheNewestOfItsModel(
   spec: ClaudeLaunch,
   pickedSinceItsLastReply?: string,
   on: { machine?: Machine; koloftsCopy?: string } = {}
-): Promise<ClaudeLaunch> {
+): Promise<ClaudeLaunchOnItsModel> {
   if (!spec.resumeSessionId || spec.model) return spec
-  const model = await modelToResumeOn(spec.resumeSessionId, on, pickedSinceItsLastReply)
-  return { ...spec, model }
+  return {
+    ...spec,
+    ...(await modelToResumeOn(spec.resumeSessionId, on, pickedSinceItsLastReply))
+  }
 }
 
 export async function launchClaudeHere(
@@ -352,6 +370,9 @@ export function machineClaudeArgs(
 
 export interface ClaudeTab {
   settings: Record<string, unknown>
+  ownCopy?: OwnCopyWanted
+  tellThatTheirsIsNewer?: boolean
+  unlessTheCopyNamesIt?: ModelToResumeOn['unlessTheCopyNamesIt']
   accountLine?: string
   onAGateway?: boolean
   agentPlugin?: boolean
@@ -371,6 +392,7 @@ interface ClaudeTabPlace {
   ownerWords?: string
   besideFirstPrompt?: string
   attaches?: boolean
+  loginPath?: string
 }
 
 const OWNER_TEXT_SUFFIX = '.owner.md'
@@ -379,13 +401,14 @@ const OWNER_TEXT_VAR = 'koloft_owner_text'
 // CC§5
 export const claudeTabProgram = (tab: ClaudeTabPlace, c: ClaudeTab): TabProgram => ({
   run: claudeRun(tab.tabId, c),
-  beforeTmux: `${c.trustFolder ? trustOnTheMachine(tab.cwd) : ''}${c.pictureFolder ? trustOnTheMachine(c.pictureFolder) : ''}${c.onAGateway ? KEEP_A_SAVED_KEY_FROM_THE_GATEWAY : ''}${claudeFirstRun(tab)}`,
+  ownCopy: c.ownCopy,
+  beforeTmux: `${takeTheChosenCopy(tab.tabId, c.ownCopy, !!c.tellThatTheirsIsNewer, tab.loginPath)}${c.trustFolder ? trustOnTheMachine(tab.cwd) : ''}${c.pictureFolder ? trustOnTheMachine(c.pictureFolder) : ''}${c.onAGateway ? KEEP_A_SAVED_KEY_FROM_THE_GATEWAY : ''}${claudeFirstRun(tab)}${c.ownCopy || c.onAGateway ? HAND_THE_CHOICE_TO_THE_TAB : ''}`,
   whenItEnds: '',
   envThatWouldSignItInAsAnotherAccount: CLAUDE_AUTH_ENV_VARS,
   files: {
     [`${tab.tabId}.tmux`]: tab.tmuxName,
     ...(!tab.attaches && {
-      ...settingsFiles(tab.tabId, c.settings),
+      ...settingsFilesOnAMachine(tab.tabId, c.settings, !!c.ownCopy),
       ...(c.ownerText && { [`${tab.tabId}${OWNER_TEXT_SUFFIX}`]: c.ownerText }),
       ...(tab.besideFirstPrompt && {
         [`${tab.tabId}${BESIDE_FIRST_PROMPT_SUFFIX}`]: noticeLine(tab.besideFirstPrompt)
@@ -405,10 +428,15 @@ function claudeRun(tabId: string, c: ClaudeTab): string {
     ...(c.ownerText ? [`$${OWNER_TEXT_VAR}`] : [])
   ].join('\n\n')
   return `${c.accountLine ? `  printf '%s\\n' ${shq(c.accountLine)}\n` : ''}${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}${c.workbenchBrowser ? workbenchBrowserForMcp(tabId) : ''}  ${HAS_THE_INTERRUPT_HOOK_FN}
-  settings="${T}.json"; has_the_interrupt_hook claude && settings="${T}${WITH_THE_INTERRUPT_HOOK}"
+  settings="${T}"; [ -z "$${KOLOFTS_CLAUDE_ENV}" ] || settings="${T}${FOR_KOLOFTS_COPY}"
+  if has_the_interrupt_hook claude; then settings="$settings${WITH_THE_INTERRUPT_HOOK}"; else settings="$settings.json"; fi
   set -- claude --settings "$settings"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}"` : ''}${told && ` --append-system-prompt "${told}"`} ${c.claudeArgs.map(shq).join(' ')}
-  ${EXEC_ARGS_THROUGH_THE_STATUS_RELAY.join('\n  ')}\n`
+${c.unlessTheCopyNamesIt ? onTheModelItMeantWhenTheCopyDoesNotNameIt(c.unlessTheCopyNamesIt) : ''}  ${EXEC_ARGS_THROUGH_THE_STATUS_RELAY.join('\n  ')}\n`
 }
+
+// CC§44 CC§45
+const onTheModelItMeantWhenTheCopyDoesNotNameIt = (meant: { id: string; model: string }): string =>
+  `  [ -z "$${KOLOFTS_CLAUDE_ENV}" ] || grep -qF ${shq(meant.id)} "$${KOLOFTS_CLAUDE_ENV}" || set -- "$@" --model ${shq(meant.model)}\n`
 
 // CC§9 CC§18 ADR-0026
 const trustOnTheMachine = (folder: string): string =>
@@ -418,8 +446,8 @@ const trustOnTheMachine = (folder: string): string =>
 const KEEP_A_SAVED_KEY_FROM_THE_GATEWAY = `${CLAUDE_IS_AT_LEAST_FN}
 ${CLAUDE_STILL_UPDATING_FN}
 ${UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN}
-updated_to_keep_a_saved_key_from_the_gateway claude ||
-  ${ACCOUNT_ENV_HELD_IN_MEMORY}="$${ACCOUNT_ENV_HELD_IN_MEMORY}"${shq(`\n${TOLD_AT_START_ENV}=${shq(A_SAVED_KEY_GOES_OUT_TOO)}`)}
+if ${NO_COPY_CHOSEN}; then updated_to_keep_a_saved_key_from_the_gateway claude
+else claude_is_at_least ${CLAUDE_CHOSEN_IN_THE_TAB} ${KEEPS_A_SAVED_KEY_FROM_A_GATEWAY_SINCE}; fi || ${alsoTell(shq(A_SAVED_KEY_GOES_OUT_TOO))}
 `
 
 // CC§7
@@ -440,7 +468,7 @@ if [ -n "$${ACCOUNT_ENV_HELD_IN_MEMORY}" ]; then
   if ! grep -q cachedGrowthBookFeatures "$CJ"; then
     echo '[Koloft] first run on this machine: fetching Claude settings (a few seconds)'
     ( unset ${CLAUDE_AUTH_ENV_VARS.join(' ')}; set -a; eval "$${ACCOUNT_ENV_HELD_IN_MEMORY}"; set +a
-      if command -v timeout >/dev/null 2>&1; then timeout 60 claude -p ok --max-turns 1; else claude -p ok --max-turns 1; fi ) >/dev/null 2>&1
+      if command -v timeout >/dev/null 2>&1; then timeout 60 ${CLAUDE_CHOSEN_IN_THE_TAB} -p ok --max-turns 1; else ${CLAUDE_CHOSEN_IN_THE_TAB} -p ok --max-turns 1; fi ) >/dev/null 2>&1
   fi
 fi
 `
@@ -456,7 +484,7 @@ export async function launchClaudeOnMachine(
   await machine.ready()
   await machine.reachOrThrow()
   const { attachesTo } = asked
-  const spec = attachesTo
+  const spec: ClaudeLaunchOnItsModel = attachesTo
     ? asked
     : await onTheNewestOfItsModel(asked, modelPickedSinceItsLastReply, { machine })
   const settings = d.settings()
@@ -515,7 +543,8 @@ export async function launchClaudeOnMachine(
             cwd,
             ownerWords: spec.ownerWords,
             besideFirstPrompt: spec.besideFirstPrompt,
-            attaches: !startsTmux
+            attaches: !startsTmux,
+            loginPath
           },
           {
             settings: d.hookSettings(
@@ -525,6 +554,12 @@ export async function launchClaudeOnMachine(
               playwrightServers,
               isAJobThatMayEditFiles(spec)
             ),
+            ownCopy: startsTmux ? d.ownCopy() : undefined,
+            tellThatTheirsIsNewer:
+              !attachesTo && !spec.conductor && !spec.scheduled && !spec.ownerWords,
+            unlessTheCopyNamesIt: account?.env.ANTHROPIC_MODEL
+              ? undefined
+              : spec.unlessTheCopyNamesIt,
             accountLine: account?.banner,
             onAGateway: !!account?.env.ANTHROPIC_BASE_URL,
             agentPlugin: agentTools,

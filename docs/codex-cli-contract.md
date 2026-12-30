@@ -4985,6 +4985,14 @@ TUI connected with `--remote` for the lines that name it. Each run used its own
   - `thread/queue/list` answers for a thread that is not loaded, from another app-server
     on the same `CODEX_HOME` too, with each message's `clientUserMessageId` and `input`
     (0.179.0, this Mac and Linux).
+  - It answers the same on a new connection to a `--listen` server that ran on while an
+    approval stayed open. 2026-12-28, 0.180.0, darwin-arm64, two Node clients one after the
+    other, the first cut off (its socket destroyed, or closed in order; 1 run each) after it
+    had added `koloft-conductor-1`: 3 s later the second got that message with its
+    `clientUserMessageId` and `input`, before its `thread/resume` and after it, with
+    `waitingOnApproval` in the thread's status and the approval sent to it again. That
+    approval cancelled and `thread/queue/start` sent, the message ran once and the list was
+    empty.
   - Codex means it: `ext/queue/src/service.rs` (tag `rust-v0.179.0`) does not wake the
     queue of a thread whose `agent_status` is `Interrupted`. The same source has
     `thread/queue/delete {threadId, queuedSubmissionId}`, answered `{deleted}`: false once

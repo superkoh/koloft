@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { record } from '@core/unknownValue'
 import type { SentNote, SessionMessages } from '@core/agent/sessionBackends'
 import { sentWordsLine } from '../../../main/hookFiles'
@@ -17,7 +18,6 @@ export function linesOfKoloftsOwnWords(queued: unknown): string {
 }
 
 export function codexMessages(d: CodexMessageDeps): SessionMessages {
-  let queued = 0
   return {
     send: async (tabId, m) => {
       // ADR-0028 CODEX§33
@@ -28,7 +28,7 @@ export function codexMessages(d: CodexMessageDeps): SessionMessages {
         m.text,
         'handedOverAs' in m
           ? m.handedOverAs
-          : `${messageIdPrefix(m.koloftWroteTheOpening)}conductor-${++queued}`
+          : `${messageIdPrefix(m.koloftWroteTheOpening)}conductor-${randomUUID()}`
       )
       return 'taken'
     },

@@ -228,6 +228,7 @@ export const start: StartAgent = (koloft) => {
           pickAccount: (launchKey, resumeSessionId) =>
             pickMachineAccount(() => pickForLaunch(launchKey, resumeSessionId)),
           noAccountMessage: () => k.stored.noAccountMessage(agent.id),
+          ownCopy: () => program.wantedOnAMachine(),
           agentTools: k.agentTools.enabled,
           koloftPrompt,
           docsWritingOn: k.docsWritingOn,

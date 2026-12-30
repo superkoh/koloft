@@ -54,22 +54,23 @@ import { GithubRepos } from '../../src/main/githubRepos'
 import { Hosts } from '../../src/main/host/hosts'
 import { localHost } from '../../src/main/host/localHost'
 import type { TestedVersions } from '../../src/main/testedVersions'
+import { tabPackageDir } from '../../src/main/remote/paths'
 import { SessionRuntime } from '../../src/core/agent/sessionRuntime'
 import type { CreateTabOptions } from '../../src/shared/types'
 import type { ListSays } from '../e2e/helpers/agentVersionList'
 import { everyAgentsShimScripts, setupShimAsKoloftDoes } from './helpers/agentShims'
 import {
-  filesUnder,
+  MACHINE_PACKAGE,
   machineIn,
   makeWorld,
   ON_THE_MACHINE,
   recordingPty,
   recordingSsh,
-  sameOnEveryRun,
   type TabStarted,
   type World
 } from './helpers/agentTabs'
 import { setupHookScripts } from './helpers/hookScripts'
+import { ONLY_A_NEWER_CLAUDE_KNOWS_IT, standInClaude } from './helpers/standInClaude'
 import { toldByTheStartHooks } from './helpers/toldAtStart'
 import {
   good,
@@ -88,7 +89,6 @@ const NEWER = '9.5.9'
 const A_NEWER_KOLOFT = '0.91.0'
 const ACCOUNT = 'work'
 const A_SESSION_ID = '01a2a53f-fb7f-7000-8000-000000000001'
-const ONLY_A_NEWER_CLAUDE_KNOWS_IT = 'a-value-only-a-newer-claude-knows'
 const KOLOFT_HAS_NOTED_THE_FILES_IT_LOOKED_AT_MS = 200
 
 const ENV_THE_TESTS_SET = [
@@ -110,7 +110,6 @@ let terminals: ReturnType<typeof recordingPty>
 let settingsDir: string
 let shimDir: string
 let behindTheTabs: Promise<void>[]
-let sentToTheMachine: string[]
 let envBefore: Record<string, string | undefined>
 
 const { inHome, linesOf, installs, installOf, theDownload, writeInstaller, listFor, aNewListSays } =
@@ -124,41 +123,7 @@ const folderOf = (version: string): string => path.join(world.userData, 'claude-
 const copyOf = (version: string): string =>
   path.join(folderOf(version), 'claude.app/Contents/MacOS/claude')
 
-const claudeThatSays = (version: string): string => `#!/bin/sh
-version=${version}
-home="${world.home}"
-{ echo "$version $1" >> "$home/asked"; } 2>/dev/null
-holds() {
-  [ -f "$2" ] || return 1
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in *"$1"*) return 0 ;; esac
-  done < "$2"
-  return 1
-}
-aSettingsFileHolds() {
-  holds "$1" "$HOME/.claude/settings.json" || holds "$1" .claude/settings.json || holds "$1" .claude/settings.local.json
-}
-case "$1" in
-  --version)
-    [ ! -f "$home/version-first" ] || . "$home/version-first"
-    echo "$version (Claude Code)"; exit 0 ;;
-  doctor)
-    [ ! -f "$home/doctor-first" ] || . "$home/doctor-first"
-    if [ -n "$DISABLE_AUTOUPDATER" ] || aSettingsFileHolds DISABLE_AUTOUPDATER; then
-      echo "Auto-updates: disabled (set by env: DISABLE_AUTOUPDATER)"
-    elif holds '"autoUpdates": false' "$HOME/.claude.json"; then echo "Auto-updates: disabled (config)"
-    else echo "Auto-updates: enabled"; fi
-    ! aSettingsFileHolds ${ONLY_A_NEWER_CLAUDE_KNOWS_IT} || printf 'Invalid settings\\n- settings.json › mode: not valid\\n'
-    exit 0 ;;
-  update)
-    [ ! -f "$home/update-brings" ] || cp "$home/update-brings" "$0"
-    exit 0 ;;
-esac
-echo "$0" >> "$home/ran"
-env > "$home/env-of-the-last"
-CLAUDECODE=1 claude --version > "$home/claude-typed-inside" 2>&1
-exit 0
-`
+const claudeThatSays = (version: string): string => standInClaude(world.home, version)
 
 const thePersonHas = (version: string): void =>
   writeProgram(personsClaude(), claudeThatSays(version))
@@ -209,12 +174,7 @@ const sessionsOfKoloft = (regDir: string): KoloftSessions =>
       localHost(new GithubRepos(), { moreSkillFoldersEveryAccountReads: () => [] }),
       (machine) =>
         machineIn(world, machine, {
-          run: async (cmd, opts) => {
-            const ssh = recordingSsh()
-            const answer = await ssh.run(cmd, opts)
-            sentToTheMachine.push(...ssh.ran)
-            return answer
-          }
+          run: recordingSsh().run
         })
     ),
     machines: {
@@ -336,7 +296,6 @@ beforeEach(() => {
   signedByTheMaker.clear()
   claudeIsTurnedOn = true
   behindTheTabs = []
-  sentToTheMachine = []
   writeInstaller(putsTheAppInPlace())
   fs.writeFileSync(inHome('claude-of-any-version'), claudeThatSays('@VERSION@'))
   fs.writeFileSync(
@@ -555,22 +514,31 @@ describe('once the list names a version', () => {
     }
   )
 
-  it('a Claude Code tab over SSH is sent, and typed, what it was before the list named one', async () => {
+  it('a new Claude Code tab over SSH asks its machine for the version a tab on this Mac would run, naming the ones taken back, as the list says at that moment, and for none while the list names none', async () => {
     thePersonHas(OLDER)
-    koloftHas(LISTED)
-    const aRemoteTab = async (): Promise<string> => {
-      sentToTheMachine = []
+    const theMachineIsAskedFor = async (): Promise<string[]> => {
       expect(
         await backend.create({ kind: 'claude', cwd: ON_THE_MACHINE, tabId: 'remote' })
       ).toMatchObject({ ok: true })
-      const typed = JSON.stringify(terminals.started.at(-1))
-      const files = filesUnder(path.join(world.userData, 'remote'))
-      return sameOnEveryRun([typed, files, ...sentToTheMachine].join('\n'), world)
+      const machinePackage = inHome(`machine/.koloft/${MACHINE_PACKAGE}`)
+      writeProgram(
+        path.join(machinePackage, 'ensure.sh'),
+        `#!/bin/sh\nprintf '<%s>' "$@" > "$HOME/asked-for"\nexit 4\n`
+      )
+      const script = path.join(tabPackageDir(world.userData, 'remote'), 'remote.sh')
+      fs.mkdirSync(inHome('machine/.koloft/tabs'), { recursive: true })
+      await promisify(execFile)('/bin/sh', [script], {
+        env: { HOME: inHome('machine'), PATH: '/usr/bin:/bin' }
+      }).catch(() => {})
+      return linesOf('machine/asked-for')[0].slice(1, -1).split('><').slice(1, 3)
     }
-    const before = await aRemoteTab()
-    expect(before).toContain('claude')
+    expect(await theMachineIsAskedFor()).toEqual([])
     await theListNames(LISTED)
-    expect(await aRemoteTab()).toBe(before)
+    expect(await theMachineIsAskedFor()).toEqual([LISTED, ''])
+    await theListSays({ claude: good(LISTED, NEXT), bad: { claude: [LISTED, NEWER] } })
+    expect(await theMachineIsAskedFor()).toEqual([NEXT, `${LISTED} ${NEWER}`])
+    await theListSays({ claude: good(LISTED), bad: { claude: [LISTED] } })
+    expect(await theMachineIsAskedFor()).toEqual([])
   })
 })
 

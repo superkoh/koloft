@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import type { BackendId } from '@shared/types'
 import { errorText } from '@core/errorText'
 import type { MessageToSend, ModeClass, SendOutcome } from '@core/agent/sessionBackends'
@@ -51,14 +52,13 @@ interface Queued {
 
 export class HandOver {
   private queues = new Map<string, Queued[]>()
-  private told = 0
 
   constructor(private d: HandOverDeps) {}
 
   tell(to: Recipient, text: string, marks?: HandingMarks): Promise<boolean> {
     return new Promise((resolve) =>
       this.hand(to, {
-        clientId: `koloft-notice-${++this.told}`,
+        clientId: `koloft-notice-${randomUUID()}`,
         text: async () => text,
         koloftWroteIt: true,
         ...marks,

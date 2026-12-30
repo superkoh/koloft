@@ -65,6 +65,9 @@ test.describe('C2 hover menu — resting the pointer on a row opens it, dragging
       await head.getByRole('button', { name: /^New worktree session/ }).click()
       const dlg = worktreeDialog(page)
       await expect(dlg).toBeVisible()
+      const dialogIsUnderTheMouse = (): Promise<boolean> =>
+        head.evaluate((el) => !el.matches(':hover'))
+      await expect.poll(dialogIsUnderTheMouse).toBe(true)
       await page.evaluate(() => {
         const seen = window as unknown as { menuEverShown?: boolean }
         new MutationObserver(() => {
