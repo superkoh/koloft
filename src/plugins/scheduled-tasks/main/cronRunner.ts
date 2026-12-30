@@ -595,7 +595,7 @@ export class CronRunner {
   ): HistoryLine | undefined {
     const waitingRuns = this.runsStillWaiting(job.id)
     if (waitingRuns.length < RUNS_LEFT_WAITING_AT_MOST) return undefined
-    const newest = job.history.find((h) => !!h.manual === manual)
+    const newest = job.history.find((h) => !h.runsStillWaiting || !!h.manual === manual)
     const isForThem =
       newest?.state === 'skipped' &&
       newest.runsStillWaiting &&

@@ -5030,6 +5030,49 @@ describe('CronRunner — a job that runs again a while after each run ends', () 
     expect(h.launches).toHaveLength(RUNS_LEFT_WAITING_AT_MOST + 1)
   })
 
+  it(`a "Close it" job whose ${RUNS_LEFT_WAITING_AT_MOST} waiting runs were already told about is recorded and told once more when one of them stops waiting, a "Run now" run starts and closes itself meanwhile, and that one then waits again`, async () => {
+    const byHand = `tab-${RUNS_LEFT_WAITING_AT_MOST + 1}`
+    let openSessionsOfTheFirst = 0
+    const h = makeHarness([makeJob({ ...after(30), autoClose: true })], {
+      parkedWork: (tabId) => (tabId === byHand ? [] : ['monitor · tail -f bot.log']),
+      sessionsItStartedOpen: async (tabId) => (tabId === 'tab-1' ? openSessionsOfTheFirst : 0)
+    })
+    const turnOf = async (tabId: string): Promise<void> => {
+      h.runner.onStatus(tabId, 'waiting', 'working')
+      h.runner.onStatus(tabId, 'working', 'waiting')
+      await flush()
+    }
+    h.runner.start()
+    await leaveRunsWaiting(h)
+    await h.tick(at(10, 30))
+    expect(h.notify).toHaveBeenCalledTimes(1)
+
+    h.setClock(at(10, 40))
+    openSessionsOfTheFirst = 1
+    await turnOf('tab-1')
+    expect(await h.runner.runNow('j1')).toEqual({ ok: true })
+    h.runner.onBound(byHand, 'sess-by-hand')
+    await turnOf(byHand)
+    expect(h.closeForGood.mock.calls.map(([tab]) => tab)).toEqual([byHand])
+    openSessionsOfTheFirst = 0
+    await turnOf('tab-1')
+
+    await h.tick(at(11, 10))
+    await h.tick(at(11, 10, 20))
+    await h.tick(at(11, 40))
+    const skipped = { state: 'skipped', count: 1, runsStillWaiting: RUNS_LEFT_WAITING_AT_MOST }
+    expect(h.jobs[0].history).toEqual([
+      { ...skipped, dueAt: at(11, 10) },
+      expect.objectContaining({ state: 'finished', dueAt: at(10, 40), manual: true }),
+      { ...skipped, dueAt: at(10, 30) }
+    ])
+    expect(h.toasts.filter((t) => t.includes('skipped'))).toHaveLength(2)
+    expect(h.notify.mock.calls).toEqual(
+      Array(2).fill(['Nightly report', `Skipped — ${RUNS_STILL_WAIT}`])
+    )
+    expect(h.launches).toHaveLength(RUNS_LEFT_WAITING_AT_MOST + 1)
+  })
+
   it('a run that could not start waits the whole time again before the next try, and the next try for the same reason folds into its line', async () => {
     const h = makeHarness([makeJob(after(30))])
     h.flags.dir = false
