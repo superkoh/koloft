@@ -299,9 +299,9 @@ describe('what the AI is given of a mail', () => {
   const ANSWERED_BELOW =
     '<div>Am Mo., 30. Nov. 2026 um 10:00 Uhr schrieb Sam:<br></div><blockquote>Can you send 40 boxes?<blockquote>Hello</blockquote></blockquote><div>Ja, bis Freitag.</div>'
 
-  const given = async (body: FakePart): Promise<string> => {
+  const given = async (body: FakePart, subject = 'Price'): Promise<string> => {
     const { inbox } = await gmailInbox({
-      before: (inbox, mailbox) => void inbox.theyWrite(mailbox, '', { ago: HOUR, body })
+      before: (inbox, mailbox) => void inbox.theyWrite(mailbox, '', { ago: HOUR, body, subject })
     })
     expect(inbox.told).toHaveLength(1)
     return inbox.told[0].text
@@ -358,6 +358,25 @@ describe('what the AI is given of a mail', () => {
       'Yes, by Friday.'
     ],
     [
+      'no older mail that Outlook puts below the answer in plain text',
+      plain(
+        'Yes, by Friday.\r\n\r\n-----Original Message-----\r\nFrom: Sam <sam@example.com>\r\nSent: Monday, November 30, 2026 10:00\r\nTo: Dana Lee\r\nSubject: Price\r\n\r\nCan you send 40 boxes?'
+      ),
+      'Yes, by Friday.'
+    ],
+    [
+      'a list with colons that the sender wrote',
+      plain('Please book this:\r\n\r\nFrom: Berlin\r\nTo: Paris\r\nSeats: 2\r\n\r\nThanks!'),
+      'Please book this:\n\nFrom: Berlin\nTo: Paris\nSeats: 2\n\nThanks!'
+    ],
+    [
+      'a list with colons that the sender wrote, with a day and a time in it',
+      plain(
+        'Please book this:\r\n\r\nFrom: Berlin\r\nTo: Paris\r\nDate: 12 January 2027, 10:30\r\n\r\nThanks!'
+      ),
+      'Please book this:\n\nFrom: Berlin\nTo: Paris\nDate: 12 January 2027, 10:30\n\nThanks!'
+    ],
+    [
       'all own words, also those after a line that ends in "wrote:" and quotes nothing',
       plain(
         'Hi Sam,\r\n\r\nOn Monday the supplier wrote:\r\n\r\nOnly 40 are left. Shall we take them?'
@@ -411,6 +430,63 @@ describe('what the AI is given of a mail', () => {
     ]
   ])('%s', async (_, body, expected) => {
     expect(await given(body)).toBe(expected)
+  })
+
+  it.each<[string, string, FakePart]>([
+    [
+      'Gmail',
+      'Fwd: Price',
+      plain(
+        'Can you answer this?\r\n\r\n---------- Forwarded message ---------\r\nFrom: Kim Fox <kim@example.org>\r\nDate: Mon, 30 Nov 2026 at 10:00\r\nSubject: Price\r\nTo: Dana Lee <dana@example.org>\r\n\r\nWe need 40 boxes.'
+      )
+    ],
+    [
+      'Outlook',
+      'WG: Price',
+      html(
+        '<div>Can you answer this?</div><hr><div id="divRplyFwdMsg"><b>Von:</b> Kim Fox<br><b>Gesendet:</b> Montag, 30. November 2026 10:00<br><b>Betreff:</b> Price</div><div>We need 40 boxes.</div>'
+      )
+    ],
+    [
+      'Apple Mail',
+      'Fwd: Price',
+      html(
+        '<div>Can you answer this?</div><div>Begin forwarded message:</div><blockquote type="cite"><div><b>From: </b>Kim Fox</div><div><b>Date: </b>30 November 2026 at 10:00</div><div>We need 40 boxes.</div></blockquote>'
+      )
+    ]
+  ])(
+    'the forwarded text of a mail forwarded with %s, as that is what it is about',
+    async (_, subject, body) => {
+      const text = await given(body, subject)
+      expect(text).toContain('Can you answer this?')
+      expect(text).toContain('Kim Fox')
+      expect(text).toContain('We need 40 boxes.')
+    }
+  )
+
+  const KB = 1024
+  const filled = (withText: string, kb: number): string =>
+    withText.repeat((kb * KB) / withText.length)
+
+  it.each<[string, string]>([
+    ['almost 1 MB of dashes', filled('-', 900)],
+    ['almost 1 MB of lines of dashes', filled('----\n', 900)],
+    ['almost 1 MB of colons', filled(':', 900)],
+    ['almost 1 MB of lines that end in a colon', filled('a:\n', 900)],
+    ['almost 1 MB of "On "', filled('On ', 900)],
+    ['almost 1 MB of lines that start with "On "', filled('On Monday Dana\n', 900)],
+    ['almost 1 MB of ">" lines', filled('>\n', 900)],
+    ['">" lines with an empty line between them', filled('\n>\n', 200)],
+    ['a very long line before many ">" lines', `${filled('a', 100)}:${filled('\n>\n', 100)}`],
+    ['many lines before many quotes', filled('b\n', 200) + filled('10:00:\n>\n', 200)]
+  ])('a mail made to be slow does not hold the look up for a second: %s', async (_, text) => {
+    const nothingToReadYet = `<style>${filled('.a{color:red}', 70)}</style>`
+    const { inbox, mailbox } = await gmailInbox()
+    inbox.theyWrite(mailbox, '', { body: html(`${nothingToReadYet}<pre>${text}</pre>`) })
+    const startedAt = performance.now()
+    await inbox.nextLook()
+    expect(performance.now() - startedAt).toBeLessThan(1_000)
+    expect(inbox.told[0].text).not.toBe('')
   })
 
   it('the start of a very long mail, without spoiled characters', async () => {

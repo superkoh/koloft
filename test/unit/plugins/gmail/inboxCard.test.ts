@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { ADDRESS, gmailWith } from '../../helpers/gmailWorld'
-import { PRICE, gmailInbox, sessionJob } from '../../helpers/gmailInbox'
+import { NOW, PRICE, gmailInbox, sessionJob } from '../../helpers/gmailInbox'
 import { DAY, HOUR } from '../../helpers/inboxLine'
 
 const tagOf = (from: { sourceName: string; where: Record<string, string> }): string =>
   [from.sourceName, ...Object.values(from.where)].join(' · ')
 
 describe('the card of a mail conversation', () => {
-  it('has the subject as its title, says from which mailbox and who, quotes the newest mail and opens the conversation in Gmail', async () => {
+  it('has the subject as its title, says from which mailbox and who, quotes the newest mail with its time, also when the owner wrote it, and opens the conversation in Gmail', async () => {
     const { inbox, mailbox } = await gmailInbox({
       before: (inbox, mailbox) => {
         inbox.theyWrite(mailbox, 'Can you send 40?', { ago: DAY })
@@ -28,8 +28,12 @@ describe('the card of a mail conversation', () => {
     expect(url.searchParams.get('authuser')).toBe(ADDRESS)
     expect(url.hash).toBe(`#all/${BigInt(PRICE).toString(16)}`)
 
+    expect(card.happenedAt).toBe(NOW - HOUR)
+
+    const answeredAt = Date.now()
     inbox.theOwnerWrites(mailbox, '50 is fine.')
     await inbox.nextLook()
+    expect(inbox.card().happenedAt).toBe(answeredAt)
     expect(tagOf(inbox.card())).toBe(`Gmail · ${ADDRESS} · Dana Lee`)
     expect(inbox.card().blocks.at(-1)).toEqual({ type: 'quote', who: 'You', text: '50 is fine.' })
   })

@@ -161,7 +161,7 @@ const IS_FOLLOWED = /^\s*(https?|mailto):/i
 export async function textFromHtml(
   html: string,
   everything = false,
-  { quotesAndAddresses = true } = {}
+  { quotes = true, addresses = true } = {}
 ): Promise<TextFromHtml> {
   const { Parser } = await import('htmlparser2')
   const out: string[] = []
@@ -199,7 +199,7 @@ export async function textFromHtml(
   const parser = new Parser({
     onopentag(name, at) {
       if (STARTS_A_LINE.has(name)) breakLine(HAS_ROOM_AROUND.has(name))
-      const isLeftOut = !quotesAndAddresses && name === 'blockquote'
+      const isLeftOut = !quotes && name === 'blockquote'
       if (isLeftOut && !now().skipped) put(QUOTE_MARK)
       const rules = rulesIn(at.style ?? '')
       open.push({
@@ -211,7 +211,7 @@ export async function textFromHtml(
         everything && (!isToldInWords(name, at) || (name === 'a' && !!link && 'href' in at))
       if (
         name === 'a' &&
-        quotesAndAddresses &&
+        addresses &&
         !link &&
         (everything ? /\S/ : IS_FOLLOWED).test(at.href ?? '')
       )
