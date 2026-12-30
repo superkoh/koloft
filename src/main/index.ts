@@ -48,7 +48,12 @@ import { SessionAccounts } from './sessionAccounts'
 import { SessionOwnPicks } from './sessionOwnPicks'
 import { folderOnOneOf, OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
 import { BackgroundFile } from './backgroundFile'
-import { checkedOutBranchOf, repositoriesInFolder, worktreesOf } from './checkedOutBranch'
+import {
+  checkedOutBranchOf,
+  repositoriesInFolder,
+  worktreesOf,
+  type AccountOnAServer
+} from './checkedOutBranch'
 import { carriesTheWorkOn, replacesTheConversation } from './hookRouting'
 import { SessionsHeldByTabs } from './sessionsHeldByTabs'
 import { SavedUsage } from './savedUsage'
@@ -250,6 +255,7 @@ import { GitFreshnessEngine } from './gitFreshness'
 import { COMMON_GIT_DIR, GitRepoKeys } from './gitRepoKey'
 import { GithubRepos, parseGithubFixture } from './githubRepos'
 import { ghRead, runGh } from './ghRun'
+import { listGitAccounts } from './gitAccounts'
 import { GitAccountService, newGitRequestDir, sweepStaleGitRequestDirs } from './gitAccountService'
 import { ExpiredGitAccountCards } from './expiredGitAccountCards'
 import { removeStaleLoginDirs } from './githubLogin'
@@ -2576,11 +2582,16 @@ async function pinnedPathsChecked(): Promise<{ path: string; missing: boolean }[
 
 async function askWhereItIs<T>(
   folder: string,
-  ask: (folder: string, machine: ScriptRunner) => Promise<T | undefined>
+  ask: (
+    folder: string,
+    machine: ScriptRunner,
+    accounts: AccountOnAServer[]
+  ) => Promise<T | undefined>
 ): Promise<T | undefined> {
   const machine = hosts.machineOf(folder)
   if (machine && !remoteSync?.connected(machine.name)) return undefined
-  return ask(folder, machine ?? THIS_MAC)
+  const accounts = [...listGitAccounts(), ...(machine ? listGitAccounts(machine.name) : [])]
+  return ask(folder, machine ?? THIS_MAC, accounts)
 }
 
 const INBOX_LOOK_WITHIN_MS = 30_000
@@ -2611,6 +2622,10 @@ const githubMain: PluginStartDeps['github']['main'] = {
       gitAccounts ? gitAccounts.whyItCannotUse(wsPath, id) : 'not-signed-in',
     pick: async (wsPath, id) => gitAccounts?.pick(wsPath, id),
     repositoriesIn: (wsPath) => askWhereItIs(wsPath, repositoriesInFolder),
+    switchedOffAreNow: (repositoriesOff) => {
+      const githubInbox = { ...loadSettings().githubInbox, repositoriesOff }
+      sendToRenderer(CH.settings.update, saveSettings({ githubInbox }))
+    },
     savedRepositories: {
       load: () => readJson(inboxRepositoriesFile()),
       save: (repositories) => inboxRepositoriesOnDisk.write(JSON.stringify(repositories))

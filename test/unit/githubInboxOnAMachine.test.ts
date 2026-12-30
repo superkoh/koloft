@@ -16,7 +16,8 @@ import {
 import {
   checkedOutBranchOf,
   repositoriesInFolder,
-  worktreesOf
+  worktreesOf,
+  type AccountOnAServer
 } from '../../src/main/checkedOutBranch'
 import { linePlaces, type LinePlaces } from '../../src/main/inboxLine/linePlaces'
 import { folderOnOneOf } from '../../src/main/sessionsOnThings'
@@ -30,6 +31,7 @@ import { formatRemoteKey } from '../../src/shared/remoteKey'
 eachCaseHasAFreshMacAndMachine()
 
 const SAMS_ACCOUNT = 'github.com/sam-work'
+const NO_ACCOUNTS: AccountOnAServer[] = []
 
 const THE_MACHINE: ScriptRunner = {
   runScript: async (script, args) => {
@@ -55,7 +57,8 @@ function inboxOf(
     checkAccount: (id) => service.checkOne(id),
     whyItCannotUse: (ws, id) => service.whyItCannotUse(ws, id),
     pick: (ws, id) => service.pick(ws, id),
-    repositoriesIn: (ws) => repositoriesInFolder(ws, on),
+    repositoriesIn: (ws) => repositoriesInFolder(ws, on, NO_ACCOUNTS),
+    switchedOffAreNow: () => {},
     savedRepositories: {
       load: () => structuredClone(onDisk.saved),
       save: (all) => void (onDisk.saved = structuredClone(all))
@@ -143,7 +146,7 @@ function placesOf(
     sidebar: () => [{ path: workspace, name: 'all' }],
     folderOnBranch: async (folder, branches) =>
       folderOnOneOf(branches, folder, (await worktreesOf(folder, on)) ?? [], (its) =>
-        checkedOutBranchOf(its, on)
+        checkedOutBranchOf(its, on, NO_ACCOUNTS)
       ),
     thingOf: (id) => ({
       id,
