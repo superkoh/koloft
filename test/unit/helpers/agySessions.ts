@@ -485,6 +485,7 @@ export function useAgySessions(): void {
       openShimRoot: path.join(home, 'agy-open'),
       scriptsDir: path.join(home, 'scripts'),
       ownersGemini: () => gemini,
+      accountNames: () => ['work'],
       keepSkillsIn,
       docsWritingOn,
       pickHome: () => fake.picked,

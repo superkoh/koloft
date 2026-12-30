@@ -15,6 +15,7 @@ export interface StoredMember {
   updatedAt: number
   worktreeResourceId?: string
   permission?: LaunchPermission
+  neverOpenedHere?: boolean
 }
 
 interface SessionStoreData {
