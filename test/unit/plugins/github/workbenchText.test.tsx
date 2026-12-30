@@ -5,6 +5,7 @@ import type { GithubInfo, PrChecks, SessionInfo } from '../../../../src/shared/t
 let info: GithubInfo | null = null
 let checks: PrChecks = { state: 'ok', checks: [] }
 let failingText: string | null = null
+let anAccountSignedInOrOut: () => void = () => {}
 
 ;(window as unknown as { api: unknown }).api = {
   github: {
@@ -12,6 +13,12 @@ let failingText: string | null = null
     onInfo: () => () => {},
     checks: async () => checks,
     failingChecksText: async () => failingText
+  },
+  gitAccounts: {
+    onUpdate: (cb: () => void) => {
+      anAccountSignedInOrOut = cb
+      return () => {}
+    }
   },
   terminal: { paste: async () => {} }
 }
@@ -31,6 +38,7 @@ const at = (over: Partial<GithubInfo>): GithubInfo => ({
   pr: 265,
   pending: false,
   failed: false,
+  canPush: true,
   ...over
 })
 const LINK = 'https://github.com/acme/widgets/actions/runs/1/job/2'
@@ -63,7 +71,12 @@ describe('the full text of the Workbench GitHub button, its menu and its toasts,
     }
     const cases: [string, GithubInfo, PrChecks][] = [
       ['a pull request whose checks fail', at({}), failing],
-      ['no pull request', at({ pr: null }), { state: 'ok', checks: [] }]
+      ['no pull request', at({ pr: null }), { state: 'ok', checks: [] }],
+      [
+        'no pull request, in a repository Koloft does not push to',
+        at({ pr: null, canPush: false }),
+        { state: 'ok', checks: [] }
+      ]
     ]
     for (const [name, next, nextChecks] of cases) {
       const hook = await hookFor(next, nextChecks)
@@ -119,5 +132,39 @@ describe('the full text of the Workbench GitHub button, its menu and its toasts,
     none.unmount()
 
     await expect(lines.join('\n') + '\n').toMatchFileSnapshot('./text/workbench.txt')
+  })
+})
+
+describe('the Workbench GitHub menu while an account signs in or out with the panel open', () => {
+  it('Open pull request… goes and comes back with whether Koloft may push there, and the repository with whether Koloft can tell which is the owner’s, without a click', async () => {
+    const Menu = () => {
+      const gh = useWorkbenchGithub(true, '/repo', SESSION, () => {}, 0)
+      return (
+        gh.info && (
+          <GithubMenu
+            gh={gh}
+            info={gh.info}
+            push={async () => true}
+            onClose={() => {}}
+            onOpen={() => {}}
+          />
+        )
+      )
+    }
+    const pushable = at({ pr: null })
+    const onlyShown = at({ pr: null, canPush: false })
+    info = pushable
+    const { findByText, queryByText } = render(<Menu />)
+    await findByText('Open pull request…')
+    for (const next of [onlyShown, pushable, null, pushable]) {
+      info = next
+      act(() => anAccountSignedInOrOut())
+      await waitFor(() =>
+        expect({
+          repository: queryByText('Open repository') !== null,
+          newPullRequest: queryByText('Open pull request…') !== null
+        }).toEqual({ repository: next !== null, newPullRequest: next === pushable })
+      )
+    }
   })
 })

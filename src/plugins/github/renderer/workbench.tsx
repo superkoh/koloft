@@ -61,6 +61,7 @@ function useGithubInfo(root: string | null): {
       off()
     }
   }, [root, nonce])
+  useEffect(() => window.api.gitAccounts.onUpdate(() => setNonce((n) => n + 1)), [])
   const recheck = useCallback((): void => {
     if (!root) return
     forcedRecheckRoot.current = root

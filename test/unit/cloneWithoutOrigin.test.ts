@@ -293,7 +293,7 @@ describe.each([
     expect(await seen()).toEqual(signedIn)
   })
 
-  describe('its session defaults, in a clone with my own copy, one of somebody else and the original', () => {
+  describe('its session defaults', () => {
     const on = (model: string): SessionDefaults => ({ picks: { claude: { model } } })
     let settings: Settings
 
@@ -316,46 +316,70 @@ describe.each([
       })
     }
 
-    it('are the ones saved under my repository, also from another clone of it, and after signing out and a restart they are still found, changed and cleared there', async () => {
-      const root = rootAt(cloneWith(FORKED_BY_SEVERAL))
-      const another = rootAt(cloneWith({ origin: 'sam' }))
-      const before = koloftStartsWith({})
-      await before.write(another, () => on('opus'))
-      expect(await before.of(root)).toEqual(on('opus'))
+    it.each<[string, Remotes]>([
+      ['with an origin', { origin: 'sam', upstream: 'acme' }],
+      ['with one remote only, not called origin', { sam: 'sam' }]
+    ])(
+      'in a clone %s, are the ones of its repository even where the folder has some too, and the next save goes there, as ever',
+      async (_what, remotes) => {
+        const root = rootAt(cloneWith(remotes))
+        const koloft = koloftStartsWith({
+          sessionDefaults: { [root]: on('opus'), 'sam-work/shop': on('sonnet') }
+        })
+        const before = settings
+        expect(await koloft.of(root)).toEqual(on('sonnet'))
+        await koloft.write(root, () => on('haiku'))
+        expect(settings).toEqual({
+          ...before,
+          sessionDefaults: { [root]: on('opus'), 'sam-work/shop': on('haiku') }
+        })
+      }
+    )
 
-      accounts = []
-      const after = koloftStartsWith(settings)
-      expect(await after.of(root)).toEqual(on('opus'))
-      expect(await after.onceItsMachineAnswers(`${root}/.claude/worktrees/fix`)).toEqual(on('opus'))
-      await after.write(root, () => on('haiku'))
-      expect(settings.sessionDefaults).toEqual({ 'sam-work/shop': on('haiku') })
-      expect(await after.of(another)).toEqual(on('haiku'))
-      await after.write(root, () => undefined)
-      expect(settings.sessionDefaults).toEqual({})
-    })
+    describe('in a clone with my own copy, one of somebody else and the original', () => {
+      it('are the ones saved under my repository, also from another clone of it, and after signing out and a restart they are still found, changed and cleared there', async () => {
+        const root = rootAt(cloneWith(FORKED_BY_SEVERAL))
+        const another = rootAt(cloneWith({ origin: 'sam' }))
+        const before = koloftStartsWith({})
+        await before.write(another, () => on('opus'))
+        expect(await before.of(root)).toEqual(on('opus'))
 
-    it('that an older Koloft saved for the folder are still found, move under my repository with the next save, and stay found after signing out', async () => {
-      const root = rootAt(cloneWith(FORKED_BY_SEVERAL))
-      const before = koloftStartsWith({ sessionDefaults: { [root]: on('opus') } })
-      expect(await before.of(root)).toEqual(on('opus'))
-      expect(await before.read(root)).toEqual(on('opus'))
-      await before.write(root, () => on('haiku'))
-      expect(settings.sessionDefaults).toEqual({ 'sam-work/shop': on('haiku') })
-
-      accounts = []
-      expect(await koloftStartsWith(settings).of(root)).toEqual(on('haiku'))
-    })
-
-    it('that an older Koloft saved for the folder stay its own where another clone of my repository has others', async () => {
-      const root = rootAt(cloneWith(FORKED_BY_SEVERAL))
-      const koloft = koloftStartsWith({
-        sessionDefaults: { [root]: on('opus'), 'sam-work/shop': on('sonnet') }
+        accounts = []
+        const after = koloftStartsWith(settings)
+        expect(await after.of(root)).toEqual(on('opus'))
+        expect(await after.onceItsMachineAnswers(`${root}/.claude/worktrees/fix`)).toEqual(
+          on('opus')
+        )
+        await after.write(root, () => on('haiku'))
+        expect(settings.sessionDefaults).toEqual({ 'sam-work/shop': on('haiku') })
+        expect(await after.of(another)).toEqual(on('haiku'))
+        await after.write(root, () => undefined)
+        expect(settings.sessionDefaults).toEqual({})
       })
-      expect(await koloft.of(root)).toEqual(on('opus'))
-      await koloft.write(root, () => on('haiku'))
-      expect(settings.sessionDefaults).toEqual({
-        [root]: on('haiku'),
-        'sam-work/shop': on('sonnet')
+
+      it('that an older Koloft saved for the folder are still found, move under my repository with the next save, and stay found after signing out', async () => {
+        const root = rootAt(cloneWith(FORKED_BY_SEVERAL))
+        const before = koloftStartsWith({ sessionDefaults: { [root]: on('opus') } })
+        expect(await before.of(root)).toEqual(on('opus'))
+        expect(await before.read(root)).toEqual(on('opus'))
+        await before.write(root, () => on('haiku'))
+        expect(settings.sessionDefaults).toEqual({ 'sam-work/shop': on('haiku') })
+
+        accounts = []
+        expect(await koloftStartsWith(settings).of(root)).toEqual(on('haiku'))
+      })
+
+      it('that an older Koloft saved for the folder stay its own where another clone of my repository has others', async () => {
+        const root = rootAt(cloneWith(FORKED_BY_SEVERAL))
+        const koloft = koloftStartsWith({
+          sessionDefaults: { [root]: on('opus'), 'sam-work/shop': on('sonnet') }
+        })
+        expect(await koloft.of(root)).toEqual(on('opus'))
+        await koloft.write(root, () => on('haiku'))
+        expect(settings.sessionDefaults).toEqual({
+          [root]: on('haiku'),
+          'sam-work/shop': on('sonnet')
+        })
       })
     })
   })
