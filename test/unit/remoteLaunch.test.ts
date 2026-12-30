@@ -737,6 +737,9 @@ exit $c
   const A_DAY_OLD = 'k-fresh.agy-log'
   const EVERY_HOOK_FILE = [WEEK_OLD_OF_A_GONE_SESSION, WEEK_OLD_OF_A_LIVE_SESSION, A_DAY_OLD]
 
+  const psThatHidesKoloftTmuxServersOfOthers = (r: Remote): string =>
+    `#!/bin/sh\n/bin/ps "$@" | awk '!/^[^ ]*tmux -L koloft / || index($0, "${r.dir}/")'\n`
+
   const startKoloftTmuxServer = async (r: Remote): Promise<ChildProcess> => {
     const serverUp = path.join(r.dir, 'koloft-tmux-up')
     const server = spawn('/bin/sh', ['-c', `: > ${JSON.stringify(serverUp)}; sleep 30; :`], {
@@ -800,6 +803,9 @@ exit $c
         mode: 0o755
       })
       fs.writeFileSync(path.join(machineBin, 'tmux'), tmux, { mode: 0o755 })
+      fs.writeFileSync(path.join(machineBin, 'ps'), psThatHidesKoloftTmuxServersOfOthers(r), {
+        mode: 0o755
+      })
       const server = koloftTmuxServerRuns ? await startKoloftTmuxServer(r) : undefined
       try {
         expect(typeLine(r, shellLine(r)).status).toBe(0)
