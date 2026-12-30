@@ -339,6 +339,61 @@ describe('WorkspaceManager: move (the sidebar drag order)', () => {
   })
 })
 
+describe('WorkspaceManager: a row whose folder moved to a new home', () => {
+  const tabsIn = (ws: string, encoded: string, typed: string): SessionWorkbenchState => ({
+    open: true,
+    tabs: [
+      { kind: 'file', title: 'a.md', path: `${ws}/a.md` },
+      { kind: 'web', title: 'Page', url: `${encoded}/docs/index.html#top` },
+      { kind: 'web', title: 'Typed', url: `${typed}/docs/index.html` },
+      { kind: 'web', title: 'Issues', url: 'https://example.test/issues' },
+      { kind: 'file', title: 'hosts', path: '/etc/hosts' }
+    ]
+  })
+  const ENCODED = '%E6%88%91%E7%9A%84%20R%26D%2Bapp'
+  const TYPED = '%E6%88%91%E7%9A%84%20R&D+app'
+  const under = (home: string): [string, string, string] => [
+    `${home}/我的 R&D+app`,
+    `file://${home}/${ENCODED}`,
+    `file://${home}/${TYPED}`
+  ]
+  const atOld = under('/Users/alice')
+  const atNew = under('/Users/bob')
+  const [FROM] = atOld
+  const [TO] = atNew
+
+  it('keeps its place in the sidebar and its Workbench tabs, each leading to the new path however its address is written, and moving it again changes nothing', () => {
+    layout.workspaces = [{ path: FROM }, { path: plain }, { path: TO }]
+    layout.workspacePanels = { [FROM]: tabsIn(...atOld), [plain]: tabsIn(...atOld) }
+
+    mgr.moveToItsNewPath({ from: FROM, to: TO })
+    mgr.moveToItsNewPath({ from: FROM, to: TO })
+
+    expect(layout.workspaces).toEqual([{ path: TO }, { path: plain }])
+    expect(layout.workspacePanels).toEqual({
+      [TO]: tabsIn(...atNew),
+      [plain]: tabsIn(...atOld)
+    })
+  })
+
+  it('with Workbench tabs at both paths, keeps those of the new path first and then those of the old one that are not open there yet', () => {
+    const [oldFile, ...otherOldTabs] = tabsIn(...atNew).tabs
+    const opened: SessionWorkbenchState = {
+      open: true,
+      tabs: [{ kind: 'web', title: 'New', url: 'https://example.test/new' }, oldFile]
+    }
+    layout.workspaces = [{ path: FROM }, { path: TO }]
+    layout.workspacePanels = { [FROM]: tabsIn(...atOld), [TO]: opened }
+
+    mgr.moveToItsNewPath({ from: FROM, to: TO })
+
+    expect(mgr.workbenchState(workspaceWorkbenchKey(TO))).toEqual({
+      open: true,
+      tabs: [...opened.tabs, ...otherOldTabs]
+    })
+  })
+})
+
 describe('WorkspaceManager: freshness stamping', () => {
   it('reads the engine at the moment it writes the rows, for every workspace', async () => {
     const base = {

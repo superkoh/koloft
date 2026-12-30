@@ -1554,6 +1554,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     interface Tab {
       id: string
       turnStarts: () => void
+      turnEnds: () => void
       writes: (...steps: StepFixture[]) => void
       looksAfter: (ms: number) => Promise<void>
     }
@@ -1563,6 +1564,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     const tabHere = (id: string): Tab => ({
       id,
       turnStarts: () => say(id, state('working')),
+      turnEnds: () => say(id, state('done')),
       writes: (...steps) => appendConversation(gemini, A, steps),
       looksAfter: async (ms) => {
         await vi.advanceTimersByTimeAsync(ms)
@@ -1614,6 +1616,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       return {
         id,
         turnStarts: () => logSays({ event: 'PreInvocation', input: { conversationId: A } }),
+        turnEnds: () => logSays({ event: 'Stop', input: { conversationId: A, fullyIdle: true } }),
         writes: (...steps) => appendConversation(mirroredGemini, A, steps),
         looksAfter: async (ms) => {
           await vi.advanceTimersByTimeAsync(ms)
@@ -1845,6 +1848,35 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       await looksAfter(A_LOOK_COMES_WITHIN_MS)
       expect(told()).toEqual([WAITS, IS_OVER])
     })
+
+    it.each([
+      ['local', localTab],
+      ['remote', remoteTab]
+    ])(
+      'in a %s tab whose answer broke off halfway and came whole at the next try, the turn ends with only the whole answer',
+      async (_where, start) => {
+        const { turnStarts, turnEnds, writes, looksAfter } = await start()
+        turnStarts()
+        writes(
+          { type: 'USER_INPUT', content: ownerTyped('work') },
+          {
+            type: 'PLANNER_RESPONSE',
+            status: 'ERROR',
+            error: 'unexpected EOF',
+            error_code: 2,
+            content: 'Here it '
+          },
+          failedTry('unexpected EOF', 2)
+        )
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
+        writes(ANSWER)
+        turnEnds()
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
+        await looksAfter(A_LOOK_COMES_WITHIN_MS)
+        await vi.waitFor(() => expect(events('turn-ended')).toHaveLength(1))
+        expect(events('turn-ended')).toMatchObject([{ turn: { reply: 'Here it is.' } }])
+      }
+    )
 
     it.each([
       ['local', localTab],

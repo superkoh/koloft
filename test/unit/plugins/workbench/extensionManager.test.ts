@@ -180,6 +180,20 @@ describe('the disabled set on disk (an extension switched off stays off across a
     expect(readDisabledState(store)).toEqual([])
   })
 
+  it('an extension switched off stays off once the folder Koloft keeps it in has moved', () => {
+    const fromTheStore = { ...off, id: 'store', path: path.join(store, 'store', '8.12.0') }
+    fs.mkdirSync(fromTheStore.path, { recursive: true })
+    writeDisabledState(store, [off, fromTheStore])
+    const newStore = path.join(path.dirname(store), 'new home', 'Extensions')
+    fs.mkdirSync(path.dirname(newStore))
+    fs.renameSync(store, newStore)
+
+    expect(readDisabledState(newStore)).toEqual([
+      { ...off, path: path.join(newStore, 'unpacked-abc') },
+      { ...fromTheStore, path: path.join(newStore, 'store', '8.12.0') }
+    ])
+  })
+
   it('forgets an entry whose directory is gone — the extension is no longer installed', () => {
     const other = { ...off, id: 'zzzz', path: path.join(store, 'unpacked-gone') }
     writeDisabledState(store, [off, other])
