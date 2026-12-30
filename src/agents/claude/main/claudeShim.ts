@@ -68,7 +68,7 @@ const CLAUDE_SUBCOMMANDS_THAT_NEVER_REACH_THE_MODEL = [
 
 export const CLAUDE_UTIL_TERMINAL_REFUSAL = `if [ "$KOLOFT_UTIL" = "1" ]; then
   utilok=0
-  case "$1" in ${CLAUDE_SUBCOMMANDS_THAT_NEVER_REACH_THE_MODEL}|auto-mode|plugins|respawn|ultrareview) utilok=1 ;; esac
+  case "$1" in ${CLAUDE_SUBCOMMANDS_THAT_NEVER_REACH_THE_MODEL}|auto-mode|plugins|ultrareview) utilok=1 ;; esac
   valflag=0
   for a in "$@"; do
     if [ "$valflag" = "1" ]; then
@@ -192,8 +192,8 @@ done
 # CC§5
 case "$1" in
   attach|${CLAUDE_SUBCOMMANDS_THAT_NEVER_REACH_THE_MODEL}) noinj=1 ;;
-  auto-mode) if [ "$2" = "critique" ]; then nosession=1; else noinj=1; fi ;;
-  respawn|ultrareview) nosession=1 ;;
+  auto-mode|plugin|plugins) case "$2" in critique|eval) nosession=1 ;; *) noinj=1 ;; esac ;;
+  ultrareview) nosession=1 ;;
 esac
 ${PICK_ACCOUNT_FNS}
 ${UPDATED_TO_KEEP_A_SAVED_KEY_FROM_THE_GATEWAY_FN}

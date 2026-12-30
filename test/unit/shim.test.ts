@@ -736,6 +736,8 @@ describe('claude shim (multi-account pick section — U5)', () => {
       ['gateway'],
       ['kill', '1a2b3c4d'],
       ['logs', '1a2b3c4d'],
+      ['plugin', 'list'],
+      ['plugins', 'list'],
       ['purge'],
       ['rm', '1a2b3c4d'],
       ['stop', '1a2b3c4d'],
@@ -984,7 +986,8 @@ describe('claude shim (Koloft terminal hard block — a product funnel, not a se
     [['--resume', 'abcdef01-2345-4678-8abc-def012345678']],
     [['-r']],
     [['explain this repo']],
-    [['attach', '1a2b3c4d']]
+    [['attach', '1a2b3c4d']],
+    [['respawn', '1a2b3c4d']]
   ])('T-BLK-01 interactive form %j is blocked, though it skips registration', (args) => {
     const r = runShim(args, UTIL)
     expect(r.status).toBe(1)
@@ -1010,7 +1013,6 @@ describe('claude shim (Koloft terminal hard block — a product funnel, not a se
     [['update']],
     [['install']],
     [['plugin', 'list']],
-    [['plugins', 'list']],
     [['import']]
   ])('T-BLK-02 allow-list %j passes through untouched', (args) => {
     const r = runShim(args, UTIL)
@@ -1050,7 +1052,8 @@ describe('claude shim (Koloft terminal hard block — a product funnel, not a se
   it.each([
     [['-p', 'hi']],
     [['auto-mode', 'critique']],
-    [['respawn', '1a2b3c4d']],
+    [['plugin', 'eval']],
+    [['plugins', 'eval']],
     [['ultrareview']]
   ])(
     'an allow-listed %j, which can use the model, still gets a balanced account injected and no flag it was not typed with',

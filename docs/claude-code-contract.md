@@ -2596,6 +2596,11 @@ the removal if Koloft quits first.
     runs; a turn cut off by it was not sent again in the next 6 s. Afterwards a prompt typed in
     the job ran on the key of the running background service, not on the key `respawn` was
     given; with no service running, `respawn` started one, and the prompt ran on `respawn`'s key.
+  - The service keeps the environment of whoever started it, `KOLOFT_UTIL` too. `respawn` and
+    `agents`, each run with `KOLOFT_UTIL=1 KOLOFT_TAB_ID=workbench` and no service running,
+    started one that held both, and so did the processes of a job then started by a `claude
+    --bg` with only `KOLOFT_TAB_ID=tab-2` (`/proc/<pid>/environ`, one run each). `logs` and
+    `stop` started none.
   - `--dangerously-skip-permissions` before `logs`, `stop`, `rm`, `respawn`, `ultrareview` or
     `auto-mode critique` changed nothing.
   - 2.1.293 and 2.1.352, the same way without a job: the same, except that 2.1.293 has no
