@@ -108,6 +108,20 @@ describe.each(IN_BETWEEN)('%s', (when) => {
     expect(inbox.done()).toEqual([{ title: 'Price', status: 'No longer in your inbox' }])
   })
 
+  it.each<[string, Partial<FakeMailState>]>([
+    ['archived', { labels: [] }],
+    ['deleted', { in: 'trash', labels: [] }]
+  ])(
+    'the new mail is %s and one of 90 days ago stays in the inbox: the card goes to Done as "No longer in your inbox"',
+    async (_, state) => {
+      const { inbox, mailbox, id } = await aCardThatWaits()
+      inbox.theyWrite(mailbox, 'Hello', { ago: 90 * DAY })
+      await inbox.happens(when, () => mailbox.nowIs(id, state))
+      expect(inbox.waitingTitles()).toEqual([])
+      expect(inbox.done()).toEqual([{ title: 'Price', status: 'No longer in your inbox' }])
+    }
+  )
+
   it('one of two mails is archived: the card stays', async () => {
     const { inbox, mailbox, id } = await aCardThatWaits()
     await inbox.happens(when, () => inbox.theyWrite(mailbox, 'Or 50?'))

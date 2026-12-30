@@ -290,26 +290,39 @@ export const uidsOfThreads = (mailbox: ImapFlow, threadIds: readonly string[]): 
 export async function fetchInTurns(
   mailbox: ImapFlow,
   uids: number[],
-  query: FetchQueryObject
+  query: FetchQueryObject,
+  takeATurn: (mails: FetchMessageObject[]) => void = () => {}
 ): Promise<FetchMessageObject[]> {
-  const mails: FetchMessageObject[] = []
-  for (let i = 0; i < uids.length; i += ASKED_AT_ONCE)
-    mails.push(...(await mailbox.fetchAll(uids.slice(i, i + ASKED_AT_ONCE), query, { uid: true })))
-  return mails
+  const all: FetchMessageObject[] = []
+  for (let i = 0; i < uids.length; i += ASKED_AT_ONCE) {
+    const mails = await mailbox.fetchAll(uids.slice(i, i + ASKED_AT_ONCE), query, { uid: true })
+    takeATurn(mails)
+    all.push(...mails)
+  }
+  return all
 }
 
 export const datesOf = (mailbox: ImapFlow, uids: number[]): Promise<FetchMessageObject[]> =>
   fetchInTurns(mailbox, uids, { internalDate: true })
 
-export const headsOf = (mailbox: ImapFlow, uids: number[]): Promise<FetchMessageObject[]> =>
-  fetchInTurns(mailbox, uids, {
-    flags: true,
-    envelope: true,
-    internalDate: true,
-    labels: true,
-    threadId: true,
-    bodyStructure: true
-  })
+export const headsOf = (
+  mailbox: ImapFlow,
+  uids: number[],
+  takeATurn?: (heads: FetchMessageObject[]) => void
+): Promise<FetchMessageObject[]> =>
+  fetchInTurns(
+    mailbox,
+    uids,
+    {
+      flags: true,
+      envelope: true,
+      internalDate: true,
+      labels: true,
+      threadId: true,
+      bodyStructure: true
+    },
+    takeATurn
+  )
 
 export async function marksOf(
   mailbox: ImapFlow,
@@ -454,6 +467,9 @@ export interface TextsWanted {
 }
 
 // GMAIL§6
+export const shareOfOneText = (maxBytesOfAMail: number, parts: MessageStructureObject[]): number =>
+  Math.ceil(maxBytesOfAMail / parts.length)
+
 export async function startsOfTexts(
   mailbox: ImapFlow,
   wanted: TextsWanted[],
@@ -468,7 +484,7 @@ export async function startsOfTexts(
   )
   for (const group of alike.values()) {
     const numbers = numbersOf(group[0])
-    const maxLength = Math.ceil(maxBytesOfAMail / numbers.length)
+    const maxLength = shareOfOneText(maxBytesOfAMail, group[0].parts)
     for (let i = 0; i < group.length; i += TEXTS_FETCHED_AT_ONCE) {
       const some = group.slice(i, i + TEXTS_FETCHED_AT_ONCE)
       const mails = await mailbox.fetchAll(

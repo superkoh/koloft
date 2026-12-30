@@ -38,9 +38,14 @@ const addressOf = (who: MessageAddressObject | undefined): string =>
 
 const fromOf = ({ head }: Mail): MessageAddressObject | undefined => head.envelope?.from?.[0]
 
+const OWNER_IS_CALLED = 'You'
+const PASSES_FOR_THE_OWNER = /^you(?![\p{L}\p{N}]|\s+\p{L})/iu
+
 const nameOf = (mail: Mail): string => {
-  const from = fromOf(mail)
-  return asSeenOnOneLine(from?.name || from?.address || '') || 'Somebody'
+  const { name = '', address = '' } = fromOf(mail) ?? {}
+  const shown = asSeenOnOneLine(name)
+  const trusted = PASSES_FOR_THE_OWNER.test(shown) ? '' : shown
+  return trusted || asSeenOnOneLine(address) || 'Somebody'
 }
 
 const fromOthers = ({ newestFirst }: Conversation): Mail[] => newestFirst.filter((m) => !m.isSent)
@@ -68,12 +73,16 @@ const BEFORE_A_FORWARDED_SUBJECT = /^(fwd?|wg|tr|rv|enc|i|vb|vs|转发|轉寄)\s
 export const isForwarded = ({ envelope }: FetchMessageObject): boolean =>
   BEFORE_A_FORWARDED_SUBJECT.test(envelope?.subject?.trim() ?? '')
 
+export const isAnswer = (head: FetchMessageObject): boolean =>
+  !isForwarded(head) &&
+  (!!head.envelope?.inReplyTo || BEFORE_A_SUBJECT.test(head.envelope?.subject?.trim() ?? ''))
+
 const subjectOf = ({ head }: Mail): string => {
   const subject = asSeenOnOneLine(head.envelope?.subject ?? '')
   return subject.replace(BEFORE_A_SUBJECT, '') || subject || '(no subject)'
 }
 
-const whoSays = (mail: Mail): string => (mail.isSent ? 'You' : nameOf(mail))
+const whoSays = (mail: Mail): string => (mail.isSent ? OWNER_IS_CALLED : nameOf(mail))
 
 const minuteOf = ({ at }: Mail): string => new Date(at).toISOString().slice(0, 16).replace('T', ' ')
 

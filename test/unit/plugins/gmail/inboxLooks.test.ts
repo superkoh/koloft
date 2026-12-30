@@ -79,6 +79,36 @@ describe('a look that does not finish', () => {
     expect(inbox.mac.rang).toEqual([])
   })
 
+  it('as the line breaks after 500 of 700 mails were listed, at the very first look: the next one asks only for the others, and brings all without a ring', async () => {
+    const listed = (mailbox: FakeMailbox): number[] =>
+      mailbox.commands.flatMap((command) => {
+        const [, uids] = /^UID FETCH (\S+) .*ENVELOPE/.exec(command) ?? []
+        return (uids?.split(',') ?? []).flatMap((range) => {
+          const [from, to = from] = range.split(':').map(Number)
+          return Array.from({ length: to - from + 1 }, (_, i) => from + i)
+        })
+      })
+    const { inbox, mailbox } = await gmailInbox({
+      before: (inbox, mailbox) => {
+        inbox.aiSays('Price', { level: 'high' })
+        for (let i = 1; i <= 700; i++)
+          inbox.theyWrite(mailbox, 'Hello', {
+            ago: i * MINUTE,
+            ...(i % 2 && { subject: 'Boxes', thread: '1' })
+          })
+        mailbox.atNext('FETCH', 'hangs up', 1)
+      }
+    })
+    expect(inbox.waitingTitles()).toEqual([])
+    expect(listed(mailbox)).toHaveLength(700)
+
+    mailbox.commands.length = 0
+    await inbox.nextLook()
+    expect(listed(mailbox)).toHaveLength(200)
+    expect(inbox.waitingTitles()).toEqual(['Boxes', 'Price'])
+    expect(inbox.mac.rang).toEqual([])
+  })
+
   it('as the mailbox is turned off in the middle: nothing comes in, and the connection is closed', async () => {
     const { inbox, mailbox } = await gmailInbox()
     inbox.theyWrite(mailbox, 'Can you send 40?')

@@ -104,6 +104,9 @@ const rulesIn = (style: string): Rule[] =>
       return [rule.slice(0, colon).trim(), rule.slice(colon + 1).trim()]
     })
 
+const isAnIndent = (rules: Rule[]): boolean =>
+  rules.some(([name, value]) => name === 'border' && value.startsWith('none'))
+
 const isNothing = (value: string): boolean => parseFloat(value) === 0
 
 function hides(rules: Rule[]): boolean {
@@ -199,9 +202,9 @@ export async function textFromHtml(
   const parser = new Parser({
     onopentag(name, at) {
       if (STARTS_A_LINE.has(name)) breakLine(HAS_ROOM_AROUND.has(name))
-      const isLeftOut = !quotes && name === 'blockquote'
-      if (isLeftOut && !now().skipped) put(QUOTE_MARK)
       const rules = rulesIn(at.style ?? '')
+      const isLeftOut = !quotes && name === 'blockquote' && !isAnIndent(rules)
+      if (isLeftOut && !now().skipped) put(QUOTE_MARK)
       open.push({
         skipped: now().skipped || SKIPPED.has(name) || isLeftOut,
         hidden: now().hidden || 'hidden' in at || hides(rules),

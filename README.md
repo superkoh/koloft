@@ -345,7 +345,8 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
   if you press `Allow`. No session can delete a mail for good. Turn a mailbox on in
   `Settings ▸ Inbox`, and the conversations in its inbox that need you become cards: Koloft
   looks every 5 minutes, changes nothing in Gmail, and sends the mails' text to your signed-in
-  AI tools to find what needs you.
+  AI tools to find what needs you. While a GitHub account is on there too, the mails GitHub
+  itself sends are left out.
 - **Appearance** — terminal font and size, the built-in statusline and its cost/context
   widgets, auto-fetching git remotes for the "behind origin" hint.
 - **Shortcuts** — every key and what it does, which depends on where the caret is.
