@@ -132,6 +132,7 @@ export interface AgentMain {
   accounts: AgentAccounts
   usage: AgentUsage
   search: AgentSearch
+  tabFilesItsStoppedJobsStartFrom(): readonly string[]
   terminalSaid(tabId: string, data: string): void
   terminalEnded(tabId: string): void
   machineChanged(host: string): void
@@ -147,6 +148,10 @@ export class AgentsMain {
 
   inListOrder(): AgentMain[] {
     return AGENT_IDS.flatMap((id) => this.built.get(id) ?? [])
+  }
+
+  tabFilesStoppedJobsStartFrom(): string[] {
+    return this.inListOrder().flatMap((agent) => agent.tabFilesItsStoppedJobsStartFrom())
   }
 
   terminalSaid(id: AgentId, tabId: string, data: string): void {

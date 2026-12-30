@@ -2749,12 +2749,27 @@ the removal if Koloft quits first.
     it. `/clear` there kept the job. `claude stop <jobId>` exited 0 and ended both.
   - In a git repository Claude Code tells a task to call EnterWorktree before it changes a file.
     The registry `cwd` is then the worktree; `cwd` and `originCwd` in `state.json` stay.
+- **What waking a stopped background session needs, seen in Koloft on a Mac.** 2026-12-29, CC
+  2.1.358 darwin-arm64, a throwaway `HOME`, a signed-in test account, tabs that skip permission
+  checks; one `/fork` copy, one task typed in the list, one conversation moved with ←.
+  - With the file after `--settings` in `respawnFlags` gone, the copy (`claude attach <jobId>`) and
+    the task (Enter in the list) both ended: `bg settled <jobId> (crashed): exit 1 before init …
+    Settings file not found: <file>`; the list said "That session exited · enter to resume it".
+    With the file there all three woke, ran a Bash command, and their hooks wrote their files.
+  - `respawnFlags` names one of the tab's two settings files, and the `--plugin-dir` folders.
+  - Without `skipDangerousModePermissionPrompt` in `~/.claude/settings.json` waking the copy was
+    refused: "--bg with bypassPermissions requires accepting the disclaimer first".
+  - A moved conversation stopped before a prompt was typed in it does not wake: "This session has no
+    saved transcript". One open in a tab does not either: "this session is running in another
+    terminal".
+  - `claude rm <jobId>` removed `jobs/<jobId>/`.
 
 Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the
 background-move and background-job bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
 above. Koloft dependents: the fork gate and session_id
 extraction in `src/plugins/sessions/main/hooks.ts`'s injected script (marked `CC§5`);
-`src/agents/claude/main/backgroundCopies.ts`, which lists the copies, `backgroundJobs.ts`
+`src/agents/claude/main/backgroundCopies.ts`, which lists the copies and says which settings
+files the jobs still name, `backgroundJobs.ts`
 beside it, which stops one, and `claudeHooks.ts`, whose script keeps a copy's hooks off the
 window's tab and drops the `fork` and `startup` starts of a background process;
 `claudeSessionStore.ts` beside them, which lists neither a transcript with no conversation nor
