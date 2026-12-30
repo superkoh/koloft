@@ -4646,7 +4646,8 @@ async function screenLines(tabId: string): Promise<string[] | undefined> {
   return 'lines' in screen ? screen.lines : undefined
 }
 
-function screenAnswer(tabId: string): Promise<ScreenAnswer | null> {
+async function screenAnswer(tabId: string): Promise<ScreenAnswer | null> {
+  if (!mainWindow || mainWindow.isDestroyed()) return null
   const requestId = crypto.randomUUID()
   return new Promise((resolve) => {
     const timer = setTimeout(() => {

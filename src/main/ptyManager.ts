@@ -207,18 +207,18 @@ const FIRST_OUTPUT_KEPT_FOR_AN_EXIT_BEFORE_THE_WINDOW_DREW_THE_TAB = 8 * 1024
 
 const withNoSpaces = (text: string): string => text.replace(/\s/g, '')
 
-function linesBelow(typed: string, screen: string[]): string[] {
+function linesBelow(typed: string, screen: string[]): string[] | undefined {
   const echo = withNoSpaces(typed)
   if (!echo) return screen
   let sinceTheEcho = ''
-  let below = 0
+  let below: number | undefined
   for (const [i, line] of screen.entries()) {
     sinceTheEcho += withNoSpaces(line)
     if (!sinceTheEcho.includes(echo)) continue
     below = i + 1
     sinceTheEcho = ''
   }
-  return screen.slice(below)
+  return below === undefined ? undefined : screen.slice(below)
 }
 
 export class PtyManager extends EventEmitter {
@@ -534,10 +534,10 @@ export class PtyManager extends EventEmitter {
     const launchLine = typed.trim().split('\r').at(-1) ?? ''
     const screen = await this.unwrappedScreenOf(id)
     if (this.linesToMachines.get(handle)?.listed) return undefined
-    if (screen?.some((line) => line.trim())) return linesBelow(launchLine, screen)
-    if (handle.alive) return screen
+    const said = screen && (linesBelow(launchLine, screen) ?? screen)
+    if (handle.alive || said?.some((line) => line.trim())) return said
     const printed = stripVTControlCharacters(this.firstOutput.get(handle) ?? '')
-    return linesBelow(launchLine, printed.split(/[\r\n]+/))
+    return linesBelow(launchLine, printed.split(/[\r\n]+/)) ?? said
   }
 
   private keepFirstOutput(handle: PtyHandle, data: string): void {
