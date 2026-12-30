@@ -92,6 +92,8 @@ export interface RelayDeps {
   destinationOf(channelId: string): Destination | undefined
   channels(): CaughtUpChannel[]
   replyChannelOf(tabId: string): string | undefined
+  putDownRoomOf(tabId: string): string | undefined
+  foldIfPutDown(channelId: string): void
   askChannelOf(tabId: string): string | undefined
   lobbyLink(): string | undefined
   helperTitle(tabId: string): string | undefined
@@ -125,6 +127,8 @@ function withoutOne(texts: string[], text: string): string[] {
   const i = texts.indexOf(text)
   return i < 0 ? texts : [...texts.slice(0, i), ...texts.slice(i + 1)]
 }
+
+const fromDiscord = (line: { text: string }): boolean => line.text.startsWith(DISCORD_PREFIX)
 
 function failedTurnDiscordText(turn: Turn): string {
   return formatFailedTurnReply(turn, '⚠ Turn failed')
@@ -322,10 +326,18 @@ export class DiscordRelay {
     void Promise.allSettled(this.posts(channelId, text, replyTo))
   }
 
-  private sayItsReply(tab: string, channelId: string, reply: string): void {
-    void Promise.allSettled(this.posts(channelId, reply)).then((posted) => {
-      if (posted.some((p) => p.status === 'rejected')) this.replyNotTaken(tab)
-    })
+  private async sayAndFold(
+    channelId: string,
+    text: string
+  ): Promise<PromiseSettledResult<unknown>[]> {
+    const posted = await Promise.allSettled(this.posts(channelId, text))
+    this.d.foldIfPutDown(channelId)
+    return posted
+  }
+
+  private async sayItsReply(tab: string, channelId: string, reply: string): Promise<void> {
+    const posted = await this.sayAndFold(channelId, reply)
+    if (posted.some((p) => p.status === 'rejected')) this.replyNotTaken(tab)
   }
 
   card(channelId: string, card: Card): Promise<void> {
@@ -511,6 +523,18 @@ export class DiscordRelay {
     this.sendsRefused.delete(tab)
   }
 
+  private answersAMessageItsRunTook(
+    tab: string,
+    turn: Turn,
+    endedAfterTheNextBegan: boolean
+  ): boolean {
+    if (!turn.said.some(fromDiscord)) return false
+    const run = this.running.get(tab)
+    if (!run || endedAfterTheNextBegan) return true
+    const typed = [...run.took, ...(this.typedNotStarted.get(tab) ?? [])]
+    return [...typedIn(turn, typed)].some((t) => t.said.startsWith(DISCORD_PREFIX))
+  }
+
   private typedSeenEnding(tab: string, turn: Turn, endedAfterTheNextBegan: boolean): void {
     const run = this.running.get(tab)
     const waiting = this.typedNotStarted.get(tab) ?? []
@@ -550,9 +574,12 @@ export class DiscordRelay {
     endedAfterTheNextBegan = false
   ): void {
     this.turnsEnded.set(tabId, (this.turnsEnded.get(tabId) ?? 0) + 1)
+    const isOwed =
+      turn.cutShort !== 'interrupted' &&
+      this.answersAMessageItsRunTook(tabId, turn, endedAfterTheNextBegan)
     this.typedSeenEnding(tabId, turn, endedAfterTheNextBegan)
     this.shownNotSent.delete(tabId)
-    const answers = turn.said.some((line) => line.text.startsWith(DISCORD_PREFIX))
+    const answers = turn.said.some(fromDiscord)
     const reaches = answers || this.reaches(tabId)
     const claims = this.answering.get(tabId) ?? []
     this.answering.set(tabId, answers ? [] : claims.filter((c) => c.answer === 'message'))
@@ -565,18 +592,20 @@ export class DiscordRelay {
     }
     this.quietTexts.set(tabId, left)
     const postsNoReply = quiet || onlyAnsweredANudge || !turn.reply.trim()
-    const channelId = this.d.replyChannelOf(tabId)
+    const channelId =
+      this.d.replyChannelOf(tabId) ?? (isOwed ? this.d.putDownRoomOf(tabId) : undefined)
     this.settleSends(tabId, !!channelId && reaches && !postsNoReply)
     if (quiet || !channelId || !reaches) return
-    if (turn.cutShort === 'failed') return this.say(channelId, failedTurnDiscordText(turn))
+    if (turn.cutShort === 'failed')
+      return void this.sayAndFold(channelId, failedTurnDiscordText(turn))
     if (postsNoReply) return
     const copies = this.sendingByTab.get(tabId)
-    if (!copies) return this.sayItsReply(tabId, channelId, turn.reply)
+    if (!copies) return void this.sayItsReply(tabId, channelId, turn.reply)
     this.cardsWaitFor(
       tabId,
       channelId,
       copies.then(() => {
-        if (this.turnsEnded.has(tabId)) this.sayItsReply(tabId, channelId, turn.reply)
+        if (this.turnsEnded.has(tabId)) void this.sayItsReply(tabId, channelId, turn.reply)
       })
     )
   }
