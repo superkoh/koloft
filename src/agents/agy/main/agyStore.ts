@@ -717,8 +717,11 @@ export class TranscriptFollower {
       : Promise.resolve()
   }
 
-  catchUp(onlyEnded = false): Promise<TurnsAndTokens> {
-    const read = this.reading.then(() => this.readWhatWasAdded(false, onlyEnded))
+  catchUp(nextBegan = (): boolean => false): Promise<TurnsAndTokens> {
+    const beganBeforeTheRead = nextBegan()
+    const read = this.reading.then(() =>
+      this.readWhatWasAdded(false, nextBegan, beganBeforeTheRead)
+    )
     this.reading = read.catch(() => undefined)
     return read
   }
@@ -735,7 +738,11 @@ export class TranscriptFollower {
     })
   }
 
-  private async readWhatWasAdded(asHistory: boolean, onlyEnded = false): Promise<TurnsAndTokens> {
+  private async readWhatWasAdded(
+    asHistory: boolean,
+    nextBegan = (): boolean => false,
+    beganBeforeTheRead = false
+  ): Promise<TurnsAndTokens> {
     const unreadable = { turns: [], ...this.tokensSoFar() }
     const size = (await fs.promises.stat(this.file).catch(() => undefined))?.size
     if (size === undefined || (asHistory && size === 0)) return unreadable
@@ -771,9 +778,13 @@ export class TranscriptFollower {
     for (const turn of history) this.toldReply.set(turn, this.asItStands(turn).reply)
     if (asHistory) this.readAsHistory = history
     this.historyUnread = false
-    const due = onlyEnded ? ended : last ? [...ended, last] : ended
-    if (this.toTellAgain && !due.includes(this.toTellAgain)) due.unshift(this.toTellAgain)
+    const again = this.toTellAgain
     this.toTellAgain = undefined
+    if (again && again !== last && !ended.includes(again)) ended.unshift(again)
+    const endedATurnNotTold = ended.some((turn) => this.toldReply.get(turn) !== turn.reply)
+    const lastStillRuns =
+      again !== last && (beganBeforeTheRead || (endedATurnNotTold && nextBegan()))
+    const due = last && !lastStillRuns ? [...ended, last] : ended
     const snapshots: Turn[] = []
     for (const turn of due) {
       const copy = this.asItStands(turn)

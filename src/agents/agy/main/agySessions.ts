@@ -3476,15 +3476,15 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     this.chaseListedTitle(run, id, false)
     if (run.remote) await this.deps.remote.nextPull(run.remote.host)
     if (run.info?.nativeSessionId !== id) return
-    const nextBegan = (run.turnSeq ?? 0) !== seq
+    const nextBegan = (): boolean => (run.turnSeq ?? 0) !== seq
     if (!run.transcript) {
-      if (failed !== undefined) this.emitFailedTurn(run, failed, nextBegan)
+      if (failed !== undefined) this.emitFailedTurn(run, failed, nextBegan())
       return
     }
     const read = await run.transcript.catchUp(nextBegan).catch(() => undefined)
     if (run.info?.nativeSessionId !== id) return
     if (!read) {
-      if (failed !== undefined) this.emitFailedTurn(run, failed, nextBegan)
+      if (failed !== undefined) this.emitFailedTurn(run, failed, nextBegan())
       return
     }
     const { turns } = read
@@ -3493,7 +3493,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         type: 'turn-ended',
         turn,
         ...(lastReply !== turn.reply && { lastReply }),
-        ...(nextBegan && { endedAfterTheNextBegan: true })
+        ...(nextBegan() && { endedAfterTheNextBegan: true })
       })
     }
     if (failed !== undefined) {
