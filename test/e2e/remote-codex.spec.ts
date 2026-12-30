@@ -99,7 +99,7 @@ import {
   expectEveryStatusPageOnceAndNoChat,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
-  leavesTwoConversationsUntilCodexClosesTheSecond,
+  leavesTwoConversationsForLongerThanCodexKeepsOneNobodyFollows,
   modelPicks,
   restoreFrom,
   seedAnOldCodexSessionWhereAModelApproves,
@@ -737,11 +737,10 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
       await runIn(page, centerTerm(page), '/bg sleep 800')
       const [left] = tuiCalls(env)
       const wire = (): CodexWireLine[] => machineCodexLog(env, 'fake-codex-wire.jsonl')
-      await leavesTwoConversationsUntilCodexClosesTheSecond({
+      await leavesTwoConversationsForLongerThanCodexKeepsOneNobodyFollows({
         page,
         row,
-        screens: () => tuiCalls(env),
-        wire
+        screens: () => tuiCalls(env)
       })
       expect(threadsLetGo(wire())).not.toContain(left.sessionId)
       await stopsFromItsCard(page, badge, ['sleep 700', 'sleep 800'])

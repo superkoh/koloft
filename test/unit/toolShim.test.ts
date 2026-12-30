@@ -17,6 +17,7 @@ import { ASKPASS_NAME, writeAgentToolsSudoShims } from '../../src/plugins/passwo
 const SWEEPS_BEFORE_GIVING_UP_MS = 3000
 const ANOTHER_SWEEP_HAS_RUN_MS = 1500
 const SETUP_UNDER_LOAD_MS = 5000
+const CLOSES_THAT_MEET_A_LANDING_FILE_ALMOST_SURELY = 100
 
 let base: string
 let started: ToolShim | undefined
@@ -138,6 +139,26 @@ describe('startToolShim', () => {
     },
     SWEEPS_BEFORE_GIVING_UP_MS + ANOTHER_SWEEP_HAS_RUN_MS + SETUP_UNDER_LOAD_MS
   )
+})
+
+describe('a tab closed at the very moment a file is still being written into its folder', () => {
+  it('ends without an error and leaves neither its tool folder nor its request folder behind', async () => {
+    for (let n = 0; n < CLOSES_THAT_MEET_A_LANDING_FILE_ALMOST_SURELY; n++) {
+      const tab = startToolShim(foldersWith(path.join(base, 'agy-open')), {
+        ...A_CODEX_TAB,
+        backend: 'agy',
+        cannotWriteTheRequest: CANNOT_WRITE_THE_REQUEST.agy
+      })
+      const { shimDir, requestDir } = tab.shim
+      onTestFinished(() => fs.rmSync(requestDir, { recursive: true, force: true }))
+      const written = new Promise<void>((done) =>
+        fs.writeFile(path.join(shimDir, 'agy-cost'), '0.42', () => done())
+      )
+      tab.release()
+      await written
+      expect([shimDir, requestDir].filter((dir) => fs.existsSync(dir))).toEqual([])
+    }
+  })
 })
 
 describe('Passwords and sign-in flipped while an agent tab is open', () => {

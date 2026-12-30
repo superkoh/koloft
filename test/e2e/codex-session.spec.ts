@@ -84,7 +84,7 @@ import {
   backgroundTerminalsEnded,
   fakeCodexLog,
   MCP_TOOL_APPROVAL_LINE,
-  leavesTwoConversationsUntilCodexClosesTheSecond,
+  leavesTwoConversationsForLongerThanCodexKeepsOneNobodyFollows,
   modelPicks,
   seedAnOldCodexSessionWhereAModelApproves,
   startCodex,
@@ -1511,11 +1511,10 @@ test.describe('Codex sessions through the real method chooser, process transport
       await expect(codexRows(page)).not.toHaveClass(/\bst-bg-run\b/, { timeout: 10_000 })
       await runIn(page, centerTerm(page), '/bg sleep 800')
       const wire = (): CodexWireLine[] => fakeCodexLog(env, 'fake-codex-wire.jsonl')
-      await leavesTwoConversationsUntilCodexClosesTheSecond({
+      await leavesTwoConversationsForLongerThanCodexKeepsOneNobodyFollows({
         page,
         row: codexRows(page),
-        screens: () => codexCalls(env),
-        wire
+        screens: () => codexCalls(env)
       })
       expect(threadsLetGo(wire())).not.toContain(left.sessionId)
       await stopsFromItsCard(page, badge, ['sleep 700', 'sleep 800'])

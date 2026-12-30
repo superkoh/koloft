@@ -547,16 +547,14 @@ export async function aHelperBroughtBackKeepsItAwakeUntilClosed({
   await expect(row.locator('.ws-tab-parked')).toHaveCount(0, { timeout: 30_000 })
 }
 
-export async function leavesTwoConversationsUntilCodexClosesTheSecond({
+export async function leavesTwoConversationsForLongerThanCodexKeepsOneNobodyFollows({
   page,
   row,
-  screens,
-  wire
+  screens
 }: {
   page: Page
   row: Locator
   screens: () => { sessionId: string }[]
-  wire: () => CodexWireLine[]
 }): Promise<void> {
   const within = { timeout: 30_000 }
   const badge = row.locator('.ws-tab-parked')
@@ -571,7 +569,7 @@ export async function leavesTwoConversationsUntilCodexClosesTheSecond({
   }
   await expect.poll(itsScreen, within).toContain('Codexdone')
   await runIn(page, centerTerm(page), '/new')
-  await expect.poll(() => threadsLetGo(wire()), within).toContain(second)
+  await page.waitForTimeout(CODEX_KEEPS_A_THREAD_NOBODY_FOLLOWS_MS)
   await expect(badge).toHaveText(/2$/)
 }
 

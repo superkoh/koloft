@@ -253,7 +253,13 @@ export function onlyOursAfterKoloftWasGone(requestDir: string): void {
     throw new Error(`${requestDir} belongs to someone else now`)
 }
 
+const TRIES_AGAIN_WHEN_A_FILE_LANDS_MEANWHILE = 3
+
 export function removeOpenShim(shim: OpenShim): void {
-  fs.rmSync(shim.shimDir, { recursive: true, force: true })
-  fs.rmSync(shim.requestDir, { recursive: true, force: true })
+  for (const dir of [shim.shimDir, shim.requestDir])
+    fs.rmSync(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: TRIES_AGAIN_WHEN_A_FILE_LANDS_MEANWHILE
+    })
 }
