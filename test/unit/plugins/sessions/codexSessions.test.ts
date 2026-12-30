@@ -2,7 +2,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { randomUUID } from 'crypto'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import {
   A,
   aSavedSessionInAWorktreeOnAnotherMachine,
@@ -111,6 +111,17 @@ function deferred<T>() {
     reject = no
   })
   return { promise, resolve, reject }
+}
+
+function untilACallMakesItSo(called: Mock, isSo: () => boolean): Promise<void> {
+  const answers = called.getMockImplementation()
+  return new Promise((resolve) => {
+    called.mockImplementation((...given) => {
+      const answer = answers?.(...given)
+      if (isSo()) resolve()
+      return answer
+    })
+  })
 }
 
 const tuiArgv = ({ argv = [] }: { argv?: string[] }): string[] =>
@@ -3283,6 +3294,10 @@ describe('CodexSessions', () => {
     bind()
     const file = path.join(repo, 'notes.txt')
     fs.writeFileSync(file, 'new\n')
+    const listed = untilACallMakesItSo(
+      vi.mocked(deps.changed),
+      () => !!sessions.list()[0]?.files?.length
+    )
     transports[0].options.onFrame('server', {
       method: 'item/completed',
       params: {
@@ -3296,13 +3311,12 @@ describe('CodexSessions', () => {
       }
     })
     expect(sessions.list()[0]).toMatchObject({ files: [], liveWrites: 0 })
-    await vi.waitFor(() =>
-      expect(sessions.list()[0]).toMatchObject({
-        files: [{ src: file, access: 'wrote', added: 1 }],
-        lastWritten: file,
-        liveWrites: 1
-      })
-    )
+    await listed
+    expect(sessions.list()[0]).toMatchObject({
+      files: [{ src: file, access: 'wrote', added: 1 }],
+      lastWritten: file,
+      liveWrites: 1
+    })
   })
 
   it('lists a file a Codex patch reached through a symlinked folder once, under its real path, and leaves out a file that is gone', async () => {
@@ -3317,6 +3331,10 @@ describe('CodexSessions', () => {
       kind: { type: 'update', move_path: null },
       diff: '+x\n'
     })
+    const listed = untilACallMakesItSo(
+      vi.mocked(deps.changed),
+      () => !!sessions.list()[0]?.files?.length
+    )
     transports[0].options.onFrame('server', {
       method: 'item/completed',
       params: {
@@ -3333,7 +3351,7 @@ describe('CodexSessions', () => {
         }
       }
     })
-    await vi.waitFor(() => expect(sessions.list()[0].files).toHaveLength(1))
+    await listed
     expect(sessions.list()[0].files).toEqual([
       expect.objectContaining({ src: real, label: 'a.txt', access: 'wrote', added: 2 })
     ])
@@ -3379,13 +3397,17 @@ describe('CodexSessions', () => {
     const requestDir = /\/tmp\/koloft-cx-open-\d+-[0-9a-f-]{36}/.exec(
       fs.readFileSync(path.join(shimDir, 'open'), 'utf8')
     )![0]
+    const events = vi.mocked(deps.events)
+    const told = untilACallMakesItSo(events, () => events.mock.lastCall?.[1].type === 'open')
     fs.writeFileSync(
       path.join(requestDir, 'drop-1.json'),
       JSON.stringify({ openId: 'drop-1', path: path.join(repo, 'report.html'), url: '', cwd: repo })
     )
-    await expect
-      .poll(() => vi.mocked(deps.events).mock.calls, { timeout: 5000 })
-      .toContainEqual([launched.id, { type: 'open', target: path.join(repo, 'report.html') }])
+    await told
+    expect(events.mock.lastCall).toEqual([
+      launched.id,
+      { type: 'open', target: path.join(repo, 'report.html') }
+    ])
     await sessions.stop(launched.id)
     expect(fs.existsSync(shimDir)).toBe(false)
     expect(fs.existsSync(requestDir)).toBe(false)
@@ -3393,7 +3415,8 @@ describe('CodexSessions', () => {
 
   // CODEX§17
   it("with agent tools on, the app-server is told to run koloft help and to hand work needing its own worktree to a Koloft session, is given Koloft's skills folder, a koloft request dropped in the run's own folder is answered for that tab, and stopping the run removes the folder", async () => {
-    const answer = vi.fn()
+    const asked = deferred<void>()
+    const answer = vi.fn(async () => asked.resolve())
     deps.agent = { enabled: () => true, answer, skillsFolder: () => '/koloft/plugin/skills' }
     const launched = await sessions.launch({ kind: 'codex', cwd: repo })
     const hint = transports[0].options.configOverrides?.find((c) =>
@@ -3410,13 +3433,9 @@ describe('CodexSessions', () => {
       fs.readFileSync(path.join(shimDir, 'koloft'), 'utf8')
     )![0]
     const request = { argv: ['help'], cwd: repo }
-    // PLATFORM§28
-    await expect
-      .poll(() => {
-        fs.writeFileSync(path.join(requestDir, 'req-1.json'), JSON.stringify(request))
-        return answer.mock.calls
-      })
-      .toContainEqual([launched.id, requestDir, 'req-1.json', request])
+    fs.writeFileSync(path.join(requestDir, 'req-1.json'), JSON.stringify(request))
+    await asked.promise
+    expect(answer.mock.calls).toEqual([[launched.id, requestDir, 'req-1.json', request]])
     await sessions.stop(launched.id)
     expect(fs.existsSync(requestDir)).toBe(false)
   })
@@ -8017,7 +8036,8 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
   })
 
   const THE_CONFIG_IS_WAITED_FOR_MS = 5000
-  const SCREEN_LOOKS_THE_NEXT_KOLOFT_TAKES_MS = 30 * 2000 + 2000
+  const A_SCREEN_LOOK_COMES_EVERY_MS = 2000
+  const SCREEN_LOOKS_THE_NEXT_KOLOFT_TAKES_MS = 31 * A_SCREEN_LOOK_COMES_EVERY_MS
 
   async function keepQuitThenTakeBack(
     whileItRuns: (receive: CodexTransportOptions['onFrame']) => unknown = () => {},
@@ -8320,6 +8340,7 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
         })
       } as unknown as CodexSessionDeps['pty']
     })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       await next.takeBack({
         tabId,
@@ -8328,13 +8349,13 @@ describe('a Codex tab on this Mac that runs on without Koloft', () => {
       })
       expect(transports.at(-1)!.options.outlivesKoloft).toEqual(KEPT)
       expect(next.hasTab(tabId)).toBe(true)
-      await vi.waitFor(() => expect(next['deps'].pty.write).toHaveBeenCalledWith(tabId, '\r'), {
-        timeout: 5000
-      })
-      await new Promise((resolve) => setTimeout(resolve, 2500))
+      await vi.advanceTimersByTimeAsync(A_SCREEN_LOOK_COMES_EVERY_MS)
+      expect(vi.mocked(next['deps'].pty.write).mock.calls).toEqual([[tabId, '\r']])
+      await vi.advanceTimersByTimeAsync(A_SCREEN_LOOK_COMES_EVERY_MS)
       expect(next['deps'].pty.write).toHaveBeenCalledTimes(1)
     } finally {
       await next.stopAll(A_QUIT_THAT_KEEPS_THEM)
+      vi.useRealTimers()
     }
   })
 
