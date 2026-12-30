@@ -13,6 +13,7 @@ import {
   type AgentVerb
 } from '@core/command'
 import type { Commands } from '@core/commands'
+import { errorText } from '@core/errorText'
 import { mapAtMost } from '@core/mapAtMost'
 import { todoNotes, type TodoSettings } from './notes'
 import {
@@ -261,7 +262,7 @@ async function foldersOf(d: TodoVerbDeps, repo: string): Promise<string[]> {
 function workspaceLine(
   w: WorkspaceFacts,
   notes: Record<string, string>,
-  files: string[],
+  files: string | null,
   now: number
 ): string {
   const note = notes[w.repo ?? w.path]
@@ -273,7 +274,7 @@ function workspaceLine(
     note === undefined
       ? 'no to-do note yet'
       : `to-do note${w.repo ? ` (for every workspace of ${w.repo})` : ''}: ${JSON.stringify(note)}`,
-    ...(note === undefined && files.length ? [`files: ${files.join(', ')}`] : [])
+    ...(files ? [`files: ${files}`] : [])
   ].join(' · ')
 }
 
@@ -283,6 +284,10 @@ function isProjectFile(name: string): boolean {
 
 async function listedFiles(d: TodoVerbDeps, workspace: string): Promise<ProjectFile[]> {
   return (await d.projectFiles(workspace)).filter((f) => isProjectFile(f.name))
+}
+
+function couldNotLook(workspace: string, error: unknown): string {
+  return `Koloft could not reach ${parseRemoteKey(workspace)?.host} to look (${errorText(error)})`
 }
 
 async function pullsOfRepos(d: TodoVerbDeps, workspaces: WorkspaceFacts[]): Promise<PullsOfRepo[]> {
@@ -366,10 +371,10 @@ async function gather(d: TodoVerbDeps, me: BackendId): Promise<string> {
       workspaces.map((w) =>
         notes[w.repo ?? w.path] === undefined
           ? listedFiles(d, w.path).then(
-              (found) => found.map((f) => f.name),
-              () => []
+              (found) => found.map((f) => f.name).join(', '),
+              (error) => couldNotLook(w.path, error)
             )
-          : []
+          : null
       )
     ),
     pullsOfRepos(d, workspaces),
@@ -469,7 +474,15 @@ async function fileVerb(d: TodoVerbDeps, rest: string[]): Promise<AgentReply> {
   if (rest.length !== 2) return refused(FILE_USAGE, EXIT_USAGE)
   const found = resolveWorkspace(rest[0], await d.pinnedWorkspaces())
   if (!found.ok) return refused(`koloft todo file: ${found.error}`)
-  const files = await listedFiles(d, found.value.path)
+  const { path } = found.value
+  let files: ProjectFile[]
+  try {
+    files = await listedFiles(d, path)
+  } catch (error) {
+    return refused(
+      `koloft todo file: ${couldNotLook(path, error)}, so it cannot tell whether ${rest[1]} is there.`
+    )
+  }
   const file = files.find((f) => f.name === rest[1])
   if (!file)
     return refused(

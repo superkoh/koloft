@@ -712,10 +712,14 @@ export class SshHost implements Host, Machine {
     return this.deps.run(remoteAnswerCommand(script, args), opts)
   }
 
-  async listDir(dir: string, opts?: { showIgnored?: boolean }): Promise<DirEntry[]> {
+  listDir(dir: string, opts?: { showIgnored?: boolean }): Promise<DirEntry[]> {
+    return this.listDirOrThrow(dir, opts).catch(() => [])
+  }
+
+  async listDirOrThrow(dir: string, opts?: { showIgnored?: boolean }): Promise<DirEntry[]> {
     const bareDir = this.bare(dir)
     const r = await this.sh(LIST_DIR, [bareDir])
-    if (r.code !== 0) return []
+    if (r.code !== 0) throw new Error(problemOf(r))
     const { entries, ignored } = parseListDir(r.stdout.toString('utf8'), bareDir)
     return this.keyedPaths(visibleEntries(entries, ignored, !!opts?.showIgnored))
   }

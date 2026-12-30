@@ -98,6 +98,7 @@ interface World {
   repos?: Record<string, string>
   pulls?: TodoPulls
   files?: Record<string, Record<string, string>>
+  outOfReach?: string[]
   servers?: McpServer[]
   notes?: Record<string, string>
 }
@@ -143,8 +144,10 @@ function harness(world: World) {
       if (text) notes[key] = text
       else delete notes[key]
     },
-    projectFiles: async (ws) =>
-      Object.keys(world.files?.[ws] ?? {}).map((name) => ({ name, path: `${ws}/${name}` })),
+    projectFiles: async (ws) => {
+      if (world.outOfReach?.includes(ws)) throw new Error('Operation timed out')
+      return Object.keys(world.files?.[ws] ?? {}).map((name) => ({ name, path: `${ws}/${name}` }))
+    },
     readText: async (file) => {
       const [ws, name] = [file.slice(0, file.lastIndexOf('/')), file.split('/').at(-1)!]
       return world.files?.[ws]?.[name] ?? ''
@@ -492,15 +495,17 @@ describe('koloft todo', () => {
     expect(section((await run([])).text, 'PULL REQUESTS')).toContain('too old to tell')
   })
 
-  it('shows each workspace with its to-do note, or, with none yet, the instruction and TODO files to look at', async () => {
+  it('shows each workspace with its to-do note, or, with none yet, the instruction and TODO files to look at, or that Koloft could not reach its machine to look', async () => {
     const { run } = harness({
       sidebar: sidebarOf([
         [SHOP, [row('s', { mtime: NOW - DAY })]],
-        [NOTES_WS, []]
+        [NOTES_WS, []],
+        [REMOTE, []]
       ]),
       sessions: [],
       repos: { [SHOP]: 'octo/shop' },
       notes: { 'octo/shop': 'Issues assigned to alice.' },
+      outOfReach: [REMOTE],
       files: {
         [NOTES_WS]: {
           'AGENTS.md': '',
@@ -518,6 +523,7 @@ describe('koloft todo', () => {
     expect(workspaces).toContain(
       'notes · /work/notes · no GitHub repository · no sessions yet · no to-do note yet · files: AGENTS.md, CLAUDE.md, GEMINI.md, TODO.md'
     )
+    expect(workspaces).toMatch(/^app · .*could not reach box .*Operation timed out/m)
   })
 
   it('names each MCP server, which agents reach it and from where, once even when two project files above one workspace set it up, and which ones the butler’s own agent can use from its folder', async () => {
@@ -738,5 +744,18 @@ describe('koloft todo file', () => {
       'Mark decisions with Needs decision.'
     )
     expect(await run(['file', 'notes', '.env'])).toMatchObject({ exit: 1 })
+  })
+
+  it('says it could not reach the machine, and why, when it could not look; that a file is not one of the files there, only when the machine listed them', async () => {
+    const world = { sidebar: sidebarOf([[REMOTE, []]]), sessions: [] }
+    const notThere = 'is not one of the files'
+
+    const unseen = await harness({ ...world, outOfReach: [REMOTE] }).run(['file', 'app', 'TODO.md'])
+    expect(unseen.exit).toBe(1)
+    expect(unseen.text).toMatch(/could not reach box .*Operation timed out/)
+    expect(unseen.text).not.toContain(notThere)
+
+    const listed = harness({ ...world, files: { [REMOTE]: { 'AGENTS.md': '' } } })
+    expect((await listed.run(['file', 'app', 'TODO.md'])).text).toContain(notThere)
   })
 })

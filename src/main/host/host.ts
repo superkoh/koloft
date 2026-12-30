@@ -37,6 +37,7 @@ export interface RemoteTab {
 
 export interface Host {
   listDir(dir: string, opts?: ShowIgnored): Promise<DirEntry[]>
+  listDirOrThrow(dir: string, opts?: ShowIgnored): Promise<DirEntry[]>
   dirExists(dir: string): Promise<boolean>
   dirExistsOrThrow(dir: string): Promise<boolean>
   makeDir(dir: string): Promise<boolean>

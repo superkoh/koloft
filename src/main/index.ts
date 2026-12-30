@@ -2664,7 +2664,8 @@ const todoCommand: PluginStartDeps['todo'] = {
   mergedHeadsByBranch: (wsPath) => hosts.of(wsPath).github.mergedHeadsByBranch(wsPath),
   mergedHeads: (dir, branch) => mergedHeads(dir, branch),
   settings: { load: loadSettings, commit: commitSettings },
-  projectFiles: async (wsPath) => (await hosts.of(wsPath).listDir(wsPath)).filter((e) => !e.isDir),
+  projectFiles: async (wsPath) =>
+    (await hosts.of(wsPath).listDirOrThrow(wsPath)).filter((e) => !e.isDir),
   readText: (file) => hosts.of(file).readText(file),
   servers: mcpServersNow,
   butlerFolder: butlerFolderNow,
