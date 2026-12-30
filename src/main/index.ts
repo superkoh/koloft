@@ -661,8 +661,11 @@ backendHooks.agentLeftRunningUnder = (sessionId) => {
   return left?.startedUnder ?? left?.tabIds?.at(-1)
 }
 backendHooks.isBackIn = (sessionId, tabId) => {
-  if (leftOpenNotBackYet.has(sessionId)) carrySavedTabIds(sessionId, tabId)
-  isOpenAgain(sessionId, tabId)
+  if (!leftOpenNotBackYet.has(sessionId)) return
+  const holds = sessionOfTab(tabId)?.sessionId
+  carrySavedTabIds(sessionId, tabId)
+  cronRunner?.reopenedIn(sessionId, tabId, holds)
+  if (holds) isOpenAgain(sessionId, tabId)
 }
 backendHooks.modelBusy = (tabId) => {
   void secretAskerName(tabId).then((who) =>
@@ -3054,8 +3057,9 @@ function shellsGoToTheTabReopened(shells: ShellTabBack[], newTabId: string): voi
 function isOpenAgain(sessionId: string, tabId: string): void {
   leftOpenNotBackYet.delete(sessionId)
   waitForTheirMachine.delete(sessionId)
-  if (opensLater.delete(sessionId))
-    shellsGoToTheTabReopened(shellsLeftIn(savedTabOf(sessionId)), tabId)
+  if (!opensLater.delete(sessionId)) return
+  const shells = shellsLeftIn(savedTabOf(sessionId))
+  setImmediate(shellsGoToTheTabReopened, shells, tabId)
 }
 
 function liveTabOfSession(sessionId: string | undefined): string | undefined {
@@ -4324,10 +4328,10 @@ app.whenReady().then(() => {
     onConnected: (host) => {
       void freshness?.machineUp(host)
       sessionsOnThings?.machineIsBack(host)
-      reopenWhatWaitedFor(host)
       void hosts.machine(host).runScript(REMOVE_THE_OWNER_ASLEEP_SWITCH_AN_OLDER_KOLOFT_LEFT, [])
     },
     onConnectedRound: (host) => {
+      reopenWhatWaitedFor(host)
       void pageForwards.checkMaster(host)
       void browserTunnels.sync(
         host,
@@ -5557,7 +5561,7 @@ function tabThatRanOn(sessionId: string): string | undefined {
 function ranOnWithoutKoloft(sessionId: string): boolean {
   const tabId = tabThatRanOn(sessionId)
   if (!tabId) return false
-  cronRunner?.reopenedIn(sessionId, tabId)
+  cronRunner?.reopenedIn(sessionId, tabId, sessionOfTab(tabId)?.sessionId)
   carrySavedTabIds(sessionId, tabId)
   return true
 }
@@ -5569,7 +5573,6 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
   const resumeOne = async (id: string): Promise<void> => {
     const row = rows.find((r) => r.id === id)
     const saved = savedTabOf(id)
-    const wasAway = isAwayTheMachineOf(saved)
     const resumed = row
       ? await resumeRow(row, { rebuildGoneWorktree: false }).catch(() => ({
           ok: false as const,
@@ -5577,10 +5580,14 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
         }))
       : undefined
     const reopenedTab = resumed?.ok && ptyMgr.get(resumed.tabId)?.alive ? resumed.tabId : undefined
-    const waits = !!row && !reopenedTab && isAwayTheMachineOf(saved)
-    if (row && !reopenedTab && wasAway && !waits) return resumeOne(id)
+    const outOfReach = resumed && 'outOfReach' in resumed && resumed.outOfReach
+    const waits = !!row && !reopenedTab && (outOfReach || isAwayTheMachineOf(saved))
+    const saidBefore = waitForTheirMachine.has(id)
     if (waits) waitForTheirMachine.add(id)
-    else cronRunner?.reopenedIn(id, reopenedTab)
+    else {
+      waitForTheirMachine.delete(id)
+      cronRunner?.reopenedIn(id, reopenedTab)
+    }
     const shells = shellsLeftIn(saved)
     if (reopenedTab) {
       carrySavedTabIds(id, reopenedTab)
@@ -5591,6 +5598,7 @@ async function resumeAwake(ids: string[], active: string | undefined): Promise<v
       endShellsNobodyShows(shells.map((shell) => shell.id))
     }
     if (!resumed?.ok) {
+      if (waits && saidBefore) return
       if (resumed) sendToRenderer(CH.toast.show, resumed.error)
       else if (saved && startupErrors[saved.kind])
         sendToRenderer(CH.toast.show, couldNotStart(saved.title, notLoadedLine(saved.kind)))
@@ -5610,10 +5618,13 @@ function isAwayTheMachineOf(saved: OpenTab | undefined): boolean {
   return !!host && !remoteSync?.connected(host)
 }
 
+const reopensNow = new Set<string>()
+
 function reopenWhatWaitedFor(host: string): void {
   const waited = [...waitForTheirMachine].filter((id) => machineOfSavedTab(savedTabOf(id)) === host)
-  for (const id of waited) waitForTheirMachine.delete(id)
-  void resumeAwake(waited, undefined)
+  if (!waited.length || reopensNow.has(host)) return
+  reopensNow.add(host)
+  void resumeAwake(waited, undefined).finally(() => reopensNow.delete(host))
 }
 
 function couldNotStart(title: string, reason?: string): string {
@@ -5628,7 +5639,7 @@ function machineOfRow(row: SessionRow): string {
 async function resumeRow(
   row: SessionRow,
   { rebuildGoneWorktree }: { rebuildGoneWorktree: boolean }
-): Promise<{ ok: true; tabId: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; tabId: string } | { ok: false; error: string; outOfReach?: boolean }> {
   const openBefore = await tabOpenOrOpeningOn(row.id)
   if (openBefore) return { ok: true, tabId: openBefore }
   const plan = await sessionBackends.resumePlan(row.id)
@@ -5652,7 +5663,11 @@ async function resumeRow(
         : plan.reason === 'sign-in-first'
           ? signInFirstNotice(machineOfRow(row))
           : 'its folder is gone.'
-    return { ok: false, error: couldNotStart(row.title, why) }
+    return {
+      ok: false,
+      error: couldNotStart(row.title, why),
+      outOfReach: plan.reason === 'unreachable'
+    }
   }
   const res = await sessionBackends.resume({
     sessionId: row.id,
@@ -5662,7 +5677,8 @@ async function resumeRow(
   if (!res.ok) {
     return {
       ok: false,
-      error: couldNotStart(row.title, res.code === 'backend' ? res.message : res.reason)
+      error: couldNotStart(row.title, res.code === 'backend' ? res.message : res.reason),
+      outOfReach: res.code === 'backend' && res.outOfReach
     }
   }
   const spawned: SpawnedTab = {

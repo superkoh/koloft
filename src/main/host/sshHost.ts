@@ -2,6 +2,7 @@ import type { ChildProcess } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { MachineOutOfReach } from '../resumePlan'
 import {
   HIDDEN_BY_DEFAULT_NAMES,
   type BackendId,
@@ -749,7 +750,7 @@ export class SshHost implements Host, Machine {
 
   async reachOrThrow(): Promise<void> {
     const r = await this.sh('true', [])
-    if (machineOutOfReach(r)) throw new Error(problemOf(r))
+    if (machineOutOfReach(r)) throw new MachineOutOfReach(problemOf(r))
   }
 
   async makeDir(dir: string): Promise<boolean> {
@@ -1009,7 +1010,7 @@ export class SshHost implements Host, Machine {
   private async tmuxSessionStartedUnder(tabId: string): Promise<string | undefined> {
     await this.deps.tabs.firstHeartbeatDone()
     const r = await this.deps.run(sessionStartedUnderCmd(tabId))
-    if (r.code === null || machineOutOfReach(r)) throw new Error(problemOf(r))
+    if (r.code === null || machineOutOfReach(r)) throw new MachineOutOfReach(problemOf(r))
     return r.stdout.toString('utf8').trim() || undefined
   }
 

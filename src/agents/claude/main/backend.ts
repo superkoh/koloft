@@ -90,7 +90,7 @@ import { errorText } from '@core/errorText'
 import { sleep } from '@core/sleep'
 import { within } from '@core/within'
 import { sessionIdOfTmux, tmuxSessionName } from '../../../main/remote/launch'
-import { attachedToAnAgentThatKeptRunning } from '../../../main/tabIds'
+import { attachedToAnAgentThatKeptRunning, markAttached } from '../../../main/tabIds'
 import { dq, mirrorHookDir, REMOTE_HOOK_DIR, tabPackageDir } from '../../../main/remote/paths'
 import { PLAYWRIGHT_OUTPUT_IN_HOME } from '../../../main/remote/playwrightCli'
 import {
@@ -490,6 +490,10 @@ export class ClaudeBackend implements SessionBackend {
   private hookRegDir = ''
   private readsAgainWhatAskedBefore = false
   private makesMovesNobodySaw = false
+  private openedWithoutAsking = new Map<
+    string,
+    { tab: MachineTab; held: string; agentStartedUnder: string }
+  >()
   private statusLogCursors = new Map<string, AppendCursor>()
   private statusLogDraining = new Map<string, Promise<void>>()
   private statusLogsHeld = new Map<
@@ -877,6 +881,22 @@ export class ClaudeBackend implements SessionBackend {
     if (this.mirrorsAwaitingTheirFirstPull.delete(mirror))
       this.noteWhereTheStatusLogsStandAsATabAttaches(mirror)
     void this.drainMirroredStatusLogs.get(host)?.()
+    for (const [tabId, { tab }] of this.openedWithoutAsking)
+      if (tab.tracking.host === host) void this.joinsWhatItsTabFound(tabId).catch(() => undefined)
+  }
+
+  // ADR-0044
+  private async joinsWhatItsTabFound(tabId: string): Promise<void> {
+    const opened = this.openedWithoutAsking.get(tabId)
+    if (!opened) return
+    const { tab, held, agentStartedUnder } = opened
+    const machine = this.d.hosts.machine(tab.tracking.host)
+    const attachTo = await machine.tmux.sessionStartedUnder(agentStartedUnder)
+    if (!this.openedWithoutAsking.delete(tabId)) return
+    if (!attachTo || !this.d.pty.get(tabId)?.alive || this.sessionIdOf(tabId)) return
+    markAttached(tabId, true)
+    this.d.tracker.setRemoteTmuxName(tabId, tmuxSessionName(attachTo))
+    await this.takesUp(tabId, { ...tab, attachTo }, held, agentStartedUnder)
   }
 
   private async hearsAllAskedSoFar(tabId: string): Promise<boolean> {
@@ -2231,7 +2251,6 @@ export class ClaudeBackend implements SessionBackend {
   ): Promise<string | undefined> {
     const holds = await machine.tmux.sessionStartedUnder(agentStartedUnder)
     if (!holds || holds === held) return undefined
-    if (!this.goneFromTheMachine(machine.name, holds)) return holds
     if (!(await this.d.machines.hooksPulledFromNowOn(machine.name))) throw new MachineOutOfReach()
     return this.goneFromTheMachine(machine.name, holds) ? undefined : holds
   }
@@ -2457,15 +2476,14 @@ export class ClaudeBackend implements SessionBackend {
       tracker.track(handle.id, machine.cwd, machine.tracking)
       if (machine.pickKey) tracker.movePick(machine.pickKey, handle.id)
       if (machine.attachTo) {
-        if (this.d.machines.mirrorPulledThisRun(machine.tracking.host))
-          this.noteWhereTheStatusLogsStandAsATabAttaches(machine.hookMirror)
-        else this.mirrorsAwaitingTheirFirstPull.add(machine.hookMirror)
         const held = movedFrom ?? machine.attachTo
-        const ranOn = tracker.ranOnOf(held)
-        if (ranOn?.kind) tracker.setPickedAccount(handle.id, ranOn.name, ranOn.kind)
-        this.bindAtOnce(handle.id, held, machine.cwd)
-        if (movedFrom && spec.agentStartedUnder)
-          await this.followWhereItsClaudeWent(handle.id, machine, spec.agentStartedUnder)
+        await this.takesUp(handle.id, machine, held, spec.agentStartedUnder)
+      } else if (spec.resumeSessionId && spec.agentStartedUnder) {
+        this.openedWithoutAsking.set(handle.id, {
+          tab: machine,
+          held: spec.resumeSessionId,
+          agentStartedUnder: spec.agentStartedUnder
+        })
       } else if (!spec.resumeSessionId) {
         store?.launchStarted(
           handle.id,
@@ -2494,6 +2512,23 @@ export class ClaudeBackend implements SessionBackend {
     if (workspace) this.launchedInWorkspace.set(handle.id, workspace)
     else this.launchedInWorkspace.delete(handle.id)
     return { ok: true, id: handle.id, cwd: plan.cwd }
+  }
+
+  private async takesUp(
+    tabId: string,
+    machine: MachineTab,
+    held: string,
+    agentStartedUnder: string | undefined
+  ): Promise<void> {
+    const { tracker, machines } = this.d
+    if (machines.mirrorPulledThisRun(machine.tracking.host))
+      this.noteWhereTheStatusLogsStandAsATabAttaches(machine.hookMirror)
+    else this.mirrorsAwaitingTheirFirstPull.add(machine.hookMirror)
+    const ranOn = tracker.ranOnOf(held)
+    if (ranOn?.kind) tracker.setPickedAccount(tabId, ranOn.name, ranOn.kind)
+    this.bindAtOnce(tabId, held, machine.cwd)
+    if (held !== machine.attachTo && agentStartedUnder)
+      await this.followWhereItsClaudeWent(tabId, machine, agentStartedUnder)
   }
 
   private async followWhereItsClaudeWent(
