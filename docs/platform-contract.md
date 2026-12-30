@@ -2469,6 +2469,11 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   git filling on; a second one started then fails on files the first is just making
   ("File exists") and passes when run again. (Measured, git 2.54.0, macOS, 2026-12-21, on
   throwaway repos.)
+- **`git checkout-index` stopped by SIGTERM leaves the file it was writing cut short, and
+  nothing repairs it**: `git ls-files --deleted` does not list that file and a second
+  `checkout-index -a` skips it. With 4 files of 40 MB, 4 of the 5 stops that hit git at
+  work left one, and all 4 were still short after a second run. (Measured, git 2.54.0,
+  macOS 27.2.1, 2026-12-30, SIGTERM to the process group at a random moment.)
 - **A worktree made elsewhere with `git worktree add --no-checkout` becomes the worktree of
   another folder** once its `.git` file is moved there and
   `<repo>/.git/worktrees/<name>/gitdir` names the new place; `git worktree list` then shows

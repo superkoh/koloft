@@ -56,6 +56,7 @@ import {
 } from './checkedOutBranch'
 import { carriesTheWorkOn, replacesTheConversation } from './hookRouting'
 import { SessionsHeldByTabs } from './sessionsHeldByTabs'
+import { skipSameSend } from './skipSameSend'
 import { SavedUsage } from './savedUsage'
 import { saveHomeUsage, withSavedHomeUsage, type HomeUsage } from './savedHomeUsage'
 import {
@@ -2063,7 +2064,11 @@ async function assistBackendChoice(): Promise<AssistBackendChoice> {
     return { error: launch.notice.text }
   }
   const { model, effort } = launch.pick
-  return { ...choice, ...(model && { model }), ...(effort && { effort }) }
+  return {
+    ...choice,
+    ...(model && { model, modelOnAccounts: launch.onAccounts }),
+    ...(effort && { effort })
+  }
 }
 
 function logWhyButlerIsNotOn(
@@ -3696,6 +3701,9 @@ app.whenReady().then(() => {
     return m
   }
   const remoteRunning = (host: string): Set<string> => remoteSync?.alive(host) ?? new Set()
+  const sendRowsToWindow = skipSameSend<WorkspaceRows[]>((rows) =>
+    sendToRenderer(CH.workspace.rows, rows)
+  )
   const workspaces = buildWorkspaces({
     agents: sessionBackends.rows,
     loadLayout,
@@ -3705,7 +3713,7 @@ app.whenReady().then(() => {
     tabsIn: (wsPath) => sessionBackends.tabsIn(wsPath),
     killTab: (tabId) => void killTabPty(tabId),
     pushRows: (payload) => {
-      sendToRenderer(CH.workspace.rows, payload)
+      sendRowsToWindow(payload)
       syncAnswerable()
     },
     freshness: (wsPath) => freshness?.get(wsPath),
@@ -3808,6 +3816,7 @@ app.whenReady().then(() => {
           firstPrompt: l.firstPrompt,
           name: talksWithItsOwnTool(l.backend) ? asPeerName(l.title) : l.title,
           model: l.model,
+          modelOnAccounts: l.modelOnAccounts,
           effort: l.effort
         },
         l.title
@@ -3855,7 +3864,7 @@ app.whenReady().then(() => {
         lines
       ),
     showsPromptBeforeBind,
-    bindDeadlineMs: cronBindDeadlineMs()
+    bindDeadlineMs: bindDeadlineMs(BUTLER_STARTS_WITHIN_MS)
   })
   const tabState = {
     backendOf: (tabId: string) => backendIdOf(ptyMgr.get(tabId)?.kind),
@@ -4383,7 +4392,7 @@ app.whenReady().then(() => {
         sessionBackends.ownerOfTab(tabId)?.accountItPicked(tabId),
         listAccounts()
       ),
-    bindDeadlineMs: cronBindDeadlineMs(),
+    bindDeadlineMs: bindDeadlineMs(A_RUN_THAT_CHECKS_OUT_A_HUGE_REPO_STARTS_WITHIN_MS),
     closeRecheckMs: cronTestMs('KOLOFT_CRON_CLOSE_RECHECK_MS', CRON_CLOSE_RECHECK_MS),
     setInterval,
     clearInterval,
@@ -5776,7 +5785,7 @@ async function startHelper(
   const opened = await butler?.open(A_HELPER_HAS_IT)
   if (!opened) return { ok: false, error: STILL_STARTING }
   if (!opened.ok) return opened
-  const parent = (await tabReady(opened.tabId, cronBindDeadlineMs(), false))
+  const parent = (await tabReady(opened.tabId, bindDeadlineMs(BUTLER_STARTS_WITHIN_MS), false))
     ? sessionOfTab(opened.tabId)
     : undefined
   if (!parent) return { ok: false, error: `${butlerNameNow()} did not get ready in time.` }
@@ -5851,7 +5860,8 @@ async function launchCronRun(req: LaunchRequest): Promise<LaunchResult> {
 
 const STILL_STARTING = 'Koloft is still starting — try again in a moment.'
 
-const CRON_BIND_DEADLINE_MS = 90_000
+const A_RUN_THAT_CHECKS_OUT_A_HUGE_REPO_STARTS_WITHIN_MS = 5 * 60_000
+const BUTLER_STARTS_WITHIN_MS = 90_000
 const CRON_CLOSE_RECHECK_MS = 60_000
 function cronTestMs(name: string, dflt: number): number {
   return (BACKGROUND_TEST && Number(process.env[name])) || dflt
@@ -5863,8 +5873,8 @@ function nonNegativeTestMs(name: string, dflt: number): number {
   const parsed = Number(raw)
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : dflt
 }
-function cronBindDeadlineMs(): number {
-  return cronTestMs('KOLOFT_CRON_BIND_DEADLINE_MS', CRON_BIND_DEADLINE_MS)
+function bindDeadlineMs(dflt: number): number {
+  return cronTestMs('KOLOFT_CRON_BIND_DEADLINE_MS', dflt)
 }
 
 const resumeProbes: ResumeProbes = {

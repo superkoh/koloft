@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import type { BackendId, ConductorOpenResult, CronEffort } from '@shared/types'
+import type { BackendId, ConductorOpenResult, CronEffort, ModelOnAccounts } from '@shared/types'
 import { BACKEND_LABEL, conversationAtFirstPrompt, identityOf } from '@shared/sessionBackend'
 import { butlerNames, peerNamesOf } from '../shared/names'
 import {
@@ -34,6 +34,7 @@ export interface ButlerLaunch extends ButlerPrompt {
   title: string
   firstPrompt?: string
   model?: string
+  modelOnAccounts?: ModelOnAccounts
   effort?: CronEffort
 }
 
@@ -41,6 +42,7 @@ export type AssistBackendPick = {
   backend: BackendId
   because?: string
   model?: string
+  modelOnAccounts?: ModelOnAccounts
   effort?: CronEffort
 }
 export type AssistBackendChoice = AssistBackendPick | { error: string }
@@ -243,7 +245,7 @@ export class Butler {
   ): Promise<ConductorOpenResult> {
     const launch: ButlerLaunch = {
       ...this.launchFor(choice.backend),
-      ...(choice.model && { model: choice.model }),
+      ...(choice.model && { model: choice.model, modelOnAccounts: choice.modelOnAccounts }),
       ...(choice.effort && { effort: choice.effort })
     }
     const last = this.session.lastSessionKey
