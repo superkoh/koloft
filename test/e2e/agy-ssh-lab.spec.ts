@@ -13,12 +13,15 @@ import {
   E2E_AGY_ACCOUNT_KEY,
   addAgyAccount,
   installAgy,
+  readsTheModelList,
   seedSettings,
   seededAccount,
   signInAgyWithGoogle,
   type AgyCall,
   type E2EEnv
 } from './helpers/env'
+import { listMade, startListServer } from './helpers/agentVersionList'
+import { koloftReadsItsListFrom } from './helpers/ownCopy'
 import { defaultControlDir } from '../../src/main/remote/ssh'
 import { BROWSER } from './helpers/browser'
 import { hostResolverSwitch, startEchoServer } from './helpers/fixtureServer'
@@ -68,8 +71,10 @@ import {
   installOnTarget,
   installRecordingGhOnTarget,
   oldSessionsCopiedFromTarget,
+  onlyThisAgyDownloadsOnTarget,
   remoteKeyFor,
   runOnTarget,
+  runOnTargetAsRoot,
   startFakeGeminiOnTarget,
   startSshLab,
   stopSshLab,
@@ -80,6 +85,7 @@ import {
 
 const BACKGROUND_CONNECT_MS = 45_000
 const AGY_DRAWS_ITS_PROMPT_MS = 90_000
+const AGY_STARTS_AFTER_ITS_DOWNLOAD_AND_THE_LOOK_AT_THE_SETTINGS_MS = 120_000
 const A_FIRST_AGY_AND_GH_DOWNLOAD_ON_THE_MACHINE_MS = 300_000
 const A_TURN_THROUGH_THE_MIRROR_MS = 60_000
 const A_FEW_SYNC_ROUNDS_THAT_EACH_RUN_OUT_OF_TIME_MS = 45_000
@@ -259,7 +265,10 @@ const tabScriptsRunningOn = (lab: SshLab, user: string): string[] =>
 const agyLaunchesOn = (lab: SshLab, user: string): AgyCall[] =>
   lines(runOnTarget(lab, user, 'cat fake-agy-calls.jsonl 2>/dev/null || true'))
     .map((line) => JSON.parse(line) as AgyCall)
-    .filter((call) => !call.argv.includes('--version') && !call.argv.includes('-p'))
+    .filter(
+      (call) =>
+        !call.argv.includes('--version') && !call.argv.includes('-p') && !readsTheModelList(call)
+    )
 
 async function nothingOfTheTabRunsOn(lab: SshLab, user: string): Promise<void> {
   await expect
@@ -311,6 +320,17 @@ async function promptShowsWorkingThenDone(page: Page, row: Locator, prompt: stri
   await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
   await expect(row.locator('.ws-tab-unread')).toHaveCount(1)
 }
+
+const partsCutOff = (toast: Locator): Promise<string[]> =>
+  toast.evaluate((el) => {
+    const { left, top, right, bottom } = el.getBoundingClientRect()
+    const isInTheWindow =
+      left >= 0 && top >= 0 && right <= window.innerWidth && bottom <= window.innerHeight
+    return [el, el.querySelector('.toast-msg')!]
+      .filter((e) => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight)
+      .map((e) => e.className)
+      .concat(isInTheWindow ? [] : ['outside the window'])
+  })
 
 const boundAgyOn = (page: Page, alias: LabAlias): Promise<{ tabId: string; id: string }> =>
   boundRemoteSession(page, 'agy', alias)
@@ -1369,5 +1389,111 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         )
       }
     )
+  })
+
+  // ADR-0066 ADR-0067 AGY§16 AGY§43
+  test("E-SSH-A24: while the signed list names no Antigravity, a tab on a machine runs the person's own agy and Koloft puts none there; once it names one, the next tab runs that version from Koloft's own folder there, its self-update off, and a notice names the machine and says theirs is newer; once that version is taken back for one that does not download, the next tab runs theirs and a notice says why; each takes the token of its API the way its own version does, and every tab goes on with the program it started on", async ({
+    env
+  }) => {
+    const theirs = '1.5.9'
+    const theirsUpdated = '99.0.0'
+    const listed = '98.0.0'
+    const listedInItsPlace = '98.1.0'
+    const theirProgram = '/usr/local/bin/agy'
+    const koloftsFolder = '/home/kuser/.koloft/agy-cli'
+    const server = await startListServer()
+    const start = Date.now()
+    server.serves(listMade(start, {}))
+    koloftReadsItsListFrom(server, env)
+    const koloftReadsThat = async (list: string): Promise<void> => {
+      server.serves(list)
+      const read = path.join(env.userData, 'agent-versions.txt')
+      await expect
+        .poll(() => fs.existsSync(read) && fs.readFileSync(read, 'utf8'), { timeout: 30_000 })
+        .toBe(list)
+    }
+    const theirsBecomes = (lab: SshLab, version: string): string =>
+      runOnTargetAsRoot(lab, `printf ${version} > /usr/local/bin/fake-agy-version`)
+    try {
+      await withLab(
+        env,
+        async ({ page, lab }) => {
+          await page.evaluate(() => {
+            const w = window as unknown as { __toasts: string[] }
+            w.__toasts = []
+            window.api.toast.onShow((text) => w.__toasts.push(text))
+          })
+          const noticesOfTheMachine = (): Promise<string[]> =>
+            page.evaluate(() =>
+              (window as unknown as { __toasts: string[] }).__toasts.filter((text) =>
+                text.startsWith('On kt-key: ')
+              )
+            )
+          const newTab = async (): Promise<AgyCall> => {
+            const before = agyLaunchesOn(lab, 'kuser').length
+            await newAgyTabOn(page, 'kt-key')
+            await expect
+              .poll(() => agyLaunchesOn(lab, 'kuser').length, {
+                timeout: AGY_STARTS_AFTER_ITS_DOWNLOAD_AND_THE_LOOK_AT_THE_SETTINGS_MS
+              })
+              .toBe(before + 1)
+            return agyLaunchesOn(lab, 'kuser')[before]
+          }
+          const updatesItself = ({ env }: AgyCall): boolean =>
+            env.AGY_CLI_DISABLE_AUTO_UPDATE !== 'true'
+          const takesItsTokenAsAFlag = ({ argv }: AgyCall): boolean =>
+            argv.some((arg) => arg.startsWith('--csrf_token='))
+          const theirSum = runOnTarget(lab, 'kuser', `sha256sum ${theirProgram}`)
+          await addMachine(page, 'kt-key', 'kuser')
+
+          const first = await newTab()
+          expect(first.program).toBe(theirProgram)
+          expect(updatesItself(first)).toBe(true)
+          expect(takesItsTokenAsAFlag(first)).toBe(true)
+          expect(runOnTarget(lab, 'kuser', `ls -A ${koloftsFolder} 2>/dev/null || true`)).toBe('')
+          expect(await noticesOfTheMachine()).toEqual([])
+
+          theirsBecomes(lab, theirsUpdated)
+          await koloftReadsThat(
+            listMade(start + 1000, { agy: [{ version: listed, koloft: '0.1.0' }] })
+          )
+          const second = await newTab()
+          expect(second.program).toBe(`${koloftsFolder}/${listed}/agy`)
+          expect(updatesItself(second)).toBe(false)
+          expect(takesItsTokenAsAFlag(second)).toBe(false)
+          const saysTheirsIsNewer = `On kt-key: Koloft runs Antigravity CLI ${listed}, the version it is tested with. Your own is ${theirsUpdated}, so models and features that are new in it may be missing here.`
+          await expect
+            .poll(noticesOfTheMachine, { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+            .toEqual([saysTheirsIsNewer])
+
+          theirsBecomes(lab, theirs)
+          await koloftReadsThat(
+            listMade(start + 2000, {
+              agy: [listed, listedInItsPlace].map((version) => ({ version, koloft: '0.1.0' })),
+              bad: { agy: [listed] }
+            })
+          )
+          const third = await newTab()
+          expect(third.program).toBe(theirProgram)
+          expect(updatesItself(third)).toBe(true)
+          expect(takesItsTokenAsAFlag(third)).toBe(true)
+          const saysWhyNot = `On kt-key: This session runs Antigravity CLI ${theirs}. Koloft is tested with ${listedInItsPlace}, which could not be put on this machine: api.github.com did not give the checksum of the download.`
+          await expect
+            .poll(noticesOfTheMachine, { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+            .toEqual([saysTheirsIsNewer, saysWhyNot])
+          expect(await partsCutOff(page.locator('.toast', { hasText: saysWhyNot }))).toEqual([])
+
+          runOnTarget(lab, 'kuser', `kill -0 ${first.pid} ${second.pid} ${third.pid}`)
+          expect(runOnTarget(lab, 'kuser', `sha256sum ${theirProgram}`)).toBe(theirSum)
+        },
+        (lab) => {
+          fakeAgyOnTheMachine(lab, ['kuser'])
+          theirsBecomes(lab, theirs)
+          onlyThisAgyDownloadsOnTarget(env, lab, listed)
+        }
+      )
+    } finally {
+      await server.stop()
+    }
   })
 })

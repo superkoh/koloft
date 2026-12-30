@@ -3,7 +3,7 @@ import { randomInt } from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { isDeepStrictEqual } from 'util'
+import { isDeepStrictEqual, stripVTControlCharacters } from 'util'
 import type { ScreenSize, TabKind } from '@shared/types'
 import { BROWSER_TAB_ENV } from '@shared/browserTabEnv'
 import { shq } from '@shared/shellQuote'
@@ -203,6 +203,24 @@ const randomRunPart = (): string =>
     .toString(36)
     .padStart(RUN_PART_LENGTH, '0')
 
+const FIRST_OUTPUT_KEPT_FOR_AN_EXIT_BEFORE_THE_WINDOW_DREW_THE_TAB = 8 * 1024
+
+const withNoSpaces = (text: string): string => text.replace(/\s/g, '')
+
+function linesBelow(typed: string, screen: string[]): string[] | undefined {
+  const echo = withNoSpaces(typed)
+  if (!echo) return screen
+  let sinceTheEcho = ''
+  let below: number | undefined
+  for (const [i, line] of screen.entries()) {
+    sinceTheEcho += withNoSpaces(line)
+    if (!sinceTheEcho.includes(echo)) continue
+    below = i + 1
+    sinceTheEcho = ''
+  }
+  return below === undefined ? undefined : screen.slice(below)
+}
+
 export class PtyManager extends EventEmitter {
   shimDir?: string
   regDir?: string
@@ -218,11 +236,14 @@ export class PtyManager extends EventEmitter {
   private timesReached = new WeakMap<PtyHandle, number>()
   private reachedAt = new WeakMap<PtyHandle, number>()
   private linesToType = new WeakMap<PtyHandle, LinesToType>()
+  private launchLineOf = new WeakMap<PtyHandle, string>()
+  private firstOutput = new WeakMap<PtyHandle, string>()
   private linesToMachines = new WeakMap<PtyHandle, TypedIntoADyingLine>()
   private counter = 0
   private runPart = randomRunPart()
   endsWithKoloft: (tabId: string) => boolean = () => false
   screenOf: (tabId: string) => Promise<string[] | undefined> = async () => undefined
+  unwrappedScreenOf: (tabId: string) => Promise<string[] | undefined> = async () => undefined
 
   constructor(private readonly terminals: Terminals) {
     super()
@@ -403,6 +424,7 @@ export class PtyManager extends EventEmitter {
       this.noteAgain(handle)
     }, toType)
     this.linesToType.set(handle, lines)
+    this.launchLineOf.set(handle, toType)
 
     this.follow(handle, lines, args.banner, reconnects)
     proc.onExit(() => {
@@ -452,6 +474,7 @@ export class PtyManager extends EventEmitter {
       const data = banner + output
       banner = ''
       lines?.shellSaid(data)
+      this.keepFirstOutput(handle, data)
       this.emit('data', { id, data })
       const cwd = cwdParser?.push(data)
       if (cwd) this.noticeCwd(handle, cwd)
@@ -502,6 +525,25 @@ export class PtyManager extends EventEmitter {
   showWhatIsHeldBack(id: string): void {
     const handle = this.ptys.get(id)
     if (handle) this.linesToMachines.get(handle)?.showWhatIsHeldBack()
+  }
+
+  async screenSinceItsLaunch(id: string): Promise<string[] | undefined> {
+    const handle = this.ptys.get(id)
+    const typed = handle && this.launchLineOf.get(handle)
+    if (!handle || typed === undefined) return undefined
+    const launchLine = typed.trim().split('\r').at(-1) ?? ''
+    const screen = await this.unwrappedScreenOf(id)
+    if (this.linesToMachines.get(handle)?.listed) return undefined
+    const said = screen && (linesBelow(launchLine, screen) ?? screen)
+    if (handle.alive || said?.some((line) => line.trim())) return said
+    const printed = stripVTControlCharacters(this.firstOutput.get(handle) ?? '')
+    return linesBelow(launchLine, printed.split(/[\r\n]+/)) ?? said
+  }
+
+  private keepFirstOutput(handle: PtyHandle, data: string): void {
+    const kept = this.firstOutput.get(handle) ?? ''
+    const free = FIRST_OUTPUT_KEPT_FOR_AN_EXIT_BEFORE_THE_WINDOW_DREW_THE_TAB - kept.length
+    if (free > 0) this.firstOutput.set(handle, kept + data.slice(0, free))
   }
 
   screenListsWhatWasTyped(id: string): boolean {

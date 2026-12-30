@@ -714,6 +714,27 @@ promise nobody handled to the same log, with no toast.
   112 MB). Mounting the element again loads the address from the network (the
   fixture server counted a second request). Measured once, 2026-11-11, Electron 43.8.6, macOS 27.0, in the e2e suite's hidden
   window.
+- **A listener in the guest's `frame` preload hears the first edit, in nearly every frame.**
+  With `nodeIntegrationInSubFrames` on, a capturing `input` listener on `window` gets a
+  trusted event for a key typed into a field, an editable block, a field in a closed shadow
+  root, a checkbox, and a field in a same-site, cross-site, `srcdoc` or script-less
+  `sandbox` iframe, also when the page's own capturing listener calls
+  `stopImmediatePropagation()`; a value set by the page's script gives an untrusted event.
+  **It hears nothing in an `about:blank` iframe**, filled through the DOM or with
+  `document.open()` and `write()`, nor in a same-site one the preload never ran in (§14): with
+  Playwright attached, a plain `<iframe src>` came up without it in 3 runs of 6. The preload of
+  the page around such a frame can listen on its `contentWindow` instead. **Going back puts
+  typed text and ticks into the fields again with no `input` or `change` event**, before
+  `pageshow`; a reload comes up empty; `document.open()` on a loaded page takes the `window`
+  listeners away (these three: headless Chrome 159, 2026-12-29). In the main process `event.senderFrame.frameTreeNodeId`
+  names the frame: the id stays when the frame loads another page (same site, another site
+  or a reload; `did-frame-navigate` names it), its iframes get new ones, a removed iframe
+  leaves `mainFrame.framesInSubtree`, and `pushState` fires `did-navigate-in-page` alone.
+- **`webContents.close({ waitForBeforeUnload: true })` cannot ask a guest whether it may
+  go.** `will-prevent-unload` fires for a page whose `beforeunload` handler objects, one the
+  user never touched included, and the guest is destroyed 1 ms later all the same. This and
+  the entry above: measured 2026-12-29, Electron 43.9.1, macOS 27.2, a scratch app with a
+  shown window in a macOS VM, keys sent through CDP.
 
 ## §9 `<webview>`: visibility, frames and capture
 
@@ -2816,6 +2837,14 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   not exist gives `null` and a `NOT_FOUND` error whose `path` is its alias, and the others
   asked with it are still answered. (2026-12-28, GraphQL through gh, by hand on github.com,
   once each; not tried on a company server.)
+- **`git@host:/owner/name.git` is the same request as `ssh://git@host/owner/name.git`**: for
+  both, git runs `git-upload-pack '/owner/name.git'` on the server, slash included (2026-12-29,
+  git 2.56.1 and OpenSSH in an Alpine container, a server that wrote down what it was asked).
+  GitHub documents the `ssh://` form, so it takes the other one too (inferred, not run
+  against GitHub).
+- **`ssh -G git.acme.com` prints the `HostName` of the SSH settings**, so with
+  `Host git.acme.com` / `HostName 127.0.0.1` it says `127.0.0.1`, while the clone works and
+  its remote still reads `git.acme.com` (same container).
 
 ## §33 ssh
 

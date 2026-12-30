@@ -4,6 +4,7 @@ import { cardsIn } from '@shared/inbox'
 import type { SavedRepositories } from '../../src/plugins/github/main/inbox/workspaceRepositories'
 import {
   CANNOT_ANSWER_NOW,
+  COMPANY_SERVER,
   DANA,
   DAY,
   NO_REPOSITORY,
@@ -255,6 +256,25 @@ describe('the repositories of my workspaces', () => {
     expect(await inbox.repositories()).toHaveLength(1)
   })
 
+  it('a clone that cannot be told, as it has several remotes, has no row and is named with its machine and the workspace folder around it; once it can be told it has a row and is named no more', async () => {
+    const OF_SOMEBODY = ['github.com/kim-fox/kit', 'github.com/lee-ray/kit']
+    const sidebar: Sidebar = {
+      '/work/vendor-kit': OF_SOMEBODY,
+      '/work/all': { shop: SHOP, kit: OF_SOMEBODY, docs: NO_REPOSITORY },
+      [ON_A_MACHINE.workspace]: OF_SOMEBODY
+    }
+    const inbox = inboxOfGithub({ sidebar })
+    expect(await names(inbox)).toEqual([SHOP])
+    expect(await inbox.cannotBeTold()).toEqual(
+      ['vendor-kit', 'all/kit', 'box:app'].map((place) => ({ place, mayBeOneOf: OF_SOMEBODY }))
+    )
+
+    sidebar['/work/vendor-kit'] = TILL
+    delete sidebar[ON_A_MACHINE.workspace]
+    expect(await names(inbox)).toEqual([SHOP, TILL])
+    expect((await inbox.cannotBeTold()).map(({ place }) => place)).toEqual(['all/kit'])
+  })
+
   function koloftOnOneDisk(): (sidebar: Sidebar) => InboxOfGithub {
     let onDisk: Partial<SavedRepositories> = {}
     return (sidebar) => {
@@ -338,20 +358,21 @@ describe('the repositories of my workspaces', () => {
   })
 
   describe('one that got another name on GitHub', () => {
+    const OFF_ON_THE_COMPANY_SERVER = `${COMPANY_SERVER}/acme/shop`
     const renamedOnGithub = ({ github }: InboxOfGithub): void =>
       github.rename('acme/shop', 'acme/store')
     const theCloneGetsTheNewName = (_inbox: InboxOfGithub, sidebar: Sidebar): void =>
       void (sidebar['/work/shop'] = STORE)
     const switchedOff = async (inbox: InboxOfGithub): Promise<void> => {
       const [{ names }] = await inbox.repositories()
-      inbox.settings.repositoriesOff = names
+      inbox.settings.repositoriesOff = [...names, OFF_ON_THE_COMPANY_SERVER]
     }
 
     it.each<[string, ((inbox: InboxOfGithub, sidebar: Sidebar) => unknown)[]]>([
       ['switched off before', [switchedOff, renamedOnGithub, theCloneGetsTheNewName]],
       ['switched off after', [renamedOnGithub, switchedOff, theCloneGetsTheNewName]]
     ])(
-      '%s: shows under its new name and stays off, also once the clone gets the new name, until it is switched on',
+      '%s: shows under its new name and stays off, also once the clone gets the new name and somebody makes a new repository under the old one, which is on, until it is switched on; one switched off on another server stays off',
       async (_when, steps) => {
         const sidebar: Sidebar = { '/work/shop': SHOP }
         const inbox = inboxOfGithub({ sidebar })
@@ -366,10 +387,17 @@ describe('the repositories of my workspaces', () => {
         expect(others).toEqual([])
         expect(row.name).toBe(STORE)
 
+        inbox.github.someoneTakesTheOldName('acme/shop')
+        inbox.github.issue('acme/shop', 2, mine)
+        sidebar['/work/new-shop'] = SHOP
+        expect(await ids(inbox)).toEqual([`${SHOP}#2`])
+        expect(await names(inbox)).toEqual([SHOP, STORE])
+
         inbox.settings.repositoriesOff = inbox.settings.repositoriesOff.filter(
           (off) => !row.names.includes(off)
         )
-        expect(await ids(inbox)).toEqual([`${STORE}#1`])
+        expect(await ids(inbox)).toEqual([`${SHOP}#2`, `${STORE}#1`])
+        expect(inbox.settings.repositoriesOff).toEqual([OFF_ON_THE_COMPANY_SERVER])
       }
     )
   })

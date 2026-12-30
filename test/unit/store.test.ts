@@ -742,6 +742,18 @@ describe('store: every toast auto-dismisses now that the download list holds the
     expect(useStore.getState().toast).toBeNull()
   })
 
+  it('a long notice stays until a person has had the time to read it to its end, and even a raw error of thousands of characters leaves within 15 seconds', () => {
+    const words =
+      'On devbox: This session runs Antigravity CLI 1.5.9. Koloft is tested with 1.6.4, which could not be put on this machine: api.github.com did not give the checksum of the download.'
+    const WORDS_READ_IN_A_MINUTE = 240
+    useStore.getState().showToast(words)
+    vi.advanceTimersByTime((words.split(' ').length / WORDS_READ_IN_A_MINUTE) * 60_000)
+    expect(useStore.getState().toast).toBe(words)
+    useStore.getState().showToast('fatal: unable to access the remote. '.repeat(200))
+    vi.advanceTimersByTime(15_000)
+    expect(useStore.getState().toast).toBeNull()
+  })
+
   it('dismissToast takes down the message and its file together', () => {
     useStore.getState().showToast('Downloaded a.zip', '/d/a.zip')
     useStore.getState().dismissToast()
