@@ -10,6 +10,9 @@ export const GUEST_HOME = '/Users/admin'
 export const GUEST_SHARES = '/Volumes/My Shared Files'
 export const IP_WAIT_SECONDS = 300
 const SSH_READY_TRIES = 60
+const SECONDS_BETWEEN_SIGNS_OF_LIFE = 15
+const SIGNS_OF_LIFE_MISSED_BEFORE_SSH_GIVES_UP = 3
+export const SSH_LINK_BROKE_EXIT = 255
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -57,7 +60,11 @@ export const SSH_OPTIONS = [
   '-o',
   'NumberOfPasswordPrompts=1',
   '-o',
-  'ConnectTimeout=5'
+  'ConnectTimeout=5',
+  '-o',
+  `ServerAliveInterval=${SECONDS_BETWEEN_SIGNS_OF_LIFE}`,
+  '-o',
+  `ServerAliveCountMax=${SIGNS_OF_LIFE_MISSED_BEFORE_SSH_GIVES_UP}`
 ]
 
 export function sshEnv(kit) {

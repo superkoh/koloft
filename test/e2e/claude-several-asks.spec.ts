@@ -187,6 +187,31 @@ for (const { what, remote, line, asks } of [
     })
   })
 
+for (const remote of [false, true])
+  // CC§14
+  test(`when a ${remote ? 'remote' : 'local'} Claude Code session asks to read a file, the row says which file it wants to read; a no from another session leaves the file unread and the session waits for the owner, and a yes to its next ask reads it`, async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    env.launchEnv.KOLOFT_FAKE_PROGRAM_STATUS = '1'
+    const ask = read('/out/notes.txt')
+    await withAClaudeTabAndAnotherSession(env, remote, async (tab) => {
+      const { page, row, rowSays, tabId, sessionId, otherTab, ran } = tab
+      for (const [answer, itShows, hasRead] of [
+        ['no', `Denied: ${ask.names}`, []],
+        ['yes', `Ran: ${ask.names}`, [ask.names]]
+      ] as const) {
+        await typeIn(page, tabId, `/reads ${ask.names}\r`)
+        await expect(row).toHaveClass(/\bst-approval\b/, within)
+        await expect(rowSays).toHaveText(ask.rowSays, within)
+        expect(await answerAsItsScreenSays(page, otherTab, sessionId, answer)).toBe('0')
+        await expect.poll(() => terminalText(page, tabId), within).toContain(itShows)
+        await expect(row).toHaveClass(/\bst-waiting\b/, within)
+        expect(await ran([ask])).toEqual(hasRead)
+      }
+    })
+  })
+
 for (const { answered, ownersKey, itShows, runs } of [
   {
     answered: 'yes from another session',
