@@ -838,7 +838,8 @@ export class CodexObservation {
       const state = helperStateOf(status)
       if (status.type === 'active') this.childTurns.set(id, undefined)
       else this.childTurnOver(id)
-      const unfinished = state === 'waiting' && lastTurn !== 'completed'
+      const interrupted = status.type === 'idle' && lastTurn === 'interrupted'
+      const unfinished = status.type === 'systemError' || interrupted
       const leavesTheRow = state === 'waiting' && !unfinished && agentPath !== undefined
       this.activities.set(key, {
         id: key,

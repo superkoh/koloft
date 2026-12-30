@@ -298,6 +298,7 @@ interface ThreadHeld {
   agentPath?: string
   runs?: string[]
   runsOnceJoined?: string[]
+  turnsOldestFirst?: string[]
 }
 
 // CODEX§4 CODEX§47
@@ -305,10 +306,21 @@ function theServerHolds(
   { request }: (typeof transports)[number],
   held: Record<string, ThreadHeld>
 ): void {
-  request.mockImplementation(async (method: string, { threadId }: { threadId?: string }) => {
+  interface Asked {
+    threadId?: string
+    limit?: number
+    sortDirection?: string
+  }
+  request.mockImplementation(async (method: string, asked: Asked) => {
+    const { threadId, limit, sortDirection } = asked
     if (method === 'thread/loaded/list') return { data: Object.keys(held) }
     const found = threadId && held[threadId]
     if (!found) return {}
+    if (method === 'thread/turns/list') {
+      const now = found.status === 'active' ? 'inProgress' : 'completed'
+      const turns = (found.turnsOldestFirst ?? [now]).map((status, n) => ({ id: `t${n}`, status }))
+      return { data: (sortDirection === 'desc' ? turns.reverse() : turns).slice(0, limit) }
+    }
     if (method === 'thread/backgroundTerminals/list')
       return {
         data: (found.runs ?? []).map((command) => ({
@@ -2770,6 +2782,14 @@ describe('CodexSessions', () => {
     const WORKING = ['agent · Agent 33333333 · working']
     const V1: ThreadHeld = { helperOf: A }
     const V2: ThreadHeld = { helperOf: A, agentPath: '/root/lint_checker' }
+    const FAILED = { status: 'systemError', turnsOldestFirst: ['completed', 'failed'] }
+    const INTERRUPTED = { turnsOldestFirst: ['completed', 'interrupted'] }
+    const COMPLETED = { turnsOldestFirst: ['interrupted', 'completed'] }
+    const V2_UNFINISHED = ['agent · lint_checker · waiting']
+    const waitedOn = (tabId: string): string[] =>
+      deps.runtime
+        .parkedWork(tabId)
+        .map(({ kind, label, state }) => `${kind} · ${label} · ${state}`)
     const theMainAgentIsTold = (kind: 'started' | 'completed'): void =>
       server('item/completed', {
         item: {
@@ -2995,26 +3015,60 @@ describe('CodexSessions', () => {
         }
       )
 
-      it.each<[string, ThreadHeld, unknown, (() => void)?]>([
-        ['had finished, and lists it as waiting', V1, FINISHED],
-        ['with a task name had finished, and does not list it', V2, undefined],
+      it.each<[string, ThreadHeld, string[] | undefined, 'done' | 'unfinished', (() => void)?]>([
+        ['had finished, and lists it as waiting', { ...V1, ...COMPLETED }, FINISHED, 'done'],
+        [
+          'with a task name had finished, and does not list it',
+          { ...V2, ...COMPLETED },
+          undefined,
+          'done'
+        ],
+        ['had failed, and lists it as waiting', { ...V1, ...FAILED }, FINISHED, 'unfinished'],
+        [
+          'with a task name had failed, and lists it as waiting',
+          { ...V2, ...FAILED },
+          V2_UNFINISHED,
+          'unfinished'
+        ],
+        [
+          'had been interrupted, and lists it as waiting',
+          { ...V1, ...INTERRUPTED },
+          FINISHED,
+          'unfinished'
+        ],
+        [
+          'with a task name had been interrupted, and lists it as waiting',
+          { ...V2, ...INTERRUPTED },
+          V2_UNFINISHED,
+          'unfinished'
+        ],
+        [
+          'with a task name fails before Koloft has read every thread, and lists it as waiting',
+          { ...V2, status: 'active' },
+          V2_UNFINISHED,
+          'unfinished',
+          () => childStatus('systemError')
+        ],
         [
           'finishes before Koloft has read every thread, and lists it as waiting',
           { ...V1, status: 'active' },
           FINISHED,
+          'done',
           () => childStatus('idle')
         ],
         [
           'with a task name finishes before Koloft has read every thread, and does not list it',
           { ...V2, status: 'active' },
           undefined,
+          'done',
           () => childStatus('idle')
         ]
       ])(
-        'goes to sleep after the usual time, but until then joins the helper so Codex does not close it, when a helper %s',
-        async (_what, helper, listed, meanwhile) => {
+        'goes to sleep after the usual time, but until then joins the helper so Codex does not close it, and counts it as work still waited on only if it did not finish, when a helper %s',
+        async (_what, helper, listed, how, meanwhile) => {
           const tab = await koloftIsBackAndFinds(helper, meanwhile)
           expect(helpersListed()).toEqual(listed)
+          expect(waitedOn(tab)).toEqual(how === 'unfinished' ? listed : [])
           expect(threadsKoloft('follows', transports[0])).toEqual([CHILD])
           await sleepsOnlyAfterTheUsualTime(tab)
         }
@@ -3041,6 +3095,22 @@ describe('CodexSessions', () => {
         expect(helpersListed()).toBeUndefined()
         await sleepsOnlyAfterTheUsualTime(tab)
       })
+
+      it.each([
+        ['failed', FAILED],
+        ['been interrupted', INTERRUPTED]
+      ])(
+        'takes a helper with a task name that had %s off its row, and no longer waits on it, only once new work it was given is done',
+        async (_how, itsEnd) => {
+          const tab = await koloftIsBackAndFinds({ ...V2, ...itsEnd })
+          expect(helpersListed()).toEqual(V2_UNFINISHED)
+          childStarts('first')
+          expect(helpersListed()).toEqual(['agent · lint_checker · working'])
+          v2Ends()
+          expect(helpersListed()).toBeUndefined()
+          expect(waitedOn(tab)).toEqual([])
+        }
+      )
 
       it.each([
         [
@@ -3087,28 +3157,56 @@ describe('CodexSessions', () => {
         await vi.advanceTimersByTimeAsync(0)
       }
 
-      it.each<[string, () => void, Record<string, ThreadHeld>, unknown]>([
+      type Row = [string, () => void, Record<string, ThreadHeld>, string[] | undefined, string]
+      const v1Spawns = (): void => theMainAgentCalls('spawnAgent', 'pendingInit')
+      const v2Spawns = (): void => theMainAgentIsTold('started')
+      it.each<Row>([
         [
           'that finished meanwhile as waiting',
-          () => theMainAgentCalls('spawnAgent', 'pendingInit'),
-          { [CHILD]: V1 },
-          FINISHED
+          v1Spawns,
+          { [CHILD]: { ...V1, ...COMPLETED } },
+          FINISHED,
+          'done'
         ],
         [
           'with a task name that finished meanwhile no more',
-          () => theMainAgentIsTold('started'),
-          { [CHILD]: V2 },
-          undefined
+          v2Spawns,
+          { [CHILD]: { ...V2, ...COMPLETED } },
+          undefined,
+          'done'
         ],
         [
-          'that the main agent closed meanwhile no more',
-          () => theMainAgentCalls('spawnAgent', 'pendingInit'),
-          {},
-          undefined
-        ]
+          'that failed meanwhile as waiting',
+          v1Spawns,
+          { [CHILD]: { ...V1, ...FAILED } },
+          FINISHED,
+          'unfinished'
+        ],
+        [
+          'with a task name that failed meanwhile as waiting',
+          v2Spawns,
+          { [CHILD]: { ...V2, ...FAILED } },
+          V2_UNFINISHED,
+          'unfinished'
+        ],
+        [
+          'that was interrupted meanwhile as waiting',
+          v1Spawns,
+          { [CHILD]: { ...V1, ...INTERRUPTED } },
+          FINISHED,
+          'unfinished'
+        ],
+        [
+          'with a task name that was interrupted meanwhile as waiting',
+          v2Spawns,
+          { [CHILD]: { ...V2, ...INTERRUPTED } },
+          V2_UNFINISHED,
+          'unfinished'
+        ],
+        ['that the main agent closed meanwhile no more', v1Spawns, {}, undefined, 'done']
       ])(
-        'lists a helper %s, and goes to sleep after the usual time',
-        async (_what, spawns, held, listed) => {
+        'lists a helper %s, counts it as work still waited on only if it did not finish, and goes to sleep after the usual time',
+        async (_what, spawns, held, listed, how) => {
           const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
           bind()
           inAMainTurn('main', () => {
@@ -3117,6 +3215,28 @@ describe('CodexSessions', () => {
           })
           await theConnectionIsBackAndCodexHolds(held)
           expect(helpersListed()).toEqual(listed)
+          expect(waitedOn(id)).toEqual(how === 'unfinished' ? listed : [])
+          await sleepsOnlyAfterTheUsualTime(id)
+        }
+      )
+
+      it.each<[string, () => void, ThreadHeld, string[], string[] | undefined]>([
+        ['', v1Spawns, V1, WORKING, FINISHED],
+        [' with a task name', v2Spawns, V2, ['agent · lint_checker · working'], undefined]
+      ])(
+        'no longer counts a helper%s as at work once the connection is back, when it broke after the helper was idle and before its turn was over, and goes to sleep after the usual time',
+        async (_kind, spawns, helper, atWork, listed) => {
+          const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
+          bind()
+          inAMainTurn('main', () => {
+            spawns()
+            childStarts('first')
+          })
+          childStatus('idle')
+          expect(helpersListed()).toEqual(atWork)
+          await theConnectionIsBackAndCodexHolds({ [CHILD]: { ...helper, ...COMPLETED } })
+          expect(helpersListed()).toEqual(listed)
+          expect(await deps.runtime.stillWorking(id)).toBe(false)
           await sleepsOnlyAfterTheUsualTime(id)
         }
       )
