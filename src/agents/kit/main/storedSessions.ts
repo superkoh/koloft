@@ -88,6 +88,7 @@ export interface HistoryEntry {
   preview?: string
   createdAt?: number
   updatedAt?: number
+  leftOutOfLists?: boolean
 }
 
 export interface HistoryListing<H extends HistoryEntry> {
@@ -473,7 +474,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   async localHistoryFolders(): Promise<DiscoveredFolder[]> {
     if (this.refreshing || !this.listedAt.has(undefined)) await this.refreshHistory()
     return [...this.history].flatMap(([key, t]) => {
-      if (hostOfKey(key) || this.archivedIds.has(key)) return []
+      if (hostOfKey(key) || this.archivedIds.has(key) || this.isLeftOut(key)) return []
       const use = { sessions: 1, mtime: this.mtimeOf(t) }
       return [{ path: t.cwd, ...use, agents: { [this.id]: use } }]
     })
@@ -545,7 +546,8 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
         cwd: t.cwd,
         title: this.titleOf(key, t),
         createdAt: t.createdAt ? t.createdAt * 1000 : mtime,
-        updatedAt: mtime
+        updatedAt: mtime,
+        neverOpenedHere: true
       })
       adopted++
     }
@@ -573,16 +575,23 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     )
   }
 
+  protected isLeftOut(key: string): boolean {
+    if (!this.history.get(key)?.leftOutOfLists) return false
+    const member = this.store.getMember(key)
+    return !member || !!member.neverOpenedHere
+  }
+
   rows(workspace: string): BackendSessionRow[] {
     const scope = this.rowScope()
     const rows = new Map<string, BackendSessionRow>()
     for (const [key, t] of this.history) {
+      if (this.isLeftOut(key)) continue
       const member = this.store.getMember(key)
       if ((member?.workspacePath ?? this.workspaceFor(t.cwd, scope)) !== workspace) continue
       rows.set(key, this.row(t, scope))
     }
     for (const m of this.store.listMembers(workspace)) {
-      if (this.gone(m.key, m.updatedAt)) continue
+      if (this.gone(m.key, m.updatedAt) || this.isLeftOut(m.key)) continue
       const r: BackendSessionRow = rows.get(m.key) ?? {
         id: m.key,
         title: m.title,

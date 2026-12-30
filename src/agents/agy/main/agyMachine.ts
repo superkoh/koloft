@@ -10,7 +10,8 @@ import {
   type InteractionReply,
   type PendingInteraction
 } from './agyApi'
-import { parseAnnotationTitle, type SummaryRow } from './agyStore'
+import { hidesScriptedRuns } from './agyAccounts'
+import { leaveOutScriptedRuns, parseAnnotationTitle, type SummaryRow } from './agyStore'
 import {
   AGY_HELD_ELSEWHERE_EXIT,
   AGY_SEND_SSH_OUTLASTS_THE_SCRIPT_MS,
@@ -143,13 +144,27 @@ export async function agyConversationTitle(
 
 export class AgyMachineOutOfReach extends Error {}
 
-export async function agyConversations(machine: Machine): Promise<SummaryRow[]> {
-  const r = await machine.run(listAgyCmd())
+interface ListedOnAMachine {
+  rows: SummaryRow[]
+  ownersSettings: unknown
+  accountsSettings: unknown[]
+}
+
+export async function agyConversations(
+  machine: Machine,
+  accountNames: string[]
+): Promise<SummaryRow[]> {
+  const r = await machine.run(listAgyCmd(accountNames))
   if (needsSignIn(r)) throw new WantsSignIn(problemOf(r))
   if (sshLinkBroke(r)) throw new AgyMachineOutOfReach(problemOf(r))
   if (r.code !== 0) throw new Error(problemOf(r))
-  const rows: unknown = JSON.parse(r.stdout.toString('utf8') || '[]')
-  return Array.isArray(rows) ? (rows as SummaryRow[]) : []
+  const { rows, ownersSettings, accountsSettings } = JSON.parse(
+    r.stdout.toString('utf8')
+  ) as ListedOnAMachine
+  return leaveOutScriptedRuns(
+    rows,
+    hidesScriptedRuns(record(ownersSettings), accountsSettings.map(record))
+  )
 }
 
 export async function launchAgy(machine: Machine, spec: AgyMachineLaunch): Promise<AgyMachinePlan> {

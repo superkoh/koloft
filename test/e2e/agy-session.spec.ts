@@ -113,6 +113,30 @@ const ONLY_ANTIGRAVITY_ON = {
 const accountHome = (env: E2EEnv): string => path.join(env.userData, 'agy-homes', E2E_AGY_ACCOUNT)
 const ownersApp = (env: E2EEnv): string => path.join(ownersGemini(env), 'antigravity-cli')
 
+function ownerSetsInAgy(env: E2EEnv, more: object = {}): void {
+  fs.mkdirSync(ownersApp(env), { recursive: true })
+  fs.writeFileSync(
+    path.join(ownersApp(env), 'settings.json'),
+    JSON.stringify({
+      trustedWorkspaces: [fs.realpathSync(env.workspaces.a)],
+      modelProvider: 'gemini',
+      ...more
+    })
+  )
+}
+
+function startedInAPlainTerminal(env: E2EEnv, prompt: string): string {
+  const printed = execFileSync(
+    process.execPath,
+    [FAKE_AGY, '-p', prompt, '--output-format', 'json'],
+    {
+      cwd: env.workspaces.a,
+      env: { ...env.launchEnv, PWD: env.workspaces.a, GEMINI_API_KEY: 'fake-gemini-key' }
+    }
+  ).toString()
+  return (JSON.parse(printed) as { conversation_id: string }).conversation_id
+}
+
 function agyRows(page: Page, ws = 'ws-a'): Locator {
   return wsRows(page, ws).filter({
     hasNot: page.getByRole('img', { name: 'Claude', exact: true })
@@ -2153,36 +2177,85 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
   })
 
   // AGY§8
-  test('an agy conversation started in a plain terminal while Koloft is open turns Restore session on for its folder with nothing else done, and deleting its .db there turns it off again', async ({
+  test('an agy conversation started in a plain terminal while Koloft is open turns Restore session on for its folder with nothing else done, agy’s own setting that hides what scripts started turns it off until it is on again, and deleting its .db there turns it off for good', async ({
     env
   }) => {
     installAgy(env)
-    fs.mkdirSync(ownersApp(env), { recursive: true })
-    fs.writeFileSync(
-      path.join(ownersApp(env), 'settings.json'),
-      JSON.stringify({
-        trustedWorkspaces: [fs.realpathSync(env.workspaces.a)],
-        modelProvider: 'gemini'
-      })
-    )
+    const deleteItsDb = (id: string): void =>
+      fs.unlinkSync(path.join(ownersApp(env), 'conversations', `${id}.db`))
+    ownerSetsInAgy(env)
     seedSettings(env, { hintsOff: true })
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
       expect(await restoreOffered(page, 'ws-a')).toBe(false)
-      const printed = execFileSync(
-        process.execPath,
-        [FAKE_AGY, '-p', 'started in a plain terminal', '--output-format', 'json'],
-        {
-          cwd: env.workspaces.a,
-          env: { ...env.launchEnv, PWD: env.workspaces.a, GEMINI_API_KEY: 'fake-gemini-key' }
-        }
-      ).toString()
-      const id = (JSON.parse(printed) as { conversation_id: string }).conversation_id
+      const id = startedInAPlainTerminal(env, 'started in a plain terminal')
       await expect.poll(() => restoreOffered(page, 'ws-a'), { timeout: 15_000 }).toBe(true)
-      fs.unlinkSync(path.join(ownersApp(env), 'conversations', `${id}.db`))
+      ownerSetsInAgy(env, { showHeadlessSessions: false })
+      const whileHidden = startedInAPlainTerminal(env, 'started while they are hidden')
       await expect.poll(() => restoreOffered(page, 'ws-a'), { timeout: 15_000 }).toBe(false)
+      ownerSetsInAgy(env)
+      deleteItsDb(whileHidden)
+      await expect.poll(() => restoreOffered(page, 'ws-a'), { timeout: 15_000 }).toBe(true)
+      deleteItsDb(id)
+      await expect.poll(() => restoreOffered(page, 'ws-a'), { timeout: 15_000 }).toBe(false)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  // AGY§8
+  test('a conversation a script started with agy -p, open in a tab with no word said in it while agy’s own setting hides such runs, comes back in its tab after a restart with its row in the sidebar, and once that tab sleeps the row stays and a click wakes the same conversation', async ({
+    env
+  }) => {
+    installAgy(env)
+    ownerSetsInAgy(env)
+    seedSettings(env, { hintsOff: true })
+    const id = startedInAPlainTerminal(env, 'opened with no word said')
+    startedInAPlainTerminal(env, 'never opened')
+    let app = await launchApp(env)
+    try {
+      let page = await app.firstWindow()
+      await waitBooted(page)
+      await expect.poll(() => restoreOffered(page, 'ws-a'), { timeout: 15_000 }).toBe(true)
+      await openMenu(page, page.locator('.ws-head', { hasText: 'ws-a' }))
+      await page.locator('.menu .mi', { hasText: 'Restore session' }).click()
+      await page
+        .getByRole('dialog', { name: 'Restore session · ws-a', exact: true })
+        .getByRole('button')
+        .filter({ hasText: 'opened with no word said' })
+        .click()
+      const row = (): Locator => agyRows(page).filter({ hasText: 'opened with no word said' })
+      const opensIt = expect.arrayContaining([`--conversation=${id}`])
+      await expect.poll(() => sessionCalls(env).length).toBe(1)
+      expect(sessionCalls(env)[0].argv).toEqual(opensIt)
+      await expect(row()).toHaveClass(/st-(waiting|idle)/, { timeout: 30_000 })
+
+      expect(await restoreOffered(page, 'ws-a')).toBe(true)
+      ownerSetsInAgy(env, { showHeadlessSessions: false })
+      startedInAPlainTerminal(env, 'makes Koloft list again')
+      await expect.poll(() => restoreOffered(page, 'ws-a'), { timeout: 15_000 }).toBe(false)
+      await expect(row()).toHaveCount(1)
+      await quitAndClose(app)
+
+      env.launchEnv.KOLOFT_IDLE_MS = String(WAITING_TO_IDLE_MS)
+      env.launchEnv.KOLOFT_IDLE_CLOSE_MS = String(IDLE_TO_SLEEP_MS)
+      app = await launchApp(env)
+      page = await app.firstWindow()
+      await waitBooted(page)
+      await expect.poll(() => sessionCalls(env).length, { timeout: 30_000 }).toBe(2)
+      const cameBack = sessionCalls(env)[1]
+      expect(cameBack.argv).toEqual(opensIt)
+      await expect(row()).toHaveClass(/st-(waiting|idle)/, { timeout: 30_000 })
+
+      await startSessionIn(page, 'ws-b', { method: 'Claude' })
+      await expect.poll(() => processAlive(cameBack.pid), { timeout: 40_000 }).toBe(false)
+      await expect(row()).toHaveClass(/\bst-idle\b/)
+      await row().click()
+      await expect.poll(() => sessionCalls(env).length, { timeout: 30_000 }).toBe(3)
+      expect(sessionCalls(env)[2].argv).toEqual(opensIt)
+      await expect(row()).toHaveClass(/st-(waiting|idle)/, { timeout: 30_000 })
     } finally {
       await quitAndClose(app)
     }
