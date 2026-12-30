@@ -738,7 +738,7 @@ exit $c
   const EVERY_HOOK_FILE = [WEEK_OLD_OF_A_GONE_SESSION, WEEK_OLD_OF_A_LIVE_SESSION, A_DAY_OLD]
 
   const psThatHidesKoloftTmuxServersOfOthers = (r: Remote): string =>
-    `#!/bin/sh\n/bin/ps "$@" | awk '!/^[^ ]*tmux -L koloft / || index($0, "${r.dir}/")'\n`
+    `#!/bin/sh\n/bin/ps "$@" | LC_ALL=C awk '!/^[^ ]*tmux -L koloft / || index($0, "${r.dir}/")'\n`
 
   const startKoloftTmuxServer = async (r: Remote): Promise<ChildProcess> => {
     const serverUp = path.join(r.dir, 'koloft-tmux-up')
