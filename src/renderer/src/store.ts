@@ -1173,6 +1173,7 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   setSessions: (pushed) => {
+    noteWhereTabsAre(get())
     set((s) => {
       const sessions = keepUnchangedSessions(s.sessions, pushed)
       const liveTabs = new Set(sessions.map((x) => x.tabId))
