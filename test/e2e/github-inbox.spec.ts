@@ -1,13 +1,14 @@
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { Page } from '@playwright/test'
-import { test, expect, launchApp, quitAndClose } from './helpers/app'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
+import { test, expect, everyDialogAndToastFromNowOn, launchApp, quitAndClose } from './helpers/app'
 import { installFakeGh, seedSettings, setGithubFixture, type E2EEnv } from './helpers/env'
 import { closeSettings } from './helpers/extensions'
 import { BOB_TOKEN, addAccount, cloneOf, withFakeGithubFor } from './helpers/githubAccounts'
 import { GithubServer, reachableForTheFakeGh, type Person } from './helpers/githubWorld'
 import {
+  SHOWS_WITHIN_MS,
   aLineMinuteIsShort,
   card,
   expectCards,
@@ -17,7 +18,20 @@ import {
   showTab,
   turnInTheInbox
 } from './helpers/inboxPage'
-import { gitInit, readCalls, waitBooted, wsRows } from './helpers/p1'
+import {
+  centerTerm,
+  closeActiveTab,
+  gitInit,
+  readCalls,
+  runIn,
+  sessionInRow,
+  shownCenterTerm,
+  startSessionIn,
+  switchToRow,
+  untilTheRowHoldsANewSession,
+  waitBooted,
+  wsRows
+} from './helpers/p1'
 
 const BOB: Person = { login: 'bob' }
 const DANA: Person = { login: 'dana-lee', name: 'Dana Lee' }
@@ -25,6 +39,8 @@ const SHOP = 'bob/shop'
 const TILL = 'acme/till'
 const DAY_MS = 86_400_000
 const A_STARTED_SESSION_LOGS_ITS_LAUNCH_WITHIN_MS = 60_000
+const A_SESSION_IS_READY_WITHIN_MS = 60_000
+const A_CASE_THAT_OPENS_THREE_SESSIONS_TAKES_MS = 180_000
 const MOST_THINGS_IN_ONE_ASK = 10
 
 function theAiFindsEverythingOrdinary(env: E2EEnv): void {
@@ -41,7 +57,7 @@ function theAiFindsEverythingOrdinary(env: E2EEnv): void {
 async function withBobOnGithub(
   env: E2EEnv,
   world: GithubServer,
-  body: (page: Page) => Promise<void>,
+  body: (page: Page, app: ElectronApplication) => Promise<void>,
   alsoCloned: Record<string, string> = {}
 ): Promise<void> {
   const signIns = await withFakeGithubFor(env)
@@ -63,7 +79,7 @@ async function withBobOnGithub(
       const page = await app.firstWindow()
       await waitBooted(page)
       await openInboxPage(page)
-      await body(page)
+      await body(page, app)
     } finally {
       await quitAndClose(app)
     }
@@ -127,6 +143,63 @@ test('once a GitHub account is turned on in Settings ▸ Inbox, an issue assigne
     await showTab(page, 'closed')
     await expectCards(page, ['The total is wrong'])
     await expect(card(page, 'The total is wrong').locator('.ibx-dstat')).toContainText('Handed to')
+  })
+})
+
+test('an issue whose session I closed is back in Needs you; once I open that session again from the sidebar the card goes to Done by itself, names the session as I renamed it and has a link that shows its tab, after a /clear in that tab too', async ({
+  env
+}) => {
+  test.setTimeout(A_CASE_THAT_OPENS_THREE_SESSIONS_TAKES_MS)
+  const world = new GithubServer()
+  world.issue(SHOP, 412, { by: DANA, title: 'The total is wrong', assignees: [BOB.login] })
+  bobIsInTheInbox(env)
+
+  await withBobOnGithub(env, world, async (page, app) => {
+    const issue = card(page, 'The total is wrong')
+    const itsSession = wsRows(page, 'ws-b')
+    const isReady = (): Promise<void> =>
+      expect(itsSession).toHaveClass(/\bst-waiting\b/, { timeout: A_SESSION_IS_READY_WITHIN_MS })
+    await expectCards(page, ['The total is wrong'])
+    await issue.getByRole('button', { name: 'Work on it' }).click()
+    await isReady()
+    await switchToRow(page, itsSession)
+    await runIn(page, centerTerm(page), '/rename Fix the total')
+    await expect(itsSession.locator('.ws-tab-title')).toHaveText('Fix the total', {
+      timeout: SHOWS_WITHIN_MS
+    })
+    await closeActiveTab(app, page)
+    await expect(itsSession).toHaveClass(/\bcold\b/, { timeout: SHOWS_WITHIN_MS })
+    await openInboxPage(page)
+    await expectCards(page, ['The total is wrong'])
+
+    await itsSession.click()
+    await isReady()
+    await startSessionIn(page, 'ws-a')
+    await expect(itsSession).not.toHaveClass(/\bactive\b/)
+    await openInboxPage(page)
+    await expectCards(page, [])
+    await showTab(page, 'closed')
+    await expectCards(page, ['The total is wrong'])
+    await expect(issue.locator('.ibx-dstat')).toContainText('On it: “Fix the total”')
+    const itsTab = await itsSession.getAttribute('data-tab-id')
+    const pressItsLink = async (): Promise<void> => {
+      await issue.getByRole('button', { name: 'Open “Fix the total”' }).click()
+      await expect(page.locator('.inbox-page')).toHaveCount(0)
+      await expect(itsSession).toHaveClass(/\bactive\b/)
+      await expect.poll(async () => (await shownCenterTerm(page))?.id).toBe(itsTab)
+    }
+    await pressItsLink()
+
+    const beforeTheClear = await sessionInRow(page, itsSession)
+    await runIn(page, centerTerm(page), '/clear')
+    await untilTheRowHoldsANewSession(page, itsSession, beforeTheClear)
+    await switchToRow(page, wsRows(page, 'ws-a'))
+    await expect(itsSession).not.toHaveClass(/\bactive\b/)
+    await openInboxPage(page)
+    await showTab(page, 'closed')
+    const shownSince = await everyDialogAndToastFromNowOn(page)
+    await pressItsLink()
+    expect(await shownSince()).toEqual([])
   })
 })
 

@@ -8,7 +8,7 @@ import {
   type LineSource,
   type LineThing
 } from '@core/inboxLine'
-import type { SessionsOnThings } from '@core/sessionsOnThings'
+import type { SessionOnIt, SessionsOnThings } from '@core/sessionsOnThings'
 import { within } from '@core/within'
 import {
   INBOX_LIMIT,
@@ -48,7 +48,6 @@ const LEFT_OUT_ASKED_AGAIN_AFTER_AT_MOST_MIN = 24 * 60
 const FAILING_IS_SAID_AFTER_MIN = 10
 const HIGHEST_SCORE = 100
 const HASH_CHARS = 32
-const A_SESSION_IS_ON_IT = 'A session is on it'
 const THE_OWNER_ANSWERED = 'You answered it'
 const NOTHING_IS_LEFT = 'Nothing left to do'
 
@@ -474,7 +473,7 @@ export class InboxLine {
     thing.ownerSpokeLast = seen.ownerSpokeLast
   }
 
-  private async sessionsOn(file: LineFile): Promise<Set<string> | null> {
+  private async sessionsOn(file: LineFile): Promise<Map<string, SessionOnIt> | null> {
     const { sessions } = this.deps
     this.waitsForSessions = !sessions.ready()
     if (this.waitsForSessions) return null
@@ -486,7 +485,7 @@ export class InboxLine {
     return this.waitsForSessions || this.file !== file ? null : on
   }
 
-  private lineNow(file: LineFile, sessionsOn: ReadonlySet<string>): LineNow {
+  private lineNow(file: LineFile, sessionsOn: LineNow['sessionsOn']): LineNow {
     const startingASession = new Set<string>()
     const ownerIsNotDoneWith = new Set<string>()
     let ours = 0
@@ -706,6 +705,7 @@ export class InboxLine {
       const handle = this.services.get(thing.source)?.handle
       if (!handle || startingASession.has(key)) continue
       const { othersAt } = thing
+      const onIt = sessionsOn.get(thing.id)
       if (thing.gone !== undefined) {
         if (thing.accounts.length) {
           delete thing.gone
@@ -717,8 +717,8 @@ export class InboxLine {
         if (thing.inInbox) handle.remove(thing.id)
         delete thing.inInbox
         if (!thing.handled) this.forget(file, key)
-      } else if (sessionsOn.has(thing.id)) {
-        handle.withdraw(thing.id, A_SESSION_IS_ON_IT)
+      } else if (onIt) {
+        handle.withdraw(thing.id, `On it: “${onIt.title}”`, onIt)
         if (!thing.handled || thing.handled.how === 'settled')
           this.handled(thing, { how: 'session', at: now, othersAt })
         if (thing.handled?.how !== 'session') continue

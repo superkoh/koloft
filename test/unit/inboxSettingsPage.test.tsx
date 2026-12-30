@@ -16,7 +16,8 @@ vi.mock('@plugins/uis', async (importOriginal) => {
   return {
     PLUGIN_UIS: {
       ...PLUGIN_UIS,
-      github: { ...PLUGIN_UIS.github, fills: [fill(INBOX_SETTINGS, () => <p>{PLUGIN_BLOCK}</p>)] }
+      github: { ...PLUGIN_UIS.github, fills: [fill(INBOX_SETTINGS, () => <p>{PLUGIN_BLOCK}</p>)] },
+      gmail: { ...PLUGIN_UIS.gmail, fills: [] }
     }
   }
 })

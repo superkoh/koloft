@@ -84,6 +84,27 @@ it('2,000 things the owner dismissed do not keep a new one out', async () => {
   expect((await reopen(mac)).waitingIds()).toEqual(['new'])
 })
 
+it('a card an older Koloft closed with “A session is on it” and no link shows as it was while that session is open, and comes back once it is closed', async () => {
+  const { mac, koloft, mail } = await koloftWithOneAccount()
+  mail.arrives('bug')
+  await nextLook()
+  mac.sessions.opensOn('bug')
+  await pass(0)
+  koloft.quit()
+  const saved = JSON.parse(mac.savedInbox!)
+  const asItWasSaved = { status: 'A session is on it', links: [] }
+  Object.assign(saved.cards[0], asItWasSaved)
+  mac.savedInbox = JSON.stringify(saved)
+
+  const again = await reopen(mac)
+  await nextLook()
+  expect(again.done()).toMatchObject([asItWasSaved])
+  mac.sessions.closesOn('bug')
+  await nextLook()
+  await nextLook()
+  expect(again.waitingIds()).toEqual(['bug'])
+})
+
 describe('two Koloft windows on the same data', () => {
   it('only one looks and posts; when it quits the other takes over what was dealt with and what was ranked', async () => {
     const { mac, koloft, mail } = await koloftWithOneAccount()

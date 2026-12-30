@@ -1721,6 +1721,7 @@ export interface BackendSessionRow {
   createdAt?: number
   id: string
   title: string
+  untitled?: true
   // CC§2
   worktree: string
   cwd: string

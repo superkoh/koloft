@@ -85,6 +85,7 @@ import {
   mergeAgyHooks,
   mergeAgySettings,
   mergedAgyHooks,
+  hidesScriptedRunsHere,
   mergedAgySettings,
   ownersPlaywrightMcp,
   ownersSkillsHere,
@@ -219,6 +220,7 @@ export interface AgySessionDeps extends StoredSessionDeps {
   openShimRoot: string
   scriptsDir: string
   ownersGemini(): string
+  accountNames(): string[]
   keepSkillsIn(skillsDir: string, koloftOn: boolean): void
   docsWritingOn(): boolean
   pickHome(
@@ -962,6 +964,12 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     return agyTranscript(this.geminiOf(this.cwdOf(key)), this.nativeId(key))
   }
 
+  // AGY§8 AGY§29
+  protected override isLeftOut(key: string): boolean {
+    const host = hostOfKey(key)
+    return super.isLeftOut(key) && (!host || this.goneFromTheMachine(host, key))
+  }
+
   usesHost(host: string): boolean {
     return (
       [...this.runs.values()].some((r) => r.remote?.host === host) ||
@@ -1011,7 +1019,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   }
 
   protected async listHistory(): Promise<HistoryListing<HistoryEntry>> {
-    const local = await listAgyConversations(this.gemini)
+    const local = await listAgyConversations(
+      this.gemini,
+      hidesScriptedRunsHere(this.deps.userData, this.deps.accountNames(), this.gemini)
+    )
     const { remote } = this.deps
     const hosts = remote.hosts()
     for (const host of this.remoteHistory.keys())
@@ -1025,7 +1036,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       hosts
         .filter((host) => remote.connected(host))
         .map(async (host) => {
-          const rows = await agyConversations(remote.machine(host)).catch(() => undefined)
+          const rows = await agyConversations(remote.machine(host), this.deps.accountNames()).catch(
+            () => undefined
+          )
           if (!rows) return
           this.remoteHistory.set(
             host,
@@ -1063,7 +1076,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const startedAt = Date.now()
     let rows: SummaryRow[]
     try {
-      rows = await agyConversations(remote.machine(host))
+      rows = await agyConversations(remote.machine(host), this.deps.accountNames())
     } catch (error) {
       if (error instanceof WantsSignIn) return 'sign-in-first'
       return error instanceof AgyMachineOutOfReach ? 'unreachable' : true

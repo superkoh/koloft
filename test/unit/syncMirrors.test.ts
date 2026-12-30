@@ -202,19 +202,23 @@ async function targetOf(c: Case): Promise<RemoteTarget> {
         ranOnTheMachine: [],
         run: (machine) => ({ code: codexAnswersOn.has(machine) ? 0 : 1, stdout: '', stderr: '' })
       })
-      const listed = JSON.stringify([
-        {
-          conversation_id: A_SESSION,
-          title: 'Earlier',
-          preview: '',
-          workspace_uris: [`file://${WORKSPACE_ON_THE_MACHINE}`],
-          last_modified_time: 1,
-          step_count: 1
-        }
-      ])
+      const listed = JSON.stringify({
+        rows: [
+          {
+            conversation_id: A_SESSION,
+            title: 'Earlier',
+            preview: '',
+            workspace_uris: [`file://${WORKSPACE_ON_THE_MACHINE}`],
+            last_modified_time: 1,
+            step_count: 1
+          }
+        ],
+        ownersSettings: {},
+        accountsSettings: []
+      })
       const agy = agySessionsIn(world, recordingPty('agy-tab').pty, {
         pinnedMachines: () => [...agyListsOn],
-        machine: { run: async (cmd) => answered(cmd === listAgyCmd() ? listed : '') }
+        machine: { run: async (cmd) => answered(cmd === listAgyCmd([]) ? listed : '') }
       })
       stops.push(
         () => codex.stopAll(),
