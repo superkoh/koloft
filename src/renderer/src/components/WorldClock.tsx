@@ -5,10 +5,12 @@ import { popoverX } from '@shared/accountUsage'
 import { WORLD_CLOCK_MAX } from '@shared/types'
 import { useStore } from '../store'
 import { cityOf, cityZones, dayDelta, formatTime, matchZones, zoneTitle } from '../worldClock'
+import { useDismissOnOutside } from './menuPlace'
 import { useSettingsUpdate } from './settings/useSettingsUpdate'
 import '../worldClock.css'
 
 const POP_W = 300
+const ZONE_MENU = 'add-time-zone'
 
 function Chip({
   tz,
@@ -63,21 +65,9 @@ export const WorldClock = memo(function WorldClock(): JSX.Element {
     }
   }, [])
 
+  useDismissOnOutside(!!pop, setPop, ZONE_MENU)
   useEffect(() => {
-    if (!pop) return
-    const close = (): void => setPop(null)
-    const onKey = (e: globalThis.KeyboardEvent): void => {
-      if (e.key === 'Escape') setPop(null)
-    }
-    window.addEventListener('click', close)
-    window.addEventListener('blur', close)
-    window.addEventListener('keydown', onKey)
-    inputRef.current?.focus()
-    return () => {
-      window.removeEventListener('click', close)
-      window.removeEventListener('blur', close)
-      window.removeEventListener('keydown', onKey)
-    }
+    if (pop) inputRef.current?.focus()
   }, [pop])
 
   const all = useMemo(() => cityZones(Intl.supportedValuesOf('timeZone')), [])
@@ -126,6 +116,7 @@ export const WorldClock = memo(function WorldClock(): JSX.Element {
         <button
           ref={addRef}
           className="ibtn wc-add"
+          data-menu={ZONE_MENU}
           title="Add time zone"
           aria-label="Add time zone"
           aria-expanded={pop !== null}
@@ -143,6 +134,7 @@ export const WorldClock = memo(function WorldClock(): JSX.Element {
         createPortal(
           <div
             className="menu wc-pop"
+            data-menu={ZONE_MENU}
             style={{ left: pop.x, top: pop.y }}
             onClick={(e) => e.stopPropagation()}
           >
