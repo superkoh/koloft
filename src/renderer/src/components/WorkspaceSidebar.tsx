@@ -78,7 +78,7 @@ import { ipcErrorText, isSessionKind, launchErrorMessage, type SessionBackend } 
 import { freshnessShown } from '@shared/freshnessOps'
 import { behindBadge } from '../freshnessView'
 import { rowSelector } from '../hints'
-import { FreshnessPopover } from './FreshnessPopover'
+import { FRESHNESS_CARD, FreshnessPopover } from './FreshnessPopover'
 import { useHasConnectorAccounts } from './WorkspaceConnectorsPicker'
 import { basename } from '@shared/preview'
 import { hostOf, parseRemoteKey, remoteCopyText } from '@shared/remoteKey'
@@ -505,6 +505,7 @@ const WorkspaceHead = memo(function WorkspaceHead({
       {isGit && !missing && (
         <span
           className="ws-git"
+          data-menu={FRESHNESS_CARD}
           title={gitPanel ? NO_INHERITED_TOOLTIP : 'git repository'}
           onMouseEnter={gitPanel ? (e) => actions.gitEnter(e, path) : undefined}
           onMouseLeave={gitPanel ? (e) => actions.gitLeave(e, path) : undefined}
