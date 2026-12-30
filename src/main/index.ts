@@ -3855,7 +3855,7 @@ app.whenReady().then(() => {
         lines
       ),
     showsPromptBeforeBind,
-    bindDeadlineMs: cronBindDeadlineMs()
+    bindDeadlineMs: bindDeadlineMs(BUTLER_STARTS_WITHIN_MS)
   })
   const tabState = {
     backendOf: (tabId: string) => backendIdOf(ptyMgr.get(tabId)?.kind),
@@ -4383,7 +4383,7 @@ app.whenReady().then(() => {
         sessionBackends.ownerOfTab(tabId)?.accountItPicked(tabId),
         listAccounts()
       ),
-    bindDeadlineMs: cronBindDeadlineMs(),
+    bindDeadlineMs: bindDeadlineMs(A_RUN_THAT_CHECKS_OUT_A_HUGE_REPO_STARTS_WITHIN_MS),
     closeRecheckMs: cronTestMs('KOLOFT_CRON_CLOSE_RECHECK_MS', CRON_CLOSE_RECHECK_MS),
     setInterval,
     clearInterval,
@@ -5776,7 +5776,7 @@ async function startHelper(
   const opened = await butler?.open(A_HELPER_HAS_IT)
   if (!opened) return { ok: false, error: STILL_STARTING }
   if (!opened.ok) return opened
-  const parent = (await tabReady(opened.tabId, cronBindDeadlineMs(), false))
+  const parent = (await tabReady(opened.tabId, bindDeadlineMs(BUTLER_STARTS_WITHIN_MS), false))
     ? sessionOfTab(opened.tabId)
     : undefined
   if (!parent) return { ok: false, error: `${butlerNameNow()} did not get ready in time.` }
@@ -5851,7 +5851,8 @@ async function launchCronRun(req: LaunchRequest): Promise<LaunchResult> {
 
 const STILL_STARTING = 'Koloft is still starting — try again in a moment.'
 
-const CRON_BIND_DEADLINE_MS = 90_000
+const A_RUN_THAT_CHECKS_OUT_A_HUGE_REPO_STARTS_WITHIN_MS = 5 * 60_000
+const BUTLER_STARTS_WITHIN_MS = 90_000
 const CRON_CLOSE_RECHECK_MS = 60_000
 function cronTestMs(name: string, dflt: number): number {
   return (BACKGROUND_TEST && Number(process.env[name])) || dflt
@@ -5863,8 +5864,8 @@ function nonNegativeTestMs(name: string, dflt: number): number {
   const parsed = Number(raw)
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : dflt
 }
-function cronBindDeadlineMs(): number {
-  return cronTestMs('KOLOFT_CRON_BIND_DEADLINE_MS', CRON_BIND_DEADLINE_MS)
+function bindDeadlineMs(dflt: number): number {
+  return cronTestMs('KOLOFT_CRON_BIND_DEADLINE_MS', dflt)
 }
 
 const resumeProbes: ResumeProbes = {

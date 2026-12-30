@@ -364,6 +364,11 @@ function addLine(history: HistoryLine[], line: HistoryLine, belowNewerRuns = fal
   if (history.length > MAX_HISTORY) history.length = MAX_HISTORY
 }
 
+function secondsOrMinutes(ms: number): string {
+  const minutes = ms / 60_000
+  return minutes < 2 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(minutes)} minutes`
+}
+
 function headlines(left: string[]): string {
   return left.map((l) => l.split('\n')[0].replace(/:$/, '')).join('; ')
 }
@@ -979,7 +984,7 @@ export class CronRunner {
     const label = BACKEND_LABEL[backend]
     const said = screen && lastWordsOn(screen)
     const itsScreen = said ? `; its screen said “${said}”` : ' and said nothing'
-    const late = `${label} did not start within ${Math.round(this.d.bindDeadlineMs / 1000)} seconds`
+    const late = `${label} did not start within ${secondsOrMinutes(this.d.bindDeadlineMs)}`
     const what = `${late}${screen ? itsScreen : ''}`
     // CC§9 CODEX§14
     const trust = orIfFailed(
