@@ -39,21 +39,25 @@ function asCodeAsItIs(text: string): string {
   return `${FENCE}\n${shown}\n${FENCE}`
 }
 
-function onOneLineNoCode(text: string): string {
-  return text.replace(MAY_START_ANY_LINE, ' ').replaceAll('`', '\\`')
+function asCodeOnOneLine(text: string): string {
+  const shown = text
+    .replace(MAY_START_ANY_LINE, ' ')
+    .replace(UNSEEN_OR_STARTS_A_LINE_UNSEEN, named)
+    .replace(A_BACKTICK_NEXT_TO_ANOTHER, KEPT_APART)
+  return shown.includes('`') ? `\`\` ${shown} \`\`` : `\`${shown}\``
 }
 
 function approvalText(a: Approval, who: string): string {
-  const why = a.reason ? ` (${onOneLineNoCode(a.reason)})` : ''
+  const why = a.reason ? ` (${asCodeOnOneLine(a.reason)})` : ''
   const withInput = (head: string): string =>
     a.input === undefined ? head : `${head}\n${asCodeAsItIs(a.input)}`
   if (a.file)
     return withInput(
-      asksTo(who, a.file.reads ? 'read' : 'edit', onOneLineNoCode(a.file.path) + why)
+      asksTo(who, a.file.reads ? 'read' : 'edit', asCodeOnOneLine(a.file.path) + why)
     )
   if (a.command) return `${who} asks to run${why}:\n${asCodeAsItIs(a.command)}`
-  if (a.tool) return withInput(`${who} asks to use ${onOneLineNoCode(a.tool.name)}:`)
-  return a.reason ? `${who} asks for your approval: ${a.reason}` : `${who} asks for your approval`
+  if (a.tool) return withInput(`${who} asks to use ${asCodeOnOneLine(a.tool.name)}${why}:`)
+  return `${who} asks for your approval${a.reason ? `: ${asCodeOnOneLine(a.reason)}` : ''}`
 }
 
 function planText(plan: string): string {

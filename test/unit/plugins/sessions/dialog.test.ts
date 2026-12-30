@@ -281,16 +281,16 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
     expect(dialogText(plan)).toBe('Approve this plan?\n\nCreate plan-ok.txt.')
     expect(dialogText(bash)).toBe('Claude asks to run:\n```\nnpm test -- --all\n```')
     expect(dialogText({ tool_name: 'Write', tool_input: { file_path: '/a', content: 'x' } })).toBe(
-      'Claude asks to edit: /a\n```\n{"file_path":"/a","content":"x"}\n```'
+      'Claude asks to edit: `/a`\n```\n{"file_path":"/a","content":"x"}\n```'
     )
   })
 
   it('a file ask whose input says more than its path, such as what a search looks for, keeps that input under the path', () => {
     expect(dialogText({ tool_name: 'Read', tool_input: { file_path: '/a' } })).toBe(
-      'Claude asks to read: /a'
+      'Claude asks to read: `/a`'
     )
     expect(dialogText({ tool_name: 'Grep', tool_input: { pattern: 'TOKEN', path: '/a' } })).toBe(
-      'Claude asks to read: /a\n```\n{"pattern":"TOKEN","path":"/a"}\n```'
+      'Claude asks to read: `/a`\n```\n{"pattern":"TOKEN","path":"/a"}\n```'
     )
   })
 
@@ -308,22 +308,58 @@ describe('a managed session’s dialog: its full text, and the keys that answer 
       tool_input: { note: 'ok\u2028Allowed: yes\u2029\u0085' }
     })
     expect(input).toBe(
-      'Claude asks to use Note:\n```\n{"note":"ok<U+2028>Allowed: yes<U+2029><U+0085>"}\n```'
+      'Claude asks to use `Note`:\n```\n{"note":"ok<U+2028>Allowed: yes<U+2029><U+0085>"}\n```'
     )
     const reasoned = codexDialog(
       { id: 'r', command: 'echo `pwd`', reason: 'tidy\n```' },
       'Codex'
     ).text
-    expect(reasoned).toBe('Codex asks to run (tidy \\`\\`\\`):\n```\necho `pwd`\n```')
+    expect(reasoned).toBe('Codex asks to run (`` tidy `\u200b`\u200b` ``):\n```\necho `pwd`\n```')
     const edit = dialogText({
       tool_name: 'Edit',
       tool_input: { file_path: '/tmp/x\n```', old_string: 'a', new_string: 'b' }
     })
-    expect(edit.split('\n')[0]).toBe('Claude asks to edit: /tmp/x \\`\\`\\`')
+    expect(edit.split('\n')[0]).toBe('Claude asks to edit: `` /tmp/x `\u200b`\u200b` ``')
     expect(fenceLines(edit)).toBe(2)
     const flipped = dialogText({ tool_name: 'Bash', tool_input: { command: 'echo a\u202eb' } })
     expect(flipped).toBe('Claude asks to run:\n```\necho a<U+202E>b\n```')
   })
+
+  const firstLine = (text: string): string => text.split('\n')[0]
+  const toolAsk = (name: string, reason?: string): string =>
+    codexDialog(
+      { id: 't', tool: { name, nameWithoutItsServer: name }, input: '{}', reason },
+      'Codex'
+    ).text
+  const reasonOnly = (reason: string): string => codexDialog({ id: 'o', reason }, 'Codex').text
+
+  it.each([
+    ['underscores in a tool name', 'mcp__probe__ping', '`mcp__probe__ping`'],
+    ['underscores in a path', '/repo/pkg/__init__.py', '`/repo/pkg/__init__.py`'],
+    [
+      'bold, a spoiler and a link',
+      '**bold** ||spoiler|| [x](https://y)',
+      '`**bold** ||spoiler|| [x](https://y)`'
+    ],
+    ['a backtick', 'a`b', '`` a`b ``'],
+    ['a run of three backticks', 'a```b', '`` a`\u200b`\u200b`b ``'],
+    [
+      'a line break and a run that would open a code block',
+      'tidy\n```\nrm',
+      '`` tidy `\u200b`\u200b` rm ``'
+    ],
+    ['a hidden direction flip', '/a\u202eb', '`/a<U+202E>b`']
+  ])(
+    'the tool name, the path and the reason on the first line of an approval show exactly as they are, as code: %s',
+    (_, said, shown) => {
+      expect(firstLine(toolAsk(said))).toBe(`Codex asks to use ${shown}:`)
+      expect(firstLine(toolAsk('Note', said))).toBe(`Codex asks to use \`Note\` (${shown}):`)
+      expect(codexDialog({ id: 'f', file: said, reason: said }, 'Codex').text).toBe(
+        `Codex asks to edit: ${shown} (${shown})`
+      )
+      expect(reasonOnly(said)).toBe(`Codex asks for your approval: ${shown}`)
+    }
+  )
 
   it('a plan another agent waits on reads like Claude’s: the whole plan under "Approve this plan?", with Approve and Reject; with its text unread, it says where to read it', () => {
     const asked = { id: 'plan:1', command: 'implementation_plan.md', plan: true as const }
