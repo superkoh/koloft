@@ -5033,7 +5033,7 @@ function stopTabProcess(tabId: string, restarting = false): Promise<boolean> {
 }
 
 function archiveSession(id: string): boolean {
-  const rowAbove = workspaceMgr?.rowAbove(id)
+  const rowAbove = workspaceMgr?.linkedTo(id)
   const archived = sessionBackends.archive(id)
   if (archived) {
     attention.clearSession(id)

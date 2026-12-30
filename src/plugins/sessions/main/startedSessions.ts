@@ -2,7 +2,9 @@ import { PrivateRecordFile } from '@core/privateFile'
 
 type ParentBySession = Record<string, string>
 
+const ROW_MOVED_UP = 'under:'
 const REMOVED = 'removed:'
+const isRowPlace = (key: string): boolean => key.startsWith(ROW_MOVED_UP) || key.startsWith(REMOVED)
 
 export class StartedSessions {
   private parentOfWaitingTab = new Map<string, string>()
@@ -35,11 +37,16 @@ export class StartedSessions {
         parents[child] = sessionId
         changed = true
       }
-      if (parents[previous]) {
-        parents[sessionId] = parents[previous]
-        if (!branched) delete parents[previous]
+      for (const link of ['', ROW_MOVED_UP]) {
+        if (!parents[link + previous]) continue
+        parents[link + sessionId] = parents[link + previous]
+        if (!branched) delete parents[link + previous]
         changed = true
       }
+    }
+    if (parents[REMOVED + sessionId]) {
+      delete parents[REMOVED + sessionId]
+      changed = true
     }
     const parent = this.parentOfWaitingTab.get(tabId)
     if (parent) {
@@ -78,22 +85,27 @@ export class StartedSessions {
   }
 
   aboveInTheList(rowId: string): string | undefined {
-    return this.parentOfRow(rowId) ?? this.parents()[REMOVED + rowId]
+    const parents = this.parents()
+    return this.parentOfRow(rowId) ?? parents[ROW_MOVED_UP + rowId] ?? parents[REMOVED + rowId]
   }
 
   forget(sessionId: string, rowAbove?: string): void {
     const parents = this.parents()
-    const grandparent = parents[sessionId] ?? rowAbove
+    const grandparent = parents[sessionId]
     let changed = Object.hasOwn(parents, sessionId)
     delete parents[sessionId]
     for (const [child, parent] of Object.entries(parents)) {
-      if (parent !== sessionId) continue
-      if (grandparent === undefined) delete parents[child]
-      else parents[child] = grandparent
+      if (parent !== sessionId || isRowPlace(child)) continue
+      if (grandparent !== undefined) parents[child] = grandparent
+      else {
+        delete parents[child]
+        if (rowAbove !== undefined) parents[ROW_MOVED_UP + child] = rowAbove
+      }
       changed = true
     }
-    if (grandparent !== undefined) {
-      parents[REMOVED + sessionId] = grandparent
+    if (rowAbove !== undefined) {
+      delete parents[ROW_MOVED_UP + sessionId]
+      parents[REMOVED + sessionId] = rowAbove
       changed = true
     }
     if (changed) this.save()

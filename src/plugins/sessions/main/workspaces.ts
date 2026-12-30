@@ -211,23 +211,20 @@ export class WorkspaceManager {
     this.scheduleRescan()
   }
 
-  rowAbove(sessionId: string): string | undefined {
-    const above = this.parentsAmong(this.rowsCache)(sessionId)
-    return this.rowsCache.some((w) => w.rows.some((r) => r.id === above)) ? above : undefined
+  linkedTo(id: string, whereNow = this.deps.agents.whereNow()): string | undefined {
+    return this.deps.parentOf?.(id) ?? whereNow({ id, cwd: '' }).parentId
   }
 
   private parentsAmong(rows: WorkspaceRows[]): (id: string) => string | undefined {
     const whereNow = this.deps.agents.whereNow()
     const shown = new Set(rows.flatMap((w) => w.rows.map((r) => r.id)))
-    const linkOf = (id: string): string | undefined =>
-      this.deps.parentOf?.(id) ?? whereNow({ id, cwd: '' }).parentId
     return (id) => {
       const seen = new Set([id])
-      const itsOwn = linkOf(id)
+      const itsOwn = this.linkedTo(id, whereNow)
       let above = itsOwn
       while (above !== undefined && !shown.has(above) && !seen.has(above)) {
         seen.add(above)
-        above = linkOf(above)
+        above = this.linkedTo(above, whereNow)
       }
       return above ?? itsOwn
     }
