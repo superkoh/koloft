@@ -96,6 +96,10 @@ const effortHint = (label: string): string =>
   `How hard ${label} thinks before it answers. Same as usual = what your other sessions use.`
 const NEVER_ASK_HINT =
   '"Never ask" can change files anywhere on this Mac, not only in the run\'s folder.'
+const stillAsksBeforeCommandsHint = (label: string): string =>
+  `${label} still asks before it runs a command, and the run waits until you answer. For a task ` +
+  'that runs commands on its own, pick "Never ask", or "Same as my other sessions" with Skip ' +
+  'permission prompts on in Settings ▸ Accounts.'
 const NO_GIT_NOTE = 'This folder is not a git repo, so the run works in the folder itself.'
 const trustHint = (backend: BackendId): string =>
   `Koloft cannot see that ${BACKEND_LABEL[backend]} trusts this folder. Start one session here ` +
@@ -449,12 +453,13 @@ export function CronJobsDialog({
 
   const label = BACKEND_LABEL[fields.backend]
 
-  const permissionHint =
-    (settings.skipPermissions
-      ? 'Today that means: skips all permission checks (your Accounts setting).'
-      : `Today that means: ${label} asks before risky steps, like your other sessions.`) +
-    ' ' +
-    NEVER_ASK_HINT
+  const stillAsksBeforeCommands =
+    fields.permission === 'acceptEdits' &&
+    agentManifest(fields.backend).flags.asksBeforeEvenAPlainCommandWhenItMayEditFiles
+
+  const sameAsOtherSessionsHint = settings.skipPermissions
+    ? 'Today that means: skips all permission checks (your Accounts setting).'
+    : `Today that means: ${label} asks before risky steps, like your other sessions.`
 
   const whereItRuns = (): JSX.Element =>
     isGit ? (
@@ -688,7 +693,14 @@ export function CronJobsDialog({
             </button>
           ))}
         </div>
-        <p className="field-hint">{permissionHint}</p>
+        {stillAsksBeforeCommands && (
+          <p className="field-hint warn">{stillAsksBeforeCommandsHint(label)}</p>
+        )}
+        <p className="field-hint">
+          {stillAsksBeforeCommands
+            ? NEVER_ASK_HINT
+            : `${sameAsOtherSessionsHint} ${NEVER_ASK_HINT}`}
+        </p>
       </div>
 
       <span className="flabel">When done</span>
