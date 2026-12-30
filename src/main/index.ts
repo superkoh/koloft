@@ -556,6 +556,7 @@ followTerminalHosts({
 const ptyMgr = new PtyManager(terminalHost)
 ptyMgr.endsWithKoloft = (tabId) => !!connectorSetupHost?.isSetupTab(tabId)
 ptyMgr.screenOf = screenLines
+ptyMgr.unwrappedScreenOf = async (tabId) => (await screenAnswer(tabId))?.unwrapped
 const terminalOutput = new TerminalOutput({
   pause: (id) => ptyMgr.pause(id),
   resume: (id) => ptyMgr.resume(id),
@@ -4645,15 +4646,9 @@ async function screenLines(tabId: string): Promise<string[] | undefined> {
   return 'lines' in screen ? screen.lines : undefined
 }
 
-async function screenOf(tabId: string): Promise<SessionScreen> {
-  const handle = ptyMgr.get(tabId)
-  if (!handle) return { error: 'it is not open, so it has no screen.' }
-  if (!mainWindow || mainWindow.isDestroyed())
-    return {
-      error: 'the Koloft window is closed, so its screen cannot be read until it opens again.'
-    }
+function screenAnswer(tabId: string): Promise<ScreenAnswer | null> {
   const requestId = crypto.randomUUID()
-  const answer = await new Promise<ScreenAnswer | null>((resolve) => {
+  return new Promise((resolve) => {
     const timer = setTimeout(() => {
       screenAsks.delete(requestId)
       resolve(null)
@@ -4667,6 +4662,16 @@ async function screenOf(tabId: string): Promise<SessionScreen> {
     terminalOutput.flush(tabId)
     sendToRenderer(CH.terminal.screen, request)
   })
+}
+
+async function screenOf(tabId: string): Promise<SessionScreen> {
+  const handle = ptyMgr.get(tabId)
+  if (!handle) return { error: 'it is not open, so it has no screen.' }
+  if (!mainWindow || mainWindow.isDestroyed())
+    return {
+      error: 'the Koloft window is closed, so its screen cannot be read until it opens again.'
+    }
+  const answer = await screenAnswer(tabId)
   if (!answer?.lines) return { error: 'the Koloft window did not show its screen.' }
   const notes: string[] = []
   if (windowOpenedAt > handle.startedAt)

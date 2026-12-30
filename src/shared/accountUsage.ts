@@ -328,15 +328,13 @@ export interface UsedPart {
   used: number
 }
 
-export const ACCOUNT_LINE_STARTS = 'koloft: →'
-
 export function accountLine(
   name: string,
   parts: UsedPart[],
   read?: { at: number; nowMs: number }
 ): string {
   return [
-    `${ACCOUNT_LINE_STARTS} ${name}`,
+    `koloft: → ${name}`,
     ...parts.map((p) => `${p.label} ${Math.round(p.used * 100)}%`),
     ...(read && parts.length > 0 && read.nowMs - read.at > STALE_MS
       ? [ageLabel(read.at, read.nowMs)]
@@ -351,7 +349,7 @@ export function meteredTag(name: string): string {
 }
 
 export function launchLine(a: AccountView, nowMs: number): string {
-  if (a.apiKey) return `${ACCOUNT_LINE_STARTS} ${meteredTag(a.name)}`
+  if (a.apiKey) return `koloft: → ${meteredTag(a.name)}`
   if (a.limits)
     return accountLine(
       a.name,

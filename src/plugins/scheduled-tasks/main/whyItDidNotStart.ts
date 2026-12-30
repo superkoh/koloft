@@ -1,19 +1,22 @@
-import { ACCOUNT_LINE_STARTS } from '@shared/accountUsage'
-
 const LONGEST_REASON = 160
 const OPENS_AS_AN_ERROR = /^(?:\w*error|fatal|panic)\b[^:]{0,40}:/i
 const TELLS_OF_AN_ERROR =
   /error|fatal|fail|panic|denied|refused|cannot|can't|could not|not found|no such|unable|invalid|missing|timed out|closed by/i
 const POINTS_AT_THE_LINES_ABOVE = /\bsee (?:the error )?above$/
 const SAID_BY_KOLOFT = /^\[Koloft\]/
-const ASKS_SOMETHING = /\?(?=\s|$)|[:：]$/
-const AN_OPTION_OR_A_KEY_HINT = /^(?:\d+\.\s|(?:press )?(?:enter|esc)\b)/i
+const ACCOUNT_NOTICE_STARTS = 'koloft: '
+const ASKS_SOMETHING = /\S\?(?=\s|$)|[:：]$/
+const AN_OPTION_OR_A_KEY_HINT = /^(?:\d+\.\s|\?\s|(?:press )?(?:enter|esc)\b)/i
 const FRAME_AROUND_A_LINE = /^[\s\p{So}|❯›>•]+|[\s\p{So}|]+$/gu
 const HAS_A_WORD = /\p{L}{2}/u
 
 const LOGIN_IN_AN_ADDRESS = /(?<=:\/\/)\S+(?=@)/g
+const AUTHORIZATION = /(?<=\bauthorization["']?\s*[=:]\s*)[^\s,;][^,;]*/gi
 const VALUE_OF_A_SECRET =
-  /(?<=(?:key|token|secret|passw(?:or)?d)["']?\s*[=:]\s*|\bcode=|\bbearer\s+)[^\s&]+/gi
+  /(?<=(?:key|token|secret|passw(?:or)?d)["']?\s*[=:]\s*|--[\w-]*(?:key|token|secret|password)\s+|\bcode=|\bbearer\s+)(?:"[^"]*"|'[^']*'|[^\s&]+)/gi
+const KEY_OF_A_KNOWN_KIND = /\b(?:sk-|gh[a-z]_|github_pat_|glpat-|xox[a-z]-|AKIA|AIza)[\w-]+/g
+const KEY_WITH_SLASHES =
+  /(?<![\w./~-])(?=[\w+/=-]{32})(?=[\w+/=-]*[a-z])(?=[\w+/=-]*[A-Z])(?=[\w+/=-]*\d)[A-Za-z\d+][\w+/=-]+/g
 const IN_A_LONG_WORD = String.raw`[\w+=.~-]`
 const LOOKS_RANDOM = new RegExp(
   [
@@ -25,19 +28,28 @@ const LOOKS_RANDOM = new RegExp(
     .join('|'),
   'g'
 )
+const SECRETS = [
+  LOGIN_IN_AN_ADDRESS,
+  AUTHORIZATION,
+  VALUE_OF_A_SECRET,
+  KEY_OF_A_KNOWN_KIND,
+  KEY_WITH_SLASHES,
+  LOOKS_RANDOM
+]
 
 function wordsOn(screen: string[]): string[] {
-  const accountLine = screen.findLastIndex((line) => line.startsWith(ACCOUNT_LINE_STARTS))
+  const accountNotice = screen.findLastIndex((line) => line.startsWith(ACCOUNT_NOTICE_STARTS))
   return screen
-    .slice(accountLine + 1)
+    .slice(accountNotice + 1)
     .map((line) => line.replace(FRAME_AROUND_A_LINE, ''))
     .filter((line) => HAS_A_WORD.test(line) && !POINTS_AT_THE_LINES_ABOVE.test(line))
 }
 
 function shortAndWithNoSecret(line: string): string {
-  const safe = [LOGIN_IN_AN_ADDRESS, VALUE_OF_A_SECRET, LOOKS_RANDOM]
-    .reduce((text, secret) => text.replace(secret, '…'), line)
-    .replace(/\s+/g, ' ')
+  const safe = SECRETS.reduce((text, secret) => text.replace(secret, '…'), line).replace(
+    /\s+/g,
+    ' '
+  )
   return safe.length > LONGEST_REASON ? `${safe.slice(0, LONGEST_REASON - 1).trimEnd()}…` : safe
 }
 

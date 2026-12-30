@@ -1,6 +1,5 @@
 import type { AccountKind, AccountMeta, UsageSnapshot } from '@shared/types'
 import {
-  ACCOUNT_LINE_STARTS,
   accountLine,
   fiveHourStopped,
   keepsResumedSession,
@@ -69,7 +68,7 @@ function fallbackTag(a: AccountMeta): string {
 }
 
 function fallbackBanner(a: AccountMeta): string {
-  return `${ACCOUNT_LINE_STARTS} ${fallbackTag(a)}`
+  return `koloft: → ${fallbackTag(a)}`
 }
 
 function fableFree(u: UsageSnapshot, nowSec: number): boolean {

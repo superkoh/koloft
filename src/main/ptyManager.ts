@@ -221,18 +221,6 @@ function linesBelow(typed: string, screen: string[]): string[] {
   return screen.slice(below)
 }
 
-function joinWrapped(screen: string[], cols: number): string[] {
-  const lines: string[] = []
-  let freeOnTheLineAbove = cols
-  for (const line of screen) {
-    const brokeAtASpace = freeOnTheLineAbove === 1
-    if (freeOnTheLineAbove <= 1) lines.push(`${lines.pop()}${brokeAtASpace ? ' ' : ''}${line}`)
-    else lines.push(line)
-    freeOnTheLineAbove = cols - line.length
-  }
-  return lines
-}
-
 export class PtyManager extends EventEmitter {
   shimDir?: string
   regDir?: string
@@ -255,6 +243,7 @@ export class PtyManager extends EventEmitter {
   private runPart = randomRunPart()
   endsWithKoloft: (tabId: string) => boolean = () => false
   screenOf: (tabId: string) => Promise<string[] | undefined> = async () => undefined
+  unwrappedScreenOf: (tabId: string) => Promise<string[] | undefined> = async () => undefined
 
   constructor(private readonly terminals: Terminals) {
     super()
@@ -540,12 +529,12 @@ export class PtyManager extends EventEmitter {
 
   async screenSinceItsLaunch(id: string): Promise<string[] | undefined> {
     const handle = this.ptys.get(id)
-    if (!handle) return undefined
-    const launchLine = this.launchLineOf.get(handle)?.trim().split('\r').at(-1) ?? ''
-    const screen = await this.screenOf(id)
-    if (this.screenListsWhatWasTyped(id)) return undefined
-    if (screen?.some((line) => line.trim()))
-      return joinWrapped(linesBelow(launchLine, screen), handle.proc.cols)
+    const typed = handle && this.launchLineOf.get(handle)
+    if (!handle || typed === undefined) return undefined
+    const launchLine = typed.trim().split('\r').at(-1) ?? ''
+    const screen = await this.unwrappedScreenOf(id)
+    if (this.linesToMachines.get(handle)?.listed) return undefined
+    if (screen?.some((line) => line.trim())) return linesBelow(launchLine, screen)
     if (handle.alive) return screen
     const printed = stripVTControlCharacters(this.firstOutput.get(handle) ?? '')
     return linesBelow(launchLine, printed.split(/[\r\n]+/))

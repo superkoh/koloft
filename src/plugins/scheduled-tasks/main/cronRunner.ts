@@ -429,7 +429,6 @@ export class CronRunner {
   private closeChecksFailedInARow = new Map<string, number>()
   private saidCouldNotCheck = new Map<string, string>()
   private killedRuns = new Map<string, string>()
-  private failedStartsToWrite = new Map<string, string>()
   private kept = new Map<string, KeptTab>()
   private windowShowsTabs = false
   private inFlight = new Set<string>()
@@ -862,9 +861,9 @@ export class CronRunner {
   private sameRefusalAsTheNewestLine(job: CronJob, note: string): HistoryLine | undefined {
     const newest = job.history[0]
     if (newest?.state !== 'failed' || newest.note !== note || newest.manual) return undefined
-    const ranSince =
-      [...this.live.values()].some((r) => r.jobId === job.id && r.dueAt > newest.dueAt) ||
-      [...this.failedStartsToWrite.values()].includes(job.id)
+    const ranSince = [...this.live.values()].some(
+      (r) => r.jobId === job.id && r.dueAt > newest.dueAt
+    )
     const cardFrom = this.openFailedCard(job.id)?.firstDueAt
     const itsCardIsOpen = cardFrom !== undefined && cardFrom <= newest.dueAt
     return ranSince || !itsCardIsOpen ? undefined : newest
@@ -956,7 +955,10 @@ export class CronRunner {
     if (!run || run.state !== 'launching') return
     if (this.justWoke()) return this.armBindDeadline(tabId)
     whenSettled(this.screenOf(run), (screen) => {
-      if (this.live.get(tabId) === run && run.state === 'launching') this.giveUpOn(run, screen)
+      const startsAnew = this.timers.has(tabId)
+      if (this.live.get(tabId) !== run || run.state !== 'launching' || startsAnew) return
+      if (this.justWoke()) return this.armBindDeadline(tabId)
+      this.giveUpOn(run, screen)
     })
   }
 
@@ -984,7 +986,7 @@ export class CronRunner {
       () => this.d.trusted(job.workspacePath, backend),
       UNKNOWN_TRUST_READS_AS
     )
-    this.writeFailedStart(run, job, epoch, trust, (trusted) => ({
+    this.writeFailedStart(run, job, epoch, what, trust, (trusted) => ({
       what,
       hint: trusted
         ? ''
@@ -1000,16 +1002,19 @@ export class CronRunner {
     run: LiveRun,
     job: CronJob,
     epoch: number,
+    knownNow: string,
     answer: MaybeAsync<T>,
     say: (answer: T) => { what: string; hint?: string }
   ): void {
-    this.failedStartsToWrite.set(run.tabId, job.id)
+    const line: HistoryLine = { ...lineOf(run), state: 'failed', note: knownNow }
+    this.writeHistory(job, line)
     whenSettled(answer, (settled) => {
-      this.failedStartsToWrite.delete(run.tabId)
       if (this.byId(job.id) !== job) return
       const { what, hint = '' } = say(settled)
       const note = `${what}${hint}`
-      this.writeHistory(job, { ...lineOf(run), state: 'failed', note })
+      line.note = note
+      this.saveJobs()
+      this.push()
       this.d.toast(`⏰ ${job.name} could not start: ${what}`)
       if (!run.manual && this.isCurrentRun(job, epoch)) this.postFailedCard(job, run.dueAt, note)
     })
@@ -1563,7 +1568,7 @@ export class CronRunner {
       const was = exit?.unexpected && exit.signal ? 'was ' : ''
       const what = `${BACKEND_LABEL[backend]} ${was}${how} before it started`
       const screen = exit?.unexpected ? this.screenOf(run) : undefined
-      this.writeFailedStart(run, job, epoch, screen, (lines) => {
+      this.writeFailedStart(run, job, epoch, what, screen, (lines) => {
         const error = lines && errorOn(lines)
         return { what: error ? `${what}: ${error}` : what }
       })

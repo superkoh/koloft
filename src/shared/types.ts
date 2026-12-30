@@ -1278,6 +1278,7 @@ export interface ScreenRequest {
 export interface ScreenAnswer {
   requestId: string
   lines: string[] | null
+  unwrapped?: string[]
   sizedToPane: boolean
 }
 
