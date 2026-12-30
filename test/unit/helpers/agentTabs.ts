@@ -442,7 +442,7 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
       a.events?.(tabId, event)
       sessions?.observe(tabId, event)
     },
-    error: () => {},
+    error: (message) => a.error?.(message),
     noAccountMessage: (backend) => NO_USABLE_ACCOUNT[backend],
     koloftPrompt: standInForKoloftsPrompt,
     hookRegDir: world.regDir,

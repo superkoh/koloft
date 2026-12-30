@@ -2227,8 +2227,7 @@ export default function App(): JSX.Element {
             <div
               className={'toast' + (toastReveal ? ' link' : '')}
               onClick={() => {
-                if (!toastReveal) return
-                window.api.os.reveal(toastReveal)
+                if (toastReveal) window.api.os.reveal(toastReveal)
                 dismissToast()
               }}
             >

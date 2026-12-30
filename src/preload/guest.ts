@@ -63,24 +63,87 @@ interface PageField {
   isContentEditable?: boolean
   tagName?: string
   type?: string
+  value?: string
+  defaultValue?: string
+  checked?: boolean
+  defaultChecked?: boolean
+  options?: Iterable<{ defaultSelected: boolean }>
+  selectedIndex?: number
+  multiple?: boolean
   readOnly?: boolean
   disabled?: boolean
   shadowRoot?: { activeElement: PageField | null } | null
+  contentDocument?: object | null
+  contentWindow?: PageWindow | null
   blur(): void
   focus(options: { preventScroll: boolean }): void
 }
 
 interface PageEvent {
   isTrusted: boolean
+  target: PageField | null
+  currentTarget: PageWindow
   composedPath(): PageField[]
   stopImmediatePropagation(): void
 }
 
-const page = globalThis as unknown as {
-  document: { activeElement: PageField | null; hasFocus(): boolean }
+interface PageListens {
   addEventListener(type: string, fn: (e: PageEvent) => void, capture: boolean): void
+}
+
+interface PageWindow extends PageListens {
+  document: PageListens & {
+    activeElement: PageField | null
+    hasFocus(): boolean
+    querySelectorAll(selector: string): Iterable<PageField>
+  }
+  performance: { getEntriesByType(type: string): { type?: string }[] }
   setTimeout(fn: () => void, ms: number): unknown
 }
+
+const page = globalThis as unknown as PageWindow
+
+// PLATFORM§8
+const windowsWithAnEdit = new Set<PageWindow>()
+const tellWhetherAnEditIsLeft = (): void =>
+  ipcRenderer.send('browser:page-edited', windowsWithAnEdit.size > 0)
+const somethingWasEdited = (e: PageEvent): void => {
+  if (!e.isTrusted || windowsWithAnEdit.has(e.currentTarget)) return
+  windowsWithAnEdit.add(e.currentTarget)
+  tellWhetherAnEditIsLeft()
+}
+const itsPageIsGone = (e: PageEvent): void => {
+  if (e.isTrusted && windowsWithAnEdit.delete(e.currentTarget)) tellWhetherAnEditIsLeft()
+}
+const differsFromWhatThePageSet = (field: PageField): boolean => {
+  if (field.options) {
+    const given = [...field.options].findIndex((option) => option.defaultSelected)
+    return field.selectedIndex !== (given < 0 && !field.multiple ? 0 : given)
+  }
+  if (field.type === 'checkbox' || field.type === 'radio')
+    return field.checked !== field.defaultChecked
+  return field.value !== field.defaultValue
+}
+const editsCameBackWithTheBackButton = (e: PageEvent): void => {
+  const { document, performance } = e.currentTarget
+  if (performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') return
+  if ([...document.querySelectorAll('input, textarea, select')].some(differsFromWhatThePageSet))
+    somethingWasEdited(e)
+}
+const EVENTS_OF_AN_EDIT = ['input', 'beforeinput', 'paste', 'drop']
+const listenForEdits = (win: PageWindow): void => {
+  for (const edit of EVENTS_OF_AN_EDIT) win.addEventListener(edit, somethingWasEdited, true)
+  win.addEventListener('pageshow', editsCameBackWithTheBackButton, true)
+  win.addEventListener('pagehide', itsPageIsGone, true)
+  win.document.addEventListener('load', listenInTheFrameThatLoaded, true)
+}
+const listenInFrame = (frame: PageField | null): void => {
+  const ofThisSite = !!frame?.contentDocument
+  if (ofThisSite && frame.contentWindow) listenForEdits(frame.contentWindow)
+}
+const listenInTheFrameThatLoaded = (e: PageEvent): void => listenInFrame(e.target)
+listenForEdits(page)
+page.addEventListener('blur', () => listenInFrame(caretHolder()), true)
 
 const INPUT_TYPES_NO_WORD_IS_TYPED_IN = [
   'number',

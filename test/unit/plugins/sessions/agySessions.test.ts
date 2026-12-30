@@ -2547,7 +2547,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(Object.keys(hooks).sort()).toEqual(['koloft', 'mine'])
     expect(JSON.stringify(hooks.koloft)).toContain('$HOME/.koloft/m-test/agy-hook.sh')
     expect(spec.program.run).toContain(`--gemini_dir="$HOME/.koloft/agy"/'work'`)
-    expect(spec.program.run).toMatch(/set -- agy .*'-i' 'hi'\n/)
+    expect(spec.program.run).toMatch(/set -- "\$\{chosen:-agy\}" .*'-i' 'hi'\n/)
   })
 
   // AGY§43
@@ -3521,6 +3521,36 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       nativeSessionId: B,
       scratchpadDir: `ssh://devbox${brain}/${B}`
     })
+  })
+
+  // ADR-0066
+  it('what the start on that machine wrote about the agy that runs is told once, in a notice that names the machine, and not again when Koloft starts again and attaches to a session it was already told of', async () => {
+    const words = 'This session runs Antigravity CLI 1.6.0. Koloft is tested with 1.6.4.'
+    const told = vi.mocked(sessions['deps'].error).mock.calls
+    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS })
+    mirrored(id, [{ koloft: words }])
+    mirrored(id, [{ event: 'SessionStart', input: { conversationId: A } }])
+    expect(sessions.list().map((s) => s.nativeSessionId)).toEqual([A])
+    expect(told).toEqual([[`On devbox: ${words}`]])
+
+    machine.attach = true
+    machine.alive.add(B)
+    machine.held = true
+    remoteMember(B)
+    fs.writeFileSync(path.join(mirror, `k-${B}.agy-log`), 'pty-old.agy.jsonl')
+    mirrored('pty-old', [
+      { koloft: words },
+      { event: 'SessionStart', input: { conversationId: B } }
+    ])
+    koloftQuitWithTheMirrorAsItIsNow()
+    const attached = await sessions.resume({
+      sessionId: agySessionKey(B, 'devbox'),
+      cwd: REMOTE_WS
+    })
+    await vi.waitFor(() => expect(sessions.list()).toHaveLength(2))
+    mirrored('pty-old', [{ event: 'PreInvocation', input: { conversationId: B } }])
+    expect(runtime.statusOf(attached.id)).toBe('working')
+    expect(told).toHaveLength(1)
   })
 
   it("closing the tab ends the machine's tmux session by the name agy's title script gave it, by the conversation's name when only a title that tells no name came, and by the tab's launch name before any title, bound by a hook or not; quitting Koloft leaves a tab with a conversation running, also one whose tmux session still has its launch name, and ends one with none under its launch name alone", async () => {

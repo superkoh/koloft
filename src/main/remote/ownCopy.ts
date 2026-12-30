@@ -12,6 +12,7 @@ export interface OwnCopyOnAMachine {
   command: string
   product: string
   minVersion: string
+  downloadIs: string
   fetchIntoFolder: string
   whenNoCopyRuns: string
 }
@@ -54,6 +55,23 @@ find_the_best_copy() {
 }
 why_not() { printf '%s' "$1" > "$copies/.$want.why"; return 1; }
 another_try_ends_the_same() { : > "$copies/.$want.hopeless"; why_not "$1"; }
+kind_of_computer() {
+  system= processor= musl=
+  case "$(uname -s)" in Linux) system=linux ;; Darwin) system=darwin ;; esac
+  case "$(uname -m)" in x86_64|amd64) processor=x64 ;; aarch64|arm64) processor=arm64 ;; esac
+  if [ "$system" = linux ] && { [ -f /lib/libc.musl-x86_64.so.1 ] || [ -f /lib/libc.musl-aarch64.so.1 ] || ldd /bin/ls 2>&1 | grep -q musl; }; then musl=musl; fi
+  [ -n "$system" ] && [ -n "$processor" ]
+}
+none_is_made_for_it_by() { why_not "$1 makes none for its kind of computer ($(uname -s) $(uname -m)\${musl:+ with musl})"; }
+has_the_checksum() {
+  printf '%s  %s\\n' "$3" "$2" > "$1/sum.txt"
+  { [ -n "$3" ] && matches_its_sum "$1"; } || { why_not "the download does not match the checksum $4 gives for it"; return 1; }
+  rm -f "$1/sum.txt"
+}
+is_signed_by() {
+  [ "$system" != darwin ] || /usr/bin/codesign --verify --strict "$2" "$3" 2>/dev/null ||
+    { another_try_ends_the_same "the download is not signed by $1"; return 1; }
+}
 download_the_copy() {
   new="$copies/.$want.new.$$"
   free=$(df -Pk "$copies" 2>/dev/null | awk 'NR == 2 { print $4 }')
@@ -77,7 +95,7 @@ get_the_wanted_copy() {
     start_in_background_once "$download" download_the_copy
   fi
   still_in_background "$download" ${DOWNLOAD_GIVES_UP_AFTER_MIN} || return 0
-  say "downloading $product $want for Koloft to use on this machine (up to 350 MB, once per version)"
+  say "downloading $product $want for Koloft to use on this machine ($download_is, once per version)"
   best=$copy_fits
   [ "$theirs_fits" -le "$best" ] || best=$theirs_fits
   case $best in
@@ -105,7 +123,7 @@ remove_copies_nobody_uses() {
 }
 where_the_login_shell_looks() { ( PATH="$PATH\${login_path:+:$login_path}"; "$@" ); }
 run_koloft_copy_of() {
-  command=$1 product=$2 least=$3 copies="${REMOTE_HOME}/${ownCopyFolderName('$1')}" runs_koloft_copy= runs_theirs=
+  command=$1 product=$2 least=$3 download_is=$4 copies="${REMOTE_HOME}/${ownCopyFolderName('$1')}" runs= runs_koloft_copy= runs_theirs=
   if [ -n "$want" ]; then
     mkdir -p "$copies"
     theirs=$(where_the_login_shell_looks version_it_says "$command")
@@ -116,7 +134,7 @@ run_koloft_copy_of() {
       get_the_wanted_copy
       find_the_best_copy
     fi
-    runs= newer= told=
+    newer= told=
     [ "$theirs_fits" -le $too_old ] || runs=$theirs runs_theirs=1
     if [ "$copy_fits" -gt "$theirs_fits" ] || { [ "$copy_fits" = $good ] && [ "$theirs" != "$want" ]; }; then
       if [ "$copy_fits" -gt $too_old ]; then
@@ -150,7 +168,7 @@ export const ensureOwnCopyOnAMachine = (
   functions: `fetch_${agent.command}_into() {
 ${agent.fetchIntoFolder}
 }`,
-  install: `  run_koloft_copy_of ${agent.command} '${agent.product}' ${agent.minVersion}
+  install: `  run_koloft_copy_of ${agent.command} '${agent.product}' ${agent.minVersion} '${agent.downloadIs}'
   if [ -z "$runs_koloft_copy$runs_theirs" ]; then
 ${agent.whenNoCopyRuns}
   fi`

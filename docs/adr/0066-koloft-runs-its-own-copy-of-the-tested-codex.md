@@ -20,11 +20,13 @@ Any other agent has a folder per version there too, as here, because its tab run
 program for as long as it is open. Claude Code starts its background sessions from the path it
 was started from, so with one folder a session would go on in another version, or in the
 person's own (CC§45). The start itself decides on the machine what runs, by the rules of the
-Mac, and tells in the tab whenever that is not the wanted version. A download there goes on
-when the line drops, and no failure of it stops a session that could start without it. The
-machine checks what it can: the maker's checksum, and on a Mac also the signature. The Linux
-programs carry none, so there the checksum guards against a broken download, not against the
-maker's download host (CC§45). On the Mac each version lies in a folder of its own, since two
+Mac, and tells in the tab whenever that is not the wanted version. Antigravity covers the
+whole tab with its own screen, so there Koloft shows a notice that names the machine. A
+download there goes on when the line drops, and no failure of it stops a session that could
+start without it. The machine checks what it can: the maker's checksum (for Antigravity the
+one GitHub gives for the file, AGY§44), and on a Mac also the signature. The Linux programs
+carry none, so there the checksum guards against a broken download, not against the maker's
+download host (CC§45, AGY§44). On the Mac each version lies in a folder of its own, since two
 Kolofts with other tested versions can share one userData (ADR-0004) and a tab may still be
 starting on the version before; a version that no process holds open and that no running Koloft
 has used for 1 day is removed. Each running Koloft marks the copy it points to every hour and at

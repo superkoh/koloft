@@ -19,6 +19,7 @@ import {
   setExtensionEnabled,
   uninstallExtension
 } from './extensionManager'
+import type { EditedPages } from './editedPages'
 import { userComposing } from './userComposition'
 import type { PageDialogs } from './pageDialogs'
 import type { PageDownloads } from './pageDownloads'
@@ -36,11 +37,13 @@ export interface PageChannelDeps {
   pageRouting: PageRouting
   pageTools: PageTools
   popupTabs: PopupTabs
+  editedPages: EditedPages
   openExternal(url: string): void
 }
 
 export function registerPageChannels(ipc: MainIpc, deps: PageChannelDeps): void {
   const { webPages, sitePermissions, pageDialogs, pageDownloads, pageRouting, pageTools } = deps
+  const { editedPages } = deps
   ipc.handle(CHANNELS.popupCall, (guestId: unknown, what: unknown, ...args: unknown[]) =>
     deps.popupTabs.call(guestId, what, ...args)
   )
@@ -56,6 +59,9 @@ export function registerPageChannels(ipc: MainIpc, deps: PageChannelDeps): void 
   })
   ipc.on(CHANNELS.overlayReady, () => pageRouting.overlayReady())
   ipc.on(CHANNELS.userComposing, (on: unknown) => userComposing(on === true))
+  ipc.onEvent(CHANNELS.pageEdited, (e, holdsAnEdit: unknown) =>
+    editedPages.reported(e.sender, e.senderFrame, holdsAnEdit === true)
+  )
   // PLATFORM§10
   ipc.onEvent(CHANNELS.inputMethodBackNeeded, (e) => {
     if (e.sender.session !== session.fromPartition(BROWSER_PARTITION)) return

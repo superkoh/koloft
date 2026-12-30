@@ -4002,3 +4002,63 @@ the label on all of them. A click on an answer of an `ask_question` box in `altS
 
 Koloft dependents: `src/agents/agy/main/agyRuntime.ts`; `titleState` in `agyHooks.ts`;
 `aMouseClickCanAnswerItsDialog`.
+
+## §44 The same copy on a machine reached over SSH
+
+2026-12-29, agy 1.4.0, 1.5.32, 1.6.4 and 1.6.5, Google's own Linux files in throwaway Docker
+containers (arm64 unless a line says x64), the API-key route with a made-up key against a
+stand-in Gemini server. Nothing here used a Google sign-in.
+
+**Which builds there are.** Each GitHub release (§43) carries `agy_cli_linux_arm64.tar.gz`,
+`agy_cli_linux_x64.tar.gz`, the two Mac files and two for Windows; none for musl. The address
+follows from the version alone, and versions back to 1.1.3 are still there. Google's installer
+(§3) stops on musl by itself: it "requires a glibc-based Linux distribution".
+
+| | 1.4.0 | 1.6.5 |
+| --- | --- | --- |
+| packed, arm64 / x64 | 60 / 64 MB | 123 / 134 MB |
+| unpacked, arm64 / x64 | 210 / 221 MB | 354 / 377 MB |
+
+- `--version` with no network answers on Debian 12, Ubuntu 18.04, Amazon Linux 2 and Fedora 41
+  (all four versions). CentOS 7 lacks `GLIBC_2.26`; Alpine 3 says "not found". x64, emulated:
+  1.4.0, 1.6.4 and 1.6.5 answer on Debian 12 and Ubuntu 18.04.
+- The Amazon Linux 2 image has no `tar` and no `gzip`.
+
+**What a machine can check.** `https://api.github.com/repos/google-antigravity/antigravity-cli/releases/tags/<version>`
+gives `"digest": "sha256:…"` for each file, after its `"name"`. It equals the sha256 of the
+downloaded 1.6.4 and 1.6.5 files of both processors, and the sha512 of the 1.6.5 files equals
+that of the installer's manifest. No attestation is published (404). Without a sign-in GitHub
+answers 60 such questions an hour per address. The Linux programs carry no signature Koloft
+knows how to check, so there the digest guards against a broken download, not against somebody
+who can change the release. The Mac file is signed as in §43: 1.6.4, fetched and unpacked by
+Koloft's own script on macOS arm64, passed, and the same file was refused for another team.
+
+**Updating itself.** With the network on and nothing set, `models` replaced the program with
+1.6.5 in 4 to 6 s and left the old one beside it as `.old` (1.5.32, 1.6.4). `--version` did not
+in 40 s, nor did `models` with `AGY_CLI_DISABLE_AUTO_UPDATE=true`. An agy 1.4.0 at
+`~/.local/bin/agy` stayed as it was each time.
+
+**Asking a copy whether it can read the settings.** `models` with a `--gemini_dir` that holds
+only `settings.json` answers in 0.05 to 0.2 s, with the two log lines of §43, and writes nothing
+in the home folder. With `"modelProvider": "gemini"` and no `GEMINI_API_KEY` it stops before it
+reads them; a made-up key is enough. 1.4.0 and 1.5.32 run the settings' title and status-line
+commands while they answer; `PATH=/nonexistent` stops those that are found by name.
+A running agy goes on after `SIGALRM` (1.6.4, 1.6.5), so `alarm` before `exec` sets no time limit.
+
+**A whole tab.** Koloft's own start script, in a container that had agy 1.4.0, 1.5.32, 1.6.5
+or none at `~/.local/bin/agy`:
+
+- 1.6.4 came from GitHub into `~/.koloft/agy-cli/1.6.4/agy` in 9 to 11 s, answered a prompt in
+  the tab, and took the API token of §16 from its environment (200; a wrong token 401). The
+  person's agy, the sign-in file and the settings file in `~/.gemini` kept their bytes.
+- A conversation made on 1.4.0 and one made on 1.6.5 each opened on 1.6.4 with their history
+  and took a turn.
+- With no network the tab opened on the 1.4.0 that was there, with its token in the flag.
+- A `colorScheme` whose file lay only in the account's own `themes` folder, before the start moved
+  it to `~/.gemini`, still opened 1.6.4 beside a newer 1.6.5.
+- Where the person's own agy ran the tab, it went on updating itself as before (1.5.32).
+
+Not observed: a real sign-in, a Mac as the machine for a whole tab, x64 beyond `--version`.
+
+Koloft dependents: `src/agents/agy/main/agyCopyOnAMachine.ts`, `agyTab.ts`,
+`agyMachinePackage.ts`.
