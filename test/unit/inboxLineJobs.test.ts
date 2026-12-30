@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { InboxLink } from '@shared/inbox'
+import { InboxError, type InboxLink } from '@shared/inbox'
 import {
   DAY,
+  heldBack,
   koloftWithOneAccount,
   nextLook,
   pass,
+  reopen,
+  wordsOn,
   type Mac,
   type OneAccount,
   type Thing
@@ -71,6 +74,14 @@ describe('the AI is asked about things with a job', () => {
         { about: ['job'], many: 2, jobsIn: names }
       ])
     )
+  })
+
+  it('and offered no workspace whose name another one has too: "Starts in shop" could mean either', async () => {
+    const { mac, mail } = await koloftWithOneAccount()
+    mac.sidebar = [SHOP, DOCS, { path: '/old/shop', name: SHOP.name }]
+    mail.arrives('mail', A_JOB)
+    await nextLook()
+    expect(mac.ai.asks.map((ask) => ask.jobsIn)).toEqual([[DOCS.name]])
   })
 
   it('again when what it was shown of them changed, and not because of a workspace that joins or leaves the sidebar', async () => {
@@ -165,6 +176,28 @@ describe('the card of a thing with a job', () => {
     expect(startedIn(mac)).toEqual([SHOP.path])
   })
 
+  it('stays exactly as it was while newer words are not ranked yet, also after a restart; then words and button change together, and a press meant for the old button starts nothing', async () => {
+    const { mac, koloft, mail } = await aMailWithAJob({ guess: SHOP.path, usedIn: [SHOP] })
+    const before = structuredClone(koloft.card('mail'))
+    mac.ai.isOut = true
+    mail.somebodyElseMoves('mail', { text: 'Never mind, but where is my invoice?' })
+    await nextLook()
+    expect(koloft.card('mail')).toEqual(before)
+    koloft.quit()
+    const again = await reopen(mac)
+    expect(again.card('mail')).toEqual(before)
+
+    mac.ai.isOut = false
+    mac.ai.says('mail', { job: { label: 'Send the invoice', by: 'session' } })
+    await nextLook()
+    const now = again.card('mail')
+    expect(now.actions.map((a) => a.label)).toEqual(['Send the invoice'])
+    expect(wordsOn(now)).toContain('where is my invoice?')
+    expect(() => again.inbox.press(now.id, before.actions[0].id, {})).toThrow(InboxError)
+    await pass(0)
+    expect(mac.started).toEqual([])
+  })
+
   it('has no button and no workspace when only the owner can do it, and keeps its links', async () => {
     const { mac, koloft, mail } = await koloftWithOneAccount()
     const links: InboxLink[] = [
@@ -180,14 +213,28 @@ describe('the card of a thing with a job', () => {
 })
 
 describe('nothing is left to do about a thing with a card', () => {
-  it.each<[string, Partial<Thing>, string]>([
+  const aStartThatFails = async ({ mac, koloft }: OneAccount): Promise<void> => {
+    mac.whenASessionStarts = async () => ({ ok: false, why: 'No usable account' })
+    await koloft.pressTheJob('mail')
+    expect(koloft.card('mail').note?.text).toBe('No usable account')
+  }
+
+  it.each<[string, Partial<Thing>, string, ((all: OneAccount) => Promise<void>)?]>([
     ['the owner answered', { ownerSpokeLast: true }, 'You answered it'],
-    ['somebody else settled it', {}, 'Nothing left to do']
+    ['somebody else settled it', {}, 'Nothing left to do'],
+    [
+      'the owner answered after its button could start no session',
+      { ownerSpokeLast: true },
+      'You answered it',
+      aStartThatFails
+    ]
   ])(
     'because %s: the card goes to Done and says so, and the same card is back with the new button once there is something to do again',
-    async (_, change, words) => {
-      const { mac, koloft, mail } = await aMailWithAJob()
+    async (_, change, words, before) => {
+      const all = await aMailWithAJob({ guess: SHOP.path, usedIn: [SHOP] })
+      const { mac, koloft, mail } = all
       const { id } = koloft.card('mail')
+      await before?.(all)
       mac.ai.says('mail', { skip: true })
       mail.theOwnerMoves('mail', { text: 'All good now', ...change })
       await nextLook()
@@ -205,6 +252,13 @@ describe('nothing is left to do about a thing with a card', () => {
 
   it.each<[string, (all: OneAccount) => Promise<void>]>([
     ['that never moved', async () => {}],
+    [
+      'that moved without a new word',
+      async ({ mail }) => {
+        mail.somebodyElseMoves('mail')
+        await nextLook()
+      }
+    ],
     [
       'whose last movement still left something to do',
       async ({ mail }) => {
@@ -225,6 +279,32 @@ describe('nothing is left to do about a thing with a card', () => {
       expect(koloft.done()).toEqual([])
     }
   )
+})
+
+it('a card in Done as nothing was left to do, and a session is opened on its thing: news brings it back only with a look that started after the session ended', async () => {
+  const { mac, koloft, mail } = await aMailWithAJob()
+  mac.ai.says('mail', { skip: true })
+  mail.theOwnerMoves('mail', { text: 'All good now' })
+  await nextLook()
+  expect(koloft.doneIds()).toEqual(['mail'])
+
+  mac.sessions.opensOn('mail')
+  mac.ai.says('mail', { job: { label: FIX_IT, by: 'session' } })
+  mail.somebodyElseMoves('mail', { text: 'It broke again' })
+  await nextLook()
+  const running = heldBack()
+  mac.outside.onLook = () => running.wait
+  koloft.macWakes()
+  await pass(1)
+  expect(mac.outside.lookingNow).toBe(1)
+  mac.sessions.closesOn('mail')
+  await pass(1)
+  mac.outside.works()
+  await running.letGo()
+  expect(koloft.waitingIds()).toEqual([])
+
+  await nextLook()
+  expect(koloft.waitingIds()).toEqual(['mail'])
 })
 
 describe('a High card the owner dismissed is due back while the AI cannot rank', () => {

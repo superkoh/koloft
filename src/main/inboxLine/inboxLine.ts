@@ -788,7 +788,9 @@ export class InboxLine {
   }
 
   private startsIn({ ranking }: ThingInLine): StartsIn | undefined {
-    const guess = this.deps.sidebar().find(({ path }) => path === ranking?.job?.workspace)
+    const guess = thoseWithANameOfTheirOwn(this.deps.sidebar()).find(
+      ({ path }) => path === ranking?.job?.workspace
+    )
     return guess && { workspace: guess.path, name: guess.name }
   }
 
