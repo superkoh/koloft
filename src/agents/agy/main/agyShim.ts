@@ -28,18 +28,24 @@ const AGY_FLAGS_FOLLOWED_BY_A_VALUE = [
 
 // AGY§1
 const AGY_SUBCOMMANDS_WITHOUT_A_TUI = [
+  'acp',
   'agent',
   'agents',
   'changelog',
+  'conversations',
   'help',
   'install',
+  'login',
+  'logout',
   'mcp',
   'mic-serve',
   'models',
   'plugin',
   'plugins',
   'remote-control',
-  'update'
+  'server',
+  'update',
+  'usage'
 ].join('|')
 
 const exportsOf = (env: Record<string, string>): string =>
@@ -61,7 +67,7 @@ export const AGY_UTIL_TERMINAL_REFUSAL = utilTerminalRefusesInteractive(
   'Antigravity',
   AGY_FLAGS_FOLLOWED_BY_A_VALUE,
   AGY_SUBCOMMANDS_WITHOUT_A_TUI,
-  'agy -p · --help · mcp',
+  'agy -p · --help · login · mcp',
   '-h|--help|--version|-p|--print|--prompt'
 )
 

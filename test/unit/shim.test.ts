@@ -1217,7 +1217,8 @@ describe('agy guard (Koloft terminal hard block — the same funnel as claude an
     [[]],
     [['-i', 'fix the bug']],
     [['--model', 'models', '-c']],
-    [['--conversation', 'abc']]
+    [['--conversation', 'abc']],
+    [['agentview']]
   ])('an interactive form %j in a Koloft terminal is refused before the real agy runs', (args) => {
     const r = runShim(args, UTIL, 'agy')
     expect(r.status).toBe(1)
@@ -1225,14 +1226,21 @@ describe('agy guard (Koloft terminal hard block — the same funnel as claude an
     expect(r.realArgs).toBeNull()
   })
 
-  it.each([[['mcp', 'list']], [['update']], [['--version']]])(
-    'a form that opens no TUI %j passes through untouched',
-    (args) => {
-      const r = runShim(args, UTIL, 'agy')
-      expect(r.status).toBe(0)
-      expect(r.realArgs).toEqual(args)
-    }
-  )
+  it.each([
+    [['login']],
+    [['logout']],
+    [['usage']],
+    [['conversations', 'list']],
+    [['server', 'status']],
+    [['acp']],
+    [['mcp', 'list']],
+    [['update']],
+    [['--version']]
+  ])('a form that opens no TUI %j passes through untouched', (args) => {
+    const r = runShim(args, UTIL, 'agy')
+    expect(r.status).toBe(0)
+    expect(r.realArgs).toEqual(args)
+  })
 })
 
 describe('claude shim (scheduled jobs: first prompt + session name ride env vars, never the typed command line — BB-E19 / §4.6)', () => {

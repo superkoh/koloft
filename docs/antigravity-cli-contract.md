@@ -41,13 +41,25 @@ only downloaded the public release.
   `--sandbox`, `--model`, `--effort`, `--add-dir`, `--agent`, `-i`, `-p`,
   `--output-format`, `--input-format`, `--print-timeout`, `--json-schema`. `-p` with
   `-i` exits 2.
-- Subcommands (`agy --help`, 1.3.6, Linux, 2026-10-17): `agent`/`agents`, `changelog`,
-  `help`, `install`, `mcp`, `mic-serve`, `models`, `plugin`/`plugins`,
-  `remote-control`, `update` — none opens the TUI. Flags that take a value: `--add-dir`,
-  `--agent`, `--conversation`, `--effort`, `-i`/`--prompt-interactive`,
-  `--input-format`, `--json-schema`, `--log-file`, `--mode`, `--model`,
-  `--output-format`, `--print-timeout`, `--project`; `-p`/`--print`/`--prompt` run one
-  prompt without the TUI. Flags parse Go-style, so `--flag=value` works too.
+- Subcommands (`agy --help`, the same list on 1.6.4, 1.6.5 and 1.6.6, macOS; 1.4 to
+  1.6.3 not checked): `acp`, `agent`/`agents`, `agentview`, `changelog`,
+  `conversations`, `help`, `install`, `login`, `logout`, `mcp`, `mic-serve`, `models`,
+  `plugin`/`plugins`, `remote-control`, `server`, `update`, `usage`. 1.3.6 (Linux,
+  2026-10-17) had no `acp`, `agentview`, `conversations`, `login`, `logout`, `server` or
+  `usage`; none of its subcommands opened the TUI.
+- **`agy agentview` opens the TUI**, as `agy` alone does: both sent OSC 7501, `?1049h`
+  and `?2004h`. The other six new ones sent none of the three: `login` prints a web
+  address and waits for a pasted code (the container had no browser), `login --status`
+  exits 1; `logout` exits 0 (`Not currently signed in.`); `conversations` prints its
+  help, `conversations list` exits 0; `server status` exits 0 (`Status: inactive`),
+  `server` and `server run` print the sign-in address; `usage` exits 1; `acp` waits on
+  standard input. Measured 2026-12-30, agy 1.6.6 linux-arm64, Docker with no network,
+  signed out, a python pty, one run each, watched for 8 s. Signed in: not probed.
+- Flags that take a value: `--add-dir`, `--agent`, `--conversation`, `--effort`,
+  `-i`/`--prompt-interactive`, `--input-format`, `--json-schema`, `--log-file`,
+  `--mode`, `--model`, `--output-format`, `--print-timeout`, `--project`;
+  `-p`/`--print`/`--prompt` run one prompt without the TUI. Flags parse Go-style, so
+  `--flag=value` works too.
 - Hidden flags, missing from `--help` but working: `--gemini_dir=<absolute path>`
   (§4) and `--csrf_token=<value>` (§16). `--app_data_dir` exists too: an absolute path
   fails with "must not be absolute", a relative one lands under the gemini dir.
