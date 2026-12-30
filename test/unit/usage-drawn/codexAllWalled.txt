@@ -1,5 +1,5 @@
 == the pill
-<button class="tbu" aria-label="2 Codex accounts, 2 walled" aria-expanded="true">
+<button class="tbu" data-menu="account-usage" aria-label="2 Codex accounts, 2 walled" aria-expanded="true">
 <span class="tbu-group">
 <span class="tbu-bar total">
 <i class="tbu-fill bad" style="height: 100%;">
@@ -16,7 +16,7 @@
 </span>
 </button>
 == its panel
-<div class="tbu-pop" style="left: 8px; bottom: 774px;">
+<div class="tbu-pop" data-menu="account-usage" style="left: 8px; bottom: 774px;">
 <div class="tbu-pop-head">
 <span>⟨Account usage⟩</span>
 <span class="age">⟨updated just now⟩</span>

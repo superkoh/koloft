@@ -8,6 +8,8 @@ const DEEP_HEADING = /^\s{0,3}#{4,6}\s+(.*?)\s*#*\s*$/
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/
 const TASK = /^(\s*[-*+]\s+)\[([ xX])\]\s/
 const IMAGE = /!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g
+const INLINE_CODE = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/
+const INLINE_CODE_OR_IMAGE = new RegExp(`${INLINE_CODE.source}|${IMAGE.source}`, 'g')
 
 function cellsOf(row: string): string[] {
   const inner = row.trim().replace(/^\|/, '').replace(/\|$/, '')
@@ -65,7 +67,10 @@ function line(text: string): string {
   if (RULE.test(text)) return ''
   return text
     .replace(TASK, (_, lead: string, mark: string) => `${lead}${mark === ' ' ? '☐' : '☑'} `)
-    .replace(IMAGE, (_, alt: string, url: string) => (alt ? `[${alt}](${url})` : url))
+    .replace(INLINE_CODE_OR_IMAGE, (all, ticks: string | undefined, alt: string, url: string) => {
+      if (ticks) return all
+      return alt ? `[${alt}](${url})` : url
+    })
 }
 
 // PLATFORM§39
