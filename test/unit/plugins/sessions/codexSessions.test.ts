@@ -3157,6 +3157,30 @@ describe('CodexSessions', () => {
         }
       )
 
+      it('takes off its row a helper with a task name that ended while the connection was down, when Codex closes it before Koloft has read every thread, and goes to sleep after the usual time', async () => {
+        const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
+        bind()
+        inAMainTurn('main', () => {
+          theMainAgentIsTold('started')
+          childStarts('first')
+        })
+        expect(helpersListed()).toEqual(['agent · lint_checker · working'])
+        const lastRead = deferred<void>()
+        transports[0].options.onDisconnect?.()
+        theServerHolds(transports[0], {
+          [A]: { itsReadComesAfter: lastRead.promise },
+          [CHILD]: V2
+        })
+        theScreenIsBack(2)
+        await vi.advanceTimersByTimeAsync(0)
+        childStatus('notLoaded')
+        server('thread/closed', { threadId: CHILD })
+        lastRead.resolve()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(helpersListed()).toBeUndefined()
+        await sleepsOnlyAfterTheUsualTime(id)
+      })
+
       it.each<[string, (read: ReturnType<typeof deferred<void>>) => void]>([
         ['is answered', ({ resolve }) => resolve()],
         ['fails', ({ reject }) => reject(new Error('the connection is gone'))]
