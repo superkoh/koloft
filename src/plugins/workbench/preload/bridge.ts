@@ -131,6 +131,7 @@ export interface WorkbenchBridge {
     onTakeInputMethodBack(cb: () => void): () => void
     takeInputMethodBackInPage(guestId: number): void
     onMemoryCritical(cb: (inUse: BrowserPagesInUse) => void): () => void
+    onWindowShown(cb: () => void): () => void
     certProceed(url: string): Promise<void>
     clearData(): Promise<void>
     openExternal(url: string): void
@@ -228,6 +229,7 @@ export const bridge = (ipc: PreloadIpc): WorkbenchBridge => ({
     onTakeInputMethodBack: (cb) => ipc.listen(CHANNELS.takeInputMethodBack, cb),
     takeInputMethodBackInPage: (guestId) => ipc.send(CHANNELS.takeInputMethodBackInPage, guestId),
     onMemoryCritical: (cb) => ipc.listen(CHANNELS.memoryCritical, cb),
+    onWindowShown: (cb) => ipc.listen(CHANNELS.windowShown, cb),
     certProceed: (url) => ipc.invoke(CHANNELS.certProceed, url),
     clearData: () => ipc.invoke(CHANNELS.clearData),
     openExternal: (url) => ipc.send(CHANNELS.openExternal, url),

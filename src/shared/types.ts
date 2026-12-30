@@ -1199,6 +1199,7 @@ export interface BrowserCdpAttached {
 export interface BrowserPagesInUse {
   guestIds: number[]
   owners: string[]
+  windowOnScreen: boolean
 }
 
 export interface BrowserOverlayOpen {

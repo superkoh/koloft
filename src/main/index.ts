@@ -1362,9 +1362,16 @@ function hideMainWindow(win: BrowserWindow): void {
   } else win.hide()
 }
 
+// PLATFORM§5
+function windowOnScreen(): boolean {
+  if (!mainWindow || hiddenByClose || mainWindow.isMinimized()) return false
+  return OFF_SCREEN_TEST || mainWindow.isVisible()
+}
+
 function showMainWindow(win: BrowserWindow): void {
   setHiddenByClose(false)
   pageTools.windowShown()
+  pushToPages.windowShown()
   if (OFF_SCREEN_TEST) return
   if (win.isMinimized()) win.restore()
   if (win.isVisible()) return
@@ -3166,6 +3173,7 @@ function createWindow(): void {
   const WEBGL_REPAIR_BLUR_MS = 30_000
   let blurredAt = 0
   mainWindow.on('restore', requestWebglRepair)
+  mainWindow.on('show', () => pushToPages.windowShown())
   mainWindow.on('enter-full-screen', () => sendToRenderer(CH.window.fullscreen, true))
   mainWindow.on('leave-full-screen', () => sendToRenderer(CH.window.fullscreen, false))
   mainWindow.on('focus', () => {
@@ -4712,6 +4720,7 @@ const workbenchPages: PluginStartDeps['workbench']['pages'] = {
   allowFullscreen: allowPageFullscreenWithoutTheWindow,
   driverOf: (guestId) => sessionDrivingGuest(guestId),
   drivenFromAnotherMachine,
+  windowOnScreen,
   openAsDrivingAgentsTab: (guestId, url) => cdpOps.openAsDrivingAgentsTab(guestId, url),
   openPopupForItsDriver: (guestId, url, popup) => cdpOps.openPopupForItsDriver(guestId, url, popup),
   handsOn: handsOnKoloft,
