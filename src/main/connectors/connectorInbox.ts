@@ -7,6 +7,7 @@ import type {
 } from '@core/connector'
 import type { PluginManifest } from '@core/plugin'
 import type { InboxCardInput, InboxState } from '@shared/inbox'
+import type { MovedRow } from '@shared/movedRow'
 import type { ConnectorAccountChecksDeps } from './connectorAccountChecks'
 import type { ConnectorAccountStore } from './connectorAccountStore'
 import type { ConnectorRegistry } from './connectorRegistry'
@@ -225,6 +226,11 @@ export class ConnectorInboxBridge {
     const removed = this.deps.accounts.removeWorkspaceBindings(workspace)
     if (removed) this.emitChanged()
     return removed
+  }
+
+  moveWorkspaceBindings(row: MovedRow): void {
+    this.deps.accounts.moveWorkspaceBindings(row)
+    this.emitChanged()
   }
 
   workspaceBindings(workspace: string): AccountIdsByConnector {

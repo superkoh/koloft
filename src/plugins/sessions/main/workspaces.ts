@@ -8,6 +8,7 @@ import type {
   FolderClaim,
   FolderUse,
   LayoutV6,
+  PersistedTab,
   ProjectInfo,
   SessionRow,
   SessionWorkbenchState,
@@ -32,6 +33,8 @@ import { dirExistsSync } from '../../../main/resumePlan'
 import { isGitCheckoutAsync } from '../../../main/projectInfo'
 import { movesTheTabToANewConversation } from '../../../main/hookRouting'
 import { barePath, isRemoteKey, parseRemoteKey, type RemoteKey } from '@shared/remoteKey'
+import { fileUrlFor } from '@shared/browserRoute'
+import { movedPath, type MovedRow } from '@shared/movedRow'
 import {
   isWorkspaceWorkbenchKey,
   workspaceOfWorkbenchKey,
@@ -55,6 +58,20 @@ function addUse(into: Map<string, DiscoveredFolder>, at: string, use: Discovered
   for (const [agent, u] of Object.entries(use.agents) as [BackendId, FolderUse][])
     agents[agent] = mergeUse(agents[agent], u)
   into.set(at, { path: at, ...mergeUse(prev, use), agents })
+}
+
+function movedTab(tab: PersistedTab, row: MovedRow): PersistedTab {
+  const asTyped = (p: string): string => `file://${encodeURI(p)}`
+  const movedUrl = (url: string): string =>
+    [fileUrlFor, asTyped].reduce(
+      (moved, urlOf) => movedPath(moved, { from: urlOf(row.from), to: urlOf(row.to) }),
+      url
+    )
+  return {
+    ...tab,
+    ...(tab.path && { path: movedPath(tab.path, row) }),
+    ...(tab.url && { url: movedUrl(tab.url) })
+  }
 }
 
 const MAC_SCRATCH_ROOTS = ['/tmp', '/private/tmp', '/var/folders', '/private/var/folders']
@@ -340,6 +357,27 @@ export class WorkspaceManager {
     this.deps.saveLayout(this.layout)
     this.rowsCache = this.inLayoutOrder(this.rowsCache)
     this.deps.pushRows(this.rowsCache)
+  }
+
+  moveToItsNewPath(row: MovedRow): void {
+    if (!this.isPinned(row.from)) return
+    const { [row.from]: old, ...workspacePanels } = this.layout.workspacePanels ?? {}
+    if (old) {
+      const now = workspacePanels[row.to] ?? { open: old.open, tabs: [] }
+      const openThere = (tab: PersistedTab): boolean =>
+        now.tabs.some((t) => t.kind === tab.kind && t.path === tab.path && t.url === tab.url)
+      const brought = old.tabs.map((tab) => movedTab(tab, row)).filter((tab) => !openThere(tab))
+      workspacePanels[row.to] = { ...now, tabs: [...now.tabs, ...brought] }
+    }
+    this.layout = {
+      ...this.layout,
+      workspaces: this.layout.workspaces
+        .filter((w) => w.path !== row.to)
+        .map((w) => (w.path === row.from ? { path: row.to } : w)),
+      workspacePanels
+    }
+    this.deps.saveLayout(this.layout)
+    this.scheduleRescan()
   }
 
   private inLayoutOrder(rows: WorkspaceRows[]): WorkspaceRows[] {

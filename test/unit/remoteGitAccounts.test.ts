@@ -260,38 +260,42 @@ describe('a suggestion for a repository on a machine', () => {
     return { suggestion, trips }
   }
 
-  it('takes one trip to the machine and finds what a trip per step finds', async () => {
-    fs.mkdirSync(path.join(home, '.config/gh'), { recursive: true })
-    fs.writeFileSync(
-      path.join(home, '.config/gh/hosts.yml'),
-      'github.com:\n    oauth_token: gho_SECRET\n    user: bob\n'
-    )
-    const repos = [
-      repo('gh', 'https://github.com/acme/app.git', [
-        ['credential.https://github.com.helper', '!gh auth git-credential']
-      ]),
-      repo('configured', 'https://github.com/acme/app.git', [
+  it.each<[string, string, string[][], string]>([
+    [
+      'gh',
+      'https://github.com/acme/app.git',
+      [['credential.https://github.com.helper', '!gh auth git-credential']],
+      'gh-user'
+    ],
+    [
+      'configured',
+      'https://github.com/acme/app.git',
+      [
         ['credential.https://github.com.username', 'bob'],
         ['credential.https://github.com.helper', '!printf "password=gho_%s\\n" FROM_HELPER']
-      ]),
-      repo('in-url', 'https://bob@github.com/acme/app.git'),
-      repo('ssh', 'git@github.com:acme/app.git')
-    ]
-    const found: GitAccountSuggestion[] = []
-    for (const dir of repos) {
-      const one = await suggestOnMachine(dir, true)
+      ],
+      'config-user'
+    ],
+    ['in-url', 'https://bob@github.com/acme/app.git', [], 'url-user'],
+    ['ssh', 'git@github.com:acme/app.git', [], 'none']
+  ])(
+    'takes one trip to the machine and finds what a trip per step finds: %s, %s',
+    async (name, url, config, expected) => {
+      fs.mkdirSync(path.join(home, '.config/gh'), { recursive: true })
+      fs.writeFileSync(
+        path.join(home, '.config/gh/hosts.yml'),
+        'github.com:\n    oauth_token: gho_SECRET\n    user: bob\n'
+      )
+      const dir = repo(name, url, config)
+      const [one, perStep] = [await suggestOnMachine(dir, true), await suggestOnMachine(dir, false)]
       expect(one.trips).toHaveLength(1)
       expect(one.trips.join('')).not.toMatch(/gho_SECRET|gho_FROM_HELPER/)
-      expect(one.suggestion).toEqual((await suggestOnMachine(dir, false)).suggestion)
-      found.push(one.suggestion)
+      expect(one.suggestion).toEqual(perStep.suggestion)
+      expect('reason' in one.suggestion ? one.suggestion.reason : one.suggestion.kind).toBe(
+        expected
+      )
     }
-    expect(found.map((s) => ('reason' in s ? s.reason : s.kind))).toEqual([
-      'gh-user',
-      'config-user',
-      'url-user',
-      'none'
-    ])
-  })
+  )
 })
 
 describe("the picked repositories' remote URLs a sync reads on a machine", () => {
@@ -830,7 +834,8 @@ describe("Koloft's own gh run on a machine", () => {
       host: 'github.com'
     }
   ): {
-    gh: () => ReturnType<GitMachineAccounts['gh']>
+    repo: string
+    gh: (runsIn?: string, about?: string) => ReturnType<GitMachineAccounts['gh']>
   } {
     const repo = path.join(home, 'repo')
     sh(`git init -q '${repo}'`)
@@ -842,7 +847,7 @@ describe("Koloft's own gh run on a machine", () => {
     fs.mkdirSync(brew, { recursive: true })
     fs.writeFileSync(
       path.join(brew, 'gh'),
-      `#!/bin/sh\necho "brew gh $GH_TOKEN $*"\nprintf '%s\\n' "$GH_HOST" "$GH_TOKEN" "$GH_ENTERPRISE_TOKEN" > '${home}/gh-signs-in-with'\n`,
+      `#!/bin/sh\necho "brew gh $GH_TOKEN $*"\nprintf '%s\\n' "$GH_HOST" "$GH_TOKEN" "$GH_ENTERPRISE_TOKEN" "$PWD" > '${home}/gh-signs-in-with'\n`,
       {
         mode: 0o755
       }
@@ -861,7 +866,10 @@ describe("Koloft's own gh run on a machine", () => {
       const banner = script === MACHINE_LOGIN_PATH ? 'Welcome to the box' : ''
       return { code: r.status, stdout: banner + r.stdout, stderr: r.stderr }
     })
-    return { gh: () => machine.gh('box', repo, ['api', 'user']) }
+    return {
+      repo,
+      gh: (runsIn = repo, about = repo) => machine.gh('box', about, ['api', 'user'], runsIn)
+    }
   }
 
   it("finds a gh only the user's login shell puts on PATH, asking that shell once per machine, whatever it prints or leaves running", async () => {
@@ -874,6 +882,8 @@ describe("Koloft's own gh run on a machine", () => {
     expect(LOGIN_SHELL_RUNS()).toBe(1)
   })
 
+  const ranWith = (): string[] =>
+    fs.readFileSync(path.join(home, 'gh-signs-in-with'), 'utf8').split('\n')
   const KEY = 'GH-TOKEN'
   const NOT_THE_KEY_BUT_SET = expect.stringMatching(/^(?!GH-TOKEN$).+$/)
 
@@ -891,8 +901,32 @@ describe("Koloft's own gh run on a machine", () => {
         host
       })
       expect((await machine.gh()).missing).toBe(false)
-      const signsInWith = fs.readFileSync(path.join(home, 'gh-signs-in-with'), 'utf8').split('\n')
-      expect(signsInWith.slice(0, 3)).toEqual([host, ghToken, ghEnterpriseToken])
+      expect(ranWith().slice(0, 3)).toEqual([host, ghToken, ghEnterpriseToken])
+    }
+  )
+
+  it('runs in the folder the agent is in, so its file paths keep working, signed in with the account of the repository the command is about', async () => {
+    const machine = machineWhoseLoginShellSets(`${home}/brew/bin:/usr/bin:/bin`)
+    const above = path.dirname(machine.repo)
+    for (const folder of [machine.repo, above]) {
+      expect((await machine.gh(folder)).code).toBe(0)
+      const [host, key, , ranIn] = ranWith()
+      expect([host, key, ranIn]).toEqual(['github.com', KEY, folder])
+    }
+  })
+
+  it.each([
+    ['of the repository the command is about', (gone: string) => [undefined, gone]],
+    ['the agent is in', (gone: string) => [gone, undefined]]
+  ])(
+    'does not run when the folder %s is gone, and says which folder that is',
+    async (_which, where) => {
+      const machine = machineWhoseLoginShellSets(`${home}/brew/bin:/usr/bin:/bin`)
+      const gone = path.join(path.dirname(machine.repo), 'gone')
+      const said = await machine.gh(...where(gone))
+      expect(said).toMatchObject({ stdout: '', missing: false })
+      expect(said.code).not.toBe(0)
+      expect(said.stderr).toContain(gone)
     }
   )
 

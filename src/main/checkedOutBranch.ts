@@ -1,11 +1,14 @@
+import type { RepositoryInFolder } from '@core/repositoryInFolder'
 import type { CheckedOut } from '@core/sessionsOnThings'
 import { serverNamed } from '@shared/githubUrl'
 import { barePath } from '@shared/remoteKey'
 import { sshSetting } from './gitClues'
 import { sshTarget, trimRepoPath } from './gitSshRemotes'
 import type { ScriptRunner } from './sessionWorktrees'
+import { parseWorktreeEntries, type WorktreeEntry } from './workspaceOps'
 
 const ASKING_GIT_TAKES_AT_MOST_MS = 5_000
+const ASKING_GIT_IN_HUNDREDS_OF_FOLDERS_TAKES_AT_MOST_MS = 20_000
 
 const REPO_AND_SSH_SETTINGS_SH = `url=$(git ls-remote --get-url "$remote" 2>/dev/null)
 printf '%s\\n' "$url"
@@ -15,18 +18,39 @@ case $url in
   *:*) server=\${url%%:*} ;;
   *) exit 0 ;;
 esac
-ssh -G -- "$server" 2>/dev/null || exit 0`
+ssh -G -- "$server" 2>/dev/null | sed -n '/^hostname /p'`
 
 const ITS_MAIN_REMOTE_SH = `remote=origin
 git remote get-url origin >/dev/null 2>&1 || remote=$(git remote 2>/dev/null)`
 
-const REPO_OF_A_FOLDER_SH = `cd "$1" 2>/dev/null || exit 1
-says=$(LC_ALL=C git rev-parse --git-dir 2>&1) || case $says in
-  *'not a git repository (or any'*) exit 0 ;;
+const TOLD = '0'
+const NO_REPOSITORY = '2'
+const A_CLONE = 'clone'
+const A_LINKED_WORKTREE = 'linked'
+
+const REPOSITORIES_IN_A_FOLDER_SH = `cd "$1" 2>/dev/null || exit 1
+its_repository() (
+  says=$(LC_ALL=C git rev-parse --git-dir 2>&1) || case $says in
+    *'not a git repository (or any'*) exit ${NO_REPOSITORY} ;;
+    *) exit 1 ;;
+  esac
+  ${ITS_MAIN_REMOTE_SH}
+  ${REPO_AND_SSH_SETTINGS_SH}
+)
+answer() { printf '%s\\0%s\\0%s\\0%s\\0' "$@"; }
+says=$(its_repository)
+case $? in
+  ${TOLD}) answer ${A_CLONE} '' ${TOLD} "$says"; exit 0 ;;
+  ${NO_REPOSITORY}) ;;
   *) exit 1 ;;
 esac
-${ITS_MAIN_REMOTE_SH}
-${REPO_AND_SSH_SETTINGS_SH}`
+for inside in */ .[!.]*/; do
+  [ -e "./$inside.git" ] || continue
+  if [ -d "./$inside.git" ]; then it_is=${A_CLONE}; else it_is=${A_LINKED_WORKTREE}; fi
+  says=$(cd "./$inside" && its_repository)
+  answer $it_is "\${inside%/}" "$?" "$says"
+done
+exit 0`
 
 // PLATFORM§30
 const WHERE_ITS_BRANCH_IS_PUSHED_SH = `cd "$1" 2>/dev/null || exit 0
@@ -87,32 +111,56 @@ export function repoOnItsServer(url: string, sshG = ''): string | null {
   return host && repo ? `${serverNamed(host)}/${repo}` : null
 }
 
-async function linesFrom(
-  script: string,
-  dir: string,
-  machine: ScriptRunner
-): Promise<string[] | undefined> {
-  const said = await machine.runScript(script, [barePath(dir)], ASKING_GIT_TAKES_AT_MOST_MS)
-  return said === null ? undefined : said.split('\n')
+function repoSaidBy([url = '', ...sshG]: string[]): string | null {
+  return repoOnItsServer(url, sshG.join('\n'))
 }
 
-export async function repoOfFolder(
+export async function repositoriesInFolder(
   dir: string,
   machine: ScriptRunner
-): Promise<string | null | undefined> {
-  const said = await linesFrom(REPO_OF_A_FOLDER_SH, dir, machine)
-  if (!said) return undefined
-  const [url, ...sshG] = said
-  return repoOnItsServer(url, sshG.join('\n'))
+): Promise<RepositoryInFolder[] | undefined> {
+  const said = await machine.runScript(
+    REPOSITORIES_IN_A_FOLDER_SH,
+    [barePath(dir)],
+    ASKING_GIT_IN_HUNDREDS_OF_FOLDERS_TAKES_AT_MOST_MS
+  )
+  if (said === null) return undefined
+  const answers = [...said.matchAll(/([^\0]*)\0([^\0]*)\0([^\0]*)\0([^\0]*)\0/g)]
+  return answers
+    .map(([, itIs, folder, status, says]) => {
+      const isKnown = status === TOLD || status === NO_REPOSITORY
+      const repo = isKnown ? repoSaidBy(says.split('\n')) : undefined
+      const isNamedAfterIt = !!repo?.toLowerCase().endsWith(`/${folder.toLowerCase()}`)
+      const isClone = itIs === A_CLONE
+      return { folder, repo, place: Number(!isClone) * 2 + Number(!isNamedAfterIt) }
+    })
+    .sort((a, b) => a.place - b.place)
+    .map(({ folder, repo }) => ({ folder, repo }))
+}
+
+export async function worktreesOf(
+  dir: string,
+  machine: ScriptRunner
+): Promise<WorktreeEntry[] | undefined> {
+  const said = await machine.runScript(
+    'cd "$1" && git worktree list --porcelain',
+    [barePath(dir)],
+    ASKING_GIT_TAKES_AT_MOST_MS
+  )
+  return said === null ? undefined : parseWorktreeEntries(said)
 }
 
 export async function checkedOutBranchOf(
   dir: string,
   machine: ScriptRunner
 ): Promise<CheckedOut | null | undefined> {
-  const said = await linesFrom(WHERE_ITS_BRANCH_IS_PUSHED_SH, dir, machine)
-  if (!said) return undefined
-  const [name, url = '', ...sshG] = said
-  const repo = repoOnItsServer(url, sshG.join('\n'))
+  const said = await machine.runScript(
+    WHERE_ITS_BRANCH_IS_PUSHED_SH,
+    [barePath(dir)],
+    ASKING_GIT_TAKES_AT_MOST_MS
+  )
+  if (said === null) return undefined
+  const [name, ...itsRepository] = said.split('\n')
+  const repo = repoSaidBy(itsRepository)
   return name && repo ? { repo, name } : null
 }

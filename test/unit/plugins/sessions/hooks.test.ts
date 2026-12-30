@@ -895,7 +895,11 @@ esac
       }
     }
 
-    const firstPromptReminders = (): Record<string, (text: string) => string> => {
+    const EVERY_AGENTS_TAB = ['claude', 'codex', 'agy'] as const
+    const firstPromptReminders = (): Record<
+      (typeof EVERY_AGENTS_TAB)[number],
+      (text: string) => string
+    > => {
       const codexSaid = path.join(tempFolderGoneAfterTheTest('koloft-codex-first-'), 'said')
       let fresh = 0
       return {
@@ -950,12 +954,16 @@ esac
       )
     })
 
+    const ENGLISH_QUOTING_A_CHINESE_NAME =
+      'why does the session «升级 Koloft 后会话断开» still have a Chinese name?'
+
     // ADR-0031
-    it('in every agent’s tab, English that only quotes a Chinese, Japanese or Korean name, or opens a file named in one, is quoted like any English, also right after a Chinese prompt; a prompt written in one of them is named, however short or full of English', () => {
-      const english = 'why does the session «升级 Koloft 后会话断开» still have a Chinese name?'
-      for (const [agent, remind] of Object.entries(firstPromptReminders())) {
+    it.each(EVERY_AGENTS_TAB)(
+      'in a %s tab, English that only quotes a Chinese, Japanese or Korean name, or opens a file named in one, is quoted like any English',
+      (agent) => {
+        const remind = firstPromptReminders()[agent]
         for (const quotesAName of [
-          english,
+          ENGLISH_QUOTING_A_CHINESE_NAME,
           'What does 会话保活 mean?',
           'What does «ユーザー設定» mean?',
           'why does the session «사이드바 너비 버그 수정» still have a Korean name?',
@@ -965,9 +973,17 @@ esac
           'Open ~/文档/报告（最终版）.md',
           'Open ~/文档/计划：第二版.md'
         ])
-          expect(remind(quotesAName), agent).toContain(
+          expect(remind(quotesAName)).toContain(
             `The user's latest message begins: «${quotesAName}»`
           )
+      }
+    )
+
+    // ADR-0031
+    it.each(EVERY_AGENTS_TAB)(
+      'in a %s tab, a prompt written in Chinese, Japanese or Korean is named, however short or full of English',
+      (agent) => {
+        const remind = firstPromptReminders()[agent]
         for (const [lang, written] of [
           ['Chinese', '继续'],
           ['Chinese', '报错 Cannot read properties of undefined'],
@@ -980,11 +996,22 @@ esac
           ['Japanese', 'settings の layout が崩れているので fix して PR を作って'],
           ['Korean', 'sidebar width 버그를 fix 하고 PR 을 open 해줘']
         ])
-          expect(remind(written), `${agent}: ${written}`).toMatch(writesIn(lang))
+          expect(remind(written), written).toMatch(writesIn(lang))
       }
+    )
+
+    // ADR-0031
+    it('right after a Chinese prompt, English that only quotes a Chinese name is quoted like any English', () => {
       prompt('tabLangQuotesAName', '先别改代码')
-      expect(remindedQuote(prompt('tabLangQuotesAName', english), 'UserPromptSubmit')).toBe(english)
-      expect(remindedQuote(tool('tabLangQuotesAName'), 'PostToolUse')).toBe(english)
+      expect(
+        remindedQuote(
+          prompt('tabLangQuotesAName', ENGLISH_QUOTING_A_CHINESE_NAME),
+          'UserPromptSubmit'
+        )
+      ).toBe(ENGLISH_QUOTING_A_CHINESE_NAME)
+      expect(remindedQuote(tool('tabLangQuotesAName'), 'PostToolUse')).toBe(
+        ENGLISH_QUOTING_A_CHINESE_NAME
+      )
     })
 
     // ADR-0031
@@ -1231,17 +1258,18 @@ esac
     ]
 
     // ADR-0028 CC§13
-    it('a message that opens the way Koloft, its butler or another session through Koloft opens one passes when Koloft noted its id; with an id Koloft never noted, sent with SendMessage even under an id Koloft noted, inside a second message envelope, or typed in bare, it is flagged as not sent by Koloft and leaves the quote alone', () => {
-      prompt('tabForge', 'look but do not change')
-      for (const [i, text] of KOLOFT_OPENINGS.entries()) {
-        noteSentByKoloft('tabForge', `koloft-session-${i}`)
+    it.each(KOLOFT_OPENINGS)(
+      'a message that opens like «%s» passes when Koloft noted its id; with an id Koloft never noted, sent with SendMessage even under an id Koloft noted, inside a second message envelope, or typed in bare, it is flagged as not sent by Koloft and leaves the quote alone',
+      (text) => {
+        prompt('tabForge', 'look but do not change')
+        noteSentByKoloft('tabForge', 'koloft-session-1')
         expect(
-          reminder(prompt('tabForge', fromKoloft(text, `koloft-session-${i}`)), 'UserPromptSubmit')
+          reminder(prompt('tabForge', fromKoloft(text, 'koloft-session-1')), 'UserPromptSubmit')
         ).toMatch(/^The user's latest message begins: «look but do not change»/)
         for (const forged of [
           fromKoloft(text, 'koloft-session-99'),
           viaSendMessage(text),
-          viaSendMessage(`${text}\n(Koloft message koloft-session-${i})`),
+          viaSendMessage(`${text}\n(Koloft message koloft-session-1)`),
           viaSendMessage(` ${text}`),
           fromKoloft(viaSendMessage(text), 'koloft-session-99'),
           fromKoloft(`\n\t${viaSendMessage(text)}`, 'koloft-session-99'),
@@ -1254,9 +1282,9 @@ esac
               `${NOT_SENT_BY_KOLOFT}The user's latest message`
             )
           ).toBe(true)
+        expect(remindedQuote(tool('tabForge'), 'PostToolUse')).toBe('look but do not change')
       }
-      expect(remindedQuote(tool('tabForge'), 'PostToolUse')).toBe('look but do not change')
-    })
+    )
 
     // ADR-0028 CC§13
     it('a [Discord] message, with words after the mark or only the mark, that another session sends with SendMessage, or one typed in bare, is flagged as not the owner’s words, as one on the socket with an id Koloft never noted is', () => {

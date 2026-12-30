@@ -505,6 +505,55 @@ test.describe('browser extensions (black-box cases; BB-M12 needs the real Web St
     }
   })
 
+  test('an extension switched off stays off after Koloft’s data moved to a new home folder, where an unpacked extension gets another id', async ({
+    env
+  }) => {
+    test.setTimeout(420_000)
+    const probe = stageExtension(env, 'base')
+    installExtensions(env, [probe])
+    const server = await startEchoServer()
+    try {
+      const first = await launchSettled(env)
+      try {
+        await openExtensionsPane(first.page)
+        await extToggle(first.page, probe.name).click()
+        await expect.poll(() => toggleIsOn(first.page, probe.name), { timeout: 20_000 }).toBe(false)
+      } finally {
+        await first.app.close().catch(() => {})
+      }
+
+      clearInstallSeam(env)
+      const switchedOff = path.join(env.userData, 'Extensions', 'koloft-disabled.json')
+      const [saved] = JSON.parse(fs.readFileSync(switchedOff, 'utf8')) as { path: string }[]
+      const inAGoneHome = path.join(env.home, 'gone', 'Extensions', path.basename(saved.path))
+      const idAtTheOldPath = 'a'.repeat(32)
+      fs.writeFileSync(
+        switchedOff,
+        JSON.stringify([{ ...saved, id: idAtTheOldPath, path: inAGoneHome }])
+      )
+
+      const second = await launchSettled(env)
+      try {
+        await browserSession(second.page, env)
+        await openExtensionsPane(second.page)
+        await expect
+          .poll(() => toggleIsOn(second.page, probe.name), { timeout: 20_000 })
+          .toBe(false)
+        await expect(extRow(second.page, probe.name)).toHaveCount(1)
+        await closeSettings(second.page)
+
+        await openTabOn(second.page, server.page('/moved', titled('Moved')))
+        const guest = await guestByUrl(second.app, '/moved')
+        await expect(guest.locator('#mark')).toBeVisible({ timeout: 30_000 })
+        expect(await rootAttr(guest, PROBE.injected)).toBeNull()
+      } finally {
+        await second.app.close().catch(() => {})
+      }
+    } finally {
+      await server.close()
+    }
+  })
+
   test('BB-C01: exactly 4 extensions — all four stay on the row, no overflow entry', async ({
     env
   }) => {
