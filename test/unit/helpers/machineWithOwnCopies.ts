@@ -67,6 +67,13 @@ exec /bin/sleep 0.02`
 
 const A_SUM_TOOL_THAT_REFUSES_A_LINE_WITH_NO_SUM_AS_ON_LINUX = 'exec shasum -a 256 "$@"'
 
+const MACOS_SCRIPT_GIVES_ITS_COMMAND_A_TERMINAL = '/usr/bin/script'
+
+interface TabRun {
+  status: number | null
+  onTheScreen: string
+}
+
 const minutesAgo = (minutes: number): Date => new Date(Date.now() - minutes * 60_000)
 
 export function machineWithOwnCopies(facts: { command: string; home: () => string }) {
@@ -101,6 +108,18 @@ export function machineWithOwnCopies(facts: { command: string; home: () => strin
       () => expect(fs.readFileSync(copies(`.${version}.download`), 'utf8')).toBe('done\n'),
       { timeout: 15_000 }
     )
+
+  const runToItsEnd = (program: string, args: string[]): Promise<TabRun> =>
+    new Promise((ended) => {
+      const tab = spawn(program, args, {
+        env: { HOME: facts.home(), PATH: realTools },
+        stdio: ['ignore', 'pipe', 'pipe']
+      })
+      let onTheScreen = ''
+      tab.stdout.on('data', (d) => (onTheScreen += String(d)))
+      tab.stderr.on('data', (d) => (onTheScreen += String(d)))
+      tab.on('close', (status) => ended({ status, onTheScreen }))
+    })
 
   return {
     inHome,
@@ -168,15 +187,14 @@ export function machineWithOwnCopies(facts: { command: string; home: () => strin
       return script
     },
 
-    run: (script: string): Promise<{ status: number | null; onTheScreen: string }> =>
-      new Promise((ended) => {
-        const tab = spawn('/bin/sh', [script], { env: { HOME: facts.home(), PATH: realTools } })
-        let onTheScreen = ''
-        tab.stdout.on('data', (d) => (onTheScreen += String(d)))
-        tab.stderr.on('data', (d) => (onTheScreen += String(d)))
-        tab.stdin.end()
-        tab.on('close', (status) => ended({ status, onTheScreen }))
-      }),
+    run: (script: string): Promise<TabRun> => runToItsEnd('/bin/sh', [script]),
+    runAtATerminal: (script: string): Promise<TabRun> =>
+      runToItsEnd(MACOS_SCRIPT_GIVES_ITS_COMMAND_A_TERMINAL, [
+        '-q',
+        '/dev/null',
+        '/bin/sh',
+        script
+      ]),
 
     versionTypedInTheWorkbenchShell: (): Promise<string> =>
       new Promise((said) => {

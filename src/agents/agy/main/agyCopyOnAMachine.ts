@@ -50,7 +50,7 @@ const readsTheSettingsOf = (
     koloft_limited env PATH=/nonexistent ${AGY_KEY_ENV}=none ${UPDATES_OFF} HTTPS_PROXY=${NO_NETWORK} https_proxy=${NO_NETWORK} "$${COPY}" --gemini_dir="$look" --log-file="$look/agy.log" models </dev/null >/dev/null 2>&1
     grep -q 'CLI settings initialized' "$look/agy.log" 2>/dev/null && ! grep -q 'failed to load cli settings' "$look/agy.log"
     reads=$?
-    rm -r "$look"
+    chmod -R u+w "$look" 2>/dev/null; rm -rf "$look"
     return $reads
   }`
 

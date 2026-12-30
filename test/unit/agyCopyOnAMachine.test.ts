@@ -188,7 +188,8 @@ interface TabThere {
 
 async function tab(
   asked: Partial<CreateTabOptions> = {},
-  account: Partial<AgySetup> = ON_A_KEY
+  account: Partial<AgySetup> = ON_A_KEY,
+  run = machineThere.run
 ): Promise<TabThere> {
   const tabId = `pty-t${++tabsMade}`
   const notices: string[] = []
@@ -213,7 +214,7 @@ async function tab(
   const script = machineThere.scriptOfTheTab(world.userData, tabId)
   for (const name of ['ran', 'args-of-the-last', 'env-of-the-last'])
     fs.rmSync(inHome(name), { force: true })
-  const { status, onTheScreen } = await machineThere.run(script)
+  const { status, onTheScreen } = await run(script)
   fs.cpSync(inHome('.koloft', 'hook-sessions'), path.join(world.home, 'mirror-hooks'), {
     recursive: true
   })
@@ -549,6 +550,27 @@ describe('a person’s own agy there, newer than the listed version', () => {
       expect(fs.readFileSync(path.join(theirThemes, 'mine.json'), 'utf8')).toBe('{}')
     }
   )
+
+  it('gives way to the copy too when the person’s themes and a folder of them are read-only, as a dotfile manager leaves them: the tab asks nothing before it opens, leaves nothing of its look behind, and they stay read-only', async () => {
+    koloftHas(LISTED)
+    const themes = inHome('.gemini', 'antigravity-cli', 'themes')
+    const [mine, more] = ['mine.json', 'more'].map((name) => path.join(themes, name))
+    const other = path.join(more, 'other.json')
+    for (const file of [mine, other]) write(file, '{}')
+    write(personsSettings(), '{"colorScheme":"mine"}')
+    const modes = (): number[] => [mine, other, more].map((file) => fs.statSync(file).mode & 0o777)
+    const readOnly = [0o444, 0o444, 0o555]
+    ;[mine, other, more].forEach((file, i) => fs.chmodSync(file, readOnly[i]))
+    const there = await tab({}, ON_A_KEY, machineThere.runAtATerminal)
+    const modesAfter = modes()
+    fs.chmodSync(more, 0o755)
+    expect(there).toMatchObject({ status: 0, ran: copyOf(LISTED) })
+    expect(there.onTheScreen).not.toMatch(/override|remove|\?/)
+    const lookedIn = linesOf('settings-read-in')
+    expect(lookedIn).toHaveLength(1)
+    expect(fs.existsSync(lookedIn[0])).toBe(false)
+    expect(modesAfter).toEqual(readOnly)
+  })
 })
 
 // AGY§16

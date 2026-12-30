@@ -774,9 +774,11 @@ describe('a person’s own claude there, newer than the listed version', () => {
     {
       machine: 'one with the timeout command',
       limiter: 'timeout',
-      thatAllowsOneSecond: (perl: string) => `echo "$1" >> "$HOME/seconds-allowed"
+      thatAllowsOneSecond: (perl: string) => `signal=TERM
+if [ "$1" = -s ]; then signal=$2; shift 2; fi
+echo "$1" >> "$HOME/seconds-allowed"
 shift
-exec ${perl} -e '$p = fork; if (!$p) { exec @ARGV } $SIG{ALRM} = sub { kill "TERM", $p }; alarm 1; waitpid $p, 0; exit 124' "$@"`
+exec ${perl} -e '$s = shift; $p = fork; if (!$p) { exec @ARGV } $SIG{ALRM} = sub { kill $s, $p }; alarm 1; waitpid $p, 0; exit 124' "$signal" "$@"`
     },
     {
       machine: 'one without it, as a Mac is',
@@ -790,11 +792,11 @@ shift 3
 exec ${perl} -e "$whatKoloftWrote" 1 "$@"`
     }
   ])(
-    'runs when the copy’s check hangs and, like a Go program, does not heed SIGALRM, which holds the tab for 8 seconds at most, on $machine',
+    'runs when the copy’s check hangs and heeds neither SIGALRM nor SIGTERM, which holds the tab for 8 seconds at most, on $machine',
     async ({ limiter, thatAllowsOneSecond }) => {
       thePersonHas(NEWER)
       koloftHas(LISTED)
-      write(inHome('doctor-first'), "trap '' ALRM\nexec /bin/sleep 30")
+      write(inHome('doctor-first'), "trap '' ALRM TERM\nexec /bin/sleep 30")
       give(limiter, thatAllowsOneSecond(machineThere.realTool('perl')))
       expect(await tab(wants(LISTED))).toMatchObject({
         status: 0,
