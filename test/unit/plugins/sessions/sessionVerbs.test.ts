@@ -423,9 +423,9 @@ function harness(
         answers.push({ tabId, reply, askId, byASession })
         return conducting.answer?.(tabId, reply, sayAsItsOwnMessage, askId)
       },
-      undelivered: (callerTab, target, why, itSentThis) => {
+      undelivered: (callerTab, target, why, sentBy) => {
         undelivered.push({ callerTab, name: target.name, why })
-        if (itSentThis) sendersToTell.push(callerTab)
+        if (sentBy) sendersToTell.push(sentBy)
       },
       command: async (callerTab, target, text, tellCaller) => {
         commands.push({ callerTab, key: target.key, text })
@@ -2173,10 +2173,10 @@ describe('koloft session send', () => {
     await h.verb(['new', '--backend', 'agy', ...PICKED, '--', 'find it'], from('me'))
     await h.verb(['send', 'me-session', 'done'], from('new-tab'))
     await vi.waitFor(() => expect(h.undelivered).toHaveLength(1))
-    expect(h.sendersToTell).toEqual(['new-tab'])
+    expect(h.sendersToTell).toEqual(['new-tab-session'])
     expect(h.turnEnded('new-tab', 'All done.')).toBe(true)
     await vi.waitFor(() => expect(h.undelivered).toHaveLength(2))
-    expect(h.sendersToTell).toEqual(['new-tab'])
+    expect(h.sendersToTell).toEqual(['new-tab-session'])
   })
 
   it('a child reporting to its starter by peer name or via resume -- text is not handed over a second time, reporting to its starter never drops a reply owed to Assist, and a slow direct send neither doubles a turn that ends mid-send nor drops a newer debt', async () => {
@@ -4157,7 +4157,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
         why: expect.stringContaining('not get ready')
       }
       await vi.waitFor(() => expect(h.undelivered).toEqual([told, told]))
-      expect(h.sendersToTell).toEqual(['fix', 'fix'])
+      expect(h.sendersToTell).toEqual(['fix-id', 'fix-id'])
       expect(h.aMessageIsOnItsWay('butler')).toBe(false)
       expect(h.lines).toEqual([])
     })
@@ -4174,7 +4174,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
         expect(h.undelivered).toEqual([
           { callerTab: 'cx', name: 'old-work', why: expect.stringContaining('did not open') }
         ])
-        expect(h.sendersToTell).toEqual(['cx'])
+        expect(h.sendersToTell).toEqual([CODEX_KEY])
 
         opens.resumed = undefined
         await h.verb(['send', 'old-id', 'message 2'], from('cx'))

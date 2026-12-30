@@ -27,6 +27,7 @@ import {
   discordOnDisk,
   closeMenu,
   FAKE_CODEX_SESSION_TITLE,
+  koloftMessagesIn,
   landsOnTheWorkspaceRow,
   menuItemTexts,
   newSessionInWith,
@@ -45,6 +46,7 @@ import {
   startSessionIn,
   switchToRow,
   terminalText,
+  transcriptFile,
   waitBooted,
   resumedId,
   waitForAllCalls,
@@ -1069,6 +1071,35 @@ test.describe('Ordinary sessions: every koloft command, on any session in any wo
         })
         .toBe(true)
       expect(firstCodexCall(env).cwd).toBe(env.workspaces.b)
+    } finally {
+      await close()
+    }
+  })
+
+  test('a butler with no Discord channel hears from Koloft, once for each message, that one it sent with koloft session send to a closed session that cannot be started again could not be delivered', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    const { page, close } = await launched(env)
+    try {
+      await startSessionIn(page, 'ws-a')
+      const [target] = await waitForAllCalls(env, 1)
+      await openButler(page)
+      expect((await koloftRun(page, `session stop ${target.sessionId}`)).exit).toBe(0)
+      await expect.poll(() => processAlive(target.pid), { timeout: 30_000 }).toBe(false)
+      fs.writeFileSync(env.claudeExitFile, '1')
+
+      const itReads = transcriptFile(env.home, butlerFolder(env), butlerCalls(env)[0].sessionId)
+      const notices = (): string[] =>
+        koloftMessagesIn(itReads).read.filter((said) =>
+          /^\[Koloft\] Could not deliver to .+: \S/.test(said)
+        )
+      for (const nth of [1, 2]) {
+        expect((await koloftRun(page, `session send ${target.sessionId} go on`)).exit).toBe(0)
+        await expect.poll(() => notices().length, { timeout: 60_000 }).toBe(nth)
+        await expect(butlerRow(page)).toHaveClass(/st-waiting/, { timeout: 60_000 })
+      }
+      expect(notices()).toHaveLength(2)
     } finally {
       await close()
     }

@@ -149,14 +149,18 @@ describe('the real ps, read in the user’s own locale', () => {
 })
 
 it(
-  'a ps that hangs and ignores the signal to stop is no longer waited for, and the next reader gets a table',
+  'a ps that hangs and ignores the polite signal to stop is no longer waited for and is ended, and the next reader gets a table',
   async () => {
-    const endsTheHungPs = async (): Promise<void> => {
-      process.env.PATH = saved
+    const endHungPs = (): boolean =>
       process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 'SIGKILL')
+    const cleanUp = async (): Promise<void> => {
+      process.env.PATH = saved
+      try {
+        endHungPs()
+      } catch {}
     }
     const saved = process.env.PATH
-    const dir = tempFolderGoneAfterTheTest('koloft-ps-', endsTheHungPs)
+    const dir = tempFolderGoneAfterTheTest('koloft-ps-', cleanUp)
     const pidFile = path.join(dir, 'pid')
     fs.writeFileSync(
       path.join(dir, 'ps'),
@@ -171,6 +175,7 @@ it(
     process.env.PATH = saved
     expect(await hangs).toBeNull()
     expect((await next)?.byPid.get(process.pid)).toBeDefined()
+    expect(endHungPs).toThrow('ESRCH')
   },
   PS_ON_A_BUSY_MAC_MS
 )
