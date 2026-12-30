@@ -705,6 +705,7 @@ export class TranscriptFollower {
   private historyUnread: boolean
   private readAsHistory: Turn[] = []
   private toTellAgain?: Turn
+  private anotherRunsAfterIt = false
   private reading: Promise<unknown>
 
   constructor(
@@ -717,11 +718,10 @@ export class TranscriptFollower {
       : Promise.resolve()
   }
 
-  catchUp(nextBegan = (): boolean => false, cancelledBefore = 0): Promise<TurnsAndTokens> {
-    const beganBeforeTheRead = nextBegan()
-    const read = this.reading.then(() =>
-      this.readWhatWasAdded(false, nextBegan, beganBeforeTheRead, cancelledBefore)
-    )
+  // AGY§10
+  async catchUp(onlyEnded = false): Promise<TurnsAndTokens> {
+    const sizeWhenAsked = fs.statSync(this.file, { throwIfNoEntry: false })?.size
+    const read = this.reading.then(() => this.readWhatWasAdded(false, onlyEnded, sizeWhenAsked))
     this.reading = read.catch(() => undefined)
     return read
   }
@@ -730,9 +730,10 @@ export class TranscriptFollower {
     return this.tails.lastReply(turn)
   }
 
-  tellATurnReadAsHistoryAgain(turnsAfterIt: number): void {
+  tellATurnReadAsHistoryAgain(turnsAfterIt: number, anotherRunsNow: boolean): void {
     this.reading = this.reading.then(() => {
       this.toTellAgain = this.readAsHistory.at(-1 - turnsAfterIt)
+      this.anotherRunsAfterIt = anotherRunsNow
       this.readAsHistory = []
       if (this.toTellAgain) this.toldReply.delete(this.toTellAgain)
     })
@@ -740,9 +741,8 @@ export class TranscriptFollower {
 
   private async readWhatWasAdded(
     asHistory: boolean,
-    nextBegan = (): boolean => false,
-    beganBeforeTheRead = false,
-    cancelledBefore = 0
+    onlyEnded = false,
+    sizeWhenAsked = Infinity
   ): Promise<TurnsAndTokens> {
     const unreadable = { turns: [], ...this.tokensSoFar() }
     const size = (await fs.promises.stat(this.file).catch(() => undefined))?.size
@@ -758,9 +758,10 @@ export class TranscriptFollower {
       endedTurnsAreHistory = true
     }
     const ended: Turn[] = []
-    while (this.cursor.offset < size) {
+    const upTo = Math.min(size, sizeWhenAsked)
+    while (this.cursor.offset < upTo) {
       const from = this.cursor.offset
-      const lines = await readAppendedLines(this.file, size, this.cursor)
+      const lines = await readAppendedLines(this.file, upTo, this.cursor)
       if (lines === null) return unreadable
       if (this.cursor.offset === from) break
       for (const line of lines) {
@@ -779,13 +780,10 @@ export class TranscriptFollower {
     for (const turn of history) this.toldReply.set(turn, this.asItStands(turn).reply)
     if (asHistory) this.readAsHistory = history
     this.historyUnread = false
-    const again = this.toTellAgain
+    const due = last && !onlyEnded && !this.anotherRunsAfterIt ? [...ended, last] : ended
+    if (this.toTellAgain && !due.includes(this.toTellAgain)) due.unshift(this.toTellAgain)
     this.toTellAgain = undefined
-    if (again && again !== last && !ended.includes(again)) ended.unshift(again)
-    const notTold = ended.filter((turn) => this.toldReply.get(turn) !== turn.reply).length
-    const lastStillRuns =
-      again !== last && (beganBeforeTheRead || (notTold > cancelledBefore && nextBegan()))
-    const due = last && !lastStillRuns ? [...ended, last] : ended
+    this.anotherRunsAfterIt = false
     const snapshots: Turn[] = []
     for (const turn of due) {
       const copy = this.asItStands(turn)
