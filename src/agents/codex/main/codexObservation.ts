@@ -1539,10 +1539,7 @@ export class CodexObservation {
       } else if (method === 'turn/started') {
         const turn = record(params.turn)
         if (typeof turn.id === 'string') this.childTurns.set(owner, turn.id)
-        if (child) {
-          child.state = 'working'
-          child.visible = true
-        }
+        if (child) child.state = 'working'
         changed = true
       } else if (method === 'turn/completed') {
         const turn = record(params.turn)

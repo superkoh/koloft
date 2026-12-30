@@ -2959,12 +2959,33 @@ describe('CodexSessions', () => {
           () => childEnds('second'),
           FINISHED,
           () => childStatus('active')
+        ],
+        [
+          'at work, and asking for an approval before Koloft has read every thread',
+          {
+            ...V1,
+            status: 'active',
+            asItIsJoined: () => childAsks('item/commandExecution/requestApproval')
+          },
+          'Agent 33333333 · unknown',
+          () => theOwnerAnswers({ decision: 'accept' }),
+          FINISHED,
+          () => childStatus('active', ['waitingOnApproval'])
+        ],
+        [
+          'waiting on an approval that is answered before Koloft has read every thread',
+          { ...V1, status: 'active', activeFlags: ['waitingOnApproval'] },
+          'Agent 33333333 · working',
+          () => childEnds('first'),
+          FINISHED,
+          () => childStatus('active')
         ]
       ])(
         'lists a helper it finds %s, under the name it had, stays awake until that helper ends, and goes to sleep the usual time after',
         async (_what, helper, line, ends, onceOver, meanwhile) => {
           const tab = await koloftIsBackAndFinds(helper, meanwhile)
           expect(helpersListed()).toEqual([`agent · ${line}`])
+          expect(sessions.list()[0].status).toBe(line.endsWith('working') ? 'working' : 'approval')
           expect(threadsKoloft('follows', transports[0])).toEqual([CHILD])
           await vi.advanceTimersByTimeAsync(FAR_PAST_IT_MS)
           expect(slept).toEqual([])
@@ -2988,24 +3009,38 @@ describe('CodexSessions', () => {
           { ...V2, status: 'active' },
           undefined,
           () => childStatus('idle')
-        ],
-        [
-          'is closed by the main agent before Koloft has read every thread, and does not list it',
-          { ...V1, status: 'active' },
-          undefined,
-          () => {
-            childStatus('notLoaded')
-            theMainAgentCalls('closeAgent', 'completed')
-          }
         ]
       ])(
-        'goes to sleep after the usual time when a helper %s',
+        'goes to sleep after the usual time, but until then joins the helper so Codex does not close it, when a helper %s',
         async (_what, helper, listed, meanwhile) => {
           const tab = await koloftIsBackAndFinds(helper, meanwhile)
           expect(helpersListed()).toEqual(listed)
+          expect(threadsKoloft('follows', transports[0])).toEqual([CHILD])
           await sleepsOnlyAfterTheUsualTime(tab)
         }
       )
+
+      it('goes to sleep after the usual time, and lists and joins no helper, when the main agent closes the helper before Koloft has read every thread', async () => {
+        const tab = await koloftIsBackAndFinds({ ...V1, status: 'active' }, () => {
+          childStatus('notLoaded')
+          theMainAgentCalls('closeAgent', 'completed')
+        })
+        expect(helpersListed()).toBeUndefined()
+        expect(threadsKoloft('follows', transports[0])).toEqual([])
+        await sleepsOnlyAfterTheUsualTime(tab)
+      })
+
+      it('lists a helper with a task name that was idle when Koloft read it under that name once it works, stays awake until it ends, and goes to sleep the usual time after', async () => {
+        const tab = await koloftIsBackAndFinds(V2)
+        expect(helpersListed()).toBeUndefined()
+        childStatus('active')
+        expect(helpersListed()).toEqual(['agent · lint_checker · working'])
+        await vi.advanceTimersByTimeAsync(FAR_PAST_IT_MS)
+        expect(slept).toEqual([])
+        v2Ends()
+        expect(helpersListed()).toBeUndefined()
+        await sleepsOnlyAfterTheUsualTime(tab)
+      })
 
       it.each([
         [
@@ -3099,6 +3134,60 @@ describe('CodexSessions', () => {
         expect(helpersListed()).toEqual(FINISHED)
         await sleepsOnlyAfterTheUsualTime(id)
       })
+    })
+
+    describe('whose connection to Codex breaks, with more news while Koloft reads which helpers there are', () => {
+      const theScreenIsBack = (requestId: number): void =>
+        bind(0, A, repo, requestId, 'thread/resume')
+
+      it.each([
+        ['', () => theMainAgentCalls('spawnAgent', 'pendingInit'), 'Agent 33333333'],
+        [' with a task name', () => theMainAgentIsTold('started'), 'lint_checker']
+      ])(
+        'keeps on its row a helper%s spawned after Koloft asked for the list of threads, which therefore lacks it',
+        async (_kind, spawns, name) => {
+          await sessions.launch({ kind: 'codex', cwd: repo })
+          bind()
+          transports[0].options.onDisconnect?.()
+          theServerHolds(transports[0], { [A]: {} })
+          theScreenIsBack(2)
+          inAMainTurn('main', spawns)
+          await vi.advanceTimersByTimeAsync(0)
+          expect(helpersListed()).toEqual([`agent · ${name} · working`])
+        }
+      )
+
+      it.each<[string, (read: ReturnType<typeof deferred<void>>) => void]>([
+        ['is answered', ({ resolve }) => resolve()],
+        ['fails', ({ reject }) => reject(new Error('the connection is gone'))]
+      ])(
+        'does not list as working again a helper that ended while the connection broke a second time, when the last read of the first time %s only after the second time is done',
+        async (_how, comesIn) => {
+          const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
+          bind()
+          inAMainTurn('main', () => {
+            theMainAgentCalls('spawnAgent', 'pendingInit')
+            childStarts('first')
+          })
+          const lastRead = deferred<void>()
+          transports[0].options.onDisconnect?.()
+          theServerHolds(transports[0], {
+            [A]: { itsReadComesAfter: lastRead.promise },
+            [CHILD]: { ...V1, status: 'active' }
+          })
+          theScreenIsBack(2)
+          await vi.advanceTimersByTimeAsync(0)
+          transports[0].options.onDisconnect?.()
+          theServerHolds(transports[0], { [A]: {}, [CHILD]: V1 })
+          theScreenIsBack(3)
+          await vi.advanceTimersByTimeAsync(0)
+          expect(helpersListed()).toEqual(FINISHED)
+          comesIn(lastRead)
+          await vi.advanceTimersByTimeAsync(0)
+          expect(helpersListed()).toEqual(FINISHED)
+          await sleepsOnlyAfterTheUsualTime(id)
+        }
+      )
     })
 
     describe('that the main agent brought back with resume_agent after the session slept and woke', () => {
