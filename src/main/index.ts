@@ -615,7 +615,6 @@ const backendLifecycle: PluginStartDeps['sessions']['backendLifecycle'] = {
   },
   didSomething: (tabId) => nudge.didSomething(tabId),
   bound: (tabId, key, idleCompaction, startedOver, branched) => {
-    if (leftOpenNotBackYet.delete(key)) isBackIn(tabId, key)
     const session = sessionOfTab(tabId)
     if (session) {
       sessionAccounts?.note([session])
@@ -657,6 +656,12 @@ backendHooks.askingOf = askingOf
 backendHooks.agentLeftRunningUnder = (sessionId) => {
   const left = leftOpenNotBackYet.has(sessionId) ? savedTabOf(sessionId) : undefined
   return left?.startedUnder ?? left?.tabIds?.at(-1)
+}
+backendHooks.isBackIn = (sessionId, tabId) => {
+  if (!leftOpenNotBackYet.delete(sessionId)) return
+  carrySavedTabIds(sessionId, tabId)
+  if (opensLater.delete(sessionId))
+    shellsGoToTheTabReopened(shellsLeftIn(savedTabOf(sessionId)), tabId)
 }
 backendHooks.modelBusy = (tabId) => {
   void secretAskerName(tabId).then((who) =>
@@ -3036,12 +3041,6 @@ function shellsGoToTheTabReopened(shells: ShellTabBack[], newTabId: string): voi
     ptyMgr.moveOwner(shell.ownerTabId, newTabId)
     sendToRenderer(CH.terminal.shellBack, { ...shell, ownerTabId: newTabId })
   }
-}
-
-function isBackIn(tabId: string, sessionId: string): void {
-  carrySavedTabIds(sessionId, tabId)
-  if (opensLater.delete(sessionId))
-    shellsGoToTheTabReopened(shellsLeftIn(savedTabOf(sessionId)), tabId)
 }
 
 function liveTabOfSession(sessionId: string | undefined): string | undefined {
@@ -5629,7 +5628,7 @@ async function resumeRow(
     kind: row.backendId,
     cwd: res.cwd,
     title: row.title,
-    sessionId: sessionOfTab(res.id)?.sessionId || row.id
+    sessionId: res.movedTo ?? row.id
   }
   sendToRenderer(CH.terminal.spawned, spawned)
   return { ok: true, tabId: res.id }

@@ -2192,10 +2192,13 @@ export class ClaudeBackend implements SessionBackend {
       if (!dirExistsSync(cwd)) return { ok: false, code: 'cwd-missing' }
     }
     const holdsNow = machine && (await this.whatItsClaudeHoldsNow(machine, req))
+    const movedTo = holdsNow?.sessionId
+    const openIn = movedTo && this.aliveTabFor(movedTo)
+    if (openIn) return { ok: true, id: openIn, cwd, movedTo }
     const r = await this.createTab({
       root: home ?? cwd,
       cwd,
-      resumeSessionId: holdsNow?.sessionId ?? sid,
+      resumeSessionId: movedTo ?? sid,
       movedFrom: holdsNow?.movedFrom,
       worktree,
       cols: req.cols,
@@ -2208,7 +2211,7 @@ export class ClaudeBackend implements SessionBackend {
       model: req.model,
       effort: req.effort
     })
-    return r.ok ? { ok: true, id: r.id, cwd: r.cwd } : { ok: false, code: r.code }
+    return r.ok ? { ok: true, id: r.id, cwd: r.cwd, movedTo } : { ok: false, code: r.code }
   }
 
   // ADR-0044
@@ -2218,7 +2221,7 @@ export class ClaudeBackend implements SessionBackend {
   ): Promise<{ sessionId: string; movedFrom: LeftWithoutKoloft } | undefined> {
     if (!agentStartedUnder) return undefined
     const sessionId = await machine.tmux.sessionStartedUnder(agentStartedUnder)
-    if (!sessionId || sessionId === held || this.aliveTabFor(sessionId)) return undefined
+    if (!sessionId || sessionId === held) return undefined
     if (this.goneFromTheMachine(machine.name, sessionId))
       await this.d.machines.hooksPulledFromNowOn(machine.name)
     if (!this.d.machines.connected(machine.name)) throw new MachineOutOfReach()
