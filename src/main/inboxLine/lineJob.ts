@@ -49,7 +49,7 @@ export const buttonsFor = (job: Job, thingId: string, task: string): InboxAction
     ? []
     : [
         {
-          id: `job: ${job.label}`,
+          id: ['job', job.label, job.workspace].join(' · '),
           label: job.label,
           style: 'main',
           run: { type: 'new-session', task, startedFor: thingId }

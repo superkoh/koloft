@@ -537,20 +537,19 @@ export class InboxLine {
       const mayAsk = leftOut?.from !== from || line.now >= leftOut.askAgainAt
       return mayAsk && thing.ranking?.rankedFrom !== from
     })
-    changed.sort(
-      ([x, a], [y, b]) =>
-        (this.leftOut.get(x)?.times ?? 0) - (this.leftOut.get(y)?.times ?? 0) || b.at - a.at
-    )
-    const groups = [
-      ...inGroups(
-        changed.filter(([, seen]) => !seen.asksForAJob),
-        THINGS_IN_ONE_ASK
-      ),
-      ...inGroups(
-        changed.filter(([, seen]) => seen.asksForAJob),
-        THINGS_IN_ONE_ASK
+    type Seen = [key: string, thing: LineThing]
+    const newestFirstAndLeftOutLast = ([x, a]: Seen, [y, b]: Seen): number =>
+      (this.leftOut.get(x)?.times ?? 0) - (this.leftOut.get(y)?.times ?? 0) || b.at - a.at
+    const groups = [true, false]
+      .flatMap((asksForAJob) =>
+        inGroups(
+          changed
+            .filter(([, seen]) => !!seen.asksForAJob === asksForAJob)
+            .sort(newestFirstAndLeftOutLast),
+          THINGS_IN_ONE_ASK
+        )
       )
-    ]
+      .sort(([a], [b]) => newestFirstAndLeftOutLast(a, b))
     let noAnswersInARow = 0
     const askInTurn = async (): Promise<void> => {
       for (let group = groups.shift(); group; group = groups.shift()) {

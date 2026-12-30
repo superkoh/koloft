@@ -76,12 +76,19 @@ describe('the AI is asked about things with a job', () => {
     )
   })
 
-  it('and offered no workspace whose name another one has too: "Starts in shop" could mean either', async () => {
-    const { mac, mail } = await koloftWithOneAccount()
+  it('and offered no workspace whose name another one has too, as "Starts in shop" could mean either; a card that already says so stops saying it once a second one joins, and a press then asks with none picked', async () => {
+    const { mac, koloft, mail } = await aMailWithAJob({ guess: SHOP.path, usedIn: [SHOP] })
+    expect(koloft.card('mail').startsIn?.name).toBe(SHOP.name)
     mac.sidebar = [SHOP, DOCS, { path: '/old/shop', name: SHOP.name }]
-    mail.arrives('mail', A_JOB)
+    mail.arrives('another', A_JOB)
     await nextLook()
-    expect(mac.ai.asks.map((ask) => ask.jobsIn)).toEqual([[DOCS.name]])
+    expect(mac.ai.asks.at(-1)).toMatchObject({ ids: ['another'], jobsIn: [DOCS.name] })
+
+    expect(koloft.card('mail').startsIn).toBeUndefined()
+    await koloft.pressTheJob('mail')
+    const places = koloft.card('mail').askingWhere ?? []
+    expect(places.map((p) => !!p.picked)).toEqual([false, false, false])
+    expect(mac.started).toEqual([])
   })
 
   it('again when what it was shown of them changed, and not because of a workspace that joins or leaves the sidebar', async () => {
