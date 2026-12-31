@@ -6,7 +6,6 @@ import type { AccountHealth } from './gitAccountChecks'
 import { accountConfigText, apiTargetOf, fileNameOf, gitAccountFiles } from './gitConfigFile'
 import type { PushAccess } from './githubApi'
 import { healthSaidBy, pushAccessSaidBy, pushAccessUrl, whoAmIUrl } from './gitPlatformApi'
-import { ENV_NAMES_THAT_SWITCH_UPDATES } from '@core/agent/registry'
 import type { GhResult } from '@core/gh'
 import { problemOf, sshLinkBroke, type RunResult } from './remote/ssh'
 import {
@@ -296,7 +295,7 @@ export class GitMachineAccounts {
   // PLATFORM§33
   private askLoginShell(machine: string): Promise<LoginShellSays> {
     const asked = Date.now()
-    const says = this.run(machine, ASK_THE_LOGIN_SHELL, [ENV_NAMES_THAT_SWITCH_UPDATES.join('|')], {
+    const says = this.run(machine, ASK_THE_LOGIN_SHELL, [], {
       timeoutMs: MACHINE_STEP_TIMEOUT_MS
     }).then((r) => {
       if (r.code !== 0) kept.until = asked + FAILED_LOGIN_SHELL_ASK_KEPT_MS

@@ -345,10 +345,12 @@ export function parseClueEnv(stdout: string): NodeJS.ProcessEnv {
 
 const LOGIN_PATH_LINE_TAG = 'login-path '
 
+const SAY_THE_UPDATE_SWITCHES = `for name in ${ENV_NAMES_THAT_SWITCH_UPDATES.join(' ')}; do value=$(printenv "$name") && printf "%s\\n" "$name=$value"; done`
+
 // PLATFORM§33
 export const ASK_THE_LOGIN_SHELL = `f="$(mktemp)" || exit 1
 cd
-KOLOFT_LOGIN_PATH_FILE="$f" KOLOFT_LOGIN_SWITCHES="^($1)=" "\${SHELL:-/bin/sh}" -lic 'printf "%s\\n" "$PATH" >> "$KOLOFT_LOGIN_PATH_FILE"; command env | command grep -E "$KOLOFT_LOGIN_SWITCHES" >> "$KOLOFT_LOGIN_PATH_FILE"' </dev/null >/dev/null 2>&1
+KOLOFT_LOGIN_PATH_FILE="$f" KOLOFT_SAY_SWITCHES=${shq(SAY_THE_UPDATE_SWITCHES)} "\${SHELL:-/bin/sh}" -lic 'printf "%s\\n" "$PATH" >> "$KOLOFT_LOGIN_PATH_FILE"; /bin/sh -c "$KOLOFT_SAY_SWITCHES" >> "$KOLOFT_LOGIN_PATH_FILE"' </dev/null >/dev/null 2>&1
 printf '\\n${LOGIN_PATH_LINE_TAG}%s\\n' "$(cat "$f")"
 rm -f "$f"
 exit 0`
