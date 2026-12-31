@@ -37,6 +37,7 @@ export interface OpenedTmux {
   tmuxName: string
   packageName: string
   loginPath: Promise<string>
+  updateSwitches: Promise<Record<string, string>>
   spawnCwd: string
   shell: string
   resized(tabId: string, cols: number, rows: number): void

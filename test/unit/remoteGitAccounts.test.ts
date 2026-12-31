@@ -8,8 +8,8 @@ import { spawn, spawnSync } from 'child_process'
 import { REMOTE_ENV_LINES, remoteShCommand } from '../../src/main/remote/install'
 import { formatRemoteKey } from '../../src/shared/remoteKey'
 import {
+  ASK_THE_LOGIN_SHELL,
   CLUE_ALL,
-  MACHINE_LOGIN_PATH,
   RECEIVE_FILES,
   SYNC_FILES,
   fileLines,
@@ -863,7 +863,7 @@ describe("Koloft's own gh run on a machine", () => {
     )
     const machine = new GitMachineAccounts(async (_m, script, args = []) => {
       const r = sh(script, { args, env: { SHELL: shell } })
-      const banner = script === MACHINE_LOGIN_PATH ? 'Welcome to the box' : ''
+      const banner = script === ASK_THE_LOGIN_SHELL ? 'Welcome to the box' : ''
       return { code: r.status, stdout: banner + r.stdout, stderr: r.stderr }
     })
     return {
@@ -948,22 +948,24 @@ describe("Koloft's own gh run on a machine", () => {
     }
   })
 
-  it('keeps a login PATH ask that failed for a minute only, so a machine out of reach for a moment is asked again soon', async () => {
+  it('keeps an ask of the login shell that failed for a minute only, so a machine out of reach for a moment is asked again soon', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
       const answers = [
         { code: 255, stdout: '', stderr: 'ssh: connect timed out' },
-        { code: 0, stdout: '\nlogin-path /opt/tools/bin\n', stderr: '' }
+        { code: 0, stdout: '\nlogin-path /opt/tools/bin\nDISABLE_UPDATES=1\n', stderr: '' }
       ]
       let asks = 0
       const machine = new GitMachineAccounts(async () => answers[asks++])
-      expect(await machine.loginPath('box')).toBe('')
-      expect(await machine.loginPath('box')).toBe('')
+      const itSays = (): Promise<unknown> =>
+        Promise.all([machine.loginPath('box'), machine.updateSwitches('box')])
+      expect(await itSays()).toEqual(['', {}])
+      expect(await itSays()).toEqual(['', {}])
       expect(asks).toBe(1)
       vi.setSystemTime(Date.now() + 61_000)
-      expect(await machine.loginPath('box')).toBe('/opt/tools/bin')
+      expect(await itSays()).toEqual(['/opt/tools/bin', { DISABLE_UPDATES: '1' }])
       vi.setSystemTime(Date.now() + 61_000)
-      expect(await machine.loginPath('box')).toBe('/opt/tools/bin')
+      expect(await itSays()).toEqual(['/opt/tools/bin', { DISABLE_UPDATES: '1' }])
       expect(asks).toBe(2)
     } finally {
       vi.useRealTimers()
