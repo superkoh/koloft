@@ -268,7 +268,7 @@ const IN_THE_ROOM: Record<
     asks: ASKS_ON_ITS_OWN,
     answered: 'Picked: Yes',
     repliesWith: 'Answer to: [Discord]',
-    openTurnSays: RUNS_A_COMMAND_OUTSIDE_A_TURN
+    openTurnSays: 'Ran koloft open'
   }
 }
 
@@ -329,8 +329,15 @@ async function slowPicturesBeforeTheCardAndTheWords(
       agentHome,
       A_FAILING_TURN_WELL_WITHIN_THE_TIME_A_PAGE_HAS_TO_LOAD_MS
     )
+    if (backend === 'agy')
+      fs.writeFileSync(path.join(agentHome, 'fake-agy-runs-koloft-in-a-turn'), '')
     fake.say(OWNER, `/koloft open '${shownBeforeTheWords.url}'`, { channelId: room.id })
     await stillSendingIsSaid(2)
+    await expect
+      .poll(async () => (await sessionNow(page, session))?.status, {
+        timeout: STARTS_AND_ANSWERS_MS
+      })
+      .toBe('waiting')
     fake.say(OWNER, 'see the picture above', { channelId: room.id })
     fake.say(OWNER, FAILING_TURN[backend].line, { channelId: room.id })
     const theTurnAfterTheWordsFailed = (): boolean =>
@@ -340,13 +347,17 @@ async function slowPicturesBeforeTheCardAndTheWords(
       inRoom().findIndex(
         (p) => p.content.startsWith(repliesWith) && p.content.includes('see the picture above')
       )
+    const reportAt = (): number => inRoom().findIndex((p) => p.content.includes('ran /koloft open'))
     expect(uploads()).toHaveLength(1)
     expect(wordsAt()).toBe(-1)
+    expect(reportAt()).toBe(-1)
     shownBeforeTheWords.letGo()
     await expect.poll(wordsAt, { timeout: STARTS_AND_ANSWERS_MS }).toBeGreaterThan(-1)
+    await expect.poll(reportAt, { timeout: STARTS_AND_ANSWERS_MS }).toBeGreaterThan(-1)
     expect(uploads()).toHaveLength(2)
     const secondPictureAt = inRoom().indexOf(uploads()[1])
     expect(secondPictureAt).toBeLessThan(wordsAt())
+    expect(secondPictureAt).toBeLessThan(reportAt())
     if (openTurnSays !== RUNS_A_COMMAND_OUTSIDE_A_TURN)
       expect(secondPictureAt).toBeLessThan(
         inRoom().findIndex((p) => p.content.startsWith(openTurnSays))

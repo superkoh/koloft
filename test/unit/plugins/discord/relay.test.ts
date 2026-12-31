@@ -1781,12 +1781,22 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
     )
   })
 
+  const REPORT = { accent: 1, header: '⌨️ **Fix login** ran /context:', body: 'Context: 42%' }
+  it('the report of a slash command from the room is posted there at once when no picture is on its way, and the room is archived after it', async () => {
+    const { relay, inTheRoom, settled } = await aKeyIsPressedWhileItAnswers()
+    relay.commandResult(TAB, ROOM, REPORT)
+    expect(inTheRoom).toEqual(['(archived)', REPORT.body])
+    await settled()
+    expect(inTheRoom).toEqual(['(archived)', REPORT.body, '(archived)'])
+  })
+
   const TYPED_AT_THE_MAC = turn('Wrote the docs.', 'now the docs')
   it.each<{
     what: string
     boundChannel?: string
     answeredBefore?: Turn
     held?: Turn
+    reports?: true
     meanwhile: (s: Awaited<ReturnType<typeof itAnswersItsRoom>>) => void
     posts: string[]
   }>([
@@ -1827,6 +1837,18 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
       posts: ['(archived)', 'page.bin', '(archived)', `Wrote the docs. (in ${CHANNEL})`]
     },
     {
+      what: 'a slash command from the room is done: its report comes after the picture',
+      reports: true,
+      meanwhile: () => {},
+      posts: ['page.bin', REPORT.body]
+    },
+    {
+      what: 'a slash command from the room is done and a key is pressed at the Mac: its held report is still posted there, and the room is archived after it too',
+      reports: true,
+      meanwhile: (s) => s.pressAKeyAtTheMac(),
+      posts: ['(archived)', 'page.bin', '(archived)', REPORT.body, '(archived)']
+    },
+    {
       what: 'the tab resumes another session with no key pressed: the held reply is still posted in the room it was meant for',
       answeredBefore: itsTurn('Fixed the login.'),
       held: TYPED_AT_THE_MAC,
@@ -1843,7 +1865,7 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
     }
   ])(
     'while a picture koloft open shows is still on its way to the room, $what',
-    async ({ boundChannel, answeredBefore, held, meanwhile, posts }) => {
+    async ({ boundChannel, answeredBefore, held, reports, meanwhile, posts }) => {
       const s = await itAnswersItsRoom(boundChannel)
       const { relay, posted, turnStarts, settled } = s
       if (answeredBefore) {
@@ -1855,6 +1877,7 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
       let taken!: (picture: Buffer) => void
       koloftOpen(relay, ROOM, new Promise((done) => (taken = done)))
       if (held) relay.turnEnded(TAB, held)
+      if (reports) relay.commandResult(TAB, ROOM, REPORT)
       await settled()
       expect(posted).toEqual([])
       meanwhile(s)
@@ -2154,7 +2177,7 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
     expect(posts).toEqual([])
   })
 
-  it('a turn’s reply held for a copy still sending when Discord is switched off never appears once it is on again, while that session’s later replies do, at once or after a copy of their own', async () => {
+  it('a turn’s reply and a slash command’s report held for a copy still sending when Discord is switched off never appear once it is on again, while that session’s later replies do, at once or after a copy of their own', async () => {
     const { relay, posts } = setup()
     const copySending = (): (() => void) => {
       let sent!: () => void
@@ -2168,6 +2191,7 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
     }
     const oldCopySent = copySending()
     relay.turnEnded(TAB, turn('See the picture above.', '[Discord] show me'))
+    relay.commandResult(TAB, CHANNEL, { accent: 1, header: 'ran /context:', body: 'Context: 42%' })
     const discordGoesOff = (): void => relay.forget(TAB)
     discordGoesOff()
 
