@@ -191,11 +191,29 @@
   font-weight: 400;
   letter-spacing: -0.01em;
   padding-right: 0.08em;
-  background: linear-gradient(95deg, #b8a2ff 0%, #8fd0ee 38%, #f2b998 70%, #ff9c76 100%);
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
+  position: relative;
   color: transparent;
+}
+.wl-script svg {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+.wl-script text {
+  dominant-baseline: text-before-edge;
+  fill: #fff;
+}
+.wl-sheen {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  mask: url(#wl-script-letters);
+}
+.wl-sheen i {
+  display: block;
+  width: 200%;
+  height: 100%;
+  background: linear-gradient(95deg, #b8a2ff 0%, #8fd0ee 38%, #f2b998 70%, #ff9c76 100%);
   animation: wlSheen 9s ease-in-out infinite alternate;
 }
 .wl-sub {
@@ -853,7 +871,7 @@
 }
 @keyframes wlSheen {
   to {
-    background-position: 100% 0;
+    transform: translateX(-50%);
   }
 }
 @keyframes wlDrift {
