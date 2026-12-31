@@ -140,7 +140,6 @@ describe('what each plugin does when a turn starts or ends, a question is asked 
       tabId: 't1',
       exitCode: 0,
       asleep: false,
-      crashed: false,
       sessionGoesOn: false
     })
     expect(turns.tookTheTurn('t1')).toBe(false)

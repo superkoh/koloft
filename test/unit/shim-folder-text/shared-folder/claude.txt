@@ -259,6 +259,12 @@ fi
 # CC§6
 pre=()
 settings="$KOLOFT_HOOK_SETTINGS"
+# CC§44
+updates_are_on() {
+  PERL5OPT= PATH=/bin /usr/bin/perl -e 'alarm shift; exec @ARGV' 8 /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network* process-fork file-write*)' "$1" doctor </dev/null 2>/dev/null | grep -q '^Auto-updates: enabled'
+}
+pluginupdates="${settings%.json}.plugin-updates.json"
+[ -n "$koloftscopy" ] && [ -f "$pluginupdates" ] && updates_are_on "$koloftscopy" && settings="$pluginupdates"
 # CC§1
 has_the_interrupt_hook() {
   kv="${kmin_v:-$("$1" --version 2>/dev/null)}"

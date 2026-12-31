@@ -64,6 +64,17 @@ only downloaded the public release.
   `shared CLI server requires saved CLI credentials (not signed in; …)`; `usage`
   there exits 2, `not available with a Gemini API key`. Measured 2026-12-30, agy 1.6.6
   linux-arm64 (sha512 checked), Docker with no network, one run each.
+- **A TUI ended by a signal exits 0, as if the person had quit.** Sent to an idle TUI on a
+  Mac: SIGTERM exits 0 after about 60 ms, SIGHUP 0 after 75–140 ms, SIGINT 0 after 22 ms
+  (it prints `CLI error: program was killed…`); only SIGKILL shows as the signal. What it
+  prints on SIGTERM and SIGHUP is byte for byte what `/exit` prints. The person's own ways
+  out are as quick: from the last key, `/exit` 84 ms, Ctrl+C twice 79 ms, Ctrl+D twice
+  82 ms, each with code 0; the folder trust question takes 2 s after Esc (§5). So an exit
+  with code 0 and no key in the seconds before it came from outside. Measured 2026-12-30,
+  agy 1.6.6 darwin-arm64, a python pty, the fake Gemini server, one or two runs each.
+  While the model's answer was still awaited:
+  `/exit` 74 ms, Ctrl+D twice 75 ms and SIGTERM 57 ms, each with code 0; Ctrl+C twice only
+  stopped the turn.
 - Flags that take a value: `--add-dir`, `--agent`, `--conversation`, `--effort`,
   `-i`/`--prompt-interactive`, `--input-format`, `--json-schema`, `--log-file`,
   `--mode`, `--model`, `--output-format`, `--print-timeout`, `--project`;

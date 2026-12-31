@@ -662,7 +662,7 @@ function SidebarFloating({
       )
     const ended = endedTabOf(t.row, storeTabs, sessions)
     if (ended) {
-      if (ended.ended?.unexpected !== true) return 2
+      if (!ended.ended.why) return 2
       return fullCloseTarget(ended, sessions) !== null ? 4 : 3
     }
     if (t.row.pending) return 1
@@ -938,7 +938,7 @@ function SidebarFloating({
     const { row } = target
     const ended = endedTabOf(row, storeTabs, sessions)
     if (ended) {
-      const isUnexpectedExit = ended.ended?.unexpected === true
+      const isUnexpectedExit = !!ended.ended.why
       const handoffBackend = isUnexpectedExit && isSessionKind(ended.kind) ? ended.kind : null
       const canCloseForGood = isUnexpectedExit && fullCloseTarget(ended, sessions) !== null
       return (
@@ -1482,7 +1482,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         !ended && !running && !unseen && !row.pending && (launching || look.hasAliveTab(row.id))
       const shownCls = resumingNow ? rowStateClass(false, undefined, true) : stateCls
       const asked = askedBeforeItStopped(shownCls, calling)
-      const failed = failedTurnLine(shownCls, calling)
+      const whyEnded = ended?.ended.why?.onItsRow
+      const failed = whyEnded ?? failedTurnLine(shownCls, calling)
       const folded = node.children.length > 0 && !!foldedRows[row.id]
       const hidden = folded ? rowsUnder(node) : []
       return (
@@ -1531,6 +1532,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             }
             memory={memoryShown(machine, tabId)}
             activity={
+              whyEnded ??
               asked ??
               failed ??
               (unseen && row.inBackground?.asks) ??

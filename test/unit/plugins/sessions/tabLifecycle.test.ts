@@ -26,12 +26,12 @@ function wired(over: Partial<TabSubsystems> = {}): { lifecycle: TabLifecycle; ca
       tabStopping: say('attention.tabStopping')
     },
     backends: {
-      tabExited: ({ tabId, exitCode, signal, crashed }) =>
+      tabExited: ({ tabId, exitCode, signal, unexpected }) =>
         say('backends.tabExited')(
           tabId,
           `code ${exitCode}`,
           `signal ${signal}`,
-          `crashed ${crashed}`
+          `unexpected ${unexpected}`
         )
     },
     toast: say('toast'),
@@ -51,7 +51,6 @@ const exitOf = (over: Partial<TabEnded> = {}): TabEnded => ({
   tabId: 't1',
   exitCode: 0,
   asleep: false,
-  crashed: false,
   sessionGoesOn: false,
   ...over
 })
@@ -69,12 +68,12 @@ describe('TabLifecycle', () => {
     const { lifecycle, calls } = wired()
     lifecycle.emit(
       'teardown',
-      exitOf({ crashed: true, exitCode: 1, signal: 15, left: { treeRoot: '/repo' } })
+      exitOf({ unexpected: true, exitCode: 1, signal: 15, left: { treeRoot: '/repo' } })
     )
     expect(calls).toEqual([
       'attention.asking t1 false',
       'attention.clear t1',
-      'backends.tabExited t1 code 1 signal 15 crashed true',
+      'backends.tabExited t1 code 1 signal 15 unexpected true',
       'announce tab-torn-down t1'
     ])
   })

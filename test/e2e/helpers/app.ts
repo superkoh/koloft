@@ -200,6 +200,14 @@ export async function ownerWatchesTheWindow(app: ElectronApplication, env: E2EEn
   })
 }
 
+export async function ownerLooksAway(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    win.isFocused = () => false
+    win.emit('blur')
+  })
+}
+
 export async function runInTerminal(page: Page, cmd: string): Promise<void> {
   const term = page.locator('.term-wrap:visible .xterm').first()
   await term.click()

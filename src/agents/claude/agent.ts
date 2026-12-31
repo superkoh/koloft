@@ -151,7 +151,8 @@ export const agent = {
     // CC§37
     endsEachTurnAskingWhenTold: true,
     // CC§38
-    asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: true
+    asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: true,
+    exitsAsIfThePersonQuitWhenKilled: false
   },
   pureFunctions: {
     effortsAModelTakes: () => CRON_EFFORTS,

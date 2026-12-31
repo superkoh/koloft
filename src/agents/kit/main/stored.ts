@@ -90,7 +90,8 @@ export function storedBackend<R extends StoredRun, H extends HistoryEntry, P>(
       const sessionId = sessions.sessionIdOf(tabId)
       return sessions.worksUnseen(tabId) || (!!sessionId && leftBehind(sessionId))
     },
-    tabExited: ({ tabId, exitCode, signal }) => sessions.stop(tabId, signal ? -1 : exitCode),
+    tabExited: ({ tabId, exitCode, signal, unexpected }) =>
+      sessions.stop(tabId, signal || (unexpected && exitCode === 0) ? -1 : exitCode),
     leftSomeRunningWithNoTab: () => sessions.leftSomeRunningWithNoTab(),
     quitWaitsForIt: (endsToo) => sessions.hasProcesses(endsToo),
     endBeforeQuit: (endsToo) => sessions.stopAll(endsToo),
