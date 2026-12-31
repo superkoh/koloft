@@ -253,7 +253,14 @@ export function onlyOursAfterKoloftWasGone(requestDir: string): void {
     throw new Error(`${requestDir} belongs to someone else now`)
 }
 
+const EACH_WRITE_WHILE_THE_FOLDER_GOES_COSTS_ONE_MORE_TRY = {
+  recursive: true,
+  force: true,
+  maxRetries: 5,
+  retryDelay: 10
+}
+
 export function removeOpenShim(shim: OpenShim): void {
-  fs.rmSync(shim.shimDir, { recursive: true, force: true })
-  fs.rmSync(shim.requestDir, { recursive: true, force: true })
+  fs.rmSync(shim.shimDir, EACH_WRITE_WHILE_THE_FOLDER_GOES_COSTS_ONE_MORE_TRY)
+  fs.rmSync(shim.requestDir, EACH_WRITE_WHILE_THE_FOLDER_GOES_COSTS_ONE_MORE_TRY)
 }
