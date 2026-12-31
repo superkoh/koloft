@@ -9,7 +9,10 @@ import {
   fail,
   fillTemplate,
   stillShown,
+  takesAddedWords,
+  taskWithAddedWords,
   visibleActions,
+  ADDED_WORDS,
   type InboxAction,
   type InboxAnswers,
   type InboxCard,
@@ -526,7 +529,8 @@ export class Inbox implements InboxService {
     const action = visibleActions(card).find((a) => a.id === actionId)
     if (!action) fail(`button ${actionId} is not on this card now`)
     const taken: InboxAnswers = {}
-    for (const id of action.takes ?? []) if (answers[id] !== undefined) taken[id] = answers[id]
+    const takes = [...(action.takes ?? []), ...(takesAddedWords(card) ? [ADDED_WORDS] : [])]
+    for (const id of takes) if (answers[id] !== undefined) taken[id] = answers[id]
     if (!answersComplete(card, action, taken)) fail('answer every question first')
     const tries = opts.retry && card.lastPress?.action === actionId ? card.lastPress.try + 1 : 1
     const press: InboxPress = {
@@ -544,12 +548,13 @@ export class Inbox implements InboxService {
     void this.runPress(card, action, press, src)
   }
 
-  startIn(cardId: string, workspace: string, ticked: boolean): void {
+  startIn(cardId: string, workspace: string, ticked: boolean, answers: InboxAnswers = {}): void {
     const card = this.cards.get(cardId)
     if (!card?.askingWhere || !card.lastPress) fail('this card is not asking for a workspace')
     const place = card.askingWhere.find((p) => p.workspace === workspace)
     if (!place) fail('that workspace is not one this card offers')
-    this.press(cardId, card.lastPress.action, card.lastPress.answers, {
+    const given = { ...card.lastPress.answers, ...answers }
+    this.press(cardId, card.lastPress.action, given, {
       picked: { workspace, ticked: ticked && !!place.tick }
     })
   }
@@ -566,14 +571,19 @@ export class Inbox implements InboxService {
     this.host.changed()
   }
 
-  retry(cardId: string): void {
+  retry(cardId: string, answers: InboxAnswers = {}): void {
     const card = this.cards.get(cardId)
     if (card?.lastPress)
-      this.press(cardId, card.lastPress.action, card.lastPress.answers, {
-        retry: true,
-        picked: card.lastPress.picked,
-        asksWhere: card.lastPress.asksWhere
-      })
+      this.press(
+        cardId,
+        card.lastPress.action,
+        { ...card.lastPress.answers, ...answers },
+        {
+          retry: true,
+          picked: card.lastPress.picked,
+          asksWhere: card.lastPress.asksWhere
+        }
+      )
   }
 
   private async runPress(
@@ -585,8 +595,12 @@ export class Inbox implements InboxService {
     const cardSnapshot: InboxCard = { ...card, blocks: structuredClone(card.blocks) }
     const stillActive = (): boolean =>
       this.cards.get(card.id) === card && card.press === press && card.state !== 'closed'
+    const { [ADDED_WORDS]: _added, ...toTheCard } = press.answers
     const formatTask = (template: string): string =>
-      `${envelopeHead(cardSnapshot, action)}\n${fillTemplate(template, cardSnapshot, press.answers)}`
+      taskWithAddedWords(
+        `${envelopeHead(cardSnapshot, action)}\n${fillTemplate(template, cardSnapshot, toTheCard)}`,
+        press.answers
+      )
     let request: StartSessionRequest = {
       task: formatTask(action.run.task),
       workspace: press.picked?.workspace ?? action.run.workspace,

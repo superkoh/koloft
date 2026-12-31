@@ -428,3 +428,167 @@ describe('a source knows which of its cards the owner is not done with', () => {
     expect(notDone()).toEqual([])
   })
 })
+
+describe('the box for more words on an open card', () => {
+  const ADD = 'Anything to add? (optional)'
+  const cardWithOneButton = (key: string, title: string): InboxCardInput => ({
+    key,
+    title,
+    level: 'normal',
+    actions: [{ id: 'file', label: 'File it', run: { type: 'new-session', task: 'File it' } }]
+  })
+  const cardThatStartsOnAPick = (ownAnswer: boolean): InboxCardInput => ({
+    key: 'm1',
+    title: 'Mail from Ann',
+    level: 'normal',
+    blocks: [
+      {
+        type: 'choice',
+        id: 'q',
+        questions: [
+          {
+            id: 'how',
+            text: 'How to answer?',
+            multi: false,
+            ownAnswer,
+            options: [
+              { id: 'yes', label: 'Say yes' },
+              { id: 'no', label: 'Say no' }
+            ]
+          }
+        ]
+      }
+    ],
+    actions: [
+      {
+        id: 'reply',
+        label: 'Write a reply',
+        takes: ['q'],
+        run: { type: 'new-session', task: 'Reply. {answers}' }
+      }
+    ]
+  })
+  const addBox = (): HTMLTextAreaElement => screen.getByPlaceholderText(ADD)
+  const add = (value: string): void => void fireEvent.change(addBox(), { target: { value } })
+  const toldAfterTheHead = (nth: number): string =>
+    started[nth].task.split('\n').slice(1).join('\n')
+  const startedTimes = (times: number): Promise<void> =>
+    vi.waitFor(() => expect(started).toHaveLength(times))
+
+  beforeEach(() => {
+    places = []
+  })
+
+  it.each<[string, InboxCardInput, string[]]>([
+    ['is on a card with a button', cardWithOneButton('m1', 'Mail from Ann'), [ADD]],
+    ['is on a card that starts on a pick', cardThatStartsOnAPick(false), [ADD]],
+    [
+      'is not on a card with a text box of its own',
+      replyCard('m1', 'Mail from Ann'),
+      ['Optional note']
+    ],
+    [
+      'is not on a card that takes a typed answer of its own',
+      cardThatStartsOnAPick(true),
+      ['Type your own answer… (Enter sends it)']
+    ],
+    [
+      'is not on a card without a button',
+      { ...cardWithOneButton('m1', 'Mail from Ann'), actions: [] },
+      []
+    ]
+  ])('%s', (_, card, boxes) => {
+    source.post(card)
+    render(<InboxPage />)
+    const shown = screen.queryAllByRole<HTMLInputElement>('textbox')
+    expect(shown.map((box) => box.placeholder)).toEqual(boxes)
+  })
+
+  it('left empty, one press tells the session what the button says and nothing more', async () => {
+    source.post(cardWithOneButton('m1', 'Mail from Ann'))
+    render(<InboxPage />)
+    click(button('File it'))
+    await startedTimes(1)
+    expect(toldAfterTheHead(0)).toBe('File it')
+  })
+
+  it('adds its words, once, to the answer when a pick starts the session', async () => {
+    source.post(cardThatStartsOnAPick(false))
+    render(<InboxPage />)
+    add('be kind')
+    click(button('Say yes'))
+    await startedTimes(1)
+    const [task, ...added] = toldAfterTheHead(0).split('\n')
+    expect(task).toBe('Reply. How to answer? «Say yes»')
+    expect(added.join('\n').split('be kind')).toHaveLength(2)
+  })
+
+  it.each(['File it', 'Starts in docs ▾'])(
+    'after a click on "%s" keeps its words while the card asks where and after a failed start, and each press sends what it shows then',
+    async (asks) => {
+      places = [DOCS]
+      placesTheOwnerPicksFrom = [DOCS]
+      startFails = true
+      source.post(cardWithOneButton('m1', 'Mail from Ann'), {
+        startsIn: { workspace: DOCS.workspace, name: DOCS.name }
+      })
+      render(<InboxPage />)
+      add('first words')
+      click(button(asks))
+      await screen.findByText(QUESTION)
+      expect(addBox().value).toBe('first words')
+
+      add('second words')
+      click(button('Start'))
+      await screen.findByText(/No usable account/)
+      expect(addBox().value).toBe('second words')
+
+      add('third words')
+      click(button('Try again ›'))
+      await startedTimes(2)
+      await screen.findByText(/No usable account/)
+      add('')
+      click(button('Try again ›'))
+      await startedTimes(3)
+      const sent = started.map(({ task }) => task.match(/(first|second|third) words/g))
+      expect(sent).toEqual([['second words'], ['third words'], null])
+      expect(toldAfterTheHead(2)).toBe('File it')
+    }
+  )
+
+  it.each(['the card asks where', 'a start has failed'])(
+    'shows its words again when the owner leaves the page and comes back while %s, and the next press sends them',
+    async (moment) => {
+      const asking = moment === 'the card asks where'
+      places = asking ? [DOCS] : []
+      startFails = !asking
+      source.post(cardWithOneButton('m1', 'Mail from Ann'))
+      const page = render(<InboxPage />)
+      add('be kind')
+      click(button('File it'))
+      await screen.findByText(asking ? QUESTION : /No usable account/)
+
+      page.unmount()
+      render(<InboxPage />)
+      const before = started.length
+      expect(addBox().value).toBe('be kind')
+      click(button(asking ? 'Start' : 'Try again ›'))
+      await startedTimes(before + 1)
+      expect(started[before].task).toContain('be kind')
+    }
+  )
+
+  it('keeps the keys that elsewhere on the page press a button or open another card', () => {
+    source.post(cardWithOneButton('m1', 'Mail from Ann'))
+    source.post(cardWithOneButton('m2', 'Mail from Bob'))
+    render(<InboxPage />)
+    const pressed = vi.spyOn(window.api.inbox, 'press')
+    const box = addBox()
+    for (const key of ['1', '2', '3', 'ArrowDown', 'ArrowUp']) {
+      const theBoxGetsIt = fireEvent.keyDown(box, { key })
+      expect(theBoxGetsIt).toBe(true)
+      expect(addBox()).toBe(box)
+    }
+    expect(pressed).not.toHaveBeenCalled()
+  })
+})

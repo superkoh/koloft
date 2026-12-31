@@ -7,10 +7,10 @@ import { CHANNELS } from '../shared/ipc'
 export interface Cards {
   snapshot(): InboxSnapshot
   press(cardId: string, actionId: string, answers: InboxAnswers): void
-  startIn(cardId: string, workspace: string, ticked: boolean): void
+  startIn(cardId: string, workspace: string, ticked: boolean, answers: InboxAnswers): void
   askWhere(cardId: string): void
   cancelWhere(cardId: string): void
-  retry(cardId: string): void
+  retry(cardId: string, answers: InboxAnswers): void
   answering(cardIds: string[]): void
   dismiss(cardId: string): void
   clearNotes(): void
@@ -20,6 +20,8 @@ export interface ChannelDeps {
   cards: Cards
   toast(text: string): void
 }
+
+const areAnswers = (sent: unknown): sent is InboxAnswers => !!sent && typeof sent === 'object'
 
 export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
   const { cards } = deps
@@ -37,14 +39,14 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
   ipc.on(
     CHANNELS.press,
     onCard((id, action, answers) => {
-      if (typeof action === 'string' && answers && typeof answers === 'object')
-        cards.press(id, action, answers as InboxAnswers)
+      if (typeof action === 'string' && areAnswers(answers)) cards.press(id, action, answers)
     })
   )
   ipc.on(
     CHANNELS.startIn,
-    onCard((id, workspace, ticked) => {
-      if (typeof workspace === 'string') cards.startIn(id, workspace, ticked === true)
+    onCard((id, workspace, ticked, answers) => {
+      if (typeof workspace === 'string' && areAnswers(answers))
+        cards.startIn(id, workspace, ticked === true, answers)
     })
   )
   ipc.on(
@@ -57,7 +59,9 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
   )
   ipc.on(
     CHANNELS.retry,
-    onCard((id) => cards.retry(id))
+    onCard((id, answers) => {
+      if (areAnswers(answers)) cards.retry(id, answers)
+    })
   )
   ipc.on(
     CHANNELS.dismiss,
