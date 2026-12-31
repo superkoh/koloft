@@ -959,16 +959,19 @@ describe('what a tab on a machine gets from the login shell there', () => {
   const UPDATES_OFF = says('DISABLE_UPDATES=1')
   const OFF = { DISABLE_UPDATES: '1' }
   const NO_ANSWER: RunResult = { code: null, stdout: '', stderr: '' }
+  const CANNOT_BE_ASKED = 'ssh cannot be started'
 
   function aMachine() {
-    const answerToAsk: ((r: RunResult) => void)[] = []
+    const answerToAsk: ((r: RunResult | Promise<RunResult>) => void)[] = []
     const accounts = new GitMachineAccounts(() => new Promise((said) => answerToAsk.push(said)))
     return {
       asks: () => answerToAsk.length,
       loginPath: () => accounts.loginPath('box'),
       aTabStarts: (shellFiles?: string) => accounts.updateSwitches('box', shellFiles),
-      ask: async (n: number, isAnswered: RunResult) => {
-        answerToAsk[n - 1](isAnswered)
+      ask: async (n: number, isAnswered: RunResult | typeof CANNOT_BE_ASKED) => {
+        answerToAsk[n - 1](
+          isAnswered === CANNOT_BE_ASKED ? Promise.reject(new Error(isAnswered)) : isAnswered
+        )
         await new Promise(setImmediate)
       }
     }
@@ -1022,13 +1025,52 @@ describe('what a tab on a machine gets from the login shell there', () => {
     }
   )
 
-  it('stays what it was when that shell gives no answer, and the shell is asked again only after a minute, or at once when a shell file changed; a tab waits for that later ask only when a changed file was never answered', async () => {
+  it.each([
+    { theShell: 'hangs until its time is over', says: NO_ANSWER, whoGetsIt: 'after the next' },
+    {
+      theShell: 'ends before it answers',
+      says: { ...NO_ANSWER, code: 0, stdout: '\nlogin-path \n' },
+      whoGetsIt: 'after the next'
+    },
+    {
+      theShell: 'is cut off as the ssh link breaks',
+      says: { ...NO_ANSWER, code: 255 },
+      whoGetsIt: 'next'
+    },
+    { theShell: 'cannot even be asked', says: CANNOT_BE_ASKED, whoGetsIt: 'next' } as const
+  ])(
+    'stays what it was when a shell file changed and the shell there $theShell; what it says a minute later reaches the tab $whoGetsIt',
+    async ({ says: noAnswer, whoGetsIt }) => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        const { asks, aTabStarts, ask } = aMachine()
+        aTabStarts('as first seen')
+        await ask(1, UPDATES_OFF)
+        const afterTheChange = aTabStarts('changed')()
+        await ask(2, noAnswer)
+        expect(await afterTheChange).toEqual(OFF)
+        expect(await aTabStarts('changed')()).toEqual(OFF)
+        expect(asks()).toBe(2)
+
+        vi.setSystemTime(Date.now() + 61_000)
+        const next = aTabStarts('changed')()
+        expect(asks()).toBe(3)
+        await ask(3, UPDATES_ON)
+        expect(await next).toEqual(whoGetsIt === 'next' ? {} : OFF)
+        expect(await aTabStarts('changed')()).toEqual({})
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  it('stays what it was when that shell gives no answer, and the shell is asked again only after a minute, or at once when a shell file changed; no tab waits for it while the files are as at its last answer', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
       const { asks, loginPath, aTabStarts, ask } = aMachine()
       const first = aTabStarts('as first seen')
       const firstPath = loginPath()
-      await ask(1, NO_ANSWER)
+      await ask(1, CANNOT_BE_ASKED)
       expect(await firstPath).toBe('')
       expect(await first()).toEqual({})
       expect(await loginPath()).toBe('')
@@ -1047,27 +1089,19 @@ describe('what a tab on a machine gets from the login shell there', () => {
       expect(asks()).toBe(3)
       await ask(3, NO_ANSWER)
       expect(await afterAChange()).toEqual(OFF)
-      expect(await aTabStarts('changed')()).toEqual(OFF)
-      expect(asks()).toBe(3)
       const afterAnotherChange = aTabStarts('changed again')
       expect(asks()).toBe(4)
-      await ask(4, NO_ANSWER)
-      expect(await afterAnotherChange()).toEqual(OFF)
+      await ask(4, UPDATES_ON)
+      expect(await afterAnotherChange()).toEqual({})
 
-      vi.setSystemTime(Date.now() + 61_000)
-      const itWaits = aTabStarts('changed again')()
-      expect(asks()).toBe(5)
-      await ask(5, UPDATES_ON)
-      expect(await itWaits).toEqual({})
-
-      for (const nth of [6, 7]) {
+      for (const nth of [5, 6]) {
         expect(await aTabStarts('changed again')()).toEqual({})
         expect(asks()).toBe(nth)
         await ask(nth, NO_ANSWER)
         vi.setSystemTime(Date.now() + 61_000)
       }
       expect(await loginPath()).toBe('/opt/tools/bin')
-      expect(asks()).toBe(7)
+      expect(asks()).toBe(6)
     } finally {
       vi.useRealTimers()
     }

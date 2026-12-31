@@ -1078,6 +1078,18 @@ describe('updates switched off, and on again, in the shell profile there while K
     koloftHas(LISTED)
   })
 
+  const aFishThatRewritesItsOwnFileAtEachStart = {
+    shell: 'a stand-in for fish',
+    file: '.config/fish/config.fish',
+    given: () => {
+      const config = '"$HOME/.config/fish/config.fish"'
+      const itsOwnFile = '"$HOME/.config/fish/fish_variables"'
+      const starts = `[ "$1" = -c ] || { . ${config}; echo started >> ${itsOwnFile}; }`
+      writeProgram(inHome('fish'), `#!/bin/sh\n${starts}\nshift\nexec sh -c "$@"\n`)
+      return inHome('fish')
+    }
+  }
+
   it.each([
     { shell: 'zsh', file: '.zshrc', given: () => '/bin/zsh' },
     {
@@ -1104,15 +1116,7 @@ describe('updates switched off, and on again, in the shell profile there while K
         return '/bin/bash'
       }
     },
-    {
-      shell: 'a stand-in for fish',
-      file: '.config/fish/config.fish',
-      given: () => {
-        const readsItsConfig = '[ "$1" = -c ] || . "$HOME/.config/fish/config.fish"'
-        writeProgram(inHome('fish'), `#!/bin/sh\n${readsItsConfig}\nshift\nexec sh -c "$@"\n`)
-        return inHome('fish')
-      }
-    }
+    aFishThatRewritesItsOwnFileAtEachStart
   ])('reach the very next tab when the file is $file of $shell', async ({ file, given }) => {
     theirLoginShellReads(given(), file)
     expect(await switchesOfEachKindOfTab()).toEqual([undefined, undefined, undefined])
@@ -1129,15 +1133,21 @@ describe('updates switched off, and on again, in the shell profile there while K
     expect(await switchesOfEachKindOfTab()).toEqual(['1', '1', '1'])
   })
 
-  it('reach the tab after the next when the file is one that .zshrc loads, as no tab waits for the login shell then', async () => {
-    write(inHome('.aliases'), '')
-    theirLoginShellReads('/bin/zsh', '.zshrc', '. "$HOME/.aliases"')
-    expect(await switchesOfEachKindOfTab()).toEqual([undefined, undefined, undefined])
-    write(inHome('.aliases'), 'export DISABLE_UPDATES=1\n')
-    expect(await switchesOfEachKindOfTab()).toEqual([undefined, '1', '1'])
-    write(inHome('.aliases'), '')
-    expect(await switchesOfEachKindOfTab()).toEqual(['1', undefined, undefined])
-  })
+  it.each([
+    { shell: 'zsh', file: '.zshrc', given: () => '/bin/zsh' },
+    aFishThatRewritesItsOwnFileAtEachStart
+  ])(
+    'reach the tab after the next when the file is one that $file loads, as no tab waits for the login shell then',
+    async ({ file, given }) => {
+      write(inHome('.aliases'), '')
+      theirLoginShellReads(given(), file, '. "$HOME/.aliases"')
+      expect(await switchesOfEachKindOfTab()).toEqual([undefined, undefined, undefined])
+      write(inHome('.aliases'), 'export DISABLE_UPDATES=1\n')
+      expect(await switchesOfEachKindOfTab()).toEqual([undefined, '1', '1'])
+      write(inHome('.aliases'), '')
+      expect(await switchesOfEachKindOfTab()).toEqual(['1', undefined, undefined])
+    }
+  )
 
   it('make neither a tab wait whose look at the shell files fails, nor the next one, which gets what was asked behind it', async () => {
     const switchInTheNextTab = async (): Promise<string | undefined> =>
