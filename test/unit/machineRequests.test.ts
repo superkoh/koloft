@@ -26,6 +26,7 @@ import {
   TAB_PASS_ENV,
   takeBackPass
 } from '../../src/main/tabPass'
+import { markAttached } from '../../src/main/tabIds'
 import { mirrorHookDir } from '../../src/main/remote/paths'
 import type { RequestCallerState } from '../../src/main/host/machine'
 
@@ -88,7 +89,6 @@ function machineBackend(userData = tempFolderGoneAfterTheTest('koloft-machine-re
   const boundTo = new Map(Object.keys(MACHINE_TABS).map((id) => [id, `sid-of-${id}`]))
   const sessionsOfOtherAgents = new Map([
     ['pty-cx', 'codex:devbox:sid-cx'],
-    ['pty-cz', 'codex:devbox:sid-cz'],
     ['pty-g', 'agy:devbox:sid-g']
   ])
   const answeredFor: (string | undefined)[] = []
@@ -214,6 +214,7 @@ const waitingCommand = (tabId: string, tmux: string, pass?: string): unknown => 
   ...(request(tabId, tmux, pass) as object),
   pid: 77
 })
+const NO_SESSION_ID_UNTIL_ITS_FIRST_HOOK = ''
 const TABS_OF_EACH_AGENT = ['pty-a', 'pty-cx', 'pty-g']
 const PASS_BEFORE_THE_RESTART = 'a'.repeat(64)
 const beforeTheRestart = (tabId: string): string => `${tabId}-before-the-restart`
@@ -325,13 +326,11 @@ describe('koloft requests from a session on a remote machine', () => {
 
   it('a request the open line brought from a new Codex or Antigravity tab, or from a Workbench shell of one, waits while Koloft has no session for that tab yet and is carried out once it has, while one with a wrong pass is refused without that wait', async () => {
     const m = machineBackend()
-    m.release()
-    for (const id of ['n1', 'n2', 'n3']) m.callerNow.set(id, 'runs')
     const sessions = [...m.sessionsOfOtherAgents]
     m.sessionsOfOtherAgents.clear()
-    m.openLineSays('req-n1.json', waitingCommand('pty-cx', ''))
-    m.openLineSays('req-n2.json', waitingCommand('pty-g', 'k-sg'))
-    m.openLineSays('req-n3.json', waitingCommand('pty-wcx', ''))
+    m.openLineSays('req-n1.json', request('pty-cx', ''))
+    m.openLineSays('req-n2.json', request('pty-g', 'k-sg'))
+    m.openLineSays('req-n3.json', request('pty-wcx', ''))
     m.openLineSays('req-n4.json', request('pty-cx', '', 'not-its-pass'))
     await new Promise((r) => setTimeout(r, LONGER_THAN_THE_OPEN_LINE_GIVES_A_COPY_MS))
     expect(m.sent).toEqual([['devbox', 'n4', replyJson(refused(NOT_ITS_PASS))]])
@@ -421,12 +420,16 @@ describe('koloft requests from a session on a remote machine', () => {
     expect([...m.answeredFor].sort()).toEqual(TABS_OF_EACH_AGENT)
   }, 15_000)
 
-  it('a request the copy brings from a Claude Code, a Codex and an Antigravity tab that is back, but whose session Koloft does not know yet, waits until it does, instead of being told that Koloft does not know the session', async () => {
+  it('a request the copy brings from a Claude Code, a Codex and an Antigravity tab that attached to a session that ran on, but whose session Koloft does not know yet, waits until it does, instead of being told that Koloft does not know the session', async () => {
     const m = machineBackend()
     m.release()
-    const known = [...m.boundTo, ...m.sessionsOfOtherAgents]
-    m.boundTo.clear()
+    const sessions = [...m.sessionsOfOtherAgents]
     m.sessionsOfOtherAgents.clear()
+    m.boundTo.set('pty-a', NO_SESSION_ID_UNTIL_ITS_FIRST_HOOK)
+    for (const tabId of TABS_OF_EACH_AGENT) {
+      markAttached(tabId, true)
+      onTestFinished(() => markAttached(tabId, false))
+    }
     for (const id of ['s1', 's2', 's3']) m.callerNow.set(id, 'runs')
     m.drop('req-s1.json', waitingCommand('pty-a', 'k-sa'))
     m.drop('req-s2.json', waitingCommand('pty-cx', ''))
@@ -434,9 +437,39 @@ describe('koloft requests from a session on a remote machine', () => {
     await new Promise((r) => setTimeout(r, A_FEW_MIRROR_PULLS_MS))
     expect(m.answeredFor).toEqual([])
 
-    for (const [tabId, sessionId] of known) m.sessionsOfOtherAgents.set(tabId, sessionId)
+    m.boundTo.set('pty-a', 'sid-of-pty-a')
+    for (const [tabId, sessionId] of sessions) m.sessionsOfOtherAgents.set(tabId, sessionId)
     await vi.waitFor(() => expect(m.sent).toHaveLength(3), { timeout: A_FEW_SECONDS_MS })
     expect([...m.answeredFor].sort()).toEqual(TABS_OF_EACH_AGENT)
+  }, 15_000)
+
+  it('a request the copy brings from a new tab of each agent, or from a Workbench shell of one, is answered at once though Koloft knows no session of it yet', async () => {
+    const m = machineBackend()
+    m.release()
+    m.sessionsOfOtherAgents.clear()
+    m.boundTo.set('pty-a', NO_SESSION_ID_UNTIL_ITS_FIRST_HOOK)
+    m.drop('req-t1.json', waitingCommand('pty-a', 'k-sa'))
+    m.drop('req-t2.json', waitingCommand('pty-cx', ''))
+    m.drop('req-t3.json', waitingCommand('pty-g', 'k-sg'))
+    m.drop('req-t4.json', waitingCommand('pty-wcx', ''))
+    await vi.waitFor(() => expect(m.sent).toHaveLength(4), { timeout: A_FEW_SECONDS_MS })
+    expect([...m.answeredFor].sort()).toEqual(['pty-a', 'pty-cx', 'pty-cx', 'pty-g'])
+  })
+
+  it('of the requests that name the id a tab had before Koloft restarted, and that Koloft first sees once that tab is back, one from a tmux session is carried out only if the machine says its command still waits, and one a running Codex server sent, which names that id for good, without asking', async () => {
+    const m = machineBackend()
+    m.release()
+    eachTabIsBackUnderANewId()
+    for (const id of ['killed-1', 'killed-2']) m.callerNow.set(id, 'gone')
+    m.callerNow.set('waits', 'runs')
+    m.drop('req-killed-1.json', commandFromBeforeTheRestart('pty-a', 'k-sa'))
+    m.drop('req-killed-2.json', commandFromBeforeTheRestart('pty-g', 'k-sg'))
+    m.drop('req-waits.json', commandFromBeforeTheRestart('pty-a', 'k-sa'))
+    m.drop('req-server.json', commandFromBeforeTheRestart('pty-cx', ''))
+    await vi.waitFor(() => expect(m.sent).toHaveLength(2), { timeout: A_FEW_SECONDS_MS })
+    await new Promise((r) => setTimeout(r, A_FEW_MIRROR_PULLS_MS))
+    expect([...m.answeredFor].sort()).toEqual(['pty-a', 'pty-cx'])
+    expect([...m.callerChecks].sort()).toEqual(['killed-1', 'killed-2', 'waits'])
   }, 15_000)
 
   it('of the requests the copy brought before Koloft had their tab back, none is carried out whose command stopped meanwhile, be its request gone from the machine or left there by a kill, while one the machine could not be asked about is asked about again and then answered', async () => {
@@ -725,7 +758,7 @@ describe('koloft requests from a session on a remote machine', () => {
     })
   })
 
-  it('carries out a request that wants no answer, as a plain open sends, and only takes it away on the machine, even one from no tab of its own', async () => {
+  it('carries out a request that wants no answer, as a plain open sends, and only takes it away on the machine, even one from no tab of its own, and that one also when it was already copied before Koloft started', async () => {
     const m = machineBackend()
     m.drop('req-r11.json', { ...(request('pty-a', 'k-sa') as object), reply: false })
     m.drop('req-r12.json', { ...(request('pty-gone', 'k-gone') as object), reply: false })
@@ -736,5 +769,10 @@ describe('koloft requests from a session on a remote machine', () => {
       ['devbox', 'r12', null]
     ])
     expect(m.answeredFor).toEqual(['pty-a'])
+
+    const next = machineBackend(m.userData)
+    await vi.waitFor(() => expect(next.sent).toContainEqual(['devbox', 'r12', null]), {
+      timeout: A_FEW_SECONDS_MS
+    })
   })
 })

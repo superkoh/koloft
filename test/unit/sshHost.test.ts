@@ -9,6 +9,7 @@ import { tabPackageDir } from '../../src/main/remote/paths'
 import { diffBase as localDiffBase } from '../../src/main/gitStatus'
 import { localHost } from '../../src/main/host/localHost'
 import type { Host } from '../../src/main/host/host'
+import type { RequestCallerState } from '../../src/main/host/machine'
 import { GithubRepos } from '../../src/main/githubRepos'
 import { REMOTE_AGENT_SHIM } from '../../src/main/agentShim'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
@@ -543,21 +544,50 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
     }, 20_000)
 
     // PLATFORM§107
-    it('says a koloft command that runs in a process-id namespace of its own, and so gives a number that is another there, still waits, and that it is gone once no process has that number in a namespace', async () => {
+    it('says a koloft command that runs in a process-id namespace of its own, and so gives a number that is another there, still waits only if it started within 10 s before its request was written, or 1 s after, so that a later retry with the same number does not stand in for a killed one', async () => {
       const inTheSandbox = 2_000_000_002
       const { id, pid } = await koloftCommandWaitingThere('session', 'list')
-      const status = path.join(home, 'proc', String(pid), 'status')
-      fs.mkdirSync(path.dirname(status), { recursive: true })
+      const linuxStat = path.join(home, '.local', 'bin', 'stat')
+      fs.mkdirSync(path.dirname(linuxStat), { recursive: true })
+      fs.writeFileSync(
+        linuxStat,
+        '#!/bin/sh\n[ "$1 $2" = "-c %Y" ] && exec /usr/bin/stat -f %m "$3"\nexec /usr/bin/stat "$@"\n',
+        { mode: 0o755 }
+      )
+      const askedAt = Math.floor(Date.now() / 1000)
+      const requestFile = path.join(home, '.koloft', 'hook-sessions', `req-${id}.json`)
+      fs.utimesSync(requestFile, askedAt, askedAt)
+      const bootedAt = askedAt - 5000
+      const ticksPerS = Number(execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8' }))
+      const proc = path.join(home, 'proc')
+      const ofTheCommand = path.join(proc, String(pid))
+      fs.mkdirSync(ofTheCommand, { recursive: true })
+      fs.writeFileSync(path.join(proc, 'stat'), `cpu  1 2 3 4\nbtime ${bootedAt}\nprocesses 9\n`)
+      const runsThere = (numbers: string, startedAt: number): void => {
+        fs.writeFileSync(
+          path.join(ofTheCommand, 'status'),
+          `Name:\tkoloft\nNSpid:\t${numbers}\nNSpgid:\t1\n`
+        )
+        const fields4To21 = Array(18).fill('0').join(' ')
+        fs.writeFileSync(
+          path.join(ofTheCommand, 'stat'),
+          `${pid} (koloft) S ${fields4To21} ${(startedAt - bootedAt) * ticksPerS} 7 8\n`
+        )
+      }
       const withLinuxProc = machine((cmd, opts) => {
         const [, before, script] = /^(.* )([A-Za-z0-9+/=]+)$/s.exec(cmd)!
         const sent = Buffer.from(script, 'base64').toString('utf8')
         const there = `cd "$HOME"\n${sent.replaceAll('/proc/', 'proc/')}`
         return runOnMachine(before + Buffer.from(there).toString('base64'), opts)
       })
-      fs.writeFileSync(status, `Name:\tbash\nNSpid:\t${pid}\t${inTheSandbox}\nNSpgid:\t1\n`)
-      expect(await withLinuxProc.requestCallerWaits(id, inTheSandbox)).toBe('runs')
+      const seen: Record<string, RequestCallerState | undefined> = {}
+      for (const after of [-12, -10, 0, 1, 3]) {
+        runsThere(`${pid}\t${inTheSandbox}`, askedAt + after)
+        seen[after] = await withLinuxProc.requestCallerWaits(id, inTheSandbox)
+      }
+      expect(seen).toEqual({ '-12': 'gone', '-10': 'runs', 0: 'runs', 1: 'runs', 3: 'gone' })
 
-      fs.writeFileSync(status, `Name:\tbash\nNSpid:\t${pid}\nNSpgid:\t1\n`)
+      runsThere(String(pid), askedAt)
       expect(await withLinuxProc.requestCallerWaits(id, inTheSandbox)).toBe('gone')
     }, 20_000)
 
