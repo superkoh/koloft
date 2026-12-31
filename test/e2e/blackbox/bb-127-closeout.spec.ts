@@ -61,6 +61,7 @@ const SLOW = (): string => server.url('/download-slow?name=big.bin&ms=8000')
 const FILES_LABEL = 'Files'
 
 const DEVICE_FREE_PROMPT = 'geo'
+const ROOM_FOR_A_CLICK_TO_ANSWER_THE_PAGE_MS = 1000
 const CLOSE_BUTTON_RELATIVE_TO_TAB = '.x'
 
 async function browserUp(page: Page): Promise<void> {
@@ -89,7 +90,7 @@ async function openProbe(page: Page, app: Parameters<typeof guestPages>[0]): Pro
 
 test.describe('Black-box: the browser close-out, inside the Workbench web tab', () => {
   test.describe('permission prompts', () => {
-    test('BB-M01/M02: a page asking for the microphone shows a prompt, and Allow really hands it over', async ({
+    test('BB-M01/M02: a page asking for the microphone shows a prompt, and Allow really hands it over, but not to the second click of a double click', async ({
       page,
       app
     }) => {
@@ -103,7 +104,15 @@ test.describe('Black-box: the browser close-out, inside the Workbench web tab', 
       await expect(bar).toContainText('microphone')
       await expect(bar).toContainText(new URL(server.url('/probe')).origin)
 
-      await page.locator(BROWSER.permissionAllow).click()
+      const allow = page.locator(BROWSER.permissionAllow)
+      await allow.hover()
+      await page.mouse.down({ clickCount: 2 })
+      await page.mouse.up({ clickCount: 2 })
+      await page.waitForTimeout(ROOM_FOR_A_CLICK_TO_ANSWER_THE_PAGE_MS)
+      await expect(bar).toBeVisible()
+      expect(await Promise.race([asked, 'not answered yet'])).toBe('not answered yet')
+
+      await allow.click()
       await expect(bar).toBeHidden()
       expect(await asked).toBe('ok')
     })

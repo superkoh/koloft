@@ -343,9 +343,10 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
   forward mail, save drafts, and archive, label, mark or trash mails: each time Koloft first
   shows you all of it, every address, the whole text, every file or every mail, and does it only
   if you press `Allow`. No session can delete a mail for good. Turn a mailbox on in
-  `Settings ▸ Inbox`, and the conversations in its inbox that need you become cards: Koloft
-  looks every 5 minutes, changes nothing in Gmail, and sends the mails' text to your signed-in
-  AI tools to find what needs you. While a GitHub account is on there too, the mails GitHub
+  `Settings ▸ Inbox`, and the conversations in its inbox that you must deal with become
+  cards. Mails like the ones you dismiss stay out from then on. Koloft looks every 5 minutes,
+  changes nothing in Gmail, and sends the mails' text to your signed-in AI tools to find what
+  needs you. While a GitHub account is on there too, the mails GitHub
   itself sends are left out.
 - **Appearance** — terminal font and size, the built-in statusline and its cost/context
   widgets, auto-fetching git remotes for the "behind origin" hint.
