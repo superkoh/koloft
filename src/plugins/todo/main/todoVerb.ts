@@ -268,17 +268,15 @@ async function foldersOf(
   d: TodoVerbDeps,
   repo: string
 ): Promise<{ folders: string[]; maybeToo: string[] }> {
-  const looks = await Promise.all(
-    (await d.pinnedWorkspaces()).map(async ({ path }) => ({
-      path,
-      ...(await lookForRepo(d, path))
-    }))
-  )
   const notes = d.notes()
+  const withOwnNote = (await d.pinnedWorkspaces()).filter((w) => notes[w.path] !== undefined)
+  const looks = await Promise.all(
+    withOwnNote.map(async ({ path }) => ({ path, ...(await lookForRepo(d, path)) }))
+  )
   return {
     folders: looks.filter((l) => l.repo === repo).map((l) => l.path),
     maybeToo: looks.flatMap(({ path, couldNotAsk }) =>
-      couldNotAsk && notes[path] !== undefined
+      couldNotAsk
         ? [
             `${couldNotAsk}, so it does not know whether the note saved for the workspace ${workspaceLabel(path)} is one of this repository too: ${JSON.stringify(notes[path])}`
           ]
@@ -295,16 +293,17 @@ function workspaceLine(
 ): string {
   const note = notes[w.repo ?? w.path]
   const used = w.lastUsed ? `last used ${ageLabel(w.lastUsed, now)}` : 'no sessions yet'
+  const files = outOfReach ?? names.join(', ')
   if (w.couldNotAsk)
     return [
       basename(w.path),
       w.label,
       used,
       note === undefined
-        ? `${w.couldNotAsk}, so it does not know its GitHub repository, its to-do note or its files`
-        : `${w.couldNotAsk}, so it does not know its GitHub repository, whose own to-do note, if there is one, counts instead of this one saved for the folder: ${JSON.stringify(note)}`
+        ? `${w.couldNotAsk}, so it does not know its GitHub repository${w.remote ? ', its to-do note or its files' : ' or its to-do note'}`
+        : `${w.couldNotAsk}, so it does not know its GitHub repository, whose own to-do note, if there is one, counts instead of this one saved for the folder: ${JSON.stringify(note)}`,
+      ...(files ? [`files: ${files}`] : [])
     ].join(' · ')
-  const files = outOfReach ?? names.join(', ')
   return [
     basename(w.path),
     w.label,
@@ -414,7 +413,7 @@ async function gather(d: TodoVerbDeps, me: BackendId): Promise<string> {
   const [files, pullsOf, candidates] = await Promise.all([
     Promise.all(
       workspaces.map(async (w): Promise<FilesLook> =>
-        notes[w.repo ?? w.path] === undefined && !w.couldNotAsk
+        notes[w.repo ?? w.path] === undefined && !(w.remote && w.couldNotAsk)
           ? listedFiles(d, w.path).then(
               (found) => ({ names: found.map((f) => f.name) }),
               (error) => ({ names: [], outOfReach: couldNotLook(w.path, error) })
@@ -506,17 +505,20 @@ async function noteVerb(d: TodoVerbDeps, rest: string[]): Promise<AgentReply> {
   if (before.length !== 1) return refused(NOTE_USAGE, EXIT_USAGE)
   const found = resolveWorkspace(before[0], await d.pinnedWorkspaces())
   if (!found.ok) return refused(`koloft todo note: ${found.error}`)
+  const saving = rest.includes('--')
   const { path } = found.value
   const { repo, couldNotAsk } = await lookForRepo(d, path)
   if (couldNotAsk)
     return refused(
-      `koloft todo note: ${couldNotAsk}, so it does not know its GitHub repository, nor which to-do note counts for it.${rest.includes('--') ? ' Nothing was saved or removed.' : ''}`
+      `koloft todo note: ${couldNotAsk}, so it does not know its GitHub repository, nor which to-do note counts for it.${saving ? ' Nothing was saved or removed.' : ''}`
     )
   const key = repo ?? path
   const what = repo ? `repository ${repo}` : `workspace ${workspaceLabel(path)}`
+  const noteNow = d.notes()[key]
+  if (!saving && noteNow !== undefined) return answered(noteNow)
   const { folders, maybeToo } = repo ? await foldersOf(d, repo) : { folders: [], maybeToo: [] }
   for (const folder of folders) moveFolderNoteToRepo(d, repo, folder)
-  if (!rest.includes('--')) {
+  if (!saving) {
     const note = d.notes()[key]
     if (note !== undefined) return answered(note)
     return answered(

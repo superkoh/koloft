@@ -156,6 +156,18 @@ describe('GithubRepos when git gives no answer', () => {
     }
   })
 
+  it('after a forced look at a known repository fails, the next look that must tell "could not ask" from "no repository" and the other callers agree again as soon as git answers', async () => {
+    const { at, repos } = silentAtFirst()
+    at.silent = false
+    expect(await repos.ownerSlashName(root)).toBe('acme/widgets')
+    at.silent = true
+    expect(await repos.repoOf(root, true)).toBeNull()
+
+    at.silent = false
+    expect(await repos.ownerSlashNameOrThrow(root)).toBe('acme/widgets')
+    expect(await repos.ghOfRepo(root)).toMatchObject({ repo: { owner: 'acme', repo: 'widgets' } })
+  })
+
   it('on this Mac, a git that could not run is no answer, while one that finds no remote is', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-githubrepos-'))
     try {

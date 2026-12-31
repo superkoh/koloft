@@ -27,10 +27,15 @@ export interface GithubReposOptions {
   now?: () => number
 }
 
+interface RepoLook {
+  at: number
+  repo: GithubRepo | null
+  gotNoAnswer?: true
+}
+
 // PLATFORM§1
 export class GithubRepos {
-  private repos = new Map<string, { at: number; repo: GithubRepo | null }>()
-  private gotNoAnswerAt = new Map<string, number>()
+  private repos = new Map<string, RepoLook>()
   readonly fixture: GithubFixture | null
   private gitBin: string
 
@@ -49,33 +54,36 @@ export class GithubRepos {
   }
 
   async ownerSlashNameOrThrow(root: string): Promise<string | null> {
-    const repo = this.fixture ? this.fixture[root] : await this.repoOfOrThrow(root, false)
+    const repo = this.fixture ? this.fixture[root] : await this.repoOfOrThrow(root)
     return repo ? slug(repo) : null
   }
 
   async repoOf(root: string, force: boolean): Promise<GithubRepo | null> {
-    const noAnswerAt = this.gotNoAnswerAt.get(root)
-    if (!force && noAnswerAt !== undefined && this.now() - noAnswerAt < TTL_MS) return null
-    return this.repoOfOrThrow(root, force).catch(() => null)
+    const kept = this.keptLook(root)
+    return kept && !force ? kept.repo : this.lookOrThrow(root).catch(() => null)
   }
 
-  private async repoOfOrThrow(root: string, force: boolean): Promise<GithubRepo | null> {
-    let known = this.repos.get(root)
-    if (force || !known || this.now() - known.at >= TTL_MS) {
-      const out = await this.gitOrThrow(root, [
-        'config',
-        '--get-regexp',
-        '^remote\\..*\\.url'
-      ]).catch((error) => {
-        this.gotNoAnswerAt.set(root, this.now())
-        throw error
-      })
-      this.gotNoAnswerAt.delete(root)
+  private async repoOfOrThrow(root: string): Promise<GithubRepo | null> {
+    const kept = this.keptLook(root)
+    return kept && !kept.gotNoAnswer ? kept.repo : this.lookOrThrow(root)
+  }
+
+  private keptLook(root: string): RepoLook | undefined {
+    const look = this.repos.get(root)
+    return look && this.now() - look.at < TTL_MS ? look : undefined
+  }
+
+  private async lookOrThrow(root: string): Promise<GithubRepo | null> {
+    try {
+      const out = await this.gitOrThrow(root, ['config', '--get-regexp', '^remote\\..*\\.url'])
       const url = out === null ? null : pickRemoteUrl(out)
-      known = { at: this.now(), repo: url ? parseGithubRemote(url) : null }
-      this.repos.set(root, known)
+      const repo = url ? parseGithubRemote(url) : null
+      this.repos.set(root, { at: this.now(), repo })
+      return repo
+    } catch (error) {
+      this.repos.set(root, { at: this.now(), repo: null, gotNoAnswer: true })
+      throw error
     }
-    return known.repo
   }
 
   async repoFor(root: string): Promise<GithubRepo | null> {

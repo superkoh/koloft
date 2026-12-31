@@ -99,6 +99,7 @@ interface World {
   pulls?: TodoPulls
   files?: Record<string, Record<string, string>>
   outOfReach?: string[]
+  gitSilent?: string[]
   servers?: McpServer[]
   notes?: Record<string, string>
 }
@@ -106,6 +107,7 @@ interface World {
 function harness(world: World) {
   const notes = { ...(world.notes ?? {}) }
   const checked: string[] = []
+  const repoAsked: string[] = []
   const mergedAsked: string[] = []
   const mergedAskedOne: string[] = []
   const mergedAnswers: Record<string, string[] | null> = {}
@@ -130,6 +132,8 @@ function harness(world: World) {
     deleting: (r) => deleting.has(r.id),
     worktrees: async (ws) => world.worktrees?.[ws] ?? [],
     repoOf: async (ws) => {
+      repoAsked.push(ws)
+      if (world.gitSilent?.includes(ws)) throw new Error('git gave no answer')
       const knownFromBefore = world.repos?.[ws]
       if (!knownFromBefore && world.outOfReach?.includes(ws)) throw new Error('Operation timed out')
       return knownFromBefore ?? null
@@ -169,7 +173,7 @@ function harness(world: World) {
         session: { ...live(row('butler'), 'waiting'), tabId, backendId }
       })
     )
-  return { run, notes, checked, mergedAsked, mergedAskedOne, mergedAnswers }
+  return { run, notes, checked, repoAsked, mergedAsked, mergedAskedOne, mergedAnswers }
 }
 
 function sidebarOf(
@@ -565,6 +569,19 @@ describe('koloft todo', () => {
     expect(pulls).not.toContain('No workspace is on GitHub.')
   })
 
+  it('for a workspace on this Mac whose git gave no answer, says so, still lists its instruction and TODO files, and calls neither its GitHub repository nor its note absent', async () => {
+    const { run } = harness({
+      sidebar: sidebarOf([[NOTES_WS, []]]),
+      sessions: [],
+      gitSilent: [NOTES_WS],
+      files: { [NOTES_WS]: { 'AGENTS.md': '', 'TODO.md': '' } }
+    })
+    const workspaces = section((await run([])).text, 'WORKSPACES')
+    expect(workspaces).toContain('git gave no answer')
+    expect(workspaces).toMatch(/ · files: AGENTS\.md, TODO\.md$/)
+    expect(workspaces).not.toMatch(/no GitHub repository|no to-do note/)
+  })
+
   it('names each MCP server, which agents reach it and from where, once even when two project files above one workspace set it up, and which ones the butler’s own agent can use from its folder', async () => {
     const { run } = harness({
       sidebar: sidebarOf([]),
@@ -727,6 +744,29 @@ describe('koloft todo note', () => {
     expect(removed).toMatch(why)
     expect(removed).toContain('The TODO.md file.')
     expect(notes).toEqual({ [REMOTE]: 'The TODO.md file.' })
+  })
+
+  it('reading asks for the repository of another workspace only when the note is absent and that workspace has a note saved for its folder, so a silent machine is not waited for', async () => {
+    const { run, repoAsked } = harness({
+      sidebar: sidebarOf([
+        [SHOP, []],
+        [NOTES_WS, []],
+        [REMOTE, []]
+      ]),
+      sessions: [],
+      repos: { [SHOP]: 'octo/shop' },
+      notes: { [NOTES_WS]: 'The TODO.md file.' },
+      outOfReach: [REMOTE]
+    })
+    expect((await run(['note', 'shop'])).text).toBe(
+      'The repository octo/shop has no to-do note yet.'
+    )
+    expect(repoAsked).toEqual([SHOP, NOTES_WS])
+
+    await run(['note', 'shop', '--', 'Issues assigned to alice.'])
+    repoAsked.length = 0
+    expect((await run(['note', 'shop'])).text).toBe('Issues assigned to alice.')
+    expect(repoAsked).toEqual([SHOP])
   })
 
   const folderNoteBeforeTheRepo = (notes: Record<string, string>) =>
