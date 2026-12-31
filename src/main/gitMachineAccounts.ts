@@ -297,10 +297,8 @@ export class GitMachineAccounts {
     return facts && `${machinePaths(facts.home, fileNameOf).dir}/${sshKeyOnMachine(a)}`
   }
 
-  async sshGreeting(machine: string, args: string[]): Promise<GitRunResult | null> {
-    const r = await this.run(machine, SSH_GREETING, args, { timeoutMs: MACHINE_STEP_TIMEOUT_MS })
-    const theMachineRanIt = r.code === 0
-    return theMachineRanIt ? r : null
+  async sshGreeting(machine: string, args: string[]): Promise<GitRunResult> {
+    return this.run(machine, SSH_GREETING, args, { timeoutMs: MACHINE_STEP_TIMEOUT_MS })
   }
 
   async forget(machine: string, keys: string[]): Promise<GitAccountRemoveResult> {

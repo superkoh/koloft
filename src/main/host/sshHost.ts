@@ -461,8 +461,10 @@ printf '%s\\n%s\\n%s\\n%s %s\\n%s\\n' "$br" "$head" "$def" "$l" "$s" "$fh"
 [ "$br" != HEAD ] && [ -n "$def" ] || exit 0
 f=-
 if [ "$2" = 1 ]; then
-  if ${networkEnv('$r')} git -C "$r" fetch --quiet --no-auto-maintenance origin "\${def#origin/}" >/dev/null
-  then f=1; else f=0; fi
+  e=$(mktemp) || exit 1
+  if ${networkEnv('$r')} git -C "$r" fetch --quiet --no-auto-maintenance origin "\${def#origin/}" >/dev/null 2>"$e"
+  then f=1; else f=0; cat "$e" >&2; fi
+  rm -f "$e"
 fi
 c=$(g rev-list --left-right --count "HEAD...$def") && d=$(g status --porcelain -uno --ignore-submodules=all) && t=$(g rev-parse "$def") || exit 1
 printf '%s\\n%s\\n%s\\n%s\\n' "$f" "$c" "\${d:+dirty}" "$t"`

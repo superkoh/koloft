@@ -141,11 +141,12 @@ exit 0`
 
 export const MACHINE_SSH_KEY = `umask 077
 k="$HOME/${REMOTE_GIT_DIR}/$1"
-if [ ! -s "$k" ] || [ ! -s "$k.pub" ]; then
+if [ ! -s "$k" ]; then
   [ -n "$2" ] || exit 0
   mkdir -p "\${k%/*}" && rm -f "$k" "$k.pub" &&
     ssh-keygen -q -t ed25519 -N '' -C "$2" -f "$k" </dev/null >/dev/null || exit 1
 fi
+[ -s "$k.pub" ] || ssh-keygen -y -f "$k" </dev/null > "$k.pub" || exit 1
 cat "$k.pub"`
 
 export const HELPER_ANSWERS = `sh "$HOME/${REMOTE_GIT_DIR}/$1" "$2" get </dev/null 2>/dev/null | grep -q '^password='`
@@ -248,6 +249,7 @@ if [ "$1" = -G ]; then exec ssh "$@"; fi
 exec timeout 10 ssh "$@" </dev/null`
 
 export const SSH_GREETING = `${OWN_SETUP_ONLY}
+[ -z "$GIT_SSH_COMMAND" ] || { echo 'GIT_SSH_COMMAND is set there, and git uses it instead of the key' >&2; exit 0; }
 if command -v timeout >/dev/null 2>&1; then timeout 10 ssh "$@" </dev/null
 else ssh "$@" </dev/null; fi
 exit 0`
