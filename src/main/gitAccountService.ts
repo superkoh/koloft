@@ -499,7 +499,7 @@ export class GitAccountService {
     if (theLinkFailed) return notChecked(problemOf(hello))
     const login = loginFromSshGreeting(hello)
     if (!login && !SSH_KEY_REFUSED.test(hello.stderr))
-      return notChecked(problemOf({ code: null, stderr: hello.stderr }))
+      return notChecked(hello.stderr.trim().split('\n').at(-1) || 'no answer from the git server')
     if (!this.usesKeyOf(repo, a)) return undefined
     setGitPickSshKey(
       barePath(repo),

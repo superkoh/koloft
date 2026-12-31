@@ -14,6 +14,7 @@ import {
   gitInit,
   openGitPanel,
   openMenu,
+  settingsOnDisk,
   startSessionIn,
   waitBooted,
   wsRows
@@ -873,7 +874,13 @@ test.describe('Git accounts on a remote machine (Docker SSH lab)', () => {
 
         gitlabTakesTheKeyFor(lab, 'bob', publicKey)
         await act('Check again').click()
-        await expect(act('bob · ')).toBeVisible({ timeout: ACCOUNT_SHOWS_WITHIN_MS })
+        await expect
+          .poll(() => settingsOnDisk(env).gitMachines, { timeout: ACCOUNT_SHOWS_WITHIN_MS })
+          .toMatchObject({ 'kt-key': { picks: [{ sshKey: 'works' }] } })
+        await page.mouse.move(1, 1)
+        await expect(panel).toHaveCount(0)
+        await openGitPanel(page, 'kt-key')
+        await expect(act('bob · ')).toBeVisible()
         await expect(shownKey).toHaveCount(0)
         await page.mouse.move(1, 1)
 

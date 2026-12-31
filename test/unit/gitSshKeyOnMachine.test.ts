@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, beforeEach } from 'vitest'
+import { describe, it, expect, afterEach, beforeEach, onTestFinished } from 'vitest'
 import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
@@ -43,6 +43,8 @@ const KEYS_PAGE: Record<ForgeKind, string> = {
 }
 const LINK_IS_DOWN = 'ssh: connect to host devbox port 22: Operation timed out'
 const WANTS_A_PASSWORD = 'dev@devbox: Permission denied (publickey,password).'
+const GIT_SERVER_IS_DOWN = 'ssh: connect to host 127.0.0.1 port 2222: Connection refused'
+const GIT_SERVER_IS_UNKNOWN = 'Host key verification failed.'
 
 eachCaseHasAFreshMacAndMachine()
 
@@ -52,9 +54,17 @@ const gitAccountsOn = (machine: string): string => path.join(homeOf(machine), RE
 const sshServer = (kind: ForgeKind): string => path.join(world, 'ssh-server', SSH_PORT[kind])
 const reposOnTheServer = (kind: ForgeKind): string => path.join(sshServer(kind), 'repos')
 
+const NO_CONNECTION = 'no-connection'
+const STAYS_IN_THE_BACKGROUND = 'ssh-stays-in-the-background'
+
 const SSH_THAT_REACHES_ONLY_THE_FAKE_SERVERS = `#!/bin/sh
 [ "$1" = -G ] && exec /usr/bin/ssh -F /dev/null "$@"
 printf '%s\\n' "$*" >> "$HOME/ssh-calls"
+stays="$HOME/${STAYS_IN_THE_BACKGROUND}"
+case "$*" in
+  *ControlMaster=no*) ;;
+  *) [ -e "$stays" ] && rm "$stays" && { sleep 60 </dev/null >/dev/null & echo $! > "$stays.pid"; } ;;
+esac
 key= port=22
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -66,7 +76,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 server='${path.join(world, 'ssh-server')}'/$port
-[ -d "$server" ] || { echo "ssh: connect to host 127.0.0.1 port $port: Connection refused" >&2; exit 255; }
+[ ! -e "$server/${NO_CONNECTION}" ] || { cat "$server/${NO_CONNECTION}" >&2; exit 255; }
 public="$(ssh-keygen -y -f "$key" 2>/dev/null | cut -d' ' -f2)"
 login="$(awk -v key="$public" 'key != "" && $1 == key { print $2 }' "$server/keys")"
 [ -n "$login" ] || { echo "$1: Permission denied (publickey)." >&2; exit 255; }
@@ -75,9 +85,16 @@ verb="\${2%% *}" repo="\${2#*\\'}"
 exec git "\${verb#git-}" "$server/repos\${repo%\\'}"
 `
 
+const MKTEMP_IN_THE_MACHINES_OWN_FOLDER = `#!/bin/sh
+[ $# = 0 ] || exec /usr/bin/mktemp "$@"
+exec /usr/bin/mktemp "$HOME/tmp/XXXXXX"
+`
+
 let forges: Record<ForgeKind, FakeForge>
 let linkSays: string | undefined
 let linkBreaksAt: { script: string; when: 'before' | 'after'; says: string } | undefined
+let duringTheGreeting: (() => Promise<void>) | undefined
+let machineSets: string
 let crossedTheLink: string[]
 
 async function overTheLink(machine: string, cmd: string, input = ''): Promise<BytesResult> {
@@ -87,7 +104,7 @@ async function overTheLink(machine: string, cmd: string, input = ''): Promise<By
     () => homeOf(machine),
     () => '/bin/sh'
   )
-  const r = await inTheShellThere(cmd, { input: Buffer.from(input) })
+  const r = await inTheShellThere(`${machineSets}${cmd}`, { input: Buffer.from(input) })
   crossedTheLink.push(r.stdout.toString(), r.stderr)
   return r
 }
@@ -95,6 +112,7 @@ async function overTheLink(machine: string, cmd: string, input = ''): Promise<By
 const runOnMachine: MachineRun = async (machine, script, args = [], opts = {}) => {
   const breaksHere = linkBreaksAt?.script === script ? linkBreaksAt : undefined
   if (breaksHere?.when === 'before') linkSays = breaksHere.says
+  if (script === SSH_GREETING) await duringTheGreeting?.()
   const r = await overTheLink(machine, remoteAnswerCommand(script, args), opts.input)
   if (breaksHere) linkSays = breaksHere.says
   return { ...r, stdout: r.stdout.toString() }
@@ -120,12 +138,12 @@ function git(home: string, ...args: string[]): string {
 
 function setUpMachine(machine: string): void {
   const home = homeOf(machine)
-  fs.mkdirSync(path.join(home, '.local', 'bin'), { recursive: true })
-  fs.writeFileSync(
-    path.join(home, '.local', 'bin', 'ssh'),
-    SSH_THAT_REACHES_ONLY_THE_FAKE_SERVERS,
-    { mode: 0o755 }
-  )
+  for (const dir of ['.local/bin', 'tmp']) fs.mkdirSync(path.join(home, dir), { recursive: true })
+  for (const [name, program] of [
+    ['ssh', SSH_THAT_REACHES_ONLY_THE_FAKE_SERVERS],
+    ['mktemp', MKTEMP_IN_THE_MACHINES_OWN_FOLDER]
+  ])
+    fs.writeFileSync(path.join(home, '.local', 'bin', name), program, { mode: 0o755 })
   fs.writeFileSync(
     path.join(home, '.gitconfig'),
     '[user]\n\tname = Dev\n\temail = dev@example.com\n[credential]\n\thelper =\n'
@@ -141,6 +159,8 @@ function setUpSshServer(kind: ForgeKind): void {
 beforeEach(async () => {
   linkSays = undefined
   linkBreaksAt = undefined
+  duringTheGreeting = undefined
+  machineSets = ''
   crossedTheLink = []
   for (const machine of [MACHINE, OTHER_MACHINE]) setUpMachine(machine)
   for (const kind of ['gitea', 'gitlab'] as const) setUpSshServer(kind)
@@ -224,6 +244,10 @@ function thePlatformKnowsTheKeyAs(login: string, at: Checkout): void {
   )
 }
 
+function thePlatformForgetsAllKeys({ kind }: Checkout): void {
+  fs.writeFileSync(path.join(sshServer(kind), 'keys'), '')
+}
+
 const showsTheKey = (at: Checkout, notTakenYet: boolean): WorkspaceGitSsh => ({
   kind: 'key',
   publicKey: publicKeyOf(at),
@@ -236,6 +260,27 @@ async function inASessionThere({ machine, dir }: Checkout, line: string): Promis
     () => homeOf(machine),
     () => '/bin/sh'
   )(remoteShCommand(`cd "$1" && ${line}`, [dir]))
+}
+
+async function theKeyWorks(k: RunningKoloft, at: Checkout): Promise<void> {
+  expect(await k.service.checkSshKey(at.ws)).toBeUndefined()
+  expect(k.service.workspaceAccount(at.ws)?.login).toBe('bob')
+  expect(panel(k, at)).toBeUndefined()
+}
+
+function anSshStaysInTheBackgroundOn(machine: string): () => boolean {
+  const file = path.join(homeOf(machine), STAYS_IN_THE_BACKGROUND)
+  const kill = (signal: number | 'SIGKILL'): boolean => {
+    const pid = Number(fs.readFileSync(`${file}.pid`, 'utf8'))
+    try {
+      return pid > 0 && process.kill(pid, signal)
+    } catch {
+      return false
+    }
+  }
+  fs.writeFileSync(file, '')
+  onTestFinished(() => void kill('SIGKILL'))
+  return () => kill(0)
 }
 
 const sshCallsOn = (machine: string): string[] =>
@@ -263,10 +308,10 @@ function thePrivateKeyStayedOnTheMachine(at: Checkout): void {
 }
 
 describe('a repository on a machine, with an SSH remote on a server that refuses https', () => {
-  it.each(['gitea', 'gitlab'] as const)(
-    'on %s, is offered a key after a fetch there; the key is made on that machine for its owner only and just the public half comes to the Mac; the panel shows it, after a restart too, until the server greets it as that account; then Koloft’s fetch and pull and a session’s push use it; removing the account deletes it there',
-    async (kind) => {
-      const app = checkout(kind, 'app')
+  it(
+    'is offered a key after a fetch there; the key is made on that machine for its owner only and just the public half comes to the Mac; the panel shows it, after a restart too, until the server greets it as that account; then Koloft’s fetch and pull and a session’s push use it',
+    async () => {
+      const app = checkout('gitea', 'app')
       let k = launchKoloft(null, { runOnMachine })
       await bobIsPickedFor(k, app)
       await aFetchMakesThePanelOfferAKey(k, app)
@@ -279,7 +324,7 @@ describe('a repository on a machine, with an SSH remote on a server that refuses
       expect(panel(k, app)).toEqual(showsTheKey(app, true))
 
       thePlatformKnowsTheKeyAs('mallory', app)
-      await k.service.checkSshKey(app.ws)
+      expect(await k.service.checkSshKey(app.ws)).toBeUndefined()
       expect(panel(k, app)).toEqual(showsTheKey(app, true))
 
       k = await restartKoloft(k, { runOnMachine })
@@ -287,11 +332,9 @@ describe('a repository on a machine, with an SSH remote on a server that refuses
       expect(panel(k, app)).toEqual(showsTheKey(app, true))
 
       thePlatformKnowsTheKeyAs('bob', app)
-      await k.service.checkSshKey(app.ws)
-      expect(k.service.workspaceAccount(app.ws)?.login).toBe('bob')
-      expect(panel(k, app)).toBeUndefined()
+      await theKeyWorks(k, app)
 
-      publish(kind, 'app', 'second')
+      publish('gitea', 'app', 'second')
       expect(await koloftFetches(k, app)).toMatchObject({ fetched: true, behind: 1 })
       const before = git(homeOf(app.machine), '-C', app.dir, 'rev-parse', 'HEAD')
       const host = machineHost(app.machine)
@@ -305,23 +348,81 @@ describe('a repository on a machine, with an SSH remote on a server that refuses
           'git commit -q --allow-empty -m third && git push -q origin main'
         )
       ).toMatchObject({ code: 0 })
-      expect(
-        git(homeOf(app.machine), '-C', originOnTheServer(kind, 'app'), 'log', '--format=%s', 'main')
-      ).toBe('third\nsecond\nfirst')
+      const onTheServer = originOnTheServer('gitea', 'app')
+      expect(git(homeOf(app.machine), '-C', onTheServer, 'log', '--format=%s', 'main')).toBe(
+        'third\nsecond\nfirst'
+      )
       const withTheKey = `-i ${keyFile(app)} -o IdentitiesOnly=yes`
       for (const call of sshCallsOn(app.machine)) expect(call).toContain(withTheKey)
       thePrivateKeyStayedOnTheMachine(app)
-
-      expect(await k.service.remove(bobOn(kind), app.machine)).toEqual({ ok: true })
-      expect(fs.readdirSync(path.dirname(keyFile(app)))).toEqual([])
-      expect(k.service.workspaceAccount(app.ws)).toBeUndefined()
-      expect((await inASessionThere(app, 'git config core.sshCommand')).code).toBe(1)
     },
     A_WHOLE_FLOW_MS
   )
 
   it(
-    'each machine and each platform gets its own key: making or removing one leaves the others alone; a second repository of the same account there takes up the key already made, with nothing to click; one whose remote is an https address is offered none',
+    'when a key that worked is refused on Koloft’s own fetch, the panel shows it as not taken by itself; a key no longer on the machine is offered anew, on a check or on that fetch, and git there goes back to https; a lost public file is made again from the same key; picking the account again during a check leaves no empty key box; a fetch leaves no temp file and does not wait for what its ssh left running',
+    async () => {
+      const app = checkout('gitea', 'app')
+      const k = launchKoloft(null, { runOnMachine })
+      await bobIsPickedFor(k, app)
+
+      duringTheGreeting = () => k.service.pick(app.ws, bobOn('gitea'))
+      await k.service.makeSshKey(app.ws)
+      duringTheGreeting = undefined
+      expect(panel(k, app)).toBeUndefined()
+      expect(await koloftFetches(k, app)).toMatchObject({ fetched: false })
+      await expect
+        .poll(() => panel(k, app), { timeout: SHOWN_WITHIN_MS })
+        .toEqual(showsTheKey(app, true))
+
+      thePlatformKnowsTheKeyAs('bob', app)
+      await theKeyWorks(k, app)
+      const [theKey, itsPublicHalf] = [fs.readFileSync(keyFile(app), 'utf8'), publicKeyOf(app)]
+      fs.rmSync(`${keyFile(app)}.pub`)
+      await theKeyWorks(k, app)
+      expect(publicKeyOf(app)).toBe(itsPublicHalf)
+      expect(fs.readFileSync(keyFile(app), 'utf8')).toBe(theKey)
+
+      thePlatformForgetsAllKeys(app)
+      const sshLeftRunning = anSshStaysInTheBackgroundOn(MACHINE)
+      expect(await koloftFetches(k, app)).toMatchObject({ fetched: false })
+      expect(sshLeftRunning()).toBe(true)
+      await expect
+        .poll(() => panel(k, app), { timeout: SHOWN_WITHIN_MS })
+        .toEqual(showsTheKey(app, true))
+
+      const keyIsOfferedAnew: WorkspaceGitSsh = { kind: 'https-refused', sshOnly: false }
+      const gitThereIsBackOnHttps = async (): Promise<void> => {
+        expect((await inASessionThere(app, 'git config core.sshCommand')).code).toBe(1)
+        const { stdout } = await inASessionThere(app, 'git remote get-url origin')
+        expect(stdout.toString().trim()).toBe(`${forges.gitea.url}/acme/app.git`)
+      }
+      fs.rmSync(gitAccountsOn(MACHINE), { recursive: true })
+      expect(await k.service.checkSshKey(app.ws)).toBeUndefined()
+      expect(panel(k, app)).toEqual(keyIsOfferedAnew)
+      await gitThereIsBackOnHttps()
+
+      await k.service.makeSshKey(app.ws)
+      expect(publicKeyOf(app)).not.toBe(itsPublicHalf)
+      expect(panel(k, app)).toEqual(showsTheKey(app, true))
+      thePlatformKnowsTheKeyAs('bob', app)
+      await theKeyWorks(k, app)
+      expect(await koloftFetches(k, app)).toMatchObject({ fetched: true })
+
+      fs.rmSync(path.dirname(keyFile(app)), { recursive: true })
+      expect(await koloftFetches(k, app)).toMatchObject({ fetched: false })
+      await expect.poll(() => panel(k, app), { timeout: SHOWN_WITHIN_MS }).toEqual(keyIsOfferedAnew)
+      await expect
+        .poll(async () => (await inASessionThere(app, 'git config core.sshCommand')).code)
+        .toBe(1)
+      await gitThereIsBackOnHttps()
+      expect(fs.readdirSync(path.join(machineHome, 'tmp'))).toEqual([])
+    },
+    A_WHOLE_FLOW_MS
+  )
+
+  it(
+    'each machine and each platform gets its own key: making or removing one, with its account, leaves the others alone; a second repository of the same account there takes up the key already made, with nothing to click; one whose remote is an https address is offered none',
     async () => {
       const app = checkout('gitea', 'app')
       const lib = checkout('gitea', 'lib')
@@ -331,7 +432,7 @@ describe('a repository on a machine, with an SSH remote on a server that refuses
       const k = launchKoloft(null, { runOnMachine })
       await bobIsPickedFor(k, app, lib, plain, web, appElsewhere)
       expect(await koloftFetches(k, plain)).toMatchObject({ fetched: false })
-      for (const at of [app, web, appElsewhere]) await aFetchMakesThePanelOfferAKey(k, at)
+      await Promise.all([app, web, appElsewhere].map((at) => aFetchMakesThePanelOfferAKey(k, at)))
 
       await k.service.makeSshKey(app.ws)
       thePlatformKnowsTheKeyAs('bob', app)
@@ -349,65 +450,82 @@ describe('a repository on a machine, with an SSH remote on a server that refuses
       expect(await koloftFetches(k, lib)).toMatchObject({ fetched: true })
       expect(publicKeyOf(app)).toBe(bobsKeyOnTheFirstMachine)
 
-      for (const at of [web, appElsewhere]) {
-        await k.service.makeSshKey(at.ws)
-        expect(panel(k, at)).toEqual(showsTheKey(at, true))
-      }
+      await Promise.all([web, appElsewhere].map((at) => k.service.makeSshKey(at.ws)))
+      for (const at of [web, appElsewhere]) expect(panel(k, at)).toEqual(showsTheKey(at, true))
       expect(new Set([app, web, appElsewhere].map(publicKeyOf)).size).toBe(3)
       expect(k.service.workspaceAccount(plain.ws)?.login).toBe('bob')
       expect(panel(k, plain)).toBeUndefined()
 
-      await k.service.remove(bobOn('gitea'), MACHINE)
-      expect(fs.existsSync(keyFile(app))).toBe(false)
-      for (const at of [web, appElsewhere]) expect(panel(k, at)).toEqual(showsTheKey(at, true))
+      thePlatformKnowsTheKeyAs('bob', web)
+      await theKeyWorks(k, web)
+
+      expect(await k.service.remove(bobOn('gitea'), MACHINE)).toEqual({ ok: true })
+      expect(fs.readdirSync(path.dirname(keyFile(app))).sort()).toEqual(
+        [keyFile(web), `${keyFile(web)}.pub`].map((f) => path.basename(f))
+      )
+      expect(k.service.workspaceAccount(app.ws)).toBeUndefined()
+      expect((await inASessionThere(app, 'git config core.sshCommand')).code).toBe(1)
+      await theKeyWorks(k, web)
+      expect(panel(k, appElsewhere)).toEqual(showsTheKey(appElsewhere, true))
     },
     A_WHOLE_FLOW_MS
   )
 
-  it.each([
-    ['a broken link', LINK_IS_DOWN],
-    ['a machine that wants a password first', WANTS_A_PASSWORD]
-  ])(
-    'over %s, making the key says it could not and why, and the offer stays; when that comes between the key and its check, or the git server does not answer, the key is shown and not blamed; checking again later works, and a key that works is not doubted for it',
-    async (_name, says) => {
+  it(
+    'over a broken link, or to a machine that wants a password first, making the key says it could not and why, and the offer stays; a check that cannot be made, for that, for a git server out of reach or unknown there, or for a GIT_SSH_COMMAND of the machine that git prefers to the key, says why and never blames the key, one that works included',
+    async () => {
       const app = checkout('gitea', 'app')
       const k = launchKoloft(null, { runOnMachine })
       await bobIsPickedFor(k, app)
       await aFetchMakesThePanelOfferAKey(k, app)
+      const couldNot = (what: string, why: string): unknown =>
+        expect.stringContaining(`Koloft could not ${what} on ${MACHINE} (${why}`)
 
-      linkSays = says
-      const problem = await k.service.makeSshKey(app.ws)
-      expect(problem).toContain(`Koloft could not make an SSH key on ${MACHINE} (${says}`)
-      expect(panel(k, app)).toEqual(OFFERS_A_KEY)
-
-      linkSays = undefined
-      linkBreaksAt = { script: MACHINE_SSH_KEY, when: 'after', says }
-      expect(await k.service.makeSshKey(app.ws)).toBeUndefined()
-      expect(panel(k, app)).toEqual(showsTheKey(app, false))
+      for (const says of [LINK_IS_DOWN, WANTS_A_PASSWORD]) {
+        linkSays = says
+        expect(await k.service.makeSshKey(app.ws)).toEqual(couldNot('make an SSH key', says))
+        expect(panel(k, app)).toEqual(OFFERS_A_KEY)
+      }
 
       linkSays = undefined
-      linkBreaksAt = { script: SSH_GREETING, when: 'before', says }
-      await k.service.checkSshKey(app.ws)
-      expect(linkSays).toBe(says)
+      linkBreaksAt = { script: MACHINE_SSH_KEY, when: 'after', says: LINK_IS_DOWN }
+      expect(await k.service.makeSshKey(app.ws)).toEqual(
+        couldNot('check the SSH key', LINK_IS_DOWN)
+      )
       expect(panel(k, app)).toEqual(showsTheKey(app, false))
 
+      const aCheckOnlySays = async (why: string): Promise<void> => {
+        expect(await k.service.checkSshKey(app.ws)).toEqual(couldNot('check the SSH key', why))
+        expect(panel(k, app)).toEqual(showsTheKey(app, false))
+      }
+      for (const says of [LINK_IS_DOWN, WANTS_A_PASSWORD]) {
+        linkSays = undefined
+        linkBreaksAt = { script: SSH_GREETING, when: 'before', says }
+        await aCheckOnlySays(says)
+      }
       linkSays = undefined
       linkBreaksAt = undefined
-      thePlatformKnowsTheKeyAs('bob', app)
-      const [server, away] = [sshServer(app.kind), `${sshServer(app.kind)}-away`]
-      fs.renameSync(server, away)
-      await k.service.checkSshKey(app.ws)
-      expect(sshCallsOn(MACHINE).at(-1)).toContain(keyFile(app))
-      expect(panel(k, app)).toEqual(showsTheKey(app, false))
-      fs.renameSync(away, server)
 
-      await k.service.checkSshKey(app.ws)
-      expect(panel(k, app)).toBeUndefined()
+      thePlatformKnowsTheKeyAs('bob', app)
+      const noConnection = path.join(sshServer('gitea'), NO_CONNECTION)
+      for (const says of [GIT_SERVER_IS_DOWN, GIT_SERVER_IS_UNKNOWN]) {
+        fs.writeFileSync(noConnection, `${says}\n`)
+        await aCheckOnlySays(says)
+      }
+      fs.rmSync(noConnection)
+      machineSets = "GIT_SSH_COMMAND='ssh -4' "
+      await aCheckOnlySays('GIT_SSH_COMMAND is set there')
+      machineSets = ''
+
+      await theKeyWorks(k, app)
       expect(await koloftFetches(k, app)).toMatchObject({ fetched: true })
-      linkSays = says
-      await k.service.checkSshKey(app.ws)
-      expect(k.service.workspaceAccount(app.ws)?.login).toBe('bob')
+      linkSays = WANTS_A_PASSWORD
+      expect(await k.service.checkSshKey(app.ws)).toEqual(
+        couldNot('check the SSH key', WANTS_A_PASSWORD)
+      )
       expect(panel(k, app)).toBeUndefined()
+      linkSays = undefined
+      await theKeyWorks(k, app)
     },
     A_WHOLE_FLOW_MS
   )
