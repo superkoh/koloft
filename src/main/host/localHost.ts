@@ -107,6 +107,7 @@ async function readBytes(p: string, maxBytes = Infinity): Promise<Buffer> {
 export function localHost(github: GithubRepos, deps: LocalHostDeps): Host {
   return {
     listDir,
+    listDirOrThrow: listDir,
     dirExists,
     dirExistsOrThrow: dirExists,
     fileExists: (file) =>

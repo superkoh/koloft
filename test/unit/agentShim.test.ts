@@ -209,37 +209,51 @@ describe('koloft command still waiting for an answer when Koloft leaves', () => 
   )
 })
 
-describe('koloft session close while Koloft is still closing the session', () => {
+describe('how long koloft waits while Koloft is still at work on the answer', () => {
   const A_MACHINE_MIRROR_CARRIES_THE_ASK_AND_THE_ANSWER_WITHIN_MS = 10_000
+  const TWO_SSH_CALLS_TO_A_SILENT_MACHINE_ARE_STOPPED_WITHIN_MS = 20_000
+  const USUAL_MS = { shared: 10_000, own: 10_000, machine: 60_000 }
 
-  it('waits longer than Koloft takes at most to answer a close, with room for the way there and back, in a session on this Mac and on another machine', async () => {
+  async function waitedMs(words: string[]): Promise<typeof USUAL_MS> {
     const pidFile = fileNamingTheRunningKoloft(base, process.pid)
     const itsOwn = folderAgentShim('codex', agentDir, '/tmp/guide.txt', 'cannot write', pidFile)
-    const waitedMs = async (script: string, name: string): Promise<number> => {
-      const bin = path.join(base, name)
+    const waitedBy = async (script: string): Promise<number> => {
+      const bin = fs.mkdtempSync(path.join(base, 'bin-'))
       const slept = path.join(bin, 'slept')
       const sleepsWithoutStartingAProgram = path.join(bin, 'bash-env')
-      fs.mkdirSync(bin)
       fs.writeFileSync(path.join(bin, 'koloft'), script, { mode: 0o755 })
       fs.writeFileSync(sleepsWithoutStartingAProgram, `sleep() { echo "$1" >> '${slept}'; }\n`)
-      const r = await run(path.join(bin, 'koloft'), ['session', 'close', 'Fix login'], {
+      const r = await run(path.join(bin, 'koloft'), words, {
         ...claudeEnv(),
         HOME: base,
         BASH_ENV: sleepsWithoutStartingAProgram
       })
       expect(r.status).not.toBe(0)
       const naps = fs.readFileSync(slept, 'utf8').trim().split('\n')
-      return naps.reduce((ms, seconds) => ms + Number(seconds) * 1000, 0)
+      return naps.reduce((ms, seconds) => ms + Math.round(Number(seconds) * 1000), 0)
     }
-    const waits = await Promise.all([
-      waitedMs(SHARED_FOLDER_AGENT_SHIM, 'shared'),
-      waitedMs(itsOwn, 'own'),
-      waitedMs(REMOTE_AGENT_SHIM, 'machine')
-    ])
-    for (const waited of waits)
+    const [shared, own, machine] = await Promise.all(
+      [SHARED_FOLDER_AGENT_SHIM, itsOwn, REMOTE_AGENT_SHIM].map(waitedBy)
+    )
+    return { shared, own, machine }
+  }
+
+  it('koloft session close waits longer than Koloft takes at most to answer a close, with room for the way there and back, in a session on this Mac and on another machine', async () => {
+    for (const waited of Object.values(await waitedMs(['session', 'close', 'Fix login'])))
       expect(waited).toBeGreaterThanOrEqual(
         A_CLOSE_IS_ANSWERED_WITHIN_MS + A_MACHINE_MIRROR_CARRIES_THE_ASK_AND_THE_ANSWER_WITHIN_MS
       )
+  })
+
+  it('koloft todo waits the usual time and, on top of it, as long as two ssh calls to a machine that stays silent take, while another command waits the usual time', async () => {
+    expect(await waitedMs(['note'])).toEqual(USUAL_MS)
+    for (const words of [['todo'], ['todo', 'file', 'app', 'AGENTS.md']]) {
+      const waited = await waitedMs(words)
+      for (const where of ['shared', 'own', 'machine'] as const)
+        expect(waited[where], `${words.join(' ')}, ${where}`).toBeGreaterThanOrEqual(
+          USUAL_MS[where] + TWO_SSH_CALLS_TO_A_SILENT_MACHINE_ARE_STOPPED_WITHIN_MS
+        )
+    }
   })
 })
 

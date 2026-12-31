@@ -59,9 +59,11 @@ import { startFakeDiscord } from './helpers/fakeDiscord'
 import { runGit, setupGitFixture } from './helpers/gitFixture'
 import { closeSettings, EXT, openPluginPage, openSettings } from './helpers/extensions'
 import {
+  breakConnection,
   installFakeRemote,
   killFakeRemote,
   mirrorProjectDir,
+  REMOTE_HOST,
   REMOTE_WS_NAME,
   remoteDir,
   seedRemoteWorkspace
@@ -989,7 +991,7 @@ test.describe('The butler: one global session at the top of the sessions list, k
     }
   })
 
-  test('for a workspace on another machine, koloft todo lists its instruction files and koloft todo file reads one over the connection Koloft already has', async ({
+  test('for a workspace on another machine, koloft todo lists its instruction files and koloft todo file reads one over the connection Koloft already has; once that machine is out of reach, both say so', async ({
     env
   }) => {
     installFakeRemote(env)
@@ -1005,6 +1007,17 @@ test.describe('The butler: one global session at the top of the sessions list, k
       expect(await koloftSays(page, `todo file ${REMOTE_WS_NAME} AGENTS.md`)).toContain(
         'Needs decision (@octo): marks it.'
       )
+
+      breakConnection(env)
+
+      const outOfReach = `could not reach ${REMOTE_HOST}`
+      const file = await koloftRun(page, `todo file ${REMOTE_WS_NAME} AGENTS.md`)
+      expect(file.exit).toBe(1)
+      expect(file.text).toContain(outOfReach)
+      expect(file.text).not.toContain('is not one of the files')
+      const todo = await koloftRun(page, 'todo')
+      expect(todo.exit).toBe(0)
+      expect(todo.text).toMatch(new RegExp(`proj · .*${outOfReach}`))
     } finally {
       await close()
       killFakeRemote(env)
