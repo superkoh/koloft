@@ -13,6 +13,7 @@ import {
 } from './helpers/env'
 import { codexCalls } from './helpers/codex'
 import {
+  endedBar,
   agyConversationOnceFirstTurnEnded,
   centerTerm,
   killSession,
@@ -199,16 +200,18 @@ test.describe('an agent that exits on its own keeps its tab: the row says so, th
       fs.writeFileSync(path.join(env.home, 'fake-claude-crash-after-end'), '3')
 
       await runIn(page, centerTerm(page), '/exit')
-      await expect(page.locator('.toast-msg')).toHaveText(
-        'Claude session ended unexpectedly (exit code 3)',
-        { timeout: 20_000 }
-      )
+      await expect(endedBar(page)).toContainText('Claude stopped with an error (exit code 3)', {
+        timeout: 20_000
+      })
       await expect(row).toHaveCount(1)
       await expect(row.locator('.ws-tab-sub')).toHaveText('main · exited (code 3)')
+      await expect(row.locator('.ws-tab-act')).toHaveText(
+        'Claude stopped with an error (exit code 3)'
+      )
       expect(await termIds(page)).toEqual([tabId])
       await expect
         .poll(() => terminalText(page, tabId))
-        .toContain('[Koloft] Claude session ended unexpectedly (exit code 3)')
+        .toContain('[Koloft] Claude stopped with an error (exit code 3)')
       await expect(row.locator('.ws-tab-title')).not.toHaveText('Terminal')
 
       const [first] = readCalls(env)
@@ -248,7 +251,7 @@ test.describe('an agent that exits on its own keeps its tab: the row says so, th
       await expect
         .poll(() => terminalText(page, tabId))
         .toMatch(
-          /^\[Koloft\] Claude session ended unexpectedly \(exit code 3\)\n\[Koloft\] ⇧⌘R starts it again\nE+$/m
+          /^\[Koloft\] Claude stopped with an error \(exit code 3\)\n\[Koloft\] ⇧⌘R starts it again\nE+$/m
         )
       expect(await screenModes(page, tabId)).toEqual({ mouse: 'none', buffer: 'alternate' })
 

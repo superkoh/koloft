@@ -143,7 +143,8 @@ export const agent = {
     // AGY§36
     endsEachTurnAskingWhenTold: true,
     // AGY§37
-    asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: true
+    asksWhatTheOwnerMustDecideWhenItsTaskSaysTo: true,
+    exitsAsIfThePersonQuitWhenKilled: true
   },
   pureFunctions: {
     effortsAModelTakes: agyEffortsAModelTakes,

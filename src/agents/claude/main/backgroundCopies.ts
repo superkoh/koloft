@@ -29,6 +29,7 @@ interface BackgroundCopy extends InBackground {
   cwd: string
   forkedFrom?: string
   typedInTab?: string
+  movedInTab?: string
   typedAt?: number
   name?: string
   promptedAt?: unknown
@@ -78,8 +79,11 @@ function settingsFileOf({ respawnFlags }: JobState): string | undefined {
   return typeof settings === 'string' ? path.basename(settings) : undefined
 }
 
-function tabItWasTypedIn(state: JobState): string | undefined {
-  return typeof state.originCwd === 'string' ? settingsFileOf(state)?.split('.')[0] : undefined
+// CC§5
+function tabItCameFrom(state: JobState): Pick<BackgroundCopy, 'typedInTab' | 'movedInTab'> {
+  const tab = settingsFileOf(state)?.split('.')[0]
+  if (typeof state.originCwd === 'string') return { typedInTab: tab }
+  return state.forkParentSessionId === undefined ? { movedInTab: tab } : {}
 }
 
 // CC§5
@@ -115,7 +119,7 @@ function copyFrom(entry: JobEntry, state: JobState): BackgroundCopy | undefined 
     sessionId,
     cwd,
     forkedFrom,
-    typedInTab: tabItWasTypedIn(state),
+    ...tabItCameFrom(state),
     typedAt: typeof state.createdAt === 'string' ? Date.parse(state.createdAt) : undefined,
     name: typeof name === 'string' ? cutToATitle(name) : undefined,
     status,
@@ -209,7 +213,15 @@ export class BackgroundCopies {
   }
 
   jobHolding(sessionId: string): string | undefined {
-    return [...this.everyJobOn.values()].flat().find((job) => job.sessionId === sessionId)?.jobId
+    return this.jobOf(sessionId)?.jobId
+  }
+
+  tabItMovedIn(sessionId: string): string | undefined {
+    return this.jobOf(sessionId)?.movedInTab
+  }
+
+  private jobOf(sessionId: string): BackgroundCopy | undefined {
+    return [...this.everyJobOn.values()].flat().find((job) => job.sessionId === sessionId)
   }
 
   stopped(jobId: string): void {

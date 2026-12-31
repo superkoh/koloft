@@ -2799,6 +2799,23 @@ the removal if Koloft quits first.
     it. `/clear` there kept the job. `claude stop <jobId>` exited 0 and ended both.
   - In a git repository Claude Code tells a task to call EnterWorktree before it changes a file.
     The registry `cwd` is then the worktree; `cwd` and `originCwd` in `state.json` stay.
+- **← and then `/clear`: the hooks tell neither the move nor the tmux name, and a command started
+  before ← stays with the window's claude.** 2026-12-30, CC 2.1.358, a stand-in Messages API, a
+  throwaway Koloft: darwin-arm64 on a Mac and linux-arm64 over SSH in Docker. One command with
+  `run_in_background`, ←, Enter, one turn, `/clear`.
+  - The tab's hook log held no start line for the moved conversation. The start line of `/clear` named a third id. Only `continued-in`, the last record of
+    the first transcript while the window's claude ran, joined the first id to the second.
+  - Over SSH the hook lines of the moved conversation and of its `/clear` had an empty tmux name, as
+    a background process has no `TMUX`: the hook cannot rename the tmux session.
+  - The Stop hook of the moved conversation went on listing the command. The command's shell stayed a
+    child of the window's claude (4 of 4 on the Mac). Ending that claude left the command running with
+    no parent (2 of 2).
+  - `state.json` of the moved conversation, over SSH: `template: "bg"`, the tab's settings file in
+    `respawnFlags`, no `forkParentSessionId`; after `/clear` `resumeSessionId` held the new id and
+    `sessionId` the one before (1 of 1). A conversation that had entered a worktree **before** ← also
+    had `originCwd`, with `template: "bg"` (1 of 1), so `originCwd` alone does not tell a typed task.
+  - With no turn after ←, the command stopped in `/tasks` and then `/clear`, the moved conversation
+    had no transcript, and no record of the stop was found on disk (1 run on the Mac).
 - **What waking a stopped background session needs, seen in Koloft on a Mac.** 2026-12-29, CC
   2.1.358 darwin-arm64, a throwaway `HOME`, a signed-in test account, tabs that skip permission
   checks; one `/fork` copy, one task typed in the list, one conversation moved with ←.
@@ -2822,7 +2839,8 @@ background-move and background-job bullets and the `/fork` copy probe (2026-10-2
 above. Koloft dependents: the fork gate and session_id
 extraction in `src/plugins/sessions/main/hooks.ts`'s injected script (marked `CC§5`);
 `src/agents/claude/main/backgroundCopies.ts`, which lists the copies and says which settings
-files the jobs still name, `backgroundJobs.ts`
+files the jobs still name and which tab a moved conversation came from, `backend.ts` beside it,
+which follows `continued-in` to find the last task list after a restart, `backgroundJobs.ts`
 beside it, which stops one, and `claudeHooks.ts`, whose script keeps a copy's hooks off the
 window's tab and drops the `fork` and `startup` starts of a background process;
 `claudeSessionStore.ts` beside them, which lists neither a transcript with no conversation nor

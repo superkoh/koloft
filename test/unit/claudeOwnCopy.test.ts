@@ -88,6 +88,7 @@ const NEXT = '9.5.4'
 const NEWER = '9.5.9'
 const A_NEWER_KOLOFT = '0.91.0'
 const ACCOUNT = 'work'
+const A_JOB = '1a2b3c4d'
 const A_SESSION_ID = '01a2a53f-fb7f-7000-8000-000000000001'
 const KOLOFT_HAS_NOTED_THE_FILES_IT_LOOKED_AT_MS = 200
 
@@ -241,8 +242,15 @@ const whatATabHasBesideItsLine = (tab: TabStarted): NodeJS.ProcessEnv => ({
   ...tab.envSetForThisTab
 })
 
+// PLATFORM§2
 const runInAShell = (line: string, env: NodeJS.ProcessEnv, cwd = world.repo): Promise<unknown> =>
-  promisify(execFile)('/bin/zsh', ['-f', '-c', line], { cwd, env })
+  promisify(execFile)('/bin/zsh', ['-l', '-i', '-c', `export PATH="${shimDir}:$PATH"; ${line}`], {
+    cwd,
+    env
+  })
+
+const runTheLineOf = (tab: TabStarted): Promise<unknown> =>
+  runInAShell(tab.typedLine!, whatATabHasBesideItsLine(tab), tab.cwd)
 
 async function startTab(tabId: string, asked: Partial<CreateTabOptions> = {}): Promise<void> {
   expect(await backend.create({ kind: 'claude', cwd: world.repo, tabId, ...asked })).toMatchObject({
@@ -250,7 +258,7 @@ async function startTab(tabId: string, asked: Partial<CreateTabOptions> = {}): P
   })
   const tab = terminals.started.at(-1)!
   expect(tab.id).toBe(tabId)
-  await runInAShell(tab.typedLine!, whatATabHasBesideItsLine(tab), tab.cwd)
+  await runTheLineOf(tab)
 }
 
 async function whatRan(during: () => Promise<unknown>): Promise<string | undefined> {
@@ -264,14 +272,20 @@ async function whatRan(during: () => Promise<unknown>): Promise<string | undefin
 const aTabThatStartsRuns = (tabId: string): Promise<string | undefined> =>
   whatRan(() => startTab(tabId))
 
+function settingsFileGivenTo(tabId: string): string {
+  const args = linesOf(`args-of-${tabId}`)
+  expect(args).toContain('--settings')
+  return args[args.indexOf('--settings') + 1]
+}
+
 const settingsOfTab = (tabId: string) =>
-  JSON.parse(fs.readFileSync(path.join(settingsDir, `${tabId}.json`), 'utf8')) as {
+  JSON.parse(fs.readFileSync(settingsFileGivenTo(tabId), 'utf8')) as {
     env: Record<string, string>
     disableDeepLinkRegistration?: string
   }
 
 const whatTheTabSays = (tabId: string): Promise<string[]> =>
-  toldByTheStartHooks(path.join(settingsDir, `${tabId}.json`), 'startup', {
+  toldByTheStartHooks(settingsFileGivenTo(tabId), 'startup', {
     HOME: world.home,
     PATH: '/usr/bin:/bin'
   })
@@ -405,7 +419,7 @@ describe('once the list names a version', () => {
     }
   )
 
-  it('a tab that runs the copy tells it not to update itself and not to take over the claude-cli:// links; a tab that runs the person’s own is told neither', async () => {
+  it('a tab that runs the copy tells it not to update itself and not to take over the claude-cli:// links; a tab that runs the person’s own is told neither, nor to update its plugins', async () => {
     thePersonHas(OLDER)
     await theListNames(LISTED)
     await startTab('theirs')
@@ -413,6 +427,7 @@ describe('once the list names a version', () => {
     await startTab('the copy')
     expect(settingsOfTab('theirs')).not.toHaveProperty('disableDeepLinkRegistration')
     expect(settingsOfTab('theirs').env).not.toHaveProperty('DISABLE_AUTOUPDATER')
+    expect(settingsOfTab('theirs').env).not.toHaveProperty('FORCE_AUTOUPDATE_PLUGINS')
     expect(settingsOfTab('the copy').disableDeepLinkRegistration).toBe('disable')
     expect(settingsOfTab('the copy').env.DISABLE_AUTOUPDATER).toBe('1')
   })
@@ -546,38 +561,83 @@ describe('once the list names a version', () => {
 describe('the plugins of a tab that runs the copy', () => {
   const pluginsAreUpdatedIn = (tabId: string): boolean =>
     settingsOfTab(tabId).env.FORCE_AUTOUPDATE_PLUGINS === '1'
-  const koloftStartsToReadTheirShellProfile = (): Promise<void> => theListNames(LISTED)
 
-  beforeEach(() => {
+  beforeEach(async () => {
     thePersonHas(OLDER)
     koloftHas(LISTED)
+    await theListNames(LISTED)
   })
 
-  it('still get their updates, though the copy itself does not', async () => {
-    await koloftStartsToReadTheirShellProfile()
-    await startTab('tab')
-    expect(pluginsAreUpdatedIn('tab')).toBe(true)
-  })
-
-  const SWITCH = JSON.stringify({ env: { DISABLE_AUTOUPDATER: '1' } })
   it.each([
+    { profile: 'says nothing of it', adds: '' },
     {
-      where: 'in their shell profile',
-      turnOff: () => fs.appendFileSync(inHome('.zshrc'), 'export DISABLE_AUTOUPDATER=1\n')
-    },
+      profile: 'has every Perl load a module that is not there',
+      adds: 'export PERL5OPT=-Mno::such::module\n'
+    }
+  ])(
+    'still get their updates, though the copy itself does not, with a shell profile that $profile',
+    async ({ adds }) => {
+      fs.appendFileSync(inHome('.zshrc'), adds)
+      await startTab('tab')
+      expect(pluginsAreUpdatedIn('tab')).toBe(true)
+    }
+  )
+
+  const inTheirShellProfile = {
+    where: 'in their shell profile',
+    file: () => inHome('.zshrc'),
+    withUpdatesOff: (asItWas: string) => `${asItWas}export DISABLE_AUTOUPDATER=1\n`
+  }
+  const aNewTab = { kindOfTab: 'new', asked: {} }
+
+  it.each<{
+    kindOfTab: string
+    asked: Partial<CreateTabOptions>
+    where: string
+    file: () => string
+    withUpdatesOff: (asItWas: string) => string
+  }>([
+    { ...aNewTab, ...inTheirShellProfile },
+    { kindOfTab: 'resumed', asked: { resumeSessionId: A_SESSION_ID }, ...inTheirShellProfile },
+    { kindOfTab: 'scheduled', asked: { scheduled: true }, ...inTheirShellProfile },
     ...Object.entries(SETTINGS_FILES).map(([name, file]) => ({
+      ...aNewTab,
       where: `in ${name}`,
-      turnOff: () => writeIn(file(), SWITCH)
+      file,
+      withUpdatesOff: () => JSON.stringify({ env: { DISABLE_AUTOUPDATER: '1' } })
     })),
     {
+      ...aNewTab,
       where: 'in Claude Code’s own config',
-      turnOff: () => writeIn(inHome('.claude.json'), '{"autoUpdates": false}')
+      file: () => inHome('.claude.json'),
+      withUpdatesOff: () => '{"autoUpdates": false}'
     }
-  ])('get none when the person turned updates off $where', async ({ turnOff }) => {
-    turnOff()
-    await koloftStartsToReadTheirShellProfile()
-    expect(await aTabThatStartsRuns('tab')).toBe(copyOf(LISTED))
-    expect(pluginsAreUpdatedIn('tab')).toBe(false)
+  ])(
+    'get none in the next tab ($kindOfTab) after the person turns updates off $where while Koloft is open, and get them again in the next one after they turn them on',
+    async ({ asked, file, withUpdatesOff }) => {
+      const nextTabUpdatesThem = async (tabId: string): Promise<boolean> => {
+        expect(await whatRan(() => startTab(tabId, asked))).toBe(copyOf(LISTED))
+        return pluginsAreUpdatedIn(tabId)
+      }
+      expect(await nextTabUpdatesThem('before')).toBe(true)
+      const asItWas = fs.existsSync(file()) ? fs.readFileSync(file(), 'utf8') : '{}'
+      writeIn(file(), withUpdatesOff(asItWas))
+      expect(await nextTabUpdatesThem('turned off')).toBe(false)
+      writeIn(file(), asItWas)
+      expect(await nextTabUpdatesThem('turned on again')).toBe(true)
+    }
+  )
+
+  it('get none in a tab that joins a session in the background either, when the person turned updates off in their shell profile while Koloft is open', async () => {
+    await startTab('before')
+    fs.appendFileSync(inHome('.zshrc'), 'export DISABLE_AUTOUPDATER=1\n')
+    vi.spyOn(
+      backend as unknown as { backgroundJobOf(sessionId: string): Promise<string> },
+      'backgroundJobOf'
+    ).mockResolvedValue(A_JOB)
+    await startTab('joins', { resumeSessionId: A_SESSION_ID })
+    expect(linesOf('args-of-joins')).toEqual(expect.arrayContaining(['attach', A_JOB]))
+    expect(pluginsAreUpdatedIn('joins')).toBe(false)
   })
 })
 
@@ -679,6 +739,7 @@ describe('a person’s own Claude Code newer than the listed version', () => {
     await Promise.all(
       tabs.map((tabId) => backend.create({ kind: 'claude', cwd: world.repo, tabId }))
     )
+    await Promise.all(terminals.started.map(runTheLineOf))
     const said = await Promise.all(tabs.map(whatTheTabSays))
     expect(said.flat()).toEqual(saysBoth(LISTED))
   })

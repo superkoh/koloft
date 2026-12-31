@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { test, expect, launchApp } from './helpers/app'
 import {
   auxIcon,
@@ -53,6 +53,11 @@ const LATE_RELOAD_GRACE_MS = 5000
 async function showWorkbench(page: Page): Promise<void> {
   await expect(globeIcon(page)).toBeVisible({ timeout: 20_000 })
   await openBrowser(page)
+}
+
+const closeTabOf = async (page: Page, row: Locator): Promise<void> => {
+  const tab = (await row.getAttribute('data-tab-id'))!
+  await page.evaluate((id) => window.api.terminal.kill(id), tab)
 }
 
 async function browseTo(page: Page, url: string, title: string): Promise<void> {
@@ -372,7 +377,7 @@ test.describe('Workbench web tabs: an .html goes to a web tab, and the tab set s
     const srv = await startEchoServer()
     try {
       await startSessionIn(page, 'ws-a')
-      const [call] = await waitForCalls(env, 1)
+      await waitForCalls(env, 1)
       await showWorkbench(page)
       await browseTo(page, srv.url('/a'), 'Page A')
       await browseTo(page, srv.url('/b'), 'Page B')
@@ -380,7 +385,7 @@ test.describe('Workbench web tabs: an .html goes to a web tab, and the tab set s
       const loadsOfB = srv.count('/b')
 
       const row = wsRows(page, 'ws-a').first()
-      process.kill(call.pid, 'SIGHUP')
+      await closeTabOf(page, row)
       await expect(row).toHaveClass(/\bcold\b/, { timeout: 60_000 })
 
       await row.click()
@@ -461,7 +466,7 @@ test.describe('Workbench web tabs: an .html goes to a web tab, and the tab set s
     const srv = await startEchoServer()
     try {
       await startSessionIn(page, 'ws-a')
-      const [call] = await waitForCalls(env, 1)
+      await waitForCalls(env, 1)
       await showWorkbench(page)
       await browseTo(page, srv.url('/a'), 'Page A')
       await browseTo(page, srv.url('/b'), 'Page B')
@@ -479,7 +484,7 @@ test.describe('Workbench web tabs: an .html goes to a web tab, and the tab set s
       await expect.poll(() => srv.count('/download-slow'), { timeout: 30_000 }).toBe(1)
 
       const row = wsRows(page, 'ws-a').first()
-      process.kill(call.pid, 'SIGHUP')
+      await closeTabOf(page, row)
       await expect(row).toHaveClass(/\bcold\b/, { timeout: 60_000 })
       await landsOnTheWorkspaceRow(page, 'ws-a')
       await openMenu(page, row)

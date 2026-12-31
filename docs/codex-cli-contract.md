@@ -805,6 +805,10 @@ normal. With four app-servers resuming one thread at once, three showed the same
 empty composer (one press is enough; it prints the `codex resume <id>` line first).
 Measured 2026-10-29, codex 0.166.0, a python pty 80×24, the owner's own `CODEX_HOME`.
 
+**A TUI ended by a signal dies by that signal**: SIGTERM, SIGHUP, SIGINT and SIGKILL each
+showed as the signal itself, never as an exit code, at an idle composer. Measured
+2026-12-30, codex 0.180.0 darwin-arm64, a python pty, a scratch `CODEX_HOME`, one run each.
+
 **From 0.166.0 the npm `codex` is one process.** Its `bin/codex.js` replaces itself with
 the native binary (`execve`), so the pid that ran `node …/.bin/codex` becomes
 `…/codex-darwin-arm64/vendor/…/bin/codex` with the same arguments; on 0.165.0 the same

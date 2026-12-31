@@ -485,7 +485,7 @@ export async function launchClaudeOnMachine(
   modelPickedSinceItsLastReply?: string
 ): Promise<ClaudeLaunchPlan> {
   await machine.ready()
-  await machine.reachOrThrow()
+  const updateSwitchesNow = await machine.reachAndAskForUpdateSwitches()
   const { attachesTo } = asked
   const spec: ClaudeLaunchOnItsModel = attachesTo
     ? asked
@@ -515,7 +515,7 @@ export async function launchClaudeOnMachine(
   // ADR-0030
   if (pickKey && !account) throw new Error(d.noAccountMessage())
   const loginPath = startsTmux ? await opened.loginPath : ''
-  const updateSwitches = startsTmux ? await opened.updateSwitches : {}
+  const updateSwitches = startsTmux ? await updateSwitchesNow() : {}
   // CC§9
   const model = spec.model && account?.env.ANTHROPIC_MODEL ? args.args.indexOf('--model') : -1
   const claudeArgs = args.args.filter((_, i) => model < 0 || (i !== model && i !== model + 1))

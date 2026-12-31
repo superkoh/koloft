@@ -27,8 +27,10 @@ import {
 } from '../../src/agents/claude/main/claudeSessionRegistry'
 import { GitMachineAccounts } from '../../src/main/gitMachineAccounts'
 import { isNewer } from '../../src/main/releaseNotes'
+import { LOOK_AT_THE_SHELL_FILES } from '../../src/main/remote/gitAccounts'
 import { NODE_VERSION, remoteAnswerCommand } from '../../src/main/remote/install'
 import type { OwnCopyWanted } from '../../src/main/remote/ownCopy'
+import type { RunResult } from '../../src/main/remote/ssh'
 import {
   claudeBackendIn,
   MACHINE,
@@ -65,7 +67,10 @@ let served: string
 let tabsMade: number
 let thePersonsFolder: string
 let loginPath: string
+let theirShell: string
+let theLookAtTheShellFilesFails: boolean
 let theirLoginShellSays: Partial<MachineSetup>
+let answersOfTheirLoginShell: Promise<unknown>[]
 
 const machineThere = machineWithOwnCopies({ command: 'claude', home: () => home })
 const { inHome, linesOf, write, onItsPath, give, copies, theMachineIs, theLine, lastTouched } =
@@ -77,26 +82,46 @@ const personsClaude = (): string => path.join(thePersonsFolder, 'claude')
 const onlyTheirLoginShellFindsTheirs = (): void => {
   thePersonsFolder = loginPath = inHome('.nvm', 'versions', 'node', 'v24.0.0', 'bin')
 }
-const theirLoginShellReads = (shell: string, file: string, ...lines: string[]): void => {
+const theirProfileSays = (file: string, ...lines: string[]): void => {
   const profile = [
-    'echo asked >> "$HOME/login-shell-asked"',
     'echo Welcome to the box',
     'export A_KEY_OF_THEIR_SHELL=made-up',
     'export PATH="$HOME/.local/bin:/usr/bin:/bin"',
     ...lines
   ]
   write(inHome(file), `${profile.join('\n')}\n`)
+}
+const theirLoginShellReads = (shell: string, file: string, ...lines: string[]): void => {
+  theirProfileSays(file, ...lines)
+  theirShell = shell
   const overSsh = shellOnThisMacAsTheMachine(
     () => home,
     () => shell
   )
-  const accounts = new GitMachineAccounts(async (_machine, script, args) => {
-    const said = await overSsh(`export SHELL=${shell}; ${remoteAnswerCommand(script, args)}`)
-    return { ...said, stdout: said.stdout.toString() }
+  let aTabHasNothingElseToDo = (): void => {}
+  const accounts = new GitMachineAccounts((_machine, script, args) => {
+    const slowUnlessTheFirst = answersOfTheirLoginShell.length
+      ? new Promise<void>((done) => (aTabHasNothingElseToDo = done))
+      : undefined
+    const answer = async (): Promise<RunResult> => {
+      await slowUnlessTheFirst
+      const said = await overSsh(`export SHELL=${shell}; ${remoteAnswerCommand(script, args)}`)
+      return { ...said, stdout: said.stdout.toString() }
+    }
+    const answered = answer()
+    answersOfTheirLoginShell.push(answered)
+    return answered
   })
   theirLoginShellSays = {
     loginPath: () => accounts.loginPath(MACHINE),
-    updateSwitches: () => accounts.updateSwitches(MACHINE)
+    updateSwitches: (shellFiles) => {
+      const switches = accounts.updateSwitches(MACHINE, shellFiles)
+      return () => {
+        const got = switches()
+        aTabHasNothingElseToDo()
+        return got
+      }
+    }
   }
 }
 const copyOf = (version: string): string => copies(version, 'claude')
@@ -156,7 +181,10 @@ beforeEach(() => {
   tabsMade = 0
   thePersonsFolder = onItsPath('')
   loginPath = ''
+  theirShell = '/bin/sh'
+  theLookAtTheShellFilesFails = false
   theirLoginShellSays = {}
+  answersOfTheirLoginShell = []
   machineThere.setUp({
     beforeTheLine: `if [ "$url" = ${INSTALLER} ]; then
   printf '%s\\n' 'cp "$HOME/from-the-installer" "$HOME/.local/bin/claude"'
@@ -177,10 +205,12 @@ afterEach(async () => {
 
 const wants = (version: string, ...takenBack: string[]): OwnCopyWanted => ({ version, takenBack })
 
-const asksClaudesOwnFiles = (cmd: string): boolean =>
-  /"modelId":|\.claude\/sessions/.test(
-    Buffer.from(cmd.slice(cmd.lastIndexOf(' ') + 1), 'base64').toString('utf8')
-  )
+const scriptIn = (cmd: string): string =>
+  Buffer.from(cmd.slice(cmd.lastIndexOf(' ') + 1), 'base64').toString('utf8')
+const looksAtTheShellFiles = (cmd: string): boolean =>
+  scriptIn(cmd).includes(LOOK_AT_THE_SHELL_FILES)
+const looksAtFilesOfThePerson = (cmd: string): boolean =>
+  looksAtTheShellFiles(cmd) || /"modelId":|\.claude\/sessions/.test(scriptIn(cmd))
 
 interface TabThere {
   status: number | null
@@ -201,7 +231,7 @@ async function scriptOfATab(
   const tabId = `pty-t${++tabsMade}`
   const inItsShell = shellOnThisMacAsTheMachine(
     () => home,
-    () => '/bin/sh'
+    () => theirShell
   )
   const overSsh = recordingSsh()
   const cwd = `ssh://${MACHINE}${project}`
@@ -215,7 +245,13 @@ async function scriptOfATab(
       onSessionBound: () => {}
     } as unknown as ClaudeSetup['store'],
     machine: {
-      run: (cmd, opts) => (asksClaudesOwnFiles(cmd) ? inItsShell : overSsh.run)(cmd, opts),
+      run: async (cmd, opts) => {
+        if (theLookAtTheShellFilesFails && looksAtTheShellFiles(cmd))
+          return { code: null, stdout: Buffer.alloc(0), stderr: '' }
+        return looksAtFilesOfThePerson(cmd)
+          ? inItsShell(`export SHELL=${theirShell}; ${cmd}`, opts)
+          : overSsh.run(cmd, opts)
+      },
       ownCopy: () => wanted,
       loginPath: async () => loginPath,
       hookSettings: (id, dir, allowKoloft, playwrightServers) =>
@@ -240,6 +276,7 @@ async function tab(
   for (const name of ['ran', 'args-of-the-last', 'env-of-the-last', 'claude-typed-inside'])
     fs.rmSync(inHome(name), { force: true })
   const { status, onTheScreen } = await machineThere.run(script)
+  await Promise.all(answersOfTheirLoginShell)
   const ran = linesOf('ran')
   expect(ran.length, onTheScreen).toBeLessThanOrEqual(1)
   const args = linesOf('args-of-the-last')
@@ -1011,20 +1048,121 @@ it.each([
   },
   { person: 'left updates on', lines: [], reaches: {} }
 ])(
-  'the person’s own claude, in a new tab and a resumed one, gets the update switches of their login shell and nothing else of it, asked once, when the person $person',
+  'the person’s own claude, in a new tab and a resumed one, gets the update switches of their login shell and nothing else of it, when the person $person',
   async ({ lines, reaches }) => {
     thePersonHas(OLDER)
     theirLoginShellReads('/bin/zsh', '.zshrc', ...lines)
-    const withItsPathOnly = await tab(undefined, {}, { updateSwitches: async () => ({}) })
+    const withItsPathOnly = await tab(undefined, {}, { updateSwitches: () => async () => ({}) })
     for (const asked of [{}, { sessionId: randomUUID() }]) {
       const { status, ran, env } = await tab(undefined, asked)
       expect({ status, ran }).toEqual({ status: 0, ran: personsClaude() })
       const added = Object.entries(env).filter(([name]) => !(name in withItsPathOnly.env))
       expect(Object.fromEntries(added)).toEqual(reaches)
     }
-    expect(linesOf('login-shell-asked')).toEqual(['asked'])
   }
 )
+
+// PLATFORM§33
+describe('updates switched off, and on again, in the shell profile there while Koloft is open', () => {
+  const switchesOfEachKindOfTab = async (): Promise<(string | undefined)[]> => {
+    const newOnTheCopy = await tab(wants(LISTED))
+    const resumedOnTheirs = await tab(undefined, { sessionId: randomUUID() })
+    const scheduledOnTheirs = await tab(undefined, { scheduled: true })
+    expect(newOnTheCopy.ran).toBe(copyOf(LISTED))
+    for (const { ran } of [resumedOnTheirs, scheduledOnTheirs]) expect(ran).toBe(personsClaude())
+    return [newOnTheCopy, resumedOnTheirs, scheduledOnTheirs].map(({ env }) => env.DISABLE_UPDATES)
+  }
+
+  beforeEach(() => {
+    thePersonHas(OLDER)
+    koloftHas(LISTED)
+  })
+
+  const aFishThatRewritesItsOwnFileAtEachStart = {
+    shell: 'a stand-in for fish',
+    file: '.config/fish/config.fish',
+    given: () => {
+      const config = '"$HOME/.config/fish/config.fish"'
+      const itsOwnFile = '"$HOME/.config/fish/fish_variables"'
+      const starts = `[ "$1" = -c ] || { . ${config}; echo started >> ${itsOwnFile}; }`
+      writeProgram(inHome('fish'), `#!/bin/sh\n${starts}\nshift\nexec sh -c "$@"\n`)
+      return inHome('fish')
+    }
+  }
+
+  it.each([
+    { shell: 'zsh', file: '.zshrc', given: () => '/bin/zsh' },
+    {
+      shell: 'zsh with a ZDOTDIR',
+      file: 'dots/.zshrc',
+      given: () => {
+        write(inHome('.zshenv'), 'export ZDOTDIR="$HOME/dots"\n')
+        return '/bin/zsh'
+      }
+    },
+    {
+      shell: 'zsh with a ZDOTDIR that is not exported, in a .zshenv that prints',
+      file: 'dots/.zshrc',
+      given: () => {
+        write(inHome('.zshenv'), 'echo Hello\nZDOTDIR="$HOME/dots"\n')
+        return '/bin/zsh'
+      }
+    },
+    {
+      shell: 'bash',
+      file: '.bashrc',
+      given: () => {
+        write(inHome('.profile'), '. "$HOME/.bashrc"\n')
+        return '/bin/bash'
+      }
+    },
+    aFishThatRewritesItsOwnFileAtEachStart
+  ])('reach the very next tab when the file is $file of $shell', async ({ file, given }) => {
+    theirLoginShellReads(given(), file)
+    expect(await switchesOfEachKindOfTab()).toEqual([undefined, undefined, undefined])
+    theirProfileSays(file, 'export DISABLE_UPDATES=1')
+    expect(await switchesOfEachKindOfTab()).toEqual(['1', '1', '1'])
+    theirProfileSays(file)
+    expect(await switchesOfEachKindOfTab()).toEqual([undefined, undefined, undefined])
+  })
+
+  it('stay as they were when .zshrc is changed so that it ends the login shell before it answers', async () => {
+    theirLoginShellReads('/bin/zsh', '.zshrc', 'export DISABLE_UPDATES=1')
+    expect(await switchesOfEachKindOfTab()).toEqual(['1', '1', '1'])
+    theirProfileSays('.zshrc', 'exit 1')
+    expect(await switchesOfEachKindOfTab()).toEqual(['1', '1', '1'])
+  })
+
+  it.each([
+    { shell: 'zsh', file: '.zshrc', given: () => '/bin/zsh' },
+    aFishThatRewritesItsOwnFileAtEachStart
+  ])(
+    'reach the tab after the next when the file is one that $file loads, as no tab waits for the login shell then',
+    async ({ file, given }) => {
+      write(inHome('.aliases'), '')
+      theirLoginShellReads(given(), file, '. "$HOME/.aliases"')
+      expect(await switchesOfEachKindOfTab()).toEqual([undefined, undefined, undefined])
+      write(inHome('.aliases'), 'export DISABLE_UPDATES=1\n')
+      expect(await switchesOfEachKindOfTab()).toEqual([undefined, '1', '1'])
+      write(inHome('.aliases'), '')
+      expect(await switchesOfEachKindOfTab()).toEqual(['1', undefined, undefined])
+    }
+  )
+
+  it('make neither a tab wait whose look at the shell files fails, nor the next one, which gets what was asked behind it', async () => {
+    const switchInTheNextTab = async (): Promise<string | undefined> =>
+      (await tab(undefined)).env.DISABLE_UPDATES
+    write(inHome('.aliases'), '')
+    theirLoginShellReads('/bin/zsh', '.zshrc', '. "$HOME/.aliases"')
+    expect(await switchInTheNextTab()).toBeUndefined()
+    write(inHome('.aliases'), 'export DISABLE_UPDATES=1\n')
+    theLookAtTheShellFilesFails = true
+    expect(await switchInTheNextTab()).toBeUndefined()
+    write(inHome('.aliases'), '')
+    theLookAtTheShellFilesFails = false
+    expect(await switchInTheNextTab()).toBe('1')
+  })
+})
 
 // CC§44 CC§45
 it.each([

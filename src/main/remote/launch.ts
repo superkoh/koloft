@@ -147,6 +147,7 @@ const ENDING_READ = 'ending-read'
 const ENDING_READ_GIVES_UP_CONNECTING_AFTER_S = 10
 const AGENT_EXIT_255_PASSED_AS = SSH_LINK_BROKE_EXIT - 1
 const EXIT_OF_A_SHELL_HUNG_UP_ON = 129
+export const LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT = 93
 
 const tabThatStartedTheSession = (name: string): string =>
   `tmux -L koloft list-panes -s -t "=${name}:" -F '#{pane_start_command}' 2>/dev/null | sed -n 's|.*${TAB_SCRIPT_DIR_RE}/\\(${A_CHARACTER_NEEDING_NO_QUOTING}*\\)\\.sh[\\\\"]* run.*|\\1|p' | head -n 1`
@@ -241,7 +242,7 @@ endsUnderTheTabThatStarted() {
 }
 exited() {
   c=$?; [ -s "${T}.exit" ] && E="${T}"
-  [ -s "$E.exit" ] && c=$(cat "$E.exit")
+  if [ -s "$E.exit" ]; then c=$(cat "$E.exit"); elif [ "$c" = 0 ]; then c=${LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT}; fi
   [ "$c" = ${SSH_LINK_BROKE_EXIT} ] && c=${AGENT_EXIT_255_PASSED_AS}
   [ -f "$E.screen" ] && awk 'NF { if (seen) for (; n; n--) print ""; seen = 1; n = 0; print; next } { n++ }' "$E.screen"
   rm -f "${T}.env"; exit $c
@@ -454,7 +455,7 @@ export function launchLine(s: LaunchLineSpec): string {
   const endingRead = `nohup ssh -n -o BatchMode=yes -o ConnectTimeout=${ENDING_READ_GIVES_UP_CONNECTING_AFTER_S} ${opts} ${host} "sh \\"\\$HOME/.koloft/tabs/${s.tabId}.sh\\" ${ENDING_READ}" >/dev/null 2>&1`
   return (
     `${tabPushed(s)}a=${s.mode}; while :; do ${run}; c=$?; [ "$c" = ${SSH_LINK_BROKE_EXIT} ] || { ` +
-    `[ "$c" = 0 ] || echo "[Koloft] the session on the machine stopped with exit code $c — see above"; ( ${endingRead} & ); exit "$c"; }; ` +
+    `[ "$c" = 0 ] || [ "$c" = ${LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT} ] || echo "[Koloft] the session on the machine stopped with exit code $c — see above"; ( ${endingRead} & ); exit "$c"; }; ` +
     `a=attach; ${TURN_OFF_MOUSE_FOCUS_PASTE_AND_ALT_SCREEN}; clear; ` +
     `echo '${RECONNECT_NOTICE}'; sleep 2; done`
   )
