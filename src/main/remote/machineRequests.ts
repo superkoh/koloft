@@ -113,13 +113,24 @@ export class MachineRequests {
   private onceItsCallerIsKnown(machine: string, agentRequest: DropHandlerFor): DropHandlerFor {
     const waitedToBeKnown = new Set<string>()
     const callerAskedAbout = new Set<string>()
+    const askedWhoRanThere = new Set<string>()
     return (name) => {
       const answer = agentRequest(name)
       if (!answer) return null
       return (raw, full): void => {
         if (this.wantsNoAnswer(raw)) return answer(raw, full)
         if (!this.d.cameToTheMirrorThisRun(machine, this.mirrored(machine, name))) return
-        if (this.waitsToBeKnown(machine, raw)) return void waitedToBeKnown.add(name)
+        if (this.waitsToBeKnown(machine, raw)) {
+          waitedToBeKnown.add(name)
+          const tmux = (raw as { tmux?: string } | null)?.tmux ?? ''
+          const startedThere = this.d.tabOfTmuxSession(machine, tmux)
+          if (!startedThere || attachedToAnAgentThatKeptRunning(startedThere)) return
+          if (askedWhoRanThere.has(name)) return
+          askedWhoRanThere.add(name)
+          const [, id] = REQUEST_NAME.exec(name)!
+          void this.d.hosts.machine(machine).tmux.speakForWhoRanThere(startedThere, tmux, id)
+          return
+        }
         if (!waitedToBeKnown.has(name) && !this.sentBeforeItsTabAttached(raw))
           return answer(raw, full)
         if (callerAskedAbout.has(name)) return

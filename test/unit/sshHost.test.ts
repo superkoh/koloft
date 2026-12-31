@@ -57,6 +57,7 @@ const machine = (run = runOnMachine, tabs: Partial<TabsOnMachineDeps> = {}): Ssh
       firstHeartbeatDone: async () => {},
       loginPath: async () => '',
       updateSwitches: async () => ({}),
+      wasATabHere: () => false,
       ...tabs
     }
   })

@@ -44,13 +44,15 @@ import {
   MACHINE_PICTURES_DIR,
   POSIX_SHELL_FOR_REMOTE_LAUNCH_LINE,
   sessionIdOfTmux,
+  A_CLIENT_IS_ATTACHED,
+  tabItRanUnderCmd,
   tabItRunsUnderCmd,
   tabPushed,
   tmuxSessionName,
   writeTabPackage,
   type MachinePackage
 } from '../remote/launch'
-import { letTheTabItRanUnderSpeakFor, markStartedBeforeTabPasses } from '../tabPass'
+import { letTheTabItRanUnderSpeakFor, markStartedBeforeTabPasses, TAB_ID_ENV } from '../tabPass'
 import { markAttached } from '../tabIds'
 import { REMOTE_HOOK_DIR, tabPackageDir } from '../remote/paths'
 import { launchMode } from '../remote/sync'
@@ -101,6 +103,7 @@ export interface TabsOnMachineDeps {
   firstHeartbeatDone(): Promise<void>
   loginPath(): Promise<string>
   updateSwitches(): Promise<Record<string, string>>
+  wasATabHere(tabId: string): boolean
 }
 
 export interface SshHostDeps {
@@ -576,6 +579,7 @@ const CALLER_GONE_EXIT = 4
 const RUNS_IN_A_NAMESPACE_EXIT = 5
 const A_COMMAND_ASKS_WITHIN_S_OF_ITS_START = 10
 const A_CALLER_CHECK_ANSWERS_WITHIN_MS = 10_000
+const THE_TAB_BEFORE_IS_KNOWN_WITHIN_MS = 70_000
 
 // PLATFORM§35
 const NO_TAB_NAME_IS_ANOTHERS_PREFIX = '-t'
@@ -587,7 +591,12 @@ export class SshHost implements Host, Machine {
     end: (tmuxName, tabId) => this.endTmux(tmuxName, tabId),
     endedByKoloft: (sessionId) => this.tmuxEndedByKoloft(sessionId),
     rename: (tabId, from, to) => this.renameTmux(tabId, from, to),
-    sessionStartedUnder: (tabId) => this.tmuxSessionStartedUnder(tabId)
+    sessionStartedUnder: (tabId) => this.tmuxSessionStartedUnder(tabId),
+    speakForWhoRanThere: async (tabId, tmuxName, requestId) => {
+      const ran = tabItRanUnderCmd(tmuxName, requestId)
+      const env = await this.envNoOtherKoloftUses(ran, THE_TAB_BEFORE_IS_KNOWN_WITHIN_MS)
+      if (env) letTheTabItRanUnderSpeakFor(env, tabId)
+    }
   }
   private git: GitOps
   private killedSessions = new Set<string>()
@@ -1134,9 +1143,17 @@ exit ${CALLER_GONE_EXIT}`,
   }
 
   // ADR-0052
-  private async envOfTheTabItRanUnder(tmuxName: string): Promise<string[] | undefined> {
-    const r = await this.deps.run(tabItRunsUnderCmd(tmuxName)).catch(() => undefined)
-    return r?.code === 0 ? r.stdout.toString().split('\n') : undefined
+  private async envNoOtherKoloftUses(
+    cmd: string,
+    timeoutMs?: number
+  ): Promise<string[] | undefined> {
+    const r = await this.deps.run(cmd, { timeoutMs }).catch(() => undefined)
+    if (r?.code !== 0) return undefined
+    const env = r.stdout.toString().split('\n')
+    const id = env.find((l) => l.startsWith(`${TAB_ID_ENV}=`))?.slice(TAB_ID_ENV.length + 1)
+    const usedByAnother =
+      env.includes(A_CLIENT_IS_ATTACHED) && !(id && this.deps.tabs.wasATabHere(id))
+    return usedByAnother ? [] : env
   }
 
   // PLATFORM§35 ADR-0044
@@ -1205,7 +1222,8 @@ exit ${CALLER_GONE_EXIT}`,
       ? tmuxSessionName(named.session)
       : `m-${named.tab}${NO_TAB_NAME_IS_ANOTHERS_PREFIX}`
     const mode = sessionKnownBeforeItStarts ? await this.attachOrStart(named.session) : 'start'
-    const ranUnder = mode === 'attach' ? await this.envOfTheTabItRanUnder(tmuxName) : undefined
+    const ranUnder =
+      mode === 'attach' ? await this.envNoOtherKoloftUses(tabItRunsUnderCmd(tmuxName)) : undefined
     const tabs = this.deps.tabs
     const pkg = tabs.machinePackage()
     return {

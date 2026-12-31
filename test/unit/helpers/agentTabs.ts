@@ -267,7 +267,8 @@ export function machineIn(world: World, name: string, m: MachineSetup): SshHost 
       alive: m.alive ?? (() => new Set()),
       firstHeartbeatDone: m.firstHeartbeatDone ?? (async () => {}),
       loginPath: m.loginPath ?? (async () => ''),
-      updateSwitches: m.updateSwitches ?? (async () => ({}))
+      updateSwitches: m.updateSwitches ?? (async () => ({})),
+      wasATabHere: () => false
     }
   })
 }
