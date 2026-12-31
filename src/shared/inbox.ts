@@ -98,6 +98,7 @@ export interface InboxCardBody {
   status: string
   level: InboxLevel
   where: Record<string, string>
+  whereWithoutAFilter?: string[]
   item?: string
   happenedAt: number | null
   blocks: InboxBlock[]
@@ -450,6 +451,9 @@ export function checkCardBody(input: InboxCardInput, warn: string[]): InboxCardB
     status: cut(input.status ?? '', INBOX_LIMIT.status, warn, 'status'),
     level: input.level,
     where,
+    whereWithoutAFilter: Array.isArray(input.whereWithoutAFilter)
+      ? input.whereWithoutAFilter
+      : undefined,
     item: input.item && cut(input.item, INBOX_LIMIT.whereValue, warn, 'item'),
     happenedAt: typeof input.happenedAt === 'number' ? input.happenedAt : null,
     blocks,
@@ -589,6 +593,9 @@ export interface InboxFacet {
   n: number
 }
 
+const filteredBy = ({ where, whereWithoutAFilter = [] }: InboxCard): [string, string][] =>
+  Object.entries(where).filter(([key]) => !whereWithoutAFilter.includes(key))
+
 export function facetsOf(
   cards: InboxCard[],
   state: InboxState,
@@ -603,7 +610,7 @@ export function facetsOf(
       m.set(value, { value, label, n: (cur?.n ?? 0) + 1 })
     }
     bump('source', c.source, c.sourceName)
-    for (const [k, v] of Object.entries(c.where)) bump(k, v, v)
+    for (const [k, v] of filteredBy(c)) bump(k, v, v)
   }
   return Object.fromEntries(Object.entries(out).map(([k, m]) => [k, [...m.values()]]))
 }
@@ -631,5 +638,6 @@ export function inboxCounts(cards: InboxCard[], now: number): InboxCounts {
 }
 
 export function whereKeys(cards: InboxCard[], now: number): string[] {
-  return [...new Set(cards.filter((c) => stillShown(c, now)).flatMap((c) => Object.keys(c.where)))]
+  const shown = cards.filter((c) => stillShown(c, now))
+  return [...new Set(shown.flatMap(filteredBy).map(([key]) => key))]
 }

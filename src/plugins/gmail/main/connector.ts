@@ -39,6 +39,7 @@ import {
   datesOf,
   folderPaths,
   headsOf,
+  keyIn,
   openToRead,
   signInToSend,
   uidsOf,
@@ -100,8 +101,6 @@ const dateOf = (mail: FetchMessageObject): number => new Date(mail.internalDate 
 
 const byDateThenUid = (a: FetchMessageObject, b: FetchMessageObject): number =>
   dateOf(a) - dateOf(b) || a.uid - b.uid
-
-const keyIn = (secret: string | null): MailKey => JSON.parse(secret ?? '{}') as MailKey
 
 async function connectMailbox(
   servers: GmailServers,

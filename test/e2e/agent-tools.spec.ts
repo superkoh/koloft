@@ -5,7 +5,14 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import { agentManifest } from '../../src/core/agent/registry'
 import type { BackendId, SessionInfo } from '../../src/shared/types'
-import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
+import {
+  test,
+  expect,
+  launchApp,
+  pendingAttention,
+  quitAndClose,
+  triggerRestart
+} from './helpers/app'
 import {
   agySessionCalls,
   agyTranscriptOf,
@@ -42,11 +49,17 @@ import { DISCORD_PREFIX } from '../../src/plugins/discord/api'
 import { switchPlugin } from './helpers/extensions'
 import {
   claudeIsToldTheHandoverOnce,
+  hearsOnceOfEachMessageItsClosedStarterNeverGot,
   itsSkillRunsAndItKnowsWhoStartedIt,
   TASK_THAT_RUNS_A_SKILL
 } from './helpers/handOver'
 import { WORKBENCH } from './helpers/workbench'
-import { aClaudeSessionBesideItReadsTheQuestionTheOwnerAnswered } from './helpers/remoteTab'
+import {
+  aClaudeSessionBesideItReadsTheQuestionTheOwnerAnswered,
+  koloftInSession as koloftInTab,
+  rowOfTab,
+  typeIn
+} from './helpers/remoteTab'
 import { guestByUrl, guestContents, newWebTab, typeInAddressBar } from './helpers/browser'
 import { startEchoServer } from './helpers/fixtureServer'
 import {
@@ -60,6 +73,7 @@ import {
   gitMark,
   handedFromKoloft,
   killSession,
+  koloftMessagesIn,
   newSessionInWith,
   notesOnDisk,
   notesPath,
@@ -739,6 +753,100 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
         await quitAndClose(app)
       }
     })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`a ${backend} child whose closed ${backend} starter cannot be started again hears from Koloft, once for each message it sent there, that it could not be delivered and why, also after the turns those notices start end, and session-troubles.log says so`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      installAgent(env, backend)
+      seedSettings(env, { hintsOff: true })
+      const app = await launchApp(env)
+      try {
+        const page = await app.firstWindow()
+        await waitBooted(page)
+        const { parentId, kidTab } = await aChildWhoseParentTabWasClosed(page, env, backend)
+        await hearsOnceOfEachMessageItsClosedStarterNeverGot(page, env, {
+          backend,
+          tabId: kidTab,
+          parentId,
+          remote: false
+        })
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  test('when a message to a closed Claude session fails, the session that sent it is told in the tab a restart has moved it to meanwhile, and the new conversation a /clear has put in a sender’s tab meanwhile is not told', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    seedSettings(env, { hintsOff: true })
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const opened = async (ws: string): Promise<{ tab: string; id: string }> => {
+        await startSessionIn(page, ws)
+        const row = page.locator('.ws .ws-tab.active[data-tab-id]')
+        await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+        const tab = (await row.getAttribute('data-tab-id'))!
+        return { tab, id: (await boundSessionId(page, tab))! }
+      }
+      const target = await opened('ws-a')
+      await page.evaluate((tab) => window.api.terminal.kill(tab), target.tab)
+      const itsPid = processOf(env, 'claude', target.id)!
+      await expect.poll(() => processAlive(itsPid), { timeout: 30_000 }).toBe(false)
+      const cleared = await opened('ws-a')
+      const restarted = await opened('ws-b')
+
+      const hang = path.join(env.home, 'fake-claude-hang')
+      fs.writeFileSync(hang, 'silently')
+      for (const { tab } of [cleared, restarted])
+        expect(await koloftInTab(page, tab, `session send ${target.id} hello`)).toBe('0')
+      const hung = (): number | undefined =>
+        readCalls(env).find((c) => resumedId(c) === target.id)?.pid
+      await expect.poll(hung, { timeout: 30_000 }).toBeDefined()
+      fs.rmSync(hang)
+
+      await typeIn(page, cleared.tab, '/clear\r')
+      await expect
+        .poll(
+          async () => ((await boundSessionId(page, cleared.tab)) ?? cleared.id) !== cleared.id,
+          {
+            timeout: 30_000
+          }
+        )
+        .toBe(true)
+      await triggerRestart(app)
+      const movedTo = (): Promise<string | undefined> =>
+        page.evaluate(
+          ({ tab, id }) =>
+            window.api.sessions
+              .list()
+              .then((all) => all.find((s) => s.alive && s.sessionId === id && s.tabId !== tab))
+              .then((s) => s?.tabId),
+          restarted
+        )
+      await expect.poll(movedTo, { timeout: 60_000 }).toBeDefined()
+      const newTab = rowOfTab(page, (await movedTo())!)
+      await expect(newTab).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+
+      killSession(hung()!, env)
+      const itReads = transcriptFile(env.home, env.workspaces.b, restarted.id)
+      const notDelivered = '[Koloft] Could not deliver to '
+      await expect
+        .poll(
+          () => koloftMessagesIn(itReads).read.filter((said) => said.includes(notDelivered)).length,
+          { timeout: 60_000 }
+        )
+        .toBe(1)
+      await expect(newTab).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+      expect(reportReached(env, 'claude', '').split(notDelivered)).toHaveLength(2)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
 
   test('messages another session sends a closed Claude session with koloft session send while it still opens from the owner’s click on its row are answered that they go once it is ready, arrive once each in the order they were sent, and start no second Claude for it', async ({
     env

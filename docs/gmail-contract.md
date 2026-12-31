@@ -81,7 +81,33 @@ it. A bullet that names no date or method is inferred, not checked.
   archive it, to put it in the trash or to delete it for good. So neither command is safe
   (inferred, not checked).
 
+## §6 Looking for the Inbox
+
+- `after:` in a search takes a date, read as midnight in California, or seconds since 1970, which
+  is exact (developers.google.com/workspace/gmail/api/guides/filtering, read 2026-12-29; written
+  for Gmail's API, and that `X-GM-RAW` does the same is inferred, not checked).
+- Google's page on its IMAP extensions shows the label of a draft as `\Drafts`
+  (developers.google.com/workspace/gmail/imap/imap-extensions, read 2026-12-29). Koloft takes that,
+  `\Draft` and the flag `\Draft` all as a draft.
+- Gmail lets one Workspace account download 2,500 MB a day over IMAP
+  (knowledge.workspace.google.com/admin/gmail/gmail-bandwidth-limits, read 2026-12-29).
+- `imapflow` hands a body part fetched with `bodyParts` over as it came, still in base64 or
+  quoted-printable, and names it by its number alone, without the `<0>` of a cut one. A search the
+  server refuses gives `false`, not an error (read in its code).
+- A first look at 500 conversations of 4 mails with 20 KB of HTML each downloaded 58 MB with 92
+  commands: 29 seconds on a line with 0.2 seconds of delay and 8 MB a second, 51 seconds with 2 MB
+  a second, and 86 seconds with 60 KB of HTML each. The next look took 8 commands and 2.6 seconds
+  (measured 2026-12-29 on the stand-in server of the tests, not on Gmail).
+- On Gmail itself, with one real mailbox: a first look at 500 conversations took 16 and 19 seconds
+  in two runs, 14 to 17 of them for the texts, and every mail that `in:inbox` found had the label
+  `\Inbox` (measured 2026-12-30).
+- GitHub writes its notification mails from `notifications@github.com` (inferred, not checked). On
+  a company's own GitHub server the sender is what its administrator set
+  (docs.github.com/en/enterprise-server, "Email notification headers", read 2026-12-29), so Koloft
+  takes any address at that server's name, and misses one at another name.
+
 ## Not tried yet
 
-Which error a hidden folder gives; and whether a `Bcc` line left in a mail reaches the other
-recipients.
+How a draft and a snoozed mail look in the all-mail folder, and a notice from GitHub: the mailbox
+tried on 2026-12-30 showed none of them. Which error a hidden folder gives; and whether a `Bcc`
+line left in a mail reaches the other recipients.

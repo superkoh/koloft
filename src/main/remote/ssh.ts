@@ -233,6 +233,8 @@ export function masterCommandOutlivingKoloft(
   }).unref()
 }
 
+export const AN_SSH_CALL_IS_STOPPED_AFTER_MS = 10_000
+
 export function runSshBytes(
   host: string,
   remoteCmd: string,
@@ -248,7 +250,7 @@ export function runSshBytes(
     onTheLine
   ]
   return runBytes('ssh', args, {
-    timeoutMs: opts.timeoutMs ?? 10_000,
+    timeoutMs: opts.timeoutMs ?? AN_SSH_CALL_IS_STOPPED_AFTER_MS,
     maxBuffer: opts.maxBuffer ?? 64 * 1024 * 1024,
     input
   }).then((r) => noteMasterRoom(host, movesAtStart, { ...r, stdout: answerOf(sent, r.stdout) }))

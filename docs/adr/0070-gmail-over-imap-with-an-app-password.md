@@ -10,11 +10,11 @@ and, to send, signs in over SMTP; connecting tries both, so a mailbox that conne
 The key can do more than an agent may, so the limits are Koloft's: an agent never sees the key
 and reaches a mailbox only through `koloft gmail`. Reading opens a folder read-only and fetches
 with `BODY.PEEK`, so it cannot mark a mail as read. Each command signs in, does its one thing
-and signs out; nothing keeps a mailbox open. The mail packages are bundled, so only what is used
+and signs out, and so does each look for the Inbox, which only reads; nothing keeps a mailbox open. The mail packages are bundled, so only what is used
 ships, and load when first used. A session reads the version of a mail that Gmail shows a
 person: the HTML one where there is one, turned into text in one pass that leaves out what the
 common ways of hiding text hide. A stranger could otherwise write words for an agent that the
-owner never sees. A stylesheet's rules are not followed, so this narrows the gap and does not
+owner never sees. The Inbox's AI gets the same version, without the older mails quoted in it. A stylesheet's rules are not followed, so this narrows the gap and does not
 close it; what a mail says is always marked as written by an outsider.
 Changing or sending asks the owner each time, and what they allow is fixed before the box opens:
 the ids of the mails, or the bytes of the mail. A saved draft goes out as the box showed it, or

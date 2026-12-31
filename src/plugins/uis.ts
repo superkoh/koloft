@@ -7,6 +7,7 @@ import { ui as discord } from './discord/renderer/ui'
 import { ui as browserControl } from './browser-control/renderer/ui'
 import { ui as github } from './github/renderer/ui'
 import { ui as passwords } from './passwords/renderer/ui'
+import { ui as gmail } from './gmail/renderer/ui'
 
 export const PLUGIN_UIS: Readonly<Record<string, PluginUi>> = {
   'browser-control': browserControl,
@@ -15,5 +16,6 @@ export const PLUGIN_UIS: Readonly<Record<string, PluginUi>> = {
   'scheduled-tasks': scheduledTasks,
   discord,
   github,
-  passwords
+  passwords,
+  gmail
 }

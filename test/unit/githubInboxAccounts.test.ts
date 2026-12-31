@@ -17,7 +17,7 @@ const AT_WORK = account(SAM.login, { host: COMPANY_SERVER })
 afterEach(() => knowPluginStates({}))
 
 const open = (inbox: ReturnType<typeof inboxOfGithub>, id: string) =>
-  inbox.source.accounts.open(id, new AbortController().signal)
+  inbox.source.accounts.open(id, new AbortController().signal, [])
 
 describe('which GitHub accounts feed the Inbox', () => {
   it('those of this Mac, on github.com and on a company server, each once it is turned on; never one that is signed in only on another machine, one of another service, or any while GitHub is off', () => {

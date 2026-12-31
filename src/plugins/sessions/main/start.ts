@@ -36,6 +36,8 @@ type BackendHooks = Partial<
     | 'turnOver'
     | 'askingOf'
     | 'modelBusy'
+    | 'agentLeftRunningUnder'
+    | 'isBackIn'
     | 'verdictsOnFilesOf'
     | 'noAccountMessage'
     | 'turnedOff'

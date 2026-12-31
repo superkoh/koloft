@@ -599,6 +599,41 @@ one tool. 1 run per version and case, plus one per version without the restart.
 Not probed: Linux; a child of a child; `multi_agent_v2`, whose child leaves the row when
 it ends.
 
+### No turn of the main agent follows a child's end
+
+Measured 2026-12-29, codex-cli 0.161.0 and 0.180.0 (darwin-arm64 npm packages), a throwaway
+`CODEX_HOME` whose model was a stand-in Responses server on localhost. The main agent started
+one child and ended its turn; the child answered 6 s later. 1 run per version and case.
+
+- **The main agent stays at rest**: no `turn/started` on its thread and no model request in the
+  120 s after the child's `turn/completed` (bare `codex app-server --stdio`), for a child
+  started through `multi_agent_v1` and through `multi_agent_v2`; none in 60 s after a
+  `multi_agent_v1` child whose model request was refused (`systemError`, turn `failed`). In the
+  real TUI, 40 s watched, no model request either, both spawn kinds. The child's result waits
+  in the conversation for the next turn somebody else starts.
+- **The order around it**: the child's `active` and `turn/started` come before the main agent's
+  `idle` and `turn/completed`, so a child is at work by the time the main agent's turn is over.
+  At its end a `multi_agent_v1` child says `idle` (or `systemError`), then `turn/completed`, and
+  the main thread gets no turn, status or child item; a `multi_agent_v2` child's
+  `subAgentActivity` `kind: "completed"` starts on the main thread just before that on 0.180.0
+  (6 of 6 ends) and just after it on 0.161.0 (5 of 6).
+- **A `multi_agent_v2` child whose model request was refused never comes as `completed`** (3 runs
+  per version, 8 s watched): only its own `systemError` and a `failed` `turn/completed`.
+- **An interrupted child looks finished for a moment** (measured 2026-12-30, both versions and
+  spawn kinds, `turn/interrupt` sent for the child's turn; 1 run each): `idle` comes first and
+  `turn/completed` with `status: "interrupted"` up to 1 ms after it; no `subAgentActivity` tells
+  of it.
+- **A `multi_agent_v2` child that has ended takes new work** (1 run per version): the main agent's
+  `followup_task` came as `item/started` and `item/completed` of a `subAgentActivity` with `kind:
+  "interacted"`, then the child's `active` and `turn/started`; no `kind: "started"` came again.
+  The main agent's turn ended 4 s before the child's, whose end came as `completed` once more.
+
+Not probed: Linux; a main agent with an active goal, whose turns Codex starts by itself.
+
+Koloft dependents: `SessionRuntime.parkedWork` and `CronRunner.whatHoldsItOpen`: a scheduled run
+that closes when done need not wait for a turn after its helpers have finished. It stays open over
+one that failed or was interrupted.
+
 ### A child agent, read by a client that comes later
 
 Measured 2026-12-29, codex-cli 0.161.0 and 0.180.0 (darwin-arm64 npm packages), `codex
@@ -618,6 +653,18 @@ the same.
   the child's `idle` and `turn/completed`, and for `multi_agent_v2` the parent's
   `subAgentActivity` `kind: "completed"`, which on 0.161.0 came after them. A waiting approval
   is sent to it again.
+- **How its last turn ended is told by `thread/turns/list`** `{threadId, limit: 1, sortDirection:
+  "desc", itemsView: "notLoaded"}` (measured 2026-12-30, the same setup, 1 run per version, spawn
+  kind and end): one turn with `status` `completed`, `failed` or `interrupted` and no items.
+  `thread/read` says `systemError` for a failed child, but `idle` for a finished and for an
+  interrupted one alike.
+- **A `multi_agent_v2` child its parent stopped with `interrupt_agent {target}` reads the same
+  as one interrupted by a client** (measured 2026-12-30, 1 run per version): the parent's
+  `subAgentActivity` `interrupted`, then up to 3 ms later the child's `idle` and `turn/completed`
+  `interrupted`; 3 s later `thread/read` says `idle` and `thread/turns/list` `interrupted`.
+- **A `collabAgentToolCall`'s `item/started` names the child but not its state** (measured
+  2026-12-30, 1 run per version): for `wait`, `sendInput`, `resumeAgent` and `closeAgent`
+  `agentsStates` is empty until `item/completed`.
 - **A child's `thread/status/changed` comes also to a client that did not resume it.**
 - **A finished child it does not resume is closed 60 s after the first client dropped**, for
   `multi_agent_v2` too.

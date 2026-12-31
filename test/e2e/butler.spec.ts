@@ -29,6 +29,7 @@ import {
   closeMenu,
   FAKE_CODEX_SESSION_TITLE,
   gitInit,
+  koloftMessagesIn,
   landsOnTheWorkspaceRow,
   menuItemTexts,
   newSessionInWith,
@@ -47,6 +48,7 @@ import {
   startSessionIn,
   switchToRow,
   terminalText,
+  transcriptFile,
   waitBooted,
   resumedId,
   waitForAllCalls,
@@ -60,9 +62,11 @@ import { addAccount, withFakeGithubFor } from './helpers/githubAccounts'
 import { runGit, setupGitFixture } from './helpers/gitFixture'
 import { closeSettings, EXT, openPluginPage, openSettings } from './helpers/extensions'
 import {
+  breakConnection,
   installFakeRemote,
   killFakeRemote,
   mirrorProjectDir,
+  REMOTE_HOST,
   REMOTE_WS_NAME,
   remoteDir,
   seedRemoteWorkspace
@@ -1008,7 +1012,7 @@ test.describe('The butler: one global session at the top of the sessions list, k
     }
   })
 
-  test('for a workspace on another machine, koloft todo lists its instruction files and koloft todo file reads one over the connection Koloft already has', async ({
+  test('for a workspace on another machine, koloft todo lists its instruction files and koloft todo file reads one over the connection Koloft already has; once that machine is out of reach, both say so', async ({
     env
   }) => {
     installFakeRemote(env)
@@ -1024,6 +1028,17 @@ test.describe('The butler: one global session at the top of the sessions list, k
       expect(await koloftSays(page, `todo file ${REMOTE_WS_NAME} AGENTS.md`)).toContain(
         'Needs decision (@octo): marks it.'
       )
+
+      breakConnection(env)
+
+      const outOfReach = `could not reach ${REMOTE_HOST}`
+      const file = await koloftRun(page, `todo file ${REMOTE_WS_NAME} AGENTS.md`)
+      expect(file.exit).toBe(1)
+      expect(file.text).toContain(outOfReach)
+      expect(file.text).not.toContain('is not one of the files')
+      const todo = await koloftRun(page, 'todo')
+      expect(todo.exit).toBe(0)
+      expect(todo.text).toMatch(new RegExp(`proj · .*${outOfReach}`))
     } finally {
       await close()
       killFakeRemote(env)
@@ -1090,6 +1105,35 @@ test.describe('Ordinary sessions: every koloft command, on any session in any wo
         })
         .toBe(true)
       expect(firstCodexCall(env).cwd).toBe(env.workspaces.b)
+    } finally {
+      await close()
+    }
+  })
+
+  test('a butler with no Discord channel hears from Koloft, once for each message, that one it sent with koloft session send to a closed session that cannot be started again could not be delivered', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    const { page, close } = await launched(env)
+    try {
+      await startSessionIn(page, 'ws-a')
+      const [target] = await waitForAllCalls(env, 1)
+      await openButler(page)
+      expect((await koloftRun(page, `session stop ${target.sessionId}`)).exit).toBe(0)
+      await expect.poll(() => processAlive(target.pid), { timeout: 30_000 }).toBe(false)
+      fs.writeFileSync(env.claudeExitFile, '1')
+
+      const itReads = transcriptFile(env.home, butlerFolder(env), butlerCalls(env)[0].sessionId)
+      const notices = (): string[] =>
+        koloftMessagesIn(itReads).read.filter((said) =>
+          /^\[Koloft\] Could not deliver to .+: \S/.test(said)
+        )
+      for (const nth of [1, 2]) {
+        expect((await koloftRun(page, `session send ${target.sessionId} go on`)).exit).toBe(0)
+        await expect.poll(() => notices().length, { timeout: 60_000 }).toBe(nth)
+        await expect(butlerRow(page)).toHaveClass(/st-waiting/, { timeout: 60_000 })
+      }
+      expect(notices()).toHaveLength(2)
     } finally {
       await close()
     }

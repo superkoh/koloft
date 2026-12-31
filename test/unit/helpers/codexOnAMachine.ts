@@ -24,23 +24,31 @@ export const stops: (() => Promise<void> | void)[] = []
 export async function machineServer(): Promise<{
   sock: string
   got: Frame[]
+  firstFrame: Promise<Frame>
   send(frame: Frame): void
   close(): void
 }> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kcm-'))
   const sock = path.join(dir, 's.sock')
   const got: Frame[] = []
+  let gotTheFirst: (frame: Frame) => void
+  const firstFrame = new Promise<Frame>((resolve) => (gotTheFirst = resolve))
   let peer: WebSocket | undefined
   const server = http.createServer()
   const wss = new WebSocketServer({ server })
   wss.on('connection', (ws) => {
     peer = ws
-    ws.on('message', (data) => got.push(JSON.parse(String(data)) as Frame))
+    ws.on('message', (data) => {
+      const frame = JSON.parse(String(data)) as Frame
+      got.push(frame)
+      gotTheFirst(frame)
+    })
   })
   await new Promise<void>((resolve) => server.listen(sock, resolve))
   return {
     sock,
     got,
+    firstFrame,
     send: (frame) => peer!.send(JSON.stringify(frame)),
     close: () => {
       wss.close()

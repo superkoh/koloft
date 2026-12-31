@@ -48,7 +48,12 @@ describe('CodexSessions', () => {
         heldAtEachStart.map(() => expect.arrayContaining(['.git', 'missing.txt', 'folder', '.env']))
       )
       if (!early) return
-      expect(answers).toContainEqual({ ok: false, code: 'backend', message: UNREACHABLE_NOTICE })
+      expect(answers).toContainEqual({
+        ok: false,
+        code: 'backend',
+        message: UNREACHABLE_NOTICE,
+        outOfReach: true
+      })
       if (how === 'a click')
         expect(answers).toContainEqual({ action: 'unavailable', reason: 'unreachable' })
     },

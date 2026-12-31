@@ -71,6 +71,7 @@ export interface ClaudeLaunch {
   cwd?: string
   fallbackCwd?: string
   resumeSessionId?: string
+  agentStartedUnder?: string
   attachesTo?: string
   worktree?: string
   model?: string
@@ -536,6 +537,7 @@ export async function launchClaudeOnMachine(
           resumes: spec.resumeSessionId
         }),
         loginPath,
+        agentStartedUnder: spec.agentStartedUnder,
         program: claudeTabProgram(
           {
             tabId,
