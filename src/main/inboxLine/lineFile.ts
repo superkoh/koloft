@@ -2,6 +2,7 @@ import fs from 'fs'
 import type { TakesCareOfIt } from '@core/inboxLine'
 import type { ThingRef } from '@core/sessionsOnThings'
 import type { InboxLevel } from '@shared/inbox'
+import type { InboxCardView } from '@plugins/inbox/api'
 import { BackgroundFile } from '../backgroundFile'
 import type { Job } from './lineJob'
 
@@ -29,8 +30,11 @@ export interface Ranking {
 
 export interface Dismissed {
   title: string
+  where: Record<string, string>
   why: string
   at: number
+  source: string
+  accounts: string[]
 }
 
 export interface ThingInLine extends ThingRef {
@@ -74,20 +78,33 @@ export class LineFile {
     this.dismissed = new Map(Object.entries(read.dismissed ?? {}))
   }
 
-  dismissedNewestFirst(): Dismissed[] {
-    return [...this.dismissed.values()].sort((a, b) => b.at - a.at)
+  dismissedOtherThan(asked: ReadonlyMap<string, unknown>): Dismissed[] {
+    return [...this.dismissed].filter(([key]) => !asked.has(key)).map(([, one]) => one)
   }
 
-  dismissedUntil(): number {
+  lastDismissedAt(): number {
     return Math.max(0, ...[...this.dismissed.values()].map(({ at }) => at))
   }
 
-  learnDismissed(key: string, card: Dismissed): boolean {
-    if (this.dismissed.get(key)?.at === card.at) return false
-    this.dismissed.set(key, card)
-    const oldest = [...this.dismissed].sort(([, a], [, b]) => b.at - a.at).slice(DISMISSED_KEPT)
-    for (const [old] of oldest) this.dismissed.delete(old)
+  learnDismissed(key: string, card: Pick<InboxCardView, 'title' | 'where' | 'closedAt'>): boolean {
+    const { asksForAJob, ranking, accounts, source } = this.things.get(key)!
+    const at = card.closedAt
+    if (!asksForAJob || !ranking || !accounts.length || !at) return false
+    if (this.dismissed.get(key)?.at === at) return false
+    const { title, where } = card
+    this.dismissed.set(key, { title, where, why: ranking.why, at, source, accounts })
+    const newestFirst = [...this.dismissed].sort(([, a], [, b]) => b.at - a.at)
+    for (const [old] of newestFirst.slice(DISMISSED_KEPT)) this.dismissed.delete(old)
     return this.dismissed.has(key)
+  }
+
+  forgetDismissed(key: string): void {
+    this.dismissed.delete(key)
+  }
+
+  forgetDismissedOfOthersThan(accountsOn: ReadonlySet<string>): void {
+    for (const [key, { source, accounts }] of this.dismissed)
+      if (!accounts.some((id) => accountsOn.has(keyInLine(source, id)))) this.dismissed.delete(key)
   }
 
   save(): void {

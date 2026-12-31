@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { WHAT_ONLY_THE_OWNER_CAN_DO } from '@core/inboxLine'
 import { InboxError } from '@shared/inbox'
 import {
-  DAY,
   heldBack,
   koloftWithOneAccount,
   nextLook,
@@ -19,6 +19,7 @@ const DOCS = { path: '/work/docs', name: 'docs' }
 
 const TASK = 'Read the whole conversation first. Then do what the button says.'
 const A_JOB: Partial<Thing> = { asksForAJob: { task: TASK } }
+const SECOND = 1_000
 const FIX_IT = 'Fix the checkout'
 const RANKED_FROM_AS_SAVED_BY_THE_LESS_STRICT_RULE = 'eb416cace6c25e428162c5f672e535e3'
 
@@ -162,6 +163,15 @@ describe('the card of a thing with a job', () => {
       expect(mac.started).toEqual([])
     }
   )
+
+  it('started where the account is not used: the session is told to get ready what only the owner can do and ask them to do it', async () => {
+    const { mac, koloft } = await aMailWithAJob({ guess: SHOP.path })
+    await koloft.pressTheJob('mail')
+    koloft.inbox.startIn(koloft.card('mail').id, SHOP.path, false)
+    await pass(0)
+    expect(startedIn(mac)).toEqual([SHOP.path])
+    expect(mac.started[0].task).toContain(WHAT_ONLY_THE_OWNER_CAN_DO)
+  })
 
   it('asks the same when the owner wants another workspace than the guessed one; after Cancel a press starts in the guessed one at once', async () => {
     const { mac, koloft } = await aMailWithAJob({ guess: SHOP.path, usedIn: [SHOP] })
@@ -311,50 +321,29 @@ it('a card in Done as nothing was left to do, and a session is opened on its thi
   expect(koloft.waitingIds()).toEqual(['mail'])
 })
 
-describe('a High card the owner dismissed is due back while the AI cannot rank', () => {
-  it.each<[string, (all: OneAccount) => Promise<void>]>([
-    [
-      'as somebody wrote again',
-      async ({ mail }) => {
-        mail.somebodyElseMoves('mail', { text: 'It is still broken' })
-        await nextLook()
-      }
-    ],
-    [
-      'after 7 days, with an answer of the owner in it',
-      async ({ mail }) => {
-        mail.theOwnerMoves('mail', { text: 'I will look tomorrow' })
-        await pass(7 * DAY)
-        await nextLook()
-      }
-    ]
-  ])(
-    '%s: it stays away and does not ring for the old ranking; ranked again it has the new button',
-    async (_, isDueBack) => {
-      const all = await koloftWithOneAccount()
-      const { mac, koloft, mail } = all
-      mac.ai.says('mail', { level: 'high', job: { label: FIX_IT } })
-      mail.arrives('mail', A_JOB)
-      await nextLook()
-      expect(mac.rang).toHaveLength(1)
-      koloft.dismiss('mail')
+it('a High card the owner dismissed is due back, as somebody wrote again, while the AI cannot rank: it stays away and does not ring for the old ranking; ranked again it has the new button', async () => {
+  const { mac, koloft, mail } = await koloftWithOneAccount()
+  mac.ai.says('mail', { level: 'high', job: { label: FIX_IT } })
+  mail.arrives('mail', A_JOB)
+  await nextLook()
+  expect(mac.rang).toHaveLength(1)
+  koloft.dismiss('mail')
 
-      mac.ai.isOut = true
-      await isDueBack(all)
-      expect(koloft.waitingIds()).toEqual([])
-      expect(koloft.lines()).toEqual([{ above: '1 new thing not ranked yet' }])
+  mac.ai.isOut = true
+  mail.somebodyElseMoves('mail', { text: 'It is still broken' })
+  await nextLook()
+  expect(koloft.waitingIds()).toEqual([])
+  expect(koloft.lines()).toEqual([{ above: '1 new thing not ranked yet' }])
 
-      mac.ai.isOut = false
-      mac.ai.says('mail', { level: 'normal', job: { label: 'Answer Dana' } })
-      await nextLook()
-      expect(koloft.card('mail').actions.map((a) => a.label)).toEqual(['Answer Dana'])
-      expect(mac.rang).toHaveLength(1)
-    }
-  )
+  mac.ai.isOut = false
+  mac.ai.says('mail', { level: 'normal', job: { label: 'Answer Dana' } })
+  await nextLook()
+  expect(koloft.card('mail').actions.map((a) => a.label)).toEqual(['Answer Dana'])
+  expect(mac.rang).toHaveLength(1)
 })
 
 describe('the owner dismissed a mail', () => {
-  it('those that wait for a place are judged again by an AI that knows it, before one takes the freed place: one like it never comes in, the next one does, and the cards in the Inbox stay', async () => {
+  it('those that wait for a place are judged again by an AI that knows it, before one takes the freed place: one like it never comes in, the next one does, just as it was judged before and without a ring, and the cards in the Inbox stay', async () => {
     const { mac, koloft, mail } = await koloftWithOneAccount({ settings: { cards: 2 } })
     for (const [i, id] of ['receipt', 'question', 'like-it', 'contract'].entries()) {
       mail.arrives(id, A_JOB)
@@ -365,6 +354,7 @@ describe('the owner dismissed a mail', () => {
 
     const before = mac.ai.asks.length
     for (const id of ['question', 'like-it']) mac.ai.says(id, { skip: true })
+    mac.ai.says('contract', { level: 'high', why: 'other words', job: { label: 'Another button' } })
     const thinking = heldBack()
     mac.ai.thinksUntil = thinking.wait
     koloft.dismiss('receipt')
@@ -373,6 +363,10 @@ describe('the owner dismissed a mail', () => {
 
     await thinking.letGo()
     expect(koloft.waitingIds()).toEqual(['question', 'contract'])
+    const card = koloft.card('contract')
+    expect(card).toMatchObject({ level: 'normal', actions: [{ label: 'Answer it' }] })
+    expect(wordsOn(card)).toContain('why contract')
+    expect(mac.rang).toEqual([])
     expect(
       mac.ai.asks.slice(before).map(({ ids, dismissed }) => ({ ids: ids.sort(), dismissed }))
     ).toEqual([
@@ -381,6 +375,60 @@ describe('the owner dismissed a mail', () => {
         dismissed: [{ title: 'Title of receipt', why: 'why receipt' }]
       }
     ])
+  })
+
+  it('only the next 10 in line are judged again, in one ask; when the AI cannot answer, the first of them takes the place as it was judged before', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount({ settings: { cards: 1 } })
+    const ids = mail.arriveMany(13)
+    for (const [i, id] of ids.entries()) {
+      mail.changes(id, A_JOB)
+      mac.ai.says(id, { score: 90 - i })
+    }
+    await nextLook()
+    const before = mac.ai.asks.length
+    mac.ai.isOut = true
+    koloft.dismiss('mail-1')
+    await pass(0)
+    expect(mac.ai.asks.slice(before).map((ask) => ask.ids.sort())).toEqual([
+      ids.slice(1, 11).sort()
+    ])
+    expect(koloft.waitingIds()).toEqual(['mail-2'])
+    expect(koloft.lines()).toEqual([{ below: '11 more things wait behind this one' }])
+  })
+
+  it('and another one while the AI still thinks about the first: no mail like the second one takes a place either', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount({ settings: { cards: 2 } })
+    for (const [i, id] of ['receipt', 'offer', 'like-the-offer', 'contract'].entries()) {
+      mail.arrives(id, A_JOB)
+      mac.ai.says(id, { score: 90 - i })
+    }
+    await nextLook()
+    const thinking = heldBack()
+    mac.ai.thinksUntil = thinking.wait
+    koloft.dismiss('receipt')
+    await pass(SECOND)
+    mac.ai.says('like-the-offer', { skip: true })
+    koloft.dismiss('offer')
+    await pass(0)
+    await thinking.letGo()
+    expect(koloft.waitingIds()).toEqual(['contract'])
+  })
+
+  it('and somebody writes again in it: the AI hears of the other dismissed ones, not of that one; once a session has it, it is not a dismissed one for other mails either', async () => {
+    const { mac, koloft, mail } = await aMailWithAJob({ guess: SHOP.path, usedIn: [SHOP] })
+    mail.arrives('receipt', A_JOB)
+    await nextLook()
+    koloft.dismiss('receipt')
+    koloft.dismiss('mail')
+    mail.somebodyElseMoves('mail', { text: 'Any news?' })
+    await nextLook()
+    const onlyTheReceipt = [{ title: 'Title of receipt' }]
+    expect(mac.ai.asks.at(-1)).toMatchObject({ ids: ['mail'], dismissed: onlyTheReceipt })
+
+    await koloft.pressTheJob('mail')
+    mail.arrives('new', A_JOB)
+    await nextLook()
+    expect(mac.ai.asks.at(-1)).toMatchObject({ ids: ['new'], dismissed: onlyTheReceipt })
   })
 
   it('things without a job neither teach nor hear it: they take a freed place at once and are not asked about again', async () => {

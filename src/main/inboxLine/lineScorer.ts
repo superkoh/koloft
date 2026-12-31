@@ -37,7 +37,7 @@ export interface ScoreAsk {
   things: ReadonlyMap<string, ThingToScore>
   matters: string
   askForJobsIn?: SidebarWorkspace[]
-  dismissed?: Dismissed[]
+  dismissed?: Pick<Dismissed, 'title' | 'where' | 'why'>[]
   readMore(key: string): Promise<string>
   signal: AbortSignal
 }
@@ -165,7 +165,9 @@ export const lineScorer =
       return found
     }
 
-    const closed = dismissed.map(({ title, why }) => JSON.stringify({ title, why })).join('\n')
+    const closed = dismissed
+      .map(({ title, where, why }) => JSON.stringify({ from: where.from, title, why }))
+      .join('\n')
     const dismissedPart = closed
       ? `<dismissed>\n${wrapUntrustedOutput(closed)}\n</dismissed>\n\n`
       : ''

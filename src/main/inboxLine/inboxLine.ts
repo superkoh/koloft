@@ -238,6 +238,7 @@ export class InboxLine {
       for (const { id } of source.accounts.inTheInbox()) wanted.add(keyInLine(source.id, id))
     for (const thing of file.things.values())
       thing.accounts = thing.accounts.filter((id) => wanted.has(keyInLine(thing.source, id)))
+    file.forgetDismissedOfOthersThan(wanted)
     for (const account of file.accountsSeenBefore)
       if (!wanted.has(account)) file.accountsSeenBefore.delete(account)
     for (const [account, timing] of this.timings) {
@@ -514,10 +515,20 @@ export class InboxLine {
 
   private itsJobIsOutOfDate(file: LineFile, key: string): boolean {
     const seen = this.contents.get(key)
-    if (!seen?.asksForAJob) return false
-    const { ranking, inInbox } = file.things.get(key) ?? {}
-    if (ranking?.rankedFrom !== rankedFrom(seen, this.deps.settings().matters)) return true
-    return !inInbox && !ranking.skip && (ranking.knewDismissedUntil ?? 0) < file.dismissedUntil()
+    return (
+      !!seen?.asksForAJob &&
+      file.things.get(key)?.ranking?.rankedFrom !== rankedFrom(seen, this.deps.settings().matters)
+    )
+  }
+
+  private nextInLineNotComparedWithDismissed(file: LineFile, line: LineNow): Set<string> {
+    const { in: isIn, wait } = whoIsIn(line)
+    const next = [...isIn, ...wait].filter((key) => {
+      const thing = file.things.get(key)
+      const knew = thing?.ranking?.knewDismissedUntil ?? 0
+      return !!thing?.asksForAJob && !thing.inInbox && knew < file.lastDismissedAt()
+    })
+    return new Set(next.slice(0, THINGS_IN_ONE_ASK))
   }
 
   private score(): Promise<void> {
@@ -525,13 +536,23 @@ export class InboxLine {
   }
 
   private async scoreOnce(): Promise<void> {
-    if (!this.file) return
+    const file = this.file
+    if (!file) return
     const { matters } = this.deps.settings()
     const stop = new AbortController()
     this.scoring = { stop, matters }
     void this.place()
     try {
-      await this.scoreWhatChanged(this.file, matters, stop.signal)
+      let knewDismissedUntil: number
+      do {
+        this.followTheInbox(file)
+        knewDismissedUntil = file.lastDismissedAt()
+        await this.scoreWhatChanged(file, matters, stop.signal)
+      } while (
+        this.file === file &&
+        !stop.signal.aborted &&
+        file.lastDismissedAt() > knewDismissedUntil
+      )
     } catch (error) {
       console.error('[koloft] could not rank what waits for the Inbox', error)
     }
@@ -546,8 +567,8 @@ export class InboxLine {
   ): Promise<void> {
     const on = await this.sessionsOn(file)
     if (!on) return
-    this.followTheInbox(file)
     const line = this.lineNow(file, on)
+    const compareAgain = this.nextInLineNotComparedWithDismissed(file, line)
     const changed = [...this.contents].filter(([key, seen]) => {
       const thing = file.things.get(key)
       if (!thing || !waitsForTheOwner(thing, line)) return false
@@ -555,7 +576,7 @@ export class InboxLine {
       const leftOut = this.leftOut.get(key)
       if (leftOut && leftOut.from !== from) this.leftOut.delete(key)
       const mayAsk = leftOut?.from !== from || line.now >= leftOut.askAgainAt
-      return mayAsk && (thing.ranking?.rankedFrom !== from || line.itsJobIsOutOfDate(key))
+      return mayAsk && (thing.ranking?.rankedFrom !== from || compareAgain.has(key))
     })
     type Seen = [key: string, thing: LineThing]
     const newestFirstAndLeftOutLast = ([x, a]: Seen, [y, b]: Seen): number =>
@@ -577,13 +598,13 @@ export class InboxLine {
           group.filter(([key]) => file.things.get(key)?.accounts.length)
         )
         if (!asked.size) continue
-        const knewDismissedUntil = file.dismissedUntil()
+        const knewDismissedUntil = file.lastDismissedAt()
         const { scores, anAiAnswered } = await this.deps.scorer({
           things: asked,
           matters,
           ...(group[0][1].asksForAJob && {
             askForJobsIn: thoseWithANameOfTheirOwn(this.deps.sidebar()),
-            dismissed: file.dismissedNewestFirst()
+            dismissed: file.dismissedOtherThan(asked)
           }),
           readMore: (key) => this.readMore(file, key, signal),
           signal
@@ -599,10 +620,12 @@ export class InboxLine {
           const level =
             score.level === 'high' && this.contents.get(key)?.neverHigh ? 'normal' : score.level
           const ranked = asked.get(key)!
+          const from = rankedFrom(ranked, matters)
+          const onlyComparedAgain = thing.ranking?.rankedFrom === from
           thing.ranking = {
-            ...score,
-            level,
-            rankedFrom: rankedFrom(ranked, matters),
+            ...(thing.ranking && onlyComparedAgain
+              ? { ...thing.ranking, skip: score.skip }
+              : { ...score, level, rankedFrom: from }),
             ...(ranked.asksForAJob && { knewDismissedUntil })
           }
           if (ranked.asksForAJob && !score.skip) thing.neededTheOwnerFor = wordsIn(ranked)
@@ -686,10 +709,8 @@ export class InboxLine {
       for (const [key, thing] of file.things) {
         if (thing.source !== source.id) continue
         const card = cards.get(thing.id)
-        if (thing.asksForAJob && thing.ranking && card?.outcome === 'dismissed' && card.closedAt) {
-          const { title, closedAt: at } = card
-          learned = file.learnDismissed(key, { title, why: thing.ranking.why, at }) || learned
-        }
+        if (card?.outcome === 'handed-off') file.forgetDismissed(key)
+        if (card?.outcome === 'dismissed' && file.learnDismissed(key, card)) learned = true
         if (!thing.inInbox) continue
         if (!card) {
           delete thing.inInbox

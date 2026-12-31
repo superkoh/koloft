@@ -238,7 +238,7 @@ export class FakeAi {
     matters: string
     at: number
     jobsIn?: string[]
-    dismissed?: { title: string; why: string }[]
+    dismissed?: { from?: string; title: string; why: string }[]
   }[] = []
   isOut = false
   thinksUntil?: Promise<void>
@@ -264,7 +264,7 @@ export class FakeAi {
       matters: ask.matters,
       at: Date.now(),
       jobsIn: ask.askForJobsIn?.map(({ name }) => name),
-      dismissed: ask.dismissed?.map(({ title, why }) => ({ title, why }))
+      dismissed: ask.dismissed?.map(({ where, title, why }) => ({ from: where.from, title, why }))
     })
     this.mostAtOnce = Math.max(this.mostAtOnce, ++this.asksNow)
     const said = new Map(this.said)

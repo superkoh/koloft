@@ -1,5 +1,5 @@
 import { wrapUntrustedOutput } from '@core/connector'
-import type { LineAccount, LineSource } from '@core/inboxLine'
+import { WHAT_ONLY_THE_OWNER_CAN_DO, type LineAccount, type LineSource } from '@core/inboxLine'
 import type { CheckedOut } from '@core/sessionsOnThings'
 import type { InboxAction, InboxBlock, InboxCard, InboxPlace, PickedPlace } from '@shared/inbox'
 import { barePath } from '@shared/remoteKey'
@@ -140,6 +140,7 @@ export function linePlaces({
   ): string =>
     [
       `This workspace does not use the ${service} account ${account.label}, so you cannot read more from ${service} here. Do what the button says with what is on the card.`,
+      ...(thingOf(card.key)?.asksForAJob ? [WHAT_ONLY_THE_OWNER_CAN_DO] : []),
       ...(action.takes?.length ? ['The owner answered: {answers}'] : []),
       wrapUntrustedOutput(textOfCard(card))
     ].join('\n\n')

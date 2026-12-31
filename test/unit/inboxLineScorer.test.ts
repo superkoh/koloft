@@ -97,14 +97,16 @@ describe('what the AI is given', () => {
       {
         matters: 'Bills come first',
         askForJobsIn: SIDEBAR,
-        dismissed: [{ title: `receipt ${said}`, why: `paid ${said}`, at: 0 }]
+        dismissed: [
+          { title: `receipt ${said}`, where: { from: `Eve ${said}` }, why: `paid ${said}` }
+        ]
       }
     )
     const [job] = jobs
     expect(job).toMatchObject({ noTools: true, eachAgentAnswersWithinMs: 60_000 })
     expect(job.system).toContain('Bills come first')
     expect(job.system).not.toContain(said)
-    expect(job.prompt.split(said)).toHaveLength(6)
+    expect(job.prompt.split(said)).toHaveLength(7)
     expect(outsideTheWrap(job)).not.toContain(said)
   })
 
