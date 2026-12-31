@@ -32,6 +32,7 @@ import {
   koloftMessagesIn,
   landsOnTheWorkspaceRow,
   menuItemTexts,
+  messagingSocketIn,
   newSessionInWith,
   notesIsland,
   notesOnDisk,
@@ -57,6 +58,11 @@ import {
   wsRows
 } from './helpers/p1'
 import { codexCalls } from './helpers/codex'
+import {
+  A_HELPERS_FIRST_TURN_RUNS_IN_PLACE_OF_ITS_TASK,
+  A_HELPERS_HELD_LINE_RUNS_ONCE_THIS_EXISTS,
+  A_SECOND_HAND_OVER_WOULD_ARRIVE_WITHIN_MS
+} from './helpers/handOver'
 import { startFakeDiscord } from './helpers/fakeDiscord'
 import { addAccount, cloneOf, withFakeGithubFor } from './helpers/githubAccounts'
 import { runGit, setupGitFixture } from './helpers/gitFixture'
@@ -1074,6 +1080,42 @@ test.describe('The butler: one global session at the top of the sessions list, k
       const mark = '.ws-tab-sub .session-backend-icon[title="started by Alfred"]'
       await expect(wsRows(page, 'ws-b').locator(mark)).toHaveCount(1, { timeout: 30_000 })
       await expect(wsRows(page, 'ws-a').locator(mark)).toHaveCount(0)
+    } finally {
+      await close()
+    }
+  })
+
+  test('the butler gets the result a session it started in a workspace sends it with SendMessage once, and is not handed the reply of that turn after it', async ({
+    env
+  }) => {
+    const { page, close } = await launched(env)
+    try {
+      await openButler(page)
+      const socket = messagingSocketIn(env.home, butlerCalls(env)[0].sessionId)
+      expect(socket).toBeTruthy()
+      const result = 'the docs are fine, sent once'
+      const theTurnsReplyOpens = 'Sent to uds:'
+      fs.writeFileSync(
+        path.join(env.home, A_HELPERS_FIRST_TURN_RUNS_IN_PLACE_OF_ITS_TASK),
+        `/later /send-message uds:${socket} ${result}`
+      )
+      expect(
+        await koloftSays(page, 'session new --backend claude --workspace ws-b -- "Check the docs."')
+      ).toContain('Started')
+      const started = wsRows(page, 'ws-b')
+      await expect(started).toHaveCount(1, { timeout: 30_000 })
+      const itsTab = (await started.getAttribute('data-tab-id'))!
+      const itShows = (): Promise<string> => terminalText(page, itsTab)
+      await expect.poll(itShows, { timeout: 60_000 }).toContain('armed /send-message')
+
+      fs.writeFileSync(path.join(env.home, A_HELPERS_HELD_LINE_RUNS_ONCE_THIS_EXISTS), '')
+      await expect.poll(itShows, { timeout: 60_000 }).toContain('sent to uds:')
+      const whatTheButlerGot = (): string[] =>
+        peerLines(env)
+          .split('\n')
+          .filter((line) => line.includes(result) || line.includes(theTurnsReplyOpens))
+      await page.waitForTimeout(A_SECOND_HAND_OVER_WOULD_ARRIVE_WITHIN_MS)
+      expect(whatTheButlerGot()).toEqual([expect.stringContaining(result)])
     } finally {
       await close()
     }

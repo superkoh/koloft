@@ -1866,7 +1866,7 @@ describe('koloft session send', () => {
       })
     ).rejects.toThrow('send failed')
     expect(owed.waitsOnSession('t1', 'a')).toBe(false)
-    expect(owed.owesSession('t1', 'a')).toBe(true)
+    expect(owed.owesSession('t1', (owner) => owner === 'a')).toBe(true)
   })
 
   it('a send that failed leaves nothing owed, also when a second message was sent before the failure came back, while the other message still has its answer handed over', async () => {
@@ -2748,7 +2748,9 @@ describe('koloft session send', () => {
     expect(h.lines).toHaveLength(1)
   })
 
-  const aChildReportedItselfToItsRunningStarter = async (): Promise<{
+  const aChildReportedItselfToItsRunningStarter = async (
+    starter: 'session' | 'butler' | 'butler that ran /clear since' = 'session'
+  ): Promise<{
     h: ReturnType<typeof harness>
     starterCloses: () => void
     child: SessionInfo
@@ -2758,18 +2760,44 @@ describe('koloft session send', () => {
       session('me', 'claude', { title: 'Lead' }),
       session('new-tab', 'claude', { title: 'Check docs' })
     ]
+    const butler: Target = {
+      key: 'butler',
+      name: 'Alfred',
+      backend: 'claude',
+      remote: false,
+      tabId: 'me',
+      overseer: true,
+      open: async () => {
+        h.resumed.push('me-session')
+        return 'me-session-tab'
+      }
+    }
     const h = harness(all, {}, [], {
+      ...(starter !== 'session' && {
+        scopes: { me: 'global' },
+        conductors: { 'me-session': butler, 'me-session-after-clear': butler }
+      }),
       waitingAsk: () => asksToRun('npm test'),
       sidebar: sidebar([[WS, [starterRow, row('new-tab-session', { running: true })]]]),
       ready: (tab) => {
-        if (tab === 'me-session-tab' && !all.some((s) => s.tabId === tab)) {
+        if (
+          starter === 'session' &&
+          tab === 'me-session-tab' &&
+          !all.some((s) => s.tabId === tab)
+        ) {
           all.push(session('me-session-tab', 'claude', { sessionId: 'me-session', title: 'Lead' }))
           starterRow.running = true
         }
         return true
       }
     })
-    await h.verb(['new', ...PICKED, '--', 'find it'], from('me'))
+    await h.verb(['new', ...PICKED, '--workspace', WS, '--', 'find it'], from('me'))
+    if (starter === 'butler that ran /clear since') {
+      h.startedSessions.bound('new-tab', 'new-tab-session')
+      h.startedSessions.bound('me', 'me-session')
+      h.startedSessions.bound('me', 'me-session-after-clear')
+      all[0].sessionId = 'me-session-after-clear'
+    }
     h.sentItself('me', 'new-tab-session')
     return {
       h,
@@ -2780,50 +2808,69 @@ describe('koloft session send', () => {
           1
         )
         starterRow.running = false
+        butler.tabId = undefined
         h.closeTab('me')
       }
     }
   }
 
-  it('a child that reported to its starter with its own tool is not handed over a second time when its first turn ends after the starter, having taken every report it sent, was closed, nor is the starter started again for it; a starter closed before taking the report, or before taking the last of several, is still handed the reply, started again for it', async () => {
-    const tookThenClosed = await aChildReportedItselfToItsRunningStarter()
-    const tookBothOfTwoThenClosed = await aChildReportedItselfToItsRunningStarter()
-    const closedBeforeTaking = await aChildReportedItselfToItsRunningStarter()
-    const tookOnlyTheFirstOfTwoThenClosed = await aChildReportedItselfToItsRunningStarter()
-    for (const took of [tookThenClosed, tookBothOfTwoThenClosed, tookOnlyTheFirstOfTwoThenClosed])
-      took.h.messaged('me', 'new-tab-session')
-    for (const two of [tookBothOfTwoThenClosed, tookOnlyTheFirstOfTwoThenClosed])
-      two.h.sentItself('me', 'new-tab-session')
-    tookBothOfTwoThenClosed.h.messaged('me', 'new-tab-session')
-    for (const c of [
-      tookThenClosed,
-      tookBothOfTwoThenClosed,
-      closedBeforeTaking,
-      tookOnlyTheFirstOfTwoThenClosed
-    ])
-      c.starterCloses()
+  it.each(['session', 'butler', 'butler that ran /clear since'] as const)(
+    'a child that reported to its starter, a %s, with its own tool is not handed over a second time when its first turn ends while the starter is open, whether the starter took the report yet or is still busy, or after the starter, having taken every report it sent, was closed, nor is the starter started again for it; a starter closed before taking the report, or before taking the last of several, is still handed the reply, started again for it',
+    async (starter) => {
+      const reported = (): ReturnType<typeof aChildReportedItselfToItsRunningStarter> =>
+        aChildReportedItselfToItsRunningStarter(starter)
+      const stillBusy = await reported()
+      const took = await reported()
+      const tookThenClosed = await reported()
+      const tookBothOfTwoThenClosed = await reported()
+      const closedBeforeTaking = await reported()
+      const tookOnlyTheFirstOfTwoThenClosed = await reported()
+      for (const { h } of [
+        took,
+        tookThenClosed,
+        tookBothOfTwoThenClosed,
+        tookOnlyTheFirstOfTwoThenClosed
+      ])
+        h.messaged('me', 'new-tab-session')
+      for (const two of [tookBothOfTwoThenClosed, tookOnlyTheFirstOfTwoThenClosed])
+        two.h.sentItself('me', 'new-tab-session')
+      tookBothOfTwoThenClosed.h.messaged('me', 'new-tab-session')
+      for (const c of [
+        tookThenClosed,
+        tookBothOfTwoThenClosed,
+        closedBeforeTaking,
+        tookOnlyTheFirstOfTwoThenClosed
+      ])
+        c.starterCloses()
 
-    const handedOver = [tookThenClosed, tookBothOfTwoThenClosed].map(({ h }) =>
-      h.turnEnded('new-tab', 'Found it, as I told you.')
-    )
-    for (const lost of [closedBeforeTaking, tookOnlyTheFirstOfTwoThenClosed]) {
-      expect(lost.h.turnEnded('new-tab', 'Found it.')).toBe(true)
-      await vi.waitFor(() => expect(lost.h.lines).toHaveLength(1))
-      expect(lost.h.resumed).toEqual(['me-session'])
-      expect(lost.h.lines[0].tabId).toBe('me-session-tab')
-      expect(lost.h.lines[0].line).toContain('Found it.')
+      const hasItAlready = { stillBusy, took, tookThenClosed, tookBothOfTwoThenClosed }
+      const handedOver = Object.values(hasItAlready).map(({ h }) =>
+        h.turnEnded('new-tab', 'Found it, as I told you.')
+      )
+      for (const lost of [closedBeforeTaking, tookOnlyTheFirstOfTwoThenClosed]) {
+        expect(lost.h.turnEnded('new-tab', 'Found it.')).toBe(true)
+        await vi.waitFor(() => expect(lost.h.lines).toHaveLength(1))
+        expect(lost.h.resumed).toEqual(['me-session'])
+        expect(lost.h.lines[0].tabId).toBe('me-session-tab')
+        expect(lost.h.lines[0].line).toContain('Found it.')
+      }
+      expect(
+        Object.entries(hasItAlready).map(([when, { h }], i) => ({
+          when,
+          handedOver: handedOver[i],
+          resumed: h.resumed,
+          lines: h.lines
+        }))
+      ).toEqual(
+        Object.keys(hasItAlready).map((when) => ({
+          when,
+          handedOver: false,
+          resumed: [],
+          lines: []
+        }))
+      )
     }
-    expect(
-      [tookThenClosed, tookBothOfTwoThenClosed].map(({ h }, i) => ({
-        handedOver: handedOver[i],
-        resumed: h.resumed,
-        lines: h.lines
-      }))
-    ).toEqual([
-      { handedOver: false, resumed: [], lines: [] },
-      { handedOver: false, resumed: [], lines: [] }
-    ])
-  })
+  )
 
   it('what a starter took counts only for the child’s turn it took it in: once a starter whose first report from the child stayed untaken till that turn ended owes the child a reply again and then is closed, a take of the first that reaches Koloft after that turn ended still has Koloft hand the second turn’s reply over, starting the starter again, while a starter that took the second report, whether its take reached Koloft after the report or before it while the child’s turn ran, is not started again, the untaken first not counted against it', async () => {
     const secondTurnEndsAfterTheStarterClosed = async (
@@ -3943,17 +3990,18 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(h.leftWithoutItsQuestion).toEqual(['api'])
   })
 
-  it('a message one Claude session sent another itself closes the question a nudge had the receiver ask, saying the sender’s permission class, which decides whether the receiver takes it', async () => {
+  it('a message one Claude session, or the butler, sent another itself closes the question a nudge had the receiver ask, saying the sender’s permission class, which decides whether the receiver takes it', async () => {
     const h = harness(
       [...live, session('lead', 'claude')],
       {},
       [],
-      conducting({ bypass: ['lead'], asksANudgesQuestion: ['fix', 'api'] })
+      conducting({ bypass: ['lead', 'butler'], asksANudgesQuestion: ['fix', 'api', 'lead'] })
     )
     h.sentItself('fix', 'lead-session')
     h.sentItself('api', 'fix-id')
-    await vi.waitFor(() => expect(h.questionsClosed).toEqual(['fix', 'api']))
-    expect(h.closedFrom).toEqual(['bypass', 'prompting'])
+    h.sentItself('lead', 'cond-id')
+    await vi.waitFor(() => expect(h.questionsClosed).toEqual(['fix', 'api', 'lead']))
+    expect(h.closedFrom).toEqual(['bypass', 'prompting', 'bypass'])
   })
 
   it('send to a Claude session on another machine goes to its message socket like a local one, at once even while its turn runs, and types nothing into its terminal', async () => {
