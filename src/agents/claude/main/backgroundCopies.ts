@@ -52,6 +52,7 @@ interface JobState {
   forkParentSessionId?: unknown
   createdAt?: unknown
   intent?: unknown
+  originCwd?: unknown
   template?: unknown
   respawnFlags?: unknown
   needs?: unknown
@@ -82,7 +83,7 @@ function settingsFileOf({ respawnFlags }: JobState): string | undefined {
 // CC§5
 function tabItCameFrom(state: JobState): Pick<BackgroundCopy, 'typedInTab' | 'movedInTab'> {
   const tab = settingsFileOf(state)?.split('.')[0]
-  if (state.template === 'claude') return { typedInTab: tab }
+  if (typeof state.originCwd === 'string' && state.template !== 'bg') return { typedInTab: tab }
   return state.forkParentSessionId === undefined ? { movedInTab: tab } : {}
 }
 

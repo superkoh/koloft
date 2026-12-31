@@ -5,7 +5,7 @@ reg="$1"; tab="$2"; event="$3"
 [ -z "$tab" ] && exit 0
 sent_in="$reg"; sent_to="$tab"
 # CC§5
-if [ -n "$CLAUDE_JOB_DIR" ] && grep -qE '"forkParentSessionId"|"template": ?"claude"' "$CLAUDE_JOB_DIR/state.json" 2>/dev/null; then
+if [ -n "$CLAUDE_JOB_DIR" ] && grep -qE '"(forkParentSessionId|originCwd)"' "$CLAUDE_JOB_DIR/state.json" 2>/dev/null && ! { grep -qE '"template": ?"bg"' "$CLAUDE_JOB_DIR/state.json" && ! grep -q '"forkParentSessionId"' "$CLAUDE_JOB_DIR/state.json"; }; then
   sent_to="*"
   reg="$CLAUDE_JOB_DIR/tmp/koloft"
   unset TMUX TMUX_PANE

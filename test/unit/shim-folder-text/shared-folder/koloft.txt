@@ -10,7 +10,7 @@ jstr() {
   printf '%s' "$s" | LC_ALL=C tr -d '\001-\037'
 }
 
-if { [ -n "$CLAUDE_JOB_DIR" ] && grep -qE '"forkParentSessionId"|"template": ?"claude"' "$CLAUDE_JOB_DIR/state.json" 2>/dev/null; } || { false; } || { false; }; then
+if { [ -n "$CLAUDE_JOB_DIR" ] && grep -qE '"(forkParentSessionId|originCwd)"' "$CLAUDE_JOB_DIR/state.json" 2>/dev/null; } || { false; } || { false; }; then
   echo 'koloft: this session runs in the background, and what it asks Koloft would reach the tab of another session. Nothing was done. Tell the owner what you wanted Koloft for.' >&2
   exit 1
 fi

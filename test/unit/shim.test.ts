@@ -26,7 +26,7 @@ import {
   type ClaudeOfAVersion,
   type WhatItsUpdateDoes
 } from './helpers/claudeOfAVersion'
-import { COPY_OR_TASK, NEITHER_COPY_NOR_TASK } from './helpers/backgroundJob'
+import { MAY_HAVE_THE_ID_OF_ANOTHER_TAB, NEITHER_COPY_NOR_TASK } from './helpers/backgroundJob'
 import { fileNamingTheRunningKoloft } from './helpers/holderFile'
 import { toldByTheStartHooks, type StartSource } from './helpers/toldAtStart'
 import {
@@ -770,7 +770,7 @@ describe('claude shim (multi-account pick section — U5)', () => {
   }
 
   // CC§5 ADR-0052
-  it.each(COPY_OR_TASK)(
+  it.each(MAY_HAVE_THE_ID_OF_ANOTHER_TAB)(
     'claude -p run by $who asks for no account, which would be noted for the tab of another session, starts nothing and says why',
     async ({ itsEnv }) => {
       const r = await claudePInASession(itsEnv())

@@ -219,7 +219,7 @@ describe.each(Object.entries(PLACES))('the copies /fork made that still run, %s'
     expect(copies.rowOf('not-from-koloft')).toEqual({})
   })
 
-  it('a task typed in the list ← opens is shown under the session the tab it was typed in held at that moment, with two tabs open in one folder, and under the copy or task a tab shows when it was typed there; the spare process it runs in is shown only once it has begun the task, never as a finished turn, and its first question is told with the words typed, a long prompt cut like a row’s title; a task started outside Koloft, or typed in a tab Koloft does not know, is never shown', async () => {
+  it('a task typed in the list ← opens, also one for an agent by name, is shown under the session the tab it was typed in held at that moment, with two tabs open in one folder, and under the copy or task a tab shows when it was typed there; the spare process it runs in is shown only once it has begun the task, never as a finished turn, and its first question is told with the words typed, a long prompt cut like a row’s title; a task started outside Koloft, or typed in a tab Koloft does not know, is never shown', async () => {
     const spare = await aCopy({
       sessionId: TASK,
       status: 'idle',
@@ -229,7 +229,10 @@ describe.each(Object.entries(PLACES))('the copies /fork made that still run, %s'
     })
     const taskOf = (jobId: string, sessionId: string, from: object): Promise<Job> =>
       aCopy({ jobId, sessionId, from })
-    await taskOf('c1', 'in-the-other-tab', typedIn(TAB_OF_THE_OTHER_WINDOW))
+    await taskOf('c1', 'in-the-other-tab', {
+      ...typedIn(TAB_OF_THE_OTHER_WINDOW),
+      template: 'helperx'
+    })
     await taskOf('c2', 'claude --bg', { template: 'bg', respawnFlags: [] })
     await taskOf('c3', 'in-a-plain-list', {
       template: 'claude',
