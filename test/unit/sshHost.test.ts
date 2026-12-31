@@ -585,12 +585,14 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       const itsPackage = path.join(home, '.koloft', opened.packageName)
       fs.mkdirSync(itsPackage, { recursive: true })
       fs.writeFileSync(path.join(itsPackage, 'ensure.sh'), 'exit 0\n')
-      return () =>
-        void execFileSync('/bin/sh', [path.join(onTheMachine, `${tabId}.sh`), 'start'], {
-          env: { HOME: home, PATH: '/usr/bin:/bin' },
-          stdio: 'ignore'
-        })
+      return () => runsItsScript(tabId, 'start')
     }
+
+    const runsItsScript = (tabId: string, mode: 'start' | 'attach'): void =>
+      void execFileSync('/bin/sh', [path.join(home, '.koloft', 'tabs', `${tabId}.sh`), mode], {
+        env: { HOME: home, PATH: '/usr/bin:/bin' },
+        stdio: 'ignore'
+      })
 
     // ADR-0052
     it('a tab whose script alone finds that the session still runs there, as on a machine that wants a password first, counts as the tab that session ran under, for the pass it held and no other, once Koloft asks after the script got there, though it asked before too; not where another Koloft is attached to that session, but where the client is one a tab of this Koloft left; and the passes are in no file and on no command line there', async () => {
@@ -628,18 +630,24 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
     }, 30_000)
 
     // ADR-0052
-    it('at every Koloft restart after which only the script finds the session, also a second and a third one, the new tab counts as the tab the session ran under last, though Koloft asks before the script got there too, and though the tab reconnects before Koloft asks again', async () => {
+    it('at every Koloft restart after which only the script finds the session, also a second and a third one, the new tab counts as the tab the session ran under last, though Koloft asks before the script got there too, and though the new tab, or the one before it, whose pass is used up by then, reconnects before Koloft asks again, which changes nothing the session holds', async () => {
       const tmux = tmuxRunningOneSession(home, 'k-sess')
       let [before, passBefore] = [`pty-first-${shell.length}`, '1'.repeat(64)]
       tmux.holds(before, passBefore)
+      const tabsNewestFirst: string[] = []
       for (const nth of ['second', 'third', 'fourth']) {
         const now = `pty-${nth}-${shell.length}`
+        tabsNewestFirst.unshift(now)
         onTestFinished(() => dropPass(now))
         const host = machine()
         const itsScriptGetsThere = await aTabWhoseScriptAloneFindsTheSession(host, now)
         await host.tmux.speakForWhoRanThere(now, 'k-sess')
         itsScriptGetsThere()
-        itsScriptGetsThere()
+        const held = tmux.environment()
+        for (const tabId of tabsNewestFirst) {
+          runsItsScript(tabId, 'attach')
+          expect(tmux.environment()).toBe(held)
+        }
         await host.tmux.speakForWhoRanThere(now, 'k-sess')
         expect(tabSpeakingAs(before)).toBe(now)
         expect(holdsPass(before, passBefore)).toBe(true)
