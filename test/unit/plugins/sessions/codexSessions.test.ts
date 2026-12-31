@@ -7712,6 +7712,34 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
     }
   )
 
+  it.each(
+    PLACES.flatMap((place) => [
+      { place, answers: 'it asks', runsWith: ASKS, counts: 'prompting', kept: 'default' },
+      { place, answers: 'it never asks', runsWith: UNASKED, counts: 'bypass', kept: 'bypass' }
+    ])
+  )(
+    'on $place, a conversation that never asks by what an older Koloft saved, opened again from its row, where Codex answers that $answers: it and a /fork of it count as $counts, and a later Koloft finds both kept as $kept',
+    async ({ place, runsWith, counts, kept }) => {
+      const cwd = everythingIsOn(place, { account: THE_ACCOUNT_SAYS })
+      await aConversationThatNeverAsksIn('a new tab', place, cwd)
+      conversations.set(A, runsWith)
+      await koloftIsClosedAndOpened(place)
+      const sessionId = codexSessionKeyOn(place, A)
+      expect(sessions.permissionAResumeKeeps(sessionId)).toBe('bypass')
+
+      const tab = inTheTab((await sessions.resume({ sessionId, cwd })).id, place)
+      await tab.resumes(A)
+      const itCounts = tab.permissionClass()
+      await tab.forks(A, ANOTHER)
+      expect([itCounts, tab.permissionClass()]).toEqual([counts, counts])
+
+      await koloftIsClosedAndOpened(place)
+      const keeps = (id: string): unknown =>
+        sessions.permissionAResumeKeeps(codexSessionKeyOn(place, id))
+      expect([keeps(A), keeps(ANOTHER)]).toEqual([kept, kept])
+    }
+  )
+
   const NAMES_NO_LIMITS = { approvalPolicy: null, sandbox: null, permissions: null }
   const FORK_OF_THE_NEW_ONE = '66666666-6666-4666-8666-666666666666'
 
