@@ -258,6 +258,7 @@ export class Inbox implements InboxService {
     card.stateSince = now
     card.closedAt = now
     delete card.askingWhere
+    this.beingAnswered.delete(card.id)
     card.closedBy = by
     card.outcome = outcome
     const ref = session ?? autoSessionOf(card)

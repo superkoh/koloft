@@ -307,12 +307,15 @@ export function InboxPage(): JSX.Element {
     seen.current = after
   }, [snapshot, tab, filters, sort, openId])
 
-  const answersOf = (card: InboxCard): InboxAnswers => ({
-    ...card.lastPress?.answers,
-    ...answers[sinceItCameIn(card)]
-  })
-  const setAnswer = (card: InboxCard, block: string, value: ChoiceAnswer | string): void =>
+  const answersOf = (card: InboxCard): InboxAnswers => {
+    const given = { ...card.lastPress?.answers, ...answers[sinceItCameIn(card)] }
+    if (!takesAddedWords(card)) delete given[ADDED_WORDS]
+    return given
+  }
+  const setAnswer = (card: InboxCard, block: string, value: ChoiceAnswer | string): void => {
+    setOpenId((o) => ({ ...o, [tab]: card.id }))
     useStore.getState().setInboxAnswer(sinceItCameIn(card), block, value)
+  }
 
   const answering = snapshot.cards
     .filter((c) => c.state === 'needs-you' && Object.values(answersOf(c)).some(isAnswered))

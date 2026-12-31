@@ -425,6 +425,20 @@ describe('a source knows which of its cards the owner is not done with', () => {
     expect(told.mock.calls.filter(([ids]) => !ids.length)).toEqual([])
   })
 
+  it('not one that its source closed after the page was left and then brings back', () => {
+    const card = replyCard('m1', 'Mail from Ann')
+    source.post(card)
+    const page = render(<InboxPage />)
+    fireEvent.change(screen.getByPlaceholderText('Optional note'), { target: { value: 'be kind' } })
+    page.unmount()
+    expect(notDone()).toEqual(['m1'])
+
+    source.withdraw('m1')
+    source.post(card, { bringBack: true })
+    expect(source.list()[0].state).toBe('needs-you')
+    expect(notDone()).toEqual([])
+  })
+
   it('one whose session could not be started, also when the page is left, until it is dismissed', async () => {
     startFails = true
     places = []
@@ -642,6 +656,43 @@ describe('the box for more words on an open card', () => {
     click(screen.getByText('Mail from Bob'))
     expect(buttonsOfAnn()).toEqual(['Dismiss', 'File it'])
   })
+
+  it('stays in place with the focus in it while the owner types, also when a more important card arrives above', () => {
+    source.post(cardWithOneButton('m1', 'Mail from Ann'))
+    render(<InboxPage />)
+    const box = addBox()
+    box.focus()
+    add('be kind')
+    act(() => void source.post({ ...cardWithOneButton('m2', 'Mail from Bob'), level: 'high' }))
+
+    const titles = screen.getAllByText(/^Mail from/).map((title) => title.textContent)
+    expect(titles).toEqual(['Mail from Bob', 'Mail from Ann'])
+    expect(document.activeElement).toBe(box)
+    expect(box.value).toBe('be kind')
+  })
+
+  it.each<[string, Partial<InboxCardInput>]>([
+    ['has no button any more', { actions: [] }],
+    ['has a text box of its own', { blocks: replyCard('m1', 'Mail from Ann').blocks }]
+  ])(
+    'when an update takes it away, as the card %s, its words no longer count as the owner not being done; once it is back they are in it and count again',
+    (_, change) => {
+      const card = cardWithOneButton('m1', 'Mail from Ann')
+      const isNotDone = (): boolean => source.list()[0].ownerIsNotDone
+      source.post(card)
+      render(<InboxPage />)
+      add('be kind')
+      expect(isNotDone()).toBe(true)
+
+      act(() => void source.post({ ...card, ...change }))
+      expect(screen.queryByPlaceholderText(ADD)).toBeNull()
+      expect(isNotDone()).toBe(false)
+
+      act(() => void source.post(card))
+      expect(addBox().value).toBe('be kind')
+      expect(isNotDone()).toBe(true)
+    }
+  )
 
   it('keeps the keys that elsewhere on the page press a button or open another card', () => {
     source.post(cardWithOneButton('m1', 'Mail from Ann'))
