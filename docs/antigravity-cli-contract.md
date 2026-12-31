@@ -833,14 +833,18 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
     first; it was the lowest step in 16.
   - **What the box draws** (1.6.4): the last `─` line across the screen, `Requesting
     permission for:`, the command indented by three spaces and wrapped (of more than four
-    lines only the first ones, then `⋯ (6 lines hidden)`), `Run this
+    lines of its own, a line break at the end counted, only the first four, then `⋯ (6 lines
+    hidden)`; one hidden line is `(1 lines hidden)`; how it wraps does not count), `Run this
     command?`, `> 1. Yes, run command`; for a read `Read: <path>`, `Reason: outside
     workspace`, `Allow access to this file?`, `> 1. Yes, allow access`. So with several steps
     waiting the screen tells which one is asked, also over SSH, where no 7501 frame comes.
   - **Since 1.6.7 the box shows a tab as `\t` and other control or invisible characters the
-    same way** (line breaks stay line breaks); 1.6.6 drew the tab as spaces. The words around
-    the command are unchanged. 2026-12-31, Linux arm64, Docker, `PreToolUse` hooks of 120 ms,
-    three commands in one reply. Koloft dependent: `drawnInTheBox` in
+    same way** (line breaks stay line breaks, CRLF is one); 1.6.6 drew the tab as spaces.
+    Escaped are control characters, format characters (U+00AD, U+200B, U+FEFF), U+2028, U+2029
+    and U+FFFD: `\t`, `\r`, below U+0080 `\x07`, above it `\u200b`, above U+FFFF `\U000e0001`.
+    A no-break space, a full-width space and an emoji are not, and a typed backslash and `t`
+    look the same as a tab. The words around the command are unchanged. 2026-12-31, Linux
+    arm64, Docker, `PreToolUse` hooks of 120 ms, three commands in one reply. Koloft dependent: `drawnInTheBox` in
     `src/agents/agy/main/agyApi.ts` looks for the API's text of each ask in the box.
   - **The `PreToolUse` hooks fire in any order around the first box**, so the last hook does
     not name it. A command's `PostToolUse` fires once it has run, which can be long after the
