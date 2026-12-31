@@ -260,7 +260,8 @@ try {
 
 if (fs.existsSync(path.join(home, 'fake-claude-hang'))) {
   writeCallLog(launchCwd)
-  process.stdout.write('\r\n[fake-claude] hanging: never binds\r\n')
+  if (fs.readFileSync(path.join(home, 'fake-claude-hang'), 'utf8') !== 'silently')
+    process.stdout.write('\r\n[fake-claude] hanging: never binds\r\n')
   setInterval(() => {}, 1 << 30)
   return
 }

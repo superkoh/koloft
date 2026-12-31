@@ -2467,17 +2467,20 @@ const sessionDeps: SessionVerbDeps = {
   stop: killTabFromMain,
   stopInBackground: (id) => sessionBackends.stopInBackground(id),
   answer: answerSession,
-  undelivered: (callerTab, target, why) => {
+  undelivered: (callerTab, target, why, sentBy) => {
     const callerChannel = discordBinding()?.channelOfTab(callerTab)
     const channelId =
       callerChannel ?? (target.overseer ? discordBinding()?.channel()?.channelId : undefined)
     const text = `Could not deliver to ${target.name}: ${why}`
+    logTrouble(text)
     const butlerTab = callerChannel ? callerTab : butler?.liveTab()
     const relay = discordRelay()
     if (channelId && relay?.reaches(butlerTab ?? callerTab)) relay.say(channelId, `⚠ ${text}`)
     else sendToRenderer(CH.toast.show, text)
-    if (callerChannel)
+    const sender = sentBy && allSessions().find((s) => s.alive && s.sessionId === sentBy)?.tabId
+    if (callerChannel || (sender && isButlerNow(sender)))
       void handOver?.tell(butlerRecipient(), `[Koloft] ${text}`, discordMarks('plain'))
+    else if (sender) void sessionCommand.tellFromKoloft(sender, `[Koloft] ${text}`)
   },
   command: async (callerTab, target, text, tellCaller) =>
     target.overseer &&
@@ -3460,6 +3463,7 @@ app.whenReady().then(() => {
   guard.start()
 
   ptyMgr.on('opened', () => writeRelayEnv(ptyTabIds()))
+  ptyMgr.on('opened', (handle: PtyHandle) => void logAStartThatHangs(handle))
   ptyMgr.on('data', (d: { id: string; data: string }) => {
     // CC§12
     if (sleepers.has(d.id)) return
@@ -5483,7 +5487,8 @@ function foldersInUse(leavingTabId?: string): Set<string> {
 
 async function createSession(options: CreateTabOptions): Promise<CreateTabResult> {
   const kind = backendIdOf(options.kind)
-  const made = await sessionBackends.create(await withPastedPicturesOnItsMachine(options))
+  const opening = sessionBackends.create(await withPastedPicturesOnItsMachine(options))
+  const made = await logIfNoTerminalComes(options.kind, opening)
   const thing =
     options.startedFor ?? (options.picksUpFrom && sessionsOnThings?.startedFor(options.picksUpFrom))
   if (made.ok && kind && thing) sessionsOnThings?.started(made.id, kind, thing, options.name)
@@ -5669,11 +5674,12 @@ async function resumeRow(
       outOfReach: plan.reason === 'unreachable'
     }
   }
-  const res = await sessionBackends.resume({
+  const opening = sessionBackends.resume({
     sessionId: row.id,
     cwd: plan.action === 'rebuild' ? plan.resumeCwd : plan.cwd,
     mode: plan.action
   })
+  const res = await logIfNoTerminalComes(row.backendId, opening)
   if (!res.ok) {
     return {
       ok: false,
@@ -5715,6 +5721,34 @@ function tabTypable(tabId: string, ms: number, turnEnded: boolean): Promise<bool
     () => showsPromptBeforeBind(tabId) || boundAndSettled(tabId, turnEnded),
     ms
   )
+}
+
+const A_START_TAKES_AT_MOST_MS = 30_000
+const KOLOFT_WROTE_IT = /^(?:\[Koloft\]|koloft:) /
+
+let troubleLog: ((line: string) => void) | undefined
+function logTrouble(line: string): void {
+  troubleLog ??= signalLog(path.join(app.getPath('userData'), 'session-troubles.log'))
+  troubleLog(line)
+  console.error(`[koloft] ${line}`)
+}
+
+function logSlowStart(kind: string, step: string): void {
+  logTrouble(`A ${kind} tab was not ready 30 s after its start. Last step: ${step}.`)
+}
+
+function logIfNoTerminalComes<T>(kind: string, opening: Promise<T>): Promise<T> {
+  const late = setTimeout(logSlowStart, A_START_TAKES_AT_MOST_MS, kind, 'no terminal yet')
+  return opening.finally(() => clearTimeout(late))
+}
+
+async function logAStartThatHangs(tab: PtyHandle): Promise<void> {
+  const { id, kind, util, proc } = tab
+  if (!backendIdOf(kind) || util || (await tabTypable(id, A_START_TAKES_AT_MOST_MS, false))) return
+  const screen = await ptyMgr.screenSinceItsLaunch(id)
+  if (!tab.alive || screen?.some((line) => line.trim() && !KOLOFT_WROTE_IT.test(line))) return
+  const opened = proc.pid === undefined ? 'its terminal was asked for' : 'its terminal opened'
+  logSlowStart(kind, `${tab.startStep ?? opened}${screen ? '' : ' (its screen could not be read)'}`)
 }
 
 function tabBound(tabId: string, ms: number): Promise<boolean> {
@@ -6906,7 +6940,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       secretCommand,
       pageCommand
     },
-    gmail: {}
+    gmail: { inboxSettings: () => loadSettings().gmailInbox }
   }
 )
 const {
