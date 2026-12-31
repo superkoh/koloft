@@ -56,6 +56,10 @@ export class StartedSessions {
     if (changed) this.save()
   }
 
+  lastIn(tabId: string): string | undefined {
+    return this.sessionOfTab.get(tabId)
+  }
+
   startedBy(target: { sessionId: string; tabId?: string }, caller: { sessionId: string }): boolean {
     return this.startersOf(target).some((starter) => {
       const seen = new Set<string>()
