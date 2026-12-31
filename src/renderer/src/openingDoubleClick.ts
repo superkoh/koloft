@@ -1,8 +1,8 @@
-const A_WINDOW_OVER_THE_APP = '.modal-backdrop, .bmodal-backdrop'
+const A_QUESTION_OR_FORM = '.modal-backdrop, .bmodal-backdrop, .bperm'
 
-function windowsOnScreen(): Set<Element> {
-  const inThePage = [...document.querySelectorAll(A_WINDOW_OVER_THE_APP)]
-  return new Set(inThePage.filter((el) => el.checkVisibility()))
+function questionsAndFormsOnScreen(): Set<Element> {
+  const inThePage = [...document.querySelectorAll(A_QUESTION_OR_FORM)]
+  return new Set(inThePage.filter((el) => el.checkVisibility({ visibilityProperty: true })))
 }
 
 export function dropTheRestOfADoubleClickThatOpenedAWindow(): void {
@@ -11,10 +11,10 @@ export function dropTheRestOfADoubleClickThatOpenedAWindow(): void {
   const onPress = (e: MouseEvent): void => {
     // PLATFORM§5
     if (e.detail < 2) {
-      if (e.type === 'mousedown') openAtTheFirstPress = windowsOnScreen()
+      if (e.type === 'mousedown') openAtTheFirstPress = questionsAndFormsOnScreen()
       return
     }
-    const hit = (e.target as Element).closest(A_WINDOW_OVER_THE_APP)
+    const hit = (e.target as Element).closest(A_QUESTION_OR_FORM)
     if (!hit || openAtTheFirstPress.has(hit)) return
     e.preventDefault()
     e.stopPropagation()
