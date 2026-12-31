@@ -90,8 +90,15 @@ export function setGitPickSshKey(
   key: { sshKey: GitSshKeyState; publicKeyOnMachine?: string },
   machine?: string
 ): void {
+  const picks = listGitPicks(machine)
+  const account = picks.find((p) => p.repo === repoKey)?.account
+  const { publicKeyOnMachine } = key
   saveScope(machine, {
-    picks: listGitPicks(machine).map((p) => (p.repo === repoKey ? { ...p, ...key } : p))
+    picks: picks.map((p) => {
+      if (p.repo === repoKey) return { ...p, ...key }
+      const sharesTheKey = publicKeyOnMachine && p.account === account && p.sshKey
+      return sharesTheKey ? { ...p, publicKeyOnMachine } : p
+    })
   })
 }
 

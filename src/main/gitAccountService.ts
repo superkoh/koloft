@@ -493,7 +493,7 @@ export class GitAccountService {
     if (machine && !(await this.syncMachine(machine))) return notChecked('no answer from it')
     const ssh = await this.sshRemoteOf(repo, a)
     const key = machine ? await this.onMachine.sshKeyPath(machine, a) : this.keyPath(a.id)
-    if (!ssh || !key) return undefined
+    if (!ssh || !key) return notChecked('found no SSH remote of the repository to check it with')
     const hello = await this.greetWithKey(key, ssh, machine)
     const theLinkFailed = machine && hello.code !== 0
     if (theLinkFailed) return notChecked(problemOf(hello))
