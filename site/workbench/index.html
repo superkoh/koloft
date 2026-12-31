@@ -390,18 +390,15 @@
             instead, and the first line ends in <code>(API key, metered)</code>.
           </li>
           <li>
-            In a folder on your Mac, a command that opens no session, such as
-            <code>claude logs</code> or <code>agy login</code>, runs as you typed it. (<code
-              >agy login</code
-            >
-            signs in the <code>agy</code> of your Mac; it adds no account to Koloft.) A whole
-            session, like <code>claude</code> alone, does not start there: start it from the
-            sidebar.
+            A command that opens no session, such as <code>claude logs</code> or
+            <code>agy login</code>, runs as you typed it. (<code>agy login</code> adds no account to
+            Koloft.) A whole session, like <code>claude</code> alone, does not start there: start it
+            from the sidebar.
           </li>
           <li>
-            In a <a href="../remote/">remote folder</a> the shell runs on the other machine, and
-            those commands use that machine's own login. That shell ends when Koloft quits, restarts
-            or crashes.
+            In a <a href="../remote/">remote folder</a> the shell runs on the other machine, and an
+            agent's commands there use that machine's own login. That shell ends when Koloft quits,
+            restarts or crashes.
           </li>
           <li>
             In a folder on your Mac, a command you left running in this shell goes on when Koloft
@@ -460,10 +457,10 @@
             <span class="why"
               >— sends the branch to the same branch on <code>origin</code> and tracks it. When the
               folder is tied to several servers (git calls them remotes) and none is called
-              <code>origin</code>, it goes to the one under your GitHub account, or the one git's
-              own <code>remote.pushDefault</code> setting names; rest the mouse on Push to see
-              which. Greyed off a branch, or when there is no such remote; the button reads Pushing…
-              meanwhile</span
+              <code>origin</code>, it goes to yours, usually the one under your GitHub account; rest
+              the mouse on Push to see which. Greyed off a branch, or when there is no
+              <code>origin</code> and Koloft is not sure which one is yours; the button reads
+              Pushing… meanwhile</span
             >
           </li>
         </ul>
