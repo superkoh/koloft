@@ -3,6 +3,7 @@ import type { FakeMailbox, FakeMailState } from '../../../e2e/helpers/fakeGmail'
 import { ADDRESS } from '../../helpers/gmailWorld'
 import {
   DANA,
+  HOME_ADDRESS,
   IN_BETWEEN,
   NOTHING_NEEDED,
   gmailInbox,
@@ -14,7 +15,11 @@ import { DAY, HOUR } from '../../helpers/inboxLine'
 
 const ASKED = 'Can you send 40 boxes by Friday?'
 
-async function aCardThatWaits(): Promise<{ inbox: GmailInbox; mailbox: FakeMailbox; id: string }> {
+async function aCardThatWaits(): Promise<{
+  inbox: GmailInbox
+  mailbox: FakeMailbox & { accountId: string }
+  id: string
+}> {
   let id = ''
   const { inbox, mailbox } = await gmailInbox({
     before: (inbox, mailbox) => {
@@ -180,12 +185,12 @@ describe.each(IN_BETWEEN)('%s', (when) => {
     expect(inbox.waitingTitles()).toEqual(['Price'])
   })
 
-  it('the owner dismissed the card and nobody writes: it is back after 7 days, not before', async () => {
-    const { inbox } = await aCardThatWaits()
+  it('the owner dismissed the card and nobody else writes: it is not back after 7 days, only once they write', async () => {
+    const { inbox, mailbox } = await aCardThatWaits()
     inbox.dismiss()
-    await inbox.happens(when, () => timePasses(6 * DAY))
+    await inbox.happens(when, () => timePasses(7 * DAY))
     expect(inbox.waitingTitles()).toEqual([])
-    await inbox.happens(when, () => timePasses(DAY))
+    await inbox.happens(when, () => inbox.theyWrite(mailbox, 'Any news?'))
     expect(inbox.waitingTitles()).toEqual(['Price'])
   })
 
@@ -253,4 +258,19 @@ it('the same mails give the same words and facts at each look, days later and af
   expect(mailbox.commands.filter((c) => c === 'LOGOUT')).toHaveLength(7)
   expect(inbox.card()).toEqual(before)
   expect(inbox.timesAsked()).toBe(1)
+})
+
+it('the AI hears what the owner dismissed in one mailbox when mail comes into another, with who sent it, and no more once the first one is turned off', async () => {
+  const { inbox, mailbox } = await aCardThatWaits()
+  const home = inbox.connect(HOME_ADDRESS)
+  inbox.turnOn(home)
+  inbox.dismiss()
+  inbox.theyWrite(home, 'Do you need boxes?', { subject: 'Boxes', thread: '77' })
+  await inbox.nextLook()
+  expect(inbox.mac.ai.asks.at(-1)!.dismissed).toMatchObject([{ from: 'Dana Lee', title: 'Price' }])
+
+  inbox.turnOff(mailbox)
+  inbox.theyWrite(home, 'Do you need paper?', { subject: 'Paper', thread: '78' })
+  await inbox.nextLook()
+  expect(inbox.mac.ai.asks.at(-1)).toMatchObject({ ids: ['Paper'], dismissed: [] })
 })

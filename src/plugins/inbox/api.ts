@@ -45,6 +45,7 @@ export interface InboxCardView {
   state: InboxState
   level: InboxLevel
   title: string
+  where: Record<string, string>
   status: string
   outcome?: InboxOutcomeKind
   closedAt: number | null
