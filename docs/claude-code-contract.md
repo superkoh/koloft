@@ -1220,6 +1220,17 @@ Unless a bullet below says more, it is inferred, not checked.
   Koloft dependents: `at` on the status log's lines (`HOOK_SCRIPT` in
   `src/agents/claude/main/claudeHooks.ts`) and `answeredBeforeItsLastStop` in
   `src/agents/claude/main/sessionTracker.ts`.
+- **A `/clear` or `/branch` typed during a turn runs 0.15-0.7 s after its Stop, so the
+  tab can be in the next conversation before the turn's last text has been read.**
+  2026-12-29, CC 2.1.358, the interactive TUI in Koloft on macOS, a scratch `HOME`, a
+  stand-in Messages API holding the reply for some seconds: the typed command waited for
+  the turn to end in 36 of 36 turns, and the SessionStart hook (`clear` or `fork`, a new
+  id) wrote its line 151-699 ms after the Stop hook wrote its own. Koloft, which then
+  dropped the old transcript, had not read the reply by that moment in 4 of the 20 turns
+  of a tab it only watched, and in 10 of 10 on a Linux machine over SSH, whose transcript
+  it copies. Whether the text was still unwritten or only unread was not told apart. The
+  old file keeps the whole turn, so the reply is read there after the move.
+  Koloft dependents: `endTheTurnsItLeaves` in `src/agents/claude/main/sessionTracker.ts`.
 - **A reply that ends in an `AskUserQuestion` can stay off the jsonl until the question
   closes.** The screen shows the reply and the question, but the message's `assistant`
   records (its `thinking`, its `text` and the `AskUserQuestion` call) are not in the file;

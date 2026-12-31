@@ -143,9 +143,16 @@ async function itsTurnHasEnded(page: Page, sessionId: string): Promise<void> {
     .toBe(true)
 }
 
+const HELD_WHILE_THIS_FILE_IS_THERE: Record<BackendId, string> = {
+  claude: 'fake-claude-peer-turn-held',
+  codex: 'fake-codex-turn-held',
+  agy: 'fake-agy-turn-held'
+}
+
 async function talkedToInItsRoom(
   page: Page,
   fake: FakeDiscord,
+  agentHome: string,
   backend: BackendId,
   workspace: string,
   onTheMachine?: (session: SessionInfo, messageId: string) => Promise<void>
@@ -178,13 +185,33 @@ async function talkedToInItsRoom(
   await onTheMachine?.(session, asked)
   expect(inLobby(fake).some((p) => p.includes('how is the room'))).toBe(false)
 
-  expect(fake.archived).not.toContain(room.id)
+  const stillAnswers = path.join(agentHome, HELD_WHILE_THIS_FILE_IS_THERE[backend])
+  const statusIs = (status: SessionInfo['status']): Promise<void> =>
+    expect
+      .poll(async () => (await sessionOf(page, backend)).status, { timeout: STARTS_AND_ANSWERS_MS })
+      .toBe(status)
+  const archivedTimes = (): number => fake.archived.filter((id) => id === room.id).length
+  const answers = (): FakePost[] =>
+    fake.posted.filter((p) => p.channelId === room.id && p.content.includes('are the links fine'))
+  await statusIs('waiting')
+  fs.writeFileSync(stillAnswers, '')
+  fake.say(OWNER, 'are the links fine', { channelId: room.id })
+  await statusIs('working')
+  expect(archivedTimes()).toBe(0)
   await page.evaluate((id) => window.api.terminal.write(id, 'x'), session.tabId)
-  await expect.poll(() => fake.archived).toContain(room.id)
+  await expect.poll(archivedTimes).toBe(1)
+  expect(answers()).toEqual([])
+  fs.rmSync(stillAnswers)
+  await expect.poll(() => answers().length, { timeout: STARTS_AND_ANSWERS_MS }).toBe(1)
+  await expect.poll(archivedTimes).toBe(2)
+  expect(fake.postsBeforeArchive[fake.archived.lastIndexOf(room.id)]).toBeGreaterThan(
+    fake.posted.indexOf(answers()[0])
+  )
   expect(inRoom(fake, room.id)).not.toContain(CLOSED_IN_ROOM)
 
   await page.evaluate((id) => window.api.terminal.kill(id), session.tabId)
-  await closedWithoutAPushThenArchived(fake, room.id, 2)
+  await closedWithoutAPushThenArchived(fake, room.id, 3)
+  expect(answers()).toHaveLength(1)
 }
 
 async function closedWithoutAPushThenArchived(
@@ -350,39 +377,48 @@ const REMOTE: { backend: BackendId; install: (env: E2EEnv) => void }[] = [
 
 test.describe('Discord rooms: a session the owner carries on the phone has a room of its own under the butler’s channel', () => {
   for (const { backend, install } of LOCAL)
-    test(`a local ${backend} session the butler starts while answering the owner on Discord gets its room at once: a thread on a card in the butler’s channel that folds after a day, the owner added to it, its link in the butler’s answer and a card of where it is; what the owner writes there reaches that session alone and its reply comes back there; a key the owner presses in its terminal at the Mac puts the room down, and closing the session at the Mac then still closes the room: it says it closed, with no push to the phone, and is archived again`, async ({
+    test(`a local ${backend} session the butler starts while answering the owner on Discord gets its room at once: a thread on a card in the butler’s channel that folds after a day, the owner added to it, its link in the butler’s answer and a card of where it is; what the owner writes there reaches that session alone and its reply comes back there; a key the owner presses in its terminal at the Mac while it still answers a message from the room puts the room down, the answer still comes there once and the room is archived again after it, and closing the session at the Mac then still closes the room: it says it closed, with no push to the phone, and is archived again`, async ({
       env
     }) => {
       install(env)
-      await withTheButler(env, (page, fake) => talkedToInItsRoom(page, fake, backend, 'ws-a'))
+      await withTheButler(env, (page, fake) =>
+        talkedToInItsRoom(page, fake, env.home, backend, 'ws-a')
+      )
     })
 
   for (const { backend, install } of REMOTE)
-    test(`a ${backend} session on another machine gets its room the same way, and what the owner writes there reaches it on that machine, a Claude or Codex one told it is the owner’s words and never that Koloft did not send it, and its reply comes back there; a key pressed in it at the Mac puts the room down, and closing it at the Mac then closes the room with a closing line that does not push to the phone`, async ({
+    test(`a ${backend} session on another machine gets its room the same way, and what the owner writes there reaches it on that machine, a Claude or Codex one told it is the owner’s words and never that Koloft did not send it, and its reply comes back there; a key pressed in it at the Mac while it still answers puts the room down, the answer still comes there once and the room is archived again after it, and closing it at the Mac then closes the room with a closing line that does not push to the phone`, async ({
       env
     }) => {
       test.setTimeout(300_000)
       install(env)
       await withTheButlerAndARemoteWorkspace(env, (page, fake) =>
-        talkedToInItsRoom(page, fake, backend, REMOTE_WS_NAME, async (session, messageId) => {
-          const marks = path.join(machineHome(env), '.koloft', 'hook-sessions', session.tabId)
-          if (backend === 'claude')
-            expect(fs.readFileSync(`${marks}.discord-ids`, 'utf8')).toContain(
-              `koloft-discord-${messageId}`
-            )
-          if (backend !== 'agy') {
-            const contexts = (): string[] =>
-              promptContextsOnTheMachine(env, backend, agentSessionId(session.sessionId))
-            await expect
-              .poll(() => contexts().some((c) => c.includes('«how is the room»')))
-              .toBe(true)
-            expect(
-              contexts().filter(
-                (c) => c.includes(NOT_FROM_THE_RELAY) || c.includes(NOT_SENT_BY_KOLOFT)
+        talkedToInItsRoom(
+          page,
+          fake,
+          machineHome(env),
+          backend,
+          REMOTE_WS_NAME,
+          async (session, messageId) => {
+            const marks = path.join(machineHome(env), '.koloft', 'hook-sessions', session.tabId)
+            if (backend === 'claude')
+              expect(fs.readFileSync(`${marks}.discord-ids`, 'utf8')).toContain(
+                `koloft-discord-${messageId}`
               )
-            ).toEqual([])
+            if (backend !== 'agy') {
+              const contexts = (): string[] =>
+                promptContextsOnTheMachine(env, backend, agentSessionId(session.sessionId))
+              await expect
+                .poll(() => contexts().some((c) => c.includes('«how is the room»')))
+                .toBe(true)
+              expect(
+                contexts().filter(
+                  (c) => c.includes(NOT_FROM_THE_RELAY) || c.includes(NOT_SENT_BY_KOLOFT)
+                )
+              ).toEqual([])
+            }
           }
-        })
+        )
       )
     })
 

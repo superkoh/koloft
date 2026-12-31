@@ -75,6 +75,11 @@ export class Rooms {
     return room && !room.putDown ? room.threadId : undefined
   }
 
+  putDownOf(tabId: string): string | undefined {
+    const room = this.ofTab(tabId)
+    return room?.putDown ? room.threadId : undefined
+  }
+
   tabOfThread(threadId: string): string | undefined {
     for (const [tabId, room] of this.unbound) if (room.threadId === threadId) return tabId
     const room = this.ofThread(threadId)
@@ -171,7 +176,13 @@ export class Rooms {
     const threadId = this.carried(tabId)
     if (!threadId) return
     this.change(threadId, { putDown: true })
-    void this.d.link.archiveThread(threadId).catch(() => undefined)
+    this.foldIfPutDown(threadId)
+  }
+
+  // PLATFORM§39
+  foldIfPutDown(threadId: string): void {
+    if (this.ofThread(threadId)?.putDown)
+      void this.d.link.archiveThread(threadId).catch(() => undefined)
   }
 
   ownerSpoke(threadId: string): void {

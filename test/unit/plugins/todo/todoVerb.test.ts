@@ -87,6 +87,7 @@ interface World {
   sessions: SessionInfo[]
   asking?: string[]
   asleep?: string[]
+  endedUnexpectedly?: string[]
   left?: Record<string, WorkLeft[] | null>
   checkFails?: string[]
   deleting?: string[]
@@ -122,6 +123,7 @@ function harness(world: World) {
     sessions: () => world.sessions,
     asking: (tabId) => world.asking?.includes(tabId) ?? false,
     asleep: (sessionId) => world.asleep?.includes(sessionId) ?? false,
+    endedUnexpectedly: (sessionId) => world.endedUnexpectedly?.includes(sessionId) ?? false,
     workLeft: async (r, merged) => {
       checked.push(r.id)
       if (world.startsDeletingDuringCheck?.includes(r.id)) deleting.add(r.id)
@@ -217,7 +219,7 @@ describe('koloft todo', () => {
     )
   })
 
-  it('prints the way to sort out to-dos, then the sessions waiting on the owner by kind, leaving out working ones and the butler’s own folder; a session whose tab is asleep is listed, on this Mac or another machine, while one running with no tab here is left out as working; every idle local open or asleep session is checked for work left, a closed one only in a listed worktree, and an open or asleep one not asking the owner says when nothing is left in its worktree or closing it deletes no worktree', async () => {
+  it('prints the way to sort out to-dos, then the sessions waiting on the owner by kind, leaving out working ones and the butler’s own folder; a session whose tab is asleep is listed, on this Mac or another machine, while one running with no tab here is left out as working; every idle local open or asleep session is checked for work left, a closed one only in a listed worktree, and an open or asleep one not asking the owner says when nothing is left in its worktree or closing it deletes no worktree; one whose agent was killed at work is not taken for a working one but listed among the closed, saying it ended unexpectedly', async () => {
     const asking = row('asking', { running: true, mtime: NOW - DAY })
     const done = row('done', { running: true, backendId: 'codex' })
     const clean = row('clean', { running: true, cwd: `${SHOP}/.claude/worktrees/tidy` })
@@ -234,13 +236,14 @@ describe('koloft todo', () => {
     })
     const dirty = row('dirty', { cwd: `${SHOP}/.claude/worktrees/fix`, mtime: NOW - 3 * DAY })
     const old = row('old', { mtime: NOW - 40 * DAY })
+    const killed = row('killed', { backendId: 'codex' })
     const helper = row('helper', { cwd: BUTLER_FOLDER })
     const onBox = row('on-box', { running: true, backendId: 'agy', cwd: '/srv/app' })
     const noTabHere = row('no-tab-here', { running: true, cwd: `${SHOP}/.claude/worktrees/away` })
     const { run, checked } = harness({
       sidebar: sidebarOf(
         [
-          [SHOP, [asking, done, clean, working, asleep, rested, noTabHere, dirty, old]],
+          [SHOP, [asking, done, clean, working, asleep, rested, noTabHere, dirty, old, killed]],
           [REMOTE, [onBox]]
         ],
         [helper]
@@ -249,10 +252,12 @@ describe('koloft todo', () => {
         live(asking, 'waiting'),
         live(done, 'idle'),
         live(clean, 'idle'),
-        live(working, 'working')
+        live(working, 'working'),
+        { ...live(killed, 'working'), alive: false }
       ],
       asking: ['tab-asking'],
       asleep: ['asleep', 'rested', 'on-box'],
+      endedUnexpectedly: ['killed', 'dirty'],
       worktrees: {
         [SHOP]: [
           { dir: `${SHOP}/.claude/worktrees/tidy`, branch: 'tidy' },
@@ -277,10 +282,10 @@ describe('koloft todo', () => {
       /Open, finished its turn:\n- "done title" · Codex .* · id: done · closing it deletes no worktree\n- "clean title" · Claude .* · branch: tidy · nothing left in its worktree\n/
     )
     expect(sessions).toMatch(
-      /Closed, with work left in its worktree.*:\n- "dirty title" .* · Changes not committed: 2; Commits on no other branch and no remote branch: 1/
+      /Closed, with work left in its worktree.*:\n- "dirty title" .* · ended unexpectedly, so its work may be cut off .* · Changes not committed: 2; Commits on no other branch and no remote branch: 1/
     )
     expect(sessions).toMatch(
-      /Closed, nothing left in a worktree .*\n- "old title" .*last active 40 days ago · id: old/
+      /Closed, nothing left in a worktree .*\n- "old title" .*last active 40 days ago · id: old\n- "killed title" · Codex .* · id: killed · ended unexpectedly, so its work may be cut off$/
     )
     expect(sessions).toMatch(
       /Open, asleep: .*\n- "asleep title" · Antigravity .* · branch: nap · Changes not committed: 1\n- "rested title" · Codex .* · branch: rest · nothing left in its worktree\n- "on-box title" · Antigravity · .* · box · /

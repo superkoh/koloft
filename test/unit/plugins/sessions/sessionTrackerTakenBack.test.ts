@@ -67,6 +67,34 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       expect(tracker.list().find((x) => x.tabId === TAB)?.status).not.toBe('working')
     })
 
+    it.each([
+      { typed: '/clear', source: 'clear', stopped: 'before Koloft quit', n: 1 },
+      { typed: '/clear', source: 'clear', stopped: 'while Koloft was closed', n: 2 },
+      { typed: '/branch', source: 'fork', stopped: 'while Koloft was closed', n: 3 }
+    ])(
+      'reports no turn of the conversation left with a $typed made while Koloft was closed, neither at once nor later, when its last turn stopped $stopped and its last words are copied over only after the move',
+      async ({ source, stopped, n }) => {
+        const sid = `c1c1c1c1-0000-4000-8000-00000000081${n}`
+        const next = `c1c1c1c1-0000-4000-8000-00000000082${n}`
+        const stop = statusLine(sid, 'stop')
+        const stoppedBefore = stopped === 'before Koloft quit'
+        const [asked, itsLastWords] = OPEN_AT_THE_QUIT
+        const { tracker, itsClaudeGoesOn } = await takenBack(
+          sid,
+          [...OLDER, asked],
+          [statusLine(sid, 'start'), statusLine(sid, 'prompt'), ...(stoppedBefore ? [stop] : [])],
+          [
+            ...(stoppedBefore ? [] : [stop]),
+            statusLine(next, 'start', { source, tmux: `k-${sid}` })
+          ]
+        )
+        await waitFor(tracker, (x) => x.tabId === TAB && x.sessionId === next)
+        itsClaudeGoesOn([], [itsLastWords])
+        await settled()
+        expect(ended).toEqual([])
+      }
+    )
+
     // CC§34
     // CC§2
     it('leaves the tab not working when the lines of a turn that began and ended while Koloft was closed reach the mirror only after the reopen', async () => {
