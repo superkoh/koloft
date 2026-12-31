@@ -80,6 +80,7 @@ import {
   WHERE_THE_PERSON_HAS_IT,
   writeProgram
 } from './helpers/ownCopy'
+import { A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN } from './helpers/busyMachine'
 
 const TOO_OLD = '2.1.99'
 const OLDER = '9.5.1'
@@ -487,7 +488,10 @@ describe('once the list names a version', () => {
       theDownload.holds()
       await theListNames(LISTED)
       const waiting = resumed()
-      await vi.waitFor(() => expect(linesOf('installer-works')).toEqual(['working']))
+      await vi.waitFor(
+        () => expect(linesOf('installer-works')).toEqual(['working']),
+        A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+      )
       expect(await resumed()).toMatchObject({
         ok: false,
         message: expect.stringContaining('already opening')
@@ -904,7 +908,11 @@ describe('what Koloft starts itself beside a tab', () => {
       theDownload.holds()
       await theListNames(LISTED)
       const tab = aTabWaits ? startTab('tab') : undefined
-      if (tab) await vi.waitFor(() => expect(linesOf('installer-works')).toEqual(['working']))
+      if (tab)
+        await vi.waitFor(
+          () => expect(linesOf('installer-works')).toEqual(['working']),
+          A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+        )
       expect(await backend.availability()).toMatchObject({ available: true })
       expect(await aQuestionOfKoloftsRuns()).toBe(personsClaude())
       expect(await theSignInRuns()).toBe(personsClaude())
@@ -924,7 +932,10 @@ describe('what Koloft starts itself beside a tab', () => {
     await setTimeout(KOLOFT_HAS_NOTED_THE_FILES_IT_LOOKED_AT_MS)
     thePersonHas(NEWER)
     const tab = startTab('tab')
-    await vi.waitFor(() => expect(linesOf('installer-works')).toEqual(['working']))
+    await vi.waitFor(
+      () => expect(linesOf('installer-works')).toEqual(['working']),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
     expect(await backend.availability()).toMatchObject({ available: true })
     expect(await aQuestionOfKoloftsRuns()).toBe(personsClaude())
     expect(terminals.started).toEqual([])

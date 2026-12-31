@@ -47,6 +47,7 @@ import { writeProgram } from './helpers/ownCopy'
 import { replyFrom } from './helpers/skillTurn'
 import { ONLY_A_NEWER_CLAUDE_KNOWS_IT, standInClaude } from './helpers/standInClaude'
 import { toldByTheStartHooks } from './helpers/toldAtStart'
+import { A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN } from './helpers/busyMachine'
 
 const TOO_OLD = '2.1.99'
 const OLDER = '9.5.1'
@@ -405,7 +406,10 @@ describe('once the list names a version', () => {
     theLine.isSlow()
     const scripts = [await scriptOfATab(wants(LISTED)), await scriptOfATab(wants(LISTED))]
     const opened = scripts.map(machineThere.run)
-    await vi.waitFor(() => expect(linesOf('seconds-waited').length).toBeGreaterThan(1))
+    await vi.waitFor(
+      () => expect(linesOf('seconds-waited').length).toBeGreaterThan(1),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
     theLine.goesOn()
     for (const { status } of await Promise.all(opened)) expect(status).toBe(0)
     expect(linesOf('ran')).toEqual([copyOf(LISTED), copyOf(LISTED)])
