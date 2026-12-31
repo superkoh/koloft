@@ -80,7 +80,7 @@ import type {
   SessionRow,
   WorkspaceRows
 } from '../../../../src/shared/types'
-import type { Turn, TurnInOrder, TurnLine } from '../../../../src/shared/turns'
+import type { Turn, TurnCutShort, TurnInOrder, TurnLine } from '../../../../src/shared/turns'
 
 const WS = '/work/app'
 const USER_DATA = '/data'
@@ -195,7 +195,7 @@ function harness(
     reply: string,
     said?: string | string[],
     extra?: {
-      cutShort?: 'failed'
+      cutShort?: TurnCutShort
       error?: string
       endedAfterTheNextBegan?: boolean
       lastReply?: string
@@ -554,6 +554,9 @@ function sidebar(entries: [string, SessionRow[]][]): WorkspaceRows[] {
   }))
 }
 
+const SEVERAL_LINES = 'Check the links:  \n\n- the guide\t\n- the menu'
+const WINDOWS_LINES = 'Fix the tests: \r\n\r\n- the old one\r\n- the slow one'
+
 const from = (tabId: string): { tabId: string; cwd: string } => ({ tabId, cwd: WS })
 
 const asksToRun = (command: string, id = '1'): PendingAsk => ({
@@ -563,6 +566,19 @@ const asksToRun = (command: string, id = '1'): PendingAsk => ({
 
 const codeIn = (text: string): string =>
   /koloft session answer .+ --ask (\S+)/.exec(text)?.[1] ?? 'no code was shown'
+
+// CC§13
+const asClaudeRecordsIt = (line: string): string => {
+  const { message } = JSON.parse(line) as { message: { content: string } }
+  const { said, id } = koloftMessageIn(message.content)!
+  return `${said}\n(Koloft message ${id})`
+}
+
+const messagesAsRecordedBy = (h: ReturnType<typeof harness>, tab: string): string[] => [
+  ...h.lines.filter((l) => l.tabId === tab).map((l) => asClaudeRecordsIt(l.line)),
+  ...h.queued.filter((q) => q.tabId === tab).map((q) => q.text.trim()),
+  ...h.pressed.filter((p) => p.tabId === tab).map((p) => p.keys[0].trim())
+]
 
 const answersWhatItAsks = async (
   { verb }: Pick<ReturnType<typeof harness>, 'verb'>,
@@ -1471,18 +1487,21 @@ describe('koloft session send', () => {
       reaches: async (h: ReturnType<typeof harness>) =>
         h.handedOverAgain('docs', sessionSays(senderOfTwo, RUN_THE_TESTS))
     },
-    {
-      how: 'that is a reply ending in blank lines',
+    ...[
+      { ending: 'spaces', blanks: '  ' },
+      { ending: 'blank lines', blanks: ' \n\n' }
+    ].map(({ ending, blanks }) => ({
+      how: `that is a reply ending in ${ending}`,
       reaches: async (h: ReturnType<typeof harness>) => {
         h.startedSessions.started('me', 'docs-session')
         h.messaged('me', 'docs-session')
-        expect(h.turnEnded('me', `${RUN_THE_TESTS} \n\n`)).toBe(true)
+        expect(h.turnEnded('me', `${RUN_THE_TESTS}${blanks}`)).toBe(true)
         await vi.waitFor(() => expect(h.waitsOnAnother('me-session')).toBe(true))
-        expect(h.lines).toEqual([
-          { tabId: 'docs', line: expect.stringContaining(`${RUN_THE_TESTS} \\n\\n`) as string }
+        expect(messagesAsRecordedBy(h, 'docs')).toEqual([
+          expect.stringContaining(`${RUN_THE_TESTS}${blanks}\n(Koloft message `)
         ])
       }
-    }
+    }))
   ])(
     'a message $how keeps its sender waiting only until the turn that took it ended, also when that end is reported after the receiver’s next turn began, which goes on',
     async ({ reaches }) => {
@@ -1492,9 +1511,9 @@ describe('koloft session send', () => {
       expect(h.waitsOnAnother('me-session')).toBe(true)
       expect(h.waitsOnOneItDidNotStart('me-session')).toBe(true)
 
-      h.turnEnded(receiver.tabId, 'All green.', sessionSays(senderOfTwo, RUN_THE_TESTS), {
-        endedAfterTheNextBegan: true
-      })
+      const sent = messagesAsRecordedBy(h, 'docs').at(-1)
+      const message = sent ?? sessionSays(senderOfTwo, RUN_THE_TESTS)
+      h.turnEnded(receiver.tabId, 'All green.', message, { endedAfterTheNextBegan: true })
       expect(h.waitsOnAnother('me-session')).toBe(false)
       expect(h.waitsOnOneItDidNotStart('me-session')).toBe(false)
     }
@@ -1561,6 +1580,16 @@ describe('koloft session send', () => {
       sent: [
         [senderOfTwo, RUN_THE_TESTS],
         [senderOfTwo, 'Check the links']
+      ],
+      takenInOnePrompt: true,
+      waitingAfterEachTurn: [[]]
+    },
+    {
+      what: 'two of several lines in one prompt',
+      sent: [
+        [senderOfTwo, SEVERAL_LINES],
+        [senderOfTwo, WINDOWS_LINES],
+        [senderOfOne, SEVERAL_LINES]
       ],
       takenInOnePrompt: true,
       waitingAfterEachTurn: [[]]
@@ -4028,31 +4057,32 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     )
   })
 
-  describe('a message to a session that is already being opened', () => {
-    const THE_FIRST_GOES_IN_AFTER_MS = 30
-    const slowToOpen = (): Pick<Required<Conducting>, 'ready' | 'bound' | 'goesIn'> & {
-      opened: () => void
-      neverOpens: () => void
-    } => {
-      let isOpen = false
-      let settle!: (open: boolean) => void
-      const opening = new Promise<boolean>((done) => (settle = done))
-      let wentIn = 0
-      return {
-        ready: (_tab, _turnEnded, ms) => isOpen || (ms > 0 && opening),
-        bound: () => isOpen,
-        goesIn: async () => {
-          if (!isOpen) throw new Error('that session takes no messages yet')
-          if (wentIn++ === 0)
-            await new Promise((done) => setTimeout(done, THE_FIRST_GOES_IN_AFTER_MS))
-        },
-        opened: () => {
-          isOpen = true
-          settle(true)
-        },
-        neverOpens: () => settle(false)
-      }
+  const THE_FIRST_GOES_IN_AFTER_MS = 30
+  const slowToOpen = (): Pick<Required<Conducting>, 'ready' | 'bound' | 'goesIn'> & {
+    opened: () => void
+    neverOpens: () => void
+  } => {
+    let isOpen = false
+    let settle!: (open: boolean) => void
+    const opening = new Promise<boolean>((done) => (settle = done))
+    let wentIn = 0
+    return {
+      ready: (_tab, _turnEnded, ms) => isOpen || (ms > 0 && opening),
+      bound: () => isOpen,
+      goesIn: async () => {
+        if (!isOpen) throw new Error('that session takes no messages yet')
+        if (wentIn++ === 0)
+          await new Promise((done) => setTimeout(done, THE_FIRST_GOES_IN_AFTER_MS))
+      },
+      opened: () => {
+        isOpen = true
+        settle(true)
+      },
+      neverOpens: () => settle(false)
     }
+  }
+
+  describe('a message to a session that is already being opened', () => {
     const arrived = ({
       lines,
       queued,
@@ -4675,26 +4705,149 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     )
   })
 
-  // CODEX§17
-  it('when another message waited in front of the words that followed a no, only what the session says to the words is handed back, not its answer to that other message', async () => {
-    const h = harness(
-      live,
-      {},
-      [],
-      conducting({
-        waitingAsk: () => asksToRun('npm install'),
-        answer: (_tab, reply, sayAsItsOwnMessage) => sayAsItsOwnMessage(reply, true)
-      })
-    )
-    expect((await answersWhatItAsks(h, CODEX_THREAD, ['use', 'pnpm'], 'fix')).exit).toBe(0)
-    h.turnEnded('cx', 'The links are fine.', 'check the links')
-    h.turnEnded('cx', 'Switched to pnpm.', h.queued.at(-1)!.text)
-    await vi.waitFor(() =>
-      expect(h.lines.filter((l) => l.tabId === 'fix').map((l) => l.line)).toEqual([
-        expect.stringContaining('Switched to pnpm.')
-      ])
-    )
+  const THE_WORDS = 'check the links'
+  const HOLDS_THE_WORDS = `run the unit tests and ${THE_WORDS}`
+  const UNFINISHED = 'I will install the tools first.'
+  const CLAUDE_ASKS = { asker: 'Claude', tab: 'fix', ref: 'fix-login', other: 'cx' }
+  const CODEX_ASKS = { asker: 'Codex', tab: 'cx', ref: CODEX_THREAD, other: 'fix' }
+  const thirdSession = session('third', 'agy', { title: 'site-map', cwd: OTHER_WS })
+  const saysNoWithWords = (): Partial<Conducting> => ({
+    waitingAsk: () => asksToRun('npm install'),
+    answer: (_tab, reply, sayAsItsOwnMessage) => sayAsItsOwnMessage(reply, true)
   })
+  const repliesReach = (
+    h: ReturnType<typeof harness>,
+    tab: string,
+    replies: string[]
+  ): Promise<void> =>
+    vi.waitFor(() =>
+      expect(messagesAsRecordedBy(h, tab)).toEqual(
+        replies.map((reply) => expect.stringContaining(`:) ${reply}`))
+      )
+    )
+
+  // CODEX§17
+  it.each(
+    [CODEX_ASKS, CLAUDE_ASKS].flatMap((asks) => [
+      { ...asks, waits: 'the same words the owner typed', by: 'the owner', words: THE_WORDS },
+      {
+        ...asks,
+        waits: 'a message of the owner that holds them',
+        by: 'the owner',
+        words: HOLDS_THE_WORDS
+      },
+      {
+        ...asks,
+        waits: 'a message of a third session that holds them',
+        by: 'third',
+        words: HOLDS_THE_WORDS
+      },
+      {
+        ...asks,
+        waits: 'a message of the butler that holds them',
+        by: 'butler',
+        words: HOLDS_THE_WORDS
+      },
+      {
+        ...asks,
+        waits: 'an earlier one of its own that holds them',
+        by: asks.other,
+        words: HOLDS_THE_WORDS
+      },
+      {
+        ...asks,
+        waits: 'an earlier one of its own that begins with them',
+        by: asks.other,
+        words: `${THE_WORDS} and the title`
+      }
+    ])
+  )(
+    'a session that answered a $asker session’s approval with a no and some words is handed only what is said to those words, never the reply to the message that waited in front of them: $waits',
+    async ({ tab, ref, other, by, words }) => {
+      const h = harness([...live, thirdSession], {}, [], conducting(saysNoWithWords()))
+      if (by !== 'the owner') expect((await h.verb(['send', ref, words], from(by))).exit).toBe(0)
+      const waiting = by === 'the owner' ? words : messagesAsRecordedBy(h, tab).at(-1)!
+      expect((await answersWhatItAsks(h, ref, [THE_WORDS], other)).exit).toBe(0)
+      const itsWords = messagesAsRecordedBy(h, tab).at(-1)!
+      expect(itsWords).not.toBe(waiting)
+      h.turnEnded(tab, 'Not for the words.', waiting)
+      h.turnEnded(tab, 'The links are fine.', itsWords)
+      await repliesReach(h, other, ['The links are fine.'])
+    }
+  )
+
+  // CODEX§17
+  it.each(
+    [CODEX_ASKS, CLAUDE_ASKS].flatMap((asks) =>
+      [
+        { ends: 'after the words went, with nothing said', unfinished: '' },
+        { ends: 'after the words went, with unfinished text', unfinished: UNFINISHED }
+      ].map((cut) => ({ ...asks, ...cut }))
+    )
+  )(
+    'when the task a no cuts off in a $asker session holds the words that followed the no, and another message waits, the session that answered is handed only what is said to the words: the cut-off turn ends $ends',
+    async ({ tab, ref, other, unfinished }) => {
+      const h = harness(live, {}, [], conducting(saysNoWithWords()))
+      expect((await answersWhatItAsks(h, ref, [THE_WORDS], other)).exit).toBe(0)
+      h.turnEnded(tab, unfinished, `install the tools, then ${THE_WORDS}`, {
+        cutShort: 'interrupted'
+      })
+      h.turnEnded(tab, 'Not for the words.', 'fix the title')
+      h.turnEnded(tab, 'The links are fine.', messagesAsRecordedBy(h, tab).at(-1)!)
+      await repliesReach(h, other, ['The links are fine.'])
+    }
+  )
+
+  interface ButlerSaysNo {
+    waits: string
+    ownersMessage?: string
+    goInLate?: true
+    handed: string[]
+  }
+  it.each(
+    [CODEX_ASKS, CLAUDE_ASKS].flatMap((asks): (typeof asks & ButlerSaysNo)[] => [
+      {
+        ...asks,
+        waits: 'a message of the owner that holds those words waited in front of them',
+        ownersMessage: HOLDS_THE_WORDS,
+        handed: ['The links are fine.']
+      },
+      {
+        ...asks,
+        waits: 'a message of its own that holds those words waited in front of them',
+        handed: ['The tests pass.', 'The links are fine.']
+      },
+      {
+        ...asks,
+        waits: 'the words go in only after the turn on the owner’s message that waited',
+        ownersMessage: 'fix the title',
+        goInLate: true,
+        handed: ['The links are fine.']
+      }
+    ])
+  )(
+    'the butler that answers a $asker session’s approval with a no and some words is handed the reply to each of its messages once, and is owed nothing more: $waits',
+    async ({ tab, ref, ownersMessage, goInLate, handed }) => {
+      const { opened, neverOpens: _, ...taking } = slowToOpen()
+      const h = harness(live, {}, [], conducting({ ...saysNoWithWords(), ...taking }))
+      if (!goInLate) opened()
+      if (!ownersMessage)
+        expect((await h.verb(['send', ref, HOLDS_THE_WORDS], from('butler'))).exit).toBe(0)
+      const waiting = ownersMessage ?? messagesAsRecordedBy(h, tab).at(-1)!
+      expect((await answersWhatItAsks(h, ref, [THE_WORDS], 'butler')).exit).toBe(0)
+      if (goInLate) expect(messagesAsRecordedBy(h, tab)).toEqual([])
+      h.turnEnded(tab, 'The tests pass.', waiting)
+      expect(h.owesItsReply(tab)).toBe(true)
+      opened()
+      await vi.waitFor(() =>
+        expect(messagesAsRecordedBy(h, tab).at(-1)).toContain(`:) ${THE_WORDS}`)
+      )
+      h.turnEnded(tab, 'The links are fine.', messagesAsRecordedBy(h, tab).at(-1)!)
+      expect(h.owesItsReply(tab)).toBe(false)
+      h.turnEnded(tab, 'Something later.', 'thanks')
+      await repliesReach(h, 'butler', handed)
+    }
+  )
 
   it('a wordless turn that ended after the next one began leaves the reply a session owes the butler for an answered question to that next turn, handed over once; a wordless turn that took the butler’s message settles it with nothing', async () => {
     const h = harness(live, {}, [], conducting({ waitingAsk: () => asksToRun('npm test') }))
@@ -4737,12 +4890,23 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
   })
 
   const FIX = { tab: 'fix', name: 'fix-login' }
+  const CX = { tab: 'cx', name: CODEX_THREAD }
+  const AG = { tab: 'ag', name: 'ag-id' }
+  const agySession = session('ag', 'agy', { sessionId: 'ag-id', title: 'site-map' })
+  const withAgy = [
+    ...rows,
+    ...sidebar([[OTHER_WS, [row('ag-id', { backendId: 'agy', running: true })]]])
+  ]
   const LINKS = 'check the links'
   const TESTS = 'fix the tests'
+  const THREE_LINES = 'fix:\nlinks\nmore'
+  const ITS_BEGINNING_WITH_SPACES = `fix:${' '.repeat(THREE_LINES.length)}\nlinks`
   interface InARow {
     what: string
     to?: typeof FIX
     sent: string[]
+    joinedByTheScreen?: true
+    ownerHadHalfTyped?: string
     turns: { took: string[]; reports?: true; handed: boolean }[]
   }
   it.each<InARow>([
@@ -4757,7 +4921,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     },
     {
       what: 'two to a Codex session, both waiting behind an older turn',
-      to: { tab: 'cx', name: CODEX_THREAD },
+      to: CX,
       sent: [LINKS, TESTS],
       turns: [
         { took: [], handed: false },
@@ -4779,6 +4943,14 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
       turns: [
         { took: [`${LINKS} and the title`], handed: true },
         { took: [LINKS], handed: true }
+      ]
+    },
+    {
+      what: 'a long one, then its beginning with many spaces at a line end',
+      sent: [THREE_LINES, ITS_BEGINNING_WITH_SPACES],
+      turns: [
+        { took: [THREE_LINES], handed: true },
+        { took: [ITS_BEGINNING_WITH_SPACES], handed: true }
       ]
     },
     {
@@ -4806,22 +4978,70 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
         { took: [], reports: true, handed: false },
         { took: [LINKS], handed: true }
       ]
-    }
+    },
+    {
+      what: 'one typed into an Antigravity session, the owner’s half-typed words right behind it on its line',
+      to: AG,
+      sent: [LINKS],
+      ownerHadHalfTyped: 'also fix the title',
+      turns: [{ took: [LINKS], handed: true }]
+    },
+    ...[
+      { agent: 'Claude', to: FIX },
+      { agent: 'Codex', to: CX },
+      { agent: 'Antigravity', to: AG }
+    ].flatMap(({ agent, to }): InARow[] => [
+      {
+        what: `to ${agent}, two of several lines with spaces, empty lines and Windows line ends, each in its own turn`,
+        to,
+        sent: [SEVERAL_LINES, WINDOWS_LINES],
+        turns: [
+          { took: [SEVERAL_LINES], handed: true },
+          { took: [WINDOWS_LINES], handed: true }
+        ]
+      },
+      {
+        what: `to ${agent}, the same two, that its screen joined by a line feed`,
+        to,
+        sent: [SEVERAL_LINES, WINDOWS_LINES],
+        joinedByTheScreen: true,
+        turns: [{ took: [SEVERAL_LINES, WINDOWS_LINES], handed: true }]
+      }
+    ])
   ])(
     'messages the butler sends a session in a row each have the reply of the turn that took them handed over, once, unless the session itself reported during that turn: $what',
-    async ({ to = FIX, sent, turns }) => {
-      const h = harness(live, {}, [], conducting())
+    async ({ to = FIX, sent, joinedByTheScreen, ownerHadHalfTyped = '', turns }) => {
+      const h = harness([...live, agySession], {}, [], conducting({ sidebar: withAgy }))
       for (const words of sent)
         expect((await h.verb(['send', to.name, words], from('butler'))).exit).toBe(0)
+      const recorded = messagesAsRecordedBy(h, to.tab)
+      expect(recorded).toHaveLength(sent.length)
+      const asRecorded = (words: string): string => recorded[sent.indexOf(words)]
       const handed: boolean[] = []
       for (const { took, reports } of turns) {
         if (reports)
           expect((await h.verb(['send', 'cond-id', 'My own report.'], from(to.tab))).exit).toBe(0)
-        const said = took.length ? took.map(ownerSays) : 'typed by the owner'
-        handed.push(h.turnEnded(to.tab, 'Done.', said))
+        const messages = took.map((words) => `${asRecorded(words)}${ownerHadHalfTyped}`)
+        const said = joinedByTheScreen ? messages.join('\n') : messages
+        handed.push(h.turnEnded(to.tab, 'Done.', took.length ? said : 'typed by the owner'))
       }
       expect(handed).toEqual(turns.map((turn) => turn.handed))
-      expect(h.turnEnded(to.tab, 'Something later.', sent.map(ownerSays))).toBe(false)
+      expect(h.owesItsReply(to.tab)).toBe(false)
+      expect(h.turnEnded(to.tab, 'Something later.', recorded)).toBe(false)
+    }
+  )
+
+  it.each([
+    { ending: 'spaces', blanks: '  ' },
+    { ending: 'an empty line', blanks: '\n\n' }
+  ])(
+    'a message of the butler that ends in $ending, handed over again to a Claude session, still has its reply handed to the butler',
+    async ({ blanks }) => {
+      const h = harness(live, {}, [], conducting())
+      const message = `${ownerSays(LINKS)}${blanks}`
+      h.handedOverAgain('fix', message)
+      const recorded = asClaudeRecordsIt(crossSessionLine('bypass', message, 'koloft-session-1'))
+      expect(h.turnEnded('fix', 'Links are fine.', recorded)).toBe(true)
     }
   )
 

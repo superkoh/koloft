@@ -14,12 +14,14 @@ interface EndedTurn {
   said: readonly { text: string }[]
 }
 
+export const withItsLineEnd = (text: string): string => `${text}\n`
+
 export function takenBy<M extends { text?: string }>(
   turn: Pick<EndedTurn, 'said'>,
   messages: readonly M[]
 ): Set<M> {
   const taken = new Set<M>()
-  const said = turn.said.map((line) => line.text)
+  const said = turn.said.map((line) => withItsLineEnd(line.text))
   const longestFirst = [...messages].sort((a, b) => (b.text?.length ?? 0) - (a.text?.length ?? 0))
   for (const message of longestFirst) {
     const { text } = message
