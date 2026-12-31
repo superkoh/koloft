@@ -222,10 +222,8 @@ function foldedAsInABox(text: string): string {
   return `${lines.slice(0, LINES_A_BOX_SHOWS).join('\n')}⋯ (${hidden} lines hidden)`
 }
 
-const waysToDraw = (target: string): string[] =>
-  [target, withUnseenCharactersEscaped(target)]
-    .flatMap((text) => [text, foldedAsInABox(text)])
-    .map(withoutSpacesAndUnseen)
+const wholeAndFolded = (text: string): string[] =>
+  [text, foldedAsInABox(text)].map(withoutSpacesAndUnseen)
 
 const targetOf = (step: Record<string, unknown>): string =>
   str(record(record(record(step.requestedInteraction).permission).resource).target) ?? ''
@@ -261,10 +259,16 @@ async function drawnInTheBox(
     await sleep(A_BOX_NOT_DRAWN_YET_IS_LOOKED_FOR_AGAIN_AFTER_MS)
     box = boxOn(await readScreen()) ?? ''
   }
-  const asks = waiting.map((w) => ({ w, drawn: waysToDraw(targetOf(w.step)) }))
+  const asks = waiting.map((w) => {
+    const target = targetOf(w.step)
+    const escaped = wholeAndFolded(withUnseenCharactersEscaped(target))
+    return { w, escaped, drawn: [...escaped, ...wholeAndFolded(target)] }
+  })
   const stepsDrawn = (as: (target: string) => boolean): WaitingStep[] =>
     asks.filter((a) => a.drawn.some(as)).map((a) => a.w)
-  const whole = stepsDrawn((target) => isDrawnWholeIn(box!, target))
+  const isWhole = (target: string): boolean => isDrawnWholeIn(box!, target)
+  const escaped = asks.filter((a) => a.escaped.some(isWhole)).map((a) => a.w)
+  const whole = escaped.length ? escaped : stepsDrawn(isWhole)
   if (whole.length) return whole
   const longest = asks
     .flatMap((a) => a.drawn)

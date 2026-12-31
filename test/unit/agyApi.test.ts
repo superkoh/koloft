@@ -495,6 +495,12 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
         shows: 0
       },
       {
+        box: 'a box of agy 1.6.7 with no escape in it names the command it draws, not one that differs only by a character nobody can see and began to wait first',
+        steps: [waits('10.2', toRun('touch a')), waits('10.1', toRun('touch\u200b a'))],
+        screen: boxToRun('touch a'),
+        shows: 0
+      },
+      {
         box: 'a box of agy 1.6.6, which draws a tab as spaces and leaves out characters nobody can see, names the command that holds them',
         steps: [waits('10.2', toRun("printf\t'a\x01b\u00adc\u200bd' > two")), waits('10.1', TWO)],
         screen: boxToRun("printf    'abcd' > two"),
