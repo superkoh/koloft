@@ -354,7 +354,7 @@ function movesItsTabHasNotMade(
   return new Set(starts.filter((start) => start === last || !fromBeforeThisRun.has(start)))
 }
 
-const LAST_LINE_OF_A_STATUS_LOG_SH = `tail -n 1 "${REMOTE_HOOK_DIR}/$1${STATUS_LOG_SUFFIX}"`
+const LAST_MOVE_OR_TURN_IN_A_STATUS_LOG_SH = `grep -v '"event":"${LEVEL_CHANGED_EVENT}"' "${REMOTE_HOOK_DIR}/$1${STATUS_LOG_SUFFIX}" | tail -n 1`
 
 // CC§8
 function theLastListOfItsClaude(
@@ -536,6 +536,7 @@ export class ClaudeBackend implements SessionBackend {
   private asks: ClaudeAsks
   private readonly boundThisRun = new Set<string>()
   private readonly jobJoinedBy = new Map<string, string>()
+  private readonly agentRunsSinceTab = new Map<string, string>()
   private readonly tmuxRenameUnderWay = new Map<string, Promise<void>>()
   readonly copies = new BackgroundCopies({
     parentsFile: () => path.join(this.d.userData(), 'background-copies.json'),
@@ -894,7 +895,7 @@ export class ClaudeBackend implements SessionBackend {
     if (!opened) return
     const { tab, held, agentStartedUnder } = opened
     const machine = this.d.hosts.machine(tab.tracking.host)
-    const attachTo = await this.whatItsClaudeRuns(machine, agentStartedUnder)
+    const attachTo = await machine.tmux.sessionStartedUnder(agentStartedUnder)
     if (!this.openedWithoutAsking.delete(tabId)) return
     if (!attachTo || !this.d.pty.get(tabId)?.alive || this.sessionIdOf(tabId)) return
     markAttached(tabId, true)
@@ -1343,6 +1344,7 @@ export class ClaudeBackend implements SessionBackend {
     this.pickedSkipFlag.delete(tabId)
     this.launchedBypassing.delete(tabId)
     this.jobJoinedBy.delete(tabId)
+    this.agentRunsSinceTab.delete(tabId)
     this.tmuxRenameUnderWay.delete(tabId)
     this.tabsWhoseHookMayAnswerAMove.delete(tabId)
     this.takesMessagesOfAnyClass.delete(tabId)
@@ -1739,15 +1741,15 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   // CC§5
-  private attachedTabOnlyItsLogReportsFor(sessionId: string | undefined): string | undefined {
+  private attachedTabOnlyItsLogReportsFor(last: StatusLine): string | undefined {
     const { pty, tracker } = this.d
     return tracker
       .list()
       .find(
         (s) =>
           s.alive &&
-          !!sessionId &&
-          s.sessionId === sessionId &&
+          (this.agentRunsSinceTab.get(s.tabId) === last.tabId ||
+            (!!last.sessionId && s.sessionId === last.sessionId)) &&
           !!tracker.remoteOf(s.tabId) &&
           !!pty.get(s.tabId) &&
           attachedToAnAgentThatKeptRunning(s.tabId) &&
@@ -1763,7 +1765,7 @@ export class ClaudeBackend implements SessionBackend {
     if (tab || last.tmux) return tab
     const itsWindow = this.lastLineNamingItsTmux.get(full)
     return (
-      this.attachedTabOnlyItsLogReportsFor(last.sessionId) ??
+      this.attachedTabOnlyItsLogReportsFor(last) ??
       (itsWindow && this.liveTabOfItsLastLine(full, itsWindow))
     )
   }
@@ -2068,7 +2070,8 @@ export class ClaudeBackend implements SessionBackend {
       if (obj.source === 'startup') this.heldBeforeStartup.set(obj.tabId, prevId)
       else this.heldBeforeStartup.delete(obj.tabId)
       // ADR-0044
-      if (obj[TMUX_NAME_AFTER_THE_START] === '') this.renameMachineTmuxAfterMove(obj.tabId, nextId)
+      if (obj[TMUX_NAME_AFTER_THE_START] === '' && !this.makesMovesNobodySaw)
+        this.renameMachineTmuxAfterMove(obj.tabId, nextId)
       else if (tracker.remoteOf(obj.tabId) && obj.source !== MOVED_CONVERSATION_SOURCE)
         tracker.setRemoteTmuxName(obj.tabId, tmuxSessionName(nextId))
       this.d.sessionRebound(prevId, nextId, obj.source || '')
@@ -2269,12 +2272,15 @@ export class ClaudeBackend implements SessionBackend {
 
   // ADR-0044
   private async whatItsClaudeRuns(
-    machine: Pick<Machine, 'sh' | 'tmux'>,
+    machine: Machine,
     agentStartedUnder: string
   ): Promise<string | undefined> {
     const named = await machine.tmux.sessionStartedUnder(agentStartedUnder)
     if (!named) return undefined
-    const { stdout } = await machine.sh(LAST_LINE_OF_A_STATUS_LOG_SH, [agentStartedUnder])
+    const { code, stdout } = await machine.sh(LAST_MOVE_OR_TURN_IN_A_STATUS_LOG_SH, [
+      agentStartedUnder
+    ])
+    if (code !== 0) throw new MachineOutOfReach()
     let last: StatusLine
     try {
       last = JSON.parse(stdout.toString('utf8'))
@@ -2284,7 +2290,8 @@ export class ClaudeBackend implements SessionBackend {
     const { sessionId, tmux } = last
     if (!sessionId || tmux !== '' || sessionId === named) return named
     const [from, to] = [named, sessionId].map(tmuxSessionName)
-    return (await machine.tmux.rename(agentStartedUnder, from, to)) ? sessionId : named
+    if (await machine.tmux.rename(agentStartedUnder, from, to)) return sessionId
+    return machine.tmux.sessionStartedUnder(agentStartedUnder)
   }
 
   private async refuseANameAnotherAgentHolds(where: string, name: string): Promise<void> {
@@ -2512,6 +2519,7 @@ export class ClaudeBackend implements SessionBackend {
       if (machine.pickKey) tracker.movePick(machine.pickKey, handle.id)
       if (machine.attachTo) {
         const held = movedFrom ?? machine.attachTo
+        if (agentStartedUnder) this.agentRunsSinceTab.set(handle.id, agentStartedUnder)
         await this.takesUp(handle.id, machine, held, agentStartedUnder)
       } else if (spec.resumeSessionId && agentStartedUnder) {
         this.openedWithoutAsking.set(handle.id, {

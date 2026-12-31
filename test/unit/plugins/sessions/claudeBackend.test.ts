@@ -40,7 +40,7 @@ import type { SshHost } from '../../../../src/main/host/sshHost'
 import { mirrorHookDir } from '../../../../src/main/remote/paths'
 import { WantsSignIn } from '../../../../src/main/remote/ssh'
 import { WANTS_A_SIGN_IN } from '../../helpers/anotherMachine'
-import { saidFile, seedOwnerWords } from '../../../../src/main/hookFiles'
+import { STATUS_LOG_SUFFIX, saidFile, seedOwnerWords } from '../../../../src/main/hookFiles'
 import {
   FROM_SESSION_FIELD,
   SENT_TO_A_SESSION_EVENT,
@@ -1988,7 +1988,7 @@ describe('ClaudeBackend: opening again a tab on a machine whose claude went on t
   function koloftOpenedAgain(world: World) {
     const link = {
       ...{ says: '', listsIt: true, looksInTime: true, ranInAWorktree: false },
-      ...{ stillRuns: true, copiesItsLog: () => {} }
+      ...{ stillRuns: true, copiesItsLog: () => {}, saysWhatItsLogEndsWith: 0 as number | null }
     }
     const asked: string[] = []
     const events: unknown[] = []
@@ -2002,6 +2002,7 @@ describe('ClaudeBackend: opening again a tab on a machine whose claude went on t
       if (link.says) return { code: 255, stderr: link.says }
       if (cmd.includes('list-panes -a'))
         return { stdout: Buffer.from(link.stillRuns ? HOLDS_NOW : '') }
+      if (cmd.includes(STATUS_LOG_SUFFIX)) return { code: link.saysWhatItsLogEndsWith }
       return cmd.includes(TREE) ? { code: 1 } : {}
     })
     const backend = claudeBackendIn(
@@ -2097,6 +2098,8 @@ describe('ClaudeBackend: opening again a tab on a machine whose claude went on t
 
   it.each([
     { how: 'does not answer which conversation that is', away: { says: DOES_NOT_ANSWER } },
+    { how: 'does not say how its log ends', away: { saysWhatItsLogEndsWith: null } },
+    { how: 'fails to say how its log ends', away: { saysWhatItsLogEndsWith: 255 } },
     {
       how: 'is slow: it says which one, but no new look at it ends in time',
       away: { looksInTime: false }
@@ -2111,7 +2114,9 @@ describe('ClaudeBackend: opening again a tab on a machine whose claude went on t
         expect(await opensTheRowItHeld()).toMatchObject({ ok: false, outOfReach: true })
         expect(started).toEqual([])
         expect(conversationsOfTheTab).toEqual([])
-        Object.assign(link, { says: '', listsIt: true, looksInTime: true })
+        Object.assign(link, {
+          ...{ says: '', listsIt: true, looksInTime: true, saysWhatItsLogEndsWith: 0 }
+        })
         expect(await opensTheRowItHeld()).toMatchObject({ ok: true })
         expect(conversationsOfTheTab).toEqual([HELD, HOLDS_NOW])
       } finally {

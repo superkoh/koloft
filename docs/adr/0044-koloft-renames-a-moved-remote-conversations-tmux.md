@@ -72,7 +72,9 @@ That name can be behind: a `/clear` in a moved conversation while no Koloft is t
 before it dies, is renamed by nobody. So Koloft first reads the last line of the log the agent
 writes, on the machine, and when that line names another conversation and an empty tmux name, it
 renames the session before it opens the tab. Not after: the tab attaches by name, and a rename
-landing in between ends it.
+landing in between ends it. So the moves Koloft then replays from the log rename nothing, and on
+a machine that first wants a password, where the tab opens before Koloft can ask, the name stays
+behind: a rename there could make the tab's script miss the running agent and start a second one.
 When the machine does not answer, Koloft opens nothing: opening the saved id blind could start a
 second agent beside the running one. It asks again once the machine is back, or on a click.
 A machine that first wants a password cannot be asked either, but there the tab itself takes the

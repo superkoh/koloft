@@ -31,6 +31,7 @@ import {
   SID,
   SILENCE_MS,
   THIRD_SID,
+  FOURTH_SID,
   aNewClaudeLostTrackOf,
   appendJsonl,
   commandUseRec,
@@ -114,6 +115,9 @@ async function aTurnThatLeftACommand(
   let facts: unknown
   let koloftDies = (): void => {}
   let runsBefore = 0
+  let theRenamesAnswerIsLost = false
+  let renamedOnceItsTabRan: string[] = []
+  const rowsOfTheirOwn = new Set<string>()
 
   const logOf = (id: string): string => path.join(hooks, `${id}.status.jsonl`)
   const reports = (event: string, more: object = {}): void =>
@@ -173,6 +177,7 @@ async function aTurnThatLeftACommand(
     const shownAs = (id: string): string => (here || !restarted ? id : `${id}-restarted-${run}`)
     const shown = shownAs(tab)
     let runs = true
+    renamedOnceItsTabRan = []
     const tabsStarted: { joins?: string; tmuxThereIsNamedAfter: string }[] = []
     const tracker = newTracker()
     const atRest = new WorkAtRest(path.join(userData, 'claude-work-at-rest.json'))
@@ -198,6 +203,8 @@ async function aTurnThatLeftACommand(
       const [, from, to] = /rename-session -t k-(\S+) k-(\S+)/.exec(cmd) ?? []
       if (from && from !== tmuxNamedAfter) return { code: 1 }
       if (to) tmuxNamedAfter = to
+      if (to && tabsStarted.length) renamedOnceItsTabRan.push(to)
+      if (to && theRenamesAnswerIsLost) return { code: null }
       if (cmd.includes('.claude/sessions') && !runsInItsTmux) {
         const { start, entry } = itsJobThere()
         return { stdout: Buffer.from(`${entry}\0${start}\0`) }
@@ -235,8 +242,8 @@ async function aTurnThatLeftACommand(
       messages: { sessionOfTab: () => undefined } as unknown as ClaudeBackendDeps['messages'],
       store: {
         onSessionStart: () => {},
-        onSessionBound: () => {},
-        dropOwnership: () => {},
+        onSessionBound: (sid: string) => void rowsOfTheirOwn.add(sid),
+        dropOwnership: (sid: string) => void rowsOfTheirOwn.delete(sid),
         adopt: () => {},
         findRow: () => undefined,
         workspaceOf: () => (here ? undefined : `ssh://devbox${cwd}`),
@@ -384,6 +391,8 @@ async function aTurnThatLeftACommand(
     },
     movesUnseen: (moves: readonly Move[]): void =>
       moves.forEach(([source, sid]) => opens(source, sid)),
+    itsStatusLineIsLateFor: (sid: string): void =>
+      reports('level', { sessionId: sid, level: 'high' }),
     goesOnIn: async (source: Move[0], sid: string, tmuxTakesItsName = true): Promise<void> => {
       opens(source, sid, tmuxTakesItsName)
       await waitFor(first, (s) => s.tabId === tab && s.sessionId === sid)
@@ -400,7 +409,10 @@ async function aTurnThatLeftACommand(
     },
     statesShown: () => statesShown,
     tmuxThereIsNamedAfter: () => tmuxNamedAfter,
+    renamedOnceItsTabRan: () => renamedOnceItsTabRan,
+    rowsOfTheirOwn: () => [...rowsOfTheirOwn],
     theLastRenameThereNeverLanded: (nameBefore: string): void => void (tmuxNamedAfter = nameBefore),
+    theAnswerToARenameIsLost: (): void => void (theRenamesAnswerIsLost = true),
     ends: () => koloftDies()
   }
 }
@@ -445,7 +457,19 @@ describe('what Claude left in the background when Koloft itself is restarted: th
       {
         moved: 'a left arrow, an unseen /clear',
         moves: [['left-arrow', SECOND_SID]],
-        unseenMoves: [['clear', THIRD_SID]]
+        whileClosed: ({ movesUnseen }) => movesUnseen([['clear', THIRD_SID]]),
+        endsOn: THIRD_SID
+      },
+      {
+        moved: '← and an unseen /clear, turn, /clear',
+        moves: [['left-arrow', SECOND_SID]],
+        whileClosed: ({ movesUnseen, turnEnds }) => {
+          movesUnseen([['clear', THIRD_SID]])
+          turnEnds('btoolu_r:shell')
+          movesUnseen([['clear', FOURTH_SID]])
+        },
+        endsOn: FOURTH_SID,
+        leavesARowFor: THIRD_SID
       },
       ...(where === 'another machine'
         ? [
@@ -455,28 +479,49 @@ describe('what Claude left in the background when Koloft itself is restarted: th
                 ['left-arrow', SECOND_SID],
                 ['clear', THIRD_SID]
               ],
-              tmuxStillNamedAfter: SECOND_SID
+              whileClosed: (claude: ATabWithACommand) =>
+                claude.theLastRenameThereNeverLanded(SECOND_SID)
+            },
+            {
+              moved: '← and an unseen /clear, rename unheard',
+              moves: [['left-arrow', SECOND_SID]],
+              whileClosed: (claude: ATabWithACommand) => {
+                claude.movesUnseen([['clear', THIRD_SID]])
+                claude.theAnswerToARenameIsLost()
+              },
+              endsOn: THIRD_SID
+            },
+            {
+              moved: 'a /clear after ←, a late status line',
+              moves: [
+                ['left-arrow', SECOND_SID],
+                ['clear', THIRD_SID]
+              ],
+              whileClosed: (claude: ATabWithACommand) => claude.itsStatusLineIsLateFor(SECOND_SID)
             }
           ]
         : []),
       {
         moved: 'an unseen /branch, /clear',
         moves: [],
-        unseenMoves: [
-          ['fork', SECOND_SID],
-          ['clear', THIRD_SID]
-        ]
+        whileClosed: ({ movesUnseen }) =>
+          movesUnseen([
+            ['fork', SECOND_SID],
+            ['clear', THIRD_SID]
+          ]),
+        endsOn: THIRD_SID
       }
     ] as {
       moved: string
       moves: SeenMove[]
-      unseenMoves?: Move[]
+      whileClosed?: (claude: ATabWithACommand) => void
+      endsOn?: string
       inOneRead?: true
-      tmuxStillNamedAfter?: string
+      leavesARowFor?: string
     }[])(
       `on ${where}, a command that still runs shows working again when Koloft restarts between $moved and the new conversation's first turn, on the tab that holds that conversation, stays so past the silence cap, is not put to sleep, rests once the new conversation says it ended, and waits for a yes when Claude asks`,
-      async ({ moved, moves, unseenMoves = [], inOneRead = false, tmuxStillNamedAfter }) => {
-        const goesOnIn = [...moves, ...unseenMoves]
+      async ({ moved, moves, whileClosed, endsOn, inOneRead = false, leavesARowFor }) => {
+        const itsConversation = endsOn ?? moves.at(-1)![1]
         const shells = [machineShell('btoolu_r')]
         const claude = await aTurnThatLeftACommand(
           where,
@@ -491,23 +536,22 @@ describe('what Claude left in the background when Koloft itself is restarted: th
               await claude.isOpenedAgainAfterTheLeftArrowAs(sid, 'btoolu_r:shell', !inOneRead)
             else await claude.goesOnIn(source, sid)
 
-          const tracker = await claude.restarts(() => {
-            if (tmuxStillNamedAfter) claude.theLastRenameThereNeverLanded(tmuxStillNamedAfter)
-            claude.movesUnseen(unseenMoves)
-          })
+          const tracker = await claude.restarts(() => whileClosed?.(claude))
           const putToSleep = recordAutoCloses(tracker)
           await waitFor(tracker, isWorking, 6000)
-          expect(tracker.list().map((s) => s.sessionId)).toEqual([goesOnIn.at(-1)![1]])
+          expect(tracker.list().map((s) => s.sessionId)).toEqual([itsConversation])
           if (where === 'another machine')
-            expect(claude.tmuxThereIsNamedAfter()).toBe(goesOnIn.at(-1)![1])
+            expect(claude.tmuxThereIsNamedAfter()).toBe(itsConversation)
           expect(itsWork(tracker)).toMatchObject([THE_COMMAND])
           await sleep(Math.max(SILENCE_MS + SCAN_MS * 2, IDLE_MS + IDLE_CLOSE_MS * 2))
           expect(status(tracker, shownIn(tracker))).toBe('working')
           expect(itsWork(tracker)).toMatchObject([THE_COMMAND])
           expect(putToSleep).toEqual([])
+          expect(claude.renamedOnceItsTabRan()).toEqual([])
+          if (leavesARowFor) expect(claude.rowsOfTheirOwn()).toContain(leavesARowFor)
 
           shells.length = 0
-          appendJsonl(claude.transcriptOf(goesOnIn.at(-1)![1]), [shellEndedRec('toolu_r')])
+          appendJsonl(claude.transcriptOf(itsConversation), [shellEndedRec('toolu_r')])
           await waitFor(tracker, (s) => s.status === 'waiting' && !s.background, 6000)
           claude.asksTheOwner()
           await waitFor(tracker, (s) => s.status === 'approval', 6000)
@@ -586,10 +630,23 @@ describe('what Claude left in the background when Koloft itself is restarted: th
           await claude.isOpenedAgainAfterTheLeftArrowAs(SECOND_SID, BOTH_COMMANDS)
           stoppedInTheTasksMenu(claude, SECOND_SID)
         }
-      }
-    ])(
+      },
+      ...(where === 'another machine'
+        ? [
+            {
+              how: 'in /tasks, told by a file copied late',
+              isStopped: stoppedInTheTasksMenu,
+              isCopiedLate: true
+            }
+          ]
+        : [])
+    ] as {
+      how: string
+      isStopped: (claude: ATabWithACommand) => void | Promise<void>
+      isCopiedLate?: true
+    }[])(
       `on ${where}, a command stopped a moment before a /clear $how does not come back when Koloft then restarts, while the one that still runs does`,
-      async ({ how, isStopped }) => {
+      async ({ how, isStopped, isCopiedLate }) => {
         const claude = await aTurnThatLeftACommand(
           where,
           `pty-stopped-${ID_OF[where]}-${how.replace(/\W+/g, '-')}`,
@@ -601,7 +658,16 @@ describe('what Claude left in the background when Koloft itself is restarted: th
           await isStopped(claude)
           await claude.goesOnIn('clear', THIRD_SID)
 
-          const tracker = await claude.restarts()
+          const itsFile = claude.transcriptOf(SID)
+          const notCopiedYet = `${itsFile}.not-copied-yet`
+          const tracker = await claude.restarts(() => {
+            if (isCopiedLate) fs.renameSync(itsFile, notCopiedYet)
+          })
+          if (isCopiedLate) {
+            await waitFor(tracker, (s) => s.background?.length === 2, 6000)
+            fs.renameSync(notCopiedYet, itsFile)
+            await waitFor(tracker, (s) => s.background?.length === 1, 6000)
+          }
           await waitFor(tracker, isWorking, 6000)
           expect(itsWork(tracker)).toMatchObject([THE_COMMAND])
         } finally {

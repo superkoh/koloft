@@ -765,6 +765,7 @@ interface Tracked {
   reported: ReportedTask[]
   reportedAt: number
   leftSinceTheLastList: TranscriptLeft[]
+  leftWithNoTranscriptYet: string[]
   sessionsThisClaudeLeft: string[]
   atRestBeforeThisRun: ItemAtRest[]
   wakeups: BackgroundItem[]
@@ -936,6 +937,7 @@ export class SessionTracker extends EventEmitter<{
       reported: [],
       reportedAt: 0,
       leftSinceTheLastList: [],
+      leftWithNoTranscriptYet: [],
       sessionsThisClaudeLeft: [],
       atRestBeforeThisRun: [],
       wakeups: [],
@@ -1210,6 +1212,7 @@ export class SessionTracker extends EventEmitter<{
     if (list !== undefined) {
       takeTheList()
       t.leftSinceTheLastList = []
+      t.leftWithNoTranscriptYet = []
       this.rememberWhatItWasToldToCheckBeforeThisRun(t)
       await this.refreshProcs(t, true)
       if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
@@ -1888,6 +1891,7 @@ export class SessionTracker extends EventEmitter<{
       if (!itsTasksGoOn) {
         t.reported = []
         t.leftSinceTheLastList = []
+        t.leftWithNoTranscriptYet = []
         t.sessionsThisClaudeLeft = []
       }
       t.lastTurnError = undefined
@@ -2052,17 +2056,7 @@ export class SessionTracker extends EventEmitter<{
     const t = this.tracked.get(tabId)
     if (!t) return
     const seq = t.statusSeq
-    const transcripts = leftSince.flatMap(
-      (id) => findTranscript(t.remote?.projectsRoot ?? PROJECTS_ROOT, id) ?? []
-    )
-    const helpers = await Promise.all(
-      transcripts.map((file) =>
-        listSubagentJsonls(path.join(file.replace(/\.jsonl$/, ''), 'subagents'))
-      )
-    )
-    if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
-    for (const file of [...transcripts, ...helpers.flat()])
-      t.leftSinceTheLastList.push({ file, offset: 0, tail: [] })
+    t.leftWithNoTranscriptYet.push(...leftSince)
     t.sessionsThisClaudeLeft.push(...leftSince)
     try {
       await this.parse(t)
@@ -2452,8 +2446,21 @@ export class SessionTracker extends EventEmitter<{
     this.reconcileBackground(t)
   }
 
+  private async findTheTranscriptsItLeft(t: Tracked): Promise<void> {
+    const { leftWithNoTranscriptYet, leftSinceTheLastList } = t
+    for (const id of [...leftWithNoTranscriptYet]) {
+      const file = findTranscript(t.remote?.projectsRoot ?? PROJECTS_ROOT, id)
+      if (!file) continue
+      leftWithNoTranscriptYet.splice(leftWithNoTranscriptYet.indexOf(id), 1)
+      const helpers = await listSubagentJsonls(path.join(file.replace(/\.jsonl$/, ''), 'subagents'))
+      for (const each of [file, ...helpers])
+        leftSinceTheLastList.push({ file: each, offset: 0, tail: [] })
+    }
+  }
+
   // CC§8
   private async readTheRestOfWhatItLeft(t: Tracked): Promise<void> {
+    await this.findTheTranscriptsItLeft(t)
     for (const left of t.leftSinceTheLastList) {
       const st = await this.statSafe(left.file)
       while (st && left.offset < st.size) {
