@@ -149,6 +149,12 @@ describe('startToolShim', () => {
 })
 
 describe('closing a tab', () => {
+  const expectNothingLeftUnderAnyName = (shimDir: string): void => {
+    expect(fs.readdirSync(path.dirname(shimDir))).toEqual([])
+    const token = path.basename(shimDir)
+    expect(fs.readdirSync(SHORT_TMP_DIR).filter((name) => name.includes(token))).toEqual([])
+  }
+
   it('goes through and leaves nothing of its two folders, under any name, when a program of the tab makes new files in the tool folder without pause until it is gone', async () => {
     started = startToolShim(foldersWith(path.join(base, 'open')), A_CODEX_TAB)
     const { shimDir } = started.shim
@@ -174,10 +180,28 @@ describe('closing a tab', () => {
       program.kill('SIGKILL')
       await ended
     }
-    expect(fs.readdirSync(path.dirname(shimDir))).toEqual([])
-    const token = path.basename(shimDir)
-    expect(fs.readdirSync(SHORT_TMP_DIR).filter((name) => name.includes(token))).toEqual([])
+    expectNothingLeftUnderAnyName(shimDir)
   })
+
+  it.each([
+    ['while the folders themselves are there again', true],
+    ['and only what it had moved aside is left', false]
+  ])(
+    'goes through and leaves nothing of its two folders, under any name, when an earlier removal was cut short %s',
+    (_what, thereAgain) => {
+      started = startToolShim(foldersWith(path.join(base, 'open')), A_CODEX_TAB)
+      const { shimDir, requestDir } = started.shim
+      for (const dir of [shimDir, requestDir]) {
+        const movedAside = dir + BEING_REMOVED
+        onTestFinished(() => fs.rmSync(movedAside, { recursive: true, force: true }))
+        fs.writeFileSync(path.join(dir, 'not-removed-yet'), '')
+        fs.renameSync(dir, movedAside)
+        if (thereAgain) fs.mkdirSync(dir)
+      }
+      expect(() => started!.release()).not.toThrow()
+      expectNothingLeftUnderAnyName(shimDir)
+    }
+  )
 })
 
 describe('Passwords and sign-in flipped while an agent tab is open', () => {

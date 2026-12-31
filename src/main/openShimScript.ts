@@ -254,10 +254,13 @@ export function onlyOursAfterKoloftWasGone(requestDir: string): void {
 }
 
 function removeOutOfItsWritersReach(dir: string): void {
-  if (!fs.existsSync(dir)) return
   const movedAside = dir + BEING_REMOVED
+  const removeWhatWasMovedAside = (): void =>
+    fs.rmSync(movedAside, { recursive: true, force: true })
+  removeWhatWasMovedAside()
+  if (!fs.existsSync(dir)) return
   fs.renameSync(dir, movedAside)
-  fs.rmSync(movedAside, { recursive: true, force: true })
+  removeWhatWasMovedAside()
 }
 
 export function removeOpenShim(shim: OpenShim): void {
