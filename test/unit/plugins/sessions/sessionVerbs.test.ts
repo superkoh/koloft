@@ -4906,6 +4906,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     to?: typeof FIX
     sent: string[]
     joinedByTheScreen?: true
+    ownerHadHalfTyped?: string
     turns: { took: string[]; reports?: true; handed: boolean }[]
   }
   it.each<InARow>([
@@ -4978,6 +4979,13 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
         { took: [LINKS], handed: true }
       ]
     },
+    {
+      what: 'one typed into an Antigravity session, the owner’s half-typed words right behind it on its line',
+      to: AG,
+      sent: [LINKS],
+      ownerHadHalfTyped: 'also fix the title',
+      turns: [{ took: [LINKS], handed: true }]
+    },
     ...[
       { agent: 'Claude', to: FIX },
       { agent: 'Codex', to: CX },
@@ -5002,7 +5010,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     ])
   ])(
     'messages the butler sends a session in a row each have the reply of the turn that took them handed over, once, unless the session itself reported during that turn: $what',
-    async ({ to = FIX, sent, joinedByTheScreen, turns }) => {
+    async ({ to = FIX, sent, joinedByTheScreen, ownerHadHalfTyped = '', turns }) => {
       const h = harness([...live, agySession], {}, [], conducting({ sidebar: withAgy }))
       for (const words of sent)
         expect((await h.verb(['send', to.name, words], from('butler'))).exit).toBe(0)
@@ -5013,11 +5021,12 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
       for (const { took, reports } of turns) {
         if (reports)
           expect((await h.verb(['send', 'cond-id', 'My own report.'], from(to.tab))).exit).toBe(0)
-        const messages = took.map(asRecorded)
+        const messages = took.map((words) => `${asRecorded(words)}${ownerHadHalfTyped}`)
         const said = joinedByTheScreen ? messages.join('\n') : messages
         handed.push(h.turnEnded(to.tab, 'Done.', took.length ? said : 'typed by the owner'))
       }
       expect(handed).toEqual(turns.map((turn) => turn.handed))
+      expect(h.owesItsReply(to.tab)).toBe(false)
       expect(h.turnEnded(to.tab, 'Something later.', recorded)).toBe(false)
     }
   )

@@ -29,7 +29,7 @@ import {
   type PinnedWorkspace,
   type PlacedRow
 } from './placedRows'
-import { RepliesOwed, takenBy } from './repliesOwed'
+import { RepliesOwed, takenBy, withItsLineEnd } from './repliesOwed'
 import { StarterTurns } from './starterTurns'
 import { ReportsToStarters } from './reportsToStarters'
 import { howToCloseAgain } from './sessionClose'
@@ -1950,7 +1950,10 @@ export function sessionVerb(
         const sent = await repliesOwed
           .owing(
             tab,
-            { owner: caller.session.sessionId, asked: behindOthers ? asSent(words) : undefined },
+            {
+              owner: caller.session.sessionId,
+              asked: behindOthers ? withItsLineEnd(asSent(words)) : undefined
+            },
             () => deliver(sub, t, asSent(words), caller, asTheOwner && !behindOthers),
             (reply) => reply.exit !== 0
           )
