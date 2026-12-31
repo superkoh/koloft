@@ -250,6 +250,7 @@ const A_SHELL_COUNTS_QUIET_AFTER_MORE_THAN_HALF_THE_5S_SCAN_MS = 6_000
 const A_QUIET_SHELL_ONLY_WAITS_AFTER_MS =
   2 * A_SHELL_COUNTS_QUIET_AFTER_MORE_THAN_HALF_THE_5S_SCAN_MS
 const A_LEFT_WAITING_CASE_TAKES_AT_MOST_MS = 300_000
+const A_HELPER_OUTLASTS_ITS_RUNS_TURN_MS = 15_000
 const SEVERAL_CLOSE_CHECKS_MS = CLOSE_RECHECK_MS * 4
 const A_CHECK_THAT_NEVER_COMES_IN_THIS_TEST_MS = 600_000
 const TUI_GIVES_UP_ON_A_QUESTION_MS = 1_500
@@ -1861,6 +1862,8 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   })
 
+  const letTheHelperAgentFail = (home: string): void =>
+    fs.writeFileSync(path.join(home, 'fake-codex-child-fails'), '')
   const closeTheHelperAgent: EndWhatItLeft = async (page, _env, tabs) => {
     for (const tab of tabs)
       await page.evaluate((id) => window.api.terminal.write(id, 'close child\r'), tab)
@@ -1922,10 +1925,11 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     },
     {
       agent: 'Codex',
-      what: 'a helper agent that finished its turn',
+      what: 'a helper agent whose last turn failed',
       setUp: (env) => {
         installCodex(env)
         gitInit(env.workspaces.a)
+        letTheHelperAgentFail(env.home)
       },
       task: () => 'spawn child',
       waits: 'agent · .+',
@@ -2007,8 +2011,11 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     {
       agent: 'Codex',
       remote: true,
-      what: 'a helper agent that finished its turn',
-      setUp: installCodexOnFakeRemote,
+      what: 'a helper agent whose last turn failed',
+      setUp: (env) => {
+        installCodexOnFakeRemote(env)
+        letTheHelperAgentFail(machineHome(env))
+      },
       task: () => 'spawn child',
       waits: 'agent · .+',
       endIt: closeTheHelperAgent
@@ -2085,6 +2092,64 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
   }
 
   // CODEX§4
+  for (const remote of [undefined, true] as const) {
+    test(`with "Close it" on, a run in Codex${remote ? ' on a remote workspace' : ''} whose turn ended stays open while a helper agent it started still works, and closes for good once the helper is done, though nobody closed the helper; the owner is never told it waits`, async ({
+      env
+    }) => {
+      test.setTimeout(A_LEFT_WAITING_CASE_TAKES_AT_MOST_MS)
+      if (remote) {
+        installFakeRemote(env)
+        installCodexOnFakeRemote(env)
+      } else installCodex(env)
+      const repo = remote ? remoteDir(env) : env.workspaces.a
+      gitInit(repo)
+      fs.writeFileSync(
+        path.join(remote ? machineHome(env) : env.home, 'fake-codex-child-ms'),
+        String(A_HELPER_OUTLASTS_ITS_RUNS_TURN_MS)
+      )
+      env.launchEnv.KOLOFT_CRON_CLOSE_RECHECK_MS = String(CLOSE_RECHECK_MS)
+      const { app, page } = await launchLocalOrRemote(env, remote)
+      const wsName = remote ? REMOTE_WS_NAME : 'ws-a'
+      try {
+        await waitBooted(page)
+        if (remote) await addRemoteWorkspace(page, env)
+        const dlg = await openCron(page, wsName)
+        await createClosingJob(dlg, {
+          agent: 'Codex',
+          name: 'Nightly report',
+          task: 'spawn child'
+        })
+        await clickRunNow(page, 'Nightly report')
+        const seen: string[] = []
+        const itsState = async (): Promise<string> => {
+          const state = (await histStates(page)).join(' | ')
+          seen.push(state)
+          return state
+        }
+        const row = cronRows(page, wsName)
+        await expect(row).toHaveClass(/\bst-bg-run\b/, { timeout: 120_000 })
+        expect(await itsState()).toBe('Working')
+        const { worktree } = await page.evaluate(async () => (await window.api.cron.list()).live[0])
+        const tree = path.join(repo, '.claude', 'worktrees', worktree!)
+        expect(fs.existsSync(tree)).toBe(true)
+
+        await expect
+          .poll(itsState, { timeout: A_RUN_CLOSES_ITSELF_WITHIN_MS })
+          .toBe('Done — closed itself')
+        expect(seen.filter((state) => state.includes('waiting on'))).toEqual([])
+        await expect(row).toHaveCount(0, { timeout: 60_000 })
+        await expect.poll(() => tabDisplays(page), { timeout: 30_000 }).toHaveLength(0)
+        await expect.poll(() => fs.existsSync(tree), { timeout: 60_000 }).toBe(false)
+        expect(
+          (await osOutlets(app)).notifications.filter((n) => n.body.includes('not closed'))
+        ).toEqual([])
+      } finally {
+        await quitAndClose(app)
+        if (remote) killFakeRemote(env)
+      }
+    })
+  }
+
   test('with "Close it" on, a Codex run whose turn ended while a helper that had finished does new work stays open, with that helper on its row, until the helper ends, and then closes', async ({
     env
   }) => {

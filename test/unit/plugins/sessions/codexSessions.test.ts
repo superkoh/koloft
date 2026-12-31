@@ -309,6 +309,9 @@ interface ThreadHeld {
   agentPath?: string
   runs?: string[]
   runsOnceJoined?: string[]
+  itsTurnsOldestFirstAtEachAsk?: (string[] | 'refused')[]
+  itsRunningTurn?: string
+  refusesToBeJoined?: true
 }
 
 // CODEX§4 CODEX§47
@@ -316,10 +319,30 @@ function theServerHolds(
   { request }: (typeof transports)[number],
   held: Record<string, ThreadHeld>
 ): void {
-  request.mockImplementation(async (method: string, { threadId }: { threadId?: string }) => {
+  interface Asked {
+    threadId?: string
+    limit?: number
+    sortDirection?: string
+  }
+  const timesAskedForTurns = new Map<string, number>()
+  request.mockImplementation(async (method: string, asked: Asked) => {
+    const { threadId, limit, sortDirection } = asked
     if (method === 'thread/loaded/list') return { data: Object.keys(held) }
     const found = threadId && held[threadId]
     if (!found) return {}
+    if (method === 'thread/turns/list') {
+      const now = found.status === 'active' ? 'inProgress' : 'completed'
+      const answers = found.itsTurnsOldestFirstAtEachAsk ?? [[now]]
+      const nth = timesAskedForTurns.get(threadId) ?? 0
+      timesAskedForTurns.set(threadId, nth + 1)
+      const answer = answers[Math.min(nth, answers.length - 1)]
+      if (answer === 'refused') throw codexRefuses('no turns for you')
+      const turns = answer.map((status, n) => ({
+        id: status === 'inProgress' ? (found.itsRunningTurn ?? 'first') : `t${n}`,
+        status
+      }))
+      return { data: (sortDirection === 'desc' ? turns.reverse() : turns).slice(0, limit) }
+    }
     if (method === 'thread/backgroundTerminals/list')
       return {
         data: (found.runs ?? []).map((command) => ({
@@ -331,6 +354,7 @@ function theServerHolds(
       }
     if (method !== 'thread/read' && method !== 'thread/resume') return {}
     if (method === 'thread/resume') {
+      if (found.refusesToBeJoined) throw codexRefuses('thread not found')
       found.runs = found.runsOnceJoined ?? found.runs
       found.asItIsJoined?.()
     }
@@ -2733,8 +2757,11 @@ describe('CodexSessions', () => {
       })
     const childStatus = (type: string, activeFlags: string[] = []): void =>
       server('thread/status/changed', { threadId: CHILD, status: { type, activeFlags } })
-    const childTurn = (method: 'turn/started' | 'turn/completed', id: string): void =>
-      server(method, { threadId: CHILD, turn: { id, status: 'completed' } })
+    const childTurn = (
+      method: 'turn/started' | 'turn/completed',
+      id: string,
+      status = 'completed'
+    ): void => server(method, { threadId: CHILD, turn: { id, status } })
     const childStarts = (turn: string): void => {
       childStatus('active')
       childTurn('turn/started', turn)
@@ -2785,7 +2812,20 @@ describe('CodexSessions', () => {
     const WORKING = ['agent · Agent 33333333 · working']
     const V1: ThreadHeld = { helperOf: A }
     const V2: ThreadHeld = { helperOf: A, agentPath: '/root/lint_checker' }
-    const theMainAgentIsTold = (kind: 'started' | 'interacted' | 'completed'): void =>
+    const FAILED = {
+      status: 'systemError',
+      itsTurnsOldestFirstAtEachAsk: [['completed', 'failed']]
+    }
+    const INTERRUPTED = { itsTurnsOldestFirstAtEachAsk: [['completed', 'interrupted']] }
+    const COMPLETED = { itsTurnsOldestFirstAtEachAsk: [['interrupted', 'completed']] }
+    const V2_AT_REST = ['agent · lint_checker · waiting']
+    const waitedOn = (tabId: string): string[] =>
+      deps.runtime
+        .parkedWork(tabId)
+        .map(({ kind, label, state }) => `${kind} · ${label} · ${state}`)
+    const theMainAgentIsTold = (
+      kind: 'started' | 'interacted' | 'completed' | 'interrupted'
+    ): void =>
       server('item/completed', {
         item: {
           type: 'subAgentActivity',
@@ -3010,26 +3050,118 @@ describe('CodexSessions', () => {
         }
       )
 
-      it.each<[string, ThreadHeld, unknown, (() => void)?]>([
-        ['had finished, and lists it as waiting', V1, FINISHED],
-        ['with a task name had finished, and does not list it', V2, undefined],
+      it.each<[string, ThreadHeld, string[] | undefined, 'finished' | 'held', (() => void)?]>([
+        ['had finished, and lists it as waiting', { ...V1, ...COMPLETED }, FINISHED, 'finished'],
+        [
+          'with a task name had finished, and does not list it',
+          { ...V2, ...COMPLETED },
+          undefined,
+          'finished'
+        ],
+        ['had failed, and lists it as waiting', { ...V1, ...FAILED }, FINISHED, 'held'],
+        [
+          'with a task name had failed, and lists it as waiting',
+          { ...V2, ...FAILED },
+          V2_AT_REST,
+          'held'
+        ],
+        [
+          'had been interrupted, and lists it as waiting',
+          { ...V1, ...INTERRUPTED },
+          FINISHED,
+          'held'
+        ],
+        [
+          'with a task name had been interrupted, and lists it as waiting',
+          { ...V2, ...INTERRUPTED },
+          V2_AT_REST,
+          'held'
+        ],
+        [
+          'with a task name fails before Koloft has read every thread, and lists it as waiting',
+          { ...V2, status: 'active' },
+          V2_AT_REST,
+          'held',
+          () => childStatus('systemError')
+        ],
         [
           'finishes before Koloft has read every thread, and lists it as waiting',
-          { ...V1, status: 'active' },
+          {
+            ...V1,
+            status: 'active',
+            itsTurnsOldestFirstAtEachAsk: [['inProgress'], ['completed']]
+          },
           FINISHED,
+          'finished',
           () => childStatus('idle')
         ],
         [
           'with a task name finishes before Koloft has read every thread, and does not list it',
-          { ...V2, status: 'active' },
+          {
+            ...V2,
+            status: 'active',
+            itsTurnsOldestFirstAtEachAsk: [['inProgress'], ['completed']]
+          },
           undefined,
+          'finished',
           () => childStatus('idle')
+        ],
+        [
+          'is told to have completed its turn before Koloft has read every thread, and lists it as waiting',
+          { ...V1, status: 'active', itsTurnsOldestFirstAtEachAsk: [['inProgress'], 'refused'] },
+          FINISHED,
+          'finished',
+          () => childEnds('first')
+        ],
+        [
+          'with a task name is told to have completed its turn before Koloft has read every thread, and does not list it',
+          { ...V2, status: 'active', itsTurnsOldestFirstAtEachAsk: [['inProgress'], 'refused'] },
+          undefined,
+          'finished',
+          () => childEnds('first')
+        ],
+        [
+          'is interrupted before Koloft has read every thread, and lists it as waiting',
+          {
+            ...V1,
+            status: 'active',
+            itsTurnsOldestFirstAtEachAsk: [['inProgress'], ['interrupted']]
+          },
+          FINISHED,
+          'held',
+          () => childStatus('idle')
+        ],
+        [
+          'had finished, but is given new work and interrupted in it before Koloft has read every thread, and lists it as waiting',
+          { ...V1, itsTurnsOldestFirstAtEachAsk: [['completed'], ['completed', 'interrupted']] },
+          FINISHED,
+          'held',
+          () => ['active', 'idle'].forEach((type) => childStatus(type))
+        ],
+        [
+          'with a task name had finished, which Codex refuses to say, and lists it as waiting',
+          { ...V2, itsTurnsOldestFirstAtEachAsk: ['refused'] },
+          V2_AT_REST,
+          'held'
+        ],
+        [
+          'had finished, which Codex says only when asked again, and lists it as waiting',
+          { ...V1, itsTurnsOldestFirstAtEachAsk: ['refused', ['completed']] },
+          FINISHED,
+          'finished'
+        ],
+        [
+          'with a task name had finished, which Codex says only when asked again, and does not list it',
+          { ...V2, itsTurnsOldestFirstAtEachAsk: ['refused', ['completed']] },
+          undefined,
+          'finished'
         ]
       ])(
-        'goes to sleep after the usual time, but until then joins the helper so Codex does not close it, when a helper %s',
-        async (_what, helper, listed, meanwhile) => {
+        'goes to sleep after the usual time, but until then joins the helper so Codex does not close it, and counts it as work still waited on unless Codex said it finished, when a helper %s',
+        async (_what, helper, listed, how, meanwhile) => {
           const tab = await koloftIsBackAndFinds(helper, meanwhile)
           expect(helpersListed()).toEqual(listed)
+          expect(waitedOn(tab)).toEqual(how === 'held' ? listed : [])
           expect(threadsKoloft('follows', transports[0])).toEqual([CHILD])
           await sleepsOnlyAfterTheUsualTime(tab)
         }
@@ -3069,6 +3201,63 @@ describe('CodexSessions', () => {
         await sleepsOnlyAfterTheUsualTime(tab)
       })
 
+      it.each<[string, ThreadHeld, string, string[]]>([
+        ['no longer waits on it once that turn completed', V1, 'completed', []],
+        ['waits on it once that turn was interrupted', V1, 'interrupted', FINISHED],
+        ['no longer waits on it, with a task name, once that turn completed', V2, 'completed', []],
+        [
+          'waits on it, with a task name, once that turn was interrupted',
+          V2,
+          'interrupted',
+          V2_AT_REST
+        ]
+      ])(
+        'counts a helper it found in the middle of a turn as at work until that turn is over, not just until it is idle, and %s',
+        async (_what, helper, itsTurn, waitsOn) => {
+          const tab = await koloftIsBackAndFinds({ ...helper, status: 'active' })
+          childStatus('idle')
+          expect(await deps.runtime.stillWorking(tab)).toBe(true)
+          expect(waitedOn(tab)).toEqual([])
+          childTurn('turn/completed', 'first', itsTurn)
+          expect(await deps.runtime.stillWorking(tab)).toBe(false)
+          expect(waitedOn(tab)).toEqual(waitsOn)
+        }
+      )
+
+      it.each<[string, ThreadHeld, string[]]>([
+        ['', V1, FINISHED],
+        [' with a task name', V2, V2_AT_REST]
+      ])(
+        'counts a helper%s it found at work, but could not join and so hears no turn end of, as at rest once it is idle, and waits on it',
+        async (_kind, helper, atRest) => {
+          const tab = await koloftIsBackAndFinds({
+            ...helper,
+            status: 'active',
+            refusesToBeJoined: true
+          })
+          expect(await deps.runtime.stillWorking(tab)).toBe(true)
+          childStatus('idle')
+          expect(await deps.runtime.stillWorking(tab)).toBe(false)
+          expect(waitedOn(tab)).toEqual(atRest)
+        }
+      )
+
+      it.each([
+        ['failed', FAILED],
+        ['been interrupted', INTERRUPTED]
+      ])(
+        'takes a helper with a task name that had %s off its row, and no longer waits on it, only once new work it was given is done',
+        async (_how, itsEnd) => {
+          const tab = await koloftIsBackAndFinds({ ...V2, ...itsEnd })
+          expect(helpersListed()).toEqual(V2_AT_REST)
+          childStarts('first')
+          expect(helpersListed()).toEqual(['agent · lint_checker · working'])
+          v2Ends()
+          expect(helpersListed()).toBeUndefined()
+          expect(waitedOn(tab)).toEqual([])
+        }
+      )
+
       it.each([
         [
           'before',
@@ -3090,7 +3279,11 @@ describe('CodexSessions', () => {
       )
 
       it('stays awake while a command runs that a helper left behind in a turn already under way when Koloft came back, and goes to sleep once the command has ended', async () => {
-        const tab = await koloftIsBackAndFinds({ ...V1, status: 'active' })
+        const tab = await koloftIsBackAndFinds({
+          ...V1,
+          status: 'active',
+          itsRunningTurn: 'begun while Koloft was away'
+        })
         expect(helpersListed()).toEqual(WORKING)
         helperCommand('item/started', 'inProgress')
         childEnds('begun while Koloft was away')
@@ -3114,28 +3307,56 @@ describe('CodexSessions', () => {
         await vi.advanceTimersByTimeAsync(0)
       }
 
-      it.each<[string, () => void, Record<string, ThreadHeld>, unknown]>([
+      type Row = [string, () => void, Record<string, ThreadHeld>, string[] | undefined, string]
+      const v1Spawns = (): void => theMainAgentCalls('spawnAgent', 'pendingInit')
+      const v2Spawns = (): void => theMainAgentIsTold('started')
+      it.each<Row>([
         [
           'that finished meanwhile as waiting',
-          () => theMainAgentCalls('spawnAgent', 'pendingInit'),
-          { [CHILD]: V1 },
-          FINISHED
+          v1Spawns,
+          { [CHILD]: { ...V1, ...COMPLETED } },
+          FINISHED,
+          'finished'
         ],
         [
           'with a task name that finished meanwhile no more',
-          () => theMainAgentIsTold('started'),
-          { [CHILD]: V2 },
-          undefined
+          v2Spawns,
+          { [CHILD]: { ...V2, ...COMPLETED } },
+          undefined,
+          'finished'
         ],
         [
-          'that the main agent closed meanwhile no more',
-          () => theMainAgentCalls('spawnAgent', 'pendingInit'),
-          {},
-          undefined
-        ]
+          'that failed meanwhile as waiting',
+          v1Spawns,
+          { [CHILD]: { ...V1, ...FAILED } },
+          FINISHED,
+          'held'
+        ],
+        [
+          'with a task name that failed meanwhile as waiting',
+          v2Spawns,
+          { [CHILD]: { ...V2, ...FAILED } },
+          V2_AT_REST,
+          'held'
+        ],
+        [
+          'that was interrupted meanwhile as waiting',
+          v1Spawns,
+          { [CHILD]: { ...V1, ...INTERRUPTED } },
+          FINISHED,
+          'held'
+        ],
+        [
+          'with a task name that was interrupted meanwhile as waiting',
+          v2Spawns,
+          { [CHILD]: { ...V2, ...INTERRUPTED } },
+          V2_AT_REST,
+          'held'
+        ],
+        ['that the main agent closed meanwhile no more', v1Spawns, {}, undefined, 'finished']
       ])(
-        'lists a helper %s, and goes to sleep after the usual time',
-        async (_what, spawns, held, listed) => {
+        'lists a helper %s, counts it as work still waited on unless Codex said it finished, and goes to sleep after the usual time',
+        async (_what, spawns, held, listed, how) => {
           const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
           bind()
           inAMainTurn('main', () => {
@@ -3144,16 +3365,105 @@ describe('CodexSessions', () => {
           })
           await theConnectionIsBackAndCodexHolds(held)
           expect(helpersListed()).toEqual(listed)
+          expect(waitedOn(id)).toEqual(how === 'held' ? listed : [])
           await sleepsOnlyAfterTheUsualTime(id)
         }
       )
+
+      it.each<[string, () => void, ThreadHeld, string[], string[] | undefined]>([
+        ['', v1Spawns, V1, WORKING, FINISHED],
+        [' with a task name', v2Spawns, V2, ['agent · lint_checker · working'], undefined]
+      ])(
+        'no longer counts a helper%s as at work once the connection is back, when it broke after the helper was idle and before its turn was over, and goes to sleep after the usual time',
+        async (_kind, spawns, helper, atWork, listed) => {
+          const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
+          bind()
+          inAMainTurn('main', () => {
+            spawns()
+            childStarts('first')
+          })
+          childStatus('idle')
+          expect(helpersListed()).toEqual(atWork)
+          await theConnectionIsBackAndCodexHolds({ [CHILD]: { ...helper, ...COMPLETED } })
+          expect(helpersListed()).toEqual(listed)
+          expect(await deps.runtime.stillWorking(id)).toBe(false)
+          await sleepsOnlyAfterTheUsualTime(id)
+        }
+      )
+
+      it('counts a helper as at rest and waits on it once it says it is idle, though Codex never answered which threads it holds', async () => {
+        const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
+        bind()
+        inAMainTurn('main', () => {
+          v1Spawns()
+          childStarts('first')
+        })
+        transports[0].options.onDisconnect?.()
+        transports[0].request.mockImplementation((method: string) =>
+          method === 'thread/loaded/list' ? new Promise(() => {}) : Promise.resolve({})
+        )
+        bind(0, A, repo, 2, 'thread/resume')
+        await vi.advanceTimersByTimeAsync(0)
+        expect(helpersListed()).toEqual(WORKING)
+        childStatus('idle')
+        expect(waitedOn(id)).toEqual(FINISHED)
+        expect(await deps.runtime.stillWorking(id)).toBe(false)
+      })
+
+      it('lists and waits on a helper with a task name that had finished before the connection broke, and was given new work and interrupted in it meanwhile', async () => {
+        const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
+        bind()
+        inAMainTurn('main', () => {
+          v2Spawns()
+          childStarts('first')
+        })
+        v2Ends()
+        expect(helpersListed()).toBeUndefined()
+        expect(waitedOn(id)).toEqual([])
+        await theConnectionIsBackAndCodexHolds({ [CHILD]: { ...V2, ...INTERRUPTED } })
+        expect(helpersListed()).toEqual(V2_AT_REST)
+        expect(waitedOn(id)).toEqual(V2_AT_REST)
+      })
+
+      async function aHelperStoppedOnPurposeBeforeTheConnectionBroke(): Promise<string> {
+        const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
+        bind()
+        inAMainTurn('main', () => {
+          v2Spawns()
+          childStarts('first')
+          theMainAgentIsTold('interrupted')
+          childStatus('idle')
+          childTurn('turn/completed', 'first', 'interrupted')
+        })
+        await theConnectionIsBackAndCodexHolds({ [CHILD]: { ...V2, ...INTERRUPTED } })
+        return id
+      }
+
+      it('neither lists nor waits on a helper the main agent had stopped on purpose, and goes to sleep after the usual time', async () => {
+        const id = await aHelperStoppedOnPurposeBeforeTheConnectionBroke()
+        expect(helpersListed()).toBeUndefined()
+        expect(waitedOn(id)).toEqual([])
+        await sleepsOnlyAfterTheUsualTime(id)
+      })
+
+      it('still waits, after one more break, on a helper that was once stopped on purpose and then interrupted in new work', async () => {
+        const id = await aHelperStoppedOnPurposeBeforeTheConnectionBroke()
+        childStarts('second')
+        childStatus('idle')
+        childTurn('turn/completed', 'second', 'interrupted')
+        expect(waitedOn(id)).toEqual(V2_AT_REST)
+        await theConnectionIsBackAndCodexHolds({ [CHILD]: { ...V2, ...INTERRUPTED } })
+        expect(waitedOn(id)).toEqual(V2_AT_REST)
+      })
 
       it('stays awake while a helper brought back with resume_agent does work it was given meanwhile, and goes to sleep the usual time after that ends', async () => {
         const { id } = await sessions.launch({ kind: 'codex', cwd: repo })
         bind()
         inAMainTurn('back', () => theMainAgentCalls('resumeAgent', 'pendingInit'))
         expect(helpersListed()).toEqual(FINISHED)
-        await theConnectionIsBackAndCodexHolds({ [CHILD]: { ...V1, status: 'active' } })
+        await theConnectionIsBackAndCodexHolds({
+          [CHILD]: { ...V1, status: 'active', itsRunningTurn: 'new' }
+        })
         expect(helpersListed()).toEqual(WORKING)
         await vi.advanceTimersByTimeAsync(FAR_PAST_IT_MS)
         expect(slept).toEqual([])

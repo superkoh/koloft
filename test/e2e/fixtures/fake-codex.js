@@ -610,6 +610,11 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         helper.status = value
         event('thread/status/changed', { threadId: childId, status: value })
       }
+      const endsAs = (type, status) => {
+        is({ type })
+        turn.status = status
+        event('turn/completed', { threadId: childId, turn })
+      }
       helperThreads.set(childId, helper)
       loadedHere.add(childId)
       is({ type: 'idle' })
@@ -617,13 +622,12 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         turnId: () => turn.id,
         starts: () => {
           turn = { id: crypto.randomUUID(), status: 'inProgress', items: [], error: null }
+          helper.turns = [turn]
           is({ type: 'active', activeFlags: [] })
           event('turn/started', { threadId: childId, turn })
         },
-        ends: (status = 'completed') => {
-          is({ type: 'idle' })
-          event('turn/completed', { threadId: childId, turn: { ...turn, status } })
-        }
+        ends: (status = 'completed') => endsAs('idle', status),
+        fails: () => endsAs('systemError', 'failed')
       }
     }
     const spawnTask = (thread, turn, taskName) => {
@@ -647,6 +651,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       helper.starts()
       const task = {
         childId,
+        fails: helper.fails,
         turnId: helper.turnId(),
         starts: helper.starts,
         isSpokenToIn: (laterTurn) => {
@@ -668,7 +673,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       spawnedTasks.set(thread.id, task)
       return task
     }
-    const endsOnceItsTimeIsUp = (childId, ends) => {
+    const endsOnceItsTimeIsUp = (childId, { ends, fails }) => {
       const helper = helperThreads.get(childId)
       const began = Date.now()
       const looks = setInterval(() => {
@@ -676,7 +681,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         const worksForMs = Number(read('fake-codex-child-ms', '4000') || Infinity)
         if (!closed && Date.now() - began < worksForMs) return
         clearInterval(looks)
-        if (!closed) ends()
+        if (!closed) (flag('fake-codex-child-fails') ? fails : ends)()
       }, 50)
     }
     // CODEX§4
@@ -684,7 +689,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       task.isSpokenToIn(turn)
       task.starts()
       setTimeout(() => complete(thread, turn), 120)
-      endsOnceItsTimeIsUp(task.childId, task.ends)
+      endsOnceItsTimeIsUp(task.childId, task)
     }
     // CODEX§4 CODEX§49
     const helpersAsks = new Map()
@@ -1047,7 +1052,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         const helper = loadHelper(thread, childId)
         helper.starts()
         setTimeout(() => complete(thread, turn), 120)
-        endsOnceItsTimeIsUp(childId, helper.ends)
+        endsOnceItsTimeIsUp(childId, helper)
       } else if (text === 'bring child back' && helperSpawnedIn(thread.id)) {
         // CODEX§4
         const childId = helperSpawnedIn(thread.id)
@@ -1071,7 +1076,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         calls('sendInput')
         helper.starts()
         setTimeout(() => complete(thread, turn), 120)
-        endsOnceItsTimeIsUp(childId, helper.ends)
+        endsOnceItsTimeIsUp(childId, helper)
       } else if (text === 'close child' && spawnedChildren.has(thread.id)) {
         const childId = spawnedChildren.get(thread.id)
         // CODEX§4
@@ -1096,7 +1101,7 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
       } else if (text.startsWith('spawn task ')) {
         const helper = spawnTask(thread, turn, text.slice('spawn task '.length).trim())
         setTimeout(() => complete(thread, turn), 120)
-        endsOnceItsTimeIsUp(helper.childId, helper.ends)
+        endsOnceItsTimeIsUp(helper.childId, helper)
       } else if (text === 'message task' && spawnedTasks.has(thread.id)) {
         // CODEX§4
         spawnedTasks.get(thread.id).isSpokenToIn(turn)
@@ -1251,9 +1256,10 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         return
       }
       if (method === 'thread/turns/list') {
-        const thread = load(p.threadId)
+        const helper = helperThreads.get(p.threadId)
+        const thread = helper ?? load(p.threadId)
         if (!thread) error(id, 'Thread not found')
-        else result(id, { data: turnsSeenHere(thread), nextCursor: null })
+        else result(id, { data: helper?.turns ?? turnsSeenHere(thread), nextCursor: null })
         return
       }
       if (method === 'thread/read') {

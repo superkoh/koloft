@@ -853,6 +853,7 @@ export interface BackgroundItem {
   stoppable?: boolean
   ofALeftConversation?: boolean
   letsTheSessionSleep?: boolean
+  finished?: boolean
 }
 
 export type WorkInHand = 'working' | 'approval' | 'background'

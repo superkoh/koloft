@@ -37,6 +37,7 @@ import { errorText } from '@core/errorText'
 import {
   CodexObservation,
   SENT_AGAIN,
+  agentPathOf,
   codexTurns,
   userThread,
   type CodexEvent,
@@ -1213,22 +1214,40 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const { data } = record(loaded)
     if (!Array.isArray(data)) return
     const threads = await Promise.all(
-      data.map((threadId) =>
-        run.transport.request('thread/read', { threadId, includeTurns: false }).then(
-          (read) => record(read).thread,
-          () => undefined
-        )
-      )
+      data.map(async (threadId) => {
+        const [read, lastTurn] = await Promise.all([
+          run.transport
+            .request('thread/read', { threadId, includeTurns: false })
+            .catch(() => undefined),
+          this.lastTurnOf(run, threadId)
+        ])
+        return { ...record(record(read).thread), lastTurn }
+      })
     )
+    const joined: string[] = []
     await Promise.allSettled(
-      run.observer
-        .helpersToTakeUp(reading, data, threads)
-        .map((threadId) => run.transport.request('thread/resume', { threadId, excludeTurns: true }))
+      run.observer.helpersToTakeUp(reading, data, threads).map(async (threadId) => {
+        await run.transport.request('thread/resume', { threadId, excludeTurns: true })
+        joined.push(threadId)
+      })
     )
     const asksHaveCome = run.transport.request('thread/loaded/list', {})
     await asksHaveCome.catch(() => undefined)
     run.observer.forgetAsksNotAskedAgain(lineCameBackAt)
     run.transport.letHeldFramesGo()
+    for (const threadId of run.observer.helpersToAskAbout(joined)) {
+      const helper = record(threads.find((thread) => record(thread).id === threadId))
+      const lastTurn = await this.lastTurnOf(run, threadId)
+      run.observer.helperLastTurnIs(reading, threadId, lastTurn, agentPathOf(helper))
+    }
+  }
+
+  // CODEX§4
+  private async lastTurnOf(run: CodexRun, threadId: string): Promise<unknown> {
+    const newest = { threadId, limit: 1, sortDirection: 'desc', itemsView: 'notLoaded' }
+    const turns = await run.transport.request('thread/turns/list', newest).catch(() => undefined)
+    const { data } = record(turns)
+    return Array.isArray(data) ? data[0] : undefined
   }
 
   // CODEX§21
