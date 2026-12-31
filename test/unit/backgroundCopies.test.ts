@@ -75,6 +75,7 @@ const MOVED = {
   movedFromSessionId: WINDOW,
   ...itsFlags(`/hooks/${TAB_OF_THE_WINDOW}.json`)
 }
+const MOVED_AFTER_IT_ENTERED_A_WORKTREE = { ...MOVED, originCwd: '/repo' }
 const FORKED = { template: 'bg', forkParentSessionId: WINDOW }
 const AN_UNUSED_SPARE_HAS_NO_JOB_FILE = null
 
@@ -190,9 +191,14 @@ const PLACES = {
 }
 
 describe.each(Object.entries(PLACES))('the copies /fork made that still run, %s', (_, look) => {
-  it('are each shown under the session they came from; a conversation moved to the background with ← or /background, a tab of its own, one whose process is gone or is another program by now, and a copy of a session Koloft does not list are not', async () => {
+  it('are each shown under the session they came from; a conversation moved to the background with ← or /background, also after it entered a worktree, a tab of its own, one whose process is gone or is another program by now, and a copy of a session Koloft does not list are not; the tab a conversation was moved in is known', async () => {
     await aCopy()
     await aCopy({ jobId: 'b0', sessionId: 'moved-with-the-arrow', from: MOVED })
+    await aCopy({
+      jobId: 'b5',
+      sessionId: 'moved-from-a-worktree',
+      from: MOVED_AFTER_IT_ENTERED_A_WORKTREE
+    })
     await aCopy({ jobId: 'b1', sessionId: 'in-a-window', kind: 'interactive' })
     await aCopy({ jobId: 'b2', sessionId: 'pid-reused', procStart: A_START_THE_PID_NEVER_HAD })
     await aCopy({ jobId: 'b3', sessionId: 'not-from-koloft', from: { forkParentSessionId: OTHER } })
@@ -205,8 +211,11 @@ describe.each(Object.entries(PLACES))('the copies /fork made that still run, %s'
 
     expect([...adopted]).toEqual([COPY])
     expect(copies.rowOf(COPY)).toEqual({ parentId: WINDOW, inBackground: { status: 'working' } })
-    for (const id of ['moved-with-the-arrow', 'in-a-window', 'pid-reused', 'killed'])
+    const moved = ['moved-with-the-arrow', 'moved-from-a-worktree']
+    for (const id of [...moved, 'in-a-window', 'pid-reused', 'killed'])
       expect(copies.rowOf(id)).toEqual({})
+    for (const id of moved) expect(copies.tabItMovedIn(id)).toBe(TAB_OF_THE_WINDOW)
+    expect(copies.tabItMovedIn(COPY)).toBeUndefined()
     expect(copies.rowOf('not-from-koloft')).toEqual({})
   })
 

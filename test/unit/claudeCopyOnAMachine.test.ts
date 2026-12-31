@@ -306,7 +306,7 @@ function rowAboveATaskTypedInItsList({ args, env }: TabThere): string | undefine
   const start = 'Mon Sep 21 08:00:00 2026'
   const task = randomUUID()
   const entry = { procStart: start, jobId: '1a2b3c4d', sessionId: task, cwd: project }
-  const state = { originCwd: project, respawnFlags: args }
+  const state = { template: 'claude', originCwd: project, respawnFlags: args }
   const copies = new BackgroundCopies({
     parentsFile: () => path.join(world.userData, 'background-copies.json'),
     sessionInTab: (tabId) => (tabId === env.KOLOFT_TAB_ID ? ITS_SESSION : undefined),

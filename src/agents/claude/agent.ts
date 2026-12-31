@@ -80,7 +80,7 @@ export const agent = {
     'FORCE_AUTOUPDATE_PLUGINS'
   ],
   // CC§5
-  shellTestThatABackgroundCopyRunsTheCommand: `[ -n "$CLAUDE_JOB_DIR" ] && grep -qE '"(forkParentSessionId|originCwd)"' "$CLAUDE_JOB_DIR/state.json" 2>/dev/null`,
+  shellTestThatABackgroundCopyRunsTheCommand: `[ -n "$CLAUDE_JOB_DIR" ] && grep -qE '"forkParentSessionId"|"template": ?"claude"' "$CLAUDE_JOB_DIR/state.json" 2>/dev/null`,
   namedModels: [
     { id: 'opus', label: 'Opus' },
     { id: 'sonnet', label: 'Sonnet' },
