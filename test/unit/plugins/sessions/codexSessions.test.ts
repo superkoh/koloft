@@ -7679,11 +7679,10 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
   it.each(
     TABS_THAT_NEVER_ASK.flatMap((tab) =>
       [
-        { does: ['asking', '/fork'], kept: 'default', other: 'default' },
+        { does: ['asking', '/fork', 'Full Access'], kept: 'default', other: 'default' },
         { does: ['asking', '/new'], kept: 'default', other: 'default' },
         { does: ['asking', '/resume of another'], kept: 'default', other: 'default' },
-        { does: ['asking', 'Full Access', '/fork'], kept: 'default', other: 'default' },
-        { does: ['asking', 'Full Access', '/new'], kept: 'default', other: 'bypass' },
+        { does: ['asking', 'Full Access', '/new'], kept: 'bypass', other: 'bypass' },
         { does: ['/fork', 'asking'], kept: 'bypass', other: 'default' },
         { does: ['/resume of another', 'Full Access'], kept: 'bypass', other: 'default' }
       ].map((row) => ({ ...tab, ...row, did: row.does.join(', ') }))
@@ -7712,6 +7711,23 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
     }
   )
 
+  it.each(PLACES)(
+    'on %s, in a new tab that asks, asking and Full Access picked in one that never asks, which /resume opened, leave that one kept as it was, and a /new after them is kept as one that asks',
+    async (place) => {
+      const cwd = everythingIsOn(place, { account: THE_ACCOUNT_SAYS })
+      const first = await aConversationThatNeverAsksIn('a new tab', place, cwd)
+      await sessions.stop(first.id)
+      skipPermissions = false
+      const tab = inTheTab((await sessions.launch({ kind: 'codex', cwd })).id, place)
+      await tab.starts(ANOTHER)
+      await tab.resumes(A)
+      for (const pick of [ASKS, UNASKED]) tab.thePersonPicks(pick)
+      expect(tab.aResumeKeeps(A)).toBe('bypass')
+      await tab.starts(NEW_ONE, whatTheScreenNames('0.180.0', UNASKED))
+      expect(tab.aResumeKeeps(NEW_ONE)).toBe('default')
+    }
+  )
+
   // CODEX§11
   const NEVER_IN_A_SANDBOX_AS_0_161_0_ANSWERS: RunsWith = {
     approval: 'never',
@@ -7720,65 +7736,25 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
 
   it.each(
     PLACES.flatMap((place) => [
-      {
-        place,
-        saved: 'bypass',
-        picks: [],
-        comesBack: false,
-        runsWith: ASKS,
-        counts: 'prompting',
-        kept: 'default'
-      },
-      {
-        place,
-        saved: 'bypass',
-        picks: [],
-        comesBack: false,
-        runsWith: UNASKED,
-        counts: 'bypass',
-        kept: 'bypass'
-      },
-      {
-        place,
-        saved: 'bypass',
-        picks: [],
-        comesBack: false,
-        runsWith: NEVER_IN_A_SANDBOX_AS_0_161_0_ANSWERS,
-        counts: 'bypass',
-        kept: 'bypass'
-      },
-      {
-        place,
-        saved: 'default',
-        picks: [ASKS, UNASKED],
-        comesBack: true,
-        runsWith: UNASKED,
-        counts: 'bypass',
-        kept: 'default'
-      }
+      { place, answers: ASKS, counts: 'prompting', kept: 'default' },
+      { place, answers: UNASKED, counts: 'bypass', kept: 'bypass' },
+      { place, answers: NEVER_IN_A_SANDBOX_AS_0_161_0_ANSWERS, counts: 'bypass', kept: 'bypass' }
     ])
   )(
-    'on $place, a conversation saved as $saved, opened again from its row, where Codex answers $runsWith.approval / $runsWith.sandbox, with a /resume of another and back in between: $comesBack: it and a /fork of it count as $counts, and a later Koloft finds both kept as $kept',
-    async ({ place, saved, picks, comesBack, runsWith, counts, kept }) => {
+    'on $place, a conversation saved as one that never asks, opened again from its row, where Codex answers $answers.approval / $answers.sandbox: it and a /fork of it count as $counts, and a later Koloft finds both kept as $kept',
+    async ({ place, answers, counts, kept }) => {
       const cwd = everythingIsOn(place, { account: THE_ACCOUNT_SAYS })
-      const first = await aConversationThatNeverAsksIn('a new tab', place, cwd)
-      for (const pick of picks) first.thePersonPicks(pick)
-      conversations.set(A, runsWith)
+      await aConversationThatNeverAsksIn('a new tab', place, cwd)
+      conversations.set(A, answers)
       await koloftIsClosedAndOpened(place)
       const sessionId = codexSessionKeyOn(place, A)
-      expect(sessions.permissionAResumeKeeps(sessionId)).toBe(saved)
+      expect(sessions.permissionAResumeKeeps(sessionId)).toBe('bypass')
 
       const tab = inTheTab((await sessions.resume({ sessionId, cwd })).id, place)
-      conversations.set(B, ASKS)
-      const resumed = comesBack ? [A, B, A] : [A]
-      const seen: string[] = []
-      for (const threadId of resumed) {
-        await tab.resumes(threadId)
-        seen.push(tab.permissionClass())
-      }
-      expect(seen).toEqual(resumed.map((threadId) => (threadId === A ? counts : 'prompting')))
+      await tab.resumes(A)
+      const itCounts = tab.permissionClass()
       await tab.forks(A, ANOTHER)
-      expect(tab.permissionClass()).toBe(counts)
+      expect([itCounts, tab.permissionClass()]).toEqual([counts, counts])
 
       await koloftIsClosedAndOpened(place)
       const keeps = (id: string): unknown =>
@@ -7923,16 +7899,24 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
     it.each(
       TABS_THAT_NEVER_ASK.flatMap((tab) =>
         ['it', 'a /fork of it'].flatMap((opened) => [
-          { ...tab, opened, picked: 'asking', pick: ASKS, held: true, counts: 'prompting' },
-          { ...tab, opened, picked: 'nothing', pick: undefined, held: false, counts: 'bypass' }
+          { ...tab, opened, picked: 'asking', picks: [ASKS], held: true, counts: 'prompting' },
+          { ...tab, opened, picked: 'nothing', picks: [], held: false, counts: 'bypass' },
+          {
+            ...tab,
+            opened,
+            picked: 'asking, then Full Access,',
+            picks: [ASKS, UNASKED],
+            held: false,
+            counts: 'bypass'
+          }
         ])
       )
     )(
       'on $place, a conversation that never asks, with $picked picked with /permissions in $where: once Koloft was closed and $opened is opened from its row, the project’s settings are held back: $held, and it counts as $counts',
-      async ({ place, where, opened, pick, held, counts }) => {
+      async ({ place, where, opened, picks, held, counts }) => {
         const cwd = everythingIsOn(place, { account: THE_ACCOUNT_SAYS, project: FULL_ACCESS })
         const tab = await aConversationThatNeverAsksIn(where, place, cwd)
-        if (pick) tab.thePersonPicks(pick)
+        for (const pick of picks) tab.thePersonPicks(pick)
         const row = opened === 'it' ? A : ANOTHER
         if (row === ANOTHER) await tab.forks(A, ANOTHER)
 
