@@ -307,6 +307,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
       list: () => [],
       infoOf: () => undefined,
       remoteOf: () => c.remoteTab,
+      lastPromptsPermissionModeOf: () => undefined,
       theNextStopEndsATurnReadAsHistory: () => {},
       itsStartIsFromBeforeThisRun: () => {},
       ...c.tracker
@@ -372,6 +373,7 @@ export function claudeBackendIn(world: World, pty: unknown, c: ClaudeSetup): Cla
     playwrightMcp: async () => [],
     ptysChanged: () => {},
     events: c.events ?? (() => {}),
+    sessionTheTabHeld: () => undefined,
     sessionRebound: () => {},
     error: c.error ?? (() => {}),
     tellFromKoloft: c.tellFromKoloft ?? (async () => false),

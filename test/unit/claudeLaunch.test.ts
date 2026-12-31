@@ -653,7 +653,7 @@ describe.each([
           realTracker,
           events,
           remoteTargets: () => [{ host: MACHINE, paths: [] }],
-          machines: { connected: () => connected },
+          machines: { connected: () => connected, ...(alive && { alive }) },
           store: {
             workspaceOf: () => workspace,
             findRow: (id: string) =>
@@ -668,8 +668,13 @@ describe.each([
           } as unknown as ClaudeSetup['store']
         }
       )
-      const opened = async (sessionId = COPY): Promise<string> => {
-        expect(await backend.resume({ sessionId, cwd: workspace })).toMatchObject({ ok: true })
+      const opened = async (
+        sessionId = COPY,
+        agentStartedUnder?: string,
+        permission?: 'bypass'
+      ): Promise<string> => {
+        const asked = { sessionId, cwd: workspace, agentStartedUnder, permission }
+        expect(await backend.resume(asked)).toMatchObject({ ok: true })
         if (!machine) return started.at(-1)!.typedLine!
         return theLineThatStartsClaudeIn(TAB)
       }
@@ -776,6 +781,53 @@ describe.each([
       }
     )
 
+    const settingsOf = (tab: string): object => ({
+      respawnFlags: ['--settings', `/home/me/.koloft/hooks/${tab}.interrupt.json`]
+    })
+    it.runIf(machine).each([
+      {
+        opened: 'that was moved with ← out of the tab Koloft brings back after a restart',
+        state: settingsOf(TAB_OF_THE_LAST_RUN),
+        broughtBack: TAB_OF_THE_LAST_RUN,
+        joins: 'its window, not through the job',
+        joinsTheJob: false
+      },
+      {
+        opened: 'that was moved with ← out of another tab than the one Koloft brings back',
+        state: settingsOf('pty-other'),
+        broughtBack: TAB_OF_THE_LAST_RUN,
+        joins: 'the job',
+        joinsTheJob: true
+      },
+      {
+        opened: 'that was moved with ← and whose row the owner opens',
+        state: settingsOf(TAB_OF_THE_LAST_RUN),
+        broughtBack: undefined,
+        joins: 'the job',
+        joinsTheJob: true
+      },
+      {
+        opened: 'made with /fork in the tab Koloft brings back',
+        state: { ...settingsOf(TAB_OF_THE_LAST_RUN), forkParentSessionId: WINDOW },
+        broughtBack: TAB_OF_THE_LAST_RUN,
+        joins: 'the job',
+        joinsTheJob: true
+      },
+      {
+        opened: 'typed as a task in the list ← opens in the tab Koloft brings back',
+        state: { ...settingsOf(TAB_OF_THE_LAST_RUN), originCwd: MACHINE_FOLDER },
+        broughtBack: TAB_OF_THE_LAST_RUN,
+        joins: 'the job',
+        joinsTheJob: true
+      }
+    ])('$opened is joined through $joins', async ({ state, broughtBack, joinsTheJob }) => {
+      fs.writeFileSync(claudeFile('jobs', JOB, 'state.json'), JSON.stringify(state))
+      const { opened, look } = koloft({ alive: () => new Set([COPY]) })
+      onTestFinished(() => markAttached(TAB, false))
+      await look()
+      expect(ATTACHES.test(await opened(COPY, broughtBack))).toBe(joinsTheJob)
+    })
+
     it.each([
       { job: 'a copy made with /fork', moved: false },
       { job: 'a conversation moved with ← or /background that no tab joined', moved: true }
@@ -824,27 +876,55 @@ describe.each([
       }
     )
 
-    it('gives the tab that joined it the permission class of the last prompt in its transcript', async () => {
-      const realTracker = trackerWiredAsTheAppWiresIt()
-      onTestFinished(() => realTracker.untrack(TAB))
-      const projects = machine
-        ? mirrorProjectsRoot(world.userData, MACHINE)
-        : claudeFile('projects')
-      const folder = path.join(projects, encodeCwd(machine ? MACHINE_FOLDER : world.repo))
-      const transcript = path.join(folder, `${COPY}.jsonl`)
-      const prompted = (permissionMode: string): void =>
-        fs.appendFileSync(transcript, `${JSON.stringify({ ...prompt('go on'), permissionMode })}\n`)
-      fs.mkdirSync(folder, { recursive: true })
-      prompted('default')
-      prompted('bypassPermissions')
-      const { backend, opened } = koloft({ realTracker })
-      await opened()
-      await vi.waitFor(() => expect(backend.permissionClass(TAB)).toBe('bypass'), { timeout: 5000 })
-      prompted('acceptEdits')
-      await vi.waitFor(() => expect(backend.permissionClass(TAB)).toBe('prompting'), {
-        timeout: 5000
-      })
-    })
+    it.each([
+      { tab: 'the tab that joined it', broughtBack: undefined, beforeAnyPrompt: 'prompting' },
+      ...(machine
+        ? [
+            {
+              tab: 'the tab it was moved out of with ←, brought back after a restart,',
+              broughtBack: TAB_OF_THE_LAST_RUN,
+              beforeAnyPrompt: 'bypass'
+            }
+          ]
+        : [])
+    ])(
+      'gives $tab the permission class of the last prompt in its transcript, and $beforeAnyPrompt before there is one, when that tab was started with bypass',
+      async ({ broughtBack, beforeAnyPrompt }) => {
+        const realTracker = trackerWiredAsTheAppWiresIt()
+        onTestFinished(() => realTracker.untrack(TAB))
+        const projects = machine
+          ? mirrorProjectsRoot(world.userData, MACHINE)
+          : claudeFile('projects')
+        const folder = path.join(projects, encodeCwd(machine ? MACHINE_FOLDER : world.repo))
+        const transcript = path.join(folder, `${COPY}.jsonl`)
+        const prompted = (permissionMode: string): void =>
+          fs.appendFileSync(
+            transcript,
+            `${JSON.stringify({ ...prompt('go on'), permissionMode })}\n`
+          )
+        fs.mkdirSync(folder, { recursive: true })
+        if (broughtBack)
+          fs.writeFileSync(
+            claudeFile('jobs', JOB, 'state.json'),
+            JSON.stringify(settingsOf(broughtBack))
+          )
+        const { backend, opened, look } = koloft({ realTracker, alive: () => new Set([COPY]) })
+        onTestFinished(() => markAttached(TAB, false))
+        await look()
+        await opened(COPY, broughtBack, 'bypass')
+        expect(backend.permissionClass(TAB)).toBe(beforeAnyPrompt)
+        for (const [mode, itsClass] of [
+          ['default', 'prompting'],
+          ['bypassPermissions', 'bypass'],
+          ['acceptEdits', 'prompting']
+        ]) {
+          prompted(mode)
+          await vi.waitFor(() => expect(backend.permissionClass(TAB)).toBe(itsClass), {
+            timeout: 5000
+          })
+        }
+      }
+    )
 
     it.runIf(!machine)(
       'is joined from the folder of its workspace when its own folder is gone',
