@@ -30,6 +30,7 @@ export interface GithubReposOptions {
 // PLATFORM§1
 export class GithubRepos {
   private repos = new Map<string, { at: number; repo: GithubRepo | null }>()
+  private gotNoAnswerAt = new Map<string, number>()
   readonly fixture: GithubFixture | null
   private gitBin: string
 
@@ -47,10 +48,29 @@ export class GithubRepos {
     return repo ? slug(repo) : null
   }
 
+  async ownerSlashNameOrThrow(root: string): Promise<string | null> {
+    const repo = this.fixture ? this.fixture[root] : await this.repoOfOrThrow(root, false)
+    return repo ? slug(repo) : null
+  }
+
   async repoOf(root: string, force: boolean): Promise<GithubRepo | null> {
+    const noAnswerAt = this.gotNoAnswerAt.get(root)
+    if (!force && noAnswerAt !== undefined && this.now() - noAnswerAt < TTL_MS) return null
+    return this.repoOfOrThrow(root, force).catch(() => null)
+  }
+
+  private async repoOfOrThrow(root: string, force: boolean): Promise<GithubRepo | null> {
     let known = this.repos.get(root)
     if (force || !known || this.now() - known.at >= TTL_MS) {
-      const out = await this.git(root, ['config', '--get-regexp', '^remote\\..*\\.url'])
+      const out = await this.gitOrThrow(root, [
+        'config',
+        '--get-regexp',
+        '^remote\\..*\\.url'
+      ]).catch((error) => {
+        this.gotNoAnswerAt.set(root, this.now())
+        throw error
+      })
+      this.gotNoAnswerAt.delete(root)
       const url = out === null ? null : pickRemoteUrl(out)
       known = { at: this.now(), repo: url ? parseGithubRemote(url) : null }
       this.repos.set(root, known)
@@ -85,15 +105,16 @@ export class GithubRepos {
     root: string,
     by = ['--limit', String(MERGED_PULLS_IN_ONE_PAGE)]
   ): Promise<Map<string, string[]> | null> {
-    const repo = await this.repoFor(root)
-    if (!repo) return new Map()
+    const repo = await this.ownerSlashNameOrThrow(root).catch(() => undefined)
+    if (repo === undefined) return null
+    if (repo === null) return new Map()
     const gh = this.ghFor(root)
     if (!gh) return null
     const r = await gh([
       'pr',
       'list',
       '--repo',
-      slug(repo),
+      repo,
       '--state',
       'merged',
       ...by,
@@ -109,7 +130,11 @@ export class GithubRepos {
     return heads
   }
 
-  async git(root: string, args: string[], remote = false): Promise<string | null> {
+  git(root: string, args: string[], remote = false): Promise<string | null> {
+    return this.gitOrThrow(root, args, remote).catch(() => null)
+  }
+
+  private async gitOrThrow(root: string, args: string[], remote = false): Promise<string | null> {
     if (this.opts.git) return this.opts.git(root, args, remote)
     try {
       const { stdout } = await execFile(this.gitBin, ['-C', root, ...args], {
@@ -120,8 +145,10 @@ export class GithubRepos {
           : { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
       })
       return stdout
-    } catch {
-      return null
+    } catch (error) {
+      const gitAnswered = typeof (error as { code?: unknown }).code === 'number'
+      if (gitAnswered) return null
+      throw new Error('git gave no answer')
     }
   }
 }
