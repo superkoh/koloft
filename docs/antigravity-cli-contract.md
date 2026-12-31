@@ -1055,11 +1055,21 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
 - Format: `{"<hookName>": {"<Event>": […], "enabled"?: bool}}`. Plain events take a
   list of `{"type":"command"?, "command", "timeout"?}`; `PreToolUse` and
   `PostToolUse` take `[{"matcher":"*", "hooks":[…]}]`.
-  **One top-level value that is no hook object drops the whole file**, every good entry in
-  it too: `entries`, `inherits`, `exclude`, `$schema`, a plain string. Only agy's log says
-  so ("failed to parse hooks.json", "loaded 0 named hooks"). Up to 1.6.6 agy still ran the
-  files a user file's `entries` names; 1.6.7 does not. 2026-12-31, 1.6.6 and 1.6.7, macOS
-  and Linux arm64, 2 runs each.
+  **One bad top-level value drops the whole file**, every good entry in it too. Only agy's
+  log says so ("failed to parse hooks.json", "loaded 0 named hooks").
+  - The value counts, not its name: a list or a string, as `entries`, `inherits`, `exclude`
+    and `$schema` usually hold, drops the file; a hook object under one of these names runs,
+    and `null` is harmless.
+  - Inside an entry, also one with `enabled: false`, these drop the file: an `enabled` that
+    is no boolean; a known event that is no list; a hook without `command`; `command` beside
+    `prompt` or `model`; a `timeout` not written as a plain int32 (`5.0`, `1e2`); a `matcher`
+    that is no string. Unknown events and fields take any value, `null` means not set, and
+    key names ignore case (of two spellings the last non-null one wins).
+  - A bad `.agents/hooks.json` in the folder does not stop the user file's hooks (1.6.6 and
+    1.6.7, macOS, 1 run each). Up to 1.6.6 agy still ran the files a user file's `entries`
+    list names; 1.6.7 does not.
+  - 207 shapes, `-p`, the same answer on 1.4.0 and 1.5.32 (Linux arm64, 1 run), 1.6.6 and
+    1.6.7 (macOS arm64 2 runs, Linux arm64 1 run), 2026-12-31.
 - Commands run under `sh -c` with agy's whole environment plus
   `ANTIGRAVITY_CONVERSATION_ID`; not `ANTIGRAVITY_LS_ADDRESS` or
   `ANTIGRAVITY_CSRF_TOKEN`.
@@ -2021,11 +2031,19 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   does not empty that box, and a command typed next lands on the line below and is not run.
   1.6.6 sends them. Still sent on 1.6.7: `/compact`, `/learn` and `/grill-me` with words, a
   skill, `/model`, `/effort`, `/rename`, `/clear`, a pasted message, and a first message
-  given with `-i`. The default editor and `Insert First` on: all sent.
+  given with `-i`. The default editor and `Insert First` on: all sent. Once an empty line is
+  behind the command, Enter does not send `/clear` or `/rename plum` either.
   - Two ways send all of these in the default editor and in Vim, on both versions: Esc,
     then Enter 0.3 s later, or alt+m (`ESC m`) in place of the Enter; `/plan` also inside
     tmux with Koloft's `TMUX_CONF`. Words that are no command, typed as plain keys with
     `Insert First` off, are sent by none: Normal mode takes the letters as commands.
+  - The gap between Esc and Enter counts: at 20 ms or less agy reads alt+Enter and adds a
+    line, at 50 ms either happens, from 100 ms on the text is sent (default editor and Vim,
+    macOS 1 run, Linux 2 runs a case).
+  - A refused command (`/stauts`) stays in the box in Vim, also with `Insert First` on: Esc
+    then Ctrl+E Ctrl+U does not empty it, and the next command is sent glued to it. Esc, then
+    `i` with Ctrl+E Ctrl+U in one write, empties it in Vim and in the default editor (macOS 1
+    run, Linux 2 runs a case).
   - While a turn runs, Enter and alt+m queue the text. Esc then Enter stops the turn in the
     default editor, then sends; with the completion menu open the Esc closes only the menu.
     In Vim Insert mode the Esc only leaves that mode; in Normal mode it stops the turn.
@@ -4229,7 +4247,9 @@ was not run.
   "listen tcp 127.0.0.1:0: bind: operation not permitted" before it reads the settings.
 - In `hooks.json` an unknown event, hook field or option is ignored, but one hook of an
   unknown `type` makes agy drop the whole file, Koloft's hook with it (1.4.0, 1.5.32,
-  1.6.4 alike). `command` is the only type so far.
+  1.6.4 alike). `type: "prompt"` with a non-empty `prompt` loads too (1.4.0, 1.5.32, 1.6.4 to
+  1.6.7) but does nothing: when due, 1.6.6 logs "prompt hooks are not currently supported".
+  Its `model` must be `inherit`, `flash`, `pro` or `flash_lite`, else the file is dropped.
 
 **What else came along.** An MCP server from an `mcp_config.json` with a comment, a trailing
 comma and an unknown field started, and a plugin with an unknown `schemaVersion` and a skill
