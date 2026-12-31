@@ -10,6 +10,7 @@ import { startFakeGithub } from './helpers/fakeGithub'
 import {
   addWorkspace,
   agentShell,
+  fetchNowInGitPanel,
   gitInit,
   openGitPanel,
   openMenu,
@@ -24,6 +25,7 @@ import {
   installOnTarget,
   remoteKeyFor,
   runOnTarget,
+  runOnTargetAsRoot,
   runOnTargetWhileServing,
   startSshLab,
   stopSshLab,
@@ -241,6 +243,60 @@ function machineTakesNewTokensAgain(lab: SshLab, container: string): void {
     'kuser',
     `cd ${GIT_ACCOUNTS_ON_THE_MACHINE} && rm secrets && mv secrets-aside secrets`,
     container
+  )
+}
+
+const SSH_SIDE_OF_GITLAB = `#!/bin/sh
+[ -n "$SSH_ORIGINAL_COMMAND" ] || { echo "Welcome to GitLab, @$1!"; exit 0; }
+repo="\${SSH_ORIGINAL_COMMAND#*\\'}"
+exec "\${SSH_ORIGINAL_COMMAND%% *}" "$HOME\${repo%\\'}"
+`
+
+// PLATFORM§48
+function gitlabAnswersOverSshOnTheMachineItself(env: E2EEnv, lab: SshLab): void {
+  const program = path.join(env.home, 'ssh-side-of-gitlab')
+  fs.writeFileSync(program, SSH_SIDE_OF_GITLAB)
+  installOnTarget(lab, program, '/usr/local/bin/ssh-side-of-gitlab')
+  repoOnTheMachine(lab, 'ssh://git@127.0.0.1/acme/app.git')
+  runOnTarget(
+    lab,
+    'kuser',
+    [
+      'cd proj',
+      'git symbolic-ref HEAD refs/heads/main',
+      'git add -A',
+      'git -c user.name=t -c user.email=t@t commit -qm first',
+      'git update-ref refs/remotes/origin/main HEAD',
+      'git clone -q --bare . /tmp/app.git',
+      `printf '127.0.0.1 %s\\n' "$(cat /etc/ssh/ssh_host_ed25519_key.pub)" >> ~/.ssh/known_hosts`
+    ].join(' && ')
+  )
+  runOnTargetAsRoot(
+    lab,
+    [
+      'useradd -m -s /bin/sh git',
+      "usermod -p '*' git",
+      'mkdir -p /home/git/acme /home/git/.ssh',
+      'mv /tmp/app.git /home/git/acme/app.git',
+      'chown -R git:git /home/git',
+      'chmod 700 /home/git/.ssh'
+    ].join(' && ')
+  )
+}
+
+function gitlabTakesTheKeyFor(lab: SshLab, login: string, publicKey: string): void {
+  runOnTarget(
+    lab,
+    'git',
+    `printf '%s\\n' 'command="/usr/local/bin/ssh-side-of-gitlab ${login}",restrict ${publicKey}' > .ssh/authorized_keys && chmod 600 .ssh/authorized_keys`
+  )
+}
+
+function gitlabGetsACommit(lab: SshLab): void {
+  runOnTarget(
+    lab,
+    'git',
+    "cd acme/app.git && git update-ref refs/heads/main $(git -c user.name=t -c user.email=t@t commit-tree -p main -m second 'main^{tree}')"
   )
 }
 
@@ -744,6 +800,105 @@ test.describe('Git accounts on a remote machine (Docker SSH lab)', () => {
       )
     } finally {
       await github.close()
+    }
+  })
+
+  test('RGA-08: a remote workspace whose GitLab allows SSH only says after Fetch now that bob has no SSH key on that machine and offers one; Make a key leaves it on the machine, for its owner only, and shows its public half; once GitLab greets that key as bob, Check again puts the account back, a session can push and Fetch now sees the newer commit; removing bob deletes the key there', async ({
+    env
+  }) => {
+    const forge = await startFakeForge('gitlab')
+    forge.refuseHttps()
+    seedSettings(env, {
+      gitAutoFetch: false,
+      gitMachines: {
+        'kt-key': {
+          accounts: [
+            {
+              platform: 'gitlab',
+              url: forge.url,
+              login: 'bob',
+              default: true,
+              status: 'ok',
+              addedAt: 1
+            }
+          ],
+          picks: [],
+          dismissed: []
+        }
+      }
+    })
+    const KEYS = `${GIT_ACCOUNTS_ON_THE_MACHINE}/ssh`
+    let forward: ChildProcess | null = null
+    try {
+      await withLab(env, async ({ page, lab }) => {
+        forward = forwardOnTheMachine(lab, new URL(forge.url).port)
+        gitlabAnswersOverSshOnTheMachineItself(env, lab)
+        expect((await addWorkspace(page, remoteKeyFor('kt-key', 'kuser'))).code).toBe('added')
+        await pickInPanel(page, 'kt-key', 'bob')
+
+        const panel = await openGitPanel(page, 'kt-key')
+        const act = (text: string): Locator => panel.locator('.tbu-act', { hasText: text })
+        const warning = (text: string): Locator => panel.locator('.fx-note.warn', { hasText: text })
+        await expect(act('Fetch now')).toBeEnabled({ timeout: ACCOUNT_SHOWS_WITHIN_MS })
+        await act('Fetch now').click()
+        await expect(
+          warning('This server allows SSH only — bob has no SSH key on kt-key yet.')
+        ).toBeVisible({ timeout: A_REMOTE_SHELL_STEP_FINISHES_WITHIN_MS })
+        await act('Make a key for bob').click()
+
+        const shownKey = panel.locator('.acct-login-tail')
+        await expect(shownKey).toHaveText(/^ssh-ed25519 \S+ bob@koloft$/, {
+          timeout: ACCOUNT_SHOWS_WITHIN_MS
+        })
+        await expect(panel.locator('.fx-note', { hasText: 'Key for bob on kt-key.' })).toBeVisible()
+        await expect(warning('GitLab does not know this key for bob yet.')).toBeVisible({
+          timeout: ACCOUNT_SHOWS_WITHIN_MS
+        })
+        const publicKey = (await shownKey.textContent())!
+        expect(runOnTarget(lab, 'kuser', `cat ${KEYS}/*.pub`).trim()).toBe(publicKey)
+        expect(
+          runOnTarget(
+            lab,
+            'kuser',
+            `find ${KEYS} -type f ! -name '*.pub' -exec stat -c '%a %U' {} +`
+          )
+        ).toBe('600 kuser\n')
+        const aLineOfThePrivateKey = runOnTarget(
+          lab,
+          'kuser',
+          `find ${KEYS} -type f ! -name '*.pub' -exec sed -n 4p {} +`
+        ).trim()
+        expect(aLineOfThePrivateKey).toMatch(/^\S{40,}$/)
+        expect(filesHolding(env.home, aLineOfThePrivateKey)).toEqual([])
+
+        gitlabTakesTheKeyFor(lab, 'bob', publicKey)
+        await act('Check again').click()
+        await expect(act('bob · ')).toBeVisible({ timeout: ACCOUNT_SHOWS_WITHIN_MS })
+        await expect(shownKey).toHaveCount(0)
+        await page.mouse.move(1, 1)
+
+        const run = await sessionShell(page, 'kt-key')
+        await run('cd ~/proj && git push origin HEAD:refs/heads/from-bob')
+        expect(
+          runOnTarget(lab, 'git', 'git -C acme/app.git for-each-ref --format="%(refname:short)"')
+        ).toBe('from-bob\nmain\n')
+
+        gitlabGetsACommit(lab)
+        await fetchNowInGitPanel(page, 'kt-key')
+        await expect(
+          page.locator('.ws-head', { hasText: 'kt-key' }).locator('.ws-behind')
+        ).toHaveText('1', { timeout: A_REMOTE_SHELL_STEP_FINISHES_WITHIN_MS })
+
+        await onMachineInSettings(page, 'kt-key')
+        const bob = accountRow(page, 'bob')
+        await bob.locator('.acct-x').click()
+        await bob.getByRole('button', { name: 'Remove', exact: true }).click()
+        await expect(bob).toHaveCount(0, { timeout: A_REMOTE_SHELL_STEP_FINISHES_WITHIN_MS })
+        expect(runOnTarget(lab, 'kuser', `ls -A ${KEYS}`)).toBe('')
+      })
+    } finally {
+      ;(forward as ChildProcess | null)?.kill()
+      await forge.close()
     }
   })
 })
