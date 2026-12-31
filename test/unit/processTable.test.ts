@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import fs from 'fs'
+import path from 'path'
 import { spawn } from 'child_process'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { processTables, type ProcessTable, type ProcessTables } from '../../src/main/processTable'
 
 const ROW = ' 4242     1  4242 S    01:00 0:00.10 Sat Oct 17 01:29:13 2026     /bin/sleep 30\n'
@@ -144,3 +147,35 @@ describe('the real ps, read in the user’s own locale', () => {
     PS_ON_A_BUSY_MAC_MS
   )
 })
+
+it(
+  'a ps that hangs and ignores the polite signal to stop is no longer waited for and is ended, and the next reader gets a table',
+  async () => {
+    const endHungPs = (): boolean =>
+      process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 'SIGKILL')
+    const cleanUp = async (): Promise<void> => {
+      process.env.PATH = saved
+      try {
+        endHungPs()
+      } catch {}
+    }
+    const saved = process.env.PATH
+    const dir = tempFolderGoneAfterTheTest('koloft-ps-', cleanUp)
+    const pidFile = path.join(dir, 'pid')
+    fs.writeFileSync(
+      path.join(dir, 'ps'),
+      `#!/bin/sh\ntrap '' TERM\necho $$ > '${pidFile}'\nexec sleep 60\n`,
+      { mode: 0o755 }
+    )
+    process.env.PATH = `${dir}:${saved}`
+    const tables = processTables()
+    const hangs = tables.fresh()
+    const next = tables.fresh()
+    await vi.waitFor(() => expect(fs.readFileSync(pidFile, 'utf8')).toMatch(/\d+\n/))
+    process.env.PATH = saved
+    expect(await hangs).toBeNull()
+    expect((await next)?.byPid.get(process.pid)).toBeDefined()
+    expect(endHungPs).toThrow('ESRCH')
+  },
+  PS_ON_A_BUSY_MAC_MS
+)

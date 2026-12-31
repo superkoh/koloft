@@ -44,6 +44,7 @@ export interface PtyHandle {
   outlivesKoloft?: boolean
   waitsToTypeItsLaunch?: boolean
   agentFacts?: unknown
+  startStep?: string
 }
 
 type NotedHandle = Pick<
@@ -392,7 +393,7 @@ export class PtyManager extends EventEmitter {
 
     const handle: PtyHandle = { ...about, proc }
     this.ptys.set(id, handle)
-    this.emit('opened')
+    this.emit('opened', handle)
 
     const sourcedFiles: string[] = []
     const shortEnoughToType = (command: string): string => {
