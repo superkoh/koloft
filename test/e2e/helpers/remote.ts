@@ -1,4 +1,4 @@
-import { execFileSync } from 'child_process'
+import { execFileSync, spawn } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Page } from '@playwright/test'
@@ -31,6 +31,7 @@ import {
   PLAYWRIGHT_CLI_UNDER_KOLOFT_HOME
 } from '../../../src/main/remote/playwrightCli'
 import { REMOTE_LAST_LOOK_FILE } from '../../../src/main/remote/paths'
+import { TAB_ID_ENV, TAB_PASS_ENV } from '../../../src/main/tabPass'
 import type { BackendId } from '../../../src/shared/types'
 import type { AgentHeartbeat } from '../../../src/core/agent/agentsMain'
 import { identityOf } from '../../../src/shared/sessionBackend'
@@ -221,6 +222,46 @@ export function tmuxClientsOf(tmuxName: string): number[] {
   const lines = execFileSync('ps', ['-eo', 'pid=,command='], { encoding: 'utf8' }).split('\n')
   const named = new RegExp(`fake-tmux\\.js .*-[st] ${tmuxName}(\\s|$)`)
   return lines.filter((l) => named.test(l)).map((l) => Number(l.trim().split(/\s+/)[0]))
+}
+
+const tmuxOnTheMachine = (env: E2EEnv): string =>
+  path.join(machineHome(env), '.local', 'bin', 'tmux')
+
+const asSshRunsIt = (env: E2EEnv): NodeJS.ProcessEnv => ({
+  ...process.env,
+  KOLOFT_FAKE_SSH_STATE: stateDir(env)
+})
+
+export function aTmuxClientStaysAttached(env: E2EEnv, tmuxName: string): () => void {
+  const client = spawn(tmuxOnTheMachine(env), ['-L', 'koloft', 'attach', '-t', tmuxName], {
+    env: asSshRunsIt(env),
+    stdio: ['pipe', 'ignore', 'ignore']
+  })
+  return () => void client.kill('SIGKILL')
+}
+
+export function tabTheTmuxSessionIsIn(env: E2EEnv, tmuxName: string): string {
+  const args = ['-L', 'koloft', 'show-environment', '-t', tmuxName, TAB_ID_ENV]
+  const said = execFileSync(tmuxOnTheMachine(env), args, {
+    env: asSshRunsIt(env),
+    encoding: 'utf8'
+  })
+  return said.trim().slice(TAB_ID_ENV.length + 1)
+}
+
+export function anotherKoloftTakesTheTmuxSession(env: E2EEnv, tmuxName: string): () => void {
+  const keys = path.join(stateDir(env), 'keys-of-another-koloft')
+  const its = { [TAB_ID_ENV]: 'pty-of-another-koloft', [TAB_PASS_ENV]: '9'.repeat(64) }
+  fs.writeFileSync(
+    keys,
+    Object.entries(its)
+      .map(([name, value]) => `set-environment -t ${tmuxName} ${name} ${value}\n`)
+      .join('')
+  )
+  execFileSync(tmuxOnTheMachine(env), ['-L', 'koloft', 'source-file', keys], {
+    env: asSshRunsIt(env)
+  })
+  return aTmuxClientStaysAttached(env, tmuxName)
 }
 
 export function dropTabLinkWhileItsSessionLives(env: E2EEnv, tmuxName: string): void {

@@ -52,8 +52,6 @@ import {
   holdsPass,
   isStartedBeforeTabPasses,
   markStartedBeforeTabPasses,
-  TAB_ID_ENV,
-  TAB_PASS_ENV,
   tabSpeakingAs
 } from '../../src/main/tabPass'
 import { LAUNCHED_WITH_SUFFIX, STANDING_SUFFIX } from '../../src/main/standingInstructions'
@@ -79,6 +77,7 @@ import {
   type World
 } from './helpers/agentTabs'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
+import { tmuxRunningOneSession } from './helpers/tmuxRunningOneSession'
 
 const TAB = 'pty-t1'
 const RUNNING_THERE = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
@@ -636,23 +635,9 @@ describe('the order a launch on another machine keeps', () => {
   })
 
   // ADR-0052
-  it('a Claude Code or Antigravity tab that attaches to a session started there before tabs had passes is known as such once its line is typed; one that attaches to a session holding the id and pass of the tab it ran under is not either, and that id with that pass, but no other, then counts as the new tab until it closes, unless another Koloft is attached to that session', async () => {
+  it('a Claude Code or Antigravity tab that attaches to a session started there before tabs had passes is known as such once its line is typed; one that attaches to a session holding the id and pass of the tab it ran under is not either, and that id with that pass, but no other, then counts as the new tab until it closes, unless another Koloft is attached to that session; a client of a tab this Koloft last had open is no other Koloft, but its own, left by a connection that died', async () => {
     const machineHome = tempFolderGoneAfterTheTest('koloft-remote-tmux-')
-    const heldByTheSession = path.join(machineHome, 'held')
-    const clientsOfTheSession = path.join(machineHome, 'clients')
-    const tmux = path.join(machineHome, '.local', 'bin', 'tmux')
-    fs.mkdirSync(path.dirname(tmux), { recursive: true })
-    fs.writeFileSync(
-      tmux,
-      `#!/bin/sh
-case "$1 $2 $3 $4 $5" in
-  "-L koloft list-clients -t k-${RUNNING_THERE}") exec cat "$HOME/clients" ;;
-  "-L koloft show-environment -t k-${RUNNING_THERE}") exec grep "^$6=" "$HOME/held" ;;
-esac
-exit 1
-`,
-      { mode: 0o755 }
-    )
+    const tmux = tmuxRunningOneSession(machineHome, `k-${RUNNING_THERE}`)
     const onTheMachine = shellOnThisMacAsTheMachine(
       () => machineHome,
       () => '/bin/sh'
@@ -665,7 +650,11 @@ exit 1
         return recorded.ran.at(-1)!.includes('show-environment') ? onTheMachine(cmd, opts) : nothing
       }
     }
-    const stillRunning = { alive: () => new Set([RUNNING_THERE]) }
+    let lastOpenHere = ''
+    const stillRunning = {
+      alive: () => new Set([RUNNING_THERE]),
+      wasATabHere: (tabId: string) => tabId === lastOpenHere
+    }
     const attaches = [
       () => claudeTabOn(claudeWith(stillRunning, {}, ssh), { resumeSessionId: RUNNING_THERE }),
       () =>
@@ -675,28 +664,31 @@ exit 1
     ]
     for (const [i, attach] of attaches.entries()) {
       markStartedBeforeTabPasses(TAB, false)
-      fs.writeFileSync(heldByTheSession, '')
-      fs.writeFileSync(clientsOfTheSession, '')
+      tmux.holdsNothing()
+      tmux.aClientIsAttached(false)
       await attach()
       expect(isStartedBeforeTabPasses(TAB)).toBe(true)
 
       const [earlier, pass] = [`pty-before-${i}`, String(i).repeat(64)]
-      fs.writeFileSync(heldByTheSession, `${TAB_ID_ENV}=${earlier}\n${TAB_PASS_ENV}=${pass}\n`)
-      fs.writeFileSync(clientsOfTheSession, `/dev/pts/1: k-${RUNNING_THERE} [80x24 xterm]\n`)
+      tmux.holds(earlier, pass)
+      tmux.aClientIsAttached(true)
       await attach()
       expect(isStartedBeforeTabPasses(TAB)).toBe(false)
       expect(tabSpeakingAs(earlier)).toBe(earlier)
       expect(holdsPass(earlier, pass)).toBe(false)
 
-      fs.writeFileSync(clientsOfTheSession, '')
-      await attach()
-      expect(isStartedBeforeTabPasses(TAB)).toBe(false)
-      expect(tabSpeakingAs(earlier)).toBe(TAB)
-      expect([pass, 'f'.repeat(64)].map((p) => holdsPass(earlier, p))).toEqual([true, false])
+      for (const itsOwnDeadClientIsListed of [false, true]) {
+        lastOpenHere = itsOwnDeadClientIsListed ? earlier : ''
+        tmux.aClientIsAttached(itsOwnDeadClientIsListed)
+        await attach()
+        expect(isStartedBeforeTabPasses(TAB)).toBe(false)
+        expect(tabSpeakingAs(earlier)).toBe(TAB)
+        expect([pass, 'f'.repeat(64)].map((p) => holdsPass(earlier, p))).toEqual([true, false])
 
-      dropPass(TAB)
-      expect(tabSpeakingAs(earlier)).toBe(earlier)
-      expect(holdsPass(earlier, pass)).toBe(false)
+        dropPass(TAB)
+        expect(tabSpeakingAs(earlier)).toBe(earlier)
+        expect(holdsPass(earlier, pass)).toBe(false)
+      }
     }
   })
 

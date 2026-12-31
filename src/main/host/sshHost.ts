@@ -593,7 +593,7 @@ export class SshHost implements Host, Machine {
     rename: (tabId, from, to) => this.renameTmux(tabId, from, to),
     sessionStartedUnder: (tabId) => this.tmuxSessionStartedUnder(tabId),
     speakForWhoRanThere: async (tabId, tmuxName, requestId) => {
-      const ran = tabItRanUnderCmd(tmuxName, requestId)
+      const ran = tabItRanUnderCmd(tmuxName, requestId, tabId)
       const env = await this.envNoOtherKoloftUses(ran, THE_TAB_BEFORE_IS_KNOWN_WITHIN_MS)
       if (env) letTheTabItRanUnderSpeakFor(env, tabId)
     }

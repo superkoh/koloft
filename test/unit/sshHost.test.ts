@@ -15,9 +15,11 @@ import { REMOTE_AGENT_SHIM } from '../../src/main/agentShim'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
 import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
 import type { BytesResult } from '../../src/main/remote/ssh'
+import { dropPass, holdsPass, passOf, TAB_ID_ENV, tabSpeakingAs } from '../../src/main/tabPass'
 import { dirProbeOn, planResume } from '../../src/main/resumePlan'
 import type { ResumePlan } from '../../src/shared/types'
 import { shellOnThisMacAsTheMachine } from './helpers/agentTabs'
+import { tmuxRunningOneSession } from './helpers/tmuxRunningOneSession'
 import { SHARED_CONNECTION_IS_FULL } from './helpers/anotherMachine'
 import { agentsWithTheirCatalogs } from './helpers/agentCatalogs'
 import { previewProblemOf, stateAfterReadError } from '../../src/shared/preview'
@@ -27,6 +29,7 @@ import { sectionsByPath, splitAggregateDiff } from '../../src/renderer/src/compo
 import { SENT_NOTES_KEPT_PER_TAB, SENT_NOTES_TRIMMED_ONCE_PAST } from '../../src/main/hookFiles'
 
 const MACHINE = 'devbox'
+const THE_MACHINE_HAS_ANSWERED_A_FIRST_LOOK_WITHIN_MS = 500
 let home: string
 let repo: string
 
@@ -543,6 +546,99 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       expect(await machine().requestCallerWaits(stopped.id, stopped.pid)).toBe('runs')
       await stopped.ends('SIGTERM')
       expect(await machine().requestCallerWaits(stopped.id, stopped.pid)).toBe('request-gone')
+    }, 20_000)
+
+    async function aTabWhoseScriptAloneFindsTheSession(
+      host: SshHost,
+      tabId: string
+    ): Promise<() => void> {
+      const opened = await host.tmux.open({ session: 'sess' })
+      expect(opened.mode).toBe('start')
+      opened.launchCommand(tabId, {
+        cwd: home,
+        program: {
+          run: ':\n',
+          beforeTmux: '',
+          whenItEnds: '',
+          envThatWouldSignItInAsAnotherAccount: [],
+          files: {}
+        }
+      })
+      const onTheMachine = path.join(home, '.koloft', 'tabs')
+      fs.cpSync(tabPackageDir(home, tabId), onTheMachine, { recursive: true })
+      fs.rmSync(tabPackageDir(home, tabId), { recursive: true })
+      const itsPackage = path.join(home, '.koloft', opened.packageName)
+      fs.mkdirSync(itsPackage, { recursive: true })
+      fs.writeFileSync(path.join(itsPackage, 'ensure.sh'), 'exit 0\n')
+      return () =>
+        void execFileSync('/bin/sh', [path.join(onTheMachine, `${tabId}.sh`), 'start'], {
+          env: { HOME: home, PATH: '/usr/bin:/bin' },
+          stdio: 'ignore'
+        })
+    }
+
+    // ADR-0052
+    it('a tab whose script alone finds that the session still runs there, as on a machine that wants a password first, counts as the tab that session ran under, for the pass it held and no other, whether Koloft asks before or after the script got there; not where another Koloft is attached to that session, but where the client is one a tab of this Koloft left; and the passes are in no file and on no command line there', async () => {
+      const tmux = tmuxRunningOneSession(home, 'k-sess')
+      const request = await koloftCommandWaitingThere('session', 'list')
+      const cases = [
+        { clientOf: 'nobody', asks: 'before', counts: true },
+        { clientOf: 'nobody', asks: 'after', counts: true },
+        { clientOf: 'another Koloft', asks: 'before', counts: false },
+        { clientOf: 'this Koloft', asks: 'before', counts: true }
+      ]
+      for (const [i, { clientOf, asks, counts }] of cases.entries()) {
+        const [earlier, now] = [`pty-ran-${shell.length}-${i}`, `pty-now-${shell.length}-${i}`]
+        const pass = String(i).repeat(64)
+        onTestFinished(() => dropPass(now))
+        tmux.holds(earlier, pass)
+        tmux.aClientIsAttached(clientOf !== 'nobody')
+        const host = machine(runOnMachine, {
+          wasATabHere: (tabId) => clientOf === 'this Koloft' && tabId === earlier
+        })
+        const itsScriptGetsThere = await aTabWhoseScriptAloneFindsTheSession(host, now)
+        const asksWhoRanThere = (): Promise<void> =>
+          host.tmux.speakForWhoRanThere(now, 'k-sess', request.id)
+        const asked = asks === 'before' ? asksWhoRanThere() : undefined
+        itsScriptGetsThere()
+        await (asked ?? asksWhoRanThere())
+
+        expect(tabSpeakingAs(earlier)).toBe(counts ? now : earlier)
+        expect(holdsPass(earlier, pass)).toBe(counts)
+        expect(holdsPass(earlier, 'f'.repeat(64))).toBe(false)
+        expect(tmux.environment()).toContain(`${TAB_ID_ENV}=${now}\n`)
+        const filesThere = fs
+          .readdirSync(path.join(home, '.koloft'), { recursive: true, encoding: 'utf8' })
+          .map((name) => path.join(home, '.koloft', name))
+          .filter((file) => fs.statSync(file).isFile())
+        for (const secret of [pass, passOf(now)]) {
+          expect(filesThere.filter((f) => fs.readFileSync(f, 'utf8').includes(secret))).toEqual([])
+          expect(tmux.everyCommandLine()).not.toContain(secret)
+        }
+      }
+    }, 30_000)
+
+    // ADR-0052
+    it('when a session was joined that way before, a tab that joins it the same way after the next Koloft restart counts as the tab it ran under last, though Koloft asks before the script got there', async () => {
+      const tmux = tmuxRunningOneSession(home, 'k-sess')
+      const request = await koloftCommandWaitingThere('session', 'list')
+      const tabs = ['first', 'second', 'third'].map((nth) => `pty-${nth}-${shell.length}`)
+      const [first, second, third] = tabs
+      onTestFinished(() => tabs.forEach(dropPass))
+      tmux.holds(first, '1'.repeat(64))
+      ;(await aTabWhoseScriptAloneFindsTheSession(machine(), second))()
+      const passOfTheSecond = passOf(second)
+      dropPass(second)
+
+      const host = machine()
+      const itsScriptGetsThere = await aTabWhoseScriptAloneFindsTheSession(host, third)
+      const asked = host.tmux.speakForWhoRanThere(third, 'k-sess', request.id)
+      await new Promise((r) => setTimeout(r, THE_MACHINE_HAS_ANSWERED_A_FIRST_LOOK_WITHIN_MS))
+      itsScriptGetsThere()
+      await asked
+
+      expect(tabSpeakingAs(second)).toBe(third)
+      expect(holdsPass(second, passOfTheSecond)).toBe(true)
     }, 20_000)
 
     // PLATFORM§107

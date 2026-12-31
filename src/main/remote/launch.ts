@@ -331,11 +331,17 @@ export function tabItRunsUnderCmd(tmuxName: string): string {
   return remoteShCommand(tabItRunsUnder('$1'), [tmuxName])
 }
 
-export function tabItRanUnderCmd(tmuxName: string, requestId: string): string {
-  assertSafeNames(tmuxName, requestId)
+export function tabItRanUnderCmd(tmuxName: string, requestId: string, tabId: string): string {
+  assertSafeNames(tmuxName, requestId, tabId)
   return remoteShCommand(
-    `for i in $(seq ${THE_TAB_SCRIPT_GETS_THERE_WITHIN_S}); do [ -f "${REMOTE_HOOK_DIR}/req-$2.json" ] || exit 1; u=$(tmux -L koloft show-environment -t "$1" ${RAN_UNDER_ENV} 2>/dev/null) && break; sleep 1; done; [ -n "$u" ] && printf %s "\${u#*=}" | tr ' ' '\\n'`,
-    [tmuxName, requestId]
+    `held() { tmux -L koloft show-environment -t "$1" $2 2>/dev/null; }
+for i in $(seq ${THE_TAB_SCRIPT_GETS_THERE_WITHIN_S}); do
+  [ -f "${REMOTE_HOOK_DIR}/req-$2.json" ] || exit 1
+  [ "$(held "$1" ${TAB_ID_ENV})" = "${TAB_ID_ENV}=$3" ] && break
+  sleep 1
+done
+held "$1" ${RAN_UNDER_ENV} | sed 's/^[^=]*=//' | tr ' ' '\\n'`,
+    [tmuxName, requestId, tabId]
   )
 }
 
