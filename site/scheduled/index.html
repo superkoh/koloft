@@ -170,7 +170,11 @@
               </tr>
               <tr>
                 <td>Let it edit files without asking</td>
-                <td>It may change files without asking.</td>
+                <td>
+                  It may change files without asking. A command can still ask, and in Antigravity
+                  every command does; the run then waits for your answer. For a job that runs
+                  commands on its own, pick Never ask.
+                </td>
               </tr>
               <tr>
                 <td>Never ask</td>
@@ -386,7 +390,9 @@
             quiet server, a monitor, a timer, a helper with nothing to do, or a command its session
             was already asked to check (see <a href="../sessions/#background">sessions</a>), the run
             does not hold up the job: its next run still starts, as long as fewer than three such
-            runs of the job are open. But a program it left running still holds up the job.
+            runs of the job are open. But a program it left running still holds up the job. In
+            Codex, a helper that has finished does not keep the run open; one that failed, or that
+            you interrupted, does.
           </li>
           <li>
             it runs in Codex, and its project brings settings that

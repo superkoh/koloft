@@ -192,10 +192,11 @@
               >turn failed</code
             >, with the error after it), or idle; then the closed and sleeping ones, with when each
             was last active and its id. A sleeping one also says how to wake it, and whether it
-            still asks you something. A session started with
-            <code class="nowrap">session new</code> also says who started it:
-            <code class="nowrap">started by: you</code>, or the starter's name. An open session of
-            any agent also says where its transcript is (the file that holds its whole
+            still asks you something. One whose agent was killed or crashed says
+            <code class="nowrap">ended unexpectedly</code> and how to resume it, until Koloft
+            restarts. A session started with <code class="nowrap">session new</code> also says who
+            started it: <code class="nowrap">started by: you</code>, or the starter's name. An open
+            session of any agent also says where its transcript is (the file that holds its whole
             conversation), as <code class="nowrap">transcript: …</code>; an agent on a remote
             machine gets this only for sessions on that same machine
           </li>
@@ -247,7 +248,11 @@
             mark. Once you type a message of your own into its tab after a turn has ended, its turns
             are its own again until its starter writes to it or it reports to its starter; in that
             time a finished turn leaves its <a href="../sessions/#red-dots">ring</a>. Answering a
-            question it asks does not count.
+            question it asks does not count. If a session that
+            <code class="nowrap">session new</code> started is killed or crashes, Koloft tells the
+            starter, as long as the starter is open or asleep, and says how to go on. When a message
+            sent this way cannot be delivered, say because the closed session cannot start again,
+            the session that sent it is told, with the reason.
           </li>
           <li id="session-close">
             <code>koloft session close</code> — close itself, or any session started under it with
