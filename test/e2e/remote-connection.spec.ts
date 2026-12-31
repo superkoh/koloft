@@ -15,6 +15,8 @@ import { TAB_IDS_KEPT_PER_TAB } from '../../src/main/tabIds'
 import {
   addRemoteWorkspace,
   breakConnection,
+  breakLinkOnCallsNaming,
+  linksBrokenSoFar,
   dropTabLinkWhileItsSessionLives,
   healConnection,
   killFakeRemote,
@@ -130,6 +132,8 @@ const ON_THE_MACHINE: Record<
     launchesARestartAdds: number
     runningThere: (env: E2EEnv) => string[]
     afterARestart: string
+    comesBackWithItsFolderGone: boolean
+    isAskedWhichSessionRuns: boolean
     drawnOnlyOnceItTakesKeys: string
   }
 > = {
@@ -139,6 +143,8 @@ const ON_THE_MACHINE: Record<
     launchesARestartAdds: 0,
     runningThere: liveTmuxSessions,
     afterARestart: 'attached to the same claude there, never a second one',
+    comesBackWithItsFolderGone: true,
+    isAskedWhichSessionRuns: true,
     drawnOnlyOnceItTakesKeys: '[fake-claude] session'
   },
   Codex: {
@@ -147,6 +153,8 @@ const ON_THE_MACHINE: Record<
     launchesARestartAdds: 1,
     runningThere: codexServersAliveThere,
     afterARestart: 'its thread resumed on one new app-server there, as the idle one ended at quit',
+    comesBackWithItsFolderGone: false,
+    isAskedWhichSessionRuns: false,
     drawnOnlyOnceItTakesKeys: 'Codex fixture ready'
   },
   Antigravity: {
@@ -155,6 +163,8 @@ const ON_THE_MACHINE: Record<
     launchesARestartAdds: 0,
     runningThere: liveTmuxSessions,
     afterARestart: 'attached to the same agy there, never a second one',
+    comesBackWithItsFolderGone: false,
+    isAskedWhichSessionRuns: false,
     drawnOnlyOnceItTakesKeys: 'Antigravity CLI'
   }
 }
@@ -192,10 +202,15 @@ async function startOnTheMachine(
   return boundInTheRemoteRow(page)
 }
 
+const A_ROW_WHOSE_SESSION_RUNS_THERE_WITH_NO_TAB_HERE = /\b(cold|st-idle)\b/
+const EVERY_CALL_FROM_THEN_ON = Number.MAX_SAFE_INTEGER
+const WHICH_SESSION_RUNS_UNDER_A_TAB = '#{session_name} #{pane_start_command}'
+
 async function untilItCameBackOnTheMachine(
   env: E2EEnv,
   agent: AgentName,
-  launchesBeforeQuit: number
+  launchesBeforeQuit: number,
+  attachesBeforeQuit = 0
 ): Promise<void> {
   const there = ON_THE_MACHINE[agent]
   if (there.launchesARestartAdds)
@@ -203,7 +218,9 @@ async function untilItCameBackOnTheMachine(
       .poll(() => there.launches(env), { timeout: 60_000 })
       .toBe(launchesBeforeQuit + there.launchesARestartAdds)
   else
-    await expect.poll(() => tabScriptAttaches(env), { timeout: 60_000 }).toBeGreaterThanOrEqual(1)
+    await expect
+      .poll(() => tabScriptAttaches(env), { timeout: 60_000 })
+      .toBeGreaterThan(attachesBeforeQuit)
 }
 
 // PLATFORM§33
@@ -621,7 +638,7 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
       }
     })
 
-    test(`a remote ${agent.label} session marked Keep running comes back by itself after a Koloft restart on the same conversation, ${there.afterARestart}`, async ({
+    test(`a remote ${agent.label} session marked Keep running comes back by itself after a Koloft restart on the same conversation, ${there.afterARestart}; also when the machine is away as Koloft opens, through a quit meanwhile, and answers again later${there.isAskedWhichSessionRuns ? ', or is there but does not say which session runs, which is said once' : ''}; ${there.comesBackWithItsFolderGone ? 'also with its folder gone by then' : 'when its folder is gone by then, that is said once and not again at the next reconnect'}`, async ({
       env
     }) => {
       test.setTimeout(300_000)
@@ -643,26 +660,84 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
         await quitAndClose(app)
       }
 
-      const app2 = await launchApp(env)
-      try {
-        const page2 = await app2.firstWindow()
-        await page2.waitForLoadState('domcontentloaded')
-        await waitBooted(page2)
-
-        const row = wsRows(page2, REMOTE_WS_NAME).first()
-        await untilItCameBackOnTheMachine(env, agent.label, launches)
+      let attaches = 0
+      const opensAgain = async (then: (page: Page) => Promise<void>): Promise<void> => {
+        attaches = tabScriptAttaches(env)
+        const again = await launchApp(env)
+        try {
+          const page = await again.firstWindow()
+          await waitBooted(page)
+          await then(page)
+        } finally {
+          await quitAndClose(again)
+        }
+      }
+      const waitsForItsMachine = async (page: Page, itsRowIs = /\bcold\b/): Promise<void> => {
+        await expect(page.locator('.toast-msg', { hasText: 'Could not start' })).toBeVisible({
+          timeout: 60_000
+        })
+        await expect(wsRows(page, REMOTE_WS_NAME)).toHaveCount(1)
+        await expect(wsRows(page, REMOTE_WS_NAME)).toHaveClass(itsRowIs)
+        await expect(wsRows(page, REMOTE_WS_NAME)).not.toHaveAttribute('data-tab-id', /.+/)
+        expect(there.launches(env)).toBe(launches)
+      }
+      const isBack = async (page: Page): Promise<void> => {
+        const row = wsRows(page, REMOTE_WS_NAME).first()
+        await untilItCameBackOnTheMachine(env, agent.label, launches, attaches)
         await expect(row).toHaveClass(/\bst-(working|waiting|idle)\b/, {
           timeout: IDLE_20S_HEARTBEAT_ROUND_TIMEOUT_MS
         })
         await expect(row.locator('.ws-tab-resident')).toBeVisible()
-        expect(await boundInTheRemoteRow(page2)).toBe(id)
+        expect(await boundInTheRemoteRow(page)).toBe(id)
         await expect.poll(() => there.runningThere(env), { timeout: 30_000 }).toHaveLength(1)
-        await page2.waitForTimeout(TMUX_ATTACH_SETTLE_MS)
-        expect(there.launches(env)).toBe(launches + there.launchesARestartAdds)
+        await page.waitForTimeout(TMUX_ATTACH_SETTLE_MS)
+        launches += there.launchesARestartAdds
+        expect(there.launches(env)).toBe(launches)
         expect(there.runningThere(env)).toHaveLength(1)
-      } finally {
-        await quitAndClose(app2)
       }
+
+      breakLinkOnCallsNaming(env, WHICH_SESSION_RUNS_UNDER_A_TAB, 1, EVERY_CALL_FROM_THEN_ON)
+      await opensAgain(async (page) => {
+        if (!there.isAskedWhichSessionRuns) return isBack(page)
+        await waitsForItsMachine(page, A_ROW_WHOSE_SESSION_RUNS_THERE_WITH_NO_TAB_HERE)
+        const saysItCouldNot = page.locator('.toast-msg', { hasText: 'Could not start' })
+        await expect(saysItCouldNot).toHaveCount(0, { timeout: 30_000 })
+        const before = linksBrokenSoFar(env)
+        await expect
+          .poll(() => linksBrokenSoFar(env), { timeout: IDLE_20S_HEARTBEAT_ROUND_TIMEOUT_MS })
+          .toBeGreaterThan(before)
+        await page.waitForTimeout(TMUX_ATTACH_SETTLE_MS)
+        expect(await saysItCouldNot.count()).toBe(0)
+        healConnection(env)
+        await isBack(page)
+      })
+      healConnection(env)
+      breakConnection(env)
+      await opensAgain(waitsForItsMachine)
+      await opensAgain(async (page) => {
+        await waitsForItsMachine(page)
+        healConnection(env)
+        await isBack(page)
+      })
+
+      breakConnection(env)
+      await opensAgain(async (page) => {
+        await waitsForItsMachine(page)
+        fs.renameSync(remoteDir(env), `${remoteDir(env)}-moved-away`)
+        healConnection(env)
+        if (there.comesBackWithItsFolderGone) return isBack(page)
+        const saysItsFolderIsGone = page.locator('.toast-msg', { hasText: 'its folder is gone' })
+        await expect(saysItsFolderIsGone).toBeVisible({ timeout: 60_000 })
+        await expect(saysItsFolderIsGone).toHaveCount(0, { timeout: 30_000 })
+        const dot = page.locator('.ws-conn')
+        breakConnection(env)
+        await expect(dot).not.toHaveClass(/\bon\b/, { timeout: 60_000 })
+        healConnection(env)
+        await expect(dot).toHaveClass(/\bon\b/, { timeout: 60_000 })
+        await page.waitForTimeout(TMUX_ATTACH_SETTLE_MS)
+        expect(await saysItsFolderIsGone.count()).toBe(0)
+        expect(there.launches(env)).toBe(launches)
+      })
     })
 
     test(`a remote ${agent.label} session marked Keep running never goes to sleep for being idle — it keeps running on the machine, never stopped and started again — while an ordinary one beside it does`, async ({

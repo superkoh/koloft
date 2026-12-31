@@ -4,15 +4,20 @@ import type { Locator, Page } from '@playwright/test'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import { launchApp, quitAndClose, test, expect } from './helpers/app'
 import { setupLaunches } from './helpers/connectorSetup'
-import { installAgentFor, seedSettings, type E2EEnv } from './helpers/env'
+import { installAgentFor, type E2EEnv } from './helpers/env'
 import { closeSettings, openConnectorsPane } from './helpers/extensions'
-import {
-  startFakeGmail,
-  type FakeGmail,
-  type FakeMail,
-  type FakeMailbox
-} from './helpers/fakeGmail'
+import type { FakeGmail, FakeMail, FakeMailbox } from './helpers/fakeGmail'
 import { mailIn } from './helpers/fakeMail'
+import {
+  addressIn,
+  connectBox,
+  connectFromSettings,
+  gmailFor,
+  keyIn,
+  rowOf,
+  submit
+} from './helpers/gmailMailbox'
+import { openInboxPage } from './helpers/inboxPage'
 import { AGENT_LABEL, startIn } from './helpers/instructions'
 import { openMenu, startSessionIn, waitBooted, wsRows } from './helpers/p1'
 import {
@@ -51,37 +56,6 @@ const MAIL: FakeMail = {
 
 test.setTimeout(400_000)
 test.afterEach(({ env }) => killFakeRemote(env))
-
-async function gmailFor(env: E2EEnv): Promise<FakeGmail> {
-  const gmail = await startFakeGmail()
-  env.launchEnv.KOLOFT_TEST_GMAIL_SERVERS = JSON.stringify(gmail.servers)
-  env.launchEnv.KOLOFT_CONNECTOR_CHECK_GAP_MS = '0'
-  seedSettings(env, { hintsOff: true })
-  return gmail
-}
-
-const KEY_FIELD = '16-letter app password'
-const connectBox = (page: Page): Locator =>
-  page.getByRole('dialog').filter({ has: page.getByPlaceholder(KEY_FIELD) })
-const addressIn = (box: Locator): Locator => box.getByPlaceholder('you@gmail.com')
-const keyIn = (box: Locator): Locator => box.getByPlaceholder(KEY_FIELD)
-const submit = (box: Locator): Promise<void> =>
-  box.getByRole('button', { name: 'Connect', exact: true }).click()
-
-const rowOf = (page: Page, address: string): Locator =>
-  page.locator('.set-main .acct-row', { has: page.getByText(address, { exact: true }) })
-
-async function connectFromSettings(page: Page): Promise<void> {
-  const pane = await openConnectorsPane(page)
-  await pane.getByRole('button', { name: 'Connect mailbox', exact: true }).click()
-  const box = connectBox(page)
-  await addressIn(box).fill(ADDRESS)
-  await keyIn(box).fill(KEY_AS_GOOGLE_SHOWS_IT)
-  await submit(box)
-  await expect(box).toHaveCount(0)
-  await expect(rowOf(page, ADDRESS)).toBeVisible()
-  await closeSettings(page)
-}
 
 async function giveTo(page: Page, wsName: string): Promise<void> {
   await openMenu(page, page.locator('.ws-head', { hasText: wsName }))
@@ -215,10 +189,6 @@ const filesHolding = (dir: string, text: string): string[] =>
 
 const savedKeys = (env: E2EEnv): string => fs.readFileSync(env.keychainFile, 'utf8')
 
-async function openInbox(page: Page): Promise<void> {
-  await page.locator('.ibx-entry').click()
-  await expect(page.locator('.inbox-page')).toBeVisible()
-}
 const expiredCard = (page: Page): Locator =>
   page.locator('.inbox-page .ibx-item', { hasText: `Gmail account expired: ${ADDRESS}` })
 
@@ -271,7 +241,7 @@ test('a mailbox is connected in one box without an AI session, a refused key sav
     const refused = await koloftRunIn(page, tab, `gmail read ${ID}`)
     expect(refused.exit).toBe('1')
     expect(refused.said).toContain('hasexpired')
-    await openInbox(page)
+    await openInboxPage(page)
     await expect(expiredCard(page)).toBeVisible({ timeout: A_CHECK_SHOWS_WITHIN_MS })
     await expiredCard(page).locator('.ibx-link', { hasText: 'Open Connectors' }).click()
     const row = rowOf(page, ADDRESS)
@@ -286,7 +256,7 @@ test('a mailbox is connected in one box without an AI session, a refused key sav
     await expect(row.getByText('OK', { exact: true })).toBeVisible()
     await expect(row).toContainText('Used by 1 workspace')
     await closeSettings(page)
-    await openInbox(page)
+    await openInboxPage(page)
     await expect(expiredCard(page)).toHaveCount(0)
     expect((await koloftRunIn(page, tab, `gmail read ${ID}`)).exit).toBe('0')
 
@@ -299,7 +269,7 @@ test('a mailbox is connected in one box without an AI session, a refused key sav
       timeout: A_CHECK_SHOWS_WITHIN_MS
     })
     await closeSettings(page)
-    await openInbox(page)
+    await openInboxPage(page)
     await expect(expiredCard(page)).toHaveCount(0)
   } finally {
     await quitAndClose(app)
@@ -323,7 +293,7 @@ test('Codex and Antigravity sessions on this Mac search, read, save, and archive
   const page = await app.firstWindow()
   try {
     await waitBooted(page)
-    await connectFromSettings(page)
+    await connectFromSettings(page, ADDRESS, KEY_AS_GOOGLE_SHOWS_IT)
     await giveTo(page, 'ws-a')
     fs.writeFileSync(path.join(env.workspaces.a, 'price-list.csv'), 'mine')
     for (const [i, backend] of others.entries()) {
@@ -348,7 +318,7 @@ test("Claude Code, Codex and Antigravity sessions on another machine search and 
   const { app, page } = await launchWithRemote(env)
   try {
     await addRemoteWorkspace(page, env)
-    await connectFromSettings(page)
+    await connectFromSettings(page, ADDRESS, KEY_AS_GOOGLE_SHOWS_IT)
     await giveTo(page, REMOTE_WS_NAME)
     const folder = remoteDir(env)
     fs.writeFileSync(path.join(folder, 'price-list.csv'), 'mine')

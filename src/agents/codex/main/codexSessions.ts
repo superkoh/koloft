@@ -1369,6 +1369,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       holdBack: (read, forTheScreen) => observer.holdBack(read, forTheScreen),
       takeHeldFrames: () => observer.takeAsksForTheScreen(),
       observes: (direction, head) => observer.wants(direction, head),
+      onScreen: () => {
+        const tab = this.deps.pty.get(run()?.tabId ?? '')
+        if (tab) tab.startStep = 'its screen reached Koloft'
+      },
       onDisconnect: () => {
         observer.screenLeft()
         this.markDegraded(run())

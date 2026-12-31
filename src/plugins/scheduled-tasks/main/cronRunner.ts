@@ -1068,7 +1068,7 @@ export class CronRunner {
         if (h.liveState && h.sessionId && ids.has(h.sessionId)) this.reopening.add(h.sessionId)
   }
 
-  reopenedIn(sessionId: string, tabId: string | undefined): void {
+  reopenedIn(sessionId: string, tabId: string | undefined, holds = sessionId): void {
     if (!this.reopening.delete(sessionId) || !tabId) return
     for (const job of this.jobs) {
       const i = job.history.findIndex((h) => h.liveState && h.sessionId === sessionId)
@@ -1076,6 +1076,7 @@ export class CronRunner {
       const [line] = job.history.splice(i, 1)
       const run: LiveRun = {
         ...lineOf(line),
+        sessionId: holds,
         jobId: job.id,
         tabId,
         state: line.liveState ?? 'done',
@@ -1138,8 +1139,8 @@ export class CronRunner {
     void this.d.tellToCarryOn(tabId).then(tellingOver, () => tellingOver('undelivered'))
   }
 
-  reopeningOver(): void {
-    this.reopening.clear()
+  reopeningOver(reopenedLater: ReadonlySet<string> = new Set()): void {
+    for (const id of this.reopening) if (!reopenedLater.has(id)) this.reopening.delete(id)
     if (!this.dropReopenMarks()) return
     this.saveJobs()
     this.push()

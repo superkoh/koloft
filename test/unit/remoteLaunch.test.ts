@@ -17,6 +17,7 @@ import {
   launchLine,
   LEFT_TO_ANOTHER_TAB,
   renameSessionCmd,
+  sessionStartedUnderCmd,
   skillsFromMachineLine,
   tabScript,
   utilShellLine,
@@ -25,6 +26,7 @@ import {
   type TabSpec
 } from '../../src/main/remote/launch'
 import { machineHookSettings } from '../../src/agents/claude/main/backend'
+import { answerOf } from '../../src/main/remote/ssh'
 import { claudeTabProgram, type ClaudeTab } from '../../src/agents/claude/main/claudeLaunch'
 import { TMUX_CONF, heartbeatCmd } from '../../src/main/remote/install'
 import {
@@ -935,6 +937,10 @@ for a in "$@"; do [ "$prev" = -f ] && conf="$a"; [ "$prev" = -t ] && target="$a"
 case " $* " in *" capture-pane "*) printf 'the last screen\\n\\n\\n'; exit 0;; esac
 there=${JSON.stringify(path.join(logs, SESSIONS_THERE))}
 named="\${target#=}"; named="\${named%:}"
+panes=${JSON.stringify(path.join(logs, 'pane-start-command'))}
+case " $* " in *" list-panes -a -F #{session_name} #{pane_start_command} "*)
+  while read -r n; do f="$panes"; [ -f "$panes.$n" ] && f="$panes.$n"; sed "s/^/$n /" "$f"; done < "$there"; exit 0;;
+esac
 if [ -f "$there" ]; then
   case " $* " in
     *" list-panes "*) grep -qxF -- "$named" "$there" || exit 1;;
@@ -942,7 +948,6 @@ if [ -f "$there" ]; then
     *" rename-session "*) grep -qxF -- "$before" "$there" || exit 1; { grep -vxF -- "$before" "$there"; printf '%s\\n' "$last"; } > "$there.new"; mv "$there.new" "$there"; exit 0;;
   esac
 fi
-panes=${JSON.stringify(path.join(logs, 'pane-start-command'))}
 [ -f "$panes.$named" ] && panes="$panes.$named"
 case " $* " in *" list-panes "*) cat "$panes" 2>/dev/null; exit $?;; esac
 case " $* " in *" source-file "*) cat "$last" >> ${JSON.stringify(path.join(logs, 'sourced'))}; exit 0;; esac
@@ -2209,6 +2214,41 @@ ${meanwhile}
     expect(b.tmux().slice(-1)).toEqual(['k-sess3'])
     expect(killThere(b, 'k-sess1').status).toBe(0)
     expect(sessionsLeft(b)).toEqual(['k-sess2'])
+  })
+
+  // ADR-0044
+  it('asked which session the agent of a tab runs in, the machine names that session under the name it has now, not the one another tab started that took its old name, and none once it ended', () => {
+    const b = box(spec({ tabId: 'OLD' }))
+    startedByOld(b)
+    agentRenames(b, 'k-sess2')
+    resumedInTabX(b, 'k-sess1')
+    const startedUnder = (tabId: string): string => {
+      const env = { HOME: b.home, PATH: '/usr/bin:/bin' }
+      const cmd = sessionStartedUnderCmd(tabId)
+      return answerOf(cmd, spawnSync('/bin/sh', ['-c', cmd], { env }).stdout)
+        .toString()
+        .trim()
+    }
+    expect(startedUnder('OLD')).toBe('sess2')
+    expect(startedUnder('X')).toBe('sess1')
+    fs.writeFileSync(path.join(b.logs, SESSIONS_THERE), 'k-sess1\n')
+    expect(startedUnder('OLD')).toBe('')
+  })
+
+  // ADR-0044
+  it('a tab that had to ask for the password first, so Koloft could not ask the machine, attaches to the session its agent moved to, also on a reconnect, and starts none; with no agent of that tab there it starts its own', () => {
+    const b = box(spec({ tabId: 'OLD' }))
+    startedByOld(b)
+    writeTabPackage(b.tabs, spec({ tabId: 'NEW', agentStartedUnder: 'OLD' }))
+    agentRenames(b, 'k-sess2')
+    for (const verb of ['start', 'attach']) {
+      expect(b.runTab('NEW', verb).status).toBe(0)
+      expect(b.tmux().slice(-4)).toEqual(['attach', '-d', '-t', 'k-sess2'])
+    }
+    expect(b.tmux()).not.toContain('new-session')
+    liveThere(b)
+    b.runTab('NEW', 'start')
+    expect(b.tmux()).toContain('new-session')
   })
 
   // ADR-0044

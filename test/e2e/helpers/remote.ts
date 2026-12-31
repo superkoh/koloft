@@ -171,6 +171,11 @@ export function breakLinkOnCallsNaming(
   )
 }
 
+export function linksBrokenSoFar(env: E2EEnv): number {
+  const counted = path.join(stateDir(env), 'link-breaks-counted')
+  return fs.existsSync(counted) ? fs.statSync(counted).size : 0
+}
+
 export function holdCallsNamingAllOf(env: E2EEnv, ...calls: string[][]): void {
   fs.writeFileSync(path.join(stateDir(env), 'calls-held'), JSON.stringify(calls))
 }
@@ -217,6 +222,13 @@ export function letCopiesThrough(env: E2EEnv): void {
 
 export function copiesOfTheSessionFilesStarted(env: E2EEnv): number {
   return rsyncCalls(env).filter((argv) => argv.some((a) => a.endsWith(':.claude/projects/'))).length
+}
+
+export function theMachineWantsAPassword(
+  env: E2EEnv,
+  thePersonTypes: 'a wrong one' | 'the right one'
+): void {
+  fs.writeFileSync(path.join(stateDir(env), 'wants-a-password'), thePersonTypes)
 }
 
 export function healConnection(env: E2EEnv): void {

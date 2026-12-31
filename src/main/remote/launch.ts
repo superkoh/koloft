@@ -151,6 +151,18 @@ const EXIT_OF_A_SHELL_HUNG_UP_ON = 129
 const tabThatStartedTheSession = (name: string): string =>
   `tmux -L koloft list-panes -s -t "=${name}:" -F '#{pane_start_command}' 2>/dev/null | sed -n 's|.*${TAB_SCRIPT_DIR_RE}/\\(${A_CHARACTER_NEEDING_NO_QUOTING}*\\)\\.sh[\\\\"]* run.*|\\1|p' | head -n 1`
 
+// ADR-0044
+const sessionStartedUnder = (tabId: string): string =>
+  `tmux -L koloft list-panes -a -F '#{session_name} #{pane_start_command}' 2>/dev/null | sed -n 's|^${tmuxSessionName('')}\\([^ ]*\\) .*${TAB_SCRIPT_DIR_RE}/${tabId}\\.sh[\\\\"]* run.*|\\1|p' | head -n 1`
+
+export function sessionStartedUnderCmd(tabId: string): string {
+  assertSafeNames(tabId)
+  return remoteAnswerCommand(sessionStartedUnder(tabId))
+}
+
+const attachesToWhereItsAgentMoved = (agentStartedUnder: string, tmuxName: string): string =>
+  `n=$(${sessionStartedUnder(agentStartedUnder)}); [ "$1" = start ] && [ -n "$n" ] && [ "${tmuxSessionName('$n')}" != '${tmuxName}' ] && { rm -f "$T.env"; printf %s ${agentStartedUnder} > "$T.started-by"; set -- attach "$2" "$3"; }\n`
+
 const anotherTabsSession = (name: string, tab: string): string =>
   `{ s=$(${tabThatStartedTheSession(name)}); [ -n "$s" ] && [ "$s" != ${tab} ] && [ "$s" != "$b" ]; }`
 
@@ -171,7 +183,14 @@ const whatToEnsure = ({ ensureTool, ownCopy }: TabProgram, loginPath = ''): stri
 
 export function tabScript(spec: TabSpec): string {
   const program = spec.program
-  const pastedUnquoted = [spec.tabId, spec.tmuxName, spec.machineName, program.ensureTool]
+  const { agentStartedUnder } = spec
+  const pastedUnquoted = [
+    spec.tabId,
+    spec.tmuxName,
+    spec.machineName,
+    program.ensureTool,
+    agentStartedUnder
+  ]
   assertSafeNames(...pastedUnquoted.filter((name) => name !== undefined))
   const T = remoteTabPath(spec.tabId)
   const H = `$HOME/.koloft/hook-sessions/${spec.tabId}`
@@ -227,7 +246,7 @@ exited() {
   [ -f "$E.screen" ] && awk 'NF { if (seen) for (; n; n--) print ""; seen = 1; n = 0; print; next } { n++ }' "$E.screen"
   rm -f "${T}.env"; exit $c
 }
-[ "$1" = attach ] && { ${theNameOfThisTabsSession}; [ -n "$n" ] || { E="${REMOTE_TABS_DIR}/$b"; false; exited; }; endsUnderTheTabThatStarted "$n"; ${renewsTheStandingFileOfTheTabThatStarted}${removeReportsOfDeadAgentsUnder('$n', '${n#k-}')}; ${passIntoATmuxThatHoldsOne(T, '$n', spec.tabId)}; unset ${TAB_PASS_ENV}; ${SETTINGS_ON_A_TMUX_ALREADY_RUNNING}tmux -L koloft -u attach -d -t "$n"; exited; }
+${agentStartedUnder ? attachesToWhereItsAgentMoved(agentStartedUnder, spec.tmuxName) : ''}[ "$1" = attach ] && { ${theNameOfThisTabsSession}; [ -n "$n" ] || { E="${REMOTE_TABS_DIR}/$b"; false; exited; }; endsUnderTheTabThatStarted "$n"; ${renewsTheStandingFileOfTheTabThatStarted}${removeReportsOfDeadAgentsUnder('$n', '${n#k-}')}; ${passIntoATmuxThatHoldsOne(T, '$n', spec.tabId)}; unset ${TAB_PASS_ENV}; ${SETTINGS_ON_A_TMUX_ALREADY_RUNNING}tmux -L koloft -u attach -d -t "$n"; exited; }
 printf %s ${spec.tabId} > "${T}.started-by"
 unset ${ACCOUNT_ENV_HELD_IN_MEMORY}; ${ACCOUNT_ENV_HELD_IN_MEMORY}=$(cat "${T}.env" 2>/dev/null); rm -f "${T}.env"
 sh "$M/ensure.sh"${whatToEnsure(program, spec.loginPath)} || exit $?

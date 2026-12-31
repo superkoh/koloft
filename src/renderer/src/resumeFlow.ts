@@ -136,12 +136,13 @@ export async function runResume(target: ResumeTarget, req: SessionResumeRequest)
       st.showToast(resumeFailureMessage(res))
       return
     }
+    if (res.movedTo) releaseResume(target.id)
     st.addTab({
       id: res.id,
       kind: res.kind ?? target.backendId,
       title: target.title,
       cwd: res.cwd,
-      sessionId: target.id,
+      sessionId: res.movedTo ?? target.id,
       alive: true,
       resuming: true
     })

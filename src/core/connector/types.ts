@@ -206,6 +206,13 @@ export interface ConnectorFeedContext {
   account: ConnectorAccountMeta
   secret: string | null
   signal: AbortSignal
+  otherSourcesSendMailFrom: readonly string[]
+}
+
+export interface ConnectorInboxRules {
+  isTurnedOn(accountId: string): boolean
+  settingKeys: readonly string[]
+  lookWithinMs: number
 }
 
 export interface ConnectorDefinition {
@@ -216,6 +223,7 @@ export interface ConnectorDefinition {
   requiresSecret?: boolean
   setup?: ConnectorSetupSpec
   inboxFeed?: InboxFeed<ConnectorFeedContext>
+  inboxRules?: ConnectorInboxRules
   checkHealth(account: ConnectorAccountMeta, secret: string | null): Promise<ConnectorHealthResult>
   classify(
     args: string[],

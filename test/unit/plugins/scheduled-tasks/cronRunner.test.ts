@@ -3646,6 +3646,29 @@ describe('CronRunner — quitting', () => {
     expect(h.runner.state().live.map((r) => r.tabId)).toEqual(['tab-1'])
   })
 
+  it('a run whose tab waits for its machine as the reopening ends is still that task’s run, holding the next one, and is taken back once the tab is', async () => {
+    const h = await relaunchedAfterQuittingOnARun(makeJob())
+    h.runner.expectReopened(['s1'])
+    h.runner.reopeningOver(new Set(['s1']))
+    h.setClock(T0 + 1 * MIN)
+    expect(await h.runner.runNow('j1')).toEqual({ ok: false, reason: 'skipped' })
+    h.runner.reopenedIn('s1', 'tab-back')
+    expect(h.runner.state().live).toMatchObject([{ tabId: 'tab-back', sessionId: 's1' }])
+  })
+
+  it('a run whose agent went on to another conversation while Koloft was closed is that task’s run under the conversation its tab holds now, also after one more relaunch', async () => {
+    const h = await relaunchedAfterQuittingOnARun(makeJob())
+    h.runner.expectReopened(['s1'])
+    h.runner.reopenedIn('s1', 'tab-back', 's2')
+    expect(h.runner.state().live).toMatchObject([{ tabId: 'tab-back', sessionId: 's2' }])
+    h.runner.quitSweep()
+    const onDisk = JSON.parse(JSON.stringify({ version: 1, jobs: h.jobs }))
+    const next = makeHarness(sanitizeCron(onDisk, ['/ws/a']).jobs)
+    next.runner.expectReopened(['s2'])
+    next.runner.reopenedIn('s2', 'tab-later')
+    expect(next.runner.state().live).toMatchObject([{ tabId: 'tab-later', sessionId: 's2' }])
+  })
+
   it('with "Close it" on, a reopened run whose turn had ended closes for good at the next check once it would lose nothing', async () => {
     const h = await relaunchedAfterQuittingOnARun(makeJob({ autoClose: true }), {
       turnOverBeforeQuit: true

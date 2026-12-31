@@ -1,6 +1,7 @@
 import net, { type AddressInfo, type Socket } from 'net'
 import type { GmailServers } from '../../../src/plugins/gmail/main/mailbox'
 import {
+  arrivedAt,
   envelopeOf,
   hasAttachment,
   inQuotes,
@@ -32,6 +33,8 @@ export type AtACommand =
   | 'hangs up'
   | 'does it and hangs up'
   | 'does it, says BYE and hangs up'
+  | 'does half of it and hangs up'
+  | 'does half of it and says no'
   | { says: string }
   | (() => void)
 
@@ -55,7 +58,10 @@ export interface FakeMailbox {
   putIn(mail: FakeMail): void
   change(id: string, to: Partial<FakeMail>): void
   takeOut(id: string): void
+  archive(id: string): void
+  nowIs(id: string, state: Partial<FakeMailState>): void
   hide(folder: FolderTheOwnerCanHide): void
+  show(folder: FolderTheOwnerCanHide): void
   cannotMove(): void
   atNext(verb: string, then: AtACommand, skipping?: number): void
 }
@@ -207,6 +213,7 @@ function matches({ mail, flags, labels }: Stored, raw: string): boolean {
     if (operator === 'from') return has(mail.from)
     if (operator === 'subject') return has(mail.subject)
     if (operator === 'label') return labels.some((l) => same(l, value))
+    if (operator === 'after') return arrivedAt(mail) >= Number(value) * 1000
     if (term === 'in:inbox') return labels.includes('\\Inbox')
     if (term === 'in:sent') return labels.includes('\\Sent')
     if (term === 'in:drafts') return labels.includes('\\Draft')
@@ -591,6 +598,14 @@ export async function startFakeGmail(): Promise<FakeGmail> {
       if (due === 'says nothing') return
       if (due === 'hangs up') return void socket.destroy()
       if (due === 'says no') return line(`${tag} NO System Error (Failure)`)
+      const doesHalf =
+        due === 'does half of it and hangs up' || due === 'does half of it and says no'
+      if (doesHalf) {
+        answerHalfOfAFetch(byUid, more)
+        return due === 'does half of it and hangs up'
+          ? void socket.end()
+          : line(`${tag} NO System Error (Failure)`)
+      }
       const saysBye = due === 'does it, says BYE and hangs up'
       if (due === 'does it and hangs up' || saysBye) muted = true
       else if (typeof due === 'function') due()
@@ -598,6 +613,21 @@ export async function startFakeGmail(): Promise<FakeGmail> {
       answer(tag, verb, byUid, more, its)
       if (saysBye) socket.end('* BYE System Error\r\n')
       else if (muted) socket.destroy()
+    }
+
+    const pickedBy = (byUid: boolean, more: Token[]): InThisPlace[] => {
+      const all = here()
+      const last = byUid ? (all.at(-1)?.uid ?? 0) : all.length
+      return all.filter(({ uid, seq }) => inSet(byUid ? uid : seq, String(more[0]), last))
+    }
+    const itemsIn = (byUid: boolean, more: Token[]): string[] => {
+      const items = (Array.isArray(more[1]) ? more[1] : [more[1]]).map(upper)
+      return byUid && !items.includes('UID') ? ['UID', ...items] : items
+    }
+    const answerHalfOfAFetch = (byUid: boolean, more: Token[]): void => {
+      const picked = pickedBy(byUid, more)
+      if (picked.length < 2) throw new Error('there is no half of fewer than two mails')
+      for (const one of picked.slice(0, picked.length / 2)) fetchOne(one, itemsIn(byUid, more))
     }
 
     const answer = (
@@ -702,15 +732,9 @@ export async function startFakeGmail(): Promise<FakeGmail> {
         return line(`${tag} OK Success`)
       }
       if (verb === 'EXPUNGE') return line(`${tag} OK Success`)
-      const all = here()
-      const picked = all.filter(({ uid, seq }) =>
-        inSet(byUid ? uid : seq, String(more[0]), byUid ? (all.at(-1)?.uid ?? 0) : all.length)
-      )
+      const picked = pickedBy(byUid, more)
       if (verb === 'FETCH') {
-        const asked = Array.isArray(more[1]) ? more[1] : [more[1]]
-        const items = asked.map(upper)
-        if (byUid && !items.includes('UID')) items.unshift('UID')
-        for (const one of picked) fetchOne(one, items)
+        for (const one of picked) fetchOne(one, itemsIn(byUid, more))
         return line(`${tag} OK Success`)
       }
       if (verb === 'STORE') return storeIn(tag, byUid, picked, more)
@@ -960,7 +984,14 @@ export async function startFakeGmail(): Promise<FakeGmail> {
         labelNames: [],
         moves: true,
         planned: [],
+        nowIs(id, { in: where, labels, flags }) {
+          const m = the(id)
+          if (where) m.where = where
+          if (labels) m.labels = labels
+          if (flags) m.flags = new Set(flags)
+        },
         hide: (folder) => void account.hidden.add(folder),
+        show: (folder) => void account.hidden.delete(folder),
         cannotMove: () => void (account.moves = false),
         readMark: (id) => the(id).flags.has('\\Seen'),
         state: () =>
@@ -994,6 +1025,9 @@ export async function startFakeGmail(): Promise<FakeGmail> {
         },
         takeOut(id) {
           account.stored.splice(account.stored.indexOf(the(id)), 1)
+        },
+        archive(id) {
+          the(id).labels = the(id).labels.filter((l) => l !== LABEL_OF.inbox)
         },
         atNext: (verb, then, skipping = 0) => void account.planned.push({ verb, then, skipping })
       }
