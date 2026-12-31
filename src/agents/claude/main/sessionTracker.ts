@@ -804,6 +804,7 @@ interface Tracked {
     deadline: ReturnType<typeof setTimeout>
   }
   stopsBeingRead: KeptStop[]
+  movesToAnotherRoom: number
   stopsBeforeTheirLines: KeptStop[]
   theLastTurnToEndStoppedAt?: number
   lastTurnError?: string
@@ -963,6 +964,7 @@ export class SessionTracker extends EventEmitter<{
       turns: new TurnLog(),
       replyDone: false,
       stopsBeingRead: [],
+      movesToAnotherRoom: 0,
       stopsBeforeTheirLines: [],
       promptSinceLastStop: false,
       promptedSinceBind: false,
@@ -1414,6 +1416,11 @@ export class SessionTracker extends EventEmitter<{
   }
 
   private async waitForTheRepliesItLeft(t: Tracked, left: TurnsLeft): Promise<void> {
+    const { movesToAnotherRoom } = t
+    const isStillItsOwn = (): boolean =>
+      this.tracked.get(t.info.tabId) === t &&
+      t.movesToAnotherRoom === movesToAnotherRoom &&
+      ![...this.tracked.values()].some((other) => other.info.jsonlPath === left.file)
     let grewAt = Date.now()
     const lastLookAt = grewAt + A_STOP_WAITS_FOR_ITS_LINES_AT_MOST_MS
     while (left.stops.length && Date.now() < lastLookAt) {
@@ -1421,7 +1428,7 @@ export class SessionTracker extends EventEmitter<{
       const readUpTo = left.offset
       const st = await this.statSafe(left.file)
       const lines = st && (await readAppendedLines(left.file, st.size, left))
-      if (this.tracked.get(t.info.tabId) !== t) return
+      if (!isStillItsOwn()) return
       this.readOnInWhatItLeft(t, left, lines ?? [])
       if (left.offset !== readUpTo) {
         grewAt = Date.now()
@@ -1854,11 +1861,13 @@ export class SessionTracker extends EventEmitter<{
     const file = this.transcriptHere(t, { transcriptPath, sessionId, cwd })
     const itsTasksGoOn = THE_SAME_CLAUDE_GOES_ON.has(source)
     if (file && file !== t.info.jsonlPath) {
+      const itsRoomGoesAlong = itsTasksGoOn && source !== 'resume'
+      if (!itsRoomGoesAlong) t.movesToAnotherRoom++
       const { lastBgActivityTs, lastMainActivityTs, teammateActiveMs } = t
       const { jsonlPath: left, sessionId: itLeft } = t.info
       const helpersThatGoOn = new Map<string, SubagentFile>()
       if (itsTasksGoOn && left && itLeft) {
-        this.endTheTurnsItLeaves(t, left, source !== 'resume')
+        this.endTheTurnsItLeaves(t, left, itsRoomGoesAlong)
         t.leftSinceTheLastList.push({ file: left, offset: t.readOffset, tail: t.tailBuf })
         const folderLeft = left.replace(/\.jsonl$/, '')
         const folder = file.replace(/\.jsonl$/, '')

@@ -109,7 +109,7 @@ export interface RelayDeps {
 }
 
 type DiscordAnswer = 'message' | 'turn'
-type AnswerClaim = { answer: DiscordAnswer }
+type AnswerClaim = { answer: DiscordAnswer; said?: string }
 
 type SendTo = (channelId: string) => Promise<void>
 
@@ -152,8 +152,8 @@ interface RunningTurn {
   joinedByWordsNotHandedOver: boolean
 }
 
-function typedIn(turn: Turn, typed: Typed[]): Set<Typed> {
-  const taken = new Set<Typed>()
+function typedIn<T extends Pick<Typed, 'said'>>(turn: Turn, typed: T[]): Set<T> {
+  const taken = new Set<T>()
   for (const line of turn.said) {
     let rest = line.text
     for (const t of typed) {
@@ -225,8 +225,8 @@ export class DiscordRelay {
     this.replyLost.delete(tab)
   }
 
-  private answersDiscord(tab: string, answer: DiscordAnswer): AnswerClaim {
-    const claim = { answer }
+  private answersDiscord(tab: string, answer: DiscordAnswer, said?: string): AnswerClaim {
+    const claim = { answer, said }
     this.answering.set(tab, [...(this.answering.get(tab) ?? []), claim])
     return claim
   }
@@ -261,7 +261,7 @@ export class DiscordRelay {
       handing: (tab, said) => {
         startsATurn = this.d.turnOver(tab) && !this.answersAnAsk(tab)
         order?.handing(tab, said)
-        claim = this.answersDiscord(tab, answer)
+        claim = this.answersDiscord(tab, answer, answer === 'message' ? said : undefined)
       },
       notHanded: (tab, said) => {
         order?.notHanded(tab, said)
@@ -544,10 +544,21 @@ export class DiscordRelay {
     endedAfterTheNextBegan: boolean
   ): boolean {
     if (!turn.said.some(fromDiscord)) return false
+    if (turn.said.every(fromDiscord)) return true
     const isTheRunBefore = endedAfterTheNextBegan && !(this.atRest(tab) && this.running.has(tab))
     const typed = isTheRunBefore ? this.typedToTheRunBefore.get(tab) : this.typedToTheRun(tab)
     if (!typed) return true
     return [...typedIn(turn, typed)].some((t) => t.said.startsWith(DISCORD_PREFIX))
+  }
+
+  private claimsLeftBy(tab: string, turn: Turn, endedAfterTheNextBegan: boolean): AnswerClaim[] {
+    const claims = this.answering.get(tab) ?? []
+    if (!turn.said.some(fromDiscord)) return claims.filter((c) => c.answer === 'message')
+    if (!endedAfterTheNextBegan) return []
+    const ofMessages = claims.filter((c): c is AnswerClaim & { said: string } => !!c.said)
+    const answered: Set<AnswerClaim> = typedIn(turn, ofMessages)
+    const newest = claims.findLastIndex((c) => answered.has(c))
+    return newest < 0 ? [] : claims.slice(newest + 1)
   }
 
   private typedSeenEnding(tab: string, turn: Turn, endedAfterTheNextBegan: boolean): void {
@@ -596,14 +607,7 @@ export class DiscordRelay {
     this.shownNotSent.delete(tabId)
     const answers = turn.said.some(fromDiscord)
     const reaches = answers || this.reaches(tabId)
-    const claims = this.answering.get(tabId) ?? []
-    const messages = claims.filter((c) => c.answer === 'message')
-    const answered = endedAfterTheNextBegan
-      ? turn.said.filter(fromDiscord).length
-      : answers
-        ? messages.length
-        : 0
-    this.answering.set(tabId, messages.slice(answered))
+    this.answering.set(tabId, this.claimsLeftBy(tabId, turn, endedAfterTheNextBegan))
     const left = [...(this.quietTexts.get(tabId) ?? [])]
     let quiet = turn.said.length > 0
     for (const line of turn.said) {
