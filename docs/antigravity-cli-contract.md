@@ -986,8 +986,10 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
     or `tool_use`, or the input that ends it) is taken as the one it made up, and the
     chase at the turn's end renames it to that name; a first title reported while idle
     (a `/rename`, a resume pick) or any later change is the owner's.
-  - `transcript_path` points to `<geminiDir>/antigravity/brain/…`, beside
-    `antigravity-cli`, where no transcript is; the hooks' path is right (§12).
+  - `transcript_path` is the transcript itself, `<geminiDir>/antigravity-cli/brain/<id>/
+    .system_generated/logs/transcript.jsonl` (1.6.6 and 1.6.7, macOS and Linux arm64,
+    2026-12-31, 2 runs each); on 1.3.6 it named a folder beside `antigravity-cli` that
+    holds none.
   - There is no cost key on the API-key route (1.3.6 and 1.4.0). In `context_window`,
     input = prompt − cached tokens, output = answer + thinking tokens;
     `context_window_size` is 1048576.
@@ -1042,6 +1044,11 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
 - Format: `{"<hookName>": {"<Event>": […], "enabled"?: bool}}`. Plain events take a
   list of `{"type":"command"?, "command", "timeout"?}`; `PreToolUse` and
   `PostToolUse` take `[{"matcher":"*", "hooks":[…]}]`.
+  **One top-level value that is no hook object drops the whole file**, every good entry in
+  it too: `entries`, `inherits`, `exclude`, `$schema`, a plain string. Only agy's log says
+  so ("failed to parse hooks.json", "loaded 0 named hooks"). Up to 1.6.6 agy still ran the
+  files a user file's `entries` names; 1.6.7 does not. 2026-12-31, 1.6.6 and 1.6.7, macOS
+  and Linux arm64, 2 runs each.
 - Commands run under `sh -c` with agy's whole environment plus
   `ANTIGRAVITY_CONVERSATION_ID`; not `ANTIGRAVITY_LS_ADDRESS` or
   `ANTIGRAVITY_CSRF_TOKEN`.
@@ -1049,16 +1056,17 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   `transcript_full.jsonl`), `artifactDirectoryPath`, `modelName`
   (`gemini-3.1-pro-low`), plus `cwd`, `hookEventName`, `lastUserInput` (1.5.11 macOS,
   2026-11-18; child and grandchild hooks carry that child's own `conversationId` and
-  omit `parentConversationId`, `rootConversationId` and `agentName` at runtime), plus
-  per event:
+  omit `parentConversationId`, `rootConversationId` and `agentName` at runtime; a main
+  conversation's hooks carry `rootConversationId`, equal to `conversationId`, on 1.6.6 and
+  1.6.7, 2026-12-31), plus per event:
 
   | Event | Fires | Extra fields |
   |---|---|---|
   | `SessionStart` | first prompt of a new conversation, after `/clear` or `/new`, and for each subagent; never on `-c`, `--conversation`, in-TUI `/resume` or `/fork` | none (no `source`, no parent id) |
   | `PreInvocation` / `PostInvocation` | around every model call | `invocationNum`, `initialNumSteps` |
-  | `PreToolUse` | before the tool runs. With one ask at a time, before its ask; since 1.6.2 the hooks of one reply's calls fire in any order around the first box (§10) | `toolCall{name, args}`, `stepIdx` |
-  | `PostToolUse` | after the tool really ran (not when denied); for a background command, when it ends | `toolCall`, `stepIdx`, `error:""`; no output, no diff |
-  | `Stop` | end of the agent loop | `executionNum`, `terminationReason` (`NO_TOOL_CALL`, `TERMINAL_CUSTOM_HOOK` after `/compact`, `ERROR`), `fullyIdle` (false while a subagent runs), `error` |
+  | `PreToolUse` | before the tool runs. With one ask at a time, before its ask; since 1.6.2 the hooks of one reply's calls fire in any order around the first box (§10) | `toolCall{id, name, args}`, `stepIdx` |
+  | `PostToolUse` | after the tool really ran (not when denied); for a background command, when it ends | `toolCall`, `stepIdx`, `error:""`, `result` (what the model reads, `Command exited with code 0.…`; seen on 1.6.6 and 1.6.7); no diff |
+  | `Stop` | end of the agent loop | `executionNum`, `continuationActive` (1.6.6 and 1.6.7), `terminationReason` (`NO_TOOL_CALL`, `TERMINAL_CUSTOM_HOOK` after `/compact`, `ERROR`), `fullyIdle` (false while a subagent runs), `error` |
 
 - `artifactDirectoryPath` is a plain absolute path on the machine agy runs on,
   `<geminiDir>/antigravity-cli/brain/<conversationId>` (no `file://`), in every event
@@ -1080,7 +1088,7 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   The same run of the macOS build (1.4.7 darwin_arm64, macOS 26.6.2, a throwaway tart
   VM, `/bin/sh` being bash there) gave the same stdin and the same `$HOME`.
 - `PermissionRequest`, `Notification`, `UserPromptSubmit` and `SessionEnd` in either
-  `hooks.json` are ignored and never fire (again on 1.6.5, macOS and Linux, 2026-12-29).
+  `hooks.json` are ignored and never fire (again on 1.6.7, macOS and Linux, 2026-12-31).
   **No hook tells that agy waits for the user, or for what**: an
   ask shows as the 7501 `blocked` frame (§10), `tool_use` in §11, a `WAITING` step in the
   local API (§16), and `RUNNING` in the summaries db. Since 1.6.2 the hooks of other calls
@@ -1992,8 +2000,25 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   checked), Docker `--network none`, tmux 3.3a, keys sent with `send-keys`, the API-key
   route against a fake Gemini server logging every request body; 1 run each. macOS: not
   probed.
-- During a turn, paste plus Enter queues it ("▸ queued msg", footer "Press up to edit
-  queued messages"); it runs right after the turn (`done`, then `working`).
+- During a turn, paste plus Enter queues it ("▸ queued msg", footer "press ↑ to edit
+  queued messages", up to 1.6.6 "Press up to …"); it runs right after the turn (`done`,
+  then `working`).
+- **In Vim mode with `Insert First` off or unset, Enter no longer sends some commands since
+  1.6.7**: `/plan`, `/goal`, `/browser`, `/swarm`, `/btw` and `/schedule`, each with words
+  behind it, get a new line and stay in the box in Insert mode. One Esc with Ctrl+E Ctrl+U
+  does not empty that box, and a command typed next lands on the line below and is not run.
+  1.6.6 sends them. Still sent on 1.6.7: `/compact`, `/learn` and `/grill-me` with words, a
+  skill, `/model`, `/effort`, `/rename`, `/clear`, a pasted message, and a first message
+  given with `-i`. The default editor and `Insert First` on: all sent.
+  - Two ways send all of these in the default editor and in Vim, on both versions: Esc,
+    then Enter 0.3 s later, or alt+m (`ESC m`) in place of the Enter; `/plan` also inside
+    tmux with Koloft's `TMUX_CONF`. Words that are no command, typed as plain keys with
+    `Insert First` off, are sent by none: Normal mode takes the letters as commands.
+  - While a turn runs, Enter and alt+m queue the text. Esc then Enter stops the turn in the
+    default editor, then sends; with the completion menu open the Esc closes only the menu.
+    In Vim Insert mode the Esc only leaves that mode; in Normal mode it stops the turn.
+  2026-12-31, 1.6.6 and 1.6.7, `altScreenMode: always`, the API-key route against a fake
+  server: macOS arm64, 1-2 runs a case; Linux arm64, direct and in tmux, 1 run a case.
 - A bare line feed (`\n`, Ctrl+J) is a new line in the input box, not an Enter:
   `first line`, LF, `second line` (one write each, 0.3 s apart) showed as two lines
   in the box and the fake Gemini server got no call in the next 2 s; a CR then sent
@@ -2095,8 +2120,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   sent text reached the model, the new title was in the conversation's annotations. With
   no `agy.version` the same start put `--csrf_token=<value>` on agy's command line, which
   `nobody` and the second user both saw.
-- The port is random; agy listens on two localhost ports, one plain HTTP (the API) and
-  one HTTPS ("Client sent an HTTP request to an HTTPS server"), told apart only by
+- The port is random. Started with `ANTIGRAVITY_SERVER_CSRF_TOKEN`, agy 1.6.6 and 1.6.7
+  listen on one localhost port, plain HTTP (macOS and Linux arm64, 2026-12-31, 2 runs each);
+  older ones listened on two, that and an HTTPS one ("Client sent an HTTP request to an
+  HTTPS server"), told apart only by
   trying. Find them from the pid: `/proc/<pid>/fd` against `/proc/net/tcp` on Linux,
   `lsof -nP -a -p <pid> -iTCP -sTCP:LISTEN` on macOS, where both were listening within
   0.15 s of start. The same calls work on macOS (`GetStatus`,
@@ -2107,8 +2134,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
 - `SendUserCascadeMessage {"cascadeId","items":[{"text":"…"}],"cascadeConfig":{…}}` →
   `200 {}`: the TUI shows the message and runs a full turn (7501 `working`, `done`;
   transcript `USER_INPUT`/`USER_EXPLICIT`). Sent during a turn it queues. Without
-  `cascadeConfig` the turn fails: "failed to construct executor: plan model not
-  specified" (7501 `error`). With only `{"plannerConfig":{"planModel":"MODEL_PLACEHOLDER_M36"}}`
+  `cascadeConfig` the turn failed: "failed to construct executor: plan model not
+  specified" (7501 `error`); on 1.6.6 and 1.6.7 it runs, in a conversation that already had
+  a turn (macOS, 2026-12-31, 2 runs each). With only
+  `{"plannerConfig":{"planModel":"MODEL_PLACEHOLDER_M36"}}`
   (the value is in `GetCascadeTrajectory`, first user step,
   `userInput.userConfig.plannerConfig.planModel`), `write_to_file` ran **with no ask**
   in default mode while `run_command` still asked; with the conversation's full
@@ -2822,8 +2851,9 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
 
 - TUI slash commands (`/model`, `/usage`, `/help`, `/config`, …) are not in the
   transcript; they are logged in `history.jsonl` (§8). Their output exists only on
-  screen: `/usage` "Models & Quota" ("Loading quota summary..." keeps spinning on the
-  API-key route); `/model` a picker with an effort slider; `/help` the version, the
+  screen: `/usage` "Models & Quota" (on the API-key route it kept spinning on "Loading quota
+  summary..."; 1.6.6 and 1.6.7 answer "⎿ Not available with a Gemini API key; see …" at
+  once); `/model` a picker with an effort slider; `/help` the version, the
   sign-in kind ("Gemini API key"), workspace, project config path, log path,
   conversation id. Esc closes `/usage` quietly and prints "⎿ Exited /<cmd> command"
   for `/model`, `/help`, `/config`; 7501 does not change. Rechecked 2026-12-01 on agy
@@ -2836,7 +2866,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `builtin/skills/agy-customizations/SKILL.md`), while an MCP tool's reply from the same
   conversations was in `conversations/<id>.db` and the `brain/<id>/` transcripts.
 - `-p` runs these without a model call or a conversation (output as text, or as
-  `command.data` in json): `/help` (`commands[]`), `/config` (`config{…}`, 46 keys on 1.6.6:
+  `command.data` in json): `/help` (`commands[]`), `/config` (`config{…}`, 46 keys on 1.6.6
+  and 1.6.7:
   agentMode, agentViewGrouping (new in 1.6.6), agentViewOnStart,
   allowNonWorkspaceAccess, altScreenMode,
   artifactReviewPolicy, bots, clearScrollbackOnResize, colorScheme, copyOnSelect,
@@ -2932,7 +2963,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   full-width `─` rule, one row starting `>`, and a second full-width rule; empty, that
   row is a bare `>` (no hint text). Typed but not sent, the row reads `> /usage`, and the
   completion menu draws *below* the lower rule, its first row again `> /usage  View model
-  quota usage`, then `↑/↓ Navigate · enter Select · tab Complete` and `esc to cancel`.
+  quota usage`, then `↑/↓ navigate · enter select · tab complete` (up to 1.6.6 with
+  capitals: `Navigate`, `Select`, `Complete`) and `esc to cancel`.
   Earlier turns above the box are split by a shorter rule (60 `─`). One Esc closes only
   the menu and leaves `> /usage` in the box; Ctrl+E then Ctrl+U (`\x05\x15`, one write)
   empties it to a bare `>`, and on an empty box changes nothing. Enter, with or without
@@ -3305,22 +3337,27 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
 
 ## §27 Terminal modes
 
-- At start agy asks `CSI >q` (XTVERSION), DA1, DECRQM 2026/2027 and `OSC 11;?`. It
-  turns on `?2004h` (bracketed paste), `>4;2m` (modifyOtherKeys), a kitty keyboard
-  push `>1u` plus a `?u` query, `?2026` synchronized output around every frame (only
-  when DECRQM 2026 is answered yes; unanswered, as in tmux, none: §29),
-  `?2027h`, and `0 q`; on exit `>4m`, `<1u`, `?2004l`, `0 q`, `?2027l`. No mouse modes
-  (1000/1002/1003/1006) and no focus events (1004) in the default inline mode.
-- With XTVERSION unanswered there is a brief `?1049h … ?1049l` alternate-screen flash
-  at start and a second kitty push; answered (`xterm.js(5.5.0)`), neither.
+- At start agy asks DECRQM 2026/2027, `OSC 11;?` and `?u`; up to 1.5.7 also `CSI >q`
+  (XTVERSION) and DA1, which 1.6.6 and 1.6.7 never send. It turns on `?2004h` (bracketed
+  paste), `>4;2m` (modifyOtherKeys), a kitty keyboard push `>5u`, `?2026` synchronized
+  output around every frame (only when DECRQM 2026 is answered yes; unanswered, as in tmux,
+  none: §29), `?2027h` (not when 2027 is answered unknown), and `0 q`; on exit `?2004l`,
+  `>4m`, `6n`, `<1u` and `0 q`. No mouse modes (1000/1002/1003/1006) and no focus events
+  (1004) in the default inline mode. 1.6.6 and 1.6.7 send the same (macOS and Linux arm64,
+  2026-12-31, 2 runs per mode, a pty that knows 2026 and not 2027).
+- Inline, a start that shows "Signing in..." first has a brief `?1049h … ?1049l`
+  alternate-screen flash, a second kitty push and a second `?u`: 8 of 40 starts on 1.6.6,
+  10 of 40 on 1.6.7 (macOS, 2026-12-31). It is timing, not XTVERSION, which is not asked.
 - Rendering Mode in `/config`: "native terminal (inline)" (the default) or "no
   flickering (altscreen)", which writes `"altScreenMode": "always"`; picking inline
   removes the key (macOS 1.4.2, the owner's account folder after picking it, and
   Linux 1.4.2 in Docker, 2026-10-18). The switch takes effect at once.
 - (Linux 1.4.2, Docker, tmux 120×40, 2026-10-18) `"altScreenMode": "always"` written
   by hand before launch starts agy in the alternate screen (`?1049h`) with mouse modes
-  `?1002h` and `?1006h` (not 1000 or 1003); agy keeps the key when it rewrites the
-  file. On a fresh conversation the prompt box sits right under the banner and
+  `?1002h` and `?1006h` (not 1000 or 1003; 1.6.6 and 1.6.7 also send `?1003h`, before the
+  `?1002h`, and `?1004h` for focus, and turn all four off on exit); agy keeps the key when
+  it rewrites the file. On a fresh conversation the prompt box sits right under the
+  banner and
   reaches the bottom rows once the transcript fills the screen. On exit the screen
   holds only the "Resume with -c" lines.
 - In the default inline mode, with onboarding done, a line printed before agy starts
@@ -3878,8 +3915,11 @@ to 100×30, `/clear`, Ctrl+C twice. An earlier run that answered `?u` (`?0u`) an
 DECRQM as known asked exactly the same.
 
 - At start: `ESC[>q`, `ESC[c`, `ESC[?2026$p`, `ESC[?2027$p`, `ESC]7501;?BEL`,
-  `ESC]11;?BEL`, `ESC[?u`.
-- `ESC[?u` again when the prompt first draws, after the resize and after `/clear`.
+  `ESC]11;?BEL`, `ESC[?u`. 1.6.6 and 1.6.7 ask no `ESC[>q` and no `ESC[c`, ask the 7501 one
+  with `AGY_CLI_OSC7501` empty and not with `on` (macOS), and ask `ESC[6n` once on
+  exit, let through too (macOS and Linux arm64, 2026-12-31).
+- `ESC[?u` again when the prompt first draws, after the resize and after `/clear`; with
+  `altScreenMode: always` on 1.6.6 and 1.6.7 only once, at start.
 - Nothing else: no OSC 10 or OSC 4, no DCS or APC question, and nothing new during the
   turn. `ESC[?5W`, `ESC[=5;1u`, `ESC[>5u` and `ESC[>4;2m` set modes and ask nothing.
 - The run's reads, replayed in order and at their recorded times into Koloft's
