@@ -1916,6 +1916,9 @@ export class ClaudeBackend implements SessionBackend {
 
   // ADR-0044
   private renameMachineTmuxAfterMove(tabId: string, sessionId: string): void {
+    const itsNameWasSetBeforeItOpened = this.agentRunsSinceTab.has(tabId)
+    if (this.makesMovesNobodySaw && itsNameWasSetBeforeItOpened)
+      return this.d.tracker.setRemoteTmuxName(tabId, tmuxSessionName(sessionId))
     const rename = async (): Promise<void> => {
       const remote = this.d.tracker.remoteOf(tabId)
       if (!remote) return
