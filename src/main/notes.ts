@@ -2,6 +2,7 @@ import { createHash } from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { app } from 'electron'
+import { writePrivateAtomically } from '@core/privateFile'
 import { encodeCwd } from '@shared/cwdKey'
 import type { MovedRow } from '@shared/movedRow'
 import { isAnOldHome } from './movedHome'
@@ -14,20 +15,26 @@ export interface HomeAndWorkspaces {
 const NEVER_BRING_AN_OLD_NOTE_AGAIN = 'old-home-settled'
 const SURELY_ONE_FOLDER_ONCE_ENCODED = /^[a-zA-Z0-9]+$/
 const LETTERS_THAT_ALL_ENCODE_ALIKE = /[^ -~]/
-const OWN_KEY_LENGTH = 16
+const WHO_KEEPS_THE_FIRST_NOTE = 'workspace-path'
+const OWN_FOLDER_NAME_LENGTH = 16
+
+const inAnyLetterCase = (wsPath: string): string => wsPath.toLowerCase()
+
+function whoKeepsTheFirstNote(folder: string): string | undefined {
+  const file = path.join(folder, WHO_KEEPS_THE_FIRST_NOTE)
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : undefined
+}
+
+function folderBesideTheFirst(folder: string, wsPath: string): string {
+  const name = createHash('sha256').update(inAnyLetterCase(wsPath)).digest('hex')
+  return path.join(folder, name.slice(0, OWN_FOLDER_NAME_LENGTH))
+}
 
 export function notesFileFor(baseDir: string, wsPath: string): string {
-  const ownKey = createHash('sha256').update(wsPath).digest('hex').slice(0, OWN_KEY_LENGTH)
-  return path.join(baseDir, encodeCwd(wsPath), ownKey, 'notes.md')
-}
-
-export function noteSharedByLikePaths(baseDir: string, wsPath: string): string {
-  return path.join(baseDir, encodeCwd(wsPath), 'notes.md')
-}
-
-function noteLastUsedFor(baseDir: string, wsPath: string): string {
-  const own = notesFileFor(baseDir, wsPath)
-  return fs.existsSync(own) ? own : noteSharedByLikePaths(baseDir, wsPath)
+  const folder = path.join(baseDir, encodeCwd(wsPath))
+  const me = inAnyLetterCase(wsPath)
+  const isTheFirst = (whoKeepsTheFirstNote(folder) ?? me) === me
+  return path.join(isTheFirst ? folder : folderBesideTheFirst(folder, wsPath), 'notes.md')
 }
 
 function hasText(file: string): boolean {
@@ -61,7 +68,7 @@ function newestNoteOfAnOldHome(
     .map((name) => homesFolder + name)
     .filter((oldHome) => !onlyAListedPathIsSure || workspacePaths.includes(oldHome + underHome))
     .filter((oldHome) => isAnOldHome(oldHome, home))
-    .map((oldHome) => noteLastUsedFor(baseDir, oldHome + underHome))
+    .map((oldHome) => notesFileFor(baseDir, oldHome + underHome))
     .filter((note) => hasText(note) || fs.existsSync(settledMark(note)))
     .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0]
 }
@@ -78,18 +85,37 @@ function bringNoteFromOldHome(baseDir: string, wsPath: string, now: HomeAndWorks
   fs.writeFileSync(settledMark(file), '')
 }
 
-function startFromTheSharedNote(shared: string, file: string): void {
-  if (fs.existsSync(settledMark(shared))) fs.writeFileSync(settledMark(file), '')
-  if (!fs.existsSync(shared)) return
-  const halfCopied = `${file}.half`
-  fs.cpSync(shared, halfCopied, { preserveTimestamps: true })
-  fs.renameSync(halfCopied, file)
+function endTheSharing(baseDir: string, wsPath: string, workspacePaths: readonly string[]): void {
+  const folder = path.join(baseDir, encodeCwd(wsPath))
+  if (!fs.existsSync(folder) || whoKeepsTheFirstNote(folder) !== undefined) return
+  const keeper = inAnyLetterCase(wsPath)
+  const alsoShowedIt = workspacePaths.filter(
+    (p) => encodeCwd(p) === encodeCwd(wsPath) && inAnyLetterCase(p) !== keeper
+  )
+  for (const name of ['notes.md', NEVER_BRING_AN_OLD_NOTE_AGAIN]) {
+    const shared = path.join(folder, name)
+    for (const p of fs.existsSync(shared) ? alsoShowedIt : [])
+      fs.cpSync(shared, path.join(folderBesideTheFirst(folder, p), name), {
+        preserveTimestamps: true
+      })
+  }
+  writePrivateAtomically(path.join(folder, WHO_KEEPS_THE_FIRST_NOTE), keeper)
+}
+
+export function shareNoNoteFromNowOn(baseDir: string, workspacePaths: readonly string[]): void {
+  for (const wsPath of workspacePaths)
+    try {
+      endTheSharing(baseDir, wsPath, workspacePaths)
+    } catch (err) {
+      console.error('[koloft] could not give a workspace a note of its own:', err)
+    }
 }
 
 export function ensureNotesFile(baseDir: string, wsPath: string, now: HomeAndWorkspaces): string {
+  fs.mkdirSync(path.join(baseDir, encodeCwd(wsPath)), { recursive: true })
+  endTheSharing(baseDir, wsPath, now.workspacePaths)
   const file = notesFileFor(baseDir, wsPath)
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  if (!fs.existsSync(file)) startFromTheSharedNote(noteSharedByLikePaths(baseDir, wsPath), file)
   fs.closeSync(fs.openSync(file, 'a'))
   try {
     bringNoteFromOldHome(baseDir, wsPath, now)
@@ -100,8 +126,7 @@ export function ensureNotesFile(baseDir: string, wsPath: string, now: HomeAndWor
 }
 
 export function keepTheOldNoteToo(baseDir: string, { from, to }: MovedRow): void {
-  const old = noteLastUsedFor(baseDir, from)
-  const now = notesFileFor(baseDir, to)
+  const [old, now] = [from, to].map((wsPath) => notesFileFor(baseDir, wsPath))
   if (!hasText(old) || !hasText(now)) return
   const text = fs.readFileSync(now, 'utf8')
   const there = new Set(text.split('\n').map((line) => line.trim()))

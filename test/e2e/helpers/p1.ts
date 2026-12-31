@@ -741,8 +741,7 @@ export function notesArea(page: Page): Locator {
 }
 
 export function notesPath(env: E2EEnv, wsPath: string): string {
-  const ownKey = crypto.createHash('sha256').update(wsPath).digest('hex').slice(0, 16)
-  return path.join(env.userData, 'notes', encodeCwd(wsPath), ownKey, 'notes.md')
+  return path.join(env.userData, 'notes', encodeCwd(wsPath), 'notes.md')
 }
 
 export function notesOnDisk(env: E2EEnv, wsPath: string): string | null {

@@ -13,6 +13,7 @@ import {
 } from './helpers/remote'
 import { seedSettings } from './helpers/env'
 import {
+  addWorkspace,
   clickAppMenuItem,
   encodeCwd,
   focusOwner,
@@ -281,7 +282,7 @@ test.describe('Workspace note: an island under the sessions list, always holding
     await notesIsland(page).locator('.icobtn[aria-label="Copy path"]').click()
 
     const copied = await page.evaluate(() => (window as unknown as { __copied?: string }).__copied)
-    expect(copied).toBe(notesPath(env, env.workspaces.a))
+    expect(copied).toBe(path.join(env.userData, 'notes', encodeCwd(env.workspaces.a), 'notes.md'))
     await expect(page.locator('.toast-msg')).toHaveText('Copied path')
     await snap(page, 'N16')
   })
@@ -534,45 +535,54 @@ test.describe('Workspace note: an island under the sessions list, always holding
     }
   })
 
-  test('N31: two workspaces with two-character Chinese names both show the note they shared before the update, and typing in one changes only that one', async ({
+  test('N31: two workspaces with two-character Chinese names both show the note they shared before the update, typing in one changes only that one, and a workspace added later starts blank though its name is like that of one whose note was not opened yet', async ({
     env
   }) => {
     test.setTimeout(180_000)
     const { paths } = pinWorkspaces(env, [
       { name: '项目', kind: 'plain' },
-      { name: '文档', kind: 'plain' }
+      { name: '文档', kind: 'plain' },
+      { name: 'my-app', kind: 'plain' }
     ])
-    const shared = path.join(env.userData, 'notes', encodeCwd(paths['项目']), 'notes.md')
-    fs.mkdirSync(path.dirname(shared), { recursive: true })
-    fs.writeFileSync(shared, 'from before')
+    const shared = notesPath(env, paths['项目'])
+    const notOpenedYet = notesPath(env, paths['my-app'])
+    for (const file of [shared, notOpenedYet]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, 'from before')
+    }
+    const notesOfBothOnDisk = (): string[] =>
+      fs
+        .readdirSync(path.dirname(shared), { recursive: true, encoding: 'utf8' })
+        .filter((file) => path.basename(file) === 'notes.md')
+        .map((file) => fs.readFileSync(path.join(path.dirname(shared), file), 'utf8'))
+        .sort()
 
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
       await waitBooted(page)
-      const show = async (name: string): Promise<void> => {
+      const showsNote = async (name: string, text: string): Promise<void> => {
         await head(page, name).locator('.ws-name').click()
         await expect(notesIsland(page).locator('.wb-title')).toHaveText(`Notes · ${name}`)
+        await expect(notesArea(page)).toHaveValue(text)
       }
 
-      await show('文档')
-      await expect(notesArea(page)).toHaveValue('from before')
-      await show('项目')
-      await expect(notesArea(page)).toHaveValue('from before')
+      await showsNote('文档', 'from before')
+      await showsNote('项目', 'from before')
 
       await focusNotes(page, app)
       await page.keyboard.press('Meta+a')
       await page.keyboard.type('only here')
-      await expect.poll(() => notesOnDisk(env, paths['项目']), { timeout: 5_000 }).toBe('only here')
+      await expect.poll(notesOfBothOnDisk, { timeout: 5_000 }).toEqual(['from before', 'only here'])
 
-      await show('文档')
-      await expect(notesArea(page)).toHaveValue('from before')
+      await showsNote('文档', 'from before')
       await snap(page, 'N31')
-      expect(notesOnDisk(env, paths['文档'])).toBe('from before')
-      expect(fs.readFileSync(shared, 'utf8')).toBe('from before')
+      await showsNote('项目', 'only here')
 
-      await show('项目')
-      await expect(notesArea(page)).toHaveValue('only here')
+      const addedLater = path.join(env.home, 'my.app')
+      fs.mkdirSync(addedLater)
+      expect((await addWorkspace(page, addedLater)).code).toBe('added')
+      await showsNote('my.app', '')
     } finally {
       await app.close().catch(() => {})
     }
