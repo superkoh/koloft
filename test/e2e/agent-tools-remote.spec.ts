@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import { agentManifest } from '../../src/core/agent/registry'
 import type { BackendId, CronJob, SessionInfo } from '../../src/shared/types'
-import { test, expect, quitAndClose } from './helpers/app'
+import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import {
   agyTranscriptOf,
   installCodex,
@@ -41,6 +41,7 @@ import {
   terminalText,
   transcriptFile,
   turnOffSessionsAskingWhatIsNext,
+  waitBooted,
   wsGroup,
   wsRows,
   type ClaudeCall
@@ -63,6 +64,7 @@ import {
 import {
   REMOTE_WS_NAME,
   copiesOfTheSessionFilesStarted,
+  everyHeartbeatTakes,
   killFakeRemote,
   launchWithRemote,
   letCopiesThrough,
@@ -75,7 +77,8 @@ import {
   promptContextsOnTheMachine,
   remoteDir,
   remoteKey,
-  sshCommands
+  sshCommands,
+  tabScriptAttaches
 } from './helpers/remote'
 import { HOOKS_CHANGED } from '../../src/main/remote/install'
 import { crossSessionLine, writeLine } from '../../src/agents/claude/main/crossSessionMessage'
@@ -86,6 +89,7 @@ import { BUTLER_SAYS_OPENING } from '../../src/shared/agentGuide'
 
 const BOUND_CHANNEL = { guildId: '111', channelId: '222', name: 'koloft-all' }
 const LAYOUT_SAVE_DEBOUNCE_SETTLE_MS = 3000
+const LONGER_THAN_THE_10_S_ANOTHER_SSH_CALL_GETS_MS = 11_000
 const THREE_STUCK_STARTS_ARE_LOGGED_WITHIN_MS = 90_000
 const PAST_THE_30_S_A_START_GETS_AND_ROOM_MS = 45_000
 
@@ -708,6 +712,39 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
         await quitAndClose(again.app)
       }
     })
+
+  test('on a machine that takes over 10 s to answer each regular check, koloft help run by a session there is answered after Koloft was closed and opened again, and the machine shows connected', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    installOnTheMachine(env, 'claude')
+    const { app, page } = await launchWithRemote(env)
+    try {
+      await startRemoteTab(page, env, 'claude')
+      await page.waitForTimeout(LAYOUT_SAVE_DEBOUNCE_SETTLE_MS)
+    } finally {
+      await quitAndClose(app)
+    }
+    everyHeartbeatTakes(env, LONGER_THAN_THE_10_S_ANOTHER_SSH_CALL_GETS_MS)
+
+    const again = await launchApp(env)
+    try {
+      const page2 = await again.firstWindow()
+      await waitBooted(page2)
+      await expect.poll(() => tabScriptAttaches(env), { timeout: 60_000 }).toBeGreaterThan(0)
+      const row = wsRows(page2, REMOTE_WS_NAME).first()
+      const tab = (await row.getAttribute('data-tab-id'))!
+      await expect
+        .poll(() => terminalText(page2, tab), { timeout: 60_000 })
+        .toContain('[fake-claude] session')
+
+      expect(await koloftInSession(page2, tab, 'help')).toBe('0')
+      expect(await terminalText(page2, tab)).toContain('koloft session new')
+      await expect(wsGroup(page2, REMOTE_WS_NAME).locator('.ws-conn')).toHaveClass(/\bon\b/)
+    } finally {
+      await quitAndClose(again)
+    }
+  })
 })
 
 test('when a message opens a closed Claude Code or Codex session on this Mac, or a Claude Code session on a machine, whose program then shows nothing for 30 s, session-troubles.log says so once for each, with the last step it reached; it says nothing of a session that starts, one that asks whether to trust its folder, or one taken back after Koloft crashed; and a sender closed before its message failed is not opened again to hear so', async ({

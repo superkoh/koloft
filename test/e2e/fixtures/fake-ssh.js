@@ -56,6 +56,19 @@ function runSh(cmd, stdin, extraEnv) {
   return r.status == null ? 1 : r.status
 }
 
+function nap(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+// PLATFORM§33
+if (fs.existsSync(path.join(STATE, 'connecting-hangs'))) {
+  log({ argv, phase: 'held' })
+  const givesUpAfter = argv.map((a) => /^ConnectTimeout=(\d+)$/.exec(a)).find(Boolean)
+  nap(givesUpAfter ? Number(givesUpAfter[1]) * 1000 : Infinity)
+  process.stderr.write('Connection timed out during banner exchange\n')
+  done(SSH_UNREACHABLE_EXIT)
+}
+
 const callsHeld = path.join(STATE, 'calls-held')
 function thisCallIsHeld() {
   let held
@@ -179,7 +192,12 @@ if (linkBreaksOnThisCall()) {
 }
 
 if (thisCallIsHeld()) {
-  const nap = new Int32Array(new SharedArrayBuffer(4))
-  while (fs.existsSync(callsHeld)) Atomics.wait(nap, 0, 0, 50)
+  while (fs.existsSync(callsHeld)) nap(50)
+}
+
+const slowCalls = path.join(STATE, 'slow-calls')
+if (fs.existsSync(slowCalls)) {
+  const { onCallsNaming, takeMs } = JSON.parse(fs.readFileSync(slowCalls, 'utf8'))
+  if (scriptSentAsBase64().includes(onCallsNaming)) nap(takeMs)
 }
 done(runSh(remoteCmd, argv.includes('-n') ? 'ignore' : 'inherit'))

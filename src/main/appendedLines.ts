@@ -26,6 +26,21 @@ export async function readAppendedLines(
   } finally {
     await fh?.close()
   }
+  return linesIn(newBytes, cur)
+}
+
+export function readAppendedLinesNow(file: string, cur: AppendCursor): string[] {
+  const fd = fs.openSync(file, 'r')
+  try {
+    const unread = Buffer.alloc(Math.max(0, fs.fstatSync(fd).size - cur.offset))
+    const bytesRead = fs.readSync(fd, unread, 0, unread.length, cur.offset)
+    return linesIn(unread.subarray(0, bytesRead), cur)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+function linesIn(newBytes: Buffer, cur: AppendCursor): string[] {
   if (!newBytes.length) return []
   cur.offset += newBytes.length
   const lastNl = newBytes.lastIndexOf(0x0a)

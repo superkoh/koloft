@@ -132,7 +132,7 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       )
     })
 
-    it('a Stop handled right next to a swap to a new transcript, as when the Stop and /clear land in the same mirror pull, ends nothing in the new transcript: its first turn ends once, at its own Stop, with all its words', async () => {
+    it('a Stop handled right next to a swap to a new transcript, as when the Stop and /clear land in the same mirror pull, ends the turn it came for, with its reply, and nothing in the new transcript: its first turn ends once, at its own Stop, with all its words', async () => {
       const tracker = await remoteTurnTab('31520000-0021-4000-8222-222222222222')
       tracker.receive('tabRT', { type: 'prompt' })
       append(human('old task', 0), said(text('Old reply.'), 0))
@@ -151,7 +151,12 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       tracker.bindSession('tabRT', newFile, newSid, RCWD, '', 'clear')
       theTurnsNowGoTo(newFile)
       await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
-      const endedBeforeTheNewTurn = ended.length
+      const theOldTurn = {
+        said: ['old task'],
+        reply: 'Old reply.',
+        endedAfterTheNextBegan: false
+      }
+      expect(endedTurns()).toEqual([theOldTurn])
 
       await aTurnThatGoesOnPastTheWaitForLastWords(
         tracker,
@@ -162,9 +167,10 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       )
       await expect
         .poll(() => ended.length, { timeout: TURN_TEXT_WAIT_SHORTENED_MS * 4 })
-        .toBeGreaterThan(endedBeforeTheNewTurn)
+        .toBeGreaterThan(1)
       await new Promise((r) => setTimeout(r, TURN_TEXT_WAIT_SHORTENED_MS * 1.5))
-      expect(endedTurns().slice(endedBeforeTheNewTurn)).toEqual([
+      expect(endedTurns()).toEqual([
+        theOldTurn,
         { said: ['new one'], reply: 'First.\n\nSecond.', endedAfterTheNextBegan: false }
       ])
     })

@@ -86,6 +86,7 @@ export const plugin: PluginManifest = {
       STATE_CHANGED.name,
       TOOL_DONE.name,
       TURN_OVER.name,
+      TAB_STOPPING.name,
       DIALOG_CLOSED.name
     ]
   }

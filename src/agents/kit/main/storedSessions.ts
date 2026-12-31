@@ -842,14 +842,21 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return pending
   }
 
-  private async waitForPrevious(key?: string): Promise<void> {
-    if (!key) return
+  previousRunEnding(key: string): Promise<void> | undefined {
     const previous = [...this.runs.values()].find(
       (r) => r.info?.sessionId === key || r.resumeKey === key
     )
-    if (previous?.stopping) {
+    if (!previous) return undefined
+    const dead = this.deps.pty.get(previous.tabId)?.alive === false
+    return previous.stopping || dead ? this.stop(previous.tabId) : undefined
+  }
+
+  private async waitForPrevious(key?: string): Promise<void> {
+    if (!key) return
+    const ending = this.previousRunEnding(key)
+    if (ending) {
       this.relaunchingKeys.add(key)
-      await previous.stopping
+      await ending
     }
     this.assertStarting()
     if (this.aliveTabFor(key)) throw new Error(`This ${this.label} session is already open.`)
@@ -1214,6 +1221,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     const nativeExit = nativeExitCode === 0 && this.exitedOnItsOwn(run) && !run.explicitStop
     const unexpectedExit = nativeExitCode !== undefined && nativeExitCode !== 0 && !run.explicitStop
     run.explicitStop = true
+    if (unexpectedExit && run.info) run.info.alive = false
     run.stopping = Promise.resolve()
       .then(() => this.endRun(run))
       .then(async () => {

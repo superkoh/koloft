@@ -1293,7 +1293,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
     }
   })
 
-  test('koloft session close also stops the background program the session left running and closes the ended session it started, worktree and branch too', async ({
+  test('koloft session close also stops the background program the session left running and closes the ended session it started, worktree and branch too; stopping that one with koloft session stop told the session that started it nothing', async ({
     env
   }) => {
     test.setTimeout(240_000)
@@ -1337,6 +1337,7 @@ test.describe('`koloft` inside a Koloft tab: the command Koloft puts on PATH rea
         .toBeTruthy()
       const leftRunning = Number(fs.readFileSync(pidFile, 'utf8'))
       expect(processAlive(leftRunning)).toBe(true)
+      expect(reportReached(env, 'claude', '')).not.toContain('ended unexpectedly')
 
       expect(await koloftInSession(page, 'session close')).toBe('0')
       expect(await shownTermText(page, CENTER)).toContain(
