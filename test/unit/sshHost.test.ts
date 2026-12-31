@@ -15,7 +15,8 @@ import { REMOTE_AGENT_SHIM } from '../../src/main/agentShim'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
 import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
 import type { BytesResult } from '../../src/main/remote/ssh'
-import { dirProbeOn, planResume } from '../../src/main/resumePlan'
+import { dirProbeOn, gitProbes, planResume } from '../../src/main/resumePlan'
+import { isAHalfMadeWorktree } from '../../src/main/sessionWorktrees'
 import type { ResumePlan } from '../../src/shared/types'
 import { shellOnThisMacAsTheMachine } from './helpers/agentTabs'
 import { SHARED_CONNECTION_IS_FULL } from './helpers/anotherMachine'
@@ -1079,6 +1080,67 @@ describe('a remote Workbench while the ssh link is down', () => {
     })
     expect(await planOn(machine())).toEqual({ action: 'direct', cwd: keyed(repo) })
   })
+
+  // PLATFORM§33
+  it.each([
+    { left: 'neither its folder nor its branch is left', halfMade: false, baseRef: 'HEAD' },
+    { left: 'its folder is half made', halfMade: true, baseRef: 'worktree-w1' }
+  ])(
+    'opening an ended session in a worktree of which $left makes it again, also when the full shared connection refuses each question and ssh answers it over a login of its own; when no login of its own works, it says that too many tabs share one connection, whichever question that starts at (the plan Claude Code, Codex and Antigravity share)',
+    async ({ halfMade, baseRef }) => {
+      const tree = path.join(repo, '.claude', 'worktrees', 'w1')
+      if (halfMade) {
+        fs.mkdirSync(tree, { recursive: true })
+        git('branch', 'worktree-w1')
+      }
+      const planOn = (host: SshHost): Promise<ResumePlan> =>
+        planResume(
+          {
+            id: 's1',
+            title: 'ended',
+            worktree: 'w1',
+            cwd: keyed(tree),
+            running: false,
+            invalidCwd: false,
+            mtime: 1
+          },
+          {
+            dirExists: dirProbeOn(host),
+            halfMade: (dir) => isAHalfMadeWorktree(dir, host),
+            occupantOf: () => null,
+            ...gitProbes(host.gitOut)
+          }
+        )
+      const { code, stderr } = SHARED_CONNECTION_IS_FULL
+      const [refusedLine] = stderr.split('\n')
+      const overItsOwnLogin: typeof runOnMachine = async (cmd, opts) => {
+        const r = await runOnMachine(cmd, opts)
+        return { ...r, stderr: `${refusedLine}\n${r.stderr}` }
+      }
+      const madeAgain = {
+        action: 'rebuild',
+        worktreePath: keyed(tree),
+        baseRef: baseRef === 'HEAD' ? git('rev-parse', 'HEAD').trim() : baseRef
+      }
+      expect(await planOn(machine(overItsOwnLogin))).toMatchObject(madeAgain)
+
+      let asked = 0
+      let fullFrom = Infinity
+      const fills = machine((cmd, opts) =>
+        ++asked < fullFrom ? runOnMachine(cmd, opts) : sshFails(code, stderr)()
+      )
+      expect(await planOn(fills)).toMatchObject(madeAgain)
+      const questions = asked
+      expect(questions).toBeGreaterThan(2)
+      for (fullFrom = 1; fullFrom <= questions; fullFrom++) {
+        asked = 0
+        expect(await planOn(fills), `full from question ${fullFrom} on`).toEqual({
+          action: 'unavailable',
+          reason: 'connection-full'
+        })
+      }
+    }
+  )
 
   it('refuses a session start with ssh’s reason when the machine is out of reach, but not when it only needs someone to sign in, which the session tab is for, nor when ssh is merely slow', async () => {
     const needsPassword = sshFails(255, 'puser@devbox: Permission denied (publickey,password).')

@@ -74,8 +74,7 @@ function noteMasterRoom<R extends { code: number | null; stderr: string }>(
 ): R {
   const said = onSpill(movesAtStart) ? saidByTheFullMasterItLeft(r) : r
   if (movesOf(host) !== movesAtStart) return said
-  const aNewLoginWorks = !NEEDS_SOMEONE_TO_SIGN_IN.test(r.stderr)
-  const moveToSpill = !onSpill(movesAtStart) && refusedByAFullMaster(r) && aNewLoginWorks
+  const moveToSpill = !onSpill(movesAtStart) && refusedByAFullMaster(r) && !aTabCouldSignIn(r)
   const moveBack = onSpill(movesAtStart) && r.code === SSH_LINK_BROKE_EXIT && !endedByKoloft
   if (moveToSpill || moveBack) connectionMovesOfHost.set(host, movesAtStart + 1)
   return said
@@ -96,7 +95,7 @@ export function needsSignIn(r: { code: number | null; stderr: string }): boolean
 }
 
 export function gaveNoAnswer(r: { code: number | null; stderr: string }): boolean {
-  return sshLinkBroke(r) && !aTabCouldSignIn(r)
+  return sshLinkBroke(r) && !needsSignIn(r)
 }
 
 export function machineOutOfReach(r: { code: number | null; stderr: string }): boolean {
@@ -250,16 +249,16 @@ export async function runSshBytes(
   remoteCmd: string,
   opts: RunSshOptions
 ): Promise<BytesResult> {
-  const r = await runSshBytesOnce(host, remoteCmd, opts)
-  const neverStartedThere = refusedByAFullMaster(r) && aTabCouldSignIn(r)
-  return neverStartedThere ? runSshBytesOnce(host, remoteCmd, opts) : r
+  const first = await runSshBytesOnce(host, remoteCmd, opts)
+  const turnedAway = refusedByAFullMaster(first.r) && aTabCouldSignIn(first.r)
+  return turnedAway && !first.started ? (await runSshBytesOnce(host, remoteCmd, opts)).r : first.r
 }
 
 function runSshBytesOnce(
   host: string,
   remoteCmd: string,
   opts: RunSshOptions
-): Promise<BytesResult> {
+): Promise<{ r: BytesResult; started: boolean }> {
   const sent = markedFirst(remoteCmd)
   const { onTheLine, input } = fittingTheSharedConnection(sent, opts.input)
   const movesAtStart = movesOf(host)
@@ -275,7 +274,10 @@ function runSshBytesOnce(
     timeoutMs: opts.timeoutMs ?? AN_SSH_CALL_IS_STOPPED_AFTER_MS,
     maxBuffer: opts.maxBuffer ?? 64 * 1024 * 1024,
     input
-  }).then((r) => noteMasterRoom(host, movesAtStart, { ...r, stdout: answerOf(sent, r.stdout) }))
+  }).then((r) => ({
+    r: noteMasterRoom(host, movesAtStart, { ...r, stdout: answerOf(sent, r.stdout) }),
+    started: r.stdout.includes(ANSWER_LINE)
+  }))
 }
 
 const HALF_OF_WHAT_THE_SHARED_CONNECTION_TAKES_AT_ONCE = 4096

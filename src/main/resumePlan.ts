@@ -11,7 +11,7 @@ import { firstFreeNameIfAny, SESSION_WORKTREES_FOLDER } from '@shared/worktreeNa
 import { errorText } from '@core/errorText'
 import { branchExists, type GitOut } from '@core/worktree'
 import type { Host } from './host/host'
-import { problemOf, refusedByAFullMaster, WantsSignIn } from './remote/ssh'
+import { refusedByAFullMaster, WantsSignIn } from './remote/ssh'
 import type {
   BackendSessionRow,
   ResumeFailure,
@@ -34,8 +34,8 @@ export class ConnectionIsFull extends MachineOutOfReach {
   }
 }
 
-export function noAnswerFrom(r: { code: number | null; stderr: string }): MachineOutOfReach {
-  return refusedByAFullMaster(r) ? new ConnectionIsFull() : new MachineOutOfReach(problemOf(r))
+export function noAnswerFrom(r: { stderr: string }, said?: string): MachineOutOfReach {
+  return refusedByAFullMaster(r) ? new ConnectionIsFull() : new MachineOutOfReach(said)
 }
 
 export type MachineDidNotAnswer = 'sign-in-first' | 'connection-full' | 'unreachable'
@@ -123,8 +123,7 @@ export function dirProbeOn(
 
 export function gitProbes(git: GitOut): Pick<ResumeProbes, 'branchExists' | 'headAt'> {
   const failed = (said: string, noAnswer?: boolean): void => {
-    if (refusedByAFullMaster({ stderr: said })) throw new ConnectionIsFull()
-    if (noAnswer) throw new MachineOutOfReach()
+    if (noAnswer) throw noAnswerFrom({ stderr: said })
   }
   return {
     branchExists: (repoDir, branch) => branchExists(git, repoDir, branch, failed),

@@ -186,7 +186,7 @@ import type {
 } from '@core/agent/ask'
 import type { ToolCall } from '@core/moment'
 import { oncePerName, watchAndSweepJsonDrops, watchJsonDrops } from '../../../main/jsonDrops'
-import { refusedByAFullMaster } from '../../../main/remote/ssh'
+import { sshLinkBroke } from '../../../main/remote/ssh'
 import { isAHalfMadeWorktree, makeOrRefillWorktree } from '../../../main/sessionWorktrees'
 import { GIT_REF_RE } from '../../../main/gitSteps'
 import {
@@ -195,6 +195,7 @@ import {
   gitProbes,
   ConnectionIsFull,
   MachineOutOfReach,
+  noAnswerFrom,
   occupantName,
   planResume,
   rebuildRefused,
@@ -2291,7 +2292,7 @@ export class ClaudeBackend implements SessionBackend {
       agentStartedUnder
     ])
     if (code !== 0)
-      throw refusedByAFullMaster({ stderr }) ? new ConnectionIsFull() : new MachineOutOfReach()
+      throw sshLinkBroke({ code }) ? noAnswerFrom({ stderr }) : new MachineOutOfReach()
     let last: StatusLine
     try {
       last = JSON.parse(stdout.toString('utf8'))

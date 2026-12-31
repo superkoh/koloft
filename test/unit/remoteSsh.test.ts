@@ -129,6 +129,42 @@ describe('when the shared connection to a machine has no room for another comman
     expect(needsSignIn(askedOnBoth)).toBe(true)
   })
 
+  // PLATFORM§33
+  it.each([0, 1])(
+    'a command the full connection refuses, that then runs over a login of its own and itself says "Permission denied", ending with %i, moves the ones after it to a connection of their own',
+    async (code) => {
+      sshThat(
+        `echo "mux_client_request_session: session request failed: Session open refused by peer" >&2; echo koloft-answer-starts-here; echo "cat: secret: Permission denied" >&2; exit ${code}`
+      )
+      const host = `key-box-ends-with-${code}`
+      expect((await runSsh(host, 'cat secret', { controlDir: tmp })).code).toBe(code)
+      await runSsh(host, 'true', { controlDir: tmp })
+      expect(socketsUsed()).toEqual(['%C', '%C-spill'])
+    }
+  )
+
+  // PLATFORM§33
+  it.each([
+    { on: 'the shared connection', socket: '%C', movedOff: false },
+    { on: 'the connection of its own', socket: '%C-spill', movedOff: true }
+  ])(
+    'a command that began on the machine and then lost its link, started on $on, is never run a second time, also when what it said reads as a refusal and a login turned down',
+    async ({ socket, movedOff }) => {
+      const refusal =
+        'echo "mux_client_request_session: session request failed: Session open refused by peer" >&2'
+      const host = `began-there-box-${movedOff}`
+      sshThat(`${refusal}; exit 255`)
+      if (movedOff) await runSsh(host, 'true', { controlDir: tmp })
+      fs.rmSync(calls, { force: true })
+      sshThat(
+        `${refusal}; echo koloft-answer-starts-here; echo pushed; echo "git@github.com: Permission denied (publickey)." >&2; exit 255`
+      )
+      const pushed = await runSsh(host, 'git push', { controlDir: tmp })
+      expect(pushed).toMatchObject({ code: 255, stdout: 'pushed\n' })
+      expect(socketsUsed()).toEqual([socket])
+    }
+  )
+
   describe('on a machine that wants a password, where a connection of one’s own is turned down', () => {
     const opts = { controlDir: tmp }
     const roomAgain = path.join(tmp, 'room-again')

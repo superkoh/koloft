@@ -750,7 +750,7 @@ export class SshHost implements Host, Machine {
   async dirExistsOrThrow(dir: string): Promise<boolean> {
     const r = await this.testDir(dir)
     if (needsSignIn(r)) throw new WantsSignIn(problemOf(r))
-    if (sshLinkBroke(r)) throw noAnswerFrom(r)
+    if (sshLinkBroke(r)) throw noAnswerFrom(r, problemOf(r))
     return r.code === 0
   }
 
