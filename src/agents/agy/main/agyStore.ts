@@ -173,6 +173,8 @@ export interface SummaryRow {
   workspace_uris: unknown
   last_modified_time: unknown
   step_count: unknown
+  non_top_level?: unknown
+  left_out?: boolean
   born?: unknown
   touched?: unknown
   annotation?: unknown
@@ -203,10 +205,21 @@ function firstFolder(uris: unknown): string | undefined {
 }
 
 // AGY§8
-export const TOP_LEVEL_ROWS = `select conversation_id, title, preview, workspace_uris, last_modified_time, step_count
+const topLevelRows = (moreColumns = ''): string =>
+  `select conversation_id, title, preview, workspace_uris, last_modified_time, step_count${moreColumns}
   from conversation_summaries
   where (parent_conversation_id is null or parent_conversation_id = '')
     and (app_data_dir is null or app_data_dir = '' or app_data_dir = '${AGY_APP_DIR}')`
+
+// AGY§8
+export const TOP_LEVEL_ROWS = topLevelRows(', non_top_level')
+// AGY§8
+export const TOP_LEVEL_ROWS_BEFORE_1_6_4 = topLevelRows()
+
+// AGY§8
+export function leaveOutScriptedRuns(rows: SummaryRow[], leaveOut: boolean): SummaryRow[] {
+  return rows.map((row) => ({ ...row, left_out: leaveOut && row.non_top_level === 1 }))
+}
 
 const MAX_ANCESTOR_HOPS = 16
 
@@ -283,14 +296,23 @@ function readStepsWithoutSummary(row: SummaryRow, geminiDir: string, id: string)
   return true
 }
 
-export async function listAgyConversations(geminiDir: string): Promise<HistoryEntry[]> {
+export async function listAgyConversations(
+  geminiDir: string,
+  scriptedRunsLeftOut = false
+): Promise<HistoryEntry[]> {
   const db = summariesDb(geminiDir)
   if (!fs.existsSync(db)) return []
   const { DatabaseSync } = await import('node:sqlite')
   const sqlite = new DatabaseSync(db, { readOnly: true })
   let rows: SummaryRow[]
   try {
-    rows = sqlite.prepare(TOP_LEVEL_ROWS).all() as unknown as SummaryRow[]
+    let listed: ReturnType<typeof sqlite.prepare>
+    try {
+      listed = sqlite.prepare(TOP_LEVEL_ROWS)
+    } catch {
+      listed = sqlite.prepare(TOP_LEVEL_ROWS_BEFORE_1_6_4)
+    }
+    rows = listed.all() as unknown as SummaryRow[]
   } finally {
     sqlite.close()
   }
@@ -304,7 +326,7 @@ export async function listAgyConversations(geminiDir: string): Promise<HistoryEn
     if (!row.title) row.title = readAnnotationTitle(geminiDir, id)
     return true
   })
-  return historyEntries(kept)
+  return historyEntries(leaveOutScriptedRuns(kept, scriptedRunsLeftOut))
 }
 
 export function historyEntries(rows: SummaryRow[]): HistoryEntry[] {
@@ -323,7 +345,8 @@ export function historyEntries(rows: SummaryRow[]): HistoryEntry[] {
       name: (typeof row.title === 'string' && row.title) || annotated || null,
       preview: typeof row.preview === 'string' ? row.preview : undefined,
       createdAt: born ? seconds(born) : updatedAt,
-      updatedAt
+      updatedAt,
+      ...(row.left_out && { leftOutOfLists: true })
     }
     return [entry]
   })
@@ -332,13 +355,19 @@ export function historyEntries(rows: SummaryRow[]): HistoryEntry[] {
 // AGY§8
 export const AGY_LIST_JS = `import fs from 'fs'
 import { DatabaseSync } from 'node:sqlite'
-const [dir, sql] = process.argv.slice(1)
+const [dir, accounts, sql, sqlBefore, ...accountNames] = process.argv.slice(1)
 const db = dir + '/conversation_summaries.db'
 let rows = []
 if (fs.existsSync(db)) {
   const sqlite = new DatabaseSync(db, { readOnly: true })
   try {
-    rows = sqlite.prepare(sql).all()
+    let listed
+    try {
+      listed = sqlite.prepare(sql)
+    } catch {
+      listed = sqlite.prepare(sqlBefore)
+    }
+    rows = listed.all()
   } finally {
     sqlite.close()
   }
@@ -365,7 +394,20 @@ rows = rows.filter((row) => {
     return false
   }
 })
-process.stdout.write(JSON.stringify(rows))
+const settingsIn = (folder) => {
+  try {
+    return JSON.parse(fs.readFileSync(folder + '/settings.json', 'utf8'))
+  } catch {
+    return {}
+  }
+}
+process.stdout.write(
+  JSON.stringify({
+    rows,
+    ownersSettings: settingsIn(dir),
+    accountsSettings: accountNames.map((name) => settingsIn(accounts + '/' + name + '/${AGY_APP_DIR}'))
+  })
+)
 `
 
 const USER_REQUEST = /<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/
@@ -705,6 +747,7 @@ export class TranscriptFollower {
   private historyUnread: boolean
   private readAsHistory: Turn[] = []
   private toTellAgain?: Turn
+  private anotherRunsAfterIt = false
   private reading: Promise<unknown>
 
   constructor(
@@ -717,8 +760,10 @@ export class TranscriptFollower {
       : Promise.resolve()
   }
 
-  catchUp(onlyEnded = false): Promise<TurnsAndTokens> {
-    const read = this.reading.then(() => this.readWhatWasAdded(false, onlyEnded))
+  // AGY§10
+  async catchUp(onlyEnded = false): Promise<TurnsAndTokens> {
+    const sizeWhenAsked = fs.statSync(this.file, { throwIfNoEntry: false })?.size
+    const read = this.reading.then(() => this.readWhatWasAdded(false, onlyEnded, sizeWhenAsked))
     this.reading = read.catch(() => undefined)
     return read
   }
@@ -727,15 +772,22 @@ export class TranscriptFollower {
     return this.tails.lastReply(turn)
   }
 
-  tellATurnReadAsHistoryAgain(turnsAfterIt: number): void {
+  tellATurnReadAsHistoryAgain(turnsAfterIt: number, anotherRunsNow: boolean): void {
     this.reading = this.reading.then(() => {
       this.toTellAgain = this.readAsHistory.at(-1 - turnsAfterIt)
+      this.anotherRunsAfterIt = anotherRunsNow
       this.readAsHistory = []
       if (this.toTellAgain) this.toldReply.delete(this.toTellAgain)
     })
   }
 
-  private async readWhatWasAdded(asHistory: boolean, onlyEnded = false): Promise<TurnsAndTokens> {
+  private async readWhatWasAdded(
+    asHistory: boolean,
+    onlyEnded = false,
+    sizeWhenAsked = Infinity
+  ): Promise<TurnsAndTokens> {
+    const lastStillRuns = onlyEnded || this.anotherRunsAfterIt
+    this.anotherRunsAfterIt = false
     const unreadable = { turns: [], ...this.tokensSoFar() }
     const size = (await fs.promises.stat(this.file).catch(() => undefined))?.size
     if (size === undefined || (asHistory && size === 0)) return unreadable
@@ -750,9 +802,10 @@ export class TranscriptFollower {
       endedTurnsAreHistory = true
     }
     const ended: Turn[] = []
-    while (this.cursor.offset < size) {
+    const upTo = Math.min(size, sizeWhenAsked)
+    while (this.cursor.offset < upTo) {
       const from = this.cursor.offset
-      const lines = await readAppendedLines(this.file, size, this.cursor)
+      const lines = await readAppendedLines(this.file, upTo, this.cursor)
       if (lines === null) return unreadable
       if (this.cursor.offset === from) break
       for (const line of lines) {
@@ -771,7 +824,7 @@ export class TranscriptFollower {
     for (const turn of history) this.toldReply.set(turn, this.asItStands(turn).reply)
     if (asHistory) this.readAsHistory = history
     this.historyUnread = false
-    const due = onlyEnded ? ended : last ? [...ended, last] : ended
+    const due = last && !lastStillRuns ? [...ended, last] : ended
     if (this.toTellAgain && !due.includes(this.toTellAgain)) due.unshift(this.toTellAgain)
     this.toTellAgain = undefined
     const snapshots: Turn[] = []

@@ -180,6 +180,7 @@ import {
 } from './components/settings/loginFlow'
 import { TopbarUsage } from './components/TopbarUsage'
 import { WorldClock } from './components/WorldClock'
+import { useDismissOnOutside } from './components/menuPlace'
 import { UpdateModal } from './components/UpdateModal'
 import { useToolsChanged } from './useInstalledBackends'
 import { Welcome } from './components/Welcome'
@@ -217,6 +218,7 @@ function focusedWorkbench(): HTMLElement | null {
 }
 
 const NOTES_ISLAND = '.isl-notes'
+const ADD_WORKSPACE_MENU = 'add-workspace'
 
 function caretInNote(): boolean {
   return !!document.activeElement?.matches(`${NOTES_ISLAND} .ed-area`)
@@ -380,6 +382,7 @@ export default function App(): JSX.Element {
   const [connectorsWs, setConnectorsWs] = useState<string | null>(null)
   const [connectorSetups, setConnectorSetups] = useState<ConnectorSetupMeta[]>([])
   const [addMenu, setAddMenu] = useState(false)
+  const closeAddMenu = useCallback(() => setAddMenu(false), [])
   const [remoteDialog, setRemoteDialog] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const closePalette = useCallback((): void => setPaletteOpen(false), [])
@@ -922,12 +925,7 @@ export default function App(): JSX.Element {
     [showToast, showAddedWorkspace]
   )
   useEffect(() => window.api.shortcuts.onAddWorkspace(() => void addWorkspace()), [addWorkspace])
-  useEffect(() => {
-    if (!addMenu) return undefined
-    const close = (): void => setAddMenu(false)
-    window.addEventListener('click', close)
-    return () => window.removeEventListener('click', close)
-  }, [addMenu])
+  useDismissOnOutside(addMenu, closeAddMenu, ADD_WORKSPACE_MENU)
   useEffect(
     () =>
       window.api.shortcuts.onOpenSettings(() => {
@@ -1681,6 +1679,7 @@ export default function App(): JSX.Element {
           )}
           <button
             className={'tb-ico' + (workspaceRows.length === 0 ? ' on' : '')}
+            data-menu={ADD_WORKSPACE_MENU}
             onClick={(e) => {
               e.stopPropagation()
               setAddMenu((v) => !v)
@@ -1693,7 +1692,8 @@ export default function App(): JSX.Element {
           {addMenu && (
             <div
               className="menu addws-menu"
-              onMouseLeave={() => setAddMenu(false)}
+              data-menu={ADD_WORKSPACE_MENU}
+              onMouseLeave={closeAddMenu}
               onClick={(e) => e.stopPropagation()}
             >
               <div

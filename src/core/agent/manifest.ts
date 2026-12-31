@@ -38,6 +38,7 @@ export interface AgentFlags {
   aMessageKoloftCannotSeeMayRunAfterANo: boolean
   commandsItRunsCanHaveATerminalOfTheirOwn: boolean
   runsCommandsInASandboxWhereSudoCannotStart: boolean
+  asksBeforeEvenAPlainCommandWhenItMayEditFiles: boolean
   questionToolTakesNoOptionDescriptions: boolean
   removesItsWorktreeAsItExits: boolean
   turnEndCanComeBeforeItsReplyIsWritten: boolean

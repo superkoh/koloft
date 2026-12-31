@@ -79,7 +79,7 @@ then sent to the session as the caller’s message: maybe
 the raw ask: app-server frame: {"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"22222222-2222-4222-8222-222222222222","turnId":"t1","itemId":"call_2","command":"touch approved.txt","cwd":"/home/me/proj","reason":"Write the probe file outside the sandbox"}}
 the session row's small line: Wants to run: touch approved.txt
 Discord card: body:
-    Codex asks to run (Write the probe file outside the sandbox):
+    Codex asks to run (`Write the probe file outside the sandbox`):
     ```
     touch approved.txt
     ```
