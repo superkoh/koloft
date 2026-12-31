@@ -6385,7 +6385,13 @@ function registerIpc(): void {
     setAccountEnabled(name, kind, enabled === true)
     pushAccounts()
   })
-  ipcMain.handle(CH.accounts.probe, () => probeAllForPanel())
+  ipcMain.handle(CH.accounts.probe, async (_e, recheck: unknown) => {
+    if (recheck === true) {
+      await probeAllInFlight?.catch(() => {})
+      sessionBackends.forgetAvailability()
+    }
+    return probeAllForPanel()
+  })
   ipcMain.handle(
     CH.accounts.beginSignIn,
     (_e, kind: unknown, name: unknown, again: unknown): Promise<SignInStart> | SignInStart =>
