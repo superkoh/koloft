@@ -43,6 +43,7 @@ import { alsoTell } from '@agents/kit/main/ownCopyOnAMachine'
 import {
   CLAUDE_CHOSEN_IN_THE_TAB,
   HAND_THE_CHOICE_TO_THE_TAB,
+  handTheSwitchesOfTheirShellToTheTab,
   NO_COPY_CHOSEN,
   takeTheChosenClaude
 } from './claudeCopyOnAMachine'
@@ -394,6 +395,7 @@ interface ClaudeTabPlace {
   besideFirstPrompt?: string
   attaches?: boolean
   loginPath?: string
+  updateSwitches: Record<string, string>
 }
 
 const OWNER_TEXT_SUFFIX = '.owner.md'
@@ -403,7 +405,7 @@ const OWNER_TEXT_VAR = 'koloft_owner_text'
 export const claudeTabProgram = (tab: ClaudeTabPlace, c: ClaudeTab): TabProgram => ({
   run: claudeRun(tab.tabId, c),
   ownCopy: c.ownCopy,
-  beforeTmux: `${takeTheChosenClaude(tab.tabId, c.ownCopy, !!c.tellThatTheirsIsNewer, tab.loginPath)}${c.trustFolder ? trustOnTheMachine(tab.cwd) : ''}${c.pictureFolder ? trustOnTheMachine(c.pictureFolder) : ''}${c.onAGateway ? KEEP_A_SAVED_KEY_FROM_THE_GATEWAY : ''}${claudeFirstRun(tab)}${c.ownCopy || c.onAGateway ? HAND_THE_CHOICE_TO_THE_TAB : ''}`,
+  beforeTmux: `${takeTheChosenClaude(tab.tabId, c.ownCopy, !!c.tellThatTheirsIsNewer, tab.loginPath, tab.updateSwitches)}${c.trustFolder ? trustOnTheMachine(tab.cwd) : ''}${c.pictureFolder ? trustOnTheMachine(c.pictureFolder) : ''}${c.onAGateway ? KEEP_A_SAVED_KEY_FROM_THE_GATEWAY : ''}${claudeFirstRun(tab)}${handTheSwitchesOfTheirShellToTheTab(tab.updateSwitches)}${c.ownCopy || c.onAGateway ? HAND_THE_CHOICE_TO_THE_TAB : ''}`,
   whenItEnds: '',
   envThatWouldSignItInAsAnotherAccount: CLAUDE_AUTH_ENV_VARS,
   files: {
@@ -513,6 +515,7 @@ export async function launchClaudeOnMachine(
   // ADR-0030
   if (pickKey && !account) throw new Error(d.noAccountMessage())
   const loginPath = startsTmux ? await opened.loginPath : ''
+  const updateSwitches = startsTmux ? await opened.updateSwitches : {}
   // CC§9
   const model = spec.model && account?.env.ANTHROPIC_MODEL ? args.args.indexOf('--model') : -1
   const claudeArgs = args.args.filter((_, i) => model < 0 || (i !== model && i !== model + 1))
@@ -546,7 +549,8 @@ export async function launchClaudeOnMachine(
             ownerWords: spec.ownerWords,
             besideFirstPrompt: spec.besideFirstPrompt,
             attaches: !startsTmux,
-            loginPath
+            loginPath,
+            updateSwitches
           },
           {
             settings: d.hookSettings(
