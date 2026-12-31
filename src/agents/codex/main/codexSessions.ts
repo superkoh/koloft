@@ -601,6 +601,7 @@ interface CodexRun extends StoredRun {
   startsNext?: { permission: LaunchPermission; limits?: object }
   mayHoldAPickNobodyNoted?: boolean
   unaskedByAPick?: boolean
+  neverAskedBeforeAPick: Set<string>
 }
 
 type PermissionItRanWith = Pick<CodexRun, 'permission' | 'bypassing' | 'unaskedByAPick'>
@@ -939,7 +940,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
           ? { ...event.thread, cwd: this.machineDeps().keyed(machine, event.thread.cwd) }
           : event.thread,
         event.change,
-        this.permissionToKeepFor(bound, event)
+        bound.permission === 'bypass' && !bound.conductor && saysItAsks(event.limits)
+          ? 'default'
+          : bound.permission
       )
       if (forkedFrom && bound.info) this.deps.forked(forkedFrom, bound.info.sessionId)
       this.listenToItsThread(bound, event.thread.id)
@@ -972,23 +975,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const left = info?.nativeSessionId
     const itsServerGaveFullAccess =
       change === 'switch' && itsServerMayNameLimits(run) && hasFullAccess(limits)
-    if (isTheOneItTookUp && run.tookUpAConversation) {
-      if (runsUnasked(limits)) run.bypassing = true
-      else if (run.permission === 'bypass' && saysItAsks(limits)) {
-        this.keepAsOneThatAsks(run, this.keyOf(thread.id, run.machine))
-        run.bypassing = itsServerGaveFullAccess
-      }
+    if (isTheOneItTookUp && run.permission === 'bypass' && saysItAsks(limits)) {
+      this.keepAsOneThatAsks(run, this.keyOf(thread.id, run.machine))
+      if (run.tookUpAConversation) run.bypassing = itsServerGaveFullAccess
     }
     if (isTheOneItTookUp || left === thread.id) return
     const { permission, bypassing, unaskedByAPick } = run
-    if (left) {
-      const pickedAsking = this.permissionAResumeKeeps(info.sessionId) === 'default'
-      run.permissionOfEachItLeft[left] = {
-        permission: pickedAsking ? 'default' : permission,
-        bypassing,
-        unaskedByAPick
-      }
-    }
+    if (left) run.permissionOfEachItLeft[left] = { permission, bypassing, unaskedByAPick }
     if (forkedNowFrom) {
       if (named[forkedNowFrom]) named[thread.id] = named[forkedNowFrom]
       run.bypassing ||= !!run.tookUpAConversation && itsServerGaveFullAccess
@@ -1008,11 +1001,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ? [this.permissionKeptBy(run, thread.id), asks]
         : [startsNext?.permission ?? this.permissionOfANewTab(), !unasked]
     run.permission = meant === 'bypass' && itDiffers ? 'default' : meant
-    run.bypassing =
-      run.permission === 'bypass' ||
-      itsServerGaveFullAccess ||
-      run.unaskedByAPick ||
-      (unasked && !!run.permissionOfEachItLeft[thread.id]?.bypassing)
+    run.bypassing = run.permission === 'bypass' || itsServerGaveFullAccess || run.unaskedByAPick
     if (change === 'replace' && startsNext?.limits) named[thread.id] = startsNext.limits
   }
 
@@ -1022,26 +1011,19 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (run.info?.nativeSessionId !== threadId) return
     run.unaskedByAPick = isAPickNeverToAsk(pick)
     if (run.tookUpAConversation) run.bypassing = run.unaskedByAPick
-    if (!run.unaskedByAPick) this.keepAsOneThatAsks(run, run.info.sessionId)
+    const key = run.info.sessionId
+    if (!run.unaskedByAPick) this.keepAsOneThatAsks(run, key)
+    else if (run.neverAskedBeforeAPick.delete(key)) {
+      if (run.tookUpAConversation) run.permission = 'bypass'
+      this.store.updateMember(key, { permission: 'bypass' })
+    }
   }
 
   private keepAsOneThatAsks(run: CodexRun, key: string): void {
-    if (run.conductor) return
-    if (run.tookUpAConversation && run.permission === 'bypass') run.permission = 'default'
-    if (this.permissionAResumeKeeps(key) === 'bypass')
-      this.store.updateMember(key, { permission: undefined })
-  }
-
-  private permissionToKeepFor(
-    { permission, permissionOfEachItLeft, machine, conductor }: CodexRun,
-    { thread, limits, forkedNowFrom }: Omit<ThreadOpened, 'type'>
-  ): LaunchPermission {
-    if (permission !== 'bypass' || conductor) return permission
-    const from = forkedNowFrom ?? thread.id
-    const keptBefore =
-      permissionOfEachItLeft[from]?.permission ??
-      this.permissionAResumeKeeps(this.keyOf(from, machine))
-    return keptBefore === 'default' || saysItAsks(limits) ? 'default' : permission
+    if (run.conductor || this.permissionAResumeKeeps(key) !== 'bypass') return
+    run.neverAskedBeforeAPick.add(key)
+    if (run.tookUpAConversation) run.permission = 'default'
+    this.store.updateMember(key, { permission: undefined })
   }
 
   private permissionOfANewTab(): LaunchPermission {
@@ -1548,6 +1530,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       unaskedByAPick: known.unaskedByAPick,
       permissionOfEachItLeft: known.permissionOfEachItLeft ?? {},
       limitsNamedInEachItStarted: known.limitsNamedInEachItStarted ?? {},
+      neverAskedBeforeAPick: new Set(),
       conductor: known.conductor,
       home: known.home,
       shim: known.shim,
@@ -3019,6 +3002,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         tookUpAConversation: !!opts.resumeSessionId,
         permissionOfEachItLeft: {},
         limitsNamedInEachItStarted: {},
+        neverAskedBeforeAPick: new Set(),
         conductor,
         machine,
         serverKey: machine && serverKey,
