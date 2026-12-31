@@ -113,7 +113,6 @@ export class MachineRequests {
   private onceItsCallerIsKnown(machine: string, agentRequest: DropHandlerFor): DropHandlerFor {
     const waitedToBeKnown = new Set<string>()
     const callerAskedAbout = new Set<string>()
-    const askedWhoRanThere = new Set<string>()
     return (name) => {
       const answer = agentRequest(name)
       if (!answer) return null
@@ -123,12 +122,8 @@ export class MachineRequests {
         if (this.waitsToBeKnown(machine, raw)) {
           waitedToBeKnown.add(name)
           const tmux = (raw as { tmux?: string } | null)?.tmux ?? ''
-          const startedThere = this.d.tabOfTmuxSession(machine, tmux)
-          if (!startedThere || attachedToAnAgentThatKeptRunning(startedThere)) return
-          if (askedWhoRanThere.has(name)) return
-          askedWhoRanThere.add(name)
-          const [, id] = REQUEST_NAME.exec(name)!
-          void this.d.hosts.machine(machine).tmux.speakForWhoRanThere(startedThere, tmux, id)
+          const tabId = this.d.tabOfTmuxSession(machine, tmux)
+          if (tabId) void this.d.hosts.machine(machine).tmux.speakForWhoRanThere(tabId, tmux)
           return
         }
         if (!waitedToBeKnown.has(name) && !this.sentBeforeItsTabAttached(raw))

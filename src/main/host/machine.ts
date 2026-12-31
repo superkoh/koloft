@@ -65,7 +65,7 @@ export interface Machine {
     endedByKoloft(sessionId: string): Promise<boolean>
     rename(tabId: string, from: string, to: string): Promise<boolean>
     sessionStartedUnder(tabId: string): Promise<string | undefined>
-    speakForWhoRanThere(tabId: string, tmuxName: string, requestId: string): Promise<void>
+    speakForWhoRanThere(tabId: string, tmuxName: string): Promise<void>
   }
   answerRequest(requestId: string, reply: string | null): Promise<void>
   requestCallerWaits(requestId: string, pid: number): Promise<RequestCallerState | undefined>

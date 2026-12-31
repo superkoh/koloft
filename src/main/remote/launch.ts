@@ -253,7 +253,7 @@ sh "$M/ensure.sh"${whatToEnsure(program, spec.loginPath)} || exit $?
 cd ${shq(spec.cwd)}${spec.fallbackCwd ? ` || cd ${shq(spec.fallbackCwd)}` : ''} || exit 3
 rm -f "${H}.json" "${H}${STATUS_LOG_SUFFIX}" "${H}${LEVEL_SHOWN_SUFFIX}" "${T}.exit" "${T}.screen" "${T}.tmux" "${remoteHeldByFile(spec.tabId)}"
 ${removeReportsOfDeadAgentsUnder(spec.tmuxName, sessionIdOfTmux(spec.tmuxName) ?? spec.tmuxName)}
-${standingFilesOfThisTab}${program.beforeTmux}${passIntoATmuxThatHoldsOne(T, spec.tmuxName, spec.tabId, keepTheTabItRanUnder(T, spec.tmuxName))}
+${standingFilesOfThisTab}${program.beforeTmux}${passIntoATmuxThatHoldsOne(T, spec.tmuxName, spec.tabId)}
 [ -n "$${TAB_PASS_ENV}" ] && ( umask 077; printf '${TAB_PASS_ENV}=%s\\n' "$${TAB_PASS_ENV}" > "${T}${TAB_PASS_FILE_SUFFIX}" ); unset ${TAB_PASS_ENV}
 [ -n "$${ACCOUNT_ENV_HELD_IN_MEMORY}" ] && ( umask 077; printf '%s\\n' "$${ACCOUNT_ENV_HELD_IN_MEMORY}" > "${T}.env" ); unset ${ACCOUNT_ENV_HELD_IN_MEMORY}
 endsUnderTheTabThatStarted '${spec.tmuxName}'
@@ -311,37 +311,35 @@ export function writeTabPassFile(dir: string, tabId: string): void {
 const tabPassIntoTmux = (T: string, target: string, tabId: string): string =>
   `[ -n "$${TAB_PASS_ENV}" ] && ( umask 077; printf 'set-environment -t %s KOLOFT_TAB_ID %s\\nset-environment -t %s ${TAB_PASS_ENV} %s\\n' "${target}" ${tabId} "${target}" "$${TAB_PASS_ENV}" > "${T}.keys" ) && tmux -L koloft source-file "${T}.keys"; rm -f "${T}.keys"`
 
-// ADR-0052
-const passIntoATmuxThatHoldsOne = (T: string, target: string, tabId: string, first = ''): string =>
-  `if ${tmuxHoldsATabPass(target)}; then ${first}${tabPassIntoTmux(T, target, tabId)}; fi`
-
 export const A_CLIENT_IS_ATTACHED = 'a-client-is-attached'
 const RAN_UNDER_ENV = 'KOLOFT_TAB_RAN_UNDER'
-const THE_TAB_SCRIPT_GETS_THERE_WITHIN_S = 60
+
+const heldByTmux = (target: string, name: string): string =>
+  `tmux -L koloft show-environment -t "${target}" ${name} 2>/dev/null`
 
 const tabItRunsUnder = (target: string): string =>
-  `[ -n "$(tmux -L koloft list-clients -t "${target}" 2>/dev/null)" ] && echo ${A_CLIENT_IS_ATTACHED}; tmux -L koloft show-environment -t "${target}" ${TAB_ID_ENV} 2>/dev/null; tmux -L koloft show-environment -t "${target}" ${TAB_PASS_ENV} 2>/dev/null`
+  `[ -n "$(tmux -L koloft list-clients -t "${target}" 2>/dev/null)" ] && echo ${A_CLIENT_IS_ATTACHED}; ${heldByTmux(target, TAB_ID_ENV)}; ${heldByTmux(target, TAB_PASS_ENV)}`
+
+const isInTmux = (target: string, tabId: string): string =>
+  `[ "$(${heldByTmux(target, TAB_ID_ENV)})" = "${TAB_ID_ENV}=${tabId}" ]`
+
+const keepTheTabItRanUnder = (T: string, target: string): string =>
+  `u=$({ ${tabItRunsUnder(target)}; } | tr '\\n' ' '); ( umask 077; printf 'set-environment -t %s ${RAN_UNDER_ENV} "%s"\\n' "${target}" "$u" > "${T}.keys" ) && tmux -L koloft source-file "${T}.keys"; unset u`
 
 // ADR-0052
-const keepTheTabItRanUnder = (T: string, target: string): string =>
-  `u=$({ ${tabItRunsUnder(target)}; } | tr '\\n' ' '); ( umask 077; printf 'set-environment -t %s ${RAN_UNDER_ENV} "%s"\\n' "${target}" "$u" > "${T}.keys" ) && tmux -L koloft source-file "${T}.keys"; unset u; `
+const passIntoATmuxThatHoldsOne = (T: string, target: string, tabId: string): string =>
+  `if ${tmuxHoldsATabPass(target)}; then ${isInTmux(target, tabId)} || { ${keepTheTabItRanUnder(T, target)}; }; ${tabPassIntoTmux(T, target, tabId)}; fi`
 
 export function tabItRunsUnderCmd(tmuxName: string): string {
   assertSafeNames(tmuxName)
   return remoteShCommand(tabItRunsUnder('$1'), [tmuxName])
 }
 
-export function tabItRanUnderCmd(tmuxName: string, requestId: string, tabId: string): string {
-  assertSafeNames(tmuxName, requestId, tabId)
+export function tabItRanUnderCmd(tmuxName: string, tabId: string): string {
+  assertSafeNames(tmuxName, tabId)
   return remoteShCommand(
-    `held() { tmux -L koloft show-environment -t "$1" $2 2>/dev/null; }
-for i in $(seq ${THE_TAB_SCRIPT_GETS_THERE_WITHIN_S}); do
-  [ -f "${REMOTE_HOOK_DIR}/req-$2.json" ] || exit 1
-  [ "$(held "$1" ${TAB_ID_ENV})" = "${TAB_ID_ENV}=$3" ] && break
-  sleep 1
-done
-held "$1" ${RAN_UNDER_ENV} | sed 's/^[^=]*=//' | tr ' ' '\\n'`,
-    [tmuxName, requestId, tabId]
+    `${isInTmux('$1', '$2')} || exit 1; ${heldByTmux('$1', RAN_UNDER_ENV)} | sed 's/^[^=]*=//' | tr ' ' '\\n'`,
+    [tmuxName, tabId]
   )
 }
 
