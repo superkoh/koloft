@@ -115,6 +115,7 @@ export type InboxCardInput = Partial<Omit<InboxCardBody, 'title' | 'level'>> & {
 
 export type ChoiceAnswer = Record<string, string[] | { own: string }>
 export type InboxAnswers = Record<string, ChoiceAnswer | string>
+export const ADDED_WORDS = 'koloft:added-words'
 
 export interface InboxPlace {
   workspace: string
@@ -467,6 +468,16 @@ export function visibleActions(card: InboxCard): InboxAction[] {
   return card.state === 'closed' ? [] : card.actions
 }
 
+function hasATextBoxOfItsOwn(card: InboxCard): boolean {
+  return card.blocks.some(
+    (b) => b.type === 'input' || (b.type === 'choice' && b.questions.some((q) => q.ownAnswer))
+  )
+}
+
+export function takesAddedWords(card: InboxCard): boolean {
+  return visibleActions(card).length > 0 && !hasATextBoxOfItsOwn(card)
+}
+
 function picksOf(q: InboxQuestion, picked: string[]): InboxOption[] {
   return q.options.filter((o) => picked.includes(o.id))
 }
@@ -536,6 +547,11 @@ export function fillTemplate(template: string, card: InboxCard, answers: InboxAn
   return template.replace(/\{(title|key|status|answers|answer:([^}]+))\}/g, (_, name, id) =>
     id ? answerText(card, id, answers) : fields[name]()
   )
+}
+
+export function taskWithAddedWords(task: string, answers: InboxAnswers): string {
+  const words = String(answers[ADDED_WORDS] ?? '').trim()
+  return words ? `${task}\n\nThe owner added: «${words}»` : task
 }
 
 export function envelopeHead(card: InboxCard, action: InboxAction): string {

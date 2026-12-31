@@ -42,6 +42,7 @@ const APP_KEPT_ON_RESET: readonly (keyof AppSettings)[] = [
   'gitMachines',
   'inbox',
   'sessionDefaults',
+  'sessionDefaultsRepositories',
   'projectSettingsAnswers',
   'koloftPicks',
   'everyWorkspaceInstructions'
@@ -55,6 +56,7 @@ const APP_WRITTEN_BY_MAIN_ONLY: readonly (keyof AppSettings)[] = [
   'gitSuggestionsDismissed',
   'gitMachines',
   'sessionDefaults',
+  'sessionDefaultsRepositories',
   'projectSettingsAnswers',
   'everyWorkspaceInstructions'
 ]
@@ -96,6 +98,7 @@ export function sanitizeLoadedSettings(raw: unknown): Settings {
   merged.newProjectFolders = textsIn(merged.newProjectFolders)
   merged.movedWorkspaces = textsIn(merged.movedWorkspaces)
   merged.sessionDefaults = sanitizeSessionDefaults(merged.sessionDefaults)
+  merged.sessionDefaultsRepositories = textsIn(merged.sessionDefaultsRepositories)
   merged.projectSettingsAnswers = cleanProjectSettingsAnswers(merged.projectSettingsAnswers)
   merged.koloftPicks = cleanPicks(merged.koloftPicks)
   merged.everyWorkspaceInstructions = cleanVersions(merged.everyWorkspaceInstructions)

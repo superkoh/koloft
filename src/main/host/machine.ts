@@ -44,7 +44,7 @@ export interface OpenedTmux {
   launchCommand(tabId: string, content: TabContent): string
 }
 
-export type RequestCallerState = 'runs' | 'gone' | 'request-gone'
+export type RequestCallerState = 'runs' | 'runs-in-a-namespace' | 'gone' | 'request-gone'
 
 export interface Machine {
   readonly name: string

@@ -27,8 +27,10 @@ import {
   machineHome,
   remoteDir
 } from './helpers/remote'
-import { installAgentFor, writeGitIdentity, type E2EEnv } from './helpers/env'
-import { showBrowse, waitPanelAttached } from './helpers/workbench'
+import { installAgentFor, installFakeGh, writeGitIdentity, type E2EEnv } from './helpers/env'
+import { hostResolverSwitch } from './helpers/fixtureServer'
+import { addAccount, withFakeGithubFor } from './helpers/githubAccounts'
+import { showBrowse, waitPanelAttached, wbTabs } from './helpers/workbench'
 
 const gitButton = (page: Page): Locator => page.locator('.wb-git')
 const gitMenuItem = (page: Page, name: string): Locator =>
@@ -66,6 +68,21 @@ function addOrigin(dir: string, home: string): string {
   gitOut(home, 'init', '-q', '--bare', origin)
   gitOut(dir, 'remote', 'add', 'origin', origin)
   return origin
+}
+
+function addGithubRemoteWhosePushesStayHere(
+  dir: string,
+  home: string,
+  name: string,
+  repo: string
+): string {
+  const server = path.join(home, `${name}.git`)
+  gitOut(home, 'init', '-q', '--bare', server)
+  gitOut(dir, 'remote', 'add', name, `https://github.com/${repo}.git`)
+  gitOut(dir, 'config', `remote.${name}.pushurl`, server)
+  gitOut(dir, 'config', 'protocol.allow', 'never')
+  gitOut(dir, 'config', 'protocol.file.allow', 'always')
+  return server
 }
 
 async function commitThroughTheMenu(page: Page, dir: string, file: string): Promise<void> {
@@ -239,6 +256,56 @@ test.describe('Workbench · Commit… and Push for any git repository: a branch 
       await expect(gitButton(page)).toHaveCount(0)
     } finally {
       await quitAndClose(app)
+    }
+  })
+
+  test('GE7: in a clone with the remotes sam and upstream and no origin, signed in as sam-work, Push and Open pull request… send the branch to sam-work’s repository, open its page, and send nothing to upstream', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    const dir = env.workspaces.a
+    repoOn(dir, env.home, 'feature/login')
+    const mine = addGithubRemoteWhosePushesStayHere(dir, env.home, 'sam', 'sam-work/shop')
+    const theirs = addGithubRemoteWhosePushesStayHere(dir, env.home, 'upstream', 'acme/shop')
+    installFakeGh(env, {})
+    env.extraArgs.push(hostResolverSwitch(['github.com']))
+    const github = await withFakeGithubFor(env)
+    addAccount(env, github, 'sam-work', 'gho_e2e_sam')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await startSessionIn(page, 'ws-a')
+      await waitPanelAttached(page)
+      await expect(gitButton(page)).toHaveText('feature/login', { timeout: 30_000 })
+
+      await gitButton(page).click()
+      await expect(gitMenuItem(page, 'Push')).toHaveAttribute('title', / on sam /, {
+        timeout: 30_000
+      })
+      await page.keyboard.press('Escape')
+      await pushThroughTheMenu(page, dir, mine, 'feature/login')
+      expect(gitOut(dir, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('sam/feature/login')
+
+      await commitThroughTheMenu(page, dir, 'GE7-new.txt')
+      await page.locator('.wb-gh').click({ button: 'right' })
+      await page.locator('.wb-ghmenu .mi', { hasText: 'Open pull request…' }).click()
+      await expect
+        .poll(
+          () =>
+            wbTabs(page).evaluateAll((tabs) =>
+              tabs.map((tab) => decodeURIComponent(tab.getAttribute('title') ?? '')).join('\n')
+            ),
+          { timeout: 60_000 }
+        )
+        .toContain('/sam-work/shop/compare/feature/login?expand=1')
+      expect(gitOut(mine, 'rev-parse', 'refs/heads/feature/login')).toBe(
+        gitOut(dir, 'rev-parse', 'HEAD')
+      )
+      expect(gitOut(theirs, 'for-each-ref')).toBe('')
+    } finally {
+      await quitAndClose(app)
+      await github.close()
     }
   })
 })

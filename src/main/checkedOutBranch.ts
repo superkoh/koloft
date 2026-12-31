@@ -29,7 +29,7 @@ printf '%s\\n' "$remotes" | while IFS= read -r remote; do
 done`
 
 const ORIGIN_OR_EVERY_REMOTE_SH = `remotes=origin
-git remote get-url origin >/dev/null 2>&1 || remotes=$(git remote 2>/dev/null)`
+git config --get remote.origin.url >/dev/null 2>&1 || remotes=$(git remote 2>/dev/null)`
 
 const TOLD = '0'
 const NO_REPOSITORY = '2'
@@ -59,6 +59,10 @@ for inside in */ .[!.]*/; do
   answer $it_is "\${inside%/}" "$?" "$says"
 done
 exit 0`
+
+const ITS_REMOTES_SH = `cd "$1" 2>/dev/null || exit 1
+${ORIGIN_OR_EVERY_REMOTE_SH}
+${REMOTES_AND_THEIR_SERVERS_SH}`
 
 // PLATFORM§30
 const WHERE_ITS_BRANCH_IS_PUSHED_SH = `cd "$1" 2>/dev/null || exit 0
@@ -132,12 +136,20 @@ interface RemoteOfAClone {
   repo: string
 }
 
+export interface OwnRemote extends RemoteOfAClone {
+  mayBePushedTo: boolean
+}
+
+export interface RemotesOfAClone {
+  own: OwnRemote | undefined
+  repos: string[]
+}
+
 function itsOwnRemote(
   remotes: RemoteOfAClone[],
   pushDefault: string,
   accounts: AccountOnAServer[]
-): RemoteOfAClone | undefined {
-  if (remotes.length < 2) return remotes[0]
+): OwnRemote | undefined {
   const isUnder = (places: string[], repo: string): boolean =>
     places.some((place) => repo.toLowerCase().startsWith(`${place.toLowerCase()}/`))
   const onGithub = accounts.filter(({ platform }) => isGhPlatform(platform))
@@ -148,6 +160,11 @@ function itsOwnRemote(
   const isPushedTo = ({ name }: RemoteOfAClone): boolean => name === pushDefault
   const isNotTheOriginal = ({ name }: RemoteOfAClone): boolean =>
     name !== WHAT_THE_ORIGINAL_OF_A_FORK_IS_CALLED
+  const known = (its: RemoteOfAClone): OwnRemote => ({
+    ...its,
+    mayBePushedTo: isMine(its) || isPushedTo(its)
+  })
+  if (remotes.length < 2) return remotes[0] && known(remotes[0])
   let left = remotes
   for (const fits of [isMine, isOnGithub, isPushedTo, isNotTheOriginal]) {
     const fitting = left.filter(fits)
@@ -156,20 +173,39 @@ function itsOwnRemote(
   const [its] = left
   const isTheOnlyOne = left.every(({ repo }) => repo.toLowerCase() === its.repo.toLowerCase())
   const mayBeCounted = [isMine, isPushedTo, isNotTheOriginal].some((fits) => fits(its))
-  return isTheOnlyOne && mayBeCounted ? its : undefined
+  return isTheOnlyOne && mayBeCounted ? known(its) : undefined
 }
 
-function repoSaidBy(
-  [pushDefault, ...lines]: string[],
-  accounts: AccountOnAServer[]
-): Pick<RepositoryInFolder, 'mayBeOneOf'> & { repo: string | null } {
+function remotesSaidBy([pushDefault, ...lines]: string[], accounts: AccountOnAServer[]) {
   const remotes = lines.filter(Boolean).map((line) => {
     const [name, url, hostname] = line.split('\t')
     return { name, repo: repoOnItsServer(url, hostname, accounts) ?? ON_NO_SERVER }
   })
-  const its = itsOwnRemote(remotes, pushDefault, accounts)
-  if (its || !remotes.length) return { repo: its?.repo || null }
-  return { repo: null, mayBeOneOf: remotes.flatMap(({ repo }) => repo || []) }
+  return {
+    its: itsOwnRemote(remotes, pushDefault, accounts),
+    hasRemotes: remotes.length > 0,
+    repos: remotes.flatMap(({ repo }) => repo || [])
+  }
+}
+
+function repoSaidBy(
+  lines: string[],
+  accounts: AccountOnAServer[]
+): Pick<RepositoryInFolder, 'mayBeOneOf'> & { repo: string | null } {
+  const { its, hasRemotes, repos } = remotesSaidBy(lines, accounts)
+  if (its || !hasRemotes) return { repo: its?.repo || null }
+  return { repo: null, mayBeOneOf: repos }
+}
+
+export async function remotesOfAClone(
+  dir: string,
+  machine: ScriptRunner,
+  accounts: AccountOnAServer[]
+): Promise<RemotesOfAClone | undefined> {
+  const said = await machine.runScript(ITS_REMOTES_SH, [barePath(dir)], ASKING_GIT_TAKES_AT_MOST_MS)
+  if (said === null) return undefined
+  const { its, repos } = remotesSaidBy(said.split('\n'), accounts)
+  return { own: its?.repo ? its : undefined, repos }
 }
 
 export async function repositoriesInFolder(
