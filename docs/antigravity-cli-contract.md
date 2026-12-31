@@ -1300,8 +1300,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `toolCall.name` `write_file` / `edit_file` with those `args`. `edit_file`'s result
   reads "Made 1 replacement in <path> starting at line 2 (+1/-1 lines)." with no
   unified diff.
-- **`write_to_file` and `replace_file_content` are gone since agy 1.4.3; the version
-  decides, not the Gemini model.** 2026-12-31, macOS arm64 builds from the GitHub
+- **On the API-key route `write_to_file` and `replace_file_content` are gone since agy
+  1.4.3, whichever Gemini model runs.** 2026-12-31, macOS arm64 builds from the GitHub
   releases, a throwaway home, `agy -p --dangerously-skip-permissions` against a fake
   Gemini server (API-key route) that called `replace_file_content` on a file; one run per
   cell:
@@ -1319,8 +1319,9 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   Koloft dependents: `replace_file_content` is the one file tool whose arguments
   Koloft does not count lines from, so each such edit makes `lastDiffFor` read the whole
   transcript. On made-up transcripts (same day, median of 25 reads) that took 1.4 ms for
-  1 MB, 4.1 ms for 3.47 MB and 25.6 ms for 25 MB. Only 1.4.0 to 1.4.2 can reach it: once
-  `MIN_AGY_VERSION` is 1.4.3 or later, `lastDiffFor` can go.
+  1 MB, 4.1 ms for 3.47 MB and 25.6 ms for 25 MB. That only 1.4.0 to 1.4.2 reach it on
+  every route and model is inferred, not checked. Before `lastDiffFor` goes, raise
+  `MIN_AGY_VERSION` to 1.4.3 or later and check a Google sign-in and a Claude model.
 - A command that outlives `WaitMsBeforeAsync` returns "running as a background task
   with task id: <conv>/task-N … logs at file://…/brain/<id>/.system_generated/tasks/task-N.log".
   `manage_task` handles these background tasks (`Action: "list" | "kill" | "status" | "send_input"`,
