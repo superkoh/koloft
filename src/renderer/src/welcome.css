@@ -199,9 +199,12 @@
   width: 0;
   height: 0;
 }
+.wl-script mask {
+  mask-type: alpha;
+}
 .wl-script text {
   dominant-baseline: text-before-edge;
-  fill: #fff;
+  fill: #000;
 }
 .wl-sheen {
   position: absolute;
