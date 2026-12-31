@@ -35,14 +35,19 @@ describe('which launches take a model and thinking by layers — a task’s own,
 })
 
 describe('where a workspace’s session defaults are kept', () => {
+  const nothingRemembered = {
+    repositoryOf: () => undefined,
+    rememberRepository: () => {}
+  }
   const keeper = (repo: string | null, reachable = true) => {
     let saved: Record<string, SessionDefaults> = {}
     const store = projectDefaults({
+      ...nothingRemembered,
       rootOf: (dir) => dir.replace(/\/\.claude\/worktrees\/.*$/, ''),
       reachable: async () => {
         if (!reachable) throw new Error('down')
       },
-      repoOf: async () => repo,
+      repoOf: async () => ({ repo }),
       saved: () => saved,
       save: (all) => {
         saved = all
@@ -76,11 +81,12 @@ describe('where a workspace’s session defaults are kept', () => {
       'octo/app': { picks: { codex: { model: 'sol' } } }
     }
     const store = projectDefaults({
+      ...nothingRemembered,
       rootOf: (dir) => dir,
       reachable: async () => {},
       repoOf: async (root, fresh) => {
         lookups = [...lookups, `${fresh ? 'fresh' : 'kept'} ${root}`]
-        return fresh && root === '/work/app' ? 'octo/app' : null
+        return { repo: fresh && root === '/work/app' ? 'octo/app' : null }
       },
       saved: () => saved,
       save: () => {},
@@ -110,9 +116,10 @@ describe('where a workspace’s session defaults are kept', () => {
     const keeperOf = (before: Record<string, SessionDefaults>) => {
       let saved = before
       const store = projectDefaults({
+        ...nothingRemembered,
         rootOf: (dir) => dir.replace(/\/\.claude\/worktrees\/.*$/, ''),
         reachable: async () => {},
-        repoOf: async () => 'octo/app',
+        repoOf: async () => ({ repo: 'octo/app' }),
         saved: () => saved,
         save: (all) => {
           saved = all
@@ -147,13 +154,14 @@ describe('where a workspace’s session defaults are kept', () => {
     let refuses = (_why: Error): void => {}
     let linkIsUp = false
     const store = projectDefaults({
+      ...nothingRemembered,
       rootOf: (dir) => dir,
       reachable: () =>
         new Promise<void>((resolve, reject) => {
           answers = resolve
           refuses = reject
         }),
-      repoOf: async (_root, fresh) => (fresh && linkIsUp ? 'octo/app' : null),
+      repoOf: async (_root, fresh) => ({ repo: fresh && linkIsUp ? 'octo/app' : null }),
       saved: () => ({ 'octo/app': forRepo }),
       save: () => {},
       now: () => 0
@@ -173,13 +181,14 @@ describe('where a workspace’s session defaults are kept', () => {
   it('asks nothing at all, not even whether the machine answers, while no workspace has defaults', async () => {
     let lookups = 0
     const store = projectDefaults({
+      ...nothingRemembered,
       rootOf: (dir) => dir,
       reachable: async () => {
         lookups++
       },
       repoOf: async () => {
         lookups++
-        return null
+        return { repo: null }
       },
       saved: () => ({}),
       save: () => {},

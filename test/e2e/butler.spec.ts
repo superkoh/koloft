@@ -28,6 +28,7 @@ import {
   discordOnDisk,
   closeMenu,
   FAKE_CODEX_SESSION_TITLE,
+  gitInit,
   koloftMessagesIn,
   landsOnTheWorkspaceRow,
   menuItemTexts,
@@ -57,7 +58,7 @@ import {
 } from './helpers/p1'
 import { codexCalls } from './helpers/codex'
 import { startFakeDiscord } from './helpers/fakeDiscord'
-import { cloneOf } from './helpers/githubAccounts'
+import { addAccount, cloneOf, withFakeGithubFor } from './helpers/githubAccounts'
 import { runGit, setupGitFixture } from './helpers/gitFixture'
 import { closeSettings, EXT, openPluginPage, openSettings } from './helpers/extensions'
 import {
@@ -938,9 +939,17 @@ test.describe('The butler: one global session at the top of the sessions list, k
     }
   })
 
-  test('the butler’s koloft todo prints how to sort out the to-dos, each workspace and the sessions waiting on the owner; koloft todo note keeps a workspace’s to-do note in Koloft’s settings; a session in a workspace is refused koloft todo', async ({
+  test('the butler’s koloft todo prints how to sort out the to-dos, each workspace and the sessions waiting on the owner; koloft todo note keeps a workspace’s to-do note in Koloft’s settings, under its folder where the signed-in accounts tell which of its remotes is the owner’s; a session in a workspace is refused koloft todo', async ({
     env
   }) => {
+    const cloneWithoutOrigin = env.workspaces.b
+    gitInit(cloneWithoutOrigin)
+    runGit(cloneWithoutOrigin, 'remote', 'add', 'sam', 'https://github.com/sam-work/shop.git')
+    runGit(cloneWithoutOrigin, 'remote', 'add', 'upstream', 'https://github.com/acme/shop.git')
+    runGit(cloneWithoutOrigin, 'config', 'protocol.allow', 'never')
+    installFakeGh(env, {})
+    const github = await withFakeGithubFor(env)
+    addAccount(env, github, 'sam-work', 'gho_e2e_sam')
     const { page, close } = await launched(env)
     try {
       await startSessionIn(page, 'ws-a')
@@ -963,6 +972,15 @@ test.describe('The butler: one global session at the top of the sessions list, k
         .poll(() => Object.values((settingsOnDisk(env).todoNotes ?? {}) as Record<string, string>))
         .toEqual(['Issues assigned to me.'])
       expect(await koloftSays(page, 'todo note ws-a')).toContain('Issues assigned to me.')
+      expect(await koloftSays(page, 'todo note ws-b -- "Ship the shop."')).toContain(
+        'Saved the to-do note'
+      )
+      await expect
+        .poll(() => settingsOnDisk(env).todoNotes)
+        .toEqual({
+          [env.workspaces.a]: 'Issues assigned to me.',
+          [cloneWithoutOrigin]: 'Ship the shop.'
+        })
 
       await switchToRow(page, wsRows(page, 'ws-a'))
       expect(await koloftRun(page, 'todo')).toEqual({
@@ -971,6 +989,7 @@ test.describe('The butler: one global session at the top of the sessions list, k
       })
     } finally {
       await close()
+      await github.close()
     }
   })
 

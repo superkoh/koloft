@@ -602,6 +602,10 @@ describe('koloft gh in the butler’s session', () => {
       const solo = clone('solo', 'git@github.com:acme/solo.git', 'the-only-remote')
       git(workspace, 'config', 'remote.upstream.url', 'https://github.com/parent/app.git')
       nothingPicked = clone('nothing-picked', 'https://github.com/acme/free.git')
+      const forked = clone('forked', 'https://github.com/carol/shop.git', 'carol')
+      git(forked, 'config', 'remote.upstream.url', 'https://github.com/parent/shop.git')
+      const twoForks = clone('two-forks', 'https://github.com/kim/tool.git', 'kim')
+      git(twoForks, 'config', 'remote.lee.url', 'https://github.com/lee/tool.git')
       setup = {
         known: [ERIN, account('gina', { host: SERVER }), CAROL, BOB],
         pinned: [
@@ -610,6 +614,8 @@ describe('koloft gh in the butler’s session', () => {
           formatRemoteKey(MACHINE, workspace),
           workspace,
           solo,
+          forked,
+          twoForks,
           inner
         ],
         picked: {
@@ -617,6 +623,8 @@ describe('koloft gh in the butler’s session', () => {
           [formatRemoteKey(MACHINE, workspace)]: account('dora', { machine: MACHINE }),
           [workspace]: CAROL,
           [solo]: CAROL,
+          [forked]: CAROL,
+          [twoForks]: CAROL,
           [inner]: account('gina', { host: SERVER })
         }
       }
@@ -626,6 +634,7 @@ describe('koloft gh in the butler’s session', () => {
       ['acme/app', 'carol'],
       ['acme/solo', 'carol'],
       ['Acme/SOLO', 'carol'],
+      ['carol/shop', 'carol'],
       ['github.com/acme/app', 'carol'],
       ['GitHub.com/ACME/App', 'carol'],
       ['https://github.com/acme/app', 'carol'],
@@ -691,6 +700,16 @@ describe('koloft gh in the butler’s session', () => {
       ['no repository is named', PR_LIST, 'bob'],
       ['no workspace holds the repository', [...PR_LIST, '--repo', 'octo/other'], 'bob'],
       ['a workspace is only a fork of the repository', [...PR_LIST, '--repo', 'parent/app'], 'bob'],
+      [
+        'a workspace with no origin holds a fork of the repository',
+        [...PR_LIST, '--repo', 'parent/shop'],
+        'bob'
+      ],
+      [
+        'a workspace with no origin holds copies of two others, one of them named',
+        [...PR_LIST, '--repo', 'kim/tool'],
+        'bob'
+      ],
       ['nothing is picked for its workspace', [...PR_LIST, '-R', 'acme/free'], 'bob']
     ])('when %s runs as the default account', async (_when, args, login) => {
       const k = butler(setup)

@@ -99,6 +99,7 @@ describe('what the settings keep for a row that moves', () => {
       ],
       gitSuggestionsDismissed: [ws, `${ws}/libs/two`, NEIGHBOUR],
       sessionDefaults: { [ws]: defaults, [NEIGHBOUR]: defaults },
+      sessionDefaultsRepositories: { [ws]: 'sam/shop', [NEIGHBOUR]: 'sam/tool' },
       projectSettingsAnswers: { [ws]: answers, [NEIGHBOUR]: answers },
       todoNotes: { [ws]: '- [ ] ship it', [NEIGHBOUR]: '- [ ] rest' }
     })
@@ -110,13 +111,19 @@ describe('what the settings keep for a row that moves', () => {
       gitPicks: expect.arrayContaining(expected.gitPicks!)
     })
     expect(moved.gitPicks).toHaveLength(3)
-    for (const key of ['sessionDefaults', 'projectSettingsAnswers', 'todoNotes'] as const)
+    for (const key of [
+      'sessionDefaults',
+      'sessionDefaultsRepositories',
+      'projectSettingsAnswers',
+      'todoNotes'
+    ] as const)
       expect(moved[key]).not.toHaveProperty([FROM])
 
     expect(settingsOfTheMovedRow(moved, row)).toMatchObject({
       gitPicks: moved.gitPicks,
       gitSuggestionsDismissed: moved.gitSuggestionsDismissed,
       sessionDefaults: moved.sessionDefaults,
+      sessionDefaultsRepositories: moved.sessionDefaultsRepositories,
       projectSettingsAnswers: moved.projectSettingsAnswers,
       todoNotes: moved.todoNotes,
       movedWorkspaces: moved.movedWorkspaces

@@ -1472,6 +1472,18 @@ describe('the hook mirror as Koloft found it before its first pull of this run',
     expect(sync.sizeInTheMirrorBeforeThisRun(path.join(mirror, 'pty-b.status.jsonl'))).toBe(0)
   })
 
+  it('counts a file as come to the mirror this run only once a round noted what the mirror held, and never one it held then, pulled again or not', async () => {
+    const [before, since] = ['req-before.json', 'req-since.json'].map((f) => path.join(mirror, f))
+    fs.writeFileSync(before, '{}')
+    expect(sync.cameToTheMirrorThisRun('devbox', since)).toBe(false)
+    sync.start()
+    await tick(1)
+    for (const file of [before, since]) fs.writeFileSync(file, '{"argv":["help"]}')
+    await tick(2000)
+    expect(sync.cameToTheMirrorThisRun('devbox', before)).toBe(false)
+    expect(sync.cameToTheMirrorThisRun('devbox', since)).toBe(true)
+  })
+
   for (const code of [12, 255])
     it(`says the mirror was pulled this run only once a pull of the hook folder ran, not while the machine answers its heartbeat and that pull fails with exit ${code}`, async () => {
       hookPull = pullExits(code)

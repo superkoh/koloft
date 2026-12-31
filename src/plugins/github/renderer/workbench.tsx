@@ -22,7 +22,8 @@ function sameGithub(a: GithubInfo | null, b: GithubInfo | null): boolean {
     a.branch === b.branch &&
     a.pr === b.pr &&
     a.pending === b.pending &&
-    a.failed === b.failed
+    a.failed === b.failed &&
+    a.canPush === b.canPush
   )
 }
 
@@ -38,26 +39,40 @@ function useGithubInfo(root: string | null): {
     let alive = true
     const force = forcedRecheckRoot.current === root
     if (force) forcedRecheckRoot.current = null
-    const settle = (info: GithubInfo | null): void => {
+    const show = (info: GithubInfo | null): void =>
       setGot((prev) =>
         prev && prev.root === root && sameGithub(prev.info, info) ? prev : { root, info }
       )
-      if (!force || !info || info.pending) return
+    let isCheckToBeAnswered = force
+    const answerTheCheck = (info: GithubInfo | null): void => {
+      if (!isCheckToBeAnswered || info?.pending) return
+      isCheckToBeAnswered = false
+      if (!info) return
       const st = useStore.getState()
       if (info.failed) st.showToast('Could not reach GitHub.')
       else if (info.pr === null) {
         st.showToast(`No pull request found for ${info.branch ?? 'this checkout'}.`)
       }
     }
-    void window.api.github.info(root, force).then((info) => {
-      if (alive) settle(info)
-    })
+    let asked = 0
+    const ask = async (isTheCheck: boolean): Promise<void> => {
+      const mine = ++asked
+      const info = await window.api.github.info(root, isTheCheck)
+      if (!alive) return
+      if (mine === asked) show(info)
+      if (isTheCheck) answerTheCheck(info)
+    }
+    void ask(force)
     const off = window.api.github.onInfo((r, info) => {
-      if (alive && r === root) settle(info)
+      if (!alive || r !== root) return
+      show(info)
+      answerTheCheck(info)
     })
+    const offAccounts = window.api.gitAccounts.onUpdate(() => void ask(false))
     return () => {
       alive = false
       off()
+      offAccounts()
     }
   }, [root, nonce])
   const recheck = useCallback((): void => {
@@ -309,7 +324,7 @@ export function GithubMenu({
           {`Open pull request #${info.pr}`}
         </button>
       )}
-      {info.pr === null && info.branch !== null && (
+      {info.pr === null && info.branch !== null && info.canPush && (
         <button
           className="mi"
           role="menuitem"

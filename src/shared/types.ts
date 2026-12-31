@@ -406,6 +406,7 @@ export interface AppSettings {
   gitMachines: Record<string, GitMachine>
   inbox: InboxSettings
   sessionDefaults: Record<string, SessionDefaults>
+  sessionDefaultsRepositories: Record<string, string>
   projectSettingsAnswers: ProjectSettingsAnswers
   koloftPicks: Partial<Record<BackendId, OwnPick>>
   everyWorkspaceInstructions: InstructionsVersion[]
@@ -520,6 +521,7 @@ export const APP_DEFAULT_SETTINGS: AppSettings = {
   gitMachines: {},
   inbox: DEFAULT_INBOX_SETTINGS,
   sessionDefaults: {},
+  sessionDefaultsRepositories: {},
   projectSettingsAnswers: {},
   koloftPicks: {},
   everyWorkspaceInstructions: []
@@ -1050,6 +1052,7 @@ export interface GithubInfo {
   pr: number | null
   pending: boolean
   failed: boolean
+  canPush: boolean
 }
 
 export type GithubTarget = 'repo' | 'issues' | 'pulls' | 'pr' | 'compare'
@@ -1071,7 +1074,7 @@ export type GitStepResult = { ok: true } | { ok: false; reason: string }
 export interface GitReadiness {
   head: GitHead
   commitable: boolean
-  hasPushRemote: boolean
+  pushRemote: string | null
 }
 
 export interface GithubItem {
