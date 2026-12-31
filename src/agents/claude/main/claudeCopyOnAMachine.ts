@@ -46,21 +46,33 @@ export function takeTheChosenClaude(
   tabId: string,
   wanted: OwnCopyWanted | undefined,
   tellThatTheirsIsNewer: boolean,
-  loginPath: string | undefined
+  loginPath: string | undefined,
+  updateSwitches: Record<string, string>
 ): string {
   if (!wanted) return ''
   const theirsMayBeOnTheLoginPath = loginPath ? `PATH="$PATH":${shq(loginPath)}\n` : ''
+  const switchedInTheirShell = Object.entries(updateSwitches)
+    .map(([name, value]) => `${shq(`${name}=${value}`)} `)
+    .join('')
   return (
     theirsMayBeOnTheLoginPath +
     takeTheChosenCopy({
       product: agent.productName,
       tabId,
       tellThatTheirsIsNewer,
-      beforeTheLook: `  koloft_doctor=$(koloft_limited env PATH=/nonexistent DISABLE_TELEMETRY=1 HTTPS_PROXY=${NO_NETWORK} https_proxy=${NO_NETWORK} "$${COPY}" doctor </dev/null 2>/dev/null)
+      beforeTheLook: `  koloft_doctor=$(koloft_limited env PATH=/nonexistent DISABLE_TELEMETRY=1 HTTPS_PROXY=${NO_NETWORK} https_proxy=${NO_NETWORK} ${switchedInTheirShell}"$${COPY}" doctor </dev/null 2>/dev/null)
   ${UPDATES}=$(printf '%s\\n' "$koloft_doctor" | sed -n 's/^Auto-updates: \\([a-z]*\\).*/\\1/p')`,
       cannotReadTheSettings: `[ -z "$${UPDATES}" ] || printf '%s\\n' "$koloft_doctor" | grep -qx 'Invalid settings'`
     })
   )
+}
+
+// CC§44
+export function handTheSwitchesOfTheirShellToTheTab(switches: Record<string, string>): string {
+  const lines = Object.entries(switches).map(([name, value]) => `\n${name}=${shq(value)}`)
+  return lines.length
+    ? `${ACCOUNT_ENV_HELD_IN_MEMORY}="$${ACCOUNT_ENV_HELD_IN_MEMORY}"${shq(lines.join(''))}\n`
+    : ''
 }
 
 // CC§44

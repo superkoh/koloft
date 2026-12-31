@@ -25,8 +25,9 @@ import {
   BACKGROUND_COPY_LINE,
   processStartUtc
 } from '../../src/agents/claude/main/claudeSessionRegistry'
+import { GitMachineAccounts } from '../../src/main/gitMachineAccounts'
 import { isNewer } from '../../src/main/releaseNotes'
-import { NODE_VERSION } from '../../src/main/remote/install'
+import { NODE_VERSION, remoteAnswerCommand } from '../../src/main/remote/install'
 import type { OwnCopyWanted } from '../../src/main/remote/ownCopy'
 import {
   claudeBackendIn,
@@ -64,6 +65,7 @@ let served: string
 let tabsMade: number
 let thePersonsFolder: string
 let loginPath: string
+let theirLoginShellSays: Partial<MachineSetup>
 
 const machineThere = machineWithOwnCopies({ command: 'claude', home: () => home })
 const { inHome, linesOf, write, onItsPath, give, copies, theMachineIs, theLine, lastTouched } =
@@ -74,6 +76,28 @@ beforeAll(() => machineThere.makeItsToolsAndPackage(app.getPath('userData')))
 const personsClaude = (): string => path.join(thePersonsFolder, 'claude')
 const onlyTheirLoginShellFindsTheirs = (): void => {
   thePersonsFolder = loginPath = inHome('.nvm', 'versions', 'node', 'v24.0.0', 'bin')
+}
+const theirLoginShellReads = (shell: string, file: string, ...lines: string[]): void => {
+  const profile = [
+    'echo asked >> "$HOME/login-shell-asked"',
+    'echo Welcome to the box',
+    'export A_KEY_OF_THEIR_SHELL=made-up',
+    'export PATH="$HOME/.local/bin:/usr/bin:/bin"',
+    ...lines
+  ]
+  write(inHome(file), `${profile.join('\n')}\n`)
+  const overSsh = shellOnThisMacAsTheMachine(
+    () => home,
+    () => shell
+  )
+  const accounts = new GitMachineAccounts(async (_machine, script, args) => {
+    const said = await overSsh(`export SHELL=${shell}; ${remoteAnswerCommand(script, args)}`)
+    return { ...said, stdout: said.stdout.toString() }
+  })
+  theirLoginShellSays = {
+    loginPath: () => accounts.loginPath(MACHINE),
+    updateSwitches: () => accounts.updateSwitches(MACHINE)
+  }
 }
 const copyOf = (version: string): string => copies(version, 'claude')
 const thePersonHas = (version: string): void =>
@@ -132,6 +156,7 @@ beforeEach(() => {
   tabsMade = 0
   thePersonsFolder = onItsPath('')
   loginPath = ''
+  theirLoginShellSays = {}
   machineThere.setUp({
     beforeTheLine: `if [ "$url" = ${INSTALLER} ]; then
   printf '%s\\n' 'cp "$HOME/from-the-installer" "$HOME/.local/bin/claude"'
@@ -195,6 +220,7 @@ async function scriptOfATab(
       loginPath: async () => loginPath,
       hookSettings: (id, dir, allowKoloft, playwrightServers) =>
         machineHookSettings(id, dir, false, allowKoloft, playwrightServers),
+      ...theirLoginShellSays,
       ...machine
     }
   })
@@ -897,15 +923,106 @@ it.each([
         JSON.stringify({ env: { DISABLE_AUTOUPDATER: '1' } })
       ),
     updated: undefined
+  },
+  {
+    person: 'turned updates off in the .zprofile there',
+    given: () => theirLoginShellReads('/bin/zsh', '.zprofile', 'export DISABLE_AUTOUPDATER=1'),
+    updated: undefined
+  },
+  {
+    person: 'turned updates off in the .zshrc there',
+    given: () => theirLoginShellReads('/bin/zsh', '.zshrc', 'export DISABLE_UPDATES=true'),
+    updated: undefined
+  },
+  {
+    person: 'turned updates off at the end of a .bashrc there that only an interactive bash reads',
+    given: () => {
+      write(inHome('.profile'), '. "$HOME/.bashrc"\n')
+      theirLoginShellReads(
+        '/bin/bash',
+        '.bashrc',
+        'case $- in *i*) ;; *) return ;; esac',
+        'export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1'
+      )
+    },
+    updated: undefined
+  },
+  {
+    person: 'turned updates off in the .profile of a plain sh there',
+    given: () => theirLoginShellReads('/bin/sh', '.profile', 'export DISABLE_AUTOUPDATER=1'),
+    updated: undefined
+  },
+  {
+    person: 'turned updates off in the .zshrc there, but not those of plugins',
+    given: () =>
+      theirLoginShellReads(
+        '/bin/zsh',
+        '.zshrc',
+        'export DISABLE_AUTOUPDATER=1 FORCE_AUTOUPDATE_PLUGINS=1'
+      ),
+    updated: '1'
+  },
+  {
+    person: 'set the switches to 0 and to nothing in the .zshrc there',
+    given: () =>
+      theirLoginShellReads('/bin/zsh', '.zshrc', 'export DISABLE_AUTOUPDATER=0 DISABLE_UPDATES='),
+    updated: '1'
+  },
+  {
+    person: 'turned updates off in a .zshrc there that has grep colour all it prints',
+    given: () =>
+      theirLoginShellReads(
+        '/bin/zsh',
+        '.zshrc',
+        'export GREP_OPTIONS=--color=always DISABLE_AUTOUPDATER=1'
+      ),
+    updated: undefined
+  },
+  {
+    person: 'only has a switch as one line of the text in another variable of the .zshrc there',
+    given: () =>
+      theirLoginShellReads('/bin/zsh', '.zshrc', 'export NOTE="to do:', 'DISABLE_UPDATES=1', '"'),
+    updated: '1'
+  },
+  {
+    person: 'has a .zshrc there that ends the login shell before it answers',
+    given: () => theirLoginShellReads('/bin/zsh', '.zshrc', 'exit 1'),
+    updated: '1'
   }
 ])(
-  'the plugins of a tab that runs the copy are updated as before when the person $person',
+  'the plugins of a tab that runs the copy, new or resumed, are updated as before when the person $person',
   async ({ given, updated }) => {
     koloftHas(LISTED)
     given()
-    const { ran, env } = await tab(wants(LISTED))
-    expect(ran).toBe(copyOf(LISTED))
-    expect(env.FORCE_AUTOUPDATE_PLUGINS).toBe(updated)
+    for (const asked of [{}, { sessionId: randomUUID() }]) {
+      const { status, ran, env } = await tab(wants(LISTED), asked)
+      expect({ status, ran }).toEqual({ status: 0, ran: copyOf(LISTED) })
+      expect(env.FORCE_AUTOUPDATE_PLUGINS).toBe(updated)
+    }
+  }
+)
+
+// CC§44
+it.each([
+  {
+    person: 'turned updates off in the .zshrc there',
+    lines: ['export DISABLE_AUTOUPDATER=1'],
+    reaches: { DISABLE_AUTOUPDATER: '1' }
+  },
+  { person: 'left updates on', lines: [], reaches: {} }
+])(
+  'the person’s own claude, in a new tab and a resumed one, gets the update switches of their login shell and nothing else of it, asked once, when the person $person',
+  async ({ lines, reaches }) => {
+    thePersonHas(OLDER)
+    theirLoginShellReads('/bin/zsh', '.zshrc', ...lines)
+    const withItsPathOnly = await tab(undefined, {}, { updateSwitches: async () => ({}) })
+    for (const asked of [{}, { sessionId: randomUUID() }]) {
+      const { status, ran, env } = await tab(undefined, asked)
+      expect({ status, ran }).toEqual({ status: 0, ran: personsClaude() })
+      const added = Object.entries(env).filter(([name]) => !(name in withItsPathOnly.env))
+      expect(Object.fromEntries(added)).toEqual(reaches)
+    }
+    expect(linesOf('login-shell-asked')).toEqual(['asked'])
   }
 )
 

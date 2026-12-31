@@ -234,6 +234,7 @@ const spec = ({
     tmuxName: 'k-sess1',
     machineName: 'm-0000000000000000',
     cwd: '/tmp',
+    updateSwitches: {},
     ...over
   }
   return {
@@ -1581,7 +1582,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
       const b = box(
         spec({
           program: claudeTabProgram(
-            { tabId: 'T', tmuxName: 'k-sess1', cwd: '/tmp' },
+            { tabId: 'T', tmuxName: 'k-sess1', cwd: '/tmp', updateSwitches: {} },
             {
               settings: { hooks: {} },
               agentPlugin,
@@ -1890,7 +1891,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
   const claudeTabWithOwnerText = (): TabSpec =>
     spec({
       program: claudeTabProgram(
-        { tabId: 'T', tmuxName: 'k-sess1', cwd: '/tmp' },
+        { tabId: 'T', tmuxName: 'k-sess1', cwd: '/tmp', updateSwitches: {} },
         {
           settings: { hooks: {} },
           agentPlugin: true,
@@ -1951,6 +1952,7 @@ ${meanwhile}
               tabId: 'T',
               tmuxName: 'k-sess1',
               cwd: '/tmp',
+              updateSwitches: {},
               besideFirstPrompt: 'THE "HANDOVER"\nof $HOME'
             },
             { settings: { hooks: {} }, claudeArgs: ['--', '/review the sidebar'] }
