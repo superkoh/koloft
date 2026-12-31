@@ -6,7 +6,8 @@ import { NEWID_FN } from '../../../main/openShimScript'
 import { CLAUDE_AUTH_ENV_VARS } from './claudeAuthEnv'
 import { ENSURE_CLAUDE_MINIMUM_FN } from './claudeMinimum'
 import { HAS_THE_INTERRUPT_HOOK_FN } from './claudeHooks'
-import { WITH_THE_INTERRUPT_HOOK } from '../shared/interruptHookSettings'
+import { WITH_PLUGIN_UPDATES, WITH_THE_INTERRUPT_HOOK } from '../shared/interruptHookSettings'
+import { UPDATES_ARE_ON_FN } from './claudeDoctor'
 import {
   A_SAVED_KEY_GOES_OUT_TOO,
   CLAUDE_STILL_UPDATING_FN,
@@ -253,6 +254,10 @@ fi
 # CC§6
 pre=()
 settings="$KOLOFT_HOOK_SETTINGS"
+# CC§44
+${UPDATES_ARE_ON_FN}
+pluginupdates="\${settings%.json}${WITH_PLUGIN_UPDATES}.json"
+[ -n "$koloftscopy" ] && [ -f "$pluginupdates" ] && updates_are_on "$koloftscopy" && settings="$pluginupdates"
 # CC§1
 ${HAS_THE_INTERRUPT_HOOK_FN}
 withit="\${settings%.json}${WITH_THE_INTERRUPT_HOOK}"

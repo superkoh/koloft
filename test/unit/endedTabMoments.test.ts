@@ -87,7 +87,6 @@ const exitOf = (over: Partial<TabEnded> = {}): TabEnded => ({
   tabId: 't1',
   exitCode: 0,
   asleep: false,
-  crashed: false,
   sessionGoesOn: false,
   ...over
 })
@@ -115,8 +114,8 @@ describe('what each plugin lets go of when a tab ends', () => {
   it('a closed tab forgets all reply state, while sleep, restart, quit or an unexpected exit keep it so waking or reattaching still delivers replies; only an unexpected exit has the session that started it told, once, never a close, a sleep, a restart or quit, or a normal end', () => {
     for (const [over, expected] of [
       [{ asleep: true, sessionGoesOn: true }, []],
-      [{ crashed: true, unexpected: true }, ['replies.endedUnexpectedly t1 with no conversation']],
-      [{ crashed: true, unexpected: true, sessionGoesOn: true }, []],
+      [{ unexpected: true }, ['replies.endedUnexpectedly t1 with no conversation']],
+      [{ unexpected: true, sessionGoesOn: true }, []],
       [{}, ['replies.tabClosed t1']],
       [{ sessionGoesOn: true }, []]
     ] as const) {
@@ -133,7 +132,7 @@ describe('what each plugin lets go of when a tab ends', () => {
     const runs = (tabId: string, key: string): unknown =>
       moments.announce(SESSION_BOUND, { tabId, key, idleCompaction: false })
 
-    void ends('closed', { crashed: true })
+    void ends('closed', { exitCode: 0, signal: 1 })
     void ends('slept', { asleep: true, sessionGoesOn: true, unexpected: true })
     expect([ended.tabOf('s-closed'), ended.tabOf('s-slept')]).toEqual([undefined, undefined])
 
@@ -192,7 +191,7 @@ describe('what each plugin lets go of when a tab ends', () => {
   it('the nudger drops an owed nudge when a tab is closed (even via SIGHUP), keeping it for sleep, restart, quit or an unexpected crash', () => {
     for (const [over, dropped] of [
       [{}, true],
-      [{ crashed: true }, true],
+      [{ exitCode: 0, signal: 1 }, true],
       [{ sessionGoesOn: true }, false],
       [{ unexpected: true }, false]
     ] as const) {

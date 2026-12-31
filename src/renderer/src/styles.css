@@ -487,6 +487,9 @@ body {
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+.toast.notice.below-bar {
+  top: 90px;
+}
 .toast.notice .mini {
   flex: 0 0 auto;
   margin-left: 4px;
@@ -1186,6 +1189,9 @@ body:has(> .modal-backdrop:not(.in-session)) > .wl-aside *::after {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.connector-setup-bar .wb-title .nm {
+  flex-shrink: 1;
 }
 .connector-dropzone {
   border: 1px dashed var(--line-2);

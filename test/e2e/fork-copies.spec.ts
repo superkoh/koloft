@@ -14,6 +14,7 @@ import {
   crashesAndOpensAgain,
   FAKE_SESSION_TITLE,
   gitInit,
+  goBackFromTheListToTheConversation,
   layoutOnDisk,
   menuItemTexts,
   oneStillRunning,
@@ -43,6 +44,7 @@ import {
   installFakeRemote,
   killFakeRemote,
   letHeldCallsThrough,
+  liveTmuxSessions,
   machineHome,
   mirrorProjectDir,
   remoteDir,
@@ -639,6 +641,66 @@ for (const remote of [false, true]) {
       await holdsTheOneThatRuns(running, 'after a password')
       await expect(wsRows(page, ws)).toHaveCount(6)
       await expect(heldBefore).toHaveClass(/\bcold\b/)
+    } finally {
+      await quitAndClose(app)
+      if (remote) killFakeRemote(env)
+    }
+  })
+}
+
+for (const remote of [false, true]) {
+  // CC§5 CC§8 ADR-0044
+  test(`a command that still runs ${remote ? 'on a machine over SSH ' : ''}after the left arrow, a turn, a /clear and a crash of Koloft shows by its name on the one tab, which holds the conversation that runs, starts no second Claude and still shows when Claude asks`, async ({
+    env
+  }) => {
+    test.setTimeout(remote ? REMOTE_CASE_TAKES_MS : LOCAL_CASE_TAKES_MS)
+    seedSettings(env, { hintsOff: true })
+    if (remote) installFakeRemote(env)
+    const home = remote ? machineHome(env) : env.home
+    const ws = remote ? REMOTE_WS_NAME : 'ws-a'
+    fs.writeFileSync(path.join(home, 'fake-claude-bg-ms'), String(REMOTE_CASE_TAKES_MS))
+    let app = await launchApp(env)
+    try {
+      let page = await app.firstWindow()
+      await waitBooted(page)
+      if (remote) await addRemoteWorkspace(page, env)
+      await startSessionIn(page, ws, { remote })
+      await waitStartupTurnOver(page, ws)
+      const tab = await tabOf(wsRows(page, ws))
+      const row = rowOfTab(page, tab)
+      const holdsANewOneAfter = async (left: string): Promise<string> => {
+        await untilTheRowHoldsANewSession(page, row, left, within.timeout)
+        const now = (await boundSessionId(page, tab))!
+        if (remote) await expect.poll(() => liveTmuxSessions(env), within).toEqual([`k-${now}`])
+        return now
+      }
+      const first = (await boundSessionId(page, tab))!
+      await runIn(page, centerTerm(page), '/bg-shell')
+      await expect(oneStillRunning(row)).toBeVisible(within)
+
+      await runIn(page, centerTerm(page), '/move-to-background')
+      await expect.poll(() => terminalText(page, tab), within).toContain('list of sessions')
+      await goBackFromTheListToTheConversation(page)
+      await runIn(page, centerTerm(page), 'go on after the move')
+      const moved = await holdsANewOneAfter(first)
+      await runIn(page, centerTerm(page), '/clear')
+      const running = await holdsANewOneAfter(moved)
+      await theOpenTabAsKoloftSavedIt(env, running)
+
+      ;({ app, page } = await crashesAndOpensAgain(app, env))
+      const open = wsRows(page, ws).and(page.locator('[data-tab-id]'))
+      await expect(open).toHaveCount(1, within)
+      await expect(oneStillRunning(open)).toBeVisible(within)
+      await expect(open).toHaveClass(/\bst-working\b/)
+      const tabAgain = await tabOf(open)
+      expect(await boundSessionId(page, tabAgain)).toBe(running)
+      await oneStillRunning(open).click()
+      await expect(page.locator('.tbu-pop.parked')).toContainText('command · npm test · working')
+      await page.keyboard.press('Escape')
+
+      await typeIn(page, tabAgain, '/bash npm run lint\r')
+      await expect(open).toHaveClass(/\bst-approval\b/, within)
+      expect(readCalls(env)).toHaveLength(1)
     } finally {
       await quitAndClose(app)
       if (remote) killFakeRemote(env)

@@ -6,13 +6,16 @@ import {
   closeConfirmBody,
   closeTabIntent,
   CLOSE_CONFIRM_TITLE,
+  endedNoticeText,
   fullCloseBody,
   fullCloseTarget,
-  unexpectedExitNotice,
   unexpectedExitWanted,
   unsavedBody,
-  unsavedFilesPhrase
+  unsavedFilesPhrase,
+  whyItEnded
 } from '../../src/renderer/src/closeSession'
+
+const WHY = whyItEnded({ exitCode: 1 }, 'claude', true)
 
 describe('unexpectedExitWanted', () => {
   const crash = { exitCode: 1, unexpected: true as const }
@@ -24,7 +27,6 @@ describe('unexpectedExitWanted', () => {
     expect(unexpectedExitWanted({ kind: 'codex', sessionId: 'codex:local:a' }, crash, false)).toBe(
       true
     )
-    expect(unexpectedExitNotice(crash, 'codex', true)).toContain('Codex')
   })
   it('does not want it for an exit main did not call unexpected, or for a tab that is not a conversation', () => {
     expect(unexpectedExitWanted({ kind: 'claude', sessionId: 's1' }, {}, false)).toBe(false)
@@ -187,7 +189,7 @@ describe('fullCloseTarget (which tab ⌘W closes for good)', () => {
         {
           ...tab('t1'),
           sessionId: 'sid-ended',
-          ended: { note: 'exit 1', unexpected: true, row: { title: 'Fix auth' } }
+          ended: { note: 'exit 1', why: WHY, row: { title: 'Fix auth' } }
         },
         []
       )
@@ -196,16 +198,14 @@ describe('fullCloseTarget (which tab ⌘W closes for good)', () => {
       sessionId: 'sid-ended',
       title: 'Fix auth'
     })
-    expect(
-      fullCloseTarget({ ...tab('t1'), ended: { note: 'exit 1', unexpected: true } }, [])
-    ).toBeNull()
+    expect(fullCloseTarget({ ...tab('t1'), ended: { note: 'exit 1', why: WHY } }, [])).toBeNull()
     expect(
       fullCloseTarget(
         {
           ...tab('t1'),
           sessionId: 'sid-cron',
           jobId: 'j1',
-          ended: { note: 'exit 1', unexpected: true }
+          ended: { note: 'exit 1', why: WHY }
         },
         []
       )
@@ -215,7 +215,7 @@ describe('fullCloseTarget (which tab ⌘W closes for good)', () => {
         {
           ...tab('t1'),
           sessionId: 'sid-butler',
-          ended: { note: 'exit 1', unexpected: true, overseer: true }
+          ended: { note: 'exit 1', why: WHY, overseer: true }
         },
         []
       )
@@ -292,46 +292,84 @@ describe('closeConfirmBody with unsaved files (B-25 merged dialog)', () => {
 })
 
 // PLATFORM§29
-describe('unexpectedExitNotice (the one account of a session that died)', () => {
-  it('names the signal for a killed claude, the code for an error exit', () => {
-    expect(unexpectedExitNotice({ exitCode: 0, signal: 9 }, 'claude', true)).toBe(
-      'Claude session ended: killed by signal 9'
+describe('whyItEnded and endedNoticeText (what a tab says when nobody meant its session to end)', () => {
+  const SAID_THE_SAME_EVERYWHERE = (words: string): object => ({
+    fromOutside: false,
+    onItsRow: words,
+    onItsBar: words,
+    onItsScreen: words
+  })
+
+  it.each([
+    ['a signal', { exitCode: 0, signal: 15 }, 'signal 15'],
+    ['the code of a signal, as Claude and a shell pass it on', { exitCode: 143 }, 'exit code 143'],
+    ['the code of a force quit', { exitCode: 137 }, 'exit code 137'],
+    [
+      'code 0, which only an agent nobody asked to quit gets here with',
+      { exitCode: 0 },
+      'exit code 0'
+    ]
+  ])('an agent that ended with %s was ended by something outside Koloft', (_how, exit, shown) => {
+    expect(whyItEnded(exit, 'claude', true)).toEqual({
+      fromOutside: true,
+      beforeItStarted: false,
+      onItsRow: 'Ended by something outside Koloft',
+      onItsBar: 'Something outside Koloft ended this session',
+      onItsScreen: `Ended by something outside Koloft (${shown})`
+    })
+  })
+
+  it('an agent that crashed by itself, with an error code or a signal no other program sends, or that the owner ended with Ctrl+C, stopped with an error, named by its own agent', () => {
+    expect(whyItEnded({ exitCode: 1 }, 'claude', true)).toMatchObject(
+      SAID_THE_SAME_EVERYWHERE('Claude stopped with an error (exit code 1)')
     )
-    expect(unexpectedExitNotice({ exitCode: 1 }, 'claude', true)).toBe(
-      'Claude session ended unexpectedly (exit code 1)'
+    for (const signal of [11, 2])
+      expect(whyItEnded({ exitCode: 0, signal }, 'codex', true)).toMatchObject(
+        SAID_THE_SAME_EVERYWHERE(`Codex stopped with an error (signal ${signal})`)
+      )
+    expect(whyItEnded({ exitCode: 130 }, 'claude', true)).toMatchObject(
+      SAID_THE_SAME_EVERYWHERE('Claude stopped with an error (exit code 130)')
     )
   })
 
   it('says the agent closed before the session started when the tab never bound one, keeping the code as the only clue left', () => {
-    expect(unexpectedExitNotice({ exitCode: 1 }, 'claude', false)).toBe(
-      'Claude closed before the session started (exit code 1)'
-    )
-    expect(unexpectedExitNotice({ exitCode: 3 }, 'codex', false)).toBe(
-      'Codex closed before the session started (exit code 3)'
-    )
-    expect(unexpectedExitNotice({ exitCode: 0, signal: 9 }, 'codex', false)).toBe(
-      'Codex closed before the session started (killed by signal 9)'
-    )
+    expect(whyItEnded({ exitCode: 3 }, 'codex', false)).toMatchObject({
+      ...SAID_THE_SAME_EVERYWHERE('Codex closed before the session started (exit code 3)'),
+      beforeItStarted: true
+    })
+    expect(whyItEnded({ exitCode: 0, signal: 9 }, 'codex', false)).toMatchObject({
+      ...SAID_THE_SAME_EVERYWHERE('Codex closed before the session started (signal 9)'),
+      beforeItStarted: true
+    })
   })
 
   // ADR-0030
   it('says what is wrong with the Claude accounts when the claude shim refused a start, and the general line when main found nothing wrong with them', () => {
     const accountIssue = '"me" is not signed in — sign in again in Settings ▸ Accounts.'
-    expect(
-      unexpectedExitNotice({ exitCode: SHIM_FOUND_NO_ACCOUNT_EXIT, accountIssue }, 'claude', false)
-    ).toBe(accountIssue)
-    expect(unexpectedExitNotice({ exitCode: SHIM_FOUND_NO_ACCOUNT_EXIT }, 'claude', false)).toBe(
-      SHIM_FOUND_NO_ACCOUNT_NOTICE
-    )
+    const said = (exit: Parameters<typeof whyItEnded>[0]): string =>
+      whyItEnded(exit, 'claude', false).onItsScreen
+    expect(said({ exitCode: SHIM_FOUND_NO_ACCOUNT_EXIT, accountIssue })).toBe(accountIssue)
+    expect(said({ exitCode: SHIM_FOUND_NO_ACCOUNT_EXIT })).toBe(SHIM_FOUND_NO_ACCOUNT_NOTICE)
   })
 
   it('reads exit 78 as an ordinary end for a Codex or Antigravity tab, whose shim refuses only in a tool terminal, even with an account issue on hand', () => {
     const accountIssue = 'No Codex account can be used — check Settings ▸ Accounts.'
     expect(
-      unexpectedExitNotice({ exitCode: SHIM_FOUND_NO_ACCOUNT_EXIT, accountIssue }, 'codex', true)
-    ).toBe('Codex session ended unexpectedly (exit code 78)')
-    expect(unexpectedExitNotice({ exitCode: SHIM_FOUND_NO_ACCOUNT_EXIT }, 'agy', false)).toBe(
+      whyItEnded({ exitCode: SHIM_FOUND_NO_ACCOUNT_EXIT, accountIssue }, 'codex', true).onItsScreen
+    ).toBe('Codex stopped with an error (exit code 78)')
+    expect(whyItEnded({ exitCode: SHIM_FOUND_NO_ACCOUNT_EXIT }, 'agy', false).onItsScreen).toBe(
       'Antigravity closed before the session started (exit code 78)'
     )
+  })
+
+  it('the one message names a session that ended alone, counts several, and blames something outside Koloft only when that ended every one of them', () => {
+    const killed = { title: 'Fix auth', why: whyItEnded({ exitCode: 143 }, 'claude', true) }
+    const crashed = { title: 'Docs', why: whyItEnded({ exitCode: 1 }, 'codex', true) }
+    expect(endedNoticeText([killed])).toBe('“Fix auth” was ended by something outside Koloft')
+    expect(endedNoticeText([crashed])).toBe('“Docs”: Codex stopped with an error (exit code 1)')
+    expect(endedNoticeText([killed, killed, killed])).toBe(
+      '3 sessions were ended by something outside Koloft'
+    )
+    expect(endedNoticeText([killed, crashed])).toBe('2 sessions ended unexpectedly')
   })
 })

@@ -5916,7 +5916,6 @@ describe('a session whose agent was killed or crashed', () => {
     signal: 9,
     unexpected: true,
     asleep: false,
-    crashed: true,
     sessionGoesOn: false
   }
 

@@ -257,7 +257,7 @@ describe('session backend boundary', () => {
     expect(await takenNow('issue-7-3')).toBe(true)
     expect(await takenNow('issue-7-4')).toBe(false)
     open.delete('tab-1')
-    registry.tabExited({ tabId: 'tab-1', exitCode: 0, crashed: false }, () => undefined)
+    registry.tabExited({ tabId: 'tab-1', exitCode: 0 }, () => undefined)
     open.delete('tab-2')
     const third = await picked('claude')
     expect(asked).toEqual(['issue-7-2', 'issue-7-3', 'issue-7', 'typed', 'issue-7-2'])

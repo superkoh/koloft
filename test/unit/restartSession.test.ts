@@ -18,6 +18,7 @@ import {
   workbenchOwnerLive
 } from '../../src/renderer/src/store'
 import { mainRequest, runResume } from '../../src/renderer/src/resumeFlow'
+import { whyItEnded } from '../../src/renderer/src/closeSession'
 import { startAgainWithTheAnswer } from '../../src/renderer/src/projectSettings'
 import type { ProjectSettingsAskView } from '../../src/plugins/sessions/shared/projectSettingsAsk'
 import {
@@ -29,6 +30,8 @@ import {
   isTabDirty,
   setText
 } from '../../src/renderer/src/editRegistry'
+
+const WHY = whyItEnded({ exitCode: 0, signal: 9 }, 'claude', true)
 
 interface ResumeReq {
   sessionId: string
@@ -401,7 +404,7 @@ describe('restartActiveSession: the restart itself', () => {
     const killedIn = (tabId: string): void => {
       const s = useStore.getState()
       s.setSessions([])
-      expect(s.keepEndedTab(tabId, 'killed (signal 9)', true)).toBe(true)
+      expect(s.keepEndedTab(tabId, 'killed (signal 9)', WHY)).toBe(true)
     }
 
     beforeEach(() => {
@@ -1543,7 +1546,7 @@ describe('restartActiveSession: resume anchor', () => {
       launch: { kind: 'claude', cwd: '/w' }
     })
     s.setSessions([session('crash-1', { sessionId: 'sid-CRASH', title: 'Crashed run' })])
-    expect(s.keepEndedTab('crash-1', 'exit 1', true)).toBe(true)
+    expect(s.keepEndedTab('crash-1', 'exit 1', WHY)).toBe(true)
     nextPty = { id: 'crash-2', cwd: '/w' }
 
     useStore.getState().restartActiveSession()
@@ -1593,7 +1596,7 @@ describe('restartActiveSession: resume anchor', () => {
       launch: { kind: 'claude', cwd: '/w' }
     })
     s.setSessions([session('notrans-1', { sessionId: 'sid-EARLY', title: 'Died early' })])
-    expect(s.keepEndedTab('notrans-1', 'exit 1', true)).toBe(true)
+    expect(s.keepEndedTab('notrans-1', 'exit 1', WHY)).toBe(true)
     nextPty = { id: 'notrans-2', cwd: '/w' }
 
     useStore.getState().restartActiveSession()
@@ -1672,7 +1675,7 @@ describe('the ⇧⌘R line on the last screen of a stopped tab', () => {
       })
       s.addTab({ id, kind: 'codex', title: 'Codex', cwd: '/w', alive: true, launch })
       if (sessionId) s.setSessions([session(id, { backendId: 'codex', sessionId })])
-      expect(s.keepEndedTab(id, 'exited (code 1)', true)).toBe(true)
+      expect(s.keepEndedTab(id, 'exited (code 1)', WHY)).toBe(true)
       s.setSessions([])
       transcriptOnDisk = !!onDisk
       if (signedOut) {

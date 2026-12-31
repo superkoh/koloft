@@ -37,6 +37,7 @@ esac
 echo "$0" >> "$home/ran"
 env > "$home/env-of-the-last"
 printf '%s\\n' "$@" > "$home/args-of-the-last"
+[ -z "$KOLOFT_TAB_ID" ] || printf '%s\\n' "$@" > "$home/args-of-$KOLOFT_TAB_ID"
 CLAUDECODE=1 claude --version > "$home/claude-typed-inside" 2>&1
 exit 0
 : ${namesModels}

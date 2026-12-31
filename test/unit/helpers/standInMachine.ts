@@ -38,6 +38,7 @@ export function standInMachine(name: string, s: StandInSetup = {}): Machine {
       s.sh ? bytes(await s.sh(script, args)) : run(remoteAnswerCommand(script, args), opts),
     runScript: notSetUp('runScript'),
     reachOrThrow: notSetUp('reachOrThrow'),
+    reachAndAskForUpdateSwitches: notSetUp('reachAndAskForUpdateSwitches'),
     sshArgs: s.sshArgs ?? (() => []),
     noteRoomWhenItEnds: () => {},
     loginPath: s.loginPath ?? (async () => ''),

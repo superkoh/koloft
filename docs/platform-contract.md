@@ -2956,6 +2956,19 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   `GREP_OPTIONS=--color=always`, which puts colour codes before the name (GNU grep does not).
   (2026-12-30, OpenSSH on macOS 27.2 to Debian bookworm, the e2e Docker ssh lab image plus
   zsh, a scratch script.)
+- **A login shell that hangs outlives the ssh that started it**: with `sleep 1000` in
+  `~/.bashrc`, each such ask that Koloft ended after 30 s left its shell and the `sleep` running
+  there. (2026-12-30, the e2e Docker ssh lab image, 3 of 3 asks.)
+- **When a shell file last changed, to less than a second, in one `stat` call**: `stat -L -c
+  '%n %i %z'` gives it on GNU coreutils (Debian 12, Fedora 41) and on Alpine's busybox, whose
+  `%Y` has whole seconds only and which prints `%.9Y` without the fraction; macOS has `-f
+  '%N %i %Fc'` and refuses `-c`. A name that is not there makes it exit 1, so only files that are
+  there are named. Over ssh a look at about 30 names took 12.3 ms where `true` took 11.4, and 269
+  where it took 266 with 60 ms added each way (medians of 41). (2026-12-30, Docker images and
+  macOS 27.2.)
+- **fish rewrites `~/.config/fish/fish_variables` by itself**: with `set -U fish_user_paths /tmp
+  $fish_user_paths` in `config.fish` each start of fish gave the file a new date and inode, so its
+  date does not say that a person changed something. (2026-12-30, Alpine's fish in Docker.)
 - **ssh exits 255 when the host cannot be reached**, and rsync over ssh does the same.
 - **A `RemoteCommand` in `~/.ssh/config` makes every ssh that also names a command
   fail** with `Cannot execute command-line and remote command.` (exit 255);

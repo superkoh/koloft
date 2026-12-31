@@ -121,7 +121,9 @@ test.describe('unexpected-exit sidebar context menu', () => {
         await row.click()
         await expect
           .poll(() => terminalText(page, stopped), { timeout: EXIT_SEEN_MS })
-          .toMatch(/^\[Koloft\] .* session ended.*\n\[Koloft\] ⇧⌘R starts it again$/m)
+          .toMatch(
+            /^\[Koloft\] Ended by something outside Koloft \(.+\)\n\[Koloft\] ⇧⌘R starts it again$/m
+          )
 
         await page.mouse.move(0, 0)
         await expect(row).toHaveAttribute('title', /⌘W closes it for good$/)

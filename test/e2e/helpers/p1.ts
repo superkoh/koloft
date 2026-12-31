@@ -132,18 +132,18 @@ export function appendedPrompt({ argv }: Pick<ClaudeCall, 'argv'>): string | und
   return i >= 0 ? argv[i + 1] : undefined
 }
 
-export function killSession(pid: number, env: E2EEnv): void {
+export function killSession(pid: number, env: E2EEnv, signal: NodeJS.Signals = 'SIGKILL'): void {
   const res = spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' })
   const cmd = res.status === 0 ? res.stdout.trim() : ''
   if (!cmd) return
   // PLATFORM§3
   if (!cmd.includes(env.home)) {
     throw new Error(
-      `refusing to SIGKILL pid ${pid}: it is not this test's session any more ` +
+      `refusing to ${signal} pid ${pid}: it is not this test's session any more ` +
         `(recycled pid). Running instead: ${cmd.slice(0, 160)}`
     )
   }
-  process.kill(pid, 'SIGKILL')
+  process.kill(pid, signal)
 }
 
 export function gitInit(dir: string): void {
@@ -1473,7 +1473,14 @@ export async function menuItemTexts(page: Page): Promise<string[]> {
   return texts.map((t) => t.replace(/\s+/g, ' ').trim())
 }
 
-export const ENDED_ROW_NOTE = /· (exited \(code \d+\)|killed \(signal \d+\))$/
+export const ENDED_ROW_NOTE = /· (exited \(code \d+\)|killed( \(signal \d+\))?)$/
+
+export const ENDED_FROM_OUTSIDE = 'Ended by something outside Koloft'
+
+export const endedBar = (page: Page): Locator =>
+  page.getByRole('status').filter({ has: page.locator('.acct-status', { hasText: /^Ended$/ }) })
+
+export const NO_KEY_PRESSED_LATELY_MS = 6000
 
 export async function closeKeptTab(page: Page, row: Locator): Promise<void> {
   await expect(row.locator('.ws-tab-sub')).toHaveText(ENDED_ROW_NOTE, { timeout: 40_000 })

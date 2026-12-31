@@ -310,10 +310,12 @@ test.describe('who ends the claude on the other machine: every way of ending a r
       expect(killLines(env, first.sessionId)).toEqual([])
       const exited = (await pendingAttention(page)).find((a) => a.kind === 'exited')!
       expect(exited.title).toBeTruthy()
-      expect((await osOutlets(app)).notifications).toContainEqual({
-        title: exited.title,
-        body: `session exited unexpectedly · ${REMOTE_WS_NAME}`
-      })
+      await expect
+        .poll(async () => (await osOutlets(app)).notifications, { timeout: 10_000 })
+        .toContainEqual({
+          title: exited.title,
+          body: `ended by something outside Koloft · ${REMOTE_WS_NAME}`
+        })
     } finally {
       await quitAndClose(app)
     }
