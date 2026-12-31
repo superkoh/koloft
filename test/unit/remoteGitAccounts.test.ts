@@ -947,26 +947,93 @@ describe("Koloft's own gh run on a machine", () => {
       vi.useRealTimers()
     }
   })
+})
 
-  it('keeps an ask of the login shell that failed for a minute only, so a machine out of reach for a moment is asked again soon', async () => {
+describe('what a tab on a machine gets from the login shell there', () => {
+  const says = (...switches: string[]): RunResult => ({
+    code: 0,
+    stdout: ['', 'login-path /opt/tools/bin', ...switches, ''].join('\n'),
+    stderr: ''
+  })
+  const UPDATES_ON = says()
+  const UPDATES_OFF = says('DISABLE_UPDATES=1')
+  const OFF = { DISABLE_UPDATES: '1' }
+  const NO_ANSWER: RunResult = { code: null, stdout: '', stderr: '' }
+
+  function aMachine() {
+    const answerToAsk: ((r: RunResult) => void)[] = []
+    const accounts = new GitMachineAccounts(() => new Promise((said) => answerToAsk.push(said)))
+    return {
+      asks: () => answerToAsk.length,
+      loginPath: () => accounts.loginPath('box'),
+      aTabStarts: (shellFiles: string) => accounts.updateSwitches('box', shellFiles),
+      ask: async (n: number, isAnswered: RunResult) => {
+        answerToAsk[n - 1](isAnswered)
+        await new Promise(setImmediate)
+      }
+    }
+  }
+
+  it('is asked for once by many tabs that start together, and by a tab after a shell file changed at once, though the ask before it still hangs; a tab waits only for what no answer told since the files changed, and an old answer that comes late replaces no newer one', async () => {
+    const { asks, loginPath, aTabStarts, ask } = aMachine()
+    const together = [1, 2, 3].map(() => aTabStarts('as first seen'))
+    const path = loginPath()
+    expect(asks()).toBe(1)
+    await ask(1, UPDATES_OFF)
+    expect(await path).toBe('/opt/tools/bin')
+    for (const switches of together) expect(await switches()).toEqual(OFF)
+
+    for (let tab = 1; tab <= 3; tab++) expect(await aTabStarts('as first seen')()).toEqual(OFF)
+    expect(asks()).toBe(2)
+
+    const afterAChange = [1, 2].map(() => aTabStarts('changed'))
+    expect(asks()).toBe(3)
+    const itWaits = afterAChange[0]()
+    await ask(3, UPDATES_ON)
+    expect(await itWaits).toEqual({})
+    expect(await afterAChange[1]()).toEqual({})
+    await ask(2, UPDATES_OFF)
+    expect(await aTabStarts('changed')()).toEqual({})
+
+    const slowInItsOtherSteps = aTabStarts('changed')
+    expect(asks()).toBe(4)
+    await ask(4, UPDATES_OFF)
+    expect(await slowInItsOtherSteps()).toEqual(OFF)
+  })
+
+  it('stays what it was when that shell gives no answer, and the shell is asked again only after a minute, or at once when a shell file changed', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
-      const answers = [
-        { code: 255, stdout: '', stderr: 'ssh: connect timed out' },
-        { code: 0, stdout: '\nlogin-path /opt/tools/bin\nDISABLE_UPDATES=1\n', stderr: '' }
-      ]
-      let asks = 0
-      const machine = new GitMachineAccounts(async () => answers[asks++])
-      const itSays = (): Promise<unknown> =>
-        Promise.all([machine.loginPath('box'), machine.updateSwitches('box')])
-      expect(await itSays()).toEqual(['', {}])
-      expect(await itSays()).toEqual(['', {}])
-      expect(asks).toBe(1)
+      const { asks, loginPath, aTabStarts, ask } = aMachine()
+      const first = aTabStarts('as first seen')
+      const firstPath = loginPath()
+      await ask(1, NO_ANSWER)
+      expect(await firstPath).toBe('')
+      expect(await first()).toEqual({})
+      expect(await loginPath()).toBe('')
+      expect(await aTabStarts('as first seen')()).toEqual({})
+      expect(asks()).toBe(1)
+
       vi.setSystemTime(Date.now() + 61_000)
-      expect(await itSays()).toEqual(['/opt/tools/bin', { DISABLE_UPDATES: '1' }])
-      vi.setSystemTime(Date.now() + 61_000)
-      expect(await itSays()).toEqual(['/opt/tools/bin', { DISABLE_UPDATES: '1' }])
-      expect(asks).toBe(2)
+      const aMinuteLater = aTabStarts('as first seen')
+      const pathThen = loginPath()
+      expect(asks()).toBe(2)
+      await ask(2, UPDATES_OFF)
+      expect(await pathThen).toBe('/opt/tools/bin')
+      expect(await aMinuteLater()).toEqual(OFF)
+
+      const afterAChange = aTabStarts('changed')
+      expect(asks()).toBe(3)
+      await ask(3, NO_ANSWER)
+      expect(await afterAChange()).toEqual(OFF)
+      expect(await aTabStarts('changed')()).toEqual(OFF)
+      expect(asks()).toBe(3)
+      const afterAnotherChange = aTabStarts('changed again')
+      expect(asks()).toBe(4)
+      await ask(4, UPDATES_ON)
+      expect(await afterAnotherChange()).toEqual({})
+      expect(await loginPath()).toBe('/opt/tools/bin')
+      expect(asks()).toBe(4)
     } finally {
       vi.useRealTimers()
     }

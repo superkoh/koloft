@@ -661,8 +661,11 @@ export class GitAccountService {
     return this.onMachine.loginPath(machine)
   }
 
-  machineUpdateSwitches(machine: string): Promise<Record<string, string>> {
-    return this.onMachine.updateSwitches(machine)
+  machineUpdateSwitches(
+    machine: string,
+    shellFiles: string
+  ): () => Promise<Record<string, string>> {
+    return this.onMachine.updateSwitches(machine, shellFiles)
   }
 
   private newAccount(

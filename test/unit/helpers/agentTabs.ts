@@ -235,7 +235,7 @@ export interface MachineSetup {
   noAccountMessage?: () => string
   ownCopy?: () => OwnCopyWanted | undefined
   loginPath?: () => Promise<string>
-  updateSwitches?: () => Promise<Record<string, string>>
+  updateSwitches?: (shellFiles: string) => () => Promise<Record<string, string>>
   agentTools?: boolean
   skipPermissions?: boolean
   browserControl?: boolean
@@ -267,7 +267,7 @@ export function machineIn(world: World, name: string, m: MachineSetup): SshHost 
       alive: m.alive ?? (() => new Set()),
       firstHeartbeatDone: m.firstHeartbeatDone ?? (async () => {}),
       loginPath: m.loginPath ?? (async () => ''),
-      updateSwitches: m.updateSwitches ?? (async () => ({}))
+      updateSwitches: m.updateSwitches ?? (() => async () => ({}))
     }
   })
 }
@@ -422,7 +422,11 @@ export function agySessionsIn(world: World, pty: unknown, a: AgySetup): AgySessi
   }
   const machines = new Map<string, SshHost>()
   const machine = (name: string): SshHost => {
-    if (!machines.has(name)) machines.set(name, machineIn(world, name, a.machine))
+    const updateSwitches = (): never => {
+      throw new Error('an Antigravity tab asks for no update switches')
+    }
+    if (!machines.has(name))
+      machines.set(name, machineIn(world, name, { updateSwitches, ...a.machine }))
     return machines.get(name)!
   }
   const alive = a.machine.alive ?? (() => new Set<string>())

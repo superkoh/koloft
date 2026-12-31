@@ -51,6 +51,13 @@ SSH does not read. So Koloft asks the login shell there for the update switches 
 those to the tab, also when the person's own program runs, and takes nothing else of that
 shell's environment: the rest is the person's, may hold secrets, and would change what every
 agent there sees.
+A switch changed while Koloft is open counts in the next tab. On the Mac the tab itself asks the
+copy whether updates are on, since its own shell has just read the profile and Koloft's reading of
+it may be old. A tab over SSH reads no profile, and asking for one takes as long as that profile
+does. So each start looks at the dates of the usual shell files, on a trip it makes anyway, and
+waits for the login shell only when one changed. Otherwise it uses the last answer while the shell
+is asked behind it, so a switch in another file that the profile loads can be one tab late. The PATH
+from the same answer is still kept 30 minutes, since it is every agent's.
 **Rejected**:
 - Updating the person's own install: Homebrew cannot give the tested version, the three ways
   each need their own code, and a killed npm or Homebrew run leaves the person without Codex.
@@ -65,4 +72,6 @@ agent there sees.
 - Taking a changed text of `claude doctor` for "all is well": then a tab could open on a
   question that skips the person's whole settings file. When it cannot be read, a newer one of
   theirs runs.
+- Asking the login shell of a machine for each tab and waiting: always right, but a profile that
+  takes 4 s would make every tab 4 s later, and one that hangs 30 s.
 - Waiting for the download before the first tab starts: 171 MB on a slow line is minutes.

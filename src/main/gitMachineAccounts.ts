@@ -49,7 +49,7 @@ import type { SuggestDeps } from './gitAccountSuggest'
 
 const GCM_INSTALL_TIMEOUT_MS = 5 * 60_000
 const MACHINE_STEP_TIMEOUT_MS = 30_000
-const LOGIN_SHELL_ANSWER_KEPT_MS = 30 * 60_000
+const LOGIN_PATH_KEPT_MS = 30 * 60_000
 const FAILED_LOGIN_SHELL_ASK_KEPT_MS = 60_000
 
 export type MachineRun = (
@@ -95,9 +95,22 @@ export function keyOnMachine(a: GitAccount): string {
   return a.gcmNamespace ? `gcm-store/${a.gcmNamespace}` : `secrets/${fileNameOf(a.id)}`
 }
 
+interface AskOfTheLoginShell {
+  shellFiles?: string
+  says: Promise<LoginShellSays | undefined>
+}
+
+interface KeptSwitches {
+  shellFiles: string
+  switches: Record<string, string>
+  askAgainAt: number
+}
+
 export class GitMachineAccounts {
   private facts = new Map<string, MachineFacts>()
-  private loginShells = new Map<string, { until: number; says: Promise<LoginShellSays> }>()
+  private loginPaths = new Map<string, { until: number; path: Promise<string> }>()
+  private runningAsks = new Map<string, AskOfTheLoginShell>()
+  private keptSwitches = new Map<string, KeptSwitches>()
 
   constructor(private run: MachineRun) {}
 
@@ -287,35 +300,64 @@ export class GitMachineAccounts {
     return r.code === 0 && lines.length === repos.length ? lines : null
   }
 
-  private knownLoginShell(machine: string): Promise<LoginShellSays> | undefined {
-    const known = this.loginShells.get(machine)
-    return known && Date.now() < known.until ? known.says : undefined
+  private knownLoginPath(machine: string): Promise<string> | undefined {
+    const known = this.loginPaths.get(machine)
+    return known && Date.now() < known.until ? known.path : undefined
   }
 
   // PLATFORM§33
-  private askLoginShell(machine: string): Promise<LoginShellSays> {
+  private askLoginShell(machine: string, shellFiles?: string): Promise<LoginShellSays | undefined> {
+    const running = this.runningAsks.get(machine)
+    if (running && (shellFiles === undefined || running.shellFiles === shellFiles))
+      return running.says
     const asked = Date.now()
-    const says = this.run(machine, ASK_THE_LOGIN_SHELL, [], {
-      timeoutMs: MACHINE_STEP_TIMEOUT_MS
-    }).then((r) => {
-      if (r.code !== 0) kept.until = asked + FAILED_LOGIN_SHELL_ASK_KEPT_MS
-      return parseLoginShell(r.code === 0 ? r.stdout : '')
+    const ask: AskOfTheLoginShell = {
+      shellFiles,
+      says: this.run(machine, ASK_THE_LOGIN_SHELL, [], {
+        timeoutMs: MACHINE_STEP_TIMEOUT_MS
+      }).then((r) => {
+        const says = r.code === 0 ? parseLoginShell(r.stdout) : undefined
+        const aNewerOneRuns = this.runningAsks.get(machine) !== ask
+        if (aNewerOneRuns) return says
+        this.runningAsks.delete(machine)
+        if (shellFiles !== undefined)
+          this.keptSwitches.set(machine, {
+            shellFiles,
+            switches: says?.updateSwitches ?? this.keptSwitches.get(machine)?.switches ?? {},
+            askAgainAt: says ? asked : asked + FAILED_LOGIN_SHELL_ASK_KEPT_MS
+          })
+        return says
+      })
+    }
+    this.runningAsks.set(machine, ask)
+    return ask.says
+  }
+
+  loginPath(machine: string): Promise<string> {
+    const known = this.knownLoginPath(machine)
+    if (known) return known
+    const asked = Date.now()
+    const path = this.askLoginShell(machine).then((says) => {
+      if (!says) kept.until = asked + FAILED_LOGIN_SHELL_ASK_KEPT_MS
+      return says?.path ?? ''
     })
-    const kept = { until: asked + LOGIN_SHELL_ANSWER_KEPT_MS, says }
-    this.loginShells.set(machine, kept)
-    return says
+    const kept = { until: asked + LOGIN_PATH_KEPT_MS, path }
+    this.loginPaths.set(machine, kept)
+    return path
   }
 
-  private loginShell(machine: string): Promise<LoginShellSays> {
-    return this.knownLoginShell(machine) ?? this.askLoginShell(machine)
-  }
-
-  async loginPath(machine: string): Promise<string> {
-    return (await this.loginShell(machine)).path
-  }
-
-  async updateSwitches(machine: string): Promise<Record<string, string>> {
-    return (await this.loginShell(machine)).updateSwitches
+  // ADR-0066
+  updateSwitches(machine: string, shellFiles: string): () => Promise<Record<string, string>> {
+    const keptForTheseFiles = (): KeptSwitches | undefined => {
+      const kept = this.keptSwitches.get(machine)
+      return kept?.shellFiles === shellFiles ? kept : undefined
+    }
+    const asksNow = Date.now() >= (keptForTheseFiles()?.askAgainAt ?? 0)
+    const asked = asksNow ? this.askLoginShell(machine, shellFiles) : undefined
+    return async () => {
+      const says = keptForTheseFiles() ? undefined : await asked
+      return says?.updateSwitches ?? this.keptSwitches.get(machine)?.switches ?? {}
+    }
   }
 
   async gh(machine: string, repoDir: string, args: string[], cwd: string): Promise<GhResult> {
@@ -324,8 +366,8 @@ export class GitMachineAccounts {
         timeoutMs: MACHINE_STEP_TIMEOUT_MS
       })
     const done = (r: RunResult): GhResult => ({ ...r, missing: machineGhMissing(r.code) })
-    const known = this.knownLoginShell(machine)
-    const r = await ghWith(known ? (await known).path : '')
+    const known = this.knownLoginPath(machine)
+    const r = await ghWith(known ? await known : '')
     if (known || !machineGhMissing(r.code)) return done(r)
     const loginPath = await this.loginPath(machine)
     return done(loginPath ? await ghWith(loginPath) : r)
