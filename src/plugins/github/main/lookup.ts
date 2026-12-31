@@ -1,4 +1,10 @@
-import { slug, type Gh, type GithubFixture, type GithubFixtureEntry } from '@core/gh'
+import {
+  slug,
+  type Gh,
+  type GithubFixture,
+  type GithubFixtureEntry,
+  type RepoPlace
+} from '@core/gh'
 import type { GithubInfo, GithubOpenItems, GithubTarget, PrChecks } from '@shared/types'
 import {
   compareUrlOf,
@@ -45,6 +51,7 @@ function openCountsArgs(repo: GithubRepo): string[] {
 export interface RepoSource {
   readonly fixture: GithubFixture | null
   repoOf(root: string, force: boolean): Promise<GithubRepo | null>
+  placeOf(root: string, force: boolean): Promise<RepoPlace>
   ghFor(root: string): Gh | null
   ghOfRepo(root: string): Promise<{ repo: GithubRepo; gh: Gh } | null>
   git(root: string, args: string[], network?: boolean): Promise<string | null>
@@ -64,12 +71,14 @@ interface Entry {
 
 interface Local {
   repo: GithubRepo
+  remote: string
+  canPush: boolean
   branch: string | null
 }
 
 interface GithubAnswer {
   now: GithubInfo | null
-  settled: Promise<GithubInfo> | null
+  settled: Promise<GithubInfo | null> | null
 }
 
 export class GithubLookup {
@@ -94,19 +103,34 @@ export class GithubLookup {
     if (this.repos.fixture) return { now: fixtureInfo(this.repos.fixture[root]), settled: null }
     const local = await this.local(root, opts.force === true)
     if (!local) return { now: null, settled: null }
-    const { repo, branch } = local
-    const base = { repoUrl: repoUrlOf(repo), pullsUrl: pullsUrlOf(repo), branch }
+    const { repo, branch, remote, canPush } = local
+    const base = { repoUrl: repoUrlOf(repo), pullsUrl: pullsUrlOf(repo), branch, canPush }
     if (!branch) return { now: { ...base, pr: null, pending: false, failed: false }, settled: null }
-    const key = slug(repo)
+    const key = `${slug(repo)} ${remote}`
     const cached = this.cache.get(key)
     if (!opts.force && cached && this.now() - cached.at < TTL_MS) {
       return { now: { ...base, ...prOf(cached, branch) }, settled: null }
     }
-    const run = this.lookup(key, root, opts.force === true)
+    const run = this.lookup(key, root, remote, opts.force === true)
     return {
       now: { ...base, pr: prOf(cached, branch).pr, pending: true, failed: false },
-      settled: run.then((e) => ({ ...base, ...prOf(e, branch) }))
+      settled: run.then(async (e) =>
+        (await this.isStillItsPlace(root, local))
+          ? { ...base, ...prOf(e, branch) }
+          : this.infoOfItsPlaceNow(root)
+      )
     }
+  }
+
+  private async infoOfItsPlaceNow(root: string): Promise<GithubInfo | null> {
+    const { now, settled } = await this.info(root)
+    return settled ?? now
+  }
+
+  private async isStillItsPlace(root: string, { repo, canPush }: Local): Promise<boolean> {
+    const now = await this.repos.placeOf(root, false)
+    if (!now.amongSeveral) return true
+    return !!now.repo && slug(now.repo) === slug(repo) && now.mayBePushedTo === canPush
   }
 
   async openCounts(root: string): Promise<WorkspaceGithub | null> {
@@ -124,10 +148,10 @@ export class GithubLookup {
   }
 
   private async local(root: string, force: boolean): Promise<Local | null> {
-    const repo = await this.repos.repoOf(root, force)
+    const { repo, remote, mayBePushedTo } = await this.repos.placeOf(root, force)
     if (!repo) return null
     const head = (await this.repos.git(root, ['rev-parse', '--abbrev-ref', 'HEAD']))?.trim() ?? ''
-    return { repo, branch: head && head !== 'HEAD' ? head : null }
+    return { repo, remote, canPush: mayBePushedTo, branch: head && head !== 'HEAD' ? head : null }
   }
 
   async target(root: string, what: GithubTarget): Promise<string | null> {
@@ -164,7 +188,7 @@ export class GithubLookup {
     return at && failingChecksText(at.gh, at.repo, pr)
   }
 
-  private lookup(key: string, root: string, force = false): Promise<Entry> {
+  private lookup(key: string, root: string, remote: string, force = false): Promise<Entry> {
     const cur = this.inflight.get(key)
     if (cur && !force) return cur
     const mine = (this.newest.get(key) ?? 0) + 1
@@ -173,7 +197,7 @@ export class GithubLookup {
       // PLATFORM§1
       const out = await this.repos.git(
         root,
-        ['ls-remote', 'origin', 'refs/heads/*', 'refs/pull/*/head'],
+        ['ls-remote', remote, 'refs/heads/*', 'refs/pull/*/head'],
         true
       )
       const e: Entry =
@@ -226,6 +250,7 @@ function fixtureInfo(f: GithubFixtureEntry | null | undefined): GithubInfo | nul
     branch: f.branch ?? null,
     pr: f.pr ?? null,
     pending: false,
-    failed: false
+    failed: false,
+    canPush: true
   }
 }

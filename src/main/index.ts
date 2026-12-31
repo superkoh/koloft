@@ -2263,9 +2263,14 @@ const defaultsOfProjects = projectDefaults({
     const remote = parseRemoteKey(root)
     return remote ? hosts.machine(remote.host).reachOrThrow() : Promise.resolve()
   },
-  repoOf: (root, fresh) => hosts.of(root).github.ownerSlashName(root, fresh),
+  repoOf: (root, fresh) => hosts.of(root).github.repoOfAFolder(root, fresh),
   saved: () => loadSettings().sessionDefaults,
   save: (sessionDefaults) => commitSettings({ sessionDefaults }),
+  repositoryOf: (root) => loadSettings().sessionDefaultsRepositories[root],
+  rememberRepository: (root, repo) =>
+    commitSettings({
+      sessionDefaultsRepositories: { ...loadSettings().sessionDefaultsRepositories, [root]: repo }
+    }),
   now: Date.now
 })
 
@@ -2615,6 +2620,11 @@ async function pinnedPathsChecked(): Promise<{ path: string; missing: boolean }[
   return (await workspaceMgr?.pinnedPathsCheckedOffTheMainThread()) ?? []
 }
 
+const accountsThatMayWorkOn = (machine?: string): AccountOnAServer[] => [
+  ...listGitAccounts(),
+  ...(machine ? listGitAccounts(machine) : [])
+]
+
 async function askWhereItIs<T>(
   folder: string,
   ask: (
@@ -2625,8 +2635,7 @@ async function askWhereItIs<T>(
 ): Promise<T | undefined> {
   const machine = hosts.machineOf(folder)
   if (machine && !remoteSync?.connected(machine.name)) return undefined
-  const accounts = [...listGitAccounts(), ...(machine ? listGitAccounts(machine.name) : [])]
-  return ask(folder, machine ?? THIS_MAC, accounts)
+  return ask(folder, machine ?? THIS_MAC, accountsThatMayWorkOn(machine?.name))
 }
 
 const INBOX_LOOK_WITHIN_MS = 30_000
@@ -2687,7 +2696,7 @@ const todoCommand: PluginStartDeps['todo'] = {
   },
   deleting: (row) => treeRemovals.has(row.cwd),
   worktrees: sessionDeps.worktrees,
-  repoOf: (wsPath) => hosts.of(wsPath).github.ownerSlashNameOrThrow(wsPath),
+  repoOf: (wsPath) => hosts.of(wsPath).github.ownerSlashNameWhoeverIsSignedInOrThrow(wsPath),
   ghOfRepo: (wsPath) => hosts.of(wsPath).github.ghOfRepo(wsPath),
   mergedHeadsByBranch: (wsPath) => hosts.of(wsPath).github.mergedHeadsByBranch(wsPath),
   mergedHeads: (dir, branch) => mergedHeads(dir, branch),
@@ -3377,6 +3386,8 @@ app.whenReady().then(() => {
     machineOfTab,
     tabOfTmuxSession: (host, name) => sessionBackends.tabOfTmuxSession(host, name),
     sessionIdOf: (tabId) => sessionOfTab(tabId)?.sessionId,
+    cameToTheMirrorThisRun: (machine, file) =>
+      remoteSync?.cameToTheMirrorThisRun(machine, file) ?? false,
     agentReply: (tabId, raw, stillWaiting) => agentRequests.replyFor(tabId, raw, stillWaiting)
   })
   if (watchOpenRequests(openDir)) ptyMgr.openDir = openDir
@@ -6048,6 +6059,7 @@ const hosts = new Hosts(
   localHost(
     new GithubRepos({
       fixture: githubFixture,
+      accounts: () => accountsThatMayWorkOn(),
       gh: async (args, root) => {
         await loginEnvReady()
         return runGh(args, await gitAccounts?.ghEnv(root))
@@ -6091,6 +6103,7 @@ const hosts = new Hosts(
       },
       github: {
         fixture: githubFixture,
+        accounts: () => accountsThatMayWorkOn(machine),
         gh: async (args, root) => {
           await loginEnvReady()
           return (await gitAccounts?.machineGh(root, args)) ?? runGh(args)
@@ -6629,15 +6642,17 @@ function registerIpc(): void {
     const host = hosts.of(root)
     return commitAll((args, network) => host.gitRun(root, args, network), message)
   })
-  ipcMain.handle(CH.git.push, (_e, root: unknown) => {
+  ipcMain.handle(CH.git.push, async (_e, root: unknown) => {
     if (typeof root !== 'string' || !root) return BAD_GIT_STEP
     const host = hosts.of(root)
-    return pushBranch((args, network) => host.gitRun(root, args, network))
+    const remote = await host.github.pushRemote(root)
+    return pushBranch((args, network) => host.gitRun(root, args, network), remote)
   })
-  ipcMain.handle(CH.git.readiness, (_e, root: unknown) => {
+  ipcMain.handle(CH.git.readiness, async (_e, root: unknown) => {
     if (typeof root !== 'string' || !root) return null
     const host = hosts.of(root)
-    return readReadiness((args) => host.gitRun(root, args))
+    const remote = await host.github.pushRemote(root)
+    return readReadiness((args) => host.gitRun(root, args), remote)
   })
   ipcMain.handle(CH.window.isFullScreen, () => mainWindow?.isFullScreen() ?? false)
 
@@ -6904,6 +6919,7 @@ const startedPlugins: PluginsStarted = startPlugins(
         const host = hosts.of(root)
         const r = await addPrWorktree(
           (args, network) => host.gitRun(root, args, network),
+          (await host.github.placeOf(root, true)).remote,
           pr,
           branch
         )

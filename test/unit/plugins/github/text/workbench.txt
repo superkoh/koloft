@@ -14,6 +14,12 @@ menu: Open repository
 menu: Open pull requests
 menu: Open pull request…
 menu: Check again
+== no pull request, in a repository Koloft does not push to
+button label: Open this repository on GitHub · right-click for more
+button text: 
+menu: Open repository
+menu: Open pull requests
+menu: Check again
 send with nothing failing: No failing checks to send.
 check again, GitHub unreachable: Could not reach GitHub.
 check again, no pull request: No pull request found for feature/login.

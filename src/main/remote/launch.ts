@@ -25,7 +25,7 @@ import {
   SESSION_TAB_BIN_DIRS,
   tabPackagesBase
 } from './paths'
-import { passOf, TAB_PASS_ENV } from '../tabPass'
+import { passOf, TAB_ID_ENV, TAB_PASS_ENV } from '../tabPass'
 import { OWNING_TAB_ENV } from '../owningTabEnv'
 import { SSH_LINK_BROKE_EXIT } from './ssh'
 import { RECONNECT_NOTICE } from './typedIntoADyingLine'
@@ -315,9 +315,12 @@ const tabPassIntoTmux = (T: string, target: string, tabId: string): string =>
 const passIntoATmuxThatHoldsOne = (T: string, target: string, tabId: string): string =>
   `if ${tmuxHoldsATabPass(target)}; then ${tabPassIntoTmux(T, target, tabId)}; fi`
 
-export function holdsATabPassCmd(tmuxName: string): string {
+export function tabItRunsUnderCmd(tmuxName: string): string {
   assertSafeNames(tmuxName)
-  return remoteShCommand(tmuxHoldsATabPass('$1'), [tmuxName])
+  return remoteShCommand(
+    `[ -n "$(tmux -L koloft list-clients -t "$1" 2>/dev/null)" ] || tmux -L koloft show-environment -t "$1" ${TAB_ID_ENV} 2>/dev/null; tmux -L koloft show-environment -t "$1" ${TAB_PASS_ENV} 2>/dev/null`,
+    [tmuxName]
+  )
 }
 
 export interface LaunchLineSpec {
