@@ -380,11 +380,14 @@ export class DiscordRelay {
 
   async sendParts(channelId: string, files: DiscordFile[], parts: string[]): Promise<void> {
     const [first = '', ...more] = parts
-    await (files.length
-      ? this.d.link.upload(channelId, files, first)
-      : this.d.link.post(channelId, first))
-    for (const part of more) await this.d.link.post(channelId, part)
-    this.d.foldIfPutDown(channelId)
+    try {
+      await (files.length
+        ? this.d.link.upload(channelId, files, first)
+        : this.d.link.post(channelId, first))
+      for (const part of more) await this.d.link.post(channelId, part)
+    } finally {
+      this.d.foldIfPutDown(channelId)
+    }
   }
 
   private react(m: DiscordMessage, emoji: string, on: boolean): void {

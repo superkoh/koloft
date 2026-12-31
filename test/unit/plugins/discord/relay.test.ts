@@ -1628,6 +1628,7 @@ describe('DiscordRelay: a session’s room', () => {
 describe('DiscordRelay: a key pressed at the Mac in a session that still owes its room an answer', () => {
   const ROOM = '333'
   const ASKED = 'fix the login'
+  const TEXT_DISCORD_REFUSES = 'text Discord refuses'
   const itsTurn = (reply: string, ...alsoSaid: string[]): Turn =>
     turn(reply, `[Discord] ${ASKED}`, ...alsoSaid)
 
@@ -1636,8 +1637,10 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
     let stored: SessionRoom[] = [
       { threadId: ROOM, keys: ['k1'], name: 'Fix login', lastMessageId: ROOM }
     ]
-    const post = async (channelId: string, text: string): Promise<void> =>
-      void inTheRoom.push(channelId === ROOM ? text : `${text} (in ${channelId})`)
+    const post = async (channelId: string, text: string): Promise<void> => {
+      if (text === TEXT_DISCORD_REFUSES) throw new Error('Discord answered 500')
+      inTheRoom.push(channelId === ROOM ? text : `${text} (in ${channelId})`)
+    }
     const rooms = new Rooms({
       link: {
         card: async () => [],
@@ -1860,6 +1863,14 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
       expect(posted).toEqual(posts)
     }
   )
+
+  it('a file that lands in the room after the key archives it again, though Discord refuses the text that follows the file', async () => {
+    const { relay, inTheRoom } = await aKeyIsPressedWhileItAnswers()
+    const file = { name: 'plan.md', data: Buffer.from('# Plan') }
+    const sending = relay.sendParts(ROOM, [file], ['Plan', TEXT_DISCORD_REFUSES])
+    await expect(sending).rejects.toThrow('Discord answered 500')
+    expect(inTheRoom).toEqual(['(archived)', 'plan.md', '(archived)'])
+  })
 
   const ownWordsJoinTheTurnStoppedWithEsc = ({ turnStarts, comesToRest }: Pressed): Turn => {
     comesToRest()
