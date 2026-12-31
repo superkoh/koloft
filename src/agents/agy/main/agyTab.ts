@@ -29,6 +29,7 @@ import {
 import { AGY_VERSION_FILE } from './agyMinimum'
 import type { OwnCopyWanted } from '../../../main/remote/ownCopy'
 import { VERSION_AT_LEAST_AWK } from '../../../main/cliMinimums'
+import { LOOK_AT_THE_SHELL_FILES } from '../../../main/remote/gitAccounts'
 import { remoteAnswerCommand, remoteShCommand } from '../../../main/remote/install'
 import type { TabProgram } from '../../../main/host/machine'
 import {
@@ -246,6 +247,8 @@ export function readAgyConfigCmd(account: string): string {
       f(`$A/${AGY_APP_DIR}/settings.json`),
       `for s in "${REMOTE_HOME}/agy"/*/${AGY_APP_DIR}/settings.json; do cat "$s" 2>/dev/null; printf '${ACCOUNT_SPLIT}'; done`,
       `printf '${CONFIG_SPLIT}%s${CONFIG_SPLIT}' "$HOME"`,
+      `(\n${LOOK_AT_THE_SHELL_FILES}\n)`,
+      `printf '${CONFIG_SPLIT}'`,
       `d="${REMOTE_GEMINI}/${OWNERS_SKILLS}"`,
       `if [ -d "$d" ]; then (cd -P "$d" && pwd -P); printf '${CONFIG_SPLIT}'; for f in "$d"/*/${SKILL_FILE}; do if [ -f "$f" ]; then printf '%s${SKILL_SPLIT}%s\\n' "$(cd -P "\${f%/*}" && pwd -P)" "$(realpath "$f" 2>/dev/null || readlink -f "$f" 2>/dev/null)"; fi; done; fi`
     ].join('\n')
@@ -258,6 +261,7 @@ export interface RemoteAgyConfig {
   ownSettings: Record<string, unknown>
   accountsSettings: Record<string, unknown>[]
   home: string
+  shellFiles: string | undefined
   ownersSkills: OwnersSkills | undefined
 }
 
@@ -275,6 +279,7 @@ export function parseAgyConfig(stdout: string): RemoteAgyConfig {
     ownSettings,
     accounts = '',
     home = '',
+    shellFiles,
     skillsFolder = '',
     skillFiles = ''
   ] = stdout.split(CONFIG_SPLIT)
@@ -286,6 +291,7 @@ export function parseAgyConfig(stdout: string): RemoteAgyConfig {
     ownSettings: parsed(ownSettings),
     accountsSettings: accounts.split(ACCOUNT_SPLIT).filter(Boolean).map(parsed),
     home,
+    shellFiles,
     ownersSkills: folder
       ? ownersSkillsFrom(
           folder,

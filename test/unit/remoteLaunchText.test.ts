@@ -46,9 +46,7 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
 import type { CreateTabOptions } from '@shared/types'
 import { agySessionKey } from '../../src/agents/agy/main/agySessionKey'
 import type { MachineAccount } from '../../src/agents/claude/main/claudeLaunch'
-import { LOOK_AT_THE_SHELL_FILES } from '../../src/main/remote/gitAccounts'
 import { tabPackageDir } from '../../src/main/remote/paths'
-import type { BytesResult } from '../../src/main/remote/ssh'
 import {
   dropPass,
   holdsPass,
@@ -81,7 +79,6 @@ import {
   type World
 } from './helpers/agentTabs'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
-import { looksAtTheShellFiles } from './helpers/theirLoginShell'
 
 const TAB = 'pty-t1'
 const RUNNING_THERE = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
@@ -402,10 +399,6 @@ describe('what Koloft sends to another machine for a tab of each agent and types
 })
 
 describe('the order a launch on another machine keeps', () => {
-  const THE_FIRST_LOOKS_OF_AN_ANTIGRAVITY_START = [
-    expect.stringContaining('antigravity-cli/settings.json'),
-    expect.stringContaining(LOOK_AT_THE_SHELL_FILES)
-  ]
   const scriptOfTheTab = (): string =>
     fs.readFileSync(path.join(tabPackageDir(world.userData, TAB), `${TAB}.sh`), 'utf8')
   const filesOfTheTab = (): string[] => fs.readdirSync(tabPackageDir(world.userData, TAB)).sort()
@@ -757,7 +750,7 @@ exit 1
     expect(packagesNamedIn(tab.started[0].typedLine ?? '')).toEqual(inTheScript)
   })
 
-  it('an Antigravity session on a machine that wants a password first is refused while its settings there are read, in the words that say where to sign in, and opens no tab', async () => {
+  it('an Antigravity session on a machine that wants a password first is refused while its settings there are read, the only trip a start makes before it, in the words that say where to sign in, and opens no tab', async () => {
     const tab = agyWith(
       {},
       {},
@@ -767,43 +760,7 @@ exit 1
       'sign in through a Claude Code or Codex session there first'
     )
     expect(tab.started).toHaveLength(0)
-    expect(tab.ssh.ran).toEqual(THE_FIRST_LOOKS_OF_AN_ANTIGRAVITY_START)
-  })
-
-  it('an Antigravity start asks the machine for its shell files while it still waits for the settings there, so that the tab opens no later for it', async () => {
-    let answer = (): void => {}
-    const answered = new Promise<void>((done) => (answer = done))
-    const ssh = recordingSsh()
-    const slow: MachineSetup['run'] = async (cmd, opts) => {
-      const said = await ssh.run(cmd, opts)
-      await answered
-      return said
-    }
-    const tab = agyWith({ run: slow }, {}, ssh)
-    const launching = agyTabOn(tab)
-    await vi.waitFor(() => expect(ssh.ran).toEqual(THE_FIRST_LOOKS_OF_AN_ANTIGRAVITY_START))
-    answer()
-    await launching
-    expect(tab.started).toHaveLength(1)
-  })
-
-  it('an Antigravity tab opens though the link drops under the look at the shell files; when the settings there cannot be read either, the start is refused with what that read said', async () => {
-    let theSettingsRead: Partial<BytesResult> = {}
-    const ssh = recordingSsh((cmd) => {
-      if (cmd.includes(LOOK_AT_THE_SHELL_FILES)) return SSH_COULD_NOT_CONNECT
-      return cmd.includes('antigravity-cli/settings.json') ? theSettingsRead : {}
-    })
-    const theLookFailsFirst: MachineSetup['run'] = async (cmd, opts) => {
-      const said = await ssh.run(cmd, opts)
-      if (!looksAtTheShellFiles(cmd)) await new Promise(setImmediate)
-      return said
-    }
-    const opens = agyWith({ run: theLookFailsFirst }, {}, ssh)
-    await agyTabOn(opens)
-    expect(opens.started).toHaveLength(1)
-    theSettingsRead = { code: 255, stderr: 'ssh: connect to host devbox port 22: timed out' }
-    const refused = agyWith({ run: theLookFailsFirst }, {}, ssh)
-    await expect(agyTabOn(refused)).rejects.toThrow('timed out')
-    expect(refused.started).toHaveLength(0)
+    expect(tab.ssh.ran).toHaveLength(1)
+    expect(tab.ssh.ran[0]).toContain('antigravity-cli/settings.json')
   })
 })
