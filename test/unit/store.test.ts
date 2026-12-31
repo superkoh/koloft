@@ -225,7 +225,7 @@ describe('store: claude → shell revert, only after a session actually bound', 
     expect(useStore.getState().tabs.find((x) => x.id === 'end4')).toMatchObject({ alive: true })
   })
 
-  it('the message about ended sessions grows as more end and goes only once each was looked at, closed or started again, or the owner closes it; one that ended on screen counts as looked at, one that ended behind a page or behind the Workbench at full width does not, and a session that never started is not in it', () => {
+  it('the message about ended sessions grows as more end and goes only once each was looked at, closed or started again, or the owner closes it; one that ended on screen counts as looked at, one that ended behind a page, behind the Workbench at full width or behind “Resuming session…” does not, and a session that never started is not in it', () => {
     const killed = whyItEnded({ exitCode: 143 }, 'claude', true)
     const neverStarted = whyItEnded({ exitCode: 1 }, 'claude', false)
     const told = (): string[] =>
@@ -277,6 +277,12 @@ describe('store: claude → shell revert, only after a session actually bound', 
     expect(told()).toEqual(['told-2'])
     s.dismissEndedTabs()
     useStore.setState({ workbenchFull: false, workbenchOpen: {} })
+
+    s.setResumeLaunch({ id: 'another', title: 'Another session' })
+    ends('told-2')
+    expect(told()).toEqual(['told-2'])
+    s.dismissEndedTabs()
+    s.setResumeLaunch(null)
   })
 
   it('the message names an ended session as its sidebar row does: by the title it had last, also when the list still held an older one as it ended', () => {

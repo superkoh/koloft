@@ -1896,7 +1896,7 @@ export default function App(): JSX.Element {
                   )}
                 </div>
               )}
-              {activeTab?.ended?.why && (
+              {onScreen && activeTab?.ended?.why && (
                 <EndedBar
                   key={activeTab.id}
                   tabId={activeTab.id}

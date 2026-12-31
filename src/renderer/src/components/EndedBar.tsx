@@ -3,6 +3,8 @@ import { endedTabCanStartAgain, useStore } from '../store'
 
 export function EndedBar({ tabId, why }: { tabId: string; why: string }): JSX.Element {
   const [canStartAgain, setCanStartAgain] = useState(false)
+  const accounts = useStore((s) => s.accounts)
+  const sessionMethods = useStore((s) => s.settings.sessionMethods)
   useEffect(() => {
     let shown = true
     void endedTabCanStartAgain(tabId)
@@ -11,12 +13,14 @@ export function EndedBar({ tabId, why }: { tabId: string; why: string }): JSX.El
     return () => {
       shown = false
     }
-  }, [tabId])
+  }, [tabId, accounts, sessionMethods])
   return (
     <div className="wb-bar connector-setup-bar" role="status">
       <span className="wb-title">
         <span className="acct-status expired">Ended</span>
-        <span className="nm">{why}</span>
+        <span className="nm" title={why}>
+          {why}
+        </span>
       </span>
       {canStartAgain && (
         <button

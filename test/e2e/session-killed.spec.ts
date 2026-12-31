@@ -1,6 +1,7 @@
 import { execFileSync } from 'child_process'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import type { SessionInfo } from '../../src/shared/types'
+import { SESSIONS_ENDED_WITHIN_ARE_TOLD_TOGETHER_MS } from '../../src/main/endedTogether'
 import { attentionReason } from '../../src/shared/types'
 import {
   test,
@@ -8,6 +9,7 @@ import {
   clickOsNotification,
   launchApp,
   osOutlets,
+  ownerLooksAway,
   ownerWatchesTheWindow,
   pendingAttention,
   quitAndClose
@@ -232,7 +234,7 @@ test('remote Claude Code: when only the terminal on this Mac of a session that k
   }
 })
 
-test('when three sessions, two Claude Code and one Antigravity, are ended by another program at the same moment, one message and one macOS notification count them, each row says why, and the session still at work is untouched; with the Workbench at full width over one of them, Show brings the ended session back on screen, its bar uncovered; Show and then the notification each open one not yet looked at, the message goes once all three were, and Start again above the screen resumes that same session', async ({
+test('when three sessions, two Claude Code and one Antigravity, are ended by another program at the same moment, one message and one macOS notification count them, each row says why, and the session still at work is untouched; with the Workbench at full width over one of them, Show brings the ended session back on screen, its bar uncovered; Show and then the notification each open one not yet looked at, the message goes once all three were, and Start again above the screen resumes that same session; one that ends later and is looked at before its macOS notification went out gets none', async ({
   env
 }) => {
   test.setTimeout(WALK_MS)
@@ -316,6 +318,20 @@ test('when three sessions, two Claude Code and one Antigravity, are ended by ano
     expect(claudeCalls.map((c) => c.sessionId)).toContain(resumedId(readCalls(env)[3]))
     await expect(ended).toHaveCount(2)
     await expect(endedBar(page)).toHaveCount(0)
+
+    await ownerLooksAway(app)
+    const toldBefore = (await osOutlets(app)).notifications.length
+    killSession(atWork.pid, env, 'SIGTERM')
+    await expect(rowOfTab(page, workingTab)).toHaveClass(/\bfailed\b/, AN_END_IS_SEEN_AND_TOLD)
+    await switchToRow(page, rowOfTab(page, workingTab))
+    await ownerWatchesTheWindow(app, env)
+    await expect
+      .poll(async () => (await pendingAttention(page)).find((m) => m.tabId === workingTab))
+      .toMatchObject({ kind: 'exited', seen: true })
+    await ownerLooksAway(app)
+    await page.waitForTimeout(2 * SESSIONS_ENDED_WITHIN_ARE_TOLD_TOGETHER_MS)
+    const toldSince = (await osOutlets(app)).notifications.slice(toldBefore)
+    expect(toldSince.map((n) => n.body)).not.toContain('ended by something outside Koloft · ws-b')
   } finally {
     await quitAndClose(app)
   }

@@ -822,6 +822,26 @@ describe('PtyManager on a remote tab whose line reconnects by itself, while that
     expect(outOfSightAfter(TMUX_GIVES_THE_SCREEN_BACK)).toBe(false)
   })
 
+  // AGY§1
+  it.each([
+    { what: 'the answer comes with the end, after a stall', answeredBeforeTheEndMs: 0, is: true },
+    { what: 'the answer came long before', answeredBeforeTheEndMs: 10_000, is: false }
+  ])(
+    'an /exit on a line that stalled, never cut, reads as ended out of sight only while nobody knows its keys arrived: $what',
+    async ({ answeredBeforeTheEndMs, is }) => {
+      const { mgr, id, last } = agentReads(RECONNECTING_LINE)
+      const exits: { endedOutOfSight: boolean }[] = []
+      mgr.on('exit', (e) => exits.push(e))
+      for (const key of '/exit\r') mgr.write(id, key)
+      await vi.advanceTimersByTimeAsync(10_000)
+      last.said('/exit')
+      await vi.advanceTimersByTimeAsync(answeredBeforeTheEndMs)
+      last.said(TMUX_GIVES_THE_SCREEN_BACK)
+      last.ended({ exitCode: 0 })
+      expect(exits).toMatchObject([{ endedOutOfSight: is }])
+    }
+  )
+
   it('a tab whose line does not reconnect, as a local one and a remote Codex one, shows its output as it came, whatever that says', async () => {
     const { mgr, id, last, shown } = agentReads('exec claude')
     mgr.write(id, 'words')

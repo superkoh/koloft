@@ -404,7 +404,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     }
   })
 
-  test('T-LIFE-18: a cold-row click shows the resume mask and selects the row before main has answered', async ({
+  test('T-LIFE-18: a cold-row click shows the resume mask and selects the row before main has answered, also from a session that ended, whose bar does not stay over the mask', async ({
     env
   }) => {
     test.setTimeout(120_000)
@@ -429,6 +429,12 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
       await page.waitForLoadState('domcontentloaded')
       const row = page.locator('.ws .ws-tab', { hasText: 'Slow to plan session' })
       await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
+      await startSessionIn(page, 'ws-b')
+      const [ended] = await waitForCalls(env, 1)
+      await expect(wsRows(page, 'ws-b').first()).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
+      killSession(ended.pid, env)
+      await expect(endedBar(page)).toBeVisible({ timeout: 30_000 })
+      expect(fs.existsSync(stallDone)).toBe(false)
       await row.click()
 
       const mask = page.locator('.terminals .empty', { hasText: 'Resuming session…' })
@@ -437,11 +443,13 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
       expect(fs.existsSync(stallDone)).toBe(false)
       await expect(row).toHaveClass(/\bactive\b/)
       await expect(row).toHaveClass(/\bst-pending\b/)
-      expect(readCalls(env)).toHaveLength(0)
+      expect(readCalls(env)).toHaveLength(1)
+      expect(await endedBar(page).count()).toBe(0)
+      expect(await mask.isVisible()).toBe(true)
       await snap(page, 'T-LIFE-18')
 
-      const calls = await waitForCalls(env, 1)
-      expect(resumedId(calls[0])).toBe(id)
+      const calls = await waitForCalls(env, 2)
+      expect(resumedId(calls[1])).toBe(id)
       await expect(mask).toHaveCount(0, { timeout: 30_000 })
       await expect(row).not.toHaveClass(/\bcold\b/, { timeout: 30_000 })
       await expect(row).toHaveClass(/\bactive\b/)

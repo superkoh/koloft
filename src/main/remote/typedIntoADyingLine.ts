@@ -139,7 +139,7 @@ export class TypedIntoADyingLine {
   ) {}
 
   get endedOutOfSight(): boolean {
-    return this.notBackSinceItWasCut
+    return this.notBackSinceItWasCut || this.notAnsweredForSure.length > 0
   }
 
   get listed(): boolean {

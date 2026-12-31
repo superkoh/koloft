@@ -1622,7 +1622,7 @@ function textForSeveralEnded(events: AttentionEvent[]): { title: string; body: s
 }
 
 const endedTogether = new EndedTogether((events) => {
-  const stillMarked = attention.list().filter((m) => m.kind === 'exited')
+  const stillMarked = attention.list().filter((m) => m.kind === 'exited' && !m.seen)
   const stillEnded = events.filter((e) => stillMarked.some((m) => m.tabId === e.tabId))
   const [first, ...others] = stillEnded.filter((e) => routeOf(e).os)
   if (first) showOsNotification(first, ...others)

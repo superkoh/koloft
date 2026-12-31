@@ -734,11 +734,14 @@ export function panelIsOpen(
 }
 
 export function tabOnScreen(
-  s: Pick<AppState, 'activeTabId' | 'centrePage' | 'workbenchFull' | 'workbenchOpen'>
+  s: Pick<
+    AppState,
+    'activeTabId' | 'centrePage' | 'resumeLaunch' | 'workbenchFull' | 'workbenchOpen'
+  >
 ): string | null {
   const id = s.activeTabId
   const behindTheWorkbench = s.workbenchFull && panelIsOpen(s, id ?? undefined)
-  return s.centrePage || behindTheWorkbench ? null : id
+  return s.centrePage || s.resumeLaunch || behindTheWorkbench ? null : id
 }
 
 const workbenchParked = new Map<string, (() => void)[]>()

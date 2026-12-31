@@ -84,15 +84,22 @@ export class AwayRooms {
     }, this.d.lookedAgainAfterMs)
   }
 
+  private seenFor(m: AttentionEvent): number {
+    const now = this.d.now()
+    return now - (this.firstSeenAt.get(this.idOf(m)) ?? now)
+  }
+
   private look(): void {
     let waits = false
     const stopped: string[] = []
-    for (const m of this.needTheOwner()) {
+    const marks = this.needTheOwner()
+    const isNew = (m: AttentionEvent): boolean => this.seenFor(m) < this.d.lookedAgainAfterMs
+    const moreEndedJustNow = marks.some((m) => m.kind === 'exited' && isNew(m))
+    for (const m of marks) {
       const id = this.idOf(m)
-      const seenFor = this.d.now() - (this.firstSeenAt.get(id) ?? this.d.now())
       const card = m.kind === 'approval' ? this.d.askCardOnDiscord(m.tabId) : undefined
-      const cardOnItsWay = card === 'posting' && seenFor < CARD_WAITED_AT_MOST_MS
-      if (seenFor < this.d.lookedAgainAfterMs || cardOnItsWay) {
+      const cardOnItsWay = card === 'posting' && this.seenFor(m) < CARD_WAITED_AT_MOST_MS
+      if (isNew(m) || cardOnItsWay || (m.kind === 'exited' && moreEndedJustNow)) {
         waits = true
         continue
       }
