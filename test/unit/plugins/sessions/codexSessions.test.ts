@@ -7193,6 +7193,34 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
   const codexSessionKeyOn = (place: Place, id: string): string =>
     codexSessionKey(id, place === 'a machine' ? 'box' : undefined)
 
+  const TABS_THAT_NEVER_ASK = PLACES.flatMap((place) =>
+    ['a new tab', 'a tab that opened it again'].map((where) => ({ place, where }))
+  )
+
+  async function aConversationThatNeverAsksIn(
+    where: string,
+    place: Place,
+    cwd: string
+  ): Promise<Tab> {
+    skipPermissions = true
+    if (where !== 'a new tab')
+      return anOldConversationOpenedAgain(place, cwd, { madeUnasked: true })
+    const tab = inTheTab((await sessions.launch({ kind: 'codex', cwd })).id, place)
+    await tab.starts(A, whatTheScreenNames('0.180.0', UNASKED))
+    return tab
+  }
+
+  async function koloftIsClosedAndOpened(place: Place): Promise<void> {
+    await sessions.stopAll()
+    await BackgroundFile.whenAllWritten()
+    theSessionsAreNow(new CodexSessions(path.join(directory, 'sessions.json'), deps))
+    if (place === 'this Mac')
+      vi.spyOn(sessions['program'], 'availability').mockResolvedValue({
+        id: 'codex',
+        available: true
+      })
+  }
+
   const BOTH = [true, false]
   const EVERY_CELL = PLACES.flatMap((place) =>
     BOTH.flatMap((switchOn) =>
@@ -7648,6 +7676,42 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
     }
   )
 
+  it.each(
+    TABS_THAT_NEVER_ASK.flatMap((tab) =>
+      [
+        { does: ['asking', '/fork'], kept: 'default', other: 'default' },
+        { does: ['asking', '/new'], kept: 'default', other: 'default' },
+        { does: ['asking', '/resume of another'], kept: 'default', other: 'default' },
+        { does: ['asking', 'Full Access', '/fork'], kept: 'default', other: 'default' },
+        { does: ['asking', 'Full Access', '/new'], kept: 'default', other: 'bypass' },
+        { does: ['/fork', 'asking'], kept: 'bypass', other: 'default' },
+        { does: ['/resume of another', 'Full Access'], kept: 'bypass', other: 'default' }
+      ].map((row) => ({ ...tab, ...row, did: row.does.join(', ') }))
+    )
+  )(
+    'on $place, in $where, a conversation that never asks, then “$did” and /resume back to it: a later Koloft finds it kept as $kept, and the other one as $other',
+    async ({ place, where, does, kept, other }) => {
+      const cwd = everythingIsOn(place, { account: THE_ACCOUNT_SAYS })
+      const tab = await aConversationThatNeverAsksIn(where, place, cwd)
+      conversations.set(ANOTHER, ASKS)
+      let onScreen = A
+      let picked = UNASKED
+      for (const step of does) {
+        if (step.startsWith('/')) onScreen = ANOTHER
+        if (step === '/fork') await tab.forks(A, ANOTHER)
+        else if (step === '/new') await tab.starts(ANOTHER, whatTheScreenNames('0.180.0', picked))
+        else if (step === '/resume of another') await tab.resumes(ANOTHER)
+        else tab.thePersonPicks((picked = step === 'asking' ? ASKS : UNASKED), onScreen)
+      }
+      await tab.resumes(A)
+
+      await koloftIsClosedAndOpened(place)
+      const keeps = (id: string): unknown =>
+        sessions.permissionAResumeKeeps(codexSessionKeyOn(place, id))
+      expect({ kept: keeps(A), other: keeps(ANOTHER) }).toEqual({ kept, other })
+    }
+  )
+
   const NAMES_NO_LIMITS = { approvalPolicy: null, sandbox: null, permissions: null }
   const FORK_OF_THE_NEW_ONE = '66666666-6666-4666-8666-666666666666'
 
@@ -7753,6 +7817,34 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
         expect(configOverrides.filter((l) => /^(approval_policy|sandbox_mode)=/.test(l))).toEqual(
           []
         )
+      }
+    )
+
+    it.each(
+      TABS_THAT_NEVER_ASK.flatMap((tab) =>
+        ['it', 'a /fork of it'].flatMap((opened) => [
+          { ...tab, opened, picked: 'asking', pick: ASKS, held: true, counts: 'prompting' },
+          { ...tab, opened, picked: 'nothing', pick: undefined, held: false, counts: 'bypass' }
+        ])
+      )
+    )(
+      'on $place, a conversation that never asks, with $picked picked with /permissions in $where: once Koloft was closed and $opened is opened from its row, the project’s settings are held back: $held, and it counts as $counts',
+      async ({ place, where, opened, pick, held, counts }) => {
+        const cwd = everythingIsOn(place, { account: THE_ACCOUNT_SAYS, project: FULL_ACCESS })
+        const tab = await aConversationThatNeverAsksIn(where, place, cwd)
+        if (pick) tab.thePersonPicks(pick)
+        const row = opened === 'it' ? A : ANOTHER
+        if (row === ANOTHER) await tab.forks(A, ANOTHER)
+
+        await koloftIsClosedAndOpened(place)
+        const { id } = await sessions.resume({ sessionId: codexSessionKeyOn(place, row), cwd })
+        const again = inTheTab(id, place)
+        await again.resumes(row)
+        const { configOverrides = [] } = transports.at(-1)!.options
+        expect({
+          held: configOverrides.some((l) => /^projects=.*untrusted/.test(l)),
+          counts: again.permissionClass()
+        }).toEqual({ held, counts })
       }
     )
 
