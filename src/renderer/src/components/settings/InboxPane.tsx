@@ -85,7 +85,10 @@ export function InboxPane(): JSX.Element {
       <div className="set-row">
         <div className="set-lab">
           <b>Bring back dismissed cards</b>
-          <small>When someone else adds something, they come back either way.</small>
+          <small>
+            When someone else adds something, they come back either way. Otherwise dismissed mails,
+            and ones like them, stay out.
+          </small>
         </div>
         <div className="seg" role="group" aria-label="Bring back dismissed cards">
           {COMES_BACK.map(([when, label]) => (

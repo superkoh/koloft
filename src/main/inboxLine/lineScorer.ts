@@ -5,6 +5,7 @@ import type { LineThing } from '@core/inboxLine'
 import { INBOX_LEVELS, type InboxLevel } from '@shared/inbox'
 import { topLevelObjects } from '@shared/sessionRoute'
 import { jobIn, mailsPart, onOneLine, type Job } from './lineJob'
+import type { Dismissed } from './lineFile'
 import type { SidebarWorkspace } from './linePlaces'
 
 export const THINGS_IN_ONE_ASK = 10
@@ -36,6 +37,7 @@ export interface ScoreAsk {
   things: ReadonlyMap<string, ThingToScore>
   matters: string
   askForJobsIn?: SidebarWorkspace[]
+  dismissed?: Dismissed[]
   readMore(key: string): Promise<string>
   signal: AbortSignal
 }
@@ -74,8 +76,8 @@ Rules:
 Give each thing a score from 0 to 100, on its own, always by the same scale:
 90-100 real harm right now; 60-89 important, someone is blocked or loses something soon; 30-59 ordinary; 0-29 small.
 Answer with one line of JSON and nothing else:
-{"things":[{"id":"…","score":0-100,"level":"high|normal|low","skip":true|false,"why":"at most 12 words for the owner"${askForJobsIn ? ',"do":"…","by":"session|owner","where":"…"' : ''}}]}
-${askForJobsIn ? 'Leave out "do", "by" and "where" for skipped mails. ' : ''}Every id exactly once.`
+{"things":[{"id":"…","score":0-100,"level":"high|normal|low","skip":true|false,"why":"at most 12 words for the owner"${askForJobsIn ? ',"do":"…","where":"…"' : ''}}]}
+${askForJobsIn ? 'Leave out "do" and "where" for skipped mails. ' : ''}Every id exactly once.`
 
 function howLongAgo(at: number, now: number): string {
   const ms = Math.max(0, now - at)
@@ -142,7 +144,7 @@ function scoreIn(said: Record<string, unknown>, askForJobsIn?: SidebarWorkspace[
 
 export const lineScorer =
   (assist: Assist<InboxFeedAssistJobId>): LineScorer =>
-  async ({ things, matters, askForJobsIn, readMore, signal }) => {
+  async ({ things, matters, askForJobsIn, dismissed = [], readMore, signal }) => {
     const byId = new Map([...things.keys()].map((key, i) => [`t${i + 1}`, key]))
     const scores = new Map<string, Score>()
     let more: Map<string, string> | undefined
@@ -163,9 +165,14 @@ export const lineScorer =
       return found
     }
 
+    const closed = dismissed.map(({ title, why }) => JSON.stringify({ title, why })).join('\n')
+    const dismissedPart = closed
+      ? `<dismissed>\n${wrapUntrustedOutput(closed)}\n</dismissed>\n\n`
+      : ''
+
     const prompt = (ids: string[]): string => {
       const asked = ids.map((id) => shown(id, things.get(byId.get(id)!)!))
-      const base = `<things>\n${wrapUntrustedOutput(asked.join('\n'))}\n</things>`
+      const base = `${dismissedPart}<things>\n${wrapUntrustedOutput(asked.join('\n'))}\n</things>`
       if (!more) return base
       const readNow = ids
         .filter((id) => more!.has(id))

@@ -41,7 +41,7 @@ export const IN_BETWEEN: InBetween[] = ['while Koloft runs', 'while Koloft is cl
 
 export const sessionJob = (label: string): Said => ({
   why: `the reason for ${label}`,
-  job: { label, by: 'session', workspace: SHOP.path }
+  job: { label, workspace: SHOP.path }
 })
 export const NOTHING_NEEDED: Said = { skip: true, why: 'nothing is needed' }
 

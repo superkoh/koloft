@@ -20,7 +20,7 @@ import {
 import { INBOX_LINE_SOURCE, type InboxSettings } from '@shared/inboxSettings'
 import { describeWhen } from '@shared/schedule'
 import type { InboxService, InboxSourceHandle } from '@plugins/inbox/api'
-import { JOB_PROMPT_VERSION, buttonsFor, thoseWithANameOfTheirOwn } from './lineJob'
+import { JOB_PROMPT_VERSION, buttonFor, thoseWithANameOfTheirOwn } from './lineJob'
 import { LineFile, keyInLine, type Handled, type ThingInLine } from './lineFile'
 import {
   accountsThatSee,
@@ -514,10 +514,10 @@ export class InboxLine {
 
   private itsJobIsOutOfDate(file: LineFile, key: string): boolean {
     const seen = this.contents.get(key)
-    return (
-      !!seen?.asksForAJob &&
-      file.things.get(key)?.ranking?.rankedFrom !== rankedFrom(seen, this.deps.settings().matters)
-    )
+    if (!seen?.asksForAJob) return false
+    const { ranking, inInbox } = file.things.get(key) ?? {}
+    if (ranking?.rankedFrom !== rankedFrom(seen, this.deps.settings().matters)) return true
+    return !inInbox && !ranking.skip && (ranking.knewDismissedUntil ?? 0) < file.dismissedUntil()
   }
 
   private score(): Promise<void> {
@@ -546,6 +546,7 @@ export class InboxLine {
   ): Promise<void> {
     const on = await this.sessionsOn(file)
     if (!on) return
+    this.followTheInbox(file)
     const line = this.lineNow(file, on)
     const changed = [...this.contents].filter(([key, seen]) => {
       const thing = file.things.get(key)
@@ -554,7 +555,7 @@ export class InboxLine {
       const leftOut = this.leftOut.get(key)
       if (leftOut && leftOut.from !== from) this.leftOut.delete(key)
       const mayAsk = leftOut?.from !== from || line.now >= leftOut.askAgainAt
-      return mayAsk && thing.ranking?.rankedFrom !== from
+      return mayAsk && (thing.ranking?.rankedFrom !== from || line.itsJobIsOutOfDate(key))
     })
     type Seen = [key: string, thing: LineThing]
     const newestFirstAndLeftOutLast = ([x, a]: Seen, [y, b]: Seen): number =>
@@ -576,11 +577,13 @@ export class InboxLine {
           group.filter(([key]) => file.things.get(key)?.accounts.length)
         )
         if (!asked.size) continue
+        const knewDismissedUntil = file.dismissedUntil()
         const { scores, anAiAnswered } = await this.deps.scorer({
           things: asked,
           matters,
           ...(group[0][1].asksForAJob && {
-            askForJobsIn: thoseWithANameOfTheirOwn(this.deps.sidebar())
+            askForJobsIn: thoseWithANameOfTheirOwn(this.deps.sidebar()),
+            dismissed: file.dismissedNewestFirst()
           }),
           readMore: (key) => this.readMore(file, key, signal),
           signal
@@ -596,7 +599,12 @@ export class InboxLine {
           const level =
             score.level === 'high' && this.contents.get(key)?.neverHigh ? 'normal' : score.level
           const ranked = asked.get(key)!
-          thing.ranking = { ...score, level, rankedFrom: rankedFrom(ranked, matters) }
+          thing.ranking = {
+            ...score,
+            level,
+            rankedFrom: rankedFrom(ranked, matters),
+            ...(ranked.asksForAJob && { knewDismissedUntil })
+          }
           if (ranked.asksForAJob && !score.skip) thing.neededTheOwnerFor = wordsIn(ranked)
           if (thing.staysQuietWhenFirstRanked && level === 'high') thing.rang = true
           delete thing.staysQuietWhenFirstRanked
@@ -649,7 +657,7 @@ export class InboxLine {
   private async placeOnce(file: LineFile): Promise<void> {
     const on = await this.sessionsOn(file)
     if (!on) return
-    this.followTheInbox(file)
+    if (this.followTheInbox(file)) void this.score()
     this.takeOutWhatIsDone(file, this.lineNow(file, on))
     if (!this.scoring) this.fillThePlaces(file, this.lineNow(file, on))
     this.tellWhatIsNotShown(this.lineNow(file, on))
@@ -671,12 +679,18 @@ export class InboxLine {
     this.leftOut.delete(key)
   }
 
-  private followTheInbox(file: LineFile): void {
+  private followTheInbox(file: LineFile): boolean {
+    let learned = false
     for (const { source, handle } of this.services.values()) {
       const cards = new Map(handle.list().map((card) => [card.key, card]))
       for (const [key, thing] of file.things) {
-        if (thing.source !== source.id || !thing.inInbox) continue
+        if (thing.source !== source.id) continue
         const card = cards.get(thing.id)
+        if (thing.asksForAJob && thing.ranking && card?.outcome === 'dismissed' && card.closedAt) {
+          const { title, closedAt: at } = card
+          learned = file.learnDismissed(key, { title, why: thing.ranking.why, at }) || learned
+        }
+        if (!thing.inInbox) continue
         if (!card) {
           delete thing.inInbox
           this.posted.delete(key)
@@ -694,6 +708,7 @@ export class InboxLine {
         else handle.remove(key)
       }
     }
+    return learned
   }
 
   private takeOutWhatIsDone(file: LineFile, line: LineNow): void {
@@ -819,7 +834,8 @@ export class InboxLine {
     const blocks = keepWhatButtonsTake(seen.card.blocks ?? [], INBOX_LIMIT.blocks - 1)
     return {
       ...seen.card,
-      ...(job && seen.asksForAJob && { actions: buttonsFor(job, thing.id, seen.asksForAJob.task) }),
+      ...(job &&
+        seen.asksForAJob && { actions: [buttonFor(job, thing.id, seen.asksForAJob.task)] }),
       key: thing.id,
       title: seen.title,
       level,
