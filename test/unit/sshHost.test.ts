@@ -4,7 +4,12 @@ import os from 'os'
 import path from 'path'
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'child_process'
 import { SshHost, type TabsOnMachineDeps } from '../../src/main/host/sshHost'
-import { killSessionCmd, LEFT_TO_ANOTHER_TAB, renameSessionCmd } from '../../src/main/remote/launch'
+import {
+  killSessionCmd,
+  LEFT_TO_ANOTHER_TAB,
+  LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT,
+  renameSessionCmd
+} from '../../src/main/remote/launch'
 import { tabPackageDir } from '../../src/main/remote/paths'
 import { diffBase as localDiffBase } from '../../src/main/gitStatus'
 import { localHost } from '../../src/main/host/localHost'
@@ -588,11 +593,14 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       return () => runsItsScript(tabId, 'start')
     }
 
-    const runsItsScript = (tabId: string, mode: 'start' | 'attach'): void =>
-      void execFileSync('/bin/sh', [path.join(home, '.koloft', 'tabs', `${tabId}.sh`), mode], {
+    const runsItsScript = (tabId: string, mode: 'start' | 'attach'): void => {
+      const script = path.join(home, '.koloft', 'tabs', `${tabId}.sh`)
+      const { status } = spawnSync('/bin/sh', [script, mode], {
         env: { HOME: home, PATH: '/usr/bin:/bin' },
         stdio: 'ignore'
       })
+      expect(status).toBe(LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT)
+    }
 
     // ADR-0052
     it('a tab whose script alone finds that the session still runs there, as on a machine that wants a password first, counts as the tab that session ran under, for the pass it held and no other, once Koloft asks after the script got there, though it asked before too; not where another Koloft is attached to that session, but where the client is one a tab of this Koloft left; and the passes are in no file and on no command line there', async () => {
