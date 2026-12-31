@@ -8,6 +8,7 @@ import {
   type SessionInfo,
   type SessionStatus
 } from '../../../../src/shared/types'
+import type { SessionRoom } from '../../../../src/shared/types'
 import type { Turn } from '../../../../src/shared/turns'
 import type { DiscordMessage } from '../../../../src/plugins/discord/main/link'
 import {
@@ -48,6 +49,7 @@ import {
   type Destination,
   type RelayDeps
 } from '../../../../src/plugins/discord/main/relay'
+import { Rooms } from '../../../../src/plugins/discord/main/rooms'
 import { inboxHighCard } from '../../../../src/plugins/discord/main/cards'
 import { discordVerb, type DiscordVerbDeps } from '../../../../src/plugins/discord/main/discordVerb'
 import { phoneCopier } from '../../../../src/plugins/discord/main/phoneCopier'
@@ -148,6 +150,8 @@ function setup(
       { channelId: CHANNEL, lastMessageId: bound.lastMessageId, seen: (id) => last.push(id) }
     ],
     replyChannelOf: (t) => (t === TAB ? CHANNEL : undefined),
+    putDownRoomOf: () => undefined,
+    foldIfPutDown: () => {},
     askChannelOf: (t) => (t === TAB ? CHANNEL : undefined),
     lobbyLink: () => `<#${CHANNEL}>`,
     opensAsOnlyKoloftSends,
@@ -1605,6 +1609,187 @@ describe('DiscordRelay: a session’s room', () => {
   })
 })
 
+describe('DiscordRelay: a key pressed at the Mac in a session that still owes its room an answer', () => {
+  const ROOM = '333'
+  const ASKED = 'fix the login'
+  const itsTurn = (reply: string, ...alsoSaid: string[]): Turn =>
+    turn(reply, `[Discord] ${ASKED}`, ...alsoSaid)
+
+  async function aKeyIsPressedWhileItAnswers() {
+    const inTheRoom: string[] = []
+    let stored: SessionRoom[] = [
+      { threadId: ROOM, keys: ['k1'], name: 'Fix login', lastMessageId: ROOM }
+    ]
+    const post = async (_channelId: string, text: string): Promise<void> =>
+      void inTheRoom.push(text)
+    const rooms = new Rooms({
+      link: {
+        card: async () => [],
+        startThread: async () => ROOM,
+        addToThread: async () => {},
+        archiveThread: async () => void inTheRoom.push('(archived)'),
+        post,
+        postWithoutPush: post
+      },
+      on: () => true,
+      owner: () => OWNER,
+      lobby: () => undefined,
+      rooms: () => stored,
+      save: (list) => void (stored = list)
+    })
+    await rooms.bound(TAB, 'k1', async () => false)
+    let status: SessionStatus = 'waiting'
+    const { relay, asks, sent } = setup({}, [], {
+      status: () => status,
+      destinationOf: (c) => (c === ROOM ? room : undefined),
+      replyChannelOf: (t) => rooms.carried(t),
+      askChannelOf: (t) => rooms.carried(t),
+      inRoom: () => true,
+      putDownRoomOf: (t) => rooms.putDownOf(t),
+      foldIfPutDown: (threadId) => rooms.foldIfPutDown(threadId),
+      link: {
+        post,
+        card: async (_c, card) => {
+          inTheRoom.push(card.body ?? '')
+          return ['card-1']
+        },
+        upload: async () => {},
+        react: async () => {},
+        messages: async () => []
+      }
+    })
+    const room: Destination = {
+      key: ROOM,
+      channelId: ROOM,
+      name: 'Fix login',
+      liveTab: () => TAB,
+      open: async () => TAB,
+      typeCommand: async () => undefined,
+      seen: () => {},
+      ownerSpoke: () => rooms.ownerSpoke(ROOM)
+    }
+    const turnStarts = (): void => {
+      relay.turnStarted(TAB)
+      status = 'working'
+    }
+    relay.onMessage({ ...message('901', OWNER, ASKED), channelId: ROOM })
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    turnStarts()
+    rooms.handsOn(TAB)
+    expect(inTheRoom).toEqual(['(archived)'])
+    return {
+      relay,
+      asks,
+      inTheRoom,
+      turnStarts,
+      comesToRest: () => void (status = 'waiting'),
+      settled: () => new Promise((r) => setTimeout(r, 20))
+    }
+  }
+
+  type Pressed = Awaited<ReturnType<typeof aKeyIsPressedWhileItAnswers>>
+  const LATE_AFTER: { what: string; happens: (s: Pressed) => void }[] = [
+    { what: 'a /clear', happens: ({ relay }) => relay.startedOver(TAB) },
+    { what: 'a /branch', happens: () => {} },
+    { what: 'the next prompt began', happens: ({ turnStarts }) => turnStarts() },
+    {
+      what: 'the next turn, typed at the Mac, has stopped too',
+      happens: ({ turnStarts, comesToRest }) => {
+        turnStarts()
+        comesToRest()
+      }
+    }
+  ]
+
+  it.each([
+    { ends: 'in its own time', happens: () => {}, endedAfterTheNextBegan: false },
+    ...LATE_AFTER.map(({ what, happens }) => ({
+      ends: `late, after ${what}`,
+      happens,
+      endedAfterTheNextBegan: true
+    }))
+  ])(
+    'posts that answer there once, in full, when its turn ends $ends, and archives the room after its last part; what is typed at the Mac next and every later answer stay out of the room',
+    async ({ happens, endedAfterTheNextBegan }) => {
+      const s = await aKeyIsPressedWhileItAnswers()
+      const { relay, inTheRoom, turnStarts, comesToRest, settled } = s
+      const lines = Array.from({ length: 400 }, (_, i) => `line ${i + 1}`).join('\n')
+      comesToRest()
+      happens(s)
+      relay.turnEnded(TAB, itsTurn(lines), false, endedAfterTheNextBegan)
+      await vi.waitFor(() => expect(inTheRoom.length).toBeGreaterThan(2))
+      await settled()
+      const [putDown, ...after] = inTheRoom
+      expect([putDown, after.at(-1)]).toEqual(['(archived)', '(archived)'])
+      expect(after.slice(0, -1).join('\n')).toBe(lines)
+
+      inTheRoom.length = 0
+      turnStarts()
+      relay.turnEnded(TAB, turn('Typed at the Mac.', 'thanks, now the docs'))
+      turnStarts()
+      relay.turnEnded(TAB, turn('A helper is done.', '[Koloft] docs reports back'))
+      await settled()
+      expect(inTheRoom).toEqual([])
+    }
+  )
+
+  it('posts there that the turn failed, and why, then archives the room', async () => {
+    const { relay, inTheRoom } = await aKeyIsPressedWhileItAnswers()
+    relay.turnEnded(TAB, { ...itsTurn(''), cutShort: 'failed', error: '429 rate limit' })
+    await vi.waitFor(() =>
+      expect(inTheRoom).toEqual(['(archived)', '⚠ Turn failed: 429 rate limit', '(archived)'])
+    )
+  })
+
+  it('a question it asks after the key stays out of the room; once that is answered at the Mac, the answer still owed is posted there and the room archived', async () => {
+    const { relay, asks, inTheRoom, settled } = await aKeyIsPressedWhileItAnswers()
+    onAsk(asks, TAB, QUESTION)
+    await settled()
+    expect(inTheRoom).toEqual(['(archived)'])
+    expect(await answerItTakes(asks, TAB, 'A')).toBeUndefined()
+    relay.turnEnded(TAB, itsTurn('Fixed the login.'))
+    await vi.waitFor(() =>
+      expect(inTheRoom).toEqual(['(archived)', 'Fixed the login.', '(archived)'])
+    )
+  })
+
+  const ownWordsJoinTheTurnStoppedWithEsc = ({ turnStarts, comesToRest }: Pressed): Turn => {
+    comesToRest()
+    turnStarts()
+    return itsTurn('Three tables.', 'just list the tables')
+  }
+
+  it.each<{ when: string; end: (s: Pressed) => void }>([
+    {
+      when: '/clear or /branch ended the turn with no answer',
+      end: ({ relay }) => relay.turnEnded(TAB, itsTurn(''), false, true)
+    },
+    {
+      when: 'the owner stopped it with Esc and typed words of their own, which Koloft reads as the same turn',
+      end: (s) => s.relay.turnEnded(TAB, ownWordsJoinTheTurnStoppedWithEsc(s))
+    },
+    ...LATE_AFTER.map(({ what, happens }) => ({
+      when: `the same turn, stopped with Esc and then the owner’s own, ends late, after ${what}`,
+      end: (s: Pressed) => {
+        const both = ownWordsJoinTheTurnStoppedWithEsc(s)
+        s.comesToRest()
+        happens(s)
+        s.relay.turnEnded(TAB, both, false, true)
+      }
+    })),
+    {
+      when: 'the owner stopped it with Esc halfway through its answer',
+      end: ({ relay }) =>
+        relay.turnEnded(TAB, { ...itsTurn('Looking at'), cutShort: 'interrupted' })
+    }
+  ])('posts nothing and leaves the room archived when $when', async ({ end }) => {
+    const s = await aKeyIsPressedWhileItAnswers()
+    end(s)
+    await s.settled()
+    expect(s.inTheRoom).toEqual(['(archived)'])
+  })
+})
+
 describe('DiscordRelay: what a session showed at the Mac goes with its next question card', () => {
   const A_CARD_NOT_HELD_POSTS_WITHIN_MS = 20
   const everyCardNotHeldIsPosted = (): Promise<void> =>
@@ -1937,6 +2122,91 @@ describe('DiscordRelay: the owner at the Mac', () => {
     relay.turnEnded(TAB, turn('A helper finished.', '[Koloft] fix-login reports back'))
     expect(posts).toHaveLength(2)
   })
+
+  type AtTheMac = ReturnType<typeof setup>
+  const isHandedOver = async (s: AtTheMac, id: string, text: string): Promise<void> => {
+    const before = s.bodies().length
+    s.relay.onMessage(message(id, OWNER, text))
+    await vi.waitFor(() => expect(s.bodies()).toHaveLength(before + 1))
+  }
+
+  it.each<{ newer: string; said: string; comes: (s: AtTheMac) => Promise<void> }>([
+    {
+      newer: 'message',
+      said: '[Discord] second',
+      comes: (s) => isHandedOver(s, '604', 'second')
+    },
+    {
+      newer: 'command',
+      said: '/compact',
+      comes: async ({ relay, commands }) => {
+        relay.onMessage(message('604', OWNER, '/compact'))
+        await vi.waitFor(() => expect(commands).toEqual(['/compact']))
+      }
+    },
+    {
+      newer: 'answer to a question',
+      said: 'typed at the Mac',
+      comes: async ({ relay, asks, asksChanged, posts, reactions }) => {
+        const watcher = await watchAsksOnceArmed(asks, asksChanged)
+        drop(hookFile(TAB, 'ask'), QUESTION)
+        await vi.waitFor(() => expect(posts).toHaveLength(1))
+        relay.onMessage(message('604', OWNER, '2'))
+        await vi.waitFor(() => expect(reactions).toContain('604 +✅'))
+        fs.rmSync(hookFile(TAB, 'ask'))
+        watcher()
+      }
+    }
+  ])(
+    'the late answer of the conversation before a /clear leaves a newer $newer from Discord its claim: a question the new turn asks still goes to Discord with the owner at the Mac, until that turn ends',
+    async ({ said, comes }) => {
+      const s = setup({}, [], { ownerAway: () => false })
+      const { relay, asks, posts } = s
+      await isHandedOver(s, '603', 'first')
+      relay.turnStarted(TAB)
+      relay.startedOver(TAB)
+      await comes(s)
+      relay.turnStarted(TAB)
+      relay.turnEnded(TAB, turn('First done.', '[Discord] first'), false, true)
+      onAsk(asks, TAB, QUESTION)
+      await vi.waitFor(() =>
+        expect(posts.map((p) => p.text).slice(-2)).toEqual([
+          'First done.',
+          expect.stringContaining('Which?')
+        ])
+      )
+      relay.turnEnded(TAB, turn('Second done.', said))
+      expect(relay.reaches(TAB)).toBe(false)
+    }
+  )
+
+  it.each([
+    {
+      took: 'two messages that reached the agent as one line',
+      turnsBegin: 1,
+      said: '[Discord] first\n[Discord] second'
+    },
+    {
+      took: 'one message, sent after another that the owner stopped with Esc',
+      turnsBegin: 2,
+      said: '[Discord] second'
+    }
+  ])(
+    'once the late answer to $took is posted, what a turn typed at the Mac says is not, with the owner there',
+    async ({ turnsBegin, said }) => {
+      const s = setup({}, [], { ownerAway: () => false })
+      const { relay, posts } = s
+      await isHandedOver(s, '605', 'first')
+      if (turnsBegin > 1) relay.turnStarted(TAB)
+      await isHandedOver(s, '606', 'second')
+      relay.turnStarted(TAB)
+      relay.startedOver(TAB)
+      relay.turnEnded(TAB, turn('Done.', said), false, true)
+      relay.turnStarted(TAB)
+      relay.turnEnded(TAB, turn('For the owner at the Mac.', 'typed at the Mac'))
+      expect(posts.map((p) => p.text)).toEqual(['Done.'])
+    }
+  )
 
   it('a question asked while the owner is at the Mac is held; answered there it is dropped, still open when they leave it is posted then', () => {
     let away = false

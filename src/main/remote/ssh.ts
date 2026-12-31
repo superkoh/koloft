@@ -205,7 +205,7 @@ async function run(bin: string, args: string[], timeoutMs: number): Promise<RunR
 export function runSsh(
   host: string,
   remoteCmd: string,
-  opts: { controlDir: string; timeoutMs?: number; input?: Buffer }
+  opts: { controlDir: string; timeoutMs?: number; connectTimeoutS?: number; input?: Buffer }
 ): Promise<RunResult> {
   return runSshBytes(host, remoteCmd, { ...opts, maxBuffer: 32 * 1024 * 1024 }).then((r) => ({
     ...r,
@@ -238,13 +238,21 @@ export const AN_SSH_CALL_IS_STOPPED_AFTER_MS = 10_000
 export function runSshBytes(
   host: string,
   remoteCmd: string,
-  opts: { controlDir: string; timeoutMs?: number; input?: Buffer; maxBuffer?: number }
+  opts: {
+    controlDir: string
+    timeoutMs?: number
+    connectTimeoutS?: number
+    input?: Buffer
+    maxBuffer?: number
+  }
 ): Promise<BytesResult> {
   const sent = markedFirst(remoteCmd)
   const { onTheLine, input } = fittingTheSharedConnection(sent, opts.input)
   const movesAtStart = movesOf(host)
   const args = [
     ...(input ? [] : ['-n']),
+    // PLATFORM§33
+    ...(opts.connectTimeoutS ? ['-o', `ConnectTimeout=${opts.connectTimeoutS}`] : []),
     ...backgroundOptions(host, opts.controlDir),
     host,
     onTheLine

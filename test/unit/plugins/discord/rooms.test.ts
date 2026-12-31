@@ -152,7 +152,7 @@ describe('a session’s room on Discord', () => {
     expect(calls).toEqual([])
   })
 
-  it('is put down (archived) when the owner works on the session at the Mac, and is carried again only when the owner opens it or speaks in it', async () => {
+  it('is put down (archived) when the owner works on the session at the Mac, and archived again after an answer still owed there is posted; it is carried again only when the owner opens it or speaks in it, and no answer posted then archives it', async () => {
     const { rooms, calls, stored, show } = setup()
     await rooms.open(fix, show)
     calls.length = 0
@@ -161,8 +161,14 @@ describe('a session’s room on Discord', () => {
     expect(calls).toEqual(['archive t701'])
     expect(rooms.carried('tab-1')).toBeUndefined()
     expect(stored()[0].putDown).toBe(true)
+    expect(rooms.putDownOf('tab-1')).toBe('t701')
+    rooms.foldIfPutDown('t701')
+    expect(calls).toEqual(['archive t701', 'archive t701'])
     rooms.ownerSpoke('t701')
     expect(rooms.carried('tab-1')).toBe('t701')
+    expect(rooms.putDownOf('tab-1')).toBeUndefined()
+    rooms.foldIfPutDown('t701')
+    expect(calls).toHaveLength(2)
     rooms.handsOn('tab-1')
     await rooms.open(fix, show)
     expect(rooms.carried('tab-1')).toBe('t701')

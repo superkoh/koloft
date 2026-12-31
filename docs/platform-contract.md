@@ -2866,6 +2866,17 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   at once with "No such file or directory".
 - **A command riding an existing ControlMaster has no connect phase**, so
   `ConnectTimeout` never applies; only a local timeout can stop it.
+- **`ConnectTimeout` also ends a connection that opens and then stays silent, through a
+  ProxyJump bastion too.** To a frozen machine (`docker pause`) with no master up, `ssh -o
+  ConnectTimeout=10 host true` exited 255 after 10.0 s with `Connection timed out during
+  banner exchange`; without the option it still hung at 25 s, when the probe killed it.
+  Riding a master to a frozen or cut-off machine, a command let run for 60 s ended after
+  about 60 s, when the master gave the line up (exit 255). So Koloft's heartbeat gets 60 s
+  to run but 10 s to connect: with 60 s for both, a connection attempt that hung held back
+  every later one, and after a 20 s outage a just opened Koloft was connected again 39.9 s
+  later instead of 5.2 s (2 of 2 runs each). (2026-12-30, OpenSSH_10.5p1 on macOS 27.2 to
+  Debian bookworm, the e2e Docker ssh lab image; the outage was a `HostName` nobody
+  answers on, 192.0.2.1.)
 - **ssh honours the FIRST `-o` given for a key**: `-o BatchMode=yes` added after a
   user's `GIT_SSH_COMMAND` loses to their own BatchMode but beats the default.
 - **`ssh host cmd` runs the command in a non-login shell — the user's own shell

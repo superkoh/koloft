@@ -4,6 +4,7 @@ import {
   SESSION_BOUND,
   STATE_CHANGED,
   TAB_EXITED,
+  TAB_STOPPING,
   TOOL_DONE,
   TURN_ENDED,
   TURN_OVER,
@@ -11,6 +12,7 @@ import {
   type MadeLater,
   type Moments,
   type StateChanged,
+  type TabEnded,
   type Turn
 } from '@core/moment'
 import { plugin } from '../plugin'
@@ -18,6 +20,7 @@ import type { SessionAsks } from './sessionAsks'
 import type { SlashCommands } from './slashCommands'
 import type { OnlyWaiting } from './onlyWaiting'
 import type { StoppedNudge } from './stoppedNudge'
+import type { EndedSessions } from './endedSessions'
 
 export function forgetAsksOfEndedTabs(
   moments: Moments,
@@ -40,6 +43,28 @@ export function forgetAsksOfEndedTabs(
   })
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.asks()?.forget(tabId))
   moments.listen(plugin.id, TAB_EXITED, ({ tabId }) => d.instructionAsks()?.forget(tabId))
+}
+
+export function followUnexpectedEnds(
+  moments: Moments,
+  d: {
+    ended: EndedSessions
+    replies: { endedUnexpectedly(exit: TabEnded, sessionId: string | undefined): Promise<void> }
+  }
+): void {
+  moments.listen(plugin.id, TAB_EXITED, (exit) => {
+    if (!exit.unexpected || exit.sessionGoesOn) return
+    const sessionId = exit.left?.sessionId ?? exit.lastSession
+    if (sessionId) d.ended.endedUnexpectedly(sessionId, exit.tabId)
+    void d.replies.endedUnexpectedly(exit, sessionId)
+  })
+  moments.listen(plugin.id, SESSION_BOUND, ({ tabId, key }) => {
+    d.ended.runsAgain(key)
+    d.ended.tabClosed(tabId)
+  })
+  moments.listen(plugin.id, TAB_STOPPING, ({ tabId, restarting }) => {
+    if (!restarting) d.ended.tabClosed(tabId)
+  })
 }
 
 export interface TurnParts {

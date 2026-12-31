@@ -1093,6 +1093,7 @@ function beginUserTurn(turn, text) {
 }
 // AGY§22
 async function waitForTheModel(turn) {
+  while (fs.existsSync(sentinel('fake-agy-turn-held'))) await pause(100)
   const { modelTurnsAwayTries = 0, modelAnswersAfterMs = turnDelayMs() } = turn
   const betweenTries = modelAnswersAfterMs / (modelTurnsAwayTries + 1)
   for (let attempt = 1; attempt <= modelTurnsAwayTries; attempt++) {

@@ -126,7 +126,10 @@ export const start: PluginStart<
     buildWriteCards: BuildLater<Omit<WriteCardDeps, 'cardWanted'>, WriteCards>
     buildInteractions: BuildLater<Omit<InteractionDeps, 'run' | 'press'>, Interactions>
     buildDiscordRelay: BuildLater<
-      Omit<RelayDeps, 'destinationOf' | 'channels' | 'lobbyLink'>,
+      Omit<
+        RelayDeps,
+        'destinationOf' | 'channels' | 'lobbyLink' | 'putDownRoomOf' | 'foldIfPutDown'
+      >,
       DiscordRelay
     >
     discordBinding: MadeLater<DiscordBinding>
@@ -594,7 +597,9 @@ export const start: PluginStart<
         lobbyLink: () => {
           const lobby = binding?.channel()
           return lobby && roomLink(lobby.channelId)
-        }
+        },
+        putDownRoomOf: (tabId) => (discordOn() ? rooms?.putDownOf(tabId) : undefined),
+        foldIfPutDown: (channelId) => rooms?.foldIfPutDown(channelId)
       })),
     discordBinding: () => binding,
     discordRelay: relayBuilt,
