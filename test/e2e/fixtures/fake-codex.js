@@ -1913,6 +1913,7 @@ async function startTui() {
     console.error('Codex fixture startup failure')
     process.exit(Number(read('fake-codex-exit')) || 1)
   }
+  if (flag('fake-codex-screen-hangs')) return void setInterval(() => {}, 1 << 30)
   // CODEX§42
   process.stdout.write('\x1b[?2004h\x1b[?1004h')
   process.on('exit', () => process.stdout.write('\x1b[?1004l\x1b[?2004l'))

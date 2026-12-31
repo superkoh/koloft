@@ -104,6 +104,10 @@ const rulesIn = (style: string): Rule[] =>
       return [rule.slice(0, colon).trim(), rule.slice(colon + 1).trim()]
     })
 
+const isAnIndent = (rules: Rule[]): boolean =>
+  rules.some(([name, value]) => name === 'border' && value.startsWith('none')) &&
+  !rules.some(([name, value]) => name === 'border-left' && !value.startsWith('none'))
+
 const isNothing = (value: string): boolean => parseFloat(value) === 0
 
 function hides(rules: Rule[]): boolean {
@@ -152,12 +156,17 @@ export interface TextFromHtml {
   cut: boolean
 }
 
+export const QUOTE_MARK = '>'
 const PARSED_AT_ONCE_CHARS = 64 * 1024
 const DEEPER_THAN_ANY_REAL_MAIL = 1000
 const IS_FOLLOWED = /^\s*(https?|mailto):/i
 
 // ADR-0070
-export async function textFromHtml(html: string, everything = false): Promise<TextFromHtml> {
+export async function textFromHtml(
+  html: string,
+  everything = false,
+  { quotes = true, addresses = true } = {}
+): Promise<TextFromHtml> {
   const { Parser } = await import('htmlparser2')
   const out: string[] = []
   let end = '\n\n'
@@ -195,14 +204,21 @@ export async function textFromHtml(html: string, everything = false): Promise<Te
     onopentag(name, at) {
       if (STARTS_A_LINE.has(name)) breakLine(HAS_ROOM_AROUND.has(name))
       const rules = rulesIn(at.style ?? '')
+      const isLeftOut = !quotes && name === 'blockquote' && !isAnIndent(rules)
+      if (isLeftOut && !now().skipped) put(QUOTE_MARK)
       open.push({
-        skipped: now().skipped || SKIPPED.has(name),
+        skipped: now().skipped || SKIPPED.has(name) || isLeftOut,
         hidden: now().hidden || 'hidden' in at || hides(rules),
         ...lookOf(name, rules, now())
       })
       hidSome ||=
         everything && (!isToldInWords(name, at) || (name === 'a' && !!link && 'href' in at))
-      if (name === 'a' && !link && (everything ? /\S/ : IS_FOLLOWED).test(at.href ?? ''))
+      if (
+        name === 'a' &&
+        addresses &&
+        !link &&
+        (everything ? /\S/ : IS_FOLLOWED).test(at.href ?? '')
+      )
         link = { href: at.href.trim(), words: '', depth: open.length }
       if (name === 'br') put('\n')
       else if (name === 'li') add('- ')

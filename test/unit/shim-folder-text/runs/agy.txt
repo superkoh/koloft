@@ -75,7 +75,7 @@ koloft: agy runs here only inside a Koloft tab, on an account from Settings ▸ 
 --- stderr ---
 ⛔ Koloft — this is a Koloft terminal, not an agent surface.
    Start interactive Antigravity from the sidebar's ＋ (⌘N).
-   Non-interactive use is fine: agy -p · --help · mcp · …
+   Non-interactive use is fine: agy -p · --help · login · mcp · …
 
 
 ##### agy in a session’s own shell
