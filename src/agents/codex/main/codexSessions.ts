@@ -2311,7 +2311,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (!homeThere) {
       const home = await this.machine(machine).run(HAS_CODEX_HOME_CMD)
       if (needsSignIn(home)) throw new WantsSignIn(problemOf(home))
-      if (sshLinkBroke(home)) throw noAnswerFrom(home)
+      if (sshLinkBroke(home)) throw noAnswerFrom(home, problemOf(home))
       homeThere = home.code === 0
       threads = homeThere ? (onOpenLine ?? (await list())) : []
     }

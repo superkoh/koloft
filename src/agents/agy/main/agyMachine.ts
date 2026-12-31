@@ -155,7 +155,7 @@ export async function agyConversations(
 ): Promise<SummaryRow[]> {
   const r = await machine.run(listAgyCmd(accountNames))
   if (needsSignIn(r)) throw new WantsSignIn(problemOf(r))
-  if (sshLinkBroke(r)) throw noAnswerFrom(r)
+  if (sshLinkBroke(r)) throw noAnswerFrom(r, problemOf(r))
   if (r.code !== 0) throw new Error(problemOf(r))
   const { rows, ownersSettings, accountsSettings } = JSON.parse(
     r.stdout.toString('utf8')

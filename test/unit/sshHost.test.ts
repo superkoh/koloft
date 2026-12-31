@@ -1086,7 +1086,7 @@ describe('a remote Workbench while the ssh link is down', () => {
     { left: 'neither its folder nor its branch is left', halfMade: false, baseRef: 'HEAD' },
     { left: 'its folder is half made', halfMade: true, baseRef: 'worktree-w1' }
   ])(
-    'opening an ended session in a worktree of which $left makes it again, also when the full shared connection refuses each question and ssh answers it over a login of its own; when no login of its own works, it says that too many tabs share one connection, whichever question that starts at (the plan Claude Code, Codex and Antigravity share)',
+    'opening an ended session in a worktree of which $left makes it again, also when the full shared connection refuses each question and ssh answers it over a login of its own; when no login of its own works, it says that too many tabs share one connection, and when that login works but its link then breaks or stalls, that the machine cannot be reached, whichever question that starts at (the plan Claude Code, Codex and Antigravity share)',
     async ({ halfMade, baseRef }) => {
       const tree = path.join(repo, '.claude', 'worktrees', 'w1')
       if (halfMade) {
@@ -1125,19 +1125,27 @@ describe('a remote Workbench while the ssh link is down', () => {
       expect(await planOn(machine(overItsOwnLogin))).toMatchObject(madeAgain)
 
       let asked = 0
-      let fullFrom = Infinity
-      const fills = machine((cmd, opts) =>
-        ++asked < fullFrom ? runOnMachine(cmd, opts) : sshFails(code, stderr)()
+      let failsFrom = Infinity
+      let fails = sshFails(code, stderr)
+      const failing = machine((cmd, opts) =>
+        ++asked < failsFrom ? runOnMachine(cmd, opts) : fails()
       )
-      expect(await planOn(fills)).toMatchObject(madeAgain)
+      expect(await planOn(failing)).toMatchObject(madeAgain)
       const questions = asked
       expect(questions).toBeGreaterThan(2)
-      for (fullFrom = 1; fullFrom <= questions; fullFrom++) {
-        asked = 0
-        expect(await planOn(fills), `full from question ${fullFrom} on`).toEqual({
-          action: 'unavailable',
-          reason: 'connection-full'
-        })
+      for (const { ends, reason } of [
+        { ends: sshFails(code, stderr), reason: 'connection-full' },
+        { ends: sshFails(255, `${refusedLine}\nConnection reset by peer`), reason: 'unreachable' },
+        { ends: sshFails(null, refusedLine), reason: 'unreachable' }
+      ]) {
+        fails = ends
+        for (failsFrom = 1; failsFrom <= questions; failsFrom++) {
+          asked = 0
+          expect(await planOn(failing), `${reason} from question ${failsFrom} on`).toEqual({
+            action: 'unavailable',
+            reason
+          })
+        }
       }
     }
   )

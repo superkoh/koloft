@@ -11,7 +11,7 @@ import { firstFreeNameIfAny, SESSION_WORKTREES_FOLDER } from '@shared/worktreeNa
 import { errorText } from '@core/errorText'
 import { branchExists, type GitOut } from '@core/worktree'
 import type { Host } from './host/host'
-import { refusedByAFullMaster, WantsSignIn } from './remote/ssh'
+import { turnedAwayByAFullMaster, WantsSignIn } from './remote/ssh'
 import type {
   BackendSessionRow,
   ResumeFailure,
@@ -35,7 +35,7 @@ export class ConnectionIsFull extends MachineOutOfReach {
 }
 
 export function noAnswerFrom(r: { stderr: string }, said?: string): MachineOutOfReach {
-  return refusedByAFullMaster(r) ? new ConnectionIsFull() : new MachineOutOfReach(said)
+  return turnedAwayByAFullMaster(r) ? new ConnectionIsFull() : new MachineOutOfReach(said)
 }
 
 export type MachineDidNotAnswer = 'sign-in-first' | 'connection-full' | 'unreachable'

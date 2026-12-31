@@ -90,6 +90,11 @@ function aTabCouldSignIn(r: { code: number | null; stderr: string }): boolean {
 }
 
 // PLATFORM§33
+export function turnedAwayByAFullMaster(r: { stderr: string }): boolean {
+  return refusedByAFullMaster(r) && NEEDS_SOMEONE_TO_SIGN_IN.test(r.stderr)
+}
+
+// PLATFORM§33
 export function needsSignIn(r: { code: number | null; stderr: string }): boolean {
   return aTabCouldSignIn(r) && !refusedByAFullMaster(r)
 }
