@@ -175,6 +175,7 @@ export class DiscordRelay {
   private quietTexts = new Map<string, string[]>()
   private typedNotStarted = new Map<string, Typed[]>()
   private running = new Map<string, RunningTurn>()
+  private typedToTheRunBefore = new Map<string, Typed[]>()
   private answering = new Map<string, AnswerClaim[]>()
   private turnsEnded = new Map<string, number>()
   private held = new Set<string>()
@@ -507,10 +508,13 @@ export class DiscordRelay {
   turnStarted(tab: string): void {
     const before = this.d.status(tab)
     if (before === 'approval') return
+    const going = before === 'working' ? this.running.get(tab) : undefined
+    if (!going) {
+      this.replyLost.delete(tab)
+      this.leaveTheRun(tab)
+    }
     const [next, ...rest] = this.typedNotStarted.get(tab) ?? []
     this.typedNotStarted.set(tab, rest)
-    const going = before === 'working' ? this.running.get(tab) : undefined
-    if (!going) this.replyLost.delete(tab)
     const run = going ?? { took: [], joinedByWordsNotHandedOver: false }
     this.running.set(tab, run)
     if (next) run.took.push(next)
@@ -518,9 +522,20 @@ export class DiscordRelay {
   }
 
   startedOver(tab: string): void {
+    this.leaveTheRun(tab)
     this.typedNotStarted.delete(tab)
     this.running.delete(tab)
     this.sendsRefused.delete(tab)
+  }
+
+  private typedToTheRun(tab: string): Typed[] | undefined {
+    const run = this.running.get(tab)
+    return run && [...run.took, ...(this.typedNotStarted.get(tab) ?? [])]
+  }
+
+  private leaveTheRun(tab: string): void {
+    const typed = this.typedToTheRun(tab)
+    if (typed) this.typedToTheRunBefore.set(tab, typed)
   }
 
   private answersAMessageItsRunTook(
@@ -529,9 +544,9 @@ export class DiscordRelay {
     endedAfterTheNextBegan: boolean
   ): boolean {
     if (!turn.said.some(fromDiscord)) return false
-    const run = this.running.get(tab)
-    if (!run || endedAfterTheNextBegan) return true
-    const typed = [...run.took, ...(this.typedNotStarted.get(tab) ?? [])]
+    const isTheRunBefore = endedAfterTheNextBegan && !(this.atRest(tab) && this.running.has(tab))
+    const typed = isTheRunBefore ? this.typedToTheRunBefore.get(tab) : this.typedToTheRun(tab)
+    if (!typed) return true
     return [...typedIn(turn, typed)].some((t) => t.said.startsWith(DISCORD_PREFIX))
   }
 
@@ -582,7 +597,13 @@ export class DiscordRelay {
     const answers = turn.said.some(fromDiscord)
     const reaches = answers || this.reaches(tabId)
     const claims = this.answering.get(tabId) ?? []
-    this.answering.set(tabId, answers ? [] : claims.filter((c) => c.answer === 'message'))
+    const messages = claims.filter((c) => c.answer === 'message')
+    const answered = endedAfterTheNextBegan
+      ? turn.said.filter(fromDiscord).length
+      : answers
+        ? messages.length
+        : 0
+    this.answering.set(tabId, messages.slice(answered))
     const left = [...(this.quietTexts.get(tabId) ?? [])]
     let quiet = turn.said.length > 0
     for (const line of turn.said) {
@@ -786,6 +807,7 @@ export class DiscordRelay {
     this.unreadable.delete(tab)
     this.replyLost.delete(tab)
     this.startedOver(tab)
+    this.typedToTheRunBefore.delete(tab)
     this.quietTexts.delete(tab)
     this.shownNotSent.delete(tab)
     this.sendingByTab.delete(tab)
