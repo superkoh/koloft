@@ -160,7 +160,6 @@ import {
   findTranscript,
   parseReportedTasks,
   THE_SAME_CLAUDE_GOES_ON,
-  type ConversationLeft,
   PROJECTS_ROOT,
   sessionEventFromHook,
   transcriptTurns,
@@ -355,24 +354,27 @@ function movesItsTabHasNotMade(
   return new Set(starts.filter((start) => start === last || !fromBeforeThisRun.has(start)))
 }
 
+const LAST_MOVE_OR_TURN_IN_A_STATUS_LOG_SH = `grep -v '"event":"${LEVEL_CHANGED_EVENT}"' "${REMOTE_HOOK_DIR}/$1${STATUS_LOG_SUFFIX}" | tail -n 1`
+
 // CC§8
 function theLastListOfItsClaude(
   lines: StatusLine[],
-  sessionId: string | undefined
-): { list?: StatusLine; leftSince: ConversationLeft[] } {
-  const leftSince: ConversationLeft[] = []
-  let conversation = sessionId
+  sessionId: string | undefined,
+  everyIdOf: (sessionId: string) => string[]
+): { list?: StatusLine; leftSince: string[] } {
+  const leftSince: string[] = []
+  let conversation = sessionId ? [sessionId] : []
   for (const [i, line] of [...lines.entries()].reverse()) {
-    if ((line.sessionId || conversation) !== conversation) {
-      if (conversation !== sessionId && endsATurn(line)) break
+    if (line.sessionId && !conversation.includes(line.sessionId)) {
+      if (leftSince.length && endsATurn(line)) break
       continue
     }
     if (endsATurn(line) && line.bgl !== undefined) return { list: line, leftSince }
     if (!startsAConversation(line)) continue
     const left = lines.slice(0, i).findLast(startsAConversation)
     if (!left?.sessionId || !THE_SAME_CLAUDE_GOES_ON.has(line.source ?? '')) break
-    leftSince.push({ ...left, sessionId: left.sessionId })
-    conversation = left.sessionId
+    conversation = everyIdOf(left.sessionId)
+    leftSince.push(...conversation)
   }
   return { leftSince }
 }
@@ -534,6 +536,8 @@ export class ClaudeBackend implements SessionBackend {
   private asks: ClaudeAsks
   private readonly boundThisRun = new Set<string>()
   private readonly jobJoinedBy = new Map<string, string>()
+  private readonly agentRunsSinceTab = new Map<string, string>()
+  private readonly tmuxRenameUnderWay = new Map<string, Promise<void>>()
   readonly copies = new BackgroundCopies({
     parentsFile: () => path.join(this.d.userData(), 'background-copies.json'),
     sessionInTab: (tabId, when) => this.d.sessionTheTabHeld(tabId, when),
@@ -1190,10 +1194,10 @@ export class ClaudeBackend implements SessionBackend {
   // ADR-0028
   permissionClass(tabId: string): ModeClass {
     // CC§5
-    if (this.jobJoinedBy.has(tabId))
-      return this.d.tracker.lastPromptsPermissionModeOf(tabId) === 'bypassPermissions'
-        ? 'bypass'
-        : 'prompting'
+    const itsMode = this.d.tracker.lastPromptsPermissionModeOf(tabId)
+    const movedIntoAJob = !!this.copies.tabItMovedIn(this.sessionIdOf(tabId) ?? '')
+    if (this.jobJoinedBy.has(tabId) || (movedIntoAJob && itsMode))
+      return itsMode === 'bypassPermissions' ? 'bypass' : 'prompting'
     const injected = this.pickedSkipFlag.has(tabId) && !!this.d.tracker.infoOf(tabId)?.account
     return injected || this.launchedBypassing.has(tabId) ? 'bypass' : 'prompting'
   }
@@ -1340,6 +1344,8 @@ export class ClaudeBackend implements SessionBackend {
     this.pickedSkipFlag.delete(tabId)
     this.launchedBypassing.delete(tabId)
     this.jobJoinedBy.delete(tabId)
+    this.agentRunsSinceTab.delete(tabId)
+    this.tmuxRenameUnderWay.delete(tabId)
     this.tabsWhoseHookMayAnswerAMove.delete(tabId)
     this.takesMessagesOfAnyClass.delete(tabId)
     this.commandsNotTakenYet.delete(tabId)
@@ -1709,7 +1715,10 @@ export class ClaudeBackend implements SessionBackend {
       this.readsAgainWhatAskedBefore = false
     }
     const rememberTheTasksLeft = (): void => {
-      const { list, leftSince } = theLastListOfItsClaude(lines, sessionId)
+      const projects = this.d.tracker.remoteOf(tabId)?.projectsRoot ?? PROJECTS_ROOT
+      const { list, leftSince } = theLastListOfItsClaude(lines, sessionId, (id) =>
+        idsOfAConversation(projects, id)
+      )
       const tasksLeft = list && parseReportedTasks(list.bgl)
       if (!tasksLeft) return
       if (Array.isArray(list.crons)) this.d.tracker.setSessionCrons(tabId, list.crons)
@@ -1736,15 +1745,15 @@ export class ClaudeBackend implements SessionBackend {
   }
 
   // CC§5
-  private attachedTabOnlyItsLogReportsFor(sessionId: string | undefined): string | undefined {
+  private attachedTabOnlyItsLogReportsFor(last: StatusLine): string | undefined {
     const { pty, tracker } = this.d
     return tracker
       .list()
       .find(
         (s) =>
           s.alive &&
-          !!sessionId &&
-          s.sessionId === sessionId &&
+          (this.agentRunsSinceTab.get(s.tabId) === last.tabId ||
+            (!!last.sessionId && s.sessionId === last.sessionId)) &&
           !!tracker.remoteOf(s.tabId) &&
           !!pty.get(s.tabId) &&
           attachedToAnAgentThatKeptRunning(s.tabId) &&
@@ -1760,7 +1769,7 @@ export class ClaudeBackend implements SessionBackend {
     if (tab || last.tmux) return tab
     const itsWindow = this.lastLineNamingItsTmux.get(full)
     return (
-      this.attachedTabOnlyItsLogReportsFor(last.sessionId) ??
+      this.attachedTabOnlyItsLogReportsFor(last) ??
       (itsWindow && this.liveTabOfItsLastLine(full, itsWindow))
     )
   }
@@ -1911,16 +1920,20 @@ export class ClaudeBackend implements SessionBackend {
 
   // ADR-0044
   private renameMachineTmuxAfterMove(tabId: string, sessionId: string): void {
-    const remote = this.d.tracker.remoteOf(tabId)
-    if (!remote) return
-    const from = remote.tmuxName
-    const to = tmuxSessionName(sessionId)
-    void this.d.hosts
-      .machine(remote.host)
-      .tmux.rename(tabId, from, to)
-      .then((renamed) => {
-        if (renamed && remote.tmuxName === from) this.d.tracker.setRemoteTmuxName(tabId, to)
-      })
+    const itsNameWasSetBeforeItOpened = this.agentRunsSinceTab.has(tabId)
+    if (this.makesMovesNobodySaw && itsNameWasSetBeforeItOpened)
+      return this.d.tracker.setRemoteTmuxName(tabId, tmuxSessionName(sessionId))
+    const rename = async (): Promise<void> => {
+      const remote = this.d.tracker.remoteOf(tabId)
+      if (!remote) return
+      const from = remote.tmuxName
+      const to = tmuxSessionName(sessionId)
+      if (from === to) return
+      const renamed = await this.d.hosts.machine(remote.host).tmux.rename(tabId, from, to)
+      if (renamed && remote.tmuxName === from) this.d.tracker.setRemoteTmuxName(tabId, to)
+    }
+    const before = this.tmuxRenameUnderWay.get(tabId)
+    this.tmuxRenameUnderWay.set(tabId, before ? before.then(rename, rename) : rename())
   }
 
   // CC§1
@@ -2026,6 +2039,7 @@ export class ClaudeBackend implements SessionBackend {
       cwd?: string
       reason?: string
       account?: string
+      [TMUX_NAME_AFTER_THE_START]?: string
     }
     obj.tabId = this.liveTabFor(obj)
     if (!obj.tabId) return
@@ -2061,7 +2075,10 @@ export class ClaudeBackend implements SessionBackend {
     if (prevId && nextId && nextId !== prevId) {
       if (obj.source === 'startup') this.heldBeforeStartup.set(obj.tabId, prevId)
       else this.heldBeforeStartup.delete(obj.tabId)
-      if (tracker.remoteOf(obj.tabId) && obj.source !== MOVED_CONVERSATION_SOURCE)
+      // ADR-0044
+      if (obj[TMUX_NAME_AFTER_THE_START] === '' && !this.makesMovesNobodySaw)
+        this.renameMachineTmuxAfterMove(obj.tabId, nextId)
+      else if (tracker.remoteOf(obj.tabId) && obj.source !== MOVED_CONVERSATION_SOURCE)
         tracker.setRemoteTmuxName(obj.tabId, tmuxSessionName(nextId))
       this.d.sessionRebound(prevId, nextId, obj.source || '')
       if (replacesTheConversation(obj.source || '')) {
@@ -2252,10 +2269,35 @@ export class ClaudeBackend implements SessionBackend {
     held: string,
     agentStartedUnder: string
   ): Promise<string | undefined> {
-    const holds = await machine.tmux.sessionStartedUnder(agentStartedUnder)
-    if (!holds || holds === held) return undefined
+    const holds = await this.whatItsClaudeRuns(machine, agentStartedUnder)
+    if (!holds) return undefined
+    if (holds === held && !this.goneFromTheMachine(machine.name, held)) return undefined
     if (!(await this.d.machines.hooksPulledFromNowOn(machine.name))) throw new MachineOutOfReach()
-    return this.goneFromTheMachine(machine.name, holds) ? undefined : holds
+    return holds === held || this.goneFromTheMachine(machine.name, holds) ? undefined : holds
+  }
+
+  // ADR-0044
+  private async whatItsClaudeRuns(
+    machine: Machine,
+    agentStartedUnder: string
+  ): Promise<string | undefined> {
+    const named = await machine.tmux.sessionStartedUnder(agentStartedUnder)
+    if (!named) return undefined
+    const { code, stdout } = await machine.sh(LAST_MOVE_OR_TURN_IN_A_STATUS_LOG_SH, [
+      agentStartedUnder
+    ])
+    if (code !== 0) throw new MachineOutOfReach()
+    let last: StatusLine
+    try {
+      last = JSON.parse(stdout.toString('utf8'))
+    } catch {
+      return named
+    }
+    const { sessionId, tmux } = last
+    if (!sessionId || tmux !== '' || sessionId === named) return named
+    const [from, to] = [named, sessionId].map(tmuxSessionName)
+    if (await machine.tmux.rename(agentStartedUnder, from, to)) return sessionId
+    return machine.tmux.sessionStartedUnder(agentStartedUnder)
   }
 
   private async refuseANameAnotherAgentHolds(where: string, name: string): Promise<void> {
@@ -2403,15 +2445,18 @@ export class ClaudeBackend implements SessionBackend {
     const store = this.d.store()
     const onMachine = this.d.hosts.machineOf(spec.root)
     const ws = spec.resumeSessionId ? store?.workspaceOf(spec.resumeSessionId) : undefined
-    const { movedFrom } = spec
+    const { movedFrom, agentStartedUnder } = spec
     const keptPick = this.d.keptPickOf(movedFrom ?? spec.resumeSessionId)
     const effort = spec.effort ?? keptPick?.effort
     const resumes = spec.resumeSessionId
+    const itsWindowReportsForIt = (sessionId: string): boolean =>
+      !this.copies.jobHolding(sessionId) ||
+      (!!agentStartedUnder && this.copies.tabItMovedIn(sessionId) === agentStartedUnder)
     const joinsItsTmux =
       onMachine &&
       resumes &&
       !this.goneFromTheMachine(onMachine.name, resumes) &&
-      !this.copies.jobHolding(resumes)
+      itsWindowReportsForIt(resumes)
     const attachesTo = resumes && !joinsItsTmux ? await this.backgroundJobOf(resumes) : undefined
     const launch: ClaudeLaunch = {
       ...spec,
@@ -2480,12 +2525,13 @@ export class ClaudeBackend implements SessionBackend {
       if (machine.pickKey) tracker.movePick(machine.pickKey, handle.id)
       if (machine.attachTo) {
         const held = movedFrom ?? machine.attachTo
-        await this.takesUp(handle.id, machine, held, spec.agentStartedUnder)
-      } else if (spec.resumeSessionId && spec.agentStartedUnder) {
+        if (agentStartedUnder) this.agentRunsSinceTab.set(handle.id, agentStartedUnder)
+        await this.takesUp(handle.id, machine, held, agentStartedUnder)
+      } else if (spec.resumeSessionId && agentStartedUnder) {
         this.openedWithoutAsking.set(handle.id, {
           tab: machine,
           held: spec.resumeSessionId,
-          agentStartedUnder: spec.agentStartedUnder
+          agentStartedUnder
         })
       } else if (!spec.resumeSessionId) {
         store?.launchStarted(
@@ -2583,6 +2629,17 @@ function transcriptEnding(file: string): { exists: boolean; continuedIn?: string
   } finally {
     fs.closeSync(fd)
   }
+}
+
+// CC§5
+function idsOfAConversation(projects: string, startedUnder: string): string[] {
+  const ids: string[] = []
+  for (let id: string | undefined = startedUnder; id && !ids.includes(id);) {
+    ids.push(id)
+    const file = findTranscript(projects, id)
+    id = file ? transcriptEnding(file).continuedIn : undefined
+  }
+  return ids
 }
 
 function hostGit(host: Host): GitOut {

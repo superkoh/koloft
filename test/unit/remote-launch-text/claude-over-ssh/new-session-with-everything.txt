@@ -177,4 +177,15 @@ if [ -z "$LC_ALL$LC_CTYPE" ]; then
   esac
 fi
 koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG_PARAMETERS" in *"$koloft_git"*) ;; *) GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$koloft_git"; export GIT_CONFIG_PARAMETERS ;; esac; unset koloft_git
-true
+cd
+z="$ZDOTDIR"
+[ -n "$z" ] || case "$SHELL" in
+*/zsh) z="$("$SHELL" -c 'printf "\n%s\n" "$ZDOTDIR"' </dev/null 2>/dev/null | tail -n 1)" ;;
+esac
+z="${z:-$HOME}" c="${XDG_CONFIG_HOME:-$HOME/.config}"
+set --
+for f in /etc/environment /etc/profile /etc/profile.d/* /etc/bash.bashrc /etc/bashrc /etc/zshenv /etc/zprofile /etc/zshrc /etc/zlogin /etc/zsh/* /etc/fish/config.fish /etc/fish/conf.d/* .profile .bash_profile .bash_login .bashrc .kshrc .mkshrc .zshenv "$z/.zshenv" "$z/.zprofile" "$z/.zshrc" "$z/.zlogin" "$c/fish/config.fish" "$c"/fish/conf.d/*; do
+  [ -f "$f" ] && set -- "$@" "$f"
+done
+stat -L -c '%n %i %z' "$@" 2>/dev/null || stat -L -f '%N %i %Fc' "$@" 2>/dev/null
+exit 0
