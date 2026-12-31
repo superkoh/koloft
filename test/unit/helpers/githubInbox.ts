@@ -118,7 +118,7 @@ export function inboxOfGithub(given: GivenInbox = {}): InboxOfGithub {
     }
   })
   const open = async (who = SAMS_ACCOUNT) =>
-    (await source.accounts.open(who.id, new AbortController().signal))!
+    (await source.accounts.open(who.id, new AbortController().signal, []))!
   return {
     github,
     company,

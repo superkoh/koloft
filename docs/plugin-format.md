@@ -117,7 +117,7 @@ hears are in [Moments](#moments).
 | Todo | `todo` | — | `todoNotes` | — | — |
 | Passwords and sign-in | `secret`, `page` | yes | — | — | — |
 | Docs writing | — | — | — | — | — |
-| Gmail | `gmail` | — | — | — | — |
+| Gmail | `gmail` | yes | `gmailInbox` | — | — |
 
 GitHub also lists one tip, `github` ([Tips](#tips)), and Discord sets `offUntilSetUp`
 ([Switches](#switches)). Docs writing has its manifest and an `api.ts` that says whether it is
@@ -221,7 +221,7 @@ today.
 | `windowApi.ts` | what other plugins' window code may import: the part of its public surface with no main-process code and no text for agents. It may not import its own `main/` or `prompts/` | butler |
 | `main/` | code that runs in the main process; `start.ts` there is its start function | all but docs-writing |
 | `preload/` | `bridge.ts`, its part of `window.api` | all but todo and docs-writing |
-| `renderer/` | code that runs in the window; `ui.tsx` there is its UI parts and slot fills | browser-control, butler, inbox, scheduled-tasks, github, discord, passwords |
+| `renderer/` | code that runs in the window; `ui.tsx` there is its UI parts and slot fills | browser-control, butler, inbox, scheduled-tasks, github, discord, passwords, gmail |
 | `shared/` | code the main process and the window both use; `ipc.ts` there is its table of IPC channels, `settings.ts` its setting keys, `assistJobs.ts` its Assist jobs | all but docs-writing |
 
 Koloft has two type checks. The main-process one reads every plugin folder except
@@ -1009,11 +1009,14 @@ export const start: PluginStart<
   list of plugins, and returns what each gave back, keyed by plugin id (`PluginsStarted`).
   A start that gives back an `inboxSource` (a `LineSource` from `src/core/inboxLine.ts`: a feed,
   its accounts and how often to look) feeds the Inbox with it; the plugin's settings for that go
-  in the window's `inbox-settings` slot.
+  in the window's `inbox-settings` slot. A source whose service also writes mails names their
+  sender in `sendsMailFrom`, an address or `@` and a server's name; every other source gets these
+  as `otherSourcesSendMailFrom`, so one thing does not come in twice.
   A start that gives back a `connector` (a `ConnectorDefinition` from `src/core/connector/`) hands
   the app an outside service: the app registers it and its command, keeps its accounts, and picks
   the one a session may use. Its manifest says `kind: 'connector'` and `waitsForOwner` on that
-  command. Gmail does so. A `setup` without `steps` connects with one form and no AI session; its
+  command. A connector with an `inboxFeed` feeds the Inbox too, from every connected account, or
+  with `inboxRules` only from those its own settings turn on. Gmail does both. A `setup` without `steps` connects with one form and no AI session; its
   `paste` may add a field for the address (`identity`) and a button that opens the page where the
   key is made (`keyPage`). A command reads and saves files where its session runs through
   `ctx.files`: `saveNew` writes only into the session's own folder and never over a file.

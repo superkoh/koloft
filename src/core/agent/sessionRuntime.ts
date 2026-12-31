@@ -218,7 +218,7 @@ export class SessionRuntime extends EventEmitter<{
     const e = this.entries.get(tabId)
     if (!e || e.restingSince === undefined || e.background.some((item) => item.state !== 'waiting'))
       return []
-    return e.background
+    return e.background.filter((item) => !item.finished)
   }
 
   private holdsWork(e: RuntimeEntry): boolean {

@@ -55,6 +55,7 @@ function recordOf(name) {
     return null
   }
 }
+const startCommandAsTmuxQuotesIt = ({ cmd }) => `"${cmd.replace(/["\\$]/g, '\\$&')}"`
 function pidOf(name) {
   return recordOf(name)?.pid ?? 0
 }
@@ -198,6 +199,13 @@ if (verb === 'new-session') {
       } catch {}
   }
   process.exit(0)
+} else if (verb === 'list-panes' && flagVal('-F') === '#{session_name} #{pane_start_command}') {
+  // PLATFORM§35
+  for (const name of fs.readdirSync(aliveDir)) {
+    const rec = recordOf(name)
+    if (rec && alive(rec.pid)) process.stdout.write(`${name} ${startCommandAsTmuxQuotesIt(rec)}\n`)
+  }
+  process.exit(0)
 } else if (verb === 'list-panes' && rest.includes('#{pane_start_command}')) {
   // PLATFORM§35
   const name = sessionNamedExactly()
@@ -206,7 +214,7 @@ if (verb === 'new-session') {
     process.stderr.write(`can't find session: ${name}\n`)
     process.exit(1)
   }
-  process.stdout.write(`"${rec.cmd.replace(/["\\$]/g, '\\$&')}"\n`)
+  process.stdout.write(`${startCommandAsTmuxQuotesIt(rec)}\n`)
   process.exit(0)
 } else if (verb === 'list-panes' && rest.includes('-a')) {
   for (const name of fs.readdirSync(aliveDir)) {

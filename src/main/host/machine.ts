@@ -26,6 +26,7 @@ export interface TabContent {
   ownerWords?: string
   standing?: StandingInstructions
   loginPath?: string
+  agentStartedUnder?: string
   program: TabProgram
 }
 
@@ -62,6 +63,7 @@ export interface Machine {
     end(tmuxName: string, tabId?: string): Promise<string | undefined>
     endedByKoloft(sessionId: string): Promise<boolean>
     rename(tabId: string, from: string, to: string): Promise<boolean>
+    sessionStartedUnder(tabId: string): Promise<string | undefined>
   }
   answerRequest(requestId: string, reply: string | null): Promise<void>
   requestCallerWaits(requestId: string, pid: number): Promise<RequestCallerState | undefined>

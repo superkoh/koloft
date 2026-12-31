@@ -408,11 +408,13 @@ const KOLOFT_ENDS_WITHIN_MS = 30_000
 
 export async function crashesAndOpensAgain(
   app: ElectronApplication,
-  env: E2EEnv
+  env: E2EEnv,
+  meanwhile: () => Promise<void> = async () => {}
 ): Promise<{ app: ElectronApplication; page: Page }> {
   const pid = app.process().pid!
   process.kill(pid, 'SIGKILL')
   await expect.poll(() => processAlive(pid), { timeout: KOLOFT_ENDS_WITHIN_MS }).toBe(false)
+  await meanwhile()
   const next = await launchApp(env)
   const page = await next.firstWindow()
   await waitBooted(page)

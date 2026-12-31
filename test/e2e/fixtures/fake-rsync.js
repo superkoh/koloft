@@ -13,7 +13,8 @@ try {
 } catch {}
 
 // PLATFORM§33
-if (fs.existsSync(path.join(STATE, 'hb-fail'))) process.exit(SSH_UNREACHABLE_EXIT)
+if (['hb-fail', 'wants-a-password'].some((f) => fs.existsSync(path.join(STATE, f))))
+  process.exit(SSH_UNREACHABLE_EXIT)
 
 const dst = argv[argv.length - 1]
 const src = argv[argv.length - 2] || ''

@@ -65,6 +65,7 @@ function fixture(leftRunning?: ConstructorParameters<typeof CodexObservation>[2]
   const server = (method: string, params: object, id?: number) =>
     observer.receive('server', { id, method, params: { threadId: A, ...params } })
   return {
+    runtime,
     events,
     edges,
     raised,
@@ -491,6 +492,12 @@ describe('CodexObservation: a conversation the tab moved away from while it work
       expect(f.observer.holds(A)).toBe(false)
     }
   )
+})
+
+const AN_UNFINISHED_CHILD = expect.objectContaining({
+  kind: 'agent',
+  state: 'waiting',
+  letsTheSessionSleep: true
 })
 
 describe('CodexObservation', () => {
@@ -922,6 +929,260 @@ describe('CodexObservation', () => {
     expect(f.bound()).toHaveLength(1)
   })
 
+  const callOnTheChild = (tool: string, status: string) => ({
+    item: {
+      type: 'collabAgentToolCall',
+      id: tool,
+      tool,
+      status: 'completed',
+      senderThreadId: A,
+      receiverThreadIds: [B],
+      agentsStates: { [B]: { status } }
+    }
+  })
+  const childActivity = (kind: string) => ({
+    item: { type: 'subAgentActivity', id: 'call', kind, agentThreadId: B }
+  })
+  const SPAWNED_BY_A_TOOL_CALL = callOnTheChild('spawnAgent', 'pendingInit')
+
+  // CODEX§4
+  describe.each([
+    { how: 'a tool call', started: SPAWNED_BY_A_TOOL_CALL },
+    ...[true, false].map((endToldFirst) => ({
+      how: `sub-agent activity, whose end is told ${endToldFirst ? 'before' : 'after'} its last turn is over`,
+      started: childActivity('started'),
+      ended: { toldFirst: endToldFirst, ...childActivity('completed') }
+    }))
+  ])('a turn that ended over a child spawned by $how', (row) => {
+    const { started, ended }: { started: object; ended?: { toldFirst: boolean } } = row
+    const overAChild = () => {
+      const f = fixture()
+      f.bind()
+      const held = async () => ({
+        working: await f.runtime.stillWorking(TAB),
+        waitsOn: f.runtime.parkedWork(TAB)
+      })
+      const childStarts = (id: string) => {
+        f.server('thread/status/changed', {
+          threadId: B,
+          status: { type: 'active', activeFlags: [] }
+        })
+        f.server('turn/started', { threadId: B, turn: { id } })
+      }
+      const childSaysIdleThenItsTurnIsOver = async (id: string, status: string) => {
+        f.server('thread/status/changed', { threadId: B, status: { type: 'idle' } })
+        const known = status === 'completed' && ended?.toldFirst
+        expect(await held(), 'idle, its turn not over').toEqual({ working: !known, waitsOn: [] })
+        f.server('turn/completed', { threadId: B, turn: { id, status } })
+      }
+      const childEnds = async (id: string) => {
+        if (ended?.toldFirst) f.server('item/started', ended)
+        await childSaysIdleThenItsTurnIsOver(id, 'completed')
+        if (!ended) return
+        if (!ended.toldFirst) f.server('item/started', ended)
+        f.server('item/completed', ended)
+      }
+      const childStopsShort = async (id: string, status: 'failed' | 'interrupted') => {
+        if (status === 'interrupted') return childSaysIdleThenItsTurnIsOver(id, status)
+        f.server('thread/status/changed', { threadId: B, status: { type: 'systemError' } })
+        f.server('turn/completed', { threadId: B, turn: { id, status } })
+      }
+      f.server('turn/started', { turn: { id: 'main' } })
+      f.server('item/completed', started)
+      childStarts('child')
+      f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
+      return { f, held, childStarts, childEnds, childStopsShort }
+    }
+
+    it('still works while the child works or asks, until its turn is over and not just until it is idle, and has nothing left to wait for once the child is done, though nobody closed it', async () => {
+      const { f, held, childStarts, childEnds } = overAChild()
+      expect(await held()).toEqual({ working: true, waitsOn: [] })
+      for (const [id, ask] of [
+        'item/commandExecution/requestApproval',
+        'item/tool/requestUserInput'
+      ].entries()) {
+        f.server(ask, { threadId: B }, id)
+        expect(await held(), ask).toEqual({ working: true, waitsOn: [] })
+        f.observer.receive('client', { id, result: {} })
+      }
+      await childEnds('child')
+      expect(await held()).toEqual({ working: false, waitsOn: [] })
+      if (ended) return
+      childStarts('new work')
+      expect(await held()).toEqual({ working: true, waitsOn: [] })
+      await childEnds('new work')
+      expect(await held()).toEqual({ working: false, waitsOn: [] })
+    })
+
+    it.each(['failed', 'interrupted'] as const)(
+      'waits on the child once its last turn ended as “%s”, though the session may sleep over it, until new work it was given ends well',
+      async (status) => {
+        const { held, childStarts, childEnds, childStopsShort } = overAChild()
+        await childStopsShort('child', status)
+        const waitsOnTheChild = { working: false, waitsOn: [AN_UNFINISHED_CHILD] }
+        expect(await held()).toEqual(waitsOnTheChild)
+        childStarts('new work')
+        expect(await held()).toEqual({ working: true, waitsOn: [] })
+        await childStopsShort('new work', status)
+        expect(await held()).toEqual(waitsOnTheChild)
+        childStarts('more work')
+        await childEnds('more work')
+        expect(await held()).toEqual({ working: false, waitsOn: [] })
+      }
+    )
+  })
+
+  // CODEX§4
+  it.each(['errored', 'interrupted'])(
+    'a child known only from a later tool call to have ended as “%s” is waited on, until new work it was given ends well',
+    async (status) => {
+      const f = fixture()
+      f.bind()
+      f.server('turn/started', { turn: { id: 'main' } })
+      f.server('item/completed', SPAWNED_BY_A_TOOL_CALL)
+      f.server('item/completed', callOnTheChild('wait', status))
+      f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
+      expect(f.runtime.parkedWork(TAB)).toEqual([AN_UNFINISHED_CHILD])
+      expect(await f.runtime.stillWorking(TAB)).toBe(false)
+      f.server('turn/started', { threadId: B, turn: { id: 'new work' } })
+      expect(f.runtime.parkedWork(TAB)).toEqual([])
+      expect(await f.runtime.stillWorking(TAB)).toBe(true)
+      f.server('turn/completed', { threadId: B, turn: { id: 'new work', status: 'completed' } })
+      expect(f.runtime.parkedWork(TAB)).toEqual([])
+      expect(await f.runtime.stillWorking(TAB)).toBe(false)
+    }
+  )
+
+  // CODEX§4
+  describe('a child whose turn Koloft knows, but never hears the end of,', () => {
+    type Seen = ReturnType<typeof fixture>
+    const says = (f: Seen, type: string) =>
+      f.server('thread/status/changed', { threadId: B, status: { type } })
+    const AT_REST = { kind: 'agent', state: 'waiting' }
+    const SPAWNED_AS_ACTIVITY = childActivity('started')
+
+    it.each<[string, object, (f: Seen) => void, object[], object[]]>([
+      [
+        'at rest and waited on once Codex unloads it',
+        SPAWNED_BY_A_TOOL_CALL,
+        (f) => says(f, 'notLoaded'),
+        [AT_REST],
+        [AN_UNFINISHED_CHILD]
+      ],
+      [
+        'at rest and waited on, for one with a task name, once Codex unloads it',
+        SPAWNED_AS_ACTIVITY,
+        (f) => says(f, 'notLoaded'),
+        [AT_REST],
+        [AN_UNFINISHED_CHILD]
+      ],
+      [
+        'at rest and waited on once it has a system error',
+        SPAWNED_BY_A_TOOL_CALL,
+        (f) => says(f, 'systemError'),
+        [AT_REST],
+        [AN_UNFINISHED_CHILD]
+      ],
+      [
+        'at rest and waited on, for one with a task name, once it has a system error',
+        SPAWNED_AS_ACTIVITY,
+        (f) => says(f, 'systemError'),
+        [AT_REST],
+        [AN_UNFINISHED_CHILD]
+      ],
+      [
+        'off the list once the main agent closes it',
+        SPAWNED_BY_A_TOOL_CALL,
+        (f) => f.server('item/completed', callOnTheChild('closeAgent', 'completed')),
+        [],
+        []
+      ],
+      ...['completed', 'interrupted'].map((kind): [string, object, (f: Seen) => void, [], []] => [
+        `off the list, for one with a task name, once the main agent is told “${kind}” of it`,
+        SPAWNED_AS_ACTIVITY,
+        (f) => f.server('item/completed', childActivity(kind)),
+        [],
+        []
+      ]),
+      ...(['none', 'cut off', 'may have ended'] as const).map(
+        (itsTurn): [string, object, (f: Seen) => void, [], []] => [
+          `off the list once its server is replaced, when what is said of the turn on screen is “${itsTurn}”`,
+          SPAWNED_BY_A_TOOL_CALL,
+          (f) => f.observer.serverReplaced(itsTurn),
+          [],
+          []
+        ]
+      )
+    ])(
+      'is still at work while it is only idle, and is %s, which leaves the session with nothing at work',
+      async (_what, spawned, happens, listed, waitsOn) => {
+        const f = fixture()
+        f.bind()
+        f.server('turn/started', { turn: { id: 'main' } })
+        f.server('item/completed', spawned)
+        says(f, 'active')
+        f.server('turn/started', { threadId: B, turn: { id: 'child' } })
+        f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
+        says(f, 'idle')
+        expect(await f.runtime.stillWorking(TAB)).toBe(true)
+        happens(f)
+        expect(f.background()).toEqual(listed.map((child) => expect.objectContaining(child)))
+        expect(f.runtime.parkedWork(TAB)).toEqual(waitsOn)
+        expect(await f.runtime.stillWorking(TAB)).toBe(false)
+      }
+    )
+  })
+
+  // CODEX§4
+  it.each<[string, string | undefined, object[]]>([
+    ['is waited on after its last turn failed', 'failed', [AN_UNFINISHED_CHILD]],
+    ['is waited on after its last turn was interrupted', 'interrupted', [AN_UNFINISHED_CHILD]],
+    ['is not waited on after its last turn completed', 'completed', []],
+    ['is waited on when Koloft knows nothing of its last turn', undefined, [AN_UNFINISHED_CHILD]]
+  ])(
+    'a child Codex had unloaded and the main agent brings back without new work %s',
+    async (_what, itsLastTurn, waitsOn) => {
+      const f = fixture()
+      f.bind()
+      const childIs = (type: string) =>
+        f.server('thread/status/changed', { threadId: B, status: { type } })
+      if (itsLastTurn) {
+        f.server('turn/started', { turn: { id: 'main' } })
+        f.server('item/completed', SPAWNED_BY_A_TOOL_CALL)
+        f.server('turn/started', { threadId: B, turn: { id: 'child' } })
+        f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
+        childIs(itsLastTurn === 'failed' ? 'systemError' : 'idle')
+        f.server('turn/completed', { threadId: B, turn: { id: 'child', status: itsLastTurn } })
+        childIs('notLoaded')
+        expect(f.runtime.parkedWork(TAB)).toEqual(waitsOn)
+      }
+      f.server('turn/started', { turn: { id: 'back' } })
+      const { item } = callOnTheChild('resumeAgent', 'pendingInit')
+      f.server('item/started', { item: { ...item, status: 'inProgress', agentsStates: {} } })
+      childIs('idle')
+      f.server('item/completed', { item })
+      f.server('turn/completed', { turn: { id: 'back', status: 'completed' } })
+      expect(f.background()).toEqual([expect.objectContaining({ state: 'waiting' })])
+      expect(f.runtime.parkedWork(TAB)).toEqual(waitsOn)
+      expect(await f.runtime.stillWorking(TAB)).toBe(false)
+    }
+  )
+
+  // CODEX§4
+  it('a child that says only that it is idle, after the tab went to another conversation, is at rest and waited on once the tab is back', async () => {
+    const f = fixture()
+    f.bind()
+    f.server('turn/started', { turn: { id: 'main' } })
+    f.server('item/completed', SPAWNED_BY_A_TOOL_CALL)
+    f.server('turn/started', { threadId: B, turn: { id: 'child' } })
+    f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
+    f.bind('44444444-4444-4444-8444-444444444444', 2)
+    f.server('thread/status/changed', { threadId: B, status: { type: 'idle' } })
+    f.bind(A, 3, 'thread/resume')
+    expect(f.runtime.parkedWork(TAB)).toEqual([AN_UNFINISHED_CHILD])
+    expect(await f.runtime.stillWorking(TAB)).toBe(false)
+  })
+
   // CODEX§4
   it('names a child announced as sub-agent activity by the last part of its agent path', () => {
     const f = fixture()
@@ -983,6 +1244,16 @@ describe('CodexObservation', () => {
       helperIs(f, 'idle')
       turnOver(f, id, 'interrupted')
     }
+    const isInterruptedByTheOwner = (f: Fixture, id: string) => {
+      helperIs(f, 'idle')
+      turnOver(f, id, 'interrupted')
+    }
+    const holdsNothing = async (f: Fixture) => {
+      expect(f.background()).toEqual([])
+      expect(f.status()).toBe('waiting')
+      expect(f.runtime.parkedWork(TAB)).toEqual([])
+      expect(await f.runtime.stillWorking(TAB)).toBe(false)
+    }
     const fails = (f: Fixture, id: string) => {
       helperIs(f, 'systemError')
       turnOver(f, id, 'failed')
@@ -1026,7 +1297,8 @@ describe('CodexObservation', () => {
         givenNewWorkAfterIt(endsAsCodex161TellsIt, endsAsCodex161TellsIt)
       ],
       ['after its turn failed', givenNewWorkAfterIt(fails)],
-      ['after it was interrupted', givenNewWorkAfterIt(isInterrupted)],
+      ['after the main agent interrupted it', givenNewWorkAfterIt(isInterrupted)],
+      ['after the owner interrupted it', givenNewWorkAfterIt(isInterruptedByTheOwner)],
       [
         'it was given while still at its first',
         (f) => {
@@ -1038,15 +1310,15 @@ describe('CodexObservation', () => {
         }
       ]
     ])(
-      'is listed as working again under its name, and keeps the session working, when it does new work %s, until that work ends',
-      (_when, doesNewWork) => {
+      'is listed as working again under its name, and keeps the session working, when it does new work %s, until that work ends; then it is off the list and holds nothing',
+      async (_when, doesNewWork) => {
         const f = withAHelperAtWork()
         const itEnds = doesNewWork(f)
         expect(f.background()).toEqual(AT_WORK)
         expect(f.status()).toBe('working')
+        expect(await f.runtime.stillWorking(TAB)).toBe(true)
         itEnds(f, 'second')
-        expect(f.background()).toEqual([])
-        expect(f.status()).toBe('waiting')
+        await holdsNothing(f)
       }
     )
 
@@ -1086,12 +1358,11 @@ describe('CodexObservation', () => {
         }
       ]
     ])(
-      'is not listed, and leaves the session waiting, when it gets a plain message %s',
-      (_when, getsAMessage) => {
+      'is not listed, leaves the session waiting and holds nothing, when it gets a plain message %s',
+      async (_when, getsAMessage) => {
         const f = withAHelperAtWork()
         getsAMessage(f)
-        expect(f.background()).toEqual([])
-        expect(f.status()).toBe('waiting')
+        await holdsNothing(f)
       }
     )
   })
@@ -1260,16 +1531,19 @@ describe('CodexObservation', () => {
         { status: 'completed', exitCode: 0 }
       ]
     ])(
-      'a child announced as sub-agent activity, %s; its prints and its end still count',
-      (_what, stops, itsEnd) => {
+      'a child announced as sub-agent activity, %s; its prints and its end still count, and until that end the session still works',
+      async (_what, stops, itsEnd) => {
         const f = fixture()
         f.bind()
+        f.server('turn/started', { turn: { id: 'main' } })
         isTold(f, 'item/started', 'started')
         isTold(f, 'item/completed', 'started')
         f.server('turn/started', { threadId: B, turn: { id: 'child' } })
         f.server('item/started', { threadId: B, item: command })
+        f.server('turn/completed', { turn: { id: 'main', status: 'completed' } })
         stops(f)
         expect(f.background()).toEqual(listedWithStop)
+        expect(await f.runtime.stillWorking(TAB)).toBe(true)
         const { id } = commandIn(f)!
         expect(f.observer.processOf(id)).toEqual({ threadId: B, processId: '19270' })
         f.server('item/commandExecution/outputDelta', {
@@ -1282,6 +1556,8 @@ describe('CodexObservation', () => {
         ])
         f.server('item/completed', { threadId: B, item: { ...command, ...itsEnd } })
         expect(f.background()).toEqual([])
+        expect(f.runtime.parkedWork(TAB)).toEqual([])
+        expect(await f.runtime.stillWorking(TAB)).toBe(false)
       }
     )
 
