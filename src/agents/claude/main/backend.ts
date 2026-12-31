@@ -1828,7 +1828,7 @@ export class ClaudeBackend implements SessionBackend {
     if (part !== 'itsEvent') {
       this.noteSend(obj.tabId, obj)
       if (obj.event === 'stop' || obj.event === 'stop-failed')
-        this.d.tracker.noteWhenItStopped(obj.tabId, obj.at)
+        this.d.tracker.noteWhenItStopped(obj.tabId, obj.at, obj.promptId)
       if (obj.event === 'prompt') this.d.tracker.noteWhenItWasAsked(obj.tabId, obj.at)
       // CC§8
       if (Array.isArray(obj.crons)) this.d.tracker.setSessionCrons(obj.tabId, obj.crons)
