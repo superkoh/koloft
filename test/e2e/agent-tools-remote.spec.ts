@@ -89,9 +89,11 @@ const LAYOUT_SAVE_DEBOUNCE_SETTLE_MS = 3000
 const THREE_STUCK_STARTS_ARE_LOGGED_WITHIN_MS = 90_000
 const PAST_THE_30_S_A_START_GETS_AND_ROOM_MS = 45_000
 
+// CODEX§47
+const OUTLIVES_THE_TABS_TERMINAL_AS_IN_ITS_OWN_PROCESS_GROUP = "trap '' HUP;"
 const RUNS_A_SHELL_LINE: Record<BackendId, string> = {
   claude: '/run',
-  codex: '/sh',
+  codex: `/sh ${OUTLIVES_THE_TABS_TERMINAL_AS_IN_ITS_OWN_PROCESS_GROUP}`,
   agy: '/bash'
 }
 
@@ -667,8 +669,8 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
     }) => {
       test.setTimeout(240_000)
       installOnTheMachine(env, backend)
-      const [koloftIsGone, said, exit] = ['koloft-is-gone', 'said', 'exit'].map((name) =>
-        path.join(machineHome(env), name)
+      const [itRuns, koloftIsGone, said, exit] = ['it-runs', 'koloft-is-gone', 'said', 'exit'].map(
+        (name) => path.join(machineHome(env), name)
       )
       const requestsWaiting = (): string[] =>
         fs
@@ -683,9 +685,9 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
         await typeIn(
           first.page,
           tab,
-          `${RUNS_A_SHELL_LINE[backend]} until [ -f ${koloftIsGone} ]; do sleep 0.1; done; koloft help > ${said} 2>&1; echo $? > ${exit}\r`
+          `${RUNS_A_SHELL_LINE[backend]} touch ${itRuns}; until [ -f ${koloftIsGone} ]; do sleep 0.1; done; koloft help > ${said} 2>&1; echo $? > ${exit}\r`
         )
-        await expect(rowOfTab(first.page, tab)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+        await expect.poll(() => fs.existsSync(itRuns), { timeout: 30_000 }).toBe(true)
         const koloft = first.app.process().pid!
         process.kill(koloft, 'SIGKILL')
         await expect.poll(() => processAlive(koloft), { timeout: 30_000 }).toBe(false)

@@ -48,9 +48,13 @@ import { agySessionKey } from '../../src/agents/agy/main/agySessionKey'
 import type { MachineAccount } from '../../src/agents/claude/main/claudeLaunch'
 import { tabPackageDir } from '../../src/main/remote/paths'
 import {
+  dropPass,
+  holdsPass,
   isStartedBeforeTabPasses,
   markStartedBeforeTabPasses,
-  TAB_PASS_ENV
+  TAB_ID_ENV,
+  TAB_PASS_ENV,
+  tabSpeakingAs
 } from '../../src/main/tabPass'
 import { LAUNCHED_WITH_SUFFIX, STANDING_SUFFIX } from '../../src/main/standingInstructions'
 import {
@@ -66,6 +70,7 @@ import {
   recordingPty,
   recordingSsh,
   sameOnEveryRun,
+  shellOnThisMacAsTheMachine,
   type AgySetup,
   type ClaudeSetup,
   type MachineSetup,
@@ -73,6 +78,7 @@ import {
   type TabStarted,
   type World
 } from './helpers/agentTabs'
+import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 
 const TAB = 'pty-t1'
 const RUNNING_THERE = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
@@ -630,26 +636,53 @@ describe('the order a launch on another machine keeps', () => {
   })
 
   // ADR-0052
-  it('a Claude Code or Antigravity tab that attaches to a session started there before tabs had passes is known as such once its line is typed, and one that attaches to a session holding a pass is not', async () => {
-    const stillRunning = { alive: () => new Set([RUNNING_THERE]) }
-    let holdsAPass = false
-    const ssh = recordingSsh((cmd) =>
-      cmd.includes(`show-environment -t "$1" ${TAB_PASS_ENV}`) && !holdsAPass ? { code: 1 } : {}
+  it('a Claude Code or Antigravity tab that attaches to a session started there before tabs had passes is known as such once its line is typed; one that attaches to a session holding the id and pass of the tab it ran under is not, and that id with that pass, but no other, then counts as the new tab until it closes', async () => {
+    const machineHome = tempFolderGoneAfterTheTest('koloft-remote-tmux-')
+    const heldByTheSession = path.join(machineHome, 'held')
+    const tmux = path.join(machineHome, '.local', 'bin', 'tmux')
+    fs.mkdirSync(path.dirname(tmux), { recursive: true })
+    fs.writeFileSync(
+      tmux,
+      `#!/bin/sh\n[ "$1 $2 $3 $4 $5" = "-L koloft show-environment -t k-${RUNNING_THERE}" ] && grep "^$6=" "$HOME/held"\n`,
+      { mode: 0o755 }
     )
-    const attached = async (): Promise<boolean[]> => {
-      const marked: boolean[] = []
-      await claudeTabOn(claudeWith(stillRunning, {}, ssh), { resumeSessionId: RUNNING_THERE })
-      marked.push(isStartedBeforeTabPasses(TAB))
-      markStartedBeforeTabPasses(TAB, !marked[0])
-      await agyTabOn(agyWith(stillRunning, {}, ssh), {
-        resumeSessionId: agySessionKey(RUNNING_THERE, MACHINE)
-      })
-      marked.push(isStartedBeforeTabPasses(TAB))
-      return marked
+    const onTheMachine = shellOnThisMacAsTheMachine(
+      () => machineHome,
+      () => '/bin/sh'
+    )
+    const recorded = recordingSsh()
+    const ssh: RecordedSsh = {
+      ran: recorded.ran,
+      run: (cmd, opts) => {
+        const nothing = recorded.run(cmd, opts)
+        return recorded.ran.at(-1)!.includes('show-environment') ? onTheMachine(cmd, opts) : nothing
+      }
     }
-    expect(await attached()).toEqual([true, true])
-    holdsAPass = true
-    expect(await attached()).toEqual([false, false])
+    const stillRunning = { alive: () => new Set([RUNNING_THERE]) }
+    const attaches = [
+      () => claudeTabOn(claudeWith(stillRunning, {}, ssh), { resumeSessionId: RUNNING_THERE }),
+      () =>
+        agyTabOn(agyWith(stillRunning, {}, ssh), {
+          resumeSessionId: agySessionKey(RUNNING_THERE, MACHINE)
+        })
+    ]
+    for (const [i, attach] of attaches.entries()) {
+      markStartedBeforeTabPasses(TAB, false)
+      fs.writeFileSync(heldByTheSession, '')
+      await attach()
+      expect(isStartedBeforeTabPasses(TAB)).toBe(true)
+
+      const [earlier, pass] = [`pty-before-${i}`, String(i).repeat(64)]
+      fs.writeFileSync(heldByTheSession, `${TAB_ID_ENV}=${earlier}\n${TAB_PASS_ENV}=${pass}\n`)
+      await attach()
+      expect(isStartedBeforeTabPasses(TAB)).toBe(false)
+      expect(tabSpeakingAs(earlier)).toBe(TAB)
+      expect([pass, 'f'.repeat(64)].map((p) => holdsPass(earlier, p))).toEqual([true, false])
+
+      dropPass(TAB)
+      expect(tabSpeakingAs(earlier)).toBe(earlier)
+      expect(holdsPass(earlier, pass)).toBe(false)
+    }
   })
 
   // ADR-0044 AGY§9

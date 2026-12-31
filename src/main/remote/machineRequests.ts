@@ -104,21 +104,21 @@ export class MachineRequests {
       const id = REQUEST_NAME.exec(name)?.[1]
       return id ? (raw): void => this.answerMachineRequest(machine, id, raw) : null
     })
-    const onceItsTabIsKnown = this.onceItsTabIsKnown(machine, agentRequest)
-    this.requestsFrom.set(machine, onceItsTabIsKnown)
-    return watchAndSweepJsonDrops(dir, onceItsTabIsKnown, onceItsTabIsKnown)
+    const onceItsCallerIsKnown = this.onceItsCallerIsKnown(machine, agentRequest)
+    this.requestsFrom.set(machine, onceItsCallerIsKnown)
+    return watchAndSweepJsonDrops(dir, onceItsCallerIsKnown, onceItsCallerIsKnown)
   }
 
-  private onceItsTabIsKnown(machine: string, agentRequest: DropHandlerFor): DropHandlerFor {
-    const waitedForItsTab = new Set<string>()
+  private onceItsCallerIsKnown(machine: string, agentRequest: DropHandlerFor): DropHandlerFor {
+    const waitedToBeKnown = new Set<string>()
     const callerAskedAbout = new Set<string>()
     return (name) => {
       const answer = agentRequest(name)
       if (!answer) return null
       return (raw, full): void => {
         if (!this.d.cameToTheMirrorThisRun(machine, this.mirrored(machine, name))) return
-        if (this.waitsForItsTab(machine, raw)) return void waitedForItsTab.add(name)
-        if (!waitedForItsTab.has(name)) return answer(raw, full)
+        if (this.waitsToBeKnown(machine, raw)) return void waitedToBeKnown.add(name)
+        if (!waitedToBeKnown.has(name)) return answer(raw, full)
         if (callerAskedAbout.has(name)) return
         callerAskedAbout.add(name)
         const [, id] = REQUEST_NAME.exec(name)!
@@ -151,7 +151,7 @@ export class MachineRequests {
     const answerUnlessAPullBroughtIt = (): void => {
       const answer = this.requestsFrom.get(machine)?.(said.name)
       if (answer && !this.knowsWhoAsks(machine, request, said)) {
-        if (this.waitsForItsTab(machine, request)) answer(request, said.name)
+        if (this.waitsToBeKnown(machine, request)) answer(request, said.name)
         return lookAgainSoon()
       }
       waiting.delete(said.name)
@@ -183,7 +183,7 @@ export class MachineRequests {
 
   private knowsWhoAsks(machine: string, request: unknown, said: RequestOnTheBell): boolean {
     const { tabId } = this.callerOnMachine(machine, request)
-    if (!tabId) return !this.waitsForItsTab(machine, request)
+    if (!tabId) return !this.waitsToBeKnown(machine, request)
     const sessionId = this.d.sessionIdOf(tabId)
     if (!sessionId) return false
     if (said.sessionNote === undefined) return true
@@ -238,9 +238,10 @@ export class MachineRequests {
     return (raw as { reply?: unknown } | null)?.reply === false
   }
 
-  private waitsForItsTab(machine: string, raw: unknown): boolean {
+  private waitsToBeKnown(machine: string, raw: unknown): boolean {
     const { tabId, refusal } = this.callerOnMachine(machine, raw)
-    return !tabId && !refusal && !this.fromOwnWorkbenchShell(raw) && !this.wantsNoAnswer(raw)
+    if (refusal || this.wantsNoAnswer(raw)) return false
+    return tabId ? this.d.sessionIdOf(tabId) === undefined : !this.fromOwnWorkbenchShell(raw)
   }
 
   private answerMachineRequest(machine: string, requestId: string, raw: unknown): void {
