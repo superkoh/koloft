@@ -88,6 +88,7 @@ const CLOSED_PROGRAM_ENDS_WITHIN_MS = 20_000
 const STOPS_SLOWLY_S = 3
 const SEEN_WELL_BEFORE_A_SLOW_STOP_ENDS_MS = 1500
 const A_CLOSED_TAB_GOES_WITHIN_MS = 30_000
+const ROOM_FOR_A_CLICK_TO_ANSWER_A_QUESTION_MS = 1000
 
 function openTabsOnDisk(env: E2EEnv): unknown {
   try {
@@ -1428,6 +1429,57 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     } finally {
       await app.close().catch(() => {})
     }
+  })
+
+  test('a double-click on Close in a working row’s menu leaves "Close running session?" up with Cancel focused, even when the second click lands on Cancel or Close; a separate click outside cancels it, and the session works on', async ({
+    page,
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const BUSY_LONGER_THAN_THIS_CASE_MS = 600_000
+    fs.writeFileSync(
+      path.join(env.home, 'fake-claude-busy-ms'),
+      String(BUSY_LONGER_THAN_THIS_CASE_MS)
+    )
+    await startSession(page, env)
+    await waitStartupTurnOver(page, 'ws-a')
+    const [session] = await waitForCalls(env, 1)
+    await runIn(page, centerTerm(page), '/busy')
+    const row = wsRows(page, 'ws-a')
+    await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+
+    const question = page.locator('.modal', { hasText: 'Close running session?' })
+    const button = (name: string): Locator => question.getByRole('button', { name, exact: true })
+    const firstClickAsks = async (): Promise<void> => {
+      await openMenu(page, row)
+      await page.locator('.menu .mi', { hasText: /^Close$/ }).click()
+      await expect(question).toBeVisible()
+    }
+    const secondClickAnswersNothing = async (): Promise<void> => {
+      await page.mouse.down({ clickCount: 2 })
+      await page.mouse.up({ clickCount: 2 })
+      await page.waitForTimeout(ROOM_FOR_A_CLICK_TO_ANSWER_A_QUESTION_MS)
+      await expect(question).toBeVisible()
+      await expect(button('Cancel')).toBeFocused()
+    }
+
+    await firstClickAsks()
+    await secondClickAnswersNothing()
+    await page.mouse.down()
+    await page.mouse.up()
+    await expect(question).toHaveCount(0)
+    await page.mouse.move(0, 0)
+
+    for (const name of ['Cancel', 'Close']) {
+      await firstClickAsks()
+      await button(name).hover()
+      await secondClickAnswersNothing()
+      await page.locator('.modal-backdrop').click({ position: { x: 5, y: 5 } })
+      await expect(question).toHaveCount(0)
+    }
+
+    expect(processAlive(session.pid)).toBe(true)
+    await expect(row).toHaveClass(/\bst-working\b/)
   })
 
   test('T-LIFE-14 / WB-T15: Remove from list drops the cold row and its registry entry with its tabs (which survived going cold), never the jsonl', async ({
