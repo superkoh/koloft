@@ -863,6 +863,20 @@ describe('a remote Workbench while the ssh link is down', () => {
     await expect(host.gitDiff(keyed(repo))).rejects.toThrow()
   })
 
+  it('a folder listing is empty for the file browser when ssh cannot connect or does not answer in time, and fails with the reason for a caller that must not take that for an empty folder', async () => {
+    const names = (await machine().listDirOrThrow(keyed(repo))).map((e) => e.name)
+    expect(names).toContain('a.txt')
+
+    for (const [noAnswer, reason] of [
+      [unreachable, 'Operation timed out'],
+      [sshFails(null, ''), 'ssh timed out']
+    ] as const) {
+      const host = machine(noAnswer)
+      expect(await host.listDir(keyed(repo))).toEqual([])
+      await expect(host.listDirOrThrow(keyed(repo))).rejects.toThrow(reason)
+    }
+  })
+
   it('never calls the workspace folder missing when ssh cannot connect, only when the machine says it is gone', async () => {
     let linkDown = false
     const host = machine((cmd, opts) => (linkDown ? unreachable() : runOnMachine(cmd, opts)))

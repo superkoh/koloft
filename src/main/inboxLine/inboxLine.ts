@@ -35,6 +35,7 @@ export const LINE_TICK_MS = 15_000
 export const LINE_FIRST_LOOK_AFTER_MS = 5_000
 const LOCK_TRIED_EVERY_MS = 60_000
 const ACCOUNTS_LOOKED_AT_ONCE = 2
+const OF_THESE_FROM_SOURCES_WITH_LONG_LOOKS = 1
 const SLOWEST_LOOK_EVERY_MS = 60 * 60_000
 const OFFLINE_TRIED_EVERY_MS = 60_000
 const MINUTE_MS = 60_000
@@ -196,13 +197,17 @@ export class InboxLine {
   }
 
   settingsChanged(changed: string[]): void {
-    const theirs = [...this.services.values()].filter(({ source }) =>
-      source.settingKeys?.some((key) => changed.includes(key))
+    const sources = [...this.services.values()].map(({ source }) => source)
+    const isAbout = (keys: readonly string[] = []): boolean =>
+      keys.some((key) => changed.includes(key))
+    const findOtherThingsNow = sources.filter((s) => isAbout(s.settingKeys))
+    for (const source of findOtherThingsNow) this.nextLooksAreQuiet(source)
+    if (
+      findOtherThingsNow.length ||
+      sources.some((s) => isAbout(s.keysThatOnlyTurnAccountsOnOrOff))
     )
-    if (!theirs.length) return
-    for (const { source } of theirs) this.nextLooksAreQuiet(source)
-    this.followSettings()
-    this.lookNow()
+      this.followSettings()
+    if (findOtherThingsNow.length) this.lookNow()
   }
 
   private nextLooksAreQuiet(source: LineSource): void {
@@ -298,8 +303,17 @@ export class InboxLine {
     const longestAgoFirst = due
       .filter((l) => !isHeldBack(l))
       .sort((a, b) => (a.timing.startedAt ?? 0) - (b.timing.startedAt ?? 0))
-    for (const next of longestAgoFirst.slice(0, Math.max(0, ACCOUNTS_LOOKED_AT_ONCE - looking)))
+    const takesLong = ({ service }: LookingAt): boolean => service.source.lookWithinMs !== undefined
+    let free = ACCOUNTS_LOOKED_AT_ONCE - looking
+    let freeForLongOnes =
+      OF_THESE_FROM_SOURCES_WITH_LONG_LOOKS -
+      looks.filter((l) => l.timing.running && takesLong(l)).length
+    for (const next of longestAgoFirst) {
+      if (free <= 0) break
+      if (takesLong(next) && freeForLongOnes-- <= 0) continue
+      free--
       void this.look(next)
+    }
     this.tellWhatCannotBeChecked()
   }
 
@@ -347,6 +361,12 @@ export class InboxLine {
     }
   }
 
+  private open(source: LineSource, accountId: string, signal: AbortSignal): Promise<unknown> {
+    const others = [...this.services.values()].filter((s) => s.source !== source)
+    const theySendMailFrom = others.flatMap((s) => s.source.sendsMailFrom?.() ?? [])
+    return source.accounts.open(accountId, signal, theySendMailFrom)
+  }
+
   private slowDown(source: LineSource, timing: AccountTiming, asked: FeedSlowDown): void {
     const everyMs = timing.slowEveryMs ?? this.everyMs(source)
     timing.slowEveryMs = Math.min(SLOWEST_LOOK_EVERY_MS, everyMs * 2)
@@ -373,7 +393,7 @@ export class InboxLine {
       }
     }
     const lookForThings = async (): Promise<{ ctx: unknown; things: LineThing[] } | null> => {
-      const ctx = await limited(source.accounts.open(account.id, running.signal))
+      const ctx = await limited(this.open(source, account.id, running.signal))
       return ctx === null ? null : { ctx, ...(await limited(source.feed.look(ctx))) }
     }
     const looked = await lookForThings().catch((error) => {
@@ -603,7 +623,7 @@ export class InboxLine {
     const account = source && accountsThatSee(thing, source)[0]
     if (!account) throw new Error('no account sees this any more')
     const read = async (): Promise<string> => {
-      const ctx = await source.accounts.open(account.id, signal)
+      const ctx = await this.open(source, account.id, signal)
       if (ctx === null) throw new Error('the account is offline')
       return source.feed.readMore(ctx, thing.id)
     }

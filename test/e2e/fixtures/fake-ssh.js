@@ -70,6 +70,17 @@ function thisCallIsHeld() {
   return isHeld
 }
 
+// PLATFORM§33
+const wantsAPassword = path.join(STATE, 'wants-a-password')
+if (fs.existsSync(wantsAPassword)) {
+  const thePersonTypes = fs.readFileSync(wantsAPassword, 'utf8')
+  if (argv.includes('BatchMode=yes') || thePersonTypes !== 'the right one') {
+    process.stderr.write('dev@devbox: Permission denied (publickey,password).\n')
+    done(SSH_UNREACHABLE_EXIT)
+  }
+  fs.rmSync(wantsAPassword)
+}
+
 if (remoteCmd.includes('tar xmf -')) {
   done(runSh(remoteCmd, 'inherit'))
 }

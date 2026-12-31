@@ -58,7 +58,12 @@ export function rebuildRefused(error: unknown): ResumeRefused {
 export function resumeFailed(error: unknown): Extract<SessionResumeResult, { ok: false }> {
   return error instanceof ResumeRefused
     ? { ok: false, code: error.code, reason: error.reason }
-    : { ok: false, code: 'backend', message: errorText(error) }
+    : {
+        ok: false,
+        code: 'backend',
+        message: errorText(error),
+        ...(error instanceof MachineOutOfReach ? { outOfReach: true as const } : {})
+      }
 }
 
 export async function rebuildsTheWorktree(

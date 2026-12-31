@@ -70,6 +70,7 @@ export interface CodexTransportOptions extends CodexProcessOptions {
   holdBack?(read: ReadFrame, forTheScreen: Buffer): boolean
   takeHeldFrames?(): Buffer[]
   observes?(direction: 'client' | 'server', head: CodexFrameHead): boolean
+  onScreen?(): void
   onDisconnect?(): void
   onServerReplaced?(itsTurn: TurnOfAReplacedServer): void
   onError?(error: Error): void
@@ -972,6 +973,7 @@ export async function createCodexTransport(
       })
       for (const raw of pending) ws.send(raw, { binary: false })
       pending.length = 0
+      tell(options.onScreen)
     })
   }
   server.on('upgrade', (req, socket, head) => {
