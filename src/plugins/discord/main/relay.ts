@@ -177,7 +177,7 @@ export class DiscordRelay {
   private running = new Map<string, RunningTurn>()
   private typedToTheRunBefore = new Map<string, Typed[]>()
   private answering = new Map<string, AnswerClaim[]>()
-  private turnsEnded = new Map<string, number>()
+  private untilForgotten = new Map<string, symbol>()
   private held = new Set<string>()
   private answerGoingIn = new Map<string, Promise<void>>()
   private unreadable = new Set<string>()
@@ -599,7 +599,6 @@ export class DiscordRelay {
     onlyAnsweredANudge = false,
     endedAfterTheNextBegan = false
   ): void {
-    this.turnsEnded.set(tabId, (this.turnsEnded.get(tabId) ?? 0) + 1)
     const isOwed =
       turn.cutShort !== 'interrupted' &&
       this.answersAMessageItsRunTook(tabId, turn, endedAfterTheNextBegan)
@@ -617,8 +616,9 @@ export class DiscordRelay {
     }
     this.quietTexts.set(tabId, left)
     const postsNoReply = quiet || onlyAnsweredANudge || !turn.reply.trim()
-    const channelId =
+    const goesTo = (): string | undefined =>
       this.d.replyChannelOf(tabId) ?? (isOwed ? this.d.putDownRoomOf(tabId) : undefined)
+    const channelId = goesTo()
     this.settleSends(tabId, !!channelId && reaches && !postsNoReply)
     if (quiet || !channelId || !reaches) return
     if (turn.cutShort === 'failed')
@@ -626,11 +626,14 @@ export class DiscordRelay {
     if (postsNoReply) return
     const copies = this.sendingByTab.get(tabId)
     if (!copies) return void this.sayItsReply(tabId, channelId, turn.reply)
+    const token = this.untilForgotten.get(tabId) ?? Symbol(tabId)
+    this.untilForgotten.set(tabId, token)
     this.cardsWaitFor(
       tabId,
       channelId,
       copies.then(() => {
-        if (this.turnsEnded.has(tabId)) void this.sayItsReply(tabId, channelId, turn.reply)
+        if (this.untilForgotten.get(tabId) === token && goesTo() === channelId)
+          void this.sayItsReply(tabId, channelId, turn.reply)
       })
     )
   }
@@ -806,7 +809,7 @@ export class DiscordRelay {
     this.lastAskInTheRoom.delete(tab)
     this.seenAsAsked.delete(tab)
     this.answering.delete(tab)
-    this.turnsEnded.delete(tab)
+    this.untilForgotten.delete(tab)
     this.held.delete(tab)
     this.unreadable.delete(tab)
     this.replyLost.delete(tab)
