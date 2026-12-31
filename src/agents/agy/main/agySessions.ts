@@ -1536,7 +1536,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       this.deps.apiKeyOf(pick.account),
       readAgyConfig(machine, pick.account, remote.saidWhenTheMachineWantsAPasswordFirst(this.id)),
       this.pickToResumeOn(opts, launch),
-      machine.reachAndAskForUpdateSwitches(agyManifest.envNamesThatSwitchItsUpdates)
+      machine
+        .reachAndAskForUpdateSwitches(agyManifest.envNamesThatSwitchItsUpdates)
+        .catch(() => async (): Promise<Record<string, string>> => ({}))
     ])
     const picked = { ...opts, ...resumesOn }
     this.assertStarting()
