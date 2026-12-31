@@ -328,7 +328,7 @@ const keepTheTabItRanUnder = (T: string, target: string): string =>
 
 // ADR-0052
 const passIntoATmuxThatHoldsOne = (T: string, target: string, tabId: string): string =>
-  `if [ -n "$${TAB_PASS_ENV}" ] && ${tmuxHoldsATabPass(target)}; then ${isInTmux(target, tabId)} || { ${keepTheTabItRanUnder(T, target)}; }; ${tabPassIntoTmux(T, target, tabId)}; fi`
+  `if [ -n "$${TAB_PASS_ENV}" ] && ${tmuxHoldsATabPass(target)}; then ${keepTheTabItRanUnder(T, target)}; ${tabPassIntoTmux(T, target, tabId)}; fi`
 
 export function tabItRunsUnderCmd(tmuxName: string): string {
   assertSafeNames(tmuxName)
