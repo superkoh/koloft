@@ -75,6 +75,7 @@ export const agent = {
   },
   // CODEX§10
   envNameOfItsSessionIdInCommandsItRuns: 'CODEX_THREAD_ID',
+  envNamesThatSwitchItsUpdates: [],
   shellTestThatABackgroundCopyRunsTheCommand: 'false',
   // CODEX§14
   namedModels: [

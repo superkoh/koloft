@@ -72,6 +72,13 @@ export const agent = {
   },
   // CC§9
   envNameOfItsSessionIdInCommandsItRuns: 'CLAUDE_CODE_SESSION_ID',
+  // CC§44
+  envNamesThatSwitchItsUpdates: [
+    'DISABLE_AUTOUPDATER',
+    'DISABLE_UPDATES',
+    'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
+    'FORCE_AUTOUPDATE_PLUGINS'
+  ],
   // CC§5
   shellTestThatABackgroundCopyRunsTheCommand: `[ -n "$CLAUDE_JOB_DIR" ] && grep -qE '"(forkParentSessionId|originCwd)"' "$CLAUDE_JOB_DIR/state.json" 2>/dev/null`,
   namedModels: [

@@ -129,6 +129,7 @@ export interface AgentManifest {
   atTopOfSessionFolder: AtTopOfSessionFolder
   envOfItsSessionThatMisleadsWhatStartsInside: EnvNames
   envNameOfItsSessionIdInCommandsItRuns: string
+  envNamesThatSwitchItsUpdates: readonly string[]
   shellTestThatABackgroundCopyRunsTheCommand: string
   namedModels: readonly NamedModel[]
   brandWordStartingItsModelIds: string

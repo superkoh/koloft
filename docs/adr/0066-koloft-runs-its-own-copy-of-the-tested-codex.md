@@ -46,7 +46,11 @@ puts everybody back on their own. Claude Code's settings differ per project, so 
 read is looked at in the folder of each new tab, not once for the Mac. The look runs with no
 network, no new process and no writes, since the folder may be one nobody has trusted yet
 (CC§44). The copy never updates itself, but plugins still do, unless the person turned
-updates off.
+updates off. On a machine they may have done so in their shell profile, which a command over
+SSH does not read. So Koloft asks the login shell there for the update switches by name, hands
+those to the tab, also when the person's own program runs, and takes nothing else of that
+shell's environment: the rest is the person's, may hold secrets, and would change what every
+agent there sees.
 **Rejected**:
 - Updating the person's own install: Homebrew cannot give the tested version, the three ways
   each need their own code, and a killed npm or Homebrew run leaves the person without Codex.
