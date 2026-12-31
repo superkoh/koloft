@@ -379,7 +379,8 @@ const sayTabFilesJobsStartFromOrFail = AGENT_MANIFESTS.map(
 const SWEEP_FILES_NO_RUNNING_TAB_READS = remoteShCommand(
   `cd "${REMOTE_TABS_DIR}" 2>/dev/null || exit 0
 set -- *.sh
-tab_files=$(echo pty-*-*.*)
+tab_files=
+for f in pty-*-*.*; do [ -f "$f" ] && tab_files="$tab_files $f"; done
 tabs_with_hook_files=
 for g in "${REMOTE_HOOK_DIR}"/pty-*-*.*; do
   [ -f "$g" ] || continue
@@ -415,11 +416,6 @@ for tab in $tabs_with_hook_files; do
   case "$running$fresh" in *"/$tab."*) continue ;; esac
   rm -f "${REMOTE_HOOK_DIR}/$tab".*
 done
-value_koloft_tmux_gives_tabs() {
-  [ -n "$koloft_tmux" ] || return 0
-  v=$(tmux -L koloft show-environment -g "$1" 2>&1) || case "$v" in "unknown variable"*) return 0 ;; *) return 1 ;; esac
-  case "$v" in "$1="*) printf '%s\\n' "\${v#*=}" ;; esac
-}
 files_jobs_start_from() { ${sayTabFilesJobsStartFromOrFail}; }
 tabs_in_use=
 gone=

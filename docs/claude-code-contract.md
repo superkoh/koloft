@@ -2845,9 +2845,9 @@ the removal if Koloft quits first.
   - One folder in `jobs/` had no `state.json`, beside four that had one (seen once, while a spare
     waited; that it was the spare's is inferred, not checked).
   - With `CLAUDE_CONFIG_DIR` exported in `~/.bashrc`, Claude Code in a tab kept its sessions in that
-    folder. A tab gets the value the running `tmux -L koloft` server holds, not that of the ssh
-    command: with the export removed and the server still up, a new tab still used the folder, and
-    `tmux -L koloft show-environment -g CLAUDE_CONFIG_DIR` named it.
+    folder. A tab gets the value the running `tmux -L koloft` server started with, not that of the
+    ssh command: with the export removed and the server still up, a new tab still used the folder.
+    So each tab notes the folder it uses, in `~/.koloft/claude-config-folders`.
 
 Evidence: on-machine diagnosis 2026-08-22 (CC 2.1.238) and CC source reading; the
 background-move and background-job bullets and the `/fork` copy probe (2026-10-27, CC 2.1.311) as dated
