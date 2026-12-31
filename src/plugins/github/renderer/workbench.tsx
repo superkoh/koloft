@@ -39,10 +39,12 @@ function useGithubInfo(root: string | null): {
     let alive = true
     const force = forcedRecheckRoot.current === root
     if (force) forcedRecheckRoot.current = null
-    const settle = (info: GithubInfo | null): void => {
+    const show = (info: GithubInfo | null): void =>
       setGot((prev) =>
         prev && prev.root === root && sameGithub(prev.info, info) ? prev : { root, info }
       )
+    const settle = (info: GithubInfo | null): void => {
+      show(info)
       if (!force || !info || info.pending) return
       const st = useStore.getState()
       if (info.failed) st.showToast('Could not reach GitHub.')
@@ -56,12 +58,17 @@ function useGithubInfo(root: string | null): {
     const off = window.api.github.onInfo((r, info) => {
       if (alive && r === root) settle(info)
     })
+    const offAccounts = window.api.gitAccounts.onUpdate(() => {
+      void window.api.github.info(root, false).then((info) => {
+        if (alive) show(info)
+      })
+    })
     return () => {
       alive = false
       off()
+      offAccounts()
     }
   }, [root, nonce])
-  useEffect(() => window.api.gitAccounts.onUpdate(() => setNonce((n) => n + 1)), [])
   const recheck = useCallback((): void => {
     if (!root) return
     forcedRecheckRoot.current = root

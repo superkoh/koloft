@@ -54,7 +54,7 @@ export function projectDefaults(d: ProjectDefaultsDeps): ProjectDefaults {
     root: string,
     { repo, oneOf }: RepoOfAFolder
   ): string | null => {
-    if (oneOf === undefined) return repo
+    if (oneOf === undefined || (repo && saved[repo])) return repo
     const before = d.repositoryOf(root)
     const stillHoldsThem = before && saved[before] && (oneOf === null || oneOf.includes(before))
     return stillHoldsThem ? before : repo

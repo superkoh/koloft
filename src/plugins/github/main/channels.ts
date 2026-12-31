@@ -13,7 +13,7 @@ export interface Lookup {
   info(
     root: string,
     opts: { force?: boolean }
-  ): Promise<{ now: GithubInfo | null; settled: Promise<GithubInfo> | null }>
+  ): Promise<{ now: GithubInfo | null; settled: Promise<GithubInfo | null> | null }>
   target(root: string, what: GithubTarget): Promise<string | null>
   checks(root: string, pr: number): Promise<PrChecks>
   failingChecksText(root: string, pr: number): Promise<string | null>
@@ -42,7 +42,7 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     const { now, settled } = await deps.lookup(root).info(root, { force: force === true })
     if (settled)
       void settled.then(
-        (info) => ipc.push(CHANNELS.info, root, info),
+        (info) => info && ipc.push(CHANNELS.info, root, info),
         () => {}
       )
     return now

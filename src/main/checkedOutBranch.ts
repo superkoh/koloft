@@ -29,7 +29,7 @@ printf '%s\\n' "$remotes" | while IFS= read -r remote; do
 done`
 
 const ORIGIN_OR_EVERY_REMOTE_SH = `remotes=origin
-git remote get-url origin >/dev/null 2>&1 || remotes=$(git remote 2>/dev/null)`
+git config --get remote.origin.url >/dev/null 2>&1 || remotes=$(git remote 2>/dev/null)`
 
 const TOLD = '0'
 const NO_REPOSITORY = '2'

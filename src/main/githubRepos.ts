@@ -100,6 +100,7 @@ export class GithubRepos {
       (known.accounts === undefined || known.accounts === accountsNow)
     if (isStillTrue && !force) return known.place
     const out = await this.git(root, ['config', '--get-regexp', '^remote\\..*\\.url'])
+    if (out === null && known) return NOWHERE
     const url = pickRemoteUrl(out ?? '')
     if (url || !out) {
       const place = url

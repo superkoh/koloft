@@ -78,7 +78,7 @@ interface Local {
 
 interface GithubAnswer {
   now: GithubInfo | null
-  settled: Promise<GithubInfo> | null
+  settled: Promise<GithubInfo | null> | null
 }
 
 export class GithubLookup {
@@ -114,8 +114,23 @@ export class GithubLookup {
     const run = this.lookup(key, root, remote, opts.force === true)
     return {
       now: { ...base, pr: prOf(cached, branch).pr, pending: true, failed: false },
-      settled: run.then((e) => ({ ...base, ...prOf(e, branch) }))
+      settled: run.then(async (e) =>
+        (await this.isStillItsPlace(root, local))
+          ? { ...base, ...prOf(e, branch) }
+          : this.infoOfItsPlaceNow(root)
+      )
     }
+  }
+
+  private async infoOfItsPlaceNow(root: string): Promise<GithubInfo | null> {
+    const { now, settled } = await this.info(root)
+    return settled ?? now
+  }
+
+  private async isStillItsPlace(root: string, { repo, canPush }: Local): Promise<boolean> {
+    const now = await this.repos.placeOf(root, false)
+    if (!now.amongSeveral) return true
+    return !!now.repo && slug(now.repo) === slug(repo) && now.mayBePushedTo === canPush
   }
 
   async openCounts(root: string): Promise<WorkspaceGithub | null> {

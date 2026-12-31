@@ -10,7 +10,9 @@ import type { Host } from '../../src/main/host/host'
 import { localHost } from '../../src/main/host/localHost'
 import { SshHost } from '../../src/main/host/sshHost'
 import { projectDefaults, type ProjectDefaults } from '../../src/main/projectDefaults'
+import { registerChannels } from '../../src/plugins/github/main/channels'
 import { GithubLookup } from '../../src/plugins/github/main/lookup'
+import { CHANNELS } from '../../src/plugins/github/shared/ipc'
 import { formatRemoteKey } from '../../src/shared/remoteKey'
 import { sanitizeLoadedSettings } from '../../src/shared/settingsOps'
 import type { SessionDefaults, Settings } from '../../src/shared/types'
@@ -21,6 +23,7 @@ const MACHINE = 'devbox'
 const BRANCH = 'fix/login'
 const SOMEBODYS_PULL_REQUEST = 100
 const SAM: AccountOnAServer = { platform: 'github', host: 'github.com', login: 'sam-work' }
+const KIM: AccountOnAServer = { ...SAM, login: 'kim-fox' }
 
 const SERVERS = {
   sam: { address: 'git@github.com:sam-work/shop.git', pullRequest: 12 },
@@ -63,6 +66,21 @@ cd '${path.join(home, 'servers')}'/"\${at#*@}" && exec git shell -c "$asked"
     { mode: 0o755 }
   )
   vi.stubEnv('PATH', `${bin}:${process.env.PATH}`)
+}
+
+const gitCannotAnswer = (): string => path.join(home, 'git-cannot-answer')
+
+function putAGitThatCanStopAnsweringFirstOnPath(): void {
+  const bin = path.join(home, '.local', 'bin')
+  const withoutIt = process.env.PATH!.replace(`${bin}:`, '')
+  fs.writeFileSync(
+    path.join(bin, 'git'),
+    `#!/bin/sh
+[ -e '${gitCannotAnswer()}' ] && exit 1
+PATH='${withoutIt}' exec git "$@"
+`,
+    { mode: 0o755 }
+  )
 }
 
 beforeEach(() => {
@@ -276,6 +294,89 @@ describe.each([
     }
   )
 
+  it('a setting of origin left behind in its own git config, with no address, leaves it a clone with no origin: all of it is on my own copy', async () => {
+    const dir = cloneWith(FORKED)
+    git(dir, 'config', 'remote.origin.prune', 'true')
+    expect(await whatEachPlaceUses(start(), rootAt(dir), dir)).toEqual(everythingOn('sam', 'sam'))
+  })
+
+  it.each<[string, Remotes, string]>([
+    ['with an origin', { origin: 'acme', sam: 'sam' }, 'acme/shop'],
+    ['with my own copy and the original', FORKED, 'sam-work/shop']
+  ])(
+    'in a clone %s, one git read that fails while the git menu opens or a push runs takes neither the panel nor the counts away afterwards',
+    async (_what, remotes, repo) => {
+      const root = rootAt(cloneWith(remotes))
+      putAGitThatCanStopAnsweringFirstOnPath()
+      const host = start()
+      const lookup = new GithubLookup(host.github)
+      const seen = async (): Promise<unknown> => ({
+        panel: (await lookup.info(root)).now?.repoUrl,
+        counts: (await lookup.openCounts(root))?.repo
+      })
+      const both = { panel: `https://github.com/${repo}`, counts: repo }
+      expect(await seen()).toEqual(both)
+      fs.writeFileSync(gitCannotAnswer(), '')
+      const remote = await host.github.pushRemote(root)
+      expect(await readReadiness(gitOn(host, root), remote)).toBeNull()
+      fs.rmSync(gitCannotAnswer())
+      expect(await seen()).toEqual(both)
+    }
+  )
+
+  it.each<[string, Remotes, AccountOnAServer, AccountOnAServer[], object[]]>([
+    [
+      'with nobody signing out tells the window its pull request',
+      FORKED_BY_SEVERAL,
+      SAM,
+      [SAM],
+      [{ pr: SERVERS.sam.pullRequest, canPush: true, pending: false }]
+    ],
+    [
+      'that ends after a sign-out that leaves the repository but not the right to push tells the window its pull request, and that Push is not allowed',
+      { kim: 'kim', upstream: 'acme' },
+      KIM,
+      [],
+      [{ pr: SERVERS.kim.pullRequest, canPush: false, pending: false }]
+    ],
+    [
+      'that ends after a sign-out that leaves no repository tells the window nothing',
+      FORKED_BY_SEVERAL,
+      SAM,
+      [],
+      []
+    ]
+  ])('a pull request lookup %s', async (_what, remotes, signedIn, accountsAtItsEnd, told) => {
+    accounts = [signedIn]
+    const root = rootAt(cloneWith(remotes))
+    const lookup = new GithubLookup(start().github)
+    const ends: Promise<unknown>[] = []
+    const pushed: unknown[] = []
+    let ask = async (_root: string): Promise<unknown> => undefined
+    registerChannels(
+      {
+        handle: (channel: string, answer: typeof ask) => {
+          if (channel === CHANNELS.info) ask = answer
+        },
+        push: (_channel: string, _root: string, info: unknown) => void pushed.push(info)
+      } as unknown as Parameters<typeof registerChannels>[0],
+      {
+        lookup: () => ({
+          info: async (...args: Parameters<GithubLookup['info']>) => {
+            const asked = await lookup.info(...args)
+            if (asked.settled) ends.push(asked.settled)
+            return asked
+          }
+        })
+      } as unknown as Parameters<typeof registerChannels>[1]
+    )
+    expect(await ask(root)).toMatchObject({ canPush: true, pending: true })
+    accounts = accountsAtItsEnd
+    expect(ends).toHaveLength(1)
+    await Promise.all(ends)
+    expect(pushed).toMatchObject(told)
+  })
+
   it('signing out of the account that told which copy is mine takes the repository and Push away at once, and signing in brings them back', async () => {
     const root = rootAt(cloneWith(FORKED_BY_SEVERAL))
     const host = start()
@@ -355,6 +456,23 @@ describe.each([
         expect(await after.of(another)).toEqual(on('haiku'))
         await after.write(root, () => undefined)
         expect(settings.sessionDefaults).toEqual({})
+      })
+
+      it('after signing out and in as somebody else are the ones saved for the repository that is theirs now, and mine again once I am back', async () => {
+        const root = rootAt(cloneWith(FORKED_BY_SEVERAL))
+        const koloft = koloftStartsWith({
+          sessionDefaults: { 'sam-work/shop': on('opus'), 'kim-fox/shop': on('sonnet') }
+        })
+        expect(await koloft.of(root)).toEqual(on('opus'))
+        for (const [signedIn, model] of [
+          [[], 'opus'],
+          [[KIM], 'sonnet'],
+          [[], 'sonnet'],
+          [[SAM], 'opus']
+        ] as const) {
+          accounts = [...signedIn]
+          expect(await koloft.of(root)).toEqual(on(model))
+        }
       })
 
       it('that an older Koloft saved for the folder are still found, move under my repository with the next save, and stay found after signing out', async () => {

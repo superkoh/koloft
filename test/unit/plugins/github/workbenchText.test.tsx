@@ -3,13 +3,18 @@ import { describe, it, expect, afterEach } from 'vitest'
 import type { GithubInfo, PrChecks, SessionInfo } from '../../../../src/shared/types'
 
 let info: GithubInfo | null = null
+let githubAnswers: Promise<void> = Promise.resolve()
 let checks: PrChecks = { state: 'ok', checks: [] }
 let failingText: string | null = null
 let anAccountSignedInOrOut: () => void = () => {}
 
 ;(window as unknown as { api: unknown }).api = {
   github: {
-    info: async () => info,
+    info: async () => {
+      const answer = info
+      await githubAnswers
+      return answer
+    },
     onInfo: () => () => {},
     checks: async () => checks,
     failingChecksText: async () => failingText
@@ -136,6 +141,19 @@ describe('the full text of the Workbench GitHub button, its menu and its toasts,
 })
 
 describe('the Workbench GitHub menu while an account signs in or out with the panel open', () => {
+  it('Check again still ends with its message when the accounts change before GitHub answered', async () => {
+    const { result } = await hookFor(at({ pr: null }), { state: 'ok', checks: [] })
+    useStore.setState({ toast: null })
+    let answer: () => void = () => {}
+    githubAnswers = new Promise((resolve) => (answer = resolve))
+    act(() => result.current.recheck())
+    act(() => anAccountSignedInOrOut())
+    await act(async () => answer())
+    await waitFor(() =>
+      expect(useStore.getState().toast).toBe('No pull request found for feature/login.')
+    )
+  })
+
   it('Open pull request… goes and comes back with whether Koloft may push there, and the repository with whether Koloft can tell which is the owner’s, without a click', async () => {
     const Menu = () => {
       const gh = useWorkbenchGithub(true, '/repo', SESSION, () => {}, 0)
