@@ -2928,6 +2928,19 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   that PATH too. When the ask gives none they run without it, not with the Codex
   script's own `bash -lc`: inside tmux nothing would stop that shell if the login files
   it reads hang (inferred from where it runs, not run).
+- **The same `"$SHELL" -lic` can say more than its PATH at almost no cost**: a
+  `/bin/sh -c` that runs `printenv` once for each name asked for, after the PATH line, gave
+  the exported ones and no other, from bash (`~/.profile`, end of `~/.bashrc`), zsh
+  (`~/.zshrc`, `~/.zprofile`), fish (under `status is-interactive`) and dash as `sh`
+  (`~/.profile`), also with a profile that prints, sets `noclobber`, has an alias for the
+  program asked and leaves a job running. Median of 9 over ssh, before and after: bash 115 and
+  118 ms, zsh 110 and 111, fish 110 and 113, sh 111 and 113. A profile that sleeps 4 s holds
+  the answer 4.2 s, one that hangs until Koloft's 30 s are over. macOS's own zsh, bash and sh
+  answered the same, run without ssh. `env | grep '^NAME='` instead is wrong twice: a line
+  `NAME=1` inside another variable's value counts too, and macOS's own grep obeys an exported
+  `GREP_OPTIONS=--color=always`, which puts colour codes before the name (GNU grep does not).
+  (2026-12-30, OpenSSH on macOS 27.2 to Debian bookworm, the e2e Docker ssh lab image plus
+  zsh, a scratch script.)
 - **ssh exits 255 when the host cannot be reached**, and rsync over ssh does the same.
 - **A `RemoteCommand` in `~/.ssh/config` makes every ssh that also names a command
   fail** with `Cannot execute command-line and remote command.` (exit 255);
@@ -6193,3 +6206,24 @@ out of 600.
 
 `dd` is the line written to a file of its own, then `dd if=<that file> bs=1048576 >> file`: one
 read, one write, so the lines never mix.
+
+## §107 Finding, from outside, a process that runs in a process-id namespace of its own
+
+Measured 2026-12-30 in a privileged `debian:12-slim` container, all as one plain user: a
+script started under `unshare -Urpf --mount-proc` read its own `$$` as 2. From outside that
+namespace its `/proc/<pid>/status` line was `NSpid: 22 2`: the outside number first, the one it
+knows itself by last, and `/proc/22/cmdline` was the script's own command line. A process with
+no namespace of its own has one number there. Looking through every `/proc/[0-9]*/status`
+with one `grep` took 1 to 2 ms, with few processes in the container.
+
+The inside numbers repeat: in two namespaces one after the other the script was number 2 both
+times. Its start time tells the two apart: `btime` in `/proc/stat` plus field 22 of
+`/proc/<pid>/stat` over `getconf CLK_TCK` was within a second of the time on the file the script
+wrote as it started. Measured the same day, the same way, there and in the ssh lab's image: a
+request left by a killed command was not taken for its retry's, 3 s later with the same number.
+
+Codex's Linux sandbox gives each command such a namespace (`docs/codex-cli-contract.md`, "Each
+sandboxed command runs in a process namespace of its own"). No Codex ran in this measurement.
+
+Koloft dependents: `requestCallerWaits` (`src/main/host/sshHost.ts`), which is told the number a
+`koloft` command knows itself by.

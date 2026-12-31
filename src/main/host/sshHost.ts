@@ -44,13 +44,13 @@ import {
   MACHINE_PICTURES_DIR,
   POSIX_SHELL_FOR_REMOTE_LAUNCH_LINE,
   sessionIdOfTmux,
-  holdsATabPassCmd,
+  tabItRunsUnderCmd,
   tabPushed,
   tmuxSessionName,
   writeTabPackage,
   type MachinePackage
 } from '../remote/launch'
-import { markStartedBeforeTabPasses } from '../tabPass'
+import { letTheTabItRanUnderSpeakFor, markStartedBeforeTabPasses } from '../tabPass'
 import { markAttached } from '../tabIds'
 import { REMOTE_HOOK_DIR, tabPackageDir } from '../remote/paths'
 import { launchMode } from '../remote/sync'
@@ -100,6 +100,7 @@ export interface TabsOnMachineDeps {
   alive(): ReadonlySet<string>
   firstHeartbeatDone(): Promise<void>
   loginPath(): Promise<string>
+  updateSwitches(): Promise<Record<string, string>>
 }
 
 export interface SshHostDeps {
@@ -572,6 +573,8 @@ const REMOTE_FILE_LIST_FRESH_MS = 30_000
 
 const REQUEST_TAKEN_BACK_EXIT = 3
 const CALLER_GONE_EXIT = 4
+const RUNS_IN_A_NAMESPACE_EXIT = 5
+const A_COMMAND_ASKS_WITHIN_S_OF_ITS_START = 10
 const A_CALLER_CHECK_ANSWERS_WITHIN_MS = 10_000
 
 // PLATFORM§35
@@ -1030,18 +1033,26 @@ export class SshHost implements Host, Machine {
       })
   }
 
+  // PLATFORM§107
   async requestCallerWaits(
     requestId: string,
     pid: number
   ): Promise<RequestCallerState | undefined> {
     const r = await this.sh(
       `[ -f "${REMOTE_HOOK_DIR}/req-$1.json" ] || exit ${REQUEST_TAKEN_BACK_EXIT}
-case "$(ps -o args= -p "$2" 2>/dev/null || tr '\\000' ' ' < "/proc/$2/cmdline" 2>/dev/null)" in */koloft[[:space:]]*) exit 0 ;; esac
+for p in "$2" $(grep -l "^NSpid:.*[[:space:]]$2$" /proc/[0-9]*/status 2>/dev/null | tr -dc '0-9\\n'); do
+  case "$(ps -o args= -p "$p" 2>/dev/null || tr '\\000' ' ' < "/proc/$p/cmdline" 2>/dev/null) " in */koloft[[:space:]]*) ;; *) continue ;; esac
+  [ "$p" = "$2" ] && exit 0
+  began=$(($(awk '/^btime/ { print $2 }' /proc/stat) + $(sed 's/.*) //' "/proc/$p/stat" | cut -d ' ' -f 20) / $(getconf CLK_TCK)))
+  asked=$(($(stat -c %Y "${REMOTE_HOOK_DIR}/req-$1.json") - began))
+  [ "$asked" -ge -1 ] && [ "$asked" -le ${A_COMMAND_ASKS_WITHIN_S_OF_ITS_START} ] && exit ${RUNS_IN_A_NAMESPACE_EXIT}
+done
 exit ${CALLER_GONE_EXIT}`,
       [requestId, String(pid)],
       { timeoutMs: A_CALLER_CHECK_ANSWERS_WITHIN_MS }
     )
     if (r.code === 0) return 'runs'
+    if (r.code === RUNS_IN_A_NAMESPACE_EXIT) return 'runs-in-a-namespace'
     if (r.code === CALLER_GONE_EXIT) return 'gone'
     return r.code === REQUEST_TAKEN_BACK_EXIT ? 'request-gone' : undefined
   }
@@ -1122,9 +1133,9 @@ exit ${CALLER_GONE_EXIT}`,
   }
 
   // ADR-0052
-  private async startedBeforeTabPasses(tmuxName: string): Promise<boolean> {
-    const r = await this.deps.run(holdsATabPassCmd(tmuxName)).catch(() => undefined)
-    return r?.code !== 0
+  private async envOfTheTabItRanUnder(tmuxName: string): Promise<string[] | undefined> {
+    const r = await this.deps.run(tabItRunsUnderCmd(tmuxName)).catch(() => undefined)
+    return r?.code === 0 ? r.stdout.toString().split('\n') : undefined
   }
 
   // PLATFORM§35 ADR-0044
@@ -1187,12 +1198,13 @@ exit ${CALLER_GONE_EXIT}`,
   // PLATFORM§35 ADR-0044 ADR-0052
   private async openTmux(named: TmuxSessionNamedFor): Promise<OpenedTmux> {
     const asked = this.loginPath()
+    const updateSwitches = this.deps.tabs.updateSwitches().catch(() => ({}))
     const sessionKnownBeforeItStarts = 'session' in named
     const tmuxName = sessionKnownBeforeItStarts
       ? tmuxSessionName(named.session)
       : `m-${named.tab}${NO_TAB_NAME_IS_ANOTHERS_PREFIX}`
     const mode = sessionKnownBeforeItStarts ? await this.attachOrStart(named.session) : 'start'
-    const keyless = mode === 'attach' && (await this.startedBeforeTabPasses(tmuxName))
+    const ranUnder = mode === 'attach' ? await this.envOfTheTabItRanUnder(tmuxName) : undefined
     const tabs = this.deps.tabs
     const pkg = tabs.machinePackage()
     return {
@@ -1200,6 +1212,7 @@ exit ${CALLER_GONE_EXIT}`,
       tmuxName,
       packageName: pkg.name,
       loginPath: asked,
+      updateSwitches,
       spawnCwd: os.homedir(),
       shell: POSIX_SHELL_FOR_REMOTE_LAUNCH_LINE,
       resized: this.resized,
@@ -1207,7 +1220,8 @@ exit ${CALLER_GONE_EXIT}`,
         if (sessionKnownBeforeItStarts && mode === 'start')
           this.killedSessions.delete(named.session)
         const dir = tabPackageDir(tabs.userData, tabId)
-        markStartedBeforeTabPasses(tabId, keyless)
+        markStartedBeforeTabPasses(tabId, mode === 'attach' && !ranUnder)
+        if (ranUnder) letTheTabItRanUnderSpeakFor(ranUnder, tabId)
         markAttached(tabId, mode === 'attach')
         try {
           writeTabPackage(dir, { ...content, tabId, tmuxName, machineName: pkg.name })

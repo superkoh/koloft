@@ -80,6 +80,10 @@ export const A_BACKGROUND_COPY_RUNS_THIS = AGENT_MANIFESTS.map(
   (agent) => `{ ${agent.shellTestThatABackgroundCopyRunsTheCommand}; }`
 ).join(' || ')
 
+export const ENV_NAMES_THAT_SWITCH_UPDATES: readonly string[] = AGENT_MANIFESTS.flatMap(
+  (agent) => agent.envNamesThatSwitchItsUpdates
+)
+
 type OwnSettingNamesOf<Agent> = Agent extends { ownSettings: infer Own } ? keyof Own : never
 
 export type AgentSettingValues = Record<OwnSettingNamesOf<(typeof AGENTS)[number]>, boolean>

@@ -45,6 +45,8 @@ function sessionEnv(name) {
 }
 const fifoPath = (io) => path.join(ioDir, `${io}.in`)
 const outPath = (io) => path.join(ioDir, `${io}.out`)
+const clientsDir = path.join(STATE, 'tmux-clients')
+fs.mkdirSync(clientsDir, { recursive: true })
 const rawPaneMark = (io) => path.join(ioDir, `${io}.raw`)
 
 function recordOf(name) {
@@ -79,6 +81,7 @@ function attach(name, paneJustStarted = false) {
     } catch {}
     process.exit(1)
   }
+  fs.writeFileSync(path.join(clientsDir, `${io}.${process.pid}`), '')
   const wfd = openFifoNeverSeeingEof(fifoPath(io))
   // PLATFORM§83
   process.stdout.write('\x1b[?1h\x1b=')
@@ -190,6 +193,18 @@ if (verb === 'new-session') {
   const justStarted = fs.existsSync(startedForTheNextAttach(name))
   fs.rmSync(startedForTheNextAttach(name), { force: true })
   attach(name, justStarted)
+} else if (verb === 'list-clients') {
+  const name = flagVal('-t')
+  const rec = recordOf(name)
+  if (!rec || !alive(rec.pid)) {
+    process.stderr.write(`can't find session: ${name}\n`)
+    process.exit(1)
+  }
+  for (const client of fs.readdirSync(clientsDir)) {
+    const [io, pid] = client.split('.')
+    if (io === rec.io && alive(Number(pid))) process.stdout.write(`client-${pid}: ${name}\n`)
+  }
+  process.exit(0)
 } else if (verb === 'ls') {
   for (const name of fs.readdirSync(aliveDir)) {
     if (alive(pidOf(name))) process.stdout.write(name + '\n')

@@ -128,6 +128,7 @@ export function shellOnThisMacAsTheMachine(
     new Promise((resolve) => {
       const c = spawn(loginShell(), ['-c', cmd], {
         env: { HOME: machineHome(), PATH: '/usr/bin:/bin' },
+        detached: true,
         stdio: ['pipe', 'pipe', 'pipe']
       })
       const out: Buffer[] = []
@@ -234,6 +235,7 @@ export interface MachineSetup {
   noAccountMessage?: () => string
   ownCopy?: () => OwnCopyWanted | undefined
   loginPath?: () => Promise<string>
+  updateSwitches?: () => Promise<Record<string, string>>
   agentTools?: boolean
   skipPermissions?: boolean
   browserControl?: boolean
@@ -264,7 +266,8 @@ export function machineIn(world: World, name: string, m: MachineSetup): SshHost 
       }),
       alive: m.alive ?? (() => new Set()),
       firstHeartbeatDone: m.firstHeartbeatDone ?? (async () => {}),
-      loginPath: m.loginPath ?? (async () => '')
+      loginPath: m.loginPath ?? (async () => ''),
+      updateSwitches: m.updateSwitches ?? (async () => ({}))
     }
   })
 }

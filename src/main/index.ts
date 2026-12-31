@@ -3377,6 +3377,8 @@ app.whenReady().then(() => {
     machineOfTab,
     tabOfTmuxSession: (host, name) => sessionBackends.tabOfTmuxSession(host, name),
     sessionIdOf: (tabId) => sessionOfTab(tabId)?.sessionId,
+    cameToTheMirrorThisRun: (machine, file) =>
+      remoteSync?.cameToTheMirrorThisRun(machine, file) ?? false,
     agentReply: (tabId, raw, stillWaiting) => agentRequests.replyFor(tabId, raw, stillWaiting)
   })
   if (watchOpenRequests(openDir)) ptyMgr.openDir = openDir
@@ -6102,7 +6104,8 @@ const hosts = new Hosts(
         machinePackage,
         alive: () => remoteSync?.alive(machine) ?? new Set(),
         firstHeartbeatDone: () => remoteSync?.firstRoundDone(machine) ?? Promise.resolve(),
-        loginPath: () => gitAccounts?.machineLoginPath(machine) ?? Promise.resolve('')
+        loginPath: () => gitAccounts?.machineLoginPath(machine) ?? Promise.resolve(''),
+        updateSwitches: () => gitAccounts?.machineUpdateSwitches(machine) ?? Promise.resolve({})
       }
     })
 )
