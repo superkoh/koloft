@@ -41,7 +41,7 @@ shell.
 - **Red dots** — a small red dot after a session's name means it is asking you
   something: a question, your OK, a password, or a permission. A turn that ended while
   you looked away, or a session that quit on its own, gets a hollow ring instead, which
-  goes when you look. The number on the Dock icon counts only the red dots, and ⌘J
+  goes when you look. The number on the Dock icon counts the red dots and the High cards in the Inbox, and ⌘J
   (`View ▸ Next Waiting Session`) takes you to the session that has asked longest.
 - **Sessions sleep, wake and come back** — about half an hour after a session goes
   quiet it goes to sleep: its program stops, but its row, tab, screen and Workbench stay,
@@ -344,7 +344,7 @@ Everything lives in **Settings** (⌘, or the gear at the left of the title bar)
   shows you all of it, every address, the whole text, every file or every mail, and does it only
   if you press `Allow`. No session can delete a mail for good. Turn a mailbox on in
   `Settings ▸ Inbox`, and the conversations in its inbox that you must deal with become
-  cards. Mails like the ones you dismiss stay out from then on. Koloft looks every 5 minutes,
+  cards. Koloft's AI is told to leave out mails like the ones you dismiss, but a payment that failed, or something new to answer, should still come in. Koloft looks every 5 minutes,
   changes nothing in Gmail, and sends the mails' text to your signed-in AI tools to find what
   needs you. While a GitHub account is on there too, the mails GitHub
   itself sends are left out.
