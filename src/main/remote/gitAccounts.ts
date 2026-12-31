@@ -357,7 +357,11 @@ exit 0`
 
 // PLATFORM§33
 export const LOOK_AT_THE_SHELL_FILES = `cd
-z="\${ZDOTDIR:-$HOME}" c="\${XDG_CONFIG_HOME:-$HOME/.config}"
+z="$ZDOTDIR"
+[ -n "$z" ] || case "$SHELL" in
+*/zsh) z="$("$SHELL" -c 'printf "\\n%s\\n" "$ZDOTDIR"' </dev/null 2>/dev/null | tail -n 1)" ;;
+esac
+z="\${z:-$HOME}" c="\${XDG_CONFIG_HOME:-$HOME/.config}"
 set --
 for f in /etc/environment /etc/profile /etc/profile.d/* /etc/bash.bashrc /etc/bashrc /etc/zshenv /etc/zprofile /etc/zshrc /etc/zlogin /etc/zsh/* /etc/fish/config.fish /etc/fish/conf.d/* .profile .bash_profile .bash_login .bashrc .kshrc .mkshrc .zshenv "$z/.zshenv" "$z/.zprofile" "$z/.zshrc" "$z/.zlogin" "$c/fish/config.fish" "$c/fish/fish_variables" "$c"/fish/conf.d/*; do
   [ -f "$f" ] && set -- "$@" "$f"

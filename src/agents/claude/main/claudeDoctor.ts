@@ -32,5 +32,5 @@ export function readsAllSettings(
 
 // CC§44
 export const UPDATES_ARE_ON_FN = `updates_are_on() {
-  PATH=${PATH_WITH_NO_KEYCHAIN_TOOL} /usr/bin/perl -e 'alarm shift; exec @ARGV' ${DOCTOR_ANSWERS_WITHIN_S} ${SANDBOX_EXEC} -p ${shq(ONLY_READS_FILES)} "$1" doctor </dev/null 2>/dev/null | grep -q '^Auto-updates: enabled'
+  PERL5OPT= PATH=${PATH_WITH_NO_KEYCHAIN_TOOL} /usr/bin/perl -e 'alarm shift; exec @ARGV' ${DOCTOR_ANSWERS_WITHIN_S} ${SANDBOX_EXEC} -p ${shq(ONLY_READS_FILES)} "$1" doctor </dev/null 2>/dev/null | grep -q '^Auto-updates: enabled'
 }`

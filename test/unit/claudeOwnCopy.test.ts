@@ -568,10 +568,20 @@ describe('the plugins of a tab that runs the copy', () => {
     await theListNames(LISTED)
   })
 
-  it('still get their updates, though the copy itself does not', async () => {
-    await startTab('tab')
-    expect(pluginsAreUpdatedIn('tab')).toBe(true)
-  })
+  it.each([
+    { profile: 'says nothing of it', adds: '' },
+    {
+      profile: 'has every Perl load a module that is not there',
+      adds: 'export PERL5OPT=-Mno::such::module\n'
+    }
+  ])(
+    'still get their updates, though the copy itself does not, with a shell profile that $profile',
+    async ({ adds }) => {
+      fs.appendFileSync(inHome('.zshrc'), adds)
+      await startTab('tab')
+      expect(pluginsAreUpdatedIn('tab')).toBe(true)
+    }
+  )
 
   const inTheirShellProfile = {
     where: 'in their shell profile',

@@ -663,7 +663,7 @@ export class GitAccountService {
 
   machineUpdateSwitches(
     machine: string,
-    shellFiles: string
+    shellFiles: string | undefined
   ): () => Promise<Record<string, string>> {
     return this.onMachine.updateSwitches(machine, shellFiles)
   }

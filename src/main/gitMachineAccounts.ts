@@ -101,8 +101,13 @@ interface AskOfTheLoginShell {
 }
 
 interface KeptSwitches {
-  shellFiles: string
+  shellFiles?: string
   switches: Record<string, string>
+  fromAsk: number
+}
+
+interface AskWithNoAnswer {
+  shellFiles?: string
   askAgainAt: number
 }
 
@@ -111,6 +116,8 @@ export class GitMachineAccounts {
   private loginPaths = new Map<string, { until: number; path: Promise<string> }>()
   private runningAsks = new Map<string, AskOfTheLoginShell>()
   private keptSwitches = new Map<string, KeptSwitches>()
+  private asksWithNoAnswer = new Map<string, AskWithNoAnswer>()
+  private asksBegun = 0
 
   constructor(private run: MachineRun) {}
 
@@ -311,20 +318,28 @@ export class GitMachineAccounts {
     if (running && (shellFiles === undefined || running.shellFiles === shellFiles))
       return running.says
     const asked = Date.now()
+    const nth = ++this.asksBegun
     const ask: AskOfTheLoginShell = {
       shellFiles,
       says: this.run(machine, ASK_THE_LOGIN_SHELL, [], {
         timeoutMs: MACHINE_STEP_TIMEOUT_MS
       }).then((r) => {
         const says = r.code === 0 ? parseLoginShell(r.stdout) : undefined
-        const aNewerOneRuns = this.runningAsks.get(machine) !== ask
-        if (aNewerOneRuns) return says
-        this.runningAsks.delete(machine)
-        if (shellFiles !== undefined)
+        const switches = says?.updateSwitches
+        const kept = this.keptSwitches.get(machine)
+        if (switches && nth > (kept?.fromAsk ?? 0))
           this.keptSwitches.set(machine, {
+            shellFiles: shellFiles ?? kept?.shellFiles,
+            switches,
+            fromAsk: nth
+          })
+        const aNewerOneBegan = this.runningAsks.get(machine) !== ask
+        if (aNewerOneBegan) return says
+        this.runningAsks.delete(machine)
+        if (!switches)
+          this.asksWithNoAnswer.set(machine, {
             shellFiles,
-            switches: says?.updateSwitches ?? this.keptSwitches.get(machine)?.switches ?? {},
-            askAgainAt: says ? asked : asked + FAILED_LOGIN_SHELL_ASK_KEPT_MS
+            askAgainAt: asked + FAILED_LOGIN_SHELL_ASK_KEPT_MS
           })
         return says
       })
@@ -347,16 +362,17 @@ export class GitMachineAccounts {
   }
 
   // ADR-0066
-  updateSwitches(machine: string, shellFiles: string): () => Promise<Record<string, string>> {
-    const keptForTheseFiles = (): KeptSwitches | undefined => {
-      const kept = this.keptSwitches.get(machine)
-      return kept?.shellFiles === shellFiles ? kept : undefined
-    }
-    const asksNow = Date.now() >= (keptForTheseFiles()?.askAgainAt ?? 0)
-    const asked = asksNow ? this.askLoginShell(machine, shellFiles) : undefined
+  updateSwitches(machine: string, shellFiles?: string): () => Promise<Record<string, string>> {
+    const kept = (): KeptSwitches | undefined => this.keptSwitches.get(machine)
+    const noAnswer = this.asksWithNoAnswer.get(machine)
+    const gaveNoneJustNow =
+      noAnswer?.shellFiles === shellFiles && Date.now() < (noAnswer?.askAgainAt ?? 0)
+    const answered = gaveNoneJustNow ? undefined : this.askLoginShell(machine, shellFiles)
     return async () => {
-      const says = keptForTheseFiles() ? undefined : await asked
-      return says?.updateSwitches ?? this.keptSwitches.get(machine)?.switches ?? {}
+      const knownForTheseFiles =
+        kept() && (shellFiles === undefined || kept()?.shellFiles === shellFiles)
+      if (!knownForTheseFiles) await answered
+      return kept()?.switches ?? {}
     }
   }
 

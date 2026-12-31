@@ -68,6 +68,7 @@ let tabsMade: number
 let thePersonsFolder: string
 let loginPath: string
 let theirShell: string
+let theLookAtTheShellFilesFails: boolean
 let theirLoginShellSays: Partial<MachineSetup>
 let answersOfTheirLoginShell: Promise<unknown>[]
 
@@ -181,6 +182,7 @@ beforeEach(() => {
   thePersonsFolder = onItsPath('')
   loginPath = ''
   theirShell = '/bin/sh'
+  theLookAtTheShellFilesFails = false
   theirLoginShellSays = {}
   answersOfTheirLoginShell = []
   machineThere.setUp({
@@ -203,10 +205,12 @@ afterEach(async () => {
 
 const wants = (version: string, ...takenBack: string[]): OwnCopyWanted => ({ version, takenBack })
 
-const looksAtFilesOfThePerson = (cmd: string): boolean => {
-  const script = Buffer.from(cmd.slice(cmd.lastIndexOf(' ') + 1), 'base64').toString('utf8')
-  return /"modelId":|\.claude\/sessions/.test(script) || script.includes(LOOK_AT_THE_SHELL_FILES)
-}
+const scriptIn = (cmd: string): string =>
+  Buffer.from(cmd.slice(cmd.lastIndexOf(' ') + 1), 'base64').toString('utf8')
+const looksAtTheShellFiles = (cmd: string): boolean =>
+  scriptIn(cmd).includes(LOOK_AT_THE_SHELL_FILES)
+const looksAtFilesOfThePerson = (cmd: string): boolean =>
+  looksAtTheShellFiles(cmd) || /"modelId":|\.claude\/sessions/.test(scriptIn(cmd))
 
 interface TabThere {
   status: number | null
@@ -241,7 +245,13 @@ async function scriptOfATab(
       onSessionBound: () => {}
     } as unknown as ClaudeSetup['store'],
     machine: {
-      run: (cmd, opts) => (looksAtFilesOfThePerson(cmd) ? inItsShell : overSsh.run)(cmd, opts),
+      run: async (cmd, opts) => {
+        if (theLookAtTheShellFilesFails && looksAtTheShellFiles(cmd))
+          return { code: null, stdout: Buffer.alloc(0), stderr: '' }
+        return looksAtFilesOfThePerson(cmd)
+          ? inItsShell(`export SHELL=${theirShell}; ${cmd}`, opts)
+          : overSsh.run(cmd, opts)
+      },
       ownCopy: () => wanted,
       loginPath: async () => loginPath,
       hookSettings: (id, dir, allowKoloft, playwrightServers) =>
@@ -1079,6 +1089,14 @@ describe('updates switched off, and on again, in the shell profile there while K
       }
     },
     {
+      shell: 'zsh with a ZDOTDIR that is not exported, in a .zshenv that prints',
+      file: 'dots/.zshrc',
+      given: () => {
+        write(inHome('.zshenv'), 'echo Hello\nZDOTDIR="$HOME/dots"\n')
+        return '/bin/zsh'
+      }
+    },
+    {
       shell: 'bash',
       file: '.bashrc',
       given: () => {
@@ -1119,6 +1137,20 @@ describe('updates switched off, and on again, in the shell profile there while K
     expect(await switchesOfEachKindOfTab()).toEqual([undefined, '1', '1'])
     write(inHome('.aliases'), '')
     expect(await switchesOfEachKindOfTab()).toEqual(['1', undefined, undefined])
+  })
+
+  it('make neither a tab wait whose look at the shell files fails, nor the next one, which gets what was asked behind it', async () => {
+    const switchInTheNextTab = async (): Promise<string | undefined> =>
+      (await tab(undefined)).env.DISABLE_UPDATES
+    write(inHome('.aliases'), '')
+    theirLoginShellReads('/bin/zsh', '.zshrc', '. "$HOME/.aliases"')
+    expect(await switchInTheNextTab()).toBeUndefined()
+    write(inHome('.aliases'), 'export DISABLE_UPDATES=1\n')
+    theLookAtTheShellFilesFails = true
+    expect(await switchInTheNextTab()).toBeUndefined()
+    write(inHome('.aliases'), '')
+    theLookAtTheShellFilesFails = false
+    expect(await switchInTheNextTab()).toBe('1')
   })
 })
 

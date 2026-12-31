@@ -101,7 +101,7 @@ export interface TabsOnMachineDeps {
   alive(): ReadonlySet<string>
   firstHeartbeatDone(): Promise<void>
   loginPath(): Promise<string>
-  updateSwitches(shellFiles: string): () => Promise<Record<string, string>>
+  updateSwitches(shellFiles: string | undefined): () => Promise<Record<string, string>>
 }
 
 export interface SshHostDeps {
@@ -760,10 +760,10 @@ export class SshHost implements Host, Machine {
     return r.code === 0 || sshLinkBroke(r)
   }
 
-  private async reachedWith(script: string): Promise<string> {
+  private async reachedWith(script: string): Promise<string | undefined> {
     const r = await this.sh(script, [])
     if (machineOutOfReach(r)) throw new MachineOutOfReach(problemOf(r))
-    return r.stdout.toString('utf8')
+    return r.code === 0 ? r.stdout.toString('utf8') : undefined
   }
 
   async reachOrThrow(): Promise<void> {

@@ -966,7 +966,7 @@ describe('what a tab on a machine gets from the login shell there', () => {
     return {
       asks: () => answerToAsk.length,
       loginPath: () => accounts.loginPath('box'),
-      aTabStarts: (shellFiles: string) => accounts.updateSwitches('box', shellFiles),
+      aTabStarts: (shellFiles?: string) => accounts.updateSwitches('box', shellFiles),
       ask: async (n: number, isAnswered: RunResult) => {
         answerToAsk[n - 1](isAnswered)
         await new Promise(setImmediate)
@@ -1001,7 +1001,28 @@ describe('what a tab on a machine gets from the login shell there', () => {
     expect(await slowInItsOtherSteps()).toEqual(OFF)
   })
 
-  it('stays what it was when that shell gives no answer, and the shell is asked again only after a minute, or at once when a shell file changed', async () => {
+  it('is waited for when nothing is known yet, also by a tab whose look at the shell files failed', async () => {
+    const { aTabStarts, ask } = aMachine()
+    const itWaits = aTabStarts()()
+    await ask(1, UPDATES_OFF)
+    expect(await itWaits).toEqual(OFF)
+  })
+
+  it.each([
+    { ends: 'first', order: [1, 2] },
+    { ends: 'last', order: [2, 1] }
+  ])(
+    'comes from the ask before a shell file changed when that one ends $ends and the ask after the change gives no answer',
+    async ({ order }) => {
+      const { aTabStarts, ask } = aMachine()
+      aTabStarts('as first seen')
+      aTabStarts('changed')
+      for (const nth of order) await ask(nth, nth === 1 ? UPDATES_OFF : NO_ANSWER)
+      expect(await aTabStarts('changed')()).toEqual(OFF)
+    }
+  )
+
+  it('stays what it was when that shell gives no answer, and the shell is asked again only after a minute, or at once when a shell file changed; a tab waits for that later ask only when a changed file was never answered', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
       const { asks, loginPath, aTabStarts, ask } = aMachine()
@@ -1030,10 +1051,23 @@ describe('what a tab on a machine gets from the login shell there', () => {
       expect(asks()).toBe(3)
       const afterAnotherChange = aTabStarts('changed again')
       expect(asks()).toBe(4)
-      await ask(4, UPDATES_ON)
-      expect(await afterAnotherChange()).toEqual({})
+      await ask(4, NO_ANSWER)
+      expect(await afterAnotherChange()).toEqual(OFF)
+
+      vi.setSystemTime(Date.now() + 61_000)
+      const itWaits = aTabStarts('changed again')()
+      expect(asks()).toBe(5)
+      await ask(5, UPDATES_ON)
+      expect(await itWaits).toEqual({})
+
+      for (const nth of [6, 7]) {
+        expect(await aTabStarts('changed again')()).toEqual({})
+        expect(asks()).toBe(nth)
+        await ask(nth, NO_ANSWER)
+        vi.setSystemTime(Date.now() + 61_000)
+      }
       expect(await loginPath()).toBe('/opt/tools/bin')
-      expect(asks()).toBe(4)
+      expect(asks()).toBe(7)
     } finally {
       vi.useRealTimers()
     }
