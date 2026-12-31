@@ -3,6 +3,7 @@ export type FakeFolder = 'mail' | 'inbox' | 'sent' | 'drafts' | 'spam' | 'trash'
 export interface FakePart {
   type: string
   text?: string | Buffer
+  asItTravels?: Buffer
   encoding?: '7bit' | '8bit' | 'base64' | 'quoted-printable'
   charset?: string | null
   flowed?: boolean
@@ -98,7 +99,8 @@ const peopleHeader = (list: string | undefined): string | undefined =>
         .join(', ')
 
 const messageIdOf = (m: FakeMail): string => m.messageId ?? `<${m.id}@mail.example.com>`
-const sentAt = (m: FakeMail): string => new Date(m.date ?? DEFAULT_DATE).toUTCString()
+export const arrivedAt = (m: FakeMail): number => Date.parse(m.date ?? DEFAULT_DATE)
+const sentAt = (m: FakeMail): string => new Date(arrivedAt(m)).toUTCString()
 
 export const envelopeOf = (m: FakeMail): string =>
   `(${[
@@ -131,7 +133,8 @@ const quotedPrintable = (bytes: Buffer): string =>
 const inLines = (base64: string): string =>
   (base64.match(new RegExp(`.{1,${BASE64_LINE}}`, 'g')) ?? []).join(CRLF)
 
-function onTheWire({ text = '', encoding = '7bit' }: FakePart): Buffer {
+function onTheWire({ text = '', encoding = '7bit', asItTravels }: FakePart): Buffer {
+  if (asItTravels) return asItTravels
   const bytes = Buffer.from(text as string)
   if (encoding === 'base64') return Buffer.from(inLines(bytes.toString('base64')))
   if (encoding === 'quoted-printable') return Buffer.from(quotedPrintable(bytes))

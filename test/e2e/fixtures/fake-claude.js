@@ -260,7 +260,8 @@ try {
 
 if (fs.existsSync(path.join(home, 'fake-claude-hang'))) {
   writeCallLog(launchCwd)
-  process.stdout.write('\r\n[fake-claude] hanging: never binds\r\n')
+  if (fs.readFileSync(path.join(home, 'fake-claude-hang'), 'utf8') !== 'silently')
+    process.stdout.write('\r\n[fake-claude] hanging: never binds\r\n')
   setInterval(() => {}, 1 << 30)
   return
 }
@@ -1770,6 +1771,7 @@ function goOnInTheBackground() {
   movedTo = null
 }
 
+let theLaterLinesInOrder = Promise.resolve()
 function handleLine(line, peerMessage) {
   let text = line.replace(ESC, '').trim()
   if (worktreeChoicePending) {
@@ -2583,10 +2585,12 @@ function handleLine(line, peerMessage) {
   if (text.startsWith('/later ')) {
     const later = text.slice('/later '.length)
     const marker = path.join(home, 'go-later')
-    void untilExists(marker).then(() => {
-      fs.rmSync(marker, { force: true })
-      handleLine(later)
-    })
+    theLaterLinesInOrder = theLaterLinesInOrder
+      .then(() => untilExists(marker))
+      .then(() => {
+        fs.rmSync(marker, { force: true })
+        handleLine(later)
+      })
     process.stdout.write(`[fake-claude] armed ${later}\r\n> `)
     return
   }

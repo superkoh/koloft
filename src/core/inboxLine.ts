@@ -45,7 +45,11 @@ export interface LineAccount {
 export interface LineAccounts<Ctx> {
   inTheInbox(): LineAccount[]
   labelOf(accountId: string): string | undefined
-  open(accountId: string, signal: AbortSignal): Promise<Ctx | null>
+  open(
+    accountId: string,
+    signal: AbortSignal,
+    otherSourcesSendMailFrom: readonly string[]
+  ): Promise<Ctx | null>
   couldNotLook(accountId: string): Promise<void>
   folderFor(workspace: string, thingId: string): string
   usedIn(folder: string): string[]
@@ -62,6 +66,8 @@ export interface LineSource<Ctx = unknown> {
   everyMin(): number
   lookWithinMs?: number
   settingKeys?: readonly string[]
+  keysThatOnlyTurnAccountsOnOrOff?: readonly string[]
+  sendsMailFrom?(): string[]
 }
 
 export const inboxSourcesOf = (startedPlugins: object): LineSource[] =>

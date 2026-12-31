@@ -1,6 +1,7 @@
 import { connectedFact } from '@core/connector/types'
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '@core/plugin'
 import { textWhenConnected } from './prompts/text'
+import { CHANNELS } from './shared/ipc'
 
 const ID = 'gmail'
 
@@ -13,5 +14,7 @@ export const plugin: PluginManifest = {
   needs: [],
   kind: 'connector',
   commands: [{ verb: 'gmail', waitsForOwner: true }],
-  text: textWhenConnected(connectedFact(ID))
+  settings: { keys: ['gmailInbox'] },
+  text: textWhenConnected(connectedFact(ID)),
+  channels: Object.values(CHANNELS)
 }

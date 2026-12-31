@@ -5,7 +5,13 @@ import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import { agentManifest } from '../../src/core/agent/registry'
 import type { BackendId, CronJob, SessionInfo } from '../../src/shared/types'
 import { test, expect, quitAndClose } from './helpers/app'
-import { agyTranscriptOf, installFakeGh, seedSettings, type E2EEnv } from './helpers/env'
+import {
+  agyTranscriptOf,
+  installCodex,
+  installFakeGh,
+  seedSettings,
+  type E2EEnv
+} from './helpers/env'
 import {
   sessionPromptsHandedOut,
   agentPluginSays,
@@ -16,11 +22,13 @@ import {
   PASSWORDS_IN_THE_SKILL
 } from './helpers/koloftSkills'
 import { DISCORD_PREFIX } from '../../src/plugins/discord/api'
-import type { CodexWireLine } from './helpers/codex'
+import { startCodex, type CodexWireLine } from './helpers/codex'
 import { setupChangeFixture } from './helpers/filesFixture'
 import { WORKBENCH } from './helpers/workbench'
 import {
   closeActiveTab,
+  crashesAndOpensAgain,
+  killSession,
   messagingSocketIn,
   notesOnDisk,
   notesPath,
@@ -28,8 +36,10 @@ import {
   processAlive,
   readCalls,
   resumedId,
+  seedJsonl,
   startSessionIn,
   terminalText,
+  transcriptFile,
   turnOffSessionsAskingWhatIsNext,
   wsGroup,
   wsRows,
@@ -44,7 +54,12 @@ import {
   typeIn
 } from './helpers/remoteTab'
 import { switchPlugin } from './helpers/extensions'
-import { itsSkillRunsAndItKnowsWhoStartedIt, TASK_THAT_RUNS_A_SKILL } from './helpers/handOver'
+import {
+  hearsOnceOfEachMessageItsClosedStarterNeverGot,
+  itsSkillRunsAndItKnowsWhoStartedIt,
+  TASK_THAT_RUNS_A_SKILL,
+  troublesLogged
+} from './helpers/handOver'
 import {
   REMOTE_WS_NAME,
   copiesOfTheSessionFilesStarted,
@@ -70,6 +85,9 @@ import { NOT_SENT_BY_KOLOFT } from '../../src/plugins/sessions/shared/hookRules'
 import { BUTLER_SAYS_OPENING } from '../../src/shared/agentGuide'
 
 const BOUND_CHANNEL = { guildId: '111', channelId: '222', name: 'koloft-all' }
+const LAYOUT_SAVE_DEBOUNCE_SETTLE_MS = 3000
+const THREE_STUCK_STARTS_ARE_LOGGED_WITHIN_MS = 90_000
+const PAST_THE_30_S_A_START_GETS_AND_ROOM_MS = 45_000
 
 const RUNS_A_SHELL_LINE: Record<BackendId, string> = {
   claude: '/run',
@@ -128,6 +146,39 @@ function parentStartedAgainOnTheMachine(
   if (backend === 'agy')
     return machineAgyCalls(env).some((c) => c.argv.includes(`--conversation=${parentId}`))
   return codexFramesTo(env, 'thread/resume', parentId).length > 0
+}
+
+async function aChildThereWhoseParentTabWasClosed(
+  page: Page,
+  env: E2EEnv,
+  backend: BackendId,
+  task = 'report back when done'
+): Promise<{ parentId: string; kidTab: string }> {
+  const parentTab = await startRemoteTab(page, env, backend)
+  await expect.poll(async () => (await sessionOf(page, parentTab))?.nativeSessionId).toBeTruthy()
+  const parentId = (await sessionOf(page, parentTab))!.nativeSessionId!
+  const parentPid = machineProcessOf(env, backend, parentId)
+  if (backend !== 'codex') expect(parentPid).toBeDefined()
+
+  expect(
+    await koloftInSession(page, parentTab, `session new --name "Kid on the machine" -- ${task}`)
+  ).toBe('0')
+  const kidRow = wsGroup(page, REMOTE_WS_NAME).locator(
+    `.ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
+  )
+  await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+  const kidTab = (await kidRow.getAttribute('data-tab-id'))!
+  const kid = await sessionOf(page, kidTab)
+  expect(kid?.backendId).toBe(backend)
+  expect(kid?.host).toBe('ssh')
+  await closesTheTab(page, parentTab, parentPid)
+  return { parentId, kidTab }
+}
+
+async function closesTheTab(page: Page, tabId: string, pid?: number): Promise<void> {
+  await page.evaluate((tab) => window.api.terminal.kill(tab), tabId)
+  await expect.poll(async () => (await sessionOf(page, tabId))?.alive ?? false).toBe(false)
+  if (pid) await expect.poll(() => processAlive(pid), { timeout: 30_000 }).toBe(false)
 }
 
 test.describe('`koloft` inside a tab on a remote workspace: the agent on the machine runs the koloft Koloft put there, and it acts for that session on this Mac', () => {
@@ -529,31 +580,15 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
       installOnTheMachine(env, backend)
       const { app, page } = await launchWithRemote(env)
       try {
-        const parentTab = await startRemoteTab(page, env, backend)
-        await expect
-          .poll(async () => (await sessionOf(page, parentTab))?.nativeSessionId)
-          .toBeTruthy()
-        const parent = (await sessionOf(page, parentTab))!
-        const parentId = parent.nativeSessionId!
-        const parentPid = machineProcessOf(env, backend, parentId)
-        if (backend !== 'codex') expect(parentPid).toBeDefined()
-
-        expect(
-          await koloftInSession(
-            page,
-            parentTab,
-            `session new --name "Kid on the machine" -- ${backend === 'codex' ? 'report back when done' : TASK_THAT_RUNS_A_SKILL}`
-          )
-        ).toBe('0')
-        const kidRow = wsGroup(page, REMOTE_WS_NAME).locator(
-          `.ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
+        const { parentId, kidTab } = await aChildThereWhoseParentTabWasClosed(
+          page,
+          env,
+          backend,
+          backend === 'codex' ? undefined : TASK_THAT_RUNS_A_SKILL
         )
-        await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
-        await expect(kidRow.locator('.ws-tab-title')).toHaveText('Kid on the machine')
-        const kidTab = (await kidRow.getAttribute('data-tab-id'))!
-        const kid = await sessionOf(page, kidTab)
-        expect(kid?.backendId).toBe(backend)
-        expect(kid?.host).toBe('ssh')
+        await expect(rowOfTab(page, kidTab).locator('.ws-tab-title')).toHaveText(
+          'Kid on the machine'
+        )
         if (backend !== 'codex')
           await itsSkillRunsAndItKnowsWhoStartedIt(page, env, {
             backend,
@@ -561,13 +596,6 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
             parentId,
             remote: true
           })
-
-        await page.evaluate((tab) => window.api.terminal.kill(tab), parentTab)
-        await expect
-          .poll(async () => (await sessionOf(page, parentTab))?.alive ?? false)
-          .toBe(false)
-        if (parentPid)
-          await expect.poll(() => processAlive(parentPid), { timeout: 30_000 }).toBe(false)
 
         await page.evaluate(
           ([tab, line]) => window.api.terminal.write(tab, line + '\r'),
@@ -577,6 +605,26 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
           .poll(() => reportReachedOnTheMachine(env, backend, parentId), { timeout: 90_000 })
           .toMatch(/\(From the session \\".+\\", id \S+:\) all done/)
         expect(parentStartedAgainOnTheMachine(env, backend, parentId)).toBe(true)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`a ${backend} child on the machine whose closed ${backend} starter there cannot be started again hears from Koloft, once for each message it sent there, that it could not be delivered and why, also after the turns those notices start end, and session-troubles.log on this Mac says so`, async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      installOnTheMachine(env, backend)
+      const { app, page } = await launchWithRemote(env)
+      try {
+        const { parentId, kidTab } = await aChildThereWhoseParentTabWasClosed(page, env, backend)
+        await hearsOnceOfEachMessageItsClosedStarterNeverGot(page, env, {
+          backend,
+          tabId: kidTab,
+          parentId,
+          remote: true
+        })
       } finally {
         await quitAndClose(app)
       }
@@ -658,4 +706,78 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
         await quitAndClose(again.app)
       }
     })
+})
+
+test('when a message opens a closed Claude Code or Codex session on this Mac, or a Claude Code session on a machine, whose program then shows nothing for 30 s, session-troubles.log says so once for each, with the last step it reached; it says nothing of a session that starts, one that asks whether to trust its folder, or one taken back after Koloft crashed; and a sender closed before its message failed is not opened again to hear so', async ({
+  env
+}) => {
+  test.setTimeout(400_000)
+  installCodex(env)
+  seedSettings(env, { hintsOff: true })
+  const asksTrust = seedJsonl(env, env.workspaces.a, { summary: 'Asks about its folder' })
+  fs.writeFileSync(path.join(env.home, 'fake-claude-trust-question'), asksTrust)
+  let { app, page } = await launchWithRemote(env)
+  const opened = async (start: () => Promise<unknown>): Promise<{ tab: string; id: string }> => {
+    await start()
+    const tab = await page
+      .locator('.ws .ws-tab.active[data-tab-id]')
+      .getAttribute('data-tab-id', { timeout: 30_000 })
+    await expect(rowOfTab(page, tab!)).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+    const s = (await sessionOf(page, tab!))!
+    return { tab: tab!, id: s.nativeSessionId ?? s.sessionId }
+  }
+  const pidOf = (id: string): number | undefined =>
+    readCalls(env).find((c) => c.sessionId === id)?.pid
+  const openedAgain = (id: string): ClaudeCall | undefined =>
+    readCalls(env).find((c) => resumedId(c) === id)
+  try {
+    const there = await opened(() => startRemoteTab(page, env, 'claude'))
+    const claude = await opened(() => startSessionIn(page, 'ws-a'))
+    const codex = await opened(() => startCodex(page, env))
+    const sender = await opened(() => startSessionIn(page, 'ws-b'))
+    for (const { tab, id } of [there, claude, codex]) await closesTheTab(page, tab, pidOf(id))
+
+    await page.waitForTimeout(LAYOUT_SAVE_DEBOUNCE_SETTLE_MS)
+    ;({ app, page } = await crashesAndOpensAgain(app, env))
+    await expect(rowOfTab(page, sender.tab)).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+    const stillOpen = await opened(() => startSessionIn(page, 'ws-b'))
+
+    const sendsTo = async (id: string): Promise<void> =>
+      expect(await koloftInSession(page, sender.tab, `session send ${id} hello`)).toBe('0')
+    await sendsTo(asksTrust)
+    await expect.poll(() => openedAgain(asksTrust), { timeout: 30_000 }).toBeDefined()
+    fs.writeFileSync(path.join(env.home, 'fake-claude-hang'), 'silently')
+    fs.writeFileSync(path.join(machineHome(env), 'fake-claude-hang'), 'silently')
+    fs.writeFileSync(path.join(env.home, 'fake-codex-screen-hangs'), '')
+    for (const { id } of [there, claude, codex]) await sendsTo(id)
+    const allSentAt = Date.now()
+
+    await expect
+      .poll(() => troublesLogged(env).length, { timeout: THREE_STUCK_STARTS_ARE_LOGGED_WITHIN_MS })
+      .toBe(3)
+    await page.waitForTimeout(
+      Math.max(0, allSentAt + PAST_THE_30_S_A_START_GETS_AND_ROOM_MS - Date.now())
+    )
+    const stuck = (kind: BackendId): string =>
+      `A ${kind} tab was not ready 30 s after its start. Last step: its terminal opened.`
+    expect(troublesLogged(env).sort()).toEqual([stuck('claude'), stuck('claude'), stuck('codex')])
+
+    await closesTheTab(page, sender.tab, pidOf(sender.id))
+    fs.rmSync(path.join(env.home, 'fake-claude-hang'))
+    killSession(openedAgain(claude.id)!.pid, env)
+    await expect
+      .poll(() => troublesLogged(env).at(-1), { timeout: 30_000 })
+      .toMatch(/^Could not deliver to .+: \S/)
+    expect(await koloftInSession(page, stillOpen.tab, `session send ${claude.id} sent later`)).toBe(
+      '0'
+    )
+    const itsTranscript = transcriptFile(env.home, env.workspaces.a, claude.id)
+    await expect
+      .poll(() => fs.readFileSync(itsTranscript, 'utf8'), { timeout: 60_000 })
+      .toContain('sent later')
+    expect(openedAgain(sender.id)).toBeUndefined()
+  } finally {
+    await quitAndClose(app)
+    killFakeRemote(env)
+  }
 })

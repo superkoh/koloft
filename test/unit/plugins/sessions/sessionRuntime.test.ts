@@ -54,6 +54,32 @@ describe('a session has finished all its work only once its turn ended and nothi
     expect(runtime.parkedWork(TAB)).toEqual([])
   })
 
+  it('a helper agent known to have finished is nothing to wait for: alone it leaves the session finished, and beside a server only the server is parked; a teammate at rest, or a helper not known to have finished, is still waited for, the helper without keeping the session awake', async () => {
+    const helper = {
+      id: 'a1',
+      kind: 'agent',
+      label: 'Agent 1',
+      state: 'waiting',
+      letsTheSessionSleep: true,
+      finished: true
+    } as const
+    const server = { id: 's1', kind: 'server', label: 'npm run dev', state: 'waiting' } as const
+    const teammate = { id: 't1', kind: 'teammate', label: 'reviewer', state: 'waiting' } as const
+    runtime.recordTurn(TAB, 'ended')
+    runtime.setBackground(TAB, [helper])
+    expect(runtime.parkedWork(TAB)).toEqual([])
+    expect(await runtime.stillWorking(TAB)).toBe(false)
+    for (const waitedFor of [server, teammate]) {
+      runtime.setBackground(TAB, [helper, waitedFor])
+      expect(runtime.parkedWork(TAB)).toEqual([waitedFor])
+      expect(await runtime.stillWorking(TAB)).toBe(true)
+    }
+    const unfinished = { ...helper, id: 'a2', finished: undefined }
+    runtime.setBackground(TAB, [helper, unfinished])
+    expect(runtime.parkedWork(TAB)).toEqual([unfinished])
+    expect(await runtime.stillWorking(TAB)).toBe(false)
+  })
+
   it('a finished turn with a wakeup scheduled is not finished', async () => {
     runtime.recordTurn(TAB, 'ended')
     runtime.setWakeupPending(TAB, true)

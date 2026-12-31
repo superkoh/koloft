@@ -853,6 +853,7 @@ export interface BackgroundItem {
   stoppable?: boolean
   ofALeftConversation?: boolean
   letsTheSessionSleep?: boolean
+  finished?: boolean
 }
 
 export type WorkInHand = 'working' | 'approval' | 'background'
@@ -1845,6 +1846,7 @@ export interface SessionResumeRequest {
   effort?: CronEffort
   firstPrompt?: string
   byHand?: boolean
+  agentStartedUnder?: string
 }
 
 export const UNREACHABLE_NOTICE =
@@ -1853,9 +1855,9 @@ export const UNREACHABLE_NOTICE =
 export type ResumeFailure = 'cwd-missing' | 'invalid-args' | 'rebuild-failed' | 'called-off'
 
 export type SessionResumeResult =
-  | { ok: true; id: string; cwd: string; kind?: TabKind }
+  | { ok: true; id: string; cwd: string; kind?: TabKind; movedTo?: string }
   | { ok: false; code: ResumeFailure; reason?: string }
-  | { ok: false; code: 'backend'; message: string }
+  | { ok: false; code: 'backend'; message: string; outOfReach?: true }
 
 export type ResumePlan =
   | { action: 'direct'; cwd: string }

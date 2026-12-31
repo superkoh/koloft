@@ -5,7 +5,7 @@ import { isGhPlatform } from '@shared/gitAccountOps'
 import { parseRemoteKey } from '@shared/remoteKey'
 import type { GitAccountView } from '@shared/types'
 import { plugin } from '../../plugin'
-import { accountLabel } from '../../shared/accountLabel'
+import { accountLabel, GITHUB_HOST } from '../../shared/accountLabel'
 import type { RepositoriesOfWorkspaces } from '../../shared/inboxRepositories'
 import type { GithubInboxSettings } from '../../shared/settings'
 import { githubFeed, repositoryOf, type GithubFeedContext } from './feed'
@@ -15,6 +15,12 @@ import {
   type WorkspaceRepositories,
   type WorkspaceRepositoriesDeps
 } from './workspaceRepositories'
+
+const GITHUB_SENDS_NOTIFICATIONS_FROM = 'notifications@github.com'
+
+// GMAIL§6
+const sendsMailFrom = (host: string): string =>
+  host === GITHUB_HOST ? GITHUB_SENDS_NOTIFICATIONS_FROM : `@${new URL(`https://${host}`).hostname}`
 
 export interface GithubInboxDeps {
   settings(): GithubInboxSettings
@@ -143,6 +149,10 @@ export function githubInbox(d: SourceDeps): GithubInbox {
       id: plugin.id,
       name: plugin.name,
       settingKeys: plugin.settings?.keys,
+      sendsMailFrom: () =>
+        turnedOn().length
+          ? [...new Set([GITHUB_HOST, ...onThisMac().map(({ host }) => host)])].map(sendsMailFrom)
+          : [],
       everyMin: () => d.settings().everyMin,
       accounts,
       feed: githubFeed({ settings: d.settings, repositories })

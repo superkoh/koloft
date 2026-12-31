@@ -37,6 +37,7 @@ import { errorText } from '@core/errorText'
 import {
   CodexObservation,
   SENT_AGAIN,
+  agentPathOf,
   codexTurns,
   userThread,
   type CodexEvent,
@@ -215,7 +216,7 @@ import type { AgentProgram } from '@agents/kit/main/agentProgram'
 import { minorLineOf } from '../../../main/cliRuntime'
 import type { KoloftSessions } from '../../../main/agentServices'
 import { CODEX_SANDBOX_IS_READ_ONLY } from './codexShim'
-import { letSpeakFor, passOf, TAB_ID_ENV, TAB_PASS_ENV } from '../../../main/tabPass'
+import { letTheTabItRanUnderSpeakFor, passOf, TAB_PASS_ENV } from '../../../main/tabPass'
 import { bashEnvFileIn, loginShellIsBash } from '../../../main/openShimScript'
 import { aboveItsTools } from '../../../main/agentLift'
 import { markAttached } from '../../../main/tabIds'
@@ -654,7 +655,6 @@ const MODEL_SWITCHED: unique symbol = Symbol('model switched')
 const MACHINE_SERVERS_FILE = 'codex-machine-servers.json'
 const APPROVER_SETTLED_FILE = 'codex-threads-with-a-settled-approver.json'
 const looksLikeATabId = (text: string): boolean => /^[\w-]+$/.test(text)
-const LOOKS_LIKE_A_TAB_PASS = /^[0-9a-f]{64}$/
 
 type MachineServer = 'runs' | 'still to stop'
 type ServersOfAMachine = Record<string, MachineServer>
@@ -1213,22 +1213,40 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const { data } = record(loaded)
     if (!Array.isArray(data)) return
     const threads = await Promise.all(
-      data.map((threadId) =>
-        run.transport.request('thread/read', { threadId, includeTurns: false }).then(
-          (read) => record(read).thread,
-          () => undefined
-        )
-      )
+      data.map(async (threadId) => {
+        const [read, lastTurn] = await Promise.all([
+          run.transport
+            .request('thread/read', { threadId, includeTurns: false })
+            .catch(() => undefined),
+          this.lastTurnOf(run, threadId)
+        ])
+        return { ...record(record(read).thread), lastTurn }
+      })
     )
+    const joined: string[] = []
     await Promise.allSettled(
-      run.observer
-        .helpersToTakeUp(reading, data, threads)
-        .map((threadId) => run.transport.request('thread/resume', { threadId, excludeTurns: true }))
+      run.observer.helpersToTakeUp(reading, data, threads).map(async (threadId) => {
+        await run.transport.request('thread/resume', { threadId, excludeTurns: true })
+        joined.push(threadId)
+      })
     )
     const asksHaveCome = run.transport.request('thread/loaded/list', {})
     await asksHaveCome.catch(() => undefined)
     run.observer.forgetAsksNotAskedAgain(lineCameBackAt)
     run.transport.letHeldFramesGo()
+    for (const threadId of run.observer.helpersToAskAbout(joined)) {
+      const helper = record(threads.find((thread) => record(thread).id === threadId))
+      const lastTurn = await this.lastTurnOf(run, threadId)
+      run.observer.helperLastTurnIs(reading, threadId, lastTurn, agentPathOf(helper))
+    }
+  }
+
+  // CODEX§4
+  private async lastTurnOf(run: CodexRun, threadId: string): Promise<unknown> {
+    const newest = { threadId, limit: 1, sortDirection: 'desc', itemsView: 'notLoaded' }
+    const turns = await run.transport.request('thread/turns/list', newest).catch(() => undefined)
+    const { data } = record(turns)
+    return Array.isArray(data) ? data[0] : undefined
   }
 
   // CODEX§21
@@ -1369,6 +1387,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       holdBack: (read, forTheScreen) => observer.holdBack(read, forTheScreen),
       takeHeldFrames: () => observer.takeAsksForTheScreen(),
       observes: (direction, head) => observer.wants(direction, head),
+      onScreen: () => {
+        const tab = this.deps.pty.get(run()?.tabId ?? '')
+        if (tab) tab.startStep = 'its screen reached Koloft'
+      },
       onDisconnect: () => {
         observer.screenLeft()
         this.markDegraded(run())
@@ -1421,18 +1443,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       )
     if ([...this.runs.values()].some((r) => r.machine === machine && r.serverKey === key))
       return { serverKey: tabId }
-    const value = (name: string): string | undefined =>
-      env.find((l) => l.startsWith(`${name}=`))?.slice(name.length + 1)
-    const earlier = value(TAB_ID_ENV)
-    const pass = value(TAB_PASS_ENV)
-    if (
-      earlier &&
-      pass &&
-      earlier !== tabId &&
-      looksLikeATabId(earlier) &&
-      LOOKS_LIKE_A_TAB_PASS.test(pass)
-    )
-      letSpeakFor(earlier, pass, tabId)
+    letTheTabItRanUnderSpeakFor(env, tabId)
     markAttached(tabId, true)
     const held = env.filter((l) => l.startsWith(HELD_FOLDER))
     return { serverKey: key, heldAtItsStart: held.map((l) => l.slice(HELD_FOLDER.length)) }

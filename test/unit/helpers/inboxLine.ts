@@ -30,7 +30,11 @@ import { DEFAULT_INBOX_SETTINGS, type InboxSettings } from '@shared/inboxSetting
 import { barePath } from '@shared/remoteKey'
 import { Inbox } from '../../../src/plugins/inbox/main/inbox'
 import type { SavedInbox } from '../../../src/plugins/inbox/main/inboxFile'
-import type { StartSessionOutcome, StartSessionRequest } from '../../../src/plugins/inbox/api'
+import type {
+  HighCardNotice,
+  StartSessionOutcome,
+  StartSessionRequest
+} from '../../../src/plugins/inbox/api'
 import { BackgroundFile } from '../../../src/main/backgroundFile'
 import {
   ConnectorAccountChecks,
@@ -320,6 +324,7 @@ export class Mac {
   readonly secrets = new Map<string, string>()
   readonly health = new Map<string, ConnectorHealthResult>()
   readonly rang: string[] = []
+  readonly notices: HighCardNotice[] = []
   readonly started: StartSessionRequest[] = []
   settings: InboxSettings = { ...DEFAULT_INBOX_SETTINGS }
   looksEveryMin?: number
@@ -372,7 +377,10 @@ export class Koloft {
       {
         now: Date.now,
         startSession: (request) => this.startASession(request),
-        notifyHighCard: ({ title }) => mac.rang.push(title),
+        notifyHighCard: (notice) => {
+          mac.rang.push(notice.title)
+          mac.notices.push(notice)
+        },
         changed: () => {
           mac.savedInbox = JSON.stringify(this.inbox.savedState())
           this.line?.inboxChanged()

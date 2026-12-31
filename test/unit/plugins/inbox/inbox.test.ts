@@ -678,6 +678,29 @@ describe('Inbox core (two states, InboxService, settled tombstones)', () => {
     expect(pickToPress(cards.find((c) => c.key === 'high')!)?.action.id).toBe('go')
   })
 
+  it('a word of where a card comes from that its source keeps out of the filters stays on the card and brings no filter, open or in Done, also once read back from the saved file; its other words and those of other cards bring theirs', () => {
+    const h = harness()
+    const mail = h.inbox.register({ id: 'mail', name: 'Mail' })
+    const git = h.inbox.register({ id: 'git', name: 'Git' })
+    const where = { account: 'me@acme.test', from: 'Ann' }
+    for (const key of ['open', 'done'])
+      mail.post({ key, title: key, level: 'normal', where, whereWithoutAFilter: ['from'] })
+    mail.withdraw('done', 'You answered it')
+    git.post({ key: 'issue', title: 'Issue', level: 'normal', where: { repository: 'acme/shop' } })
+
+    const restarted = harness({ saved: JSON.parse(JSON.stringify(h.inbox.savedState())) })
+    for (const cards of [h.inbox.all(), restarted.inbox.all()]) {
+      expect(cards.filter((c) => c.source === 'mail').map((c) => c.where)).toEqual([where, where])
+      expect(whereKeys(cards, h.now()).sort()).toEqual(['account', 'repository'])
+      expect(Object.keys(facetsOf(cards, 'needs-you', h.now())).sort()).toEqual([
+        'account',
+        'repository',
+        'source'
+      ])
+      expect(Object.keys(facetsOf(cards, 'closed', h.now())).sort()).toEqual(['account', 'source'])
+    }
+  })
+
   it('unregister closes all open cards of that source', () => {
     const h = harness()
     const s = h.inbox.register({ id: 'gh', name: 'GitHub' })

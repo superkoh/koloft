@@ -195,6 +195,8 @@ export class SessionBackends {
   turnOver: (tabId: string) => boolean = () => false
   askingOf: (tabId: string) => string | undefined = () => undefined
   modelBusy: (tabId: string) => void = () => {}
+  agentLeftRunningUnder: (sessionId: string) => string | undefined = () => undefined
+  isBackIn: (sessionId: string, tabId: string) => void = () => {}
   verdictsOnFilesOf: (sessionId: string) => Record<string, DocVerdict> | undefined = () => undefined
   noAccountMessage: (backend: BackendId) => string = (backend) => NO_USABLE_ACCOUNT[backend]
   turnedOff: (backend: BackendId) => string | null = () => null
@@ -342,8 +344,14 @@ export class SessionBackends {
     const owner = this.ownerOfSession(sessionId)
     if (!owner) return Promise.resolve({ ok: false, code: 'invalid-args' })
     const quietTurnEnds = request.quietTurnEnds || this.isToldToEndQuietly(sessionId)
-    const resumed = owner.resume({ ...request, quietTurnEnds })
-    if (this.resuming.has(sessionId)) return resumed
+    const agentStartedUnder = this.agentLeftRunningUnder(sessionId)
+    const opening = this.resuming.get(sessionId)
+    if (agentStartedUnder && opening) return opening
+    const resumed = owner.resume({ ...request, quietTurnEnds, agentStartedUnder }).then((r) => {
+      if (r.ok) this.isBackIn(sessionId, r.id)
+      return r
+    })
+    if (opening) return resumed
     this.resuming.set(sessionId, resumed)
     const over = (): void => void this.resuming.delete(sessionId)
     void resumed.then(over, over)

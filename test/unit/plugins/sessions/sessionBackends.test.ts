@@ -390,6 +390,27 @@ describe('session backend boundary', () => {
     }
   )
 
+  it('a session left open by the last Koloft and not back yet is opened once, though it is clicked while it comes back by itself, both answered with the same tab; a try that fails leaves it to the next one', async () => {
+    const registry = new SessionBackends(lifecycle())
+    const notBackYet = new Set<string>(['left'])
+    registry.agentLeftRunningUnder = (id) => (notBackYet.has(id) ? 'pty-last-run' : undefined)
+    registry.isBackIn = (id) => void notBackYet.delete(id)
+    const tries: SessionResumeResult[] = [
+      { ok: false, code: 'backend', message: 'devbox cannot be reached.' },
+      { ok: true, id: 'pty-back', cwd: '/repo' }
+    ]
+    const resume = vi.fn(async (_: SessionResumeRequest) => tries[resume.mock.calls.length - 1])
+    registry.register({ ...stubBackend('claude'), resume })
+    const opened = () => registry.resume({ sessionId: 'left', cwd: 'ssh://devbox/repo' })
+    expect(await opened()).toEqual(tries[0])
+    expect(await Promise.all([opened(), opened()])).toEqual([tries[1], tries[1]])
+    expect(resume.mock.calls.map(([r]) => r.agentStartedUnder)).toEqual([
+      'pty-last-run',
+      'pty-last-run'
+    ])
+    expect(notBackYet.size).toBe(0)
+  })
+
   it('while the owner has turned off sessions asking what’s next, a session of any agent the owner starts or resumes is not told to end its turns asking, and once it is back on the next one is', async () => {
     const registry = new SessionBackends(lifecycle())
     const started = { ok: true as const, id: 'tab', cwd: '/repo' }

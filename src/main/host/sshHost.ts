@@ -2,6 +2,7 @@ import type { ChildProcess } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { MachineOutOfReach } from '../resumePlan'
 import {
   HIDDEN_BY_DEFAULT_NAMES,
   type BackendId,
@@ -37,18 +38,19 @@ import {
   killSessionCmd,
   LEFT_TO_ANOTHER_TAB,
   renameSessionCmd,
+  sessionStartedUnderCmd,
   resizeStandInCmd,
   launchLine,
   MACHINE_PICTURES_DIR,
   POSIX_SHELL_FOR_REMOTE_LAUNCH_LINE,
   sessionIdOfTmux,
-  holdsATabPassCmd,
+  tabItRunsUnderCmd,
   tabPushed,
   tmuxSessionName,
   writeTabPackage,
   type MachinePackage
 } from '../remote/launch'
-import { markStartedBeforeTabPasses } from '../tabPass'
+import { letTheTabItRanUnderSpeakFor, markStartedBeforeTabPasses } from '../tabPass'
 import { markAttached } from '../tabIds'
 import { REMOTE_HOOK_DIR, tabPackageDir } from '../remote/paths'
 import { launchMode } from '../remote/sync'
@@ -581,7 +583,8 @@ export class SshHost implements Host, Machine {
     open: (named) => this.openTmux(named),
     end: (tmuxName, tabId) => this.endTmux(tmuxName, tabId),
     endedByKoloft: (sessionId) => this.tmuxEndedByKoloft(sessionId),
-    rename: (tabId, from, to) => this.renameTmux(tabId, from, to)
+    rename: (tabId, from, to) => this.renameTmux(tabId, from, to),
+    sessionStartedUnder: (tabId) => this.tmuxSessionStartedUnder(tabId)
   }
   private git: GitOps
   private killedSessions = new Set<string>()
@@ -712,10 +715,14 @@ export class SshHost implements Host, Machine {
     return this.deps.run(remoteAnswerCommand(script, args), opts)
   }
 
-  async listDir(dir: string, opts?: { showIgnored?: boolean }): Promise<DirEntry[]> {
+  listDir(dir: string, opts?: { showIgnored?: boolean }): Promise<DirEntry[]> {
+    return this.listDirOrThrow(dir, opts).catch(() => [])
+  }
+
+  async listDirOrThrow(dir: string, opts?: { showIgnored?: boolean }): Promise<DirEntry[]> {
     const bareDir = this.bare(dir)
     const r = await this.sh(LIST_DIR, [bareDir])
-    if (r.code !== 0) return []
+    if (r.code !== 0) throw new Error(problemOf(r))
     const { entries, ignored } = parseListDir(r.stdout.toString('utf8'), bareDir)
     return this.keyedPaths(visibleEntries(entries, ignored, !!opts?.showIgnored))
   }
@@ -747,7 +754,7 @@ export class SshHost implements Host, Machine {
 
   async reachOrThrow(): Promise<void> {
     const r = await this.sh('true', [])
-    if (machineOutOfReach(r)) throw new Error(problemOf(r))
+    if (machineOutOfReach(r)) throw new MachineOutOfReach(problemOf(r))
   }
 
   async makeDir(dir: string): Promise<boolean> {
@@ -1004,6 +1011,13 @@ export class SshHost implements Host, Machine {
     }
   }
 
+  private async tmuxSessionStartedUnder(tabId: string): Promise<string | undefined> {
+    await this.deps.tabs.firstHeartbeatDone()
+    const r = await this.deps.run(sessionStartedUnderCmd(tabId))
+    if (r.code === null || machineOutOfReach(r)) throw new MachineOutOfReach(problemOf(r))
+    return r.stdout.toString('utf8').trim() || undefined
+  }
+
   async answerRequest(requestId: string, reply: string | null): Promise<void> {
     if (reply === null) await this.sh(TAKE_AWAY_AGENT_REQUEST, [requestId])
     else
@@ -1108,9 +1122,9 @@ exit ${CALLER_GONE_EXIT}`,
   }
 
   // ADR-0052
-  private async startedBeforeTabPasses(tmuxName: string): Promise<boolean> {
-    const r = await this.deps.run(holdsATabPassCmd(tmuxName)).catch(() => undefined)
-    return r?.code !== 0
+  private async envOfTheTabItRanUnder(tmuxName: string): Promise<string[] | undefined> {
+    const r = await this.deps.run(tabItRunsUnderCmd(tmuxName)).catch(() => undefined)
+    return r?.code === 0 ? r.stdout.toString().split('\n') : undefined
   }
 
   // PLATFORM§35 ADR-0044
@@ -1178,7 +1192,7 @@ exit ${CALLER_GONE_EXIT}`,
       ? tmuxSessionName(named.session)
       : `m-${named.tab}${NO_TAB_NAME_IS_ANOTHERS_PREFIX}`
     const mode = sessionKnownBeforeItStarts ? await this.attachOrStart(named.session) : 'start'
-    const keyless = mode === 'attach' && (await this.startedBeforeTabPasses(tmuxName))
+    const ranUnder = mode === 'attach' ? await this.envOfTheTabItRanUnder(tmuxName) : undefined
     const tabs = this.deps.tabs
     const pkg = tabs.machinePackage()
     return {
@@ -1193,7 +1207,8 @@ exit ${CALLER_GONE_EXIT}`,
         if (sessionKnownBeforeItStarts && mode === 'start')
           this.killedSessions.delete(named.session)
         const dir = tabPackageDir(tabs.userData, tabId)
-        markStartedBeforeTabPasses(tabId, keyless)
+        markStartedBeforeTabPasses(tabId, mode === 'attach' && !ranUnder)
+        if (ranUnder) letTheTabItRanUnderSpeakFor(ranUnder, tabId)
         markAttached(tabId, mode === 'attach')
         try {
           writeTabPackage(dir, { ...content, tabId, tmuxName, machineName: pkg.name })
