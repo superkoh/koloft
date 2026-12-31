@@ -216,7 +216,7 @@ import type { AgentProgram } from '@agents/kit/main/agentProgram'
 import { minorLineOf } from '../../../main/cliRuntime'
 import type { KoloftSessions } from '../../../main/agentServices'
 import { CODEX_SANDBOX_IS_READ_ONLY } from './codexShim'
-import { letSpeakFor, passOf, TAB_ID_ENV, TAB_PASS_ENV } from '../../../main/tabPass'
+import { letTheTabItRanUnderSpeakFor, passOf, TAB_PASS_ENV } from '../../../main/tabPass'
 import { bashEnvFileIn, loginShellIsBash } from '../../../main/openShimScript'
 import { aboveItsTools } from '../../../main/agentLift'
 import { markAttached } from '../../../main/tabIds'
@@ -655,7 +655,6 @@ const MODEL_SWITCHED: unique symbol = Symbol('model switched')
 const MACHINE_SERVERS_FILE = 'codex-machine-servers.json'
 const APPROVER_SETTLED_FILE = 'codex-threads-with-a-settled-approver.json'
 const looksLikeATabId = (text: string): boolean => /^[\w-]+$/.test(text)
-const LOOKS_LIKE_A_TAB_PASS = /^[0-9a-f]{64}$/
 
 type MachineServer = 'runs' | 'still to stop'
 type ServersOfAMachine = Record<string, MachineServer>
@@ -1444,18 +1443,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       )
     if ([...this.runs.values()].some((r) => r.machine === machine && r.serverKey === key))
       return { serverKey: tabId }
-    const value = (name: string): string | undefined =>
-      env.find((l) => l.startsWith(`${name}=`))?.slice(name.length + 1)
-    const earlier = value(TAB_ID_ENV)
-    const pass = value(TAB_PASS_ENV)
-    if (
-      earlier &&
-      pass &&
-      earlier !== tabId &&
-      looksLikeATabId(earlier) &&
-      LOOKS_LIKE_A_TAB_PASS.test(pass)
-    )
-      letSpeakFor(earlier, pass, tabId)
+    letTheTabItRanUnderSpeakFor(env, tabId)
     markAttached(tabId, true)
     const held = env.filter((l) => l.startsWith(HELD_FOLDER))
     return { serverKey: key, heldAtItsStart: held.map((l) => l.slice(HELD_FOLDER.length)) }
