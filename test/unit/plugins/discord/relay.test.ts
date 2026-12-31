@@ -151,6 +151,7 @@ function setup(
     ],
     replyChannelOf: (t) => (t === TAB ? CHANNEL : undefined),
     putDownRoomOf: () => undefined,
+    isPutDown: () => false,
     foldIfPutDown: () => {},
     askChannelOf: (t) => (t === TAB ? CHANNEL : undefined),
     lobbyLink: () => `<#${CHANNEL}>`,
@@ -1635,8 +1636,8 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
     let stored: SessionRoom[] = [
       { threadId: ROOM, keys: ['k1'], name: 'Fix login', lastMessageId: ROOM }
     ]
-    const post = async (_channelId: string, text: string): Promise<void> =>
-      void inTheRoom.push(text)
+    const post = async (channelId: string, text: string): Promise<void> =>
+      void inTheRoom.push(channelId === ROOM ? text : `${text} (in ${channelId})`)
     const rooms = new Rooms({
       link: {
         card: async () => [],
@@ -1661,6 +1662,7 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
       askChannelOf: (t) => rooms.carried(t),
       inRoom: () => true,
       putDownRoomOf: (t) => rooms.putDownOf(t),
+      isPutDown: (threadId) => rooms.isPutDown(threadId),
       foldIfPutDown: (threadId) => rooms.foldIfPutDown(threadId),
       link: {
         post,
@@ -1696,16 +1698,18 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
       posted: inTheRoom,
       turnStarts,
       pressAKeyAtTheMac: () => rooms.handsOn(TAB),
+      resumesAnotherSession: () => void rooms.bound(TAB, 'k2', async () => false),
+      bindsAnotherChannel: () => void (boundChannel = '444'),
       comesToRest: () => void (status = 'waiting'),
       settled: () => new Promise((r) => setTimeout(r, 20))
     }
   }
 
   async function aKeyIsPressedWhileItAnswers() {
-    const { posted: inTheRoom, pressAKeyAtTheMac, ...session } = await itAnswersItsRoom()
-    pressAKeyAtTheMac()
-    expect(inTheRoom).toEqual(['(archived)'])
-    return { ...session, inTheRoom }
+    const session = await itAnswersItsRoom()
+    session.pressAKeyAtTheMac()
+    expect(session.posted).toEqual(['(archived)'])
+    return { ...session, inTheRoom: session.posted }
   }
 
   type Pressed = Awaited<ReturnType<typeof aKeyIsPressedWhileItAnswers>>
@@ -1780,32 +1784,65 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
     boundChannel?: string
     answeredBefore?: Turn
     held?: Turn
-    after: string[]
+    meanwhile: (s: Awaited<ReturnType<typeof itAnswersItsRoom>>) => void
+    posts: string[]
   }>([
-    { what: 'no reply follows while the turn goes on', after: [] },
     {
-      what: 'the reply to words typed at the Mac, held behind the picture, is dropped',
+      what: 'a key is pressed at the Mac in the middle of a turn: the room is archived again after the picture',
+      meanwhile: (s) => s.pressAKeyAtTheMac(),
+      posts: ['(archived)', 'page.bin', '(archived)']
+    },
+    {
+      what: 'a key is pressed at the Mac: the held reply to words typed there is dropped, and the room is archived again after the picture',
       answeredBefore: itsTurn('Fixed the login.'),
       held: TYPED_AT_THE_MAC,
-      after: []
+      meanwhile: (s) => s.pressAKeyAtTheMac(),
+      posts: ['(archived)', 'page.bin', '(archived)']
     },
     {
-      what: 'the answer to a message from the room, held behind the picture, is posted there and the room is archived after it too',
+      what: 'a key is pressed at the Mac and the tab resumes another session: the held reply to words typed there is dropped all the same',
+      answeredBefore: itsTurn('Fixed the login.'),
+      held: TYPED_AT_THE_MAC,
+      meanwhile: (s) => {
+        s.pressAKeyAtTheMac()
+        s.resumesAnotherSession()
+      },
+      posts: ['(archived)', 'page.bin', '(archived)']
+    },
+    {
+      what: 'a key is pressed at the Mac: the held answer to a message from the room is posted there, and the room is archived after it too',
       held: itsTurn('Fixed the login.'),
-      after: ['Fixed the login.', '(archived)']
+      meanwhile: (s) => s.pressAKeyAtTheMac(),
+      posts: ['(archived)', 'page.bin', '(archived)', 'Fixed the login.', '(archived)']
     },
     {
-      what: 'the reply of a session with a channel of its own, held behind the picture, is still posted in that channel',
+      what: 'a key is pressed at the Mac in a session with a channel of its own: the held reply is still posted in that channel',
       boundChannel: CHANNEL,
       answeredBefore: itsTurn('Fixed the login.'),
       held: TYPED_AT_THE_MAC,
-      after: ['Wrote the docs.']
+      meanwhile: (s) => s.pressAKeyAtTheMac(),
+      posts: ['(archived)', 'page.bin', '(archived)', `Wrote the docs. (in ${CHANNEL})`]
+    },
+    {
+      what: 'the tab resumes another session with no key pressed: the held reply is still posted in the room it was meant for',
+      answeredBefore: itsTurn('Fixed the login.'),
+      held: TYPED_AT_THE_MAC,
+      meanwhile: (s) => s.resumesAnotherSession(),
+      posts: ['page.bin', 'Wrote the docs.']
+    },
+    {
+      what: 'its owner binds another channel: the held reply is still posted in the one bound when its turn ended',
+      boundChannel: CHANNEL,
+      answeredBefore: itsTurn('Fixed the login.'),
+      held: TYPED_AT_THE_MAC,
+      meanwhile: (s) => s.bindsAnotherChannel(),
+      posts: ['page.bin', `Wrote the docs. (in ${CHANNEL})`]
     }
   ])(
-    'a key pressed at the Mac while a picture koloft open shows is still on its way to the room: the picture lands there and the room is archived again, and $what',
-    async ({ boundChannel, answeredBefore, held, after }) => {
+    'while a picture koloft open shows is still on its way to the room, $what',
+    async ({ boundChannel, answeredBefore, held, meanwhile, posts }) => {
       const s = await itAnswersItsRoom(boundChannel)
-      const { relay, posted, turnStarts, pressAKeyAtTheMac, settled } = s
+      const { relay, posted, turnStarts, settled } = s
       if (answeredBefore) {
         relay.turnEnded(TAB, answeredBefore)
         turnStarts()
@@ -1816,11 +1853,11 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
       koloftOpen(relay, ROOM, new Promise((done) => (taken = done)))
       if (held) relay.turnEnded(TAB, held)
       await settled()
-      pressAKeyAtTheMac()
-      expect(posted).toEqual(['(archived)'])
+      expect(posted).toEqual([])
+      meanwhile(s)
       taken(Buffer.from('a picture'))
       await settled()
-      expect(posted).toEqual(['(archived)', 'page.bin', '(archived)', ...after])
+      expect(posted).toEqual(posts)
     }
   )
 

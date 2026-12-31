@@ -93,6 +93,7 @@ export interface RelayDeps {
   channels(): CaughtUpChannel[]
   replyChannelOf(tabId: string): string | undefined
   putDownRoomOf(tabId: string): string | undefined
+  isPutDown(channelId: string): boolean
   foldIfPutDown(channelId: string): void
   askChannelOf(tabId: string): string | undefined
   lobbyLink(): string | undefined
@@ -617,9 +618,8 @@ export class DiscordRelay {
     }
     this.quietTexts.set(tabId, left)
     const postsNoReply = quiet || onlyAnsweredANudge || !turn.reply.trim()
-    const goesTo = (): string | undefined =>
+    const channelId =
       this.d.replyChannelOf(tabId) ?? (isOwed ? this.d.putDownRoomOf(tabId) : undefined)
-    const channelId = goesTo()
     this.settleSends(tabId, !!channelId && reaches && !postsNoReply)
     if (quiet || !channelId || !reaches) return
     if (turn.cutShort === 'failed')
@@ -633,7 +633,8 @@ export class DiscordRelay {
       tabId,
       channelId,
       copies.then(() => {
-        if (this.untilForgotten.get(tabId) === token && goesTo() === channelId)
+        const stillGoesThere = isOwed || !this.d.isPutDown(channelId)
+        if (this.untilForgotten.get(tabId) === token && stillGoesThere)
           void this.sayItsReply(tabId, channelId, turn.reply)
       })
     )
