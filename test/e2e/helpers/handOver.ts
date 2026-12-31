@@ -98,7 +98,11 @@ interface Sender {
   remote: boolean
 }
 
-function promptsKoloftGaveIt(env: E2EEnv, kid: Sender, id: string): string[] {
+export function promptsKoloftGaveIt(
+  env: E2EEnv,
+  kid: Pick<Sender, 'backend' | 'remote'>,
+  id: string
+): string[] {
   const home = kid.remote ? machineHome(env) : env.home
   if (kid.backend === 'claude')
     return koloftMessagesIn(

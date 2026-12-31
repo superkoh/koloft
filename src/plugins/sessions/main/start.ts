@@ -12,7 +12,13 @@ import { SessionAsks, type SessionAskDeps } from './sessionAsks'
 import { SessionBackends, type SessionLifecycle } from '@core/agent/sessionBackends'
 import { SessionRuntime } from '@core/agent/sessionRuntime'
 import { wireRunState } from './runState'
-import { followEachState, followEachTurn, forgetAsksOfEndedTabs } from './sessionHooks'
+import { EndedSessions } from './endedSessions'
+import {
+  followEachState,
+  followEachTurn,
+  followUnexpectedEnds,
+  forgetAsksOfEndedTabs
+} from './sessionHooks'
 import { SessionSync, type SessionSyncDeps } from './sessionSync'
 import { registerSessionCommands, sessionVerb, type SessionVerbDeps } from './sessionVerbs'
 import { SlashCommands, type SlashDeps } from './slashCommands'
@@ -86,6 +92,7 @@ export const start: PluginStart<
       sessionBackends: SessionBackends
       subscribeTabSubsystems: BuildLater<Omit<TabSubsystems, 'attention' | 'backends'>>
       startedSessions: StartedSessions
+      endedSessions: EndedSessions
       nudge: StoppedNudge
       onlyWaiting: OnlyWaiting
       slash: SlashCommands
@@ -113,6 +120,7 @@ export const start: PluginStart<
   const sessionBackends = Object.assign(new SessionBackends(lifecycle), d.backendHooks)
   wireRunState(runtime, sessionBackends)
   const startedSessions = new StartedSessions(d.startedSessionsFile)
+  const endedSessions = new EndedSessions()
   const nudge = new StoppedNudge(
     d.nudge,
     d.nudge.lastRun?.owed,
@@ -169,6 +177,7 @@ export const start: PluginStart<
     asks: asksBuilt,
     instructionAsks: instructionAsksBuilt
   })
+  followUnexpectedEnds(moments, { ended: endedSessions, replies: sessionCommand })
   followEachState(moments, {
     ...d.eachState,
     slash,
@@ -196,6 +205,7 @@ export const start: PluginStart<
         backends: sessionBackends
       }),
     startedSessions,
+    endedSessions,
     nudge,
     onlyWaiting,
     slash,

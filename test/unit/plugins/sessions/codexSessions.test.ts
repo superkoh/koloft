@@ -1022,6 +1022,57 @@ describe('CodexSessions', () => {
     expect(sessions.members().has(codexSessionKey(A))).toBe(true)
   })
 
+  it.each([
+    { died: 'at work', cleanUp: 'had failed', by: 'a click' },
+    { died: 'at work', cleanUp: 'still runs', by: 'a click' },
+    { died: 'at work', cleanUp: 'had failed', by: 'a resume with no mode' },
+    { died: 'at work', cleanUp: 'still runs', by: 'a resume with no mode' },
+    { died: 'before a resume showed it', cleanUp: 'had failed', by: 'a click' },
+    { died: 'before a resume showed it', cleanUp: 'had failed', by: 'a resume with no mode' }
+  ])(
+    'a killed session with its own worktree, dead $died, whose clean-up $cleanUp, is cleaned up and opened there by $by: neither said to be open nor asked about, as if another session were in its worktree',
+    async ({ died, cleanUp, by }) => {
+      seedRepo(repo)
+      const key = codexSessionKey(A)
+      const first = await sessions.launch({ kind: 'codex', cwd: repo, worktree: 'own' })
+      const { cwd } = first
+      expect(cwd).toBe(path.join(repo, '.claude', 'worktrees', 'own'))
+      bind(0, A, cwd)
+      let killed = first.id
+      if (died !== 'at work') {
+        await sessions.stop(first.id)
+        killed = (await sessions.resume({ sessionId: key, cwd })).id
+      }
+      const backend = storedBackend(
+        sessions,
+        { ...ON_DISK, occupantOf: (dir: string) => sessions.occupantOf(dir) },
+        { runningElsewhere: async () => false } as never,
+        () => false
+      )
+      const { stop } = transports.at(-1)!
+      Object.assign(deps.pty, { get: (tabId: string) => ({ alive: tabId !== killed }) })
+      const gate = deferred<void>()
+      stop.mockReturnValueOnce(gate.promise)
+      const stopping = sessions.stop(killed, 1)
+      if (cleanUp === 'had failed') {
+        gate.reject(new Error('still running'))
+        await expect(stopping).rejects.toThrow('still running')
+      } else setTimeout(() => gate.resolve(), 20)
+
+      if (by === 'a click')
+        expect(await backend.resumePlan(key)).toMatchObject({ action: 'direct', cwd })
+      const again = await backend.resume({
+        sessionId: key,
+        cwd,
+        mode: by === 'a click' ? 'direct' : undefined
+      })
+      expect(again).toMatchObject({ ok: true, cwd })
+      expect(stop).toHaveBeenCalledTimes(cleanUp === 'had failed' ? 2 : 1)
+      expect(sessions.tabsIn(repo)).not.toContain(killed)
+      expect(sessions.hasTab(killed)).toBe(false)
+    }
+  )
+
   // CODEX§15
   it('a launch and a resume both run in the account home the picker chose, since every home shares one sessions folder', async () => {
     const first = await sessions.launch({ kind: 'codex', cwd: repo })
@@ -4115,11 +4166,13 @@ describe('CodexSessions', () => {
     expect(fs.existsSync(path.join(shimDir, 'koloft'))).toBe(false)
   })
 
-  it('reports an unexpected exit after confirmed stop without immediately clearing the alert', async () => {
+  it('a session that exits unexpectedly counts as ended at once, also while Koloft still cleans up after it, and is reported after the confirmed stop without immediately clearing the alert', async () => {
     const launched = await sessions.launch({ kind: 'codex', cwd: repo })
     bind()
     vi.mocked(deps.events).mockClear()
-    await sessions.stop(launched.id, 1)
+    const stopped = sessions.stop(launched.id, 1)
+    expect(sessions.list().filter((s) => s.alive)).toEqual([])
+    await stopped
     expect(deps.events).toHaveBeenCalledWith(
       launched.id,
       expect.objectContaining({ type: 'exited', clean: false })

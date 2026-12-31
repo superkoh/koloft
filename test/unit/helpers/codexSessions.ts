@@ -213,6 +213,7 @@ export function useCodexSessions(): void {
       pty: {
         nextId: vi.fn(() => 'pty-reserved'),
         create: vi.fn(() => ({ id: `pty-${++tab}` })),
+        get: vi.fn(() => undefined),
         kill: vi.fn(),
         write: vi.fn(),
         clearResumeIntent: vi.fn(),

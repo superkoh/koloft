@@ -1668,6 +1668,8 @@ let workspaceMgr: ReturnType<typeof buildWorkspaces> | null = null
 
 let freshness: GitFreshnessEngine | null = null
 let gitAccounts: GitAccountService | null = null
+const A_SLOW_MACHINE_ANSWERS_A_HEARTBEAT_WITHIN_MS = 60_000
+const A_HEARTBEAT_STUCK_CONNECTING_IS_TRIED_AGAIN_AFTER_S = 10
 let remoteSync: RemoteSync | null = null
 const realFilesOn = (host: string, files: string[]): Promise<Map<string, string>> =>
   hosts.machine(host).realFiles(files)
@@ -2461,6 +2463,17 @@ const sessionDeps: SessionVerbDeps = {
     sleepers.tabOf(sessionId)
       ? { stillAsks: attention.sessionAsksAgainOnceOpened(sessionId) }
       : undefined,
+  endedUnexpectedly: (sessionId) => !!endedSessions.tabOf(sessionId),
+  staysEnded: async (tabId, sessionId) => {
+    const machine = ptyMgr.get(tabId)?.remoteHost
+    if (
+      machine &&
+      (await sessionBackends.waitGoneFromTheMachine(machine, sessionId, machineReach)) === 'alive'
+    )
+      endedSessions.tabClosed(tabId)
+    return endedSessions.tabOf(sessionId) === tabId
+  },
+  opening: (sessionId) => !!tabOpenOn(sessionId) || !!sessionBackends.resumeUnderWay(sessionId),
   failedTurn: (tabId) => runtime.failedTurn(tabId),
   closeTheQuestionOfANudge,
   nothingCameAfterItsQuestionClosed: (tabId) => nudge.leftWithoutItsQuestion(tabId),
@@ -2667,13 +2680,14 @@ const todoCommand: PluginStartDeps['todo'] = {
   sessions: () => allSessions().filter((s) => !s.overseer),
   asking: asksTheOwner,
   asleep: (sessionId) => !!sleepers.tabOf(sessionId),
+  endedUnexpectedly: sessionDeps.endedUnexpectedly,
   workLeft: async (row, merged) => {
     const tree = await closingTree(hostGitOut, projectInfoToClose(row.cwd), isGoneFromItsMachine)
     return tree ? whatIsLeft(hostGitOut, tree, merged) : null
   },
   deleting: (row) => treeRemovals.has(row.cwd),
   worktrees: sessionDeps.worktrees,
-  repoOf: (wsPath) => hosts.of(wsPath).github.ownerSlashName(wsPath),
+  repoOf: (wsPath) => hosts.of(wsPath).github.ownerSlashNameOrThrow(wsPath),
   ghOfRepo: (wsPath) => hosts.of(wsPath).github.ghOfRepo(wsPath),
   mergedHeadsByBranch: (wsPath) => hosts.of(wsPath).github.mergedHeadsByBranch(wsPath),
   mergedHeads: (dir, branch) => mergedHeads(dir, branch),
@@ -3514,6 +3528,7 @@ app.whenReady().then(() => {
       crashed: !quitCommitted && exitedAbnormally(e),
       sessionGoesOn: quitCommitted || asleep || restarting,
       left: left ?? undefined,
+      lastSession: exited?.resumeSessionId ?? startedSessions.lastIn(e.id),
       ...(unexpected ? { unexpected } : {})
     }
     for (const id of sleepers.exited(e.id, ptyMgr.get(e.id)?.resumeSessionId)) {
@@ -4281,7 +4296,13 @@ app.whenReady().then(() => {
   void startDiscord()
   remoteSync = new RemoteSync({
     run: (host, cmd) =>
-      loginEnvReady().then(() => runSsh(host, cmd, { controlDir: remoteControlDir })),
+      loginEnvReady().then(() =>
+        runSsh(host, cmd, {
+          controlDir: remoteControlDir,
+          timeoutMs: A_SLOW_MACHINE_ANSWERS_A_HEARTBEAT_WITHIN_MS,
+          connectTimeoutS: A_HEARTBEAT_STUCK_CONNECTING_IS_TRIED_AGAIN_AFTER_S
+        })
+      ),
     rsync: (host, r, l, extra, timeoutMs) =>
       loginEnvReady().then(() =>
         rsyncPull(host, r, l, extra, { controlDir: remoteControlDir, timeoutMs })
@@ -5091,7 +5112,7 @@ function archiveSession(id: string): boolean {
 const CLOSE_AFTER_THE_CALLER_READS_ITS_REPLY_MS = 1_000
 
 function closableSessions(): ClosableSession[] {
-  const live: ClosableSession[] = allSessions()
+  const live: ClosableSession[] = allSessions().filter((s) => s.alive || !s.sessionId)
   const liveIds = new Set(live.map((s) => s.sessionId))
   const cold: ClosableSession[] = (workspaceMgr?.rows() ?? []).flatMap((w) =>
     w.rows
@@ -5101,7 +5122,8 @@ function closableSessions(): ClosableSession[] {
         nativeSessionId: r.nativeSessionId,
         backendId: r.backendId,
         title: r.title,
-        treeRoot: keyedOn(parseRemoteKey(w.workspace.path)?.host, r.cwd) ?? r.cwd
+        treeRoot: keyedOn(parseRemoteKey(w.workspace.path)?.host, r.cwd) ?? r.cwd,
+        tabId: endedSessions.tabOf(r.id)
       }))
   )
   return [...live, ...cold]
@@ -5264,6 +5286,10 @@ async function endAndRemove(
     : workspaceMgr?.machineRunningWithNoTab(target.sessionId)
   const koloftEndsIt = !!liveTabId || !!runningWithNoTabOn
   if (tabId) sendToRenderer(CH.tab.killedByMain, tabId)
+  if (tabId && !liveTabId && !(await killTabPty(tabId))) {
+    tell(`Koloft could not end ${target.title}, so it did not close it.`)
+    return false
+  }
   if (liveTabId) {
     await killTabPty(liveTabId)
     if (!machine && ptyMgr.get(liveTabId)?.alive) {
@@ -6154,6 +6180,7 @@ function registerIpc(): void {
     if (typeof oldTabId !== 'string' || typeof newTabId !== 'string') return
     ptyMgr.moveOwner(oldTabId, newTabId)
     startedSessions.moved(oldTabId, newTabId)
+    endedSessions.moved(oldTabId, newTabId)
     sessionCommand.tabMoved(oldTabId, newTabId)
     rekeySessionLink(oldTabId, newTabId)
     cronRunner?.tabMoved(oldTabId, newTabId)
@@ -6984,6 +7011,7 @@ const {
   sessionBackends,
   subscribeTabSubsystems,
   startedSessions,
+  endedSessions,
   nudge,
   onlyWaiting,
   slash,

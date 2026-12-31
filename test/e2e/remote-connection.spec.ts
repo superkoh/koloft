@@ -13,24 +13,29 @@ import {
 } from './helpers/app'
 import { TAB_IDS_KEPT_PER_TAB } from '../../src/main/tabIds'
 import {
+  aHeartbeatHangsConnecting,
   addRemoteWorkspace,
   breakConnection,
   breakLinkOnCallsNaming,
   linksBrokenSoFar,
   dropTabLinkWhileItsSessionLives,
   healConnection,
+  installFakeRemote,
   killFakeRemote,
   launchWithRemote,
+  letNewConnectionsThrough,
   liveTmuxSessions,
   machineAgyCalls,
   machineClaudeTranscript,
   machineCodexLog,
   machineHome,
+  makeConnectingHang,
   mirrorProjectDir,
   OTHER_AGENTS_ON_THE_MACHINE,
   promptContextsOnTheMachine,
   REMOTE_WS_NAME,
   remoteDir,
+  seedRemoteWorkspace,
   sshCommands,
   tabScriptAttaches,
   tmuxClientsOf
@@ -58,6 +63,7 @@ import {
   transcriptFile,
   waitBooted,
   waitForCalls,
+  wsGroup,
   wsRows
 } from './helpers/p1'
 import { seedSettings, type E2EEnv } from './helpers/env'
@@ -70,6 +76,7 @@ import { THE_STANDING_INSTRUCTIONS_CHANGED } from '../../src/main/standingInstru
 const LAYOUT_SAVE_DEBOUNCE_SETTLE_MS = 3000
 const SEVERAL_FAILED_2S_HEARTBEATS_MS = 8000
 const IDLE_20S_HEARTBEAT_ROUND_TIMEOUT_MS = 60_000
+const GIVEN_UP_AFTER_10S_THEN_ONE_IDLE_20S_WAIT_AND_ROOM_MS = 45_000
 const TMUX_ATTACH_SETTLE_MS = 2000
 const TURN_LONGER_THAN_ONE_MIRROR_PULL = '/busy'
 const WAITING_TO_IDLE_MS = 1000
@@ -283,6 +290,28 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
       await page.waitForTimeout(6000)
       await expect(row).not.toHaveClass(/\bcold\b/)
       expect(liveTmuxSessions(env)).toContain(`k-${first.sessionId}`)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('a machine whose connection hangs while Koloft opens shows connected soon after it can be reached again, as Koloft gives the hung attempt up after 10 s and tries again', async ({
+    env
+  }) => {
+    installFakeRemote(env)
+    seedRemoteWorkspace(env)
+    makeConnectingHang(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await expect.poll(() => aHeartbeatHangsConnecting(env), { timeout: 30_000 }).toBe(true)
+
+      letNewConnectionsThrough(env)
+
+      await expect(wsGroup(page, REMOTE_WS_NAME).locator('.ws-conn')).toHaveClass(/\bon\b/, {
+        timeout: GIVEN_UP_AFTER_10S_THEN_ONE_IDLE_20S_WAIT_AND_ROOM_MS
+      })
     } finally {
       await quitAndClose(app)
     }

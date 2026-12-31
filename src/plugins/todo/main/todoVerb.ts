@@ -53,6 +53,7 @@ export interface TodoVerbDeps {
   sessions(): SessionInfo[]
   asking(tabId: string): boolean
   asleep(sessionId: string): boolean
+  endedUnexpectedly(sessionId: string): boolean
   workLeft(row: SessionRow, merged: MergedHeads): Promise<WorkLeft[] | null>
   deleting(row: SessionRow): boolean
   worktrees(workspace: string): Promise<{ dir: string; branch?: string }[]>
@@ -69,10 +70,14 @@ export interface TodoVerbDeps {
   now(): number
 }
 
-interface WorkspaceFacts {
+interface RepoLook {
+  repo: string | null
+  couldNotAsk?: string
+}
+
+interface WorkspaceFacts extends RepoLook {
   path: string
   label: string
-  repo: string | null
   lastUsed: number
   remote: boolean
 }
@@ -100,6 +105,7 @@ const NOTHING_LEFT = 'nothing left in its worktree'
 const NO_WORKTREE = 'closing it deletes no worktree'
 const COULD_NOT_CHECK = 'Koloft could not check what is left in its worktree'
 const DELETING = 'Koloft is deleting its worktree'
+const ENDED_UNEXPECTEDLY = 'ended unexpectedly, so its work may be cut off'
 
 type SessionGroup = 'asking' | 'turnDone' | 'asleep' | 'workLeft' | 'closed'
 
@@ -181,7 +187,13 @@ function isOwners(p: TodoPull, me: string | null): boolean {
   return !!me && (p.author === me || p.reviewers.includes(me))
 }
 
-function sessionLine(c: Candidate, group: SessionGroup, pulls: string[], now: number): string {
+function sessionLine(
+  c: Candidate,
+  group: SessionGroup,
+  ended: boolean,
+  pulls: string[],
+  now: number
+): string {
   const { placed } = c
   const { row } = placed
   return [
@@ -191,6 +203,7 @@ function sessionLine(c: Candidate, group: SessionGroup, pulls: string[], now: nu
     parseRemoteKey(placed.workspace)?.host ?? 'local',
     `last active ${ageLabel(row.mtime, now)}`,
     `id: ${row.nativeSessionId ?? row.id}`,
+    ...(ended ? [ENDED_UNEXPECTEDLY] : []),
     ...(c.branch ? [`branch: ${c.branch}`] : []),
     ...worktreeFacts(c.check, group),
     ...pulls
@@ -253,10 +266,32 @@ function moveFolderNoteToRepo(d: Notes, repo: string | null, path: string): void
   d.saveNote(path, '')
 }
 
-async function foldersOf(d: TodoVerbDeps, repo: string): Promise<string[]> {
-  const pinned = await d.pinnedWorkspaces()
-  const repos = await Promise.all(pinned.map((w) => d.repoOf(w.path).catch(() => null)))
-  return pinned.filter((_, i) => repos[i] === repo).map((w) => w.path)
+function lookForRepo(d: TodoVerbDeps, workspace: string): Promise<RepoLook> {
+  return d.repoOf(workspace).then(
+    (repo) => ({ repo }),
+    (error) => ({ repo: null, couldNotAsk: couldNotLook(workspace, error) })
+  )
+}
+
+async function foldersOf(
+  d: TodoVerbDeps,
+  repo: string
+): Promise<{ folders: string[]; maybeToo: string[] }> {
+  const notes = d.notes()
+  const withOwnNote = (await d.pinnedWorkspaces()).filter((w) => notes[w.path] !== undefined)
+  const looks = await Promise.all(
+    withOwnNote.map(async ({ path }) => ({ path, ...(await lookForRepo(d, path)) }))
+  )
+  return {
+    folders: looks.filter((l) => l.repo === repo).map((l) => l.path),
+    maybeToo: looks.flatMap(({ path, couldNotAsk }) =>
+      couldNotAsk
+        ? [
+            `${couldNotAsk}, so it does not know whether the note saved for the workspace ${workspaceLabel(path)} is one of this repository too: ${JSON.stringify(notes[path])}`
+          ]
+        : []
+    )
+  }
 }
 
 function workspaceLine(
@@ -267,14 +302,17 @@ function workspaceLine(
 ): string {
   const note = notes[w.repo ?? w.path]
   const used = w.lastUsed ? `last used ${ageLabel(w.lastUsed, now)}` : 'no sessions yet'
-  if (outOfReach && !w.repo)
+  const files = outOfReach ?? names.join(', ')
+  if (w.couldNotAsk)
     return [
       basename(w.path),
       w.label,
       used,
-      `${outOfReach}, so it does not know its GitHub repository, its to-do note or its files`
+      note === undefined
+        ? `${w.couldNotAsk}, so it does not know its GitHub repository${w.remote ? ', its to-do note or its files' : ' or its to-do note'}`
+        : `${w.couldNotAsk}, so it does not know its GitHub repository, whose own to-do note, if there is one, counts instead of this one saved for the folder: ${JSON.stringify(note)}`,
+      ...(files ? [`files: ${files}`] : [])
     ].join(' · ')
-  const files = outOfReach ?? names.join(', ')
   return [
     basename(w.path),
     w.label,
@@ -301,7 +339,8 @@ async function listedFiles(d: TodoVerbDeps, workspace: string): Promise<ProjectF
 }
 
 function couldNotLook(workspace: string, error: unknown): string {
-  return `Koloft could not reach ${parseRemoteKey(workspace)?.host} to look (${errorText(error)})`
+  const machine = parseRemoteKey(workspace)?.host
+  return `Koloft could not ${machine ? `reach ${machine} to ` : ''}look (${errorText(error)})`
 }
 
 async function pullsOfRepos(d: TodoVerbDeps, workspaces: WorkspaceFacts[]): Promise<PullsOfRepo[]> {
@@ -355,7 +394,7 @@ async function gather(d: TodoVerbDeps, me: BackendId): Promise<string> {
       sidebar.map(async ({ workspace, rows }): Promise<WorkspaceFacts> => ({
         path: workspace.path,
         label: workspaceLabel(workspace.path),
-        repo: workspace.missing ? null : await d.repoOf(workspace.path).catch(() => null),
+        ...(workspace.missing ? { repo: null } : await lookForRepo(d, workspace.path)),
         lastUsed: Math.max(0, ...rows.map((r) => r.mtime)),
         remote: isRemoteKey(workspace.path)
       }))
@@ -383,7 +422,7 @@ async function gather(d: TodoVerbDeps, me: BackendId): Promise<string> {
   const [files, pullsOf, candidates] = await Promise.all([
     Promise.all(
       workspaces.map(async (w): Promise<FilesLook> =>
-        notes[w.repo ?? w.path] === undefined
+        notes[w.repo ?? w.path] === undefined && !(w.remote && w.couldNotAsk)
           ? listedFiles(d, w.path).then(
               (found) => ({ names: found.map((f) => f.name) }),
               (error) => ({ names: [], outOfReach: couldNotLook(w.path, error) })
@@ -431,6 +470,7 @@ async function gather(d: TodoVerbDeps, me: BackendId): Promise<string> {
     const line = sessionLine(
       c,
       group,
+      !c.placed.live && d.endedUnexpectedly(c.placed.row.id),
       own.map((p) => `its pull request: ${pullFacts(p, me, now)}`),
       now
     )
@@ -439,6 +479,16 @@ async function gather(d: TodoVerbDeps, me: BackendId): Promise<string> {
   const sessionPart = (Object.keys(GROUP_TITLES) as SessionGroup[]).flatMap((g) =>
     groups.has(g) ? [`${GROUP_TITLES[g]}:`, ...(groups.get(g) ?? [])] : []
   )
+  const pullPart = [
+    ...pullSection(pullsOf, withSession, workingSession, now),
+    ...workspaces.flatMap((w) =>
+      w.couldNotAsk
+        ? [
+            `${w.label}: ${w.couldNotAsk}, so it does not know its GitHub repository or its pull requests`
+          ]
+        : []
+    )
+  ]
   return [
     todoMethod(),
     '',
@@ -452,9 +502,7 @@ async function gather(d: TodoVerbDeps, me: BackendId): Promise<string> {
     '',
     "PULL REQUESTS (a pull request whose branch is a listed worktree session's is listed with that session above)",
     '',
-    ...(pullsOf.length
-      ? pullSection(pullsOf, withSession, workingSession, now)
-      : ['No workspace is on GitHub.']),
+    ...(pullPart.length ? pullPart : ['No workspace is on GitHub.']),
     '',
     'TOOLS SET UP FOR THE AGENTS (MCP servers; to-do tools such as Linear or Jira are among them)',
     '',
@@ -467,20 +515,34 @@ async function noteVerb(d: TodoVerbDeps, rest: string[]): Promise<AgentReply> {
   if (before.length !== 1) return refused(NOTE_USAGE, EXIT_USAGE)
   const found = resolveWorkspace(before[0], await d.pinnedWorkspaces())
   if (!found.ok) return refused(`koloft todo note: ${found.error}`)
-  const repo = await d.repoOf(found.value.path).catch(() => null)
+  const saving = rest.includes('--')
   const { path } = found.value
+  const { repo, couldNotAsk } = await lookForRepo(d, path)
+  if (couldNotAsk)
+    return refused(
+      `koloft todo note: ${couldNotAsk}, so it does not know its GitHub repository, nor which to-do note counts for it.${saving ? ' Nothing was saved or removed.' : ''}`
+    )
   const key = repo ?? path
   const what = repo ? `repository ${repo}` : `workspace ${workspaceLabel(path)}`
-  const folders = repo ? await foldersOf(d, repo) : []
+  const noteNow = d.notes()[key]
+  if (!saving && noteNow !== undefined) return answered(noteNow)
+  const { folders, maybeToo } = repo ? await foldersOf(d, repo) : { folders: [], maybeToo: [] }
   for (const folder of folders) moveFolderNoteToRepo(d, repo, folder)
-  if (!rest.includes('--')) {
+  if (!saving) {
     const note = d.notes()[key]
-    return answered(note === undefined ? `The ${what} has no to-do note yet.` : note)
+    if (note !== undefined) return answered(note)
+    return answered(
+      maybeToo.length
+        ? [`Koloft does not know whether the ${what} has a to-do note.`, ...maybeToo].join('\n')
+        : `The ${what} has no to-do note yet.`
+    )
   }
   d.saveNote(key, after)
   for (const folder of folders) if (d.notes()[folder] !== undefined) d.saveNote(folder, '')
   return answered(
-    after ? `Saved the to-do note of the ${what}.` : `Removed the to-do note of the ${what}.`
+    after
+      ? `Saved the to-do note of the ${what}.`
+      : [`Removed the to-do note of the ${what}.`, ...maybeToo].join('\n')
   )
 }
 

@@ -582,6 +582,39 @@ describe('AgySessions launch', () => {
     half.expectFinishedInPlace({ branch: 'worktree-half' })
   })
 
+  it('a killed session with its own worktree starts again there on a click while Koloft still cleans up after it, not asked about as if another session were in its worktree', async () => {
+    seedRepo(repo)
+    const { id, worktreePath } = await sessions.worktrees.create(repo, 'own')
+    const key = agySessionKey(A)
+    storedMember(A)
+    sessions.store.updateMember(key, {
+      cwd: worktreePath,
+      worktreeResourceId: id,
+      updatedAt: Date.now()
+    })
+    const probes = {
+      dirExists: dirExistsSync,
+      halfMade: (tree: string) => isAHalfMadeWorktree(tree),
+      occupantOf: (dir: string) => sessions.occupantOf(dir),
+      ...gitProbes(localGitOut)
+    }
+    const backend = agyBackend(
+      sessions,
+      probes,
+      () => probes,
+      () => false
+    )
+    const first = await sessions.resume({ sessionId: key, cwd: worktreePath })
+    Object.assign(sessions['deps'].pty, { get: (tab: string) => ({ alive: tab !== first.id }) })
+    const cleanUp = sessions.stop(first.id, -1)
+    expect(sessions.hasTab(first.id)).toBe(true)
+    expect(await backend.resumePlan(key)).toMatchObject({ action: 'direct', cwd: worktreePath })
+    expect(
+      await backend.resume({ sessionId: key, cwd: worktreePath, mode: 'direct' })
+    ).toMatchObject({ ok: true, cwd: worktreePath })
+    await cleanUp
+  })
+
   it('a launch in a new worktree on a remote machine whose terminal fails to start says why it failed, even when taking the worktree back fails because the machine is out of reach', async () => {
     const tree = `${REMOTE_WS}/.claude/worktrees/foo`
     const made = {
