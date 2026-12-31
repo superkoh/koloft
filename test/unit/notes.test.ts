@@ -75,7 +75,12 @@ describe('ensureNotesFile', () => {
 })
 
 describe('workspaces whose folder names encode alike', () => {
-  it.each([[['项目', '文档', '笔记']], [['my-app', 'my.app', 'my_app']], [['Üç', 'İş', 'Öğ']]])(
+  it.each([
+    [['项目', '文档', '笔记']],
+    [['my-app', 'my.app', 'my_app']],
+    [['Üç', 'İş', 'Öğ']],
+    [['My-App', 'my.app', 'my_app']]
+  ])(
     'of %j the first two, which shared a note, both show it and then have one each, and the third, added later, starts blank',
     (names) => {
       const [first, second, addedLater] = names.map((name) => path.join(bob, name))
@@ -104,6 +109,29 @@ describe('workspaces whose folder names encode alike', () => {
     const listed = [neverHadANote, owner, addedLater]
     expect(openedNote(addedLater, listed)).toBe('')
     expect(openedNote(owner, listed)).toBe('from before')
+  })
+
+  it('still show the note they share while its folder cannot be written to', () => {
+    const listed = ['my-app', 'my.app'].map((name) => path.join(bob, name))
+    const folder = path.dirname(writeNote(listed[0], 'from before'))
+    fs.chmodSync(folder, 0o555)
+    try {
+      expect(listed.map((ws) => openedNote(ws, listed))).toEqual(['from before', 'from before'])
+    } finally {
+      fs.chmodSync(folder, 0o755)
+    }
+  })
+
+  it('do not both write to the file that the note they shared was a link to', () => {
+    const [first, second] = ['my-app', 'my.app'].map((name) => path.join(bob, name))
+    const linkedTo = path.join(homes, 'elsewhere.md')
+    fs.renameSync(writeNote(first, 'from before'), linkedTo)
+    fs.symlinkSync(linkedTo, notesFileFor(base, first))
+
+    for (const ws of [first, second]) expect(openedNote(ws, [first, second])).toBe('from before')
+    writeNote(first, 'by the first')
+    writeNote(second, 'by the second')
+    expect(fs.readFileSync(linkedTo, 'utf8')).toBe('by the first')
   })
 
   it('both stay empty when the person had emptied the note they shared, though the old home still has one', () => {
