@@ -398,6 +398,9 @@ export const hasFullAccess = ({ sandbox }: LimitsOfAThread): boolean =>
 export const runsUnasked = (limits: LimitsOfAThread): boolean =>
   limits.approvalPolicy === 'never' && hasFullAccess(limits)
 
+export const saysItAsks = (limits: LimitsOfAThread): boolean =>
+  limits.approvalPolicy != null && !runsUnasked(limits)
+
 // CODEX§11
 export function limitsNamedOverItsServers(
   { approval, sandbox }: Partial<Permissions>,

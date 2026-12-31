@@ -146,6 +146,7 @@ import {
   namedLimits,
   namesThePick,
   runsUnasked,
+  saysItAsks,
   type PickedLimits,
   limitsTheProjectGave,
   noLongerAsksAboutEachCommand,
@@ -937,7 +938,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         machine
           ? { ...event.thread, cwd: this.machineDeps().keyed(machine, event.thread.cwd) }
           : event.thread,
-        event.change
+        event.change,
+        bound.permission === 'bypass' && saysItAsks(event.limits) ? 'default' : bound.permission
       )
       if (forkedFrom && bound.info) this.deps.forked(forkedFrom, bound.info.sessionId)
       this.listenToItsThread(bound, event.thread.id)
@@ -986,10 +988,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ? isAPickNeverToAsk(run.observer.limitsPickedInThisTab)
         : !!run.permissionOfEachItLeft[thread.id]?.unaskedByAPick)
     if (!run.tookUpAConversation) return
-    const asks = limits.approvalPolicy != null && !unasked
     const [meant, itDiffers] =
       change === 'switch'
-        ? [this.permissionKeptBy(run, thread.id), asks]
+        ? [this.permissionKeptBy(run, thread.id), saysItAsks(limits)]
         : [startsNext?.permission ?? this.permissionOfANewTab(), !unasked]
     run.permission = meant === 'bypass' && itDiffers ? 'default' : meant
     run.bypassing = run.permission === 'bypass' || itsServerGaveFullAccess || run.unaskedByAPick
@@ -1002,6 +1003,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (run.info?.nativeSessionId !== threadId) return
     run.unaskedByAPick = isAPickNeverToAsk(pick)
     if (run.tookUpAConversation) run.bypassing = run.unaskedByAPick
+    if (run.unaskedByAPick) return
+    if (run.tookUpAConversation && run.permission === 'bypass') run.permission = 'default'
+    const key = run.info.sessionId
+    if (this.permissionAResumeKeeps(key) === 'bypass')
+      this.store.updateMember(key, { permission: undefined })
   }
 
   private permissionOfANewTab(): LaunchPermission {
