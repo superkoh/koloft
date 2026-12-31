@@ -208,7 +208,26 @@ only downloaded the public release.
   `~/.local/bin/agy` and exited 0 (same container, same day).
 - Only `AGY_CLI_DISABLE_AUTO_UPDATE=true` turns it off (log: `Auto-update disabled via
   environment variable`). `1`, `TRUE`, `True`, `yes` and `on` do not. No
-  `settings.json` key does.
+  `settings.json` key does. Which values count changes between versions: 1.5.32 takes only
+  `true`; 1.6.4 also takes `1`, `TRUE`, `True` and `on`. `t`, `y`, `yes`, `0`, `false`, an empty
+  one and none leave updates on in both. (2026-12-31, linux-arm64 in Docker, `models` with a
+  fresh `--gemini_dir` and no network, one run each.)
+- **The switch in a machine's shell profile, in a Koloft tab over SSH.** 2026-12-31, real ssh to
+  a throwaway Debian 12 container, the person's own 1.6.4 at `~/.local/bin/agy`, 1.6.7 the
+  newest, the API-key route with a made-up key, 14 to 40 s a tab. `ssh host command` reads neither
+  `~/.zshrc`, `~/.profile` nor what follows the "not interactive" line of Debian's `~/.bashrc`, so:
+
+  | In the profile there | agy in the person's own terminal | tab without the switch handed over | tab with it |
+  | --- | --- | --- | --- |
+  | `true`, zsh | stayed 1.6.4 | became 1.6.7 | stayed 1.6.4 |
+  | `true`, bash, fish and sh | not run | became 1.6.7 | stayed 1.6.4 |
+  | `1`, `TRUE`, bash | not run | not run | stayed 1.6.4 |
+  | `false`, empty, bash | not run | not run | became 1.6.7 |
+  | none, zsh | became 1.6.7 | became 1.6.7 | became 1.6.7 |
+
+  A switch in a file that every shell reads (`~/.zshenv`, fish's `config.fish`) reaches the tab
+  without Koloft. The tmux server there keeps it from its own start, so once it is taken out of
+  such a file, new tabs still have it until that server has ended.
 - Two data folders updating the same binary at once: both downloaded, one reported
   success and the other `{"success":false,"message":"Update failed, please install
   from website"}`; the binary was whole and ran, and both runs exited 0.
@@ -4201,7 +4220,8 @@ or none at `~/.local/bin/agy`:
 - With no network the tab opened on the 1.4.0 that was there, with its token in the flag.
 - A `colorScheme` whose file lay only in the account's own `themes` folder, before the start moved
   it to `~/.gemini`, still opened 1.6.4 beside a newer 1.6.5.
-- Where the person's own agy ran the tab, it went on updating itself as before (1.5.32).
+- Where the person's own agy ran the tab, it went on updating itself as before (1.5.32), as
+  nothing there had turned that off (§3).
 
 Not observed: a real sign-in, a Mac as the machine for a whole tab, x64 beyond `--version`.
 

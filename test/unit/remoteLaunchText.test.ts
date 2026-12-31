@@ -46,6 +46,7 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
 import type { CreateTabOptions } from '@shared/types'
 import { agySessionKey } from '../../src/agents/agy/main/agySessionKey'
 import type { MachineAccount } from '../../src/agents/claude/main/claudeLaunch'
+import { LOOK_AT_THE_SHELL_FILES } from '../../src/main/remote/gitAccounts'
 import { tabPackageDir } from '../../src/main/remote/paths'
 import {
   dropPass,
@@ -399,6 +400,10 @@ describe('what Koloft sends to another machine for a tab of each agent and types
 })
 
 describe('the order a launch on another machine keeps', () => {
+  const THE_FIRST_LOOKS_OF_AN_ANTIGRAVITY_START = [
+    expect.stringContaining('antigravity-cli/settings.json'),
+    expect.stringContaining(LOOK_AT_THE_SHELL_FILES)
+  ]
   const scriptOfTheTab = (): string =>
     fs.readFileSync(path.join(tabPackageDir(world.userData, TAB), `${TAB}.sh`), 'utf8')
   const filesOfTheTab = (): string[] => fs.readdirSync(tabPackageDir(world.userData, TAB)).sort()
@@ -760,7 +765,23 @@ exit 1
       'sign in through a Claude Code or Codex session there first'
     )
     expect(tab.started).toHaveLength(0)
-    expect(tab.ssh.ran).toHaveLength(1)
-    expect(tab.ssh.ran[0]).toContain('antigravity-cli/settings.json')
+    expect(tab.ssh.ran).toEqual(THE_FIRST_LOOKS_OF_AN_ANTIGRAVITY_START)
+  })
+
+  it('an Antigravity start asks the machine for its shell files while it still waits for the settings there, so that the tab opens no later for it', async () => {
+    let answer = (): void => {}
+    const answered = new Promise<void>((done) => (answer = done))
+    const ssh = recordingSsh()
+    const slow: MachineSetup['run'] = async (cmd, opts) => {
+      const said = await ssh.run(cmd, opts)
+      await answered
+      return said
+    }
+    const tab = agyWith({ run: slow }, {}, ssh)
+    const launching = agyTabOn(tab)
+    await vi.waitFor(() => expect(ssh.ran).toEqual(THE_FIRST_LOOKS_OF_AN_ANTIGRAVITY_START))
+    answer()
+    await launching
+    expect(tab.started).toHaveLength(1)
   })
 })

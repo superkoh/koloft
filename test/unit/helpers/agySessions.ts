@@ -506,6 +506,7 @@ export function useAgySessions(): void {
           ({
             name: 'devbox',
             packageName: () => 'm-test',
+            reachAndAskForUpdateSwitches: async () => async () => ({}),
             tabFiles: (tabId: string) => ({
               dir: path.join(home, 'remote', 'tabs', tabId),
               pushedLine: () => ''
