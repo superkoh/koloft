@@ -1055,8 +1055,11 @@ if (argv[0] === 'app-server' && argv[1] === 'proxy') {
         setTimeout(() => complete(thread, turn), Number(read('fake-codex-busy-ms', '15000')))
       else if (text === '/stream-drops') dropStreamUntilTurnFails(thread, turn)
       else if (text === '/model-busy') waitOnABusyModelThenAnswer(thread, turn)
-      else if (text.includes(SAID_BY_KOLOFT) || !/\bhold\b/.test(text))
-        setTimeout(() => complete(thread, turn), 120)
+      else if (text.includes(SAID_BY_KOLOFT) || !/\bhold\b/.test(text)) {
+        const completeOnceLetGo = () =>
+          flag('fake-codex-turn-held') ? setTimeout(completeOnceLetGo, 120) : complete(thread, turn)
+        setTimeout(completeOnceLetGo, 120)
+      }
     }
     return (line) => {
       let frame

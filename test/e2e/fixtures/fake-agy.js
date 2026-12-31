@@ -2158,6 +2158,7 @@ async function compactScenario(turn) {
   term.idleOnNextKey = true
 }
 async function promptScenario(turn, text) {
+  while (fs.existsSync(sentinel('fake-agy-turn-held'))) await pause(100)
   return finishTurn(turn, `Answer to: ${[...turn.readFirst, text].join(' + ')}`)
 }
 const ASKED_FOR_THE_PLAN_AGAIN = 'approve the same plan again'

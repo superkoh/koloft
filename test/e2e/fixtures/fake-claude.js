@@ -523,14 +523,14 @@ function keepGoingIfStopped(out, payload) {
 
 // CC§2
 const ALWAYS_HAS_A_TIME = new Set(['user', 'assistant', 'attachment'])
-function append(lines) {
+function append(lines, to = transcript) {
   const timestamp = new Date().toISOString()
   const timed = lines.map((l) => ({
     ...(ALWAYS_HAS_A_TIME.has(l.type) && { timestamp }),
     ...(l.type === 'user' && { promptId: turnId }),
     ...l
   }))
-  fs.appendFileSync(transcript, timed.map((l) => JSON.stringify(l)).join('\n') + '\n')
+  fs.appendFileSync(to, timed.map((l) => JSON.stringify(l)).join('\n') + '\n')
 }
 
 function git(args, at) {
@@ -1150,6 +1150,8 @@ let turnHeld = false
 let dialogOnScreen = false
 let peerTurnRuns = false
 const waitedForItsTurn = []
+const typedDuringThePeerTurn = []
+let lastWordsNotYetWritten = []
 const SAID_BY_KOLOFT = '(From Koloft:) '
 const DISCORD_LINE = '[Discord] '
 const backgroundStillRunning = new Map()
@@ -1220,6 +1222,7 @@ function peerTurn(content) {
     peerTurnRuns = true
     return void untilGone(heldWhile).then(() => {
       peerTurnRuns = false
+      if (typedDuringThePeerTurn.length) return stopThenTakeWhatWasTypedThenWriteTheReply(content)
       replyToThePeer(content)
       takeWhatWaitedForItsTurn()
     })
@@ -1238,23 +1241,39 @@ function peerTurn(content) {
     ...context
   ])
 }
-function replyToThePeer(content, before = []) {
-  append([
-    ...before,
-    {
-      type: 'assistant',
-      timestamp: new Date().toISOString(),
-      message: { role: 'assistant', content: [{ type: 'text', text: `Peer said: ${content}` }] },
-      cwd
-    }
-  ])
-  // CC§8
+const peerReply = (content) => ({
+  type: 'assistant',
+  timestamp: new Date().toISOString(),
+  message: { role: 'assistant', content: [{ type: 'text', text: `Peer said: ${content}` }] },
+  cwd
+})
+// CC§8
+const stopThePeerTurn = () =>
   fireHook('stop', {
     hook_event_name: 'Stop',
     ...(backgroundStillRunning.size
       ? { background_tasks: [...backgroundStillRunning.values()] }
       : {})
   })
+// CC§2
+const A_TYPED_LINE_RUNS_AFTER_THE_STOP_MS = 200
+const THE_LAST_WORDS_ARE_WRITTEN_AFTER_THAT_MS = 300
+function stopThenTakeWhatWasTypedThenWriteTheReply(content) {
+  const itsTranscript = transcript
+  lastWordsNotYetWritten = [peerReply(content)]
+  stopThePeerTurn()
+  setTimeout(() => {
+    typedDuringThePeerTurn.splice(0).forEach(handleLine)
+    setTimeout(() => {
+      append(lastWordsNotYetWritten.splice(0), itsTranscript)
+      process.stdout.write('[fake-claude] wrote its last words after the move\r\n> ')
+      takeWhatWaitedForItsTurn()
+    }, THE_LAST_WORDS_ARE_WRITTEN_AFTER_THAT_MS)
+  }, A_TYPED_LINE_RUNS_AFTER_THE_STOP_MS)
+}
+function replyToThePeer(content, before = []) {
+  append([...before, peerReply(content)])
+  stopThePeerTurn()
   process.stdout.write('[fake-claude] took a peer message\r\n> ')
 }
 fs.rmSync(peerSocket, { force: true })
@@ -1771,6 +1790,7 @@ function goOnInTheBackground() {
 }
 
 function handleLine(line, peerMessage) {
+  if (peerTurnRuns) return void typedDuringThePeerTurn.push(line)
   let text = line.replace(ESC, '').trim()
   if (worktreeChoicePending) {
     // CC§4
@@ -1840,6 +1860,7 @@ function handleLine(line, peerMessage) {
       .filter(Boolean)
       .map((record) => JSON.parse(record))
       .filter(({ type }) => ['user', 'assistant', 'attachment', 'system'].includes(type))
+      .concat(lastWordsNotYetWritten)
     const itsFirstPrompt = history.find(
       ({ type, message }) => type === 'user' && typeof message.content === 'string'
     ).message.content

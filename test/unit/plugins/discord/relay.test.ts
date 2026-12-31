@@ -8,6 +8,7 @@ import {
   type SessionInfo,
   type SessionStatus
 } from '../../../../src/shared/types'
+import type { SessionRoom } from '../../../../src/shared/types'
 import type { Turn } from '../../../../src/shared/turns'
 import type { DiscordMessage } from '../../../../src/plugins/discord/main/link'
 import {
@@ -48,6 +49,7 @@ import {
   type Destination,
   type RelayDeps
 } from '../../../../src/plugins/discord/main/relay'
+import { Rooms } from '../../../../src/plugins/discord/main/rooms'
 import { inboxHighCard } from '../../../../src/plugins/discord/main/cards'
 import { discordVerb, type DiscordVerbDeps } from '../../../../src/plugins/discord/main/discordVerb'
 import { phoneCopier } from '../../../../src/plugins/discord/main/phoneCopier'
@@ -148,6 +150,8 @@ function setup(
       { channelId: CHANNEL, lastMessageId: bound.lastMessageId, seen: (id) => last.push(id) }
     ],
     replyChannelOf: (t) => (t === TAB ? CHANNEL : undefined),
+    putDownRoomOf: () => undefined,
+    foldIfPutDown: () => {},
     askChannelOf: (t) => (t === TAB ? CHANNEL : undefined),
     lobbyLink: () => `<#${CHANNEL}>`,
     opensAsOnlyKoloftSends,
@@ -1602,6 +1606,160 @@ describe('DiscordRelay: a session’s room', () => {
     relay.stoppedAsking(ROOM_TAB)
     relay.asksUnreadably(ROOM_TAB)
     expect(posts).toHaveLength(2)
+  })
+})
+
+describe('DiscordRelay: a key pressed at the Mac in a session that still owes its room an answer', () => {
+  const ROOM = '333'
+  const ASKED = 'fix the login'
+  const itsTurn = (reply: string, ...alsoSaid: string[]): Turn =>
+    turn(reply, `[Discord] ${ASKED}`, ...alsoSaid)
+
+  async function aKeyIsPressedWhileItAnswers() {
+    const inTheRoom: string[] = []
+    let stored: SessionRoom[] = [
+      { threadId: ROOM, keys: ['k1'], name: 'Fix login', lastMessageId: ROOM }
+    ]
+    const post = async (_channelId: string, text: string): Promise<void> =>
+      void inTheRoom.push(text)
+    const rooms = new Rooms({
+      link: {
+        card: async () => [],
+        startThread: async () => ROOM,
+        addToThread: async () => {},
+        archiveThread: async () => void inTheRoom.push('(archived)'),
+        post,
+        postWithoutPush: post
+      },
+      on: () => true,
+      owner: () => OWNER,
+      lobby: () => undefined,
+      rooms: () => stored,
+      save: (list) => void (stored = list)
+    })
+    await rooms.bound(TAB, 'k1', async () => false)
+    let status: SessionStatus = 'waiting'
+    const { relay, asks, sent } = setup({}, [], {
+      status: () => status,
+      destinationOf: (c) => (c === ROOM ? room : undefined),
+      replyChannelOf: (t) => rooms.carried(t),
+      askChannelOf: (t) => rooms.carried(t),
+      inRoom: () => true,
+      putDownRoomOf: (t) => rooms.putDownOf(t),
+      foldIfPutDown: (threadId) => rooms.foldIfPutDown(threadId),
+      link: {
+        post,
+        card: async (_c, card) => {
+          inTheRoom.push(card.body ?? '')
+          return ['card-1']
+        },
+        upload: async () => {},
+        react: async () => {},
+        messages: async () => []
+      }
+    })
+    const room: Destination = {
+      key: ROOM,
+      channelId: ROOM,
+      name: 'Fix login',
+      liveTab: () => TAB,
+      open: async () => TAB,
+      typeCommand: async () => undefined,
+      seen: () => {},
+      ownerSpoke: () => rooms.ownerSpoke(ROOM)
+    }
+    const turnStarts = (): void => {
+      relay.turnStarted(TAB)
+      status = 'working'
+    }
+    relay.onMessage({ ...message('901', OWNER, ASKED), channelId: ROOM })
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    turnStarts()
+    rooms.handsOn(TAB)
+    expect(inTheRoom).toEqual(['(archived)'])
+    return {
+      relay,
+      asks,
+      inTheRoom,
+      turnStarts,
+      comesToRest: () => void (status = 'waiting'),
+      settled: () => new Promise((r) => setTimeout(r, 20))
+    }
+  }
+
+  it.each([
+    { ends: 'in its own time', endedAfterTheNextBegan: false },
+    { ends: 'late, after a /clear or /branch', endedAfterTheNextBegan: true }
+  ])(
+    'posts that answer there once, in full, when its turn ends $ends, and archives the room after its last part; what is typed at the Mac next and every later answer stay out of the room',
+    async ({ endedAfterTheNextBegan }) => {
+      const { relay, inTheRoom, turnStarts, comesToRest, settled } =
+        await aKeyIsPressedWhileItAnswers()
+      const lines = Array.from({ length: 400 }, (_, i) => `line ${i + 1}`).join('\n')
+      comesToRest()
+      relay.turnEnded(TAB, itsTurn(lines), false, endedAfterTheNextBegan)
+      await vi.waitFor(() => expect(inTheRoom.length).toBeGreaterThan(2))
+      await settled()
+      const [putDown, ...after] = inTheRoom
+      expect([putDown, after.at(-1)]).toEqual(['(archived)', '(archived)'])
+      expect(after.slice(0, -1).join('\n')).toBe(lines)
+
+      inTheRoom.length = 0
+      turnStarts()
+      relay.turnEnded(TAB, turn('Typed at the Mac.', 'thanks, now the docs'))
+      turnStarts()
+      relay.turnEnded(TAB, turn('A helper is done.', '[Koloft] docs reports back'))
+      await settled()
+      expect(inTheRoom).toEqual([])
+    }
+  )
+
+  it('posts there that the turn failed, and why, then archives the room', async () => {
+    const { relay, inTheRoom } = await aKeyIsPressedWhileItAnswers()
+    relay.turnEnded(TAB, { ...itsTurn(''), cutShort: 'failed', error: '429 rate limit' })
+    await vi.waitFor(() =>
+      expect(inTheRoom).toEqual(['(archived)', '⚠ Turn failed: 429 rate limit', '(archived)'])
+    )
+  })
+
+  it('a question it asks after the key stays out of the room; once that is answered at the Mac, the answer still owed is posted there and the room archived', async () => {
+    const { relay, asks, inTheRoom, settled } = await aKeyIsPressedWhileItAnswers()
+    onAsk(asks, TAB, QUESTION)
+    await settled()
+    expect(inTheRoom).toEqual(['(archived)'])
+    expect(await answerItTakes(asks, TAB, 'A')).toBeUndefined()
+    relay.turnEnded(TAB, itsTurn('Fixed the login.'))
+    await vi.waitFor(() =>
+      expect(inTheRoom).toEqual(['(archived)', 'Fixed the login.', '(archived)'])
+    )
+  })
+
+  it.each<{
+    when: string
+    end: (s: Awaited<ReturnType<typeof aKeyIsPressedWhileItAnswers>>) => void
+  }>([
+    {
+      when: '/clear or /branch ended the turn with no answer',
+      end: ({ relay }) => relay.turnEnded(TAB, itsTurn(''), false, true)
+    },
+    {
+      when: 'the owner stopped it with Esc and typed words of their own, which Koloft reads as the same turn',
+      end: ({ relay, turnStarts, comesToRest }) => {
+        comesToRest()
+        turnStarts()
+        relay.turnEnded(TAB, itsTurn('Three tables.', 'just list the tables'))
+      }
+    },
+    {
+      when: 'the owner stopped it with Esc halfway through its answer',
+      end: ({ relay }) =>
+        relay.turnEnded(TAB, { ...itsTurn('Looking at'), cutShort: 'interrupted' })
+    }
+  ])('posts nothing and leaves the room archived when $when', async ({ end }) => {
+    const s = await aKeyIsPressedWhileItAnswers()
+    end(s)
+    await s.settled()
+    expect(s.inTheRoom).toEqual(['(archived)'])
   })
 })
 
