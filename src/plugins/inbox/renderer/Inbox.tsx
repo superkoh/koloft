@@ -223,7 +223,7 @@ export function InboxPage(): JSX.Element {
   const [filters, setFilters] = useState<Record<string, string>>({})
   const [sort, setSort] = useState<InboxSort>('priority')
   const [menu, setMenu] = useState<Menu>(null)
-  const [answers, setAnswers] = useState<Record<string, InboxAnswers>>({})
+  const answers = useStore((s) => s.inboxAnswers)
   const [openId, setOpenId] = useState<Record<string, string | undefined>>(() =>
     pendingFocus ? { 'needs-you': pendingFocus.cardId } : {}
   )
@@ -311,10 +311,8 @@ export function InboxPage(): JSX.Element {
     ...card.lastPress?.answers,
     ...answers[sinceItCameIn(card)]
   })
-  const setAnswer = (card: InboxCard, block: string, value: ChoiceAnswer | string): void => {
-    const key = sinceItCameIn(card)
-    setAnswers((a) => ({ ...a, [key]: { ...a[key], [block]: value } }))
-  }
+  const setAnswer = (card: InboxCard, block: string, value: ChoiceAnswer | string): void =>
+    useStore.getState().setInboxAnswer(sinceItCameIn(card), block, value)
 
   const answering = snapshot.cards
     .filter((c) => c.state === 'needs-you' && Object.values(answersOf(c)).some(isAnswered))
@@ -323,7 +321,6 @@ export function InboxPage(): JSX.Element {
   useEffect(() => {
     window.api.inbox.answering(answering ? answering.split(' ') : [])
   }, [answering])
-  useEffect(() => () => window.api.inbox.answering([]), [])
 
   const press = (card: InboxCard, action: InboxAction, given = answersOf(card)): void => {
     setMenu(null)
@@ -929,7 +926,7 @@ function Card({
       onClick={(e) => {
         e.stopPropagation()
         onOpen()
-        window.api.inbox.askWhere(card.id)
+        window.api.inbox.askWhere(card.id, answers)
       }}
     >
       Starts in {card.startsIn.name} ▾
@@ -938,7 +935,8 @@ function Card({
 
   if (!open) {
     const first = out[0]
-    const needsOpen = !first || !!first.takes?.length || !!card.askingWhere
+    const needsOpen =
+      !first || !!first.takes?.length || !!card.askingWhere || !!answers[ADDED_WORDS]
     const openUnlessInActs = (e: MouseEvent): void => {
       if (!actsRow.current?.contains(e.target as Node)) onOpen()
     }

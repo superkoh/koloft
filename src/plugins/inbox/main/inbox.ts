@@ -559,9 +559,9 @@ export class Inbox implements InboxService {
     })
   }
 
-  askWhere(cardId: string): void {
+  askWhere(cardId: string, answers: InboxAnswers = {}): void {
     const action = this.cards.get(cardId)?.actions[0]
-    if (action) this.press(cardId, action.id, {}, { asksWhere: true })
+    if (action) this.press(cardId, action.id, answers, { asksWhere: true })
   }
 
   cancelWhere(cardId: string): void {

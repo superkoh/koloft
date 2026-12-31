@@ -8,7 +8,7 @@ export interface Cards {
   snapshot(): InboxSnapshot
   press(cardId: string, actionId: string, answers: InboxAnswers): void
   startIn(cardId: string, workspace: string, ticked: boolean, answers: InboxAnswers): void
-  askWhere(cardId: string): void
+  askWhere(cardId: string, answers: InboxAnswers): void
   cancelWhere(cardId: string): void
   retry(cardId: string, answers: InboxAnswers): void
   answering(cardIds: string[]): void
@@ -51,7 +51,9 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
   )
   ipc.on(
     CHANNELS.askWhere,
-    onCard((id) => cards.askWhere(id))
+    onCard((id, answers) => {
+      if (areAnswers(answers)) cards.askWhere(id, answers)
+    })
   )
   ipc.on(
     CHANNELS.cancelWhere,
