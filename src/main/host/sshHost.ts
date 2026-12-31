@@ -52,6 +52,7 @@ import {
 } from '../remote/launch'
 import { letTheTabItRanUnderSpeakFor, markStartedBeforeTabPasses } from '../tabPass'
 import { markAttached } from '../tabIds'
+import { LOOK_AT_THE_SHELL_FILES } from '../remote/gitAccounts'
 import { REMOTE_HOOK_DIR, tabPackageDir } from '../remote/paths'
 import { launchMode } from '../remote/sync'
 import {
@@ -100,7 +101,7 @@ export interface TabsOnMachineDeps {
   alive(): ReadonlySet<string>
   firstHeartbeatDone(): Promise<void>
   loginPath(): Promise<string>
-  updateSwitches(): Promise<Record<string, string>>
+  updateSwitches(shellFiles: string | undefined): () => Promise<Record<string, string>>
 }
 
 export interface SshHostDeps {
@@ -759,9 +760,18 @@ export class SshHost implements Host, Machine {
     return r.code === 0 || sshLinkBroke(r)
   }
 
-  async reachOrThrow(): Promise<void> {
-    const r = await this.sh('true', [])
+  private async reachedWith(script: string): Promise<string | undefined> {
+    const r = await this.sh(script, [])
     if (machineOutOfReach(r)) throw new MachineOutOfReach(problemOf(r))
+    return r.code === 0 ? r.stdout.toString('utf8') : undefined
+  }
+
+  async reachOrThrow(): Promise<void> {
+    await this.reachedWith('true')
+  }
+
+  async reachAndAskForUpdateSwitches(): Promise<() => Promise<Record<string, string>>> {
+    return this.deps.tabs.updateSwitches(await this.reachedWith(LOOK_AT_THE_SHELL_FILES))
   }
 
   async makeDir(dir: string): Promise<boolean> {
@@ -1199,7 +1209,6 @@ exit ${CALLER_GONE_EXIT}`,
   // PLATFORM§35 ADR-0044 ADR-0052
   private async openTmux(named: TmuxSessionNamedFor): Promise<OpenedTmux> {
     const asked = this.loginPath()
-    const updateSwitches = this.deps.tabs.updateSwitches().catch(() => ({}))
     const sessionKnownBeforeItStarts = 'session' in named
     const tmuxName = sessionKnownBeforeItStarts
       ? tmuxSessionName(named.session)
@@ -1213,7 +1222,6 @@ exit ${CALLER_GONE_EXIT}`,
       tmuxName,
       packageName: pkg.name,
       loginPath: asked,
-      updateSwitches,
       spawnCwd: os.homedir(),
       shell: POSIX_SHELL_FOR_REMOTE_LAUNCH_LINE,
       resized: this.resized,

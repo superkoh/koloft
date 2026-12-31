@@ -6116,7 +6116,8 @@ const hosts = new Hosts(
         alive: () => remoteSync?.alive(machine) ?? new Set(),
         firstHeartbeatDone: () => remoteSync?.firstRoundDone(machine) ?? Promise.resolve(),
         loginPath: () => gitAccounts?.machineLoginPath(machine) ?? Promise.resolve(''),
-        updateSwitches: () => gitAccounts?.machineUpdateSwitches(machine) ?? Promise.resolve({})
+        updateSwitches: (shellFiles) =>
+          gitAccounts?.machineUpdateSwitches(machine, shellFiles) ?? (async () => ({}))
       }
     })
 )
