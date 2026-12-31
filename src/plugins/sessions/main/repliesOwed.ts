@@ -14,18 +14,24 @@ interface EndedTurn {
   said: readonly { text: string }[]
 }
 
+const withLineEndsAlike = (text: string): string =>
+  text
+    .split('\n')
+    .map((line) => `${line.trimEnd()}\n`)
+    .join('')
+
 export function takenBy<M extends { text?: string }>(
   turn: Pick<EndedTurn, 'said'>,
   messages: readonly M[]
 ): Set<M> {
   const taken = new Set<M>()
-  const said = turn.said.map((line) => line.text)
+  const said = turn.said.map((line) => withLineEndsAlike(line.text))
   const longestFirst = [...messages].sort((a, b) => (b.text?.length ?? 0) - (a.text?.length ?? 0))
   for (const message of longestFirst) {
-    const { text } = message
+    const text = message.text && withLineEndsAlike(message.text)
     const line = text ? said.findIndex((words) => words.includes(text)) : -1
     if (!text || line < 0) continue
-    said[line] = said[line].replace(text, () => '')
+    said[line] = withLineEndsAlike(said[line].replace(text, '\n'))
     taken.add(message)
   }
   return taken

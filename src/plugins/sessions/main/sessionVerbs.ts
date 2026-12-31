@@ -1937,12 +1937,13 @@ export function sessionVerb(
       )
     }
     const toAnotherHelper = !d.overseer.is(caller.tabId) && t.workspace === d.overseer.folder()
+    const asTheOwner = forTheOwner && !t.overseer && !toAnotherHelper
+    const asSent = (words: string): string =>
+      asTheOwner ? d.overseer.says(words) : sessionSays(caller.session, words)
     const say = (words: string, asReport = false): Promise<AgentReply> =>
-      forTheOwner && !t.overseer && !toAnotherHelper
-        ? deliver(sub, t, d.overseer.says(words), caller, true)
-        : asReport
-          ? deliverAsSession(sub, t, sessionSays(caller.session, words), caller)
-          : deliver(sub, t, sessionSays(caller.session, words), caller, false)
+      asReport && !asTheOwner
+        ? deliverAsSession(sub, t, asSent(words), caller)
+        : deliver(sub, t, asSent(words), caller, asTheOwner)
     if (sub === 'answer') {
       if (!t.tabId)
         return refused(
@@ -1953,7 +1954,12 @@ export function sessionVerb(
         const sent = await repliesOwed
           .owing(
             tab,
-            { owner: caller.session.sessionId, asked: behindOthers ? words : undefined },
+            behindOthers && asTheOwner
+              ? undefined
+              : {
+                  owner: caller.session.sessionId,
+                  asked: behindOthers ? asSent(words) : undefined
+                },
             () => say(words),
             (reply) => reply.exit !== 0
           )
