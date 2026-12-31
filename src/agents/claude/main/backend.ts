@@ -186,12 +186,14 @@ import type {
 } from '@core/agent/ask'
 import type { ToolCall } from '@core/moment'
 import { oncePerName, watchAndSweepJsonDrops, watchJsonDrops } from '../../../main/jsonDrops'
+import { refusedByAFullMaster } from '../../../main/remote/ssh'
 import { isAHalfMadeWorktree, makeOrRefillWorktree } from '../../../main/sessionWorktrees'
 import { GIT_REF_RE } from '../../../main/gitSteps'
 import {
   dirExistsSync,
   dirProbeOn,
   gitProbes,
+  ConnectionIsFull,
   MachineOutOfReach,
   occupantName,
   planResume,
@@ -2226,6 +2228,8 @@ export class ClaudeBackend implements SessionBackend {
         : await this.localWorktreePlan(sid)
       if (plan.action === 'unavailable' && plan.reason === 'unreachable')
         throw new MachineOutOfReach()
+      if (plan.action === 'unavailable' && plan.reason === 'connection-full')
+        throw new ConnectionIsFull()
       if (plan.action === 'unavailable' && plan.reason === 'sign-in-first')
         throw new Error(signInFirstNotice('this session’s machine'))
       if (plan.action === 'rebuild') {
@@ -2283,9 +2287,10 @@ export class ClaudeBackend implements SessionBackend {
   ): Promise<string | undefined> {
     const named = await machine.tmux.sessionStartedUnder(agentStartedUnder)
     if (!named) return undefined
-    const { code, stdout } = await machine.sh(LAST_MOVE_OR_TURN_IN_A_STATUS_LOG_SH, [
+    const { code, stdout, stderr } = await machine.sh(LAST_MOVE_OR_TURN_IN_A_STATUS_LOG_SH, [
       agentStartedUnder
     ])
+    if (refusedByAFullMaster({ stderr })) throw new ConnectionIsFull()
     if (code !== 0) throw new MachineOutOfReach()
     let last: StatusLine
     try {

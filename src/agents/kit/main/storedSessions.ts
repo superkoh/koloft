@@ -45,6 +45,7 @@ import {
   dirExistsSync as dirExists,
   occupantName,
   rebuildsTheWorktree,
+  type MachineDidNotAnswer,
   MachineOutOfReach,
   rebuildRefused,
   ResumeRefused,
@@ -176,8 +177,6 @@ interface RowScope {
   byPath: Map<string, WorktreeResource>
   remotePlaces: Map<string, Place>
 }
-
-export type MachineNotListed = 'unreachable' | 'sign-in-first'
 
 export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry, P = undefined> {
   abstract readonly id: BackendId
@@ -318,7 +317,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
   abstract machineOfTab(tabId: string): string | undefined
   abstract machinesWithTabs(): string[]
   abstract sessionsRunningOnTheMachine(workspace: string): string[]
-  abstract relistMachine(host: string): Promise<true | MachineNotListed>
+  abstract relistMachine(host: string): Promise<true | MachineDidNotAnswer>
   abstract endOnTheMachine(host: string, key: string): Promise<boolean>
   abstract goneFromTheMachine(host: string, key: string): boolean
   abstract deliver(tabId: string, text: string): Promise<boolean>

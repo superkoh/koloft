@@ -1,13 +1,17 @@
 import fs from 'fs'
 import path from 'path'
-import { isPlaceholderSessionTitle, UNREACHABLE_NOTICE } from '@shared/types'
+import {
+  CONNECTION_FULL_NOTICE,
+  isPlaceholderSessionTitle,
+  UNREACHABLE_NOTICE
+} from '@shared/types'
 import { formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import { turnErrorLine } from '@shared/turns'
 import { firstFreeNameIfAny, SESSION_WORKTREES_FOLDER } from '@shared/worktreeName'
 import { errorText } from '@core/errorText'
 import { branchExists, type GitOut } from '@core/worktree'
 import type { Host } from './host/host'
-import { WantsSignIn } from './remote/ssh'
+import { problemOf, refusedByAFullMaster, WantsSignIn } from './remote/ssh'
 import type {
   BackendSessionRow,
   ResumeFailure,
@@ -22,6 +26,24 @@ export class MachineOutOfReach extends Error {
   constructor(message: string = UNREACHABLE_NOTICE) {
     super(message)
   }
+}
+
+export class ConnectionIsFull extends MachineOutOfReach {
+  constructor() {
+    super(CONNECTION_FULL_NOTICE)
+  }
+}
+
+export function noAnswerFrom(r: { code: number | null; stderr: string }): MachineOutOfReach {
+  return refusedByAFullMaster(r) ? new ConnectionIsFull() : new MachineOutOfReach(problemOf(r))
+}
+
+export type MachineDidNotAnswer = 'sign-in-first' | 'connection-full' | 'unreachable'
+
+export function whyNoAnswer(error: unknown): MachineDidNotAnswer | undefined {
+  if (error instanceof WantsSignIn) return 'sign-in-first'
+  if (error instanceof ConnectionIsFull) return 'connection-full'
+  return error instanceof MachineOutOfReach ? 'unreachable' : undefined
 }
 
 export class ResumeRefused extends Error {
@@ -95,7 +117,7 @@ export function dirProbeOn(
 ): (dir: string) => Promise<boolean> {
   return (dir) =>
     host.dirExistsOrThrow(host.keyed(dir)).catch((error) => {
-      throw error instanceof WantsSignIn ? error : new MachineOutOfReach(errorText(error))
+      throw whyNoAnswer(error) ? error : new MachineOutOfReach(errorText(error))
     })
 }
 
@@ -183,9 +205,9 @@ export function planResume(
   bucketDir?: string
 ): Promise<ResumePlan> {
   return planWithProbes(row, probes, bucketDir).catch((error): ResumePlan => {
-    if (error instanceof WantsSignIn) return { action: 'unavailable', reason: 'sign-in-first' }
-    if (!(error instanceof MachineOutOfReach)) throw error
-    return { action: 'unavailable', reason: 'unreachable' }
+    const reason = whyNoAnswer(error)
+    if (!reason) throw error
+    return { action: 'unavailable', reason }
   })
 }
 

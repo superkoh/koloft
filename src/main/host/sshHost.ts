@@ -2,7 +2,7 @@ import type { ChildProcess } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { MachineOutOfReach } from '../resumePlan'
+import { MachineOutOfReach, noAnswerFrom } from '../resumePlan'
 import {
   HIDDEN_BY_DEFAULT_NAMES,
   type BackendId,
@@ -750,7 +750,7 @@ export class SshHost implements Host, Machine {
   async dirExistsOrThrow(dir: string): Promise<boolean> {
     const r = await this.testDir(dir)
     if (needsSignIn(r)) throw new WantsSignIn(problemOf(r))
-    if (sshLinkBroke(r)) throw new Error(problemOf(r))
+    if (sshLinkBroke(r)) throw noAnswerFrom(r)
     return r.code === 0
   }
 

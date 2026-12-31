@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'child_process'
 import fs from 'fs'
 import readline from 'readline'
 import { pipeline, Transform, type Readable, type TransformCallback } from 'stream'
+import { CONNECTION_FULL_NOTICE } from '@shared/types'
 
 // PLATFORM§3
 export function defaultControlDir(): string {
@@ -73,7 +74,8 @@ function noteMasterRoom<R extends { code: number | null; stderr: string }>(
 ): R {
   const said = onSpill(movesAtStart) ? saidByTheFullMasterItLeft(r) : r
   if (movesOf(host) !== movesAtStart) return said
-  const moveToSpill = !onSpill(movesAtStart) && refusedByAFullMaster(r)
+  const aNewLoginWorks = !NEEDS_SOMEONE_TO_SIGN_IN.test(r.stderr)
+  const moveToSpill = !onSpill(movesAtStart) && refusedByAFullMaster(r) && aNewLoginWorks
   const moveBack = onSpill(movesAtStart) && r.code === SSH_LINK_BROKE_EXIT && !endedByKoloft
   if (moveToSpill || moveBack) connectionMovesOfHost.set(host, movesAtStart + 1)
   return said
@@ -107,8 +109,7 @@ const NO_RSYNC_THERE =
   /\brsync: (command |inaccessible or )?not found|(command not found|unknown command): rsync\b/i
 
 export function problemOf(r: { code: number | null; stderr: string }): string {
-  if (refusedByAFullMaster(r))
-    return 'Too many tabs share one connection to this machine (its sshd MaxSessions) — close some, or raise MaxSessions there'
+  if (refusedByAFullMaster(r)) return CONNECTION_FULL_NOTICE
   if (SHELL_PRINTS_AT_LOGIN.test(r.stderr))
     return "This machine's shell prints text when it starts (see ~/.bashrc there); session sync needs it to print nothing"
   if (NO_RSYNC_THERE.test(r.stderr))
@@ -235,16 +236,29 @@ export function masterCommandOutlivingKoloft(
 
 export const AN_SSH_CALL_IS_STOPPED_AFTER_MS = 10_000
 
-export function runSshBytes(
+interface RunSshOptions {
+  controlDir: string
+  timeoutMs?: number
+  connectTimeoutS?: number
+  input?: Buffer
+  maxBuffer?: number
+}
+
+// PLATFORM§33
+export async function runSshBytes(
   host: string,
   remoteCmd: string,
-  opts: {
-    controlDir: string
-    timeoutMs?: number
-    connectTimeoutS?: number
-    input?: Buffer
-    maxBuffer?: number
-  }
+  opts: RunSshOptions
+): Promise<BytesResult> {
+  const r = await runSshBytesOnce(host, remoteCmd, opts)
+  const neverStartedThere = refusedByAFullMaster(r) && aTabCouldSignIn(r)
+  return neverStartedThere ? runSshBytesOnce(host, remoteCmd, opts) : r
+}
+
+function runSshBytesOnce(
+  host: string,
+  remoteCmd: string,
+  opts: RunSshOptions
 ): Promise<BytesResult> {
   const sent = markedFirst(remoteCmd)
   const { onTheLine, input } = fittingTheSharedConnection(sent, opts.input)

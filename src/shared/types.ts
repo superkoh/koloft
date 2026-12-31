@@ -1875,6 +1875,9 @@ export interface SessionResumeRequest {
 export const UNREACHABLE_NOTICE =
   "This session's machine cannot be reached — try again once it is back."
 
+export const CONNECTION_FULL_NOTICE =
+  'Too many tabs share one connection to this machine (its sshd MaxSessions) — close some, or raise MaxSessions there'
+
 export type ResumeFailure = 'cwd-missing' | 'invalid-args' | 'rebuild-failed' | 'called-off'
 
 export type SessionResumeResult =
@@ -1903,5 +1906,11 @@ export type ResumePlan =
   | {
       action: 'unavailable'
       reason:
-        'no-cwd' | 'not-found' | 'running' | 'unreachable' | 'sign-in-first' | 'agent-not-loaded'
+        | 'no-cwd'
+        | 'not-found'
+        | 'running'
+        | 'unreachable'
+        | 'connection-full'
+        | 'sign-in-first'
+        | 'agent-not-loaded'
     }
