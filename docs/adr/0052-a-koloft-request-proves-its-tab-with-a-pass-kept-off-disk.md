@@ -18,7 +18,8 @@ keeps it in its tmux session's own environment; when a tab lands on a tmux sessi
 already running, as after a restart, the machine writes the new tab id and pass there, but
 only into a session that already holds a pass. Koloft first reads the id and pass that session
 holds, over the same ssh connection, and accepts them for the new tab for as long as that tab is
-open: a command sent before the tab was back still carries them. A remote Codex tab does the
+open: a command sent before the tab was back still carries them. It leaves them alone while
+another Koloft is attached to that session, as that one may be answering. A remote Codex tab does the
 same with the id and pass of the server it joins. A tmux session that holds none, or one Koloft
 could not ask about, was started by a Koloft without passes: that tab alone is still found by its tmux name or tab id, without a
 pass, until it starts a session of its own, and it is never handed a pass, so it is found the

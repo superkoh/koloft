@@ -125,12 +125,13 @@ export class MachineRequests {
         if (callerAskedAbout.has(name)) return
         callerAskedAbout.add(name)
         const [, id] = REQUEST_NAME.exec(name)!
-        void this.d.hosts
-          .machine(machine)
+        const host = this.d.hosts.machine(machine)
+        void host
           .requestCallerWaits(id, (raw as { pid: number }).pid)
           .catch(() => undefined)
           .then((seen) => {
-            if (seen === 'runs') answer(raw, full)
+            if (seen === 'runs' || seen === 'runs-in-a-namespace') answer(raw, full)
+            else if (seen === 'gone') void host.answerRequest(id, null)
             else if (!seen) callerAskedAbout.delete(name)
           })
       }
@@ -159,13 +160,13 @@ export class MachineRequests {
       }
       waiting.delete(said.name)
       if (!answer) return
-      writeWholeBeforeVisible(this.mirrored(machine, said.name), said.request)
       if (said.ownerWords !== undefined)
         writeWholeBeforeVisible(
           this.mirrored(machine, `${said.hooksWriteAs}.said`),
           said.ownerWords
         )
       answer(request, said.name)
+      writeWholeBeforeVisible(this.mirrored(machine, said.name), said.request)
     }
     const lookAgainSoon = (): void =>
       void waiting.set(

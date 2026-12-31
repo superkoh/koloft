@@ -572,6 +572,7 @@ const REMOTE_FILE_LIST_FRESH_MS = 30_000
 
 const REQUEST_TAKEN_BACK_EXIT = 3
 const CALLER_GONE_EXIT = 4
+const RUNS_IN_A_NAMESPACE_EXIT = 5
 const A_COMMAND_ASKS_WITHIN_S_OF_ITS_START = 10
 const A_CALLER_CHECK_ANSWERS_WITHIN_MS = 10_000
 
@@ -1040,13 +1041,14 @@ for p in "$2" $(grep -l "^NSpid:.*[[:space:]]$2$" /proc/[0-9]*/status 2>/dev/nul
   [ "$p" = "$2" ] && exit 0
   began=$(($(awk '/^btime/ { print $2 }' /proc/stat) + $(sed 's/.*) //' "/proc/$p/stat" | cut -d ' ' -f 20) / $(getconf CLK_TCK)))
   asked=$(($(stat -c %Y "${REMOTE_HOOK_DIR}/req-$1.json") - began))
-  [ "$asked" -ge -1 ] && [ "$asked" -le ${A_COMMAND_ASKS_WITHIN_S_OF_ITS_START} ] && exit 0
+  [ "$asked" -ge -1 ] && [ "$asked" -le ${A_COMMAND_ASKS_WITHIN_S_OF_ITS_START} ] && exit ${RUNS_IN_A_NAMESPACE_EXIT}
 done
 exit ${CALLER_GONE_EXIT}`,
       [requestId, String(pid)],
       { timeoutMs: A_CALLER_CHECK_ANSWERS_WITHIN_MS }
     )
     if (r.code === 0) return 'runs'
+    if (r.code === RUNS_IN_A_NAMESPACE_EXIT) return 'runs-in-a-namespace'
     if (r.code === CALLER_GONE_EXIT) return 'gone'
     return r.code === REQUEST_TAKEN_BACK_EXIT ? 'request-gone' : undefined
   }

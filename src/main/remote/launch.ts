@@ -318,7 +318,7 @@ const passIntoATmuxThatHoldsOne = (T: string, target: string, tabId: string): st
 export function tabItRunsUnderCmd(tmuxName: string): string {
   assertSafeNames(tmuxName)
   return remoteShCommand(
-    `tmux -L koloft show-environment -t "$1" ${TAB_ID_ENV} 2>/dev/null; tmux -L koloft show-environment -t "$1" ${TAB_PASS_ENV} 2>/dev/null`,
+    `[ -n "$(tmux -L koloft list-clients -t "$1" 2>/dev/null)" ] || tmux -L koloft show-environment -t "$1" ${TAB_ID_ENV} 2>/dev/null; tmux -L koloft show-environment -t "$1" ${TAB_PASS_ENV} 2>/dev/null`,
     [tmuxName]
   )
 }
