@@ -533,7 +533,7 @@ export interface SessionVerbDeps extends Pick<
     reader: Required<Pick<AnswerReader, 'byASession' | 'sayAsItsOwnMessage'>> &
       Pick<AnswerReader, 'askId'>
   ): Promise<string | undefined>
-  undelivered(callerTab: string, target: Target, why: string): void
+  undelivered(callerTab: string, target: Target, why: string, sentBy?: string): void
   command(
     callerTab: string,
     target: Target,
@@ -1427,7 +1427,9 @@ export function sessionVerb(
   const opened = (t: Target): Promise<string> => {
     const underWay = opening.get(t.key)
     if (underWay) return underWay
-    const tab = t.open().finally(() => opening.delete(t.key))
+    const tab = t.open()
+    const over = (): void => void (opening.get(t.key) === tab && opening.delete(t.key))
+    void within(tab, WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS, t.name).then(over, over)
     opening.set(t.key, tab)
     return tab
   }
@@ -1443,7 +1445,8 @@ export function sessionVerb(
     until: number,
     send: (tab: string) => Promise<string>
   ): Promise<string> => {
-    const tab = await (opening.get(t.key) ?? t.tabId ?? opened(t))
+    const opens = Promise.resolve(opening.get(t.key) ?? t.tabId ?? opened(t))
+    const tab = await within(opens, until - Date.now(), `${t.name} did not open in time.`)
     const itsTurn = Promise.all([d.ready(tab, until - Date.now(), false), lastInLine.get(tab)])
     const sent = onItsWayTo(tab, async () => {
       const [ready] = await itsTurn
@@ -1534,7 +1537,8 @@ export function sessionVerb(
     text: string,
     caller: Pick<AgentCaller, 'tabId' | 'session'>,
     fromAssist: boolean,
-    onFailed?: () => void
+    onFailed?: () => void,
+    itSentThis = true
   ): Promise<AgentReply> => {
     const cannotHold = textItCannotHold(t.backend, text)
     if (cannotHold)
@@ -1562,6 +1566,7 @@ export function sessionVerb(
       const asking = askingWhenSent && d.asking(tab)
       return answered(asking ? `${sent} ${readsItAfterTheQuestion(t.name)}` : sent)
     }
+    const sentBy = itSentThis ? caller.session.sessionId : undefined
     const until = Date.now() + WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS
     const sent =
       t.tabId && !opens
@@ -1569,7 +1574,7 @@ export function sessionVerb(
         : onceOpenInLine(t, until, (tab) => sendBy(until, tab))
     void sent.catch((error: unknown) => {
       onFailed?.()
-      d.undelivered(caller.tabId, t, errorText(error))
+      d.undelivered(caller.tabId, t, errorText(error), sentBy)
     })
     return answered(`Will deliver when ${t.name} is ready.`)
   }
@@ -1703,7 +1708,7 @@ export function sessionVerb(
   ): void => {
     const cannotHold = textItCannotHold(to.backend, text)
     if (cannotHold) return d.undelivered(reportOn, to, cannotHoldRefusal(cannotHold))
-    void deliver('send', to, text, from, false)
+    void deliver('send', to, text, from, false, undefined, false)
       .then((reply) => reply.exit === 0 || d.undelivered(reportOn, to, reply.text))
       .catch((error: unknown) => d.undelivered(reportOn, to, errorText(error)))
   }

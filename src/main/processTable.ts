@@ -89,12 +89,17 @@ const psOptions = () => ({
   env: psEnvironment(),
   maxBuffer: 8 * 1024 * 1024,
   timeout: PS_DEADLINE_MS,
+  killSignal: 'SIGKILL' as const,
   encoding: 'utf8' as const
 })
 
 function readPs(): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile('ps', ['-axo', PS_COLUMNS], psOptions(), (err, stdout) => resolve(err ? null : stdout))
+    const givenUp = setTimeout(resolve, PS_DEADLINE_MS, null)
+    execFile('ps', ['-axo', PS_COLUMNS], psOptions(), (err, stdout) => {
+      clearTimeout(givenUp)
+      resolve(err ? null : stdout)
+    })
   })
 }
 
