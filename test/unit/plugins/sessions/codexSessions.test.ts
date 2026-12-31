@@ -7720,12 +7720,29 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
 
   it.each(
     PLACES.flatMap((place) => [
-      { place, saved: 'bypass', picks: [], runsWith: ASKS, counts: 'prompting', kept: 'default' },
-      { place, saved: 'bypass', picks: [], runsWith: UNASKED, counts: 'bypass', kept: 'bypass' },
       {
         place,
         saved: 'bypass',
         picks: [],
+        comesBack: false,
+        runsWith: ASKS,
+        counts: 'prompting',
+        kept: 'default'
+      },
+      {
+        place,
+        saved: 'bypass',
+        picks: [],
+        comesBack: false,
+        runsWith: UNASKED,
+        counts: 'bypass',
+        kept: 'bypass'
+      },
+      {
+        place,
+        saved: 'bypass',
+        picks: [],
+        comesBack: false,
         runsWith: NEVER_IN_A_SANDBOX_AS_0_161_0_ANSWERS,
         counts: 'bypass',
         kept: 'bypass'
@@ -7734,14 +7751,15 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
         place,
         saved: 'default',
         picks: [ASKS, UNASKED],
+        comesBack: true,
         runsWith: UNASKED,
         counts: 'bypass',
         kept: 'default'
       }
     ])
   )(
-    'on $place, a conversation saved as $saved, opened again from its row, where Codex answers $runsWith.approval / $runsWith.sandbox: it and a /fork of it count as $counts, and a later Koloft finds both kept as $kept',
-    async ({ place, saved, picks, runsWith, counts, kept }) => {
+    'on $place, a conversation saved as $saved, opened again from its row, where Codex answers $runsWith.approval / $runsWith.sandbox, with a /resume of another and back in between: $comesBack: it and a /fork of it count as $counts, and a later Koloft finds both kept as $kept',
+    async ({ place, saved, picks, comesBack, runsWith, counts, kept }) => {
       const cwd = everythingIsOn(place, { account: THE_ACCOUNT_SAYS })
       const first = await aConversationThatNeverAsksIn('a new tab', place, cwd)
       for (const pick of picks) first.thePersonPicks(pick)
@@ -7751,10 +7769,16 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
       expect(sessions.permissionAResumeKeeps(sessionId)).toBe(saved)
 
       const tab = inTheTab((await sessions.resume({ sessionId, cwd })).id, place)
-      await tab.resumes(A)
-      const itCounts = tab.permissionClass()
+      conversations.set(B, ASKS)
+      const resumed = comesBack ? [A, B, A] : [A]
+      const seen: string[] = []
+      for (const threadId of resumed) {
+        await tab.resumes(threadId)
+        seen.push(tab.permissionClass())
+      }
+      expect(seen).toEqual(resumed.map((threadId) => (threadId === A ? counts : 'prompting')))
       await tab.forks(A, ANOTHER)
-      expect([itCounts, tab.permissionClass()]).toEqual([counts, counts])
+      expect(tab.permissionClass()).toBe(counts)
 
       await koloftIsClosedAndOpened(place)
       const keeps = (id: string): unknown =>
