@@ -26,6 +26,8 @@ import {
   waitBooted,
   waitConductorStarted,
   waitRemoteFakeClaudeStartupTurnsEnded,
+  waitRemoteFakeClaudeTurnsEnded,
+  waitStartupTurnOver,
   wsRows,
   type AgentName
 } from './helpers/p1'
@@ -52,7 +54,7 @@ import {
   REMOTE_HOST,
   REMOTE_WS_NAME
 } from './helpers/remote'
-import { howTheButlerAnswers } from './helpers/answerByCode'
+import { howTheButlerAnswers, howToAnswer } from './helpers/answerByCode'
 import { koloftRunIn } from './helpers/remoteTab'
 import type { BackendId, SessionInfo } from '../../src/shared/types'
 import { crossSessionLine, writeLine } from '../../src/agents/claude/main/crossSessionMessage'
@@ -274,7 +276,9 @@ const promptsRun = (wire: CodexWireLine[]): string[] =>
   )
 
 const OWNERS_NO = 'no, use pnpm'
-const FROM_ANOTHER_SESSION = 'check the links'
+const THE_WORDS = 'check the links'
+const FROM_ANOTHER_SESSION = `run the unit tests and ${THE_WORDS}`
+const SENT_AS_THE_WORDS = `:) ${THE_WORDS}`
 
 interface ClaudeWhereAMessageWaits {
   session: SessionInfo
@@ -331,6 +335,24 @@ async function claudeAsksWhileAMessageWaits(
     read: () => messages().read,
     theWaitingOneEnds: () => fs.rmSync(runsWhile)
   }
+}
+
+async function anotherSessionIsStarted(page: Page, asks: SessionInfo): Promise<SessionInfo> {
+  await startSessionIn(page, 'ws-b')
+  await waitStartupTurnOver(page, 'ws-b')
+  const all = await page.evaluate(() => window.api.sessions.list())
+  return all.find((s) => s.alive && !s.overseer && s.tabId !== asks.tabId)!
+}
+
+async function koloftTakes(page: Page, from: SessionInfo, command: string): Promise<void> {
+  const { exit, said } = await koloftRunIn(page, from.tabId, command)
+  expect(exit, said).toBe('0')
+}
+
+function repliesHandedTo(env: E2EEnv, { sessionId }: SessionInfo, opening: string): string[] {
+  const { cwd } = readAllCalls(env).find((call) => call.sessionId === sessionId)!
+  const { read } = koloftMessagesIn(transcriptFile(env.home, cwd, sessionId))
+  return read.filter((said) => said.includes(opening))
 }
 
 async function roomThatShowsItsApproval(
@@ -750,6 +772,100 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
         } finally {
           await quitAndClose(app)
         }
+      })
+    })
+
+  // CODEX§3 CODEX§17
+  for (const { answers, remote, install } of [
+    { answers: 'another session', remote: false, install: installCodex },
+    { answers: 'another session', remote: true, install: installCodexOnFakeRemote },
+    { answers: 'the butler', remote: false, install: installCodex }
+  ])
+    test(`when ${answers} answers the approval of a Codex session ${remote ? 'on another machine' : 'at the Mac'} with a no and some words, while a message that holds the same words already waits there, it is handed the reply to its words, once, and never the reply to that message`, async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      install(env)
+      const withKoloft = remote ? withTheButlerAndARemoteWorkspace : withTheButler
+      await withKoloft(env, async (page) => {
+        const within = { timeout: STARTS_AND_ANSWERS_MS }
+        await newSessionInWith(page, remote ? REMOTE_WS_NAME : 'ws-a', 'Codex')
+        const codex = await sessionOf(page, 'codex')
+        await expect
+          .poll(async () => (await sessionOf(page, 'codex')).status, within)
+          .toBe('waiting')
+        const other = await anotherSessionIsStarted(page, codex)
+        const butler = (await page.evaluate(() => window.api.sessions.list())).find(
+          (s) => s.overseer
+        )!
+        const [answerer, sender] = answers === 'the butler' ? [butler, other] : [other, butler]
+        const wire = (): CodexWireLine[] =>
+          remote
+            ? machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+            : fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')
+        const lastQueued = (): string | undefined => promptsQueued(wire()).at(-1)
+        const lastRun = (): string | undefined => promptsRun(wire()).at(-1)
+
+        await koloftTakes(page, other, `session send ${codex.sessionId} approve it`)
+        const answer = await howToAnswer(page, answerer.tabId, codex.sessionId)
+        await koloftTakes(page, sender, `session send ${codex.sessionId} ${FROM_ANOTHER_SESSION}`)
+        const theWaitingOne = expect.stringContaining(`:) ${FROM_ANOTHER_SESSION}`)
+        await expect.poll(lastQueued, within).toEqual(theWaitingOne)
+        const runsWhile = path.join(
+          remote ? machineHome(env) : env.home,
+          HELD_WHILE_THIS_FILE_IS_THERE.codex
+        )
+        fs.writeFileSync(runsWhile, '')
+        await koloftTakes(page, answerer, `${answer} ${THE_WORDS}`)
+        const itsWords = expect.stringContaining(SENT_AS_THE_WORDS)
+        await expect.poll(lastQueued, within).toEqual(itsWords)
+        await expect.poll(lastRun, within).toEqual(theWaitingOne)
+
+        fs.rmSync(runsWhile)
+        await expect.poll(lastRun, within).toEqual(itsWords)
+        await expect
+          .poll(() => repliesHandedTo(env, answerer, 'Codex fixture answered: '), within)
+          .toEqual([itsWords])
+      })
+    })
+
+  // CC§13 CC§14
+  for (const remote of [false, true])
+    test(`when another session answers the approval of a Claude session ${remote ? 'on another machine' : 'at the Mac'} with a no and some words, while a message that holds the same words already waits there, it is handed the reply to its words, once, and never the reply to that message`, async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      env.launchEnv.KOLOFT_FAKE_PROGRAM_STATUS = '1'
+      const withKoloft = remote ? withTheButlerAndARemoteWorkspace : withTheButler
+      await withKoloft(env, async (page) => {
+        const within = { timeout: STARTS_AND_ANSWERS_MS }
+        const claude = await claudeAsksWhileAMessageWaits(page, env, remote)
+        const { sessionId } = claude.session
+        const claudeHome = remote ? machineHome(env) : env.home
+        fs.writeFileSync(path.join(claudeHome, 'fake-claude-repeats-no-tags'), '')
+        const theWordsRunWhile = path.join(claudeHome, 'fake-claude-peer-turn-held-for-the-words')
+        fs.writeFileSync(theWordsRunWhile, SENT_AS_THE_WORDS)
+        const answerer = await anotherSessionIsStarted(page, claude.session)
+
+        const answer = await howToAnswer(page, answerer.tabId, sessionId)
+        await koloftTakes(page, answerer, `${answer} ${THE_WORDS}`)
+        const itsWords = expect.stringContaining(SENT_AS_THE_WORDS)
+        await expect.poll(claude.queued, within).toEqual([FROM_ANOTHER_SESSION, itsWords])
+        expect(claude.read()).toEqual([FROM_ANOTHER_SESSION])
+
+        claude.theWaitingOneEnds()
+        await expect.poll(claude.read, within).toEqual([FROM_ANOTHER_SESSION, itsWords])
+        if (remote)
+          await waitRemoteFakeClaudeTurnsEnded(
+            page,
+            mirrorProjectsRoot(env),
+            [sessionId],
+            `Peer said: ${FROM_ANOTHER_SESSION}`
+          )
+        fs.rmSync(theWordsRunWhile)
+        await expect
+          .poll(() => repliesHandedTo(env, answerer, 'Peer said: '), within)
+          .toEqual([itsWords])
       })
     })
 

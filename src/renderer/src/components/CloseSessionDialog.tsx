@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX, type MouseEvent, type RefObject } from 'react'
+import { useEffect, useRef, useState, type JSX, type RefObject } from 'react'
 import { useStore } from '../store'
 import {
   closeConfirmBody,
@@ -37,12 +37,6 @@ function useDialogKeys(
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
-}
-
-function dropSecondClickOfADoubleClick(e: MouseEvent): void {
-  if (e.detail < 2) return
-  e.preventDefault()
-  e.stopPropagation()
 }
 
 export function CloseSessionDialog(): JSX.Element | null {
@@ -87,12 +81,7 @@ export function CloseSessionDialog(): JSX.Element | null {
   }
 
   return (
-    <div
-      className="modal-backdrop"
-      onMouseDownCapture={dropSecondClickOfADoubleClick}
-      onClickCapture={dropSecondClickOfADoubleClick}
-      onClick={dismiss}
-    >
+    <div className="modal-backdrop" onClick={dismiss}>
       <div className="modal lifecycle-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">{CLOSE_CONFIRM_TITLE}</div>
         <div className="modal-body">

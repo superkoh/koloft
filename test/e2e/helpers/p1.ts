@@ -953,17 +953,25 @@ function mirroredOnThisMac(mirrorProjects: string, sessionId: string): string {
   return file ? fs.readFileSync(file, 'utf8') : ''
 }
 
-export async function waitRemoteFakeClaudeStartupTurnsEnded(
+export const waitRemoteFakeClaudeStartupTurnsEnded = (
   page: Page,
   mirrorProjects: string,
   sessionIds: string[]
+): Promise<void> =>
+  waitRemoteFakeClaudeTurnsEnded(page, mirrorProjects, sessionIds, FAKE_STARTUP_REPLY)
+
+export async function waitRemoteFakeClaudeTurnsEnded(
+  page: Page,
+  mirrorProjects: string,
+  sessionIds: string[],
+  reply: string
 ): Promise<void> {
   for (const sessionId of sessionIds)
     await expect
       .poll(() => mirroredOnThisMac(mirrorProjects, sessionId), {
         timeout: A_LINE_THROUGH_SSH_AND_BACK_BY_THE_MIRROR_MS
       })
-      .toContain(FAKE_STARTUP_REPLY)
+      .toContain(reply)
   await page.waitForTimeout(
     PAST_THE_5_S_KOLOFT_WAITS_FOR_THE_LAST_WORDS_OF_A_TURN_ENDED_ON_A_TOOL_CALL_MS
   )
