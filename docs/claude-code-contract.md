@@ -2817,7 +2817,8 @@ the removal if Koloft quits first.
     `sessionId` the one before (1 of 1). A conversation that had entered a worktree **before** ← also
     had `originCwd`, with `template: "bg"` (1 of 1), so `originCwd` alone does not tell a typed task.
     2026-12-31, 2.1.293 and 2.1.358 linux-arm64 in Docker (`--network none`): the same (5 of 5), and it
-    stayed so after `/clear`. `template` is what tells them apart: never `"bg"` on a typed task.
+    stayed so after `/clear`. `template` tells them apart (a task for an agent itself named
+    `bg` was not tried).
   - With no turn after ←, the command stopped in `/tasks` and then `/clear`, the moved conversation
     had no transcript, and no record of the stop was found on disk (1 run on the Mac).
 - **What waking a stopped background session needs, seen in Koloft on a Mac.** 2026-12-29, CC
