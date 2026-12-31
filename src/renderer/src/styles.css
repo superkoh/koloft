@@ -487,6 +487,9 @@ body {
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+.toast.notice.below-bar {
+  top: 90px;
+}
 .toast.notice .mini {
   flex: 0 0 auto;
   margin-left: 4px;

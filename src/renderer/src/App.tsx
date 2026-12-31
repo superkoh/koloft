@@ -59,6 +59,8 @@ import {
   workbenchOwnerLive,
   consumeRestartExit,
   endedTabCanStartAgain,
+  endedTabsNotice,
+  endedTabsStillToTell,
   keptTabsToClose,
   launchAndAddTab,
   launchToStartAgain,
@@ -97,7 +99,8 @@ import {
   welcomeTarget
 } from './sessionRows'
 import { beginLayoutDrag, endLayoutDrag } from './resizeGate'
-import { HOW_TO_START_AGAIN, unexpectedExitNotice, unexpectedExitWanted } from './closeSession'
+import { EndedBar } from './components/EndedBar'
+import { HOW_TO_START_AGAIN, unexpectedExitWanted, whyItEnded } from './closeSession'
 import {
   koloftScreenLine,
   lastLinesOnceWritten,
@@ -323,6 +326,25 @@ export default function App(): JSX.Element {
   const toastReveal = useStore((s) => s.toastReveal)
   const notice = useStore((s) => s.notice)
   const noticeOpens = notice?.opens
+  const endedNotice = useStore(endedTabsNotice)
+  const shownNotice = notice
+    ? {
+        text: notice.text,
+        button: noticeOpens && {
+          label: openerLabel(noticeOpens),
+          press: () => useStore.getState().openModelSetting(noticeOpens)
+        },
+        close: () => useStore.getState().dismissNotice()
+      }
+    : endedNotice && {
+        text: endedNotice,
+        button: {
+          label: 'Show',
+          press: () =>
+            visitAndReveal(endedTabsStillToTell(useStore.getState()).find((e) => !e.seen)!.id)
+        },
+        close: () => useStore.getState().dismissEndedTabs()
+      }
   const defaultsOf = useStore((s) => s.sessionDefaultsOf)
   const overlay = useStore((s) => s.overlay)
   const showOverlay = useStore((s) => s.showOverlay)
@@ -1075,6 +1097,10 @@ export default function App(): JSX.Element {
   }, [activeTabId])
 
   useEffect(() => {
+    if (activeTabId && !centrePage) useStore.getState().sawEndedTab(activeTabId)
+  }, [activeTabId, centrePage])
+
+  useEffect(() => {
     window.api.attention.activeTab(centrePage ? null : activeTabId)
   }, [activeTabId, centrePage])
 
@@ -1120,12 +1146,13 @@ export default function App(): JSX.Element {
       const tab = e.unexpected ? tabAsItsAgent(found) : found
       if (tab?.sessionId) releaseResume(tab.sessionId)
       if (unexpectedExitWanted(tab, e, runStarted)) {
-        const notice = unexpectedExitNotice(e, tab.kind, tabEverBound(tab.id))
-        useStore.getState().showToast(notice)
-        if (useStore.getState().keepEndedTab(e.id, endedRowNote(e), e.unexpected)) {
+        const why = whyItEnded(e, tab.kind, tabEverBound(tab.id))
+        const kept = useStore.getState().keepEndedTab(e.id, endedRowNote(e), why)
+        if (!kept || why.beforeItStarted) useStore.getState().showToast(why.onItsScreen)
+        if (kept) {
           void lastLinesOnceWritten(e.id, LAST_SCREEN_LINES_LOGGED).then(async (lines) => {
             window.api.terminal.logUnexpectedExit({ id: e.id, lines })
-            writeOnScreen(e.id, `\x1b[0m\r\n${koloftScreenLine(notice)}`)
+            writeOnScreen(e.id, `\x1b[0m\r\n${koloftScreenLine(why.onItsScreen)}`)
             if (await endedTabCanStartAgain(e.id).catch(() => false))
               writeOnScreen(e.id, koloftScreenLine(HOW_TO_START_AGAIN))
           })
@@ -1865,6 +1892,13 @@ export default function App(): JSX.Element {
                   )}
                 </div>
               )}
+              {activeTab?.ended?.why && (
+                <EndedBar
+                  key={activeTab.id}
+                  tabId={activeTab.id}
+                  why={activeTab.ended.why.onItsBar}
+                />
+              )}
               <div className="terminals">
                 {tabs.flatMap((t) => {
                   const overTerminal = overTerminalOf(t.id)
@@ -2234,24 +2268,24 @@ export default function App(): JSX.Element {
               <span className="toast-msg">{toast}</span>
             </div>
           ) : (
-            notice && (
-              <div className="toast notice" role="alert">
-                <span className="toast-msg" title={notice.text}>
-                  {notice.text}
+            shownNotice && (
+              <div
+                className={'toast notice' + (activeTab?.ended?.why ? ' below-bar' : '')}
+                role="alert"
+              >
+                <span className="toast-msg" title={shownNotice.text}>
+                  {shownNotice.text}
                 </span>
-                {noticeOpens && (
-                  <button
-                    className="mini"
-                    onClick={() => useStore.getState().openModelSetting(noticeOpens)}
-                  >
-                    {openerLabel(noticeOpens)}
+                {shownNotice.button && (
+                  <button className="mini" onClick={shownNotice.button.press}>
+                    {shownNotice.button.label}
                   </button>
                 )}
                 <span
                   className="modal-close"
                   role="button"
                   aria-label="Close"
-                  onClick={() => useStore.getState().dismissNotice()}
+                  onClick={shownNotice.close}
                 >
                   <IconClose size={14} />
                 </span>

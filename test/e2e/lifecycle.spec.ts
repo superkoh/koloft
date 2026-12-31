@@ -12,6 +12,9 @@ import {
 } from './helpers/app'
 import { seedSettings, type E2EEnv } from './helpers/env'
 import {
+  ENDED_FROM_OUTSIDE,
+  ENDED_ROW_NOTE,
+  endedBar,
   type AgentName,
   centerTerm,
   chooseBackend,
@@ -217,7 +220,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     expect(resumedId(calls[1])).toBe(first.sessionId)
   })
 
-  test('T-LIFE-15: a SIGHUP reports SessionEnd(other) and the row stays, cold', async ({
+  test('T-LIFE-15: a SIGHUP from outside Koloft, on which Claude reports SessionEnd(other), leaves its row there, cold, marked as ended', async ({
     app,
     page,
     env
@@ -235,9 +238,10 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     await expect(page.locator('.ws .ws-tab')).toHaveCount(1)
 
     await page.waitForTimeout(SILENCE_LONGER_THAN_TWO_LIVENESS_SWEEPS_OF_2500_MS)
-    expect(
-      (await pendingAttention(page)).filter((e) => e.sessionId === call.sessionId)
-    ).toHaveLength(0)
+    expect((await pendingAttention(page)).map((e) => [e.kind, e.sessionId])).toEqual([
+      ['exited', call.sessionId]
+    ])
+    await expect(row.locator('.ws-tab-sub')).toHaveText(ENDED_ROW_NOTE)
     await expect(page.locator('.ws .ws-tab')).toHaveCount(1)
     await expect(row).toHaveClass(/\bcold\b/)
   })
@@ -326,7 +330,7 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
     expect(layoutOnDisk(env).members).toContain(call.sessionId)
   })
 
-  test('T-LIFE-05: a session that dies keeps its tab selected and says killed by signal in a toast and on its row; ⌘W then selects its workspace row and leaves a cold, unselected row', async ({
+  test('T-LIFE-05: a session that dies keeps its tab selected, and a bar above its screen and its row say that something outside Koloft ended it; ⌘W then selects its workspace row and leaves a cold, unselected row', async ({
     app,
     page,
     env
@@ -340,8 +344,11 @@ test.describe('Session lifecycle · go-cold paths, cold-row resume, cold restart
 
     killSession(session.pid, env)
     // PLATFORM§29
-    await expect(page.locator('.toast-msg')).toContainText('killed by signal', { timeout: 20_000 })
+    await expect(endedBar(page)).toContainText('Something outside Koloft ended this session', {
+      timeout: 20_000
+    })
     await expect(row.locator('.ws-tab-sub')).toHaveText('main · killed (signal 9)')
+    await expect(row.locator('.ws-tab-act')).toHaveText(ENDED_FROM_OUTSIDE)
     await expect(row).toHaveClass(/\bcold\b/)
     await expect(row).toHaveClass(/\bactive\b/)
     await snap(page, 'T-LIFE-05')

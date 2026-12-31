@@ -1261,7 +1261,32 @@ export function exitedAbnormally(exit: Pick<TerminalExit, 'exitCode' | 'signal'>
   return exit.exitCode !== 0 || !!exit.signal
 }
 
+const SIGHUP = 1
+const SIGINT = 2
+const SIGQUIT = 3
+const SIGKILL = 9
+const SIGTERM = 15
+const SENT_BY_ANOTHER_PROGRAM: ReadonlySet<number> = new Set([
+  SIGHUP,
+  SIGINT,
+  SIGQUIT,
+  SIGKILL,
+  SIGTERM
+])
+const A_SHELL_ADDS_TO_A_SIGNAL = 128
+
+export function endedFromOutside(
+  unexpectedExit: Pick<TerminalExit, 'exitCode' | 'signal'>
+): boolean {
+  const { exitCode, signal } = unexpectedExit
+  return (
+    !exitedAbnormally(unexpectedExit) ||
+    SENT_BY_ANOTHER_PROGRAM.has(signal || exitCode - A_SHELL_ADDS_TO_A_SIGNAL)
+  )
+}
+
 export function endedRowNote(exit: Pick<TerminalExit, 'exitCode' | 'signal'>): string {
+  if (!exitedAbnormally(exit)) return 'killed'
   return exit.signal ? `killed (signal ${exit.signal})` : `exited (code ${exit.exitCode})`
 }
 

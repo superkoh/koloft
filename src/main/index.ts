@@ -88,7 +88,14 @@ import {
   loadLastRunPendingNudges,
   savePendingNudges
 } from './pendingNudgesFile'
-import { route, routeHighInboxCard, dockBadgeTextFor, notificationTitle } from './notifyRouter'
+import {
+  route,
+  routeHighInboxCard,
+  dockBadgeTextFor,
+  notificationTitle,
+  type RouteDecision as OutletDecision
+} from './notifyRouter'
+import { EndedTogether } from './endedTogether'
 import { setupShim } from './shim'
 import { openDropTarget, type OpenDrop } from '@core/openDrop'
 import { leaveForOS, openUrlExternally, osOpenFallback } from './osOpen'
@@ -310,6 +317,7 @@ import {
   BROWSER_PARTITION,
   PENDING_SESSION_TITLE,
   PLACEHOLDER_TITLES,
+  endedFromOutside,
   exitedAbnormally,
   GIT_PLATFORMS,
   isHttpUrl,
@@ -1464,6 +1472,7 @@ const osCardNotifications = new Map<string, OsNotification>()
 function withdrawOsNotificationFrom(map: Map<string, OsNotification>, key: string): void {
   const n = map.get(key)
   map.delete(key)
+  if (n && [...map.values()].includes(n)) return
   try {
     n?.close()
   } catch {}
@@ -1500,7 +1509,10 @@ function ownerSeesTheTabTheyWatch(): void {
 }
 
 function osNotificationText(event: AttentionEvent): { title: string; body: string } {
-  const reason = attentionReason(event)
+  const reason =
+    event.kind === 'exited' && endedFromOutsideTabs.has(event.tabId)
+      ? 'ended by something outside Koloft'
+      : attentionReason(event)
   const folder = projectFolderName(event)
   return {
     title: notificationTitle(event, (tabId) => backendIdOf(ptyMgr.get(tabId)?.kind)),
@@ -1580,17 +1592,49 @@ function showHighCardOsNotification(
   n.show()
 }
 
-function showOsNotification(event: AttentionEvent): void {
-  const n = osNotification(osNotificationText(event))
+function showOsNotification(event: AttentionEvent, ...endedWithIt: AttentionEvent[]): void {
+  const events = [event, ...endedWithIt]
+  const n = osNotification(
+    endedWithIt.length ? textForSeveralEnded(events) : osNotificationText(event)
+  )
   if (!n) return
   n.on('click', () => {
-    osNotifications.delete(event.tabId)
+    for (const { tabId } of events)
+      if (osNotifications.get(tabId) === n) osNotifications.delete(tabId)
     openWhatTheNotificationIsAbout(event)
   })
-  withdrawOsNotification(event.tabId)
-  osNotifications.set(event.tabId, n)
+  for (const { tabId } of events) {
+    withdrawOsNotification(tabId)
+    osNotifications.set(tabId, n)
+  }
   n.show()
 }
+
+const endedFromOutsideTabs = new Set<string>()
+
+function textForSeveralEnded(events: AttentionEvent[]): { title: string; body: string } {
+  return {
+    title: `${events.length} sessions ended`,
+    body: events.every((e) => endedFromOutsideTabs.has(e.tabId))
+      ? 'Something outside Koloft ended them'
+      : 'They ended unexpectedly'
+  }
+}
+
+const endedTogether = new EndedTogether((events) => {
+  const stillMarked = attention.list().filter((m) => m.kind === 'exited')
+  const stillEnded = events.filter((e) => stillMarked.some((m) => m.tabId === e.tabId))
+  const [first, ...others] = stillEnded.filter((e) => routeOf(e).os)
+  if (first) showOsNotification(first, ...others)
+  if (stillEnded.some((e) => routeOf(e).sound)) beep()
+})
+
+function beep(): void {
+  if (!BACKGROUND_TEST) shell.beep()
+}
+
+const routeOf = (event: AttentionEvent): OutletDecision =>
+  route(event, windowFocused(), loadSettings(), watchedTab())
 
 function notifyPlain(title: string, body: string): void {
   osNotification({ title, body })?.show()
@@ -1607,15 +1651,16 @@ function consumeOutletDedupe(tabId: string): void {
 }
 
 function routeAttentionEvent(event: AttentionEvent): void {
-  const decision = route(event, windowFocused(), loadSettings(), watchedTab())
+  const decision = routeOf(event)
   if (!decision.os && !decision.sound) return
   const outletKey = `${event.tabId}:${event.kind}`
   const lastAt = recentOutlets.get(outletKey)
   const now = Date.now()
   if (lastAt !== undefined && now - lastAt < OUTLET_FLAP_DEDUPE_MS) return
   recentOutlets.set(outletKey, now)
+  if (event.kind === 'exited') return endedTogether.ended(event)
   if (decision.os) showOsNotification(event)
-  if (decision.sound && !BACKGROUND_TEST) shell.beep()
+  if (decision.sound) beep()
 }
 let mainWindow: BrowserWindow | null = null
 
@@ -3520,8 +3565,9 @@ app.whenReady().then(() => {
       !e.endedByKoloft &&
       !closedTabs.has(e.id) &&
       !quitCommitted &&
-      exitedAbnormally(e) &&
-      !!backendIdOf(exited?.kind)
+      !!backendIdOf(exited?.kind) &&
+      (exitedAbnormally(e) || killedYetExitedAsIfQuit(e))
+    if (unexpected && endedFromOutside(e)) endedFromOutsideTabs.add(e.id)
     if (unexpected && exited)
       unexpectedExits.set(e.id, {
         heading: unexpectedExitHeading(exited, e),
@@ -3536,7 +3582,6 @@ app.whenReady().then(() => {
       exitCode: e.exitCode,
       signal: e.signal,
       asleep,
-      crashed: !quitCommitted && exitedAbnormally(e),
       sessionGoesOn: quitCommitted || asleep || restarting,
       left: left ?? undefined,
       lastSession: exited?.resumeSessionId ?? startedSessions.lastIn(e.id),
@@ -4729,6 +4774,19 @@ function unexpectedExitHeading(h: PtyHandle, e: TerminalExit): string {
   const where = h.remoteHost ? `${h.remoteHost}:${h.cwd}` : h.cwd
   const after = Math.round((Date.now() - h.startedAt) / 1000)
   return `${h.kind} tab ${h.id} ${how} in ${where}, ${after}s after it started; its last screen:`
+}
+
+const A_PRESSED_KEY_QUITS_AN_AGENT_WITHIN_MS = 5000
+
+// AGY§1
+function killedYetExitedAsIfQuit(e: { id: string; noEndingSeen: boolean }): boolean {
+  const agent = backendIdOf(ptyMgr.get(e.id)?.kind)
+  return (
+    !!agent &&
+    agentManifest(agent).flags.exitsAsIfThePersonQuitWhenKilled &&
+    !e.noEndingSeen &&
+    !ptyMgr.keysPressedSince(e.id, Date.now() - A_PRESSED_KEY_QUITS_AN_AGENT_WITHIN_MS)
+  )
 }
 
 function logUnexpectedExit(screen: UnexpectedExitScreen): void {

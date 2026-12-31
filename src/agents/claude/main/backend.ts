@@ -1,6 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { setTimeout as wait } from 'timers/promises'
 import type {
   AccountMeta,
   BackendAvailability,
@@ -823,8 +824,8 @@ export class ClaudeBackend implements SessionBackend {
     })
   }
 
-  tabExited({ tabId, crashed }: TabExit): void {
-    this.onPtyExit(tabId, crashed)
+  tabExited({ tabId, unexpected }: TabExit): void {
+    this.onPtyExit(tabId, !!unexpected)
     this.d.tracker.setAlive(tabId, false)
     this.d.store()?.launchEnded(tabId)
     this.launchedInWorkspace.delete(tabId)
@@ -1335,7 +1336,7 @@ export class ClaudeBackend implements SessionBackend {
     if (process.platform !== 'win32') this.startLivenessSweep()
   }
 
-  onPtyExit(tabId: string, crashed: boolean): void {
+  onPtyExit(tabId: string, unexpected: boolean): void {
     this.noLongerStarting(tabId)
     this.pickedSkipFlag.delete(tabId)
     this.launchedBypassing.delete(tabId)
@@ -1352,17 +1353,21 @@ export class ClaudeBackend implements SessionBackend {
     const title = this.titleOf(tabId)
     if (!remote) {
       // CC§1
-      const reportedEnd = this.drainExitRegistration(this.hookRegDir, tabId)
+      this.drainExitRegistration(this.hookRegDir, tabId)
       this.dropStatusLog(this.hookRegDir, tabId)
       removeConductorMarker(this.hookRegDir, tabId)
-      if (crashed && sid && !reportedEnd)
+      if (unexpected && sid)
         this.emit(tabId, { type: 'exited', clean: false, title, sessionId: sid })
       return
     }
     this.d.tracker.untrack(tabId)
     const userData = this.d.userData()
     fs.rmSync(tabPackageDir(userData, tabId), { recursive: true, force: true })
-    void this.drainRemoteExit(remote.host, mirrorHookDir(userData, remote.host), tabId, sid, title)
+    void this.drainRemoteExit(remote.host, mirrorHookDir(userData, remote.host), tabId, {
+      sid,
+      title,
+      unexpected
+    })
   }
 
   private startLivenessSweep(): void {
@@ -1962,8 +1967,7 @@ export class ClaudeBackend implements SessionBackend {
     host: string,
     mirrorDir: string,
     tabId: string,
-    sid?: string,
-    title?: string
+    { sid, title, unexpected }: { sid?: string; title?: string; unexpected: boolean }
   ): Promise<void> {
     this.d.machines.pokeNow(host)
     const hit = sid ? await this.remoteExitReport(mirrorDir, sid) : undefined
@@ -1972,7 +1976,8 @@ export class ClaudeBackend implements SessionBackend {
       if (sid && !stillBound)
         this.d.store()?.dropOwnership(sid, `the remote claude ended (${hit.raw.reason})`)
     }
-    if (!hit && sid && this.remoteSessionGone(host, sid))
+    if (hit && unexpected) await wait(A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS)
+    if ((!hit || unexpected) && sid && this.remoteSessionGone(host, sid))
       this.emit(tabId, { type: 'exited', clean: false, title, sessionId: sid })
     for (const name of new Set([`${tabId}.json`, hit?.name ?? ''])) {
       if (name) fs.rmSync(path.join(mirrorDir, name), { force: true })
@@ -2002,17 +2007,16 @@ export class ClaudeBackend implements SessionBackend {
     })
   }
 
-  private drainExitRegistration(regDir: string, tabId: string): boolean {
+  private drainExitRegistration(regDir: string, tabId: string): void {
     let raw: { event?: string; reason?: string }
     try {
       raw = JSON.parse(fs.readFileSync(path.join(regDir, `${tabId}.json`), 'utf8'))
     } catch {
-      return false
+      return
     }
     if (raw.event === 'end' && EVICTING_END_REASONS.has(raw.reason ?? '')) {
       this.handleHookRegistration(raw)
     }
-    return raw.event === 'end'
   }
 
   private handleHookRegistration(raw: unknown): void {
@@ -2030,8 +2034,9 @@ export class ClaudeBackend implements SessionBackend {
     // CC§5
     if (!ownsHookReport(obj, this.sessionIdOf(obj.tabId))) return
     if (obj.event === 'end') {
-      this.emit(obj.tabId, { type: 'exited', clean: true })
+      // CC§1
       if (EVICTING_END_REASONS.has(obj.reason ?? '')) {
+        this.emit(obj.tabId, { type: 'exited', clean: true })
         const sid = this.sessionIdOf(obj.tabId)
         tracker.untrack(obj.tabId)
         const stillBound = !!sid && tracker.list().some((s) => s.alive && s.sessionId === sid)

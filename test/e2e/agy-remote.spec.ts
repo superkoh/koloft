@@ -23,6 +23,8 @@ import {
   type E2EEnv
 } from './helpers/env'
 import {
+  ENDED_FROM_OUTSIDE,
+  endedBar,
   agyQuotaUsed,
   centerTerm,
   chooseBackend,
@@ -1131,7 +1133,7 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
     expect(fs.readdirSync(accounts)).toEqual(accountsBefore)
   })
 
-  test('an Antigravity agent that dies on the machine keeps its tab: the screen says its exit code, Koloft says it ended unexpectedly with no key pressed, and its row stays saying “exited (code 137)” with the “exited” mark', async ({
+  test('an Antigravity agent that dies on the machine keeps its tab: the screen says its exit code, Koloft says something outside it ended it with no key pressed, and its row stays saying “exited (code 137)” with the “exited” mark', async ({
     env
   }) => {
     setUp(env)
@@ -1151,15 +1153,11 @@ test.describe('Antigravity sessions in a remote workspace, over the fake ssh wit
       await expect
         .poll(() => terminalText(page, tabId), { timeout: 30_000 })
         .toContain('stopped with exit code 137')
-      await expect(
-        page.locator('.toast', {
-          hasText: 'Antigravity session ended unexpectedly (exit code 137)'
-        })
-      ).toBeVisible()
+      await expect(endedBar(page)).toBeVisible()
       await expect(row.locator('.ws-tab-sub')).toContainText('exited (code 137)')
       await expect
         .poll(() => terminalText(page, tabId))
-        .toContain('[Koloft] Antigravity session ended unexpectedly (exit code 137)')
+        .toContain(`[Koloft] ${ENDED_FROM_OUTSIDE} (exit code 137)`)
       await expect
         .poll(async () => (await pendingAttention(page)).map((a) => a.kind), { timeout: 60_000 })
         .toContain('exited')

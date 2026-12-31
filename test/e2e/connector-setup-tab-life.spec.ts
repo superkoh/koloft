@@ -216,7 +216,7 @@ test.describe('A connector setup tab’s life: restart, staying awake, crash, cl
     }
   })
 
-  test('when the setup agent ends unexpectedly while the owner is asked for the key, the owner sees the ended-unexpectedly toast, the setup tab closes and the setup is forgotten with nothing left waiting on the owner; Connect account starts over in a new setup tab', async ({
+  test('when the setup agent ends unexpectedly while the owner is asked for the key, a toast tells the owner it stopped with an error, the setup tab closes and the setup is forgotten with nothing left waiting on the owner; Connect account starts over in a new setup tab', async ({
     env
   }) => {
     useTestConnector(env)
@@ -236,7 +236,7 @@ test.describe('A connector setup tab’s life: restart, staying awake, crash, cl
       fs.writeFileSync(path.join(env.home, 'fake-claude-crash-after-end'), '1')
       await typeInTab(page, setupTab, '/exit')
       await expect(page.locator('.toast-msg')).toHaveText(
-        'Claude session ended unexpectedly (exit code 1)',
+        'Claude stopped with an error (exit code 1)',
         { timeout: SETUP_STEP_MS }
       )
       await expect.poll(() => termIds(page), { timeout: SETUP_STEP_MS }).not.toContain(setupTab)

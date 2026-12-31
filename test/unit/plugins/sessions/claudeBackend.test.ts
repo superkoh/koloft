@@ -1242,9 +1242,7 @@ describe('ClaudeBackend: the tabs of a workspace on this Mac', () => {
       tracker.bindSession('pty-binds', '', sessionId, world.repo)
       expect(backend.tabsIn(world.repo)).toEqual(['pty-binds', 'pty-ends'])
 
-      backend.tabExited({ tabId: 'pty-ends', crashed: false } as Parameters<
-        typeof backend.tabExited
-      >[0])
+      backend.tabExited({ tabId: 'pty-ends', exitCode: 0 })
       expect(backend.tabsIn(world.repo)).toEqual(['pty-binds'])
       tracker.untrack('pty-binds')
     } finally {

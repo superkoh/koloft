@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import type { SessionInfo, UpdateCheckResult, WorkspaceRows } from '@shared/types'
 import {
   boundSessionId,
+  endedTabsStillToTell,
   launchToStartAgain,
   tabAsItsAgent,
   tabForSession,
@@ -14,6 +15,7 @@ import {
   launchAndAddTab,
   NoticeShown
 } from '../../src/renderer/src/store'
+import { whyItEnded } from '../../src/renderer/src/closeSession'
 import { welcomeTarget } from '../../src/renderer/src/sessionRows'
 import type { LaunchNotice, SettingToOpen } from '@shared/pickAgain'
 import { openerLabel } from '@shared/pickAgain'
@@ -220,6 +222,54 @@ describe('store: claude → shell revert, only after a session actually bound', 
     s.addTab({ id: 'end4', kind: 'codex', title: 'Codex', cwd: '/elsewhere', alive: true })
     expect(s.keepEndedTab('end4', 'exited (code 1)')).toBe(false)
     expect(useStore.getState().tabs.find((x) => x.id === 'end4')).toMatchObject({ alive: true })
+  })
+
+  it('the message about ended sessions grows as more end and goes only once each was looked at, closed or started again, or the owner closes it; one that ended on screen counts as looked at, one that ended behind a page does not, and a session that never started is not in it', () => {
+    const killed = whyItEnded({ exitCode: 143 }, 'claude', true)
+    const neverStarted = whyItEnded({ exitCode: 1 }, 'claude', false)
+    const told = (): string[] =>
+      endedTabsStillToTell(useStore.getState()).map((t) => (t.seen ? `${t.id} seen` : t.id))
+    const s = useStore.getState()
+    s.dismissEndedTabs()
+    useStore.setState({
+      claimedWorkspaces: [],
+      centrePage: null,
+      workspaceRows: [
+        { workspace: { path: '/w', missing: false, isGit: true, hasHistory: true }, rows: [] }
+      ]
+    })
+    for (const id of ['told-1', 'told-2', 'told-3', 'told-4', 'told-early'])
+      s.addTab({ id, kind: 'claude', title: 'My run', cwd: '/w', alive: true })
+    const onScreen = (activeTabId: string): void => useStore.setState({ activeTabId })
+    const ends = (id: string, why = killed): boolean => s.keepEndedTab(id, 'exited', why)
+
+    onScreen('told-1')
+    ends('told-1')
+    ends('told-early', neverStarted)
+    expect(told()).toEqual([])
+    ends('told-2')
+    ends('told-3')
+    expect(told()).toEqual(['told-2', 'told-3'])
+
+    s.sawEndedTab('told-2')
+    expect(told()).toEqual(['told-2 seen', 'told-3'])
+    useStore.setState((now) => ({ tabs: now.tabs.filter((t) => t.id !== 'told-3') }))
+    expect(told()).toEqual([])
+
+    onScreen('told-4')
+    useStore.setState({ centrePage: 'inbox' })
+    ends('told-4')
+    expect(told()).toEqual(['told-4'])
+    useStore.setState((now) => ({
+      tabs: now.tabs.map((t) => (t.id === 'told-4' ? { ...t, ended: undefined } : t))
+    }))
+    expect(told()).toEqual([])
+
+    ends('told-4')
+    expect(told()).toEqual(['told-4'])
+    s.dismissEndedTabs()
+    expect(told()).toEqual([])
+    useStore.setState({ centrePage: null })
   })
 
   it('does NOT revert a claude tab that never bound a session (launch window)', () => {

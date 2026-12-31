@@ -278,12 +278,11 @@ const ended = (tabId: string, over: Partial<TabEnded> = {}): TabEnded => ({
   tabId,
   exitCode: 0,
   asleep: false,
-  crashed: false,
   sessionGoesOn: false,
   ...over
 })
 
-const crashed = (tabId: string): TabEnded => ended(tabId, { exitCode: 1, crashed: true })
+const crashed = (tabId: string): TabEnded => ended(tabId, { exitCode: 1, unexpected: true })
 
 const claudeTabNow = (a: ThreeAgents): unknown => ({
   alive: a.claude.tracker.infoOf(CLAUDE_TAB)?.alive,
@@ -357,7 +356,8 @@ describe('a session tab whose terminal ended, told to the three real backends th
     })
   })
 
-  it('Claude Code: a tab on this Mac whose claude wrote its end report and then exited with a failure is not reported as exited a second time, and its row is no longer alive', async () => {
+  // CC§1
+  it('Claude Code: a tab on this Mac whose claude was told to end by another program, so it wrote an end report and then exited with 143, is reported as exited with its session, once, and its row is no longer alive', async () => {
     const a = await aTabOfEveryAgent()
     fs.writeFileSync(
       path.join(world.regDir, `${CLAUDE_TAB}.json`),
@@ -368,11 +368,11 @@ describe('a session tab whose terminal ended, told to the three real backends th
         sessionId: CLAUDE_SESSION
       })
     )
-    a.lifecycle.emit('teardown', crashed(CLAUDE_TAB))
+    a.lifecycle.emit('teardown', ended(CLAUDE_TAB, { exitCode: 143, unexpected: true }))
     expect(claudeTabNow(a)).toEqual({
       alive: false,
       session: CLAUDE_SESSION,
-      sent: [],
+      sent: [REPORTED_AS_EXITED_UNCLEANLY],
       rowsReread: 0
     })
   })
@@ -646,7 +646,7 @@ function endTheTab(a: ThreeAgents, order: Order, exit: TabEnded): void {
   const code = exit.signal ? -1 : exit.exitCode
   const failed = (error: unknown): void => void toasts.push(String(error))
   const stored = [a.codex.sessions, a.agy.sessions]
-  a.claude.backend.onPtyExit(tabId, exit.crashed)
+  a.claude.backend.onPtyExit(tabId, !!exit.unexpected)
   a.claude.tracker.setAlive(tabId, false)
   if (order === LETS_GO_LAST) {
     void stored

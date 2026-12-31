@@ -42,6 +42,7 @@ import { holdTheQueueOfTurnsCutOffIn, promptsAnswered } from './helpers/codexQue
 import { cronDialog, histLines, showJobs, shownHistLines, showRunHistory } from './helpers/cron'
 import { expectBranchGone, runGit } from './helpers/gitFixture'
 import {
+  ENDED_FROM_OUTSIDE,
   appendedPrompt,
   auxIcon,
   centerTerm,
@@ -866,9 +867,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
       killSession(call.pid, env)
 
-      await expect(toastMsg(page)).toHaveText(/^Claude session ended: killed by signal \d+$/, {
-        timeout: 20_000
-      })
+      await expect(row.locator('.ws-tab-act')).toHaveText(ENDED_FROM_OUTSIDE, { timeout: 20_000 })
       await expect(row.locator('.ws-tab-sub')).toContainText(/killed \(signal \d+\)/)
       await expect.poll(() => tabDisplays(page)).toHaveLength(1)
       await expect

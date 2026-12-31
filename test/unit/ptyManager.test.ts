@@ -4,13 +4,15 @@ import os from 'os'
 
 import { PtyManager, foregroundName, tabInstancePid } from '../../src/main/ptyManager'
 import { CODEX_TAB_ENV } from '../../src/agents/codex/main/codexSessions'
-import { launchLine } from '../../src/main/remote/launch'
+import { launchLine, LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT } from '../../src/main/remote/launch'
 import { RECONNECT_NOTICE } from '../../src/main/remote/typedIntoADyingLine'
 import { browserControlPathOf, holdsPass, passOf } from '../../src/main/tabPass'
 import { FakeTerminal, FakeTerminals, HOLDER_FILE } from './helpers/fakeTerminals'
 import { toOpen } from './helpers/realTerminals'
 
 const SHIM = true
+const FOCUS_REPORT = '\x1b[I'
+const CURSOR_POSITION_ANSWER = '\x1b[12;40R'
 const SHIM_WITH_HOOKS = { hookSettings: (id: string) => `/koloft/hooks/${id}.json` }
 
 const POLLUTANTS = {
@@ -336,6 +338,33 @@ describe('PtyManager handles after the pty exits', () => {
     mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
     terminals.last.ended({ exitCode: 1 })
     expect(exits.map((e) => e.endedByKoloft)).toEqual([true, false])
+  })
+
+  // PLATFORM§35
+  it('a session on another machine whose terminal left with no ending there, as when another Koloft took the session over, reads as code 0 with no ending seen; the same code from a tab on this Mac is that program’s own', () => {
+    const mgr = new PtyManager(terminals)
+    const exits: { exitCode: number; noEndingSeen: boolean }[] = []
+    mgr.on('exit', (e) => exits.push(e))
+    for (const remoteHost of ['devbox', undefined]) {
+      mgr.create({ kind: 'agy', koloftShim: SHIM, cwd: os.tmpdir(), remoteHost })
+      terminals.last.ended({ exitCode: LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT })
+    }
+    expect(exits).toMatchObject([
+      { exitCode: 0, noEndingSeen: true },
+      { exitCode: LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT, noEndingSeen: false }
+    ])
+  })
+
+  it('a key counts as pressed whether the owner or Koloft typed it, and what the terminal answers by itself does not', async () => {
+    const mgr = new PtyManager(terminals)
+    const { id } = mgr.create({ kind: 'agy', koloftShim: SHIM, cwd: os.tmpdir() })
+    const before = Date.now()
+    mgr.write(id, FOCUS_REPORT)
+    mgr.write(id, CURSOR_POSITION_ANSWER)
+    expect(mgr.keysPressedSince(id, before)).toBe(false)
+    await mgr.type(id, ['/exit'])
+    expect(mgr.keysPressedSince(id, before)).toBe(true)
+    expect(mgr.keysPressedSince(id, Date.now() + 1)).toBe(false)
   })
 
   describe('a start refused by a failed write ends the login shell it already spawned, leaves no line file behind, and still refuses with that error', () => {

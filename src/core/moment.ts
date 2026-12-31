@@ -32,7 +32,6 @@ export type AgentExit = Pick<TerminalExit, 'exitCode' | 'signal' | 'unexpected'>
 export interface TabEnded extends AgentExit {
   tabId: string
   asleep: boolean
-  crashed: boolean
   sessionGoesOn: boolean
   left?: LeftTab
   lastSession?: string

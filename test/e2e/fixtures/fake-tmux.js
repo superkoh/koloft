@@ -86,6 +86,8 @@ function attach(name, paneJustStarted = false) {
   // PLATFORM§83
   process.stdout.write('\x1b[?1h\x1b=')
   process.on('exit', () => process.stdout.write('\x1b[?1l\x1b>'))
+  const anotherClientAttached = () => process.exit(0)
+  process.on('SIGUSR2', anotherClientAttached)
   const cursorKeysInNormalMode = (d) =>
     Buffer.from(d.toString('latin1').replace(/\x1bO([A-DHF])/g, '\x1b[$1'), 'latin1')
   process.stdin.on('data', (d) => {

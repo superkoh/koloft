@@ -10,7 +10,10 @@ export function quoteOf(text: string, chars: number): string {
   return line.length > chars ? `${line.slice(0, chars)}…` : line
 }
 
-export const stoppedWithNoRoom = (name: string): string => `⚠ **${name}** stopped unexpectedly.`
+export const stoppedWithNoRoom = (names: string[]): string =>
+  names.length === 1
+    ? `⚠ **${names[0]}** stopped unexpectedly.`
+    : `⚠ ${names.length} sessions stopped unexpectedly: ${names.map((n) => `**${n}**`).join(', ')}.`
 
 export const waitsAtTheMac = (name: string, asked: string | undefined): string =>
   `⏳ **${name}** waits for you at the Mac${asked ? `: ${quoteOf(asked, ASKED_WORDS_QUOTED)}` : '.'}`
@@ -83,6 +86,7 @@ export class AwayRooms {
 
   private look(): void {
     let waits = false
+    const stopped: string[] = []
     for (const m of this.needTheOwner()) {
       const id = this.idOf(m)
       const seenFor = this.d.now() - (this.firstSeenAt.get(id) ?? this.d.now())
@@ -95,12 +99,12 @@ export class AwayRooms {
       this.told.add(id)
       if (card === 'posted') continue
       if (m.kind === 'exited') {
-        if (!this.exitedWithARoom.delete(m.tabId))
-          this.d.sayInLobby(stoppedWithNoRoom(this.d.nameOf(m)))
+        if (!this.exitedWithARoom.delete(m.tabId)) stopped.push(this.d.nameOf(m))
       } else if (m.kind === 'approval' && !this.d.asksInItsOwnDialog(m.tabId))
         this.d.sayInLobby(waitsAtTheMac(this.d.nameOf(m), m.asked))
       else this.openItsRoom(m, id)
     }
+    if (stopped.length) this.d.sayInLobby(stoppedWithNoRoom(stopped))
     if (waits) this.marked()
   }
 
