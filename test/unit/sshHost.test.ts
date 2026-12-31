@@ -585,7 +585,13 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
         runsThere(`${pid}\t${inTheSandbox}`, askedAt + after)
         seen[after] = await withLinuxProc.requestCallerWaits(id, inTheSandbox)
       }
-      expect(seen).toEqual({ '-12': 'gone', '-10': 'runs', 0: 'runs', 1: 'runs', 3: 'gone' })
+      expect(seen).toEqual({
+        '-12': 'gone',
+        '-10': 'runs-in-a-namespace',
+        0: 'runs-in-a-namespace',
+        1: 'runs-in-a-namespace',
+        3: 'gone'
+      })
 
       runsThere(String(pid), askedAt)
       expect(await withLinuxProc.requestCallerWaits(id, inTheSandbox)).toBe('gone')

@@ -192,4 +192,4 @@ if [ -z "$LC_ALL$LC_CTYPE" ]; then
   esac
 fi
 koloft_git="'include.path=$HOME/.koloft/git-accounts/config'"; case "$GIT_CONFIG_PARAMETERS" in *"$koloft_git"*) ;; *) GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }$koloft_git"; export GIT_CONFIG_PARAMETERS ;; esac; unset koloft_git
-tmux -L koloft show-environment -t "$1" KOLOFT_TAB_ID 2>/dev/null; tmux -L koloft show-environment -t "$1" KOLOFT_TAB_PASS 2>/dev/null
+[ -n "$(tmux -L koloft list-clients -t "$1" 2>/dev/null)" ] || tmux -L koloft show-environment -t "$1" KOLOFT_TAB_ID 2>/dev/null; tmux -L koloft show-environment -t "$1" KOLOFT_TAB_PASS 2>/dev/null

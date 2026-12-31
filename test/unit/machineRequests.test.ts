@@ -456,7 +456,7 @@ describe('koloft requests from a session on a remote machine', () => {
     expect([...m.answeredFor].sort()).toEqual(['pty-a', 'pty-cx', 'pty-cx', 'pty-g'])
   })
 
-  it('of the requests that name the id a tab had before Koloft restarted, and that Koloft first sees once that tab is back, one from a tmux session is carried out only if the machine says its command still waits, and one a running Codex server sent, which names that id for good, without asking', async () => {
+  it('of the requests that name the id a tab had before Koloft restarted, and that Koloft first sees once that tab is back, one from a tmux session is carried out only if the machine says its command still waits, and taken away there if it was killed, and one a running Codex server sent, which names that id for good, without asking', async () => {
     const m = machineBackend()
     m.release()
     eachTabIsBackUnderANewId()
@@ -466,13 +466,19 @@ describe('koloft requests from a session on a remote machine', () => {
     m.drop('req-killed-2.json', commandFromBeforeTheRestart('pty-g', 'k-sg'))
     m.drop('req-waits.json', commandFromBeforeTheRestart('pty-a', 'k-sa'))
     m.drop('req-server.json', commandFromBeforeTheRestart('pty-cx', ''))
-    await vi.waitFor(() => expect(m.sent).toHaveLength(2), { timeout: A_FEW_SECONDS_MS })
+    await vi.waitFor(() => expect(m.sent).toHaveLength(4), { timeout: A_FEW_SECONDS_MS })
     await new Promise((r) => setTimeout(r, A_FEW_MIRROR_PULLS_MS))
+    expect([...m.sent].sort()).toEqual([
+      ['devbox', 'killed-1', null],
+      ['devbox', 'killed-2', null],
+      ['devbox', 'server', replyJson(answered('for pty-cx'))],
+      ['devbox', 'waits', replyJson(answered('for pty-a'))]
+    ])
     expect([...m.answeredFor].sort()).toEqual(['pty-a', 'pty-cx'])
     expect([...m.callerChecks].sort()).toEqual(['killed-1', 'killed-2', 'waits'])
   }, 15_000)
 
-  it('of the requests the copy brought before Koloft had their tab back, none is carried out whose command stopped meanwhile, be its request gone from the machine or left there by a kill, while one the machine could not be asked about is asked about again and then answered', async () => {
+  it('of the requests the copy brought before Koloft had their tab back, none is carried out whose command stopped meanwhile, be its request gone from the machine or left there by a kill, which is then taken away, while one the machine could not be asked about is asked about again and then answered', async () => {
     const m = machineBackend()
     m.release()
     m.notBackYet.add('pty-a')
@@ -489,9 +495,12 @@ describe('koloft requests from a session on a remote machine', () => {
     expect(m.answeredFor).toEqual([])
 
     m.callerNow.set('link-down', 'runs')
-    await vi.waitFor(() => expect(m.sent).toHaveLength(1), { timeout: A_FEW_SECONDS_MS })
+    await vi.waitFor(() => expect(m.sent).toHaveLength(2), { timeout: A_FEW_SECONDS_MS })
     await new Promise((r) => setTimeout(r, A_FEW_MIRROR_PULLS_MS))
-    expect(m.sent).toEqual([['devbox', 'link-down', replyJson(answered('for pty-a'))]])
+    expect(m.sent).toEqual([
+      ['devbox', 'killed', null],
+      ['devbox', 'link-down', replyJson(answered('for pty-a'))]
+    ])
     expect(m.answeredFor).toEqual(['pty-a'])
   }, 15_000)
 
@@ -520,12 +529,12 @@ describe('koloft requests from a session on a remote machine', () => {
     expect([...m.answeredFor].sort()).toEqual(TABS_OF_EACH_AGENT)
   }, 15_000)
 
-  it('a request the open line brought before Koloft had its tab back is not carried out when its command was killed meanwhile, which leaves its request there and says nothing on the line', async () => {
+  it('a request the open line brought before Koloft had its tab back is only taken away there when its command was killed meanwhile, which says nothing on the line, and carried out when its command runs in a process-id namespace of its own', async () => {
     const m = machineBackend()
     m.release()
     m.notBackYet.add('pty-a')
     m.callerNow.set('killed', 'gone')
-    m.callerNow.set('waits', 'runs')
+    m.callerNow.set('waits', 'runs-in-a-namespace')
     for (const id of ['killed', 'waits'])
       m.openLineSays(`req-${id}.json`, waitingCommand('pty-a', 'k-sa'))
     await new Promise((r) => setTimeout(r, LONGER_THAN_THE_OPEN_LINE_GIVES_A_COPY_MS))
@@ -534,9 +543,28 @@ describe('koloft requests from a session on a remote machine', () => {
       timeout: A_FEW_SECONDS_MS
     })
     await new Promise((r) => setTimeout(r, A_FEW_MIRROR_PULLS_MS))
-    expect(m.sent).toEqual([['devbox', 'waits', replyJson(answered('for pty-a'))]])
+    expect([...m.sent].sort()).toEqual([
+      ['devbox', 'killed', null],
+      ['devbox', 'waits', replyJson(answered('for pty-a'))]
+    ])
     expect(m.answeredFor).toEqual(['pty-a'])
   }, 15_000)
+
+  it('a request the open line brought is answered even when Koloft’s copy of the machine’s folder cannot be written', async () => {
+    const m = machineBackend()
+    const listeners = process.listeners('uncaughtException')
+    process.removeAllListeners('uncaughtException').on('uncaughtException', () => {})
+    const copy = mirrorHookDir(m.userData, 'devbox')
+    fs.chmodSync(copy, 0o555)
+    onTestFinished(() => {
+      fs.chmodSync(copy, 0o755)
+      process.removeAllListeners('uncaughtException')
+      for (const listener of listeners) process.on('uncaughtException', listener)
+    })
+    m.openLineSays('req-full.json', request('pty-a', 'k-sa'))
+    await vi.waitFor(() => expect(m.sent).toHaveLength(1), { timeout: A_FEW_SECONDS_MS })
+    expect(m.sent).toEqual([['devbox', 'full', replyJson(answered('for pty-a'))]])
+  })
 
   it('a request that the copy or the open line brought to the Koloft that ran before is not carried out again by the next one, though both still show it, while a new one from the same tab is', async () => {
     const before = machineBackend()
@@ -589,15 +617,17 @@ describe('koloft requests from a session on a remote machine', () => {
     }
   )
 
-  it('reads a koloft command on the machine as no longer waiting once its pid, first seen running koloft, is gone; a pid never seen running koloft, as from another pid namespace, or a broken link keeps it waiting; once it stopped, its answer is taken away instead of written', async () => {
+  it('reads a koloft command on the machine as no longer waiting once its pid, first seen running koloft, is gone; a pid never seen running koloft, or only found in another pid namespace, or a broken link keeps it waiting; once it stopped, its answer is taken away instead of written', async () => {
     const { read, sent } = await readsWhileTheOwnerIsAsked([
+      'gone',
+      'runs-in-a-namespace',
       'gone',
       undefined,
       'runs',
       undefined,
       'gone'
     ])
-    expect(read).toEqual([true, true, true, true, true, false])
+    expect(read).toEqual([true, true, true, true, true, true, true, false])
     expect(sent).toEqual([['devbox', 'r11', null]])
   })
 
