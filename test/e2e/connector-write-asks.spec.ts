@@ -10,6 +10,7 @@ import {
   newSessionInWith,
   runIn,
   startSessionIn,
+  switchToRow,
   terminalText,
   waitBooted,
   waitConductorStarted,
@@ -56,6 +57,7 @@ test.afterEach(({ env }) => killFakeRemote(env))
 const ACCOUNT_ID = 'test-acc-1'
 const ACCOUNT_LABEL = 'work@acme.com'
 const NO_CARD_WINDOW_MS = 3000
+const ROOM_FOR_A_CLICK_TO_ANSWER_AN_ASK_MS = 1000
 
 interface SentRecord {
   connectorId: string
@@ -151,7 +153,7 @@ function stopRemoteShim(env: E2EEnv, pid: number, signal: NodeJS.Signals): void 
 }
 
 test.describe('connector external-write confirmations (WriteAsks)', () => {
-  test('enforces desktop confirmation even with skipPermissions on: expands long body, lists attachments, declines with refusal text, allows and logs, surfaces execution failures, and handles concurrent asks independently', async ({
+  test('enforces desktop confirmation even with skipPermissions on: expands long body, lists attachments, declines with refusal text, allows and logs, surfaces execution failures, handles concurrent asks independently, and leaves an ask that waited in a session off screen unanswered by the second click of the double click that shows that session', async ({
     env
   }) => {
     seedSettings(env, { hintsOff: true, skipPermissions: true })
@@ -201,9 +203,20 @@ test.describe('connector external-write confirmations (WriteAsks)', () => {
         .toContain(WRITE_DECLINED_REFUSAL.replace(/\s+/g, ''))
       expect(sentRecords(logFile)).toEqual([])
 
-      await runIn(page, centerTerm(page), '/koloft test-connector send bob@partner.com -- Ship it')
-      await expect(dlg).toBeVisible({ timeout: ASK_APPEARS_MS })
-      await dlg.getByRole('button', { name: 'Allow' }).click()
+      await startSessionIn(page, 'ws-b')
+      await writeLineTo(page, tab, '/koloft test-connector send bob@partner.com -- Ship it')
+      const askInThePage = page.locator('.write-ask-card')
+      await expect(askInThePage).toHaveCount(1, { timeout: ASK_APPEARS_MS })
+      await expect(askInThePage).toBeHidden()
+      await switchToRow(page, row)
+      const allow = dlg.getByRole('button', { name: 'Allow' })
+      await allow.hover()
+      await page.mouse.down({ clickCount: 2 })
+      await page.mouse.up({ clickCount: 2 })
+      await page.waitForTimeout(ROOM_FOR_A_CLICK_TO_ANSWER_AN_ASK_MS)
+      await expect(allow).toBeVisible()
+      expect(sentRecords(logFile)).toEqual([])
+      await allow.click()
       await expect(writeDialogs(page)).toHaveCount(0)
       await expect.poll(() => sentRecords(logFile).length).toBe(1)
       expect(sentRecords(logFile)[0]).toMatchObject({
