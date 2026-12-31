@@ -324,7 +324,35 @@ describe.each([
     }
   )
 
-  it.each<[string, Remotes, AccountOnAServer, AccountOnAServer[], object[]]>([
+  it.each<[string, Remotes]>([
+    ['origin', { origin: 'acme' }],
+    ['my own copy and the original', FORKED]
+  ])(
+    'in a clone whose remotes were %s and are all removed, Check again takes the panel and the counts away, and they stay away',
+    async (_what, remotes) => {
+      const dir = cloneWith(remotes)
+      const root = rootAt(dir)
+      const lookup = new GithubLookup(start().github)
+      const isShown = async (force = false): Promise<unknown> => ({
+        panel: !!(await lookup.info(root, { force })).now,
+        counts: !!(await lookup.openCounts(root))
+      })
+      expect(await isShown()).toEqual({ panel: true, counts: true })
+      for (const name of Object.keys(remotes)) git(dir, 'remote', 'remove', name)
+      expect(await isShown(true)).toEqual({ panel: false, counts: false })
+      expect(await isShown()).toEqual({ panel: false, counts: false })
+    }
+  )
+
+  it('the pull request is found in a clone with my own copy and the original, though the look in another clone, whose only remote is not called origin, just failed', async () => {
+    const lookup = new GithubLookup(start().github)
+    const lookIn = async (remotes: Remotes): Promise<unknown> =>
+      (await lookup.info(rootAt(cloneWith(remotes)))).settled
+    expect(await lookIn({ sam: 'sam' })).toMatchObject({ pr: null, failed: true })
+    expect(await lookIn(FORKED)).toMatchObject({ pr: SERVERS.sam.pullRequest, failed: false })
+  })
+
+  it.each<[string, Remotes, AccountOnAServer, AccountOnAServer[], (object | null)[]]>([
     [
       'with nobody signing out tells the window its pull request',
       FORKED_BY_SEVERAL,
@@ -340,11 +368,11 @@ describe.each([
       [{ pr: SERVERS.kim.pullRequest, canPush: false, pending: false }]
     ],
     [
-      'that ends after a sign-out that leaves no repository tells the window nothing',
+      'that ends after a sign-out that leaves no repository tells the window that there is none',
       FORKED_BY_SEVERAL,
       SAM,
       [],
-      []
+      [null]
     ]
   ])('a pull request lookup %s', async (_what, remotes, signedIn, accountsAtItsEnd, told) => {
     accounts = [signedIn]
@@ -397,10 +425,11 @@ describe.each([
   describe('its session defaults', () => {
     const on = (model: string): SessionDefaults => ({ picks: { claude: { model } } })
     let settings: Settings
+    let host: Host
 
     const koloftStartsWith = (onDisk: Partial<Settings>): ProjectDefaults => {
       settings = sanitizeLoadedSettings(JSON.parse(JSON.stringify(onDisk)))
-      const host = start()
+      host = start()
       return projectDefaults({
         rootOf: (dir) => dir.replace(/\/\.claude\/worktrees\/.*$/, ''),
         reachable: async () => {},
@@ -473,6 +502,119 @@ describe.each([
           accounts = [...signedIn]
           expect(await koloft.of(root)).toEqual(on(model))
         }
+      })
+
+      it('after signing out and in as somebody else who has none, a save goes under the repository that is theirs now, and mine are found untouched once I am back', async () => {
+        const root = rootAt(cloneWith(FORKED_BY_SEVERAL))
+        const koloft = koloftStartsWith({ sessionDefaults: { 'sam-work/shop': on('opus') } })
+        expect(await koloft.of(root)).toEqual(on('opus'))
+        accounts = []
+        expect(await koloft.of(root)).toEqual(on('opus'))
+        accounts = [KIM]
+        await koloft.write(root, () => on('sonnet'))
+        expect(settings.sessionDefaults).toEqual({
+          'sam-work/shop': on('opus'),
+          'kim-fox/shop': on('sonnet')
+        })
+        expect(await koloft.of(root)).toEqual(on('sonnet'))
+        accounts = [SAM]
+        expect(await koloft.of(root)).toEqual(on('opus'))
+      })
+
+      it('are still found by a session that starts, and changed under my repository, while a git read fails, and are found at once when git answers again, signed out too', async () => {
+        const root = rootAt(cloneWith(FORKED_BY_SEVERAL))
+        putAGitThatCanStopAnsweringFirstOnPath()
+        const koloft = koloftStartsWith({ sessionDefaults: { 'sam-work/shop': on('opus') } })
+        expect(await koloft.of(root)).toEqual(on('opus'))
+        fs.writeFileSync(gitCannotAnswer(), '')
+        expect(await koloft.onceItsMachineAnswers(root)).toEqual(on('opus'))
+        await koloft.write(root, () => on('haiku'))
+        expect(settings.sessionDefaults).toEqual({ 'sam-work/shop': on('haiku') })
+
+        accounts = []
+        expect(await koloft.onceItsMachineAnswers(root)).toEqual(on('haiku'))
+        fs.rmSync(gitCannotAnswer())
+        expect(await koloft.of(root)).toEqual(on('haiku'))
+      })
+
+      it.each<[string, AccountOnAServer[]]>([
+        ['signed in', [SAM]],
+        ['signed out', []]
+      ])(
+        'after a restart, %s, whose first git read fails, are found at once by a session that starts, changed under my repository, and found once git answers again',
+        async (_who, accountsAfterIt) => {
+          const root = rootAt(cloneWith(FORKED_BY_SEVERAL))
+          putAGitThatCanStopAnsweringFirstOnPath()
+          await koloftStartsWith({ sessionDefaults: { 'sam-work/shop': on('opus') } }).of(root)
+          accounts = accountsAfterIt
+          const koloft = koloftStartsWith(settings)
+          fs.writeFileSync(gitCannotAnswer(), '')
+          expect(await koloft.onceItsMachineAnswers(root)).toEqual(on('opus'))
+          expect(await koloft.of(root)).toEqual(on('opus'))
+          await koloft.write(root, () => on('haiku'))
+          expect(settings.sessionDefaults).toEqual({ 'sam-work/shop': on('haiku') })
+          fs.rmSync(gitCannotAnswer())
+          expect(await koloft.of(root)).toEqual(on('haiku'))
+        }
+      )
+
+      it('that were saved for the folder itself stay in use, and are the ones changed, while a git read fails, though a repository is remembered for it', async () => {
+        const root = rootAt(cloneWith(FORKED_BY_SEVERAL))
+        putAGitThatCanStopAnsweringFirstOnPath()
+        const koloft = koloftStartsWith({
+          sessionDefaults: { [root]: on('opus'), 'sam-work/shop': on('sonnet') },
+          sessionDefaultsRepositories: { [root]: 'sam-work/shop' }
+        })
+        fs.writeFileSync(gitCannotAnswer(), '')
+        expect(await koloft.onceItsMachineAnswers(root)).toEqual(on('opus'))
+        await koloft.write(root, () => on('haiku'))
+        expect(settings.sessionDefaults).toEqual({
+          [root]: on('haiku'),
+          'sam-work/shop': on('sonnet')
+        })
+      })
+
+      const removeTheRemotesOf = (dir: string): void => {
+        for (const name of git(dir, 'remote').split('\n')) git(dir, 'remote', 'remove', name)
+      }
+
+      it.each<[string, (dir: string) => void]>([
+        [
+          'an origin on another server was added',
+          (dir) => git(dir, 'remote', 'add', 'origin', 'https://gitlab.com/acme/other.git')
+        ],
+        ['all remotes were removed', removeTheRemotesOf]
+      ])(
+        'are no longer those of my repository once %s, also after a restart: a save goes under the folder and leaves them as they are',
+        async (_what, change) => {
+          const dir = cloneWith(FORKED_BY_SEVERAL)
+          const root = rootAt(dir)
+          await koloftStartsWith({ sessionDefaults: { 'sam-work/shop': on('opus') } }).of(root)
+          change(dir)
+          const koloft = koloftStartsWith(settings)
+          expect(await koloft.onceItsMachineAnswers(root)).toBeUndefined()
+          expect(await koloft.of(root)).toBeUndefined()
+          await koloft.write(root, () => on('haiku'))
+          expect(settings.sessionDefaults).toEqual({
+            'sam-work/shop': on('opus'),
+            [root]: on('haiku')
+          })
+        }
+      )
+
+      it('are found again, signed out too, as soon as the git menu has read the remotes that were removed and are back, not five minutes later', async () => {
+        const dir = cloneWith(FORKED_BY_SEVERAL)
+        const root = rootAt(dir)
+        const koloft = koloftStartsWith({ sessionDefaults: { 'sam-work/shop': on('opus') } })
+        expect(await koloft.of(root)).toEqual(on('opus'))
+        removeTheRemotesOf(dir)
+        await host.github.pushRemote(root)
+        expect(await koloft.of(root)).toBeUndefined()
+        accounts = []
+        for (const [name, server] of Object.entries(FORKED_BY_SEVERAL))
+          git(dir, 'remote', 'add', name, SERVERS[server].address)
+        await host.github.pushRemote(root)
+        expect(await koloft.of(root)).toEqual(on('opus'))
       })
 
       it('that an older Koloft saved for the folder are still found, move under my repository with the next save, and stay found after signing out', async () => {

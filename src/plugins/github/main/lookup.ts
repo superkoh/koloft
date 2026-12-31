@@ -106,7 +106,7 @@ export class GithubLookup {
     const { repo, branch, remote, canPush } = local
     const base = { repoUrl: repoUrlOf(repo), pullsUrl: pullsUrlOf(repo), branch, canPush }
     if (!branch) return { now: { ...base, pr: null, pending: false, failed: false }, settled: null }
-    const key = slug(repo)
+    const key = `${slug(repo)} ${remote}`
     const cached = this.cache.get(key)
     if (!opts.force && cached && this.now() - cached.at < TTL_MS) {
       return { now: { ...base, ...prOf(cached, branch) }, settled: null }

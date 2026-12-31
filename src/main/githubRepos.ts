@@ -32,6 +32,10 @@ export function parseGithubFixture(raw: string | undefined): GithubFixture | nul
 const USUAL_REMOTE = 'origin'
 
 const NOWHERE: RepoPlace = { repo: null, remote: USUAL_REMOTE, mayBePushedTo: false }
+const MAY_BE_ONE_OF_SEVERAL: RepoPlace = { ...NOWHERE, amongSeveral: { own: null, repos: null } }
+
+const REMOTE_URLS_AND_A_KEY_EVERY_REPOSITORY_HAS =
+  '^(remote\\..*\\.url|core\\.repositoryformatversion)$'
 
 function onGithub(repository: string): GithubRepo | null {
   const [server, owner, repo, ...more] = repository.split('/')
@@ -70,14 +74,17 @@ export class GithubRepos {
 
   async repoOfAFolder(root: string, fresh: boolean): Promise<RepoOfAFolder> {
     if (this.fixture) return { repo: await this.ownerSlashName(root) }
-    const { repo, amongSeveral } = await this.placeOf(root, fresh)
+    const { repo, mayBePushedTo, amongSeveral } = await this.placeOf(root, fresh)
     const slugOf = (repository: string): string[] => {
       const its = onGithub(repository)
       return its ? [slug(its)] : []
     }
     return {
       repo: repo && slug(repo),
-      ...(amongSeveral && { oneOf: amongSeveral.repos && amongSeveral.repos.flatMap(slugOf) })
+      ...(amongSeveral && {
+        oneOf: amongSeveral.repos && amongSeveral.repos.flatMap(slugOf),
+        isSurelyTheOwners: mayBePushedTo
+      })
     }
   }
 
@@ -99,27 +106,33 @@ export class GithubRepos {
       this.now() - known.at < TTL_MS &&
       (known.accounts === undefined || known.accounts === accountsNow)
     if (isStillTrue && !force) return known.place
-    const out = await this.git(root, ['config', '--get-regexp', '^remote\\..*\\.url'])
-    if (out === null && known) return NOWHERE
+    const out = await this.git(root, [
+      'config',
+      '--get-regexp',
+      REMOTE_URLS_AND_A_KEY_EVERY_REPOSITORY_HAS
+    ])
+    if (out === null && known) return known.place.amongSeveral ? MAY_BE_ONE_OF_SEVERAL : NOWHERE
     const url = pickRemoteUrl(out ?? '')
-    if (url || !out) {
+    const hasRemotes = /^remote\./m.test(out ?? '')
+    if (url || !hasRemotes) {
       const place = url
         ? { repo: parseGithubRemote(url), remote: USUAL_REMOTE, mayBePushedTo: true }
-        : NOWHERE
+        : out === null
+          ? MAY_BE_ONE_OF_SEVERAL
+          : NOWHERE
       this.places.set(root, { at: this.now(), place })
       return place
     }
     const place = await this.placeAmongSeveral(root, accounts)
     if (place.amongSeveral?.repos)
       this.places.set(root, { at: this.now(), place, accounts: accountsNow })
-    else this.places.delete(root)
     return place
   }
 
   private async placeAmongSeveral(root: string, accounts: AccountOnAServer[]): Promise<RepoPlace> {
     const said = await remotesOfAClone(root, this.opts.machine ?? THIS_MAC, accounts)
-    if (!said?.own)
-      return { ...NOWHERE, amongSeveral: { own: null, repos: said ? said.repos : null } }
+    if (!said) return MAY_BE_ONE_OF_SEVERAL
+    if (!said.own) return { ...NOWHERE, amongSeveral: { own: null, repos: said.repos } }
     const { name, repo, mayBePushedTo } = said.own
     return {
       repo: onGithub(repo),

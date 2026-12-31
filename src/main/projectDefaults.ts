@@ -9,6 +9,7 @@ export const A_FOLDER_WITH_NO_REPOSITORY_IS_ASKED_AGAIN_AFTER_MS = 5 * 60_000
 export interface RepoOfAFolder {
   repo: string | null
   oneOf?: string[] | null
+  isSurelyTheOwners?: boolean
 }
 
 const ON_NO_REPOSITORY: RepoOfAFolder = { repo: null }
@@ -43,7 +44,7 @@ export function projectDefaults(d: ProjectDefaultsDeps): ProjectDefaults {
   }
   const repoOf = async (root: string): Promise<RepoOfAFolder> => {
     const kept = await d.repoOf(root, false).catch(() => ON_NO_REPOSITORY)
-    if (kept.repo) return kept
+    if (kept.repo || kept.oneOf) return kept
     const asked = askedFresh.get(root)
     return asked && d.now() - asked.at < A_FOLDER_WITH_NO_REPOSITORY_IS_ASKED_AGAIN_AFTER_MS
       ? asked.its
@@ -52,9 +53,9 @@ export function projectDefaults(d: ProjectDefaultsDeps): ProjectDefaults {
   const repoWithItsDefaults = (
     saved: Record<string, SessionDefaults>,
     root: string,
-    { repo, oneOf }: RepoOfAFolder
+    { repo, oneOf, isSurelyTheOwners }: RepoOfAFolder
   ): string | null => {
-    if (oneOf === undefined || (repo && saved[repo])) return repo
+    if (oneOf === undefined || (repo && (isSurelyTheOwners || saved[repo]))) return repo
     const before = d.repositoryOf(root)
     const stillHoldsThem = before && saved[before] && (oneOf === null || oneOf.includes(before))
     return stillHoldsThem ? before : repo

@@ -42,7 +42,7 @@ export function registerChannels(ipc: MainIpc, deps: ChannelDeps): void {
     const { now, settled } = await deps.lookup(root).info(root, { force: force === true })
     if (settled)
       void settled.then(
-        (info) => info && ipc.push(CHANNELS.info, root, info),
+        (info) => ipc.push(CHANNELS.info, root, info),
         () => {}
       )
     return now

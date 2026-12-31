@@ -43,26 +43,32 @@ function useGithubInfo(root: string | null): {
       setGot((prev) =>
         prev && prev.root === root && sameGithub(prev.info, info) ? prev : { root, info }
       )
-    const settle = (info: GithubInfo | null): void => {
-      show(info)
-      if (!force || !info || info.pending) return
+    let isCheckToBeAnswered = force
+    const answerTheCheck = (info: GithubInfo | null): void => {
+      if (!isCheckToBeAnswered || info?.pending) return
+      isCheckToBeAnswered = false
+      if (!info) return
       const st = useStore.getState()
       if (info.failed) st.showToast('Could not reach GitHub.')
       else if (info.pr === null) {
         st.showToast(`No pull request found for ${info.branch ?? 'this checkout'}.`)
       }
     }
-    void window.api.github.info(root, force).then((info) => {
-      if (alive) settle(info)
-    })
+    let asked = 0
+    const ask = async (isTheCheck: boolean): Promise<void> => {
+      const mine = ++asked
+      const info = await window.api.github.info(root, isTheCheck)
+      if (!alive) return
+      if (mine === asked) show(info)
+      if (isTheCheck) answerTheCheck(info)
+    }
+    void ask(force)
     const off = window.api.github.onInfo((r, info) => {
-      if (alive && r === root) settle(info)
+      if (!alive || r !== root) return
+      show(info)
+      answerTheCheck(info)
     })
-    const offAccounts = window.api.gitAccounts.onUpdate(() => {
-      void window.api.github.info(root, false).then((info) => {
-        if (alive) show(info)
-      })
-    })
+    const offAccounts = window.api.gitAccounts.onUpdate(() => void ask(false))
     return () => {
       alive = false
       off()
