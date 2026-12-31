@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import type { SessionInfo, UpdateCheckResult, WorkspaceRows } from '@shared/types'
 import {
   boundSessionId,
+  endedTabsNotice,
   endedTabsStillToTell,
   launchToStartAgain,
   tabAsItsAgent,
@@ -224,7 +225,7 @@ describe('store: claude → shell revert, only after a session actually bound', 
     expect(useStore.getState().tabs.find((x) => x.id === 'end4')).toMatchObject({ alive: true })
   })
 
-  it('the message about ended sessions grows as more end and goes only once each was looked at, closed or started again, or the owner closes it; one that ended on screen counts as looked at, one that ended behind a page does not, and a session that never started is not in it', () => {
+  it('the message about ended sessions grows as more end and goes only once each was looked at, closed or started again, or the owner closes it; one that ended on screen counts as looked at, one that ended behind a page or behind the Workbench at full width does not, and a session that never started is not in it', () => {
     const killed = whyItEnded({ exitCode: 143 }, 'claude', true)
     const neverStarted = whyItEnded({ exitCode: 1 }, 'claude', false)
     const told = (): string[] =>
@@ -269,7 +270,52 @@ describe('store: claude → shell revert, only after a session actually bound', 
     expect(told()).toEqual(['told-4'])
     s.dismissEndedTabs()
     expect(told()).toEqual([])
-    useStore.setState({ centrePage: null })
+
+    onScreen('told-2')
+    useStore.setState({ centrePage: null, workbenchFull: true, workbenchOpen: { 'told-2': true } })
+    ends('told-2')
+    expect(told()).toEqual(['told-2'])
+    s.dismissEndedTabs()
+    useStore.setState({ workbenchFull: false, workbenchOpen: {} })
+  })
+
+  it('the message names an ended session as its sidebar row does: by the title it had last, also when the list still held an older one as it ended', () => {
+    const rowTitled = (title: string): void =>
+      useStore.setState({
+        claimedWorkspaces: [],
+        workspaceRows: [
+          {
+            workspace: { path: '/w', missing: false, isGit: true, hasHistory: true },
+            rows: [
+              {
+                id: 'sid-named',
+                title,
+                worktree: 'main',
+                cwd: '/w',
+                running: true,
+                invalidCwd: false,
+                mtime: 0,
+                backendId: 'claude',
+                host: 'local'
+              }
+            ]
+          }
+        ]
+      })
+    const s = useStore.getState()
+    s.dismissEndedTabs()
+    rowTitled('Koloft started you because')
+    s.addTab({ id: 'named', kind: 'claude', title: 'Claude', cwd: '/w', alive: true })
+    s.addTab({ id: 'other', kind: 'claude', title: 'Claude', cwd: '/w', alive: true })
+    s.setSessions([{ ...session('named'), title: 'Fix auth' }])
+    s.keepEndedTab('named', 'exited', whyItEnded({ exitCode: 143 }, 'claude', true))
+    const saysFixAuth = '“Fix auth” was ended by something outside Koloft'
+    expect(endedTabsNotice(useStore.getState())).toBe(saysFixAuth)
+
+    s.setSessions([])
+    rowTitled('Fix auth')
+    expect(endedTabsNotice(useStore.getState())).toBe(saysFixAuth)
+    s.dismissEndedTabs()
   })
 
   it('does NOT revert a claude tab that never bound a session (launch window)', () => {

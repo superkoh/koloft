@@ -181,7 +181,7 @@ export interface WhyItEnded {
 }
 
 export function whyItEnded(
-  exit: { exitCode: number; signal?: number; accountIssue?: string },
+  exit: { exitCode: number; signal?: number; hostStopped?: true; accountIssue?: string },
   backend: SessionBackend,
   everBound: boolean
 ): WhyItEnded {
@@ -193,6 +193,7 @@ export function whyItEnded(
   // PLATFORM§29
   const how = exit.signal ? `signal ${exit.signal}` : `exit code ${exit.exitCode}`
   if (!everBound) return sameWords(`${agent} closed before the session started (${how})`, true)
+  if (exit.hostStopped) return sameWords(ITS_TERMINAL_HOST_STOPPED, false)
   if (!endedFromOutside(exit)) return sameWords(`${agent} stopped with an error (${how})`, false)
   return {
     fromOutside: true,
@@ -204,6 +205,7 @@ export function whyItEnded(
 }
 
 const ENDED_FROM_OUTSIDE = 'Ended by something outside Koloft'
+const ITS_TERMINAL_HOST_STOPPED = 'Koloft’s own terminal host stopped, and this terminal with it'
 
 const sameWords = (words: string, beforeItStarted: boolean): WhyItEnded => ({
   fromOutside: false,

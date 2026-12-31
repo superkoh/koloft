@@ -733,6 +733,14 @@ export function panelIsOpen(
   return s.workbenchOpen[tabId] === true
 }
 
+export function tabOnScreen(
+  s: Pick<AppState, 'activeTabId' | 'centrePage' | 'workbenchFull' | 'workbenchOpen'>
+): string | null {
+  const id = s.activeTabId
+  const behindTheWorkbench = s.workbenchFull && panelIsOpen(s, id ?? undefined)
+  return s.centrePage || behindTheWorkbench ? null : id
+}
+
 const workbenchParked = new Map<string, (() => void)[]>()
 
 function parkWorkbench(tabId: string, fn: () => void): void {
@@ -1029,10 +1037,7 @@ export const useStore = create<AppState>((set, get) => ({
       ),
       ...(why &&
         !why.beforeItStarted && {
-          endedTabsToTell: [
-            ...endedTabsStillToTell(s),
-            { id, seen: s.activeTabId === id && !s.centrePage }
-          ]
+          endedTabsToTell: [...endedTabsStillToTell(s), { id, seen: tabOnScreen(s) === id }]
         }),
       ...(openFile && s.openFiles[id] === undefined
         ? { openFiles: { ...s.openFiles, [id]: openFile } }

@@ -319,12 +319,16 @@ describe('whyItEnded and endedNoticeText (what a tab says when nobody meant its 
     })
   })
 
-  it('an agent that crashed by itself, with an error code or a signal no other program sends, stopped with an error, named by its own agent', () => {
+  it('an agent that crashed by itself, with an error code or a signal no other program sends, or that the owner ended with Ctrl+C, stopped with an error, named by its own agent', () => {
     expect(whyItEnded({ exitCode: 1 }, 'claude', true)).toMatchObject(
       SAID_THE_SAME_EVERYWHERE('Claude stopped with an error (exit code 1)')
     )
-    expect(whyItEnded({ exitCode: 0, signal: 11 }, 'codex', true)).toMatchObject(
-      SAID_THE_SAME_EVERYWHERE('Codex stopped with an error (signal 11)')
+    for (const signal of [11, 2])
+      expect(whyItEnded({ exitCode: 0, signal }, 'codex', true)).toMatchObject(
+        SAID_THE_SAME_EVERYWHERE(`Codex stopped with an error (signal ${signal})`)
+      )
+    expect(whyItEnded({ exitCode: 130 }, 'claude', true)).toMatchObject(
+      SAID_THE_SAME_EVERYWHERE('Claude stopped with an error (exit code 130)')
     )
   })
 

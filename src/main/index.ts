@@ -1599,9 +1599,9 @@ function showOsNotification(event: AttentionEvent, ...endedWithIt: AttentionEven
   )
   if (!n) return
   n.on('click', () => {
-    for (const { tabId } of events)
-      if (osNotifications.get(tabId) === n) osNotifications.delete(tabId)
-    openWhatTheNotificationIsAbout(event)
+    const notSeenYet = events.filter(({ tabId }) => osNotifications.get(tabId) === n)
+    for (const { tabId } of notSeenYet) osNotifications.delete(tabId)
+    openWhatTheNotificationIsAbout(notSeenYet[0] ?? event)
   })
   for (const { tabId } of events) {
     withdrawOsNotification(tabId)
@@ -3625,7 +3625,12 @@ app.whenReady().then(() => {
     // PLATFORM§21
     terminalOutput.end(e.id, !sleepers.has(e.id) && !signInNobodyOpened)
     tabLifecycle.emit('teardown', exit)
-    const sent: TerminalExit = { id: e.id, exitCode: e.exitCode, signal: e.signal }
+    const sent: TerminalExit = {
+      id: e.id,
+      exitCode: e.exitCode,
+      signal: e.signal,
+      hostStopped: e.hostStopped
+    }
     const accountIssue = agentsMain.takeWhyAStartFoundNoAccount(e.id)
     // ADR-0030
     if (accountIssue && !e.signal && e.exitCode === SHIM_FOUND_NO_ACCOUNT_EXIT)
@@ -4779,12 +4784,12 @@ function unexpectedExitHeading(h: PtyHandle, e: TerminalExit): string {
 const A_PRESSED_KEY_QUITS_AN_AGENT_WITHIN_MS = 5000
 
 // AGY§1
-function killedYetExitedAsIfQuit(e: { id: string; noEndingSeen: boolean }): boolean {
+function killedYetExitedAsIfQuit(e: { id: string; endedOutOfSight: boolean }): boolean {
   const agent = backendIdOf(ptyMgr.get(e.id)?.kind)
   return (
     !!agent &&
     agentManifest(agent).flags.exitsAsIfThePersonQuitWhenKilled &&
-    !e.noEndingSeen &&
+    !e.endedOutOfSight &&
     !ptyMgr.keysPressedSince(e.id, Date.now() - A_PRESSED_KEY_QUITS_AN_AGENT_WITHIN_MS)
   )
 }

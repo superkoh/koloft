@@ -8,6 +8,7 @@ import {
   clickOsNotification,
   launchApp,
   osOutlets,
+  ownerWatchesTheWindow,
   pendingAttention,
   quitAndClose
 } from './helpers/app'
@@ -231,7 +232,7 @@ test('remote Claude Code: when only the terminal on this Mac of a session that k
   }
 })
 
-test('when three sessions, two Claude Code and one Antigravity, are ended by another program at the same moment, one message and one macOS notification count them, each row says why, and the session still at work is untouched; the notification and Show each open one not yet looked at, the message goes once all three were, and Start again above the screen resumes that same session', async ({
+test('when three sessions, two Claude Code and one Antigravity, are ended by another program at the same moment, one message and one macOS notification count them, each row says why, and the session still at work is untouched; with the Workbench at full width over one of them, Show brings the ended session back on screen, its bar uncovered; Show and then the notification each open one not yet looked at, the message goes once all three were, and Start again above the screen resumes that same session', async ({
   env
 }) => {
   test.setTimeout(WALK_MS)
@@ -255,18 +256,22 @@ test('when three sessions, two Claude Code and one Antigravity, are ended by ano
     await expect.poll(async () => (await pendingAttention(page)).length).toBe(4)
     await page.waitForTimeout(NO_KEY_PRESSED_LATELY_MS)
     const noticesBefore = (await osOutlets(app)).notifications.length
-    const working = page.locator('.ws .ws-tab.active')
-    const workingTab = (await working.getAttribute('data-tab-id'))!
-    const workingSession = (await sessionIn(page, workingTab)).sessionId
     const claudeCalls = readCalls(env)
-
-    for (const { pid } of [
-      ...claudeCalls.filter((c) => c.sessionId !== workingSession),
-      ...agy.launches(env)
-    ])
-      killSession(pid, env, 'SIGTERM')
+    const [atWork, alsoEnded, onScreen] = claudeCalls
+    const active = async (): Promise<string> =>
+      (await page.locator('.ws .ws-tab.active').getAttribute('data-tab-id')) ?? ''
+    const onScreenTab = await active()
+    expect((await sessionIn(page, onScreenTab)).sessionId).toBe(onScreen.sessionId)
+    const workingTab = (await page.evaluate(() => window.api.sessions.list())).find(
+      (s) => s.sessionId === atWork.sessionId
+    )!.tabId!
+    await page.locator('.wb-bar [aria-label^="Full width"]').click()
 
     const ended = page.locator('.ws .ws-tab.failed')
+    killSession(onScreen.pid, env, 'SIGTERM')
+    await expect(ended).toHaveCount(1, AN_END_IS_SEEN_AND_TOLD)
+    for (const { pid } of [alsoEnded, ...agy.launches(env)]) killSession(pid, env, 'SIGTERM')
+
     await expect(ended).toHaveCount(3, AN_END_IS_SEEN_AND_TOLD)
     await expect(ended.locator('.ws-tab-act')).toHaveText(Array(3).fill(ENDED_FROM_OUTSIDE))
     await expect(page.locator('.toast')).toHaveCount(1)
@@ -278,29 +283,30 @@ test('when three sessions, two Claude Code and one Antigravity, are ended by ano
         timeout: 15_000
       })
       .toEqual([{ title: '3 sessions ended', body: 'Something outside Koloft ended them' }])
-    await expect(rowOfTab(page, workingTab)).toHaveClass(/\bst-waiting\b.*\bactive\b/)
+    await expect(rowOfTab(page, workingTab)).toHaveClass(/\bst-waiting\b/)
 
-    const active = async (): Promise<string> =>
-      (await page.locator('.ws .ws-tab.active').getAttribute('data-tab-id')) ?? ''
     const endedTabs = await ended.evaluateAll((rows) =>
       rows.map((r) => r.getAttribute('data-tab-id')!)
     )
-    expect(await clickOsNotification(app, '3 sessions ended')).toBe(true)
-    await expect.poll(async () => endedTabs.includes(await active())).toBe(true)
-    const first = await active()
+    const seen = [onScreenTab]
+    const opensOneNotSeenYet = async (): Promise<void> => {
+      const left = endedTabs.filter((id) => !seen.includes(id))
+      await expect.poll(async () => left.includes(await active())).toBe(true)
+      seen.push(await active())
+    }
+    const show = endedNotice(page).getByRole('button', { name: 'Show' })
+    await expect(endedBar(page)).toBeHidden()
+    await ownerWatchesTheWindow(app, env)
+    await show.click()
     await expect(endedBar(page)).toBeVisible()
-    await endedNotice(page).getByRole('button', { name: 'Show' }).click()
-    const others = endedTabs.filter((id) => id !== first)
-    await expect.poll(async () => others.includes(await active())).toBe(true)
-    const second = await active()
+    expect(await active()).toBe(onScreenTab)
+    const bar = (await endedBar(page).boundingBox())!
+    expect((await endedNotice(page).boundingBox())!.y).toBeGreaterThanOrEqual(bar.y + bar.height)
+    await show.click()
+    await opensOneNotSeenYet()
     await expect(endedNotice(page)).toBeVisible()
-    await switchToRow(
-      page,
-      rowOfTab(
-        page,
-        others.find((id) => id !== second)!
-      )
-    )
+    expect(await clickOsNotification(app, '3 sessions ended')).toBe(true)
+    await opensOneNotSeenYet()
     await expect(endedNotice(page)).toHaveCount(0)
 
     const aClaudeRow = claudes.and(ended).first()

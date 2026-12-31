@@ -129,6 +129,7 @@ export class TypedIntoADyingLine {
   private notAnsweredForSure: Silence[] = []
   private list: string | undefined
   private listedAt = 0
+  private notBackSinceItWasCut = false
   private heldBack: string[] | undefined
   private holding: ReturnType<typeof setTimeout> | undefined
 
@@ -136,6 +137,10 @@ export class TypedIntoADyingLine {
     private readonly screen: () => Promise<string[] | undefined>,
     private readonly show: (output: string) => void
   ) {}
+
+  get endedOutOfSight(): boolean {
+    return this.notBackSinceItWasCut
+  }
 
   get listed(): boolean {
     return this.list !== undefined
@@ -165,6 +170,8 @@ export class TypedIntoADyingLine {
     for (const { 0: turn, index } of seen.matchAll(TURNS_OF_THE_LINE)) {
       const end = index + turn.length
       if (end <= before) continue
+      if (turn !== TMUX_GIVES_THE_SCREEN_BACK)
+        this.notBackSinceItWasCut = turn !== TMUX_TAKES_THE_SCREEN
       if (turn === TMUX_TAKES_THE_SCREEN) {
         const attaches = Math.max(from, index)
         this.pass(seen.slice(from, attaches))

@@ -1248,6 +1248,7 @@ export interface TerminalExit {
   exitCode: number
   signal?: number
   unexpected?: true
+  hostStopped?: true
   accountIssue?: string
 }
 
@@ -1262,23 +1263,17 @@ export function exitedAbnormally(exit: Pick<TerminalExit, 'exitCode' | 'signal'>
 }
 
 const SIGHUP = 1
-const SIGINT = 2
 const SIGQUIT = 3
 const SIGKILL = 9
 const SIGTERM = 15
-const SENT_BY_ANOTHER_PROGRAM: ReadonlySet<number> = new Set([
-  SIGHUP,
-  SIGINT,
-  SIGQUIT,
-  SIGKILL,
-  SIGTERM
-])
+const SENT_BY_ANOTHER_PROGRAM: ReadonlySet<number> = new Set([SIGHUP, SIGQUIT, SIGKILL, SIGTERM])
 const A_SHELL_ADDS_TO_A_SIGNAL = 128
 
 export function endedFromOutside(
-  unexpectedExit: Pick<TerminalExit, 'exitCode' | 'signal'>
+  unexpectedExit: Pick<TerminalExit, 'exitCode' | 'signal' | 'hostStopped'>
 ): boolean {
-  const { exitCode, signal } = unexpectedExit
+  const { exitCode, signal, hostStopped } = unexpectedExit
+  if (hostStopped) return false
   return (
     !exitedAbnormally(unexpectedExit) ||
     SENT_BY_ANOTHER_PROGRAM.has(signal || exitCode - A_SHELL_ADDS_TO_A_SIGNAL)

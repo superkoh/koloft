@@ -1,7 +1,6 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { setTimeout as wait } from 'timers/promises'
 import type {
   AccountMeta,
   BackendAvailability,
@@ -1976,8 +1975,7 @@ export class ClaudeBackend implements SessionBackend {
       if (sid && !stillBound)
         this.d.store()?.dropOwnership(sid, `the remote claude ended (${hit.raw.reason})`)
     }
-    if (hit && unexpected) await wait(A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS)
-    if ((!hit || unexpected) && sid && this.remoteSessionGone(host, sid))
+    if (sid && (hit ? unexpected : this.remoteSessionGone(host, sid)))
       this.emit(tabId, { type: 'exited', clean: false, title, sessionId: sid })
     for (const name of new Set([`${tabId}.json`, hit?.name ?? ''])) {
       if (name) fs.rmSync(path.join(mirrorDir, name), { force: true })

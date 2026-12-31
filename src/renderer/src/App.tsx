@@ -74,6 +74,7 @@ import {
   notePromptBeforeBind,
   tabAsItsAgent,
   tabEverBound,
+  tabOnScreen,
   welcomeWorkbenchKey,
   workbenchStoreKey
 } from './store'
@@ -327,6 +328,7 @@ export default function App(): JSX.Element {
   const notice = useStore((s) => s.notice)
   const noticeOpens = notice?.opens
   const endedNotice = useStore(endedTabsNotice)
+  const onScreen = useStore(tabOnScreen)
   const shownNotice = notice
     ? {
         text: notice.text,
@@ -340,8 +342,10 @@ export default function App(): JSX.Element {
         text: endedNotice,
         button: {
           label: 'Show',
-          press: () =>
+          press: () => {
             visitAndReveal(endedTabsStillToTell(useStore.getState()).find((e) => !e.seen)!.id)
+            useStore.getState().setWorkbenchFull(false)
+          }
         },
         close: () => useStore.getState().dismissEndedTabs()
       }
@@ -1097,8 +1101,8 @@ export default function App(): JSX.Element {
   }, [activeTabId])
 
   useEffect(() => {
-    if (activeTabId && !centrePage) useStore.getState().sawEndedTab(activeTabId)
-  }, [activeTabId, centrePage])
+    if (onScreen) useStore.getState().sawEndedTab(onScreen)
+  }, [onScreen])
 
   useEffect(() => {
     window.api.attention.activeTab(centrePage ? null : activeTabId)
@@ -2270,7 +2274,7 @@ export default function App(): JSX.Element {
           ) : (
             shownNotice && (
               <div
-                className={'toast notice' + (activeTab?.ended?.why ? ' below-bar' : '')}
+                className={'toast notice' + (onScreen && activeTab?.ended?.why ? ' below-bar' : '')}
                 role="alert"
               >
                 <span className="toast-msg" title={shownNotice.text}>

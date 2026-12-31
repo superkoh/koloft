@@ -488,17 +488,18 @@ export class PtyManager extends EventEmitter {
       : undefined
     if (toMachine) this.linesToMachines.set(handle, toMachine)
     proc.onData((output) => (toMachine ? toMachine.said(output) : show(output)))
-    proc.onExit(({ exitCode, signal }) => {
+    proc.onExit(({ exitCode, signal, hostStopped }) => {
       toMachine?.ended()
       handle.alive = false
       this.wakeReady(id)
-      const noEndingSeen =
+      const agentMayLiveOn =
         !!handle.remoteHost && exitCode === LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT
       this.emit('exit', {
         id,
-        exitCode: noEndingSeen ? 0 : exitCode,
+        exitCode: agentMayLiveOn ? 0 : exitCode,
         signal,
-        noEndingSeen,
+        hostStopped,
+        endedOutOfSight: agentMayLiveOn || !!toMachine?.endedOutOfSight,
         endedByKoloft: this.ptys.get(id) !== handle
       })
     })

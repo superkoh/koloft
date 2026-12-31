@@ -34,13 +34,17 @@ import {
   type ToHost
 } from './wire'
 
+export interface TerminalEndHere extends TerminalEnd {
+  hostStopped?: true
+}
+
 export interface Terminal {
   readonly pid: number | undefined
   readonly cols: number
   readonly rows: number
   onData(then: (text: string) => void): void
   onProgram(then: (name: string) => void): void
-  onExit(then: (end: TerminalEnd) => void): void
+  onExit(then: (end: TerminalEndHere) => void): void
   write(text: string): void
   resize(cols: number, rows: number): void
   pause(): void
@@ -72,7 +76,11 @@ export interface TerminalBack extends HeldTerminal {
 }
 
 const PATH_OF_THE_SYSTEMS_OWN_TOOLS = '/usr/bin:/bin:/usr/sbin:/sbin'
-const HUNG_UP: TerminalEnd = { exitCode: 0, signal: constants.signals.SIGHUP }
+const HUNG_UP: TerminalEndHere = {
+  exitCode: 0,
+  signal: constants.signals.SIGHUP,
+  hostStopped: true
+}
 
 export function startTerminalHost(
   node: string,
@@ -123,7 +131,7 @@ export class HostedTerminal implements Terminal {
     this.heard.on('program', then)
   }
 
-  onExit(then: (end: TerminalEnd) => void): void {
+  onExit(then: (end: TerminalEndHere) => void): void {
     this.heard.on('exit', then)
   }
 
@@ -169,7 +177,7 @@ export class HostedTerminal implements Terminal {
     this.heard.emit('program', name)
   }
 
-  ended(end: TerminalEnd): void {
+  ended(end: TerminalEndHere): void {
     this.heard.emit('exit', end)
   }
 }
