@@ -972,10 +972,12 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const left = info?.nativeSessionId
     const itsServerGaveFullAccess =
       change === 'switch' && itsServerMayNameLimits(run) && hasFullAccess(limits)
-    const wasKeptAsNeverAsking = run.tookUpAConversation && run.permission === 'bypass'
-    if (isTheOneItTookUp && wasKeptAsNeverAsking && saysItAsks(limits)) {
-      this.keepAsOneThatAsks(run, this.keyOf(thread.id, run.machine))
-      run.bypassing = itsServerGaveFullAccess
+    if (isTheOneItTookUp && run.tookUpAConversation) {
+      if (runsUnasked(limits)) run.bypassing = true
+      else if (run.permission === 'bypass' && saysItAsks(limits)) {
+        this.keepAsOneThatAsks(run, this.keyOf(thread.id, run.machine))
+        run.bypassing = itsServerGaveFullAccess
+      }
     }
     if (isTheOneItTookUp || left === thread.id) return
     const { permission, bypassing, unaskedByAPick } = run
@@ -1000,9 +1002,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ? isAPickNeverToAsk(run.observer.limitsPickedInThisTab)
         : !!run.permissionOfEachItLeft[thread.id]?.unaskedByAPick)
     if (!run.tookUpAConversation) return
+    const asks = limits.approvalPolicy != null && !unasked
     const [meant, itDiffers] =
       change === 'switch'
-        ? [this.permissionKeptBy(run, thread.id), saysItAsks(limits)]
+        ? [this.permissionKeptBy(run, thread.id), asks]
         : [startsNext?.permission ?? this.permissionOfANewTab(), !unasked]
     run.permission = meant === 'bypass' && itDiffers ? 'default' : meant
     run.bypassing = run.permission === 'bypass' || itsServerGaveFullAccess || run.unaskedByAPick
@@ -1019,16 +1022,17 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   private keepAsOneThatAsks(run: CodexRun, key: string): void {
+    if (run.conductor) return
     if (run.tookUpAConversation && run.permission === 'bypass') run.permission = 'default'
     if (this.permissionAResumeKeeps(key) === 'bypass')
       this.store.updateMember(key, { permission: undefined })
   }
 
   private permissionToKeepFor(
-    { permission, permissionOfEachItLeft, machine }: CodexRun,
+    { permission, permissionOfEachItLeft, machine, conductor }: CodexRun,
     { thread, limits, forkedNowFrom }: Omit<ThreadOpened, 'type'>
   ): LaunchPermission {
-    if (permission !== 'bypass') return permission
+    if (permission !== 'bypass' || conductor) return permission
     const from = forkedNowFrom ?? thread.id
     const keptBefore =
       permissionOfEachItLeft[from]?.permission ??
