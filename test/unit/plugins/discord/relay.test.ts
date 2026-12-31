@@ -1687,16 +1687,28 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
     }
   }
 
+  type Pressed = Awaited<ReturnType<typeof aKeyIsPressedWhileItAnswers>>
+  const LATE_AFTER: { what: string; happens: (s: Pressed) => void }[] = [
+    { what: 'a /clear', happens: ({ relay }) => relay.startedOver(TAB) },
+    { what: 'a /branch', happens: () => {} },
+    { what: 'the next prompt began', happens: ({ turnStarts }) => turnStarts() }
+  ]
+
   it.each([
-    { ends: 'in its own time', endedAfterTheNextBegan: false },
-    { ends: 'late, after a /clear or /branch', endedAfterTheNextBegan: true }
+    { ends: 'in its own time', happens: () => {}, endedAfterTheNextBegan: false },
+    ...LATE_AFTER.map(({ what, happens }) => ({
+      ends: `late, after ${what}`,
+      happens,
+      endedAfterTheNextBegan: true
+    }))
   ])(
     'posts that answer there once, in full, when its turn ends $ends, and archives the room after its last part; what is typed at the Mac next and every later answer stay out of the room',
-    async ({ endedAfterTheNextBegan }) => {
-      const { relay, inTheRoom, turnStarts, comesToRest, settled } =
-        await aKeyIsPressedWhileItAnswers()
+    async ({ happens, endedAfterTheNextBegan }) => {
+      const s = await aKeyIsPressedWhileItAnswers()
+      const { relay, inTheRoom, turnStarts, comesToRest, settled } = s
       const lines = Array.from({ length: 400 }, (_, i) => `line ${i + 1}`).join('\n')
       comesToRest()
+      happens(s)
       relay.turnEnded(TAB, itsTurn(lines), false, endedAfterTheNextBegan)
       await vi.waitFor(() => expect(inTheRoom.length).toBeGreaterThan(2))
       await settled()
@@ -1734,22 +1746,30 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
     )
   })
 
-  it.each<{
-    when: string
-    end: (s: Awaited<ReturnType<typeof aKeyIsPressedWhileItAnswers>>) => void
-  }>([
+  const ownWordsJoinTheTurnStoppedWithEsc = ({ turnStarts, comesToRest }: Pressed): Turn => {
+    comesToRest()
+    turnStarts()
+    return itsTurn('Three tables.', 'just list the tables')
+  }
+
+  it.each<{ when: string; end: (s: Pressed) => void }>([
     {
       when: '/clear or /branch ended the turn with no answer',
       end: ({ relay }) => relay.turnEnded(TAB, itsTurn(''), false, true)
     },
     {
       when: 'the owner stopped it with Esc and typed words of their own, which Koloft reads as the same turn',
-      end: ({ relay, turnStarts, comesToRest }) => {
-        comesToRest()
-        turnStarts()
-        relay.turnEnded(TAB, itsTurn('Three tables.', 'just list the tables'))
-      }
+      end: (s) => s.relay.turnEnded(TAB, ownWordsJoinTheTurnStoppedWithEsc(s))
     },
+    ...LATE_AFTER.map(({ what, happens }) => ({
+      when: `the same turn, stopped with Esc and then the owner’s own, ends late, after ${what}`,
+      end: (s: Pressed) => {
+        const both = ownWordsJoinTheTurnStoppedWithEsc(s)
+        s.comesToRest()
+        happens(s)
+        s.relay.turnEnded(TAB, both, false, true)
+      }
+    })),
     {
       when: 'the owner stopped it with Esc halfway through its answer',
       end: ({ relay }) =>
@@ -2094,6 +2114,23 @@ describe('DiscordRelay: the owner at the Mac', () => {
     expect(posts.map((p) => p.text)).toEqual(['Still on it.', 'All good.'])
     relay.turnEnded(TAB, turn('A helper finished.', '[Koloft] fix-login reports back'))
     expect(posts).toHaveLength(2)
+  })
+
+  it('the late answer of the conversation before a /clear leaves a newer Discord message its claim: a question the new turn asks still goes to Discord with the owner at the Mac, until that turn ends', async () => {
+    const { relay, asks, posts, bodies } = setup({}, [], { ownerAway: () => false })
+    relay.onMessage(message('603', OWNER, 'first'))
+    await vi.waitFor(() => expect(bodies()).toHaveLength(1))
+    relay.turnStarted(TAB)
+    relay.startedOver(TAB)
+    relay.onMessage(message('604', OWNER, 'second'))
+    await vi.waitFor(() => expect(bodies()).toHaveLength(2))
+    relay.turnStarted(TAB)
+    relay.turnEnded(TAB, turn('First done.', '[Discord] first'), false, true)
+    onAsk(asks, TAB, QUESTION)
+    await vi.waitFor(() => expect(posts).toHaveLength(2))
+    expect(posts.map((p) => p.text)).toEqual(['First done.', expect.stringContaining('Which?')])
+    relay.turnEnded(TAB, turn('Second done.', '[Discord] second'))
+    expect(relay.reaches(TAB)).toBe(false)
   })
 
   it('a question asked while the owner is at the Mac is held; answered there it is dropped, still open when they leave it is posted then', () => {

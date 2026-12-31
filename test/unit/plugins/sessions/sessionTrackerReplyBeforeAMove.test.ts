@@ -15,7 +15,11 @@ import {
   TURN_TEXT_WAIT_SHORTENED_MS,
   type SessionTracker
 } from '../../helpers/sessionTracker'
-import { bash, LONGER_THAN_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS } from '../../helpers/claudeTurnLines'
+import {
+  bash,
+  LONGER_THAN_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS,
+  turnEnd
+} from '../../helpers/claudeTurnLines'
 import { ITS_LINES_REACH_THE_MIRROR_A_PULL_LATER_MS, RCWD } from '../../helpers/remoteTurnTab'
 import { encodeCwd } from '@shared/cwdKey'
 
@@ -143,7 +147,7 @@ describe('SessionTracker — a turn that /clear or /branch, typed while it ran, 
     await expect.poll(() => tab.sent, untilSent).toEqual([ITS_REPLY])
   })
 
-  it('on another machine, its reply is sent though it was asked right after a turn the owner stopped with Esc before any word, and its lines are copied over only after its Stop and the move', async () => {
+  it('on another machine, its reply is sent though it was asked right after a turn the owner stopped with Esc before any word, and its lines are copied over only after its Stop and the move, longer after than a turn waits for its last words', async () => {
     const tab = await tabOn(true)
     await atWorkOn(tab, [human('[Discord] refactor the parser', 0), said(bash, 0)])
     appendLive(tab.old, human('[Request interrupted by user]', 0))
@@ -154,13 +158,63 @@ describe('SessionTracker — a turn that /clear or /branch, typed while it ran, 
     tab.tracker.receive(TAB, { type: 'stop' })
     await pause(THE_MOVE_COMES_AFTER_THE_STOP_MS)
     tab.moveTo('clear')
-    await pause(ITS_LINES_REACH_THE_MIRROR_A_PULL_LATER_MS)
+    await pause(LONGER_THAN_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS)
     appendLive(tab.old, human('[Discord] say hi', 0), said(text('Hi.'), 0))
     await expect.poll(() => tab.sent.map((t) => t.reply), untilSent).toEqual(['Hi.'])
   })
 
-  const FIRST = [human('[Discord] first', 0), said(text('One.'), 0)]
-  const SECOND = [human('[Discord] second', 0), said(text('Two.'), 0)]
+  it('on another machine, a turn the owner stopped with Esc after half an answer sends nothing when its lines, that stop too, are copied over only after the move, and the turn after it sends its whole reply', async () => {
+    const tab = await tabOn(true)
+    for (const type of ['prompt', 'prompt', 'stop'] as const) tab.tracker.receive(TAB, { type })
+    await pause(THE_MOVE_COMES_AFTER_THE_STOP_MS)
+    tab.moveTo('clear')
+    await pause(ITS_LINES_REACH_THE_MIRROR_A_PULL_LATER_MS)
+    appendLive(
+      tab.old,
+      human('[Discord] refactor the parser', 0),
+      said(text('Starting with'), 0),
+      human('[Request interrupted by user]', 0),
+      ...ASKED_AND_AT_WORK,
+      ITS_LAST_WORDS
+    )
+    await expect.poll(() => tab.sent.length, untilSent).toBeGreaterThan(0)
+    await pause(TURN_TEXT_WAIT_SHORTENED_MS)
+    expect(tab.sent).toEqual([ITS_REPLY])
+  })
+
+  it('one that failed and whose lines never come is told once as failed after a /clear', async () => {
+    const tab = await tabOn(false)
+    const itFailed = [{ said: [], reply: '', error: 'API Error: 529 Overloaded' }]
+    tab.tracker.receive(TAB, { type: 'prompt' })
+    tab.tracker.receive(TAB, { type: 'stop', failed: 'API Error: 529 Overloaded' })
+    tab.moveTo('clear')
+    await expect.poll(() => tab.sent, untilSent).toEqual(itFailed)
+    await pause(TURN_TEXT_WAIT_SHORTENED_MS)
+    expect(tab.sent).toEqual(itFailed)
+  })
+
+  it('a /resume to another conversation sends the reply that is already written, and never one written only later, as the room it would land in is the other conversation’s', async () => {
+    const written = await tabOn(false)
+    await atWorkOn(written, ASKED_AND_AT_WORK)
+    appendLive(written.old, ITS_LAST_WORDS)
+    written.tracker.receive(TAB, { type: 'stop' })
+    written.moveTo('resume', [human('other task', 0), said(text('Other reply.'), 0)])
+
+    const later = await tabOn(false)
+    await atWorkOn(later, ASKED_AND_AT_WORK)
+    later.tracker.receive(TAB, { type: 'stop' })
+    later.moveTo('resume', [human('other task', 0), said(text('Other reply.'), 0)])
+    await pause(THE_LAST_WORDS_COME_AFTER_THE_MOVE_MS)
+    appendLive(later.old, ITS_LAST_WORDS)
+    await pause(LONGER_THAN_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS)
+    expect({ written: written.sent, later: later.sent }).toEqual({
+      written: [ITS_REPLY],
+      later: []
+    })
+  })
+
+  const FIRST = [human('[Discord] first', 0), said(text('One.'), 0), turnEnd(1000)]
+  const SECOND = [human('[Discord] second', 0), said(text('Two.'), 0), turnEnd(1000)]
   const BOTH_REPLIES = [
     { said: ['[Discord] first'], reply: 'One.' },
     { said: ['[Discord] second'], reply: 'Two.' }
@@ -181,12 +235,12 @@ describe('SessionTracker — a turn that /clear or /branch, typed while it ran, 
 
   it('a turn that still waited for its last words when a short next one ran and the move came sends its reply too, before the next one’s', async () => {
     const tab = await tabOn(false)
-    const [asked, itsWords] = FIRST
+    const [asked, ...itsWords] = FIRST
     await atWorkOn(tab, [asked, ...toolCallAndItsResult('toolu_first')])
     tab.tracker.receive(TAB, { type: 'stop' })
     await pause(THE_MOVE_COMES_AFTER_THE_STOP_MS)
     tab.tracker.receive(TAB, { type: 'prompt' })
-    appendLive(tab.old, itsWords, ...SECOND)
+    appendLive(tab.old, ...itsWords, ...SECOND)
     tab.tracker.receive(TAB, { type: 'stop' })
     tab.moveTo('clear')
     await expect.poll(() => tab.sent, untilSent).toEqual(BOTH_REPLIES)
