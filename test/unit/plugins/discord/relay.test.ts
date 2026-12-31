@@ -260,6 +260,21 @@ function koloftDiscord(
   )
 }
 
+function koloftOpen(relay: DiscordRelay, askChannel: string, picture: Promise<Buffer>): void {
+  const file = path.join(dir, 'page.bin')
+  fs.writeFileSync(file, '')
+  const open = phoneCopier({
+    relay: () => relay,
+    channels: { askChannelOf: () => askChannel, boundChannelOf: () => undefined },
+    butlerSide: () => true,
+    butlerName: () => 'Assist',
+    machineOf: () => undefined,
+    readBytes: () => picture,
+    fileDiff: async () => ({ text: '', truncated: false })
+  })
+  void open(TAB, file)
+}
+
 const HOOK = '4242'
 const hookFile = (tab: string, suffix: string, hook = HOOK): string =>
   path.join(dir, `${tab}.${hook}.${suffix}.json`)
@@ -1615,7 +1630,7 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
   const itsTurn = (reply: string, ...alsoSaid: string[]): Turn =>
     turn(reply, `[Discord] ${ASKED}`, ...alsoSaid)
 
-  async function aKeyIsPressedWhileItAnswers() {
+  async function itAnswersItsRoom(boundChannel?: string) {
     const inTheRoom: string[] = []
     let stored: SessionRoom[] = [
       { threadId: ROOM, keys: ['k1'], name: 'Fix login', lastMessageId: ROOM }
@@ -1642,7 +1657,7 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
     const { relay, asks, sent } = setup({}, [], {
       status: () => status,
       destinationOf: (c) => (c === ROOM ? room : undefined),
-      replyChannelOf: (t) => rooms.carried(t),
+      replyChannelOf: (t) => boundChannel ?? rooms.carried(t),
       askChannelOf: (t) => rooms.carried(t),
       inRoom: () => true,
       putDownRoomOf: (t) => rooms.putDownOf(t),
@@ -1653,7 +1668,7 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
           inTheRoom.push(card.body ?? '')
           return ['card-1']
         },
-        upload: async () => {},
+        upload: async (_c, files) => void inTheRoom.push(files.map((f) => f.name).join(' ')),
         react: async () => {},
         messages: async () => []
       }
@@ -1675,16 +1690,22 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
     relay.onMessage({ ...message('901', OWNER, ASKED), channelId: ROOM })
     await vi.waitFor(() => expect(sent).toHaveLength(1))
     turnStarts()
-    rooms.handsOn(TAB)
-    expect(inTheRoom).toEqual(['(archived)'])
     return {
       relay,
       asks,
-      inTheRoom,
+      posted: inTheRoom,
       turnStarts,
+      pressAKeyAtTheMac: () => rooms.handsOn(TAB),
       comesToRest: () => void (status = 'waiting'),
       settled: () => new Promise((r) => setTimeout(r, 20))
     }
+  }
+
+  async function aKeyIsPressedWhileItAnswers() {
+    const { posted: inTheRoom, pressAKeyAtTheMac, ...session } = await itAnswersItsRoom()
+    pressAKeyAtTheMac()
+    expect(inTheRoom).toEqual(['(archived)'])
+    return { ...session, inTheRoom }
   }
 
   type Pressed = Awaited<ReturnType<typeof aKeyIsPressedWhileItAnswers>>
@@ -1752,6 +1773,56 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
       expect(inTheRoom).toEqual(['(archived)', 'Fixed the login.', '(archived)'])
     )
   })
+
+  const TYPED_AT_THE_MAC = turn('Wrote the docs.', 'now the docs')
+  it.each<{
+    what: string
+    boundChannel?: string
+    answeredBefore?: Turn
+    held?: Turn
+    after: string[]
+  }>([
+    { what: 'no reply follows while the turn goes on', after: [] },
+    {
+      what: 'the reply to words typed at the Mac, held behind the picture, is dropped',
+      answeredBefore: itsTurn('Fixed the login.'),
+      held: TYPED_AT_THE_MAC,
+      after: []
+    },
+    {
+      what: 'the answer to a message from the room, held behind the picture, is posted there and the room is archived after it too',
+      held: itsTurn('Fixed the login.'),
+      after: ['Fixed the login.', '(archived)']
+    },
+    {
+      what: 'the reply of a session with a channel of its own, held behind the picture, is still posted in that channel',
+      boundChannel: CHANNEL,
+      answeredBefore: itsTurn('Fixed the login.'),
+      held: TYPED_AT_THE_MAC,
+      after: ['Wrote the docs.']
+    }
+  ])(
+    'a key pressed at the Mac while a picture koloft open shows is still on its way to the room: the picture lands there and the room is archived again, and $what',
+    async ({ boundChannel, answeredBefore, held, after }) => {
+      const s = await itAnswersItsRoom(boundChannel)
+      const { relay, posted, turnStarts, pressAKeyAtTheMac, settled } = s
+      if (answeredBefore) {
+        relay.turnEnded(TAB, answeredBefore)
+        turnStarts()
+      }
+      await settled()
+      posted.length = 0
+      let taken!: (picture: Buffer) => void
+      koloftOpen(relay, ROOM, new Promise((done) => (taken = done)))
+      if (held) relay.turnEnded(TAB, held)
+      await settled()
+      pressAKeyAtTheMac()
+      expect(posted).toEqual(['(archived)'])
+      taken(Buffer.from('a picture'))
+      await settled()
+      expect(posted).toEqual(['(archived)', 'page.bin', '(archived)', ...after])
+    }
+  )
 
   const ownWordsJoinTheTurnStoppedWithEsc = ({ turnStarts, comesToRest }: Pressed): Turn => {
     comesToRest()
@@ -1907,20 +1978,7 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
   })
 
   const SENT_BY: Record<string, (relay: DiscordRelay, picture: Promise<Buffer>) => void> = {
-    'koloft open': (relay, picture) => {
-      const file = path.join(dir, 'page.bin')
-      fs.writeFileSync(file, '')
-      const open = phoneCopier({
-        relay: () => relay,
-        channels: { askChannelOf: () => CHANNEL, boundChannelOf: () => undefined },
-        butlerSide: () => true,
-        butlerName: () => 'Assist',
-        machineOf: () => undefined,
-        readBytes: () => picture,
-        fileDiff: async () => ({ text: '', truncated: false })
-      })
-      void open(TAB, file)
-    },
+    'koloft open': (relay, picture) => koloftOpen(relay, CHANNEL, picture),
     'koloft discord shot': (relay, picture) =>
       void koloftDiscord(relay, ['shot', 'https://example.com/'], picture)
   }
@@ -2046,6 +2104,32 @@ describe('DiscordRelay: what a session showed at the Mac goes with its next ques
     const A_HELD_REPLY_POSTS_WITHIN_MS = 20
     await new Promise((settle) => setTimeout(settle, A_HELD_REPLY_POSTS_WITHIN_MS))
     expect(posts).toEqual([])
+  })
+
+  it('a turn’s reply held for a copy still sending when Discord is switched off never appears once it is on again, while that session’s later replies do, at once or after a copy of their own', async () => {
+    const { relay, posts } = setup()
+    const copySending = (): (() => void) => {
+      let sent!: () => void
+      relay.cardsWaitFor(TAB, CHANNEL, new Promise<void>((done) => (sent = done)))
+      return sent
+    }
+    const A_HELD_REPLY_POSTS_WITHIN_MS = 20
+    const said = async (): Promise<string[]> => {
+      await new Promise((settle) => setTimeout(settle, A_HELD_REPLY_POSTS_WITHIN_MS))
+      return posts.map((p) => p.text)
+    }
+    const oldCopySent = copySending()
+    relay.turnEnded(TAB, turn('See the picture above.', '[Discord] show me'))
+    const discordGoesOff = (): void => relay.forget(TAB)
+    discordGoesOff()
+
+    relay.turnEnded(TAB, turn('Done.', '[Discord] go on'))
+    const newCopySent = copySending()
+    relay.turnEnded(TAB, turn('See the new picture.', '[Discord] show me again'))
+    oldCopySent()
+    expect(await said()).toEqual(['Done.'])
+    newCopySent()
+    expect(await said()).toEqual(['Done.', 'See the new picture.'])
   })
 
   it('a failed turn’s notice is posted at once, without waiting for a copy still sending', () => {

@@ -383,6 +383,7 @@ export class DiscordRelay {
       ? this.d.link.upload(channelId, files, first)
       : this.d.link.post(channelId, first))
     for (const part of more) await this.d.link.post(channelId, part)
+    this.d.foldIfPutDown(channelId)
   }
 
   private react(m: DiscordMessage, emoji: string, on: boolean): void {

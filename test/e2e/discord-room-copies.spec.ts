@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import type { ServerResponse } from 'http'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import { installAgy, installCodex, seedSettings, type E2EEnv } from './helpers/env'
@@ -22,7 +23,8 @@ import {
   REMOTE_WS_NAME
 } from './helpers/remote'
 import { runGit } from './helpers/gitFixture'
-import { hostResolverSwitch, startEchoServer } from './helpers/fixtureServer'
+import { hostResolverSwitch, startEchoServer, type FixtureServer } from './helpers/fixtureServer'
+import { FAILING_TURN, holdTheFailingTurn } from './helpers/failingTurn'
 import type { BackendId, SessionInfo } from '../../src/shared/types'
 
 test.setTimeout(240_000)
@@ -34,7 +36,7 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 
 const PNG_HEIGHT_AT = 20
 const PLAN_PAGE_HEIGHT_PX = 2000
-const PAGE_LOADS_LONGER_THAN_KOLOFT_OPEN_WAITS_MS = 12_000
+const A_FAILING_TURN_WELL_WITHIN_THE_TIME_A_PAGE_HAS_TO_LOAD_MS = 1000
 const A_HELD_CARD_IS_CHECKED_AGAIN_QUICKLY_IN_TESTS_MS = 500
 
 const isPng = (data: Buffer): boolean =>
@@ -115,6 +117,11 @@ function shows(page: Page, fake: FakeDiscord, room: FakeThread, session: Session
     expect(uploads[before].channelId).toBe(room.id)
     return uploads[before]
   }
+}
+
+async function sessionNow(page: Page, session: SessionInfo): Promise<SessionInfo | undefined> {
+  const all = await page.evaluate(() => window.api.sessions.list())
+  return all.find((s) => s.tabId === session.tabId)
 }
 
 async function onePictureThenTheCard(fake: FakeDiscord, room: FakeThread): Promise<void> {
@@ -200,13 +207,9 @@ async function shownAtTheMacThenAsked(
     .toContain(unwrapped("in this session's Workbench."))
   expect(await said()).not.toContain('Sent')
   await expect
-    .poll(
-      async () =>
-        (await page.evaluate(() => window.api.sessions.list())).find(
-          (s) => s.tabId === session.tabId
-        )?.status,
-      { timeout: STARTS_AND_ANSWERS_MS }
-    )
+    .poll(async () => (await sessionNow(page, session))?.status, {
+      timeout: STARTS_AND_ANSWERS_MS
+    })
     .toBe('approval')
   expect(fake.posted.some((p) => p.channelId === room.id && p.files.length)).toBe(false)
 
@@ -215,6 +218,27 @@ async function shownAtTheMacThenAsked(
 }
 
 const PAGE_HOST_THAT_IS_NOT_THE_MAC = 'remote-page.test'
+
+function pageThatLoadsOnceLetGo(
+  site: FixtureServer,
+  pathname: string
+): { url: string; letGo: () => void } {
+  const held: ServerResponse[] = []
+  let isLetGo = false
+  site.route(pathname, (_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    res.write('<!doctype html><title>plan</title><h1>The plan</h1>')
+    if (isLetGo) res.end()
+    else held.push(res)
+  })
+  return {
+    url: site.hostUrl(PAGE_HOST_THAT_IS_NOT_THE_MAC, pathname),
+    letGo: () => {
+      isLetGo = true
+      for (const res of held) res.end()
+    }
+  }
+}
 
 const ASKS_ON_ITS_OWN = undefined
 const RUNS_A_COMMAND_OUTSIDE_A_TURN = undefined
@@ -259,25 +283,40 @@ async function slowPicturesBeforeTheCardAndTheWords(
   seedButler(env)
   env.extraArgs.push(hostResolverSwitch([PAGE_HOST_THAT_IS_NOT_THE_MAC]))
   const site = await startEchoServer()
-  const slowPage = site
-    .url(`/slow?ms=${PAGE_LOADS_LONGER_THAN_KOLOFT_OPEN_WAITS_MS}`)
-    .replace('127.0.0.1', PAGE_HOST_THAT_IS_NOT_THE_MAC)
+  const shownBeforeTheCard = pageThatLoadsOnceLetGo(site, '/before-the-card')
+  const shownBeforeTheWords = pageThatLoadsOnceLetGo(site, '/before-the-words')
   const fake = await startFakeDiscord(env)
   const { app, page } = await connected(env, fake)
   try {
     await beforeTheSession?.(page)
     const { room, session } = await roomOfANewSession(page, fake, workspace, backend)
-    const said = (): Promise<string> => terminalText(page, session.tabId)
-    fs.writeFileSync(path.join(agentHome, `fake-${backend}-open-before-ask`), slowPage)
+    const stillSendingIsSaid = async (times: number): Promise<void> => {
+      const line = unwrapped("Koloft is still sending a copy to this session's room")
+      await expect
+        .poll(
+          async () => unwrapped(await terminalText(page, session.tabId)).split(line).length - 1,
+          { timeout: STARTS_AND_ANSWERS_MS }
+        )
+        .toBe(times)
+    }
+    fs.writeFileSync(
+      path.join(agentHome, `fake-${backend}-open-before-ask`),
+      shownBeforeTheCard.url
+    )
     if (asks === ASKS_ON_ITS_OWN)
       fs.writeFileSync(path.join(agentHome, `fake-${backend}-ask-later`), '')
     else fake.say(OWNER, asks, { channelId: room.id })
+    await stillSendingIsSaid(1)
     await expect
-      .poll(async () => unwrapped(await said()), { timeout: STARTS_AND_ANSWERS_MS })
-      .toContain(unwrapped("Koloft is still sending a copy to this session's room"))
+      .poll(async () => (await sessionNow(page, session))?.asking, {
+        timeout: STARTS_AND_ANSWERS_MS
+      })
+      .toBeTruthy()
+    shownBeforeTheCard.letGo()
     await onePictureThenTheCard(fake, room)
 
     const inRoom = (): FakePost[] => fake.posted.filter((p) => p.channelId === room.id)
+    const uploads = (): FakePost[] => inRoom().filter((p) => p.files.length)
     const card = inRoom().find((p) => /is waiting for you/.test(p.content))!
     fake.press(OWNER, card.buttons![0], room.id)
     await expect
@@ -285,24 +324,31 @@ async function slowPicturesBeforeTheCardAndTheWords(
         timeout: STARTS_AND_ANSWERS_MS
       })
       .toBe(true)
-    fake.say(OWNER, `/koloft open '${slowPage}'`, { channelId: room.id })
-    const stillSending = unwrapped("Koloft is still sending a copy to this session's room")
-    await expect
-      .poll(async () => unwrapped(await said()).split(stillSending).length - 1, {
-        timeout: STARTS_AND_ANSWERS_MS
-      })
-      .toBe(2)
+    holdTheFailingTurn(
+      backend,
+      agentHome,
+      A_FAILING_TURN_WELL_WITHIN_THE_TIME_A_PAGE_HAS_TO_LOAD_MS
+    )
+    fake.say(OWNER, `/koloft open '${shownBeforeTheWords.url}'`, { channelId: room.id })
+    await stillSendingIsSaid(2)
     fake.say(OWNER, 'see the picture above', { channelId: room.id })
+    fake.say(OWNER, FAILING_TURN[backend].line, { channelId: room.id })
+    const theTurnAfterTheWordsFailed = (): boolean =>
+      inRoom().some((p) => p.content.includes('⚠ Turn failed'))
+    await expect.poll(theTurnAfterTheWordsFailed, { timeout: STARTS_AND_ANSWERS_MS }).toBe(true)
     const wordsAt = (): number =>
       inRoom().findIndex(
         (p) => p.content.startsWith(repliesWith) && p.content.includes('see the picture above')
       )
+    expect(uploads()).toHaveLength(1)
+    expect(wordsAt()).toBe(-1)
+    shownBeforeTheWords.letGo()
     await expect.poll(wordsAt, { timeout: STARTS_AND_ANSWERS_MS }).toBeGreaterThan(-1)
-    const uploads = inRoom().filter((p) => p.files.length)
-    expect(uploads).toHaveLength(2)
-    expect(inRoom().indexOf(uploads[1])).toBeLessThan(wordsAt())
+    expect(uploads()).toHaveLength(2)
+    const secondPictureAt = inRoom().indexOf(uploads()[1])
+    expect(secondPictureAt).toBeLessThan(wordsAt())
     if (openTurnSays !== RUNS_A_COMMAND_OUTSIDE_A_TURN)
-      expect(inRoom().indexOf(uploads[1])).toBeLessThan(
+      expect(secondPictureAt).toBeLessThan(
         inRoom().findIndex((p) => p.content.startsWith(openTurnSays))
       )
   } finally {
