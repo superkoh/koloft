@@ -8,7 +8,7 @@ import {
 } from './agentUi'
 import { create } from 'zustand'
 import { CARRY_ON } from '@core/sessionMessages'
-import type { InboxSnapshot } from '@shared/inbox'
+import type { ChoiceAnswer, InboxAnswers, InboxSnapshot } from '@shared/inbox'
 import type { InstructionAskView } from '@plugins/sessions/shared/instructionAsks'
 import { DEFAULT_SETTINGS } from '@shared/settingsOps'
 import { hasUsableAccount } from '@shared/accountUsage'
@@ -145,6 +145,7 @@ interface AppState {
   instructionAsks: InstructionAskView[]
   pageAsks: readonly { tabId: string }[]
   inbox: InboxSnapshot
+  inboxAnswers: Record<string, InboxAnswers>
   centrePage: string | null
   revealRow: { tabId: string } | null
   settings: Settings
@@ -236,6 +237,7 @@ interface AppState {
   setInstructionAsks: (asks: InstructionAskView[]) => void
   setPageAsks: (asks: readonly { tabId: string }[]) => void
   setInbox: (inbox: InboxSnapshot) => void
+  setInboxAnswer: (card: string, block: string, value: ChoiceAnswer | string) => void
   setCentrePage: (id: string | null) => void
   setSettings: (s: Settings) => void
   setSettingsOpen: (open: boolean) => void
@@ -796,6 +798,7 @@ export const useStore = create<AppState>((set, get) => ({
   instructionAsks: [],
   pageAsks: [],
   inbox: { cards: [], ready: [], words: [] },
+  inboxAnswers: {},
   centrePage: null,
   revealRow: null,
   settings: DEFAULT_SETTINGS,
@@ -1243,6 +1246,10 @@ export const useStore = create<AppState>((set, get) => ({
   setInstructionAsks: (instructionAsks) => set({ instructionAsks }),
   setPageAsks: (pageAsks) => set({ pageAsks }),
   setInbox: (inbox) => set({ inbox }),
+  setInboxAnswer: (card, block, value) =>
+    set(({ inboxAnswers: all }) => ({
+      inboxAnswers: { ...all, [card]: { ...all[card], [block]: value } }
+    })),
   setCentrePage: (centrePage) => {
     selectOnceListed = null
     set({ centrePage })

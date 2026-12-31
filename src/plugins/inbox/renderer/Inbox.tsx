@@ -14,7 +14,9 @@ import {
   facetsOf,
   inboxCounts,
   pickToPress,
+  takesAddedWords,
   visibleActions,
+  ADDED_WORDS,
   whereKeys,
   type ChoiceAnswer,
   type InboxAction,
@@ -221,7 +223,7 @@ export function InboxPage(): JSX.Element {
   const [filters, setFilters] = useState<Record<string, string>>({})
   const [sort, setSort] = useState<InboxSort>('priority')
   const [menu, setMenu] = useState<Menu>(null)
-  const [answers, setAnswers] = useState<Record<string, InboxAnswers>>({})
+  const answers = useStore((s) => s.inboxAnswers)
   const [openId, setOpenId] = useState<Record<string, string | undefined>>(() =>
     pendingFocus ? { 'needs-you': pendingFocus.cardId } : {}
   )
@@ -305,10 +307,14 @@ export function InboxPage(): JSX.Element {
     seen.current = after
   }, [snapshot, tab, filters, sort, openId])
 
-  const answersOf = (card: InboxCard): InboxAnswers => answers[sinceItCameIn(card)] ?? {}
+  const answersOf = (card: InboxCard): InboxAnswers => {
+    const given = { ...card.lastPress?.answers, ...answers[sinceItCameIn(card)] }
+    if (!takesAddedWords(card)) delete given[ADDED_WORDS]
+    return given
+  }
   const setAnswer = (card: InboxCard, block: string, value: ChoiceAnswer | string): void => {
-    const key = sinceItCameIn(card)
-    setAnswers((a) => ({ ...a, [key]: { ...a[key], [block]: value } }))
+    setOpenId((o) => ({ ...o, [tab]: card.id }))
+    useStore.getState().setInboxAnswer(sinceItCameIn(card), block, value)
   }
 
   const answering = snapshot.cards
@@ -318,7 +324,6 @@ export function InboxPage(): JSX.Element {
   useEffect(() => {
     window.api.inbox.answering(answering ? answering.split(' ') : [])
   }, [answering])
-  useEffect(() => () => window.api.inbox.answering([]), [])
 
   const press = (card: InboxCard, action: InboxAction, given = answersOf(card)): void => {
     setMenu(null)
@@ -354,7 +359,7 @@ export function InboxPage(): JSX.Element {
       e.metaKey ||
       e.ctrlKey ||
       e.altKey ||
-      (e.target as HTMLElement).tagName === 'INPUT' ||
+      ['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName) ||
       tab === 'closed' ||
       !picked
     )
@@ -629,7 +634,15 @@ function LineNote({ text }: { text: string }): JSX.Element {
   )
 }
 
-function Note({ card, ready }: { card: InboxCard; ready: boolean }): JSX.Element | null {
+function Note({
+  card,
+  ready,
+  answers
+}: {
+  card: InboxCard
+  ready: boolean
+  answers: InboxAnswers
+}): JSX.Element | null {
   if (!ready)
     return <LineNote text="This source is not ready yet — the buttons come back once it is" />
   const n = card.note
@@ -641,7 +654,7 @@ function Note({ card, ready }: { card: InboxCard; ready: boolean }): JSX.Element
         <b>Failed</b> — {n.text}
       </span>
       {n.retry && card.lastPress && (
-        <button onClick={() => window.api.inbox.retry(card.id)}>Try again ›</button>
+        <button onClick={() => window.api.inbox.retry(card.id, answers)}>Try again ›</button>
       )}
     </div>
   )
@@ -681,12 +694,14 @@ function AskWhere({
   cardId,
   places,
   ready,
+  answers,
   when,
   links
 }: {
   cardId: string
   places: InboxPlace[]
   ready: boolean
+  answers: InboxAnswers
   when: JSX.Element
   links: JSX.Element | false
 }): JSX.Element {
@@ -735,7 +750,9 @@ function AskWhere({
           <button
             className="ibx-btn main"
             disabled={!ready || !place}
-            onClick={() => place && window.api.inbox.startIn(cardId, place.workspace, ticked)}
+            onClick={() =>
+              place && window.api.inbox.startIn(cardId, place.workspace, ticked, answers)
+            }
           >
             Start
           </button>
@@ -912,7 +929,7 @@ function Card({
       onClick={(e) => {
         e.stopPropagation()
         onOpen()
-        window.api.inbox.askWhere(card.id)
+        window.api.inbox.askWhere(card.id, answers)
       }}
     >
       Starts in {card.startsIn.name} ▾
@@ -921,7 +938,8 @@ function Card({
 
   if (!open) {
     const first = out[0]
-    const needsOpen = !first || !!first.takes?.length || !!card.askingWhere
+    const needsOpen =
+      !first || !!first.takes?.length || !!card.askingWhere || !!answers[ADDED_WORDS]
     const openUnlessInActs = (e: MouseEvent): void => {
       if (!actsRow.current?.contains(e.target as Node)) onOpen()
     }
@@ -1011,7 +1029,7 @@ function Card({
   return (
     <div className="ibx-item focus" data-cid={card.id}>
       <span className="ibx-focus-edge" aria-hidden />
-      <Note card={card} ready={ready} />
+      <Note card={card} ready={ready} answers={answers} />
       <Head card={card} />
       <div className="ibx-what">{card.title}</div>
       <div className={'ibx-body' + (p ? ' busy' : '')}>
@@ -1035,12 +1053,25 @@ function Card({
             <span>{card.suggestion.text}</span>
           </div>
         )}
+        {takesAddedWords(card) && (
+          <div className="ibx-blk">
+            <textarea
+              className="ibx-input ibx-added"
+              rows={1}
+              placeholder="Anything to add? (optional)"
+              value={String(answers[ADDED_WORDS] ?? '')}
+              disabled={!!p || !ready}
+              onChange={(e) => onAnswer(ADDED_WORDS, e.target.value)}
+            />
+          </div>
+        )}
       </div>
       {card.askingWhere ? (
         <AskWhere
           cardId={card.id}
           places={card.askingWhere}
           ready={ready}
+          answers={answers}
           when={when}
           links={links}
         />
