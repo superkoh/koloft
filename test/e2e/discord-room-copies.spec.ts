@@ -242,6 +242,7 @@ function pageThatLoadsOnceLetGo(
 
 const ASKS_ON_ITS_OWN = undefined
 const RUNS_A_COMMAND_OUTSIDE_A_TURN = undefined
+const KOLOFT_MAY_STOP_THE_COMMANDS_TURN_BEFORE_IT_REPLIES = undefined
 
 const IN_THE_ROOM: Record<
   BackendId,
@@ -249,7 +250,7 @@ const IN_THE_ROOM: Record<
     asks: string | typeof ASKS_ON_ITS_OWN
     answered: string
     repliesWith: string
-    openTurnSays: string | typeof RUNS_A_COMMAND_OUTSIDE_A_TURN
+    openTurnSays: string | undefined
   }
 > = {
   claude: {
@@ -268,7 +269,7 @@ const IN_THE_ROOM: Record<
     asks: ASKS_ON_ITS_OWN,
     answered: 'Picked: Yes',
     repliesWith: 'Answer to: [Discord]',
-    openTurnSays: 'Ran koloft open'
+    openTurnSays: KOLOFT_MAY_STOP_THE_COMMANDS_TURN_BEFORE_IT_REPLIES
   }
 }
 
@@ -358,7 +359,7 @@ async function slowPicturesBeforeTheCardAndTheWords(
     const secondPictureAt = inRoom().indexOf(uploads()[1])
     expect(secondPictureAt).toBeLessThan(wordsAt())
     expect(secondPictureAt).toBeLessThan(reportAt())
-    if (openTurnSays !== RUNS_A_COMMAND_OUTSIDE_A_TURN)
+    if (openTurnSays)
       expect(secondPictureAt).toBeLessThan(
         inRoom().findIndex((p) => p.content.startsWith(openTurnSays))
       )

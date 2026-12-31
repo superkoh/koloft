@@ -1702,6 +1702,7 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
     return {
       relay,
       asks,
+      room,
       posted: inTheRoom,
       turnStarts,
       pressAKeyAtTheMac: () => rooms.handsOn(TAB),
@@ -1791,11 +1792,17 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
     header: '⌨️ **Fix login** ran /context:',
     body: REPORTED.join(NEXT_MESSAGE_OF_A_LONG_CARD)
   }
-  it('the report of a slash command from the room is posted there at once when no picture is on its way, and the room is archived after it', async () => {
-    const { relay, inTheRoom } = await aKeyIsPressedWhileItAnswers()
+  it('the report of a slash command from the room is posted there at once when no picture is on its way, and the room is archived after it, unless the owner ran that command from the Discord menu after the key', async () => {
+    const { relay, room, inTheRoom, settled } = await aKeyIsPressedWhileItAnswers()
     relay.commandResult(TAB, ROOM, REPORT)
     expect(inTheRoom).toEqual(['(archived)', REPORTED[0]])
     await vi.waitFor(() => expect(inTheRoom).toEqual(['(archived)', ...REPORTED, '(archived)']))
+
+    inTheRoom.length = 0
+    relay.command(room, '/context', ROOM)
+    relay.commandResult(TAB, ROOM, REPORT)
+    await settled()
+    expect(inTheRoom).toEqual(REPORTED)
   })
 
   const TYPED_AT_THE_MAC = turn('Wrote the docs.', 'now the docs')

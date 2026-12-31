@@ -472,6 +472,7 @@ export class DiscordRelay {
   }
 
   command(dest: Destination, command: string, channelId: string): void {
+    dest.ownerSpoke?.()
     this.d.handOver.hand(dest, {
       clientId: `koloft-command-${++this.commands}`,
       text: async () => command,
