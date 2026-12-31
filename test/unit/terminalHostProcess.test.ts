@@ -125,7 +125,7 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
       const uncaught = await whileNobodyCatchesErrors(async () => {
         process.kill(died, 'SIGKILL')
         await eventually(() => open.map(({ end }) => end)).toEqual(
-          open.map(() => ({ exitCode: 0, signal: SIGHUP }))
+          open.map(() => ({ exitCode: 0, signal: SIGHUP, hostStopped: true }))
         )
         await eventually(() => wentWrong).toEqual(['was killed by SIGKILL'])
       })
@@ -152,7 +152,11 @@ describe.skipIf(process.platform === 'win32')('the terminal host as a program of
       const wentWrong: string[] = []
       const waited = openAndHear(aHostOfItsOwn(wentWrong, node, program), '/bin/cat', [])
       await eventually(() => wentWrong).toEqual([expect.stringMatching(told)])
-      await eventually(() => waited.end).toEqual({ exitCode: 0, signal: SIGHUP })
+      await eventually(() => waited.end).toEqual({
+        exitCode: 0,
+        signal: SIGHUP,
+        hostStopped: true
+      })
     }
 
     const wentWrong: string[] = []

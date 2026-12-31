@@ -60,7 +60,7 @@ export interface SessionMessages {
 export type HandOverLaunch =
   { role: string; firstPrompt: string } | { firstPrompt: string; besideFirstPrompt?: string }
 
-export type TabExit = Pick<TabEnded, 'tabId' | 'exitCode' | 'signal' | 'crashed'>
+export type TabExit = Pick<TabEnded, 'tabId' | 'exitCode' | 'signal' | 'unexpected'>
 
 export interface QuotedOwnerWords {
   words: string | undefined

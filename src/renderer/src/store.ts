@@ -47,12 +47,13 @@ import { routeFor } from '@shared/browserRoute'
 import type { LoginFlowState } from './components/settings/loginFlow'
 import { bringWhatWasKeptForMovedFolders, type FilesTab } from './components/filesModel'
 import type { ResumeDialogState } from './resumeFlow'
-import type { FullCloseTarget } from './closeSession'
+import { endedNoticeText, type FullCloseTarget, type WhyItEnded } from './closeSession'
 import { endEditsOf, rekeyOwner } from './editRegistry'
 import {
   endedTabsLiveElsewhere,
   everyWorkspaceRows,
   selectionRoot,
+  shownTitle,
   welcomeTarget,
   workspaceOfRow
 } from './sessionRows'
@@ -103,7 +104,7 @@ export interface TabEnded {
   note: string
   row: SessionRow
   wsPath: string
-  unexpected?: boolean
+  why?: WhyItEnded
   overseer?: true
 }
 
@@ -224,7 +225,10 @@ interface AppState {
   setActive: (id: string) => void
   setTabTitle: (id: string, title: string) => void
   setTabAlive: (id: string, alive: boolean) => void
-  keepEndedTab: (id: string, note: string, unexpected?: boolean) => boolean
+  keepEndedTab: (id: string, note: string, why?: WhyItEnded) => boolean
+  endedTabsToTell: { id: string; seen: boolean }[]
+  sawEndedTab: (id: string) => void
+  dismissEndedTabs: () => void
   setTabAsleep: (id: string) => void
 
   activateTab: (id: string) => void
@@ -576,6 +580,27 @@ function tabStateMoved(oldId: string, newId: string, sessionId?: string): void {
   if (sessionId !== undefined) lastSessionId.set(newId, sessionId)
 }
 
+export function endedTabsStillToTell(
+  s: Pick<AppState, 'endedTabsToTell' | 'tabs'>
+): AppState['endedTabsToTell'] {
+  const still = s.endedTabsToTell.filter(({ id }) => s.tabs.some((t) => t.id === id && t.ended))
+  return still.some(({ seen }) => !seen) ? still : []
+}
+
+export function endedTabsNotice(s: AppState): string | undefined {
+  const told = new Set(endedTabsStillToTell(s).map((t) => t.id))
+  if (told.size === 0) return undefined
+  const rows = everyWorkspaceRows(s).flatMap((w) => w.rows)
+  return endedNoticeText(
+    s.tabs.flatMap(({ id, ended }) => {
+      if (!ended?.why || !told.has(id)) return []
+      const row = rows.find((r) => r.id === ended.row.id) ?? ended.row
+      const live = s.sessions.find((x) => x.tabId === id)
+      return [{ title: shownTitle(row.title, live?.title), why: ended.why }]
+    })
+  )
+}
+
 function shownTab(id: string): { activeTabId: string; resumeLaunch: null; centrePage: null } {
   return { activeTabId: id, resumeLaunch: null, centrePage: null }
 }
@@ -706,6 +731,17 @@ export function panelIsOpen(
 ): boolean {
   if (!tabId) return false
   return s.workbenchOpen[tabId] === true
+}
+
+export function tabOnScreen(
+  s: Pick<
+    AppState,
+    'activeTabId' | 'centrePage' | 'resumeLaunch' | 'workbenchFull' | 'workbenchOpen'
+  >
+): string | null {
+  const id = s.activeTabId
+  const behindTheWorkbench = s.workbenchFull && panelIsOpen(s, id ?? undefined)
+  return s.centrePage || s.resumeLaunch || behindTheWorkbench ? null : id
 }
 
 const workbenchParked = new Map<string, (() => void)[]>()
@@ -963,7 +999,15 @@ export const useStore = create<AppState>((set, get) => ({
       if (!cur || cur.alive === alive || cur.asleep || cur.ended) return s
       return { tabs: s.tabs.map((t) => (t.id === id ? { ...t, alive } : t)) }
     }),
-  keepEndedTab: (id, note, unexpected) => {
+  endedTabsToTell: [],
+  sawEndedTab: (id) =>
+    set((s) =>
+      s.endedTabsToTell.some((t) => t.id === id && !t.seen)
+        ? { endedTabsToTell: s.endedTabsToTell.map((t) => (t.id === id ? { id, seen: true } : t)) }
+        : s
+    ),
+  dismissEndedTabs: () => set({ endedTabsToTell: [] }),
+  keepEndedTab: (id, note, why) => {
     const s = get()
     const tab = tabAsItsAgent(s.tabs.find((t) => t.id === id))
     const sessionId = boundSessionId(s, id) ?? lastSessionId.get(id)
@@ -988,12 +1032,16 @@ export const useStore = create<AppState>((set, get) => ({
               ended: {
                 note,
                 ...at,
-                ...(unexpected && { unexpected: true }),
+                ...(why && { why }),
                 ...(overseer && { overseer: true })
               }
             }
           : t
       ),
+      ...(why &&
+        !why.beforeItStarted && {
+          endedTabsToTell: [...endedTabsStillToTell(s), { id, seen: tabOnScreen(s) === id }]
+        }),
       ...(openFile && s.openFiles[id] === undefined
         ? { openFiles: { ...s.openFiles, [id]: openFile } }
         : {})
@@ -1134,7 +1182,7 @@ export const useStore = create<AppState>((set, get) => ({
         if (why) get().showToast(why)
         noLongerRuns()
       }
-      const firstPrompt = tab.ended?.unexpected === true ? CARRY_ON : undefined
+      const firstPrompt = tab.ended?.why ? CARRY_ON : undefined
       void window.api.sessions
         .resume({ sessionId: resumeId, cwd, ...(firstPrompt && { firstPrompt }) })
         .then((res) => {

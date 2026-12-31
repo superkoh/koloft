@@ -10,7 +10,10 @@ export function quoteOf(text: string, chars: number): string {
   return line.length > chars ? `${line.slice(0, chars)}…` : line
 }
 
-export const stoppedWithNoRoom = (name: string): string => `⚠ **${name}** stopped unexpectedly.`
+export const stoppedWithNoRoom = (names: string[]): string =>
+  names.length === 1
+    ? `⚠ **${names[0]}** stopped unexpectedly.`
+    : `⚠ ${names.length} sessions stopped unexpectedly: ${names.map((n) => `**${n}**`).join(', ')}.`
 
 export const waitsAtTheMac = (name: string, asked: string | undefined): string =>
   `⏳ **${name}** waits for you at the Mac${asked ? `: ${quoteOf(asked, ASKED_WORDS_QUOTED)}` : '.'}`
@@ -81,26 +84,34 @@ export class AwayRooms {
     }, this.d.lookedAgainAfterMs)
   }
 
+  private seenFor(m: AttentionEvent): number {
+    const now = this.d.now()
+    return now - (this.firstSeenAt.get(this.idOf(m)) ?? now)
+  }
+
   private look(): void {
     let waits = false
-    for (const m of this.needTheOwner()) {
+    const stopped: string[] = []
+    const marks = this.needTheOwner()
+    const isNew = (m: AttentionEvent): boolean => this.seenFor(m) < this.d.lookedAgainAfterMs
+    const moreEndedJustNow = marks.some((m) => m.kind === 'exited' && isNew(m))
+    for (const m of marks) {
       const id = this.idOf(m)
-      const seenFor = this.d.now() - (this.firstSeenAt.get(id) ?? this.d.now())
       const card = m.kind === 'approval' ? this.d.askCardOnDiscord(m.tabId) : undefined
-      const cardOnItsWay = card === 'posting' && seenFor < CARD_WAITED_AT_MOST_MS
-      if (seenFor < this.d.lookedAgainAfterMs || cardOnItsWay) {
+      const cardOnItsWay = card === 'posting' && this.seenFor(m) < CARD_WAITED_AT_MOST_MS
+      if (isNew(m) || cardOnItsWay || (m.kind === 'exited' && moreEndedJustNow)) {
         waits = true
         continue
       }
       this.told.add(id)
       if (card === 'posted') continue
       if (m.kind === 'exited') {
-        if (!this.exitedWithARoom.delete(m.tabId))
-          this.d.sayInLobby(stoppedWithNoRoom(this.d.nameOf(m)))
+        if (!this.exitedWithARoom.delete(m.tabId)) stopped.push(this.d.nameOf(m))
       } else if (m.kind === 'approval' && !this.d.asksInItsOwnDialog(m.tabId))
         this.d.sayInLobby(waitsAtTheMac(this.d.nameOf(m), m.asked))
       else this.openItsRoom(m, id)
     }
+    if (stopped.length) this.d.sayInLobby(stoppedWithNoRoom(stopped))
     if (waits) this.marked()
   }
 

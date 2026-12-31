@@ -19,7 +19,9 @@ can find no session, which tmux reports like a session already gone, and the con
 would keep running on the machine with no tab and no error. The kill does not wait for the
 rename and pick a name from its result: a rename can take on the machine and still come
 back failed (the link drops, the name file cannot be written).
-A `/clear`'s rename is the hook's, on the machine, and reaches the tracker only one mirror
+A `/clear` typed in a moved conversation is renamed the same way, from the Mac: its hook runs in a
+background process with no `TMUX`, cannot rename, and reports an empty tmux name, which is how
+Koloft knows. Any other `/clear`'s rename is the hook's, on the machine, and reaches the tracker only one mirror
 pull later, so a tab's kill then tries, last, the name in the tab's `tabs/<tab>.tmux`, never
 an empty one (tmux would pick a session itself: another tab's), and prints the name it
 ended. Whatever renames on the machine (Claude Code's hook, Antigravity's title script)
@@ -66,6 +68,13 @@ tmux, not the name files, for the reason above. The tab is first bound to the co
 held, then makes the moves the hook lines tell, as a tab on this Mac does: what is kept under the
 old id (work at rest, account, picks, the "Keep running" mark) goes along, and each conversation
 left on the way gets a row, also one left by `/clear`, since nobody was there to see it go.
+That name can be behind: a `/clear` in a moved conversation while no Koloft is there, or right
+before it dies, is renamed by nobody. So Koloft first reads the last line of the log the agent
+writes, on the machine, and when that line names another conversation and an empty tmux name, it
+renames the session before it opens the tab. Not after: the tab attaches by name, and a rename
+landing in between ends it. So the moves Koloft then replays from the log rename nothing, and on
+a machine that first wants a password, where the tab opens before Koloft can ask, the name stays
+behind: a rename there could make the tab's script miss the running agent and start a second one.
 When the machine does not answer, Koloft opens nothing: opening the saved id blind could start a
 second agent beside the running one. It asks again once the machine is back, or on a click.
 A machine that first wants a password cannot be asked either, but there the tab itself takes the

@@ -66,7 +66,7 @@ const machine = (run = runOnMachine, tabs: Partial<TabsOnMachineDeps> = {}): Ssh
       alive: () => new Set(),
       firstHeartbeatDone: async () => {},
       loginPath: async () => '',
-      updateSwitches: async () => ({}),
+      updateSwitches: () => async () => ({}),
       wasATabHere: () => false,
       ...tabs
     }
@@ -1208,11 +1208,16 @@ describe('a remote Workbench while the ssh link is down', () => {
   })
 
   it('refuses a session start with ssh’s reason when the machine is out of reach, but not when it only needs someone to sign in, which the session tab is for, nor when ssh is merely slow', async () => {
-    await expect(machine(unreachable).reachOrThrow()).rejects.toThrow('Operation timed out')
     const needsPassword = sshFails(255, 'puser@devbox: Permission denied (publickey,password).')
-    await expect(machine(needsPassword).reachOrThrow()).resolves.toBeUndefined()
-    await expect(machine(sshFails(null, '')).reachOrThrow()).resolves.toBeUndefined()
-    await expect(machine().reachOrThrow()).resolves.toBeUndefined()
+    for (const starts of [
+      (on: SshHost) => on.reachOrThrow(),
+      (on: SshHost) => on.reachAndAskForUpdateSwitches()
+    ]) {
+      await expect(starts(machine(unreachable))).rejects.toThrow('Operation timed out')
+      await starts(machine(needsPassword))
+      await starts(machine(sshFails(null, '')))
+      await starts(machine())
+    }
   })
 
   it('the folder check before a Codex or Antigravity start lets through what a Claude start lets through — a machine that only needs someone to sign in, which the session tab asks for, or ssh merely slow — but still refuses one out of reach and a folder the machine says is gone', async () => {

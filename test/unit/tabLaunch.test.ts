@@ -192,7 +192,7 @@ async function claudeTab(
             alive: () => new Set(),
             firstHeartbeatDone: async () => {},
             loginPath: async () => '',
-            updateSwitches: async () => ({}),
+            updateSwitches: () => async () => ({}),
             wasATabHere: () => false
           }
         })

@@ -1,5 +1,4 @@
 import os from 'os'
-import { execFile } from 'child_process'
 import type { BackendAvailability } from '@shared/types'
 import { AgentProgram } from '@agents/kit/main/agentProgram'
 import { thatTheirsIsNewer, type OwnCopy, type ToldOnce } from '@agents/kit/main/ownCopy'
@@ -11,63 +10,24 @@ import { isNewer } from '../../../main/releaseNotes'
 import type { OwnCopyWanted } from '../../../main/remote/ownCopy'
 import type { ListOfTestedVersions } from '../../../main/testedVersions'
 import { agent } from '../agent'
+import { readsAllSettings } from './claudeDoctor'
 import { forgetClaudeProbe, probeClaude } from './claudeProbe'
 import { CLAUDE_NOT_INSTALLED, claudeOwnCopy, claudeVersionsNow } from './claudeRuntime'
 
 export interface ClaudeForATab {
   mayMoveFiles?: boolean
-  koloftsCopy?: { binary: string; updatesPlugins: boolean }
+  koloftsCopy?: { binary: string }
   toldInTheTab?: string
   toldToThePersonOnce?: ToldOnce
 }
 
 const THE_PERSONS_OWN: ClaudeForATab = {}
 
-// CC§44
-const ONLY_READS_FILES = '(version 1)(allow default)(deny network* process-fork file-write*)'
-const PATH_WITH_NO_KEYCHAIN_TOOL = '/bin'
-const DOCTOR_ANSWERS_WITHIN_MS = 8000
-
-interface SettingsAsTheCopyReadsThem {
-  areAllValid: boolean
-  keepUpdatesOn: boolean
-}
-
-// CC§44
-function readSettingsWith(
-  binary: string,
-  folder: string,
-  env: NodeJS.ProcessEnv | undefined
-): Promise<SettingsAsTheCopyReadsThem | undefined> {
-  return new Promise((read) => {
-    const doctor = execFile(
-      '/usr/bin/sandbox-exec',
-      ['-p', ONLY_READS_FILES, binary, 'doctor'],
-      {
-        cwd: folder,
-        env: { ...env, PATH: PATH_WITH_NO_KEYCHAIN_TOOL },
-        timeout: DOCTOR_ANSWERS_WITHIN_MS,
-        encoding: 'utf8'
-      },
-      (error, said) => {
-        const updates = /^Auto-updates: (\w+)/m.exec(said)?.[1]
-        if (error || !updates) return read(undefined)
-        read({
-          areAllValid: !/^Invalid settings$/m.test(said),
-          keepUpdatesOn: updates === 'enabled'
-        })
-      }
-    )
-    doctor.stdin?.end()
-  })
-}
-
 interface TheCopyInAFolder {
   binary: string
   version: string
   newerOfTheirs?: string
   givesWayToTheirs: boolean
-  updatesPlugins: boolean
 }
 
 // ADR-0066
@@ -128,15 +88,15 @@ export class ClaudeProgram {
     const { runs } = this.program
     if (!runs?.isKoloftsCopy) return undefined
     const { binary, version, env, theirs } = runs
-    const settings = await readSettingsWith(binary, folder, env)
     const newerOfTheirs = theirs && isNewer(theirs.version, version) ? theirs.version : undefined
     return {
       binary,
       version,
       newerOfTheirs,
       givesWayToTheirs:
-        !!newerOfTheirs && !settings?.areAllValid && !this.cli.takenBack(newerOfTheirs),
-      updatesPlugins: !!settings?.keepUpdatesOn
+        !!newerOfTheirs &&
+        !this.cli.takenBack(newerOfTheirs) &&
+        !(await readsAllSettings(binary, folder, env))
     }
   }
 
@@ -153,13 +113,13 @@ export class ClaudeProgram {
     const copy = await this.theCopyIn(folder)
     if (!copy) return THE_PERSONS_OWN
     const { product } = this.cli
-    const { binary, version, newerOfTheirs, givesWayToTheirs, updatesPlugins } = copy
+    const { binary, version, newerOfTheirs, givesWayToTheirs } = copy
     if (givesWayToTheirs)
       return {
         toldInTheTab: theirsRunsAsTheCopyCannotReadAllSettings(product, newerOfTheirs!, version)
       }
     return {
-      koloftsCopy: { binary, updatesPlugins },
+      koloftsCopy: { binary },
       toldToThePersonOnce: newerOfTheirs
         ? thatTheirsIsNewer(product, version, newerOfTheirs, this.cli.folderOf(version))
         : undefined

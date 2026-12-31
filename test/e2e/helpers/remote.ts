@@ -19,6 +19,7 @@ import {
   encodeCwd,
   hookContextsIn,
   killSession,
+  processAlive,
   runIn,
   terminalText,
   termIds,
@@ -267,6 +268,19 @@ export function anotherKoloftTakesTheTmuxSession(env: E2EEnv, tmuxName: string):
 export function dropTabLinkWhileItsSessionLives(env: E2EEnv, tmuxName: string): void {
   fs.writeFileSync(path.join(stateDir(env), 'tab-link-drop'), '')
   for (const pid of tmuxClientsOf(tmuxName)) process.kill(pid, 'SIGKILL')
+}
+
+export function tmuxClientsOnTheMachine(env: E2EEnv): number[] {
+  const clients = path.join(stateDir(env), 'tmux-clients')
+  if (!fs.existsSync(clients)) return []
+  return fs
+    .readdirSync(clients)
+    .map((name) => Number(name.split('.').at(-1)))
+    .filter(processAlive)
+}
+
+export function anotherKoloftAttachesToEverySession(env: E2EEnv): void {
+  for (const pid of tmuxClientsOnTheMachine(env)) process.kill(pid, 'SIGUSR2')
 }
 
 export function holdMirrorPullsBack(env: E2EEnv): void {

@@ -4,13 +4,15 @@ import os from 'os'
 
 import { PtyManager, foregroundName, tabInstancePid } from '../../src/main/ptyManager'
 import { CODEX_TAB_ENV } from '../../src/agents/codex/main/codexSessions'
-import { launchLine } from '../../src/main/remote/launch'
+import { launchLine, LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT } from '../../src/main/remote/launch'
 import { RECONNECT_NOTICE } from '../../src/main/remote/typedIntoADyingLine'
 import { browserControlPathOf, holdsPass, passOf } from '../../src/main/tabPass'
 import { FakeTerminal, FakeTerminals, HOLDER_FILE } from './helpers/fakeTerminals'
 import { toOpen } from './helpers/realTerminals'
 
 const SHIM = true
+const FOCUS_REPORT = '\x1b[I'
+const CURSOR_POSITION_ANSWER = '\x1b[12;40R'
 const SHIM_WITH_HOOKS = { hookSettings: (id: string) => `/koloft/hooks/${id}.json` }
 
 const POLLUTANTS = {
@@ -336,6 +338,33 @@ describe('PtyManager handles after the pty exits', () => {
     mgr.create({ kind: 'claude', koloftShim: SHIM, cwd: os.tmpdir() })
     terminals.last.ended({ exitCode: 1 })
     expect(exits.map((e) => e.endedByKoloft)).toEqual([true, false])
+  })
+
+  // PLATFORM§35
+  it('a session on another machine whose terminal left with no ending there, as when another Koloft took the session over, reads as code 0 that ended out of sight; the same code from a tab on this Mac is that program’s own', () => {
+    const mgr = new PtyManager(terminals)
+    const exits: { exitCode: number; endedOutOfSight: boolean }[] = []
+    mgr.on('exit', (e) => exits.push(e))
+    for (const remoteHost of ['devbox', undefined]) {
+      mgr.create({ kind: 'agy', koloftShim: SHIM, cwd: os.tmpdir(), remoteHost })
+      terminals.last.ended({ exitCode: LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT })
+    }
+    expect(exits).toMatchObject([
+      { exitCode: 0, endedOutOfSight: true },
+      { exitCode: LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT, endedOutOfSight: false }
+    ])
+  })
+
+  it('a key counts as pressed whether the owner or Koloft typed it, and what the terminal answers by itself does not', async () => {
+    const mgr = new PtyManager(terminals)
+    const { id } = mgr.create({ kind: 'agy', koloftShim: SHIM, cwd: os.tmpdir() })
+    const before = Date.now()
+    mgr.write(id, FOCUS_REPORT)
+    mgr.write(id, CURSOR_POSITION_ANSWER)
+    expect(mgr.keysPressedSince(id, before)).toBe(false)
+    await mgr.type(id, ['/exit'])
+    expect(mgr.keysPressedSince(id, before)).toBe(true)
+    expect(mgr.keysPressedSince(id, Date.now() + 1)).toBe(false)
   })
 
   describe('a start refused by a failed write ends the login shell it already spawned, leaves no line file behind, and still refuses with that error', () => {
@@ -723,7 +752,8 @@ describe('PtyManager on a remote tab whose line reconnects by itself, while that
 
   const ZSH_READS = '\x1b[?2004h'
   const TMUX_ATTACHES = '\x1b[?1049h'
-  const RETRIES = `\x1b[?1049l\x1b[H\x1b[2J${RECONNECT_NOTICE}\r\n`
+  const TMUX_GIVES_THE_SCREEN_BACK = '\x1b[?1049l'
+  const RETRIES = `${TMUX_GIVES_THE_SCREEN_BACK}\x1b[H\x1b[2J${RECONNECT_NOTICE}\r\n`
   const MAY_NOT = 'may not have reached the machine'
   const SSH_GIVES_UP_AFTER_MS = 60_000
   const THE_LINE_WAITS_MS = 2_000
@@ -776,6 +806,41 @@ describe('PtyManager on a remote tab whose line reconnects by itself, while that
     expect(keysWritten()).toEqual(pressed)
     last.ended({ exitCode: 0 })
   })
+
+  // AGY§1
+  it('a session whose line was cut and that is gone when the line reconnects, as after an /exit nobody heard the end of, ended out of sight; one that came back first, or whose line was never cut, did not', () => {
+    const outOfSightAfter = (...said: string[]): boolean => {
+      const { mgr, last } = agentReads(RECONNECTING_LINE)
+      let endedOutOfSight = false
+      mgr.on('exit', (e: { endedOutOfSight: boolean }) => ({ endedOutOfSight } = e))
+      for (const output of said) last.said(output)
+      last.ended({ exitCode: 0 })
+      return endedOutOfSight
+    }
+    expect(outOfSightAfter(RETRIES)).toBe(true)
+    expect(outOfSightAfter(RETRIES, TMUX_ATTACHES, TMUX_GIVES_THE_SCREEN_BACK)).toBe(false)
+    expect(outOfSightAfter(TMUX_GIVES_THE_SCREEN_BACK)).toBe(false)
+  })
+
+  // AGY§1
+  it.each([
+    { what: 'the answer comes with the end, after a stall', answeredBeforeTheEndMs: 0, is: true },
+    { what: 'the answer came long before', answeredBeforeTheEndMs: 10_000, is: false }
+  ])(
+    'an /exit on a line that stalled, never cut, reads as ended out of sight only while nobody knows its keys arrived: $what',
+    async ({ answeredBeforeTheEndMs, is }) => {
+      const { mgr, id, last } = agentReads(RECONNECTING_LINE)
+      const exits: { endedOutOfSight: boolean }[] = []
+      mgr.on('exit', (e) => exits.push(e))
+      for (const key of '/exit\r') mgr.write(id, key)
+      await vi.advanceTimersByTimeAsync(10_000)
+      last.said('/exit')
+      await vi.advanceTimersByTimeAsync(answeredBeforeTheEndMs)
+      last.said(TMUX_GIVES_THE_SCREEN_BACK)
+      last.ended({ exitCode: 0 })
+      expect(exits).toMatchObject([{ endedOutOfSight: is }])
+    }
+  )
 
   it('a tab whose line does not reconnect, as a local one and a remote Codex one, shows its output as it came, whatever that says', async () => {
     const { mgr, id, last, shown } = agentReads('exec claude')

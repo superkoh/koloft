@@ -955,7 +955,7 @@ function fireWaitingHook(event, payload, started = () => {}) {
 
 const CRASH_AFTER_SESSION_END_MS = 1500
 
-function shutdown(reason) {
+function shutdown(reason, exitCode = 0) {
   endWaitingHooks()
   fireHook('end', { session_id: sessionId, transcript_path: transcript, cwd, reason })
   const crashFile = path.join(home, 'fake-claude-crash-after-end')
@@ -964,7 +964,7 @@ function shutdown(reason) {
     crashCode = Number(fs.readFileSync(crashFile, 'utf8'))
     fs.rmSync(crashFile)
   } catch {
-    process.exit(0)
+    process.exit(exitCode)
   }
   setTimeout(() => process.exit(crashCode), CRASH_AFTER_SESSION_END_MS)
 }
@@ -1068,6 +1068,7 @@ function startAsClaudeWritesIt() {
 const startedAt = Date.now()
 function registerPeer(sessionSince) {
   const procStart = startAsClaudeWritesIt()
+  const itsJobDir = process.env.CLAUDE_JOB_DIR
   const itsName = () => (namedByItsJob ? path.basename(jobDir) : sessionTitle())
   const name = jobDir ? itsName() : argVal('--name')
   fs.mkdirSync(path.dirname(peerEntry), { recursive: true })
@@ -1080,10 +1081,10 @@ function registerPeer(sessionSince) {
       messagingSocketPath: peerSocket,
       startedAt,
       sessionSince,
-      ...(jobDir
+      ...(itsJobDir
         ? {
             kind: 'bg',
-            jobId: path.basename(jobDir),
+            jobId: path.basename(itsJobDir),
             ...(isASpare && { spare: true }),
             cwd,
             status: jobStatus,
@@ -1799,6 +1800,7 @@ function goOnInTheBackground() {
   transcript = movedTo.transcript
   process.env = movedTo.env
   movedTo = null
+  registerPeer()
 }
 
 let theLaterLinesInOrder = Promise.resolve()
@@ -3176,10 +3178,10 @@ function handleLine(line, peerMessage) {
     renderStatuslineWithoutBlockingSessionStart()
   process.stdout.write(`[fake-claude] handled: ${text}\r\n> `)
 }
-// CC§12
-function shutdownBySignal() {
+// CC§1 CC§12
+function shutdownBySignal(_signal, signalNumber) {
   process.stdout.write(`\r\nResume this session with:\r\nclaude --resume ${sessionId}\r\n`)
-  shutdown('other')
+  shutdown('other', 128 + signalNumber)
 }
 process.on('SIGTERM', shutdownBySignal)
 process.on('SIGHUP', shutdownBySignal)
