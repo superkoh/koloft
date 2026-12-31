@@ -48,6 +48,7 @@ import { agySessionKey } from '../../src/agents/agy/main/agySessionKey'
 import type { MachineAccount } from '../../src/agents/claude/main/claudeLaunch'
 import { LOOK_AT_THE_SHELL_FILES } from '../../src/main/remote/gitAccounts'
 import { tabPackageDir } from '../../src/main/remote/paths'
+import type { BytesResult } from '../../src/main/remote/ssh'
 import {
   dropPass,
   holdsPass,
@@ -80,6 +81,7 @@ import {
   type World
 } from './helpers/agentTabs'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
+import { looksAtTheShellFiles } from './helpers/theirLoginShell'
 
 const TAB = 'pty-t1'
 const RUNNING_THERE = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
@@ -783,5 +785,25 @@ exit 1
     answer()
     await launching
     expect(tab.started).toHaveLength(1)
+  })
+
+  it('an Antigravity tab opens though the link drops under the look at the shell files; when the settings there cannot be read either, the start is refused with what that read said', async () => {
+    let theSettingsRead: Partial<BytesResult> = {}
+    const ssh = recordingSsh((cmd) => {
+      if (cmd.includes(LOOK_AT_THE_SHELL_FILES)) return SSH_COULD_NOT_CONNECT
+      return cmd.includes('antigravity-cli/settings.json') ? theSettingsRead : {}
+    })
+    const theLookFailsFirst: MachineSetup['run'] = async (cmd, opts) => {
+      const said = await ssh.run(cmd, opts)
+      if (!looksAtTheShellFiles(cmd)) await new Promise(setImmediate)
+      return said
+    }
+    const opens = agyWith({ run: theLookFailsFirst }, {}, ssh)
+    await agyTabOn(opens)
+    expect(opens.started).toHaveLength(1)
+    theSettingsRead = { code: 255, stderr: 'ssh: connect to host devbox port 22: timed out' }
+    const refused = agyWith({ run: theLookFailsFirst }, {}, ssh)
+    await expect(agyTabOn(refused)).rejects.toThrow('timed out')
+    expect(refused.started).toHaveLength(0)
   })
 })
