@@ -193,10 +193,11 @@
             >, with the error after it), or idle; then the closed and sleeping ones, with when each
             was last active and its id. A sleeping one also says how to wake it, and whether it
             still asks you something. One whose agent was killed or crashed says
-            <code class="nowrap">ended unexpectedly</code> and how to resume it, until Koloft
-            restarts. A session started with <code class="nowrap">session new</code> also says who
-            started it: <code class="nowrap">started by: you</code>, or the starter's name. An open
-            session of any agent also says where its transcript is (the file that holds its whole
+            <code class="nowrap">ended unexpectedly</code> and how to resume it, until it runs
+            again, you close its tab, or Koloft restarts. A session started with
+            <code class="nowrap">session new</code> also says who started it:
+            <code class="nowrap">started by: you</code>, or the starter's name. An open session of
+            any agent also says where its transcript is (the file that holds its whole
             conversation), as <code class="nowrap">transcript: …</code>; an agent on a remote
             machine gets this only for sessions on that same machine
           </li>
@@ -251,8 +252,8 @@
             question it asks does not count. If a session that
             <code class="nowrap">session new</code> started is killed or crashes, Koloft tells the
             starter, as long as the starter is open or asleep, and says how to go on. When a message
-            sent this way cannot be delivered, say because the closed session cannot start again,
-            the session that sent it is told, with the reason.
+            sent with <code class="nowrap">session send</code> cannot be delivered, say because the
+            closed session cannot start again, the session that sent it is told why.
           </li>
           <li id="session-close">
             <code>koloft session close</code> — close itself, or any session started under it with
@@ -546,6 +547,10 @@
             <code>koloft gh</code> is refused, and Koloft no longer
             <a href="#gh-asks">asks you first</a> about a plain <code>gh</code> command. The branch
             button, with <code>Commit…</code> and <code>Push</code>, stays
+          </li>
+          <li>
+            Gmail off: <a href="../sessions/#mail-cards">mail cards</a> leave the Inbox, and
+            <code>koloft gmail</code> is refused
           </li>
           <li>
             Todo needs GitHub, so turning GitHub off turns Todo off too. Then the refusal reads

@@ -418,14 +418,16 @@
             <a href="#ended-menu">below</a>). If it quits cleanly, as when you type
             <code>/exit</code>, the tab closes. All three agents do this, on your Mac and on a
             <a href="../remote/">remote folder</a>. One thing differs: an Antigravity session that
-            is killed within 5 seconds of a key press in it looks like <code>/exit</code>, so its
-            tab closes. A tab that a <a href="../scheduled/">scheduled job</a> opened stays too once
-            its run has started; if the agent quits before that, the tab closes.
+            another program tells to stop within 5 seconds of a key press in it looks like
+            <code>/exit</code>, so its tab closes (a forced stop, like <code>kill -9</code>, does
+            not). A tab that a <a href="../scheduled/">scheduled job</a> opened stays too once its
+            run has started; if the agent quits before that, the tab closes.
           </li>
           <li>
-            When sessions end like that, a message in the window says so, such as
-            <code>4 sessions were ended by something outside Koloft</code>. It stays until you have
-            looked at each of them, or close it. <code>Show</code> opens the first one you have not
+            When a session you are not looking at ends like that, a message in the window says so,
+            such as
+            <code>4 sessions were ended by something outside Koloft</code>. It stays until you close
+            it or have looked at each of them. <code>Show</code> opens the first one you have not
             looked at.
           </li>
         </ul>
@@ -569,6 +571,7 @@
             when its turn stopped on an error, such as a rate limit: <code>turn failed:</code> and
             the error, in red
           </li>
+          <li>when its agent <a href="#quit">quit on its own with an error</a>: why, in red</li>
           <li>when a Codex plan is ready: <code>Plan ready: implement it?</code></li>
         </ul>
         <p>
@@ -989,11 +992,11 @@
           <li>
             <a href="../accounts/#assist">Assist</a> picks out the ones you must deal with. For
             this, the AI tool it runs on gets who wrote, the subject, and the start of the newest
-            mails, your own answers too. It is told to be strict: a mail passes only when something
-            really goes wrong, or somebody you deal with keeps waiting, if you do nothing. So a
-            payment that failed should come in, and a newsletter, a receipt or a notice of a new
-            sign-in should not. What you write under <code>What matters to you</code> counts here
-            too.
+            mails, your own answers too, and more of them when that tells it too little. It is told
+            to be strict: a mail passes only when something really goes wrong, or somebody you deal
+            with keeps waiting, if you do nothing. So a payment that failed should come in, and a
+            newsletter, a receipt or a notice of a new sign-in should not. What you write under
+            <code>What matters to you</code> counts here too.
           </li>
           <li>
             The card shows who wrote, the subject and what the newest mail says, with an
@@ -1004,8 +1007,8 @@
             >.
           </li>
           <li>
-            What only you can do, such as paying or signing, the session is told to get ready, and
-            then to guide you through one step at a time until it is done.
+            Some things only you can do, such as paying or signing. The session is told to get them
+            ready, and then to guide you one step at a time until it is done.
           </li>
           <li>
             The session starts right away when Assist knows which folder the job fits and that
@@ -1363,8 +1366,8 @@
           Claude Code can also start work that runs on without a tab: type <code>/fork</code> and
           what the copy should do, or press <kbd>←</kbd> on an empty prompt and type a task in the
           list that opens. Each copy or task gets a row under the session you typed it in, marked
-          <code>in the background</code>. If that session leaves the list, the row moves up under
-          the session it sat under, or sits on its own if there was none.
+          <code>in the background</code>. If that session leaves the list, the row moves up one
+          level: under the session that one sat under, or on its own if there was none.
         </p>
         <ul class="dash">
           <li>
