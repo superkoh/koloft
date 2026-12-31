@@ -169,7 +169,7 @@ interface V7TabEnded {
   crashed: boolean
   sessionGoesOn: boolean
   left?: { treeRoot?: string; sessionId?: string }
-  resuming?: string
+  lastSession?: string
 }
 
 type V7RunState = 'working' | 'waiting' | 'approval' | 'idle'

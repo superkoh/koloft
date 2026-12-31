@@ -842,14 +842,21 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     return pending
   }
 
-  private async waitForPrevious(key?: string): Promise<void> {
-    if (!key) return
+  previousRunEnding(key: string): Promise<void> | undefined {
     const previous = [...this.runs.values()].find(
       (r) => r.info?.sessionId === key || r.resumeKey === key
     )
-    if (previous?.stopping || (previous && this.deps.pty.get(previous.tabId)?.alive === false)) {
+    if (!previous) return undefined
+    const dead = this.deps.pty.get(previous.tabId)?.alive === false
+    return previous.stopping || dead ? this.stop(previous.tabId) : undefined
+  }
+
+  private async waitForPrevious(key?: string): Promise<void> {
+    if (!key) return
+    const ending = this.previousRunEnding(key)
+    if (ending) {
       this.relaunchingKeys.add(key)
-      await this.stop(previous.tabId)
+      await ending
     }
     this.assertStarting()
     if (this.aliveTabFor(key)) throw new Error(`This ${this.label} session is already open.`)

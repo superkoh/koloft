@@ -54,11 +54,14 @@ export function followUnexpectedEnds(
 ): void {
   moments.listen(plugin.id, TAB_EXITED, (exit) => {
     if (!exit.unexpected || exit.sessionGoesOn) return
-    const sessionId = exit.left?.sessionId ?? exit.resuming
+    const sessionId = exit.left?.sessionId ?? exit.lastSession
     if (sessionId) d.ended.endedUnexpectedly(sessionId, exit.tabId)
     void d.replies.endedUnexpectedly(exit, sessionId)
   })
-  moments.listen(plugin.id, SESSION_BOUND, ({ key }) => d.ended.runsAgain(key))
+  moments.listen(plugin.id, SESSION_BOUND, ({ tabId, key }) => {
+    d.ended.runsAgain(key)
+    d.ended.tabClosed(tabId)
+  })
   moments.listen(plugin.id, TAB_STOPPING, ({ tabId, restarting }) => {
     if (!restarting) d.ended.tabClosed(tabId)
   })

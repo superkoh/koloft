@@ -896,7 +896,7 @@ Sessions core announces every moment but `file-opened`, which Workbench announce
 | `file-opened` | `FileOpened` | `koloft open` opened a file | Discord (a copy to the owner's phone) |
 | `session-starting` | `SessionStarting` | `koloft session new` is starting a session; a session the owner starts or resumes does not count. Listeners hand back text that goes before its handover | Butler (a helper's role) |
 | `session-started` | `SessionStarted` | `koloft session new` started a session | Discord (its own place in Discord) |
-| `tab-exited` | `TabEnded` | a tab's process ended; `sessionGoesOn` says the session comes back (asleep, restarting, or Koloft quitting); `resuming` names the session it was opened to resume, if that one had not shown its conversation yet | Sessions core, Discord, Passwords and sign-in |
+| `tab-exited` | `TabEnded` | a tab's process ended; `sessionGoesOn` says the session comes back (asleep, restarting, or Koloft quitting); `lastSession` names the session it was opened to resume and had not shown yet, or else the last one it held | Sessions core, Discord, Passwords and sign-in |
 | `tab-torn-down` | `TabEnded` | after core's own clean-up of an ended tab | Butler, Scheduled tasks |
 | `tab-forgotten` | a tab id | a sleeping tab was closed for good | Butler |
 | `turn-started` | a tab id | a prompt started a turn | Sessions core, Discord |

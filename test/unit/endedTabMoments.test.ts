@@ -126,7 +126,7 @@ describe('what each plugin lets go of when a tab ends', () => {
     }
   })
 
-  it('a session that ended unexpectedly counts as ended, with its tab, until its conversation runs again in any tab or the owner closes that tab; restarting that tab, another session starting and another tab closing leave it so, and one that ended any other way never counts', () => {
+  it('a session that ended unexpectedly counts as ended, with its tab, until its conversation runs again in any tab, that tab shows another session or the owner closes that tab; restarting that tab, another session starting and another tab closing leave it so, and one that ended any other way never counts', () => {
     const { moments, ended } = wired()
     const ends = (tabId: string, over: Partial<TabEnded>): unknown =>
       moments.announce(TAB_EXITED, exitOf({ tabId, left: { sessionId: `s-${tabId}` }, ...over }))
@@ -148,13 +148,17 @@ describe('what each plugin lets go of when a tab ends', () => {
     expect([ended.tabOf('s-a'), ended.tabOf('s-b')]).toEqual([undefined, 'b'])
     void moments.announce(TAB_STOPPING, { tabId: 'b', restarting: false })
     expect(ended.tabOf('s-b')).toBeUndefined()
+
+    void ends('c', { unexpected: true })
+    void runs('c', 's-in-the-same-tab')
+    expect(ended.tabOf('s-c')).toBeUndefined()
   })
 
-  it('one that was being resumed and died before its conversation showed again counts as ended in its new tab, and its starter is told of that conversation', () => {
+  it('one whose tab showed no session when it died counts as ended by the session the tab was opened to resume or last held, and its starter is told of that session', () => {
     const { moments, calls, ended } = wired()
     void moments.announce(
       TAB_EXITED,
-      exitOf({ tabId: 'again', unexpected: true, left: {}, resuming: 's-old' })
+      exitOf({ tabId: 'again', unexpected: true, left: {}, lastSession: 's-old' })
     )
     expect(ended.tabOf('s-old')).toBe('again')
     expect(calls).toContain('replies.endedUnexpectedly again s-old')

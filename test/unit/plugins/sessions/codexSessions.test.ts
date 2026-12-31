@@ -1023,29 +1023,53 @@ describe('CodexSessions', () => {
   })
 
   it.each([
-    { died: 'at work', resumedFirst: false },
-    { died: 'before a resume showed its conversation', resumedFirst: true }
+    { died: 'at work', cleanUp: 'had failed', by: 'a click' },
+    { died: 'at work', cleanUp: 'still runs', by: 'a click' },
+    { died: 'at work', cleanUp: 'had failed', by: 'a resume with no mode' },
+    { died: 'at work', cleanUp: 'still runs', by: 'a resume with no mode' },
+    { died: 'before a resume showed it', cleanUp: 'had failed', by: 'a click' },
+    { died: 'before a resume showed it', cleanUp: 'had failed', by: 'a resume with no mode' }
   ])(
-    'a killed session whose clean-up failed is cleaned up again and opened when it is resumed, not said to be open: it died $died',
-    async ({ resumedFirst }) => {
-      const first = await sessions.launch({ kind: 'codex', cwd: repo })
-      bind()
+    'a killed session with its own worktree, dead $died, whose clean-up $cleanUp, is cleaned up and opened there by $by: neither said to be open nor asked about, as if another session were in its worktree',
+    async ({ died, cleanUp, by }) => {
+      seedRepo(repo)
+      const key = codexSessionKey(A)
+      const first = await sessions.launch({ kind: 'codex', cwd: repo, worktree: 'own' })
+      const { cwd } = first
+      expect(cwd).toBe(path.join(repo, '.claude', 'worktrees', 'own'))
+      bind(0, A, cwd)
       let killed = first.id
-      if (resumedFirst) {
+      if (died !== 'at work') {
         await sessions.stop(first.id)
-        killed = (await sessions.resume({ sessionId: codexSessionKey(A), cwd: repo })).id
+        killed = (await sessions.resume({ sessionId: key, cwd })).id
       }
+      const backend = storedBackend(
+        sessions,
+        { ...ON_DISK, occupantOf: (dir: string) => sessions.occupantOf(dir) },
+        { runningElsewhere: async () => false } as never,
+        () => false
+      )
       const { stop } = transports.at(-1)!
       Object.assign(deps.pty, { get: (tabId: string) => ({ alive: tabId !== killed }) })
-      stop.mockRejectedValueOnce(new Error('still running'))
-      await expect(sessions.stop(killed, 1)).rejects.toThrow('still running')
-      expect(sessions.hasTab(killed)).toBe(true)
+      const gate = deferred<void>()
+      stop.mockReturnValueOnce(gate.promise)
+      const stopping = sessions.stop(killed, 1)
+      if (cleanUp === 'had failed') {
+        gate.reject(new Error('still running'))
+        await expect(stopping).rejects.toThrow('still running')
+      } else setTimeout(() => gate.resolve(), 20)
 
-      const again = await sessions.resume({ sessionId: codexSessionKey(A), cwd: repo })
-      expect(stop).toHaveBeenCalledTimes(2)
-      expect(again.id).not.toBe(killed)
+      if (by === 'a click')
+        expect(await backend.resumePlan(key)).toMatchObject({ action: 'direct', cwd })
+      const again = await backend.resume({
+        sessionId: key,
+        cwd,
+        mode: by === 'a click' ? 'direct' : undefined
+      })
+      expect(again).toMatchObject({ ok: true, cwd })
+      expect(stop).toHaveBeenCalledTimes(cleanUp === 'had failed' ? 2 : 1)
+      expect(sessions.tabsIn(repo)).not.toContain(killed)
       expect(sessions.hasTab(killed)).toBe(false)
-      expect(sessions.hasTab(again.id)).toBe(true)
     }
   )
 

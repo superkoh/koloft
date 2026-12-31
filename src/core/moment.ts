@@ -35,7 +35,7 @@ export interface TabEnded extends AgentExit {
   crashed: boolean
   sessionGoesOn: boolean
   left?: LeftTab
-  resuming?: string
+  lastSession?: string
 }
 
 export type { Turn }

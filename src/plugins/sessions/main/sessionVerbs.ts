@@ -1762,7 +1762,6 @@ export function sessionVerb(
     sessionId: string | undefined
   ): Promise<void> => {
     const { tabId } = exit
-    const [starterId] = d.startedSessions.startersOf({ sessionId: sessionId ?? tabId, tabId })
     const child =
       sessionId === undefined
         ? undefined
@@ -1770,8 +1769,9 @@ export function sessionVerb(
           placedRows(d.sidebar(), []).find((r) => r.row.id === sessionId)?.row)
     const text = `${FROM_KOLOFT}${child ? endedWithAWayBack(child, exit) : endedBeforeItBegan(tabId, names.startedAs(tabId), exit)}`
     if (sessionId !== undefined && !(await d.staysEnded(tabId, sessionId))) return
+    const [starterId] = d.startedSessions.startersOf({ sessionId: sessionId ?? tabId, tabId })
     const starter = starterId === undefined ? undefined : sessionTarget(d, starterId)
-    if (!starter || !(starter.tabId || d.asleep(starter.key) || d.opening(starter.key))) return
+    if (!starter || !(starter.tabId || d.asleep(starterId) || d.opening(starterId))) return
     const until = Date.now() + WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS
     await onceOpenInLine(starter, until, (tab) =>
       sendNow(

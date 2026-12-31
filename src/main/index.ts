@@ -2466,7 +2466,7 @@ const sessionDeps: SessionVerbDeps = {
     const machine = ptyMgr.get(tabId)?.remoteHost
     if (
       machine &&
-      (await sessionBackends.waitGoneFromTheMachine(machine, sessionId, machineReach)) !== 'gone'
+      (await sessionBackends.waitGoneFromTheMachine(machine, sessionId, machineReach)) === 'alive'
     )
       endedSessions.tabClosed(tabId)
     return endedSessions.tabOf(sessionId) === tabId
@@ -3526,7 +3526,7 @@ app.whenReady().then(() => {
       crashed: !quitCommitted && exitedAbnormally(e),
       sessionGoesOn: quitCommitted || asleep || restarting,
       left: left ?? undefined,
-      resuming: exited?.resumeSessionId,
+      lastSession: exited?.resumeSessionId ?? startedSessions.lastIn(e.id),
       ...(unexpected ? { unexpected } : {})
     }
     for (const id of sleepers.exited(e.id, ptyMgr.get(e.id)?.resumeSessionId)) {
@@ -5278,7 +5278,10 @@ async function endAndRemove(
     : workspaceMgr?.machineRunningWithNoTab(target.sessionId)
   const koloftEndsIt = !!liveTabId || !!runningWithNoTabOn
   if (tabId) sendToRenderer(CH.tab.killedByMain, tabId)
-  if (tabId && !liveTabId) await killTabPty(tabId)
+  if (tabId && !liveTabId && !(await killTabPty(tabId))) {
+    tell(`Koloft could not end ${target.title}, so it did not close it.`)
+    return false
+  }
   if (liveTabId) {
     await killTabPty(liveTabId)
     if (!machine && ptyMgr.get(liveTabId)?.alive) {

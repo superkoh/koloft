@@ -5804,37 +5804,44 @@ describe('a session whose agent was killed or crashed', () => {
     }
   )
 
-  it('the butler that started one is told like any other starter', async () => {
+  it.each<{ butler: string; tabId?: string; over: Conducting; toldIn: string[] }>([
+    { butler: 'open', tabId: 'butler', over: {}, toldIn: ['butler'] },
+    {
+      butler: 'asleep',
+      over: { asleep: { 'cond-id': { stillAsks: false } } },
+      toldIn: ['reopened-tab']
+    },
+    { butler: 'being opened', over: { opening: ['cond-id'] }, toldIn: ['reopened-tab'] },
+    { butler: 'closed', over: {}, toldIn: [] }
+  ])('the butler that started one is told like any other starter: $butler', async (its) => {
     const [kid] = KIDS
-    const h = harness(
-      [
-        session('butler', 'claude', { sessionId: 'cond-id', cwd: '/conductors/global' }),
-        kidTab(kid, { alive: false })
-      ],
-      {},
-      [],
-      {
-        scopes: { butler: 'global' },
-        conductors: {
-          'cond-id': {
-            key: 'cond-id',
-            name: 'Alfred',
-            backend: 'claude',
-            remote: false,
-            tabId: 'butler',
-            overseer: true,
-            open: async () => 'reopened-tab'
-          }
-        },
-        sidebar: sidebar([[WS, [kidRow(kid)]]])
-      }
-    )
+    const open = vi.fn(async () => 'reopened-tab')
+    const h = harness([kidTab(kid, { alive: false })], {}, [], {
+      scopes: { butler: 'global' },
+      conductors: {
+        'cond-id': {
+          key: 'butler',
+          name: 'Alfred',
+          backend: 'claude',
+          remote: false,
+          tabId: its.tabId,
+          overseer: true,
+          open
+        }
+      },
+      sidebar: sidebar([[WS, [kidRow(kid)]]]),
+      ...its.over
+    })
     h.startedSessions.started('kid', 'cond-id')
     h.startedSessions.bound('kid', kid.key)
     await h.endedUnexpectedly(KILLED, kid.key)
-    expect(messagesIn(h)).toEqual([
-      { tabId: 'butler', text: expect.stringContaining('ended unexpectedly') }
-    ])
+    expect(messagesIn(h)).toEqual(
+      its.toldIn.map((tabId) => ({
+        tabId,
+        text: expect.stringContaining('ended unexpectedly')
+      }))
+    )
+    expect(open).toHaveBeenCalledTimes(its.toldIn.includes('reopened-tab') ? 1 : 0)
   })
 
   it('a starter that sleeps is woken to be told, and one that is just being restarted or resumed is told in the tab it opens in, while one that is closed or was killed too is neither opened nor told, and one the owner started tells nobody', async () => {
@@ -5929,6 +5936,29 @@ describe('a session whose agent was killed or crashed', () => {
       expect(asked).toEqual([['kid', kid.key]])
       expect(h.undelivered).toEqual([])
     }
+  })
+
+  it('a starter that began a new conversation with /clear while Koloft was still checking is told in that one', async () => {
+    const [kid] = KIDS
+    const lead = session('lead', 'claude', { sessionId: 'lead-old' })
+    const world: Conducting = {
+      sidebar: sidebar([[WS, [row('lead-old'), kidRow(kid)]]]),
+      staysEnded: async () => {
+        lead.sessionId = 'lead-new'
+        world.sidebar = sidebar([[WS, [row('lead-old'), row('lead-new'), kidRow(kid)]]])
+        h.startedSessions.bound('lead', 'lead-new')
+        return true
+      }
+    }
+    const h = harness([lead, kidTab(kid, { alive: false })], {}, [], world)
+    h.startedSessions.bound('lead', 'lead-old')
+    h.startedSessions.started('kid', 'lead-old')
+    h.startedSessions.bound('kid', kid.key)
+    await h.endedUnexpectedly(KILLED, kid.key)
+    expect(messagesIn(h)).toEqual([
+      { tabId: 'lead', text: expect.stringContaining('ended unexpectedly') }
+    ])
+    expect(h.resumed).toEqual([])
   })
 
   it.each([
