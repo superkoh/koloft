@@ -6386,7 +6386,7 @@ function registerIpc(): void {
     pushAccounts()
   })
   ipcMain.handle(CH.accounts.probe, async (_e, recheck: unknown) => {
-    const cannotRun = accountViews().filter((a) => a.whyNoProgram)
+    const cannotRun = accountViews().filter((a) => a.enabled && a.whyNoProgram)
     if (recheck === true && cannotRun.length > 0) {
       await probeAllInFlight?.catch(() => {})
       for (const id of new Set(cannotRun.map((a) => agentOfAccountKind(a.kind)!)))
