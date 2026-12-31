@@ -557,16 +557,26 @@ describe('the Workbench shell of a remote session', () => {
     expect(kept.filter((f) => fs.existsSync(f))).toEqual(kept)
   })
 
-  const PS_LISTS_A_NAME_THAT_IS_NOT_UTF8_FIRST = `#!/bin/sh\nprintf 'caf\\351\\n'\n/bin/ps "$@"`
+  const SETTINGS_FILES_OF_A_CLAUDE_TAB = [
+    '.json',
+    '.interrupt.json',
+    '.copy.json',
+    '.copy.interrupt.json'
+  ]
 
-  it("sending a tab removes every file a remote tab that ended a week ago left on the machine, the owner's words and every other file of it in the hook folder too, and the hook files of such a tab whose script an older Koloft already removed, but keeps a hook-folder file no tab is named by, any of Claude Code's settings files, for the person's own or Koloft's copy, which a background session may still be started from, every file of a tab a running process names, even one listed after a process whose name is not UTF-8, of a tab taken back from one still running, and of a tab whose newest file is less than a week old", async () => {
-    const r = remote()
-    typeLine(r, shellLine(r))
+  const putOnTheMachinesPath = (r: Remote, programs: Record<string, string>): void => {
     const machineBin = path.join(r.machineHome, '.local', 'bin')
     fs.mkdirSync(machineBin, { recursive: true })
-    fs.writeFileSync(path.join(machineBin, 'ps'), `${PS_LISTS_A_NAME_THAT_IS_NOT_UTF8_FIRST}\n`, {
-      mode: 0o755
-    })
+    for (const [name, text] of Object.entries(programs))
+      fs.writeFileSync(path.join(machineBin, name), text, { mode: 0o755 })
+  }
+
+  const PS_LISTS_A_NAME_THAT_IS_NOT_UTF8_FIRST = `#!/bin/sh\nprintf 'caf\\351\\n'\n/bin/ps "$@"`
+
+  it("sending a tab removes every file a remote tab that ended a week ago left on the machine, Claude Code's settings files, the owner's words and every other file of it in the hook folder too, and the settings and hook files of such a tab whose script an older Koloft already removed, but keeps a hook-folder file no tab is named by, every file of a tab a running process names, even one listed after a process whose name is not UTF-8, of a tab taken back from one still running, and of a tab whose newest file is less than a week old", async () => {
+    const r = remote()
+    typeLine(r, shellLine(r))
+    putOnTheMachinesPath(r, { ps: psThatHidesKoloftTmuxServersOfOthers(r) })
     const tabs = path.join(r.machineHome, '.koloft', 'tabs')
     const hooks = path.join(r.machineHome, '.koloft', 'hook-sessions')
     fs.mkdirSync(hooks, { recursive: true })
@@ -594,7 +604,8 @@ describe('the Workbench shell of a remote session', () => {
         '.settings.json',
         '.hooks.json',
         '.onboarding.json',
-        '.own-copy'
+        '.own-copy',
+        ...SETTINGS_FILES_OF_A_CLAUDE_TAB
       ].map((suffix) => leave(tabs, `${id}${suffix}`)),
       ...[
         '.json',
@@ -616,9 +627,6 @@ describe('the Workbench shell of a remote session', () => {
       ].map((suffix) => leave(hooks, `${id}${suffix}`))
     ]
     const ended = everyFileOf(tab(1))
-    const settingsOfEnded = ['.json', '.interrupt.json', '.copy.json', '.copy.interrupt.json'].map(
-      (s) => leave(tabs, `${tab(1)}${s}`)
-    )
     const running = everyFileOf(tab(2))
     const takenBackFromRunning = everyFileOf(tab(3))
     const takenBackBy = path.join(tabs, `${tab(3)}.started-by`)
@@ -630,17 +638,19 @@ describe('the Workbench shell of a remote session', () => {
     ]
     const inABackgroundSession = everyFileOf(tab(5))
     const startedTheTmuxServer = everyFileOf(tab(6))
-    const hookFilesOnlyOf = (id: string): string[] => {
+    const settingsAndHookFilesOnlyOf = (id: string): string[] => {
+      const settings = SETTINGS_FILES_OF_A_CLAUDE_TAB.map((s) => path.join(tabs, `${id}${s}`))
+      const stays = (f: string): boolean => path.dirname(f) === hooks || settings.includes(f)
       const files = everyFileOf(id)
-      files.filter((f) => path.dirname(f) === tabs).forEach((f) => fs.rmSync(f))
-      return files.filter((f) => path.dirname(f) === hooks)
+      files.filter((f) => !stays(f)).forEach((f) => fs.rmSync(f))
+      return files.filter(stays)
     }
-    const sweptByAnOlderKoloft = hookFilesOnlyOf(tab(7))
+    const sweptByAnOlderKoloft = settingsAndHookFilesOnlyOf(tab(7))
     const sweptByAnOlderKoloftButUsedADayAgo = [
-      ...hookFilesOnlyOf(tab(8)),
+      ...settingsAndHookFilesOnlyOf(tab(8)),
       leave(hooks, `${tab(8)}.status.jsonl`, aDayAgo)
     ]
-    const sweptByAnOlderKoloftButInABackgroundSession = hookFilesOnlyOf(tab(10))
+    const sweptByAnOlderKoloftButInABackgroundSession = settingsAndHookFilesOnlyOf(tab(10))
     const notNamedByATab = [leave(hooks, 'req-1234.json')]
 
     const started = path.join(r.dir, 'running-started')
@@ -680,7 +690,6 @@ describe('the Workbench shell of a remote session', () => {
       [...ended, ...startedTheTmuxServer, ...sweptByAnOlderKoloft].filter((f) => fs.existsSync(f))
     ).toEqual([])
     const kept = [
-      ...settingsOfEnded,
       ...sweptByAnOlderKoloftButUsedADayAgo,
       ...sweptByAnOlderKoloftButInABackgroundSession,
       ...notNamedByATab,
@@ -692,23 +701,34 @@ describe('the Workbench shell of a remote session', () => {
     expect(kept.filter((f) => !fs.existsSync(f))).toEqual([])
   })
 
-  const PROGRAMS_THE_CLEAN_UP_CALLS = ['ps', 'sed', 'find', 'cat', 'rm']
-  const anotherTabIsSentBeforeAndAfterEachCall = (idStart: string): string => `#!/bin/sh
+  const PROGRAMS_THE_CLEAN_UP_CALLS = [
+    'ps',
+    'sed',
+    'find',
+    'cat',
+    'rm',
+    'tmux',
+    'awk',
+    'timeout',
+    'tr'
+  ]
+  const anotherTabIsSentBeforeAndAfterEachCall = (idStart: string, standIns: string): string =>
+    `#!/bin/sh
 sent() {
-  for f in "tabs/${idStart}-$1-script.sh" "hook-sessions/${idStart}-$1-shell.status.jsonl"; do
+  for f in "tabs/${idStart}-$1-script.sh" "tabs/${idStart}-$1-settings.json" "hook-sessions/${idStart}-$1-shell.status.jsonl"; do
     : > "$HOME/.koloft/$f"
     echo "$f" >> "$HOME/sent"
   done
 }
 program=\${0##*/}
 sent "$program-$$-before"
-PATH=/usr/bin:/bin "$program" "$@"
+PATH=${JSON.stringify(standIns)}:/usr/bin:/bin "$program" "$@"
 c=$?
 sent "$program-$$-after"
 exit $c
 `
 
-  it('sending a tab removes what ended tabs left on the machine, and never the start script of another tab, or the hook files of a shell tab, sent there at any moment of that clean-up', () => {
+  it('sending a tab removes what ended tabs left on the machine, and never the start script of another tab, the settings file of one whose script is still on its way, or the hook files of a shell tab, sent there at any moment of that clean-up', async () => {
     const r = remote()
     typeLine(r, shellLine(r))
     fs.mkdirSync(koloft(r, 'hook-sessions'), { recursive: true })
@@ -716,22 +736,37 @@ exit $c
     const aWeekAndADayAgo = new Date(Date.now() - 8 * 24 * 60 * 60_000)
     const leftByEndedTabs = [
       `tabs/${noProcessNamesIt}-0.sh`,
+      `tabs/${noProcessNamesIt}-0.json`,
+      `tabs/${noProcessNamesIt}-1.json`,
       `hook-sessions/${noProcessNamesIt}-0.status.jsonl`,
-      `hook-sessions/${noProcessNamesIt}-1.status.jsonl`
+      `hook-sessions/${noProcessNamesIt}-1.status.jsonl`,
+      `hook-sessions/${WEEK_OLD_OF_A_GONE_SESSION}`
     ]
     for (const f of leftByEndedTabs) {
       fs.writeFileSync(koloft(r, f), 'x')
       fs.utimesSync(koloft(r, f), aWeekAndADayAgo, aWeekAndADayAgo)
     }
-    const machineBin = path.join(r.machineHome, '.local', 'bin')
-    fs.mkdirSync(machineBin, { recursive: true })
-    for (const program of PROGRAMS_THE_CLEAN_UP_CALLS)
-      fs.writeFileSync(
-        path.join(machineBin, program),
-        anotherTabIsSentBeforeAndAfterEachCall(noProcessNamesIt),
-        { mode: 0o755 }
-      )
-    expect(typeLine(r, shellLine(r)).status).toBe(0)
+    leaveJob(path.join(r.machineHome, '.claude'), 'job', 'no-tab-here.json')
+    const standIns = path.join(r.dir, 'stand-ins')
+    fs.mkdirSync(standIns)
+    const underneath = {
+      ps: psThatHidesKoloftTmuxServersOfOthers(r),
+      tmux: tmuxWhoseServerGivesTabsNoConfigFolder,
+      timeout: TIMEOUT_THAT_JUST_RUNS_IT
+    }
+    for (const [name, text] of Object.entries(underneath))
+      fs.writeFileSync(path.join(standIns, name), text, { mode: 0o755 })
+    const sends = anotherTabIsSentBeforeAndAfterEachCall(noProcessNamesIt, standIns)
+    putOnTheMachinesPath(
+      r,
+      Object.fromEntries(PROGRAMS_THE_CLEAN_UP_CALLS.map((program) => [program, sends]))
+    )
+    const server = await startKoloftTmuxServer(r)
+    try {
+      expect(typeLine(r, shellLine(r)).status).toBe(0)
+    } finally {
+      process.kill(-server.pid!)
+    }
 
     const sent = fs.readFileSync(path.join(r.machineHome, 'sent'), 'utf8').trim().split('\n')
     for (const program of PROGRAMS_THE_CLEAN_UP_CALLS)
@@ -742,6 +777,15 @@ exit $c
 
   const machineTmuxThatSays = (says: string, exit = 1): string =>
     `#!/bin/sh\nprintf '%s\\n' ${JSON.stringify(says)} >&2\nexit ${exit}\n`
+  const tmuxWhoseServerGivesTabsNoConfigFolder = `#!/bin/sh
+case "$*" in
+  *show-environment*) echo 'unknown variable: CLAUDE_CONFIG_DIR' >&2; exit 1 ;;
+  *) echo k-other ;;
+esac
+`
+  const tmuxWhoseServerGivesTabsTheConfigFolder = (inHome: string): string =>
+    `#!/bin/sh\ncase "$*" in *show-environment*) echo "CLAUDE_CONFIG_DIR=$HOME/${inHome}" ;; esac\n`
+  const TIMEOUT_THAT_JUST_RUNS_IT = '#!/bin/sh\nshift\nexec "$@"\n'
   const WEEK_OLD_OF_A_GONE_SESSION = 'k-gone.agy-log'
   const WEEK_OLD_OF_A_LIVE_SESSION = 'k-live.agy-log'
   const A_DAY_OLD = 'k-fresh.agy-log'
@@ -807,14 +851,10 @@ exit $c
         fs.writeFileSync(path.join(hooks, name), 'x')
         fs.utimesSync(path.join(hooks, name), then, then)
       }
-      const machineBin = path.join(r.machineHome, '.local', 'bin')
-      fs.mkdirSync(machineBin, { recursive: true })
-      fs.writeFileSync(path.join(machineBin, 'timeout'), '#!/bin/sh\nshift\nexec "$@"\n', {
-        mode: 0o755
-      })
-      fs.writeFileSync(path.join(machineBin, 'tmux'), tmux, { mode: 0o755 })
-      fs.writeFileSync(path.join(machineBin, 'ps'), psThatHidesKoloftTmuxServersOfOthers(r), {
-        mode: 0o755
+      putOnTheMachinesPath(r, {
+        timeout: TIMEOUT_THAT_JUST_RUNS_IT,
+        tmux,
+        ps: psThatHidesKoloftTmuxServersOfOthers(r)
       })
       const server = koloftTmuxServerRuns ? await startKoloftTmuxServer(r) : undefined
       try {
@@ -823,6 +863,164 @@ exit $c
         if (server) process.kill(-server.pid!)
       }
       expect(EVERY_HOOK_FILE.filter((n) => fs.existsSync(path.join(hooks, n)))).toEqual(left)
+    }
+  )
+
+  const leaveJob = (configFolder: string, job: string, settingsFile: string): string => {
+    const folder = path.join(configFolder, 'jobs', job)
+    fs.mkdirSync(folder, { recursive: true })
+    const state = {
+      state: 'stopped',
+      tokens: { input: 1 },
+      respawnFlags: ['--settings', settingsFile, '--plugin-dir', '/srv/plugin'],
+      cwd: '/srv'
+    }
+    const file = path.join(folder, 'state.json')
+    fs.writeFileSync(file, JSON.stringify(state, null, 2))
+    return file
+  }
+
+  const leaveSettingsFilesOfTabsGoneForAWeek = (r: Remote): string[] => {
+    const tabs = koloft(r, 'tabs')
+    fs.mkdirSync(tabs, { recursive: true })
+    const noProcessNamesIt = `pty-${crypto.randomBytes(4).toString('hex')}`
+    const aWeekAndADayAgo = new Date(Date.now() - 8 * 24 * 60 * 60_000)
+    const settings = [`${noProcessNamesIt}-1`, `${noProcessNamesIt}-2`].flatMap((id) =>
+      SETTINGS_FILES_OF_A_CLAUDE_TAB.map((suffix) => `${id}${suffix}`)
+    )
+    const onlyTheFirstStillHasItsScript = `${noProcessNamesIt}-1.sh`
+    for (const name of [onlyTheFirstStillHasItsScript, ...settings]) {
+      fs.writeFileSync(path.join(tabs, name), '{}')
+      fs.utimesSync(path.join(tabs, name), aWeekAndADayAgo, aWeekAndADayAgo)
+    }
+    return settings
+  }
+
+  const settingsFilesLeftOnceATabIsSent = async (
+    r: Remote,
+    settings: string[],
+    { sshGives, tmux }: { sshGives?: string; tmux?: string }
+  ): Promise<string[]> => {
+    putOnTheMachinesPath(r, {
+      ps: psThatHidesKoloftTmuxServersOfOthers(r),
+      ...(tmux ? { tmux } : {})
+    })
+    const given = sshGives
+      ? `export CLAUDE_CONFIG_DIR=${JSON.stringify(path.join(r.machineHome, sshGives))}\n`
+      : ''
+    const server = tmux ? await startKoloftTmuxServer(r) : undefined
+    try {
+      expect(typeLine(r, `${given}${shellLine(r)}`).status).toBe(0)
+    } finally {
+      if (server) process.kill(-server.pid!)
+    }
+    return settings.filter((name) => fs.existsSync(koloft(r, 'tabs', name)))
+  }
+
+  // CC§5
+  it("sending a tab removes the settings files of Claude Code tabs gone for over a week, but keeps exactly those a background job starts from, in Claude Code's own folder, in the config folder ssh gives, or in the one Koloft's running tmux server gives tabs, also when the job writes the home folder another way", async () => {
+    const r = remote()
+    const settings = leaveSettingsFilesOfTabsGoneForAWeek(r)
+    const homeWrittenAnotherWay = path.join(r.dir, 'home-link')
+    fs.symlinkSync(r.machineHome, homeWrittenAnotherWay)
+    const [own, , ofSsh, , , ofTmux, , throughALink] = settings
+    const inTabs = (name: string): string => koloft(r, 'tabs', name)
+    const claudesOwn = path.join(r.machineHome, '.claude')
+    leaveJob(claudesOwn, 'one', inTabs(own))
+    leaveJob(claudesOwn, 'two', path.join(homeWrittenAnotherWay, '.koloft', 'tabs', throughALink))
+    fs.mkdirSync(path.join(claudesOwn, 'jobs', 'a-spare-without-a-task'))
+    leaveJob(path.join(r.machineHome, 'of-ssh'), 'three', inTabs(ofSsh))
+    leaveJob(path.join(r.machineHome, 'of-tmux'), 'four', inTabs(ofTmux))
+    expect(
+      await settingsFilesLeftOnceATabIsSent(r, settings, {
+        sshGives: 'of-ssh',
+        tmux: tmuxWhoseServerGivesTabsTheConfigFolder('of-tmux')
+      })
+    ).toEqual([own, ofSsh, ofTmux, throughALink])
+  })
+
+  // CC§5
+  it.each([
+    { when: 'Claude Code there has no jobs folder', jobs: false },
+    {
+      when: 'the running tmux gives no config folder',
+      jobs: true,
+      tmux: tmuxWhoseServerGivesTabsNoConfigFolder
+    }
+  ])(
+    'sending a tab removes every settings file of Claude Code tabs gone for over a week when $when',
+    async ({ jobs, tmux }) => {
+      const r = remote()
+      const settings = leaveSettingsFilesOfTabsGoneForAWeek(r)
+      const claudesOwn = path.join(r.machineHome, '.claude')
+      fs.mkdirSync(claudesOwn)
+      if (jobs) leaveJob(claudesOwn, 'one', '/srv/own-settings.json')
+      expect(await settingsFilesLeftOnceATabIsSent(r, settings, { tmux })).toEqual([])
+    }
+  )
+
+  const cutOffAfter = (text: string) => (whole: string) =>
+    whole.slice(0, whole.indexOf(text) + text.length)
+  const ROOT_READS_EVERYTHING = process.getuid?.() === 0
+
+  interface CannotTell {
+    when: string
+    locked?: string
+    damaged?: { job: string; to: (whole: string) => string }
+    sshGives?: string
+    tmux?: string
+  }
+
+  // CC§5
+  it.each<CannotTell>([
+    ...(ROOT_READS_EVERYTHING
+      ? []
+      : [
+          { when: 'the jobs folder cannot be read', locked: 'jobs' },
+          { when: 'one job folder cannot be read', locked: 'jobs/b' },
+          { when: 'one state.json cannot be read', locked: 'jobs/b/state.json' }
+        ]),
+    { when: 'one state.json is empty', damaged: { job: 'b', to: () => '' } },
+    {
+      when: 'the first state.json is half written',
+      damaged: { job: 'a', to: cutOffAfter('"respawnFlags": [') }
+    },
+    {
+      when: 'the last state.json is half written',
+      damaged: { job: 'c', to: cutOffAfter('"respawnFlags": [') }
+    },
+    {
+      when: 'one state.json ends after an inner part',
+      damaged: { job: 'b', to: cutOffAfter('}') }
+    },
+    { when: 'the config folder ssh gives is missing', sshGives: 'not-there' },
+    {
+      when: 'the config folder tmux gives is missing',
+      tmux: tmuxWhoseServerGivesTabsTheConfigFolder('not-there')
+    },
+    {
+      when: 'the running tmux cannot say its folder',
+      tmux: machineTmuxThatSays('protocol version mismatch (client 8, server 7)')
+    }
+  ])(
+    'sending a tab keeps every settings file of Claude Code tabs gone for over a week when $when',
+    async ({ locked, damaged, sshGives, tmux }) => {
+      const r = remote()
+      const settings = leaveSettingsFilesOfTabsGoneForAWeek(r)
+      const claudesOwn = path.join(r.machineHome, '.claude')
+      for (const job of ['a', 'b', 'c']) {
+        const file = leaveJob(claudesOwn, job, '/srv/own-settings.json')
+        if (damaged?.job === job) fs.writeFileSync(file, damaged.to(fs.readFileSync(file, 'utf8')))
+      }
+      const lockedPath = locked && path.join(claudesOwn, locked)
+      if (lockedPath) fs.chmodSync(lockedPath, 0)
+      try {
+        expect(await settingsFilesLeftOnceATabIsSent(r, settings, { sshGives, tmux })).toEqual(
+          settings
+        )
+      } finally {
+        if (lockedPath) fs.chmodSync(lockedPath, 0o700)
+      }
     }
   )
 
