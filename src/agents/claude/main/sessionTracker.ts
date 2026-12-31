@@ -331,12 +331,6 @@ interface TurnsLeft extends TranscriptLeft {
   stops: Pick<KeptStop, 'failed'>[]
 }
 
-export interface ConversationLeft {
-  sessionId: string
-  transcriptPath?: string
-  cwd?: string
-}
-
 interface SubagentFile extends AppendCursor {
   activeMs: number
   teammate?: boolean
@@ -1820,15 +1814,17 @@ export class SessionTracker extends EventEmitter<{
     )
   }
 
-  private transcriptHere(t: Tracked, conversation: ConversationLeft): string {
-    const { transcriptPath, sessionId, cwd } = conversation
+  private transcriptHere(
+    t: Tracked,
+    { transcriptPath, sessionId, cwd }: { transcriptPath: string; sessionId: string; cwd: string }
+  ): string {
     if (t.remote) {
       const slug = transcriptPath
         ? path.basename(path.dirname(transcriptPath))
         : encodeCwd(cwd || t.info.cwd)
       return sessionId ? path.join(t.remote.projectsRoot, slug, sessionId + '.jsonl') : ''
     }
-    if (transcriptPath || !sessionId) return transcriptPath ?? ''
+    if (transcriptPath || !sessionId) return transcriptPath
     return path.join(PROJECTS_ROOT, encodeCwd(t.info.cwd), sessionId + '.jsonl')
   }
 
@@ -2050,13 +2046,15 @@ export class SessionTracker extends EventEmitter<{
   async rememberTasksItsLastTurnLeft(
     tabId: string,
     list: ReportedTask[],
-    leftSince: ConversationLeft[] = [],
+    leftSince: string[] = [],
     listedAtMs = 0
   ): Promise<void> {
     const t = this.tracked.get(tabId)
     if (!t) return
     const seq = t.statusSeq
-    const transcripts = leftSince.map((conversation) => this.transcriptHere(t, conversation))
+    const transcripts = leftSince.flatMap(
+      (id) => findTranscript(t.remote?.projectsRoot ?? PROJECTS_ROOT, id) ?? []
+    )
     const helpers = await Promise.all(
       transcripts.map((file) =>
         listSubagentJsonls(path.join(file.replace(/\.jsonl$/, ''), 'subagents'))
@@ -2065,7 +2063,7 @@ export class SessionTracker extends EventEmitter<{
     if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     for (const file of [...transcripts, ...helpers.flat()])
       t.leftSinceTheLastList.push({ file, offset: 0, tail: [] })
-    t.sessionsThisClaudeLeft.push(...leftSince.map((conversation) => conversation.sessionId))
+    t.sessionsThisClaudeLeft.push(...leftSince)
     try {
       await this.parse(t)
     } catch {}

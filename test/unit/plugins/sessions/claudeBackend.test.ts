@@ -185,6 +185,7 @@ function machineBackend(
   trackerHeard: [string, string, unknown][]
   moved: [string, string, string][]
   letGo: string[]
+  tmuxRenames: [string, string][]
   writeTranscript(sid: string, records: object[]): void
   appendLog(name: string, lines: unknown[]): void
   appendLogBeforeKoloftQuit(name: string, lines: unknown[]): void
@@ -200,6 +201,7 @@ function machineBackend(
   const trackerHeard: [string, string, unknown][] = []
   const moved: [string, string, string][] = []
   const letGo: string[] = []
+  const tmuxRenames: [string, string][] = []
   const heard =
     (method: string) =>
     (id: string, what: unknown): void =>
@@ -239,7 +241,16 @@ function machineBackend(
       list: () =>
         Object.keys(tabs).map((tabId) => ({ tabId, alive: true, sessionId: boundTo.get(tabId) }))
     },
-    hosts: { machine: () => ({ tmux: { rename: async () => false } }) },
+    hosts: {
+      machine: () => ({
+        tmux: {
+          rename: async (tabId: string, _from: string, to: string) => {
+            tmuxRenames.push([tabId, to])
+            return false
+          }
+        }
+      })
+    },
     remoteTargets: () => [{ host: 'devbox', paths: [] }],
     machines: {
       newInTheMirrorSince: () => 0,
@@ -278,6 +289,7 @@ function machineBackend(
     trackerHeard,
     moved,
     letGo,
+    tmuxRenames,
     writeTranscript: (sid, records) =>
       fs.writeFileSync(
         path.join(transcripts, `${sid}.jsonl`),
@@ -784,8 +796,8 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
     expect(turnsOf(m.events, 'pty-a')).toEqual([])
   })
 
-  // CC§5
-  it('follows a conversation the claude still running there had moved to a new session id before Koloft quit at its first prompt after that, though its lines come from a background process and name no tmux session, and reports its turns', async () => {
+  // CC§5 ADR-0044
+  it('follows a conversation the claude still running there had moved to a new session id before Koloft quit at its first prompt after that, though its lines come from a background process and name no tmux session, and reports its turns; Koloft renames the tmux session there after that move and after a /clear there, which no hook can, but not after a /clear whose hook did', async () => {
     const m = machineBackend(['pty-a'])
     m.writeTranscript('sid-of-pty-a', [
       { type: 'user', sessionId: 'sid-of-pty-a' },
@@ -808,6 +820,18 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
       timeout: 5000
     })
     expect(m.boundTo.get('pty-a')).toBe('sid-moved')
+    const clearedTo = (sid: string, tmux: string, tmuxNow: string): object =>
+      lastRun('start', sid, { source: 'clear', tmux, tmuxNow })
+    m.appendLog('pty-gone.status.jsonl', [clearedTo('sid-cleared', '', '')])
+    await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-cleared'), { timeout: 5000 })
+    const renamedByKoloft = [
+      ['pty-a', 'k-sid-moved'],
+      ['pty-a', 'k-sid-cleared']
+    ]
+    expect(m.tmuxRenames).toEqual(renamedByKoloft)
+    m.appendLog('pty-gone.status.jsonl', [clearedTo('sid-next', 'k-sa', 'k-sid-next')])
+    await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-next'), { timeout: 5000 })
+    expect(m.tmuxRenames).toEqual(renamedByKoloft)
   })
 
   // CC§5

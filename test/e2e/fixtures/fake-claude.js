@@ -1068,6 +1068,7 @@ function startAsClaudeWritesIt() {
 const startedAt = Date.now()
 function registerPeer(sessionSince) {
   const procStart = startAsClaudeWritesIt()
+  const itsJobDir = process.env.CLAUDE_JOB_DIR
   const itsName = () => (namedByItsJob ? path.basename(jobDir) : sessionTitle())
   const name = jobDir ? itsName() : argVal('--name')
   fs.mkdirSync(path.dirname(peerEntry), { recursive: true })
@@ -1080,10 +1081,10 @@ function registerPeer(sessionSince) {
       messagingSocketPath: peerSocket,
       startedAt,
       sessionSince,
-      ...(jobDir
+      ...(itsJobDir
         ? {
             kind: 'bg',
-            jobId: path.basename(jobDir),
+            jobId: path.basename(itsJobDir),
             ...(isASpare && { spare: true }),
             cwd,
             status: jobStatus,
@@ -1788,6 +1789,7 @@ function goOnInTheBackground() {
   transcript = movedTo.transcript
   process.env = movedTo.env
   movedTo = null
+  registerPeer()
 }
 
 let theLaterLinesInOrder = Promise.resolve()
