@@ -969,6 +969,22 @@ it.each([
     updated: '1'
   },
   {
+    person: 'turned updates off in a .zshrc there that has grep colour all it prints',
+    given: () =>
+      theirLoginShellReads(
+        '/bin/zsh',
+        '.zshrc',
+        'export GREP_OPTIONS=--color=always DISABLE_AUTOUPDATER=1'
+      ),
+    updated: undefined
+  },
+  {
+    person: 'only has a switch as one line of the text in another variable of the .zshrc there',
+    given: () =>
+      theirLoginShellReads('/bin/zsh', '.zshrc', 'export NOTE="to do:', 'DISABLE_UPDATES=1', '"'),
+    updated: '1'
+  },
+  {
     person: 'has a .zshrc there that ends the login shell before it answers',
     given: () => theirLoginShellReads('/bin/zsh', '.zshrc', 'exit 1'),
     updated: '1'
