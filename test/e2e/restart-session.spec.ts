@@ -25,6 +25,7 @@ import {
   chooseBackend,
   closeActiveTab,
   ENDED_ROW_NOTE,
+  endedBar,
   gitCommitAll,
   gitInit,
   gitRepoWithAnIncludedEnv,
@@ -79,7 +80,7 @@ const SHIM_REGISTRATION_SETTLE_MS = 2000
 const OLD_PTY_REVERT_CAN_TRAIL_RELAUNCH_MS = 5000
 const TITLE_SAMPLE_INTERVAL_MS = 150
 // PLATFORM§59
-const TASKPOLICY_FOUND_NO_PROGRAM_TOAST = 'exit code 66'
+const CLAUDE_FOUND_NO_PROGRAM = 'Claude stopped with an error (exit code 66)'
 const RESTART_COOLDOWN_OUTLASTED_MS = 1500
 const CLICKS_MANY_TIMES_WITHIN_ONE_RESTART_MS = 30
 
@@ -1313,7 +1314,7 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
   })
 
   test.describe('fault tolerance', () => {
-    test('T15: a respawn that dies at exec says so and keeps its tab, and ⇧⌘R there resumes the same id in it', async ({
+    test('T15: a respawn that dies at exec says so in the bar above its screen, with no message besides, and keeps its tab, and ⇧⌘R there resumes the same id in it', async ({
       env
     }) => {
       test.setTimeout(180_000)
@@ -1328,9 +1329,8 @@ test.describe('Restart Session (⇧⌘R / File ▸ Restart Session): a resumable
         fs.rmSync(path.join(env.fakeBin, wrapper), { force: true })
         await triggerRestart(app)
 
-        await expect(page.locator('.toast-msg')).toContainText(TASKPOLICY_FOUND_NO_PROGRAM_TOAST, {
-          timeout: 30_000
-        })
+        await expect(endedBar(page)).toContainText(CLAUDE_FOUND_NO_PROGRAM, { timeout: 30_000 })
+        expect(await page.locator('.toast').count()).toBe(0)
         expect(readCalls(env)).toHaveLength(1)
         const row = page.locator('.ws .ws-tab', { hasText: SESSION_TITLE })
         await expect(row.locator('.ws-tab-sub')).toHaveText(ENDED_ROW_NOTE, { timeout: 20_000 })
