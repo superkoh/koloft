@@ -675,7 +675,8 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
   async function koloftHelpWaitsThereAfterACrash(
     env: E2EEnv,
     backend: BackendId,
-    whileKoloftIsGone = (_tmuxName: string): void => {}
+    whileKoloftIsGone: (tmuxName: string) => unknown = () => {},
+    aMoveWaits?: '/clear'
   ): Promise<{ said: () => string; exit: () => string | undefined }> {
     installOnTheMachine(env, backend)
     const [itRuns, koloftIsGone, said, exit] = ['it-runs', 'koloft-is-gone', 'said', 'exit'].map(
@@ -697,13 +698,19 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
         `${RUNS_A_SHELL_LINE[backend]} touch ${itRuns}; until [ -f ${koloftIsGone} ]; do sleep 0.1; done; koloft help > ${said} 2>&1; echo $? > ${exit}\r`
       )
       await expect.poll(() => fs.existsSync(itRuns), { timeout: 30_000 }).toBe(true)
+      if (aMoveWaits) {
+        await typeIn(first.page, tab, `/later ${aMoveWaits}\r`)
+        await expect
+          .poll(() => terminalText(first.page, tab), { timeout: 30_000 })
+          .toContain(`armed ${aMoveWaits}`)
+      }
       const koloft = first.app.process().pid!
       process.kill(koloft, 'SIGKILL')
       await expect.poll(() => processAlive(koloft), { timeout: 30_000 }).toBe(false)
     } finally {
       await quitAndClose(first.app)
     }
-    whileKoloftIsGone(liveTmuxSessions(env)[0])
+    await whileKoloftIsGone(liveTmuxSessions(env)[0])
     fs.writeFileSync(koloftIsGone, '')
     await expect.poll(requestsWaiting, { timeout: 30_000 }).toHaveLength(1)
     return {
@@ -715,7 +722,8 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
   const FOUND_AGAIN: {
     machine: string
     backends: readonly BackendId[]
-    whileKoloftIsGone?: (env: E2EEnv, tmuxName: string) => void
+    whileKoloftIsGone?: (env: E2EEnv, tmuxName: string) => unknown
+    aMoveWaits?: '/clear'
   }[] = [
     { machine: 'the machine', backends: SESSION_BACKENDS },
     {
@@ -724,19 +732,32 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
       whileKoloftIsGone: (env) => theMachineWantsAPassword(env, 'the right one')
     },
     {
+      machine: 'a machine that by then wants a password first, after a /clear Koloft has not seen,',
+      backends: ['claude'],
+      aMoveWaits: '/clear',
+      whileKoloftIsGone: async (env, tmuxName) => {
+        fs.writeFileSync(path.join(machineHome(env), 'go-later'), '')
+        await expect.poll(() => liveTmuxSessions(env), { timeout: 30_000 }).not.toContain(tmuxName)
+        theMachineWantsAPassword(env, 'the right one')
+      }
+    },
+    {
       machine: "a machine that still lists Koloft's own dead connection to it",
       backends: ['claude', 'agy'],
       whileKoloftIsGone: aTmuxClientStaysAttached
     }
   ]
-  for (const { machine, backends, whileKoloftIsGone } of FOUND_AGAIN)
+  for (const { machine, backends, whileKoloftIsGone, aMoveWaits } of FOUND_AGAIN)
     for (const backend of backends)
       test(`koloft help that a ${backend} session on ${machine} runs while Koloft is gone after a crash is answered once Koloft is open again`, async ({
         env
       }) => {
         test.setTimeout(240_000)
-        const { said, exit } = await koloftHelpWaitsThereAfterACrash(env, backend, (tmuxName) =>
-          whileKoloftIsGone?.(env, tmuxName)
+        const { said, exit } = await koloftHelpWaitsThereAfterACrash(
+          env,
+          backend,
+          (tmuxName) => whileKoloftIsGone?.(env, tmuxName),
+          aMoveWaits
         )
         const again = await launchWithRemote(env)
         try {

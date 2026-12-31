@@ -76,7 +76,7 @@ function machineBackend(userData = tempFolderGoneAfterTheTest('koloft-machine-re
   callerChecks: string[]
   callerNow: Map<string, RequestCallerState>
   notBackYet: Set<string>
-  askedWhoRanThere: [string, string, string][]
+  askedWhoRanThere: [string, string][]
   theMachineSaysWhoRanThere(says: (tabId: string) => Promise<void>): void
   waits: (() => boolean)[]
   release(): void
@@ -97,7 +97,7 @@ function machineBackend(userData = tempFolderGoneAfterTheTest('koloft-machine-re
   const ownerWordsHeldAtEachAnswer: Record<string, string>[] = []
   const sent: [string, string, string | null][] = []
   const notBackYet = new Set<string>()
-  const askedWhoRanThere: [string, string, string][] = []
+  const askedWhoRanThere: [string, string][] = []
   let saysWhoRanThere = async (_tabId: string): Promise<void> => {}
   const pty = {
     get: (id: string) =>
@@ -164,8 +164,8 @@ function machineBackend(userData = tempFolderGoneAfterTheTest('koloft-machine-re
           return callerNow.get(id) ?? callerSeen.shift()
         },
         tmux: {
-          speakForWhoRanThere: async (tabId: string, tmux: string, id: string) => {
-            askedWhoRanThere.push([tabId, tmux, id])
+          speakForWhoRanThere: async (tabId: string, tmux: string) => {
+            askedWhoRanThere.push([tabId, tmux])
             await saysWhoRanThere(tabId)
           }
         }
@@ -542,42 +542,41 @@ describe('koloft requests from a session on a remote machine', () => {
   }, 15_000)
 
   // ADR-0052
-  it('a request the copy or the open line brings from the tmux session of a Claude Code or Antigravity tab that Koloft started anew, not knowing that session still ran, is answered one time, once the machine, asked once for each, said which id and pass that session ran under; a wrong pass is then refused, a killed command is not carried out, and of a session Koloft knew to run on, which it left to another Koloft, the machine is not asked', async () => {
+  it('a request the copy or the open line brings from the tmux session of a Claude Code or Antigravity tab that Koloft started anew, not knowing that session still ran, is answered one time, once the machine can say which id and pass that session ran under, however often it could not before, also when Koloft has found by then that the tab joined a running session; a wrong pass is then refused, and a killed command is not carried out', async () => {
     const m = machineBackend()
     m.release()
     markAttached('pty-b', true)
     onTestFinished(() => markAttached('pty-b', false))
-    for (const id of ['copied', 'line', 'wrong', 'another']) m.callerNow.set(id, 'runs')
+    for (const id of ['copied', 'line', 'wrong', 'joined']) m.callerNow.set(id, 'runs')
     m.callerNow.set('killed', 'gone')
-    let theMachineSays = (): void => {}
-    const theScriptGotThere = new Promise<void>((done) => (theMachineSays = done))
-    m.theMachineSaysWhoRanThere((tabId) =>
-      theScriptGotThere.then(() => theTabCountsAsTheOneBeforeTheRestart(tabId))
-    )
+    let theScriptGotThere = false
+    m.theMachineSaysWhoRanThere(async (tabId) => {
+      if (theScriptGotThere) theTabCountsAsTheOneBeforeTheRestart(tabId)
+    })
     m.drop('req-copied.json', commandFromBeforeTheRestart('pty-a', 'k-sa'))
     m.drop('req-wrong.json', commandFromBeforeTheRestart('pty-a', 'k-sa', 'not-its-pass'))
     m.drop('req-killed.json', commandFromBeforeTheRestart('pty-a', 'k-sa'))
-    m.drop('req-another.json', commandFromBeforeTheRestart('pty-b', 'k-sb'))
+    m.drop('req-joined.json', commandFromBeforeTheRestart('pty-b', 'k-sb'))
     m.openLineSays('req-line.json', commandFromBeforeTheRestart('pty-g', 'k-sg'))
     await new Promise((r) => setTimeout(r, LONGER_THAN_THE_OPEN_LINE_GIVES_A_COPY_MS))
     expect(m.sent).toEqual([])
+    expect([...new Set(m.askedWhoRanThere.map(String))].sort()).toEqual([
+      'pty-a,k-sa',
+      'pty-b,k-sb',
+      'pty-g,k-sg'
+    ])
 
-    theMachineSays()
-    await vi.waitFor(() => expect(m.sent).toHaveLength(4), { timeout: A_FEW_SECONDS_MS })
+    theScriptGotThere = true
+    await vi.waitFor(() => expect(m.sent).toHaveLength(5), { timeout: A_FEW_SECONDS_MS })
     await new Promise((r) => setTimeout(r, LONGER_THAN_THE_OPEN_LINE_GIVES_A_COPY_MS))
     expect([...m.sent].sort()).toEqual([
       ['devbox', 'copied', replyJson(answered('for pty-a'))],
+      ['devbox', 'joined', replyJson(answered('for pty-b'))],
       ['devbox', 'killed', null],
       ['devbox', 'line', replyJson(answered('for pty-g'))],
       ['devbox', 'wrong', replyJson(refused(NOT_ITS_PASS))]
     ])
-    expect([...m.answeredFor].sort()).toEqual(['pty-a', 'pty-g'])
-    expect([...m.askedWhoRanThere].sort()).toEqual([
-      ['pty-a', 'k-sa', 'copied'],
-      ['pty-a', 'k-sa', 'killed'],
-      ['pty-a', 'k-sa', 'wrong'],
-      ['pty-g', 'k-sg', 'line']
-    ])
+    expect([...m.answeredFor].sort()).toEqual(['pty-a', 'pty-b', 'pty-g'])
   }, 20_000)
 
   it('a request the open line brought before Koloft had its tab back is only taken away there when its command was killed meanwhile, which says nothing on the line, and carried out when its command runs in a process-id namespace of its own', async () => {
