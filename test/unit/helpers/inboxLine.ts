@@ -229,11 +229,17 @@ export class OutsideService implements InboxFeed<ConnectorFeedContext> {
 }
 
 export const NOT_RANKED = null
-const ANSWER_IT: Score['job'] = { label: 'Answer it', by: 'session' }
+const ANSWER_IT: Score['job'] = { label: 'Answer it' }
 export type Said = Partial<Score> | typeof NOT_RANKED
 
 export class FakeAi {
-  readonly asks: { ids: string[]; matters: string; at: number; jobsIn?: string[] }[] = []
+  readonly asks: {
+    ids: string[]
+    matters: string
+    at: number
+    jobsIn?: string[]
+    dismissed?: { from?: string; title: string; why: string }[]
+  }[] = []
   isOut = false
   thinksUntil?: Promise<void>
   mostAtOnce = 0
@@ -257,7 +263,8 @@ export class FakeAi {
       ids: [...idOf.values()],
       matters: ask.matters,
       at: Date.now(),
-      jobsIn: ask.askForJobsIn?.map(({ name }) => name)
+      jobsIn: ask.askForJobsIn?.map(({ name }) => name),
+      dismissed: ask.dismissed?.map(({ where, title, why }) => ({ from: where.from, title, why }))
     })
     this.mostAtOnce = Math.max(this.mostAtOnce, ++this.asksNow)
     const said = new Map(this.said)

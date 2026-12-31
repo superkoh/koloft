@@ -31,6 +31,7 @@ function comesBack(thing: ThingInLine, { settings, now }: LineNow): boolean {
   return (
     thing.othersAt > othersAt ||
     (how === 'dismissed' &&
+      !thing.asksForAJob &&
       settings.dismissedComeBack === 'after-7-days' &&
       now - at >= DISMISSED_COME_BACK_AFTER_MS)
   )

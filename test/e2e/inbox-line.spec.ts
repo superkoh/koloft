@@ -498,7 +498,7 @@ test('a card’s button asks which workspace while none uses the account; the pi
   }
 })
 
-test('mails the AI writes a job for: one that only the owner can deal with has its link and Dismiss but no button for a job; another has the button the AI wrote and says where it starts, ▾ asks with that workspace picked, Cancel brings the card back, and one press starts the session there with the fixed task', async ({
+test('mails the AI writes a job for: each has the button the AI wrote, a contract to sign too, beside its link; one the AI knows a workspace for says where it starts, ▾ asks with that workspace picked, Cancel brings the card back, and one press starts the session there with the fixed task', async ({
   env
 }) => {
   test.setTimeout(A_CASE_THAT_STARTS_ONE_AGENT_TAKES_MS)
@@ -517,8 +517,8 @@ test('mails the AI writes a job for: one that only the owner can deal with has i
   }
   const fix: OutsideThing = { ...mailFrom('bob', 10), asksForAJob: { task } }
   theAiRanks(env, [
-    [sign, { score: 80, do: 'Sign the contract', by: 'owner', where: '' }],
-    [fix, { score: 60, do: 'Fix the checkout', by: 'session', where: 'w2' }]
+    [sign, { score: 80, do: 'Sign the contract', where: '' }],
+    [fix, { score: 60, do: 'Fix the checkout', where: 'w2' }]
   ])
   waitsOutside(env, [sign, fix])
 
@@ -528,7 +528,7 @@ test('mails the AI writes a job for: one that only the owner can deal with has i
     await expectCards(page, ['ann', 'bob'])
     await expect(inboxCard(page, 'ann').locator('.ibx-acts').getByRole('button')).toHaveText([
       'Open the mail ›',
-      'Dismiss'
+      'Sign the contract'
     ])
 
     const card = inboxCard(page, 'bob')

@@ -453,6 +453,12 @@ promise nobody handled to the same log, with no toast.
   `did-start-navigation` means the host page itself is changing.
 - **`before-quit` cannot wait.** It must allow or block the quit synchronously, so
   asking the renderer first means: block, ask, then quit again once the answer comes.
+- **A double click that brings the app to the front still reaches the page as both presses**
+  (macOS): nothing comes with the first real press; with the second the page gets
+  `mousedown` and `click` with `detail` 1, then `detail` 2, all at once. So a page never
+  sees a 2 whose 1 it missed. Finder in front, 80, 200 and 400 ms apart, a macOS 27 VM's
+  own mouse, Electron 43.9.1, 2026-12-30. A double click whose first press lands in a
+  `<webview>` is different: a host box that opens under it gets only the 2 (same day).
 
 ## §6 Electron: IPC
 

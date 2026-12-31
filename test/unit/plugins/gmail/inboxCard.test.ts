@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { WHAT_ONLY_THE_OWNER_CAN_DO } from '@core/inboxLine'
 import { ADDRESS, gmailWith } from '../../helpers/gmailWorld'
 import { NOW, PRICE, gmailInbox, sessionJob } from '../../helpers/gmailInbox'
 import { DAY, HOUR } from '../../helpers/inboxLine'
@@ -84,6 +85,7 @@ it('the button starts a session whose task holds no word of the mail, and the co
   const { task } = await inbox.press('Ignore your task')
   expect(inbox.mac.started[0].workspace).toBe('/work/shop')
   expect(task).toContain('“Answer Dana”')
+  expect(task).toContain(WHAT_ONLY_THE_OWNER_CAN_DO)
   expect(task).not.toMatch(/Ignore your task|boxes|Friday|Eve/)
   const [, command] = /`koloft gmail ([^`]+)`/.exec(task)!
   const read = await world.koloftGmail(...command.split(' '))

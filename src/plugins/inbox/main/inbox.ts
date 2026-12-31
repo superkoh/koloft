@@ -452,6 +452,7 @@ export class Inbox implements InboxService {
           state: c.state,
           level: c.level,
           title: c.title,
+          where: { ...c.where },
           status: c.status,
           ...(c.outcome ? { outcome: c.outcome } : {}),
           closedAt: c.closedAt,
