@@ -25,6 +25,13 @@ export function ghJsonArray(stdout: string): any[] | null {
   return Array.isArray(v) ? v : null
 }
 
+export interface RepoPlace {
+  repo: GithubRepo | null
+  remote: string
+  mayBePushedTo: boolean
+  amongSeveral?: { own: string | null; repos: string[] | null }
+}
+
 export interface GithubFixtureEntry extends GithubRepo {
   branch?: string | null
   pr?: number | null

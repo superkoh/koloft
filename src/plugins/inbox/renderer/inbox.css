@@ -658,6 +658,14 @@
   border-color: var(--line-2);
 }
 
+.ibx-added {
+  display: block;
+  resize: none;
+  field-sizing: content;
+  max-height: 220px;
+  line-height: 1.5;
+}
+
 .ibx-say {
   display: flex;
   gap: 11px;

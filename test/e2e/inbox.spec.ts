@@ -12,7 +12,7 @@ import {
 } from './helpers/app'
 import { installCodex, seedSettings, type E2EEnv } from './helpers/env'
 import { FAKE_BOT_ID, startFakeDiscord } from './helpers/fakeDiscord'
-import { codexCalls } from './helpers/codex'
+import { codexCalls, codexPromptsSent, fakeCodexLog, type CodexWireLine } from './helpers/codex'
 import {
   centerTerm,
   FAKE_STARTUP_REPLY,
@@ -299,7 +299,7 @@ test('a button that fails to start a session leaves the card in Needs you with a
   }
 })
 
-test('a card button with no backend specified uses the owner’s default agent from Settings (X8)', async ({
+test('a card button with no backend specified uses the owner’s default agent from Settings (X8), and the words typed above it, digits too, reach that session after the button’s own task', async ({
   env
 }) => {
   installCodex(env)
@@ -338,10 +338,18 @@ test('a card button with no backend specified uses the owner’s default agent f
 
     const claudeBefore = readCalls(env).length
     await openInbox(page)
-    await inboxCard(page, 'Follow up with default tool')
-      .locator('.ibx-btn', { hasText: 'Run follow-up' })
-      .click()
+    const shown = inboxCard(page, 'Follow up with default tool')
+    const words = 'check 1 more time, then 2 more'
+    const box = shown.getByPlaceholder('Anything to add? (optional)')
+    await box.pressSequentially(words)
+    await expect(box).toHaveValue(words)
+    await shown.locator('.ibx-btn', { hasText: 'Run follow-up' }).click()
     await expect.poll(() => codexCalls(env).length, { timeout: NEW_SESSION_STARTS_MS }).toBe(1)
+    await expect
+      .poll(() => codexPromptsSent(fakeCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl')), {
+        timeout: NEW_SESSION_STARTS_MS
+      })
+      .toEqual([expect.stringMatching(new RegExp(`Follow up now[\\s\\S]*${words}`))])
     expect(readCalls(env).length).toBe(claudeBefore)
   } finally {
     await quitAndClose(app)

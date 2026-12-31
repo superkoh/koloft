@@ -16,7 +16,6 @@ export interface Rank {
   why?: string
   skip?: boolean
   do?: string
-  by?: 'session' | 'owner'
   where?: string
 }
 

@@ -111,7 +111,11 @@ describe('sanitizeSettingsPatch (FR-13)', () => {
   })
 
   it('strips the session defaults, which only the main process writes, since only it knows which repository a folder is', () => {
-    const patch = { sessionDefaults: { '/x': { picks: {} } }, fontSize: 20 } as never
+    const patch = {
+      sessionDefaults: { '/x': { picks: {} } },
+      sessionDefaultsRepositories: { '/x': 'octo/app' },
+      fontSize: 20
+    } as never
     expect(sanitizeSettingsPatch(patch)).toEqual({ fontSize: 20 })
   })
 
@@ -343,6 +347,7 @@ describe('sanitizeLoadedSettings and the session defaults of each repository', (
 
   it('About ▸ Reset leaves them alone, like the to-do notes', () => {
     expect(buildResetPatch()).not.toHaveProperty('sessionDefaults')
+    expect(buildResetPatch()).not.toHaveProperty('sessionDefaultsRepositories')
   })
 })
 
