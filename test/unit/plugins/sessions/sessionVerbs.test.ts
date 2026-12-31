@@ -2753,6 +2753,7 @@ describe('koloft session send', () => {
   ): Promise<{
     h: ReturnType<typeof harness>
     starterCloses: () => void
+    butlerOpensAgainInANewTab: () => void
     child: SessionInfo
   }> => {
     const starterRow = row('me-session', { running: true })
@@ -2772,9 +2773,10 @@ describe('koloft session send', () => {
         return 'me-session-tab'
       }
     }
+    const scopes: Record<string, string> = { me: 'global' }
     const h = harness(all, {}, [], {
       ...(starter !== 'session' && {
-        scopes: { me: 'global' },
+        scopes,
         conductors: { 'me-session': butler, 'me-session-after-clear': butler }
       }),
       waitingAsk: () => asksToRun('npm test'),
@@ -2810,12 +2812,17 @@ describe('koloft session send', () => {
         starterRow.running = false
         butler.tabId = undefined
         h.closeTab('me')
+      },
+      butlerOpensAgainInANewTab: () => {
+        delete scopes.me
+        scopes['me-new-tab'] = 'global'
+        butler.tabId = 'me-new-tab'
       }
     }
   }
 
   it.each(['session', 'butler', 'butler that ran /clear since'] as const)(
-    'a child that reported to its starter, a %s, with its own tool is not handed over a second time when its first turn ends while the starter is open, whether the starter took the report yet or is still busy, or after the starter, having taken every report it sent, was closed, nor is the starter started again for it; a starter closed before taking the report, or before taking the last of several, is still handed the reply, started again for it',
+    'a child that reported to its starter, a %s, with its own tool is not handed over a second time when its first turn ends while the starter is open, whether the starter took the report yet or is still busy, or after the starter, having taken every report it sent, was closed, nor is the starter started again for it; a starter closed before taking the report, or before taking the last of several, is still handed the reply, started again for it; a turn whose result the butler has counts as taken, so Koloft has no reason to send that child to the owner',
     async (starter) => {
       const reported = (): ReturnType<typeof aChildReportedItselfToItsRunningStarter> =>
         aChildReportedItselfToItsRunningStarter(starter)
@@ -2844,7 +2851,7 @@ describe('koloft session send', () => {
         c.starterCloses()
 
       const hasItAlready = { stillBusy, took, tookThenClosed, tookBothOfTwoThenClosed }
-      const handedOver = Object.values(hasItAlready).map(({ h }) =>
+      const turnTaken = Object.values(hasItAlready).map(({ h }) =>
         h.turnEnded('new-tab', 'Found it, as I told you.')
       )
       for (const lost of [closedBeforeTaking, tookOnlyTheFirstOfTwoThenClosed]) {
@@ -2857,18 +2864,39 @@ describe('koloft session send', () => {
       expect(
         Object.entries(hasItAlready).map(([when, { h }], i) => ({
           when,
-          handedOver: handedOver[i],
+          turnTaken: turnTaken[i],
           resumed: h.resumed,
           lines: h.lines
         }))
       ).toEqual(
         Object.keys(hasItAlready).map((when) => ({
           when,
-          handedOver: false,
+          turnTaken: starter !== 'session',
           resumed: [],
           lines: []
         }))
       )
+    }
+  )
+
+  it.each(['butler', 'butler that ran /clear since'] as const)(
+    'a child that reported to the %s, whose tab was then closed and which was opened again in a new tab before the child’s turn ended, has its reply handed to the new tab when the butler had not taken the report, and not when it had',
+    async (starter) => {
+      const taken = await aChildReportedItselfToItsRunningStarter(starter)
+      const neverTaken = await aChildReportedItselfToItsRunningStarter(starter)
+      taken.h.messaged('me', 'new-tab-session')
+      for (const c of [taken, neverTaken]) {
+        c.starterCloses()
+        c.butlerOpensAgainInANewTab()
+        expect(c.h.turnEnded('new-tab', 'Found it.')).toBe(true)
+      }
+      await vi.waitFor(() =>
+        expect(neverTaken.h.lines).toEqual([
+          { tabId: 'me-new-tab', line: expect.stringContaining('Found it.') }
+        ])
+      )
+      expect(taken.h.lines).toEqual([])
+      expect([...taken.h.resumed, ...neverTaken.h.resumed]).toEqual([])
     }
   )
 

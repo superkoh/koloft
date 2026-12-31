@@ -1085,7 +1085,7 @@ test.describe('The butler: one global session at the top of the sessions list, k
     }
   })
 
-  test('the butler gets the result a session it started in a workspace sends it with SendMessage once, and is not handed the reply of that turn after it', async ({
+  test('the butler gets the result a session it started in a workspace sends it with SendMessage once, and is not handed the reply of that turn after it, nor does that session’s row mark the turn for the owner', async ({
     env
   }) => {
     const { page, close } = await launched(env)
@@ -1116,6 +1116,7 @@ test.describe('The butler: one global session at the top of the sessions list, k
           .filter((line) => line.includes(result) || line.includes(theTurnsReplyOpens))
       await page.waitForTimeout(A_SECOND_HAND_OVER_WOULD_ARRIVE_WITHIN_MS)
       expect(whatTheButlerGot()).toEqual([expect.stringContaining(result)])
+      await expect(started.locator('.ws-tab-unread')).toHaveCount(0)
     } finally {
       await close()
     }

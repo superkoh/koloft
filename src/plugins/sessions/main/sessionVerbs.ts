@@ -1421,7 +1421,7 @@ export function sessionVerb(
           ? openStarter.sessionId
           : undefined
     if (sender && starter) {
-      reportsToStarters.sent(sender.tabId, starter)
+      reportsToStarters.sent(sender.tabId, starter, toTab)
       starterTurns.reportedToItsStarter(sender.tabId)
       reportedToStarter(sender.tabId)
     }
@@ -1692,10 +1692,11 @@ export function sessionVerb(
     const owedStarter = reported
       ? starters.find((id) => repliesOwed.owesSession(tabId, (owner) => isSameSession(owner, id)))
       : undefined
+    const butler = owedStarter === undefined ? undefined : d.overseer.target(owedStarter)
     const reportReached =
       owedStarter !== undefined &&
       (owedStarter === starter?.sessionId ||
-        d.overseer.target(owedStarter)?.tabId !== undefined ||
+        (butler?.tabId !== undefined && butler.tabId === reportsToStarters.sentTo(tabId)) ||
         reportsToStarters.starterTookThemAll(tabId, owedStarter))
     if (!endedAfterTheNextBegan) reportsToStarters.forget(tabId)
     const failedReply = turn.cutShort === 'failed' ? formatFailedTurnReply(turn) : undefined
@@ -1718,7 +1719,7 @@ export function sessionVerb(
       return true
     }
     const turnForOwed = failedReply ? { ...turn, reply: failedReply } : turn
-    const payOwner = reportReached ? (): boolean => false : handTo
+    const payOwner = reportReached ? (): boolean => butler !== undefined : handTo
     if (repliesOwed.turnEnded(tabId, turnForOwed, payOwner, endedAfterTheNextBegan)) return true
     if (!starter || !forItsStarter || reported) return false
     const saidSomething = !!starterReply.trim()
