@@ -128,6 +128,7 @@ export function shellOnThisMacAsTheMachine(
     new Promise((resolve) => {
       const c = spawn(loginShell(), ['-c', cmd], {
         env: { HOME: machineHome(), PATH: '/usr/bin:/bin' },
+        detached: true,
         stdio: ['pipe', 'pipe', 'pipe']
       })
       const out: Buffer[] = []
