@@ -81,7 +81,7 @@ describe('a worktree for a pull request', () => {
   it('checks out a branch this repo already has into .claude/worktrees/pr-<n>, fetching nothing', async () => {
     git(repo, 'branch', 'fix/login-copy')
     git(repo, 'remote', 'set-url', 'origin', path.join(path.dirname(origin), 'missing.git'))
-    const r = await addPrWorktree(run, 7, 'fix/login-copy')
+    const r = await addPrWorktree(run, 'origin', 7, 'fix/login-copy')
     const dir = path.join(repo, '.claude', 'worktrees', 'pr-7')
     expect(r).toEqual({ ok: true, dir })
     expect(branchOf(dir)).toBe('fix/login-copy')
@@ -93,7 +93,7 @@ describe('a worktree for a pull request', () => {
     git(repo, 'push', '-q', 'origin', 'HEAD:refs/pull/9/head')
     const prHead = git(repo, 'rev-parse', 'HEAD')
     git(repo, 'reset', '-q', '--hard', 'HEAD~1')
-    const r = await addPrWorktree(run, 9, 'someone/feature')
+    const r = await addPrWorktree(run, 'origin', 9, 'someone/feature')
     expect(r.ok).toBe(true)
     const dir = path.join(repo, '.claude', 'worktrees', 'pr-9')
     expect(branchOf(dir)).toBe('someone/feature')
@@ -101,7 +101,7 @@ describe('a worktree for a pull request', () => {
   })
 
   it("names git's error and makes no worktree when GitHub has no such pull request", async () => {
-    const r = await addPrWorktree(run, 404, 'gone/branch')
+    const r = await addPrWorktree(run, 'origin', 404, 'gone/branch')
     expect(r.ok).toBe(false)
     expect(!r.ok && r.reason).toMatch(/pull\/404\/head/)
     expect(fs.existsSync(path.join(repo, '.claude', 'worktrees', 'pr-404'))).toBe(false)
@@ -110,17 +110,17 @@ describe('a worktree for a pull request', () => {
 
 describe('Push', () => {
   it('pushes the branch to origin under its own name and sets it as the upstream', async () => {
-    expect(await pushBranch(run)).toEqual({ ok: true })
+    expect(await pushBranch(run, 'origin')).toEqual({ ok: true })
     expect(git(origin, 'rev-parse', 'refs/heads/feature/login')).toBe(
       git(repo, 'rev-parse', 'HEAD')
     )
     expect(git(repo, 'rev-parse', '--abbrev-ref', '@{u}')).toBe('origin/feature/login')
-    expect(await pushBranch(run)).toEqual({ ok: true })
+    expect(await pushBranch(run, 'origin')).toEqual({ ok: true })
   })
 
   it("names git's error when origin refuses", async () => {
     git(repo, 'remote', 'set-url', 'origin', path.join(path.dirname(origin), 'missing.git'))
-    const r = await pushBranch(run)
+    const r = await pushBranch(run, 'origin')
     expect(r.ok).toBe(false)
     expect(!r.ok && r.reason).toMatch(/^fatal: /)
   })
@@ -128,33 +128,33 @@ describe('Push', () => {
 
 describe('what the Workbench git menu asks git when it opens', () => {
   it('says the branch as it is now, whether there is anything to commit and whether origin is there to push to', async () => {
-    expect(await readReadiness(run)).toEqual({
+    expect(await readReadiness(run, 'origin')).toEqual({
       head: { branch: 'feature/login' },
       commitable: false,
-      hasPushRemote: true
+      pushRemote: 'origin'
     })
     git(repo, 'checkout', '-q', '--detach')
-    expect(await readReadiness(run)).toMatchObject({ head: { detached: true } })
+    expect(await readReadiness(run, 'origin')).toMatchObject({ head: { detached: true } })
   })
 
   it('counts a new file as something to commit, as git add -A does, even where git status is set to hide new files', async () => {
     git(repo, 'config', 'status.showUntrackedFiles', 'no')
     fs.writeFileSync(path.join(repo, 'new.txt'), 'new\n')
-    expect(await readReadiness(run)).toMatchObject({ commitable: true })
+    expect(await readReadiness(run, 'origin')).toMatchObject({ commitable: true })
   })
 
   it('reads a checkout whose only new folder is a Koloft session worktree as nothing to commit, as Commit… leaves it out', async () => {
     git(repo, 'worktree', 'add', '-q', path.join(repo, '.claude/worktrees/fix'), '-b', 'wt-fix')
-    expect(await readReadiness(run)).toMatchObject({ commitable: false })
+    expect(await readReadiness(run, 'origin')).toMatchObject({ commitable: false })
   })
 
   it('reads a repo whose only remote is not named origin as nowhere to push', async () => {
     git(repo, 'remote', 'rename', 'origin', 'upstream')
-    expect(await readReadiness(run)).toMatchObject({ hasPushRemote: false })
+    expect(await readReadiness(run, 'origin')).toMatchObject({ pushRemote: null })
   })
 
   it('answers nothing outside a git repository', async () => {
     const plain = fs.realpathSync(tempFolderGoneAfterTheTest('koloft-plain-'))
-    expect(await readReadiness((args) => localGitRun(plain, args))).toBeNull()
+    expect(await readReadiness((args) => localGitRun(plain, args), 'origin')).toBeNull()
   })
 })

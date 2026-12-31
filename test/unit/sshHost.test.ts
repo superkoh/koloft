@@ -1,15 +1,17 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { execFileSync, spawnSync } from 'child_process'
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'child_process'
 import { SshHost, type TabsOnMachineDeps } from '../../src/main/host/sshHost'
 import { killSessionCmd, LEFT_TO_ANOTHER_TAB, renameSessionCmd } from '../../src/main/remote/launch'
 import { tabPackageDir } from '../../src/main/remote/paths'
 import { diffBase as localDiffBase } from '../../src/main/gitStatus'
 import { localHost } from '../../src/main/host/localHost'
 import type { Host } from '../../src/main/host/host'
+import type { RequestCallerState } from '../../src/main/host/machine'
 import { GithubRepos } from '../../src/main/githubRepos'
+import { REMOTE_AGENT_SHIM } from '../../src/main/agentShim'
 import { utilTerminalGuard } from '../../src/main/utilTerminalGuard'
 import { CLAUDE_UTIL_TERMINAL_REFUSAL } from '../../src/agents/claude/main/claudeShim'
 import type { BytesResult } from '../../src/main/remote/ssh'
@@ -54,6 +56,7 @@ const machine = (run = runOnMachine, tabs: Partial<TabsOnMachineDeps> = {}): Ssh
       alive: () => new Set(),
       firstHeartbeatDone: async () => {},
       loginPath: async () => '',
+      updateSwitches: async () => ({}),
       ...tabs
     }
   })
@@ -499,6 +502,101 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
 
       expect(fs.readdirSync(hookDir)).toEqual([])
     })
+
+    async function koloftCommandWaitingThere(...args: string[]): Promise<{
+      ends: (signal: NodeJS.Signals) => Promise<void>
+      id: string
+      pid: number
+    }> {
+      const hookDir = path.join(home, '.koloft', 'hook-sessions')
+      const koloft = path.join(home, 'bin', 'koloft')
+      fs.mkdirSync(path.dirname(koloft), { recursive: true })
+      fs.writeFileSync(koloft, REMOTE_AGENT_SHIM, { mode: 0o755 })
+      const command: ChildProcess = spawn(koloft, args, {
+        env: { HOME: home, PATH: '/usr/bin:/bin', KOLOFT_TAB_ID: 'pty-a' },
+        stdio: 'ignore'
+      })
+      const ended = new Promise<void>((done) => command.on('exit', () => done()))
+      onTestFinished(() => void command.kill('SIGKILL'))
+      const asked = (): string | undefined =>
+        fs.existsSync(hookDir)
+          ? fs.readdirSync(hookDir).find((name) => /^req-.*\.json$/.test(name))
+          : undefined
+      await vi.waitFor(() => expect(asked()).toBeTruthy(), { timeout: 5000 })
+      const { pid } = JSON.parse(fs.readFileSync(path.join(hookDir, asked()!), 'utf8'))
+      return {
+        id: /^req-(.*)\.json$/.exec(asked()!)![1],
+        pid,
+        ends: (signal) => (command.kill(signal), ended)
+      }
+    }
+
+    it('says a koloft command on the machine still waits, one with no words after it too; that it is gone once it was killed, which leaves its request there; and that its request is gone once it ended by itself', async () => {
+      const killed = await koloftCommandWaitingThere()
+      expect(await machine().requestCallerWaits(killed.id, killed.pid)).toBe('runs')
+      await killed.ends('SIGKILL')
+      expect(await machine().requestCallerWaits(killed.id, killed.pid)).toBe('gone')
+      await machine().answerRequest(killed.id, null)
+
+      const stopped = await koloftCommandWaitingThere('session', 'list')
+      expect(await machine().requestCallerWaits(stopped.id, stopped.pid)).toBe('runs')
+      await stopped.ends('SIGTERM')
+      expect(await machine().requestCallerWaits(stopped.id, stopped.pid)).toBe('request-gone')
+    }, 20_000)
+
+    // PLATFORM§107
+    it('says a koloft command that runs in a process-id namespace of its own, and so gives a number that is another there, still waits only if it started within 10 s before its request was written, or 1 s after, so that a later retry with the same number does not stand in for a killed one', async () => {
+      const inTheSandbox = 2_000_000_002
+      const { id, pid } = await koloftCommandWaitingThere('session', 'list')
+      const linuxStat = path.join(home, '.local', 'bin', 'stat')
+      fs.mkdirSync(path.dirname(linuxStat), { recursive: true })
+      fs.writeFileSync(
+        linuxStat,
+        '#!/bin/sh\n[ "$1 $2" = "-c %Y" ] && exec /usr/bin/stat -f %m "$3"\nexec /usr/bin/stat "$@"\n',
+        { mode: 0o755 }
+      )
+      const askedAt = Math.floor(Date.now() / 1000)
+      const requestFile = path.join(home, '.koloft', 'hook-sessions', `req-${id}.json`)
+      fs.utimesSync(requestFile, askedAt, askedAt)
+      const bootedAt = askedAt - 5000
+      const ticksPerS = Number(execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8' }))
+      const proc = path.join(home, 'proc')
+      const ofTheCommand = path.join(proc, String(pid))
+      fs.mkdirSync(ofTheCommand, { recursive: true })
+      fs.writeFileSync(path.join(proc, 'stat'), `cpu  1 2 3 4\nbtime ${bootedAt}\nprocesses 9\n`)
+      const runsThere = (numbers: string, startedAt: number): void => {
+        fs.writeFileSync(
+          path.join(ofTheCommand, 'status'),
+          `Name:\tkoloft\nNSpid:\t${numbers}\nNSpgid:\t1\n`
+        )
+        const fields4To21 = Array(18).fill('0').join(' ')
+        fs.writeFileSync(
+          path.join(ofTheCommand, 'stat'),
+          `${pid} (koloft) S ${fields4To21} ${(startedAt - bootedAt) * ticksPerS} 7 8\n`
+        )
+      }
+      const withLinuxProc = machine((cmd, opts) => {
+        const [, before, script] = /^(.* )([A-Za-z0-9+/=]+)$/s.exec(cmd)!
+        const sent = Buffer.from(script, 'base64').toString('utf8')
+        const there = `cd "$HOME"\n${sent.replaceAll('/proc/', 'proc/')}`
+        return runOnMachine(before + Buffer.from(there).toString('base64'), opts)
+      })
+      const seen: Record<string, RequestCallerState | undefined> = {}
+      for (const after of [-12, -10, 0, 1, 3]) {
+        runsThere(`${pid}\t${inTheSandbox}`, askedAt + after)
+        seen[after] = await withLinuxProc.requestCallerWaits(id, inTheSandbox)
+      }
+      expect(seen).toEqual({
+        '-12': 'gone',
+        '-10': 'runs-in-a-namespace',
+        0: 'runs-in-a-namespace',
+        1: 'runs-in-a-namespace',
+        3: 'gone'
+      })
+
+      runsThere(String(pid), askedAt)
+      expect(await withLinuxProc.requestCallerWaits(id, inTheSandbox)).toBe('gone')
+    }, 20_000)
 
     it("leaves Koloft's notice under every tab id the tab ran under, merges a new one in only while no copy has been taken, else writes it fresh to every copy, and drops every copy", async () => {
       const hookDir = path.join(home, '.koloft', 'hook-sessions')

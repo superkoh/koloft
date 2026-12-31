@@ -82,6 +82,11 @@ export function settingsOfTheMovedRow(s: Settings, row: MovedRow): Partial<Setti
       ...new Set(s.gitSuggestionsDismissed.map((repo) => movedPath(repo, row)))
     ],
     sessionDefaults: movedKey(s.sessionDefaults, row, pickedDefaultsWin),
+    sessionDefaultsRepositories: movedKey(
+      s.sessionDefaultsRepositories,
+      row,
+      (_, picked) => picked
+    ),
     projectSettingsAnswers: movedKey(s.projectSettingsAnswers, row, pickedAnswersWin),
     todoNotes: movedKey(s.todoNotes, row, bothTexts),
     movedWorkspaces: { ...movedBefore, [row.from]: row.to }

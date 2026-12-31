@@ -34,6 +34,15 @@ export function letSpeakFor(earlierTabId: string, pass: string, tabId: string): 
   joinedBy.set(earlierTabId, tabId)
 }
 
+export function letTheTabItRanUnderSpeakFor(env: string[], tabId: string): void {
+  const value = (name: string): string =>
+    env.find((l) => l.startsWith(`${name}=`))?.slice(name.length + 1) ?? ''
+  const earlier = value(TAB_ID_ENV)
+  const pass = value(TAB_PASS_ENV)
+  if (earlier !== tabId && /^[\w-]+$/.test(earlier) && /^[0-9a-f]{64}$/.test(pass))
+    letSpeakFor(earlier, pass, tabId)
+}
+
 export function tabSpeakingAs(tabId: string): string {
   return joinedBy.get(tabId) ?? tabId
 }

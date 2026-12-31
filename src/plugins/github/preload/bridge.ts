@@ -13,7 +13,7 @@ export interface GithubBridge {
   github: {
     info(root: string, force?: boolean): Promise<GithubInfo | null>
     target(root: string, what: GithubTarget): Promise<string | null>
-    onInfo(cb: (root: string, info: GithubInfo) => void): () => void
+    onInfo(cb: (root: string, info: GithubInfo | null) => void): () => void
     checks(root: string, pr: number): Promise<PrChecks>
     failingChecksText(root: string, pr: number): Promise<string | null>
     openItems(root: string): Promise<GithubOpenItems>

@@ -10519,7 +10519,7 @@ also made Node or `tar` exit with an error, but leaves a program file behind.
 - The switch also turns off plugin updates: the marketplace page of `/plugin` on 2.1.358 no
   longer says "Auto-update is on for this marketplace and its installed plugins."
   `FORCE_AUTOUPDATE_PLUGINS=1` beside it brings the line back, in the environment or in the
-  `env` of a `--settings` file (2.1.357). No plugin was seen updating.
+  `env` of a `--settings` file (2.1.357). A plugin seen updating: §45.
 - `claude doctor` says "Auto-updates: enabled", or "disabled (set by env: <name>)" for
   `DISABLE_AUTOUPDATER`, `DISABLE_UPDATES` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`,
   each in the environment, in the `env` of the person's settings and in that of the
@@ -10649,7 +10649,50 @@ pipe as `settings.json` it hangs; on macOS, which has no `timeout`, `perl -e 'al
 
 **Plugins.** A plugin that 2.1.357 at another path installed was listed as enabled by the
 copy of 2.1.358, with the files in `~/.claude/plugins` unchanged; removed with the copy, it was
-gone for the other too. No plugin was seen updating.
+gone for the other too.
+
+**Which switches turn updates off, and with which value** (2026-12-30, 2.1.357 and 2.1.358 alike,
+linux-arm64, `claude doctor` with a clean environment and one switch each):
+
+| variable | "disabled" | "enabled" |
+|---|---|---|
+| `DISABLE_AUTOUPDATER`, `DISABLE_UPDATES` | `1` (a space before it too), `true`, `yes`, `on` | `0`, `false`, `no`, `off`, empty, `2`, `abc` |
+| `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` | any value that is not empty, `0` and `false` too | empty |
+| `DISABLE_TELEMETRY`, `DO_NOT_TRACK`, `DISABLE_GROWTHBOOK`, `DISABLE_ERROR_REPORTING`, `DISABLE_UPGRADE_COMMAND`, `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL`, `CLAUDE_CODE_AUTOUPDATER_DISABLED_BY_HOST`, `FORCE_AUTOUPDATE_PLUGINS` | | `1` |
+
+With `DISABLE_AUTOUPDATER=1` and `FORCE_AUTOUPDATE_PLUGINS=1` it says "disabled": it speaks of
+the program, not of the plugins.
+
+**A plugin updating itself** (2026-12-30, 2.1.358, linux-arm64, one TUI run a line, a git
+marketplace on localhost with `autoUpdate` on, 1.0.0 installed and 1.1.0 offered, a stand-in
+Messages API, `DISABLE_AUTOUPDATER=1` in the `--settings` file each time; `--debug-file` says
+"Plugin autoupdate: …"):
+
+| beside it | plugin |
+|---|---|
+| `FORCE_AUTOUPDATE_PLUGINS=1` in the `--settings` file | 1.1.0 after 90 s |
+| the same in the environment | 1.1.0 after 138 s |
+| in the file, and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in the environment | 1.1.0 after 164 s |
+| in the file, and `DISABLE_UPDATES=1` in the environment | 1.1.0 after 342 s |
+| nothing, or `FORCE_AUTOUPDATE_PLUGINS` set to `0` or empty in the environment | "skipped (auto-updater disabled)" within 10 s of the start; watched for 20 s (2.1.357 too, with nothing) |
+
+The wait before it differs from run to run.
+
+**The switch in the machine's shell profile** (2026-12-30, the script of a remote tab over real
+ssh to a throwaway Debian machine; a stand-in Messages API). A tab's script sees none of it, as
+`ssh host command` reads neither a login shell's files nor an interactive shell's (PLATFORM§33).
+A native 2.1.357 of the person's own in such a tab, about 50 s each:
+
+| in the profile | Koloft hands over nothing | Koloft hands over the switches |
+|---|---|---|
+| `DISABLE_AUTOUPDATER=1`, end of `~/.bashrc` | installed 2.1.358 | stayed 2.1.357 |
+| the same in `~/.zshrc` | installed 2.1.358 | stayed 2.1.357 |
+| the same in fish's `config.fish`, under `status is-interactive` | not run | stayed 2.1.357 |
+| `DISABLE_UPDATES=1` in a `sh` user's `~/.profile` | not run | stayed 2.1.357 |
+| `DISABLE_AUTOUPDATER=0` in `~/.zshrc` | not run | installed 2.1.358 |
+| nothing | not run | installed 2.1.358 |
+
+With the switch in `~/.claude/settings.json` and nothing handed over it stayed 2.1.357.
 
 **A model's name in the program's bytes** (§44): GNU `grep -F` finds one in 0.06–0.09 s and
 says no in 0.3 s; Alpine's takes 1.6 s and 7.7 s.
