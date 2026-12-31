@@ -40,7 +40,8 @@ function itemsOf(stdout: string, kind: GithubItem['kind']): GithubItem[] | null 
 function parseOpenItems(repo: string, issues: GhResult, prs: GhResult): GithubOpenItems {
   if (issues.missing || prs.missing) return { state: 'no-gh' }
   if (issues.code === GH_SIGNED_OUT || prs.code === GH_SIGNED_OUT) return { state: 'signed-out' }
-  const i = itemsOf(issues.stdout, 'issue')
+  const hasIssuesOff = issues.stderr.includes('has disabled issues')
+  const i = hasIssuesOff ? [] : itemsOf(issues.stdout, 'issue')
   const p = itemsOf(prs.stdout, 'pr')
   return i && p ? { state: 'items', repo, issues: i, prs: p } : { state: 'failed' }
 }

@@ -634,6 +634,7 @@ export class SshHost implements Host, Machine {
     })
     this.github = new GithubRepos({
       ...deps.github,
+      machine: this,
       git: async (root, args, network) => {
         const r = await (network
           ? this.runGit(NETWORK_GIT, root, args, NETWORK_GIT_TIMEOUT_MS)
