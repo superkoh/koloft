@@ -24,6 +24,7 @@ export interface MachineRequestDeps {
   machineOfTab(tabId: string): string | undefined
   tabOfTmuxSession(host: string, name: string): string | undefined
   sessionIdOf(tabId: string): string | undefined
+  cameToTheMirrorThisRun(machine: string, file: string): boolean
   agentReply(
     tabId: string | undefined,
     raw: unknown,
@@ -103,8 +104,34 @@ export class MachineRequests {
       const id = REQUEST_NAME.exec(name)?.[1]
       return id ? (raw): void => this.answerMachineRequest(machine, id, raw) : null
     })
-    this.requestsFrom.set(machine, agentRequest)
-    return watchAndSweepJsonDrops(dir, agentRequest, agentRequest)
+    const onceItsTabIsKnown = this.onceItsTabIsKnown(machine, agentRequest)
+    this.requestsFrom.set(machine, onceItsTabIsKnown)
+    return watchAndSweepJsonDrops(dir, onceItsTabIsKnown, onceItsTabIsKnown)
+  }
+
+  private onceItsTabIsKnown(machine: string, agentRequest: DropHandlerFor): DropHandlerFor {
+    const waitedForItsTab = new Set<string>()
+    const callerAskedAbout = new Set<string>()
+    return (name) => {
+      const answer = agentRequest(name)
+      if (!answer) return null
+      return (raw, full): void => {
+        if (!this.d.cameToTheMirrorThisRun(machine, this.mirrored(machine, name))) return
+        if (this.waitsForItsTab(machine, raw)) return void waitedForItsTab.add(name)
+        if (!waitedForItsTab.has(name)) return answer(raw, full)
+        if (callerAskedAbout.has(name)) return
+        callerAskedAbout.add(name)
+        const [, id] = REQUEST_NAME.exec(name)!
+        void this.d.hosts
+          .machine(machine)
+          .requestCallerWaits(id, (raw as { pid: number }).pid)
+          .catch(() => undefined)
+          .then((seen) => {
+            if (seen === 'runs') answer(raw, full)
+            else if (!seen) callerAskedAbout.delete(name)
+          })
+      }
+    }
   }
 
   bellSaid(machine: string, line: string): void {
@@ -123,9 +150,13 @@ export class MachineRequests {
     }
     const answerUnlessAPullBroughtIt = (): void => {
       const answer = this.requestsFrom.get(machine)?.(said.name)
-      if (answer && !this.knowsWhoAsks(machine, request, said)) return lookAgainSoon()
+      if (answer && !this.knowsWhoAsks(machine, request, said)) {
+        if (this.waitsForItsTab(machine, request)) answer(request, said.name)
+        return lookAgainSoon()
+      }
       waiting.delete(said.name)
       if (!answer) return
+      writeWholeBeforeVisible(this.mirrored(machine, said.name), said.request)
       if (said.ownerWords !== undefined)
         writeWholeBeforeVisible(
           this.mirrored(machine, `${said.hooksWriteAs}.said`),
@@ -152,7 +183,7 @@ export class MachineRequests {
 
   private knowsWhoAsks(machine: string, request: unknown, said: RequestOnTheBell): boolean {
     const { tabId } = this.callerOnMachine(machine, request)
-    if (!tabId) return true
+    if (!tabId) return !this.waitsForItsTab(machine, request)
     const sessionId = this.d.sessionIdOf(tabId)
     if (!sessionId) return false
     if (said.sessionNote === undefined) return true
@@ -203,10 +234,19 @@ export class MachineRequests {
     return typeof tabId === 'string' && !!this.d.pty.get(tabId)?.util
   }
 
+  private wantsNoAnswer(raw: unknown): boolean {
+    return (raw as { reply?: unknown } | null)?.reply === false
+  }
+
+  private waitsForItsTab(machine: string, raw: unknown): boolean {
+    const { tabId, refusal } = this.callerOnMachine(machine, raw)
+    return !tabId && !refusal && !this.fromOwnWorkbenchShell(raw) && !this.wantsNoAnswer(raw)
+  }
+
   private answerMachineRequest(machine: string, requestId: string, raw: unknown): void {
     const { tabId, refusal } = this.callerOnMachine(machine, raw)
     const host = this.d.hosts.machine(machine)
-    const noOneWaits = (raw as { reply?: unknown } | null)?.reply === false
+    const noOneWaits = this.wantsNoAnswer(raw)
     if (!tabId && !refusal && !this.fromOwnWorkbenchShell(raw)) {
       if (noOneWaits) void host.answerRequest(requestId, null)
       return

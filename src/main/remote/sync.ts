@@ -249,6 +249,10 @@ export class RemoteSync {
     return this.mirroredSizesBeforeThisRun.get(file) ?? 0
   }
 
+  cameToTheMirrorThisRun(host: string, file: string): boolean {
+    return this.mirrorsSizedBeforeThisRun.has(host) && !this.mirroredSizesBeforeThisRun.has(file)
+  }
+
   mirrorPulledThisRun(host: string): boolean {
     return this.mirrorsPulledThisRun.has(host)
   }

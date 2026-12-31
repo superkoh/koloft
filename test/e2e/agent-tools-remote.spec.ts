@@ -39,7 +39,9 @@ import {
   aClaudeSessionBesideItReadsTheQuestionTheOwnerAnswered,
   installOnTheMachine,
   koloftInSession,
-  startRemoteTab
+  rowOfTab,
+  startRemoteTab,
+  typeIn
 } from './helpers/remoteTab'
 import { switchPlugin } from './helpers/extensions'
 import { itsSkillRunsAndItKnowsWhoStartedIt, TASK_THAT_RUNS_A_SKILL } from './helpers/handOver'
@@ -68,6 +70,12 @@ import { NOT_SENT_BY_KOLOFT } from '../../src/plugins/sessions/shared/hookRules'
 import { BUTLER_SAYS_OPENING } from '../../src/shared/agentGuide'
 
 const BOUND_CHANNEL = { guildId: '111', channelId: '222', name: 'koloft-all' }
+
+const RUNS_A_SHELL_LINE: Record<BackendId, string> = {
+  claude: '/run',
+  codex: '/sh',
+  agy: '/bash'
+}
 
 async function sessionOf(page: Page, tabId: string): Promise<SessionInfo | undefined> {
   return (await page.evaluate(() => window.api.sessions.list())).find((s) => s.tabId === tabId)
@@ -602,6 +610,52 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
       } finally {
         letCopiesThrough(env)
         await quitAndClose(app)
+      }
+    })
+
+  for (const backend of SESSION_BACKENDS)
+    test(`koloft help that a ${backend} session on the machine runs while Koloft is gone after a crash is answered once Koloft is open again`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      installOnTheMachine(env, backend)
+      const [koloftIsGone, said, exit] = ['koloft-is-gone', 'said', 'exit'].map((name) =>
+        path.join(machineHome(env), name)
+      )
+      const requestsWaiting = (): string[] =>
+        fs
+          .readdirSync(path.join(machineHome(env), '.koloft', 'hook-sessions'))
+          .filter((name) => /^req-.*\.json$/.test(name))
+      const first = await launchWithRemote(env)
+      try {
+        const tab = await startRemoteTab(first.page, env, backend)
+        await expect
+          .poll(async () => (await sessionOf(first.page, tab))?.nativeSessionId)
+          .toBeTruthy()
+        await typeIn(
+          first.page,
+          tab,
+          `${RUNS_A_SHELL_LINE[backend]} until [ -f ${koloftIsGone} ]; do sleep 0.1; done; koloft help > ${said} 2>&1; echo $? > ${exit}\r`
+        )
+        await expect(rowOfTab(first.page, tab)).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
+        const koloft = first.app.process().pid!
+        process.kill(koloft, 'SIGKILL')
+        await expect.poll(() => processAlive(koloft), { timeout: 30_000 }).toBe(false)
+      } finally {
+        await quitAndClose(first.app)
+      }
+      fs.writeFileSync(koloftIsGone, '')
+      await expect.poll(requestsWaiting, { timeout: 30_000 }).toHaveLength(1)
+
+      const again = await launchWithRemote(env)
+      try {
+        await expect
+          .poll(() => fs.existsSync(exit) && fs.readFileSync(exit, 'utf8'), { timeout: 90_000 })
+          .toBeTruthy()
+        expect(fs.readFileSync(said, 'utf8')).toContain('koloft session new')
+        expect(fs.readFileSync(exit, 'utf8')).toBe('0\n')
+      } finally {
+        await quitAndClose(again.app)
       }
     })
 })

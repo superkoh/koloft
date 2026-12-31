@@ -6182,3 +6182,18 @@ out of 600.
 
 `dd` is the line written to a file of its own, then `dd if=<that file> bs=1048576 >> file`: one
 read, one write, so the lines never mix.
+
+## §107 Finding, from outside, a process that runs in a process-id namespace of its own
+
+Measured 2026-12-30 in a privileged `debian:12-slim` container, all as one plain user: a
+script started under `unshare -Urpf --mount-proc` read its own `$$` as 2. From outside that
+namespace its `/proc/<pid>/status` line was `NSpid: 22 2`: the outside number first, the one it
+knows itself by last, and `/proc/22/cmdline` was the script's own command line. A process with
+no namespace of its own has one number there. Looking through every `/proc/[0-9]*/status`
+with one `grep` took 1 to 2 ms, with few processes in the container.
+
+That Codex's Linux sandbox (`bwrap`) gives a command such a namespace is inferred, not
+checked.
+
+Koloft dependents: `requestCallerWaits` (`src/main/host/sshHost.ts`), which is told the number a
+`koloft` command knows itself by.

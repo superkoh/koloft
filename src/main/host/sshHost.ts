@@ -1013,13 +1013,16 @@ export class SshHost implements Host, Machine {
       })
   }
 
+  // PLATFORM§107
   async requestCallerWaits(
     requestId: string,
     pid: number
   ): Promise<RequestCallerState | undefined> {
     const r = await this.sh(
       `[ -f "${REMOTE_HOOK_DIR}/req-$1.json" ] || exit ${REQUEST_TAKEN_BACK_EXIT}
-case "$(ps -o args= -p "$2" 2>/dev/null || tr '\\000' ' ' < "/proc/$2/cmdline" 2>/dev/null)" in */koloft[[:space:]]*) exit 0 ;; esac
+for p in "$2" $(grep -l "^NSpid:.*[[:space:]]$2$" /proc/[0-9]*/status 2>/dev/null | tr -dc '0-9\\n'); do
+  case "$(ps -o args= -p "$p" 2>/dev/null || tr '\\000' ' ' < "/proc/$p/cmdline" 2>/dev/null) " in */koloft[[:space:]]*) exit 0 ;; esac
+done
 exit ${CALLER_GONE_EXIT}`,
       [requestId, String(pid)],
       { timeoutMs: A_CALLER_CHECK_ANSWERS_WITHIN_MS }
