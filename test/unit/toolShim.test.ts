@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { EventEmitter } from 'events'
-import { spawnSync } from 'child_process'
+import { EventEmitter, once } from 'events'
+import { spawn, spawnSync } from 'child_process'
 import { randomUUID } from 'crypto'
 import fs from 'fs'
 import os from 'os'
@@ -17,6 +17,7 @@ import { ASKPASS_NAME, writeAgentToolsSudoShims } from '../../src/plugins/passwo
 const SWEEPS_BEFORE_GIVING_UP_MS = 3000
 const ANOTHER_SWEEP_HAS_RUN_MS = 1500
 const SETUP_UNDER_LOAD_MS = 5000
+const FILES_THAT_KEEP_THE_REMOVAL_BUSY_UNTIL_THE_WRITE = 1000
 
 let base: string
 let started: ToolShim | undefined
@@ -138,6 +139,37 @@ describe('startToolShim', () => {
     },
     SWEEPS_BEFORE_GIVING_UP_MS + ANOTHER_SWEEP_HAS_RUN_MS + SETUP_UNDER_LOAD_MS
   )
+})
+
+describe('closing a tab', () => {
+  it('goes through and leaves neither of its two folders when a program of the tab writes into the tool folder while that is being removed', async () => {
+    started = startToolShim(foldersWith(path.join(base, 'open')), A_CODEX_TAB)
+    const { shimDir, requestDir } = started.shim
+    const slowToRemove = path.join(shimDir, 'slow-to-remove')
+    fs.mkdirSync(slowToRemove)
+    for (let n = 0; n < FILES_THAT_KEEP_THE_REMOVAL_BUSY_UNTIL_THE_WRITE; n++)
+      fs.writeFileSync(path.join(slowToRemove, `${n}`), '')
+    const listing = fs.opendirSync(slowToRemove)
+    const firstToGo = path.join(slowToRemove, listing.readSync()!.name)
+    listing.closeSync()
+    const program = spawn(
+      '/bin/sh',
+      [
+        '-c',
+        'echo ready; while [ -e "$1" ]; do :; done; : > "$2"',
+        'sh',
+        firstToGo,
+        path.join(shimDir, 'late')
+      ],
+      { stdio: ['ignore', 'pipe', 'ignore'] }
+    )
+    onTestFinished(() => void program.kill('SIGKILL'))
+    const ended = once(program, 'exit')
+    await once(program.stdout, 'data')
+    expect(() => started!.release()).not.toThrow()
+    await ended
+    expect([shimDir, requestDir].filter((dir) => fs.existsSync(dir))).toEqual([])
+  })
 })
 
 describe('Passwords and sign-in flipped while an agent tab is open', () => {
