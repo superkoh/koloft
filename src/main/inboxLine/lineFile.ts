@@ -86,15 +86,18 @@ export class LineFile {
     return Math.max(0, ...[...this.dismissed.values()].map(({ at }) => at))
   }
 
-  learnDismissed(key: string, card: Pick<InboxCardView, 'title' | 'where' | 'closedAt'>): boolean {
+  learnDismissed(key: string, card: Pick<InboxCardView, 'title' | 'where' | 'closedAt'>): void {
     const { asksForAJob, ranking, accounts, source } = this.things.get(key)!
     const at = card.closedAt
-    if (!asksForAJob || !ranking || !accounts.length || !at) return false
-    if (this.dismissed.get(key)?.at === at) return false
+    if (!asksForAJob || !ranking || !accounts.length || !at) return
+    if (this.dismissed.get(key)?.at === at) return
     const { title, where } = card
     this.dismissed.set(key, { title, where, why: ranking.why, at, source, accounts })
     const newestFirst = [...this.dismissed].sort(([, a], [, b]) => b.at - a.at)
     for (const [old] of newestFirst.slice(DISMISSED_KEPT)) this.dismissed.delete(old)
+  }
+
+  wasDismissed(key: string): boolean {
     return this.dismissed.has(key)
   }
 

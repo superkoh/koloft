@@ -147,6 +147,7 @@ export class InboxLine {
   private ticking: ReturnType<typeof setInterval> | undefined
   private scoring: { stop: AbortController; matters: string } | undefined
   private waitsForSessions = false
+  private couldNotCompareUntil = 0
 
   constructor(private readonly deps: InboxLineDeps) {
     deps.sessions.onChanged(() => void this.place())
@@ -521,14 +522,23 @@ export class InboxLine {
     )
   }
 
-  private nextInLineNotComparedWithDismissed(file: LineFile, line: LineNow): Set<string> {
+  private isToBeComparedWithDismissed(file: LineFile, key: string): boolean {
+    const thing = file.things.get(key)
+    const dismissedAt = file.lastDismissedAt()
+    return (
+      !!thing?.asksForAJob &&
+      !thing.inInbox &&
+      this.contents.has(key) &&
+      (thing.ranking?.knewDismissedUntil ?? 0) < dismissedAt &&
+      this.couldNotCompareUntil < dismissedAt
+    )
+  }
+
+  private nextToCompareWithDismissed(file: LineFile, line: LineNow): string[] {
     const { in: isIn, wait } = whoIsIn(line)
-    const next = [...isIn, ...wait].filter((key) => {
-      const thing = file.things.get(key)
-      const knew = thing?.ranking?.knewDismissedUntil ?? 0
-      return !!thing?.asksForAJob && !thing.inInbox && knew < file.lastDismissedAt()
-    })
-    return new Set(next.slice(0, THINGS_IN_ONE_ASK))
+    const isToBeCompared = (key: string): boolean => this.isToBeComparedWithDismissed(file, key)
+    if (!isIn.some(isToBeCompared)) return []
+    return [...isIn, ...wait].filter(isToBeCompared).slice(0, THINGS_IN_ONE_ASK)
   }
 
   private score(): Promise<void> {
@@ -541,18 +551,11 @@ export class InboxLine {
     const { matters } = this.deps.settings()
     const stop = new AbortController()
     this.scoring = { stop, matters }
+    this.couldNotCompareUntil = 0
     void this.place()
     try {
-      let knewDismissedUntil: number
-      do {
-        this.followTheInbox(file)
-        knewDismissedUntil = file.lastDismissedAt()
-        await this.scoreWhatChanged(file, matters, stop.signal)
-      } while (
-        this.file === file &&
-        !stop.signal.aborted &&
-        file.lastDismissedAt() > knewDismissedUntil
-      )
+      this.followTheInbox(file)
+      await this.scoreWhatChanged(file, matters, stop.signal)
     } catch (error) {
       console.error('[koloft] could not rank what waits for the Inbox', error)
     }
@@ -568,7 +571,8 @@ export class InboxLine {
     const on = await this.sessionsOn(file)
     if (!on) return
     const line = this.lineNow(file, on)
-    const compareAgain = this.nextInLineNotComparedWithDismissed(file, line)
+    const dismissedAt = file.lastDismissedAt()
+    const compareAgain = this.nextToCompareWithDismissed(file, line)
     const changed = [...this.contents].filter(([key, seen]) => {
       const thing = file.things.get(key)
       if (!thing || !waitsForTheOwner(thing, line)) return false
@@ -576,17 +580,17 @@ export class InboxLine {
       const leftOut = this.leftOut.get(key)
       if (leftOut && leftOut.from !== from) this.leftOut.delete(key)
       const mayAsk = leftOut?.from !== from || line.now >= leftOut.askAgainAt
-      return mayAsk && (thing.ranking?.rankedFrom !== from || compareAgain.has(key))
+      return mayAsk && (thing.ranking?.rankedFrom !== from || compareAgain.includes(key))
     })
     type Seen = [key: string, thing: LineThing]
     const newestFirstAndLeftOutLast = ([x, a]: Seen, [y, b]: Seen): number =>
       (this.leftOut.get(x)?.times ?? 0) - (this.leftOut.get(y)?.times ?? 0) || b.at - a.at
-    const groups = [true, false]
-      .flatMap((asksForAJob) =>
+    const kindOf = ([key, { asksForAJob }]: Seen): string =>
+      !asksForAJob ? 'no job' : file.wasDismissed(key) ? 'dismissed before' : 'job'
+    const groups = ['job', 'dismissed before', 'no job']
+      .flatMap((kind) =>
         inGroups(
-          changed
-            .filter(([, seen]) => !!seen.asksForAJob === asksForAJob)
-            .sort(newestFirstAndLeftOutLast),
+          changed.filter((one) => kindOf(one) === kind).sort(newestFirstAndLeftOutLast),
           THINGS_IN_ONE_ASK
         )
       )
@@ -636,7 +640,11 @@ export class InboxLine {
         if (noAnswersInARow >= NO_ANSWERS_BEFORE_ASKING_STOPS) return
       }
     }
+    if (compareAgain.length) this.couldNotCompareUntil = dismissedAt
     await Promise.all(Array.from({ length: ASKS_AT_ONCE }, askInTurn))
+    const isCompared = (key: string): boolean =>
+      (file.things.get(key)?.ranking?.knewDismissedUntil ?? 0) >= dismissedAt
+    if (signal.aborted || compareAgain.some(isCompared)) this.couldNotCompareUntil = 0
   }
 
   private waitLongerFor(key: string, from: string): void {
@@ -680,7 +688,7 @@ export class InboxLine {
   private async placeOnce(file: LineFile): Promise<void> {
     const on = await this.sessionsOn(file)
     if (!on) return
-    if (this.followTheInbox(file)) void this.score()
+    this.followTheInbox(file)
     this.takeOutWhatIsDone(file, this.lineNow(file, on))
     if (!this.scoring) this.fillThePlaces(file, this.lineNow(file, on))
     this.tellWhatIsNotShown(this.lineNow(file, on))
@@ -702,15 +710,14 @@ export class InboxLine {
     this.leftOut.delete(key)
   }
 
-  private followTheInbox(file: LineFile): boolean {
-    let learned = false
+  private followTheInbox(file: LineFile): void {
     for (const { source, handle } of this.services.values()) {
       const cards = new Map(handle.list().map((card) => [card.key, card]))
       for (const [key, thing] of file.things) {
         if (thing.source !== source.id) continue
         const card = cards.get(thing.id)
-        if (card?.outcome === 'handed-off') file.forgetDismissed(key)
-        if (card?.outcome === 'dismissed' && file.learnDismissed(key, card)) learned = true
+        if (card?.outcome === 'dismissed') file.learnDismissed(key, card)
+        else if (card) file.forgetDismissed(key)
         if (!thing.inInbox) continue
         if (!card) {
           delete thing.inInbox
@@ -729,7 +736,6 @@ export class InboxLine {
         else handle.remove(key)
       }
     }
-    return learned
   }
 
   private takeOutWhatIsDone(file: LineFile, line: LineNow): void {
@@ -787,7 +793,10 @@ export class InboxLine {
       delete thing.inInbox
       this.posted.delete(key)
     }
-    for (const key of isIn) if (!line.startingASession.has(key)) this.post(file, key)
+    const toCompareFirst = [...isIn].filter((key) => this.isToBeComparedWithDismissed(file, key))
+    if (toCompareFirst.length) void this.score()
+    for (const key of isIn)
+      if (!line.startingASession.has(key) && !toCompareFirst.includes(key)) this.post(file, key)
   }
 
   private isSettled(thing: ThingInLine, key: string, line: LineNow): boolean {

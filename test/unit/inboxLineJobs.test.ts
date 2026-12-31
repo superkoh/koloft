@@ -377,7 +377,7 @@ describe('the owner dismissed a mail', () => {
     ])
   })
 
-  it('only the next 10 in line are judged again, in one ask; when the AI cannot answer, the first of them takes the place as it was judged before', async () => {
+  it('the next 10 in line are judged again in one ask; when the AI cannot answer, the first of them takes the place as it was judged before', async () => {
     const { mac, koloft, mail } = await koloftWithOneAccount({ settings: { cards: 1 } })
     const ids = mail.arriveMany(13)
     for (const [i, id] of ids.entries()) {
@@ -394,6 +394,25 @@ describe('the owner dismissed a mail', () => {
     ])
     expect(koloft.waitingIds()).toEqual(['mail-2'])
     expect(koloft.lines()).toEqual([{ below: '11 more things wait behind this one' }])
+  })
+
+  it('and more than 10 like it wait: none of them ever takes the place, the first different one behind them does, and no more are judged again than that takes', async () => {
+    const { mac, koloft, mail } = await koloftWithOneAccount({ settings: { cards: 1 } })
+    const [dismissed, ...others] = mail.arriveMany(25)
+    const likeIt = others.slice(0, 12)
+    const [firstDifferent] = others.slice(12)
+    for (const [i, id] of [dismissed, ...others].entries()) {
+      mail.changes(id, A_JOB)
+      mac.ai.says(id, { score: 90 - i })
+    }
+    await nextLook()
+    const before = mac.ai.asks.length
+    for (const id of likeIt) mac.ai.says(id, { skip: true })
+    koloft.dismiss(dismissed)
+    await nextLook()
+    expect(koloft.waitingIds()).toEqual([firstDifferent])
+    expect(koloft.done()).toHaveLength(1)
+    expect(mac.ai.asks.slice(before).map((ask) => ask.ids.length)).toEqual([10, 10])
   })
 
   it('and another one while the AI still thinks about the first: no mail like the second one takes a place either', async () => {
@@ -414,21 +433,29 @@ describe('the owner dismissed a mail', () => {
     expect(koloft.waitingIds()).toEqual(['contract'])
   })
 
-  it('and somebody writes again in it: the AI hears of the other dismissed ones, not of that one; once a session has it, it is not a dismissed one for other mails either', async () => {
+  it('and somebody writes again in it: the AI hears of the other dismissed ones, not of that one, but of both when a new mail comes in the same look; once a session has it, it is not a dismissed one for other mails either', async () => {
     const { mac, koloft, mail } = await aMailWithAJob({ guess: SHOP.path, usedIn: [SHOP] })
     mail.arrives('receipt', A_JOB)
     await nextLook()
     koloft.dismiss('receipt')
     koloft.dismiss('mail')
     mail.somebodyElseMoves('mail', { text: 'Any news?' })
+    mail.arrives('like-it', A_JOB)
+    const before = mac.ai.asks.length
     await nextLook()
-    const onlyTheReceipt = [{ title: 'Title of receipt' }]
-    expect(mac.ai.asks.at(-1)).toMatchObject({ ids: ['mail'], dismissed: onlyTheReceipt })
+    const heardFor = new Map(
+      mac.ai.asks.slice(before).map((ask) => [ask.ids.join(), ask.dismissed?.map((d) => d.title)])
+    )
+    expect(heardFor.get('mail')).toEqual(['Title of receipt'])
+    expect(heardFor.get('like-it')?.sort()).toEqual(['Title of mail', 'Title of receipt'])
 
     await koloft.pressTheJob('mail')
     mail.arrives('new', A_JOB)
     await nextLook()
-    expect(mac.ai.asks.at(-1)).toMatchObject({ ids: ['new'], dismissed: onlyTheReceipt })
+    expect(mac.ai.asks.at(-1)).toMatchObject({
+      ids: ['new'],
+      dismissed: [{ title: 'Title of receipt' }]
+    })
   })
 
   it('things without a job neither teach nor hear it: they take a freed place at once and are not asked about again', async () => {
