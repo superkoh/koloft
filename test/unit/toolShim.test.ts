@@ -8,7 +8,12 @@ import path from 'path'
 import { startToolShimAsKoloftDoes as startToolShim } from './helpers/agentShims'
 import type { ToolShim, ToolShimAsk, ToolShimFolders } from '../../src/main/agentServices'
 import { writeWholeBeforeVisible } from '../../src/main/jsonDrops'
-import { SHORT_TMP_DIR, followTerminalHosts, ownedByThisRun } from '../../src/main/leftovers'
+import {
+  BEING_REMOVED,
+  SHORT_TMP_DIR,
+  followTerminalHosts,
+  ownedByThisRun
+} from '../../src/main/leftovers'
 import { CANNOT_WRITE_THE_REQUEST } from './helpers/agentShims'
 import { rewriteSudoShimsOfOpenToolShims } from '../../src/main/toolShim'
 import { knowPluginStates } from '../../src/core/switches'
@@ -17,7 +22,7 @@ import { ASKPASS_NAME, writeAgentToolsSudoShims } from '../../src/plugins/passwo
 const SWEEPS_BEFORE_GIVING_UP_MS = 3000
 const ANOTHER_SWEEP_HAS_RUN_MS = 1500
 const SETUP_UNDER_LOAD_MS = 5000
-const FILES_THAT_KEEP_THE_REMOVAL_BUSY_UNTIL_THE_WRITE = 1000
+const FILES_THAT_KEEP_THE_REMOVAL_BUSY_WHILE_NEW_ONES_COME = 1000
 
 let base: string
 let started: ToolShim | undefined
@@ -63,11 +68,12 @@ function folderWatchThatReportsOnlyWhatItIsTold(): (name: string) => void {
 
 describe('startToolShim', () => {
   it.each(['codex', 'agy'] as const)(
-    'a %s tab starting removes both tool folders of each tab a Koloft run that has ended left behind, and keeps a live run’s and a stranger’s',
+    'a %s tab starting removes both tool folders of each tab a Koloft run that has ended left behind, whole or half removed, and keeps a live run’s and a stranger’s',
     (backend) => {
       const openShimRoot = path.join(base, `${backend}-open`)
       const names = {
         ended: `${spawnSync('true').pid}-${randomUUID()}`,
+        endedWhileRemoving: `${spawnSync('true').pid}-${randomUUID()}${BEING_REMOVED}`,
         live: ownedByThisRun(randomUUID()),
         someoneElse: 'other-folder'
       }
@@ -75,7 +81,7 @@ describe('startToolShim', () => {
         fs.mkdirSync(path.join(openShimRoot, name), { recursive: true })
       const requestDirOf = (name: string): string =>
         path.join(SHORT_TMP_DIR, `koloft-cx-open-${name}`)
-      for (const name of [names.ended, names.live]) {
+      for (const name of [names.ended, names.endedWhileRemoving, names.live]) {
         fs.mkdirSync(requestDirOf(name))
         onTestFinished(() => fs.rmSync(requestDirOf(name), { recursive: true, force: true }))
       }
@@ -88,6 +94,7 @@ describe('startToolShim', () => {
         [names.live, names.someoneElse, path.basename(started.shim.shimDir)].sort()
       )
       expect(fs.existsSync(requestDirOf(names.ended))).toBe(false)
+      expect(fs.existsSync(requestDirOf(names.endedWhileRemoving))).toBe(false)
       expect(fs.existsSync(requestDirOf(names.live))).toBe(true)
     }
   )
@@ -142,33 +149,34 @@ describe('startToolShim', () => {
 })
 
 describe('closing a tab', () => {
-  it('goes through and leaves neither of its two folders when a program of the tab writes into the tool folder while that is being removed', async () => {
+  it('goes through and leaves nothing of its two folders, under any name, when a program of the tab makes new files in the tool folder without pause until it is gone', async () => {
     started = startToolShim(foldersWith(path.join(base, 'open')), A_CODEX_TAB)
-    const { shimDir, requestDir } = started.shim
+    const { shimDir } = started.shim
     const slowToRemove = path.join(shimDir, 'slow-to-remove')
     fs.mkdirSync(slowToRemove)
-    for (let n = 0; n < FILES_THAT_KEEP_THE_REMOVAL_BUSY_UNTIL_THE_WRITE; n++)
+    for (let n = 0; n < FILES_THAT_KEEP_THE_REMOVAL_BUSY_WHILE_NEW_ONES_COME; n++)
       fs.writeFileSync(path.join(slowToRemove, `${n}`), '')
-    const listing = fs.opendirSync(slowToRemove)
-    const firstToGo = path.join(slowToRemove, listing.readSync()!.name)
-    listing.closeSync()
     const program = spawn(
       '/bin/sh',
       [
         '-c',
-        'echo ready; while [ -e "$1" ]; do :; done; : > "$2"',
+        'n=0; while : > "$1/new-$n"; do [ $n = 0 ] && echo writing; n=$((n+1)); done',
         'sh',
-        firstToGo,
-        path.join(shimDir, 'late')
+        shimDir
       ],
       { stdio: ['ignore', 'pipe', 'ignore'] }
     )
-    onTestFinished(() => void program.kill('SIGKILL'))
     const ended = once(program, 'exit')
-    await once(program.stdout, 'data')
-    expect(() => started!.release()).not.toThrow()
-    await ended
-    expect([shimDir, requestDir].filter((dir) => fs.existsSync(dir))).toEqual([])
+    try {
+      await once(program.stdout, 'data')
+      expect(() => started!.release()).not.toThrow()
+    } finally {
+      program.kill('SIGKILL')
+      await ended
+    }
+    expect(fs.readdirSync(path.dirname(shimDir))).toEqual([])
+    const token = path.basename(shimDir)
+    expect(fs.readdirSync(SHORT_TMP_DIR).filter((name) => name.includes(token))).toEqual([])
   })
 })
 
