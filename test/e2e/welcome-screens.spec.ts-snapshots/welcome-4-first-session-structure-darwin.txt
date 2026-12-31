@@ -37,8 +37,15 @@ div.wl [data-step="4" role="dialog" aria-label="Welcome to Koloft"]
       {display: block; font-size: 64px; font-weight: 700; line-height: 1.04; letter-spacing: -2.24px; text-align: center; transform: translate(0px, 0px); filter: blur(0px); margin: 4px 0px 0px 0px}
       "Built for you."
       span.wl-script
-        {display: inline; color: rgba(0, 0, 0, 0); background-image: linear-gradient(95deg, rgb(184, 162, 255) 0%, rgb(143, 208, 238) 38%, rgb(242, 185, 152) 70%, rgb(255, 156, 118) 100%); font-family: "Instrument Serif", Georgia, serif; font-weight: 400; font-style: italic; letter-spacing: -0.64px; padding: 0px 5.12px 0px 0px}
+        {display: inline; position: relative; color: rgba(0, 0, 0, 0); font-family: "Instrument Serif", Georgia, serif; font-weight: 400; font-style: italic; letter-spacing: -0.64px; padding: 0px 5.12px 0px 0px}
         "And for your agents."
+        svg [aria-hidden="true"]
+          {display: block; position: absolute; width: 0px; height: 0px; overflow-x: hidden; overflow-y: hidden}
+          shape e61f4e53
+        span.wl-sheen [aria-hidden="true"]
+          {display: block; position: absolute; overflow-x: hidden; overflow-y: hidden; inset: 0px}
+          i
+            {display: block; background-image: linear-gradient(95deg, rgb(184, 162, 255) 0%, rgb(143, 208, 238) 38%, rgb(242, 185, 152) 70%, rgb(255, 156, 118) 100%); width: 200%; height: 100%}
     p.wl-sub
       {display: block; color: rgb(167, 162, 155); max-width: 640px; font-size: 17px; line-height: 1.5; text-align: center; transform: translate(0px, 0px); filter: blur(0px)}
       "Say what you want done. That starts your first session."
