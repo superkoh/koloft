@@ -556,7 +556,8 @@ export function mergedAgyHooks(
   owners: Record<string, unknown>,
   koloft: Record<string, unknown>
 ): Record<string, unknown> {
-  const agyTakes = Object.entries(owners).filter(([, entry]) => agyTakesTheHookEntry(entry))
+  const ownersAsWritten = record(sortedDeep(owners))
+  const agyTakes = Object.entries(ownersAsWritten).filter(([, e]) => agyTakesTheHookEntry(e))
   return { ...Object.fromEntries(agyTakes), [KOLOFT_HOOK_ENTRY]: koloft }
 }
 

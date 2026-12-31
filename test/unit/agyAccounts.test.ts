@@ -384,6 +384,10 @@ describe("mergeAgyHooks (agy's hooks.json, AGY§12)", () => {
       'a prompt hook with an unknown model',
       { odd: { Stop: [{ type: 'prompt', prompt: 'x', model: 'y' }] } }
     ],
+    [
+      'a command whose empty spelling is written last',
+      { odd: { Stop: [{ command: '', Command: command }] } }
+    ],
     ['a timeout in quotes', { odd: { Stop: [{ command, timeout: '5' }] } }],
     ['a timeout with a fraction', { odd: { Stop: [{ command, timeout: 1.5 }] } }],
     ['a timeout past 32 bits', { odd: { Stop: [{ command, timeout: 2 ** 31 }] } }],
