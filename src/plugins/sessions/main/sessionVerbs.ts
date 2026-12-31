@@ -238,8 +238,10 @@ const asleepWords = (ref: string, stillAsks: boolean): string => {
 const endedWords = (ref: string): string =>
   `ended unexpectedly (resume it: koloft session resume ${asArgument(ref)})`
 
-const endedWithAWayBack = (s: SessionInfo, exit: TabEnded): string =>
-  `"${s.title}" (id ${idToReach(s)}), a session you started, ended unexpectedly: ${endedRowNote(exit)}. It no longer works and sends you nothing more. To have it carry on: koloft session resume ${idToReach(s)} -- "<what it should do now>"`
+const endedWithAWayBack = (child: SessionInfo | SessionRow, exit: TabEnded): string => {
+  const id = child.nativeSessionId ?? ('sessionId' in child ? child.sessionId : child.id)
+  return `"${child.title}" (id ${id}), a session you started, ended unexpectedly: ${endedRowNote(exit)}. It no longer works and sends you nothing more. To have it carry on: koloft session resume ${id} -- "<what it should do now>"`
+}
 
 const endedBeforeItBegan = (tabId: string, name: string | undefined, exit: TabEnded): string =>
   `${name ? `"${name}"` : tabId}, a session you started, ended unexpectedly before its conversation began: ${endedRowNote(exit)}. There is nothing to resume: if its task is still needed, start it again with koloft session new.`
@@ -532,6 +534,8 @@ export interface SessionVerbDeps extends Pick<
   asking(tabId: string): boolean
   asleep(sessionId: string): { stillAsks: boolean } | undefined
   endedUnexpectedly(sessionId: string): boolean
+  staysEnded(tabId: string, sessionId: string): Promise<boolean>
+  opening(sessionId: string): boolean
   failedTurn?(tabId: string): string | undefined
   closeTheQuestionOfANudge(tabId: string, until: number, from: ModeClass): Promise<boolean>
   nothingCameAfterItsQuestionClosed(tabId: string): void
@@ -1316,7 +1320,7 @@ export function sessionVerb(
   tabMoved(oldTabId: string, newTabId: string): void
   stopWaiting(tabId: string): void
   tabClosed(tabId: string): void
-  endedUnexpectedly(exit: TabEnded): void
+  endedUnexpectedly(exit: TabEnded, sessionId: string | undefined): Promise<void>
   tellFromKoloft(tabId: string, text: string): Promise<boolean>
   handedOverAgain(tabId: string, message: string): void
   mayNotHaveArrived(tabId: string, message: string, why: string): void
@@ -1753,15 +1757,23 @@ export function sessionVerb(
     }
   }
 
-  const endedUnexpectedly = (exit: TabEnded): void => {
+  const endedUnexpectedly = async (
+    exit: TabEnded,
+    sessionId: string | undefined
+  ): Promise<void> => {
     const { tabId } = exit
-    const [starterId] = startersOfTab(tabId)
+    const [starterId] = d.startedSessions.startersOf({ sessionId: sessionId ?? tabId, tabId })
+    const child =
+      sessionId === undefined
+        ? undefined
+        : (d.allSessions().find((s) => s.tabId === tabId && s.sessionId === sessionId) ??
+          placedRows(d.sidebar(), []).find((r) => r.row.id === sessionId)?.row)
+    const text = `${FROM_KOLOFT}${child ? endedWithAWayBack(child, exit) : endedBeforeItBegan(tabId, names.startedAs(tabId), exit)}`
+    if (sessionId !== undefined && !(await d.staysEnded(tabId, sessionId))) return
     const starter = starterId === undefined ? undefined : sessionTarget(d, starterId)
-    if (!starter || (!starter.tabId && !d.asleep(starter.key))) return
-    const session = d.allSessions().find((s) => s.tabId === tabId && s.sessionId)
-    const text = `${FROM_KOLOFT}${session ? endedWithAWayBack(session, exit) : endedBeforeItBegan(tabId, names.startedAs(tabId), exit)}`
+    if (!starter || !(starter.tabId || d.asleep(starter.key) || d.opening(starter.key))) return
     const until = Date.now() + WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS
-    void onceOpenInLine(starter, until, (tab) =>
+    await onceOpenInLine(starter, until, (tab) =>
       sendNow(
         starter,
         tab,
@@ -1769,7 +1781,7 @@ export function sessionVerb(
         'koloft',
         d.modeOf,
         until,
-        session?.sessionId ?? tabId,
+        sessionId ?? tabId,
         true
       )
     ).catch((error: unknown) => d.undelivered(starter.tabId ?? tabId, starter, errorText(error)))

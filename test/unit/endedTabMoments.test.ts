@@ -47,7 +47,10 @@ function wired(over: Partial<EndedTabParts> = {}): {
   })
   followUnexpectedEnds(moments, {
     ended,
-    replies: { endedUnexpectedly: ({ tabId }) => say('replies.endedUnexpectedly')(tabId) }
+    replies: {
+      endedUnexpectedly: async ({ tabId }, sessionId) =>
+        say('replies.endedUnexpectedly')(tabId, sessionId ?? 'with no conversation')
+    }
   })
   butlerLetsGoOfEndedTabs(moments, () => ({ onPtyExit: say('butler.onPtyExit') }))
   whoNeedsTheAwayOwnerGetsARoom(moments, () => ({
@@ -112,7 +115,7 @@ describe('what each plugin lets go of when a tab ends', () => {
   it('a closed tab forgets all reply state, while sleep, restart, quit or an unexpected exit keep it so waking or reattaching still delivers replies; only an unexpected exit has the session that started it told, once, never a close, a sleep, a restart or quit, or a normal end', () => {
     for (const [over, expected] of [
       [{ asleep: true, sessionGoesOn: true }, []],
-      [{ crashed: true, unexpected: true }, ['replies.endedUnexpectedly t1']],
+      [{ crashed: true, unexpected: true }, ['replies.endedUnexpectedly t1 with no conversation']],
       [{ crashed: true, unexpected: true, sessionGoesOn: true }, []],
       [{}, ['replies.tabClosed t1']],
       [{ sessionGoesOn: true }, []]
@@ -145,6 +148,29 @@ describe('what each plugin lets go of when a tab ends', () => {
     expect([ended.tabOf('s-a'), ended.tabOf('s-b')]).toEqual([undefined, 'b'])
     void moments.announce(TAB_STOPPING, { tabId: 'b', restarting: false })
     expect(ended.tabOf('s-b')).toBeUndefined()
+  })
+
+  it('one that was being resumed and died before its conversation showed again counts as ended in its new tab, and its starter is told of that conversation', () => {
+    const { moments, calls, ended } = wired()
+    void moments.announce(
+      TAB_EXITED,
+      exitOf({ tabId: 'again', unexpected: true, left: {}, resuming: 's-old' })
+    )
+    expect(ended.tabOf('s-old')).toBe('again')
+    expect(calls).toContain('replies.endedUnexpectedly again s-old')
+  })
+
+  it('one whose tab moved to a new id still counts as ended, and closing the tab under its new id clears it', () => {
+    const { moments, ended } = wired()
+    void moments.announce(
+      TAB_EXITED,
+      exitOf({ tabId: 'old', unexpected: true, left: { sessionId: 's' } })
+    )
+    ended.moved('old', 'new')
+    void moments.announce(TAB_STOPPING, { tabId: 'old', restarting: false })
+    expect(ended.tabOf('s')).toBe('new')
+    void moments.announce(TAB_STOPPING, { tabId: 'new', restarting: false })
+    expect(ended.tabOf('s')).toBeUndefined()
   })
 
   it('a room only forgets a tab whose session goes on (asleep, restarting or Koloft quitting), and is marked stopped when its session stopped unexpectedly', () => {

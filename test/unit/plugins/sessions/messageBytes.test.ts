@@ -663,6 +663,8 @@ async function stage(kind: Kind): Promise<Stage> {
       asking: () => false,
       asleep: () => undefined,
       endedUnexpectedly: () => false,
+      staysEnded: async () => true,
+      opening: () => false,
       closeTheQuestionOfANudge: async () => false,
       nothingCameAfterItsQuestionClosed: () => {},
       send: tracked(messaging.forSessionVerbs.send),

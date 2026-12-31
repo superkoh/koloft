@@ -47,12 +47,16 @@ export function forgetAsksOfEndedTabs(
 
 export function followUnexpectedEnds(
   moments: Moments,
-  d: { ended: EndedSessions; replies: { endedUnexpectedly(exit: TabEnded): void } }
+  d: {
+    ended: EndedSessions
+    replies: { endedUnexpectedly(exit: TabEnded, sessionId: string | undefined): Promise<void> }
+  }
 ): void {
   moments.listen(plugin.id, TAB_EXITED, (exit) => {
     if (!exit.unexpected || exit.sessionGoesOn) return
-    if (exit.left?.sessionId) d.ended.endedUnexpectedly(exit.left.sessionId, exit.tabId)
-    d.replies.endedUnexpectedly(exit)
+    const sessionId = exit.left?.sessionId ?? exit.resuming
+    if (sessionId) d.ended.endedUnexpectedly(sessionId, exit.tabId)
+    void d.replies.endedUnexpectedly(exit, sessionId)
   })
   moments.listen(plugin.id, SESSION_BOUND, ({ key }) => d.ended.runsAgain(key))
   moments.listen(plugin.id, TAB_STOPPING, ({ tabId, restarting }) => {

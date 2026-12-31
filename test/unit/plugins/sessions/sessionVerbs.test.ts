@@ -158,6 +158,8 @@ interface Conducting {
   asking?: string[]
   asleep?: Record<string, { stillAsks: boolean }>
   endedUnexpectedly?: string[]
+  staysEnded?: SessionVerbDeps['staysEnded']
+  opening?: string[]
   worktrees?: string[]
   namesTakenOffTheList?: string[]
   leftOf?: Record<string, string[]>
@@ -393,6 +395,9 @@ function harness(
       asking: (tabId) => conducting.asking?.includes(tabId) ?? false,
       asleep: (sessionId) => conducting.asleep?.[sessionId],
       endedUnexpectedly: (sessionId) => !!conducting.endedUnexpectedly?.includes(sessionId),
+      staysEnded: async (tabId, sessionId) =>
+        (await conducting.staysEnded?.(tabId, sessionId)) ?? true,
+      opening: (sessionId) => !!conducting.opening?.includes(sessionId),
       closeTheQuestionOfANudge: async (tabId, _until, from) => {
         const asked = conducting.asksANudgesQuestion ?? []
         if (!asked.includes(tabId)) return false
@@ -5786,8 +5791,7 @@ describe('a session whose agent was killed or crashed', () => {
       h.startedSessions.started('kid', starter.key)
       h.startedSessions.bound('kid', kid.key)
 
-      h.endedUnexpectedly(KILLED)
-      await vi.waitFor(() => expect(messagesIn(h)).not.toEqual([]))
+      await h.endedUnexpectedly(KILLED, kid.key)
       await vi.waitFor(() => expect(h.aMessageIsOnItsWay('lead')).toBe(false))
       expect(messagesIn(h)).toEqual([
         {
@@ -5827,22 +5831,20 @@ describe('a session whose agent was killed or crashed', () => {
     )
     h.startedSessions.started('kid', 'cond-id')
     h.startedSessions.bound('kid', kid.key)
-    h.endedUnexpectedly(KILLED)
-    await vi.waitFor(() => expect(messagesIn(h)).toHaveLength(1))
-    expect(messagesIn(h)[0]).toEqual({
-      tabId: 'butler',
-      text: expect.stringContaining('ended unexpectedly')
-    })
+    await h.endedUnexpectedly(KILLED, kid.key)
+    expect(messagesIn(h)).toEqual([
+      { tabId: 'butler', text: expect.stringContaining('ended unexpectedly') }
+    ])
   })
 
-  it('a starter that sleeps is woken to be told, while one that is closed or was killed too is neither opened nor told, and one the owner started tells nobody', async () => {
+  it('a starter that sleeps is woken to be told, and one that is just being restarted or resumed is told in the tab it opens in, while one that is closed or was killed too is neither opened nor told, and one the owner started tells nobody', async () => {
     const [kid] = KIDS
     const [starter] = STARTERS
-    const kidOf = (
+    const kidOf = async (
       startedIt: string | undefined,
       sessions: SessionInfo[],
       over: Conducting = {}
-    ): ReturnType<typeof harness> => {
+    ): Promise<ReturnType<typeof harness>> => {
       const h = harness(
         [session('other', 'claude'), ...sessions, kidTab(kid, { alive: false })],
         {},
@@ -5851,26 +5853,80 @@ describe('a session whose agent was killed or crashed', () => {
       )
       if (startedIt) h.startedSessions.started('kid', startedIt)
       h.startedSessions.bound('kid', kid.key)
-      h.endedUnexpectedly(KILLED)
+      await h.endedUnexpectedly(KILLED, kid.key)
       return h
     }
     const killedLead = session('lead', 'claude', { sessionId: starter.key, alive: false })
     const nobodyTold = [
-      kidOf(starter.key, []),
-      kidOf(starter.key, [killedLead], { endedUnexpectedly: [starter.key] }),
-      kidOf(undefined, [])
+      await kidOf(starter.key, []),
+      await kidOf(starter.key, [killedLead], { endedUnexpectedly: [starter.key] }),
+      await kidOf(undefined, [])
     ]
-    const asleep = kidOf(starter.key, [], { asleep: { [starter.key]: { stillAsks: false } } })
-
-    await vi.waitFor(() => expect(messagesIn(asleep)).toHaveLength(1))
-    expect(asleep.resumed).toEqual([starter.key])
-    expect(messagesIn(asleep)[0]).toEqual({
-      tabId: `${starter.key}-tab`,
-      text: expect.stringContaining('ended unexpectedly')
-    })
+    const told = [
+      await kidOf(starter.key, [], { asleep: { [starter.key]: { stillAsks: false } } }),
+      await kidOf(starter.key, [], { opening: [starter.key] }),
+      await kidOf(starter.key, [killedLead], { opening: [starter.key] })
+    ]
+    for (const h of told) {
+      expect(h.resumed).toEqual([starter.key])
+      expect(messagesIn(h)).toEqual([
+        { tabId: `${starter.key}-tab`, text: expect.stringContaining('ended unexpectedly') }
+      ])
+    }
     for (const h of nobodyTold) {
       expect(messagesIn(h)).toEqual([])
       expect(h.resumed).toEqual([])
+      expect(h.undelivered).toEqual([])
+    }
+  })
+
+  it.each(KIDS)(
+    'one that was resumed and died again before its conversation showed has its starter told once, with the command that resumes that conversation: $backend',
+    async (kid) => {
+      const again = session('kid-again', kid.backend, {
+        sessionId: '',
+        title: 'New session',
+        alive: false
+      })
+      const h = harness([session('lead', 'claude', { sessionId: 'lead-id' }), again], {}, [], {
+        sidebar: sidebar([[WS, [row('lead-id', { title: 'Lead' }), kidRow(kid)]]])
+      })
+      h.startedSessions.started('kid', 'lead-id')
+      h.startedSessions.bound('kid', kid.key)
+      await h.endedUnexpectedly({ ...KILLED, tabId: 'kid-again' }, kid.key)
+      expect(messagesIn(h)).toEqual([
+        { tabId: 'lead', text: expect.stringContaining(`"Fix docs" (id ${kid.id})`) }
+      ])
+      expect(messagesIn(h)[0].text).toContain(`koloft session resume ${kid.id} -- `)
+    }
+  )
+
+  it('its starter is told only once Koloft has checked that it stays ended, and not at all when it still runs on its machine, or was resumed or closed for good meanwhile', async () => {
+    const [kid] = KIDS
+    for (const stays of [true, false]) {
+      let checked!: (stays: boolean) => void
+      const asked: string[][] = []
+      const h = harness(
+        [session('lead', 'claude', { sessionId: 'lead-id' }), kidTab(kid, { alive: false })],
+        {},
+        [],
+        {
+          sidebar: sidebar([[WS, [row('lead-id', { title: 'Lead' }), kidRow(kid)]]]),
+          staysEnded: (...of) => {
+            asked.push(of)
+            return new Promise((done) => (checked = done))
+          }
+        }
+      )
+      h.startedSessions.started('kid', 'lead-id')
+      h.startedSessions.bound('kid', kid.key)
+      const told = h.endedUnexpectedly(KILLED, kid.key)
+      await new Promise((done) => setTimeout(done, 0))
+      expect(messagesIn(h)).toEqual([])
+      checked(stays)
+      await told
+      expect(messagesIn(h)).toHaveLength(stays ? 1 : 0)
+      expect(asked).toEqual([['kid', kid.key]])
       expect(h.undelivered).toEqual([])
     }
   })
@@ -5891,8 +5947,11 @@ describe('a session whose agent was killed or crashed', () => {
       await h.verb(['new', ...PICKED, '--name', 'Fix docs', '--', 'go'], from('lead'))
       h.startedSessions.started('new-tab', 'lead-id')
       all.push(...dead)
-      h.endedUnexpectedly({ ...KILLED, tabId: 'new-tab', signal: undefined, exitCode: 1 })
-      await vi.waitFor(() => expect(messagesIn(h)).toHaveLength(1))
+      await h.endedUnexpectedly(
+        { ...KILLED, tabId: 'new-tab', signal: undefined, exitCode: 1 },
+        undefined
+      )
+      expect(messagesIn(h)).toHaveLength(1)
       const [{ tabId, text }] = messagesIn(h)
       expect(tabId).toBe('lead')
       expect(text).toContain(

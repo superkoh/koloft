@@ -2462,6 +2462,16 @@ const sessionDeps: SessionVerbDeps = {
       ? { stillAsks: attention.sessionAsksAgainOnceOpened(sessionId) }
       : undefined,
   endedUnexpectedly: (sessionId) => !!endedSessions.tabOf(sessionId),
+  staysEnded: async (tabId, sessionId) => {
+    const machine = ptyMgr.get(tabId)?.remoteHost
+    if (
+      machine &&
+      (await sessionBackends.waitGoneFromTheMachine(machine, sessionId, machineReach)) !== 'gone'
+    )
+      endedSessions.tabClosed(tabId)
+    return endedSessions.tabOf(sessionId) === tabId
+  },
+  opening: (sessionId) => !!tabOpenOn(sessionId) || !!sessionBackends.resumeUnderWay(sessionId),
   failedTurn: (tabId) => runtime.failedTurn(tabId),
   closeTheQuestionOfANudge,
   nothingCameAfterItsQuestionClosed: (tabId) => nudge.leftWithoutItsQuestion(tabId),
@@ -3516,6 +3526,7 @@ app.whenReady().then(() => {
       crashed: !quitCommitted && exitedAbnormally(e),
       sessionGoesOn: quitCommitted || asleep || restarting,
       left: left ?? undefined,
+      resuming: exited?.resumeSessionId,
       ...(unexpected ? { unexpected } : {})
     }
     for (const id of sleepers.exited(e.id, ptyMgr.get(e.id)?.resumeSessionId)) {
@@ -5093,7 +5104,7 @@ function archiveSession(id: string): boolean {
 const CLOSE_AFTER_THE_CALLER_READS_ITS_REPLY_MS = 1_000
 
 function closableSessions(): ClosableSession[] {
-  const live: ClosableSession[] = allSessions().filter((s) => s.alive)
+  const live: ClosableSession[] = allSessions().filter((s) => s.alive || !s.sessionId)
   const liveIds = new Set(live.map((s) => s.sessionId))
   const cold: ClosableSession[] = (workspaceMgr?.rows() ?? []).flatMap((w) =>
     w.rows
@@ -5267,7 +5278,7 @@ async function endAndRemove(
     : workspaceMgr?.machineRunningWithNoTab(target.sessionId)
   const koloftEndsIt = !!liveTabId || !!runningWithNoTabOn
   if (tabId) sendToRenderer(CH.tab.killedByMain, tabId)
-  if (tabId && !liveTabId) await stopTabProcess(tabId)
+  if (tabId && !liveTabId) await killTabPty(tabId)
   if (liveTabId) {
     await killTabPty(liveTabId)
     if (!machine && ptyMgr.get(liveTabId)?.alive) {
@@ -6158,6 +6169,7 @@ function registerIpc(): void {
     if (typeof oldTabId !== 'string' || typeof newTabId !== 'string') return
     ptyMgr.moveOwner(oldTabId, newTabId)
     startedSessions.moved(oldTabId, newTabId)
+    endedSessions.moved(oldTabId, newTabId)
     sessionCommand.tabMoved(oldTabId, newTabId)
     rekeySessionLink(oldTabId, newTabId)
     cronRunner?.tabMoved(oldTabId, newTabId)

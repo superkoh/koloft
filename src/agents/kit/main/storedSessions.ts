@@ -847,9 +847,9 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     const previous = [...this.runs.values()].find(
       (r) => r.info?.sessionId === key || r.resumeKey === key
     )
-    if (previous?.stopping) {
+    if (previous?.stopping || (previous && this.deps.pty.get(previous.tabId)?.alive === false)) {
       this.relaunchingKeys.add(key)
-      await previous.stopping
+      await this.stop(previous.tabId)
     }
     this.assertStarting()
     if (this.aliveTabFor(key)) throw new Error(`This ${this.label} session is already open.`)

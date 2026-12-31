@@ -1022,6 +1022,33 @@ describe('CodexSessions', () => {
     expect(sessions.members().has(codexSessionKey(A))).toBe(true)
   })
 
+  it.each([
+    { died: 'at work', resumedFirst: false },
+    { died: 'before a resume showed its conversation', resumedFirst: true }
+  ])(
+    'a killed session whose clean-up failed is cleaned up again and opened when it is resumed, not said to be open: it died $died',
+    async ({ resumedFirst }) => {
+      const first = await sessions.launch({ kind: 'codex', cwd: repo })
+      bind()
+      let killed = first.id
+      if (resumedFirst) {
+        await sessions.stop(first.id)
+        killed = (await sessions.resume({ sessionId: codexSessionKey(A), cwd: repo })).id
+      }
+      const { stop } = transports.at(-1)!
+      Object.assign(deps.pty, { get: (tabId: string) => ({ alive: tabId !== killed }) })
+      stop.mockRejectedValueOnce(new Error('still running'))
+      await expect(sessions.stop(killed, 1)).rejects.toThrow('still running')
+      expect(sessions.hasTab(killed)).toBe(true)
+
+      const again = await sessions.resume({ sessionId: codexSessionKey(A), cwd: repo })
+      expect(stop).toHaveBeenCalledTimes(2)
+      expect(again.id).not.toBe(killed)
+      expect(sessions.hasTab(killed)).toBe(false)
+      expect(sessions.hasTab(again.id)).toBe(true)
+    }
+  )
+
   // CODEX§15
   it('a launch and a resume both run in the account home the picker chose, since every home shares one sessions folder', async () => {
     const first = await sessions.launch({ kind: 'codex', cwd: repo })

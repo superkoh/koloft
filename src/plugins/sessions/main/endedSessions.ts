@@ -9,6 +9,11 @@ export class EndedSessions {
     return this.tabOfSession.get(sessionId)
   }
 
+  moved(oldTabId: string, newTabId: string): void {
+    for (const [sessionId, itsTab] of this.tabOfSession)
+      if (itsTab === oldTabId) this.tabOfSession.set(sessionId, newTabId)
+  }
+
   runsAgain(sessionId: string): void {
     this.tabOfSession.delete(sessionId)
   }
