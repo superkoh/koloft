@@ -30,6 +30,7 @@ import {
   PLAYWRIGHT_CLI_JS_UNDER_ITS_FOLDER,
   PLAYWRIGHT_CLI_UNDER_KOLOFT_HOME
 } from '../../../src/main/remote/playwrightCli'
+import { REMOTE_LAST_LOOK_FILE } from '../../../src/main/remote/paths'
 import type { BackendId } from '../../../src/shared/types'
 import type { AgentHeartbeat } from '../../../src/core/agent/agentsMain'
 import { identityOf } from '../../../src/shared/sessionBackend'
@@ -186,6 +187,25 @@ export function holdNoCallBesidesThoseAlreadyHeld(env: E2EEnv): void {
 
 export function letHeldCallsThrough(env: E2EEnv): void {
   fs.rmSync(path.join(stateDir(env), 'calls-held'), { force: true })
+}
+
+export function everyHeartbeatTakes(env: E2EEnv, takeMs: number): void {
+  fs.writeFileSync(
+    path.join(stateDir(env), 'slow-calls'),
+    JSON.stringify({ onCallsNaming: REMOTE_LAST_LOOK_FILE, takeMs })
+  )
+}
+
+export function makeConnectingHang(env: E2EEnv): void {
+  fs.writeFileSync(path.join(stateDir(env), 'connecting-hangs'), '')
+}
+
+export function letNewConnectionsThrough(env: E2EEnv): void {
+  fs.rmSync(path.join(stateDir(env), 'connecting-hangs'), { force: true })
+}
+
+export function aHeartbeatHangsConnecting(env: E2EEnv): boolean {
+  return sshCommands(env, 'held').some((c) => c.includes(REMOTE_LAST_LOOK_FILE))
 }
 
 export function aHeldTabScriptIsOver(env: E2EEnv): boolean {
