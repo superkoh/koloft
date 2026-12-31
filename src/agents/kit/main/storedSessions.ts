@@ -1214,6 +1214,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     const nativeExit = nativeExitCode === 0 && this.exitedOnItsOwn(run) && !run.explicitStop
     const unexpectedExit = nativeExitCode !== undefined && nativeExitCode !== 0 && !run.explicitStop
     run.explicitStop = true
+    if (unexpectedExit && run.info) run.info.alive = false
     run.stopping = Promise.resolve()
       .then(() => this.endRun(run))
       .then(async () => {

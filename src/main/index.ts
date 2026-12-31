@@ -2461,6 +2461,7 @@ const sessionDeps: SessionVerbDeps = {
     sleepers.tabOf(sessionId)
       ? { stillAsks: attention.sessionAsksAgainOnceOpened(sessionId) }
       : undefined,
+  endedUnexpectedly: (sessionId) => !!endedSessions.tabOf(sessionId),
   failedTurn: (tabId) => runtime.failedTurn(tabId),
   closeTheQuestionOfANudge,
   nothingCameAfterItsQuestionClosed: (tabId) => nudge.leftWithoutItsQuestion(tabId),
@@ -2667,6 +2668,7 @@ const todoCommand: PluginStartDeps['todo'] = {
   sessions: () => allSessions().filter((s) => !s.overseer),
   asking: asksTheOwner,
   asleep: (sessionId) => !!sleepers.tabOf(sessionId),
+  endedUnexpectedly: sessionDeps.endedUnexpectedly,
   workLeft: async (row, merged) => {
     const tree = await closingTree(hostGitOut, projectInfoToClose(row.cwd), isGoneFromItsMachine)
     return tree ? whatIsLeft(hostGitOut, tree, merged) : null
@@ -5091,7 +5093,7 @@ function archiveSession(id: string): boolean {
 const CLOSE_AFTER_THE_CALLER_READS_ITS_REPLY_MS = 1_000
 
 function closableSessions(): ClosableSession[] {
-  const live: ClosableSession[] = allSessions()
+  const live: ClosableSession[] = allSessions().filter((s) => s.alive)
   const liveIds = new Set(live.map((s) => s.sessionId))
   const cold: ClosableSession[] = (workspaceMgr?.rows() ?? []).flatMap((w) =>
     w.rows
@@ -5101,7 +5103,8 @@ function closableSessions(): ClosableSession[] {
         nativeSessionId: r.nativeSessionId,
         backendId: r.backendId,
         title: r.title,
-        treeRoot: keyedOn(parseRemoteKey(w.workspace.path)?.host, r.cwd) ?? r.cwd
+        treeRoot: keyedOn(parseRemoteKey(w.workspace.path)?.host, r.cwd) ?? r.cwd,
+        tabId: endedSessions.tabOf(r.id)
       }))
   )
   return [...live, ...cold]
@@ -5264,6 +5267,7 @@ async function endAndRemove(
     : workspaceMgr?.machineRunningWithNoTab(target.sessionId)
   const koloftEndsIt = !!liveTabId || !!runningWithNoTabOn
   if (tabId) sendToRenderer(CH.tab.killedByMain, tabId)
+  if (tabId && !liveTabId) await stopTabProcess(tabId)
   if (liveTabId) {
     await killTabPty(liveTabId)
     if (!machine && ptyMgr.get(liveTabId)?.alive) {
@@ -6984,6 +6988,7 @@ const {
   sessionBackends,
   subscribeTabSubsystems,
   startedSessions,
+  endedSessions,
   nudge,
   onlyWaiting,
   slash,

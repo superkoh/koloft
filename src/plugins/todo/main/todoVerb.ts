@@ -53,6 +53,7 @@ export interface TodoVerbDeps {
   sessions(): SessionInfo[]
   asking(tabId: string): boolean
   asleep(sessionId: string): boolean
+  endedUnexpectedly(sessionId: string): boolean
   workLeft(row: SessionRow, merged: MergedHeads): Promise<WorkLeft[] | null>
   deleting(row: SessionRow): boolean
   worktrees(workspace: string): Promise<{ dir: string; branch?: string }[]>
@@ -100,6 +101,7 @@ const NOTHING_LEFT = 'nothing left in its worktree'
 const NO_WORKTREE = 'closing it deletes no worktree'
 const COULD_NOT_CHECK = 'Koloft could not check what is left in its worktree'
 const DELETING = 'Koloft is deleting its worktree'
+const ENDED_UNEXPECTEDLY = 'ended unexpectedly, so its work may be cut off'
 
 type SessionGroup = 'asking' | 'turnDone' | 'asleep' | 'workLeft' | 'closed'
 
@@ -181,7 +183,13 @@ function isOwners(p: TodoPull, me: string | null): boolean {
   return !!me && (p.author === me || p.reviewers.includes(me))
 }
 
-function sessionLine(c: Candidate, group: SessionGroup, pulls: string[], now: number): string {
+function sessionLine(
+  c: Candidate,
+  group: SessionGroup,
+  ended: boolean,
+  pulls: string[],
+  now: number
+): string {
   const { placed } = c
   const { row } = placed
   return [
@@ -191,6 +199,7 @@ function sessionLine(c: Candidate, group: SessionGroup, pulls: string[], now: nu
     parseRemoteKey(placed.workspace)?.host ?? 'local',
     `last active ${ageLabel(row.mtime, now)}`,
     `id: ${row.nativeSessionId ?? row.id}`,
+    ...(ended ? [ENDED_UNEXPECTEDLY] : []),
     ...(c.branch ? [`branch: ${c.branch}`] : []),
     ...worktreeFacts(c.check, group),
     ...pulls
@@ -431,6 +440,7 @@ async function gather(d: TodoVerbDeps, me: BackendId): Promise<string> {
     const line = sessionLine(
       c,
       group,
+      !c.placed.live && d.endedUnexpectedly(c.placed.row.id),
       own.map((p) => `its pull request: ${pullFacts(p, me, now)}`),
       now
     )

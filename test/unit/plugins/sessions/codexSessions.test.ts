@@ -4115,11 +4115,13 @@ describe('CodexSessions', () => {
     expect(fs.existsSync(path.join(shimDir, 'koloft'))).toBe(false)
   })
 
-  it('reports an unexpected exit after confirmed stop without immediately clearing the alert', async () => {
+  it('a session that exits unexpectedly counts as ended at once, also while Koloft still cleans up after it, and is reported after the confirmed stop without immediately clearing the alert', async () => {
     const launched = await sessions.launch({ kind: 'codex', cwd: repo })
     bind()
     vi.mocked(deps.events).mockClear()
-    await sessions.stop(launched.id, 1)
+    const stopped = sessions.stop(launched.id, 1)
+    expect(sessions.list().filter((s) => s.alive)).toEqual([])
+    await stopped
     expect(deps.events).toHaveBeenCalledWith(
       launched.id,
       expect.objectContaining({ type: 'exited', clean: false })

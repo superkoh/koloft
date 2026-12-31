@@ -20,7 +20,10 @@ import type { SaysWords } from '../../../../src/plugins/sessions/main/sessionAsk
 import type { PinnedWorkspace } from '../../../../src/plugins/sessions/api'
 import { A_HELPER_HAS_IT } from '../../../../src/plugins/sessions/shared/messageOpenings'
 import type { PendingAsk } from '../../../../src/core/agent/ask'
-import { crossSessionLine } from '../../../../src/agents/claude/main/crossSessionMessage'
+import {
+  crossSessionLine,
+  koloftMessageIn
+} from '../../../../src/agents/claude/main/crossSessionMessage'
 import type { TranscriptPlaces } from '../../../../src/core/transcriptPlaces'
 import type { ModeClass, SentNote } from '../../../../src/core/agent/sessionBackends'
 import { agentsAsking } from '../../helpers/agentAsks'
@@ -28,7 +31,12 @@ import { everyAgentsMessages } from '../../helpers/agentMessages'
 import { testCommands } from '../../helpers/testCommands'
 import { opensAsOnlyKoloftSends } from '../../../../src/plugins/sessions/main/hooks'
 import { butlersFolderClaim } from '../../../../src/plugins/butler/api'
-import { Moments, SESSION_STARTED, SESSION_STARTING } from '../../../../src/core/moment'
+import {
+  Moments,
+  SESSION_STARTED,
+  SESSION_STARTING,
+  type TabEnded
+} from '../../../../src/core/moment'
 import { PLUGINS } from '../../../../src/plugins/list'
 import {
   butlersWords,
@@ -149,6 +157,7 @@ interface Conducting {
   translation?: string | null
   asking?: string[]
   asleep?: Record<string, { stillAsks: boolean }>
+  endedUnexpectedly?: string[]
   worktrees?: string[]
   namesTakenOffTheList?: string[]
   leftOf?: Record<string, string[]>
@@ -201,6 +210,7 @@ function harness(
   sentItself: (toTabId: string, fromSessionId: string) => void
   handedOverAgain: ReturnType<typeof sessionVerb>['handedOverAgain']
   mayNotHaveArrived: ReturnType<typeof sessionVerb>['mayNotHaveArrived']
+  endedUnexpectedly: ReturnType<typeof sessionVerb>['endedUnexpectedly']
   startFromInbox: ReturnType<typeof sessionVerb>['startFromInbox']
   startHelper: ReturnType<typeof sessionVerb>['startHelper']
   launched: Launch[]
@@ -382,6 +392,7 @@ function harness(
       bound: async (tabId, ms) => conducting.bound?.(tabId, ms) ?? true,
       asking: (tabId) => conducting.asking?.includes(tabId) ?? false,
       asleep: (sessionId) => conducting.asleep?.[sessionId],
+      endedUnexpectedly: (sessionId) => !!conducting.endedUnexpectedly?.includes(sessionId),
       closeTheQuestionOfANudge: async (tabId, _until, from) => {
         const asked = conducting.asksANudgesQuestion ?? []
         if (!asked.includes(tabId)) return false
@@ -474,6 +485,7 @@ function harness(
     sentItself: inner.sentItself,
     handedOverAgain: inner.handedOverAgain,
     mayNotHaveArrived: inner.mayNotHaveArrived,
+    endedUnexpectedly: inner.endedUnexpectedly,
     startFromInbox: inner.startFromInbox,
     startHelper: inner.startHelper,
     launched,
@@ -4136,9 +4148,11 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
         [],
         conducting({ ready: () => false, bound: () => false, unreachable: ['ended-tab'] })
       )
-      await expect(h.verb(['send', 'ended-tab', 'hi'], from('cx'))).rejects.toThrow(
-        'no message socket'
-      )
+      expect(await h.verb(['send', 'ended-tab', 'hi'], from('cx'))).toEqual({
+        text: expect.stringContaining('there is no session "ended-tab"'),
+        exit: 1
+      })
+      expect(h.lines).toEqual([])
       expect(h.undelivered).toEqual([])
     })
 
@@ -5655,6 +5669,238 @@ describe('a conductor given a session name with spaces and no quotes', () => {
       expect((await h.verb(quoted, from('cond'))).exit).toBe(0)
     await vi.waitFor(() => expect(h.resumed).toEqual(['links-id', 'docs-id']))
   })
+})
+
+describe('a session whose agent was killed or crashed', () => {
+  const LEAD_KEY = `codex:local:${OTHER_THREAD}`
+  const KIDS = [
+    { backend: 'claude', key: 'kid-id', id: 'kid-id' },
+    { backend: 'codex', key: `codex:local:${CODEX_THREAD}`, id: CODEX_THREAD },
+    { backend: 'agy', key: 'agy:local:kid-conv', id: 'kid-conv' }
+  ] as const
+  const STARTERS = [
+    { backend: 'claude', key: 'lead-id' },
+    { backend: 'codex', key: LEAD_KEY }
+  ] as const
+  type Kid = (typeof KIDS)[number]
+  type Starter = (typeof STARTERS)[number]
+  const LABEL = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' }
+  const KILLED: TabEnded = {
+    tabId: 'kid',
+    exitCode: 0,
+    signal: 9,
+    unexpected: true,
+    asleep: false,
+    crashed: true,
+    sessionGoesOn: false
+  }
+
+  const kidTab = ({ backend, key, id }: Kid, over: Partial<SessionInfo> = {}): SessionInfo =>
+    session('kid', backend, {
+      sessionId: key,
+      nativeSessionId: id,
+      title: 'Fix docs',
+      status: 'working',
+      ...over
+    })
+  const kidRow = ({ backend, key, id }: Kid): SessionRow =>
+    row(key, { backendId: backend, nativeSessionId: id, title: 'Fix docs' })
+  const leadRow = ({ backend, key }: Starter): SessionRow =>
+    row(key, { backendId: backend, title: 'Lead' })
+  const messagesIn = (h: ReturnType<typeof harness>): { tabId: string; text: string }[] => [
+    ...h.lines.map(({ tabId, line }) => ({
+      tabId,
+      text: koloftMessageIn((JSON.parse(line) as { message: { content: string } }).message.content)!
+        .said
+    })),
+    ...h.queued.map(({ tabId, text }) => ({ tabId, text }))
+  ]
+
+  it.each(KIDS)(
+    'is listed once, as ended unexpectedly with how to resume it, in the list of its workspace and in the butler’s; once resumed only as the running one, and once closed for good not at all: $backend',
+    async (kid) => {
+      const all = [
+        session('me', 'claude'),
+        session('butler', 'claude', { cwd: '/conductors/global' }),
+        kidTab(kid, { alive: false })
+      ]
+      const world: Conducting = {
+        scopes: { butler: 'global' },
+        sidebar: sidebar([[WS, [kidRow(kid)]]]),
+        endedUnexpectedly: [kid.key]
+      }
+      const { verb } = harness(all, {}, [], world)
+      const listed = async (who: string): Promise<string[]> =>
+        (await verb(['list'], from(who))).text
+          .split('\n')
+          .filter((line) => line.startsWith('Fix docs'))
+
+      const ended = `Fix docs · ${LABEL[kid.backend]} · local · ended unexpectedly (resume it: koloft session resume ${kid.id}) · last active just now · id: ${kid.id}`
+      expect(await listed('me')).toEqual([ended])
+      expect(await listed('butler')).toEqual([`${ended} · workspace: ${WS}`])
+
+      all.push(kidTab(kid, { tabId: 'kid-again' }))
+      world.endedUnexpectedly = []
+      for (const who of ['me', 'butler'])
+        expect(await listed(who)).toEqual([expect.stringMatching(/ · working( · |$)/)])
+
+      all.pop()
+      world.sidebar = sidebar([[WS, []]])
+      for (const who of ['me', 'butler']) expect(await listed(who)).toEqual([])
+    }
+  )
+
+  it.each(KIDS)(
+    'has no screen and cannot be stopped, and a message sent to it resumes it first and reaches only the tab it was resumed in: $backend',
+    async (kid) => {
+      const h = harness([session('me', 'claude'), kidTab(kid, { alive: false })], {}, [], {
+        sidebar: sidebar([[WS, [kidRow(kid)]]]),
+        endedUnexpectedly: [kid.key]
+      })
+      for (const sub of ['screen', 'stop'])
+        expect((await h.verb([sub, 'Fix docs'], from('me'))).text).toContain('is not open')
+      expect(h.stopped).toEqual([])
+
+      expect((await h.verb(['send', 'Fix docs', 'go on'], from('me'))).text).toBe(
+        'Will deliver when Fix docs is ready.'
+      )
+      await vi.waitFor(() => expect(messagesIn(h).length + h.pressed.length).toBe(1))
+      expect(h.resumed).toEqual([kid.key])
+      expect([...messagesIn(h), ...h.pressed].map(({ tabId }) => tabId)).toEqual([`${kid.key}-tab`])
+    }
+  )
+
+  it.each(STARTERS.flatMap((starter) => KIDS.map((kid) => ({ starter, kid }))))(
+    'the session that started it is told once, by Koloft, that it ended unexpectedly, with the command that resumes it: a $starter.backend starter, a $kid.backend child',
+    async ({ starter, kid }) => {
+      const h = harness(
+        [
+          session('lead', starter.backend, { sessionId: starter.key, title: 'Lead' }),
+          session('other', 'claude'),
+          kidTab(kid, { alive: false })
+        ],
+        {},
+        [],
+        { sidebar: sidebar([[WS, [leadRow(starter), kidRow(kid)]]]) }
+      )
+      h.startedSessions.started('kid', starter.key)
+      h.startedSessions.bound('kid', kid.key)
+
+      h.endedUnexpectedly(KILLED)
+      await vi.waitFor(() => expect(messagesIn(h)).not.toEqual([]))
+      await vi.waitFor(() => expect(h.aMessageIsOnItsWay('lead')).toBe(false))
+      expect(messagesIn(h)).toEqual([
+        {
+          tabId: 'lead',
+          text: `(From Koloft:) "Fix docs" (id ${kid.id}), a session you started, ended unexpectedly: killed (signal 9). It no longer works and sends you nothing more. To have it carry on: koloft session resume ${kid.id} -- "<what it should do now>"`
+        }
+      ])
+      expect(h.resumed).toEqual([])
+      expect(h.undelivered).toEqual([])
+    }
+  )
+
+  it('the butler that started one is told like any other starter', async () => {
+    const [kid] = KIDS
+    const h = harness(
+      [
+        session('butler', 'claude', { sessionId: 'cond-id', cwd: '/conductors/global' }),
+        kidTab(kid, { alive: false })
+      ],
+      {},
+      [],
+      {
+        scopes: { butler: 'global' },
+        conductors: {
+          'cond-id': {
+            key: 'cond-id',
+            name: 'Alfred',
+            backend: 'claude',
+            remote: false,
+            tabId: 'butler',
+            overseer: true,
+            open: async () => 'reopened-tab'
+          }
+        },
+        sidebar: sidebar([[WS, [kidRow(kid)]]])
+      }
+    )
+    h.startedSessions.started('kid', 'cond-id')
+    h.startedSessions.bound('kid', kid.key)
+    h.endedUnexpectedly(KILLED)
+    await vi.waitFor(() => expect(messagesIn(h)).toHaveLength(1))
+    expect(messagesIn(h)[0]).toEqual({
+      tabId: 'butler',
+      text: expect.stringContaining('ended unexpectedly')
+    })
+  })
+
+  it('a starter that sleeps is woken to be told, while one that is closed or was killed too is neither opened nor told, and one the owner started tells nobody', async () => {
+    const [kid] = KIDS
+    const [starter] = STARTERS
+    const kidOf = (
+      startedIt: string | undefined,
+      sessions: SessionInfo[],
+      over: Conducting = {}
+    ): ReturnType<typeof harness> => {
+      const h = harness(
+        [session('other', 'claude'), ...sessions, kidTab(kid, { alive: false })],
+        {},
+        [],
+        { sidebar: sidebar([[WS, [leadRow(starter), kidRow(kid)]]]), ...over }
+      )
+      if (startedIt) h.startedSessions.started('kid', startedIt)
+      h.startedSessions.bound('kid', kid.key)
+      h.endedUnexpectedly(KILLED)
+      return h
+    }
+    const killedLead = session('lead', 'claude', { sessionId: starter.key, alive: false })
+    const nobodyTold = [
+      kidOf(starter.key, []),
+      kidOf(starter.key, [killedLead], { endedUnexpectedly: [starter.key] }),
+      kidOf(undefined, [])
+    ]
+    const asleep = kidOf(starter.key, [], { asleep: { [starter.key]: { stillAsks: false } } })
+
+    await vi.waitFor(() => expect(messagesIn(asleep)).toHaveLength(1))
+    expect(asleep.resumed).toEqual([starter.key])
+    expect(messagesIn(asleep)[0]).toEqual({
+      tabId: `${starter.key}-tab`,
+      text: expect.stringContaining('ended unexpectedly')
+    })
+    for (const h of nobodyTold) {
+      expect(messagesIn(h)).toEqual([])
+      expect(h.resumed).toEqual([])
+      expect(h.undelivered).toEqual([])
+    }
+  })
+
+  it.each([
+    { shown: 'of which Koloft shows no session yet', dead: [] },
+    {
+      shown: 'which Koloft shows as a new session with no id',
+      dead: [session('new-tab', 'claude', { sessionId: '', title: 'New session', alive: false })]
+    }
+  ])(
+    'the starter of one that died before its conversation began, $shown, is told its name and that there is nothing to resume, with no resume command',
+    async ({ dead }) => {
+      const all = [session('lead', 'claude', { sessionId: 'lead-id', title: 'Lead' })]
+      const h = harness(all, {}, [], {
+        sidebar: sidebar([[WS, [row('lead-id', { title: 'Lead', running: true })]]])
+      })
+      await h.verb(['new', ...PICKED, '--name', 'Fix docs', '--', 'go'], from('lead'))
+      h.startedSessions.started('new-tab', 'lead-id')
+      all.push(...dead)
+      h.endedUnexpectedly({ ...KILLED, tabId: 'new-tab', signal: undefined, exitCode: 1 })
+      await vi.waitFor(() => expect(messagesIn(h)).toHaveLength(1))
+      const [{ tabId, text }] = messagesIn(h)
+      expect(tabId).toBe('lead')
+      expect(text).toContain(
+        '"Fix docs", a session you started, ended unexpectedly before its conversation began: exited (code 1). There is nothing to resume'
+      )
+      expect(text).not.toContain('koloft session resume')
+    }
+  )
 })
 
 describe('koloft workspace list', () => {

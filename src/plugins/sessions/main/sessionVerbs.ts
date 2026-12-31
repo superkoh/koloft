@@ -1,6 +1,7 @@
 import path from 'path'
 import {
   CRON_EFFORTS,
+  endedRowNote,
   isCronEffort,
   START_CALLED_OFF,
   type BackendAvailability,
@@ -104,7 +105,7 @@ import { within } from '@core/within'
 import type { StartSessionOutcome, StartSessionRequest } from '@plugins/inbox/api'
 import { composePrompt, fillSlots } from '@core/prompt'
 import type { Commands } from '@core/commands'
-import type { SessionStarted, SessionStarting } from '@core/moment'
+import type { SessionStarted, SessionStarting, TabEnded } from '@core/moment'
 import { A_CLOSE_IS_ANSWERED_WITHIN_MS, AGENT_SHIM_WAITS_MS } from '@core/command'
 import type { ModeClass, SessionBackends } from '@core/agent/sessionBackends'
 import { FROM_A_SESSION, FROM_KOLOFT, koloftSpeaks } from '../shared/messageOpenings'
@@ -234,6 +235,15 @@ const asleepWords = (ref: string, stillAsks: boolean): string => {
     : `asleep (wake it: ${resume})`
 }
 
+const endedWords = (ref: string): string =>
+  `ended unexpectedly (resume it: koloft session resume ${asArgument(ref)})`
+
+const endedWithAWayBack = (s: SessionInfo, exit: TabEnded): string =>
+  `"${s.title}" (id ${idToReach(s)}), a session you started, ended unexpectedly: ${endedRowNote(exit)}. It no longer works and sends you nothing more. To have it carry on: koloft session resume ${idToReach(s)} -- "<what it should do now>"`
+
+const endedBeforeItBegan = (tabId: string, name: string | undefined, exit: TabEnded): string =>
+  `${name ? `"${name}"` : tabId}, a session you started, ended unexpectedly before its conversation began: ${endedRowNote(exit)}. There is nothing to resume: if its task is still needed, start it again with koloft session new.`
+
 interface ListedSession {
   info: SessionInfo
   peerName?: string
@@ -306,7 +316,7 @@ function rowLines(
   withWorkspace: boolean,
   now: number,
   asking: (tabId: string) => boolean,
-  asleep: SessionVerbDeps['asleep'],
+  { asleep, endedUnexpectedly }: Pick<SessionVerbDeps, 'asleep' | 'endedUnexpectedly'>,
   noteOf: (key: string) => string | undefined = () => undefined,
   failedTurn?: (tabId: string) => string | undefined
 ): string[] {
@@ -321,9 +331,11 @@ function rowLines(
         ? STATE_WORDS[unseen.status]
         : sleeping
           ? asleepWords(id, sleeping.stillAsks)
-          : info || row.running
-            ? stateWords(info, asking, failedTurn)
-            : 'closed',
+          : !info && endedUnexpectedly(row.id)
+            ? endedWords(id)
+            : info || row.running
+              ? stateWords(info, asking, failedTurn)
+              : 'closed',
       `last active ${ageLabel(row.mtime, now)}`,
       `id: ${id}`
     ]
@@ -519,6 +531,7 @@ export interface SessionVerbDeps extends Pick<
   bound(tabId: string, ms: number): Promise<boolean>
   asking(tabId: string): boolean
   asleep(sessionId: string): { stillAsks: boolean } | undefined
+  endedUnexpectedly(sessionId: string): boolean
   failedTurn?(tabId: string): string | undefined
   closeTheQuestionOfANudge(tabId: string, until: number, from: ModeClass): Promise<boolean>
   nothingCameAfterItsQuestionClosed(tabId: string): void
@@ -673,7 +686,7 @@ async function listSessions(
       false,
       Date.now(),
       d.asking,
-      d.asleep,
+      d,
       undefined,
       d.failedTurn
     )
@@ -738,6 +751,7 @@ interface HeldName {
 interface LaunchNames {
   own(name: string): HeldName
   pick(title: string): HeldName
+  startedAs(tabId: string): string | undefined
   worktree(workspace: string, wished: string | undefined): Promise<HeldName>
   launched(held: HeldName, tabId: string | null): void
   moved(oldTabId: string, newTabId: string): void
@@ -771,6 +785,7 @@ function launchNames(d: SessionVerbDeps): LaunchNames {
       for (const h of held) taken.add(h.name)
       return hold(distinctTitle(title, taken))
     },
+    startedAs: (tabId) => [...held].find((h) => h.tabId === tabId)?.name,
     worktree: async (workspace, wished) => {
       const [worktrees, takenThere] = await Promise.all([
         d.worktrees(workspace),
@@ -1301,6 +1316,7 @@ export function sessionVerb(
   tabMoved(oldTabId: string, newTabId: string): void
   stopWaiting(tabId: string): void
   tabClosed(tabId: string): void
+  endedUnexpectedly(exit: TabEnded): void
   tellFromKoloft(tabId: string, text: string): Promise<boolean>
   handedOverAgain(tabId: string, message: string): void
   mayNotHaveArrived(tabId: string, message: string, why: string): void
@@ -1737,6 +1753,28 @@ export function sessionVerb(
     }
   }
 
+  const endedUnexpectedly = (exit: TabEnded): void => {
+    const { tabId } = exit
+    const [starterId] = startersOfTab(tabId)
+    const starter = starterId === undefined ? undefined : sessionTarget(d, starterId)
+    if (!starter || (!starter.tabId && !d.asleep(starter.key))) return
+    const session = d.allSessions().find((s) => s.tabId === tabId && s.sessionId)
+    const text = `${FROM_KOLOFT}${session ? endedWithAWayBack(session, exit) : endedBeforeItBegan(tabId, names.startedAs(tabId), exit)}`
+    const until = Date.now() + WAITS_FOR_A_CLOSED_OR_BUSY_TARGET_MS
+    void onceOpenInLine(starter, until, (tab) =>
+      sendNow(
+        starter,
+        tab,
+        asItsAgentTakesIt(starter.backend, text),
+        'koloft',
+        d.modeOf,
+        until,
+        session?.sessionId ?? tabId,
+        true
+      )
+    ).catch((error: unknown) => d.undelivered(starter.tabId ?? tabId, starter, errorText(error)))
+  }
+
   const senderOf = (message: string): SessionInfo | undefined => {
     const id = idOfTheSessionThatSays(message)
     return id === undefined
@@ -1956,7 +1994,7 @@ export function sessionVerb(
     const [sub, ...rest] = args
     const ws = d.workspaceOf(caller.tabId)
     const sessionsIn = (workspace: string): SessionInfo[] =>
-      d.allSessions().filter((s) => d.workspaceOf(s.tabId) === workspace)
+      d.allSessions().filter((s) => s.alive && d.workspaceOf(s.tabId) === workspace)
     const overseer = d.overseer.is(caller.tabId)
     const forTheOwner = d.speaksForTheOwner(caller.tabId)
     if (sub === 'list' && overseer) {
@@ -1971,7 +2009,7 @@ export function sessionVerb(
           true,
           Date.now(),
           d.asking,
-          d.asleep,
+          d,
           d.rowNote,
           d.failedTurn
         ).join('\n')
@@ -2026,7 +2064,7 @@ export function sessionVerb(
     if (overseer && Object.hasOwn(SESSION_ACT_USAGE, sub))
       return sessionAct(sub, rest, caller, true)
     if (sub === 'send') {
-      const open = d.allSessions()
+      const open = d.allSessions().filter((s) => s.alive)
       const parent = starterRow(d, caller, open)
       const starter = (ref: string): Target | undefined =>
         d.overseer.target(ref) ??
@@ -2331,6 +2369,7 @@ export function sessionVerb(
       replyHandedToItsStarter.delete(tabId)
       reportsToStarters.forget(tabId)
     },
+    endedUnexpectedly,
     tellFromKoloft,
     handedOverAgain,
     mayNotHaveArrived,
