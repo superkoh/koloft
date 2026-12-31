@@ -628,18 +628,34 @@ export class DiscordRelay {
     if (turn.cutShort === 'failed')
       return void this.sayAndFold(channelId, failedTurnDiscordText(turn))
     if (postsNoReply) return
-    const copies = this.sendingByTab.get(tabId)
-    if (!copies) return void this.sayItsReply(tabId, channelId, turn.reply)
-    const token = this.untilForgotten.get(tabId) ?? Symbol(tabId)
-    this.untilForgotten.set(tabId, token)
+    this.afterItsCopies(tabId, channelId, isOwed, () =>
+      this.sayItsReply(tabId, channelId, turn.reply)
+    )
+  }
+
+  private afterItsCopies(
+    tab: string,
+    channelId: string,
+    isOwed: boolean,
+    post: () => Promise<void>
+  ): void {
+    const copies = this.sendingByTab.get(tab)
+    if (!copies) return void post()
+    const token = this.untilForgotten.get(tab) ?? Symbol(tab)
+    this.untilForgotten.set(tab, token)
     this.cardsWaitFor(
-      tabId,
+      tab,
       channelId,
       copies.then(() => {
         const stillGoesThere = isOwed || !this.d.isPutDown(channelId)
-        if (this.untilForgotten.get(tabId) === token && stillGoesThere)
-          void this.sayItsReply(tabId, channelId, turn.reply)
+        if (this.untilForgotten.get(tab) === token && stillGoesThere) void post()
       })
+    )
+  }
+
+  commandResult(tab: string, channelId: string, card: Card): void {
+    this.afterItsCopies(tab, channelId, true, () =>
+      this.card(channelId, card).then(() => this.d.foldIfPutDown(channelId))
     )
   }
 
