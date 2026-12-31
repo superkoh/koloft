@@ -20,7 +20,12 @@ import { listGitPicks } from '../../src/main/gitAccounts'
 import type { MachineRun } from '../../src/main/gitMachineAccounts'
 import type { GitTracking } from '../../src/main/gitFreshness'
 import { SshHost } from '../../src/main/host/sshHost'
-import { MACHINE_SSH_KEY, SSH_GREETING } from '../../src/main/remote/gitAccounts'
+import {
+  MACHINE_SSH_KEY,
+  REMOTE_URLS_OF_EACH,
+  SSH_GREETING,
+  SYNC_FILES
+} from '../../src/main/remote/gitAccounts'
 import { REMOTE_GIT_DIR, remoteAnswerCommand, remoteShCommand } from '../../src/main/remote/install'
 import type { BytesResult } from '../../src/main/remote/ssh'
 import { gitAccountId, gitHostOf } from '../../src/shared/gitAccountOps'
@@ -85,8 +90,11 @@ verb="\${2%% *}" repo="\${2#*\\'}"
 exec git "\${verb#git-}" "$server/repos\${repo%\\'}"
 `
 
+const NO_ROOM_FOR_TEMP_FILES = 'no-room-for-temp-files'
+
 const MKTEMP_IN_THE_MACHINES_OWN_FOLDER = `#!/bin/sh
 [ $# = 0 ] || exec /usr/bin/mktemp "$@"
+[ ! -e "$HOME/${NO_ROOM_FOR_TEMP_FILES}" ] || { echo 'mktemp: No space left on device' >&2; exit 1; }
 exec /usr/bin/mktemp "$HOME/tmp/XXXXXX"
 `
 
@@ -309,11 +317,15 @@ function thePrivateKeyStayedOnTheMachine(at: Checkout): void {
 
 describe('a repository on a machine, with an SSH remote on a server that refuses https', () => {
   it(
-    'is offered a key after a fetch there; the key is made on that machine for its owner only and just the public half comes to the Mac; the panel shows it, after a restart too, until the server greets it as that account; then Koloft’s fetch and pull and a session’s push use it',
+    'is offered a key after a fetch there; the key is made on that machine for its owner only and just the public half comes to the Mac; the panel shows it, after a restart too, until the server greets it as that account; then Koloft’s fetch and pull and a session’s push use it; a machine with no room for a temp file still has its fetch and its counts',
     async () => {
       const app = checkout('gitea', 'app')
       let k = launchKoloft(null, { runOnMachine })
       await bobIsPickedFor(k, app)
+      const noRoomForTempFiles = path.join(machineHome, NO_ROOM_FOR_TEMP_FILES)
+      fs.writeFileSync(noRoomForTempFiles, '')
+      expect(await koloftFetches(k, app)).toMatchObject({ fetched: false, behind: 0, ahead: 0 })
+      fs.rmSync(noRoomForTempFiles)
       await aFetchMakesThePanelOfferAKey(k, app)
       expect(fs.existsSync(keyFile(app))).toBe(false)
 
@@ -335,6 +347,9 @@ describe('a repository on a machine, with an SSH remote on a server that refuses
       await theKeyWorks(k, app)
 
       publish('gitea', 'app', 'second')
+      fs.writeFileSync(noRoomForTempFiles, '')
+      expect(await koloftFetches(k, app)).toMatchObject({ fetched: true, behind: 1 })
+      fs.rmSync(noRoomForTempFiles)
       expect(await koloftFetches(k, app)).toMatchObject({ fetched: true, behind: 1 })
       const before = git(homeOf(app.machine), '-C', app.dir, 'rev-parse', 'HEAD')
       const host = machineHost(app.machine)
@@ -360,11 +375,12 @@ describe('a repository on a machine, with an SSH remote on a server that refuses
   )
 
   it(
-    'when a key that worked is refused on Koloft’s own fetch, the panel shows it as not taken by itself; a key no longer on the machine is offered anew, on a check or on that fetch, and git there goes back to https; a lost public file is made again from the same key; picking the account again during a check leaves no empty key box; a fetch leaves no temp file and does not wait for what its ssh left running',
+    'when a key that worked is refused on Koloft’s own fetch, the panel shows it as not taken by itself; a key no longer on the machine is offered anew, on a check or on that fetch, and git there goes back to https; the key made in its place is shown for the account’s other repository there too; a lost public file is made again from the same key; picking the account again during a check leaves no empty key box; a fetch leaves no temp file and does not wait for what its ssh left running',
     async () => {
       const app = checkout('gitea', 'app')
       const k = launchKoloft(null, { runOnMachine })
-      await bobIsPickedFor(k, app)
+      const lib = checkout('gitea', 'lib')
+      await bobIsPickedFor(k, app, lib)
 
       duringTheGreeting = () => k.service.pick(app.ws, bobOn('gitea'))
       await k.service.makeSshKey(app.ws)
@@ -391,6 +407,10 @@ describe('a repository on a machine, with an SSH remote on a server that refuses
         .poll(() => panel(k, app), { timeout: SHOWN_WITHIN_MS })
         .toEqual(showsTheKey(app, true))
 
+      await k.service.makeSshKey(lib.ws)
+      expect(publicKeyOf(lib)).toBe(itsPublicHalf)
+      expect(panel(k, lib)).toEqual(showsTheKey(lib, true))
+
       const keyIsOfferedAnew: WorkspaceGitSsh = { kind: 'https-refused', sshOnly: false }
       const gitThereIsBackOnHttps = async (): Promise<void> => {
         expect((await inASessionThere(app, 'git config core.sshCommand')).code).toBe(1)
@@ -404,7 +424,7 @@ describe('a repository on a machine, with an SSH remote on a server that refuses
 
       await k.service.makeSshKey(app.ws)
       expect(publicKeyOf(app)).not.toBe(itsPublicHalf)
-      expect(panel(k, app)).toEqual(showsTheKey(app, true))
+      for (const at of [app, lib]) expect(panel(k, at)).toEqual(showsTheKey(at, true))
       thePlatformKnowsTheKeyAs('bob', app)
       await theKeyWorks(k, app)
       expect(await koloftFetches(k, app)).toMatchObject({ fetched: true })
@@ -472,7 +492,7 @@ describe('a repository on a machine, with an SSH remote on a server that refuses
   )
 
   it(
-    'over a broken link, or to a machine that wants a password first, making the key says it could not and why, and the offer stays; a check that cannot be made, for that, for a git server out of reach or unknown there, or for a GIT_SSH_COMMAND of the machine that git prefers to the key, says why and never blames the key, one that works included',
+    'over a broken link, or to a machine that wants a password first, making the key says it could not and why, and the offer stays; a check that cannot be made, for that, for a git server out of reach or unknown there, for a GIT_SSH_COMMAND of the machine that git prefers to the key, or for want of an SSH remote, says why and never blames the key, one that works included',
     async () => {
       const app = checkout('gitea', 'app')
       const k = launchKoloft(null, { runOnMachine })
@@ -503,6 +523,15 @@ describe('a repository on a machine, with an SSH remote on a server that refuses
         linkBreaksAt = { script: SSH_GREETING, when: 'before', says }
         await aCheckOnlySays(says)
       }
+      const itDidNotSayWhichRemotes = ''
+      for (const at of [
+        { script: REMOTE_URLS_OF_EACH, when: 'before' },
+        { script: SYNC_FILES, when: 'after' }
+      ] as const) {
+        linkSays = undefined
+        linkBreaksAt = { ...at, says: LINK_IS_DOWN }
+        await aCheckOnlySays(itDidNotSayWhichRemotes)
+      }
       linkSays = undefined
       linkBreaksAt = undefined
 
@@ -516,6 +545,12 @@ describe('a repository on a machine, with an SSH remote on a server that refuses
       machineSets = "GIT_SSH_COMMAND='ssh -4' "
       await aCheckOnlySays('GIT_SSH_COMMAND is set there')
       machineSets = ''
+      const originIs = (url: string): string =>
+        git(machineHome, '-C', app.dir, 'remote', 'set-url', 'origin', url)
+      const sshOrigin = git(machineHome, '-C', app.dir, 'remote', 'get-url', 'origin')
+      originIs(`${forges.gitea.url}/acme/app.git`)
+      await aCheckOnlySays('found no SSH remote')
+      originIs(sshOrigin)
 
       await theKeyWorks(k, app)
       expect(await koloftFetches(k, app)).toMatchObject({ fetched: true })
