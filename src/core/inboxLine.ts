@@ -2,7 +2,7 @@ import type { InboxCardInput } from '@shared/inbox'
 import type { ThingRef } from './sessionsOnThings'
 
 export const WHAT_ONLY_THE_OWNER_CAN_DO =
-  'What only the owner can do, such as paying or signing, get ready and then ask them to do.'
+  'What only the owner can do, such as paying or signing, get ready, then guide them through it one step at a time until it is done.'
 
 export const THING_ID = /^[\w.:/#@+=-]{1,200}$/
 

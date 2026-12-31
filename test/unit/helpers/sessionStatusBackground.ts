@@ -568,6 +568,7 @@ export function claudeWrites(tracker: SessionTracker, tabId: string, line: unkno
 
 export const SECOND_SID = '33333333-3333-4333-8333-333333333333'
 export const THIRD_SID = '44444444-4444-4444-8444-444444444444'
+export const FOURTH_SID = '55555555-5555-4555-8555-555555555555'
 
 // CC§5
 export const copiedByABranch = (left: string): unknown[] =>
