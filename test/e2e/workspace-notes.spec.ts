@@ -31,6 +31,7 @@ import {
   waitForCalls,
   wsRows
 } from './helpers/p1'
+import { pinWorkspaces } from './helpers/blackbox'
 import { layoutState } from './helpers/workbench'
 
 const head = (page: Page, wsName: string) => page.locator('.ws-head', { hasText: wsName })
@@ -280,7 +281,7 @@ test.describe('Workspace note: an island under the sessions list, always holding
     await notesIsland(page).locator('.icobtn[aria-label="Copy path"]').click()
 
     const copied = await page.evaluate(() => (window as unknown as { __copied?: string }).__copied)
-    expect(copied).toBe(path.join(env.userData, 'notes', encodeCwd(env.workspaces.a), 'notes.md'))
+    expect(copied).toBe(notesPath(env, env.workspaces.a))
     await expect(page.locator('.toast-msg')).toHaveText('Copied path')
     await snap(page, 'N16')
   })
@@ -528,6 +529,50 @@ test.describe('Workspace note: an island under the sessions list, always holding
         .poll(() => notesOnDisk(env, env.workspaces.a), { timeout: 5_000 })
         .toBe('fresh start')
       expect(notesOnDisk(env, oldWorkspace)).toBe('written on the old Mac')
+    } finally {
+      await app.close().catch(() => {})
+    }
+  })
+
+  test('N31: two workspaces with two-character Chinese names both show the note they shared before the update, and typing in one changes only that one', async ({
+    env
+  }) => {
+    test.setTimeout(180_000)
+    const { paths } = pinWorkspaces(env, [
+      { name: '项目', kind: 'plain' },
+      { name: '文档', kind: 'plain' }
+    ])
+    const shared = path.join(env.userData, 'notes', encodeCwd(paths['项目']), 'notes.md')
+    fs.mkdirSync(path.dirname(shared), { recursive: true })
+    fs.writeFileSync(shared, 'from before')
+
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const show = async (name: string): Promise<void> => {
+        await head(page, name).locator('.ws-name').click()
+        await expect(notesIsland(page).locator('.wb-title')).toHaveText(`Notes · ${name}`)
+      }
+
+      await show('文档')
+      await expect(notesArea(page)).toHaveValue('from before')
+      await show('项目')
+      await expect(notesArea(page)).toHaveValue('from before')
+
+      await focusNotes(page, app)
+      await page.keyboard.press('Meta+a')
+      await page.keyboard.type('only here')
+      await expect.poll(() => notesOnDisk(env, paths['项目']), { timeout: 5_000 }).toBe('only here')
+
+      await show('文档')
+      await expect(notesArea(page)).toHaveValue('from before')
+      await snap(page, 'N31')
+      expect(notesOnDisk(env, paths['文档'])).toBe('from before')
+      expect(fs.readFileSync(shared, 'utf8')).toBe('from before')
+
+      await show('项目')
+      await expect(notesArea(page)).toHaveValue('only here')
     } finally {
       await app.close().catch(() => {})
     }
