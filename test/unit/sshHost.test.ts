@@ -877,6 +877,35 @@ describe('a remote Workbench while the ssh link is down', () => {
     }
   })
 
+  it('a caller that only wants the GitHub repository gets none, and asks a silent machine once, when ssh cannot connect or does not answer in time; one that must not take that for "no GitHub remote" gets the reason, and its first look once the machine is back is right, for the others too', async () => {
+    git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git')
+    const noRemote = path.join(home, 'no-remote')
+    execFileSync('git', ['init', '-q', noRemote])
+    for (const [noAnswer, reason] of [
+      [unreachable, 'Operation timed out'],
+      [sshFails(null, ''), 'ssh timed out']
+    ] as const) {
+      let linkDown = true
+      let asked = 0
+      const { github } = machine((cmd, opts) => {
+        asked++
+        return linkDown ? noAnswer() : runOnMachine(cmd, opts)
+      })
+      expect(await github.ownerSlashName(keyed(repo))).toBeNull()
+      expect(await github.repoOf(keyed(repo), false)).toBeNull()
+      expect(asked).toBe(1)
+      expect(await github.git(keyed(repo), ['status'])).toBeNull()
+      expect(await github.mergedHeads(keyed(repo), 'x')).toBeNull()
+      for (const root of [repo, noRemote])
+        await expect(github.ownerSlashNameOrThrow(keyed(root))).rejects.toThrow(reason)
+
+      linkDown = false
+      expect(await github.ownerSlashNameOrThrow(keyed(repo))).toBe('acme/widgets')
+      expect(await github.ownerSlashName(keyed(repo))).toBe('acme/widgets')
+      expect(await github.ownerSlashNameOrThrow(keyed(noRemote))).toBeNull()
+    }
+  })
+
   it('never calls the workspace folder missing when ssh cannot connect, only when the machine says it is gone', async () => {
     let linkDown = false
     const host = machine((cmd, opts) => (linkDown ? unreachable() : runOnMachine(cmd, opts)))

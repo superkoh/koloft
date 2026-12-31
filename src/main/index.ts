@@ -1668,6 +1668,8 @@ let workspaceMgr: ReturnType<typeof buildWorkspaces> | null = null
 
 let freshness: GitFreshnessEngine | null = null
 let gitAccounts: GitAccountService | null = null
+const A_SLOW_MACHINE_ANSWERS_A_HEARTBEAT_WITHIN_MS = 60_000
+const A_HEARTBEAT_STUCK_CONNECTING_IS_TRIED_AGAIN_AFTER_S = 10
 let remoteSync: RemoteSync | null = null
 const realFilesOn = (host: string, files: string[]): Promise<Map<string, string>> =>
   hosts.machine(host).realFiles(files)
@@ -2673,7 +2675,7 @@ const todoCommand: PluginStartDeps['todo'] = {
   },
   deleting: (row) => treeRemovals.has(row.cwd),
   worktrees: sessionDeps.worktrees,
-  repoOf: (wsPath) => hosts.of(wsPath).github.ownerSlashName(wsPath),
+  repoOf: (wsPath) => hosts.of(wsPath).github.ownerSlashNameOrThrow(wsPath),
   ghOfRepo: (wsPath) => hosts.of(wsPath).github.ghOfRepo(wsPath),
   mergedHeadsByBranch: (wsPath) => hosts.of(wsPath).github.mergedHeadsByBranch(wsPath),
   mergedHeads: (dir, branch) => mergedHeads(dir, branch),
@@ -4281,7 +4283,13 @@ app.whenReady().then(() => {
   void startDiscord()
   remoteSync = new RemoteSync({
     run: (host, cmd) =>
-      loginEnvReady().then(() => runSsh(host, cmd, { controlDir: remoteControlDir })),
+      loginEnvReady().then(() =>
+        runSsh(host, cmd, {
+          controlDir: remoteControlDir,
+          timeoutMs: A_SLOW_MACHINE_ANSWERS_A_HEARTBEAT_WITHIN_MS,
+          connectTimeoutS: A_HEARTBEAT_STUCK_CONNECTING_IS_TRIED_AGAIN_AFTER_S
+        })
+      ),
     rsync: (host, r, l, extra, timeoutMs) =>
       loginEnvReady().then(() =>
         rsyncPull(host, r, l, extra, { controlDir: remoteControlDir, timeoutMs })

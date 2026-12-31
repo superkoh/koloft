@@ -25,14 +25,12 @@ export function parseGithubRemote(url: string): GithubRepo | null {
     if (!m || !isGithubHost(m[1])) return null
     return ownerRepoOf(m[2])
   }
-  let u: URL
   try {
-    u = new URL(raw)
+    const u = new URL(raw)
+    return isGithubHost(u.hostname) ? ownerRepoOf(decodeURIComponent(u.pathname)) : null
   } catch {
     return null
   }
-  if (!isGithubHost(u.hostname)) return null
-  return ownerRepoOf(decodeURIComponent(u.pathname))
 }
 
 export function pickRemoteUrl(configOut: string): string | null {
