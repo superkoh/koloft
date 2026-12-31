@@ -2,14 +2,16 @@ const CONFIG_FOLDERS_TABS_USED = '"$HOME/.koloft/claude-config-folders"'
 const CANNOT_TELL = 'exit 1'
 
 // CC§5
-export const NOTE_THE_CONFIG_FOLDER_THIS_TAB_USES_SH = `config="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-  grep -qxF -e "$config" ${CONFIG_FOLDERS_TABS_USED} 2>/dev/null || printf '%s\\n' "$config" >> ${CONFIG_FOLDERS_TABS_USED}`
+export const NOTE_THE_CONFIG_FOLDER_THIS_TAB_USES_SH = `( config="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+  grep -qxF -e "$config" ${CONFIG_FOLDERS_TABS_USED} 2>/dev/null || printf '%s\\n' "$config" >> ${CONFIG_FOLDERS_TABS_USED} )`
 
 // CC§5
 export const SAY_SETTINGS_FILES_NAMED_BY_JOBS_SH = `[ -s ${CONFIG_FOLDERS_TABS_USED} ] && [ -r ${CONFIG_FOLDERS_TABS_USED} ] || ${CANNOT_TELL}
-folders=$({ printf '%s\\n' "$HOME/.claude" "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; cat ${CONFIG_FOLDERS_TABS_USED}; } | sort -u) || ${CANNOT_TELL}
+default="$HOME/.claude"
+[ -e "$default" ] || [ -L "$default" ] || default=
+folders=$({ printf '%s\\n' "$default" "$CLAUDE_CONFIG_DIR"; cat ${CONFIG_FOLDERS_TABS_USED}; } | sort -u) || ${CANNOT_TELL}
 printf '%s\\n' "$folders" | while IFS= read -r config; do
-  [ "$config" = "$HOME/.claude" ] && [ ! -e "$config" ] && [ ! -L "$config" ] && continue
+  [ -n "$config" ] || continue
   [ -x "$config" ] || ${CANNOT_TELL}
   jobs="$config/jobs"
   [ -e "$jobs" ] || [ -L "$jobs" ] || continue

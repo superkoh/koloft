@@ -590,6 +590,7 @@ describe('the Workbench shell of a remote session', () => {
     const r = remote()
     typeLine(r, shellLine(r))
     putOnTheMachinesPath(r, { ps: `${PS_LISTS_A_NAME_THAT_IS_NOT_UTF8_FIRST}\n` })
+    fs.mkdirSync(path.join(r.machineHome, '.claude'))
     noteConfigFolders(r, '.claude')
     const tabs = path.join(r.machineHome, '.koloft', 'tabs')
     const hooks = path.join(r.machineHome, '.koloft', 'hook-sessions')
@@ -940,13 +941,19 @@ exit $c
   })
 
   // CC§5
-  it('sending a tab removes every settings file of Claude Code tabs gone for over a week when Claude Code there has no jobs folder', () => {
-    const r = remote()
-    const settings = leaveSettingsFilesOfTabsGoneForAWeek(r)
-    fs.mkdirSync(path.join(r.machineHome, '.claude'))
-    noteConfigFolders(r, '.claude')
-    expect(settingsFilesLeftOnceATabIsSent(r, settings)).toEqual([])
-  })
+  it.each([
+    { when: 'Claude Code there has no jobs folder', itsFolder: '.claude' },
+    { when: 'tabs there only ever used another folder', itsFolder: 'another' }
+  ])(
+    'sending a tab removes every settings file of Claude Code tabs gone for over a week when $when',
+    ({ itsFolder }) => {
+      const r = remote()
+      const settings = leaveSettingsFilesOfTabsGoneForAWeek(r)
+      fs.mkdirSync(path.join(r.machineHome, itsFolder))
+      noteConfigFolders(r, itsFolder)
+      expect(settingsFilesLeftOnceATabIsSent(r, settings)).toEqual([])
+    }
+  )
 
   const cutOffAfter = (text: string) => (whole: string) =>
     whole.slice(0, whole.indexOf(text) + text.length)
@@ -959,6 +966,7 @@ exit $c
     sshGives?: string
     noted?: string[]
     noList?: boolean
+    noClaudeFolder?: boolean
   }
 
   // CC§5
@@ -975,6 +983,7 @@ exit $c
           }
         ]),
     { when: 'one state.json is empty', damaged: { job: 'b', to: () => '' } },
+    { when: 'one state.json is only a blank line', damaged: { job: 'c', to: () => '\n' } },
     {
       when: 'the first state.json is half written',
       damaged: { job: 'a', to: cutOffAfter('"respawnFlags": [') }
@@ -990,16 +999,18 @@ exit $c
     { when: 'the config folder ssh gives is missing', sshGives: 'not-there' },
     { when: 'no tab there noted its config folder', noList: true },
     { when: 'the list of config folders is empty', noted: [] },
-    { when: 'a noted config folder is missing', noted: ['.claude', 'not-there'] }
+    { when: 'a noted config folder is missing', noted: ['.claude', 'not-there'] },
+    { when: 'the noted .claude folder is missing', noClaudeFolder: true }
   ])(
     'sending a tab keeps every settings file of Claude Code tabs gone for over a week when $when',
-    ({ locked, damaged, sshGives, noted = ['.claude'], noList }) => {
+    ({ locked, damaged, sshGives, noted = ['.claude'], noList, noClaudeFolder }) => {
       const r = remote()
       const settings = leaveSettingsFilesOfTabsGoneForAWeek(r)
       for (const job of ['a', 'b', 'c']) {
         const file = leaveJob(path.join(r.machineHome, '.claude'), job, '/srv/own-settings.json')
         if (damaged?.job === job) fs.writeFileSync(file, damaged.to(fs.readFileSync(file, 'utf8')))
       }
+      if (noClaudeFolder) fs.rmSync(path.join(r.machineHome, '.claude'), { recursive: true })
       if (!noList) noteConfigFolders(r, ...noted)
       const lockedPath = locked && path.join(r.machineHome, locked)
       if (lockedPath) fs.chmodSync(lockedPath, 0)
@@ -1360,16 +1371,16 @@ describe('U-TAB-*: the tab script on the machine', () => {
   })
 
   // CC§5
-  it('a tab that starts claude notes on the machine the config folder claude uses there, each folder once and a different one beside those noted before', () => {
+  it('a tab that starts claude notes on the machine the config folder claude uses there, each folder once and a different one beside those noted before, and claude still gets a variable of the person’s own named config', () => {
     const b = box(spec())
     const noted = (): string =>
       fs.readFileSync(path.join(b.home, '.koloft', 'claude-config-folders'), 'utf8')
     b.run()
     b.run()
     expect(noted()).toBe(`${b.home}/.claude\n`)
-    fs.writeFileSync(path.join(b.tabs, 'T.env'), 'CLAUDE_CONFIG_DIR=/srv/claude\n')
+    fs.writeFileSync(path.join(b.tabs, 'T.env'), 'CLAUDE_CONFIG_DIR=/srv/claude\nconfig=mine\n')
     b.run()
-    expect(b.env().CLAUDE_CONFIG_DIR).toBe('/srv/claude')
+    expect(b.env()).toMatchObject({ CLAUDE_CONFIG_DIR: '/srv/claude', config: 'mine' })
     expect(noted()).toBe(`${b.home}/.claude\n/srv/claude\n`)
   })
 
