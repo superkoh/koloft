@@ -6192,8 +6192,14 @@ knows itself by last, and `/proc/22/cmdline` was the script's own command line. 
 no namespace of its own has one number there. Looking through every `/proc/[0-9]*/status`
 with one `grep` took 1 to 2 ms, with few processes in the container.
 
-That Codex's Linux sandbox (`bwrap`) gives a command such a namespace is inferred, not
-checked.
+The inside numbers repeat: in two namespaces one after the other the script was number 2 both
+times. Its start time tells the two apart: `btime` in `/proc/stat` plus field 22 of
+`/proc/<pid>/stat` over `getconf CLK_TCK` was within a second of the time on the file the script
+wrote as it started. Measured the same day, the same way, there and in the ssh lab's image: a
+request left by a killed command was not taken for its retry's, 3 s later with the same number.
+
+Codex's Linux sandbox gives each command such a namespace (`docs/codex-cli-contract.md`, "Each
+sandboxed command runs in a process namespace of its own"). No Codex ran in this measurement.
 
 Koloft dependents: `requestCallerWaits` (`src/main/host/sshHost.ts`), which is told the number a
 `koloft` command knows itself by.

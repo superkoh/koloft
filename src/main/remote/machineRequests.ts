@@ -6,6 +6,7 @@ import type { Machine } from '../host/machine'
 import { NOT_ITS_PASS, REQUEST_NAME, replyJson, tabSpokenFor } from '../agentRequests'
 import { withAsyncLivenessCheck } from '../callerLiveness'
 import { holdsPass, isStartedBeforeTabPasses, tabSpeakingAs } from '../tabPass'
+import { attachedToAnAgentThatKeptRunning } from '../tabIds'
 import {
   oncePerName,
   watchAndSweepJsonDrops,
@@ -116,9 +117,11 @@ export class MachineRequests {
       const answer = agentRequest(name)
       if (!answer) return null
       return (raw, full): void => {
+        if (this.wantsNoAnswer(raw)) return answer(raw, full)
         if (!this.d.cameToTheMirrorThisRun(machine, this.mirrored(machine, name))) return
         if (this.waitsToBeKnown(machine, raw)) return void waitedToBeKnown.add(name)
-        if (!waitedToBeKnown.has(name)) return answer(raw, full)
+        if (!waitedToBeKnown.has(name) && !this.sentBeforeItsTabAttached(raw))
+          return answer(raw, full)
         if (callerAskedAbout.has(name)) return
         callerAskedAbout.add(name)
         const [, id] = REQUEST_NAME.exec(name)!
@@ -241,7 +244,14 @@ export class MachineRequests {
   private waitsToBeKnown(machine: string, raw: unknown): boolean {
     const { tabId, refusal } = this.callerOnMachine(machine, raw)
     if (refusal || this.wantsNoAnswer(raw)) return false
-    return tabId ? this.d.sessionIdOf(tabId) === undefined : !this.fromOwnWorkbenchShell(raw)
+    if (!tabId) return !this.fromOwnWorkbenchShell(raw)
+    return attachedToAnAgentThatKeptRunning(tabId) && !this.d.sessionIdOf(tabId)
+  }
+
+  // ADR-0052
+  private sentBeforeItsTabAttached(raw: unknown): boolean {
+    const { tabId, tmux } = raw as { tabId?: unknown; tmux?: unknown }
+    return typeof tabId === 'string' && !!tmux && tabSpeakingAs(tabId) !== tabId
   }
 
   private answerMachineRequest(machine: string, requestId: string, raw: unknown): void {

@@ -572,6 +572,7 @@ const REMOTE_FILE_LIST_FRESH_MS = 30_000
 
 const REQUEST_TAKEN_BACK_EXIT = 3
 const CALLER_GONE_EXIT = 4
+const A_COMMAND_ASKS_WITHIN_S_OF_ITS_START = 10
 const A_CALLER_CHECK_ANSWERS_WITHIN_MS = 10_000
 
 // PLATFORM§35
@@ -1035,7 +1036,11 @@ export class SshHost implements Host, Machine {
     const r = await this.sh(
       `[ -f "${REMOTE_HOOK_DIR}/req-$1.json" ] || exit ${REQUEST_TAKEN_BACK_EXIT}
 for p in "$2" $(grep -l "^NSpid:.*[[:space:]]$2$" /proc/[0-9]*/status 2>/dev/null | tr -dc '0-9\\n'); do
-  case "$(ps -o args= -p "$p" 2>/dev/null || tr '\\000' ' ' < "/proc/$p/cmdline" 2>/dev/null) " in */koloft[[:space:]]*) exit 0 ;; esac
+  case "$(ps -o args= -p "$p" 2>/dev/null || tr '\\000' ' ' < "/proc/$p/cmdline" 2>/dev/null) " in */koloft[[:space:]]*) ;; *) continue ;; esac
+  [ "$p" = "$2" ] && exit 0
+  began=$(($(awk '/^btime/ { print $2 }' /proc/stat) + $(sed 's/.*) //' "/proc/$p/stat" | cut -d ' ' -f 20) / $(getconf CLK_TCK)))
+  asked=$(($(stat -c %Y "${REMOTE_HOOK_DIR}/req-$1.json") - began))
+  [ "$asked" -ge -1 ] && [ "$asked" -le ${A_COMMAND_ASKS_WITHIN_S_OF_ITS_START} ] && exit 0
 done
 exit ${CALLER_GONE_EXIT}`,
       [requestId, String(pid)],
