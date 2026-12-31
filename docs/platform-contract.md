@@ -4603,6 +4603,9 @@ server unless a line says so.
   unknown one with `Permission denied (publickey).` and exit 255. `core.sshCommand = "ssh
   -i '<key>' -o IdentitiesOnly=yes"` in an included file carried a fetch and a push, on
   that Gitea and, with the key Koloft made added through GitLab's API, on that GitLab.
+- **`GIT_SSH_COMMAND` in the environment wins over `core.sshCommand`**: with both set,
+  `git fetch` ran only the environment's (git 2.54, 2026-12-31). So a run that sets it, to
+  add `-o BatchMode=yes`, has to start from the repository's own `core.sshCommand`.
 - Measured 2026-10-13 with Apple git 2.54 and OpenSSH 10.3p1 on macOS 27.0, a temp
   `HOME`, a 403 stub on 127.0.0.1, and a Gitea 1.24.6 and a GitLab CE 19.4.2 in Docker with
   throwaway users and keys.

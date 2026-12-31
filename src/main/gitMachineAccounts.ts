@@ -3,7 +3,13 @@ import path from 'path'
 import { formatRemoteKey } from '@shared/remoteKey'
 import type { GitAccount, GitAccountRemoveResult, GitRepoPick } from '@shared/types'
 import type { AccountHealth } from './gitAccountChecks'
-import { accountConfigText, apiTargetOf, fileNameOf, gitAccountFiles } from './gitConfigFile'
+import {
+  accountConfigText,
+  apiTargetOf,
+  fileNameOf,
+  gitAccountFiles,
+  sshKeyComment
+} from './gitConfigFile'
 import type { PushAccess } from './githubApi'
 import { healthSaidBy, pushAccessSaidBy, pushAccessUrl, whoAmIUrl } from './gitPlatformApi'
 import type { GhResult } from '@core/gh'
@@ -23,11 +29,13 @@ import {
   INSTALL_GCM,
   MACHINE_GH,
   MACHINE_PREFLIGHT,
+  MACHINE_SSH_KEY,
   RECEIVE_FILES,
   REMOTE_URLS_LINE_TAG,
   REMOTE_URLS_OF_EACH,
   REPO_KEYS,
   REPO_KEYS_LINE_TAG,
+  SSH_GREETING,
   SYNC_FILES,
   clueKey,
   fileLines,
@@ -51,6 +59,7 @@ const GCM_INSTALL_TIMEOUT_MS = 5 * 60_000
 const MACHINE_STEP_TIMEOUT_MS = 30_000
 const LOGIN_PATH_KEPT_MS = 30 * 60_000
 const FAILED_LOGIN_SHELL_ASK_KEPT_MS = 60_000
+const PUBLIC_KEY_LINE = /^ssh-ed25519 \S+.*$/m
 
 export type MachineRun = (
   machine: string,
@@ -93,6 +102,15 @@ function healthOf(a: GitAccount, { hadToken, reply }: MachineAnswer): AccountHea
 
 export function keyOnMachine(a: GitAccount): string {
   return a.gcmNamespace ? `gcm-store/${a.gcmNamespace}` : `secrets/${fileNameOf(a.id)}`
+}
+
+function sshKeyOnMachine(a: GitAccount): string {
+  return `ssh/${fileNameOf(a.id)}`
+}
+
+export interface SshKeyMade {
+  publicKey?: string
+  problem?: string
 }
 
 interface AskOfTheLoginShell {
@@ -255,6 +273,34 @@ export class GitMachineAccounts {
         : { kind: 'offline' }
     })
     return accesses.some((x) => x.kind === 'offline') ? null : accesses
+  }
+
+  async forgetAccount(machine: string, a: GitAccount): Promise<GitAccountRemoveResult> {
+    const ssh = sshKeyOnMachine(a)
+    return this.forget(machine, [keyOnMachine(a), ssh, `${ssh}.pub`])
+  }
+
+  // ADR-0036
+  async sshKey(machine: string, a: GitAccount, make: boolean): Promise<SshKeyMade> {
+    const r = await this.run(
+      machine,
+      MACHINE_SSH_KEY,
+      [sshKeyOnMachine(a), make ? sshKeyComment(a) : ''],
+      { timeoutMs: MACHINE_STEP_TIMEOUT_MS }
+    )
+    if (r.code !== 0) return { problem: problemOf(r) }
+    return { publicKey: PUBLIC_KEY_LINE.exec(r.stdout)?.[0] }
+  }
+
+  async sshKeyPath(machine: string, a: GitAccount): Promise<string | undefined> {
+    const facts = await this.factsFor(machine)
+    return facts && `${machinePaths(facts.home, fileNameOf).dir}/${sshKeyOnMachine(a)}`
+  }
+
+  async sshGreeting(machine: string, args: string[]): Promise<GitRunResult | null> {
+    const r = await this.run(machine, SSH_GREETING, args, { timeoutMs: MACHINE_STEP_TIMEOUT_MS })
+    const theMachineRanIt = r.code === 0
+    return theMachineRanIt ? r : null
   }
 
   async forget(machine: string, keys: string[]): Promise<GitAccountRemoveResult> {

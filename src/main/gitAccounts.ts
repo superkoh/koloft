@@ -85,9 +85,13 @@ export function setGitPick(repoKey: string, id: string | null, machine?: string)
   saveScope(machine, { picks: id === null ? rest : [...rest, { repo: repoKey, account: id }] })
 }
 
-export function setGitPickSshKey(repoKey: string, sshKey: GitSshKeyState): void {
-  saveSettings({
-    gitPicks: listGitPicks().map((p) => (p.repo === repoKey ? { ...p, sshKey } : p))
+export function setGitPickSshKey(
+  repoKey: string,
+  key: { sshKey: GitSshKeyState; publicKeyOnMachine?: string },
+  machine?: string
+): void {
+  saveScope(machine, {
+    picks: listGitPicks(machine).map((p) => (p.repo === repoKey ? { ...p, ...key } : p))
   })
 }
 
