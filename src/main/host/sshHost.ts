@@ -632,26 +632,29 @@ export class SshHost implements Host, Machine {
     })
     this.github = new GithubRepos({
       ...deps.github,
-      git: (root, args, network) =>
-        network
+      git: async (root, args, network) => {
+        const r = await (network
           ? this.runGit(NETWORK_GIT, root, args, NETWORK_GIT_TIMEOUT_MS)
-          : this.gitOut(root, args)
+          : this.runGit(GIT, root, args))
+        if (sshLinkBroke(r)) throw new MachineOutOfReach(problemOf(r))
+        return r.code === 0 ? r.stdout.toString('utf8') : null
+      }
     })
   }
 
-  gitOut: GitOut = (root, args, timeoutMs, onFailure) =>
-    this.runGit(GIT, root, args, timeoutMs, onFailure)
+  gitOut: GitOut = async (root, args, timeoutMs, onFailure) => {
+    const r = await this.runGit(GIT, root, args, timeoutMs)
+    if (r.code !== 0) onFailure?.(r.stderr, gaveNoAnswer(r))
+    return r.code === 0 ? r.stdout.toString('utf8') : null
+  }
 
-  private async runGit(
+  private runGit(
     script: string,
     root: string,
     args: string[],
-    timeoutMs?: number,
-    onFailure?: Parameters<GitOut>[3]
-  ): Promise<string | null> {
-    const r = await this.sh(script, ['-C', this.bare(root), ...args], { timeoutMs })
-    if (r.code !== 0) onFailure?.(r.stderr, gaveNoAnswer(r))
-    return r.code === 0 ? r.stdout.toString('utf8') : null
+    timeoutMs?: number
+  ): Promise<BytesResult> {
+    return this.sh(script, ['-C', this.bare(root), ...args], { timeoutMs })
   }
 
   readonly freshness: FreshnessRunner = {

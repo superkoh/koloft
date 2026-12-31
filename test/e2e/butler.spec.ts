@@ -15,6 +15,7 @@ import {
   agySessionCalls,
   installAgy,
   installCodex,
+  installFakeGh,
   seedSettings,
   type E2EEnv
 } from './helpers/env'
@@ -56,10 +57,12 @@ import {
 } from './helpers/p1'
 import { codexCalls } from './helpers/codex'
 import { startFakeDiscord } from './helpers/fakeDiscord'
+import { cloneOf } from './helpers/githubAccounts'
 import { runGit, setupGitFixture } from './helpers/gitFixture'
 import { closeSettings, EXT, openPluginPage, openSettings } from './helpers/extensions'
 import {
   breakConnection,
+  healConnection,
   installFakeRemote,
   killFakeRemote,
   mirrorProjectDir,
@@ -991,26 +994,40 @@ test.describe('The butler: one global session at the top of the sessions list, k
     }
   })
 
-  test('for a workspace on another machine, koloft todo lists its instruction files and koloft todo file reads one over the connection Koloft already has; once that machine is out of reach, both say so', async ({
+  test('for a workspace on another machine that Koloft could not reach yet, koloft todo note says so and saves nothing; once the machine is back, it knows the repository at the first look, koloft todo lists the instruction files there and koloft todo file reads one over the connection Koloft already has; out of reach again, both say so', async ({
     env
   }) => {
     installFakeRemote(env)
     seedRemoteWorkspace(env)
-    fs.mkdirSync(remoteDir(env), { recursive: true })
+    installFakeGh(env, {})
+    cloneOf('https://github.com/acme/widgets.git', remoteDir(env))
     fs.writeFileSync(path.join(remoteDir(env), 'AGENTS.md'), 'Needs decision (@octo): marks it.')
-    const { page, close } = await launched(env)
+    breakConnection(env)
+    const outOfReach = `could not reach ${REMOTE_HOST}`
+    const { page, close } = await launched(env, { gitAutoFetch: false })
     try {
       await openButler(page)
+      const unsaved = await koloftRun(
+        page,
+        `todo note ${REMOTE_WS_NAME} -- "Issues assigned to me."`
+      )
+      expect(unsaved.exit).toBe(1)
+      expect(unsaved.text).toContain(outOfReach)
+
+      healConnection(env)
+
+      expect(await koloftSays(page, `todo note ${REMOTE_WS_NAME}`)).toContain(
+        'The repository acme/widgets has no to-do note yet.'
+      )
       await expect
         .poll(async () => koloftSays(page, 'todo'), { timeout: 60_000 })
-        .toMatch(/proj · .* · no to-do note yet · files: AGENTS\.md/)
+        .toMatch(/proj · .* · GitHub acme\/widgets · .* · no to-do note yet · files: AGENTS\.md/)
       expect(await koloftSays(page, `todo file ${REMOTE_WS_NAME} AGENTS.md`)).toContain(
         'Needs decision (@octo): marks it.'
       )
 
       breakConnection(env)
 
-      const outOfReach = `could not reach ${REMOTE_HOST}`
       const file = await koloftRun(page, `todo file ${REMOTE_WS_NAME} AGENTS.md`)
       expect(file.exit).toBe(1)
       expect(file.text).toContain(outOfReach)
