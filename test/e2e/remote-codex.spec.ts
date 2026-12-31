@@ -13,6 +13,7 @@ import {
   STATUS_LINE_CONFIG
 } from '../../src/agents/codex/main/codexLaunchConfig'
 import {
+  ENDED_FROM_OUTSIDE,
   agentRow,
   centerTerm,
   chooseBackend,
@@ -1082,7 +1083,7 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
 
       await expect
         .poll(() => terminalText(page, tabId), { timeout: 30_000 })
-        .toContain('Codex session ended: killed by signal 9')
+        .toContain(`[Koloft] ${ENDED_FROM_OUTSIDE} (signal 9)`)
       await expect(row).toHaveClass(/\bcold\b/, { timeout: 30_000 })
       await expect(row.locator('.ws-tab-sub')).toContainText('killed (signal 9)')
       await expect
@@ -1090,10 +1091,12 @@ test.describe('Codex on a remote workspace: its app-server runs on the machine, 
         .toEqual(['exited'])
       await expect(row.locator('.ws-tab-unread.just-done')).toHaveCount(1)
       const [exited] = await pendingAttention(page)
-      expect((await osOutlets(app)).notifications).toContainEqual({
-        title: exited.title,
-        body: `session exited unexpectedly · ${REMOTE_WS_NAME}`
-      })
+      await expect
+        .poll(async () => (await osOutlets(app)).notifications, { timeout: 10_000 })
+        .toContainEqual({
+          title: exited.title,
+          body: `ended by something outside Koloft · ${REMOTE_WS_NAME}`
+        })
       await expect.poll(() => serverAlive(env, server.tabId!), { timeout: 30_000 }).toBe(false)
       expect(await termIds(page)).toEqual([tabId])
 

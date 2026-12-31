@@ -1239,6 +1239,57 @@ describe('waiting for a Claude Code session to leave its machine before its fold
   })
 })
 
+describe('ClaudeBackend: a tab on another machine whose terminal ended', () => {
+  const endedThere = (report: object | undefined, unexpected?: true) => {
+    const userData = tempFolderGoneAfterTheTest('koloft-remote-end-')
+    const mirrorDir = mirrorHookDir(userData, 'devbox')
+    fs.mkdirSync(mirrorDir, { recursive: true })
+    if (report) fs.writeFileSync(path.join(mirrorDir, 'pty-r.json'), JSON.stringify(report))
+    const alive = new Set(['sid-r'])
+    const events: unknown[] = []
+    const backend = new ClaudeBackend({
+      tracker: {
+        remoteOf: () => ({ host: 'devbox', tmuxName: 'k-sid-r' }),
+        infoOf: () => ({ sessionId: 'sid-r' }),
+        list: () => [],
+        untrack: () => {},
+        setAlive: () => {}
+      },
+      machines: { pokeNow: () => {}, connected: () => true, alive: () => alive },
+      store: () => null,
+      userData: () => userData,
+      events: (_id: string, event: unknown) => events.push(event)
+    } as unknown as ClaudeBackendDeps)
+    backend.tabExited({ tabId: 'pty-r', exitCode: 143, ...(unexpected && { unexpected }) })
+    return { alive, events }
+  }
+  const ENDED_BY_A_SIGNAL = { event: 'end', reason: 'other', sessionId: 'sid-r' }
+  const EXITED = expect.objectContaining({ type: 'exited', clean: false, sessionId: 'sid-r' })
+  const LONG_BEFORE_IT_MUST_HAVE_LEFT_MS = A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS / 4
+
+  // CC§1
+  it('is reported as exited at once when claude’s end report is there, though the machine still lists the session; the same report of an end that was meant reports nothing', async () => {
+    const { events } = endedThere(ENDED_BY_A_SIGNAL, true)
+    const meant = endedThere(ENDED_BY_A_SIGNAL)
+    await vi.waitFor(() => expect(events).toEqual([EXITED]), {
+      timeout: LONG_BEFORE_IT_MUST_HAVE_LEFT_MS
+    })
+    expect(meant.events).toEqual([])
+  })
+
+  it('with no end report is reported only once the wait for one is over, and only if the session left the machine', async () => {
+    const gone = endedThere(undefined, true)
+    const livesOn = endedThere(undefined, true)
+    gone.alive.clear()
+    await new Promise((resolve) => setTimeout(resolve, LONG_BEFORE_IT_MUST_HAVE_LEFT_MS))
+    expect(gone.events).toEqual([])
+    await vi.waitFor(() => expect(gone.events).toEqual([EXITED]), {
+      timeout: A_SESSION_LEAVES_THE_MACHINE_WITHIN_MS
+    })
+    expect(livesOn.events).toEqual([])
+  }, 20_000)
+})
+
 describe('ClaudeBackend: the tabs of a workspace on this Mac', () => {
   it('are named, for that workspace and no other, from the moment their terminal runs, before their launcher reported anything, through their session binding, until their process ends', async () => {
     const world = makeWorld()
@@ -1266,9 +1317,7 @@ describe('ClaudeBackend: the tabs of a workspace on this Mac', () => {
       tracker.bindSession('pty-binds', '', sessionId, world.repo)
       expect(backend.tabsIn(world.repo)).toEqual(['pty-binds', 'pty-ends'])
 
-      backend.tabExited({ tabId: 'pty-ends', crashed: false } as Parameters<
-        typeof backend.tabExited
-      >[0])
+      backend.tabExited({ tabId: 'pty-ends', exitCode: 0 })
       expect(backend.tabsIn(world.repo)).toEqual(['pty-binds'])
       tracker.untrack('pty-binds')
     } finally {

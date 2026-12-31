@@ -45,7 +45,7 @@ test('a local Antigravity that dies after its session started raises the “exit
     )
     await expect
       .poll(async () => (await osOutlets(app)).notifications, { timeout: 10_000 })
-      .toContainEqual({ title: 'keep me', body: 'session exited unexpectedly · ws-a' })
+      .toContainEqual({ title: 'keep me', body: 'ended by something outside Koloft · ws-a' })
   } finally {
     await quitAndClose(app)
   }

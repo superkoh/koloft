@@ -3,7 +3,14 @@ import { SHIM_FOUND_NO_ACCOUNT_EXIT } from '@shared/accountUsage'
 import { agentUi } from '@agents/uis'
 import { isSessionKind, type SessionBackend } from './agentUi'
 import { plural } from './sessionRows'
-import type { QuitQuestion, SessionInfo, TabKind, TerminalExit, WorkInHand } from '@shared/types'
+import {
+  endedFromOutside,
+  type QuitQuestion,
+  type SessionInfo,
+  type TabKind,
+  type TerminalExit,
+  type WorkInHand
+} from '@shared/types'
 
 export type BusyStatus = 'working' | 'approval'
 
@@ -69,7 +76,7 @@ export function fullCloseTarget(
     | (Omit<NonNullable<Parameters<typeof closeTabIntent>[0]>, 'ended'> & {
         ended?: {
           note?: string
-          unexpected?: boolean
+          why?: unknown
           overseer?: boolean
           row?: { title?: string }
         }
@@ -81,7 +88,7 @@ export function fullCloseTarget(
     | undefined,
   sessions: SessionInfo[]
 ): FullCloseTarget | null {
-  const allowedEnded = !tab?.ended || tab.ended.unexpected === true
+  const allowedEnded = !tab?.ended || !!tab.ended.why
   if (!tab || !isSessionKind(tab.kind) || !allowedEnded || tab.jobId !== undefined) return null
   const bound = sessions.find((s) => s.tabId === tab.id)
   if (bound?.overseer || tab.ended?.overseer) return null
@@ -165,21 +172,58 @@ export function sessionEndedBody(title: string, files: string[]): string {
   return `"${title}" ended with unsaved changes in ${unsavedFilesPhrase(files)}. Keep for later holds them until you quit Koloft, which asks again.`
 }
 
-export function unexpectedExitNotice(
-  exit: { exitCode: number; signal?: number; accountIssue?: string },
+export interface WhyItEnded {
+  fromOutside: boolean
+  beforeItStarted: boolean
+  onItsRow: string
+  onItsBar: string
+  onItsScreen: string
+}
+
+export function whyItEnded(
+  exit: { exitCode: number; signal?: number; hostStopped?: true; accountIssue?: string },
   backend: SessionBackend,
   everBound: boolean
-): string {
+): WhyItEnded {
   const agent = BACKEND_LABEL[backend]
   const noAccount = agentUi(backend).shimFindsNoAccount
   // ADR-0030
   if (noAccount.inItsSessionTab && !exit.signal && exit.exitCode === SHIM_FOUND_NO_ACCOUNT_EXIT)
-    return exit.accountIssue || noAccount.notice
+    return sameWords(exit.accountIssue || noAccount.notice, !everBound)
   // PLATFORM§29
-  const how = exit.signal ? `killed by signal ${exit.signal}` : `exit code ${exit.exitCode}`
-  if (!everBound) return `${agent} closed before the session started (${how})`
-  if (exit.signal) return `${agent} session ended: ${how}`
-  return `${agent} session ended unexpectedly (${how})`
+  const how = exit.signal ? `signal ${exit.signal}` : `exit code ${exit.exitCode}`
+  if (!everBound) return sameWords(`${agent} closed before the session started (${how})`, true)
+  if (exit.hostStopped) return sameWords(ITS_TERMINAL_HOST_STOPPED, false)
+  if (!endedFromOutside(exit)) return sameWords(`${agent} stopped with an error (${how})`, false)
+  return {
+    fromOutside: true,
+    beforeItStarted: false,
+    onItsRow: ENDED_FROM_OUTSIDE,
+    onItsBar: 'Something outside Koloft ended this session',
+    onItsScreen: `${ENDED_FROM_OUTSIDE} (${how})`
+  }
+}
+
+const ENDED_FROM_OUTSIDE = 'Ended by something outside Koloft'
+const ITS_TERMINAL_HOST_STOPPED = 'Koloft’s own terminal host stopped, and this terminal with it'
+
+const sameWords = (words: string, beforeItStarted: boolean): WhyItEnded => ({
+  fromOutside: false,
+  beforeItStarted,
+  onItsRow: words,
+  onItsBar: words,
+  onItsScreen: words
+})
+
+export function endedNoticeText(ended: { title: string; why: WhyItEnded }[]): string {
+  const [{ title, why }] = ended
+  if (ended.length === 1)
+    return why.fromOutside
+      ? `“${title}” was ended by something outside Koloft`
+      : `“${title}”: ${why.onItsRow}`
+  return ended.every((e) => e.why.fromOutside)
+    ? `${ended.length} sessions were ended by something outside Koloft`
+    : `${ended.length} sessions ended unexpectedly`
 }
 
 export const HOW_TO_START_AGAIN = '⇧⌘R starts it again'

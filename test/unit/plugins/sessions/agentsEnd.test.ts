@@ -76,10 +76,10 @@ const ITS_OWN_ANSWERS: Parameters<typeof storedBackend>[2] = {
 
 function backendsOf(
   stored: SessionsKeptInAStore[],
-  firstAgentTold: (tabId: string, crashed: boolean) => void = () => {}
+  firstAgentTold: (tabId: string, unexpected: boolean) => void = () => {}
 ): SessionBackends {
   const first = new ClaudeBackend(NO_TAB_OPEN_AND_NO_OTHER_PART_ASKED)
-  first.tabExited = ({ tabId, crashed }) => firstAgentTold(tabId, crashed)
+  first.tabExited = ({ tabId, unexpected }) => firstAgentTold(tabId, !!unexpected)
   const inListOrder: SessionBackend[] = [
     first,
     ...stored.map((sessions) =>
@@ -117,7 +117,6 @@ const everyPromiseStepRan = (): Promise<void> => new Promise((resolve) => setTim
 const exitOf = (tabId: string, over: Partial<TabExit> = {}): TabExit => ({
   tabId,
   exitCode: 0,
-  crashed: false,
   ...over
 })
 
@@ -137,27 +136,31 @@ const withTabs = (
   })
 
 describe('a tab whose terminal ended, as the agents are told of it', () => {
-  it('the first agent of the list hears of every tab, a plain terminal too; then the agent that has the tab ends it, with -1 for a signal and the exit code otherwise; all of it before the call returns', () => {
+  it('the first agent of the list hears of every tab, a plain terminal too; then the agent that has the tab ends it, with -1 for a signal or an unexpected end with exit code 0 and the exit code otherwise; all of it before the call returns', () => {
     const said: string[] = []
     const backends = backendsOf(
       [withTabs('codex', ['t-codex'], said), withTabs('agy', ['t-agy'], said)],
-      (tabId, crashed) => said.push(`claude hears ${tabId} ended, crashed ${crashed}`)
+      (tabId, unexpected) => said.push(`claude hears ${tabId} ended, unexpected ${unexpected}`)
     )
     const noFailure = (error: unknown): void => void said.push(`failed ${String(error)}`)
 
     backends.tabExited(exitOf('t-codex', { signal: 15 }), noFailure)
     expect(said).toEqual([
-      'claude hears t-codex ended, crashed false',
+      'claude hears t-codex ended, unexpected false',
       'codex stops t-codex with -1'
     ])
 
     said.length = 0
-    backends.tabExited(exitOf('t-agy', { exitCode: 3, crashed: true }), noFailure)
-    expect(said).toEqual(['claude hears t-agy ended, crashed true', 'agy stops t-agy with 3'])
+    backends.tabExited(exitOf('t-agy', { exitCode: 3, unexpected: true }), noFailure)
+    expect(said).toEqual(['claude hears t-agy ended, unexpected true', 'agy stops t-agy with 3'])
+
+    said.length = 0
+    backends.tabExited(exitOf('t-agy', { unexpected: true }), noFailure)
+    expect(said).toEqual(['claude hears t-agy ended, unexpected true', 'agy stops t-agy with -1'])
 
     said.length = 0
     backends.tabExited(exitOf('t-shell'), noFailure)
-    expect(said).toEqual(['claude hears t-shell ended, crashed false'])
+    expect(said).toEqual(['claude hears t-shell ended, unexpected false'])
   })
 
   it('an agent whose ending of the tab fails later hands that failure to the caller, and one that ends it well hands nothing', async () => {

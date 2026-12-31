@@ -1,6 +1,6 @@
 # Koloft plugin format
 
-Format version 7. Only plugins built into Koloft exist.
+Format version 8. Only plugins built into Koloft exist.
 
 This page says what a Koloft plugin is, what its manifest (the plain-data file that says what
 the plugin is and what it owns) contains, and how a plugin's code plugs into Koloft. It is
@@ -257,7 +257,7 @@ export const plugin: PluginManifest = {
 
 | Field | Type | Meaning |
 |---|---|---|
-| `formatVersion` | the number `7` | the format version this manifest is written for |
+| `formatVersion` | the number `8` | the format version this manifest is written for |
 | `id` | string | the plugin's id; equal to its folder name |
 | `name` | string | the name a person sees, such as `Passwords and sign-in` |
 | `does` | string | one line a person reads in Settings ▸ Plugins and at the top of the plugin's page; `{{butler-name}}` stands for the butler's name |
@@ -1186,7 +1186,8 @@ either:
 
 ## Format version
 
-`PLUGIN_FORMAT_VERSION` in `src/core/plugin.ts` is `7`. Version 7 took out a small job's
+`PLUGIN_FORMAT_VERSION` in `src/core/plugin.ts` is `8`. Version 8 took `crashed`
+out of what `tab-exited` and `tab-torn-down` carry; `unexpected` says it. Version 7 took out a small job's
 `name` and `does`, and the prompt values `session-model-tiers` and `koloft-help-pick-model`.
 Version 6 added `turn-failed` as a
 kind of `attention-changed` mark (with an optional `error` line), and an optional `error` line

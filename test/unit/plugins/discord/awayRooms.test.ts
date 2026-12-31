@@ -91,13 +91,25 @@ describe('what reaches the phone of an owner who is away, with no butler woken',
     expect(lobby).toEqual([])
   })
 
-  it('a session with no room that stopped unexpectedly is one line in the butler’s channel; one that had a room, which said so itself, is none', () => {
+  it('a session with no room that stopped unexpectedly is one line in the butler’s channel; several that stopped within the same moment, though marked one after another, are one line naming each; one that had a room, which said so itself, is none', () => {
     const { marks, opened, lobby, looked } = made()
     marks.push(mark({ kind: 'exited' }))
     looked()
     looked()
     expect(opened).toEqual([])
-    expect(lobby).toEqual([stoppedWithNoRoom('session t1')])
+    expect(lobby).toEqual([stoppedWithNoRoom(['session t1'])])
+
+    const several = made()
+    for (const tabId of ['t1', 't2', 't3']) {
+      several.marks.push(mark({ tabId, kind: 'exited' }))
+      several.awayRooms.marked()
+      vi.advanceTimersByTime(1)
+    }
+    several.looked()
+    several.looked()
+    expect(several.lobby).toEqual([
+      '⚠ 3 sessions stopped unexpectedly: **session t1**, **session t2**, **session t3**.'
+    ])
 
     let roomed = true
     const had = made({ inRoom: () => roomed })
