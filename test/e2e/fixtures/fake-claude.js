@@ -1771,6 +1771,7 @@ function goOnInTheBackground() {
   movedTo = null
 }
 
+let theLaterLinesInOrder = Promise.resolve()
 function handleLine(line, peerMessage) {
   let text = line.replace(ESC, '').trim()
   if (worktreeChoicePending) {
@@ -2584,10 +2585,12 @@ function handleLine(line, peerMessage) {
   if (text.startsWith('/later ')) {
     const later = text.slice('/later '.length)
     const marker = path.join(home, 'go-later')
-    void untilExists(marker).then(() => {
-      fs.rmSync(marker, { force: true })
-      handleLine(later)
-    })
+    theLaterLinesInOrder = theLaterLinesInOrder
+      .then(() => untilExists(marker))
+      .then(() => {
+        fs.rmSync(marker, { force: true })
+        handleLine(later)
+      })
     process.stdout.write(`[fake-claude] armed ${later}\r\n> `)
     return
   }

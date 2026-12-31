@@ -302,7 +302,7 @@ export const start: PluginStart<
     const tabId = p.live?.tabId ?? (await d.resume(p.row))
     const subject: RoomSubject = {
       tabId,
-      key: p.row.id,
+      key: r.keyOf(tabId) ?? p.row.id,
       name: p.title,
       backend: p.row.backendId,
       workspace: p.workspace

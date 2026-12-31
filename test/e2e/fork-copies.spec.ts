@@ -11,8 +11,10 @@ import { expectBranchGone, runGit } from './helpers/gitFixture'
 import {
   boundSessionId,
   centerTerm,
+  crashesAndOpensAgain,
   FAKE_SESSION_TITLE,
   gitInit,
+  layoutOnDisk,
   menuItemTexts,
   oneStillRunning,
   openMenu,
@@ -35,15 +37,22 @@ import {
 } from './helpers/p1'
 import {
   addRemoteWorkspace,
+  breakConnection,
+  healConnection,
+  holdCallsNamingAllOf,
   installFakeRemote,
   killFakeRemote,
+  letHeldCallsThrough,
   machineHome,
+  mirrorProjectDir,
   remoteDir,
   remoteKey,
-  REMOTE_WS_NAME
+  REMOTE_WS_NAME,
+  sshCommands,
+  theMachineWantsAPassword
 } from './helpers/remote'
 import { koloftRunIn, rowOfTab, typeIn } from './helpers/remoteTab'
-import { openTabsFile } from './helpers/restartTabs'
+import { openTabsFile, theOpenTabAsKoloftSavedIt } from './helpers/restartTabs'
 import { WELCOME_PAGE } from './helpers/workbench'
 
 const LOCAL_CASE_TAKES_MS = 240_000
@@ -80,6 +89,52 @@ async function theOneJob(home: string): Promise<Job> {
   await expect.poll(() => runningJobs(home).length, within).toBe(1)
   return runningJobs(home)[0]
 }
+
+const conversationOf = (home: string, pid: number): string =>
+  JSON.parse(fs.readFileSync(path.join(home, '.claude', 'sessions', `${pid}.json`), 'utf8'))
+    .sessionId
+
+async function takesTheMoveThatWaits(home: string, pid: number): Promise<string> {
+  const before = conversationOf(home, pid)
+  fs.writeFileSync(path.join(home, 'go-later'), '')
+  await expect.poll(() => conversationOf(home, pid), within).not.toBe(before)
+  return conversationOf(home, pid)
+}
+
+async function movesWait(page: Page, tabId: string, ...moves: string[]): Promise<void> {
+  for (const move of moves) {
+    await typeIn(page, tabId, `/later ${move}\r`)
+    await expect.poll(() => terminalText(page, tabId), within).toContain(`armed ${move}`)
+  }
+}
+
+const theCopyHereSays = (env: E2EEnv, sessionId: string, said: string): Promise<void> => {
+  const itsCopyHere = path.join(mirrorProjectDir(env), `${sessionId}.jsonl`)
+  return expect
+    .poll(() => fs.existsSync(itsCopyHere) && fs.readFileSync(itsCopyHere, 'utf8'), within)
+    .toContain(said)
+}
+
+const theOnlyRunOfATaskWas = (env: E2EEnv, sessionId: string): void =>
+  fs.writeFileSync(
+    path.join(env.userData, 'cron.json'),
+    JSON.stringify({
+      version: 1,
+      jobs: [
+        {
+          id: 'nightly',
+          workspacePath: remoteKey(env),
+          name: 'Nightly check',
+          task: 'Check the build.',
+          schedule: { kind: 'daily', at: '03:00' },
+          permission: 'same',
+          enabled: true,
+          createdAt: 1,
+          history: [{ dueAt: 2, state: 'ended', sessionId, liveState: 'done' }]
+        }
+      ]
+    })
+  )
 
 const theCopysFirstLineIs = (home: string, line: string): void =>
   fs.writeFileSync(path.join(home, 'fake-claude-task-line'), line)
@@ -472,6 +527,118 @@ for (const remote of [false, true]) {
       )
       await expect(opened).toHaveClass(/\bst-waiting\b/)
       expect(await boundSessionId(page, tab)).toBe(branch)
+    } finally {
+      await quitAndClose(app)
+      if (remote) killFakeRemote(env)
+    }
+  })
+}
+
+for (const remote of [false, true]) {
+  // CC§5 ADR-0044 ADR-0062
+  test(`a /branch and a /clear that waited behind the turn of a Claude Code session ${remote ? 'on a machine over SSH ' : ''}and took effect while Koloft was closed: once it is open again the one tab, with its Keep running mark, holds the conversation that runs, no second Claude is started, and both conversations left have a row at rest${remote ? '; when the machine is away as Koloft opens, nothing is started, and once it answers, the tab comes back by itself on the one that runs, also with a click on the old row meanwhile, which then rests, and as the run of the scheduled task it was; when the machine wants a password, a wrong one and then the right one bring the tab back there too' : ''}`, async ({
+    env
+  }) => {
+    test.setTimeout(remote ? REMOTE_CASE_TAKES_MS : LOCAL_CASE_TAKES_MS)
+    seedSettings(env, { hintsOff: true })
+    if (remote) installFakeRemote(env)
+    const home = remote ? machineHome(env) : env.home
+    const folder = remote ? remoteDir(env) : env.workspaces.a
+    const ws = remote ? REMOTE_WS_NAME : 'ws-a'
+    fs.writeFileSync(path.join(home, 'fake-claude-busy-ms'), String(REMOTE_CASE_TAKES_MS))
+    let app = await launchApp(env)
+    try {
+      let page = await app.firstWindow()
+      await waitBooted(page)
+      if (remote) await addRemoteWorkspace(page, env)
+      await startSessionIn(page, ws, { remote })
+      await waitStartupTurnOver(page, ws)
+      const [{ pid, sessionId: first }] = readCalls(env)
+      const itsTab = await tabOf(wsRows(page, ws))
+      await pickInMenu(page, wsRows(page, ws), 'Keep running')
+      await expect(wsRows(page, ws).locator('.ws-tab-resident')).toBeVisible()
+      await expect.poll(() => layoutOnDisk(env).resident, within).toEqual([first])
+      await movesWait(page, itsTab, '/branch', '/clear')
+      await typeIn(page, itsTab, '/busy\r')
+      await expect(wsRows(page, ws)).toHaveClass(/\bst-working\b/, within)
+      await theOpenTabAsKoloftSavedIt(env, first)
+
+      const holdsTheOneThatRuns = async (running: string, title: string): Promise<string> => {
+        const open = wsRows(page, ws).and(page.locator('[data-tab-id]'))
+        await expect(open).toHaveCount(1, within)
+        const tab = await tabOf(open)
+        await expect.poll(() => boundSessionId(page, tab), within).toBe(running)
+        await expect(open.locator('.ws-tab-resident')).toBeVisible()
+        await typeIn(page, tab, `${title}\r`)
+        await expect.poll(() => terminalText(page, tab), within).toContain(`handled: ${title}`)
+        expect(fs.readFileSync(transcriptFile(home, folder, running), 'utf8')).toContain(title)
+        await expect(open).toHaveClass(/\bst-waiting\b/, within)
+        expect(readCalls(env)).toHaveLength(1)
+        expect(processAlive(pid)).toBe(true)
+        return tab
+      }
+
+      let running = ''
+      ;({ app, page } = await crashesAndOpensAgain(app, env, async () => {
+        endTheBusyTurnOf(home, first)
+        await expect
+          .poll(() => fs.readFileSync(transcriptFile(home, folder, first), 'utf8'), within)
+          .toContain('Busy turn finished.')
+        await takesTheMoveThatWaits(home, pid)
+        running = await takesTheMoveThatWaits(home, pid)
+      }))
+      const tab = await holdsTheOneThatRuns(running, 'after two moves')
+      await expect(wsRows(page, ws)).toHaveCount(3)
+      for (const left of [FAKE_SESSION_TITLE, 'Set up the project notes (Branch)'])
+        await expect(wsRows(page, ws).filter({ hasText: left })).toHaveClass(/\bcold\b/)
+      if (!remote) return
+
+      await movesWait(page, tab, '/clear')
+      await theOpenTabAsKoloftSavedIt(env, running)
+      await theCopyHereSays(env, running, 'after two moves')
+      ;({ app, page } = await crashesAndOpensAgain(app, env, async () => {
+        breakConnection(env)
+        theOnlyRunOfATaskWas(env, running)
+        running = await takesTheMoveThatWaits(home, pid)
+      }))
+      await expect(page.locator('.toast-msg', { hasText: 'Could not start' })).toBeVisible(within)
+      const oldRow = wsRows(page, ws).filter({ hasText: 'after two moves' })
+      await expect(oldRow).toHaveClass(/\bcold\b/)
+      holdCallsNamingAllOf(env, ['list-panes -a -F'])
+      healConnection(env)
+      await expect
+        .poll(() => sshCommands(env, 'held').length, {
+          timeout: REMOTE_CASE_TAKES_MS / 4
+        })
+        .toBeGreaterThan(0)
+      await oldRow.click()
+      await expect(oldRow).toHaveClass(/\bst-pending\b/)
+      letHeldCallsThrough(env)
+      const tabOfTheRun = await holdsTheOneThatRuns(running, 'after a third move')
+      await expect(wsRows(page, ws)).toHaveCount(4)
+      await expect(oldRow).toHaveClass(/\bcold\b/)
+      await expect(oldRow).not.toHaveClass(/\bst-pending\b/)
+      const { live } = await page.evaluate(() => window.api.cron.list())
+      expect(live).toMatchObject([{ tabId: tabOfTheRun, sessionId: running }])
+
+      await movesWait(page, tabOfTheRun, '/clear', '/clear')
+      await theOpenTabAsKoloftSavedIt(env, running)
+      await theCopyHereSays(env, running, 'after a third move')
+      ;({ app, page } = await crashesAndOpensAgain(app, env, async () => {
+        theMachineWantsAPassword(env, 'a wrong one')
+        await takesTheMoveThatWaits(home, pid)
+        running = await takesTheMoveThatWaits(home, pid)
+      }))
+      const heldBefore = wsRows(page, ws).filter({ hasText: 'after a third move' })
+      await expect(heldBefore).toContainText('exited (code 4)', within)
+      const endedTab = await tabOf(heldBefore)
+      theMachineWantsAPassword(env, 'the right one')
+      await heldBefore.click()
+      await sendShortcut(app, 'shortcut:restart-session')
+      await expect(rowOfTab(page, endedTab)).toHaveCount(0, within)
+      await holdsTheOneThatRuns(running, 'after a password')
+      await expect(wsRows(page, ws)).toHaveCount(6)
+      await expect(heldBefore).toHaveClass(/\bcold\b/)
     } finally {
       await quitAndClose(app)
       if (remote) killFakeRemote(env)
