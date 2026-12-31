@@ -37,7 +37,7 @@ div.wl [data-step="4" role="dialog" aria-label="Welcome to Koloft"]
       {display: block; font-size: 64px; font-weight: 700; line-height: 1.04; letter-spacing: -2.24px; text-align: center; transform: translate(0px, 0px); filter: blur(0px); margin: 4px 0px 0px 0px}
       "Built for you."
       span.wl-script
-        {display: inline; position: relative; color: rgba(0, 0, 0, 0); font-family: "Instrument Serif", Georgia, serif; font-weight: 400; font-style: italic; letter-spacing: -0.64px; padding: 0px 5.12px 0px 0px}
+        {display: inline; position: relative; color: rgba(0, 0, 0, 0); font-family: "Instrument Serif", Georgia, serif; font-weight: 400; font-style: italic; letter-spacing: -0.64px; white-space: nowrap; padding: 0px 5.12px 0px 0px}
         "And for your agents."
         svg [aria-hidden="true"]
           {display: block; position: absolute; width: 0px; height: 0px; overflow-x: hidden; overflow-y: hidden}
