@@ -69,7 +69,8 @@ export const agent = {
   },
   // AGY§25
   envNameOfItsSessionIdInCommandsItRuns: 'ANTIGRAVITY_CONVERSATION_ID',
-  envNamesThatSwitchItsUpdates: [],
+  // AGY§3
+  envNamesThatSwitchItsUpdates: ['AGY_CLI_DISABLE_AUTO_UPDATE'],
   shellTestThatABackgroundCopyRunsTheCommand: 'false',
   // AGY§21
   namedModels: [

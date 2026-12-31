@@ -53,7 +53,9 @@ export interface Machine {
   sh(script: string, args: string[], opts?: RunOnMachineOptions): Promise<BytesResult>
   runScript(script: string, args: string[], timeoutMs?: number): Promise<string | null>
   reachOrThrow(): Promise<void>
-  reachAndAskForUpdateSwitches(): Promise<() => Promise<Record<string, string>>>
+  reachAndAskForUpdateSwitches(
+    names: readonly string[]
+  ): Promise<() => Promise<Record<string, string>>>
   sshArgs(background: boolean): string[]
   noteRoomWhenItEnds(backgroundSsh: ChildProcess): void
   loginPath(): Promise<string>

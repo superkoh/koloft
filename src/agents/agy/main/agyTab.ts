@@ -117,6 +117,7 @@ export interface AgyMachineLaunch {
   cwd: string
   resumeId?: string
   env: Record<string, string>
+  updateSwitchesNow(): Promise<Record<string, string>>
   portOffset?: number
   standing?: StandingInstructions
   program: TabProgram

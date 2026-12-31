@@ -1532,10 +1532,11 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       (await agyHeldElsewhere(machine, resumeId))
     )
       throw new Error(HELD_ELSEWHERE)
-    const [apiKey, config, resumesOn] = await Promise.all([
+    const [apiKey, config, resumesOn, updateSwitchesNow] = await Promise.all([
       this.deps.apiKeyOf(pick.account),
       readAgyConfig(machine, pick.account, remote.saidWhenTheMachineWantsAPasswordFirst(this.id)),
-      this.pickToResumeOn(opts, launch)
+      this.pickToResumeOn(opts, launch),
+      machine.reachAndAskForUpdateSwitches(agyManifest.envNamesThatSwitchItsUpdates)
     ])
     const picked = { ...opts, ...resumesOn }
     this.assertStarting()
@@ -1585,6 +1586,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         ...(signIn ? { [AGY_SIGN_IN_FROM_KOLOFT]: signIn } : {}),
         ...(ownerTitle ? { [AGY_OWNER_TITLE_ENV]: ownerTitle } : {})
       },
+      updateSwitchesNow,
       program: agyTab({
         tabId,
         account: pick.account,
