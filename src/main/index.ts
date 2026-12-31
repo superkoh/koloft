@@ -2675,7 +2675,7 @@ const todoCommand: PluginStartDeps['todo'] = {
   },
   deleting: (row) => treeRemovals.has(row.cwd),
   worktrees: sessionDeps.worktrees,
-  repoOf: (wsPath) => hosts.of(wsPath).github.ownerSlashName(wsPath),
+  repoOf: (wsPath) => hosts.of(wsPath).github.ownerSlashNameOrThrow(wsPath),
   ghOfRepo: (wsPath) => hosts.of(wsPath).github.ghOfRepo(wsPath),
   mergedHeadsByBranch: (wsPath) => hosts.of(wsPath).github.mergedHeadsByBranch(wsPath),
   mergedHeads: (dir, branch) => mergedHeads(dir, branch),
