@@ -33,9 +33,10 @@ describe('parseGithubRemote', () => {
     expect(parseGithubRemote('')).toBeNull()
   })
 
-  it('refuses a path that is not exactly owner/repo', () => {
+  it('refuses a path that is not exactly owner/repo, or that has a stray %', () => {
     expect(parseGithubRemote('https://github.com/superkoh')).toBeNull()
     expect(parseGithubRemote('https://github.com/acme/widgets/tree/main')).toBeNull()
+    expect(parseGithubRemote('https://github.com/acme/100%.git')).toBeNull()
   })
 })
 

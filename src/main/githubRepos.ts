@@ -34,8 +34,8 @@ const USUAL_REMOTE = 'origin'
 const NOWHERE: RepoPlace = { repo: null, remote: USUAL_REMOTE, mayBePushedTo: false }
 const MAY_BE_ONE_OF_SEVERAL: RepoPlace = { ...NOWHERE, amongSeveral: { own: null, repos: null } }
 
-const REMOTE_URLS_AND_A_KEY_EVERY_REPOSITORY_HAS =
-  '^(remote\\..*\\.url|core\\.repositoryformatversion)$'
+const loginsOf = (accounts: AccountOnAServer[]): string =>
+  JSON.stringify(accounts.map(({ host, login }) => [host, login]))
 
 function onGithub(repository: string): GithubRepo | null {
   const [server, owner, repo, ...more] = repository.split('/')
@@ -52,9 +52,16 @@ export interface GithubReposOptions {
   now?: () => number
 }
 
+interface PlaceLook {
+  at: number
+  place: RepoPlace
+  accounts?: string
+  gotNoAnswer?: true
+}
+
 // PLATFORM§1
 export class GithubRepos {
-  private places = new Map<string, { at: number; place: RepoPlace; accounts?: string }>()
+  private places = new Map<string, PlaceLook>()
   readonly fixture: GithubFixture | null
   private gitBin: string
 
@@ -70,6 +77,17 @@ export class GithubRepos {
   async ownerSlashName(root: string, fresh = false): Promise<string | null> {
     const repo = this.fixture ? this.fixture[root] : await this.repoOf(root, fresh)
     return repo ? slug(repo) : null
+  }
+
+  async ownerSlashNameOrThrow(root: string): Promise<string | null> {
+    const repo = this.fixture ? this.fixture[root] : (await this.placeOrThrow(root)).repo
+    return repo ? slug(repo) : null
+  }
+
+  async ownerSlashNameWhoeverIsSignedInOrThrow(root: string): Promise<string | null> {
+    if (this.fixture) return this.ownerSlashName(root)
+    const { repo, amongSeveral } = await this.placeOrThrow(root)
+    return repo && !amongSeveral ? slug(repo) : null
   }
 
   async repoOfAFolder(root: string, fresh: boolean): Promise<RepoOfAFolder> {
@@ -98,40 +116,64 @@ export class GithubRepos {
   }
 
   async placeOf(root: string, force: boolean): Promise<RepoPlace> {
-    const known = this.places.get(root)
-    const accounts = this.opts.accounts?.() ?? []
-    const accountsNow = JSON.stringify(accounts.map(({ host, login }) => [host, login]))
-    const isStillTrue =
-      known &&
-      this.now() - known.at < TTL_MS &&
-      (known.accounts === undefined || known.accounts === accountsNow)
-    if (isStillTrue && !force) return known.place
-    const out = await this.git(root, [
-      'config',
-      '--get-regexp',
-      REMOTE_URLS_AND_A_KEY_EVERY_REPOSITORY_HAS
-    ])
-    if (out === null && known) return known.place.amongSeveral ? MAY_BE_ONE_OF_SEVERAL : NOWHERE
-    const url = pickRemoteUrl(out ?? '')
-    const hasRemotes = /^remote\./m.test(out ?? '')
-    if (url || !hasRemotes) {
-      const place = url
-        ? { repo: parseGithubRemote(url), remote: USUAL_REMOTE, mayBePushedTo: true }
-        : out === null
-          ? MAY_BE_ONE_OF_SEVERAL
-          : NOWHERE
-      this.places.set(root, { at: this.now(), place })
-      return place
-    }
-    const place = await this.placeAmongSeveral(root, accounts)
-    if (place.amongSeveral?.repos)
-      this.places.set(root, { at: this.now(), place, accounts: accountsNow })
-    return place
+    const kept = this.keptLook(root)
+    if (kept && !force) return kept.place
+    return this.lookOrThrow(root).catch(() => this.placeWithNoAnswer(root))
   }
 
-  private async placeAmongSeveral(root: string, accounts: AccountOnAServer[]): Promise<RepoPlace> {
+  private async placeOrThrow(root: string): Promise<RepoPlace> {
+    const kept = this.keptLook(root)
+    return kept && !kept.gotNoAnswer ? kept.place : this.lookOrThrow(root)
+  }
+
+  private keptLook(root: string): PlaceLook | undefined {
+    const look = this.places.get(root)
+    const isStillTrue =
+      look &&
+      this.now() - look.at < TTL_MS &&
+      (look.accounts === undefined || look.accounts === loginsOf(this.accounts()))
+    return isStillTrue ? look : undefined
+  }
+
+  private accounts(): AccountOnAServer[] {
+    return this.opts.accounts?.() ?? []
+  }
+
+  private placeWithNoAnswer(root: string): RepoPlace {
+    const before = this.places.get(root)
+    return before && !before.place.amongSeveral ? NOWHERE : MAY_BE_ONE_OF_SEVERAL
+  }
+
+  private async lookOrThrow(root: string): Promise<RepoPlace> {
+    try {
+      const out = await this.gitOrThrow(root, ['config', '--get-regexp', '^remote\\..*\\.url'])
+      const url = pickRemoteUrl(out ?? '')
+      if (url || !out) {
+        const place = url
+          ? { repo: parseGithubRemote(url), remote: USUAL_REMOTE, mayBePushedTo: true }
+          : NOWHERE
+        this.places.set(root, { at: this.now(), place })
+        return place
+      }
+      const accounts = this.accounts()
+      const place = await this.placeAmongSeveralOrThrow(root, accounts)
+      this.places.set(root, { at: this.now(), place, accounts: loginsOf(accounts) })
+      return place
+    } catch (error) {
+      if (!this.keptLook(root)) {
+        const place = this.placeWithNoAnswer(root)
+        this.places.set(root, { at: this.now(), place, gotNoAnswer: true })
+      }
+      throw error
+    }
+  }
+
+  private async placeAmongSeveralOrThrow(
+    root: string,
+    accounts: AccountOnAServer[]
+  ): Promise<RepoPlace> {
     const said = await remotesOfAClone(root, this.opts.machine ?? THIS_MAC, accounts)
-    if (!said) return MAY_BE_ONE_OF_SEVERAL
+    if (!said) throw new Error('git gave no answer')
     if (!said.own) return { ...NOWHERE, amongSeveral: { own: null, repos: said.repos } }
     const { name, repo, mayBePushedTo } = said.own
     return {
@@ -169,15 +211,16 @@ export class GithubRepos {
     root: string,
     by = ['--limit', String(MERGED_PULLS_IN_ONE_PAGE)]
   ): Promise<Map<string, string[]> | null> {
-    const repo = await this.repoFor(root)
-    if (!repo) return new Map()
+    const repo = await this.ownerSlashNameOrThrow(root).catch(() => undefined)
+    if (repo === undefined) return null
+    if (repo === null) return new Map()
     const gh = this.ghFor(root)
     if (!gh) return null
     const r = await gh([
       'pr',
       'list',
       '--repo',
-      slug(repo),
+      repo,
       '--state',
       'merged',
       ...by,
@@ -193,7 +236,11 @@ export class GithubRepos {
     return heads
   }
 
-  async git(root: string, args: string[], remote = false): Promise<string | null> {
+  git(root: string, args: string[], remote = false): Promise<string | null> {
+    return this.gitOrThrow(root, args, remote).catch(() => null)
+  }
+
+  private async gitOrThrow(root: string, args: string[], remote = false): Promise<string | null> {
     if (this.opts.git) return this.opts.git(root, args, remote)
     try {
       const { stdout } = await execFile(this.gitBin, ['-C', root, ...args], {
@@ -204,8 +251,10 @@ export class GithubRepos {
           : { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
       })
       return stdout
-    } catch {
-      return null
+    } catch (error) {
+      const gitAnswered = typeof (error as { code?: unknown }).code === 'number'
+      if (gitAnswered) return null
+      throw new Error('git gave no answer')
     }
   }
 }

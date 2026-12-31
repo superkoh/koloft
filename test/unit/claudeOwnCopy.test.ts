@@ -546,14 +546,15 @@ describe('once the list names a version', () => {
 describe('the plugins of a tab that runs the copy', () => {
   const pluginsAreUpdatedIn = (tabId: string): boolean =>
     settingsOfTab(tabId).env.FORCE_AUTOUPDATE_PLUGINS === '1'
+  const koloftStartsToReadTheirShellProfile = (): Promise<void> => theListNames(LISTED)
 
-  beforeEach(async () => {
+  beforeEach(() => {
     thePersonHas(OLDER)
     koloftHas(LISTED)
-    await theListNames(LISTED)
   })
 
   it('still get their updates, though the copy itself does not', async () => {
+    await koloftStartsToReadTheirShellProfile()
     await startTab('tab')
     expect(pluginsAreUpdatedIn('tab')).toBe(true)
   })
@@ -574,6 +575,7 @@ describe('the plugins of a tab that runs the copy', () => {
     }
   ])('get none when the person turned updates off $where', async ({ turnOff }) => {
     turnOff()
+    await koloftStartsToReadTheirShellProfile()
     expect(await aTabThatStartsRuns('tab')).toBe(copyOf(LISTED))
     expect(pluginsAreUpdatedIn('tab')).toBe(false)
   })

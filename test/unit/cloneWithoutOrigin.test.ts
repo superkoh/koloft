@@ -68,20 +68,42 @@ cd '${path.join(home, 'servers')}'/"\${at#*@}" && exec git shell -c "$asked"
   vi.stubEnv('PATH', `${bin}:${process.env.PATH}`)
 }
 
-const gitCannotAnswer = (): string => path.join(home, 'git-cannot-answer')
+type Answered = 'everything' | 'only the names of the remotes' | 'nothing'
+const whatIsAnswered = (): string => path.join(home, 'what-is-answered')
 
-function putAGitThatCanStopAnsweringFirstOnPath(): void {
+function fromNowOnIsAnswered(what: Answered): void {
+  fs.writeFileSync(whatIsAnswered(), `${what}\n`)
   const bin = path.join(home, '.local', 'bin')
-  const withoutIt = process.env.PATH!.replace(`${bin}:`, '')
-  fs.writeFileSync(
-    path.join(bin, 'git'),
-    `#!/bin/sh
-[ -e '${gitCannotAnswer()}' ] && exit 1
-PATH='${withoutIt}' exec git "$@"
+  const withoutThese = process.env.PATH!.replace(`${bin}:`, '')
+  for (const [name, answersWhile] of [
+    ['git', 'everything|only*'],
+    ['sh', 'everything']
+  ])
+    fs.writeFileSync(
+      path.join(bin, name),
+      `#!/bin/sh
+read -r answered <'${whatIsAnswered()}'
+case $answered in ${answersWhile}) ;; *) kill -9 $$ ;; esac
+PATH='${withoutThese}' exec ${name} "$@"
 `,
-    { mode: 0o755 }
-  )
+      { mode: 0o755 }
+    )
 }
+
+type SshRun = ReturnType<typeof shellOnThisMacAsTheMachine>
+
+const overALinkThatCanBreak =
+  (run: SshRun): SshRun =>
+  async (cmd, opts) => {
+    const answered = fs.existsSync(whatIsAnswered())
+      ? fs.readFileSync(whatIsAnswered(), 'utf8').trim()
+      : 'everything'
+    const script = Buffer.from(cmd.split(' ').at(-1)!, 'base64').toString('utf8')
+    const readsTheNames = script.includes('--get-regexp')
+    return answered === 'everything' || (answered.startsWith('only') && readsTheNames)
+      ? run(cmd, opts)
+      : { code: 255, stdout: Buffer.alloc(0), stderr: 'client_loop: send disconnect: Broken pipe' }
+  }
 
 beforeEach(() => {
   home = fs.realpathSync(tempFolderGoneAfterTheTest('koloft-no-origin-'))
@@ -142,9 +164,11 @@ const thisMac = (): Host =>
 const theMachine = (): Host =>
   new SshHost(MACHINE, {
     moreSkillFoldersInTheHome: () => [],
-    run: shellOnThisMacAsTheMachine(
-      () => home,
-      () => '/bin/sh'
+    run: overALinkThatCanBreak(
+      shellOnThisMacAsTheMachine(
+        () => home,
+        () => '/bin/sh'
+      )
     ),
     shell: () => ({ spawnCwd: '/' }),
     watch: () => {},
@@ -300,14 +324,14 @@ describe.each([
     expect(await whatEachPlaceUses(start(), rootAt(dir), dir)).toEqual(everythingOn('sam', 'sam'))
   })
 
-  it.each<[string, Remotes, string]>([
-    ['with an origin', { origin: 'acme', sam: 'sam' }, 'acme/shop'],
-    ['with my own copy and the original', FORKED, 'sam-work/shop']
+  it.each<[string, Answered, Remotes, string]>([
+    ['with an origin', 'nothing', { origin: 'acme', sam: 'sam' }, 'acme/shop'],
+    ['with my own copy and the original', 'nothing', FORKED, 'sam-work/shop'],
+    ['with my own copy and the original', 'only the names of the remotes', FORKED, 'sam-work/shop']
   ])(
-    'in a clone %s, one git read that fails while the git menu opens or a push runs takes neither the panel nor the counts away afterwards',
-    async (_what, remotes, repo) => {
+    'in a clone %s, a look that is answered %s while the git menu opens or a push runs takes neither the panel nor the counts away afterwards',
+    async (_what, answered, remotes, repo) => {
       const root = rootAt(cloneWith(remotes))
-      putAGitThatCanStopAnsweringFirstOnPath()
       const host = start()
       const lookup = new GithubLookup(host.github)
       const seen = async (): Promise<unknown> => ({
@@ -316,10 +340,11 @@ describe.each([
       })
       const both = { panel: `https://github.com/${repo}`, counts: repo }
       expect(await seen()).toEqual(both)
-      fs.writeFileSync(gitCannotAnswer(), '')
+      fromNowOnIsAnswered(answered)
       const remote = await host.github.pushRemote(root)
-      expect(await readReadiness(gitOn(host, root), remote)).toBeNull()
-      fs.rmSync(gitCannotAnswer())
+      const ready = await readReadiness(gitOn(host, root), remote)
+      expect(ready?.pushRemote ?? null).toBeNull()
+      fromNowOnIsAnswered('everything')
       expect(await seen()).toEqual(both)
     }
   )
@@ -523,49 +548,47 @@ describe.each([
 
       it('are still found by a session that starts, and changed under my repository, while a git read fails, and are found at once when git answers again, signed out too', async () => {
         const root = rootAt(cloneWith(FORKED_BY_SEVERAL))
-        putAGitThatCanStopAnsweringFirstOnPath()
         const koloft = koloftStartsWith({ sessionDefaults: { 'sam-work/shop': on('opus') } })
         expect(await koloft.of(root)).toEqual(on('opus'))
-        fs.writeFileSync(gitCannotAnswer(), '')
+        fromNowOnIsAnswered('nothing')
         expect(await koloft.onceItsMachineAnswers(root)).toEqual(on('opus'))
         await koloft.write(root, () => on('haiku'))
         expect(settings.sessionDefaults).toEqual({ 'sam-work/shop': on('haiku') })
 
         accounts = []
         expect(await koloft.onceItsMachineAnswers(root)).toEqual(on('haiku'))
-        fs.rmSync(gitCannotAnswer())
+        fromNowOnIsAnswered('everything')
         expect(await koloft.of(root)).toEqual(on('haiku'))
       })
 
-      it.each<[string, AccountOnAServer[]]>([
-        ['signed in', [SAM]],
-        ['signed out', []]
+      it.each<[string, Answered, AccountOnAServer[]]>([
+        ['signed in', 'nothing', [SAM]],
+        ['signed out', 'nothing', []],
+        ['signed out', 'only the names of the remotes', []]
       ])(
-        'after a restart, %s, whose first git read fails, are found at once by a session that starts, changed under my repository, and found once git answers again',
-        async (_who, accountsAfterIt) => {
+        'after a restart, %s, whose first look is answered %s, are found at once by a session that starts, changed under my repository, and found once git answers again',
+        async (_who, answered, accountsAfterIt) => {
           const root = rootAt(cloneWith(FORKED_BY_SEVERAL))
-          putAGitThatCanStopAnsweringFirstOnPath()
           await koloftStartsWith({ sessionDefaults: { 'sam-work/shop': on('opus') } }).of(root)
           accounts = accountsAfterIt
           const koloft = koloftStartsWith(settings)
-          fs.writeFileSync(gitCannotAnswer(), '')
+          fromNowOnIsAnswered(answered)
           expect(await koloft.onceItsMachineAnswers(root)).toEqual(on('opus'))
           expect(await koloft.of(root)).toEqual(on('opus'))
           await koloft.write(root, () => on('haiku'))
           expect(settings.sessionDefaults).toEqual({ 'sam-work/shop': on('haiku') })
-          fs.rmSync(gitCannotAnswer())
+          fromNowOnIsAnswered('everything')
           expect(await koloft.of(root)).toEqual(on('haiku'))
         }
       )
 
       it('that were saved for the folder itself stay in use, and are the ones changed, while a git read fails, though a repository is remembered for it', async () => {
         const root = rootAt(cloneWith(FORKED_BY_SEVERAL))
-        putAGitThatCanStopAnsweringFirstOnPath()
         const koloft = koloftStartsWith({
           sessionDefaults: { [root]: on('opus'), 'sam-work/shop': on('sonnet') },
           sessionDefaultsRepositories: { [root]: 'sam-work/shop' }
         })
-        fs.writeFileSync(gitCannotAnswer(), '')
+        fromNowOnIsAnswered('nothing')
         expect(await koloft.onceItsMachineAnswers(root)).toEqual(on('opus'))
         await koloft.write(root, () => on('haiku'))
         expect(settings.sessionDefaults).toEqual({
