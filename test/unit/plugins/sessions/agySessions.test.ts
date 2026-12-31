@@ -36,7 +36,7 @@ import {
   writeSummaries,
   type StepFixture
 } from '../../helpers/agyStore'
-import { WANTS_A_SIGN_IN } from '../../helpers/anotherMachine'
+import { SHARED_CONNECTION_IS_FULL, WANTS_A_SIGN_IN } from '../../helpers/anotherMachine'
 import { runWithATimeLimit } from '../../helpers/childWithATimeLimit'
 import { standInMachine } from '../../helpers/standInMachine'
 import { mocks } from '../../helpers/cliRuntimeStandIn'
@@ -4353,7 +4353,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(sessions.rows(repo)).toEqual([])
   })
 
-  it('opening a remote conversation by its id before the background sync has reached the machine asks the machine itself and finds it; a machine out of reach is said to be so, and one that wants a sign-in is said to want it first', async () => {
+  it('opening a remote conversation by its id before the background sync has reached the machine asks the machine itself and finds it; a machine out of reach is said to be so, one whose shared connection is full is said to be that, and one that wants a sign-in is said to want it first', async () => {
     machine.connected = false
     machine.rows = [
       {
@@ -4382,6 +4382,8 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     onTestFinished(() => void (overSsh.listingRefused = undefined))
     overSsh.listingRefused = { code: 255, stderr: 'ssh: connect to host devbox: timed out' }
     expect(await plan()).toEqual({ action: 'unavailable', reason: 'unreachable' })
+    overSsh.listingRefused = SHARED_CONNECTION_IS_FULL
+    expect(await plan()).toEqual({ action: 'unavailable', reason: 'connection-full' })
     overSsh.listingRefused = WANTS_A_SIGN_IN
     expect(await plan()).toEqual({ action: 'unavailable', reason: 'sign-in-first' })
     overSsh.listingRefused = undefined

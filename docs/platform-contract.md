@@ -3006,6 +3006,15 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   on the machine as a child of the one `sshd: puser@notty` process. (2026-11-15,
   OpenSSH_10.3p1 on macOS 27 to OpenSSH_9.2p1 on Debian bookworm, the e2e Docker ssh
   lab image reached on a published port, a scratch node script.)
+- **On a password login a refusal is over before its own failed login is, and a second
+  master cannot help there.** Koloft's own commands and pulls after a click filled the 10
+  sessions for a moment: 9 commands were refused in 12 runs, with 6 to 9 of Koloft's
+  short commands and three tabs open when each one started. Each refused ssh took 155 to
+  190 ms to print `Permission denied (password).` and exit 255, and by then 3 to 5 short
+  commands were left. All 17 commands and pulls sent over the `%C-spill` master after
+  those refusals ended the same way. (2026-12-31, OpenSSH_10.5p1 on macOS 27.2 to
+  OpenSSH_9.2p1 on Debian bookworm through a ProxyJump bastion, the e2e Docker ssh lab
+  image, e2e E-SSH-75 with every background ssh logged.)
 - **`ssh -W <socket>` is not a session: a full master still carries it, and its only
   "refused" means the socket is not there.** With `MaxSessions 2` and two `sleep`
   sessions held on the master (a plain command then printed the refusal line), `-W` to a

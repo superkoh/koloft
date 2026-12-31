@@ -122,7 +122,8 @@ export function dirProbeOn(
 }
 
 export function gitProbes(git: GitOut): Pick<ResumeProbes, 'branchExists' | 'headAt'> {
-  const failed = (_said: string, noAnswer?: boolean): void => {
+  const failed = (said: string, noAnswer?: boolean): void => {
+    if (refusedByAFullMaster({ stderr: said })) throw new ConnectionIsFull()
     if (noAnswer) throw new MachineOutOfReach()
   }
   return {

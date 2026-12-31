@@ -1045,7 +1045,7 @@ describe('a remote Workbench while the ssh link is down', () => {
       expect(await shownAfterReading(machine(fails), file)).toEqual({ first: 'error', again: null })
   })
 
-  it('opening an ended session on a machine that wants a password, or whose key this Mac has not met, says to sign in first; one that is out of reach says so, one somebody is signed in to whose shared connection is full is not said to want a sign-in, and one that answers opens it', async () => {
+  it('opening an ended session on a machine that wants a password, or whose key this Mac has not met, says to sign in first; one that is out of reach says so, one somebody is signed in to whose shared connection is full says that too many tabs share it, and one that answers opens it', async () => {
     const planOn = (host: SshHost): Promise<ResumePlan> =>
       planResume(
         {
@@ -1073,7 +1073,10 @@ describe('a remote Workbench while the ssh link is down', () => {
     const noAnswer = { action: 'unavailable', reason: 'unreachable' }
     expect(await planOn(machine(unreachable))).toEqual(noAnswer)
     const { code, stderr } = SHARED_CONNECTION_IS_FULL
-    expect(await planOn(machine(sshFails(code, stderr)))).toEqual(noAnswer)
+    expect(await planOn(machine(sshFails(code, stderr)))).toEqual({
+      action: 'unavailable',
+      reason: 'connection-full'
+    })
     expect(await planOn(machine())).toEqual({ action: 'direct', cwd: keyed(repo) })
   })
 

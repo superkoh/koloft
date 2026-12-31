@@ -887,7 +887,7 @@ describe('CodexSessions', () => {
     })
   })
 
-  it('opening a remote session by its id before Koloft has read that machine’s list reads it and finds the session; a machine out of reach is said to be so, one that wants a sign-in is said to want it first, and only a machine that answered without the session makes it one that can no longer be found (the shared stored-sessions plan, so Antigravity too)', async () => {
+  it('opening a remote session by its id before Koloft has read that machine’s list reads it and finds the session; a machine out of reach is said to be so, one whose shared connection is full is said to be that, one that wants a sign-in is said to want it first, and only a machine that answered without the session makes it one that can no longer be found (the shared stored-sessions plan, so Antigravity too)', async () => {
     let linkUp = false
     let answersSsh: MachineSaid = {
       code: 255,
@@ -907,6 +907,8 @@ describe('CodexSessions', () => {
     )
     const planFor = (id: string) => backend.resumePlan(codexSessionKey(id, 'box'))
     expect(await planFor(A)).toEqual({ action: 'unavailable', reason: 'unreachable' })
+    answersSsh = SHARED_CONNECTION_IS_FULL
+    expect(await planFor(A)).toEqual({ action: 'unavailable', reason: 'connection-full' })
     answersSsh = WANTS_A_SIGN_IN
     expect(await planFor(A)).toEqual({ action: 'unavailable', reason: 'sign-in-first' })
     linkUp = true

@@ -2290,8 +2290,8 @@ export class ClaudeBackend implements SessionBackend {
     const { code, stdout, stderr } = await machine.sh(LAST_MOVE_OR_TURN_IN_A_STATUS_LOG_SH, [
       agentStartedUnder
     ])
-    if (refusedByAFullMaster({ stderr })) throw new ConnectionIsFull()
-    if (code !== 0) throw new MachineOutOfReach()
+    if (code !== 0)
+      throw refusedByAFullMaster({ stderr }) ? new ConnectionIsFull() : new MachineOutOfReach()
     let last: StatusLine
     try {
       last = JSON.parse(stdout.toString('utf8'))

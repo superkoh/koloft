@@ -20,6 +20,7 @@ import {
   writeToMachineSocket
 } from '../../src/main/remote/ssh'
 import { remoteAnswerCommand, remoteShCommand } from '../../src/main/remote/install'
+import { CONNECTION_FULL_NOTICE } from '@shared/types'
 import { THIS_TEST_RUNS } from './helpers/endsWithThisTest'
 
 const UNIX_SOCKET_PATH_MAX_BYTES = 104
@@ -111,7 +112,7 @@ describe('when the shared connection to a machine has no room for another comman
   })
 
   // PLATFORM§33 PLATFORM§34
-  it('background commands move to a connection of their own, and back once that one cannot be made; a password machine turning that one down still reads as too many tabs, and only a refusal on the shared one as a sign-in it wants', async () => {
+  it('background commands move to a connection of their own where a login of one’s own works, and back once that one cannot be made: the command that finds out is asked again on the shared one, and only what that one says reads as a sign-in the machine wants', async () => {
     const opts = { controlDir: tmp }
     sshThat(
       'echo "mux_client_request_session: session request failed: Session open refused by peer" >&2'
@@ -121,13 +122,40 @@ describe('when the shared connection to a machine has no room for another comman
     await runSsh('full-box', 'true', opts)
     await runSsh('other-box', 'true', opts)
     sshThat('echo "Permission denied (publickey,password)." >&2; exit 255')
-    const onItsOwn = await runSsh('full-box', 'true', opts)
-    const onTheSharedOne = await runSsh('full-box', 'true', opts)
-    expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C', '%C-spill', '%C'])
-    expect(problemOf(onItsOwn)).toMatch(/^Too many tabs share one connection/)
-    expect(needsSignIn(onItsOwn)).toBe(false)
-    expect(problemOf(onTheSharedOne)).toMatch(/sign in there/)
-    expect(needsSignIn(onTheSharedOne)).toBe(true)
+    const askedOnBoth = await runSsh('full-box', 'true', opts)
+    await runSsh('full-box', 'true', opts)
+    expect(socketsUsed()).toEqual(['%C', '%C-spill', '%C', '%C-spill', '%C', '%C'])
+    expect(problemOf(askedOnBoth)).toMatch(/sign in there/)
+    expect(needsSignIn(askedOnBoth)).toBe(true)
+  })
+
+  describe('on a machine that wants a password, where a connection of one’s own is turned down', () => {
+    const opts = { controlDir: tmp }
+    const roomAgain = path.join(tmp, 'room-again')
+    const refusedThenTurnedDown =
+      'echo "mux_client_request_session: session request failed: Session open refused by peer" >&2; echo "puser@devbox: Permission denied (publickey,password)." >&2; exit 255'
+    beforeEach(() => fs.rmSync(roomAgain, { force: true }))
+
+    // PLATFORM§33
+    it('a command refused for a moment is asked again and answers, with all it was sent, and it and the ones after it stay on the shared connection', async () => {
+      const flag = JSON.stringify(roomAgain)
+      sshThat(`[ -f ${flag} ] || { : > ${flag}; ${refusedThenTurnedDown}; }\n/bin/cat`)
+      const host = 'password-burst-box'
+      const refusedOnce = await runSsh(host, 'cat', { ...opts, input: Buffer.from('sent') })
+      expect(refusedOnce).toMatchObject({ code: 0, stdout: 'sent' })
+      await runSsh(host, 'true', opts)
+      expect(socketsUsed()).toEqual(['%C', '%C', '%C'])
+    })
+
+    it('a command refused again and again says too many tabs share one connection, never that the machine wants a sign-in, and the ones after it stay on the shared connection', async () => {
+      sshThat(refusedThenTurnedDown)
+      const host = 'password-full-box'
+      const refused = await runSsh(host, 'true', opts)
+      expect(problemOf(refused)).toBe(CONNECTION_FULL_NOTICE)
+      expect(needsSignIn(refused)).toBe(false)
+      await runSsh(host, 'true', opts)
+      expect(new Set(socketsUsed())).toEqual(new Set(['%C']))
+    })
   })
 
   // PLATFORM§33 CC§13
@@ -166,6 +194,7 @@ describe('when the shared connection to a machine has no room for another comman
         [
           'case "$*" in',
           `  *move-off*) ${refusal}; exit 255;;`,
+          `  *turned-down-listen*) ${refusal}; /bin/sleep 0.2; echo "Permission denied (password)." >&2; exit 255;;`,
           `  *refused-listen*) ${refusal};;`,
           '  *listen*) ;;',
           '  *) exit 0;;',
@@ -223,6 +252,15 @@ describe('when the shared connection to a machine has no room for another comman
       await stream.ended
       await runSsh(host, 'true', opts)
       expect(socketsUsed()).toEqual(['%C', '%C-spill'])
+    })
+
+    // PLATFORM§33
+    it('one refused by a full shared connection of a machine that wants a password, which turns its own login down a moment later, leaves the machine on the shared connection', async () => {
+      const host = 'stream-turned-down-box'
+      await new Promise<void>((ended) => {
+        listenOverSsh(host, 'turned-down-listen', opts, () => {}, ended)
+      })
+      expect(nextBackgroundCommandUses(host)).toBe('%C')
     })
 
     // PLATFORM§33
