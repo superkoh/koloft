@@ -32,7 +32,11 @@ import {
   STATUS_LOG_SUFFIX,
   statusLogOf
 } from '../../../main/hookFiles'
-import { FOR_KOLOFTS_COPY, WITH_THE_INTERRUPT_HOOK } from '../shared/interruptHookSettings'
+import {
+  FOR_KOLOFTS_COPY,
+  WITH_PLUGIN_UPDATES,
+  WITH_THE_INTERRUPT_HOOK
+} from '../shared/interruptHookSettings'
 import { playwrightOutputDir } from '../../../main/browserControlEnv'
 import { VERSION_AT_LEAST_AWK } from '../../../main/cliMinimums'
 import type { ClaudeForATab } from './claudeProgram'
@@ -569,10 +573,7 @@ function setForItsProgram(
   settings: TabSettings,
   { koloftsCopy, toldInTheTab, toldToThePersonOnce }: ClaudeForATab
 ): void {
-  if (koloftsCopy) {
-    Object.assign(settings, settingsOfKoloftsCopy(settings))
-    if (koloftsCopy.updatesPlugins) settings.env.FORCE_AUTOUPDATE_PLUGINS = '1'
-  }
+  if (koloftsCopy) Object.assign(settings, settingsOfKoloftsCopy(settings))
   const tell = (command: string): void => {
     settings.hooks.SessionStart.push(asTheTabStartsOrResumes(command))
   }
@@ -613,7 +614,15 @@ export function writeTabHookSettings(
   // CC§13 ADR-0028
   if (conductor) settings.crossSessionInbound = 'accept'
   setForItsProgram(settings, claude)
-  for (const [name, text] of Object.entries(settingsFiles(tabId, settings)))
+  const files = {
+    ...settingsFiles(tabId, settings),
+    ...(claude.koloftsCopy &&
+      settingsFiles(`${tabId}${WITH_PLUGIN_UPDATES}`, {
+        ...settings,
+        env: { ...settings.env, FORCE_AUTOUPDATE_PLUGINS: '1' }
+      }))
+  }
+  for (const [name, text] of Object.entries(files))
     fs.writeFileSync(path.join(paths.settingsDir, name), text)
   return path.join(paths.settingsDir, `${tabId}.json`)
 }

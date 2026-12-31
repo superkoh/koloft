@@ -1123,7 +1123,7 @@ describe.each([
     const binary = path.join(world.home, 'the copy')
     fs.writeFileSync(binary, 'models: "claude-opus-5-5","claude-sonnet-5-6"\n')
     return {
-      forATabIn: async () => ({ koloftsCopy: { binary, updatesPlugins: false } })
+      forATabIn: async () => ({ koloftsCopy: { binary } })
     } as unknown as ClaudeProgram
   }
 
