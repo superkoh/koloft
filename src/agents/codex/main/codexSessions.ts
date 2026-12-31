@@ -1008,7 +1008,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         ? [this.permissionKeptBy(run, thread.id), asks]
         : [startsNext?.permission ?? this.permissionOfANewTab(), !unasked]
     run.permission = meant === 'bypass' && itDiffers ? 'default' : meant
-    run.bypassing = run.permission === 'bypass' || itsServerGaveFullAccess || run.unaskedByAPick
+    run.bypassing =
+      run.permission === 'bypass' ||
+      itsServerGaveFullAccess ||
+      run.unaskedByAPick ||
+      (unasked && !!run.permissionOfEachItLeft[thread.id]?.bypassing)
     if (change === 'replace' && startsNext?.limits) named[thread.id] = startsNext.limits
   }
 

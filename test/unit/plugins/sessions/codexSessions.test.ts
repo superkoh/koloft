@@ -7712,20 +7712,43 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
     }
   )
 
+  // CODEX§11
+  const NEVER_IN_A_SANDBOX_AS_0_161_0_ANSWERS: RunsWith = {
+    approval: 'never',
+    sandbox: 'workspace-write'
+  }
+
   it.each(
     PLACES.flatMap((place) => [
-      { place, answers: 'it asks', runsWith: ASKS, counts: 'prompting', kept: 'default' },
-      { place, answers: 'it never asks', runsWith: UNASKED, counts: 'bypass', kept: 'bypass' }
+      { place, saved: 'bypass', picks: [], runsWith: ASKS, counts: 'prompting', kept: 'default' },
+      { place, saved: 'bypass', picks: [], runsWith: UNASKED, counts: 'bypass', kept: 'bypass' },
+      {
+        place,
+        saved: 'bypass',
+        picks: [],
+        runsWith: NEVER_IN_A_SANDBOX_AS_0_161_0_ANSWERS,
+        counts: 'bypass',
+        kept: 'bypass'
+      },
+      {
+        place,
+        saved: 'default',
+        picks: [ASKS, UNASKED],
+        runsWith: UNASKED,
+        counts: 'bypass',
+        kept: 'default'
+      }
     ])
   )(
-    'on $place, a conversation that never asks by what an older Koloft saved, opened again from its row, where Codex answers that $answers: it and a /fork of it count as $counts, and a later Koloft finds both kept as $kept',
-    async ({ place, runsWith, counts, kept }) => {
+    'on $place, a conversation saved as $saved, opened again from its row, where Codex answers $runsWith.approval / $runsWith.sandbox: it and a /fork of it count as $counts, and a later Koloft finds both kept as $kept',
+    async ({ place, saved, picks, runsWith, counts, kept }) => {
       const cwd = everythingIsOn(place, { account: THE_ACCOUNT_SAYS })
-      await aConversationThatNeverAsksIn('a new tab', place, cwd)
+      const first = await aConversationThatNeverAsksIn('a new tab', place, cwd)
+      for (const pick of picks) first.thePersonPicks(pick)
       conversations.set(A, runsWith)
       await koloftIsClosedAndOpened(place)
       const sessionId = codexSessionKeyOn(place, A)
-      expect(sessions.permissionAResumeKeeps(sessionId)).toBe('bypass')
+      expect(sessions.permissionAResumeKeeps(sessionId)).toBe(saved)
 
       const tab = inTheTab((await sessions.resume({ sessionId, cwd })).id, place)
       await tab.resumes(A)
@@ -7737,6 +7760,31 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
       const keeps = (id: string): unknown =>
         sessions.permissionAResumeKeeps(codexSessionKeyOn(place, id))
       expect([keeps(A), keeps(ANOTHER)]).toEqual([kept, kept])
+    }
+  )
+
+  it.each([
+    'the person picks asking in the tab it was launched in',
+    'Codex answers its resume that it asks',
+    'the person picks asking in the tab it was resumed in'
+  ])(
+    'the butler’s own conversation, launched to never ask, is still kept as such once %s, since Koloft would drop it otherwise',
+    async (what) => {
+      const cwd = everythingIsOn('this Mac', { account: THE_ACCOUNT_SAYS })
+      const butler = { cwd, conductor: true, permission: 'bypass' } as const
+      const first = await sessions.launch({ kind: 'codex', ...butler })
+      const launched = inTheTab(first.id, 'this Mac')
+      await launched.starts(A, whatTheScreenNames('0.180.0', UNASKED))
+      if (what.endsWith('launched in')) launched.thePersonPicks(ASKS)
+      expect(launched.aResumeKeeps(A)).toBe('bypass')
+      if (what.startsWith('Codex answers')) conversations.set(A, ASKS)
+      await sessions.stop(first.id)
+
+      const { id } = await sessions.resume({ sessionId: codexSessionKey(A), ...butler })
+      const resumed = inTheTab(id, 'this Mac')
+      await resumed.resumes(A)
+      if (what.endsWith('resumed in')) resumed.thePersonPicks(ASKS)
+      expect(resumed.aResumeKeeps(A)).toBe('bypass')
     }
   )
 
