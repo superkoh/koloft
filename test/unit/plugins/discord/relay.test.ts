@@ -1691,7 +1691,14 @@ describe('DiscordRelay: a key pressed at the Mac in a session that still owes it
   const LATE_AFTER: { what: string; happens: (s: Pressed) => void }[] = [
     { what: 'a /clear', happens: ({ relay }) => relay.startedOver(TAB) },
     { what: 'a /branch', happens: () => {} },
-    { what: 'the next prompt began', happens: ({ turnStarts }) => turnStarts() }
+    { what: 'the next prompt began', happens: ({ turnStarts }) => turnStarts() },
+    {
+      what: 'the next turn, typed at the Mac, has stopped too',
+      happens: ({ turnStarts, comesToRest }) => {
+        turnStarts()
+        comesToRest()
+      }
+    }
   ]
 
   it.each([
@@ -2116,22 +2123,90 @@ describe('DiscordRelay: the owner at the Mac', () => {
     expect(posts).toHaveLength(2)
   })
 
-  it('the late answer of the conversation before a /clear leaves a newer Discord message its claim: a question the new turn asks still goes to Discord with the owner at the Mac, until that turn ends', async () => {
-    const { relay, asks, posts, bodies } = setup({}, [], { ownerAway: () => false })
-    relay.onMessage(message('603', OWNER, 'first'))
-    await vi.waitFor(() => expect(bodies()).toHaveLength(1))
-    relay.turnStarted(TAB)
-    relay.startedOver(TAB)
-    relay.onMessage(message('604', OWNER, 'second'))
-    await vi.waitFor(() => expect(bodies()).toHaveLength(2))
-    relay.turnStarted(TAB)
-    relay.turnEnded(TAB, turn('First done.', '[Discord] first'), false, true)
-    onAsk(asks, TAB, QUESTION)
-    await vi.waitFor(() => expect(posts).toHaveLength(2))
-    expect(posts.map((p) => p.text)).toEqual(['First done.', expect.stringContaining('Which?')])
-    relay.turnEnded(TAB, turn('Second done.', '[Discord] second'))
-    expect(relay.reaches(TAB)).toBe(false)
-  })
+  type AtTheMac = ReturnType<typeof setup>
+  const isHandedOver = async (s: AtTheMac, id: string, text: string): Promise<void> => {
+    const before = s.bodies().length
+    s.relay.onMessage(message(id, OWNER, text))
+    await vi.waitFor(() => expect(s.bodies()).toHaveLength(before + 1))
+  }
+
+  it.each<{ newer: string; said: string; comes: (s: AtTheMac) => Promise<void> }>([
+    {
+      newer: 'message',
+      said: '[Discord] second',
+      comes: (s) => isHandedOver(s, '604', 'second')
+    },
+    {
+      newer: 'command',
+      said: '/compact',
+      comes: async ({ relay, commands }) => {
+        relay.onMessage(message('604', OWNER, '/compact'))
+        await vi.waitFor(() => expect(commands).toEqual(['/compact']))
+      }
+    },
+    {
+      newer: 'answer to a question',
+      said: 'typed at the Mac',
+      comes: async ({ relay, asks, asksChanged, posts, reactions }) => {
+        const watcher = await watchAsksOnceArmed(asks, asksChanged)
+        drop(hookFile(TAB, 'ask'), QUESTION)
+        await vi.waitFor(() => expect(posts).toHaveLength(1))
+        relay.onMessage(message('604', OWNER, '2'))
+        await vi.waitFor(() => expect(reactions).toContain('604 +✅'))
+        fs.rmSync(hookFile(TAB, 'ask'))
+        watcher()
+      }
+    }
+  ])(
+    'the late answer of the conversation before a /clear leaves a newer $newer from Discord its claim: a question the new turn asks still goes to Discord with the owner at the Mac, until that turn ends',
+    async ({ said, comes }) => {
+      const s = setup({}, [], { ownerAway: () => false })
+      const { relay, asks, posts } = s
+      await isHandedOver(s, '603', 'first')
+      relay.turnStarted(TAB)
+      relay.startedOver(TAB)
+      await comes(s)
+      relay.turnStarted(TAB)
+      relay.turnEnded(TAB, turn('First done.', '[Discord] first'), false, true)
+      onAsk(asks, TAB, QUESTION)
+      await vi.waitFor(() =>
+        expect(posts.map((p) => p.text).slice(-2)).toEqual([
+          'First done.',
+          expect.stringContaining('Which?')
+        ])
+      )
+      relay.turnEnded(TAB, turn('Second done.', said))
+      expect(relay.reaches(TAB)).toBe(false)
+    }
+  )
+
+  it.each([
+    {
+      took: 'two messages that reached the agent as one line',
+      turnsBegin: 1,
+      said: '[Discord] first\n[Discord] second'
+    },
+    {
+      took: 'one message, sent after another that the owner stopped with Esc',
+      turnsBegin: 2,
+      said: '[Discord] second'
+    }
+  ])(
+    'once the late answer to $took is posted, what a turn typed at the Mac says is not, with the owner there',
+    async ({ turnsBegin, said }) => {
+      const s = setup({}, [], { ownerAway: () => false })
+      const { relay, posts } = s
+      await isHandedOver(s, '605', 'first')
+      if (turnsBegin > 1) relay.turnStarted(TAB)
+      await isHandedOver(s, '606', 'second')
+      relay.turnStarted(TAB)
+      relay.startedOver(TAB)
+      relay.turnEnded(TAB, turn('Done.', said), false, true)
+      relay.turnStarted(TAB)
+      relay.turnEnded(TAB, turn('For the owner at the Mac.', 'typed at the Mac'))
+      expect(posts.map((p) => p.text)).toEqual(['Done.'])
+    }
+  )
 
   it('a question asked while the owner is at the Mac is held; answered there it is dropped, still open when they leave it is posted then', () => {
     let away = false

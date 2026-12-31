@@ -46,6 +46,7 @@ describe('SessionTracker — a turn that /clear or /branch, typed while it ran, 
     old: string
     sent: { said: string[]; reply: string; error?: string }[]
     moveTo(source: string, copied?: unknown[]): string
+    anotherTabOpensTheOldOne(): void
   }
 
   let sessions = 0
@@ -60,13 +61,14 @@ describe('SessionTracker — a turn that /clear or /branch, typed while it ran, 
     fs.mkdirSync(folder, { recursive: true })
     const tracker = newTracker()
     const sent: Tab['sent'] = []
-    tracker.on('turn-ended', ({ turn }) =>
+    tracker.on('turn-ended', ({ tabId, turn }) => {
+      if (tabId !== TAB) return
       sent.push({
         said: turn.said.map((l) => l.text),
         reply: turn.reply,
         ...(turn.error && { error: turn.error })
       })
-    )
+    })
     const sid = newSid()
     const old = path.join(folder, `${sid}.jsonl`)
     const earlier = [human('earlier question', 1), said(text('earlier answer'), 2)]
@@ -86,7 +88,11 @@ describe('SessionTracker — a turn that /clear or /branch, typed while it ran, 
       tracker.bindSession(TAB, file, next, cwd, '', source)
       return file
     }
-    return { tracker, old, sent, moveTo }
+    const anotherTabOpensTheOldOne = (): void => {
+      tracker.track('tabOther', cwd)
+      tracker.bindSession('tabOther', old, sid, cwd, '', 'resume')
+    }
+    return { tracker, old, sent, moveTo, anotherTabOpensTheOldOne }
   }
 
   const ASKED_AND_AT_WORK = [
@@ -212,6 +218,32 @@ describe('SessionTracker — a turn that /clear or /branch, typed while it ran, 
       later: []
     })
   })
+
+  it.each<{ then: string; happens: (tab: Tab) => void }>([
+    {
+      then: 'the tab goes on to another conversation with /resume',
+      happens: (tab) =>
+        void tab.moveTo('resume', [human('other task', 0), said(text('Other reply.'), 0)])
+    },
+    {
+      then: 'another tab opens the conversation it left',
+      happens: (tab) => tab.anotherTabOpensTheOldOne()
+    }
+  ])(
+    'a reply still looked for after a /clear is not sent once $then before its last words are written',
+    async ({ happens }) => {
+      const tab = await tabOn(false)
+      await atWorkOn(tab, ASKED_AND_AT_WORK)
+      tab.tracker.receive(TAB, { type: 'stop' })
+      await pause(THE_MOVE_COMES_AFTER_THE_STOP_MS)
+      tab.moveTo('clear')
+      await pause(THE_LAST_WORDS_COME_AFTER_THE_MOVE_MS)
+      happens(tab)
+      appendLive(tab.old, ITS_LAST_WORDS)
+      await pause(LONGER_THAN_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS)
+      expect(tab.sent).toEqual([])
+    }
+  )
 
   const FIRST = [human('[Discord] first', 0), said(text('One.'), 0), turnEnd(1000)]
   const SECOND = [human('[Discord] second', 0), said(text('Two.'), 0), turnEnd(1000)]

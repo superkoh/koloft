@@ -837,7 +837,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
   })
 
   // CC§5 ADR-0044
-  it('makes each move the claude still running there made while Koloft was closed, a /branch and then a /clear, so what is kept with the conversation goes along, and lets go of no conversation it left on the way; a /clear after that lets go of the one it left, as ever', async () => {
+  it('makes each move the claude still running there made while Koloft was closed, a /branch and then a /clear, so what is kept with the conversation goes along, reports no turn of a conversation it left, and lets go of no conversation it left on the way; a /clear after that lets go of the one it left, as ever', async () => {
     const m = machineBackend(['pty-a'])
     m.appendLogBeforeKoloftQuit('pty-gone.status.jsonl', [
       { ...lastRun('start', 'sid-of-pty-a'), source: 'startup' },
@@ -857,6 +857,7 @@ describe('ClaudeBackend: the hook mirror of a session on a remote machine', () =
       ['sid-of-pty-a', 'sid-branch', 'fork'],
       ['sid-branch', 'sid-cleared', 'clear']
     ])
+    expect(turnsOf(m.events, 'pty-a')).toEqual([])
     expect(m.letGo).toEqual([])
     m.appendLog('pty-gone.status.jsonl', [{ ...lastRun('start', 'sid-next'), source: 'clear' }])
     await vi.waitFor(() => expect(m.boundTo.get('pty-a')).toBe('sid-next'), { timeout: 5000 })
