@@ -1694,6 +1694,7 @@ export function sessionVerb(
       : undefined
     const butler = owedStarter === undefined ? undefined : d.overseer.target(owedStarter)
     const reportReached =
+      turn.cutShort !== 'failed' &&
       owedStarter !== undefined &&
       (owedStarter === starter?.sessionId ||
         (butler?.tabId !== undefined && butler.tabId === reportsToStarters.sentTo(tabId)) ||

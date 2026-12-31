@@ -2822,7 +2822,7 @@ describe('koloft session send', () => {
   }
 
   it.each(['session', 'butler', 'butler that ran /clear since'] as const)(
-    'a child that reported to its starter, a %s, with its own tool is not handed over a second time when its first turn ends while the starter is open, whether the starter took the report yet or is still busy, or after the starter, having taken every report it sent, was closed, nor is the starter started again for it; a starter closed before taking the report, or before taking the last of several, is still handed the reply, started again for it; a turn whose result the butler has counts as taken, so Koloft has no reason to send that child to the owner',
+    'a child that reported to its starter, a %s, with its own tool is not handed over a second time when its first turn ends while the starter is open, whether the starter took the report yet or is still busy, or after the starter, having taken every report it sent, was closed, nor is the starter started again for it; a starter closed before taking the report, or before taking the last of several, is still handed the reply, started again for it; a turn whose result the butler has counts as taken, so Koloft has no reason to send that child to the owner; a turn that then failed is still told to the starter, whatever the child reported during it',
     async (starter) => {
       const reported = (): ReturnType<typeof aChildReportedItselfToItsRunningStarter> =>
         aChildReportedItselfToItsRunningStarter(starter)
@@ -2832,8 +2832,10 @@ describe('koloft session send', () => {
       const tookBothOfTwoThenClosed = await reported()
       const closedBeforeTaking = await reported()
       const tookOnlyTheFirstOfTwoThenClosed = await reported()
+      const tookThenFailed = await reported()
       for (const { h } of [
         took,
+        tookThenFailed,
         tookThenClosed,
         tookBothOfTwoThenClosed,
         tookOnlyTheFirstOfTwoThenClosed
@@ -2861,6 +2863,13 @@ describe('koloft session send', () => {
         expect(lost.h.lines[0].tabId).toBe('me-session-tab')
         expect(lost.h.lines[0].line).toContain('Found it.')
       }
+      const failure = { cutShort: 'failed', error: 'API Error: 500' } as const
+      expect(tookThenFailed.h.turnEnded('new-tab', '', [], failure)).toBe(true)
+      await vi.waitFor(() =>
+        expect(tookThenFailed.h.lines).toEqual([
+          { tabId: 'me', line: expect.stringContaining('Turn failed: API Error: 500') }
+        ])
+      )
       expect(
         Object.entries(hasItAlready).map(([when, { h }], i) => ({
           when,
