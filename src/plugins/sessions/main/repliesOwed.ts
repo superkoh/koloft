@@ -15,10 +15,7 @@ interface EndedTurn {
 }
 
 const withLineEndsAlike = (text: string): string =>
-  text
-    .split('\n')
-    .map((line) => `${line.trimEnd()}\n`)
-    .join('')
+  `${text.replace(/(?<![^\S\n])[^\S\n]+$/gm, '')}\n`
 
 export function takenBy<M extends { text?: string }>(
   turn: Pick<EndedTurn, 'said'>,
@@ -26,9 +23,9 @@ export function takenBy<M extends { text?: string }>(
 ): Set<M> {
   const taken = new Set<M>()
   const said = turn.said.map((line) => withLineEndsAlike(line.text))
-  const longestFirst = [...messages].sort((a, b) => (b.text?.length ?? 0) - (a.text?.length ?? 0))
-  for (const message of longestFirst) {
-    const text = message.text && withLineEndsAlike(message.text)
+  const texts = new Map(messages.map((m) => [m, m.text ? withLineEndsAlike(m.text) : '']))
+  const longestFirst = [...texts].sort(([, a], [, b]) => b.length - a.length)
+  for (const [message, text] of longestFirst) {
     const line = text ? said.findIndex((words) => words.includes(text)) : -1
     if (!text || line < 0) continue
     said[line] = withLineEndsAlike(said[line].replace(text, '\n'))

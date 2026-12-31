@@ -1940,10 +1940,6 @@ export function sessionVerb(
     const asTheOwner = forTheOwner && !t.overseer && !toAnotherHelper
     const asSent = (words: string): string =>
       asTheOwner ? d.overseer.says(words) : sessionSays(caller.session, words)
-    const say = (words: string, asReport = false): Promise<AgentReply> =>
-      asReport && !asTheOwner
-        ? deliverAsSession(sub, t, asSent(words), caller)
-        : deliver(sub, t, asSent(words), caller, asTheOwner)
     if (sub === 'answer') {
       if (!t.tabId)
         return refused(
@@ -1954,13 +1950,8 @@ export function sessionVerb(
         const sent = await repliesOwed
           .owing(
             tab,
-            behindOthers && asTheOwner
-              ? undefined
-              : {
-                  owner: caller.session.sessionId,
-                  asked: behindOthers ? asSent(words) : undefined
-                },
-            () => say(words),
+            { owner: caller.session.sessionId, asked: behindOthers ? asSent(words) : undefined },
+            () => deliver(sub, t, asSent(words), caller, asTheOwner && !behindOthers),
             (reply) => reply.exit !== 0
           )
           .catch((error: unknown) => refused(errorText(error)))
@@ -2005,7 +1996,9 @@ export function sessionVerb(
       await opened(t)
       return answered(`Resumed ${t.name}.`)
     }
-    return say(text, true)
+    return asTheOwner
+      ? deliver(sub, t, asSent(text), caller, true)
+      : deliverAsSession(sub, t, asSent(text), caller)
   }
 
   const verb: AgentVerb = async (args, caller): Promise<AgentReply> => {

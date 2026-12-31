@@ -4057,31 +4057,32 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     )
   })
 
-  describe('a message to a session that is already being opened', () => {
-    const THE_FIRST_GOES_IN_AFTER_MS = 30
-    const slowToOpen = (): Pick<Required<Conducting>, 'ready' | 'bound' | 'goesIn'> & {
-      opened: () => void
-      neverOpens: () => void
-    } => {
-      let isOpen = false
-      let settle!: (open: boolean) => void
-      const opening = new Promise<boolean>((done) => (settle = done))
-      let wentIn = 0
-      return {
-        ready: (_tab, _turnEnded, ms) => isOpen || (ms > 0 && opening),
-        bound: () => isOpen,
-        goesIn: async () => {
-          if (!isOpen) throw new Error('that session takes no messages yet')
-          if (wentIn++ === 0)
-            await new Promise((done) => setTimeout(done, THE_FIRST_GOES_IN_AFTER_MS))
-        },
-        opened: () => {
-          isOpen = true
-          settle(true)
-        },
-        neverOpens: () => settle(false)
-      }
+  const THE_FIRST_GOES_IN_AFTER_MS = 30
+  const slowToOpen = (): Pick<Required<Conducting>, 'ready' | 'bound' | 'goesIn'> & {
+    opened: () => void
+    neverOpens: () => void
+  } => {
+    let isOpen = false
+    let settle!: (open: boolean) => void
+    const opening = new Promise<boolean>((done) => (settle = done))
+    let wentIn = 0
+    return {
+      ready: (_tab, _turnEnded, ms) => isOpen || (ms > 0 && opening),
+      bound: () => isOpen,
+      goesIn: async () => {
+        if (!isOpen) throw new Error('that session takes no messages yet')
+        if (wentIn++ === 0)
+          await new Promise((done) => setTimeout(done, THE_FIRST_GOES_IN_AFTER_MS))
+      },
+      opened: () => {
+        isOpen = true
+        settle(true)
+      },
+      neverOpens: () => settle(false)
     }
+  }
+
+  describe('a message to a session that is already being opened', () => {
     const arrived = ({
       lines,
       queued,
@@ -4797,21 +4798,50 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     }
   )
 
+  interface ButlerSaysNo {
+    waits: string
+    ownersMessage?: string
+    goInLate?: true
+    handed: string[]
+  }
   it.each(
-    [CODEX_ASKS, CLAUDE_ASKS].flatMap((asks) => [
-      { ...asks, by: 'the owner', handed: ['The links are fine.'] },
-      { ...asks, by: 'the butler', handed: ['The tests pass.', 'The links are fine.'] }
+    [CODEX_ASKS, CLAUDE_ASKS].flatMap((asks): (typeof asks & ButlerSaysNo)[] => [
+      {
+        ...asks,
+        waits: 'a message of the owner that holds those words waited in front of them',
+        ownersMessage: HOLDS_THE_WORDS,
+        handed: ['The links are fine.']
+      },
+      {
+        ...asks,
+        waits: 'a message of its own that holds those words waited in front of them',
+        handed: ['The tests pass.', 'The links are fine.']
+      },
+      {
+        ...asks,
+        waits: 'the words go in only after the turn on the owner’s message that waited',
+        ownersMessage: 'fix the title',
+        goInLate: true,
+        handed: ['The links are fine.']
+      }
     ])
   )(
-    'the butler that answers a $asker session’s approval with a no and some words is handed the reply to each of its messages once, and is owed nothing more, when a message of $by that holds those words waited in front of them',
-    async ({ tab, ref, by, handed }) => {
-      const h = harness(live, {}, [], conducting(saysNoWithWords()))
-      if (by === 'the butler')
+    'the butler that answers a $asker session’s approval with a no and some words is handed the reply to each of its messages once, and is owed nothing more: $waits',
+    async ({ tab, ref, ownersMessage, goInLate, handed }) => {
+      const { opened, neverOpens: _, ...taking } = slowToOpen()
+      const h = harness(live, {}, [], conducting({ ...saysNoWithWords(), ...taking }))
+      if (!goInLate) opened()
+      if (!ownersMessage)
         expect((await h.verb(['send', ref, HOLDS_THE_WORDS], from('butler'))).exit).toBe(0)
-      const waiting = messagesAsRecordedBy(h, tab).at(-1) ?? HOLDS_THE_WORDS
+      const waiting = ownersMessage ?? messagesAsRecordedBy(h, tab).at(-1)!
       expect((await answersWhatItAsks(h, ref, [THE_WORDS], 'butler')).exit).toBe(0)
+      if (goInLate) expect(messagesAsRecordedBy(h, tab)).toEqual([])
       h.turnEnded(tab, 'The tests pass.', waiting)
       expect(h.owesItsReply(tab)).toBe(true)
+      opened()
+      await vi.waitFor(() =>
+        expect(messagesAsRecordedBy(h, tab).at(-1)).toContain(`:) ${THE_WORDS}`)
+      )
       h.turnEnded(tab, 'The links are fine.', messagesAsRecordedBy(h, tab).at(-1)!)
       expect(h.owesItsReply(tab)).toBe(false)
       h.turnEnded(tab, 'Something later.', 'thanks')
@@ -4869,6 +4899,8 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
   ]
   const LINKS = 'check the links'
   const TESTS = 'fix the tests'
+  const THREE_LINES = 'fix:\nlinks\nmore'
+  const ITS_BEGINNING_WITH_SPACES = `fix:${' '.repeat(THREE_LINES.length)}\nlinks`
   interface InARow {
     what: string
     to?: typeof FIX
@@ -4910,6 +4942,14 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
       turns: [
         { took: [`${LINKS} and the title`], handed: true },
         { took: [LINKS], handed: true }
+      ]
+    },
+    {
+      what: 'a long one, then its beginning with many spaces at a line end',
+      sent: [THREE_LINES, ITS_BEGINNING_WITH_SPACES],
+      turns: [
+        { took: [THREE_LINES], handed: true },
+        { took: [ITS_BEGINNING_WITH_SPACES], handed: true }
       ]
     },
     {
