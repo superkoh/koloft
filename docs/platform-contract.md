@@ -3012,7 +3012,8 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   short commands and three tabs open when each one started. Each refused ssh took 155 to
   190 ms to print `Permission denied (password).` and exit 255, and by then 3 to 5 short
   commands were left. All 17 commands and pulls sent over the `%C-spill` master after
-  those refusals ended the same way. (2026-12-31, OpenSSH_10.5p1 on macOS 27.2 to
+  those refusals ended the same way. In 24 more runs 12 commands were refused, and each,
+  asked again at once over the shared master, was answered in 28 to 65 ms. (2026-12-31, OpenSSH_10.5p1 on macOS 27.2 to
   OpenSSH_9.2p1 on Debian bookworm through a ProxyJump bastion, the e2e Docker ssh lab
   image, e2e E-SSH-75 with every background ssh logged.)
 - **`ssh -W <socket>` is not a session: a full master still carries it, and its only
