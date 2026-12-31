@@ -360,6 +360,73 @@ describe("mergeAgyHooks (agy's hooks.json, AGY§12)", () => {
       mine: { Stop: [{ command: '/owner/stop' }] }
     })
   })
+
+  const command = '/owner/hook'
+  const good = { Stop: [{ type: 'command', command }] }
+  const koloft = { Stop: [{ type: 'command', command: '/k/hook Stop' }] }
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a list named entries', { entries: [{ path: 'x' }] }],
+    ['a list named inherits', { inherits: [{ path: 'x' }] }],
+    ['a list named exclude', { exclude: [{ path: 'x' }] }],
+    ['a $schema address', { $schema: 'https://example.com/hooks.json' }],
+    ['a plain string', { note: 'mine' }],
+    ['a switch that is not true or false', { odd: { ...good, enabled: 'false' } }],
+    ['one bad event beside a good one', { odd: { ...good, PreInvocation: 'x' } }],
+    ['one empty hook beside a good one', { odd: { Stop: [{}, ...good.Stop] } }],
+    ['a bad event in small letters', { odd: { stop: 'x' } }],
+    ['a switched-off hook of a wrong type', { odd: { enabled: false, Stop: [{ type: 'http' }] } }],
+    ['a hook with no command', { odd: { Stop: [{ type: 'command' }] } }],
+    ['a command hook with a prompt', { odd: { Stop: [{ command, prompt: 'x' }] } }],
+    ['a command hook with a model', { odd: { Stop: [{ command, model: 'x' }] } }],
+    ['a prompt hook with a command', { odd: { Stop: [{ type: 'prompt', prompt: 'x', command }] } }],
+    [
+      'a prompt hook with an unknown model',
+      { odd: { Stop: [{ type: 'prompt', prompt: 'x', model: 'y' }] } }
+    ],
+    ['a timeout in quotes', { odd: { Stop: [{ command, timeout: '5' }] } }],
+    ['a timeout with a fraction', { odd: { Stop: [{ command, timeout: 1.5 }] } }],
+    ['a timeout past 32 bits', { odd: { Stop: [{ command, timeout: 2 ** 31 }] } }],
+    [
+      'a tool matcher that is a number',
+      { odd: { PreToolUse: [{ matcher: 1, hooks: good.Stop }] } }
+    ],
+    ['a bad hook in a tool group', { odd: { PostToolUse: [{ hooks: [{ type: 'http' }] }] } }]
+  ])("leaves out %s, which agy refuses, and keeps the owner's good hook", (_, refused) => {
+    writeJson(hooksOf(owners), { ...refused, mine: good })
+    mergeAgyHooks(home, owners, koloft)
+    expect(readJson(hooksOf(home))).toEqual({ mine: good, koloft })
+  })
+
+  it("keeps every one of the owner's hooks that agy accepts, however unusual", () => {
+    const accepted = {
+      entries: good,
+      $schema: good,
+      empty: {},
+      off: { ...good, enabled: false },
+      smallLetters: { stop: [{ Command: command }] },
+      emptyValues: {
+        enabled: null,
+        PreToolUse: null,
+        Stop: [{ type: null, command, timeout: null }]
+      },
+      namesAgyDoesNotKnow: {
+        description: 'x',
+        Banana: 1,
+        Stop: [{ command, async: true, cwd: 1 }]
+      },
+      prompt: { Stop: [{ type: 'prompt', prompt: 'say ok' }] },
+      promptWithModel: { Stop: [{ type: 'prompt', prompt: 'say ok', model: 'flash_lite' }] },
+      timeouts: { Stop: [-1, 0, 2 ** 31 - 1].map((timeout) => ({ command, timeout })) },
+      tools: {
+        PreToolUse: [null, {}, { hooks: good.Stop }, { matcher: '(', hooks: null }],
+        PostToolUse: good.Stop
+      }
+    }
+    writeJson(hooksOf(owners), accepted)
+    mergeAgyHooks(home, owners, koloft)
+    expect(readJson(hooksOf(home))).toEqual({ ...accepted, koloft })
+  })
 })
 
 describe('agySignedIn (AGY§5 AGY§6)', () => {
