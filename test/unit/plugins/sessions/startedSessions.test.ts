@@ -34,13 +34,18 @@ describe('which session started which, kept across a Koloft restart', () => {
     )
   })
 
-  it('follows the parent and the child when /clear gives their tab a new session id', () => {
+  it('follows the parent and the child when /clear gives their tab a new session id, and knows the last session each tab held', () => {
     const started = record()
     started.bound('parent-tab', 'parent-1')
     started.started('kid-tab', 'parent-1')
     started.bound('kid-tab', 'kid-1')
     started.bound('parent-tab', 'parent-2')
     started.bound('kid-tab', 'kid-2')
+    expect(['parent-tab', 'kid-tab', 'other-tab'].map((tab) => started.lastIn(tab))).toEqual([
+      'parent-2',
+      'kid-2',
+      undefined
+    ])
     const after = record()
     expect(after.startedBy({ sessionId: 'kid-2' }, { sessionId: 'parent-2' })).toBe(true)
     expect(after.startedBy({ sessionId: 'kid-1' }, { sessionId: 'parent-1' })).toBe(false)

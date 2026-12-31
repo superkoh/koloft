@@ -247,6 +247,54 @@ test.describe('Discord slash commands: the owner runs /clear, /compact and any s
     }
   })
 
+  // CC§2
+  test('the reply to a message from Discord arrives there once, whole, when /clear or /branch is typed in the butler at the Mac while it still answers and its last words are written only after that; the next message is answered by the new conversation', async ({
+    env
+  }) => {
+    seedConductor(env)
+    const fake = await startFakeDiscord(env)
+    const { app, page } = await connected(env, fake)
+    try {
+      const butler = await butlerTab(page)
+      const onScreen = (): Promise<string> => terminalText(page, butler)
+      const answering = path.join(env.home, 'fake-claude-peer-turn-held')
+      const repliesTo = (words: string): string[] =>
+        said(fake).filter((p) => p.includes(`[Discord] ${words}`))
+      const within = { timeout: CONDUCTOR_STARTS_AND_ANSWERS_MS }
+
+      for (const { move, asked, next } of [
+        { move: '/clear', asked: 'is the build green', next: 'and the docs' },
+        { move: '/branch', asked: 'are the links fine', next: 'and the tests' }
+      ]) {
+        const before = butlerSessionOnDisk(env)?.lastSessionKey
+        const turns = (await onScreen()).split('working on a peer message').length
+        fs.writeFileSync(answering, '')
+        fake.say(OWNER, asked)
+        await expect
+          .poll(async () => (await onScreen()).split('working on a peer message').length, within)
+          .toBe(turns + 1)
+        await page.evaluate(
+          ([tab, line]) => window.api.terminal.write(tab, line),
+          [butler, `${move}\r`]
+        )
+        await expect.poll(onScreen).toContain(move)
+        fs.rmSync(answering)
+
+        await expect.poll(() => butlerSessionOnDisk(env)?.lastSessionKey, within).not.toBe(before)
+        await expect
+          .poll(() => repliesTo(asked), within)
+          .toEqual([expect.stringContaining('Peer said: ')])
+
+        fake.say(OWNER, next)
+        await expect.poll(() => repliesTo(next), within).toHaveLength(1)
+        expect(repliesTo(asked)).toHaveLength(1)
+      }
+    } finally {
+      await quitAndClose(app)
+      await fake.close()
+    }
+  })
+
   test('D-CMD-3: the butler’s koloft session command in a Codex session runs /compact as the compaction turn and /clear as a new conversation, and hands the butler what each printed', async ({
     env
   }) => {

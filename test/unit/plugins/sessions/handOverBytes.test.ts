@@ -332,6 +332,9 @@ async function bench(scene: Scene): Promise<Bench> {
       bound: async () => true,
       asking: () => false,
       asleep: () => undefined,
+      endedUnexpectedly: () => false,
+      staysEnded: async () => true,
+      opening: () => false,
       closeTheQuestionOfANudge: async () => false,
       nothingCameAfterItsQuestionClosed: () => {},
       send: async () => {
