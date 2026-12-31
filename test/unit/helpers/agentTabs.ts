@@ -234,6 +234,7 @@ export interface MachineSetup {
   noAccountMessage?: () => string
   ownCopy?: () => OwnCopyWanted | undefined
   loginPath?: () => Promise<string>
+  updateSwitches?: () => Promise<Record<string, string>>
   agentTools?: boolean
   skipPermissions?: boolean
   browserControl?: boolean
@@ -264,7 +265,8 @@ export function machineIn(world: World, name: string, m: MachineSetup): SshHost 
       }),
       alive: m.alive ?? (() => new Set()),
       firstHeartbeatDone: m.firstHeartbeatDone ?? (async () => {}),
-      loginPath: m.loginPath ?? (async () => '')
+      loginPath: m.loginPath ?? (async () => ''),
+      updateSwitches: m.updateSwitches ?? (async () => ({}))
     }
   })
 }

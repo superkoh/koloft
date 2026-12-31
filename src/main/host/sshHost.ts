@@ -100,6 +100,7 @@ export interface TabsOnMachineDeps {
   alive(): ReadonlySet<string>
   firstHeartbeatDone(): Promise<void>
   loginPath(): Promise<string>
+  updateSwitches(): Promise<Record<string, string>>
 }
 
 export interface SshHostDeps {
@@ -1184,6 +1185,7 @@ exit ${CALLER_GONE_EXIT}`,
   // PLATFORM§35 ADR-0044 ADR-0052
   private async openTmux(named: TmuxSessionNamedFor): Promise<OpenedTmux> {
     const asked = this.loginPath()
+    const updateSwitches = this.deps.tabs.updateSwitches().catch(() => ({}))
     const sessionKnownBeforeItStarts = 'session' in named
     const tmuxName = sessionKnownBeforeItStarts
       ? tmuxSessionName(named.session)
@@ -1197,6 +1199,7 @@ exit ${CALLER_GONE_EXIT}`,
       tmuxName,
       packageName: pkg.name,
       loginPath: asked,
+      updateSwitches,
       spawnCwd: os.homedir(),
       shell: POSIX_SHELL_FOR_REMOTE_LAUNCH_LINE,
       resized: this.resized,

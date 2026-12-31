@@ -1,3 +1,4 @@
+import { ENV_NAMES_THAT_SWITCH_UPDATES } from '@core/agent/registry'
 import { shq } from '@shared/shellQuote'
 import type { GitAccount } from '@shared/types'
 import VENDOR_RELEASE from '../../../scripts/vendor-release.json'
@@ -345,21 +346,32 @@ export function parseClueEnv(stdout: string): NodeJS.ProcessEnv {
 const LOGIN_PATH_LINE_TAG = 'login-path '
 
 // PLATFORM§33
-export const MACHINE_LOGIN_PATH = `f="$(mktemp)" || exit 1
+export const ASK_THE_LOGIN_SHELL = `f="$(mktemp)" || exit 1
 cd
-KOLOFT_LOGIN_PATH_FILE="$f" "\${SHELL:-/bin/sh}" -lic 'printf %s "$PATH" > "$KOLOFT_LOGIN_PATH_FILE"' </dev/null >/dev/null 2>&1
+KOLOFT_LOGIN_PATH_FILE="$f" KOLOFT_LOGIN_SWITCHES="^($1)=" "\${SHELL:-/bin/sh}" -lic 'printf "%s\\n" "$PATH" >> "$KOLOFT_LOGIN_PATH_FILE"; command env | command grep -E "$KOLOFT_LOGIN_SWITCHES" >> "$KOLOFT_LOGIN_PATH_FILE"' </dev/null >/dev/null 2>&1
 printf '\\n${LOGIN_PATH_LINE_TAG}%s\\n' "$(cat "$f")"
 rm -f "$f"
 exit 0`
 
-export function absoluteLoginPath(stdout: string): string {
-  const line = stdout.split('\n').find((l) => l.startsWith(LOGIN_PATH_LINE_TAG)) ?? ''
-  return line
+export interface LoginShellSays {
+  path: string
+  updateSwitches: Record<string, string>
+}
+
+export function parseLoginShell(stdout: string): LoginShellSays {
+  const lines = stdout.replaceAll('\r\n', '\n').split('\n')
+  const at = lines.findIndex((l) => l.startsWith(LOGIN_PATH_LINE_TAG))
+  if (at < 0) return { path: '', updateSwitches: {} }
+  const path = lines[at]
     .slice(LOGIN_PATH_LINE_TAG.length)
-    .replace(/\r$/, '')
     .split(':')
     .filter((d) => d.startsWith('/'))
     .join(':')
+  const said = parseClueEnv(lines.slice(at + 1).join('\n'))
+  const updateSwitches: Record<string, string> = {}
+  for (const name of ENV_NAMES_THAT_SWITCH_UPDATES)
+    if (said[name] !== undefined) updateSwitches[name] = said[name]
+  return { path, updateSwitches }
 }
 
 // PLATFORM§49

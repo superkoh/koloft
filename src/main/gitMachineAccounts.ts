@@ -6,10 +6,12 @@ import type { AccountHealth } from './gitAccountChecks'
 import { accountConfigText, apiTargetOf, fileNameOf, gitAccountFiles } from './gitConfigFile'
 import type { PushAccess } from './githubApi'
 import { healthSaidBy, pushAccessSaidBy, pushAccessUrl, whoAmIUrl } from './gitPlatformApi'
+import { ENV_NAMES_THAT_SWITCH_UPDATES } from '@core/agent/registry'
 import type { GhResult } from '@core/gh'
 import { problemOf, sshLinkBroke, type RunResult } from './remote/ssh'
 import {
   ASK_PLATFORMS,
+  ASK_THE_LOGIN_SHELL,
   CLUE_ALL,
   CLUE_ENV_STEP,
   CLUE_FILE_STEP,
@@ -21,7 +23,6 @@ import {
   INCLUDE_IF_FIRST_GIT,
   INSTALL_GCM,
   MACHINE_GH,
-  MACHINE_LOGIN_PATH,
   MACHINE_PREFLIGHT,
   RECEIVE_FILES,
   REMOTE_URLS_LINE_TAG,
@@ -29,7 +30,6 @@ import {
   REPO_KEYS,
   REPO_KEYS_LINE_TAG,
   SYNC_FILES,
-  absoluteLoginPath,
   clueKey,
   fileLines,
   gcmDownload,
@@ -39,7 +39,9 @@ import {
   parseAnswers,
   parseClueAll,
   parseClueEnv,
+  parseLoginShell,
   parsePreflight,
+  type LoginShellSays,
   type MachineAnswer,
   type MachineFacts
 } from './remote/gitAccounts'
@@ -48,8 +50,8 @@ import type { SuggestDeps } from './gitAccountSuggest'
 
 const GCM_INSTALL_TIMEOUT_MS = 5 * 60_000
 const MACHINE_STEP_TIMEOUT_MS = 30_000
-const LOGIN_PATH_KEPT_MS = 30 * 60_000
-const FAILED_LOGIN_PATH_ASK_KEPT_MS = 60_000
+const LOGIN_SHELL_ANSWER_KEPT_MS = 30 * 60_000
+const FAILED_LOGIN_SHELL_ASK_KEPT_MS = 60_000
 
 export type MachineRun = (
   machine: string,
@@ -96,7 +98,7 @@ export function keyOnMachine(a: GitAccount): string {
 
 export class GitMachineAccounts {
   private facts = new Map<string, MachineFacts>()
-  private loginPaths = new Map<string, { until: number; path: Promise<string> }>()
+  private loginShells = new Map<string, { until: number; says: Promise<LoginShellSays> }>()
 
   constructor(private run: MachineRun) {}
 
@@ -286,28 +288,35 @@ export class GitMachineAccounts {
     return r.code === 0 && lines.length === repos.length ? lines : null
   }
 
-  private knownLoginPath(machine: string): Promise<string> | undefined {
-    const known = this.loginPaths.get(machine)
-    return known && Date.now() < known.until ? known.path : undefined
+  private knownLoginShell(machine: string): Promise<LoginShellSays> | undefined {
+    const known = this.loginShells.get(machine)
+    return known && Date.now() < known.until ? known.says : undefined
   }
 
   // PLATFORM§33
-  private askLoginPath(machine: string): Promise<string> {
+  private askLoginShell(machine: string): Promise<LoginShellSays> {
     const asked = Date.now()
-    const kept = { until: asked + LOGIN_PATH_KEPT_MS, path: Promise.resolve('') }
-    kept.path = this.run(machine, MACHINE_LOGIN_PATH, [], {
+    const says = this.run(machine, ASK_THE_LOGIN_SHELL, [ENV_NAMES_THAT_SWITCH_UPDATES.join('|')], {
       timeoutMs: MACHINE_STEP_TIMEOUT_MS
     }).then((r) => {
-      if (r.code === 0) return absoluteLoginPath(r.stdout)
-      kept.until = asked + FAILED_LOGIN_PATH_ASK_KEPT_MS
-      return ''
+      if (r.code !== 0) kept.until = asked + FAILED_LOGIN_SHELL_ASK_KEPT_MS
+      return parseLoginShell(r.code === 0 ? r.stdout : '')
     })
-    this.loginPaths.set(machine, kept)
-    return kept.path
+    const kept = { until: asked + LOGIN_SHELL_ANSWER_KEPT_MS, says }
+    this.loginShells.set(machine, kept)
+    return says
   }
 
-  loginPath(machine: string): Promise<string> {
-    return this.knownLoginPath(machine) ?? this.askLoginPath(machine)
+  private loginShell(machine: string): Promise<LoginShellSays> {
+    return this.knownLoginShell(machine) ?? this.askLoginShell(machine)
+  }
+
+  async loginPath(machine: string): Promise<string> {
+    return (await this.loginShell(machine)).path
+  }
+
+  async updateSwitches(machine: string): Promise<Record<string, string>> {
+    return (await this.loginShell(machine)).updateSwitches
   }
 
   async gh(machine: string, repoDir: string, args: string[], cwd: string): Promise<GhResult> {
@@ -316,8 +325,8 @@ export class GitMachineAccounts {
         timeoutMs: MACHINE_STEP_TIMEOUT_MS
       })
     const done = (r: RunResult): GhResult => ({ ...r, missing: machineGhMissing(r.code) })
-    const known = this.knownLoginPath(machine)
-    const r = await ghWith(known ? await known : '')
+    const known = this.knownLoginShell(machine)
+    const r = await ghWith(known ? (await known).path : '')
     if (known || !machineGhMissing(r.code)) return done(r)
     const loginPath = await this.loginPath(machine)
     return done(loginPath ? await ghWith(loginPath) : r)
