@@ -6876,7 +6876,7 @@ const startedPlugins: PluginsStarted = startPlugins(
       secretCommand,
       pageCommand
     },
-    gmail: {}
+    gmail: { inboxSettings: () => loadSettings().gmailInbox }
   }
 )
 const {

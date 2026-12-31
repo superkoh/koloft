@@ -13,6 +13,7 @@ export {
   type ConnectorHealthResult,
   type ConnectorIdentity,
   type ConnectorIdentityField,
+  type ConnectorInboxRules,
   type ConnectorKeyPage,
   type ConnectorOAuthCaptureSpec,
   type ConnectorPageCaptureSpec,
