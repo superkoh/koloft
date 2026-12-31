@@ -844,8 +844,9 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
     and U+FFFD: `\t`, `\r`, below U+0080 `\x07`, above it `\u200b`, above U+FFFF `\U000e0001`.
     A no-break space, a full-width space and an emoji are not, and a typed backslash and `t`
     look the same as a tab. The words around the command are unchanged. 2026-12-31, Linux
-    arm64, Docker, `PreToolUse` hooks of 120 ms, three commands in one reply. Koloft dependent: `drawnInTheBox` in
-    `src/agents/agy/main/agyApi.ts` looks for the API's text of each ask in the box.
+    arm64, Docker, `PreToolUse` hooks of 120 ms, three commands in one reply.
+    Koloft dependent: `drawnInTheBox` in `src/agents/agy/main/agyApi.ts` looks for the API's
+    text of each ask in the box.
   - **The `PreToolUse` hooks fire in any order around the first box**, so the last hook does
     not name it. A command's `PostToolUse` fires once it has run, which can be long after the
     next box came.
