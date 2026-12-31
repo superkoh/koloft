@@ -1,6 +1,9 @@
 import type { InboxCardInput } from '@shared/inbox'
 import type { ThingRef } from './sessionsOnThings'
 
+export const WHAT_ONLY_THE_OWNER_CAN_DO =
+  'What only the owner can do, such as paying or signing, get ready and then ask them to do.'
+
 export const THING_ID = /^[\w.:/#@+=-]{1,200}$/
 
 export interface TakesCareOfIt extends ThingRef {

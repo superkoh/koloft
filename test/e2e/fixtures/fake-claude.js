@@ -1208,8 +1208,12 @@ function peerTurn(content) {
   const context = hookContext(
     fireHook('prompt', { hook_event_name: 'UserPromptSubmit', prompt: content })
   )
-  const heldWhile = path.join(home, 'fake-claude-peer-turn-held')
-  if (fs.existsSync(heldWhile)) {
+  const heldWhile = fs
+    .readdirSync(home)
+    .filter((name) => name.startsWith('fake-claude-peer-turn-held'))
+    .map((name) => path.join(home, name))
+    .find((file) => content.includes(fs.readFileSync(file, 'utf8')))
+  if (heldWhile) {
     append([
       {
         type: 'user',
@@ -1242,10 +1246,17 @@ function peerTurn(content) {
     ...context
   ])
 }
+const repeatedInAReply = (content) =>
+  fs.existsSync(path.join(home, 'fake-claude-repeats-no-tags'))
+    ? content.replace(/<\/?cross-session-message[^>]*>/g, '').trim()
+    : content
 const peerReply = (content) => ({
   type: 'assistant',
   timestamp: new Date().toISOString(),
-  message: { role: 'assistant', content: [{ type: 'text', text: `Peer said: ${content}` }] },
+  message: {
+    role: 'assistant',
+    content: [{ type: 'text', text: `Peer said: ${repeatedInAReply(content)}` }]
+  },
   cwd
 })
 // CC§8

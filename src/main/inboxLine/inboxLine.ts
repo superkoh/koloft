@@ -20,7 +20,7 @@ import {
 import { INBOX_LINE_SOURCE, type InboxSettings } from '@shared/inboxSettings'
 import { describeWhen } from '@shared/schedule'
 import type { InboxService, InboxSourceHandle } from '@plugins/inbox/api'
-import { JOB_PROMPT_VERSION, buttonsFor, thoseWithANameOfTheirOwn } from './lineJob'
+import { JOB_PROMPT_VERSION, buttonFor, thoseWithANameOfTheirOwn } from './lineJob'
 import { LineFile, keyInLine, type Handled, type ThingInLine } from './lineFile'
 import {
   accountsThatSee,
@@ -147,6 +147,7 @@ export class InboxLine {
   private ticking: ReturnType<typeof setInterval> | undefined
   private scoring: { stop: AbortController; matters: string } | undefined
   private waitsForSessions = false
+  private couldNotCompareUntil = 0
 
   constructor(private readonly deps: InboxLineDeps) {
     deps.sessions.onChanged(() => void this.place())
@@ -238,6 +239,7 @@ export class InboxLine {
       for (const { id } of source.accounts.inTheInbox()) wanted.add(keyInLine(source.id, id))
     for (const thing of file.things.values())
       thing.accounts = thing.accounts.filter((id) => wanted.has(keyInLine(thing.source, id)))
+    file.forgetDismissedOfOthersThan(wanted)
     for (const account of file.accountsSeenBefore)
       if (!wanted.has(account)) file.accountsSeenBefore.delete(account)
     for (const [account, timing] of this.timings) {
@@ -520,18 +522,40 @@ export class InboxLine {
     )
   }
 
+  private isToBeComparedWithDismissed(file: LineFile, key: string): boolean {
+    const thing = file.things.get(key)
+    const dismissedAt = file.lastDismissedAt()
+    return (
+      !!thing?.asksForAJob &&
+      !thing.inInbox &&
+      this.contents.has(key) &&
+      (thing.ranking?.knewDismissedUntil ?? 0) < dismissedAt &&
+      this.couldNotCompareUntil < dismissedAt
+    )
+  }
+
+  private nextToCompareWithDismissed(file: LineFile, line: LineNow): string[] {
+    const { in: isIn, wait } = whoIsIn(line)
+    const isToBeCompared = (key: string): boolean => this.isToBeComparedWithDismissed(file, key)
+    if (!isIn.some(isToBeCompared)) return []
+    return [...isIn, ...wait].filter(isToBeCompared).slice(0, THINGS_IN_ONE_ASK)
+  }
+
   private score(): Promise<void> {
     return coalesce(`rank ${this.id}`, () => this.scoreOnce())
   }
 
   private async scoreOnce(): Promise<void> {
-    if (!this.file) return
+    const file = this.file
+    if (!file) return
     const { matters } = this.deps.settings()
     const stop = new AbortController()
     this.scoring = { stop, matters }
+    this.couldNotCompareUntil = 0
     void this.place()
     try {
-      await this.scoreWhatChanged(this.file, matters, stop.signal)
+      this.followTheInbox(file)
+      await this.scoreWhatChanged(file, matters, stop.signal)
     } catch (error) {
       console.error('[koloft] could not rank what waits for the Inbox', error)
     }
@@ -547,6 +571,8 @@ export class InboxLine {
     const on = await this.sessionsOn(file)
     if (!on) return
     const line = this.lineNow(file, on)
+    const dismissedAt = file.lastDismissedAt()
+    const compareAgain = this.nextToCompareWithDismissed(file, line)
     const changed = [...this.contents].filter(([key, seen]) => {
       const thing = file.things.get(key)
       if (!thing || !waitsForTheOwner(thing, line)) return false
@@ -554,17 +580,17 @@ export class InboxLine {
       const leftOut = this.leftOut.get(key)
       if (leftOut && leftOut.from !== from) this.leftOut.delete(key)
       const mayAsk = leftOut?.from !== from || line.now >= leftOut.askAgainAt
-      return mayAsk && thing.ranking?.rankedFrom !== from
+      return mayAsk && (thing.ranking?.rankedFrom !== from || compareAgain.includes(key))
     })
     type Seen = [key: string, thing: LineThing]
     const newestFirstAndLeftOutLast = ([x, a]: Seen, [y, b]: Seen): number =>
       (this.leftOut.get(x)?.times ?? 0) - (this.leftOut.get(y)?.times ?? 0) || b.at - a.at
-    const groups = [true, false]
-      .flatMap((asksForAJob) =>
+    const kindOf = ([key, { asksForAJob }]: Seen): string =>
+      !asksForAJob ? 'no job' : file.wasDismissed(key) ? 'dismissed before' : 'job'
+    const groups = ['job', 'dismissed before', 'no job']
+      .flatMap((kind) =>
         inGroups(
-          changed
-            .filter(([, seen]) => !!seen.asksForAJob === asksForAJob)
-            .sort(newestFirstAndLeftOutLast),
+          changed.filter((one) => kindOf(one) === kind).sort(newestFirstAndLeftOutLast),
           THINGS_IN_ONE_ASK
         )
       )
@@ -576,11 +602,13 @@ export class InboxLine {
           group.filter(([key]) => file.things.get(key)?.accounts.length)
         )
         if (!asked.size) continue
+        const knewDismissedUntil = file.lastDismissedAt()
         const { scores, anAiAnswered } = await this.deps.scorer({
           things: asked,
           matters,
           ...(group[0][1].asksForAJob && {
-            askForJobsIn: thoseWithANameOfTheirOwn(this.deps.sidebar())
+            askForJobsIn: thoseWithANameOfTheirOwn(this.deps.sidebar()),
+            dismissed: file.dismissedOtherThan(asked)
           }),
           readMore: (key) => this.readMore(file, key, signal),
           signal
@@ -596,7 +624,14 @@ export class InboxLine {
           const level =
             score.level === 'high' && this.contents.get(key)?.neverHigh ? 'normal' : score.level
           const ranked = asked.get(key)!
-          thing.ranking = { ...score, level, rankedFrom: rankedFrom(ranked, matters) }
+          const from = rankedFrom(ranked, matters)
+          const onlyComparedAgain = thing.ranking?.rankedFrom === from
+          thing.ranking = {
+            ...(thing.ranking && onlyComparedAgain
+              ? { ...thing.ranking, skip: score.skip }
+              : { ...score, level, rankedFrom: from }),
+            ...(ranked.asksForAJob && { knewDismissedUntil })
+          }
           if (ranked.asksForAJob && !score.skip) thing.neededTheOwnerFor = wordsIn(ranked)
           if (thing.staysQuietWhenFirstRanked && level === 'high') thing.rang = true
           delete thing.staysQuietWhenFirstRanked
@@ -605,7 +640,11 @@ export class InboxLine {
         if (noAnswersInARow >= NO_ANSWERS_BEFORE_ASKING_STOPS) return
       }
     }
+    if (compareAgain.length) this.couldNotCompareUntil = dismissedAt
     await Promise.all(Array.from({ length: ASKS_AT_ONCE }, askInTurn))
+    const isCompared = (key: string): boolean =>
+      (file.things.get(key)?.ranking?.knewDismissedUntil ?? 0) >= dismissedAt
+    if (signal.aborted || compareAgain.some(isCompared)) this.couldNotCompareUntil = 0
   }
 
   private waitLongerFor(key: string, from: string): void {
@@ -675,8 +714,11 @@ export class InboxLine {
     for (const { source, handle } of this.services.values()) {
       const cards = new Map(handle.list().map((card) => [card.key, card]))
       for (const [key, thing] of file.things) {
-        if (thing.source !== source.id || !thing.inInbox) continue
+        if (thing.source !== source.id) continue
         const card = cards.get(thing.id)
+        if (card?.outcome === 'dismissed') file.learnDismissed(key, card)
+        else if (card) file.forgetDismissed(key)
+        if (!thing.inInbox) continue
         if (!card) {
           delete thing.inInbox
           this.posted.delete(key)
@@ -751,7 +793,10 @@ export class InboxLine {
       delete thing.inInbox
       this.posted.delete(key)
     }
-    for (const key of isIn) if (!line.startingASession.has(key)) this.post(file, key)
+    const toCompareFirst = [...isIn].filter((key) => this.isToBeComparedWithDismissed(file, key))
+    if (toCompareFirst.length) void this.score()
+    for (const key of isIn)
+      if (!line.startingASession.has(key) && !toCompareFirst.includes(key)) this.post(file, key)
   }
 
   private isSettled(thing: ThingInLine, key: string, line: LineNow): boolean {
@@ -819,7 +864,8 @@ export class InboxLine {
     const blocks = keepWhatButtonsTake(seen.card.blocks ?? [], INBOX_LIMIT.blocks - 1)
     return {
       ...seen.card,
-      ...(job && seen.asksForAJob && { actions: buttonsFor(job, thing.id, seen.asksForAJob.task) }),
+      ...(job &&
+        seen.asksForAJob && { actions: [buttonFor(job, thing.id, seen.asksForAJob.task)] }),
       key: thing.id,
       title: seen.title,
       level,

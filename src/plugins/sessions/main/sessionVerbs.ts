@@ -29,7 +29,7 @@ import {
   type PinnedWorkspace,
   type PlacedRow
 } from './placedRows'
-import { RepliesOwed, takenBy } from './repliesOwed'
+import { RepliesOwed, takenBy, withItsLineEnd } from './repliesOwed'
 import { StarterTurns } from './starterTurns'
 import { ReportsToStarters } from './reportsToStarters'
 import { howToCloseAgain } from './sessionClose'
@@ -1937,12 +1937,9 @@ export function sessionVerb(
       )
     }
     const toAnotherHelper = !d.overseer.is(caller.tabId) && t.workspace === d.overseer.folder()
-    const say = (words: string, asReport = false): Promise<AgentReply> =>
-      forTheOwner && !t.overseer && !toAnotherHelper
-        ? deliver(sub, t, d.overseer.says(words), caller, true)
-        : asReport
-          ? deliverAsSession(sub, t, sessionSays(caller.session, words), caller)
-          : deliver(sub, t, sessionSays(caller.session, words), caller, false)
+    const asTheOwner = forTheOwner && !t.overseer && !toAnotherHelper
+    const asSent = (words: string): string =>
+      asTheOwner ? d.overseer.says(words) : sessionSays(caller.session, words)
     if (sub === 'answer') {
       if (!t.tabId)
         return refused(
@@ -1953,8 +1950,11 @@ export function sessionVerb(
         const sent = await repliesOwed
           .owing(
             tab,
-            { owner: caller.session.sessionId, asked: behindOthers ? words : undefined },
-            () => say(words),
+            {
+              owner: caller.session.sessionId,
+              asked: behindOthers ? withItsLineEnd(asSent(words)) : undefined
+            },
+            () => deliver(sub, t, asSent(words), caller, asTheOwner && !behindOthers),
             (reply) => reply.exit !== 0
           )
           .catch((error: unknown) => refused(errorText(error)))
@@ -1999,7 +1999,9 @@ export function sessionVerb(
       await opened(t)
       return answered(`Resumed ${t.name}.`)
     }
-    return say(text, true)
+    return asTheOwner
+      ? deliver(sub, t, asSent(text), caller, true)
+      : deliverAsSession(sub, t, asSent(text), caller)
   }
 
   const verb: AgentVerb = async (args, caller): Promise<AgentReply> => {
