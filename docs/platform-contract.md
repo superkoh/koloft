@@ -2576,6 +2576,11 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   skips a `^<sha>` whose object the repo does not have instead of exiting 128.
   (2026-10-22, git 2.54.0, macOS, on a throwaway bare remote with a second clone doing
   the squash, push and branch delete.)
+- **`git remote get-url origin` answers "origin" and exits 0 when the clone has no such
+  remote but some setting of it**, such as `remote.origin.prune` in its own `.git/config`;
+  `git remote` lists it too, and `git config --get remote.origin.url` exits 1. With that
+  setting only in the global config it exits 2, "No such remote". (2026-12-30, git 2.54.0,
+  macOS, in throwaway repositories.)
 
 ## §31 ripgrep and git grep
 
@@ -2616,6 +2621,10 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   `--json` (inferred, not checked). (2026-10-08, gh 2.89.0, by hand against
   superkoh/koloft #385/#387, PR 999999, octocat/Hello-World #11472, an empty
   `GH_CONFIG_DIR`.)
+- **`gh issue list --repo o/r --json …`** exits 1 with an empty stdout and "the 'o/r'
+  repository has disabled issues" where issues are off, as they are by default in a fork;
+  `gh pr list` still answers there. (2026-12-30, gh 2.104.0, by hand against
+  torvalds/linux.)
 - **`gh run view --job <job> --repo o/r --log-failed`** prints the whole job, not only
   the failed step (118 KB for one failed `format:check`), one line each as
   `<job>\t<step>\t<ISO time> <text>`, with the step often `UNKNOWN STEP`, ANSI colour

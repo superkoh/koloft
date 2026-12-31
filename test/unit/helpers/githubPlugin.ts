@@ -129,6 +129,7 @@ export function koloftWithGithub(setup: Setup & { cwd: string }): KoloftWithGith
   })
 
   const repos = new GithubRepos({
+    accounts: () => accounts.known,
     git: async (where, args) => {
       foldersGitReadIn.push(where)
       try {

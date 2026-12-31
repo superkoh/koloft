@@ -36,6 +36,7 @@ export async function commitAll(run: GitRun, message: string): Promise<GitStepRe
 // CC§3 PLATFORM§32
 export async function addPrWorktree(
   run: GitRun,
+  remote: string,
   pr: number,
   branch: string
 ): Promise<PrWorktreeResult> {
@@ -44,17 +45,15 @@ export async function addPrWorktree(
   const dir = `${top.stdout.trim()}/${SESSION_WORKTREES_FOLDER}/pr-${pr}`
   const local = await run(['show-ref', '--verify', '--quiet', `refs/heads/${branch}`])
   if (local.code !== 0) {
-    const fetched = await run(['fetch', 'origin', `pull/${pr}/head:${branch}`], true)
+    const fetched = await run(['fetch', remote, `pull/${pr}/head:${branch}`], true)
     if (fetched.code !== 0) return refused(fetched, 'fetch')
   }
   const added = await run(['worktree', 'add', dir, branch])
   return added.code === 0 ? { ok: true, dir } : refused(added, 'worktree add')
 }
 
-const PUSH_REMOTE = 'origin'
-
-export async function pushBranch(run: GitRun): Promise<GitStepResult> {
-  const r = await run(['push', '-u', PUSH_REMOTE, 'HEAD'], true)
+export async function pushBranch(run: GitRun, remote: string): Promise<GitStepResult> {
+  const r = await run(['push', '-u', remote, 'HEAD'], true)
   return r.code === 0 ? { ok: true } : refused(r, 'push')
 }
 
@@ -66,8 +65,8 @@ export async function readHead(run: GitRun): Promise<GitHead | null> {
   return r.code === HEAD_IS_NOT_A_BRANCH ? { detached: true } : null
 }
 
-export async function readReadiness(run: GitRun): Promise<GitReadiness | null> {
-  const [head, status, origin] = await Promise.all([
+export async function readReadiness(run: GitRun, remote: string): Promise<GitReadiness | null> {
+  const [head, status, url] = await Promise.all([
     readHead(run),
     run([
       '--no-optional-locks',
@@ -76,8 +75,12 @@ export async function readReadiness(run: GitRun): Promise<GitReadiness | null> {
       '--untracked-files=normal',
       ...OUTSIDE_SESSION_WORKTREES
     ]),
-    run(['config', '--get', `remote.${PUSH_REMOTE}.url`])
+    run(['config', '--get', `remote.${remote}.url`])
   ])
   if (!head || status.code !== 0) return null
-  return { head, commitable: status.stdout.trim() !== '', hasPushRemote: origin.code === 0 }
+  return {
+    head,
+    commitable: status.stdout.trim() !== '',
+    pushRemote: url.code === 0 ? remote : null
+  }
 }

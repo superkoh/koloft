@@ -13,7 +13,7 @@ export interface Lookup {
   info(
     root: string,
     opts: { force?: boolean }
-  ): Promise<{ now: GithubInfo | null; settled: Promise<GithubInfo> | null }>
+  ): Promise<{ now: GithubInfo | null; settled: Promise<GithubInfo | null> | null }>
   target(root: string, what: GithubTarget): Promise<string | null>
   checks(root: string, pr: number): Promise<PrChecks>
   failingChecksText(root: string, pr: number): Promise<string | null>

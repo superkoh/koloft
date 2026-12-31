@@ -151,7 +151,7 @@ const GitButton = memo(function GitButton({
 
 function pushRefusal(head: GitHead, readiness: GitReadiness | null): string | null {
   if (!branchOf(head)) return 'Not on a branch'
-  if (readiness && !readiness.hasPushRemote) return 'No remote named origin to push to'
+  if (readiness && !readiness.pushRemote) return 'No remote named origin to push to'
   return null
 }
 
@@ -210,7 +210,8 @@ function GitMenu({
         title={
           pushing
             ? undefined
-            : (refusal ?? `Push ${label} to the same branch on origin and track it`)
+            : (refusal ??
+              `Push ${label} to the same branch on ${readiness?.pushRemote ?? 'origin'} and track it`)
         }
         onClick={() => {
           if (pushOff) return

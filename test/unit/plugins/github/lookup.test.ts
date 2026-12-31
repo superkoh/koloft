@@ -464,6 +464,33 @@ describe('GithubLookup.openItems', () => {
     ])
   })
 
+  it('lists the pull requests alone where the repository has its issues switched off', async () => {
+    const { gh } = listing(
+      answer({
+        code: 1,
+        stdout: '',
+        stderr: "the 'acme/widgets' repository has disabled issues\n"
+      }),
+      answer({
+        stdout: JSON.stringify([
+          {
+            number: 12,
+            title: 'Ours',
+            url: 'u12',
+            updatedAt: '2026-10-02T00:00:00Z',
+            headRefName: 'fix/login',
+            isCrossRepository: false
+          }
+        ])
+      })
+    )
+    expect(await make({ gh }).openItems(root)).toMatchObject({
+      state: 'items',
+      issues: [],
+      prs: [{ number: 12 }]
+    })
+  })
+
   it('tells a missing gh, a signed-out gh and an answer it cannot read apart', async () => {
     const items = (issues: GhResult, prs = answer()): Promise<unknown> =>
       make({ gh: listing(issues, prs).gh }).openItems(root)
