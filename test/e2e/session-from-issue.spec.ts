@@ -31,6 +31,7 @@ import {
   untilTheRowHoldsANewSession,
   waitBooted,
   waitForCalls,
+  waitStartupTurnOver,
   wsRows,
   type ClaudeCall,
   type SavedOnThings
@@ -200,7 +201,7 @@ test.describe('starting a worktree session from a GitHub issue or pull request (
       await page.keyboard.press('Enter')
       started = (await waitForCalls(env, 1))[0].sessionId
       await expect.poll(() => saved(started)?.startedFor, within).toBe(theIssue)
-      await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-waiting\b/, within)
+      await waitStartupTurnOver(page, 'ws-a', ISSUE.title)
     } finally {
       await quitAndClose(first)
     }

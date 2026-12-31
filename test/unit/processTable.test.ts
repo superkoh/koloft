@@ -3,6 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import { spawn } from 'child_process'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
+import { A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN } from './helpers/busyMachine'
 import { processTables, type ProcessTable, type ProcessTables } from '../../src/main/processTable'
 
 const ROW = ' 4242     1  4242 S    01:00 0:00.10 Sat Oct 17 01:29:13 2026     /bin/sleep 30\n'
@@ -171,7 +172,10 @@ it(
     const tables = processTables()
     const hangs = tables.fresh()
     const next = tables.fresh()
-    await vi.waitFor(() => expect(fs.readFileSync(pidFile, 'utf8')).toMatch(/\d+\n/))
+    await vi.waitFor(
+      () => expect(fs.readFileSync(pidFile, 'utf8')).toMatch(/\d+\n/),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
     process.env.PATH = saved
     expect(await hangs).toBeNull()
     expect((await next)?.byPid.get(process.pid)).toBeDefined()

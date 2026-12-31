@@ -33,6 +33,7 @@ import { passOf } from '../../src/main/tabPass'
 import { fileNamingTheRunningKoloft } from './helpers/holderFile'
 import { LIVE_PID_NOT_OURS_TO_SIGNAL } from './helpers/pidNotOursToSignal'
 import { testCommands } from './helpers/testCommands'
+import { A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN } from './helpers/busyMachine'
 import { oncePerName, watchAndSweepJsonDrops, watchJsonDrops } from '../../src/main/jsonDrops'
 import type { SessionInfo } from '../../src/shared/types'
 import { agentGuide } from '../../src/shared/agentGuide'
@@ -193,7 +194,10 @@ describe('koloft command still waiting for an answer when Koloft leaves', () => 
       for (const shim of [itsOwn, path.join(shimDir, 'koloft')]) {
         fs.writeFileSync(pidFile, String(process.pid))
         const asked = run(shim, ['session', 'answer'], { ...claudeEnv(), KOLOFT_PID_FILE: pidFile })
-        await vi.waitUntil(() => fs.readdirSync(agentDir).length)
+        await vi.waitUntil(
+          () => fs.readdirSync(agentDir).length,
+          A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+        )
         const from = Date.now()
         if (how === 'quits') fs.rmSync(pidFile)
         else fs.writeFileSync(pidFile, String(process.ppid))
