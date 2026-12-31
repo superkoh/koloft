@@ -18,10 +18,12 @@ import { OWNING_TAB_ENV } from './owningTabEnv'
 import { OscCwdParser } from './oscCwd'
 import { dropPass, passOf, TAB_PASS_ENV, takeBackPass } from './tabPass'
 import { userShell } from './userShell'
+import { LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT } from './remote/launch'
 import { RECONNECT_NOTICE, TypedIntoADyingLine } from './remote/typedIntoADyingLine'
 import {
   onlyTheTerminalsOwnAnswers,
   pasteFor,
+  pressesAKey,
   typeKeys,
   typedPieces,
   withoutMouseAndFocusReports
@@ -236,6 +238,7 @@ export class PtyManager extends EventEmitter {
   private typing = new Map<string, Promise<void>>()
   private timesReached = new WeakMap<PtyHandle, number>()
   private reachedAt = new WeakMap<PtyHandle, number>()
+  private keysPressedAt = new WeakMap<PtyHandle, number>()
   private linesToType = new WeakMap<PtyHandle, LinesToType>()
   private launchLineOf = new WeakMap<PtyHandle, string>()
   private firstOutput = new WeakMap<PtyHandle, string>()
@@ -485,11 +488,21 @@ export class PtyManager extends EventEmitter {
       : undefined
     if (toMachine) this.linesToMachines.set(handle, toMachine)
     proc.onData((output) => (toMachine ? toMachine.said(output) : show(output)))
-    proc.onExit(({ exitCode, signal }) => {
+    proc.onExit(({ exitCode, signal, hostStopped }) => {
+      const outOfSight = !!toMachine?.endedOutOfSight
       toMachine?.ended()
       handle.alive = false
       this.wakeReady(id)
-      this.emit('exit', { id, exitCode, signal, endedByKoloft: this.ptys.get(id) !== handle })
+      const agentMayLiveOn =
+        !!handle.remoteHost && exitCode === LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT
+      this.emit('exit', {
+        id,
+        exitCode: agentMayLiveOn ? 0 : exitCode,
+        signal,
+        hostStopped,
+        endedOutOfSight: agentMayLiveOn || outOfSight,
+        endedByKoloft: this.ptys.get(id) !== handle
+      })
     })
     proc.onProgram((name) => this.noticeTitle(handle, name))
   }
@@ -518,9 +531,15 @@ export class PtyManager extends EventEmitter {
   write(id: string, data: string): void {
     const handle = this.ptys.get(id)
     if (!handle) return
+    if (pressesAKey(data)) this.keysPressedAt.set(handle, Date.now())
     this.linesToMachines.get(handle)?.typed(data)
     if (!this.linesToType.get(handle)?.held(data)) handle.proc.write(data)
     if (withoutMouseAndFocusReports(data)) this.emit('typed', id)
+  }
+
+  keysPressedSince(id: string, at: number): boolean {
+    const handle = this.ptys.get(id)
+    return !!handle && (this.keysPressedAt.get(handle) ?? 0) >= at
   }
 
   showWhatIsHeldBack(id: string): void {

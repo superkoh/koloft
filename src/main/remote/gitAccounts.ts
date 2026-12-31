@@ -355,20 +355,36 @@ printf '\\n${LOGIN_PATH_LINE_TAG}%s\\n' "$(cat "$f")"
 rm -f "$f"
 exit 0`
 
+// PLATFORM§33
+export const LOOK_AT_THE_SHELL_FILES = `cd
+z="$ZDOTDIR"
+[ -n "$z" ] || case "$SHELL" in
+*/zsh) z="$("$SHELL" -c 'printf "\\n%s\\n" "$ZDOTDIR"' </dev/null 2>/dev/null | tail -n 1)" ;;
+esac
+z="\${z:-$HOME}" c="\${XDG_CONFIG_HOME:-$HOME/.config}"
+set --
+for f in /etc/environment /etc/profile /etc/profile.d/* /etc/bash.bashrc /etc/bashrc /etc/zshenv /etc/zprofile /etc/zshrc /etc/zlogin /etc/zsh/* /etc/fish/config.fish /etc/fish/conf.d/* .profile .bash_profile .bash_login .bashrc .kshrc .mkshrc .zshenv "$z/.zshenv" "$z/.zprofile" "$z/.zshrc" "$z/.zlogin" "$c/fish/config.fish" "$c"/fish/conf.d/*; do
+  [ -f "$f" ] && set -- "$@" "$f"
+done
+stat -L -c '%n %i %z' "$@" 2>/dev/null || stat -L -f '%N %i %Fc' "$@" 2>/dev/null
+exit 0`
+
 export interface LoginShellSays {
   path: string
-  updateSwitches: Record<string, string>
+  updateSwitches?: Record<string, string>
 }
 
 export function parseLoginShell(stdout: string): LoginShellSays {
   const lines = stdout.replaceAll('\r\n', '\n').split('\n')
   const at = lines.findIndex((l) => l.startsWith(LOGIN_PATH_LINE_TAG))
-  if (at < 0) return { path: '', updateSwitches: {} }
+  if (at < 0) return { path: '' }
   const path = lines[at]
     .slice(LOGIN_PATH_LINE_TAG.length)
     .split(':')
     .filter((d) => d.startsWith('/'))
     .join(':')
+  const endedBeforeItAnswered = !path
+  if (endedBeforeItAnswered) return { path }
   const said = parseClueEnv(lines.slice(at + 1).join('\n'))
   const updateSwitches: Record<string, string> = {}
   for (const name of ENV_NAMES_THAT_SWITCH_UPDATES)

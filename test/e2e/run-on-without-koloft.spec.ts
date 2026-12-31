@@ -68,6 +68,7 @@ import {
 import { launchWithRemote } from './helpers/remote'
 import { aYesForNoOpenAskIsRefused, howToAnswer } from './helpers/answerByCode'
 import { koloftInSession, koloftRunIn, startRemoteTab } from './helpers/remoteTab'
+import { attentionReason } from '../../src/shared/types'
 import {
   STANDING_SUFFIX,
   THE_STANDING_INSTRUCTIONS_CHANGED
@@ -1124,7 +1125,7 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
   })
 
   // ADR-0062
-  test('when the terminal host dies while Koloft is open, a session started after that still has its koloft and open commands, and both go on through a quit and the next launch, as does one nobody has said a word in, which keeps its row', async ({
+  test('when the terminal host dies while Koloft is open, the row of a session it held says that Koloft’s own terminal host stopped and no notification blames something outside Koloft, and a session started after that still has its koloft and open commands, and both go on through a quit and the next launch, as does one nobody has said a word in, which keeps its row', async ({
     env
   }) => {
     test.setTimeout(TWO_MINUTES_OF_STEPS_MS)
@@ -1140,6 +1141,12 @@ test.describe('sessions and Workbench terminals on this Mac while Koloft is away
       const host = terminalHost(env)
       process.kill(host, 'SIGKILL')
       await expect.poll(() => processAlive(lost.pid)).toBe(false)
+      await expect(row(page, lost.tab).locator('.ws-tab-act')).toHaveText(
+        'Koloft’s own terminal host stopped, and this terminal with it'
+      )
+      await expect
+        .poll(async () => (await osOutlets(app)).notifications)
+        .toContainEqual({ title: 'Lost', body: `${attentionReason({ kind: 'exited' })} · ws-a` })
 
       const next = await claudeTitled(page, env, 'ws-b', 'Next')
       await itsCommandsWork(next.tab, 'first.html')

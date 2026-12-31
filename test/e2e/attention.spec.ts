@@ -800,10 +800,12 @@ test.describe('attention markers come from real session-status transitions (shim
       .toEqual(['exited'])
     await expect(row.locator(HOLLOW_RING)).toHaveCount(1)
     expect(await dockBadge(app)).toBe('')
-    expect((await osOutlets(app)).notifications).toContainEqual({
-      title: FAKE_SESSION_TITLE,
-      body: 'session exited unexpectedly · ws-a'
-    })
+    await expect
+      .poll(async () => (await osOutlets(app)).notifications, { timeout: 10_000 })
+      .toContainEqual({
+        title: FAKE_SESSION_TITLE,
+        body: 'ended by something outside Koloft · ws-a'
+      })
   })
 
   test('a local Codex that dies after it bound raises the same “exited” mark, drawn as a hollow ring on its cold row that the Dock does not count, and said in an OS notification naming its folder', async ({
@@ -827,10 +829,12 @@ test.describe('attention markers come from real session-status transitions (shim
         .toEqual(['exited'])
       await expect(row.locator(HOLLOW_RING)).toHaveCount(1)
       expect(await dockBadge(app)).toBe('')
-      expect((await osOutlets(app)).notifications).toContainEqual({
-        title: 'Codex fixture session',
-        body: 'session exited unexpectedly · ws-a'
-      })
+      await expect
+        .poll(async () => (await osOutlets(app)).notifications, { timeout: 10_000 })
+        .toContainEqual({
+          title: 'Codex fixture session',
+          body: 'ended by something outside Koloft · ws-a'
+        })
     } finally {
       await quitAndClose(app)
     }

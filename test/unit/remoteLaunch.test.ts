@@ -16,6 +16,7 @@ import {
   killSessionCmd,
   launchLine,
   LEFT_TO_ANOTHER_TAB,
+  LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT,
   renameSessionCmd,
   sessionStartedUnderCmd,
   skillsFromMachineLine,
@@ -382,13 +383,19 @@ describe('U-LINE-*: the launch line', () => {
     )
   }, 20_000)
 
-  it('a Claude that exits on its own ends the line with Claude’s code', async () => {
-    const r = remote()
-    const st = stage(r, { 'run.sh': 'x' }, spec())
-    r.fail(4, 7)
-    const res = typeLine(r, st.line())
-    expect(res.status).toBe(7)
-    await callsReach(r, 5)
+  it('a Claude that exits on its own ends the line with Claude’s code and says that code; one another Koloft took over, which left no ending there, says no code', async () => {
+    for (const [code, said] of [
+      [7, true],
+      [LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT, false]
+    ] as const) {
+      const r = remote()
+      const st = stage(r, { 'run.sh': 'x' }, spec())
+      r.fail(4, code)
+      const res = typeLine(r, st.line())
+      expect(res.status).toBe(code)
+      expect(res.stdout.includes(`stopped with exit code ${code}`)).toBe(said)
+      await callsReach(r, 5)
+    }
   })
 
   // PLATFORM§77
@@ -1393,11 +1400,11 @@ describe('U-TAB-*: the tab script on the machine', () => {
 
   // PLATFORM§76 CC§5
   it.each([
-    { doing: 'starting the agent afresh', mode: 'start' },
-    { doing: 'attaching again', mode: 'attach' }
+    { doing: 'starting the agent afresh', mode: 'start', endsWith: 0 },
+    { doing: 'attaching again', mode: 'attach', endsWith: LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT }
   ])(
     '$doing under a tmux name removes the reports an agent of an earlier tab left under that name, or left as it moved to that conversation by a /clear and said nothing since, or under its old name when Claude Code then moved its conversation to this session, once no process runs that tab’s script as an agent’s pane, even while the tmux server it started or its own launch shell still names it, and keeps those of a tab still running there, those under another name or of another session, and the earlier tab’s other hook files',
-    async ({ mode }) => {
+    async ({ mode, endsWith }) => {
       const b = box(spec())
       const hooks = path.join(b.home, '.koloft', 'hook-sessions')
       fs.mkdirSync(hooks, { recursive: true })
@@ -1454,7 +1461,7 @@ describe('U-TAB-*: the tab script on the machine', () => {
           const listed = spawnSync('ps', ['-A', '-o', 'args='], { encoding: 'utf8' }).stdout
           expect(showing.filter((args) => !listed.includes(args))).toEqual([])
         }, A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN)
-        expect(b.run(mode).status).toBe(0)
+        expect(b.run(mode).status).toBe(endsWith)
       } finally {
         for (const p of running) {
           try {
@@ -2178,13 +2185,16 @@ ${meanwhile}
     expect(fs.readFileSync(path.join(b.tabs, 'T.owner.md'), 'utf8')).toBe('NEW WORDS')
   })
 
-  it('the tab ends with the code the agent exited with inside tmux, though tmux itself always exits 0, and shows the screen the agent left when that code is not 0', () => {
+  it('the tab ends with the code the agent exited with inside tmux, though tmux itself always exits 0, and shows the screen the agent left when that code is not 0; one that left while its agent runs on there, as when another Koloft took the session over, ends with a code of its own that no agent’s end gives', () => {
     const failed = box(spec(), { claudeExit: 3 }).run()
     expect(failed.status).toBe(3)
     expect(failed.stdout).toMatch(/the last screen\n$/)
     const clean = box(spec()).run()
     expect(clean.status).toBe(0)
     expect(clean.stdout).not.toContain('the last screen')
+    const left = box(spec()).run('attach')
+    expect(left.status).toBe(LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT)
+    expect(left.stdout).not.toContain('the last screen')
   })
 
   const PANES_OF_A_SESSION_TAB_OLD_STARTED =
@@ -2380,7 +2390,7 @@ ${meanwhile}
       const b = box(spec({ tabId: 'OLD' }))
       startedByOld(b)
       liveThere(b, 'k-sess1')
-      expect(b.runTab('NEW', 'attach').status).toBe(0)
+      expect(b.runTab('NEW', 'attach').status).toBe(LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT)
       renames.forEach((rename, i) => RENAMES[rename](b, `k-sess${i + 1}`, `k-sess${i + 2}`))
       b.runTab('NEW', 'attach')
       expect(b.tmux().slice(-1)).toEqual([`k-sess${renames.length + 1}`])
@@ -2406,7 +2416,7 @@ ${meanwhile}
     const b = box(spec({ tabId: 'OLD' }))
     startedByOld(b)
     liveThere(b, 'k-sess1')
-    expect(b.runTab('NEW', 'attach').status).toBe(0)
+    expect(b.runTab('NEW', 'attach').status).toBe(LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT)
     RENAMES['/clear'](b, 'k-sess1', 'k-sess2')
     RENAMES['/background move'](b, 'k-sess2', 'k-sess3')
     resumedInTabX(b, 'k-sess2')
@@ -2442,7 +2452,7 @@ ${meanwhile}
     writeTabPackage(b.tabs, spec({ tabId: 'NEW', agentStartedUnder: 'OLD' }))
     agentRenames(b, 'k-sess2')
     for (const verb of ['start', 'attach']) {
-      expect(b.runTab('NEW', verb).status).toBe(0)
+      expect(b.runTab('NEW', verb).status).toBe(LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT)
       expect(b.tmux().slice(-4)).toEqual(['attach', '-d', '-t', 'k-sess2'])
     }
     expect(b.tmux()).not.toContain('new-session')
@@ -2456,7 +2466,7 @@ ${meanwhile}
     const b = box(spec({ tabId: 'OLD' }), { claudeExit: 3 })
     startedByOld(b)
     liveThere(b, 'k-sess1')
-    expect(b.runTab('NEW', 'attach').status).toBe(0)
+    expect(b.runTab('NEW', 'attach').status).toBe(LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT)
     expect(b.run().status).toBe(3)
     liveThere(b)
     resumedInTabX(b, 'k-sess1')
@@ -2511,7 +2521,7 @@ ${meanwhile}
     const b = box(spec({ tabId: 'OLD' }))
     startedByOld(b)
     liveThere(b, 'k-sess1')
-    expect(b.runTab('NEW', 'attach').status).toBe(0)
+    expect(b.runTab('NEW', 'attach').status).toBe(LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT)
     agentRenames(b, 'k-sess2')
     const kill = killThere(b, 'k-sess1')
     expect(kill.status).toBe(0)
@@ -2524,7 +2534,7 @@ ${meanwhile}
     const b = box(spec({ tabId: 'OLD' }))
     startedByOld(b)
     liveThere(b, 'k-sess1')
-    expect(b.runTab('NEW', 'attach').status).toBe(0)
+    expect(b.runTab('NEW', 'attach').status).toBe(LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT)
     agentRenames(b, 'k-sess2')
     resumedInTabX(b, 'k-sess1')
     const kill = killThere(b, 'k-sess1')
@@ -2567,7 +2577,7 @@ ${meanwhile}
     fs.writeFileSync(path.join(b.logs, 'pane-start-command'), PANES_OF_A_SESSION_TAB_OLD_STARTED)
     writeTabPackage(b.tabs, agyTabOf('NEW', 'k-conv1'))
     liveThere(b, 'k-conv1')
-    expect(b.runTab('NEW', 'attach').status).toBe(0)
+    expect(b.runTab('NEW', 'attach').status).toBe(LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT)
     agentRenames(b, 'k-conv2')
     b.runTab('NEW', 'attach')
     expect(b.tmux().slice(-1)).toEqual(['k-conv2'])
@@ -2577,7 +2587,7 @@ ${meanwhile}
   it('a tab taken back after a Koloft restart whose link drops while its agent ends still ends, once it reconnects, with that agent’s code and screen, though its tmux session is gone by then', () => {
     const b = box(spec({ tabId: 'OLD' }), { claudeExit: 3 })
     startedByOld(b)
-    expect(b.runTab('NEW', 'attach').status).toBe(0)
+    expect(b.runTab('NEW', 'attach').status).toBe(LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT)
     expect(b.run().status).toBe(3)
     sessionGone(b)
     const reconnected = b.runTab('NEW', 'attach')
@@ -2609,12 +2619,12 @@ ${meanwhile}
   it('a tab started again in place, after it followed another tab’s session and left it before that agent ended, never takes that agent’s ending as its own', () => {
     const b = box(spec({ tabId: 'OLD' }), { claudeExit: 3 })
     startedByOld(b)
-    expect(b.runTab('NEW', 'attach').status).toBe(0)
+    expect(b.runTab('NEW', 'attach').status).toBe(LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT)
     expect(b.run().status).toBe(3)
     sessionGone(b)
     fs.writeFileSync(path.join(b.logs, 'running'), '')
     const again = b.runTab('NEW')
-    expect(again.status).toBe(0)
+    expect(again.status).toBe(LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT)
     expect(again.stdout).not.toContain('the last screen')
   })
 
@@ -2626,7 +2636,7 @@ ${meanwhile}
   it("a reconnect turns on the pane title and the agent's status passthrough for a tmux started by an older Koloft, attaches to the running session and installs nothing", () => {
     const b = box(spec())
     const res = b.run('attach')
-    expect(res.status).toBe(0)
+    expect(res.status).toBe(LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT)
     expect(b.tmux()).toEqual([
       ...['-L', 'koloft', 'list-panes', '-s', '-t', '=k-sess1:', '-F', '#{pane_start_command}'],
       ...['-L', 'koloft', 'show-environment', '-t', 'k-sess1', 'KOLOFT_TAB_PASS'],
@@ -2651,10 +2661,13 @@ ${meanwhile}
     expect(sourced(started)).toBe(keyedAs('T'))
     expect(started.env().KOLOFT_TAB_PASS).toBe(passOf('T'))
     expect(passFilesLeft(started)).toEqual([])
-    for (const mode of ['attach', 'start']) {
+    for (const [mode, endsWith] of [
+      ['attach', LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT],
+      ['start', 0]
+    ] as const) {
       const running = box(spec())
       holdingAPass(running)
-      expect(running.run(mode).status).toBe(0)
+      expect(running.run(mode).status).toBe(endsWith)
       expect(sourced(running)).toContain(keyedAs('T'))
       expect(passFilesLeft(running)).toEqual([])
     }
@@ -2675,7 +2688,7 @@ ${meanwhile}
 
   it('a reconnect to a running tmux session that holds no pass, as one an older Koloft started, gives it none, so it is still that old session the next time Koloft asks', () => {
     const b = box(spec())
-    expect(b.run('attach').status).toBe(0)
+    expect(b.run('attach').status).toBe(LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT)
     expect(fs.existsSync(path.join(b.logs, 'sourced'))).toBe(false)
     expect(passFilesLeft(b)).toEqual([])
   })
@@ -2709,13 +2722,13 @@ ${meanwhile}
 
   it('a reconnect leaves the account file of a start whose tmux script has not read it yet in place for that script; a start that lands on a tmux session already running, whose script will never read it, leaves no account file there while attached', () => {
     const reconnect = box(withAccount())
-    expect(reconnect.run('attach').status).toBe(0)
+    expect(reconnect.run('attach').status).toBe(LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT)
     expect(
       fs.readFileSync(path.join(reconnect.logs, 'tab-files-while-attached'), 'utf8')
     ).toContain('T.env')
     const landed = box(withAccount())
     fs.writeFileSync(path.join(landed.logs, 'running'), '')
-    expect(landed.run().status).toBe(0)
+    expect(landed.run().status).toBe(LEFT_WITH_NO_ENDING_ON_THE_MACHINE_EXIT)
     const whileAttached = fs.readFileSync(
       path.join(landed.logs, 'tab-files-while-attached'),
       'utf8'
