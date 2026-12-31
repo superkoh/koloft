@@ -418,6 +418,10 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
   describe('of several steps waiting at once, the box on the screen says which one agy asks', () => {
     const LONG = 'npm run build -- --out /some/out/folder --with every-single-option'
     const [ONE, TWO] = [toRun('touch one'), toRun('touch two')]
+    const FOUR_LINES = ['cd /some/app', 'npm ci', 'npm test', 'touch a']
+    const FOLDED = ['npm run build', 'npm run pack'].map((last) => [...FOUR_LINES, last, 'ls'])
+    const BOX_OF_A_FOLDED_ONE = boxToRun(...FOUR_LINES, '⋯ (2 lines hidden)')
+    const lines = (...all: string[]): unknown => toRun(all.join('\n'))
     const BOX_ANSWERED_BEFORE = [...boxToRun('touch one'), '● touch one']
 
     it.each([
@@ -474,6 +478,43 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
         steps: [waits('10.2', toRead('/out/a.txt')), waits('10.1', toRead('/out/a.txt.bak'))],
         screen: boxToRead('/out/a.txt'),
         shows: 0
+      },
+      {
+        box: 'a box of agy 1.6.7, which writes characters nobody can see as escapes, names the command that holds them',
+        steps: [
+          waits(
+            '10.2',
+            toRun("printf\t'a\\n\rb\x07\u200b\u202e\ufffd\u{e0001}c\u{1f600}'\r\ntouch one")
+          ),
+          waits('10.1', TWO)
+        ],
+        screen: boxToRun(
+          String.raw`printf\t'a\n\rb\x07\u200b\u202e\ufffd\U000e0001c${'\u{1f600}'}'`,
+          'touch one'
+        ),
+        shows: 0
+      },
+      {
+        box: 'a box of agy 1.6.6, which draws a tab as spaces and leaves out characters nobody can see, names the command that holds them',
+        steps: [waits('10.2', toRun("printf\t'a\x01b\u00adc\u200bd' > two")), waits('10.1', TWO)],
+        screen: boxToRun("printf    'abcd' > two"),
+        shows: 0
+      },
+      {
+        box: 'a box that draws only the first four lines of a longer command names that command',
+        steps: [waits('10.2', lines(...FOLDED[0])), waits('10.1', TWO)],
+        screen: BOX_OF_A_FOLDED_ONE,
+        shows: 0
+      },
+      {
+        box: 'a box that hides lines names neither a command of just the four lines it draws, nor one whose fourth line only starts like the one it draws',
+        steps: [
+          waits('10.3', lines(...FOLDED[0])),
+          waits('10.1', lines(...FOUR_LINES)),
+          waits('10.2', lines(...FOUR_LINES.slice(0, 3), 'touch ab', 'npm run build', 'ls'))
+        ],
+        screen: BOX_OF_A_FOLDED_ONE,
+        shows: 0
       }
     ])('$box', async ({ steps, screen, shows }) => {
       trajectory = { trajectoryId: 't1', steps }
@@ -506,6 +547,13 @@ describe('AgyApi (the local Connect API agy serves, AGY§16)', () => {
         box: 'a box of something that no longer waits',
         steps: [waits('10.2', ONE), waits('10.1', TWO)],
         screen: boxToRun('touch three'),
+        turnOf: 1,
+        looks: 1
+      },
+      {
+        box: 'a box that hides lines, of two commands that both begin with the lines it draws',
+        steps: [waits('10.2', lines(...FOLDED[0])), waits('10.1', lines(...FOLDED[1]))],
+        screen: BOX_OF_A_FOLDED_ONE,
         turnOf: 1,
         looks: 1
       }

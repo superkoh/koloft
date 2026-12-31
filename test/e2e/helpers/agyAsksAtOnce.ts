@@ -54,6 +54,27 @@ export async function theAskNamedTakes(
   }
 }
 
+const touches = (file: string): { file: string; typed: string; named: string } => ({
+  file,
+  typed: `touch ${file}`,
+  named: `touch ${file}`
+})
+const COMMANDS_THAT_WAIT_TOGETHER = [
+  [touches('lowest'), touches('lowest-is-not-this')],
+  [
+    { file: 'after-a-tab', typed: 'touch\\tafter-a-tab', named: 'touch after-a-tab' },
+    touches('after-no-tab')
+  ],
+  [
+    {
+      file: 'of-five-lines',
+      typed: 'true\\ntrue\\ntrue\\ntrue\\ntouch of-five-lines',
+      named: 'true true true true touch of-five-lines'
+    },
+    touches('of-one-line')
+  ]
+]
+
 const answersAgyGot = ({ env, home }: AgyTabWithASender): unknown[] =>
   agyApiCalls(env, home)
     .filter((c) => c.method === 'HandleCascadeUserInteraction' && c.authorized)
@@ -127,18 +148,17 @@ export async function asksOpenAtOnceAreEachNamedAndAnswered(
     }
   ])
 
-  await typeIn(
-    page,
-    agyTab,
-    '/at-once-together run_command: touch lowest | run_command: touch lowest-is-not-this\r'
-  )
-  for (const file of ['lowest', 'lowest-is-not-this']) {
-    await rowNamesTheAsk(tab, `Wants to run: touch ${file}`)
-    expect(fs.existsSync(path.join(folder, file))).toBe(false)
-    await theAskNamedTakes(tab, `Wants to run: touch ${file}`, 'yes')
-    await expect.poll(() => fs.existsSync(path.join(folder, file)), within).toBe(true)
+  for (const commands of COMMANDS_THAT_WAIT_TOGETHER) {
+    const calls = commands.map(({ typed }) => `run_command: ${typed}`).join(' | ')
+    await typeIn(page, agyTab, `/at-once-together ${calls}\r`)
+    for (const { file, named } of commands) {
+      await rowNamesTheAsk(tab, `Wants to run: ${named}`)
+      expect(fs.existsSync(path.join(folder, file))).toBe(false)
+      await theAskNamedTakes(tab, `Wants to run: ${named}`, 'yes')
+      await expect.poll(() => fs.existsSync(path.join(folder, file)), within).toBe(true)
+    }
+    await expect(rowOfTab(page, agyTab)).toHaveClass(/\bst-waiting\b/, within)
   }
-  await expect(rowOfTab(page, agyTab)).toHaveClass(/\bst-waiting\b/, within)
 
   const same = path.join(folder, 'same')
   const timesRun = (): number =>
