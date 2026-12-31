@@ -1,14 +1,20 @@
 import type { TextBlock } from '@core/plugin'
 
+// CODEX§50
+const GITHUB_ONLY_THROUGH_KOLOFT =
+  'To read or change anything on GitHub, use only koloft gh, never another GitHub tool or a web page.'
+
+export const GITHUB_NOTICE = `After this conversation began, Koloft added to your instructions: ${GITHUB_ONLY_THROUGH_KOLOFT} There is nothing to answer now.`
+
 export const TEXT: readonly TextBlock[] = [
   {
     slot: 'route-worktree-picks',
     text: '  {"issue": <number>} when the message names an issue number,\n'
   },
-  // CODEX§50
+  { slot: 'owners-ai-folder-koloft', text: ` ${GITHUB_ONLY_THROUGH_KOLOFT}` },
   {
     slot: 'owners-ai-folder-koloft',
-    text: ' To read or change anything on GitHub, use only koloft gh, never another GitHub tool or a web page. Your folder holds no repository, so give koloft gh --repo <owner>/<name>, or a full GitHub URL. It uses the GitHub account of the workspace that holds that --repo, else the default account; koloft gh accounts lists them, and koloft gh --account <name> … picks one.'
+    text: ' Your folder holds no repository, so give koloft gh --repo <owner>/<name>, or a full GitHub URL. It uses the GitHub account of the workspace that holds that --repo, else the default account; koloft gh accounts lists them, and koloft gh --account <name> … picks one.'
   },
   {
     slot: 'owners-ai-koloft',
