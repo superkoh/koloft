@@ -4,6 +4,10 @@ export const standInClaude = (home: string, version: string, namesModels = ''): 
 version=${version}
 home="${home}"
 { echo "$version $1" >> "$home/asked"; } 2>/dev/null
+isOn() { case "$1" in 1|true|yes|on) return 0 ;; esac; return 1; }
+updatesAreOffInItsEnvironment() {
+  isOn "$DISABLE_AUTOUPDATER" || isOn "$DISABLE_UPDATES" || [ -n "$CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" ]
+}
 holds() {
   [ -f "$2" ] || return 1
   while IFS= read -r line || [ -n "$line" ]; do
@@ -20,7 +24,7 @@ case "$1" in
     echo "$version (Claude Code)"; exit 0 ;;
   doctor)
     [ ! -f "$home/doctor-first" ] || . "$home/doctor-first"
-    if [ -n "$DISABLE_AUTOUPDATER" ] || aSettingsFileHolds DISABLE_AUTOUPDATER; then
+    if updatesAreOffInItsEnvironment || aSettingsFileHolds DISABLE_AUTOUPDATER; then
       echo "Auto-updates: disabled (set by env: DISABLE_AUTOUPDATER)"
     elif holds '"autoUpdates": false' "$HOME/.claude.json"; then echo "Auto-updates: disabled (config)"
     else echo "Auto-updates: enabled"; fi
