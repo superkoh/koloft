@@ -117,6 +117,7 @@ async function aTurnThatLeftACommand(
   let runsBefore = 0
   let theRenamesAnswerIsLost = false
   let renamedOnceItsTabRan: string[] = []
+  let tmuxOfItsTab = (): string | undefined => undefined
   const rowsOfTheirOwn = new Set<string>()
 
   const logOf = (id: string): string => path.join(hooks, `${id}.status.jsonl`)
@@ -201,9 +202,9 @@ async function aTurnThatLeftACommand(
     }
     const tmuxThere = recordingSsh((cmd) => {
       const [, from, to] = /rename-session -t k-(\S+) k-(\S+)/.exec(cmd) ?? []
+      if (to && tabsStarted.length) renamedOnceItsTabRan.push(to)
       if (from && from !== tmuxNamedAfter) return { code: 1 }
       if (to) tmuxNamedAfter = to
-      if (to && tabsStarted.length) renamedOnceItsTabRan.push(to)
       if (to && theRenamesAnswerIsLost) return { code: null }
       if (cmd.includes('.claude/sessions') && !runsInItsTmux) {
         const { start, entry } = itsJobThere()
@@ -252,6 +253,7 @@ async function aTurnThatLeftACommand(
       } as unknown as ReturnType<ClaudeBackendDeps['store']>,
       events: (id: string, event: SessionEvent) => backend.observe(id, event)
     })
+    tmuxOfItsTab = () => backend.tmuxOfTab(shown)
     let machineIsAskedNoMore = (): void => {}
     if (here) {
       looksAtShells(tracker, () => shells)
@@ -410,6 +412,7 @@ async function aTurnThatLeftACommand(
     statesShown: () => statesShown,
     tmuxThereIsNamedAfter: () => tmuxNamedAfter,
     renamedOnceItsTabRan: () => renamedOnceItsTabRan,
+    tmuxOfItsTab: () => tmuxOfItsTab(),
     rowsOfTheirOwn: () => [...rowsOfTheirOwn],
     theLastRenameThereNeverLanded: (nameBefore: string): void => void (tmuxNamedAfter = nameBefore),
     theAnswerToARenameIsLost: (): void => void (theRenamesAnswerIsLost = true),
@@ -498,6 +501,15 @@ describe('what Claude left in the background when Koloft itself is restarted: th
                 ['clear', THIRD_SID]
               ],
               whileClosed: (claude: ATabWithACommand) => claude.itsStatusLineIsLateFor(SECOND_SID)
+            },
+            {
+              moved: 'an unseen /clear, then ←',
+              moves: [],
+              whileClosed: (claude: ATabWithACommand) => {
+                claude.movesUnseen([['clear', SECOND_SID]])
+                void claude.isOpenedAgainAfterTheLeftArrowAs(THIRD_SID, 'btoolu_r:shell', false)
+              },
+              endsOn: THIRD_SID
             }
           ]
         : []),
@@ -548,6 +560,8 @@ describe('what Claude left in the background when Koloft itself is restarted: th
           expect(itsWork(tracker)).toMatchObject([THE_COMMAND])
           expect(putToSleep).toEqual([])
           expect(claude.renamedOnceItsTabRan()).toEqual([])
+          if (where === 'another machine')
+            expect(claude.tmuxOfItsTab()).toBe(`k-${itsConversation}`)
           if (leavesARowFor) expect(claude.rowsOfTheirOwn()).toContain(leavesARowFor)
 
           shells.length = 0
