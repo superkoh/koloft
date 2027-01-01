@@ -16,6 +16,7 @@ import { localNotice, noticeLine } from '../../src/main/hookFiles'
 import { answerPickRequest } from '../../src/main/pickRequests'
 import { passOf } from '../../src/main/tabPass'
 import type { SessionInfo } from '../../src/shared/types'
+import { everyFileIn } from './helpers/tempFolder'
 import { testCommands } from './helpers/testCommands'
 
 let dir: string
@@ -274,16 +275,67 @@ describe('a small file Koloft leaves for a program that waits for it', () => {
     expect(fs.readFileSync(file, 'utf8')).toBe('second')
   })
 
-  it('every answer the disk has not taken yet is whole in its place the moment Koloft quits, the newest one of each request', async () => {
+  it('every answer the disk has not taken yet is whole in its place the moment Koloft quits, the newest one of each request; once its reader took it none comes back, and no half of one is left', async () => {
+    const disk = diskStuckHalfwayThrough('first')
     const another = path.join(dir, 'another.json')
-    const all = [
-      writeWholeInBackground(file, 'first'),
-      writeWholeInBackground(file, 'second'),
-      writeWholeInBackground(another, 'another')
-    ]
+    const all = [writeWholeInBackground(file, 'first'), writeWholeInBackground(file, 'second')]
+    await vi.waitFor(() => expect(disk.halfway()).toBe(true))
+    all.push(writeWholeInBackground(another, 'another'))
     landWhatIsOnItsWayNow()
     expect(fs.readFileSync(file, 'utf8')).toBe('second')
     expect(fs.readFileSync(another, 'utf8')).toBe('another')
+    for (const taken of [file, another]) fs.rmSync(taken)
+    disk.goesOn()
     await Promise.all(all)
+    expect(everyFileIn(dir)).toEqual([])
+  })
+
+  it('an answer being moved into its place as Koloft quits comes only once: not again if it was there and its reader took it before Koloft heard so, and not late if it was still to be moved', async () => {
+    const toBeMoved = path.join(dir, 'to-be-moved.json')
+    let goesOn!: () => void
+    const stuck = new Promise<void>((r) => (goesOn = r))
+    const realRename = fs.promises.rename
+    const moves = vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => {
+      if (to === toBeMoved) await stuck
+      await realRename(from, to)
+      await stuck
+    })
+    const all = [writeWholeInBackground(file, 'there'), writeWholeInBackground(toBeMoved, 'late')]
+    await vi.waitFor(() => expect(fs.readFileSync(file, 'utf8')).toBe('there'))
+    await vi.waitFor(() => expect(moves).toHaveBeenCalledTimes(2))
+    fs.rmSync(file)
+    landWhatIsOnItsWayNow()
+    expect(fs.existsSync(file)).toBe(false)
+    expect(fs.readFileSync(toBeMoved, 'utf8')).toBe('late')
+    fs.rmSync(toBeMoved)
+    goesOn()
+    await Promise.all(all)
+    expect(everyFileIn(dir)).toEqual([])
+  })
+
+  it('an answer the disk fills up on leaves no half of itself behind, and the next one to the same request still lands', async () => {
+    const realWrite = fs.promises.writeFile
+    vi.spyOn(fs.promises, 'writeFile').mockImplementation(async (to, text, options) => {
+      if (text !== 'too long') return realWrite(to, text, options)
+      await realWrite(to, 'too', options)
+      throw Object.assign(new Error('disk full'), { code: 'ENOSPC' })
+    })
+    const refused = expect(writeWholeInBackground(file, 'too long')).rejects.toThrow('disk full')
+    await writeWholeInBackground(file, 'short')
+    await refused
+    expect(fs.readFileSync(file, 'utf8')).toBe('short')
+    expect(everyFileIn(dir)).toEqual(['state.json'])
+  })
+
+  it('an answer left as Koloft quits never goes through a link somebody put beside it into a file elsewhere', async () => {
+    const elsewhere = path.join(dir, 'elsewhere')
+    fs.writeFileSync(elsewhere, 'mine')
+    fs.symlinkSync(elsewhere, `${file}.tmp`)
+    const landed = writeWholeInBackground(file, 'answer')
+    landWhatIsOnItsWayNow()
+    expect(fs.readFileSync(elsewhere, 'utf8')).toBe('mine')
+    expect(fs.lstatSync(file).isFile()).toBe(true)
+    expect(fs.readFileSync(file, 'utf8')).toBe('answer')
+    await landed
   })
 })

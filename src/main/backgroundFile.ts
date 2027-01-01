@@ -1,7 +1,6 @@
 import { randomUUID } from 'crypto'
 import fs from 'fs'
 import path from 'path'
-import { writeWholeBeforeVisible } from './jsonDrops'
 
 // PLATFORM§69
 export const FOLDER_OF_HALF_WRITTEN_FILES = '.koloft-writes'
@@ -20,30 +19,64 @@ function dropTheOlderSaveStillOnItsWayIn(target: string): void {
   } catch {}
 }
 
-const onTheirWay = new Map<string, { text: string; landed: Promise<void> }>()
+interface OnItsWay {
+  target: string
+  text: string
+  tmp: string
+  moving: boolean
+  landed: Promise<void>
+}
 
-async function land(target: string, text: string, earlier?: Promise<void>): Promise<void> {
+const onTheirWay = new Set<OnItsWay>()
+
+const halfWrittenFileNobodyCanGuess = (target: string): string =>
+  halfWrittenFileOf(target, `-${randomUUID()}`)
+
+async function land(one: OnItsWay, earlier?: Promise<void>): Promise<void> {
   await earlier?.catch(() => {})
-  const tmp = halfWrittenFileOf(target, `-${randomUUID()}`)
-  await fs.promises.mkdir(path.dirname(tmp)).catch(() => {})
-  await fs.promises.writeFile(tmp, text, { flag: 'wx' })
-  await fs.promises.rename(tmp, target)
+  try {
+    await fs.promises.mkdir(path.dirname(one.tmp)).catch(() => {})
+    await fs.promises.writeFile(one.tmp, one.text, { flag: 'wx' })
+    one.moving = onTheirWay.has(one)
+    if (one.moving) await fs.promises.rename(one.tmp, one.target)
+    else await fs.promises.rm(one.tmp, { force: true })
+  } catch (error) {
+    await fs.promises.rm(one.tmp, { force: true }).catch(() => {})
+    const landedAtQuit = !onTheirWay.has(one)
+    if (!landedAtQuit) throw error
+  }
 }
 
 export function writeWholeInBackground(target: string, text: string): Promise<void> {
-  const landed = land(target, text, onTheirWay.get(target)?.landed)
-  const mine = { text, landed }
-  onTheirWay.set(target, mine)
-  return landed.finally(() => {
-    if (onTheirWay.get(target) === mine) onTheirWay.delete(target)
-  })
+  const earlier = [...onTheirWay].findLast((one) => one.target === target)?.landed
+  const one: OnItsWay = {
+    target,
+    text,
+    tmp: halfWrittenFileNobodyCanGuess(target),
+    moving: false,
+    landed: Promise.resolve()
+  }
+  onTheirWay.add(one)
+  one.landed = land(one, earlier).finally(() => onTheirWay.delete(one))
+  return one.landed
 }
 
 export function landWhatIsOnItsWayNow(): void {
-  for (const [target, { text }] of onTheirWay)
+  for (const one of onTheirWay) {
+    onTheirWay.delete(one)
+    const tmp = halfWrittenFileNobodyCanGuess(one.target)
     try {
-      writeWholeBeforeVisible(target, text)
+      fs.mkdirSync(path.dirname(tmp))
     } catch {}
+    try {
+      const failsIfAlreadyInPlace = { force: !one.moving }
+      fs.rmSync(one.tmp, failsIfAlreadyInPlace)
+      fs.writeFileSync(tmp, one.text, { flag: 'wx' })
+      fs.renameSync(tmp, one.target)
+    } catch {
+      fs.rmSync(tmp, { force: true })
+    }
+  }
 }
 
 export class BackgroundFile {

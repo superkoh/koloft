@@ -5145,9 +5145,12 @@ below a folder D, once every 5 ms:
   0.6 ms; busy, 430 creates, 70 over 16 ms, 22 of 50 ms or more, the longest 81 ms, and the
   timer came 50 ms or more late 22 times. A notice left every 100 ms: busy, 117 creates,
   100 over 16 ms, 17 of 50 ms or more, the longest 75 ms. With the same files created in
-  `.koloft-writes` and moved into place through `fs.promises`: 395 answers and about 130
-  notices, the timer never over 10 ms late, and a client's wait unchanged (median
-  123–127 ms, before 102–136 ms).
+  `.koloft-writes` and moved into place through `fs.promises`, two runs of the answers and
+  one of the notices: 806 answers and about 130 notices, the timer never over 10 ms late,
+  and a client's wait unchanged (median 118–127 ms, before 102–136 ms).
+- **`fs.rmSync` of a folder throws `ENOTEMPTY`, `force` or not, when the same process is
+  creating a file in it through `fs.promises`**: 769 of 3000 tries (2027-01-01, Node
+  24.22.3), none of 3000 with `maxRetries: 3`, none of 3000 with the folder renamed first.
 - **What the busy disk did not slow in any of those runs**: `fs.statSync` and
   `fs.existsSync` (at most 0.2 ms but for the one above), `fs.writeFileSync` over a
   file already holding text (at most 18 ms), starting a child with `execFile` (at most
@@ -5159,9 +5162,10 @@ main thread; `fileWatch.ts` keeps a folder's watcher open after its last viewer 
 `fileEdit.ts` finds, reads, creates and flushes through `fs.promises`, and keeps only a
 save's last check and its rename together on the main thread; `signalLog`
 (`machineRoom.ts`) appends to and trims its log through `fs.promises`;
-`writeWholeInBackground` (`backgroundFile.ts`) does the same for the answers to `koloft …`
-commands, git sign-ins, account picks and held Claude dialogs and for a session's notices,
-and `landWhatIsOnItsWayNow` writes what is still on its way when Koloft quits; `saveSettings`
+`writeWholeInBackground` (`backgroundFile.ts`) does the same as `BackgroundFile` for a
+session's notices and for the answers to `koloft …` commands on this Mac, git sign-ins,
+account picks and held Claude dialogs, and `landWhatIsOnItsWayNow` writes what is still on
+its way when Koloft quits; `GitAccountService.stop` retries its `fs.rmSync`; `saveSettings`
 writes `settings.json` through `BackgroundFile`; `watchDir` and the GitHub-counts and
 git-freshness sweeps' "is the workspace folder still there" stat them through `fs.promises`.
 
