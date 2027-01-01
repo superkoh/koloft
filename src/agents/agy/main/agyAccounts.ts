@@ -35,7 +35,7 @@ import {
 } from '../../kit/main/homeAccounts'
 import type { AgyHomePick, AgySessions } from './agySessions'
 import { knownEfforts, type ListedModel } from '@shared/sessionPicks'
-import { record } from '@core/unknownValue'
+import { isRecord, record } from '@core/unknownValue'
 import { oneShotsEnded, untilKoloftQuits } from '../../../main/oneShotsAtQuit'
 import { readJson, writeWholeBeforeVisible } from '../../../main/jsonDrops'
 import { agyTakesTheHookEntry } from './agyHooks'
@@ -85,12 +85,16 @@ export const SHARED_FOLDERS = [
   'antigravity'
 ]
 
+// AGY§30
+const PLUGIN_SWITCHES = 'config/config.json'
+const PLUGIN_SWITCHES_WHEN_LINKED = 'koloft-plugin-switches-when-linked.json'
+
 // AGY§4
 export const SHARED_FILES = [
   `${AGY_APP_DIR}/conversation_summaries.db`,
   'config/GEMINI.md',
   'config/AGENTS.md',
-  'config/config.json',
+  PLUGIN_SWITCHES,
   'config/mcp_config.json',
   'GEMINI.md'
 ]
@@ -110,6 +114,28 @@ function linkTo(own: string, owners: string): void {
   fs.symlinkSync(owners, own)
 }
 
+const isSwitchedOff = (plugins: unknown, name: string): boolean =>
+  record(record(plugins)[name]).enabled === false
+
+// AGY§30
+function takePluginSwitchesMadeInATab(own: string, whenLinked: string, owners: string): void {
+  if (!fs.lstatSync(own, { throwIfNoEntry: false })?.isFile() || !fs.existsSync(whenLinked)) return
+  const now = record(readJson(own).plugins)
+  const before = readJson(whenLinked).plugins
+  const there = fs.existsSync(owners)
+  const config: unknown = there ? JSON.parse(fs.readFileSync(owners, 'utf8')) : {}
+  if (!isRecord(config) || !isRecord(config.plugins ?? {})) return
+  const plugins = { ...record(config.plugins) }
+  const switched = Object.keys(now).filter((name) => {
+    const off = isSwitchedOff(now, name)
+    return off !== isSwitchedOff(before, name) && off !== isSwitchedOff(plugins, name)
+  })
+  if (!switched.length) return
+  for (const name of switched)
+    plugins[name] = { ...record(plugins[name]), enabled: !isSwitchedOff(now, name) }
+  writeAgyJson(there ? fs.realpathSync(owners) : owners, { ...config, plugins })
+}
+
 // AGY§4
 export function prepareAgyHome(home: string, ownersGemini: string): void {
   setUpAccountFolder(agent.name, home, () => linkAgyHome(home, ownersGemini))
@@ -123,7 +149,19 @@ function linkAgyHome(home: string, ownersGemini: string): void {
     fs.mkdirSync(owners, { recursive: true, mode: 0o700 })
     linkTo(path.join(home, folder), owners)
   }
+  const ownersSwitches = path.join(ownersGemini, PLUGIN_SWITCHES)
+  const switchesWhenLinked = path.join(home, PLUGIN_SWITCHES_WHEN_LINKED)
+  try {
+    takePluginSwitchesMadeInATab(
+      path.join(home, PLUGIN_SWITCHES),
+      switchesWhenLinked,
+      ownersSwitches
+    )
+  } catch (err) {
+    console.error(`[koloft] could not bring a tab's plugin switches to ${ownersSwitches}:`, err)
+  }
   for (const file of SHARED_FILES) linkTo(path.join(home, file), path.join(ownersGemini, file))
+  writeAgyJson(switchesWhenLinked, { plugins: readJson(ownersSwitches).plugins })
   shareFolderOrLeaveItAsItWas(path.join(home, THEMES), path.join(ownersGemini, THEMES))
 }
 
