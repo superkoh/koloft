@@ -2000,7 +2000,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         }
       }
     }
+    const askedOnlyForWhatTheStreamDropped = asked?.size === 0
     const canDrop = (id: string, shown: boolean): boolean =>
+      !askedOnlyForWhatTheStreamDropped &&
       !live.has(id) &&
       (run.remote
         ? (!asked || asked.has(id)) && (shown || dropUnshown)

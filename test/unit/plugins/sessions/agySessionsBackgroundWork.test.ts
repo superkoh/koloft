@@ -1642,6 +1642,12 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       how: 'a command that the next prompt is starting, which neither answer lists yet, is listed once it runs on in the background',
       nextPromptStartsACommand: true,
       stillRuns: []
+    },
+    {
+      how: 'a command that starts and runs on in the background while a slow fresh answer, which does not list it, is on its way stays listed',
+      nextPromptStartsACommand: true,
+      freshAnswerIsSlow: true,
+      stillRuns: []
     }
   ])(
     'a local tab never lists again a dev server or a timer that ended with no hook, only on agy’s state stream, while an old answer that still lists them was on its way: $how',
@@ -1650,6 +1656,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       streamStillListsTheTimer,
       freshAnswerFails,
       nextPromptStartsACommand,
+      freshAnswerIsSlow,
       stillRuns
     }) => {
       fake.apiAnswers = true
@@ -1717,15 +1724,23 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       const listsBefore = events('background-changed').length
 
       if (titleComesFirst) agyTitle(stillRuns.length)
+      let letTheFreshAnswerIn = (): void => {}
+      if (freshAnswerIsSlow) {
+        fake.backgroundTasksHeldUntil = new Promise((resolve) => (letTheFreshAnswerIn = resolve))
+        letTheOldAnswerIn()
+        await vi.waitFor(() => expect(sent('ListBackgroundTasks')).toHaveLength(asked + 4))
+      }
       if (nextPromptStartsACommand) {
         hook(id, 'PreInvocation', { invocationNum: 0 })
         hook(id, 'PreToolUse', { toolCall: command('npm test'), stepIdx: 6 })
       }
+      if (freshAnswerIsSlow) hook(id, 'Stop', { fullyIdle: false })
       await hooksTaken(id)
       letTheOldAnswerIn()
+      letTheFreshAnswerIn()
       await everyAnswerIsIn()
-      if (nextPromptStartsACommand) hook(id, 'Stop', { fullyIdle: false })
-      else if (!titleComesFirst) agyTitle(stillRuns.length)
+      if (nextPromptStartsACommand && !freshAnswerIsSlow) hook(id, 'Stop', { fullyIdle: false })
+      if (!nextPromptStartsACommand && !titleComesFirst) agyTitle(stillRuns.length)
       await hooksTaken(id)
       await everyAnswerIsIn()
 
