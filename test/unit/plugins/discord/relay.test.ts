@@ -22,6 +22,7 @@ import {
 } from '../../../../src/plugins/sessions/main/dialog'
 import type { AskPayload } from '../../../../src/shared/sessionEvent'
 import { pendingAskOf, type StoredApproval } from '../../../../src/agents/kit/main/keyAnswers'
+import { answerOnceLeftAt, isLeftOrOnItsWay } from '../../helpers/leftAnswers'
 import { agentsAsking, stored, type AgentSide, type CodexQuestion } from '../../helpers/agentAsks'
 
 const agentsOf = new WeakMap<SessionAsks, AgentsWithAsks>()
@@ -458,7 +459,7 @@ describe('DiscordRelay: an owner message to a Claude conductor', () => {
     await vi.waitFor(() =>
       expect(posts.map((p) => p.text)).toContain(waitingForAnswer('Assist', '/clear'))
     )
-    expect(fs.existsSync(hookFile(TAB, 'answer'))).toBe(false)
+    expect(isLeftOrOnItsWay(hookFile(TAB, 'answer'))).toBe(false)
     expect(commands).toEqual([])
     watcher()
   })
@@ -520,7 +521,7 @@ describe('DiscordRelay: an owner message to a Claude conductor', () => {
       'neither, use C',
       '\r'
     ])
-    expect(fs.existsSync(hookFile(TAB, 'answer'))).toBe(false)
+    expect(isLeftOrOnItsWay(hookFile(TAB, 'answer'))).toBe(false)
     expect(posts).toHaveLength(2)
     expect(posts[1].text).toBe(posts[0].text)
     watcher()
@@ -555,11 +556,11 @@ describe('DiscordRelay: an owner message to a Claude conductor', () => {
     drop(askFile, { tool_name: 'ExitPlanMode', tool_input: { plan: 'p', planFilePath: '/p' } })
     await vi.waitFor(() => expect(posts).toHaveLength(1))
     toolDone(asks, TAB, { name: 'ExitPlanMode', input: {} })
-    expect(JSON.parse(fs.readFileSync(answerFile, 'utf8'))).toEqual({})
+    expect(await answerOnceLeftAt(answerFile)).toEqual({})
     fs.rmSync(answerFile)
     relay.onMessage(message('401', OWNER, 'yes'))
     await new Promise((r) => setTimeout(r, 100))
-    expect(fs.existsSync(answerFile)).toBe(false)
+    expect(isLeftOrOnItsWay(answerFile)).toBe(false)
     fs.rmSync(askFile)
     watcher()
   })
@@ -636,7 +637,7 @@ describe('DiscordRelay: a dialog of a session a conductor looks after', () => {
     expect(posts).toEqual([])
     expect(dialogOf(asks, MANAGED)?.text).toBe('Which?\n1. A\n2. B')
     expect(await asks.answerSession(MANAGED, '2')).toBeUndefined()
-    expect(JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer'), 'utf8'))).toMatchObject({
+    expect(await answerOnceLeftAt(hookFile(MANAGED, 'answer'))).toMatchObject({
       hookSpecificOutput: { decision: { updatedInput: { answers: { 'Which?': 'B' } } } }
     })
     watcher()
@@ -1103,7 +1104,7 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
     onAsk(asks, HELPER, QUESTION, HOOK)
     expect(posts).toHaveLength(1)
     expect(await asks.answerSession(HELPER, 'B')).toBeUndefined()
-    expect(fs.existsSync(hookFile(HELPER, 'answer'))).toBe(true)
+    expect(isLeftOrOnItsWay(hookFile(HELPER, 'answer'))).toBe(true)
 
     away = false
     fs.rmSync(hookFile(HELPER, 'ask'))
@@ -1417,7 +1418,7 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
     onAsk(asks, HELPER, QUESTION, later)
     relay.onMessage(message('704', OWNER, 'how is it going?'))
     await vi.waitFor(() => expect(bodies()).toEqual(['[Discord] how is it going?']))
-    expect(fs.existsSync(hookFile(HELPER, 'answer', later))).toBe(false)
+    expect(isLeftOrOnItsWay(hookFile(HELPER, 'answer', later))).toBe(false)
     expect(posts).toHaveLength(1)
   })
 
@@ -1438,7 +1439,7 @@ describe('DiscordRelay: a helper the butler started in its own folder', () => {
     expect(posts).toHaveLength(1)
     relay.onMessage(message('705', OWNER, 'B'))
     await vi.waitFor(() => expect(bodies()).toEqual(['[Discord] B']))
-    expect(fs.existsSync(hookFile(HELPER, 'answer', later))).toBe(false)
+    expect(isLeftOrOnItsWay(hookFile(HELPER, 'answer', later))).toBe(false)
   })
 
   it('a Codex helper’s question held at the Mac, after an earlier card of its own was answered, does not take what the owner writes to the butler', async () => {

@@ -2,7 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { BackgroundFile, FOLDER_OF_HALF_WRITTEN_FILES } from '../../src/main/backgroundFile'
+import { ClaudeAsks } from '../../src/agents/claude/main/claudeAsks'
+import { answered } from '../../src/core/command'
+import { AgentRequests, replyJson } from '../../src/main/agentRequests'
+import {
+  BackgroundFile,
+  FOLDER_OF_HALF_WRITTEN_FILES,
+  landWhatIsOnItsWayNow,
+  writeWholeInBackground
+} from '../../src/main/backgroundFile'
+import { GitAuthRequests } from '../../src/main/gitAuthRequests'
+import { localNotice, noticeLine } from '../../src/main/hookFiles'
+import { answerPickRequest } from '../../src/main/pickRequests'
+import { passOf } from '../../src/main/tabPass'
+import type { SessionInfo } from '../../src/shared/types'
+import { testCommands } from './helpers/testCommands'
 
 let dir: string
 let file: string
@@ -144,5 +158,132 @@ describe('BackgroundFile', () => {
     await heldWriteDone?.catch(() => {})
     await vi.waitFor(() => expect(halfWrittenFilesLeft()).toEqual([]))
     expect(fs.readFileSync(file, 'utf8')).toBe('new')
+  })
+})
+
+describe('a small file Koloft leaves for a program that waits for it', () => {
+  const TAB = 'pty-waits-1'
+  const fromTheTab = { tabId: TAB, pass: passOf(TAB) }
+
+  function diskStuckHalfwayThrough(whole: string): { halfway: () => boolean; goesOn: () => void } {
+    let goesOn!: () => void
+    const stuck = new Promise<void>((r) => (goesOn = r))
+    let halfway = false
+    const realWrite = fs.promises.writeFile
+    vi.spyOn(fs.promises, 'writeFile').mockImplementation(async (to, text, options) => {
+      if (text !== whole) return realWrite(to, text, options)
+      const half = Math.ceil(whole.length / 2)
+      await realWrite(to, whole.slice(0, half), options)
+      halfway = true
+      await stuck
+      await fs.promises.appendFile(to as string, whole.slice(half))
+    })
+    return { halfway: () => halfway, goesOn }
+  }
+
+  it.each([
+    {
+      what: 'the answer to a koloft command',
+      name: 'res-a.json',
+      whole: replyJson(answered('hi')),
+      leave: () =>
+        void new AgentRequests({
+          commands: testCommands({ echo: () => answered('hi') }),
+          tab: () => ({ util: false }),
+          session: () => ({ tabId: TAB }) as SessionInfo,
+          enabled: () => true,
+          alive: () => true
+        }).answer(dir, 'req-a.json', { ...fromTheTab, argv: ['echo'], cwd: '/w' })
+    },
+    {
+      what: 'a git sign-in answer',
+      name: 'gitres-a.json',
+      whole: JSON.stringify({ token: 'gho_bob' }),
+      leave: () =>
+        void new GitAuthRequests({
+          credential: async () => null,
+          ghToken: async () => 'gho_bob',
+          rejected: () => {}
+        }).answer(dir, 'git-a.json', { kind: 'gh-token', account: 'github.com/bob' })
+    },
+    {
+      what: 'the account pick of a starting agent',
+      name: 'res-p.json',
+      whole: JSON.stringify({ account: 'acct1' }),
+      leave: () =>
+        void answerPickRequest(dir, 'req-p.json', fromTheTab, {
+          resumeSessionIdOf: () => ({}),
+          pick: async () => ({ answer: { account: 'acct1' } })
+        })
+    },
+    {
+      what: 'the answer a held Claude dialog waits for',
+      name: `${TAB}.4242.answer.json`,
+      whole: '{}',
+      leave: () => {
+        const claude = new ClaudeAsks({
+          regDir: () => dir,
+          permissionClass: () => 'prompting',
+          showsDialogsClosing: () => false,
+          onThisMac: () => true,
+          onScreenNoSoonerThan: () => Date.now(),
+          asksInTheBrowser: () => {},
+          waitsForApproval: () => {},
+          hearsAllAskedSoFar: async () => true,
+          screen: async () => [],
+          couldNotBringTheDraftBack: () => {}
+        })
+        const input = { command: 'make' }
+        fs.closeSync(fs.openSync(path.join(dir, `${TAB}.4242.ask.json`), 'w'))
+        claude.onAsk(TAB, { tool_name: 'Bash', tool_input: input }, '4242')
+        claude.toolRan(TAB, { name: 'Bash', input })
+      }
+    },
+    {
+      what: 'a notice for a session',
+      name: `${TAB}.notice`,
+      whole: noticeLine('main moved'),
+      leave: () => void localNotice(path.join(dir, `${TAB}.notice`)).leave('main moved')
+    }
+  ])(
+    '$what never makes the window wait for the disk, and while the disk is stuck halfway its reader sees no file, then the whole one',
+    async ({ name, whole, leave }) => {
+      const windowWaits = [vi.spyOn(fs, 'writeFileSync'), vi.spyOn(fs, 'renameSync')]
+      const disk = diskStuckHalfwayThrough(whole)
+      leave()
+      await vi.waitFor(() => expect(disk.halfway()).toBe(true))
+      expect(fs.readdirSync(dir)).not.toContain(name)
+      disk.goesOn()
+      await vi.waitFor(() => expect(fs.readFileSync(path.join(dir, name), 'utf8')).toBe(whole))
+      for (const wait of windowWaits) expect(wait).not.toHaveBeenCalled()
+    }
+  )
+
+  it('two answers to the same request land in the order they were given, though the disk is stuck on the first', async () => {
+    const disk = diskStuckHalfwayThrough('first')
+    const landed: string[] = []
+    const first = writeWholeInBackground(file, 'first').then(() =>
+      landed.push(fs.readFileSync(file, 'utf8'))
+    )
+    const second = writeWholeInBackground(file, 'second').then(() => landed.push('second'))
+    await vi.waitFor(() => expect(disk.halfway()).toBe(true))
+    await writeWholeInBackground(path.join(dir, 'another.json'), 'another')
+    disk.goesOn()
+    await Promise.all([first, second])
+    expect(landed).toEqual(['first', 'second'])
+    expect(fs.readFileSync(file, 'utf8')).toBe('second')
+  })
+
+  it('every answer the disk has not taken yet is whole in its place the moment Koloft quits, the newest one of each request', async () => {
+    const another = path.join(dir, 'another.json')
+    const all = [
+      writeWholeInBackground(file, 'first'),
+      writeWholeInBackground(file, 'second'),
+      writeWholeInBackground(another, 'another')
+    ]
+    landWhatIsOnItsWayNow()
+    expect(fs.readFileSync(file, 'utf8')).toBe('second')
+    expect(fs.readFileSync(another, 'utf8')).toBe('another')
+    await Promise.all(all)
   })
 })

@@ -616,11 +616,26 @@ describe('koloft requests from a session on a remote machine', () => {
     expect(m.sent).toEqual([['devbox', 'full', replyJson(answered('for pty-a'))]])
   })
 
+  it('the copy Koloft keeps of a request the open line brought is whole, and its window never waits for the disk to take it', async () => {
+    const m = machineBackend()
+    const copy = path.join(mirrorHookDir(m.userData, 'devbox'), 'req-kept.json')
+    const windowWaits = vi.spyOn(fs, 'writeFileSync')
+    onTestFinished(() => windowWaits.mockRestore())
+    m.openLineSays('req-kept.json', request('pty-a', 'k-sa'))
+    await vi.waitFor(
+      () => expect(JSON.parse(fs.readFileSync(copy, 'utf8'))).toEqual(request('pty-a', 'k-sa')),
+      { timeout: A_FEW_SECONDS_MS }
+    )
+    expect(windowWaits.mock.calls.filter(([to]) => String(to).includes('req-kept'))).toEqual([])
+  })
+
   it('a request that the copy or the open line brought to the Koloft that ran before is not carried out again by the next one, though both still show it, while a new one from the same tab is', async () => {
     const before = machineBackend()
     before.drop('req-old-copy.json', request('pty-a', 'k-sa'))
     before.openLineSays('req-old-line.json', request('pty-a', 'k-sa'))
     await vi.waitFor(() => expect(before.sent).toHaveLength(2), { timeout: A_FEW_SECONDS_MS })
+    const copyOfTheLine = path.join(mirrorHookDir(before.userData, 'devbox'), 'req-old-line.json')
+    await vi.waitFor(() => expect(fs.existsSync(copyOfTheLine)).toBe(true))
     before.openLineEnds()
 
     const next = machineBackend(before.userData)
