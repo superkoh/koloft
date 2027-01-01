@@ -226,14 +226,16 @@ export class WorkspaceManager {
     return (id) => {
       const seen = new Set([id])
       const wayUp: string[] = []
-      let above = this.linkedTo(id, whereNow)
-      while (above !== undefined && !seen.has(above)) {
+      const climb = (above: string | undefined): void => {
+        if (above === undefined || seen.has(above)) return
         seen.add(above)
         wayUp.push(above)
         const startingOver = this.deps.tabStartingOver?.(above)
         if (startingOver !== undefined && startingOver !== id) wayUp.push(startingOver)
-        above = this.deps.aboveWhenRemoved?.(above) ?? this.linkedTo(above, whereNow)
+        climb(this.deps.aboveWhenRemoved?.(above))
+        climb(this.linkedTo(above, whereNow))
       }
+      climb(this.linkedTo(id, whereNow))
       return {
         parentId: wayUp.find((at) => shown.has(at)) ?? wayUp[0],
         wayUp: wayUp.length ? wayUp : undefined

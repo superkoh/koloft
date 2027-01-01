@@ -6261,6 +6261,7 @@ function registerIpc(): void {
     ptyMgr.moveOwner(oldTabId, newTabId)
     startedSessions.moved(oldTabId, newTabId)
     endedSessions.moved(oldTabId, newTabId)
+    workspaceMgr?.restampLive()
     sessionCommand.tabMoved(oldTabId, newTabId)
     rekeySessionLink(oldTabId, newTabId)
     cronRunner?.tabMoved(oldTabId, newTabId)

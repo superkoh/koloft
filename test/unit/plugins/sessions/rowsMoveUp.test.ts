@@ -185,11 +185,13 @@ function koloft() {
       ended.tabClosed(tabOf(id))
     },
     theWindowReloads: (): void => void (endedTabs = []),
+    listsTheStartingTabOf: (id: string): void => void listed.add(tabOf(id)),
     startAgain(id: string, next: string): void {
       takeEndedTabOffTheWindow(id)
       listed.add(tabOf(next))
       started.moved(tabOf(id), tabOf(next))
       ended.moved(tabOf(id), tabOf(next))
+      manager.restampLive()
     },
     hasStarted(id: string): void {
       listed.delete(tabOf(id))
@@ -360,6 +362,18 @@ it.each(['/resume', '/branch'])(
   }
 )
 
+it('when /resume opens another conversation in the tab of a session that was started again and had nothing saved, a task typed in it before it died sits under the session above, not at the top level, also once Koloft was started again', async () => {
+  await build(['A', ['started', 'S'], ['typed', 'task']])
+  sidebar.diesWithNothingSaved('S')
+  sidebar.startAgain('S', 'S2')
+  sidebar.hasStarted('S2')
+  expect(await tree()).toEqual(nested(['A', 'S2', 'task']))
+  sidebar.tabGoesOnIn('S2', 'resumed')
+  sidebar.ends('S2')
+  expect(await tree()).toEqual({ A: { resumed: {}, task: {} } })
+  expect(await treeAfterARestart()).toEqual({ A: { resumed: {}, task: {} } })
+})
+
 it('a session removed from the list and brought back with Restore session stands at the top level with the task typed in it, before its tab has started too, and after its /clear and once Koloft was started again', async () => {
   await build(['A', ['started', 'S'], ['typed', 'T']])
   sidebar.removes('S')
@@ -471,7 +485,7 @@ it.each<{
     removed: ['T']
   }
 ])(
-  'Start again on a session that died before its first message was saved, with $above above it and $below below, of which $alreadyDead died before it, and with $removed between them already removed from the list, keeps its own place and what is under it, while it starts and once it has, each time it dies and is started again, and once Koloft was started again',
+  'Start again on a session that died before its first message was saved, with $above above it and $below below, of which $alreadyDead died before it, and with $removed between them already removed from the list, keeps its own place and what is under it, while it starts, at once also when the list had the row of the new tab first, and once it has started, each time it dies and is started again, and once Koloft was started again',
   async ({ chain, above, below, alreadyDead, removed }) => {
     const around = (id: string): Nested => nested([...above, id, ...below])
     await build(chain)
@@ -485,7 +499,10 @@ it.each<{
       expect(await tree()).toEqual(around(dead))
       sidebar.diesWithNothingSaved(dead)
       expect(await tree()).toEqual(around(dead))
+      sidebar.listsTheStartingTabOf(next)
+      await tree()
       sidebar.startAgain(dead, next)
+      expect(sidebar.drawn()).toEqual(around(tabOf(next)))
       expect(await tree()).toEqual(around(tabOf(next)))
       sidebar.hasStarted(next)
       expect(await tree()).toEqual(around(next))
