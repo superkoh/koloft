@@ -272,9 +272,10 @@
                 <td>
                   only for a <a href="../accounts/#gmail">Gmail mailbox</a> you connect. To check
                   its app password: when you connect it, when Koloft starts, every 6 hours, when
-                  Settings ▸ Connectors opens, and when you turn Gmail back on. And when a session
-                  uses <code>koloft gmail</code>. <code>smtp.gmail.com</code> is asked only when you
-                  connect it and when a mail you allowed is sent
+                  Settings ▸ Connectors opens, and when you turn Gmail back on. To work with your
+                  mails: when a session uses <code>koloft gmail</code>, and every 5 minutes for a
+                  mailbox you turned on in Settings ▸ Inbox. <code>smtp.gmail.com</code> is asked
+                  only when you connect it and when a mail you allowed is sent
                 </td>
               </tr>
               <tr>
@@ -373,6 +374,13 @@
             <a href="../sessions/#github-cards">put them in order</a>
           </li>
           <li>
+            once a Gmail mailbox is on in Settings ▸ Inbox, the mails in its inbox (who wrote, the
+            subject and the text, with your answers) go to Claude, Codex or Antigravity, with the
+            names of the folders in your sidebar and a list of the mails you dismissed (who wrote,
+            the subject and why it had a card), to
+            <a href="../sessions/#mail-cards">find the ones you must deal with</a>
+          </li>
+          <li>
             an Antigravity account's allowance is read by running
             <code>agy</code> itself; that call is the tool's own, like Codex's
           </li>
@@ -395,11 +403,13 @@
             own folder, and copies of what they show; the replies, questions and copies of a session
             with a room, including one Koloft opened while you were away; one line in your butler's
             channel, with a session's name and, when Koloft knows it, what the session asked, for
-            one that stopped by surprise or waits for you at the Mac; the 🔑 cards for a session's
-            password or code; the 👆 cards, with pictures of the page, for a robot check; and the
-            cards that ask you to agree to a change to your instructions, to a GitHub command that
-            is hard to undo, to a mail or a change in your Gmail, or to a project's Codex settings.
-            Files you send are fetched from Discord's own file host
+            one that stopped by surprise or waits for you at the Mac; while you are away, the title
+            of each High card that comes into your Inbox then, and where it came from (for a mail:
+            the subject, who wrote and the mailbox); the 🔑 cards for a session's password or code;
+            the 👆 cards, with pictures of the page, for a robot check; and the cards that ask you
+            to agree to a change to your instructions, to a GitHub command that is hard to undo, to
+            a mail or a change in your Gmail, or to a project's Codex settings. Files you send are
+            fetched from Discord's own file host
           </li>
         </ul>
         <p>

@@ -768,7 +768,7 @@ test('a task typed just before Koloft quit has its row under its own session onc
   const settingsDir = path.join(env.userData, 'hooks', 'settings')
   fs.mkdirSync(settingsDir, { recursive: true })
   const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000)
-  const [namedByTheJob, namedByNoJob] = [ITS_TAB, 'pty-no-job'].map((tabId) => {
+  const [namedByTheJob, namedByNoJob] = [ITS_TAB, 'pty-last-run-no-job'].map((tabId) => {
     const file = path.join(settingsDir, `${tabId}.json`)
     fs.writeFileSync(file, '{}')
     fs.utimesSync(file, twoDaysAgo, twoDaysAgo)
