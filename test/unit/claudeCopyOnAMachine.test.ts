@@ -25,19 +25,15 @@ import {
   BACKGROUND_COPY_LINE,
   processStartUtc
 } from '../../src/agents/claude/main/claudeSessionRegistry'
-import { GitMachineAccounts } from '../../src/main/gitMachineAccounts'
 import { isNewer } from '../../src/main/releaseNotes'
-import { LOOK_AT_THE_SHELL_FILES } from '../../src/main/remote/gitAccounts'
-import { NODE_VERSION, remoteAnswerCommand } from '../../src/main/remote/install'
+import { NODE_VERSION } from '../../src/main/remote/install'
 import type { OwnCopyWanted } from '../../src/main/remote/ownCopy'
-import type { RunResult } from '../../src/main/remote/ssh'
 import {
   claudeBackendIn,
   MACHINE,
   makeWorld,
   recordingPty,
   recordingSsh,
-  shellOnThisMacAsTheMachine,
   type ClaudeSetup,
   type MachineSetup,
   type World
@@ -46,6 +42,7 @@ import { A_DAY_MIN, DISK_WITH_FREE_KB, machineWithOwnCopies } from './helpers/ma
 import { writeProgram } from './helpers/ownCopy'
 import { replyFrom } from './helpers/skillTurn'
 import { ONLY_A_NEWER_CLAUDE_KNOWS_IT, standInClaude } from './helpers/standInClaude'
+import { looksAtTheShellFiles, scriptIn, theirLoginShellThere } from './helpers/theirLoginShell'
 import { toldByTheStartHooks } from './helpers/toldAtStart'
 import { A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN } from './helpers/busyMachine'
 
@@ -68,62 +65,20 @@ let served: string
 let tabsMade: number
 let thePersonsFolder: string
 let loginPath: string
-let theirShell: string
 let theLookAtTheShellFilesFails: boolean
-let theirLoginShellSays: Partial<MachineSetup>
-let answersOfTheirLoginShell: Promise<unknown>[]
 
 const machineThere = machineWithOwnCopies({ command: 'claude', home: () => home })
 const { inHome, linesOf, write, onItsPath, give, copies, theMachineIs, theLine, lastTouched } =
   machineThere
+const theirLoginShell = theirLoginShellThere(machineThere)
+const { theirProfileSays, theirLoginShellReads, aFishThatRewritesItsOwnFileAtEachStart } =
+  theirLoginShell
 
 beforeAll(() => machineThere.makeItsToolsAndPackage(app.getPath('userData')))
 
 const personsClaude = (): string => path.join(thePersonsFolder, 'claude')
 const onlyTheirLoginShellFindsTheirs = (): void => {
   thePersonsFolder = loginPath = inHome('.nvm', 'versions', 'node', 'v24.0.0', 'bin')
-}
-const theirProfileSays = (file: string, ...lines: string[]): void => {
-  const profile = [
-    'echo Welcome to the box',
-    'export A_KEY_OF_THEIR_SHELL=made-up',
-    'export PATH="$HOME/.local/bin:/usr/bin:/bin"',
-    ...lines
-  ]
-  write(inHome(file), `${profile.join('\n')}\n`)
-}
-const theirLoginShellReads = (shell: string, file: string, ...lines: string[]): void => {
-  theirProfileSays(file, ...lines)
-  theirShell = shell
-  const overSsh = shellOnThisMacAsTheMachine(
-    () => home,
-    () => shell
-  )
-  let aTabHasNothingElseToDo = (): void => {}
-  const accounts = new GitMachineAccounts((_machine, script, args) => {
-    const slowUnlessTheFirst = answersOfTheirLoginShell.length
-      ? new Promise<void>((done) => (aTabHasNothingElseToDo = done))
-      : undefined
-    const answer = async (): Promise<RunResult> => {
-      await slowUnlessTheFirst
-      const said = await overSsh(`export SHELL=${shell}; ${remoteAnswerCommand(script, args)}`)
-      return { ...said, stdout: said.stdout.toString() }
-    }
-    const answered = answer()
-    answersOfTheirLoginShell.push(answered)
-    return answered
-  })
-  theirLoginShellSays = {
-    loginPath: () => accounts.loginPath(MACHINE),
-    updateSwitches: (shellFiles) => {
-      const switches = accounts.updateSwitches(MACHINE, shellFiles)
-      return () => {
-        const got = switches()
-        aTabHasNothingElseToDo()
-        return got
-      }
-    }
-  }
 }
 const copyOf = (version: string): string => copies(version, 'claude')
 const thePersonHas = (version: string): void =>
@@ -182,10 +137,8 @@ beforeEach(() => {
   tabsMade = 0
   thePersonsFolder = onItsPath('')
   loginPath = ''
-  theirShell = '/bin/sh'
+  theirLoginShell.isAPlainShThatIsNeverAsked()
   theLookAtTheShellFilesFails = false
-  theirLoginShellSays = {}
-  answersOfTheirLoginShell = []
   machineThere.setUp({
     beforeTheLine: `if [ "$url" = ${INSTALLER} ]; then
   printf '%s\\n' 'cp "$HOME/from-the-installer" "$HOME/.local/bin/claude"'
@@ -206,10 +159,6 @@ afterEach(async () => {
 
 const wants = (version: string, ...takenBack: string[]): OwnCopyWanted => ({ version, takenBack })
 
-const scriptIn = (cmd: string): string =>
-  Buffer.from(cmd.slice(cmd.lastIndexOf(' ') + 1), 'base64').toString('utf8')
-const looksAtTheShellFiles = (cmd: string): boolean =>
-  scriptIn(cmd).includes(LOOK_AT_THE_SHELL_FILES)
 const looksAtFilesOfThePerson = (cmd: string): boolean =>
   looksAtTheShellFiles(cmd) || /"modelId":|\.claude\/sessions/.test(scriptIn(cmd))
 
@@ -230,10 +179,6 @@ async function scriptOfATab(
   machine: Partial<MachineSetup> = {}
 ): Promise<string> {
   const tabId = `pty-t${++tabsMade}`
-  const inItsShell = shellOnThisMacAsTheMachine(
-    () => home,
-    () => theirShell
-  )
   const overSsh = recordingSsh()
   const cwd = `ssh://${MACHINE}${project}`
   const backend = claudeBackendIn(world, recordingPty(tabId).pty, {
@@ -250,14 +195,14 @@ async function scriptOfATab(
         if (theLookAtTheShellFilesFails && looksAtTheShellFiles(cmd))
           return { code: null, stdout: Buffer.alloc(0), stderr: '' }
         return looksAtFilesOfThePerson(cmd)
-          ? inItsShell(`export SHELL=${theirShell}; ${cmd}`, opts)
+          ? theirLoginShell.run(cmd, opts)
           : overSsh.run(cmd, opts)
       },
       ownCopy: () => wanted,
       loginPath: async () => loginPath,
       hookSettings: (id, dir, allowKoloft, playwrightServers) =>
         machineHookSettings(id, dir, false, allowKoloft, playwrightServers),
-      ...theirLoginShellSays,
+      ...theirLoginShell.says(),
       ...machine
     }
   })
@@ -277,7 +222,7 @@ async function tab(
   for (const name of ['ran', 'args-of-the-last', 'env-of-the-last', 'claude-typed-inside'])
     fs.rmSync(inHome(name), { force: true })
   const { status, onTheScreen } = await machineThere.run(script)
-  await Promise.all(answersOfTheirLoginShell)
+  await theirLoginShell.hasAnsweredEveryAsk()
   const ran = linesOf('ran')
   expect(ran.length, onTheScreen).toBeLessThanOrEqual(1)
   const args = linesOf('args-of-the-last')
@@ -1047,12 +992,12 @@ it.each([
 it.each([
   {
     person: 'turned updates off in the .zshrc there',
-    lines: ['export DISABLE_AUTOUPDATER=1'],
+    lines: ['export DISABLE_AUTOUPDATER=1 AGY_CLI_DISABLE_AUTO_UPDATE=true'],
     reaches: { DISABLE_AUTOUPDATER: '1' }
   },
   { person: 'left updates on', lines: [], reaches: {} }
 ])(
-  'the person’s own claude, in a new tab and a resumed one, gets the update switches of their login shell and nothing else of it, when the person $person',
+  'the person’s own claude, in a new tab and a resumed one, gets Claude Code’s update switches of their login shell and nothing else of it, when the person $person',
   async ({ lines, reaches }) => {
     thePersonHas(OLDER)
     theirLoginShellReads('/bin/zsh', '.zshrc', ...lines)
@@ -1082,18 +1027,6 @@ describe('updates switched off, and on again, in the shell profile there while K
     koloftHas(LISTED)
   })
 
-  const aFishThatRewritesItsOwnFileAtEachStart = {
-    shell: 'a stand-in for fish',
-    file: '.config/fish/config.fish',
-    given: () => {
-      const config = '"$HOME/.config/fish/config.fish"'
-      const itsOwnFile = '"$HOME/.config/fish/fish_variables"'
-      const starts = `[ "$1" = -c ] || { . ${config}; echo started >> ${itsOwnFile}; }`
-      writeProgram(inHome('fish'), `#!/bin/sh\n${starts}\nshift\nexec sh -c "$@"\n`)
-      return inHome('fish')
-    }
-  }
-
   it.each([
     { shell: 'zsh', file: '.zshrc', given: () => '/bin/zsh' },
     {
@@ -1112,14 +1045,7 @@ describe('updates switched off, and on again, in the shell profile there while K
         return '/bin/zsh'
       }
     },
-    {
-      shell: 'bash',
-      file: '.bashrc',
-      given: () => {
-        write(inHome('.profile'), '. "$HOME/.bashrc"\n')
-        return '/bin/bash'
-      }
-    },
+    theirLoginShell.aBashWhoseProfileLoadsItsBashrc,
     aFishThatRewritesItsOwnFileAtEachStart
   ])('reach the very next tab when the file is $file of $shell', async ({ file, given }) => {
     theirLoginShellReads(given(), file)

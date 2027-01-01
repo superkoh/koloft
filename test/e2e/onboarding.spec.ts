@@ -234,7 +234,9 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       const page = await app.firstWindow()
       await page.waitForLoadState('domcontentloaded')
       await expectStep(page, 1)
-      await expect(welcome(page).locator('.wl-title')).toHaveText('Three agents. One window.')
+      await expect(welcome(page).locator('.wl-title')).toHaveAccessibleName(
+        'Three agents. One window.'
+      )
       await expect(welcome(page).locator('.wl-sub')).toHaveText(
         'Koloft runs Claude Code, Codex and Antigravity.'
       )
@@ -362,7 +364,9 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       const page = await app.firstWindow()
       await page.waitForLoadState('domcontentloaded')
       await advanceTo(page, 2)
-      await expect(welcome(page).locator('.wl-title')).toHaveText('Pick a folder to work in.')
+      await expect(welcome(page).locator('.wl-title')).toHaveAccessibleName(
+        'Pick a folder to work in.'
+      )
       await expect(primary(page)).toHaveText(/Choose Folder…/)
 
       await welcome(page)
@@ -430,7 +434,7 @@ test.describe('first-run help: the welcome and Settings ▸ Welcome', () => {
       const page = await app.firstWindow()
       await page.waitForLoadState('domcontentloaded')
       await advanceTo(page, 4)
-      await expect(welcome(page).locator('.wl-title')).toHaveText(
+      await expect(welcome(page).locator('.wl-title')).toHaveAccessibleName(
         'Built for you. And for your agents.'
       )
       await expect(primary(page)).toHaveText(/Resume “Fix login bug”/)

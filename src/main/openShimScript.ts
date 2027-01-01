@@ -4,7 +4,7 @@ import path from 'path'
 import { VIEWABLE_EXTENSIONS } from '@shared/preview'
 import { shq } from '@shared/shellQuote'
 import { A_BACKGROUND_COPY_RUNS_THIS } from '@core/agent/registry'
-import { SHORT_TMP_DIR, OPEN_SHIM_FOLDER } from './leftovers'
+import { BEING_REMOVED, SHORT_TMP_DIR, OPEN_SHIM_FOLDER } from './leftovers'
 
 const EXT_GLOBS = VIEWABLE_EXTENSIONS.map((e) => `*${e}`).join('|')
 
@@ -263,7 +263,17 @@ export function onlyOursAfterKoloftWasGone(requestDir: string): void {
     throw new Error(`${requestDir} belongs to someone else now`)
 }
 
+function removeOutOfItsWritersReach(dir: string): void {
+  const movedAside = dir + BEING_REMOVED
+  const removeWhatWasMovedAside = (): void =>
+    fs.rmSync(movedAside, { recursive: true, force: true })
+  removeWhatWasMovedAside()
+  if (!fs.existsSync(dir)) return
+  fs.renameSync(dir, movedAside)
+  removeWhatWasMovedAside()
+}
+
 export function removeOpenShim(shim: OpenShim): void {
-  fs.rmSync(shim.shimDir, { recursive: true, force: true })
-  fs.rmSync(shim.requestDir, { recursive: true, force: true })
+  removeOutOfItsWritersReach(shim.shimDir)
+  removeOutOfItsWritersReach(shim.requestDir)
 }

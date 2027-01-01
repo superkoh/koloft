@@ -61,9 +61,9 @@ export class RepliesOwed {
     return !!owed && !owed.suppressedBy?.size
   }
 
-  owesSession(tab: string, sessionId: string): boolean {
+  owesSession(tab: string, matches: (owner: string) => boolean): boolean {
     const owed = this.newest(tab)
-    return !!owed && !owed.suppressedBy?.size && owed.owner === sessionId
+    return !!owed && !owed.suppressedBy?.size && matches(owed.owner)
   }
 
   waitsOnSession(tab: string, sessionId: string): boolean {
