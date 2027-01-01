@@ -6,6 +6,7 @@ export interface OwedToSession {
 interface OwedSessionEntry extends OwedToSession {
   waiting: boolean
   stillBeingSent?: boolean
+  cameFromItsOldTab?: boolean
   suppressedBy?: Set<object>
 }
 
@@ -59,10 +60,8 @@ export class RepliesOwed {
   }
 
   private drop(entry: OwedSessionEntry): void {
-    for (const [tab, all] of this.toSessions) {
-      const left = all.filter((owed) => owed !== entry)
-      this.keep(tab, left)
-    }
+    const without = (all: OwedSessionEntry[]): OwedSessionEntry[] => all.filter((o) => o !== entry)
+    for (const [tab, all] of this.toSessions) this.keep(tab, without(all))
   }
 
   private add(tab: string, entry: OwedSessionEntry): OwedSessionEntry[] {
@@ -94,11 +93,11 @@ export class RepliesOwed {
   }
 
   oweSessionAgain(tab: string, owed: OwedToSession): void {
-    const all = this.toSessions.get(tab) ?? []
-    const before = all.find((other) => other.asked?.trim() === owed.asked?.trim())
+    const before = this.toSessions
+      .get(tab)
+      ?.find((o) => o.cameFromItsOldTab && o.asked?.trim() === owed.asked?.trim())
     if (!before) return this.oweSession(tab, owed)
-    before.waiting = true
-    delete before.suppressedBy
+    Object.assign(before, { waiting: true, cameFromItsOldTab: false, suppressedBy: undefined })
   }
 
   suppressSession(tab: string, matches: (owner: string) => boolean): object | undefined {
@@ -196,6 +195,7 @@ export class RepliesOwed {
     const debt = this.toSessions.get(oldTab)
     if (debt === undefined) return
     this.toSessions.delete(oldTab)
+    for (const owed of debt) owed.cameFromItsOldTab = true
     this.toSessions.set(newTab, debt)
   }
 }

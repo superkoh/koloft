@@ -743,6 +743,38 @@ describe('a message handed over again, or lost, once its receiver was open again
     ])
   })
 
+  it.each([
+    { restarted: 'Koloft restarted and no longer knows who waits', notesKept: false },
+    { restarted: 'only the session restarted', notesKept: true }
+  ])(
+    'gives the butler both replies, one each, to two messages of the same words, each handed over again and answered in a turn of its own, and the session then owes nothing: $restarted',
+    async ({ notesKept }) => {
+      const words = 'check the links'
+      const working = { ...docs }
+      const h = withTheButler(working)
+      if (notesKept) {
+        for (let sent = 0; sent < 2; sent++)
+          expect((await h.verb(['send', 'docs-session', words], from('butler'))).exit).toBe(0)
+        working.tabId = 'docs-restarted'
+        h.moveTab('docs', working.tabId)
+      }
+      h.handedOverAgain(working.tabId, ownerSays(words))
+      h.handedOverAgain(working.tabId, ownerSays(words))
+
+      h.turnEnded(working.tabId, 'All links work.', ownerSays(words))
+      expect(h.owesItsReply(working.tabId)).toBe(true)
+      h.turnEnded(working.tabId, 'They still work.', ownerSays(words))
+      expect(h.owesItsReply(working.tabId)).toBe(false)
+      h.turnEnded(working.tabId, 'Something later.', 'thanks')
+
+      await vi.waitFor(() => expect(messagesAsRecordedBy(h, 'butler')).toHaveLength(2))
+      expect(messagesAsRecordedBy(h, 'butler')).toEqual([
+        expect.stringContaining('All links work.'),
+        expect.stringContaining('They still work.')
+      ])
+    }
+  )
+
   it('counts the session that sent it as waiting on the one that was handed it again', () => {
     const h = harness([docs, lead])
     expect(h.waitsOnAnother('lead-session')).toBe(false)
