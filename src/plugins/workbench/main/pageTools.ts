@@ -5,6 +5,7 @@ import { pagePathOf } from '@shared/browserRoute'
 import { isWebPagePath } from '@shared/preview'
 import { guestShortcut } from '@shared/shortcutDispatch'
 import { CH } from '@shared/ipcChannels'
+import { within } from '@core/within'
 import { pickElement, pickText, stopPick } from './elementPick'
 import { mutedWhileHidden } from './mutedWhileHidden'
 import type { WebPages } from './webPages'
@@ -22,16 +23,13 @@ export interface PageToolsDeps {
   underTest: boolean
 }
 
-function htmlFileIn(page: WebContents): string | null {
-  const path = pagePathOf(page.getURL())
-  return path && isWebPagePath(path) ? path : null
-}
-
+const A_PAGE_TELLS_ITS_WORDS_WITHIN_MS = 5000
 const A_PAUSE_IN_THE_MUSIC_LASTS_AT_MOST_MS = 60_000
 
 export class PageTools {
   private mutedWhileHidden = mutedWhileHidden<WebContents>()
   private silentSince = new WeakMap<WebContents, number>()
+  private loadedFrom = new WeakMap<WebContents, string>()
 
   constructor(private d: PageToolsDeps) {}
 
@@ -183,22 +181,35 @@ export class PageTools {
     return guest.session === session.fromPartition(BROWSER_PARTITION) ? guest : null
   }
 
+  // PLATFORM§108
+  watchLoadedAddresses(): void {
+    this.d.pages.onEveryTabPage((contents) => {
+      contents.on('did-navigate', (_event, url) => this.loadedFrom.set(contents, url))
+    })
+  }
+
+  private htmlFileIn(page: WebContents): string | null {
+    const path = pagePathOf(this.loadedFrom.get(page) ?? '')
+    return path && isWebPagePath(path) ? path : null
+  }
+
   selectionEnds(page: WebContents, end: PageSpot | null): void {
     this.d.push(CHANNELS.selectionEnd, {
       guestId: page.id,
-      end: htmlFileIn(page) ? end : null
+      end: this.htmlFileIn(page) ? end : null
     })
   }
 
   async selectedWords(id: unknown): Promise<(PageWords & { path: string }) | null> {
     const guest = this.tabPage(id)
-    if (!guest || !htmlFileIn(guest)) return null
+    if (!guest || !this.htmlFileIn(guest)) return null
     // PLATFORM§108
-    const words = await new Promise<PageWords | null>((resolve) => {
+    const told = new Promise<PageWords | null>((resolve) => {
       guest.mainFrame.ipc.once(CHANNELS.selectedWordsRead, (_e, read) => resolve(read))
       guest.mainFrame.send(CHANNELS.readSelectedWords)
     })
-    const path = htmlFileIn(guest)
+    const words = await within(told, A_PAGE_TELLS_ITS_WORDS_WITHIN_MS, 'the page did not answer')
+    const path = this.htmlFileIn(guest)
     return words && path ? { ...words, path } : null
   }
 

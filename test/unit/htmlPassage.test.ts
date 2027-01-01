@@ -129,6 +129,13 @@ describe('a ✎ comment on words of an open HTML file', () => {
     )
   })
 
+  it('finds Chinese words in the middle of a sentence a script wrote, as Chinese has no spaces between words', async () => {
+    const file =
+      "<p id='out'></p>\n<script>\ndocument.getElementById('out').textContent = '重试三次后'\n</script>"
+    open(file)
+    expect((await commentOn(file, rangeOver('三次'))).place).toBe('docs/page.html:3')
+  })
+
   it('looks for words inside a web component in the whole file, so the same words elsewhere leave only the file', async () => {
     const file = (body: string): string =>
       [
@@ -163,16 +170,48 @@ describe('a ✎ comment names only the file when no line can be told', () => {
   })
 
   it.each([
-    ['42', '<style>.card { width: 42px }</style>', '6 * 7'],
+    ['42', '<style>.card { width: 42px }</style>', "'4' + '2'"],
+    ['42', '<script>const zIndex = 42</script>', "'4' + '2'"],
     ['OK', '<script>const TOKEN = 1</script>', "'O' + 'K'"],
-    ['42', '<style>.card { z-index: 42 }</style>', '6 * 7']
+    ['caf', "<script>'café'</script>", "'ca' + 'f'"],
+    ['план', "<script>'планета'</script>", "'пл' + 'ан'"],
+    ['red', '<style>p { color: red }</style>', "'re' + 'd'"],
+    ['done', '<style>.done { opacity: 1 }</style>', "'do' + 'ne'"],
+    ['error', '<p class="error"></p>', "'err' + 'or'"],
+    ['section', '<section></section>', "'sect' + 'ion'"],
+    ['draft', '<!-- draft -->', "'dra' + 'ft'"]
   ])(
-    'for a script-made “%s” that the file has only as part of a longer word or as a bare number, in %s',
+    'for a script-made “%s” that the file has only as a bare number, part of a longer word, or in a style, a comment or a tag: %s',
     async (words, holdsIt, made) => {
       const file = `${holdsIt}\n<p id="out"></p>\n<script>document.getElementById('out').textContent = ${made}</script>`
       open(file)
       expect(await commentOn(file, allOf(document.getElementById('out')!))).toEqual(
         onlyTheFile(words)
+      )
+    }
+  )
+
+  it.each([
+    ['text', '<p>A guide for new people</p>'],
+    ['nothing', '']
+  ])(
+    'for a script-made entry of a table of contents, with %s before it, that equals a heading further down',
+    async (_what, before) => {
+      const file = [
+        `${before}<nav id="toc"></nav>`,
+        '<p>Read this first</p>',
+        '<h2>How to install the program</h2>',
+        '<p>Open the file</p>',
+        '<script>',
+        "document.getElementById('toc').textContent = document.querySelector('h2').textContent",
+        '</script>'
+      ].join('\n')
+      open(file)
+      expect(await commentOn(file, allOf(document.getElementById('toc')!))).toEqual(
+        onlyTheFile('How to install the program')
+      )
+      expect((await commentOn(file, allOf(document.querySelector('h2')!))).place).toBe(
+        'docs/page.html:3'
       )
     }
   )

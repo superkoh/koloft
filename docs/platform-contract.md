@@ -6277,6 +6277,9 @@ running.
   later. A message to the preload (`mainFrame.send`) and its answer took 1 ms.
 - With `nodeIntegrationInSubFrames` the preload runs in an `<iframe srcdoc>` too; there
   `window.top` is not its own `globalThis`.
+- A script of a `file://` page can give the page any other `file://` path with
+  `history.replaceState`, and `getURL()` then gives that one; `did-navigate` does not fire, only
+  `did-navigate-in-page`. On a page with the sandbox header of ADR-0045 the call throws.
 - A page that replaces `Selection.prototype.toString` changes nothing the preload reads.
 - The preload hears `selectionchange` and scrolling on a `file://` page and on a page served
   with the sandbox header of ADR-0045, also when a script of the page made the selection.

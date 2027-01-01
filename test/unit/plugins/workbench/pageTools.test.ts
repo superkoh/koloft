@@ -104,22 +104,29 @@ describe('the words selected in a page, for a ✎ comment', () => {
 
   function pageAt(
     url: string,
-    over: { isTabPage?: boolean; session?: object; urlOnceAsked?: string } = {}
+    over: {
+      isTabPage?: boolean
+      session?: object
+      renamedItselfTo?: string
+      loadsOnceAsked?: string
+      neverAnswers?: boolean
+    } = {}
   ) {
     const asked: string[] = []
     const ipc = new EventEmitter()
-    const page = {
+    const page = Object.assign(new EventEmitter(), {
       id: PAGE_ID,
       session: over.session ?? partition,
-      getURL: () => (asked.length && over.urlOnceAsked) || url,
+      getURL: () => over.renamedItselfTo ?? url,
       mainFrame: {
         ipc,
         send: (channel: string) => {
           asked.push(channel)
-          ipc.emit(CHANNELS.selectedWordsRead, {}, WORDS)
+          if (over.loadsOnceAsked) page.emit('did-navigate', {}, over.loadsOnceAsked)
+          if (!over.neverAnswers) ipc.emit(CHANNELS.selectedWordsRead, {}, WORDS)
         }
       }
-    }
+    })
     pages.set(PAGE_ID, page)
     const pushed: unknown[] = []
     const tools = new PageTools({
@@ -127,13 +134,18 @@ describe('the words selected in a page, for a ✎ comment', () => {
         pushed.push([channel, news])
         return true
       },
-      pages: { isTabPage: () => over.isTabPage ?? true } as never,
+      pages: {
+        isTabPage: () => over.isTabPage ?? true,
+        onEveryTabPage: (watch: (contents: unknown) => void) => watch(page)
+      } as never,
       machineOfTab: () => undefined,
       savePickOn: async () => '',
       savePickOnThisMac: async () => '',
       handsOn: () => undefined,
       underTest: true
     })
+    tools.watchLoadedAddresses()
+    page.emit('did-navigate', {}, url)
     tools.selectionEnds(page as never, END)
     return { asked, pushed, words: tools.selectedWords(PAGE_ID) }
   }
@@ -168,13 +180,33 @@ describe('the words selected in a page, for a ✎ comment', () => {
   })
 
   it('go with the file the page shows once it has answered, and nowhere when that is no HTML file any more', async () => {
-    const wordsAfterMovingTo = (urlOnceAsked: string) =>
-      pageAt(fileUrlFor('/w/a.html'), { urlOnceAsked }).words
+    const wordsAfterMovingTo = (loadsOnceAsked: string) =>
+      pageAt(fileUrlFor('/w/a.html'), { loadsOnceAsked }).words
     expect(await wordsAfterMovingTo(fileUrlFor('/w/b.html'))).toEqual({
       ...WORDS,
       path: '/w/b.html'
     })
     expect(await wordsAfterMovingTo('https://example.com/a.html')).toBeNull()
+  })
+
+  // PLATFORM§108
+  it('go with the file the page was loaded from, whatever file a script of the page says it is', async () => {
+    const { words } = pageAt(fileUrlFor('/w/a.html'), {
+      renamedItselfTo: fileUrlFor('/w/secret.html')
+    })
+    expect(await words).toEqual({ ...WORDS, path: '/w/a.html' })
+  })
+
+  it('end in an error the window can tell the owner of, when the page does not answer', async () => {
+    vi.useFakeTimers()
+    try {
+      const { words } = pageAt(fileUrlFor('/w/a.html'), { neverAnswers: true })
+      const failed = expect(words).rejects.toThrow()
+      await vi.advanceTimersByTimeAsync(5000)
+      await failed
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('are never read from a page that is no Workbench web tab, or that another part of Koloft shows', async () => {
