@@ -122,7 +122,9 @@
           A session you started in a plain terminal is not listed by itself. To bring it back,
           right-click the folder and pick <code>Restore session…</code>. A <code>claude</code> that
           an agent ran in its own shell, inside another session, is usually not offered there, and
-          search usually leaves it out too.
+          search usually leaves it out too. A run that a script started with <code>agy -p</code> is
+          offered, unless you turned off <code>Show Headless Sessions</code> in Antigravity: then
+          Koloft leaves such runs out too, but not one you opened in Koloft.
         </p>
         <p>
           Or click the folder's name. When the folder has no sessions of its own in the list yet,
@@ -404,17 +406,29 @@
           </li>
           <li id="quit">
             If the agent quits on its own with an error (it crashes, is killed, or fails to start),
-            its tab stays open with its last screen. Under it, Koloft writes what happened and, when
-            the session can start again, <code>⇧⌘R starts it again</code>. The branch line under the
-            row's title ends with <code>· exited (code N)</code> or
-            <code>· killed (signal N)</code>, and the row's tip reads
+            its tab stays open with its last screen. A bar above it says why:
+            <code>Something outside Koloft ended this session</code> when another program ended it,
+            or <code>Claude stopped with an error (exit code 1)</code>. When the session can start
+            again, the bar has a <code>Start again ⇧⌘R</code> button. The reason also stands in red
+            under the session's row. The branch line under the row's title ends with
+            <code>· exited (code N)</code>, <code>· killed (signal N)</code> or just
+            <code>· killed</code>, and the row's tip reads
             <code>Click to see its last screen · ⇧⌘R starts it again · ⌘W closes it for good</code>
             (<code>⌘W closes it</code> on a row whose menu has no Close for good, as
             <a href="#ended-menu">below</a>). If it quits cleanly, as when you type
             <code>/exit</code>, the tab closes. All three agents do this, on your Mac and on a
-            <a href="../remote/">remote folder</a>. A tab that a
-            <a href="../scheduled/">scheduled job</a> opened stays too once its run has started; if
-            the agent quits before that, the tab closes.
+            <a href="../remote/">remote folder</a>. One thing differs: an Antigravity session that
+            another program tells to stop within 5 seconds of a key press in it looks like
+            <code>/exit</code>, so its tab closes (a forced stop, like <code>kill -9</code>, does
+            not). A tab that a <a href="../scheduled/">scheduled job</a> opened stays too once its
+            run has started; if the agent quits before that, the tab closes.
+          </li>
+          <li>
+            When a session you are not looking at ends like that, a message in the window says so,
+            such as
+            <code>4 sessions were ended by something outside Koloft</code>. It stays until you close
+            it or have looked at each of them. <code>Show</code> opens the first one you have not
+            looked at.
           </li>
         </ul>
         <p>Every row has a light on its left. The colour says what the session is doing.</p>
@@ -557,6 +571,7 @@
             when its turn stopped on an error, such as a rate limit: <code>turn failed:</code> and
             the error, in red
           </li>
+          <li>when its agent <a href="#quit">quit on its own with an error</a>: why, in red</li>
           <li>when a Codex plan is ready: <code>Plan ready: implement it?</code></li>
         </ul>
         <p>
@@ -804,6 +819,13 @@
                   turn a GitHub account on for it (see <a href="#github-cards">below</a>).
                 </td>
               </tr>
+              <tr>
+                <td>Gmail</td>
+                <td>
+                  Mails you must deal with, once you turn a mailbox on for it (see
+                  <a href="#mail-cards">below</a>).
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -819,6 +841,12 @@
             moves to <code>Done</code>, with a link to that session. A button that names no agent
             starts your default agent from Settings, or another agent you can use when the default
             one cannot start.
+          </li>
+          <li>
+            An open card with a button has a box, <code>Anything to add? (optional)</code>. The
+            session the button starts is told what you typed there. A card that already has a text
+            box of its own gets no second one. Leave the Inbox with something half typed, and it is
+            still there when you come back.
           </li>
           <li>
             If the session cannot start, the card stays, says <code>Failed</code> and why, and keeps
@@ -853,21 +881,21 @@
           <a href="../accounts/#git-accounts">git accounts</a> you signed in to on this Mac, each
           with a switch.
         </p>
-        <figure class="shot" style="--ar: 1322 / 960; --ar-phone: 790 / 1248">
+        <figure class="shot" style="--ar: 1322 / 1050; --ar-phone: 790 / 1379">
           <div class="frame">
             <picture>
               <source
                 media="(max-width: 760px)"
                 srcset="../img/x-inbox-github-phone.webp"
                 width="790"
-                height="1248"
+                height="1379"
               />
               <img
                 src="../img/x-inbox-github.webp"
                 width="1322"
-                height="960"
+                height="1050"
                 loading="lazy"
-                alt="Three GitHub cards in the Inbox. The first, marked High and open: Tide times are wrong near midnight, Here because: two boat crews sail tonight with wrong tide times, what Dana Lee wrote, Open on GitHub and a Work on it button. Below it, Retry failed buoy reads with a Review it button, and Add a weekly summary email with a Finish it button."
+                alt="Three GitHub cards in the Inbox. The first, marked High and open: Tide times are wrong near midnight, Here because: two boat crews sail tonight with wrong tide times, what Dana Lee wrote, a box Anything to add? (optional), Open on GitHub and a Work on it button. Below it, Retry failed buoy reads with a Review it button, and Add a weekly summary email with a Finish it button."
               />
             </picture>
           </div>
@@ -930,10 +958,12 @@
           </li>
           <li>
             While a session is on it, it has no card under <code>Needs you</code>: one you started
-            for it, or one whose folder is on the pull request's branch, open or asleep. Close that
-            session while the issue or pull request still waits for you, and the card can come back.
-            An issue also steps aside while a pull request that will close it waits for you too, is
-            your own and still too new to come in, or has a session on it.
+            for it, or one whose folder is on the pull request's branch, open or asleep. When Koloft
+            itself moves a card to <code>Done</code> for this, the card names the session, like
+            <code>On it: “Fix the tide times”</code>, and has a link to it. Close that session while
+            the issue or pull request still waits for you, and the card can come back. An issue also
+            steps aside while a pull request that will close it waits for you too, is your own and
+            still too new to come in, or has a session on it.
           </li>
           <li>
             Once it is merged or closed, the card goes to <code>Done</code>, usually with the
@@ -945,6 +975,69 @@
           <li>
             A GitHub account signed in only on another machine cannot do this. The buttons can start
             a session in a remote folder all the same.
+          </li>
+        </ul>
+        <h3 id="mail-cards">Mails you must deal with</h3>
+        <p>
+          Koloft can also bring in the mails that <mark class="hl">need you to do something</mark>.
+          It is off until you turn it on: Settings ▸ Inbox lists the
+          <a href="../accounts/#gmail">Gmail mailboxes</a> you connected, each with a switch.
+        </p>
+        <ul class="dash">
+          <li>
+            Every 5 minutes, Koloft looks at the conversations in that mailbox's inbox, as far back
+            as 30 days before you turned it on, and at most the 500 newest. It only reads:
+            <mark class="hl">nothing changes in Gmail</mark>, and no mail is marked as read.
+          </li>
+          <li>
+            <a href="../accounts/#assist">Assist</a> picks out the ones you must deal with. For
+            this, the AI tool it runs on gets who wrote, the subject, and the start of the newest
+            mails, your own answers too, and more of their text when that tells it too little. It
+            also gets the names of the folders in your sidebar, to pick one for the job. It is told
+            to be strict: a mail passes only when something really goes wrong, or somebody you deal
+            with keeps waiting, if you do nothing. So a payment that failed should come in, and a
+            newsletter, a receipt or a notice of a new sign-in should not. What you write under
+            <code>What matters to you</code> counts here too.
+          </li>
+          <li>
+            The card shows who wrote, the subject and what the newest mail says, with an
+            <code>Open in Gmail</code> link and one button that Assist names, like
+            <code>Answer Dana</code>. The button starts a session that is told to read the whole
+            conversation first. A mail it writes still goes out only after you press
+            <a href="../agents/#gmail"><code>Allow</code></a
+            >.
+          </li>
+          <li>
+            Some things only you can do, such as paying or signing. The session is told to get them
+            ready, and then to guide you one step at a time until it is done.
+          </li>
+          <li>
+            The session starts right away when Assist knows which folder the job fits and that
+            folder uses the mailbox. If not, the card first asks you which folder. When the folder
+            you pick does not use the mailbox, the session only gets what is on the card, unless you
+            tick
+            <code>Always use you@gmail.com in tidewatch</code> (with your names).
+          </li>
+          <li>
+            The card goes to <code>Done</code> by itself when you answered and nothing is left to do
+            (<code>You answered it</code>), and when you archived or deleted the conversation in
+            Gmail (<code>No longer in your inbox</code>).
+          </li>
+          <li>
+            A mail you dismiss can come back only when somebody writes in it again. Assist also gets
+            a list of the mails you dismissed (who wrote, the subject and why it had a card), and is
+            told to leave out others of the same kind. A payment that failed, or something new to
+            answer, sign or decide, should still come in.
+          </li>
+          <li>
+            A High mail's notification, on your Mac or in Discord, says the subject, who wrote and
+            the mailbox, not what the mail says. What Koloft finds the first time it looks at a
+            mailbox sends none.
+          </li>
+          <li>
+            While a GitHub account is on in Settings ▸ Inbox too, the notification mails GitHub
+            sends, about issues and pull requests for example, are left out. The number of cards,
+            their order and the line for a failed check work as for GitHub.
           </li>
         </ul>
 
@@ -1258,8 +1351,8 @@
             the starter leaves the list (closed for good with
             <a href="#close-for-good"><kbd>⌘W</kbd></a> or
             <code class="nowrap">koloft session close</code>, or by Remove from list), the row moves
-            up under the starter's own starter, or to the top if there was none. A row also sits at
-            the top when it was started into another folder with
+            up under the session the starter sat under, or to the top if there was none. A row also
+            sits at the top when it was started into another folder with
             <code class="nowrap">--workspace</code>, when your
             <a href="../accounts/#butler">butler</a> started it, and always for a session on another
             machine.
@@ -1275,8 +1368,8 @@
           Claude Code can also start work that runs on without a tab: type <code>/fork</code> and
           what the copy should do, or press <kbd>←</kbd> on an empty prompt and type a task in the
           list that opens. Each copy or task gets a row under the session you typed it in, marked
-          <code>in the background</code>. If that session is no longer in the list, the row sits on
-          its own.
+          <code>in the background</code>. If that session leaves the list, the row moves up one
+          level: under the session that one sat under, or on its own if there was none.
         </p>
         <ul class="dash">
           <li>
