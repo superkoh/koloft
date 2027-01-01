@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { BrowserDialogAnswer } from '@shared/types'
+import { endOfSelection, selectedWords, type SelectingPage } from './selectedWords'
 
 // PLATFORM§12
 const ask = (kind: string, message: string, defaultValue: string): BrowserDialogAnswer =>
@@ -254,6 +255,35 @@ page.addEventListener(
   },
   true
 )
+
+const selecting = globalThis as unknown as SelectingPage & {
+  koloftSelectedWords: () => ReturnType<typeof selectedWords>
+  requestAnimationFrame(fn: () => void): unknown
+}
+const NOWHERE = 'null'
+let endTold = NOWHERE
+let endAsked = false
+const tellWhereTheSelectionEnds = (end: ReturnType<typeof endOfSelection>): void => {
+  const now = JSON.stringify(end)
+  if (now === endTold) return
+  endTold = now
+  ipcRenderer.send('browser:selection-end', end)
+}
+const theSelectionMayHaveMoved = (): void => {
+  if (endAsked) return
+  endAsked = true
+  selecting.requestAnimationFrame(() => {
+    endAsked = false
+    tellWhereTheSelectionEnds(endOfSelection(selecting))
+  })
+}
+// PLATFORM§108
+if (!/^https?:$/.test(guest.location.protocol)) {
+  selecting.koloftSelectedWords = () => selectedWords(selecting)
+  for (const moved of ['selectionchange', 'scroll', 'resize', 'pageshow'])
+    page.addEventListener(moved, theSelectionMayHaveMoved, true)
+  page.addEventListener('pagehide', () => tellWhereTheSelectionEnds(null), true)
+}
 
 contextBridge.executeInMainWorld({
   func: (

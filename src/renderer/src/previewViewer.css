@@ -67,12 +67,12 @@
   flex: 1;
   min-height: 0;
 }
-.md-wrap .md-cmt {
+.md-cmt {
   position: absolute;
   z-index: 2;
   white-space: nowrap;
 }
-.md-wrap .md-cmt:disabled {
+.md-cmt:disabled {
   opacity: 0.55;
   cursor: default;
 }
@@ -202,7 +202,7 @@
 }
 .md-wrap .md-code-copy,
 .md-wrap .mmd-copy,
-.md-wrap .md-cmt {
+.md-cmt {
   padding: 2px 9px;
   border: 1px solid #e0dad1;
   border-radius: 5px;
@@ -215,7 +215,7 @@
 }
 .md-wrap .md-code-copy:hover,
 .md-wrap .mmd-copy:hover,
-.md-wrap .md-cmt:not(:disabled):hover {
+.md-cmt:not(:disabled):hover {
   border-color: #c7bfb2;
   color: #2b2b29;
 }

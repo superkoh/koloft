@@ -69,6 +69,8 @@ export const CHANNELS = {
   devtools: 'browser:devtools',
   pickElement: 'browser:pick-element',
   pickStop: 'browser:pick-stop',
+  selectionEnd: 'browser:selection-end',
+  selectedWords: 'browser:selected-words',
   permissionUndecided: 'browser:permission-undecided',
   linkBlocked: 'browser:link-blocked',
   openBackground: 'browser:open-background',

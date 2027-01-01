@@ -1,6 +1,8 @@
 import crypto from 'crypto'
 import { clipboard, session, webContents, type WebContents } from 'electron'
-import { BROWSER_PARTITION } from '@shared/types'
+import { BROWSER_PARTITION, type PageSpot, type PageWords } from '@shared/types'
+import { pagePathOf } from '@shared/browserRoute'
+import { isWebPagePath } from '@shared/preview'
 import { guestShortcut } from '@shared/shortcutDispatch'
 import { CH } from '@shared/ipcChannels'
 import { pickElement, pickText, stopPick } from './elementPick'
@@ -18,6 +20,14 @@ export interface PageToolsDeps {
   savePickOnThisMac(png: Buffer): Promise<string>
   handsOn(event: unknown, input: { type: string }): void
   underTest: boolean
+}
+
+// PLATFORM§108
+const WORLD_OF_THE_PRELOAD = 999
+
+function htmlFileIn(page: WebContents): string | null {
+  const path = pagePathOf(page.getURL())
+  return path && isWebPagePath(path) ? path : null
 }
 
 const A_PAUSE_IN_THE_MUSIC_LASTS_AT_MOST_MS = 60_000
@@ -164,19 +174,39 @@ export class PageTools {
   }
 
   devtools(id: unknown): void {
-    if (typeof id !== 'number') return
-    const guest = webContents.fromId(id)
-    if (!guest || !this.d.pages.isTabPage(guest)) return
-    if (guest.session !== session.fromPartition(BROWSER_PARTITION)) return
+    const guest = this.tabPage(id)
+    if (!guest) return
     if (guest.isDevToolsOpened()) guest.closeDevTools()
     else guest.openDevTools({ mode: 'detach', activate: !this.d.underTest })
   }
 
-  async pick(id: unknown, tabId: unknown): Promise<string | null> {
-    if (typeof id !== 'number' || typeof tabId !== 'string') return null
-    const guest = webContents.fromId(id)
+  private tabPage(id: unknown): WebContents | null {
+    const guest = typeof id === 'number' ? webContents.fromId(id) : undefined
     if (!guest || !this.d.pages.isTabPage(guest)) return null
-    if (guest.session !== session.fromPartition(BROWSER_PARTITION)) return null
+    return guest.session === session.fromPartition(BROWSER_PARTITION) ? guest : null
+  }
+
+  selectionEnds(page: WebContents, end: PageSpot | null): void {
+    this.d.push(CHANNELS.selectionEnd, {
+      guestId: page.id,
+      end: htmlFileIn(page) ? end : null
+    })
+  }
+
+  async selectedWords(id: unknown): Promise<(PageWords & { path: string }) | null> {
+    const guest = this.tabPage(id)
+    const path = guest && htmlFileIn(guest)
+    if (!path) return null
+    const words: PageWords | null = await guest.executeJavaScriptInIsolatedWorld(
+      WORLD_OF_THE_PRELOAD,
+      [{ code: 'koloftSelectedWords()' }]
+    )
+    return words && { ...words, path }
+  }
+
+  async pick(id: unknown, tabId: unknown): Promise<string | null> {
+    const guest = this.tabPage(id)
+    if (!guest || typeof tabId !== 'string') return null
     const picked = await pickElement(guest)
     if (!picked) return null
     if (picked.pictureFailed)

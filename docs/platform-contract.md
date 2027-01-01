@@ -6266,3 +6266,26 @@ sandboxed command runs in a process namespace of its own"). No Codex ran in this
 
 Koloft dependents: `requestCallerWaits` (`src/main/host/sshHost.ts`), which is told the number a
 `koloft` command knows itself by.
+
+## §108 What a preload can read of the words selected in a page
+
+Measured 2026-12-31 and 2027-01-01, Electron 43.9.1, in hidden windows, the page's scripts
+running.
+
+- `webContents.executeJavaScriptInIsolatedWorld(999, …)` runs in the world of the preload
+  (999 is the number Electron's `webFrame` page gives for context isolation): a function the
+  preload put on its `globalThis` is there. In the page's own world it is `undefined`, and a
+  page that replaces `Selection.prototype.toString` changes nothing the preload reads.
+- The preload hears `selectionchange` and scrolling on a `file://` page and on a page served
+  with the sandbox header of ADR-0045, also when a script of the page made the selection.
+- `Selection.toString()` gives the words as CSS shows them: with `text-transform: uppercase`
+  they are in capitals, which the file's own text is not.
+- Words selected inside a closed shadow root: `toString()` gives them, and `getRangeAt(0)` is
+  a range inside that root, whose nodes a `TreeWalker` of the document never reaches.
+- Words selected in an `<input>`: `toString()` gives them, but `isCollapsed` is `true` and the
+  range has no rectangles.
+- Page zoom changes `innerWidth` and the rectangles alike: at 150 % a 600 px wide page has an
+  `innerWidth` of 400. A point as a share of `innerWidth` and `innerHeight` needs no zoom.
+
+Koloft dependents: `src/preload/selectedWords.ts`, `src/preload/guest.ts` and
+`PageTools.selectedWords` (`src/plugins/workbench/main/pageTools.ts`).

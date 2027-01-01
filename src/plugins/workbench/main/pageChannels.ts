@@ -6,7 +6,8 @@ import {
   type BrowserOpenRequest,
   type BrowserPagesInUse,
   type ExtensionPermissionRequest,
-  type ExtensionPopupAnchor
+  type ExtensionPopupAnchor,
+  type PageSpot
 } from '@shared/types'
 import { CHANNELS } from '../shared/ipc'
 import {
@@ -79,6 +80,10 @@ export function registerPageChannels(ipc: MainIpc, deps: PageChannelDeps): void 
   ipc.on(CHANNELS.devtools, (id: unknown) => pageTools.devtools(id))
   ipc.handle(CHANNELS.pickElement, (id: unknown, tabId: unknown) => pageTools.pick(id, tabId))
   ipc.on(CHANNELS.pickStop, (id: unknown) => pageTools.pickStop(id))
+  ipc.onEvent(CHANNELS.selectionEnd, (e, end: PageSpot | null) =>
+    pageTools.selectionEnds(e.sender, end)
+  )
+  ipc.handle(CHANNELS.selectedWords, (id: unknown) => pageTools.selectedWords(id))
   ipc.on(CHANNELS.permissionAnswer, (id: unknown, granted: unknown) =>
     sitePermissions.answer(id, granted)
   )
