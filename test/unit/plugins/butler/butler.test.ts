@@ -23,6 +23,7 @@ import {
 import type { BackendId, ButlerSession, ModelOnAccounts } from '@shared/types'
 import type { InstructionsVersion } from '../../../../src/core/ownerInstructions'
 import { DISCORD_BOUND } from '../../../../src/plugins/discord/api'
+import { GITHUB_NEWS } from '../../../../src/plugins/github/api'
 import { connectedFact } from '../../../../src/core/connector'
 import { realpathSafe } from '../../../../src/main/projectInfo'
 import { TODO_NEWS } from '../../../../src/plugins/todo/api'
@@ -38,6 +39,8 @@ const HOW_TO_ASK_TOLD_TO_EACH_AGENT = [
   ['claude', 'old-claude', []],
   ['agy', 'agy:local:old-conv', []]
 ] as const
+const ONLY_KOLOFT_GH =
+  'To read or change anything on GitHub, use only koloft gh, never another GitHub tool or a web page.'
 const CLAUDE_KEY = 's1'
 const CODEX_KEY = 'codex:local:019a-thread'
 const NEXT_CODEX_KEY = 'codex:local:019b-thread'
@@ -78,6 +81,7 @@ let passwordsOn: boolean
 let noticeLands: Promise<void>
 let news: ButlerDeps['news']
 let discordOn: boolean | undefined
+let githubOn: boolean | undefined
 let savedWithTheOldPermission: Set<string>
 const switchTurned = (id: string, on: boolean): { name: string; on: boolean; where: string } => {
   const plugin = PLUGINS.find((p) => p.id === id)!
@@ -146,7 +150,8 @@ function make(): Butler {
     pluginsOn: () => ({
       todo: todoOn,
       passwords: passwordsOn,
-      ...(discordOn !== undefined && { discord: discordOn })
+      ...(discordOn !== undefined && { discord: discordOn }),
+      ...(githubOn !== undefined && { github: githubOn })
     }),
     pluginsNews: (changed, lines) =>
       pluginsChangedNews(
@@ -180,6 +185,7 @@ beforeEach(() => {
   todoOn = true
   passwordsOn = true
   discordOn = undefined
+  githubOn = undefined
   savedWithTheOldPermission = new Set()
   noticeLands = Promise.resolve()
   news = [{ ...TODO_NEWS, on: () => todoOn }]
@@ -419,11 +425,32 @@ describe('the butler', () => {
     }
   )
 
-  // CODEX§17 CODEX§20
-  it.each(HOW_TO_ASK_TOLD_TO_EACH_AGENT)(
-    'a %s conversation from before the butler was told how to ask the owner is told it when resumed only on Codex, and once; one started since is told nothing',
-    async (backend, oldKey, told) => {
-      news = [HOW_TO_ASK_NEWS]
+  // CC§23 CODEX§17 CODEX§20 CODEX§50 AGY§8
+  it.each([
+    ...HOW_TO_ASK_TOLD_TO_EACH_AGENT.map(
+      ([backend, oldKey, told]) =>
+        [
+          backend,
+          'how to ask the owner (Codex alone is told)',
+          oldKey,
+          HOW_TO_ASK_NEWS,
+          told
+        ] as const
+    ),
+    ...HOW_TO_ASK_TOLD_TO_EACH_AGENT.map(
+      ([backend, oldKey]) =>
+        [
+          backend,
+          'to use only koloft gh on GitHub (every agent is told)',
+          oldKey,
+          GITHUB_NEWS,
+          [`${FROM_KOLOFT}${GITHUB_NEWS.text()}`]
+        ] as const
+    )
+  ])(
+    'a %s conversation from before the butler was told %s is told it when resumed, and once; one started since is told nothing',
+    async (backend, _, oldKey, oneNews, told) => {
+      news = [oneNews]
       session = { sessionIds: [oldKey], lastSessionKey: oldKey }
       transcripts.add(oldKey)
       choice = { backend }
@@ -543,6 +570,31 @@ describe('the butler', () => {
     expect(notices[0]).toContain(': Todo is now on in Settings ▸ Plugins. ')
     expect(notices[0]).toContain('koloft todo file <workspace> <file>')
     expect(notices[0].split('run koloft todo and do what it prints')).toHaveLength(2)
+  })
+
+  it('while GitHub is off, an old conversation is told nothing of koloft gh; once GitHub is on, it is told once to use only koloft gh, beside the other GitHub sentences', async () => {
+    const turnGithub = (on: boolean): void => {
+      knowSwitches({ github: on })
+      githubOn = on
+    }
+    news = [GITHUB_NEWS]
+    turnGithub(false)
+    session = { sessionIds: [CLAUDE_KEY], lastSessionKey: CLAUDE_KEY }
+    transcripts.add(CLAUDE_KEY)
+    const c = make()
+    const back = await c.open()
+    if (!back.ok) throw new Error(back.error)
+    c.onBound(back.tabId, CLAUDE_KEY)
+    await everyNoticeSettled()
+    expect(notices).toEqual([])
+
+    turnGithub(true)
+    c.whatItKnowsMayHaveChanged()
+    await everyNoticeSettled()
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toContain(': GitHub is now on in Settings ▸ Connectors. ')
+    expect(notices[0]).toContain('Your instructions now also say: Your folder holds no repository')
+    expect(notices[0].split(ONLY_KOLOFT_GH)).toHaveLength(2)
   })
 
   it('an old conversation told the lines that left koloft help is not told them again when a plugin it saw off is now on', async () => {
