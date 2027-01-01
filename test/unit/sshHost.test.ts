@@ -29,7 +29,8 @@ import {
   TAB_PASS_ENV,
   tabSpeakingAs
 } from '../../src/main/tabPass'
-import { dirProbeOn, planResume } from '../../src/main/resumePlan'
+import { dirProbeOn, gitProbes, planResume } from '../../src/main/resumePlan'
+import { isAHalfMadeWorktree } from '../../src/main/sessionWorktrees'
 import type { ResumePlan } from '../../src/shared/types'
 import { shellOnThisMacAsTheMachine } from './helpers/agentTabs'
 import { tmuxRunningOneSession } from './helpers/tmuxRunningOneSession'
@@ -1183,7 +1184,7 @@ describe('a remote Workbench while the ssh link is down', () => {
       expect(await shownAfterReading(machine(fails), file)).toEqual({ first: 'error', again: null })
   })
 
-  it('opening an ended session on a machine that wants a password, or whose key this Mac has not met, says to sign in first; one that is out of reach says so, one somebody is signed in to whose shared connection is full is not said to want a sign-in, and one that answers opens it', async () => {
+  it('opening an ended session on a machine that wants a password, or whose key this Mac has not met, says to sign in first; one that is out of reach says so, one somebody is signed in to whose shared connection is full says that too many tabs share it, and one that answers opens it', async () => {
     const planOn = (host: SshHost): Promise<ResumePlan> =>
       planResume(
         {
@@ -1211,9 +1212,81 @@ describe('a remote Workbench while the ssh link is down', () => {
     const noAnswer = { action: 'unavailable', reason: 'unreachable' }
     expect(await planOn(machine(unreachable))).toEqual(noAnswer)
     const { code, stderr } = SHARED_CONNECTION_IS_FULL
-    expect(await planOn(machine(sshFails(code, stderr)))).toEqual(noAnswer)
+    expect(await planOn(machine(sshFails(code, stderr)))).toEqual({
+      action: 'unavailable',
+      reason: 'connection-full'
+    })
     expect(await planOn(machine())).toEqual({ action: 'direct', cwd: keyed(repo) })
   })
+
+  // PLATFORM§33
+  it.each([
+    { left: 'neither its folder nor its branch is left', halfMade: false, baseRef: 'HEAD' },
+    { left: 'its folder is half made', halfMade: true, baseRef: 'worktree-w1' }
+  ])(
+    'opening an ended session in a worktree of which $left makes it again, also when the full shared connection refuses each question and ssh answers it over a login of its own; when no login of its own works, it says that too many tabs share one connection, and when that login works but its link then breaks or stalls, that the machine cannot be reached, whichever question that starts at (the plan Claude Code, Codex and Antigravity share)',
+    async ({ halfMade, baseRef }) => {
+      const tree = path.join(repo, '.claude', 'worktrees', 'w1')
+      if (halfMade) {
+        fs.mkdirSync(tree, { recursive: true })
+        git('branch', 'worktree-w1')
+      }
+      const planOn = (host: SshHost): Promise<ResumePlan> =>
+        planResume(
+          {
+            id: 's1',
+            title: 'ended',
+            worktree: 'w1',
+            cwd: keyed(tree),
+            running: false,
+            invalidCwd: false,
+            mtime: 1
+          },
+          {
+            dirExists: dirProbeOn(host),
+            halfMade: (dir) => isAHalfMadeWorktree(dir, host),
+            occupantOf: () => null,
+            ...gitProbes(host.gitOut)
+          }
+        )
+      const { code, stderr } = SHARED_CONNECTION_IS_FULL
+      const [refusedLine] = stderr.split('\n')
+      const overItsOwnLogin: typeof runOnMachine = async (cmd, opts) => {
+        const r = await runOnMachine(cmd, opts)
+        return { ...r, stderr: `${refusedLine}\n${r.stderr}` }
+      }
+      const madeAgain = {
+        action: 'rebuild',
+        worktreePath: keyed(tree),
+        baseRef: baseRef === 'HEAD' ? git('rev-parse', 'HEAD').trim() : baseRef
+      }
+      expect(await planOn(machine(overItsOwnLogin))).toMatchObject(madeAgain)
+
+      let asked = 0
+      let failsFrom = Infinity
+      let fails = sshFails(code, stderr)
+      const failing = machine((cmd, opts) =>
+        ++asked < failsFrom ? runOnMachine(cmd, opts) : fails()
+      )
+      expect(await planOn(failing)).toMatchObject(madeAgain)
+      const questions = asked
+      expect(questions).toBeGreaterThan(2)
+      for (const { ends, reason } of [
+        { ends: sshFails(code, stderr), reason: 'connection-full' },
+        { ends: sshFails(255, `${refusedLine}\nConnection reset by peer`), reason: 'unreachable' },
+        { ends: sshFails(null, refusedLine), reason: 'unreachable' }
+      ]) {
+        fails = ends
+        for (failsFrom = 1; failsFrom <= questions; failsFrom++) {
+          asked = 0
+          expect(await planOn(failing), `${reason} from question ${failsFrom} on`).toEqual({
+            action: 'unavailable',
+            reason
+          })
+        }
+      }
+    }
+  )
 
   it('refuses a session start with ssh’s reason when the machine is out of reach, but not when it only needs someone to sign in, which the session tab is for, nor when ssh is merely slow', async () => {
     const needsPassword = sshFails(255, 'puser@devbox: Permission denied (publickey,password).')
