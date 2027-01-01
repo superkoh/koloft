@@ -375,7 +375,7 @@ interface AgyRun extends StoredRun {
   pendingForeignHooks?: Map<string, AgyHook[]>
   wokenBySend?: Map<string, { id: string; prev: 'working' | 'waiting' }[]>
   askingCommands?: boolean
-  askCommandsAgain?: { run: boolean; pruneFor?: string }
+  askCommandsAgain?: { run: boolean; pruneFor?: string; droppedIn?: Set<string> }
   endedSinceAsked?: Set<string>
   remoteCountAskedAbout?: string
   countsTasks?: boolean
@@ -1871,18 +1871,23 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   }
 
   // AGY§13 AGY§16
-  private askCommands(run: AgyRun, pruneDeclinedFor?: string): void {
+  private askCommands(
+    run: AgyRun,
+    pruneDeclinedFor?: string,
+    droppedIn: ReadonlySet<string> = new Set()
+  ): void {
     const backgroundTasks = this.backgroundTasksOf(run)
     if (!backgroundTasks) return
     if (run.askingCommands) {
       run.askCommandsAgain = {
+        ...run.askCommandsAgain,
         run: true,
         pruneFor: pruneDeclinedFor ?? run.askCommandsAgain?.pruneFor
       }
       return
     }
     const asked = new Set([...(run.commands?.keys() ?? []), ...(run.schedules?.keys() ?? [])])
-    const conversations = new Set([...asked].map((id) => id.split('/')[0]))
+    const conversations = new Set([...droppedIn, ...[...asked].map((id) => id.split('/')[0])])
     if (!conversations.size) return
     run.askingCommands = true
     run.endedSinceAsked = new Set()
@@ -1890,6 +1895,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     void Promise.allSettled(ids.map((id) => backgroundTasks(id)))
       .then((lists) => {
         if (this.runs.get(run.tabId) !== run || run.explicitStop) return
+        if (run.askCommandsAgain?.droppedIn) {
+          run.askCommandsAgain.pruneFor ??= pruneDeclinedFor
+          return
+        }
         lists.forEach((list, i) => {
           if (list.status === 'fulfilled')
             this.applyApiTasks(run, ids[i]!, list.value, false, !run.remote, asked)
@@ -1903,8 +1912,15 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         const next = run.askCommandsAgain
         run.askCommandsAgain = undefined
         if (next?.run && this.runs.get(run.tabId) === run && !run.explicitStop)
-          this.askCommands(run, next.pruneFor)
+          this.askCommands(run, next.pruneFor, next.droppedIn)
       })
+  }
+
+  private askAgainForWhatTheStreamDropped(run: AgyRun, dropped: string[]): void {
+    if (!run.askingCommands || !dropped.length) return
+    const droppedIn = new Set(run.askCommandsAgain?.droppedIn)
+    for (const id of dropped) droppedIn.add(id.split('/')[0]!)
+    run.askCommandsAgain = { ...run.askCommandsAgain, run: true, droppedIn }
   }
 
   private applyApiTasks(
@@ -1993,6 +2009,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       .map(([id]) => id)
     for (const id of deadCommands) run.commands?.delete(id)
     for (const id of deadSchedules) run.schedules?.delete(id)
+    if (!asked) this.askAgainForWhatTheStreamDropped(run, [...deadCommands, ...deadSchedules])
     this.syncWakeupPending(run)
     if (publish) this.publishBackground(run)
   }
@@ -3800,6 +3817,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         if (!run.waiting?.plan) run.waiting = undefined
         for (const [cid, ch] of [...(run.children ?? [])])
           if (ch.state === 'working') this.removeChild(run, cid)
+        const listed = [...(run.commands?.keys() ?? []), ...(run.schedules?.keys() ?? [])]
         for (const [tid, c] of [...(run.commands ?? [])])
           if (
             update.backgroundTasksTotal === 0 ||
@@ -3810,6 +3828,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         for (const [tid, s] of [...(run.schedules ?? [])])
           if (update.backgroundTasksTotal === 0 || (!s.ran && !s.shown) || !s.isDaemon)
             run.schedules?.delete(tid)
+        this.askAgainForWhatTheStreamDropped(
+          run,
+          listed.filter((tid) => !run.commands?.has(tid) && !run.schedules?.has(tid))
+        )
         this.syncWakeupPending(run)
         this.publishBackground(run)
         if (!run.waiting?.plan) {

@@ -1606,4 +1606,106 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       ])
     )
   })
+
+  // AGY§13 AGY§16
+  it.each([
+    {
+      how: 'the old answer, then agy’s next title',
+      titleComesFirst: false,
+      streamStillLists: [],
+      stillRuns: []
+    },
+    {
+      how: 'agy’s next title, then the old answer',
+      titleComesFirst: true,
+      streamStillLists: [],
+      stillRuns: []
+    },
+    {
+      how: 'the stream still lists the timer, which runs on',
+      titleComesFirst: false,
+      streamStillLists: [4],
+      stillRuns: [4]
+    },
+    {
+      how: 'the stream lists nothing, yet agy, asked afresh, says the dev server runs on',
+      titleComesFirst: true,
+      streamStillLists: [],
+      stillRuns: [3]
+    }
+  ])(
+    'a local tab never lists again a dev server or a timer that ended with no hook, only on agy’s state stream, while an old answer that still lists them was on its way: $how',
+    async ({ titleComesFirst, streamStillLists, stillRuns }) => {
+      fake.apiAnswers = true
+      let pushStream!: (msg: unknown) => void
+      fake.streamHandler = (res) => {
+        res.writeHead(200, { 'content-type': 'application/connect+json' })
+        pushStream = (msg) => res.write(streamFrame(msg))
+      }
+      const id = await boundTab()
+      await vi.waitFor(() => expect(pushStream).toBeDefined())
+      const idsOf = (steps: number[]): string[] => steps.map((n) => `${A}/task-${n}`)
+      const tasksOf = (steps: number[]): Record<string, unknown>[] =>
+        [
+          { taskId: `${A}/task-3`, toolName: 'run_command', isDaemon: true },
+          { taskId: `${A}/task-4`, toolName: 'schedule' }
+        ].filter((task) => idsOf(steps).includes(task.taskId))
+      const agyLists = (steps: number[]): void => {
+        fake.backgroundTasks = {
+          tasks: tasksOf(steps).map((task) => ({ conversationId: A, task }))
+        }
+      }
+      const shown = (): string[] => (sessions.list()[0].background ?? []).map((item) => item.id)
+      const agyTitle = (taskCount: number): void =>
+        title(id, { conversation_id: A, agent_state: 'idle', task_count: taskCount })
+      const everyAnswerIsIn = (): Promise<void> =>
+        vi.waitFor(() => expect(sessions['runs'].get(id)?.askingCommands).toBe(false))
+
+      hook(id, 'PreToolUse', { toolCall: daemon('npm run dev'), stepIdx: 3 })
+      hook(id, 'PreToolUse', { toolCall: TIMER, stepIdx: 4 })
+      agyLists([3, 4])
+      agyTitle(2)
+      await vi.waitFor(() => expect(shown()).toEqual(idsOf([3, 4])))
+      await everyAnswerIsIn()
+
+      let letTheOldAnswerIn!: () => void
+      fake.backgroundTasksHeldUntil = new Promise((resolve) => (letTheOldAnswerIn = resolve))
+      const asked = sent('ListBackgroundTasks').length
+      agyTitle(2)
+      await vi.waitFor(() => expect(sent('ListBackgroundTasks')).toHaveLength(asked + 1))
+      agyLists(stillRuns)
+      pushStream({
+        update: {
+          conversationId: A,
+          status: 'CASCADE_RUN_STATUS_IDLE',
+          fullyIdle: !streamStillLists.length,
+          backgroundTasksUpdate: streamStillLists.length
+            ? { totalLength: streamStillLists.length, backgroundTasks: tasksOf(streamStillLists) }
+            : {}
+        }
+      })
+      await vi.waitFor(() => expect(shown()).toEqual(idsOf(streamStillLists)))
+      const listsBefore = events('background-changed').length
+
+      if (titleComesFirst) {
+        agyTitle(stillRuns.length)
+        await hooksTaken(id)
+      }
+      letTheOldAnswerIn()
+      await everyAnswerIsIn()
+      if (!titleComesFirst) {
+        agyTitle(stillRuns.length)
+        await hooksTaken(id)
+        await everyAnswerIsIn()
+      }
+
+      const listedSince = events('background-changed')
+        .slice(listsBefore)
+        .flatMap((event) => (event.type === 'background-changed' ? event.items : []))
+        .map((item) => item.id)
+      const ended = idsOf([3, 4].filter((n) => !stillRuns.includes(n)))
+      expect(listedSince.filter((one) => ended.includes(one))).toEqual([])
+      expect(shown()).toEqual(idsOf(stillRuns))
+    }
+  )
 })

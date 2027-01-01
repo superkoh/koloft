@@ -1510,6 +1510,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     killed the daemon:
     the process was gone and `ListBackgroundTasks` empty within 3 s, and no hook came
     in the next 30 s, nor with the next turn.
+    The state stream (§16) told of it within 10 ms: `IDLE`, `fullyIdle:true`,
+    `"backgroundTasksUpdate": {}`, and a list asked for 50 ms after the key was `{}`
+    (agy 1.6.7, Linux arm64, Docker `--network none`, a fake Gemini server, 2027-01-01, one
+    run with `IsDaemon` and one without).
   - From outside agy, one background command stops with the Connect API's
     `CancelCascadeSteps {cascadeId, stepIndices: [<the task's stepIndex>]}`, which
     answered `{}`: that command's process was gone, a second background command kept
