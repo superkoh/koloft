@@ -375,7 +375,7 @@ interface AgyRun extends StoredRun {
   pendingForeignHooks?: Map<string, AgyHook[]>
   wokenBySend?: Map<string, { id: string; prev: 'working' | 'waiting' }[]>
   askingCommands?: boolean
-  askCommandsAgain?: { run: boolean; pruneFor?: string; droppedIn?: Set<string> }
+  askCommandsAgain?: { everyTask: boolean; pruneFor?: string; droppedIn?: Set<string> }
   endedSinceAsked?: Set<string>
   remoteCountAskedAbout?: string
   countsTasks?: boolean
@@ -789,6 +789,10 @@ function stepOfTask(taskId: string): number | undefined {
 function taskIdOfCall(callKey: string): string {
   const at = callKey.lastIndexOf(':')
   return `${callKey.slice(0, at)}${TASK_OF_STEP}${callKey.slice(at + 1)}`
+}
+
+function taskIdsOf(run: AgyRun): string[] {
+  return [...(run.commands?.keys() ?? []), ...(run.schedules?.keys() ?? [])]
 }
 
 function schedulesOf(run: AgyRun, conversationId: string): [string, AgySchedule][] {
@@ -1874,19 +1878,20 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   private askCommands(
     run: AgyRun,
     pruneDeclinedFor?: string,
-    droppedIn: ReadonlySet<string> = new Set()
+    droppedIn: ReadonlySet<string> = new Set(),
+    everyTask = true
   ): void {
     const backgroundTasks = this.backgroundTasksOf(run)
     if (!backgroundTasks) return
     if (run.askingCommands) {
       run.askCommandsAgain = {
         ...run.askCommandsAgain,
-        run: true,
+        everyTask: true,
         pruneFor: pruneDeclinedFor ?? run.askCommandsAgain?.pruneFor
       }
       return
     }
-    const asked = new Set([...(run.commands?.keys() ?? []), ...(run.schedules?.keys() ?? [])])
+    const asked = new Set(everyTask ? taskIdsOf(run) : [])
     const conversations = new Set([...droppedIn, ...[...asked].map((id) => id.split('/')[0])])
     if (!conversations.size) return
     run.askingCommands = true
@@ -1895,10 +1900,6 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     void Promise.allSettled(ids.map((id) => backgroundTasks(id)))
       .then((lists) => {
         if (this.runs.get(run.tabId) !== run || run.explicitStop) return
-        if (run.askCommandsAgain?.droppedIn) {
-          run.askCommandsAgain.pruneFor ??= pruneDeclinedFor
-          return
-        }
         lists.forEach((list, i) => {
           if (list.status === 'fulfilled')
             this.applyApiTasks(run, ids[i]!, list.value, false, !run.remote, asked)
@@ -1911,16 +1912,19 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         run.askingCommands = false
         const next = run.askCommandsAgain
         run.askCommandsAgain = undefined
-        if (next?.run && this.runs.get(run.tabId) === run && !run.explicitStop)
-          this.askCommands(run, next.pruneFor, next.droppedIn)
+        if (next && this.runs.get(run.tabId) === run && !run.explicitStop)
+          this.askCommands(run, next.pruneFor, next.droppedIn, next.everyTask)
       })
   }
 
   private askAgainForWhatTheStreamDropped(run: AgyRun, dropped: string[]): void {
     if (!run.askingCommands || !dropped.length) return
     const droppedIn = new Set(run.askCommandsAgain?.droppedIn)
-    for (const id of dropped) droppedIn.add(id.split('/')[0]!)
-    run.askCommandsAgain = { ...run.askCommandsAgain, run: true, droppedIn }
+    for (const id of dropped) {
+      run.endedSinceAsked?.add(id)
+      droppedIn.add(id.split('/')[0]!)
+    }
+    run.askCommandsAgain = { everyTask: false, ...run.askCommandsAgain, droppedIn }
   }
 
   private applyApiTasks(
@@ -3817,7 +3821,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         if (!run.waiting?.plan) run.waiting = undefined
         for (const [cid, ch] of [...(run.children ?? [])])
           if (ch.state === 'working') this.removeChild(run, cid)
-        const listed = [...(run.commands?.keys() ?? []), ...(run.schedules?.keys() ?? [])]
+        const listed = taskIdsOf(run)
         for (const [tid, c] of [...(run.commands ?? [])])
           if (
             update.backgroundTasksTotal === 0 ||
