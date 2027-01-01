@@ -289,7 +289,8 @@ const COMMANDS_THAT_BEGIN_NO_TURN: ReadonlySet<string> = new Set(
 // PLATFORM§28
 const MIRROR_STATUS_LOG_POLL_MS = 2000
 export const A_TURN_A_COMMAND_BEGAN_SHOWS_HERE_WITHIN_MS = 10_000
-const A_LONG_FIRST_PROMPT_IS_TYPED_WITHIN_MS = 30_000
+const A_FIRST_PROMPT_BEGINS_A_TURN_WITHIN_MS = 30_000
+const A_CHARACTER_OF_IT_IS_TYPED_WITHIN_MS = 2
 // PLATFORM§28
 const LOCAL_STATUS_LOG_POLL_MS = 1000
 // CC§1
@@ -532,7 +533,7 @@ export class ClaudeBackend implements SessionBackend {
   private closedClaudes = new Map<string, { pids: Set<number>; until: number }>()
   private heldBeforeStartup = new Map<string, string>()
   private commandsNotTakenYet = new Map<string, string>()
-  private readonly firstPromptsBeingTypedThere = new Set<string>()
+  private readonly firstPromptsBeingTypedThere = new Map<string, number>()
   private readonly launchedInWorkspace = new Map<string, string>()
   private messages?: SessionMessages
   private readonly waited: MessagesThatWaited
@@ -721,18 +722,18 @@ export class ClaudeBackend implements SessionBackend {
     }))
   }
 
+  private itsFirstPromptIsIn(tabId: string): void {
+    if (this.firstPromptsBeingTypedThere.delete(tabId)) this.d.pty.wakeReady(tabId)
+  }
+
   private expectsItsFirstPromptSoon(tabId: string): void {
-    if (this.firstPromptsBeingTypedThere.has(tabId))
-      setTimeout(
-        () => this.firstPromptsBeingTypedThere.delete(tabId),
-        A_LONG_FIRST_PROMPT_IS_TYPED_WITHIN_MS
-      )
+    const atMostMs = this.firstPromptsBeingTypedThere.get(tabId)
+    if (atMostMs) setTimeout(() => this.itsFirstPromptIsIn(tabId), atMostMs)
   }
 
   // ADR-0071
   private async itsFirstPromptGoesFirst(tabId: string, ms: number): Promise<void> {
-    const taken = (): boolean => !this.firstPromptsBeingTypedThere.has(tabId)
-    await this.d.pty.whenReady(tabId, taken, Math.min(ms, A_LONG_FIRST_PROMPT_IS_TYPED_WITHIN_MS))
+    await this.d.pty.whenReady(tabId, () => !this.firstPromptsBeingTypedThere.has(tabId), ms)
   }
 
   private messageSocketOf(tabId: string, ms: number): Promise<WriteLine> {
@@ -745,7 +746,7 @@ export class ClaudeBackend implements SessionBackend {
 
   // CC§17
   sendItsTaskAgainUnlessATurnBegan(tabId: string): void {
-    this.firstPromptsBeingTypedThere.delete(tabId)
+    this.itsFirstPromptIsIn(tabId)
     if (!this.commandsNotTakenYet.has(tabId)) return
     setTimeout(() => {
       const task = this.commandsNotTakenYet.get(tabId)
@@ -1866,7 +1867,7 @@ export class ClaudeBackend implements SessionBackend {
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
     if (event?.type === 'prompt') {
       this.commandsNotTakenYet.delete(obj.tabId)
-      this.firstPromptsBeingTypedThere.delete(obj.tabId)
+      this.itsFirstPromptIsIn(obj.tabId)
       if (obj.fromBeforeThisRun) event.beganBeforeThisRun = true
     }
     if (event) this.emit(obj.tabId, event)
@@ -2168,7 +2169,11 @@ export class ClaudeBackend implements SessionBackend {
     if (made.ok && opts.firstPrompt && opts.besideFirstPrompt)
       this.commandsNotTakenYet.set(made.id, opts.firstPrompt)
     if (made.ok && opts.firstPrompt && !opts.resumeSessionId && this.d.tracker.remoteOf(made.id))
-      this.firstPromptsBeingTypedThere.add(made.id)
+      this.firstPromptsBeingTypedThere.set(
+        made.id,
+        A_FIRST_PROMPT_BEGINS_A_TURN_WITHIN_MS +
+          opts.firstPrompt.length * A_CHARACTER_OF_IT_IS_TYPED_WITHIN_MS
+      )
     return made
   }
 

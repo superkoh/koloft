@@ -8762,8 +8762,15 @@ Both passed again on 2.1.296 (Mac, and linux-arm64 in the lab), 2026-10-11, on
   - A U+202E in plain words holds the first Enter back (§12), and so does, between two Latin
     letters in a command, each of U+00AD, 034F, 061C, 115F, 1160, 17B4, 180B, 180E, 200B, 200C,
     200D, 2028, 3164, FE00, FE0E, FE0F, FFA0, FFF0, 1BCA0, 1D173, E0041 and E0100. Emoji joined
-    with U+200D, U+FE0F after a heart, a keycap, the flag of England, a U+200C in a Persian word
-    and a U+200D after a Hindi virama did not.
+    with U+200D, U+FE0F after a heart, a keycap and the flag of England did not, nor did
+    U+200C or 200D after a letter of Arabic, Syriac, Devanagari, Bengali, Gurmukhi, Gujarati,
+    Oriya, Tamil, Telugu, Kannada, Malayalam, Sinhala or Myanmar, U+200B after a Thai, Lao or
+    Khmer one, or U+180B and 180E after a Mongolian one. After a Greek, Cyrillic, Hebrew, Hangul or
+    Han letter the joiners and U+E0100 did. In plain words only the characters that set a
+    text's direction held it (U+061C, 200E, 202E, 2066); the others were dropped and the text
+    went at once.
+  - With `enter` bound to `chat:newline` in the user's `keybindings.json` the Enter only adds a
+    line, and the text stays in the box; a launch argument does not meet that key.
   - `exit` and `:q` quit claude, typed or as the launch argument.
   - **SessionStart comes only after the questions of a start.** With the folder not trusted,
     with an external import to allow, in the first-run pages, at the warning of

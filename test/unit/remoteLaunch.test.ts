@@ -1052,6 +1052,7 @@ exit $c
 
 const SESSIONS_THERE = 'sessions-there'
 const INPUT_BOX = 'input-box'
+const REFUSED_ONCE = 'refused-once'
 const PANE_THE_AGENT_RUNS_IN = '%7'
 const LAST_CLAUDE_WITHOUT_THE_INTERRUPT_HOOK = '2.1.334'
 const SAYS_NO_VERSION_UNTIL_A_CASE_GIVES_IT_ONE = '[ "$1" = --version ] && exit 0'
@@ -1153,6 +1154,7 @@ case " $* " in
       prev="$a"
     done
     [ "$into $target" = "$from ${PANE_THE_AGENT_RUNS_IN}" ] || exit 1
+    [ "$next" = "$inputBox/$(cat ${JSON.stringify(path.join(logs, REFUSED_ONCE))} 2>/dev/null)" ] && { rm -f ${JSON.stringify(path.join(logs, REFUSED_ONCE))}; exit 1; }
     tr '\\n' "$lineFeed" < "$file" > "$next.$how"; exit 0;;
   *" send-keys "*) [ "$target" = '${PANE_THE_AGENT_RUNS_IN}' ] || exit 1; printf %s "$last" > "$next.key"; exit 0;;
 esac
@@ -2731,18 +2733,24 @@ ${meanwhile}
     expect(passFilesLeft(b)).toEqual([])
   })
 
-  const withAccount = (over: Partial<TabSpec> = {}): TabSpec =>
+  const withAccount = (over: Parameters<typeof spec>[0] = {}): TabSpec =>
     spec({ env: accountEnv('oauth', 'bravo', 'sk-ant-oat01-held'), ...over })
   const accountFileLeft = (b: Box): boolean => fs.existsSync(path.join(b.tabs, 'T.env'))
 
-  it('a start that stops before tmux, as when its tool cannot be set up or its folder is gone, leaves no pass file and no account file on the machine', () => {
-    const noTool = box(withAccount(), { ensureExit: 7 })
+  it('a start that stops before tmux, as when its tool cannot be set up or its folder is gone, leaves no pass file, no account file and no file of its first message on the machine', () => {
+    const firstMessageFilesLeft = (b: Box): string[] =>
+      fs.readdirSync(b.tabs).filter((n) => n.includes('first'))
+    const noTool = box(withAccount({ firstPrompt: 'fix it' }), { ensureExit: 7 })
+    expect(firstMessageFilesLeft(noTool)).toHaveLength(1)
     expect(noTool.run().status).toBe(7)
     expect(passFilesLeft(noTool)).toEqual([])
     expect(accountFileLeft(noTool)).toBe(false)
-    const noFolder = box(withAccount({ cwd: path.join(mkroot('gone'), 'gone') }))
+    expect(firstMessageFilesLeft(noTool)).toEqual([])
+    const gone = path.join(mkroot('gone'), 'gone')
+    const noFolder = box(withAccount({ cwd: gone, firstPrompt: 'fix it' }))
     expect(noFolder.run().status).toBe(3)
     expect(accountFileLeft(noFolder)).toBe(false)
+    expect(firstMessageFilesLeft(noFolder)).toEqual([])
   })
 
   it("a start keeps the account's key out of every file, and out of the environment of the machine's setup it runs before tmux, so a link cut meanwhile leaves it nowhere; the agent inside tmux still gets it, through a stand-in terminal too", () => {
@@ -3111,17 +3119,26 @@ ${meanwhile}
       tabFilesOnceSent: string[]
     }
     const WATCHER_LOOKED_IN_VAIN_TIMES = 3
+    const QUITS = 'quits'
+    const IS_HUNG_UP_ON = 'is hung up on, as when its tab is closed,'
+    const WHAT_HAPPENS_AT_THE_QUESTION: Record<string, string> = {
+      [QUITS]: 'exit 0',
+      [IS_HUNG_UP_ON]: `kill -HUP $(ps -A -o pid=,ppid= | awk -v p=$PPID -v me=$$ '$2 == p && $1 != me { print $1 }') $PPID; exit 0`
+    }
     const AGENT_LOOKS_AGAIN_TIMES = 300
 
     function startAnAgentThatAsksSomethingFirst(
       name: keyof typeof AGENTS,
       message: string,
-      { quitsAtTheQuestion = false } = {}
+      { atTheQuestion = 'is answered', tmuxRefusesOnce = '' } = {}
     ): Started {
       const agent = AGENTS[name]
       const b = box(agent.tab(message))
       if (!agent.relayed) onAMachineWherePython3CannotRun(b)
+      if (tmuxRefusesOnce) fs.writeFileSync(path.join(b.logs, REFUSED_ONCE), tmuxRefusesOnce)
       const bin = path.join(b.home, '.local', 'bin')
+      if (atTheQuestion === IS_HUNG_UP_ON)
+        fs.symlinkSync(PLAINEST_SHELL_THE_LINE_MUST_SURVIVE, path.join(bin, 'sh'))
       const write = (program: string, script: string): void =>
         fs.writeFileSync(path.join(bin, program), `#!/bin/sh\n${script}`, { mode: 0o755 })
       write('sleep', `echo "$1" >> ${JSON.stringify(b.logs)}/slept\nexec /bin/sleep "$1"\n`)
@@ -3138,12 +3155,13 @@ looks=$(wc -l < slept)
 waits_until() { n=0; until eval "$1"; do n=$((n + 1)); [ $n -lt ${AGENT_LOOKS_AGAIN_TIMES} ] || exit 1; /bin/sleep 0.05; done; }
 waits_until '[ "$(wc -l < slept)" -ge $((looks + ${WATCHER_LOOKED_IN_VAIN_TIMES})) ] || [ -n "$(ls ${INPUT_BOX})" ]'
 ls ${INPUT_BOX} > before-its-box-showed
-${quitsAtTheQuestion ? 'exit 0' : agent.showsItsBox}
+${WHAT_HAPPENS_AT_THE_QUESTION[atTheQuestion] ?? agent.showsItsBox}
 waits_until 'grep -qx Enter ${INPUT_BOX}/*.key 2>/dev/null'
 ls -A "$HOME/.koloft/tabs" > tab-files-once-sent
 `
       )
-      expect(b.run().status).toBe(0)
+      const { status } = b.run()
+      if (atTheQuestion !== IS_HUNG_UP_ON) expect(status).toBe(0)
       const names = (file: string): string[] => {
         const at = path.join(b.logs, file)
         return fs.existsSync(at) ? fs.readFileSync(at, 'utf8').split('\n').filter(Boolean) : []
@@ -3196,17 +3214,32 @@ ls -A "$HOME/.koloft/tabs" > tab-files-once-sent
       }
     )
 
-    it.each(AGENTS_THIS_MAC_CAN_RUN)(
-      '%s that quits at a question it asks before its input box is there gets none of it, and the files of the message go',
-      async (name) => {
-        const { b } = startAnAgentThatAsksSomethingFirst(name, 'fix it', {
-          quitsAtTheQuestion: true
-        })
+    it.each([
+      ...AGENTS_THIS_MAC_CAN_RUN.map((name) => ({ name, atTheQuestion: QUITS })),
+      ...(['claude', 'agy'] as const).map((name) => ({ name, atTheQuestion: IS_HUNG_UP_ON }))
+    ])(
+      '$name that $atTheQuestion at a question it asks before its input box is there gets none of it, and the files of the message go',
+      async ({ name, atTheQuestion }) => {
+        const { b } = startAnAgentThatAsksSomethingFirst(name, 'fix it', { atTheQuestion })
         await vi.waitFor(
           () => expect(firstMessageFiles(fs.readdirSync(b.tabs))).toEqual([]),
           A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
         )
         expect(b.reachedItsInputBox()).toEqual([])
+      }
+    )
+
+    it.each([
+      { name: 'claude', refused: '0002' },
+      { name: 'agy', refused: '0000' }
+    ] as const)(
+      '$name gets the whole message once and in order, and Enter last, when tmux fails once to take a piece of it',
+      ({ name, refused }) => {
+        const { b } = startAnAgentThatAsksSomethingFirst(name, LONG, { tmuxRefusesOnce: refused })
+        expect(fs.existsSync(path.join(b.logs, REFUSED_ONCE))).toBe(false)
+        expect(wordsOf(b)).toBe(`${LONG} `)
+        expect(keysOf(b)).toEqual(['Enter'])
+        expect(b.reachedItsInputBox().at(-1)?.how).toBe('key')
       }
     )
 

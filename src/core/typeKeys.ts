@@ -54,9 +54,25 @@ export function typedPieces(text: string): string[] {
 
 const A_TAB_KEY_COMPLETES_WORDS_SO_TYPED_AS = '    '
 
+const inScript = (...names: string[]): string =>
+  `[${names.map((name) => `\\p{Script=${name}}`).join('')}]`
+
+const JOINS_ITS_LETTERS = inScript(
+  ...['Arabic', 'Syriac', 'Devanagari', 'Bengali', 'Gurmukhi', 'Gujarati', 'Oriya', 'Tamil'],
+  ...['Telugu', 'Kannada', 'Malayalam', 'Sinhala', 'Myanmar']
+)
+const WRITES_NO_SPACE_BETWEEN_WORDS = inScript('Thai', 'Lao', 'Khmer')
+
+const UNSEEN_BUT_PART_OF_WHAT_SHOWS = [
+  '\\p{RGI_Emoji}',
+  `(?<=${JOINS_ITS_LETTERS}\\p{Mark}*)[\\u200c\\u200d]`,
+  `(?<=${WRITES_NO_SPACE_BETWEEN_WORDS}\\p{Mark}*)\\u200b`,
+  `(?<=${inScript('Mongolian')})[\\u180b-\\u180e]`
+].join('|')
+
 // CC§12 CC§18
-const UNSEEN_AND_HOLDS_ENTER_BACK_OR_PART_OF_WHAT_SHOWS = new RegExp(
-  '(\\p{RGI_Emoji}|(?<=[\\p{Script=Arabic}[\\p{Mark}--\\p{Script=Inherited}]])[\\u200c\\u200d])|\\p{Default_Ignorable_Code_Point}',
+const UNSEEN_AND_HOLDS_ENTER_BACK = new RegExp(
+  `(${UNSEEN_BUT_PART_OF_WHAT_SHOWS})|\\p{Default_Ignorable_Code_Point}`,
   'gv'
 )
 
@@ -66,7 +82,7 @@ export function wordsToType(text: string): string {
     text
       .replace(/\r\n?|[\u2028\u2029]/g, '\n')
       .replaceAll('\t', A_TAB_KEY_COMPLETES_WORDS_SO_TYPED_AS)
-  ).replace(UNSEEN_AND_HOLDS_ENTER_BACK_OR_PART_OF_WHAT_SHOWS, '$1')
+  ).replace(UNSEEN_AND_HOLDS_ENTER_BACK, '$1')
 }
 
 // CC§18 AGY§15

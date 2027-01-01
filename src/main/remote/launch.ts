@@ -193,19 +193,22 @@ const A_KEY_AFTER_THE_TEXT_COMES_AFTER_S = 0.3
 const fileOfPiece = (tabId: string, i: number): string =>
   `${tabId}${PIECE_OF_THE_FIRST_MESSAGE}${String(i).padStart(6, '0')}`
 
+const everyPieceOf = (tabId: string): string =>
+  `"${remoteTabPath(tabId)}${PIECE_OF_THE_FIRST_MESSAGE}"*`
+
 // ADR-0071
 function typesTheFirstMessage(tabId: string, first: FirstMessage): string {
-  const pieces = `"${remoteTabPath(tabId)}${PIECE_OF_THE_FIRST_MESSAGE}"*`
+  const pieces = everyPieceOf(tabId)
   const buffer = `first-${tabId}`
   const idle = `"${remoteTabPath(tabId)}.idle"`
   const paste = `paste-buffer -d -r${first.asAPaste ? ' -p' : ''} -b ${buffer} -t "$TMUX_PANE"`
   return `  ${FILE_THAT_TELLS_THE_FIRST_IDLE_ENV}=${idle}; rm -f ${idle}; export ${FILE_THAT_TELLS_THE_FIRST_IDLE_ENV}
-  ( while kill -0 $$; do
+  ( trap 'exit' HUP TERM; trap 'rm -f ${idle} ${pieces}' EXIT; while kill -0 $$; do
     { [ -e ${idle} ] || ${first.onceTrue}; } || { sleep ${READY_IS_LOOKED_FOR_EVERY_S}; continue; }
-    for f in ${pieces}; do tmux -L koloft load-buffer -b ${buffer} "$f" \\; ${paste}; rm -f "$f"; sleep ${PIECES_THIS_FAR_APART_ARE_TYPING_S}; done
+    for f in ${pieces}; do until tmux -L koloft load-buffer -b ${buffer} "$f" \\; ${paste}; do kill -0 $$ || exit; sleep ${READY_IS_LOOKED_FOR_EVERY_S}; done; rm -f "$f"; sleep ${PIECES_THIS_FAR_APART_ARE_TYPING_S}; done
     for k in ${first.thenKeys.join(' ')}; do sleep ${A_KEY_AFTER_THE_TEXT_COMES_AFTER_S}; tmux -L koloft send-keys -t "$TMUX_PANE" $k; done
     break
-  done; rm -f ${idle} ${pieces} ) </dev/null >/dev/null 2>&1 &
+  done ) </dev/null >/dev/null 2>&1 &
 `
 }
 
@@ -277,7 +280,7 @@ exited() {
 ${agentStartedUnder ? attachesToWhereItsAgentMoved(agentStartedUnder, spec.tmuxName) : ''}[ "$1" = attach ] && { ${theNameOfThisTabsSession}; [ -n "$n" ] || { E="${REMOTE_TABS_DIR}/$b"; false; exited; }; endsUnderTheTabThatStarted "$n"; ${renewsTheStandingFileOfTheTabThatStarted}${removeReportsOfDeadAgentsUnder('$n', '${n#k-}')}; ${passIntoATmuxThatHoldsOne(T, '$n', spec.tabId)}; unset ${TAB_PASS_ENV}; ${SETTINGS_ON_A_TMUX_ALREADY_RUNNING}tmux -L koloft -u attach -d -t "$n"; exited; }
 printf %s ${spec.tabId} > "${T}.started-by"
 unset ${ACCOUNT_ENV_HELD_IN_MEMORY}; ${ACCOUNT_ENV_HELD_IN_MEMORY}=$(cat "${T}.env" 2>/dev/null); rm -f "${T}.env"
-sh "$M/ensure.sh"${whatToEnsure(program, spec.loginPath)} || exit $?
+${program.firstMessage ? `trap 'rm -f ${everyPieceOf(spec.tabId)}' EXIT\n` : ''}sh "$M/ensure.sh"${whatToEnsure(program, spec.loginPath)} || exit $?
 cd ${shq(spec.cwd)}${spec.fallbackCwd ? ` || cd ${shq(spec.fallbackCwd)}` : ''} || exit 3
 rm -f "${H}.json" "${H}${STATUS_LOG_SUFFIX}" "${H}${LEVEL_SHOWN_SUFFIX}" "${T}.exit" "${T}.screen" "${T}.tmux" "${remoteHeldByFile(spec.tabId)}"
 ${removeReportsOfDeadAgentsUnder(spec.tmuxName, sessionIdOfTmux(spec.tmuxName) ?? spec.tmuxName)}
@@ -285,7 +288,7 @@ ${standingFilesOfThisTab}${program.beforeTmux}${passIntoATmuxThatHoldsOne(T, spe
 [ -n "$${TAB_PASS_ENV}" ] && ( umask 077; printf '${TAB_PASS_ENV}=%s\\n' "$${TAB_PASS_ENV}" > "${T}${TAB_PASS_FILE_SUFFIX}" ); unset ${TAB_PASS_ENV}
 [ -n "$${ACCOUNT_ENV_HELD_IN_MEMORY}" ] && ( umask 077; printf '%s\\n' "$${ACCOUNT_ENV_HELD_IN_MEMORY}" > "${T}.env" ); unset ${ACCOUNT_ENV_HELD_IN_MEMORY}
 endsUnderTheTabThatStarted '${spec.tmuxName}'
-${SETTINGS_ON_A_TMUX_ALREADY_RUNNING}s=$(stty size 2>/dev/null); case "$s" in '0 '*|*' 0') s= ;; esac; i=$(tmux -L koloft -u -f "$M/tmux.conf" new-session -d -P -F '#{session_id}' \${s:+-x \${s#* } -y \${s% *}} -s '${spec.tmuxName}' 'sh "${T}.sh" run') || { rm -f "${T}.env" "${T}${TAB_PASS_FILE_SUFFIX}"; tmux -L koloft has-session -t '=${spec.tmuxName}' 2>/dev/null || exited; i='=${spec.tmuxName}'; }
+${SETTINGS_ON_A_TMUX_ALREADY_RUNNING}s=$(stty size 2>/dev/null); case "$s" in '0 '*|*' 0') s= ;; esac; i=$(tmux -L koloft -u -f "$M/tmux.conf" new-session -d -P -F '#{session_id}' \${s:+-x \${s#* } -y \${s% *}} -s '${spec.tmuxName}' 'sh "${T}.sh" run')${program.firstMessage ? ' && trap - EXIT' : ''} || { rm -f "${T}.env" "${T}${TAB_PASS_FILE_SUFFIX}"; tmux -L koloft has-session -t '=${spec.tmuxName}' 2>/dev/null || exited; i='=${spec.tmuxName}'; }
 tmux -L koloft -u attach -d -t "$i"
 exited
 `

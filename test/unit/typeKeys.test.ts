@@ -72,9 +72,41 @@ describe('words typed into the box of Claude Code', () => {
       what: 'a Persian word with a joiner that keeps two letters apart',
       text: '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645'
     },
+    {
+      what: 'an Arabic letter with a vowel mark before a joiner',
+      text: '\u0628\u064e\u200c\u0628'
+    },
+    { what: 'a Burmese joiner', text: '\u1000\u1039\u200d\u1001' },
+    { what: 'the break between two Thai words', text: '\u0e14\u0e35\u200b\u0e21\u0e32\u0e01' },
+    { what: 'the break between two Khmer words', text: '\u1780\u17b6\u200b\u1780' },
+    {
+      what: 'a Mongolian letter with its variant and vowel separator',
+      text: '\u182d\u180b\u182d\u180e\u1820'
+    },
     { what: 'a Hindi half letter', text: '\u0915\u094d\u200d\u0937' }
   ])('keep $what whole', ({ text }) => {
     expect(wordsToType(text)).toBe(text)
+  })
+
+  it.each([
+    {
+      what: 'a joiner after a Latin letter with an accent',
+      text: '/a\u0301\u200cb',
+      typed: '/a\u0301b'
+    },
+    {
+      what: 'a joiner after a Latin letter that lost its variant',
+      text: '/a\ufe0f\u200db',
+      typed: '/ab'
+    },
+    { what: 'the variant of a Chinese character', text: '\u845b\u{e0100}', typed: '\u845b' },
+    {
+      what: 'a word break between Chinese characters',
+      text: '\u4f60\u200b\u597d',
+      typed: '\u4f60\u597d'
+    }
+  ])('lose $what', ({ text, typed }) => {
+    expect(wordsToType(text)).toBe(typed)
   })
 
   it('turn the line and paragraph separators of Unicode into line breaks', () => {

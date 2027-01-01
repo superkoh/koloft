@@ -2005,6 +2005,8 @@ describe.each([
     const A_TURN_MAY_SHOW_FOR_MS = 10_000
     const WELL_BEFORE_THAT_MS = 8_000
     const A_FIRST_PROMPT_HOLDS_MESSAGES_FOR_MS = 30_000
+    const WAITS_FOR_AN_HOUR_MS = 3_600_000
+    const LONG_PROMPT = 'Fix the side bar. '.repeat(1000)
     const HELD = { commands: true, messages: true }
     const LET_IN = { commands: false, messages: false }
 
@@ -2058,7 +2060,10 @@ describe.each([
         {
           ...(pty as object),
           get: (id: string) => (id === TAB ? { alive: true } : undefined),
-          whenReady
+          whenReady,
+          wakeReady: () => {
+            for (const lookAgain of waitingUntilReady) lookAgain()
+          }
         },
         {
           machine: { run: recordingSsh().run },
@@ -2067,7 +2072,6 @@ describe.each([
           events: (_tabId, event) => {
             if (event.type === 'prompt') promptsHeard++
             if (event.type === 'bound') startsHeard++
-            for (const lookAgain of waitingUntilReady) lookAgain()
           },
           messages: {
             writeLineInTurn: async (receiver, line) => {
@@ -2241,6 +2245,7 @@ describe.each([
     // ADR-0071
     it.each<{
       ends: string
+      firstPrompt?: string
       end: (helper: Awaited<ReturnType<typeof helperStartedWith>>) => Promise<unknown>
     }>([
       { ends: 'begins a turn', end: (helper) => helper.beginsATurn() },
@@ -2249,25 +2254,31 @@ describe.each([
         end: (helper) => helper.writes(...REFUSED)
       },
       {
-        ends: 'has begun no turn 30 s after its session started',
+        ends: 'has begun no turn in the 30 s after its session started, and 2 ms more for each character',
+        firstPrompt: LONG_PROMPT,
         end: async (helper) => {
           await helper.itsSessionStarts()
-          await vi.advanceTimersByTimeAsync(A_FIRST_PROMPT_HOLDS_MESSAGES_FOR_MS - 1000)
+          const holdsForMs = A_FIRST_PROMPT_HOLDS_MESSAGES_FOR_MS + 2 * LONG_PROMPT.length
+          await vi.advanceTimersByTimeAsync(holdsForMs - 1000)
           expect(await helper.holdsWhatWouldReachItsBox()).toEqual(remote ? HELD : LET_IN)
           await vi.advanceTimersByTimeAsync(1000)
         }
       }
     ])(
       remote
-        ? 'has Koloft type no command into its box and tell a sender its message may wait, however long a question holds its start, until its first prompt $ends'
+        ? 'has Koloft type no command into its box and tell a sender its message may wait, however long a question holds its start, and lets that message in the moment its first prompt $ends'
         : 'never has a command of Koloft’s or a message held back, before or after its first prompt $ends',
-      async ({ end }) => {
-        const helper = await helperStartedWith({ firstPrompt: TASK })
+      async ({ end, firstPrompt = TASK }) => {
+        const helper = await helperStartedWith({ firstPrompt })
         await helper.writes()
+        const sending = helper.anotherSessionSends('and the changelog', WAITS_FOR_AN_HOUR_MS)
         await vi.advanceTimersByTimeAsync(2 * A_FIRST_PROMPT_HOLDS_MESSAGES_FOR_MS)
         expect(await helper.holdsWhatWouldReachItsBox()).toEqual(remote ? HELD : LET_IN)
+        expect(helper.sent).toHaveLength(remote ? 0 : 1)
         await end(helper)
         expect(await helper.holdsWhatWouldReachItsBox()).toEqual(LET_IN)
+        await sending
+        expect(helper.sent).toEqual([expect.stringContaining('and the changelog')])
       }
     )
 
