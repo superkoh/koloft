@@ -8,6 +8,7 @@ import {
   limitsFrom,
   prepareCodexHome
 } from '../../src/agents/codex/main/codexAccounts'
+import { usage as codexUsage } from '../../src/agents/codex/renderer/usage'
 import { USE_A_SAVED_RESET } from '../../src/agents/codex/shared/savedResets'
 import { CODEX_NOT_INSTALLED } from '../../src/agents/codex/shared/codexMinimum'
 import type { CodexSessions } from '../../src/agents/codex/main/codexSessions'
@@ -16,6 +17,7 @@ import { allLimitedNotice } from '../../src/main/accountPicker'
 import { FAILED_READ_RETRY_MS, windowLabel } from '../../src/shared/accountUsage'
 import type {
   AccountView,
+  BackendAvailability,
   QuotaBucket,
   SignInFolderKind,
   WindowLimits
@@ -828,39 +830,69 @@ describe('probeCodexAccounts (a probe round of every Codex account)', () => {
   })
 
   it.each([
-    [CODEX_NOT_INSTALLED, 'program-missing'],
-    ['Could not load the shell environment.', 'network']
-  ])('an account whose codex cannot be run because %j is marked %s', async (reason, probeError) => {
-    const acct = account('work')
-    const usageViews = new Map<string, Partial<AccountView>>()
-    const { probeCodexAccounts } = codexHomeAccounts({
-      app: { getPath: () => '/nowhere' },
-      accountViews: () => [],
-      allLimitedNotice: () => undefined,
-      findAccount: () => acct,
-      foldHomeSignIn: () => {},
-      listAccounts: () => [acct],
-      noteHomeAccount: () => {},
-      pushHomeAccount: () => {},
-      savedHomeUsageOf: () => undefined,
-      usageViews,
-      viewKey: (name, kind) => `${kind}:${name}`,
-      sessionAccounts: () => undefined,
-      codexSharedConfig: () => '/nowhere/config.toml',
-      codexSessions: () =>
-        ({
-          readAccount: async () => {
-            throw new Error(reason)
-          },
-          availability: async () => ({ id: 'codex', available: false, reason })
-        }) as unknown as CodexSessions,
-      signInInATab: async () => {
-        throw new Error('no sign-in here')
+    CODEX_NOT_INSTALLED,
+    'Koloft needs Codex CLI 0.161.0 or newer, and this Mac has 0.1.0. Run "codex update", then try again.',
+    'Could not run Codex CLI from your shell environment.',
+    'Could not load the shell environment for Codex. Check that your login shell starts successfully.'
+  ])(
+    'an account whose codex cannot be run says why beside the use read before, and no longer once a read fails for another cause or works: %s',
+    async (reason) => {
+      const acct = account('work')
+      const usageViews = new Map<string, Partial<AccountView>>()
+      const cannotRun: BackendAvailability = { id: 'codex', available: false, reason }
+      const runs: BackendAvailability = { id: 'codex', available: true }
+      let program = runs
+      let readFails = false
+      const { probeCodexAccounts } = codexHomeAccounts({
+        app: { getPath: () => '/nowhere' },
+        accountViews: () => [],
+        allLimitedNotice: () => undefined,
+        findAccount: () => acct,
+        foldHomeSignIn: () => {},
+        listAccounts: () => [acct],
+        noteHomeAccount: () => {},
+        pushHomeAccount: () => {},
+        savedHomeUsageOf: () => undefined,
+        usageViews,
+        viewKey: (name, kind) => `${kind}:${name}`,
+        sessionAccounts: () => undefined,
+        codexSharedConfig: () => '/nowhere/config.toml',
+        codexSessions: () =>
+          ({
+            readAccount: async () => {
+              if (readFails || !program.available) throw new Error('could not read')
+              return {
+                signedIn: true,
+                limits: { rateLimits: { primary: { usedPercent: 40, windowDurationMins: 10080 } } }
+              }
+            },
+            availability: async () => program
+          }) as unknown as CodexSessions,
+        signInInATab: async () => {
+          throw new Error('no sign-in here')
+        }
+      })
+      const readAndSay = async (): Promise<{ used: number | null; failure: string | null }> => {
+        await probeCodexAccounts()
+        const row = codexUsage.account(
+          { ...acct, ...usageViews.get('codex-home:work') },
+          Date.now()
+        )
+        return { used: row.bars[0].used, failure: row.failureBesideBars }
       }
-    })
-    await probeCodexAccounts()
-    expect(usageViews.get('codex-home:work')?.probeError).toBe(probeError)
-  })
+      expect(await readAndSay()).toEqual({ used: 0.4, failure: null })
+      program = cannotRun
+      expect(await readAndSay()).toEqual({ used: 0.4, failure: reason })
+      program = runs
+      readFails = true
+      expect(await readAndSay()).toEqual({ used: 0.4, failure: 'Probe failed: network' })
+      program = cannotRun
+      expect(await readAndSay()).toEqual({ used: 0.4, failure: reason })
+      program = runs
+      readFails = false
+      expect(await readAndSay()).toEqual({ used: 0.4, failure: null })
+    }
+  )
 })
 
 describe('pickCodexHome (starting a Codex session)', () => {
