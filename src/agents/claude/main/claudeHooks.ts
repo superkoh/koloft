@@ -79,7 +79,10 @@ export const TURN_STOPPED_EVENT = 'stopped'
 const ASK_WAITS_UP_TO_AN_HOUR_S = 3600
 const ASK_GIVES_UP_A_MINUTE_BEFORE_CLAUDE_ENDS_IT_S = ASK_WAITS_UP_TO_AN_HOUR_S - 60
 
-const IN_A_BACKGROUND_COPY = agent.shellTestThatABackgroundCopyRunsTheCommand
+const ITS_JOB = '"$CLAUDE_JOB_DIR/state.json"'
+// CC§5
+const A_MOVED_CONVERSATION = `grep -qE '"template": ?"bg"' ${ITS_JOB} && ! grep -q '"forkParentSessionId"' ${ITS_JOB}`
+const IN_A_BACKGROUND_COPY = `${agent.shellTestThatABackgroundCopyRunsTheCommand} && ! { ${A_MOVED_CONVERSATION}; }`
 
 // CC§1 CC§8
 export const HOOK_SCRIPT = `#!/usr/bin/env bash
