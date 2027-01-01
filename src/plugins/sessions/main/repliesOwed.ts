@@ -33,11 +33,24 @@ export function takenBy<M extends { text?: string }>(
   return taken
 }
 
+function payEach([first, ...others]: string[], payOwner: (owner: string) => boolean): boolean {
+  if (first === undefined) return false
+  let paid = false
+  try {
+    paid = payOwner(first)
+  } finally {
+    paid = payEach(others, payOwner) || paid
+  }
+  return paid
+}
+
 export class RepliesOwed {
   private toSessions = new Map<string, OwedSessionEntry[]>()
 
-  private newest(tab: string): OwedSessionEntry | undefined {
-    return this.toSessions.get(tab)?.at(-1)
+  constructor(private receiverOf = (owner: string): string => owner) {}
+
+  private notYetReported(tab: string): OwedSessionEntry[] {
+    return (this.toSessions.get(tab) ?? []).filter((owed) => !owed.suppressedBy?.size)
   }
 
   private keep(tab: string, owed: OwedSessionEntry[]): void {
@@ -45,11 +58,21 @@ export class RepliesOwed {
     else this.toSessions.delete(tab)
   }
 
+  private drop(entry: OwedSessionEntry): void {
+    for (const [tab, owed] of this.toSessions)
+      if (owed.includes(entry))
+        this.keep(
+          tab,
+          owed.filter((other) => other !== entry)
+        )
+  }
+
   private add(tab: string, entry: OwedSessionEntry): OwedSessionEntry[] {
     const before = this.toSessions.get(tab) ?? []
     const isReplaced = (other: OwedSessionEntry): boolean =>
-      other.owner !== entry.owner ||
-      (other.asked === undefined && (entry.asked === undefined || !!other.stillBeingSent))
+      this.receiverOf(other.owner) === this.receiverOf(entry.owner) &&
+      other.asked === undefined &&
+      (entry.asked === undefined || !!other.stillBeingSent)
     const kept = before.filter((other) => !isReplaced(other))
     const theTurnRunningNowAnswersIt = entry.asked === undefined
     this.toSessions.set(tab, theTurnRunningNowAnswersIt ? [entry, ...kept] : [...kept, entry])
@@ -57,22 +80,31 @@ export class RepliesOwed {
   }
 
   owesItsReply(tab: string): boolean {
-    const owed = this.newest(tab)
-    return !!owed && !owed.suppressedBy?.size
+    return this.notYetReported(tab).length > 0
   }
 
   owesSession(tab: string, sessionId: string): boolean {
-    const owed = this.newest(tab)
-    return !!owed && !owed.suppressedBy?.size && owed.owner === sessionId
+    return this.notYetReported(tab).some((owed) => owed.owner === sessionId)
   }
 
   waitsOnSession(tab: string, sessionId: string): boolean {
-    const owed = this.newest(tab)
-    return !!owed && !owed.suppressedBy?.size && owed.waiting && owed.owner === sessionId
+    return this.notYetReported(tab).some((owed) => owed.waiting && owed.owner === sessionId)
   }
 
   oweSession(tab: string, owed: OwedToSession): void {
     this.add(tab, { ...owed, waiting: true })
+  }
+
+  oweSessionAgain(tab: string, owed: OwedToSession): void {
+    const before = this.toSessions
+      .get(tab)
+      ?.find(
+        (other) =>
+          this.receiverOf(other.owner) === this.receiverOf(owed.owner) &&
+          other.asked?.trim() === owed.asked?.trim()
+      )
+    if (before) this.drop(before)
+    this.oweSession(tab, owed)
   }
 
   suppressSession(tab: string, matches: (owner: string) => boolean): object | undefined {
@@ -94,7 +126,7 @@ export class RepliesOwed {
   async owing<T>(
     tab: string,
     owed: OwedToSession | undefined,
-    act: () => Promise<T>,
+    act: (failedLater: () => void) => Promise<T>,
     failed: (result: T) => boolean = () => false
   ): Promise<T> {
     const entry: OwedSessionEntry | undefined = owed && {
@@ -111,7 +143,7 @@ export class RepliesOwed {
       this.keep(tab, left)
     }
     try {
-      const result = await act()
+      const result = await act(() => entry && this.drop(entry))
       if (failed(result)) takeBack()
       return result
     } catch (error) {
@@ -151,8 +183,15 @@ export class RepliesOwed {
     const forALaterTurn = all.slice(answered.length)
     for (const owed of forALaterTurn) delete owed.suppressedBy
     this.keep(tab, forALaterTurn)
-    if (!newest || !reply || answered.some((owed) => owed.suppressedBy?.size)) return false
-    return payOwner(newest.owner)
+    if (!reply) return false
+    const owners = new Map(
+      answered
+        .filter((owed) => owed.asked === undefined || taken.includes(owed))
+        .map((owed) => [this.receiverOf(owed.owner), owed.owner])
+    )
+    for (const owed of answered)
+      if (owed.suppressedBy?.size) owners.delete(this.receiverOf(owed.owner))
+    return payEach([...owners.values()], payOwner)
   }
 
   forget(tab: string): void {
