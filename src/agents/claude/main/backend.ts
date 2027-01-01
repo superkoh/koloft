@@ -1704,17 +1704,7 @@ export class ClaudeBackend implements SessionBackend {
         this.handleStatusLine(line, 'itsEvent')
       this.d.tracker.theNextStopEndsATurnReadAsHistory(tabId, undefined)
     }
-    const readTheOpenTurnAgain = (): void => {
-      this.d.tracker.theTurnOpenAtTheCatchUpGoesOn(tabId)
-      this.readsAgainWhatAskedBefore = true
-      for (const line of itsSession.slice(openTurnFrom))
-        this.handleStatusLine(
-          { ...line, fromBeforeThisRun: fromBeforeThisRun.has(line) },
-          'itsEvent'
-        )
-      this.readsAgainWhatAskedBefore = false
-    }
-    const rememberTheTasksLeft = (): void => {
+    const rememberTheTasksLeft = (aTurnAfterItGoesOn = false): void => {
       const projects = this.d.tracker.remoteOf(tabId)?.projectsRoot ?? PROJECTS_ROOT
       const { list, leftSince } = theLastListOfItsClaude(lines, sessionId, (id) =>
         idsOfAConversation(projects, id)
@@ -1726,8 +1716,20 @@ export class ClaudeBackend implements SessionBackend {
         tabId,
         tasksLeft,
         leftSince,
-        Number(list.at) * 1000 || undefined
+        Number(list.at) * 1000 || undefined,
+        aTurnAfterItGoesOn
       )
+    }
+    const readTheOpenTurnAgain = (): void => {
+      this.d.tracker.theTurnOpenAtTheCatchUpGoesOn(tabId)
+      this.readsAgainWhatAskedBefore = true
+      for (const line of itsSession.slice(openTurnFrom))
+        this.handleStatusLine(
+          { ...line, fromBeforeThisRun: fromBeforeThisRun.has(line) },
+          'itsEvent'
+        )
+      this.readsAgainWhatAskedBefore = false
+      rememberTheTasksLeft(true)
     }
     if (openTurnFrom < 0) rememberTheTasksLeft()
     else if (!stoppedSince) readTheOpenTurnAgain()
