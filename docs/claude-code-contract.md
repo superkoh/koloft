@@ -2772,8 +2772,10 @@ the removal if Koloft quits first.
     background process had the `KOLOFT_TAB_ID` of the window that started the service. No field
     holds the id of the conversation. The window's own registry entry names the job its
     conversation moved to, in `parkedJobId`.
-  - In `state.json`, `originCwd` and `template: "claude"` were on every task, also one that names
-    an agent with `@`, and on nothing else. `template` was `"bg"`, with no `originCwd`, on a
+  - In `state.json`, `originCwd` was on every task, and on nothing else until a moved conversation
+    enters a worktree (below). `template` names what the task runs: `"claude"`; the agent's name for
+    one that begins with `@helperx` or `helperx`; `"exec"`, with empty `respawnFlags`, for a `!`
+    command (2026-12-31, 1 run each on 2.1.293 and 2.1.358). It was `"bg"`, with no `originCwd`, on a
     conversation moved with ← or `/background`, on a `/fork` copy and on `claude --bg <prompt>`.
     A moved conversation had neither after it entered a worktree. All but the last hold
     `interactiveLineage: true`. `movedFromSessionId` was not there when the list was opened
@@ -2814,6 +2816,9 @@ the removal if Koloft quits first.
     `respawnFlags`, no `forkParentSessionId`; after `/clear` `resumeSessionId` held the new id and
     `sessionId` the one before (1 of 1). A conversation that had entered a worktree **before** ← also
     had `originCwd`, with `template: "bg"` (1 of 1), so `originCwd` alone does not tell a typed task.
+    2026-12-31, 2.1.293 and 2.1.358 linux-arm64 in Docker (`--network none`): the same (5 of 5), and it
+    stayed so after `/clear`. `template` tells them apart (a task for an agent itself named
+    `bg` was not tried).
   - With no turn after ←, the command stopped in `/tasks` and then `/clear`, the moved conversation
     had no transcript, and no record of the stop was found on disk (1 run on the Mac).
 - **What waking a stopped background session needs, seen in Koloft on a Mac.** 2026-12-29, CC
