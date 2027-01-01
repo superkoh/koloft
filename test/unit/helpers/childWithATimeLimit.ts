@@ -2,6 +2,7 @@ import { spawnSync } from 'child_process'
 
 export const CHILD_TIME_LIMIT_MS = 20_000
 const CUT_SHORT_EXIT = 124
+const NO_LOCALE_WARNING_OF_PERLS_OWN = { PERL_BADLANG: '0' }
 
 const RUN_IN_ITS_OWN_GROUP_WITH_A_LIMIT = `
 use Time::HiRes qw(alarm);
@@ -10,6 +11,7 @@ my $pid = fork;
 die "fork: $!\\n" unless defined $pid;
 if ($pid == 0) {
   setpgrp(0, 0);
+  delete $ENV{PERL_BADLANG};
   exec { $command[0] } @command or die "$command[0]: $!\\n";
 }
 setpgrp($pid, $pid);
@@ -38,13 +40,13 @@ export interface ChildResult {
 export function resultWithATimeLimit(
   file: string,
   args: readonly string[],
-  { input, env, cwd, limitMs = CHILD_TIME_LIMIT_MS }: ChildOptions = {}
+  { input, env = process.env, cwd, limitMs = CHILD_TIME_LIMIT_MS }: ChildOptions = {}
 ): ChildResult {
   const command = [file, ...args].join(' ')
   const res = spawnSync(
     '/usr/bin/perl',
     ['-e', RUN_IN_ITS_OWN_GROUP_WITH_A_LIMIT, String(limitMs / 1000), file, ...args],
-    { input, env, cwd, encoding: 'utf8' }
+    { input, env: { ...env, ...NO_LOCALE_WARNING_OF_PERLS_OWN }, cwd, encoding: 'utf8' }
   )
   if (res.error) throw new Error(`${command} could not run: ${res.error.message}`)
   if (res.status === CUT_SHORT_EXIT)
