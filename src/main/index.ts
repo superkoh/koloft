@@ -452,7 +452,7 @@ import { isHandsOn, OwnerPresence, type OwnerWhere } from '@core/presence'
 import { koloftAssist } from './assist'
 import { endOneShots, oneShotsEnded } from './oneShotsAtQuit'
 import { AgentsMain, NO_START_PICK, NO_SUCH_ACTION } from '@core/agent/agentsMain'
-import { AGENT_OF_UNNAMED_OLD_DATA, agentManifest } from '@core/agent/registry'
+import { AGENT_OF_UNNAMED_OLD_DATA, agentManifest, agentOfAccountKind } from '@core/agent/registry'
 import { createProject } from './newProject'
 import { routeSession } from './sessionRouter'
 import { TreeRemovals } from './treeRemovals'
@@ -6387,7 +6387,16 @@ function registerIpc(): void {
     setAccountEnabled(name, kind, enabled === true)
     pushAccounts()
   })
-  ipcMain.handle(CH.accounts.probe, () => probeAllForPanel())
+  ipcMain.handle(CH.accounts.probe, async (_e, recheck: unknown) => {
+    const cannotRun = accountViews().filter((a) => a.enabled && a.whyNoProgram)
+    if (recheck === true && cannotRun.length > 0) {
+      await probeAllInFlight?.catch(() => {})
+      for (const id of new Set(cannotRun.map((a) => agentOfAccountKind(a.kind)!)))
+        sessionBackends.get(id).forgetAvailability()
+      pushToSessions.toolsChanged()
+    }
+    return probeAllForPanel()
+  })
   ipcMain.handle(
     CH.accounts.beginSignIn,
     (_e, kind: unknown, name: unknown, again: unknown): Promise<SignInStart> | SignInStart =>

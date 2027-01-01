@@ -271,8 +271,7 @@ export function sanitizeAccountList(raw: unknown): AccountMeta[] {
 }
 
 // PLATFORM§27
-export type ProbeErrorKind =
-  'expired' | 'network' | 'model-unavailable' | 'program-missing' | 'unknown'
+export type ProbeErrorKind = 'expired' | 'network' | 'model-unavailable' | 'unknown'
 
 export interface UsageSnapshot {
   u5: number
@@ -321,6 +320,7 @@ export interface AccountView extends AccountMeta {
   quota?: QuotaBucket[]
   quotaAt?: number
   probeError?: ProbeErrorKind
+  whyNoProgram?: string
   apiKey?: true
 }
 
@@ -1403,7 +1403,7 @@ export interface CoreApi {
     replaceKey(name: string, kind: AccountKind, key: string): Promise<AccountAddResult>
     remove(name: string, kind: AccountKind): Promise<boolean>
     toggle(name: string, kind: AccountKind, enabled: boolean): Promise<void>
-    probe(): Promise<AccountView[]>
+    probe(recheck?: boolean): Promise<AccountView[]>
     act(kind: AccountKind, name: string, action: string): Promise<string>
     beginSignIn(kind: AccountKind, name: string, again?: boolean): Promise<SignInStart>
     heldSignInFailure(): Promise<SignInProgress | null>
