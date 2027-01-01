@@ -1,12 +1,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import type { SessionStatus } from '../../../../src/shared/types'
+import type { BackendId, SessionStatus } from '../../../../src/shared/types'
+import { typeKeys } from '../../../../src/core/typeKeys'
 import {
+  A_MESSAGE_THAT_WAITED_FOR_A_TURN_STARTS_ITS_OWN_WITHIN_MS,
   A_REPLY_WRITTEN_AFTER_ITS_TURN_ENDED_LANDS_WITHIN_MS,
+  A_TURN_SHOWS_AFTER_WHAT_STARTS_IT_WITHIN_MS,
   AN_ENTER_LANDS_WITHIN_MS,
   MORE_OUTPUT_SETTLES_MS,
   NOTHING_CAME_BACK_MS,
   SCREEN_SHOWS_THE_OUTPUT_MS,
   SlashCommands,
+  WAITS_FOR_IDLE_MS,
   commandKeys,
   toCaller,
   type SlashDeps
@@ -31,10 +35,15 @@ const recordInto =
     return true
   }
 
-const readyOnceItIs: SlashDeps['ready'] = (_t, isReady) =>
+const LOOKS_IF_IT_IS_READY_EVERY_MS = 100
+const readyOnceItIs: SlashDeps['ready'] = (_t, isReady, ms) =>
   new Promise((resolve) => {
-    const look = (): void =>
-      isReady() ? resolve(true) : void setTimeout(look, MORE_OUTPUT_SETTLES_MS)
+    const until = Date.now() + ms
+    const look = (): void => {
+      if (isReady()) resolve(true)
+      else if (Date.now() >= until) resolve(false)
+      else setTimeout(look, LOOKS_IF_IT_IS_READY_EVERY_MS)
+    }
     look()
   })
 
@@ -55,6 +64,9 @@ function setup(over: Partial<SlashDeps> = {}, drawnOnceTyped?: string[]) {
     ownerPressedAKeySince: () => false,
     ownerPressedEnterSince: () => false,
     timesKoloftReached: () => 0,
+    koloftReachedAt: () => undefined,
+    aMessageIsOnItsWay: () => false,
+    turnSince: () => 0,
     ownerTypedWordsSince: () => false,
     ownerHasUnsentWords: () => false,
     ready: async (_t, ready) => ready(),
@@ -1294,18 +1306,19 @@ describe('a slash command typed into a session', () => {
       panel = true
       await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS)
       expect(typed).toEqual([...commandKeys('/config', 'claude'), '\x1b'])
-      if (laterIsPosted) {
-        slowRead = true
-        await vi.advanceTimersByTimeAsync(AN_ENTER_LANDS_WITHIN_MS / 2)
-        slowRead = false
-      }
+      slash.output(TAB, { kind: 'printed', text: 'Config dialog dismissed' })
+      slowRead = true
+      await vi.advanceTimersByTimeAsync(AN_ENTER_LANDS_WITHIN_MS / 2)
+      slowRead = false
       panel = false
-      await slash.typeWhenIdle(child, '/model', CALLER)
+      const later = slash.typeWhenIdle(child, '/model', CALLER)
+      await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS / 2)
+      await later
       panel = true
       if (laterIsPosted) slash.output(TAB, { kind: 'printed', text: 'Model: opus' })
       await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
       expect(slash.running(TAB)).toBe(!laterIsPosted)
-      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS / 2)
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS / 4)
       expect(typed.slice(4)).toEqual(commandKeys('/model', 'claude'))
     }
   )
@@ -1468,6 +1481,189 @@ describe('a slash command typed into a session', () => {
     expect(typed).toEqual(['/compact', '\x1b', '\r'])
   })
 
+  it('a command behind one that waited long and then ran long is still typed, though more than 10 minutes have passed since it was sent', async () => {
+    const A_LONG_TURN_MS = WAITS_FOR_IDLE_MS * 0.9
+    const { slash, typed, setStatus } = setup({ ready: readyOnceItIs })
+    setStatus('working')
+    slash.run(child, '/review', CALLER)
+    slash.run(child, '/compact', CALLER)
+    await vi.advanceTimersByTimeAsync(A_LONG_TURN_MS)
+    setStatus('waiting')
+    await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
+    expect(typed).toEqual(commandKeys('/review', 'claude'))
+    setStatus('working')
+    await vi.advanceTimersByTimeAsync(A_LONG_TURN_MS)
+    slash.turnEnded(TAB, { said: [], reply: 'All good.', at: Date.now() })
+    setStatus('waiting')
+    await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS * 2)
+    expect(typed.slice(3)).toEqual(commandKeys('/compact', 'claude'))
+  })
+
+  describe('when a turn is about to start that Koloft hears of only later, as over SSH', () => {
+    const A_RESTING_SESSION_IS_READ_EVERY_MS = 5000
+    const A_RING_IS_HEARD_AFTER_MS = 700
+    const A_TURN_TAKES_MS = 8000
+    const A_WAITING_MESSAGE_STARTS_ITS_TURN_AFTER_MS = 20
+    const LONG_AFTER_EVERY_TURN_MS = 60_000
+    const WHILE_KOLOFT_LOOKS = 'while Koloft looks for an open panel'
+
+    function sessionHeardLate(
+      backend: BackendId,
+      over: Partial<SlashDeps> = {},
+      { heardAfterMs = A_RESTING_SESSION_IS_READ_EVERY_MS, turnTakesMs = A_TURN_TAKES_MS } = {}
+    ) {
+      let turnRuns = false
+      let aMessageWaits = false
+      let heardOfATurnAt = 0
+      let messageAt: number | undefined
+      let ownersEnterAt = -Infinity
+      let turnsStopped = 0
+      let lastInExclusive: Promise<unknown> = Promise.resolve()
+      const typed: string[] = []
+      const hear = (status: SessionStatus): void => {
+        heardOfATurnAt = Date.now()
+        session.setStatus(status)
+      }
+      const startATurn = (): void => {
+        turnRuns = true
+        setTimeout(() => hear('working'), heardAfterMs)
+        setTimeout(() => {
+          turnRuns = false
+          session.slash.turnEnded(TAB, { said: [], reply: 'All good.', at: Date.now() })
+          hear('waiting')
+          if (aMessageWaits) setTimeout(startATurn, A_WAITING_MESSAGE_STARTS_ITS_TURN_AFTER_MS)
+          aMessageWaits = false
+        }, turnTakesMs)
+      }
+      const press = (key: string): void => {
+        typed.push(key)
+        if (key === '\x1b' && turnRuns) turnsStopped++
+        if (key === '\r' && !turnRuns) startATurn()
+      }
+      const session = setup({
+        backendOf: () => backend,
+        koloftReachedAt: () => messageAt,
+        turnSince: () => heardOfATurnAt,
+        ownerPressedEnterSince: (_t, at) => ownersEnterAt >= at,
+        ready: readyOnceItIs,
+        exclusive: (_t, typing) => {
+          const turn = lastInExclusive.then(typing)
+          lastInExclusive = turn
+          return turn
+        },
+        typeNow: (_t, ...keys) => typeKeys(press, ...keys),
+        ...over
+      })
+      return {
+        ...session,
+        typed,
+        turnsStopped: () => turnsStopped,
+        koloftHandsItAMessage: () => {
+          messageAt = Date.now()
+          if (turnRuns) aMessageWaits = true
+          else startATurn()
+        },
+        theOwnerPressesEnter: () => {
+          ownersEnterAt = Date.now()
+          startATurn()
+        }
+      }
+    }
+
+    it.each(['claude', 'codex', 'agy'] as const)(
+      'in %s, slash commands sent right after each other all run, in the order they were sent, and none stops the turn of the one before it',
+      async (backend) => {
+        const sent = ['/review one', '/review two', '/review three', '/review four']
+        const session = sessionHeardLate(backend)
+        for (const command of sent) {
+          void session.slash.typeWhenIdle(child, command, CALLER)
+          await vi.advanceTimersByTimeAsync(30)
+        }
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_EVERY_TURN_MS)
+        expect(session.turnsStopped()).toBe(0)
+        expect(session.typed).toEqual(sent.flatMap((command) => commandKeys(command, backend)))
+        expect(posts).toEqual(sent.map((command) => `⌨️ **fix-login** ran ${command}:\nAll good.`))
+      }
+    )
+
+    it.each([
+      [
+        'a message Koloft hands the session',
+        'just before the command is sent',
+        'koloftHandsItAMessage'
+      ],
+      ['an Enter the owner presses', 'just before the command is sent', 'theOwnerPressesEnter'],
+      ['a message Koloft hands the session', WHILE_KOLOFT_LOOKS, 'koloftHandsItAMessage'],
+      ['an Enter the owner presses', WHILE_KOLOFT_LOOKS, 'theOwnerPressesEnter']
+    ] as const)(
+      'a turn started by %s %s is not stopped by the slash command, which is typed once that turn is over',
+      async (_what, when, startsATurn) => {
+        let looked = false
+        const session = sessionHeardLate('claude', {
+          panelOpen: async () => {
+            if (when === WHILE_KOLOFT_LOOKS && !looked) session[startsATurn]()
+            looked = true
+            return false
+          }
+        })
+        if (when !== WHILE_KOLOFT_LOOKS) session[startsATurn]()
+        void session.slash.typeWhenIdle(child, '/compact', CALLER)
+        await vi.advanceTimersByTimeAsync(A_TURN_TAKES_MS - 1)
+        expect(session.typed).toEqual([])
+        await vi.advanceTimersByTimeAsync(LONG_AFTER_EVERY_TURN_MS)
+        expect(session.typed).toEqual(commandKeys('/compact', 'claude'))
+      }
+    )
+
+    it('a message given while a turn runs starts its own just after that turn ends, and a slash command that waited for the same turn end does not stop it', async () => {
+      const session = sessionHeardLate('claude', {}, { heardAfterMs: A_RING_IS_HEARD_AFTER_MS })
+      session.theOwnerPressesEnter()
+      await vi.advanceTimersByTimeAsync(A_TURN_TAKES_MS / 2)
+      session.koloftHandsItAMessage()
+      void session.slash.typeWhenIdle(child, '/compact', CALLER)
+      await vi.advanceTimersByTimeAsync(A_TURN_TAKES_MS * 1.5)
+      expect(session.typed).toEqual([])
+      await vi.advanceTimersByTimeAsync(LONG_AFTER_EVERY_TURN_MS)
+      expect(session.typed).toEqual(commandKeys('/compact', 'claude'))
+    })
+
+    it('a slash command waits for a message still on its way to the session, however long that takes, and for the turn it starts', async () => {
+      let onItsWay = true
+      const session = sessionHeardLate('claude', { aMessageIsOnItsWay: () => onItsWay })
+      void session.slash.typeWhenIdle(child, '/compact', CALLER)
+      await vi.advanceTimersByTimeAsync(LONG_AFTER_EVERY_TURN_MS)
+      session.koloftHandsItAMessage()
+      onItsWay = false
+      await vi.advanceTimersByTimeAsync(A_TURN_TAKES_MS - 1)
+      expect(session.typed).toEqual([])
+      await vi.advanceTimersByTimeAsync(LONG_AFTER_EVERY_TURN_MS)
+      expect(session.typed).toEqual(commandKeys('/compact', 'claude'))
+    })
+
+    it('after a message whose short turn Koloft heard start and end, a slash command is typed without the full wait for news of a turn', async () => {
+      const turnTakesMs = 1000
+      const session = sessionHeardLate(
+        'claude',
+        {},
+        { heardAfterMs: A_RING_IS_HEARD_AFTER_MS, turnTakesMs }
+      )
+      session.koloftHandsItAMessage()
+      void session.slash.typeWhenIdle(child, '/compact', CALLER)
+      await vi.advanceTimersByTimeAsync(
+        turnTakesMs + A_MESSAGE_THAT_WAITED_FOR_A_TURN_STARTS_ITS_OWN_WITHIN_MS + 100
+      )
+      expect(session.typed[0]).toBe('/compact')
+    })
+
+    it('after a message that starts no turn, a slash command is still typed once the wait for news of one is over', async () => {
+      const messageAt = Date.now()
+      const { slash, typed } = setup({ koloftReachedAt: () => messageAt })
+      void slash.typeWhenIdle(child, '/compact', CALLER)
+      await vi.advanceTimersByTimeAsync(A_TURN_SHOWS_AFTER_WHAT_STARTS_IT_WITHIN_MS + 100)
+      expect(typed).toEqual(commandKeys('/compact', 'claude'))
+    })
+  })
+
   it('a session showing a question is refused at once, by every way in, without waiting for its turn', async () => {
     const ready = vi.fn(async () => true)
     const { slash, typed } = setup({ takesTyping: () => false, asking: () => true, ready })
@@ -1479,14 +1675,22 @@ describe('a slash command typed into a session', () => {
     expect(typed).toEqual([])
   })
 
-  it('answers a calling session, word for word, whether it types now or once the turn ends, and where the output goes', () => {
-    expect(setup().slash.run(child, '/compact', CALLER)).toBe(
-      'Typing /compact into fix-login; Koloft will hand you what it prints.'
-    )
-    const busy = setup({ takesTyping: () => false, ready: () => new Promise(() => undefined) })
-    expect(busy.slash.run(child, '/compact', CALLER)).toBe(
+  it('answers a calling session, word for word, whether it types now or once the turn ends, its own or that of a command sent just before, and where the output goes', async () => {
+    const atOnce = 'Typing /compact into fix-login; Koloft will hand you what it prints.'
+    expect(setup().slash.run(child, '/compact', CALLER)).toBe(atOnce)
+    const itsTurnJustEnded = setup({ turnSince: () => Date.now() })
+    expect(itsTurnJustEnded.slash.run(child, '/compact', CALLER)).toBe(atOnce)
+    const once =
       'fix-login is busy; Koloft will type /compact once its turn ends, and hand you what it prints.'
-    )
+    const busy = setup({ takesTyping: () => false, ready: () => new Promise(() => undefined) })
+    expect(busy.slash.run(child, '/compact', CALLER)).toBe(once)
+    const justGotACommand = setup()
+    await justGotACommand.slash.typeWhenIdle(child, '/review', CALLER)
+    await vi.advanceTimersByTimeAsync(AN_ENTER_LANDS_WITHIN_MS)
+    expect(justGotACommand.slash.run(child, '/compact', CALLER)).toBe(once)
+    const gotTwoAtOnce = setup()
+    gotTwoAtOnce.slash.run(child, '/review', CALLER)
+    expect(gotTwoAtOnce.slash.run(child, '/compact', CALLER)).toBe(once)
   })
 
   it('a session closed before the result says so and no longer counts as running a command', async () => {

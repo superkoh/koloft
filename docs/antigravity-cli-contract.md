@@ -3077,6 +3077,24 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   model call. Idle after a finished turn the box row is a bare `>`. A draft longer than
   the screen is wide wraps onto a second row between the same two rules, indented two
   spaces.
+- **Esc while a turn runs and unsent words are in the box: in the default editor the turn
+  stops and the words stay; in Vim the turn goes on.** 2027-01-01, agy 1.6.7 on macOS arm64,
+  a python pty 120×40, `altScreenMode: always`, the API-key route against a stand-in model
+  that answers after 6 s, `/plan one` and `/plan two`, each as text, Esc, Enter 0.3 s apart,
+  2 runs a case. The default editor, Vim, and Vim with `Insert First` on were each run with
+  the second command typed 2 s into the first one's turn, and right behind its Enter.
+  - Default editor, both timings: the Esc gave `idle` 53-68 ms later and "⎿ Interrupted ·
+    What should Antigravity CLI do instead?"; the box still read `> /plan two`, and the Enter
+    sent it. So the first command got no answer, and the second ran.
+  - Both kinds of Vim, both timings: no `idle`; the second command waited for the first one's
+    turn, and both were answered. The Esc only leaves Insert mode (§15).
+  - Without the Esc, in the default editor (2 runs), the second command was queued and both
+    were answered.
+  - `working` on 7501 came 14-36 ms after the Enter that started the turn. Over SSH Koloft
+    reads it later: 0.4-0.7 s with the stand-in agy and ssh of the e2e tests (2026-12-31), and
+    for a Claude Code tab that rests Koloft asks the machine only every 5 s.
+
+  Koloft dependent: `aTurnMayBeAboutToStart` in `src/plugins/sessions/main/slashCommands.ts`.
 - Desktop-app conversations in `<geminiDir>/antigravity/conversations` show only in
   the `/resume` picker's "Other" tab (also through a symlinked folder), titled by
   their first message; Enter asks "Import this conversation? (y/n)". A real desktop
