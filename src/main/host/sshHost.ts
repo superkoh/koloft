@@ -770,8 +770,21 @@ export class SshHost implements Host, Machine {
     await this.reachedWith('true')
   }
 
-  async reachAndAskForUpdateSwitches(): Promise<() => Promise<Record<string, string>>> {
-    return this.deps.tabs.updateSwitches(await this.reachedWith(LOOK_AT_THE_SHELL_FILES))
+  updateSwitches(
+    names: readonly string[],
+    shellFiles: string | undefined
+  ): () => Promise<Record<string, string>> {
+    const ofEveryAgent = this.deps.tabs.updateSwitches(shellFiles)
+    return async () =>
+      Object.fromEntries(
+        Object.entries(await ofEveryAgent()).filter(([name]) => names.includes(name))
+      )
+  }
+
+  async reachAndAskForUpdateSwitches(
+    names: readonly string[]
+  ): Promise<() => Promise<Record<string, string>>> {
+    return this.updateSwitches(names, await this.reachedWith(LOOK_AT_THE_SHELL_FILES))
   }
 
   async makeDir(dir: string): Promise<boolean> {
