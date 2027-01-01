@@ -29,6 +29,8 @@ import {
   readAgyConfigCmd,
   type AgyApiAction
 } from '../../src/agents/agy/main/agyTab'
+import { LOOK_AT_THE_SHELL_FILES } from '../../src/main/remote/gitAccounts'
+import { remoteAnswerCommand } from '../../src/main/remote/install'
 import { answerOf } from '../../src/main/remote/ssh'
 import { appendTranscript, writeSettings, writeSummaries } from './helpers/agyStore'
 import {
@@ -205,6 +207,15 @@ it("the read of a machine's agy settings brings every Koloft account's trust lis
 
 it("the read of a machine's agy settings brings that machine's home folder, for the rule that lets agy read page snapshots there, since agy takes no ~ in it (AGY§26)", () => {
   expect(parseAgyConfig(onMachine(readAgyConfigCmd('work')).stdout).home).toBe(home)
+})
+
+it("the read of a machine's agy settings says of its shell files, byte for byte, what the look that a Claude Code tab takes says, so that tabs of both there never take each other's look for a changed file (AGY§3)", () => {
+  fs.writeFileSync(path.join(home, '.profile'), 'export AGY_CLI_DISABLE_AUTO_UPDATE=true\n')
+  const lookOfAClaudeTab = onMachine(remoteAnswerCommand(LOOK_AT_THE_SHELL_FILES, [])).stdout
+  expect(lookOfAClaudeTab).toContain('.profile')
+  expect(parseAgyConfig(onMachine(readAgyConfigCmd('work')).stdout).shellFiles).toBe(
+    lookOfAClaudeTab
+  )
 })
 
 it("the read of a machine's agy settings brings the real folder of the machine user's ~/.gemini/config/skills, of each skill folder in it linked from elsewhere, and of each SKILL.md linked from elsewhere — that file alone, never the folder it sits in — but nothing for a linked folder that holds no skill, as agy asks before reading outside those (AGY§26 AGY§31)", () => {

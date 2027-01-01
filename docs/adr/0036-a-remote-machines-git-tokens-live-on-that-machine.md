@@ -13,7 +13,9 @@ store that is shipped whole into `~/.koloft/git-accounts/gcm-store` and then del
 (ADR-0033), each account's credential helper being a small script that reads that
 machine's file or runs that machine's GCM quietly. Every remote shell Koloft starts
 appends `'include.path=…'` to `GIT_CONFIG_PARAMETERS` in the old one-quote form, so any
-git from 2.13 on reads it and the user's own entries stay.
+git from 2.13 on reads it and the user's own entries stay. An SSH key for an account
+there (ADR-0035) is made by the machine's own `ssh-keygen` in `~/.koloft/git-accounts/ssh`
+and checked by its own `ssh`; only the public half comes to the Mac.
 **Rejected**:
 - `GIT_CONFIG_COUNT` as on the Mac: git before 2.31 ignores it, so a pick would silently
   do nothing on many machines.

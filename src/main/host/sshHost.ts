@@ -44,13 +44,15 @@ import {
   MACHINE_PICTURES_DIR,
   POSIX_SHELL_FOR_REMOTE_LAUNCH_LINE,
   sessionIdOfTmux,
+  A_CLIENT_IS_ATTACHED,
+  tabItRanUnderCmd,
   tabItRunsUnderCmd,
   tabPushed,
   tmuxSessionName,
   writeTabPackage,
   type MachinePackage
 } from '../remote/launch'
-import { letTheTabItRanUnderSpeakFor, markStartedBeforeTabPasses } from '../tabPass'
+import { letTheTabItRanUnderSpeakFor, markStartedBeforeTabPasses, TAB_ID_ENV } from '../tabPass'
 import { markAttached } from '../tabIds'
 import { LOOK_AT_THE_SHELL_FILES } from '../remote/gitAccounts'
 import { REMOTE_HOOK_DIR, tabPackageDir } from '../remote/paths'
@@ -102,6 +104,7 @@ export interface TabsOnMachineDeps {
   firstHeartbeatDone(): Promise<void>
   loginPath(): Promise<string>
   updateSwitches(shellFiles: string | undefined): () => Promise<Record<string, string>>
+  wasATabHere(tabId: string): boolean
 }
 
 export interface SshHostDeps {
@@ -440,10 +443,12 @@ function skillFsOf(files: Map<string, string>): SkillFs {
   }
 }
 
-const NETWORK_ENV = `GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false SSH_ASKPASS=false \
-SSH_ASKPASS_REQUIRE=never GIT_SSH_COMMAND="\${GIT_SSH_COMMAND:-ssh} -o BatchMode=yes"`
+const networkEnv = (
+  dir: string
+): string => `GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false SSH_ASKPASS=false \
+SSH_ASKPASS_REQUIRE=never GIT_SSH_COMMAND="\${GIT_SSH_COMMAND:-$(git -C "${dir}" config core.sshCommand || echo ssh)} -o BatchMode=yes"`
 
-const NETWORK_GIT = `${NETWORK_ENV} git "$@"`
+const NETWORK_GIT = `${networkEnv('$2')} git "$@"`
 
 // PLATFORM§30
 const FRESHNESS = `r=$1
@@ -459,8 +464,10 @@ printf '%s\\n%s\\n%s\\n%s %s\\n%s\\n' "$br" "$head" "$def" "$l" "$s" "$fh"
 [ "$br" != HEAD ] && [ -n "$def" ] || exit 0
 f=-
 if [ "$2" = 1 ]; then
-  if ${NETWORK_ENV} git -C "$r" fetch --quiet --no-auto-maintenance origin "\${def#origin/}" >/dev/null 2>&1
-  then f=1; else f=0; fi
+  e=$(mktemp) || e=
+  if ${networkEnv('$r')} git -C "$r" fetch --quiet --no-auto-maintenance origin "\${def#origin/}" >/dev/null 2>"\${e:-/dev/null}"
+  then f=1; else f=0; cat "\${e:-/dev/null}" >&2; fi
+  [ -z "$e" ] || rm -f "$e"
 fi
 c=$(g rev-list --left-right --count "HEAD...$def") && d=$(g status --porcelain -uno --ignore-submodules=all) && t=$(g rev-parse "$def") || exit 1
 printf '%s\\n%s\\n%s\\n%s\\n' "$f" "$c" "\${d:+dirty}" "$t"`
@@ -468,7 +475,7 @@ printf '%s\\n%s\\n%s\\n%s\\n' "$f" "$c" "\${d:+dirty}" "$t"`
 const PULLED = 'KOLOFT_PULLED'
 
 const FAST_FORWARD = `r=$1 from=$3
-${NETWORK_ENV} git -C "$r" -c advice.diverging=false pull --ff-only --no-recurse-submodules origin "$2"
+${networkEnv('$r')} git -C "$r" -c advice.diverging=false pull --ff-only --no-recurse-submodules origin "$2"
 ok=$?
 n=$(git -C "$r" rev-list --count "$from..HEAD" 2>/dev/null) || n=0
 printf '\\n${PULLED} %s\\n' "$n"
@@ -588,10 +595,17 @@ export class SshHost implements Host, Machine {
     end: (tmuxName, tabId) => this.endTmux(tmuxName, tabId),
     endedByKoloft: (sessionId) => this.tmuxEndedByKoloft(sessionId),
     rename: (tabId, from, to) => this.renameTmux(tabId, from, to),
-    sessionStartedUnder: (tabId) => this.tmuxSessionStartedUnder(tabId)
+    sessionStartedUnder: (tabId) => this.tmuxSessionStartedUnder(tabId),
+    speakForWhoRanThere: async (tabId, tmuxName) => {
+      if (!this.startedWithoutAsking.delete(tabId)) return
+      const env = await this.envNoOtherKoloftUses(tabItRanUnderCmd(tmuxName, tabId))
+      if (env) letTheTabItRanUnderSpeakFor(env, tabId)
+      else this.startedWithoutAsking.add(tabId)
+    }
   }
   private git: GitOps
   private killedSessions = new Set<string>()
+  private startedWithoutAsking = new Set<string>()
   private kills = new Map<string, Promise<unknown>>()
   private renamesOnTheWire = new Map<string, string>()
   private resizes = new Map<string, ReturnType<typeof setTimeout>>()
@@ -666,9 +680,11 @@ export class SshHost implements Host, Machine {
       const r = await this.sh(FRESHNESS, [this.bare(root), fetchTimeoutMs === null ? '0' : '1'], {
         timeoutMs: (fetchTimeoutMs ?? 0) + GIT_TIMEOUT_MS
       })
+      const snapshot = r.code === 0 ? parseFreshness(r.stdout.toString('utf8')) : null
       return {
-        snapshot: r.code === 0 ? parseFreshness(r.stdout.toString('utf8')) : null,
-        enoent: false
+        snapshot,
+        enoent: false,
+        ...(snapshot?.tracking?.fetched === false && { fetchStderr: r.stderr })
       }
     },
     pull: async (root, defBranch, from, timeoutMs) => {
@@ -770,8 +786,21 @@ export class SshHost implements Host, Machine {
     await this.reachedWith('true')
   }
 
-  async reachAndAskForUpdateSwitches(): Promise<() => Promise<Record<string, string>>> {
-    return this.deps.tabs.updateSwitches(await this.reachedWith(LOOK_AT_THE_SHELL_FILES))
+  updateSwitches(
+    names: readonly string[],
+    shellFiles: string | undefined
+  ): () => Promise<Record<string, string>> {
+    const ofEveryAgent = this.deps.tabs.updateSwitches(shellFiles)
+    return async () =>
+      Object.fromEntries(
+        Object.entries(await ofEveryAgent()).filter(([name]) => names.includes(name))
+      )
+  }
+
+  async reachAndAskForUpdateSwitches(
+    names: readonly string[]
+  ): Promise<() => Promise<Record<string, string>>> {
+    return this.updateSwitches(names, await this.reachedWith(LOOK_AT_THE_SHELL_FILES))
   }
 
   async makeDir(dir: string): Promise<boolean> {
@@ -1144,9 +1173,14 @@ exit ${CALLER_GONE_EXIT}`,
   }
 
   // ADR-0052
-  private async envOfTheTabItRanUnder(tmuxName: string): Promise<string[] | undefined> {
-    const r = await this.deps.run(tabItRunsUnderCmd(tmuxName)).catch(() => undefined)
-    return r?.code === 0 ? r.stdout.toString().split('\n') : undefined
+  private async envNoOtherKoloftUses(cmd: string): Promise<string[] | undefined> {
+    const r = await this.deps.run(cmd).catch(() => undefined)
+    if (r?.code !== 0) return undefined
+    const env = r.stdout.toString().split('\n')
+    const id = env.find((l) => l.startsWith(`${TAB_ID_ENV}=`))?.slice(TAB_ID_ENV.length + 1)
+    const usedByAnother =
+      env.includes(A_CLIENT_IS_ATTACHED) && !(id && this.deps.tabs.wasATabHere(id))
+    return usedByAnother ? [] : env
   }
 
   // PLATFORM§35 ADR-0044
@@ -1214,7 +1248,8 @@ exit ${CALLER_GONE_EXIT}`,
       ? tmuxSessionName(named.session)
       : `m-${named.tab}${NO_TAB_NAME_IS_ANOTHERS_PREFIX}`
     const mode = sessionKnownBeforeItStarts ? await this.attachOrStart(named.session) : 'start'
-    const ranUnder = mode === 'attach' ? await this.envOfTheTabItRanUnder(tmuxName) : undefined
+    const ranUnder =
+      mode === 'attach' ? await this.envNoOtherKoloftUses(tabItRunsUnderCmd(tmuxName)) : undefined
     const tabs = this.deps.tabs
     const pkg = tabs.machinePackage()
     return {
@@ -1226,8 +1261,10 @@ exit ${CALLER_GONE_EXIT}`,
       shell: POSIX_SHELL_FOR_REMOTE_LAUNCH_LINE,
       resized: this.resized,
       launchCommand: (tabId, content) => {
-        if (sessionKnownBeforeItStarts && mode === 'start')
+        if (sessionKnownBeforeItStarts && mode === 'start') {
           this.killedSessions.delete(named.session)
+          this.startedWithoutAsking.add(tabId)
+        }
         const dir = tabPackageDir(tabs.userData, tabId)
         markStartedBeforeTabPasses(tabId, mode === 'attach' && !ranUnder)
         if (ranUnder) letTheTabItRanUnderSpeakFor(ranUnder, tabId)

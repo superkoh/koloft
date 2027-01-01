@@ -169,12 +169,12 @@ describe('a slash command typed into a session', () => {
       const { slash, posts, typed } = agyWhoseEnterLandsOnThe(2)
       await slash.typeWhenIdle(child, '/usage', CALLER)
       await vi.advanceTimersByTimeAsync(SCREEN_SHOWS_THE_OUTPUT_MS)
-      expect(typed).toEqual(['/usage', '\r'])
+      expect(typed).toEqual(['/usage', '\x1b', '\r'])
       expect(posts).toEqual([])
       await vi.advanceTimersByTimeAsync(AN_ENTER_LANDS_WITHIN_MS - SCREEN_SHOWS_THE_OUTPUT_MS)
-      expect(typed).toEqual(['/usage', '\r', '\r'])
+      expect(typed).toEqual(['/usage', '\x1b', '\r', '\r'])
       await vi.advanceTimersByTimeAsync(SCREEN_SHOWS_THE_OUTPUT_MS + MORE_OUTPUT_SETTLES_MS)
-      expect(typed).toEqual(['/usage', '\r', '\r', '\x1b', '\x05\x15'])
+      expect(typed).toEqual(['/usage', '\x1b', '\r', '\r', '\x1b', 'i\x05\x15'])
       expect(posts).toEqual([`⌨️ **fix-login** ran /usage:\n${OUTPUT_IN_A_BLOCK}`])
     })
 
@@ -186,7 +186,7 @@ describe('a slash command typed into a session', () => {
       await vi.advanceTimersByTimeAsync(
         AN_ENTER_LANDS_WITHIN_MS + SCREEN_SHOWS_THE_OUTPUT_MS + MORE_OUTPUT_SETTLES_MS
       )
-      expect(typed).toEqual(['/usage', '\r', '\x1b', '\x05\x15'])
+      expect(typed).toEqual(['/usage', '\x1b', '\r', '\x1b', 'i\x05\x15'])
       expect(posts).toEqual([`⌨️ **fix-login** ran /usage:\n${OUTPUT_IN_A_BLOCK}`])
     })
 
@@ -196,7 +196,7 @@ describe('a slash command typed into a session', () => {
       await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS - 1)
       expect(screenReads()).toBe(4)
       await vi.advanceTimersByTimeAsync(1 + MORE_OUTPUT_SETTLES_MS)
-      expect(typed).toEqual(['/usage', '\r', '\r', '\x1b', '\x05\x15'])
+      expect(typed).toEqual(['/usage', '\x1b', '\r', '\r', '\x1b', 'i\x05\x15'])
       expect(posts).toHaveLength(1)
       expect(posts[0]).toContain('here is its screen')
     })
@@ -212,7 +212,7 @@ describe('a slash command typed into a session', () => {
   })
 
   it.each([
-    ['agy', ['\x1b', '\x05\x15']],
+    ['agy', ['\x1b', 'i\x05\x15']],
     ['codex', ['\x1b', 'q', '\x05\x15']]
   ] as const)(
     'in %s, which keeps a command’s output only on its screen, posts the screen in a code block soon after the Enter and presses its keys back to an empty box',
@@ -241,7 +241,7 @@ describe('a slash command typed into a session', () => {
     )
     await slash.typeWhenIdle(child, '/usage', CALLER)
     await vi.advanceTimersByTimeAsync(SCREEN_SHOWS_THE_OUTPUT_MS + MORE_OUTPUT_SETTLES_MS)
-    expect(typed).toEqual([...commandKeys('/usage', 'agy'), '\x1b', '\x05\x15'])
+    expect(typed).toEqual([...commandKeys('/usage', 'agy'), '\x1b', 'i\x05\x15'])
     expect(posts).toEqual([
       '⌨️ **fix-login** ran /usage:\n```\n└ Models & Quota\n  Gemini 3.1 Pro  42% left\n```'
     ])
@@ -257,7 +257,7 @@ describe('a slash command typed into a session', () => {
     setKey('conversation-1')
     slash.bound(TAB, 'conversation-1')
     await vi.advanceTimersByTimeAsync(SCREEN_SHOWS_THE_OUTPUT_MS + MORE_OUTPUT_SETTLES_MS)
-    expect(typed).toEqual([...commandKeys('/model', 'agy'), '\x1b', '\x05\x15'])
+    expect(typed).toEqual([...commandKeys('/model', 'agy'), '\x1b', 'i\x05\x15'])
     expect(posts).toEqual([
       '⌨️ **fix-login** ran /model:\nIt is a new conversation now, with the id conversation-1.\n\n```\nSelect model\n› Gemini 3.1 Pro\n```'
     ])
@@ -301,7 +301,7 @@ describe('a slash command typed into a session', () => {
       expect(posts).toEqual([
         '⌨️ **fix-login** ran /model:\nIt is a new conversation now, with the id conversation-1.\n\n```\nSelect model\n› Gemini 3.1 Pro\n```'
       ])
-      expect(typed).toEqual([...commandKeys('/model', 'agy'), '\x1b', '\x05\x15'])
+      expect(typed).toEqual([...commandKeys('/model', 'agy'), '\x1b', 'i\x05\x15'])
     })
 
     it('one that draws nothing, like /new, is answered with the new id alone before the wait for nothing coming back is over, and no key is pressed after it', async () => {
@@ -635,7 +635,7 @@ describe('a slash command typed into a session', () => {
     ])
     await slash.typeWhenIdle(child, '/stauts', CALLER)
     await vi.advanceTimersByTimeAsync(SCREEN_SHOWS_THE_OUTPUT_MS + MORE_OUTPUT_SETTLES_MS)
-    expect(typed).toEqual([...commandKeys('/stauts', 'agy'), '\x1b', '\x05\x15'])
+    expect(typed).toEqual([...commandKeys('/stauts', 'agy'), '\x1b', 'i\x05\x15'])
     expect(posts).toEqual([
       `⌨️ **fix-login** ran /stauts:\n\`\`\`\n${RULE}\n> Unknown command: /stauts\n${RULE}\n\`\`\``
     ])
