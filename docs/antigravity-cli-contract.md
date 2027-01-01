@@ -2121,13 +2121,6 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   macOS, 2 on Linux.)
   1.3.6 in tmux 3.3a (Linux, default editor, 2026-11-09) did the same on one line and on
   the second of two.
-- Ctrl+A, Ctrl+E and Ctrl+U edit the input box one line at a time: in `hello world`
-  Ctrl+A went before `h`, Ctrl+E after the last letter, Ctrl+U with the caret after the
-  third letter deleted those three, and at the line's end emptied it. In a two-line box
-  (`one`, LF, `two`) Ctrl+A went to the start of the second line; Ctrl+E then Ctrl+U
-  emptied that line, and a second Ctrl+U deleted the line break. 2026-11-09, agy 1.3.6,
-  Linux arm64, Docker `--network none`, tmux 3.3a, keys sent with `send-keys -H`, the
-  API-key route with the folder trusted. macOS: not probed.
 - **A paste right after the first `idle` is taken, and Enter 0.3 s later sends it, unless it
   ends in something Enter acts on.** 2027-01-01, agy 1.6.4 linux-arm64, Docker
   `--network none`, tmux 3.3a, API-key route against a fake Gemini server, one run per case:
