@@ -13,6 +13,7 @@ import type {
 import { HAS_CODEX_HOME_CMD } from '../../../src/agents/codex/main/codexMachine'
 import { SessionRuntime } from '../../../src/core/agent/sessionRuntime'
 import {
+  CODEX_QUESTIONS_REACH_THE_OWNER_HOOK,
   CODEX_REPLY_LANGUAGE_HOOKS,
   CODEX_SHELL_WRITES_HOOKS
 } from '../../../src/agents/codex/main/codexHooks'
@@ -121,7 +122,8 @@ export const HOOK_HASH = 'sha256:' + 'f'.repeat(64)
 
 export const REPLY_LANGUAGE_LISTED = [
   ...CODEX_REPLY_LANGUAGE_HOOKS,
-  ...CODEX_SHELL_WRITES_HOOKS
+  ...CODEX_SHELL_WRITES_HOOKS,
+  CODEX_QUESTIONS_REACH_THE_OWNER_HOOK
 ].map(({ event, command }, i) => ({
   key: `/<session-flags>/config.toml:${event}:${i}:0`,
   eventName: event.charAt(0).toLowerCase() + event.slice(1),

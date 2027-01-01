@@ -16,6 +16,8 @@ import {
   shellCall
 } from '@agents/kit/main/hookScriptParts'
 import { NOTICE_ENV, NOTICE_SUFFIX } from '../../../main/hookFiles'
+import { agent } from '../agent'
+import { ASK_AGAIN_WITH_THE_TOOL_THAT_WAITS } from '../prompts/text'
 
 const ARMS: ArmBodies = {
   notTheOwnersWords: (flag) => ` sent_by_koloft || ${flag} ;;`,
@@ -62,10 +64,34 @@ export const CODEX_SHELL_WRITES_HOOKS: KoloftHook[] = [
   { event: 'PostToolUse', matcher: 'Bash', command: codexReplyLanguageHook('shell-after') }
 ]
 
+const QUESTION_TOOL_THAT_SHOWS_NO_BOX = `${agent.questionToolName}_async`
+
+// CODEX§20 CODEX§27
+export const CODEX_QUESTIONS_REACH_THE_OWNER_HOOK: KoloftHook = {
+  event: 'PreToolUse',
+  matcher: QUESTION_TOOL_THAT_SHOWS_NO_BOX,
+  command: codexReplyLanguageHook('question-with-no-box')
+}
+
+const ASK_AGAIN_IN_A_BOX = JSON.stringify({
+  hookSpecificOutput: {
+    hookEventName: 'PreToolUse',
+    permissionDecision: 'deny',
+    permissionDecisionReason: ASK_AGAIN_WITH_THE_TOOL_THAT_WAITS.replaceAll(
+      '{{question-tool}}',
+      agent.questionToolName
+    )
+  }
+})
+
 // ADR-0031 CODEX§27
 export const CODEX_REPLY_LANGUAGE_SCRIPT = `#!/usr/bin/env bash
 ${SHELL_WRITES_FNS}
 case "$1" in
+  question-with-no-box)
+    cat > /dev/null
+    printf '%s\\n' ${shq(ASK_AGAIN_IN_A_BOX)}
+    exit 0 ;;
   shell-before|shell-after)
     input="$(cat | tr -d '\\n')"
     ${shellCall('tool_use_id')}

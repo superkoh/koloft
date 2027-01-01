@@ -65,7 +65,10 @@ import { attachedToAnAgentThatKeptRunning } from '../../../../src/main/tabIds'
 import { folderTrustLevel } from '../../../../src/agents/codex/main/codexConfigTables.mjs'
 import { CODEX_ASKS_AND_WAITS } from '../../../../src/agents/codex/main/codexLaunchConfig'
 import { trustCodexFolder } from '../../../../src/agents/codex/main/codexTrust'
-import { CODEX_SHELL_WRITES_HOOKS } from '../../../../src/agents/codex/main/codexHooks'
+import {
+  CODEX_QUESTIONS_REACH_THE_OWNER_HOOK,
+  CODEX_SHELL_WRITES_HOOKS
+} from '../../../../src/agents/codex/main/codexHooks'
 import { execFileSync, spawn, spawnSync } from 'child_process'
 import { gitProbes } from '../../../../src/main/resumePlan'
 import { localGitOut } from '../../../../src/main/host/localHost'
@@ -396,7 +399,8 @@ const RESERVED_TAB_ENV = {
   PLAYWRIGHT_MCP_OUTPUT_DIR: path.join(os.tmpdir(), 'koloft-playwright', 'pty-reserved')
 }
 
-const SHELL_LOOK_BEFORE = `hooks.PreToolUse=[{matcher="Bash",hooks=[{type="command",command=${JSON.stringify(CODEX_SHELL_WRITES_HOOKS[0].command)}}]}`
+const SHELL_LOOK_BEFORE = `{matcher="Bash",hooks=[{type="command",command=${JSON.stringify(CODEX_SHELL_WRITES_HOOKS[0].command)}}]}`
+const NO_QUESTION_WITHOUT_A_BOX = `{matcher="request_user_input_async",hooks=[{type="command",command=${JSON.stringify(CODEX_QUESTIONS_REACH_THE_OWNER_HOOK.command)}}]}`
 
 // CODEX§38
 const NO_VARIABLE_LIMITS: CodexVariableLimits = {
@@ -5196,9 +5200,12 @@ chmod 755 '${codexThere}'`
 
   // CODEX§27
   // ADR-0031
-  it("every Codex tab's app-server, the butler's alike, carries a question tool that waits for the owner and Koloft's reply-language hooks once Codex trusts them, and no gate; before the TUI starts a second app-server started the same way is asked whether Codex trusts them", async () => {
+  it("every Codex tab's app-server, the butler's alike, carries a question tool that waits for the owner and, once Codex trusts them, Koloft's reply-language hooks and the hook on the one question tool that shows the owner no box, and no gate; before the TUI starts a second app-server started the same way is asked whether Codex trusts them", async () => {
     const replyHooks = (options: CodexTransportOptions): string[] =>
       options.configOverrides!.filter((o) => /^hooks\.(UserPromptSubmit|PostToolUse)=/.test(o))
+    const beforeATool = (options: CodexTransportOptions): string[] =>
+      options.configOverrides!.filter((o) => o.startsWith('hooks.PreToolUse='))
+    const onlyTheseTwo = [`hooks.PreToolUse=[${SHELL_LOOK_BEFORE},${NO_QUESTION_WITHOUT_A_BOX}]`]
     mocks.request.mockImplementation(async (method: string) =>
       method === 'hooks/list' ? hookListing('untrusted') : {}
     )
@@ -5211,12 +5218,11 @@ chmod 755 '${codexThere}'`
     )
     await sessions.launch({ kind: 'codex', cwd: repo })
     expect(replyHooks(transports[1].options)).toHaveLength(2)
+    expect(beforeATool(transports[1].options)).toEqual(onlyTheseTwo)
 
     await sessions.launch({ kind: 'codex', cwd: repo, conductor: true })
     const tab = transports[2].options
-    expect(tab.configOverrides!.filter((o) => o.startsWith('hooks.PreToolUse='))).toEqual([
-      `${SHELL_LOOK_BEFORE}]`
-    ])
+    expect(beforeATool(tab)).toEqual(onlyTheseTwo)
     expect(tab.configOverrides).toContain(CODEX_ASKS_AND_WAITS)
     expect(replyHooks(tab)).toHaveLength(2)
     const checker = mocks.rpcOptions.at(-1)!

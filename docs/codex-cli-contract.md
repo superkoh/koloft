@@ -5996,6 +5996,36 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
     `gpt-6.3-astra` the same list, `request_user_input_async` and no `request_user_input`,
     with the line "message_user: Ask the user questions."; `gpt-5` gets
     `message_user.request_user_input` in plain view. No real question turn was run on Linux.
+- **Words alone do not keep the model off `request_user_input_async`; a `PreToolUse` deny
+  does, and the model then asks in a real box.** 2026-12-31 and 2027-01-01, codex-cli
+  0.180.0, `gpt-6.3-astra` with no effort set, real Koloft tabs in the hand-test sandbox
+  (apps and plugins off in `config.toml`), each started from a made-up Inbox card about an
+  overdue bill whose payment site does not resolve, Koloft telling a stopped session to ask
+  5 s after its turn ends, as it ships. Both arms had `ASK_WITH_THE_TOOL_THAT_WAITS` in
+  their instructions. 12 runs each:
+
+  | | No hook | Koloft's hook on `request_user_input_async` |
+  | --- | --- | --- |
+  | The first question came in a box | 4 | 9 |
+  | The first question went to the `_async` tool and was accepted | 6 | 0 |
+  | The first turn ended in plain text | 2 | 3 |
+  | A box was up in the end | 5 | 12 |
+
+  - With no hook, 7 sessions were told to ask after their turn ended, and all 7 called the
+    `_async` tool again. 12 earlier runs with that telling turned off: 6 in a box, 3
+    `_async`, 3 plain text.
+  - After an accepted `_async` call the 0.180.0 TUI prints the question as "? <title>" with
+    the options as bullets. Nothing can be picked, the client gets no request, and the turn
+    ends, so Koloft shows the row as one that finished.
+  - The deny came back to the model in 6 of the 12 runs with the hook, and each asked in a
+    box 4 to 6 s later. The TUI shows it as "Blocked by hook" with the whole reason under it.
+  - `tools.request_user_input_async` does not exist inside `exec` there
+    ("tools.request_user_input_async is not a function", 2 models); only the call as a tool
+    of its own works, and that one runs the hook.
+  - The Linux build (arm64, a container, an app-server client, the same card, the same
+    hook): a box in 6 of 6, 5 of them at the first question. No run over SSH.
+  - The hook took 14–16 ms on macOS and 1–4 ms on Linux for the refused call. With
+    `matcher="request_user_input_async"` it did not run for a `Bash` call in the same turn.
 - **From 0.179.0 a question taller than the screen is paged, and Koloft's answer keys
   still pick the same answers** (openai/codex#67985). 2026-12-18, 0.178.0 and 0.179.0,
   the §7 pty (120×40) and relay, a stand-in whose `request_user_input` call held a
@@ -7907,8 +7937,8 @@ turn asked for a shell `echo hi > out.txt`.
   `timeoutSec: 600`. The same command string with and without them gave different
   `currentHash` values (`sha256:101e5f…` against `sha256:26f729…`), so the hash is of the
   whole hook entry, not the command string alone (section 27 measured only entries that
-  differed in their command). Not probed: that a model turn skips the hook for a tool the
-  `matcher` does not name.
+  differed in their command). A model turn skips the hook for a tool the `matcher` does
+  not name (2026-12-31, 0.180.0, section 20).
 - Not probed yet: whether a wait under 31 s costs anything at all (the cutoff), and the
   same in a full-screen TUI tab instead of a bare app-server.
 

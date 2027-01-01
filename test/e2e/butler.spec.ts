@@ -546,7 +546,8 @@ test.describe('The butler: one global session at the top of the sessions list, k
               (JSON.parse(m[1]) as string).split(' ').pop()
             )
           )
-        expect(beforeTools.filter((hook) => hook !== 'shell-before')).toEqual([])
+        const notAGate = ['shell-before', 'question-with-no-box']
+        expect(beforeTools.filter((hook) => !notAGate.includes(hook!))).toEqual([])
       }
       const tui = firstCodexCall(env)
       expect(tui.cwd).toBe(butlerFolder(env))
