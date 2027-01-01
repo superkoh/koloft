@@ -527,18 +527,33 @@ export function addCodexAccount(env: E2EEnv, authJson: string): void {
 const NO_APPS_CONNECTED_IN_CHATGPT = 'features.apps = false\nfeatures.plugins = false\n'
 
 // CODEX§15
-export function addBorrowedCodexLogin(env: E2EEnv, authJson: string, config: string): void {
+export function installRealCodexWithNoConnectedApps(
+  env: E2EEnv,
+  codex: string,
+  config: string
+): void {
   const home = path.join(env.home, '.codex')
   fs.mkdirSync(home, { recursive: true })
   fs.writeFileSync(path.join(home, 'config.toml'), `${NO_APPS_CONNECTED_IN_CHATGPT}${config}`)
-  addCodexAccount(env, authJson)
+  const wrapper = path.join(env.fakeBin, 'codex')
+  fs.writeFileSync(
+    wrapper,
+    `#!/bin/sh\n` +
+      `if [ "$1" = "login" ] && [ "$2" != "status" ] && [ "$2" != "--device-auth" ]; then\n` +
+      `  shift\n  exec '${codex}' login --device-auth "$@"\nfi\n` +
+      `exec '${codex}' --disable apps --disable plugins "$@"\n`,
+    { mode: 0o755 }
+  )
+  env.launchEnv.KOLOFT_CODEX_CMD = wrapper
+  env.launchEnv.CODEX_HOME = home
 }
 
 const A_REFRESH_TOKEN_CODEX_CANNOT_SPEND = 'copied-without-its-refresh-token'
 
 // CODEX§15 CODEX§16
-export function addCopyOfCodexLoginThatCannotRefresh(
+export function installRealCodexOnACopiedLoginThatCannotRefresh(
   env: E2EEnv,
+  codex: string,
   authJsonFile: string,
   config: string
 ): void {
@@ -546,7 +561,8 @@ export function addCopyOfCodexLoginThatCannotRefresh(
     tokens?: Record<string, unknown> | null
   }
   if (login.tokens) login.tokens.refresh_token = A_REFRESH_TOKEN_CODEX_CANNOT_SPEND
-  addBorrowedCodexLogin(env, JSON.stringify(login, null, 2), config)
+  installRealCodexWithNoConnectedApps(env, codex, config)
+  addCodexAccount(env, JSON.stringify(login, null, 2))
 }
 
 export function codexMissingWhoseCheckAnswersOnlyWhenLetGo(env: E2EEnv): () => void {

@@ -11,7 +11,7 @@ import {
   HAVE_REAL_GH,
   NEEDS_REAL_GH,
   addCodexAccount,
-  addCopyOfCodexLoginThatCannotRefresh,
+  installRealCodexOnACopiedLoginThatCannotRefresh,
   addKeychainEntry,
   installAgy,
   installCodex,
@@ -4202,11 +4202,12 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       'set KOLOFT_SMOKE_CODEX (the real codex on this Mac) and KOLOFT_SMOKE_CODEX_AUTH (a signed-in auth.json; it is copied with its refresh token swapped for a dummy)'
     )
     test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + 600_000)
-    const binary = path.join(env.fakeBin, 'codex')
-    fs.symlinkSync(REAL_CODEX, binary)
-    env.launchEnv.KOLOFT_CODEX_CMD = binary
-    env.launchEnv.CODEX_HOME = path.join(env.home, '.codex')
-    addCopyOfCodexLoginThatCannotRefresh(env, REAL_CODEX_AUTH, NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE)
+    installRealCodexOnACopiedLoginThatCannotRefresh(
+      env,
+      REAL_CODEX,
+      REAL_CODEX_AUTH,
+      NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE
+    )
     const accountAuth = path.join(env.userData, 'codex-homes', 'e2e-codex', 'auth.json')
     const before = {
       text: fs.readFileSync(accountAuth, 'utf8'),

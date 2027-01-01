@@ -7,7 +7,7 @@ import {
   HAVE_REAL_GH,
   NEEDS_REAL_GH,
   addCodexAccount,
-  addCopyOfCodexLoginThatCannotRefresh,
+  installRealCodexOnACopiedLoginThatCannotRefresh,
   installRealGhThatOnlyReads,
   seedGitAccount,
   seedSettings,
@@ -113,16 +113,13 @@ function useRealClaude(env: E2EEnv, trusted: string[]): void {
 }
 
 function useRealCodex(env: E2EEnv, trusted: string[]): void {
-  const spot = path.join(env.fakeBin, 'codex')
-  fs.symlinkSync(REAL_CODEX, spot)
   // CODEX§11
-  addCopyOfCodexLoginThatCannotRefresh(
+  installRealCodexOnACopiedLoginThatCannotRefresh(
     env,
+    REAL_CODEX,
     path.join(SIGNED_IN_CODEX_HOME, 'auth.json'),
     trusted.map((dir) => `[projects.${JSON.stringify(dir)}]\ntrust_level = "trusted"\n`).join('\n')
   )
-  env.launchEnv.KOLOFT_CODEX_CMD = spot
-  env.launchEnv.CODEX_HOME = path.join(env.home, '.codex')
 }
 
 interface RealWorktreeSession {

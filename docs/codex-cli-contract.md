@@ -4134,8 +4134,8 @@ printed): each access token was issued at `last_refresh` and expires 240 h later
 `id_token` lives 1 h. The enabled login had not refreshed 9 days after `last_refresh`,
 past the 8-day mark, as the `exp` rule predicts. Not probed: a refresh forced by a 401.
 
-- **A ChatGPT login brings the apps connected in ChatGPT along as tools, and only a config
-  file keeps them out of a Koloft tab.** 2026-12-31 and 2027-01-01, a copied ChatGPT login
+- **A ChatGPT login brings the apps connected in ChatGPT along as tools, and a config
+  file keeps them out of a tab, command-line flags out of a one-shot.** 2026-12-31 and 2027-01-01, a copied ChatGPT login
   (dummy refresh token), a stand-in Responses provider with `requires_openai_auth = true`
   that logged tool names and called none, one run per row:
 
@@ -4146,6 +4146,8 @@ past the 8-day mark, as the `exp` rule predicts. Not probed: a refresh forced by
   | 0.180.0 | `features.apps=false` alone in `config.toml` | none |
   | 0.180.0 | `features.plugins=false` alone in `config.toml` | 582 |
   | 0.180.0 | both as `-c` on the app-server | none, but 582 again once `thread/start` carries the TUI's features (§20) |
+  | 0.177.3, 0.180.0 | both in `config.toml`, `codex exec --ignore-user-config` (Koloft's one-shots) | the file is skipped: the request named them (17 times `codex_apps`) |
+  | 0.177.3, 0.180.0 | `--disable apps --disable plugins` before or after `exec`, with `--ignore-user-config` | the request named none |
   | 0.180.0, Linux arm64 | both in `/etc/codex/config.toml` | none, with the TUI's features too; 582 without that file |
 
   Such a request names them in its text (`mcp__codex_apps__gmail`), not in its tool list, so a

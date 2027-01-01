@@ -4,7 +4,7 @@ import { execFileSync } from 'child_process'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect, launchApp, quitAndClose } from './helpers/app'
 import {
-  addCopyOfCodexLoginThatCannotRefresh,
+  installRealCodexOnACopiedLoginThatCannotRefresh,
   installGhForWorkspaceA,
   seedSettings,
   type E2EEnv
@@ -106,16 +106,13 @@ function useRealClaude(env: E2EEnv): void {
 }
 
 function useRealCodex(env: E2EEnv): void {
-  const spot = path.join(env.fakeBin, 'codex')
-  fs.symlinkSync(REAL_CODEX, spot)
   // CODEX§11
-  addCopyOfCodexLoginThatCannotRefresh(
+  installRealCodexOnACopiedLoginThatCannotRefresh(
     env,
+    REAL_CODEX,
     path.join(SIGNED_IN_CODEX_HOME, 'auth.json'),
     `[projects.${JSON.stringify(env.workspaces.a)}]\ntrust_level = "trusted"\n`
   )
-  env.launchEnv.KOLOFT_CODEX_CMD = spot
-  env.launchEnv.CODEX_HOME = path.join(env.home, '.codex')
 }
 
 function addClaudeAccountToKeychain(env: E2EEnv): void {
