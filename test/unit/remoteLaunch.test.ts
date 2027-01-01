@@ -52,6 +52,7 @@ import {
   perlRunsOn,
   systemToolsWithoutPerl
 } from './helpers/perlOnPath'
+import { A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN } from './helpers/busyMachine'
 import { NODE_ENDS_WITH_THIS_TEST } from './helpers/endsWithThisTest'
 import { skillTurnThatCallsATool } from './helpers/skillTurn'
 import { toldByTheStartHooks, type StartSource } from './helpers/toldAtStart'
@@ -160,8 +161,6 @@ exec env HOME="$D/machine" "$D/bin/fish" -c "$last"
 
 const SSH_LINK_BROKE_EXIT = 255
 const COMMAND_NOT_FOUND_EXIT = 127
-
-const A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN = { timeout: 10_000 }
 
 const callsReach = (r: Remote, n: number): Promise<void> =>
   vi.waitFor(() => expect(r.calls()).toBe(n), A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN)

@@ -448,7 +448,9 @@ export class StoppedNudge {
 
   keptAwakeForItsNudge(tabId: string): boolean {
     return (
-      (this.waitedOnOtherWork.has(tabId) && this.quietSince.has(tabId)) || this.toldJustNow(tabId)
+      (this.waitedOnOtherWork.has(tabId) && this.quietSince.has(tabId)) ||
+      this.toldJustNow(tabId) ||
+      (this.toldAt.has(tabId) && this.d.aMessageIsOnItsWay(tabId))
     )
   }
 
