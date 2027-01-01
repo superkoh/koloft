@@ -1279,14 +1279,17 @@ async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
     const host = remoteHostOfTab(tabId)
     const pulled = host && remoteSync?.nextPullDone(host)
     if (pulled) await Promise.race([pulled, sleep(RESUMED_TAB_READY_MS)])
-    await sleep(A_KEY_IS_IN_ITS_SESSION_WITHIN_MS)
+    do {
+      await compositionDone()
+      await sleep(A_KEY_IS_IN_ITS_SESSION_WITHIN_MS)
+    } while (userIsComposing())
     const status = runtime.statusOf(tabId)
     const notNow =
       status === 'working' ||
       status === 'approval' ||
       !attention.asksAgainOnceOpened(tabId) ||
       sessionCommand.aMessageIsOnItsWay(tabId) ||
-      nudgeDeps.ownerHasUnsentWords(tabId) ||
+      slashDeps.ownerHasUnsentWords(tabId) ||
       !ownerIsHereAndPicked(tabId)
     if (notNow) return
     const reask = attention.questionToAskAgain(tabId)

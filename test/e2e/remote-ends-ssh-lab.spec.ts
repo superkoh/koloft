@@ -11,6 +11,7 @@ import {
   launchApp,
   osOutlets,
   ownerIsAtTheMac,
+  ownerWatchesTheWindow,
   pendingAttention,
   quitAndClose
 } from './helpers/app'
@@ -420,58 +421,60 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
   test('E-SSH-E12: a Claude Code tab on the machine asking a question when Koloft quits is attached to again, shows as asking now, and is not handed its question; once tmux there dies while Koloft is closed, the reopened Koloft starts claude again in a new tmux session and, the tab open, hands it that question, which it asks again', async ({
     env
   }) => {
-    await withLab(env, async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain }) => {
-      const { tabId, sessionId } = await claudeTabOnKtKey(firstWindow)
-      await runIn(firstWindow, centerTerm(firstWindow), A_QUESTION_OF_ITS_OWN)
-      await expect
-        .poll(
-          async () =>
-            (await pendingAttention(firstWindow)).find((e) => e.tabId === tabId)?.questionInFull,
-          { timeout: A_TURN_THROUGH_THE_MIRROR_MS }
+    await withLab(
+      env,
+      async ({ page: firstWindow, lab, quitKoloft, openKoloftAgain, koloftNow }) => {
+        const { tabId, sessionId } = await claudeTabOnKtKey(firstWindow)
+        await runIn(firstWindow, centerTerm(firstWindow), A_QUESTION_OF_ITS_OWN)
+        await expect
+          .poll(
+            async () =>
+              (await pendingAttention(firstWindow)).find((e) => e.tabId === tabId)?.questionInFull,
+            { timeout: A_TURN_THROUGH_THE_MIRROR_MS }
+          )
+          .toBeTruthy()
+        runOnTarget(
+          lab,
+          'kuser',
+          `touch fake-claude-resume-runs-no-turn && printf %s '${A_QUESTION_OF_ITS_OWN}' > fake-claude-asks-when-koloft-speaks`
         )
-        .toBeTruthy()
-      runOnTarget(
-        lab,
-        'kuser',
-        `touch fake-claude-resume-runs-no-turn && printf %s '${A_QUESTION_OF_ITS_OWN}' > fake-claude-asks-when-koloft-speaks`
-      )
 
-      await quitKoloft()
-      const panes = tmuxPanesOn(lab, 'kuser')
-      let page = await openKoloftAgain()
-      await expect
-        .poll(() => Number(runOnTarget(lab, 'kuser', TAB_SCRIPTS_ATTACHING).trim()), {
-          timeout: 90_000
-        })
-        .toBe(1)
-      const row = wsRows(page, 'kt-key')
-      await expect(row).toHaveClass(/\bst-approval\b/, { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
-      ownerIsAtTheMac(env)
-      await row.click()
-      const attached = (await row.getAttribute('data-tab-id'))!
-      await screenOf(page, attached, A_TURN_THROUGH_THE_MIRROR_MS).toContain('Ship it?')
-      await page.waitForTimeout(AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS)
-      expect(tmuxPanesOn(lab, 'kuser')).toEqual(panes)
-      expect(timesHandedItsQuestion(lab)).toBe(0)
-      await expect(row).not.toHaveClass(/\basked\b/)
-      const asksNow = (await pendingAttention(page)).find((e) => e.sessionId === sessionId)
-      expect(asksNow?.kind).toBe('approval')
-      expect(asksNow?.questionOfANudge).toBeUndefined()
+        await quitKoloft()
+        const panes = tmuxPanesOn(lab, 'kuser')
+        let page = await openKoloftAgain()
+        await expect
+          .poll(() => Number(runOnTarget(lab, 'kuser', TAB_SCRIPTS_ATTACHING).trim()), {
+            timeout: 90_000
+          })
+          .toBe(1)
+        const row = wsRows(page, 'kt-key')
+        await expect(row).toHaveClass(/\bst-approval\b/, { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+        await ownerWatchesTheWindow(koloftNow(), env)
+        const attached = (await row.getAttribute('data-tab-id'))!
+        await screenOf(page, attached, A_TURN_THROUGH_THE_MIRROR_MS).toContain('Ship it?')
+        await page.waitForTimeout(AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS)
+        expect(tmuxPanesOn(lab, 'kuser')).toEqual(panes)
+        expect(timesHandedItsQuestion(lab)).toBe(0)
+        await expect(row).not.toHaveClass(/\basked\b/)
+        const asksNow = (await pendingAttention(page)).find((e) => e.sessionId === sessionId)
+        expect(asksNow?.kind).toBe('approval')
+        expect(asksNow?.questionOfANudge).toBeUndefined()
 
-      await quitKoloft()
-      runOnTarget(lab, 'kuser', 'tmux -L koloft kill-server')
-      page = await openKoloftAgain()
-      await expect.poll(() => claudesResumingOn(lab, sessionId), { timeout: 90_000 }).toBe(1)
-      expect(Number(runOnTarget(lab, 'kuser', TAB_SCRIPTS_ATTACHING).trim())).toBe(0)
-      await wsRows(page, 'kt-key').click()
-      await expect.poll(() => timesHandedItsQuestion(lab), { timeout: 60_000 }).toBe(1)
-      await expect
-        .poll(
-          async () => (await pendingAttention(page)).find((e) => e.sessionId === sessionId)?.kind,
-          { timeout: A_TURN_THROUGH_THE_MIRROR_MS }
-        )
-        .toBe('approval')
-    })
+        await quitKoloft()
+        runOnTarget(lab, 'kuser', 'tmux -L koloft kill-server')
+        page = await openKoloftAgain()
+        await expect.poll(() => claudesResumingOn(lab, sessionId), { timeout: 90_000 }).toBe(1)
+        expect(Number(runOnTarget(lab, 'kuser', TAB_SCRIPTS_ATTACHING).trim())).toBe(0)
+        await wsRows(page, 'kt-key').click()
+        await expect.poll(() => timesHandedItsQuestion(lab), { timeout: 60_000 }).toBe(1)
+        await expect
+          .poll(
+            async () => (await pendingAttention(page)).find((e) => e.sessionId === sessionId)?.kind,
+            { timeout: A_TURN_THROUGH_THE_MIRROR_MS }
+          )
+          .toBe('approval')
+      }
+    )
   })
 
   test('E-SSH-E14: a Claude Code tab on the machine asking the question a nudge had it ask when Koloft quits is attached to again, shows as asking now, as the nudge’s question still, and is not told to ask again; once tmux there dies while Koloft is closed, the reopened Koloft starts claude again and, the tab open, tells it to ask again, which it does, as the nudge’s question once more', async ({
@@ -563,8 +566,7 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
         await expect
           .poll(() => fs.existsSync(mirrored), { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
           .toBe(false)
-        ownerIsAtTheMac(env)
-        await wsRows(page, 'kt-key').click()
+        await ownerWatchesTheWindow(koloftNow(), env)
         await expect.poll(() => timesHandedItsQuestion(lab), { timeout: 60_000 }).toBe(1)
         const asksTheOwnerNow = async (p: Page): Promise<boolean> =>
           (await pendingAttention(p)).some((e) => e.sessionId === sessionId && asksTheOwner(e))

@@ -123,6 +123,15 @@ function nudgesAfter(env: E2EEnv, ms = LEFT_ALONE_FOR_MS): void {
 const typeInto = (page: Page, tabId: string, keys: string): Promise<void> =>
   page.evaluate(([id, k]) => window.api.terminal.write(id, k), [tabId, keys])
 
+const theInputMethodSays = (
+  page: Page,
+  type: 'compositionstart' | 'compositionupdate' | 'compositionend'
+): Promise<void> =>
+  page.evaluate(
+    (t) => void document.body.dispatchEvent(new CompositionEvent(t, { bubbles: true })),
+    type
+  )
+
 const typesTheMomentTheWindowIsInFront = (page: Page, tabId: string, keys: string): Promise<void> =>
   page.evaluate(
     ([id, k]) =>
@@ -412,6 +421,47 @@ interface WhereTheOwnerIs {
   awayAsKoloftOpens: boolean
 }
 
+async function withItsQuestionOfLastRunInFrontAndTheOwnerAway(
+  env: E2EEnv,
+  body: (koloft: {
+    app: ElectronApplication
+    page: Page
+    tabId: string
+    stillAsks: () => Promise<void>
+    wasAsking: () => Promise<boolean | undefined>
+  }) => Promise<void>
+): Promise<void> {
+  seedSettings(env, { hintsOff: true })
+  let asked = { sessionId: '', question: '' }
+  const first = await launchApp(env)
+  try {
+    const page = await first.firstWindow()
+    await waitBooted(page)
+    asked = await asksItsOwnQuestion(page, await startLocalTab(page, 'claude'), 'claude')
+  } finally {
+    await quitAndClose(first)
+  }
+
+  fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), '')
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    const row = wsRows(page, 'ws-a').first()
+    await expect(row).toHaveClass(QUIET, { timeout: 30_000 })
+    await expect(row).toHaveClass(/\bactive\b/)
+    await body({
+      app,
+      page,
+      tabId: (await row.getAttribute('data-tab-id'))!,
+      stillAsks: () => stillAsksItsOwnQuestion(page, 'ws-a', asked.sessionId, asked.question),
+      wasAsking: async () => (await markOfSession(page, asked.sessionId))?.wasAsking
+    })
+  } finally {
+    await quitAndClose(app)
+  }
+}
+
 const WHERE_THE_OWNER_IS: WhereTheOwnerIs[] = [
   {
     owner: 'the owner, whose tab in front it is,',
@@ -601,18 +651,13 @@ test.describe(() => {
       await waitBooted(page)
       await ownerWatchesTheWindow(app, env)
       const tabId = await startLocalTab(page, 'claude')
-      const theInputMethodSays = (type: string): Promise<void> =>
-        page.evaluate(
-          (t) => void document.body.dispatchEvent(new CompositionEvent(t, { bubbles: true })),
-          type
-        )
-      await theInputMethodSays('compositionstart')
+      await theInputMethodSays(page, 'compositionstart')
       await doesATurnThatEndsAsUsual(page, tabId)
       await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
-      await theInputMethodSays('compositionupdate')
+      await theInputMethodSays(page, 'compositionupdate')
       await new Promise((r) => setTimeout(r, 2 * LEFT_ALONE_FOR_MS))
       expect(timesToldToAsk('claude', env.home)).toBe(0)
-      await theInputMethodSays('compositionend')
+      await theInputMethodSays(page, 'compositionend')
       await expect
         .poll(() => timesToldToAsk('claude', env.home), { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
         .toBe(1)
@@ -1341,43 +1386,39 @@ test.describe(() => {
   test('a session whose tab is in front and still has a question of last run to ask is not told to ask it again when the owner, back at the Mac, types there at once: the question keeps its mark while the words sit unsent, and lets go once the owner sends them', async ({
     env
   }) => {
-    seedSettings(env, { hintsOff: true })
-    let asked = { sessionId: '', question: '' }
-    const first = await launchApp(env)
-    try {
-      const page = await first.firstWindow()
-      await waitBooted(page)
-      asked = await asksItsOwnQuestion(page, await startLocalTab(page, 'claude'), 'claude')
-    } finally {
-      await quitAndClose(first)
-    }
+    await withItsQuestionOfLastRunInFrontAndTheOwnerAway(
+      env,
+      async ({ app, page, tabId, stillAsks, wasAsking }) => {
+        await typesTheMomentTheWindowIsInFront(page, tabId, 'half a thought')
+        await ownerWatchesTheWindow(app, env)
+        await expect.poll(() => terminalText(page, tabId)).toContain('half a thought')
+        await page.waitForTimeout(AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS)
+        expect(timesToldToAskAgain('claude', env.home)).toBe(0)
+        await stillAsks()
 
-    fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), '')
-    const app = await launchApp(env)
-    try {
-      const page = await app.firstWindow()
-      await waitBooted(page)
-      const row = wsRows(page, 'ws-a').first()
-      await expect(row).toHaveClass(QUIET, { timeout: 30_000 })
-      await expect(row).toHaveClass(/\bactive\b/)
-      const tabId = (await row.getAttribute('data-tab-id'))!
-      await typesTheMomentTheWindowIsInFront(page, tabId, 'half a thought')
+        await typeInto(page, tabId, '\r')
+        await expect.poll(wasAsking, { timeout: 30_000 }).toBeUndefined()
+        expect(timesToldToAskAgain('claude', env.home)).toBe(0)
+      }
+    )
+  })
+
+  test('a session whose tab is in front and still has a question of last run to ask is not told to ask it again while the owner, back at the Mac, has a word open in an input method, and is told once the word is closed with nothing typed in that session', async ({
+    env
+  }) => {
+    await withItsQuestionOfLastRunInFrontAndTheOwnerAway(env, async ({ app, page, stillAsks }) => {
+      await theInputMethodSays(page, 'compositionstart')
       await ownerWatchesTheWindow(app, env)
-      await expect.poll(() => terminalText(page, tabId)).toContain('half a thought')
-      await page.waitForTimeout(AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS)
+      await theInputMethodSays(page, 'compositionupdate')
+      await page.waitForTimeout(2 * LEFT_ALONE_FOR_MS)
       expect(timesToldToAskAgain('claude', env.home)).toBe(0)
-      await stillAsksItsOwnQuestion(page, 'ws-a', asked.sessionId, asked.question)
+      await stillAsks()
 
-      await typeInto(page, tabId, '\r')
+      await theInputMethodSays(page, 'compositionend')
       await expect
-        .poll(async () => (await markOfSession(page, asked.sessionId))?.wasAsking, {
-          timeout: 30_000
-        })
-        .toBeUndefined()
-      expect(timesToldToAskAgain('claude', env.home)).toBe(0)
-    } finally {
-      await quitAndClose(app)
-    }
+        .poll(() => timesToldToAskAgain('claude', env.home), { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+        .toBe(1)
+    })
   })
 })
 
