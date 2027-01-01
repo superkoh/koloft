@@ -862,7 +862,7 @@ describe('CodexSessions', () => {
   })
 
   // CODEX§16
-  it("a listing that fails on a remote machine's open Codex line is asked again once the machine's Codex home is seen there, and a machine out of reach is said to be so", async () => {
+  it("a listing that fails on a remote machine's open Codex line is asked again once the machine's Codex home is seen there, and a machine out of reach is said to be so in ssh's own words", async () => {
     let linkUp = true
     let homeChecks = 0
     deps.machine = fakeMachine({
@@ -881,7 +881,9 @@ describe('CodexSessions', () => {
     expect(mocks.request).toHaveBeenCalledTimes(3)
     linkUp = false
     mocks.request.mockRejectedValue(new Error('line stalled'))
-    await expect(sessions.refreshMachineHistory('box', true)).rejects.toThrow('timed out')
+    await expect(sessions.refreshMachineHistory('box', true)).rejects.toThrow(
+      'ssh: connect to host box: timed out'
+    )
   })
 
   it('opening a session of this Mac by its id before Koloft has read the session list reads it and finds the session; only one the list does not have can no longer be found (the shared stored-sessions plan, so Antigravity too)', async () => {
@@ -901,7 +903,7 @@ describe('CodexSessions', () => {
     })
   })
 
-  it('opening a remote session by its id before Koloft has read that machine’s list reads it and finds the session; a machine out of reach is said to be so, one that wants a sign-in is said to want it first, and only a machine that answered without the session makes it one that can no longer be found (the shared stored-sessions plan, so Antigravity too)', async () => {
+  it('opening a remote session by its id before Koloft has read that machine’s list reads it and finds the session; a machine out of reach is said to be so, one whose shared connection is full is said to be that, one that wants a sign-in is said to want it first, and only a machine that answered without the session makes it one that can no longer be found (the shared stored-sessions plan, so Antigravity too)', async () => {
     let linkUp = false
     let answersSsh: MachineSaid = {
       code: 255,
@@ -921,6 +923,8 @@ describe('CodexSessions', () => {
     )
     const planFor = (id: string) => backend.resumePlan(codexSessionKey(id, 'box'))
     expect(await planFor(A)).toEqual({ action: 'unavailable', reason: 'unreachable' })
+    answersSsh = SHARED_CONNECTION_IS_FULL
+    expect(await planFor(A)).toEqual({ action: 'unavailable', reason: 'connection-full' })
     answersSsh = WANTS_A_SIGN_IN
     expect(await planFor(A)).toEqual({ action: 'unavailable', reason: 'sign-in-first' })
     linkUp = true
