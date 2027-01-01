@@ -641,8 +641,10 @@ async function copyIntoVm(stop, ip, cwd) {
       await waitForRoomForTheCopy(stop, ip, cwd)
       ssh(ip, KIT, `sudo mkdir -p ${quote(cwd)} && sudo chown ${GUEST_LOGIN} ${owned}`)
       const r = rsync(`${cwd}/`, `${GUEST_LOGIN}@${ip}:${quote(cwd)}/`)
-      if (r.status !== 0)
-        throw new Error(`copying ${cwd} into ${VM_NAME} failed: ${r.stderr.trim()}`)
+      if (r.status !== 0) {
+        const why = `copying ${cwd} into ${VM_NAME} failed: ${r.stderr.trim()}`
+        throw /No space left on device/.test(why) ? new NoRoomInTheVm(why) : new Error(why)
+      }
     },
     COPYING_LOCK_FILE,
     `copying its checkout into ${VM_NAME}`

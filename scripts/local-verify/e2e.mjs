@@ -152,12 +152,14 @@ function testsIn(suite, titles = [], lines = []) {
   return tests
 }
 
-const DISK_IS_FULL = /ENOSPC: no space left on device/
+const DISK_IS_FULL = /ENOSPC: no space left on device|Command failed:[^]*No space left on device/
 
 function saysTheDiskIsFull(report) {
   const errorsIn = (suite) => [
     ...(suite.specs ?? []).flatMap((spec) =>
-      (spec.tests ?? []).flatMap((t) => (t.results ?? []).flatMap((r) => r.errors ?? []))
+      (spec.tests ?? [])
+        .filter((t) => t.status === 'unexpected')
+        .flatMap((t) => (t.results ?? []).flatMap((r) => r.errors ?? []))
     ),
     ...(suite.suites ?? []).flatMap(errorsIn)
   ]
@@ -279,9 +281,11 @@ export async function runE2eSpecs(dir, specs, { run = exec, own = specs, mustRun
       inherit: true,
       env: { PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile }
     })
+    if (r.status === NO_ROOM_IN_THE_VM_EXIT)
+      return { why: "the test VM's disk is too full for the e2e run to start", noRoom: true }
     const report = readJsonFile(reportFile)
     const outcome = e2eRunOutcome(report, list.kept, mustRun)
-    if (r.status === NO_ROOM_IN_THE_VM_EXIT || (r.status !== 0 && saysTheDiskIsFull(report)))
+    if (r.status !== 0 && saysTheDiskIsFull(report))
       return { why: `the disk the e2e tests run on is full (${outcome.why})`, diskFull: true }
     if (r.status !== 0 && !outcome.why) return { why: `npm run test:e2e exited ${r.status}` }
     return outcome.why ? outcome : { ...outcome, skipped: [...outcome.skipped, ...gone] }

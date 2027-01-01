@@ -606,7 +606,7 @@ describe('which e2e specs a batch runs', () => {
   function playwrightReadingTheCheckout(
     ran: string[][],
     statuses: { [title: string]: string } = {},
-    message = FAILED_ASSERTION
+    messages: { [title: string]: string } = {}
   ): Run {
     const ok = { status: 0, stdout: '', stderr: '' }
     const statusOf = (title: string): string => statuses[title] ?? 'expected'
@@ -620,7 +620,12 @@ describe('which e2e specs a batch runs', () => {
         .map((title, i) => ({
           title,
           line: i + 1,
-          tests: [{ status: statusOf(title), results: triesOf(statusOf(title), message) }]
+          tests: [
+            {
+              status: statusOf(title),
+              results: triesOf(statusOf(title), messages[title] ?? FAILED_ASSERTION)
+            }
+          ]
         }))
         .filter((s) => s.title !== '' && keep(`${file} › ${s.title}`))
     })
@@ -694,10 +699,14 @@ describe('which e2e specs a batch runs', () => {
   )
 
   const AGENT_CASE = 'asks a real agent'
+  const CASE_BESIDE_IT = 'opens a file'
+
+  const agentCaseFailsWith = (message: string): Run =>
+    playwrightReadingTheCheckout([], { [AGENT_CASE]: 'unexpected' }, { [AGENT_CASE]: message })
 
   async function rigWithAgentCaseOnMain(ends: string | Run) {
     const r = rig()
-    r.pushToMain({ 'test/e2e/agent.spec.ts': `${AGENT_CASE}\n` })
+    r.pushToMain({ 'test/e2e/agent.spec.ts': `${AGENT_CASE}\n${CASE_BESIDE_IT}\n` })
     r.runsTheRealE2eWith(
       typeof ends === 'string' ? playwrightReadingTheCheckout([], { [AGENT_CASE]: ends }) : ends
     )
@@ -731,7 +740,7 @@ describe('which e2e specs a batch runs', () => {
     'sends back the PRs whose records still count when a case they recorded %s',
     async (_, message) => {
       const { result } = await batchOfTwoWhoseCountingRecordsShareTheAgentCase(
-        playwrightReadingTheCheckout([], { [AGENT_CASE]: 'unexpected' }, message)
+        agentCaseFailsWith(message)
       )
       expect(result).toMatchObject({ merged: [], rejected: [1, 2] })
     }
@@ -755,37 +764,56 @@ describe('which e2e specs a batch runs', () => {
       return { status, stdout: '', stderr: '' }
     }
 
+  function expectQueuedForAFullDisk(r: ReturnType<typeof rig>, n: number): void {
+    expect(r.prs.get(n)).toMatchObject({ state: 'OPEN', labels: [{ name: LABEL }] })
+    expect(lv.latestResult(r.folder, n, '')!.why).toMatch(/\bdisk\b.*\bfull\b/)
+    expect(r.comments).toEqual([])
+  }
+
   it.each([
+    ['a test fails on the disk it fills', agentCaseFailsWith(DISK_FULL)],
     [
-      'a test fails on the full disk',
-      playwrightReadingTheCheckout([], { [AGENT_CASE]: 'unexpected' }, DISK_FULL)
+      'a program a test started fails on the disk it fills',
+      agentCaseFailsWith(
+        'Error: Command failed: git clone /a /b\nfatal: could not create work tree dir: No space left on device'
+      )
     ],
     [
-      'no test starts because a worker cannot make its folder on the full disk',
+      'no worker can make its folder on the disk it fills',
       runThatEndsBeforeAnyTest(1, { suites: [], errors: [{ message: DISK_FULL }] })
-    ],
-    [
-      'the run is refused for too little free space and leaves no report',
-      runThatEndsBeforeAnyTest(NO_ROOM_IN_THE_VM_EXIT)
     ]
   ])(
-    'says the disk is full and keeps every PR queued with its label, no comment on any, when %s',
-    async (_, ends) => {
-      const { r, result } = await batchOfTwoWhoseCountingRecordsShareTheAgentCase(ends)
-      expect(result).toMatchObject({ ok: false, merged: [], rejected: [] })
-      expect(r.comments).toEqual([])
-      for (const n of [1, 2]) {
-        expect(r.prs.get(n)).toMatchObject({ state: 'OPEN', labels: [{ name: LABEL }] })
-        expect(lv.latestResult(r.folder, n, '')!.why).toMatch(/\bdisk\b.*\bfull\b/)
-      }
+    'keeps a PR queued with its label and no comment, saying the disk is full, when %s each time, and merges the other PR of its batch',
+    async (_, onTheFullDisk) => {
+      const { r, result } = await batchOfTwoWhoseCountingRecordsShareTheAgentCase(
+        (cmd, args, o = {}) => {
+          const pr1IsIn = fs.existsSync(path.join(o.cwd!, 'a.txt'))
+          return (pr1IsIn ? onTheFullDisk : playwrightReadingTheCheckout([]))(cmd, args, o)
+        }
+      )
+      expect(result).toMatchObject({ merged: [2], rejected: [] })
+      expectQueuedForAFullDisk(r, 1)
     }
   )
 
-  it('merges the PRs when a case met a full disk on its first try and passed on the next', async () => {
-    const { result } = await batchOfTwoWhoseCountingRecordsShareTheAgentCase(
-      playwrightReadingTheCheckout([], { [AGENT_CASE]: 'flaky' }, DISK_FULL)
+  it('stops the batch and keeps every PR queued with its label and no comment, saying the disk is full, when the run is refused for too little room', async () => {
+    const { r, result } = await batchOfTwoWhoseCountingRecordsShareTheAgentCase(
+      runThatEndsBeforeAnyTest(NO_ROOM_IN_THE_VM_EXIT)
     )
-    expect(result).toMatchObject({ merged: [1, 2], rejected: [] })
+    expect(result).toMatchObject({ ok: false, merged: [], rejected: [] })
+    for (const n of [1, 2]) expectQueuedForAFullDisk(r, n)
+  })
+
+  it('sends back the PRs when a case fails for its own reason beside one that met a full disk on its first try and passed on the next', async () => {
+    const { result } = await batchOfTwoWhoseCountingRecordsShareTheAgentCase(
+      playwrightReadingTheCheckout(
+        [],
+        { [AGENT_CASE]: 'flaky', [CASE_BESIDE_IT]: 'unexpected' },
+        { [AGENT_CASE]: DISK_FULL }
+      ),
+      ['test/e2e/agent.spec.ts']
+    )
+    expect(result).toMatchObject({ merged: [], rejected: [1, 2] })
   })
 
   it.each([

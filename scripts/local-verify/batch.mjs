@@ -292,10 +292,11 @@ export function makeBatch({
       log(`Running e2e: ${specs.join(' ')}`)
       const e2e = await withHeartbeat(log, 'running e2e', () => runE2e(dir, specs, own, mustRun))
       for (const s of e2e.skipped ?? []) log(`  skipped: ${s}`)
-      if (e2e.diskFull) throw new Error(e2e.why)
+      if (e2e.noRoom) throw new Error(e2e.why)
       result = {
         ...result,
         ok: !e2e.why,
+        diskFull: e2e.diskFull,
         steps: [...result.steps, { name: 'e2e', ran: true, ok: !e2e.why, failure: e2e.why }]
       }
     }
@@ -379,10 +380,15 @@ export function makeBatch({
     const { result, specs } = await verifyBatch(steps, inherited)
     if (result.ok) return land(steps, baseHead, result, specs)
     if (steps.length === 1) {
-      await reject(
-        steps[0],
-        `local-verify failed on it, merged onto ${base} ${baseHead}:\n${failureText(result)}`
-      )
+      const [p] = steps
+      if (result.diskFull) {
+        log(`#${p.number} stays queued: ${failureText(result)}`)
+        settle(p, OUTCOME.stopped, failureText(result))
+      } else
+        await reject(
+          p,
+          `local-verify failed on it, merged onto ${base} ${baseHead}:\n${failureText(result)}`
+        )
       return baseHead
     }
     const half = Math.ceil(steps.length / 2)

@@ -78,6 +78,7 @@ name=$(/usr/bin/basename "$copy")
 echo "$name starts its copy" >> "$FAKE_VM/events"
 while [ -f "$FAKE_VM/hold-copies" ] && ${THIS_TEST_RUNS}; do /bin/sleep 0.05; done
 echo "$name ends its copy" >> "$FAKE_VM/events"
+[ ! -f "$FAKE_VM/disk-fills-during-the-copy" ] || { echo "rsync: write failed on $copy: No space left on device (28)" >&2; exit 11; }
 [ -f "$FAKE_VM/tests" ] && exec /usr/bin/rsync "$@"
 exit 1
 `,
@@ -336,10 +337,14 @@ describe('a run in a test VM with little free space, each copy in it taking 1 Gi
     expect(run.copyStarted).toBe(true)
   })
 
-  it.runIf(THIS_MAC_CAN_RUN_THE_VM)(
-    'ends npm run test:e2e with the exit code the merger reads as a full disk when it is refused for too little room',
-    async () => {
-      const { onTheMac, vm, runNode } = vmHoldingCopies({ freeGib: 2, oldestFirst: [MINE] })
+  it.runIf(THIS_MAC_CAN_RUN_THE_VM).each([
+    { when: 'it is refused for too little room', freeGib: 2, says: /GiB free/ },
+    { when: 'the disk fills during its copy', freeGib: 20, says: /No space left on device/ }
+  ])(
+    'ends npm run test:e2e with the exit code the merger reads as no room in the VM when $when',
+    async ({ freeGib, says }) => {
+      const { onTheMac, vm, runNode } = vmHoldingCopies({ freeGib, oldestFirst: [MINE] })
+      fs.writeFileSync(path.join(vm, 'disk-fills-during-the-copy'), '')
       fs.writeFileSync(path.join(vm, 'disk'), String(WANTED_DISK_GB))
       const checkout = path.join(onTheMac, MINE)
       const scripts = path.join(checkout, 'scripts')
@@ -353,7 +358,7 @@ describe('a run in a test VM with little free space, each copy in it taking 1 Gi
 require('fs').writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_NAME, JSON.stringify({ suites }))`
       )
       const { stderr, exitCode } = await runNode([path.join(scripts, 'e2e.mjs')])
-      expect(stderr).toMatch(/GiB free/)
+      expect(stderr).toMatch(says)
       expect(exitCode).toBe(NO_ROOM_IN_THE_VM_EXIT)
     }
   )
