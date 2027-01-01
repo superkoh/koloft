@@ -312,15 +312,35 @@ export function writeTabPassFile(dir: string, tabId: string): void {
 const tabPassIntoTmux = (T: string, target: string, tabId: string): string =>
   `[ -n "$${TAB_PASS_ENV}" ] && ( umask 077; printf 'set-environment -t %s KOLOFT_TAB_ID %s\\nset-environment -t %s ${TAB_PASS_ENV} %s\\n' "${target}" ${tabId} "${target}" "$${TAB_PASS_ENV}" > "${T}.keys" ) && tmux -L koloft source-file "${T}.keys"; rm -f "${T}.keys"`
 
+export const A_CLIENT_IS_ATTACHED = 'a-client-is-attached'
+const RAN_UNDER_ENV = 'KOLOFT_TAB_RAN_UNDER'
+
+const heldByTmux = (target: string, name: string): string =>
+  `tmux -L koloft show-environment -t "${target}" ${name} 2>/dev/null`
+
+const tabItRunsUnder = (target: string): string =>
+  `[ -n "$(tmux -L koloft list-clients -t "${target}" 2>/dev/null)" ] && echo ${A_CLIENT_IS_ATTACHED}; ${heldByTmux(target, TAB_ID_ENV)}; ${heldByTmux(target, TAB_PASS_ENV)}`
+
+const isInTmux = (target: string, tabId: string): string =>
+  `[ "$(${heldByTmux(target, TAB_ID_ENV)})" = "${TAB_ID_ENV}=${tabId}" ]`
+
+const keepTheTabItRanUnder = (T: string, target: string): string =>
+  `u=$({ ${tabItRunsUnder(target)}; } | tr '\\n' ' '); ( umask 077; printf 'set-environment -t %s ${RAN_UNDER_ENV} "%s"\\n' "${target}" "$u" > "${T}.keys" ) && tmux -L koloft source-file "${T}.keys"; unset u`
+
 // ADR-0052
 const passIntoATmuxThatHoldsOne = (T: string, target: string, tabId: string): string =>
-  `if ${tmuxHoldsATabPass(target)}; then ${tabPassIntoTmux(T, target, tabId)}; fi`
+  `if [ -n "$${TAB_PASS_ENV}" ] && ${tmuxHoldsATabPass(target)}; then ${keepTheTabItRanUnder(T, target)}; ${tabPassIntoTmux(T, target, tabId)}; fi`
 
 export function tabItRunsUnderCmd(tmuxName: string): string {
   assertSafeNames(tmuxName)
+  return remoteShCommand(tabItRunsUnder('$1'), [tmuxName])
+}
+
+export function tabItRanUnderCmd(tmuxName: string, tabId: string): string {
+  assertSafeNames(tmuxName, tabId)
   return remoteShCommand(
-    `[ -n "$(tmux -L koloft list-clients -t "$1" 2>/dev/null)" ] || tmux -L koloft show-environment -t "$1" ${TAB_ID_ENV} 2>/dev/null; tmux -L koloft show-environment -t "$1" ${TAB_PASS_ENV} 2>/dev/null`,
-    [tmuxName]
+    `${isInTmux('$1', '$2')} || exit 1; ${heldByTmux('$1', RAN_UNDER_ENV)} | sed 's/^[^=]*=//' | tr ' ' '\\n'`,
+    [tmuxName, tabId]
   )
 }
 
@@ -368,14 +388,19 @@ const FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN = 7 * 24 * 60
 const TMUX_LIST_ANSWERS_WITHIN_S = 5
 
 const readLaterByAnAgent = AGENT_MANIFESTS.flatMap((m) => m.tabFilesItsLaterProcessesRead)
-const removeTheTabsFiles = readLaterByAnAgent.length
-  ? `for g in "$tab".*; do case "$g" in ${readLaterByAnAgent.map((suffix) => `"$tab${suffix}"`).join('|')}) ;; *) rm -f "$g" ;; esac; done`
-  : `rm -f "$tab".*`
+const NO_FILE = '""'
+const oneReadLaterByAnAgent =
+  readLaterByAnAgent.map((suffix) => `"$tab${suffix}"`).join('|') || NO_FILE
+const sayTabFilesJobsStartFromOrFail = AGENT_MANIFESTS.map(
+  (m) => `( ${m.shellSayingTabFilesItsJobsStartFromOrFailing}\n)`
+).join(' && ')
 
 // PLATFORM§75 PLATFORM§76 PLATFORM§35
 const SWEEP_FILES_NO_RUNNING_TAB_READS = remoteShCommand(
   `cd "${REMOTE_TABS_DIR}" 2>/dev/null || exit 0
 set -- *.sh
+tab_files=
+for f in pty-*-*.*; do [ -f "$f" ] && tab_files="$tab_files $f"; done
 tabs_with_hook_files=
 for g in "${REMOTE_HOOK_DIR}"/pty-*-*.*; do
   [ -f "$g" ] || continue
@@ -403,7 +428,7 @@ for f in "$@"; do
   case "$running$fresh" in *"/$tab."*) continue ;; esac
   s=$(cat "$tab.started-by" 2>/dev/null)
   [ -n "$s" ] && case "$running" in *"/$s."*) continue ;; esac
-  ${removeTheTabsFiles}
+  for g in "$tab".*; do case "$g" in ${oneReadLaterByAnAgent}) ;; *) rm -f "$g" ;; esac; done
   rm -f "${REMOTE_HOOK_DIR}/$tab".*
 done
 for tab in $tabs_with_hook_files; do
@@ -411,6 +436,29 @@ for tab in $tabs_with_hook_files; do
   case "$running$fresh" in *"/$tab."*) continue ;; esac
   rm -f "${REMOTE_HOOK_DIR}/$tab".*
 done
+files_jobs_start_from() { ${sayTabFilesJobsStartFromOrFail}; }
+tabs_in_use=
+gone=
+for f in $tab_files; do
+  [ -f "$f" ] || continue
+  tab=\${f%%.*}
+  case "$f" in ${oneReadLaterByAnAgent}) ;; *) continue ;; esac
+  [ -f "$tab.sh" ] && continue
+  if [ -z "$tabs_in_use" ]; then
+    kept_for_jobs=$(files_jobs_start_from) || break
+    tabs_in_use="/
+$(printf '%s\\n' "$running$fresh" | LC_ALL=C tr / '\\n' | LC_ALL=C sed -n 's/^\\(pty-[^.]*[.]\\).*/\\1/p')"
+  fi
+  case "
+$kept_for_jobs
+$tabs_in_use
+" in *"
+$f
+"*|*"
+$tab.
+"*) ;; *) gone="$gone $f" ;; esac
+done
+[ -z "$gone" ] || rm -f $gone
 asked=
 for g in "${REMOTE_HOOK_DIR}"/${tmuxSessionName('')}*; do
   [ -f "$g" ] && [ -n "$(find "$g" -mmin +${FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN} 2>/dev/null)" ] || continue

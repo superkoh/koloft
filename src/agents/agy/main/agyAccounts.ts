@@ -38,6 +38,7 @@ import { knownEfforts, type ListedModel } from '@shared/sessionPicks'
 import { record } from '@core/unknownValue'
 import { oneShotsEnded, untilKoloftQuits } from '../../../main/oneShotsAtQuit'
 import { readJson, writeWholeBeforeVisible } from '../../../main/jsonDrops'
+import { agyTakesTheHookEntry } from './agyHooks'
 import { AGY_APP_DIR } from './agyStore'
 import { whyAReadFailed, type ReadFailure } from '@shared/usageWords'
 import { runsPlaywrightMcp } from '../../../main/browserControlEnv'
@@ -555,9 +556,9 @@ export function mergedAgyHooks(
   owners: Record<string, unknown>,
   koloft: Record<string, unknown>
 ): Record<string, unknown> {
-  const rest = { ...owners }
-  delete rest[KOLOFT_HOOK_ENTRY]
-  return { ...rest, [KOLOFT_HOOK_ENTRY]: koloft }
+  const ownersAsWritten = record(sortedDeep(owners))
+  const agyTakes = Object.entries(ownersAsWritten).filter(([, e]) => agyTakesTheHookEntry(e))
+  return { ...Object.fromEntries(agyTakes), [KOLOFT_HOOK_ENTRY]: koloft }
 }
 
 // AGY§42

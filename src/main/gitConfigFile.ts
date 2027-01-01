@@ -49,6 +49,10 @@ export function sshKeyPath(dir: string, id: string): string {
   return path.join(dir, 'ssh', fileNameOf(id))
 }
 
+export function sshKeyComment(a: GitAccount): string {
+  return `${a.login}@koloft`
+}
+
 function quoted(s: string): string {
   return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 }

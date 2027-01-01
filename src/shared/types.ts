@@ -126,6 +126,7 @@ export interface GitRepoPick {
   repo: string
   account: string
   sshKey?: GitSshKeyState
+  publicKeyOnMachine?: string
 }
 
 export type WorkspaceGitSsh =
