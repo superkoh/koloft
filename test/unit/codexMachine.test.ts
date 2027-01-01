@@ -2,7 +2,11 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { NODE_ENDS_WITH_THIS_TEST, THIS_TEST_RUNS } from './helpers/endsWithThisTest'
-import { resultWithATimeLimit, runWithATimeLimit } from './helpers/childWithATimeLimit'
+import {
+  CHILD_TIME_LIMIT_MS,
+  resultWithATimeLimit,
+  runWithATimeLimit
+} from './helpers/childWithATimeLimit'
 import { envOutsideATab } from './helpers/envOutsideATab'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { spawn, spawnSync } from 'child_process'
@@ -984,8 +988,9 @@ exit $failed
     const sent = Buffer.from(cmd.split(' ').at(-1)!, 'base64').toString('utf8')
     const script = sent.replace(':/opt/homebrew/bin:/usr/local/bin:', ':')
     expect(script).not.toBe(sent)
-    return resultWithATimeLimit('/bin/sh', ['-c', script], {
-      env: { PATH: '/usr/bin:/bin', HOME: m.home, SHELL }
+    return spawnSync('/bin/sh', ['-c', script], {
+      env: { PATH: '/usr/bin:/bin', HOME: m.home, SHELL },
+      timeout: CHILD_TIME_LIMIT_MS
     })
   }
 

@@ -16,6 +16,7 @@ if ($pid == 0) {
 }
 setpgrp($pid, $pid);
 $SIG{ALRM} = sub { kill 'KILL', -$pid; waitpid $pid, 0; exit ${CUT_SHORT_EXIT} };
+$SIG{$_} = $SIG{ALRM} for qw(INT TERM HUP);
 alarm $seconds;
 waitpid $pid, 0;
 alarm 0;
