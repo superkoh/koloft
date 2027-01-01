@@ -49,6 +49,7 @@ export function standInMachine(name: string, s: StandInSetup = {}): Machine {
       open: notSetUp('tmux.open'),
       end: notSetUp('tmux.end'),
       endedByKoloft: notSetUp('tmux.endedByKoloft'),
+      speakForWhoRanThere: notSetUp('tmux.speakForWhoRanThere'),
       rename: notSetUp('tmux.rename'),
       sessionStartedUnder: notSetUp('tmux.sessionStartedUnder')
     },

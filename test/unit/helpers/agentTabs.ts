@@ -236,6 +236,7 @@ export interface MachineSetup {
   ownCopy?: () => OwnCopyWanted | undefined
   loginPath?: () => Promise<string>
   updateSwitches?: (shellFiles: string) => () => Promise<Record<string, string>>
+  wasATabHere?: (tabId: string) => boolean
   agentTools?: boolean
   skipPermissions?: boolean
   browserControl?: boolean
@@ -267,7 +268,8 @@ export function machineIn(world: World, name: string, m: MachineSetup): SshHost 
       alive: m.alive ?? (() => new Set()),
       firstHeartbeatDone: m.firstHeartbeatDone ?? (async () => {}),
       loginPath: m.loginPath ?? (async () => ''),
-      updateSwitches: m.updateSwitches ?? (() => async () => ({}))
+      updateSwitches: m.updateSwitches ?? (() => async () => ({})),
+      wasATabHere: m.wasATabHere ?? (() => false)
     }
   })
 }
