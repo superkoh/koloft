@@ -2067,6 +2067,13 @@ export class SessionTracker extends EventEmitter<{
     const t = this.tracked.get(tabId)
     if (!t) return
     const seq = t.statusSeq
+    const takeTheList = (): void => {
+      const left = list.filter((task) => !t.ledger.hasEnded(task.id, listedAtMs))
+      const startedSince = t.reported.filter((task) => !left.some((x) => x.id === task.id))
+      t.reportedAt = Date.now()
+      t.reported = aTurnAfterItGoesOn ? [...left, ...startedSince] : left
+    }
+    if (aTurnAfterItGoesOn) takeTheList()
     t.leftWithNoTranscriptYet.push(...leftSince)
     t.sessionsThisClaudeLeft.push(...leftSince)
     try {
@@ -2074,8 +2081,7 @@ export class SessionTracker extends EventEmitter<{
     } catch {}
     if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     this.rememberWhatItWasToldToCheckBeforeThisRun(t)
-    t.reportedAt = Date.now()
-    t.reported = list.filter((task) => !t.ledger.hasEnded(task.id, listedAtMs))
+    takeTheList()
     t.ledger.noteStillAtWork(t.reported.map((task) => task.id))
     if (aTurnAfterItGoesOn) return
     await this.refreshProcs(t, true)
