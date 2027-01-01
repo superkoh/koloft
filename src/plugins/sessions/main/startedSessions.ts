@@ -9,6 +9,7 @@ const isRowPlace = (key: string): boolean => key.startsWith(ROW_MOVED_UP) || key
 export class StartedSessions {
   private parentOfWaitingTab = new Map<string, string>()
   private sessionOfTab = new Map<string, string>()
+  private sessionATabStartsOver = new Map<string, string>()
   private readonly parentOf: PrivateRecordFile<string>
 
   constructor(file: () => string) {
@@ -20,6 +21,9 @@ export class StartedSessions {
   }
 
   moved(oldTabId: string, newTabId: string): void {
+    const startedOver = this.sessionOfTab.get(oldTabId) ?? this.sessionATabStartsOver.get(oldTabId)
+    if (startedOver !== undefined) this.sessionATabStartsOver.set(newTabId, startedOver)
+    this.sessionATabStartsOver.delete(oldTabId)
     const parent = this.parentOfWaitingTab.get(oldTabId)
     if (parent === undefined) return
     this.parentOfWaitingTab.delete(oldTabId)
@@ -29,7 +33,9 @@ export class StartedSessions {
   bound(tabId: string, sessionId: string, branched = false): void {
     const parents = this.parents()
     let changed = false
-    const previous = this.sessionOfTab.get(tabId)
+    const startedOver = this.sessionATabStartsOver.get(tabId)
+    this.sessionATabStartsOver.delete(tabId)
+    const previous = this.sessionOfTab.get(tabId) ?? startedOver
     this.sessionOfTab.set(tabId, sessionId)
     if (previous && previous !== sessionId) {
       for (const [child, parent] of Object.entries(parents)) {
@@ -39,7 +45,11 @@ export class StartedSessions {
       }
       if (parents[previous]) {
         parents[sessionId] = parents[previous]
-        if (!branched) delete parents[previous]
+        if (!branched && previous !== startedOver) delete parents[previous]
+        changed = true
+      }
+      if (previous === startedOver) {
+        parents[REMOVED + previous] = sessionId
         changed = true
       }
     }
@@ -83,12 +93,22 @@ export class StartedSessions {
     if (Object.hasOwn(parents, rowId)) return parents[rowId]
     const waiting = this.parentOfWaitingTab.get(rowId)
     if (waiting) return waiting
-    const boundSession = this.sessionOfTab.get(rowId)
+    const boundSession = this.sessionOfTab.get(rowId) ?? this.sessionATabStartsOver.get(rowId)
     return boundSession && Object.hasOwn(parents, boundSession) ? parents[boundSession] : undefined
   }
 
   aboveInTheList(rowId: string): string | undefined {
     return this.parentOfRow(rowId) ?? this.parents()[ROW_MOVED_UP + rowId]
+  }
+
+  tabStartingOver(sessionId: string): string | undefined {
+    for (const [tabId, startedOver] of this.sessionATabStartsOver)
+      if (startedOver === sessionId) return tabId
+    return undefined
+  }
+
+  tabsStartingOver(): string[] {
+    return [...this.sessionATabStartsOver.keys()]
   }
 
   aboveWhenRemoved(sessionId: string): string | undefined {

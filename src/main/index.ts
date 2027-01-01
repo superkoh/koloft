@@ -3864,6 +3864,8 @@ app.whenReady().then(() => {
     hiddenRow: (id) => sessionBackends.isKoloftsOwnSession(id),
     parentOf: (rowId) => startedSessions.aboveInTheList(rowId),
     aboveWhenRemoved: (sessionId) => startedSessions.aboveWhenRemoved(sessionId),
+    tabStartingOver: (sessionId) => startedSessions.tabStartingOver(sessionId),
+    rowsOfEndedTabs: () => [...endedSessions.sessionIds(), ...startedSessions.tabsStartingOver()],
     conductorsRoot: path.join(userData, 'conductors'),
     scratchRoots: scratchRootsAround(os.homedir(), os.tmpdir()),
     claimedFolder: butlersFolderClaim(userData)

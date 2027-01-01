@@ -1760,6 +1760,7 @@ export interface BackendSessionRow {
 export interface SessionRow extends BackendSessionRow, SessionSource {
   resident?: boolean
   parentId?: string
+  wayUp?: string[]
   inBackground?: InBackground
 }
 
@@ -1827,6 +1828,7 @@ export interface WorkspaceRows {
     claim?: WorkspaceClaim
   }
   rows: SessionRow[]
+  waysUpOfEndedTabs?: Record<string, string[] | undefined>
 }
 
 export interface WorktreeInfo {

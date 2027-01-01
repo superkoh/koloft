@@ -106,6 +106,8 @@ export interface WorkspaceManagerDeps {
   answeredAboutItsSettings?(wsPath: string): boolean
   parentOf?(rowId: string): string | undefined
   aboveWhenRemoved?(sessionId: string): string | undefined
+  tabStartingOver?(sessionId: string): string | undefined
+  rowsOfEndedTabs?(): string[]
   conductorsRoot?: string
   scratchRoots?: readonly string[]
   claimedFolder?: FolderClaim
@@ -216,18 +218,26 @@ export class WorkspaceManager {
     return this.deps.parentOf?.(id) ?? whereNow({ id, cwd: '' }).parentId
   }
 
-  private parentsAmong(rows: WorkspaceRows[]): (id: string) => string | undefined {
+  private placeAmong(
+    rows: WorkspaceRows[]
+  ): (id: string) => Pick<SessionRow, 'parentId' | 'wayUp'> {
     const whereNow = this.deps.agents.whereNow()
     const shown = new Set(rows.flatMap((w) => w.rows.map((r) => r.id)))
     return (id) => {
       const seen = new Set([id])
-      const itsOwn = this.linkedTo(id, whereNow)
-      let above = itsOwn
-      while (above !== undefined && !shown.has(above) && !seen.has(above)) {
+      const wayUp: string[] = []
+      let above = this.linkedTo(id, whereNow)
+      while (above !== undefined && !seen.has(above)) {
         seen.add(above)
-        above = this.linkedTo(above, whereNow) ?? this.deps.aboveWhenRemoved?.(above)
+        wayUp.push(above)
+        const startingOver = this.deps.tabStartingOver?.(above)
+        if (startingOver !== undefined && startingOver !== id) wayUp.push(startingOver)
+        above = this.deps.aboveWhenRemoved?.(above) ?? this.linkedTo(above, whereNow)
       }
-      return above ?? itsOwn
+      return {
+        parentId: wayUp.find((at) => shown.has(at)) ?? wayUp[0],
+        wayUp: wayUp.length ? wayUp : undefined
+      }
     }
   }
 
@@ -765,9 +775,14 @@ export class WorkspaceManager {
 
   private stampLive(rows: WorkspaceRows[], dirOk = new Map<string, boolean>()): WorkspaceRows[] {
     const whereNow = this.deps.agents.whereNow()
-    const parentOf = this.parentsAmong(rows)
+    const placeOf = this.placeAmong(rows)
+    const ended = this.deps.rowsOfEndedTabs?.() ?? []
+    const waysUpOfEndedTabs = ended.length
+      ? Object.fromEntries(ended.map((id) => [id, placeOf(id).wayUp]))
+      : undefined
     return rows.map((e) => ({
       ...e,
+      waysUpOfEndedTabs,
       workspace: {
         ...e.workspace,
         freshness: this.deps.freshness?.(e.workspace.path),
@@ -782,13 +797,14 @@ export class WorkspaceManager {
         const revealDir = this.revealDirOf(where.dir, !!e.workspace.remote, dirOk)
         const moved = wt && wt !== r.worktree
         const resident = this.isResident(r.id)
-        const parentId = parentOf(r.id)
+        const { parentId, wayUp } = placeOf(r.id)
         const { inBackground } = where
         if (
           !moved &&
           revealDir === r.revealDir &&
           resident === !!r.resident &&
           parentId === r.parentId &&
+          isDeepStrictEqual(wayUp, r.wayUp) &&
           isDeepStrictEqual(inBackground, r.inBackground)
         )
           return r
@@ -798,6 +814,7 @@ export class WorkspaceManager {
           revealDir,
           resident: resident || undefined,
           parentId,
+          wayUp,
           inBackground
         }
       })
