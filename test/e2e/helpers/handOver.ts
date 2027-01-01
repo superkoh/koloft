@@ -16,6 +16,7 @@ export const TASK_THAT_RUNS_A_SKILL = '/review the docs'
 export const A_HELPERS_FIRST_TURN_RUNS_IN_PLACE_OF_ITS_TASK = 'fake-claude-task-line'
 export const A_HELPERS_HELD_LINE_RUNS_ONCE_THIS_EXISTS = 'go-later'
 export const A_SECOND_HAND_OVER_WOULD_ARRIVE_WITHIN_MS = 15_000
+export const AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS = 15_000
 
 function toldOnceToSendItsResultTo(parentId: string, handover: string): void {
   expect(handover.split(HANDOVER_STARTS)).toHaveLength(2)

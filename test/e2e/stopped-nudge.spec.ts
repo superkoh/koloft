@@ -12,12 +12,14 @@ import {
   expect,
   launchApp,
   osOutlets,
+  ownerIsAtTheMac,
   ownerWatchesTheWindow,
   pendingAttention,
   quitAndClose
 } from './helpers/app'
 import { holdTheQueueOfTurnsCutOffIn, promptsAnswered } from './helpers/codexQueue'
 import {
+  AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS,
   A_HELPERS_FIRST_TURN_RUNS_IN_PLACE_OF_ITS_TASK,
   A_HELPERS_HELD_LINE_RUNS_ONCE_THIS_EXISTS,
   A_SECOND_HAND_OVER_WOULD_ARRIVE_WITHIN_MS
@@ -120,6 +122,24 @@ function nudgesAfter(env: E2EEnv, ms = LEFT_ALONE_FOR_MS): void {
 
 const typeInto = (page: Page, tabId: string, keys: string): Promise<void> =>
   page.evaluate(([id, k]) => window.api.terminal.write(id, k), [tabId, keys])
+
+const theInputMethodSays = (
+  page: Page,
+  type: 'compositionstart' | 'compositionupdate' | 'compositionend'
+): Promise<void> =>
+  page.evaluate(
+    (t) => void document.body.dispatchEvent(new CompositionEvent(t, { bubbles: true })),
+    type
+  )
+
+const typesTheMomentTheWindowIsInFront = (page: Page, tabId: string, keys: string): Promise<void> =>
+  page.evaluate(
+    ([id, k]) =>
+      void window.api.windowFocus.onChange((inFront) => {
+        if (inFront) window.api.terminal.write(id, k)
+      }),
+    [tabId, keys]
+  )
 
 async function startLocalTab(page: Page, backend: BackendId): Promise<string> {
   const row = wsRows(page, 'ws-a').first()
@@ -251,6 +271,7 @@ const TWO_SLEEP_CYCLES_MS = 2 * ASKING_TO_ASLEEP_MS
 const ASLEEP_ONLY_AFTER_ITS_NUDGE_MS = asleepOnlyAfterItsNudgeMs(LEFT_ALONE_FOR_MS)
 const AN_AGENT_PUT_TO_SLEEP_HAS_STOPPED_WITHIN_MS = 15_000
 const A_COMMAND_OUTLASTING_THE_CASE_MS = 600_000
+const QUIET = /\bst-(waiting|idle)\b/
 const RED_DOT = '.ws-tab-unread:not(.just-done)'
 const WHAT_IT_ASKS_WHEN_KOLOFT_SPEAKS: Record<BackendId, string> = {
   claude: '/ask Next step?|Go on|Close it',
@@ -378,10 +399,13 @@ const handedItsQuestion = (backend: BackendId, question: string): string =>
 
 async function opensAndIsAskedAgain(
   page: Page,
+  env: E2EEnv,
   ws: string,
   sessionId: string,
   told: () => number
 ): Promise<void> {
+  ownerIsAtTheMac(env)
+  await page.waitForTimeout(LEFT_ALONE_FOR_MS)
   expect(told()).toBe(0)
   await wsRows(page, ws).first().click()
   await expect.poll(told, { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBeGreaterThan(0)
@@ -391,14 +415,70 @@ async function opensAndIsAskedAgain(
   await expect(wsRows(page, ws).first().locator(RED_DOT)).toHaveCount(1)
 }
 
-const WHERE_THE_OWNER_IS = [
-  { owner: 'the owner, whose tab in front it is,', ownerIsAtIt: true },
-  { owner: 'the owner, once at its tab,', ownerIsAtIt: false }
+interface WhereTheOwnerIs {
+  owner: string
+  itsTabIsInFront: boolean
+  awayAsKoloftOpens: boolean
+}
+
+async function withItsQuestionOfLastRunInFrontAndTheOwnerAway(
+  env: E2EEnv,
+  body: (koloft: {
+    app: ElectronApplication
+    page: Page
+    tabId: string
+    stillAsks: () => Promise<void>
+    wasAsking: () => Promise<boolean | undefined>
+  }) => Promise<void>
+): Promise<void> {
+  seedSettings(env, { hintsOff: true })
+  let asked = { sessionId: '', question: '' }
+  const first = await launchApp(env)
+  try {
+    const page = await first.firstWindow()
+    await waitBooted(page)
+    asked = await asksItsOwnQuestion(page, await startLocalTab(page, 'claude'), 'claude')
+  } finally {
+    await quitAndClose(first)
+  }
+
+  fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), '')
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    const row = wsRows(page, 'ws-a').first()
+    await expect(row).toHaveClass(QUIET, { timeout: 30_000 })
+    await expect(row).toHaveClass(/\bactive\b/)
+    await body({
+      app,
+      page,
+      tabId: (await row.getAttribute('data-tab-id'))!,
+      stillAsks: () => stillAsksItsOwnQuestion(page, 'ws-a', asked.sessionId, asked.question),
+      wasAsking: async () => (await markOfSession(page, asked.sessionId))?.wasAsking
+    })
+  } finally {
+    await quitAndClose(app)
+  }
+}
+
+const WHERE_THE_OWNER_IS: WhereTheOwnerIs[] = [
+  {
+    owner: 'the owner, whose tab in front it is,',
+    itsTabIsInFront: true,
+    awayAsKoloftOpens: false
+  },
+  { owner: 'the owner, once at its tab,', itsTabIsInFront: false, awayAsKoloftOpens: false },
+  {
+    owner: 'the owner, away with its tab in front, only once they are back at it,',
+    itsTabIsInFront: true,
+    awayAsKoloftOpens: true
+  }
 ]
 
 async function takesTheMessageThenIsHandedItsQuestion(
   env: E2EEnv,
-  ownerIsAtIt: boolean,
+  { itsTabIsInFront, awayAsKoloftOpens }: WhereTheOwnerIs,
   codex: {
     home: string
     workspace: string
@@ -408,22 +488,23 @@ async function takesTheMessageThenIsHandedItsQuestion(
 ): Promise<void> {
   const { home, workspace, launch, startCodex } = codex
   seedSettings(env, { hintsOff: true })
-  let question = ''
+  let asked = { sessionId: '', question: '' }
   let answeredBeforeTheCut = 0
   const first = await launch()
   try {
     const { page } = first
     holdTheQueueOfTurnsCutOffIn(home)
-    const asked = await asksItsOwnQuestion(page, await startCodex(page), 'codex')
-    question = asked.question
+    asked = await asksItsOwnQuestion(page, await startCodex(page), 'codex')
     await startSessionIn(page, 'ws-b', { method: 'Claude' })
     const sender = (await wsRows(page, 'ws-b').first().getAttribute('data-tab-id'))!
     await koloftSends(page, sender, asked.sessionId)
     await expect
       .poll(() => whatItWasTold(home, 'codex'), { timeout: A_MESSAGE_GOES_IN_WITHIN_MS })
       .toContain('thread/queue/add')
-    if (ownerIsAtIt) await wsRows(page, workspace).first().click()
-    await expect(wsRows(page, ownerIsAtIt ? workspace : 'ws-b').first()).toHaveClass(/\bactive\b/)
+    if (itsTabIsInFront) await wsRows(page, workspace).first().click()
+    await expect(wsRows(page, itsTabIsInFront ? workspace : 'ws-b').first()).toHaveClass(
+      /\bactive\b/
+    )
     const answers = promptsAnswered(home)
     expect(answers).not.toContain(A_MESSAGE)
     answeredBeforeTheCut = answers.length
@@ -431,11 +512,23 @@ async function takesTheMessageThenIsHandedItsQuestion(
     await quitAndClose(first.app)
   }
 
+  const { sessionId, question } = asked
   const answered = (): string[] => promptsAnswered(home).slice(answeredBeforeTheCut)
+  if (!awayAsKoloftOpens) ownerIsAtTheMac(env)
   const { app, page } = await launch()
   try {
+    const row = wsRows(page, workspace).first()
     await expect.poll(() => answered()[0], { timeout: A_NUDGE_ARRIVES_WITHIN_MS }).toBe(A_MESSAGE)
-    if (!ownerIsAtIt) await wsRows(page, workspace).first().click()
+    if (awayAsKoloftOpens) {
+      await expect(row).toHaveClass(/\bactive\b/)
+      await expect(row).toHaveClass(QUIET, { timeout: 60_000 })
+      await page.waitForTimeout(AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS)
+      await expect(row).toHaveClass(QUIET)
+      await stillAsksItsOwnQuestion(page, workspace, sessionId, question)
+      expect(answered()).toEqual([A_MESSAGE])
+      await ownerWatchesTheWindow(app, env)
+    }
+    if (!itsTabIsInFront) await row.click()
     await expect
       .poll(answered, { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
       .toEqual([
@@ -558,18 +651,13 @@ test.describe(() => {
       await waitBooted(page)
       await ownerWatchesTheWindow(app, env)
       const tabId = await startLocalTab(page, 'claude')
-      const theInputMethodSays = (type: string): Promise<void> =>
-        page.evaluate(
-          (t) => void document.body.dispatchEvent(new CompositionEvent(t, { bubbles: true })),
-          type
-        )
-      await theInputMethodSays('compositionstart')
+      await theInputMethodSays(page, 'compositionstart')
       await doesATurnThatEndsAsUsual(page, tabId)
       await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
-      await theInputMethodSays('compositionupdate')
+      await theInputMethodSays(page, 'compositionupdate')
       await new Promise((r) => setTimeout(r, 2 * LEFT_ALONE_FOR_MS))
       expect(timesToldToAsk('claude', env.home)).toBe(0)
-      await theInputMethodSays('compositionend')
+      await theInputMethodSays(page, 'compositionend')
       await expect
         .poll(() => timesToldToAsk('claude', env.home), { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
         .toBe(1)
@@ -1216,7 +1304,7 @@ test.describe(() => {
           await page.waitForTimeout(ASLEEP_ONLY_AFTER_ITS_NUDGE_MS + LEFT_ALONE_FOR_MS)
           expect(processAlive(ownAsk.pid)).toBe(true)
         }
-        await opensAndIsAskedAgain(page, 'ws-a', sessionId, () =>
+        await opensAndIsAskedAgain(page, env, 'ws-a', sessionId, () =>
           timesToldToAskAgain(backend, env.home)
         )
       } finally {
@@ -1243,7 +1331,7 @@ test.describe(() => {
 
         await expect.poll(() => savedAsleep(env, sessionId), { timeout: 60_000 }).toBe(true)
         await stillAsksItsOwnQuestion(page, 'ws-a', sessionId, question)
-        await opensAndIsAskedAgain(page, 'ws-a', sessionId, () =>
+        await opensAndIsAskedAgain(page, env, 'ws-a', sessionId, () =>
           timesToldToAskAgain(backend, env.home)
         )
         expect(whatItWasTold(env.home, backend)).toContain(handedItsQuestion(backend, question))
@@ -1289,11 +1377,48 @@ test.describe(() => {
         timeout: 30_000
       })
       await stillAsksWithItsRedDot(page, 'ws-a', sessionId)
-      await page.waitForTimeout(LEFT_ALONE_FOR_MS)
-      await opensAndIsAskedAgain(page, 'ws-a', sessionId, told)
+      await opensAndIsAskedAgain(page, env, 'ws-a', sessionId, told)
     } finally {
       await quitAndClose(app)
     }
+  })
+
+  test('a session whose tab is in front and still has a question of last run to ask is not told to ask it again when the owner, back at the Mac, types there at once: the question keeps its mark while the words sit unsent, and lets go once the owner sends them', async ({
+    env
+  }) => {
+    await withItsQuestionOfLastRunInFrontAndTheOwnerAway(
+      env,
+      async ({ app, page, tabId, stillAsks, wasAsking }) => {
+        await typesTheMomentTheWindowIsInFront(page, tabId, 'half a thought')
+        await ownerWatchesTheWindow(app, env)
+        await expect.poll(() => terminalText(page, tabId)).toContain('half a thought')
+        await page.waitForTimeout(AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS)
+        expect(timesToldToAskAgain('claude', env.home)).toBe(0)
+        await stillAsks()
+
+        await typeInto(page, tabId, '\r')
+        await expect.poll(wasAsking, { timeout: 30_000 }).toBeUndefined()
+        expect(timesToldToAskAgain('claude', env.home)).toBe(0)
+      }
+    )
+  })
+
+  test('a session whose tab is in front and still has a question of last run to ask is not told to ask it again while the owner, back at the Mac, has a word open in an input method, and is told once the word is closed with nothing typed in that session', async ({
+    env
+  }) => {
+    await withItsQuestionOfLastRunInFrontAndTheOwnerAway(env, async ({ app, page, stillAsks }) => {
+      await theInputMethodSays(page, 'compositionstart')
+      await ownerWatchesTheWindow(app, env)
+      await theInputMethodSays(page, 'compositionupdate')
+      await page.waitForTimeout(2 * LEFT_ALONE_FOR_MS)
+      expect(timesToldToAskAgain('claude', env.home)).toBe(0)
+      await stillAsks()
+
+      await theInputMethodSays(page, 'compositionend')
+      await expect
+        .poll(() => timesToldToAskAgain('claude', env.home), { timeout: A_NUDGE_ARRIVES_WITHIN_MS })
+        .toBe(1)
+    })
   })
 })
 
@@ -1331,8 +1456,7 @@ test.describe(() => {
         await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-(waiting|idle)\b/, {
           timeout: 60_000
         })
-        await page.waitForTimeout(LEFT_ALONE_FOR_MS)
-        await opensAndIsAskedAgain(page, 'ws-a', sessionId, told)
+        await opensAndIsAskedAgain(page, env, 'ws-a', sessionId, told)
         expect(whatItWasTold(env.home, backend)).toContain(handedItsQuestion(backend, question))
         expect((await markOfSession(page, sessionId))?.questionOfANudge).toBeUndefined()
       } finally {
@@ -1341,12 +1465,12 @@ test.describe(() => {
     })
 
   // CODEX§17
-  for (const { owner, ownerIsAtIt } of WHERE_THE_OWNER_IS)
-    test(`a codex session cut off while it asked a question of its own, with a koloft session send waiting behind it, takes that message first when Koloft opens it again, nobody typing, and then is handed its question to ask ${owner} again`, async ({
+  for (const where of WHERE_THE_OWNER_IS)
+    test(`a codex session cut off while it asked a question of its own, with a koloft session send waiting behind it, takes that message first when Koloft opens it again, nobody typing, and then is handed its question to ask ${where.owner} again`, async ({
       env
     }) => {
       installAgentFor(env, AGENT_NAME.codex, env.workspaces.a)
-      await takesTheMessageThenIsHandedItsQuestion(env, ownerIsAtIt, {
+      await takesTheMessageThenIsHandedItsQuestion(env, where, {
         home: env.home,
         workspace: 'ws-a',
         launch: async () => {
@@ -1389,6 +1513,7 @@ test.describe(() => {
 
     fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), '')
     const read = (): string[] => koloftMessagesIn(transcript).read
+    ownerIsAtTheMac(env)
     const app = await launchApp(env)
     try {
       const page = await app.firstWindow()
@@ -1442,7 +1567,7 @@ test.describe(() => {
         const sessionId = await asksTheQuestionOfANudge(page, tabId)
         await expect.poll(() => savedAsleep(env, sessionId), { timeout: 90_000 }).toBe(true)
         await stillAsksWithItsRedDot(page, REMOTE_WS_NAME, sessionId)
-        await opensAndIsAskedAgain(page, REMOTE_WS_NAME, sessionId, () =>
+        await opensAndIsAskedAgain(page, env, REMOTE_WS_NAME, sessionId, () =>
           timesToldToAskAgain(backend, machineHome(env))
         )
       } finally {
@@ -1482,7 +1607,7 @@ test.describe(() => {
         await expect.poll(() => savedAsleep(env, sessionId), { timeout: 90_000 }).toBe(true)
         await stillAsksItsOwnQuestion(page, REMOTE_WS_NAME, sessionId, question)
         await isListedAsAsleepAndAsking(page, (await front.getAttribute('data-tab-id'))!, sessionId)
-        await opensAndIsAskedAgain(page, REMOTE_WS_NAME, sessionId, () =>
+        await opensAndIsAskedAgain(page, env, REMOTE_WS_NAME, sessionId, () =>
           timesToldToAskAgain(backend, machineHome(env))
         )
         expect(whatItWasTold(machineHome(env), backend)).toContain(
@@ -1520,6 +1645,7 @@ test.describe(() => {
         try {
           const row = wsRows(page, REMOTE_WS_NAME).first()
           await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 90_000 })
+          ownerIsAtTheMac(env)
           await row.click()
           await page.waitForTimeout(LONG_ENOUGH_FOR_A_NUDGED_TURN_AND_THREE_MORE_NUDGES_MS)
           expect(told()).toBe(0)
@@ -1550,8 +1676,7 @@ test.describe(() => {
         await expect(wsRows(page, REMOTE_WS_NAME).first()).toHaveClass(/\bst-(waiting|idle)\b/, {
           timeout: 90_000
         })
-        await page.waitForTimeout(LEFT_ALONE_FOR_MS)
-        await opensAndIsAskedAgain(page, REMOTE_WS_NAME, sessionId, told)
+        await opensAndIsAskedAgain(page, env, REMOTE_WS_NAME, sessionId, told)
       } finally {
         await quitAndClose(app)
       }
@@ -1559,12 +1684,12 @@ test.describe(() => {
   }
 
   // CODEX§17
-  for (const { owner, ownerIsAtIt } of WHERE_THE_OWNER_IS)
-    test(`a codex session on another machine cut off while it asked a question of its own, with a koloft session send waiting behind it, takes that message first when Koloft opens it again, nobody typing, and then is handed its question to ask ${owner} again`, async ({
+  for (const where of WHERE_THE_OWNER_IS)
+    test(`a codex session on another machine cut off while it asked a question of its own, with a koloft session send waiting behind it, takes that message first when Koloft opens it again, nobody typing, and then is handed its question to ask ${where.owner} again`, async ({
       env
     }) => {
       installOnTheMachine(env, 'codex')
-      await takesTheMessageThenIsHandedItsQuestion(env, ownerIsAtIt, {
+      await takesTheMessageThenIsHandedItsQuestion(env, where, {
         home: machineHome(env),
         workspace: REMOTE_WS_NAME,
         launch: () => launchWithRemote(env),
@@ -1671,6 +1796,7 @@ test.describe(() => {
       try {
         const row = wsRows(page, REMOTE_WS_NAME).first()
         await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 90_000 })
+        ownerIsAtTheMac(env)
         await row.click()
         await expect
           .poll(async () => (await markOfSession(page, sessionId))?.kind, { timeout: 60_000 })
@@ -2141,6 +2267,7 @@ test.describe(() => {
 
       const onlyBHoldsWhenKoloftSpeaks = `fake-claude-asks-when-koloft-speaks-${sessionB}`
       fs.writeFileSync(path.join(env.home, onlyBHoldsWhenKoloftSpeaks), '/hold')
+      ownerIsAtTheMac(env)
       await rowByTab(page, tabB).click()
       const wokenRowB = wsRows(page, 'ws-b').and(page.locator('.ws-tab.active')).first()
       await expect(wokenRowB).not.toHaveAttribute('data-tab-id', tabB, { timeout: 30_000 })
@@ -2763,6 +2890,7 @@ test.describe(() => {
         const asksFile = path.join(home, `fake-${kind.backend}-asks-when-koloft-speaks`)
         fs.writeFileSync(asksFile, wakesTo.line)
         const askedAgainBefore = timesToldToAskAgain(kind.backend, home)
+        ownerIsAtTheMac(env)
         await rowByTab(page, tabB).click()
         await expect
           .poll(() => timesToldToAskAgain(kind.backend, home), { timeout: 60_000 })
