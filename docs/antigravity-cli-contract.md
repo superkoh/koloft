@@ -3693,11 +3693,17 @@ fake Gemini server with MCP servers that logged their start.
   `config/config.json` link to another `<gd>`'s (as Koloft sets one up, §4), the linked
   plugins loaded, and `agy plugin disable` replaced the `config.json` link with a plain
   file holding the switch, leaving the linked-to file as it was. 1.6.7 (GitHub release,
-  Linux arm64, 2027-01-01, Docker `--network none`, 1 run) still replaces the link, on
-  `enable` too, but writes only the named plugin's entry and keeps every other entry and
-  key as the linked-to file had them (keys sorted, 2-space indent, mode 0600). `agy plugin
-  list`, `install` and `uninstall` left `config.json` alone, and with a linked-to file that
-  is not JSON `disable` failed (`failed to parse user config`) and kept the link. On 1.6.5,
+  Linux arm64, 2027-01-01, Docker `--network none`, 1 to 2 runs) still replaces the link.
+  The command, on `enable` too, writes only the named plugin's entry and keeps every other
+  entry and key as the linked-to file had them (keys sorted, 2-space indent, mode 0600);
+  `agy plugin list`, `install` and `uninstall` left `config.json` alone, and with a
+  linked-to file that is not JSON `disable` failed (`failed to parse user config`) and kept
+  the link. The TUI replaces the link as soon as it starts, with a copy that has `"enabled":
+  true` added for every plugin with no entry, `swarm` among them, and its `/plugin` panel
+  (Space on a plugin) writes the switch there; once the link was put back under a running
+  TUI, the panel showed the linked-to file's switches and the next Space replaced the link
+  again, with no entries added. `/mcp` ▸ Disable replaced a linked `mcp_config.json` the same
+  way, with `"disabled": true` in the server's entry. On 1.6.5,
   1.6.4 and 1.6.3 (Linux, 2026-12-29) own plugins also loaded when `plugin.json` is a link,
   even one leading outside the plugin folder, with `config/plugins` itself a link or not. In
   a workspace a `plugin.json` link loaded only when it stayed inside the workspace. macOS
@@ -3735,7 +3741,7 @@ fake Gemini server with MCP servers that logged their start.
 
 Koloft dependents: `koloft todo`'s list of MCP servers, plugins' included
 (`src/agents/agy/main/agyCatalog.ts`); plugin
-switches made in a local tab, brought to the owner's `config.json` when the account's folder is
+switches made in a local tab, brought to the owner's `config.json` when an account's folder is
 next set up (`src/agents/agy/main/agyAccounts.ts`); the
 Workbench browser's address in agy's environment (`src/agents/agy/main/agySessions.ts`); the allow
 rule for the owner's Playwright entries (`src/agents/agy/main/agyAccounts.ts`); the manifest flag

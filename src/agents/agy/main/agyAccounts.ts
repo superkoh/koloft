@@ -119,21 +119,43 @@ const isSwitchedOff = (plugins: unknown, name: string): boolean =>
 
 // AGY§30
 function takePluginSwitchesMadeInATab(own: string, whenLinked: string, owners: string): void {
-  if (!fs.lstatSync(own, { throwIfNoEntry: false })?.isFile() || !fs.existsSync(whenLinked)) return
+  if (!fs.lstatSync(own, { throwIfNoEntry: false })?.isFile()) return
   const now = record(readJson(own).plugins)
-  const before = readJson(whenLinked).plugins
-  const there = fs.existsSync(owners)
+  const before = record(readJson(whenLinked).plugins)
+  const there = !!fs.lstatSync(owners, { throwIfNoEntry: false })
   const config: unknown = there ? JSON.parse(fs.readFileSync(owners, 'utf8')) : {}
   if (!isRecord(config) || !isRecord(config.plugins ?? {})) return
   const plugins = { ...record(config.plugins) }
-  const switched = Object.keys(now).filter((name) => {
-    const off = isSwitchedOff(now, name)
-    return off !== isSwitchedOff(before, name) && off !== isSwitchedOff(plugins, name)
-  })
+  const switched = Object.keys(now).filter(
+    (name) =>
+      isSwitchedOff(now, name) !== isSwitchedOff(before, name) &&
+      record(plugins[name]).enabled === record(before[name]).enabled
+  )
   if (!switched.length) return
   for (const name of switched)
     plugins[name] = { ...record(plugins[name]), enabled: !isSwitchedOff(now, name) }
   writeAgyJson(there ? fs.realpathSync(owners) : owners, { ...config, plugins })
+}
+
+// AGY§30
+function sharePluginSwitchesOfEveryAccount(homes: string, ownersGemini: string): void {
+  const owners = path.join(ownersGemini, PLUGIN_SWITCHES)
+  const inEachHome = (step: (own: string, whenLinked: string) => void): void => {
+    for (const name of fs.readdirSync(homes)) {
+      const home = path.join(homes, name)
+      if (!fs.existsSync(path.join(home, 'config'))) continue
+      try {
+        step(path.join(home, PLUGIN_SWITCHES), path.join(home, PLUGIN_SWITCHES_WHEN_LINKED))
+      } catch (err) {
+        console.error(`[koloft] could not share the plugin switches of ${home}:`, err)
+      }
+    }
+  }
+  inEachHome((own, whenLinked) => takePluginSwitchesMadeInATab(own, whenLinked, owners))
+  inEachHome((own, whenLinked) => {
+    linkTo(own, owners)
+    writeAgyJson(whenLinked, { plugins: readJson(owners).plugins })
+  })
 }
 
 // AGY§4
@@ -149,19 +171,8 @@ function linkAgyHome(home: string, ownersGemini: string): void {
     fs.mkdirSync(owners, { recursive: true, mode: 0o700 })
     linkTo(path.join(home, folder), owners)
   }
-  const ownersSwitches = path.join(ownersGemini, PLUGIN_SWITCHES)
-  const switchesWhenLinked = path.join(home, PLUGIN_SWITCHES_WHEN_LINKED)
-  try {
-    takePluginSwitchesMadeInATab(
-      path.join(home, PLUGIN_SWITCHES),
-      switchesWhenLinked,
-      ownersSwitches
-    )
-  } catch (err) {
-    console.error(`[koloft] could not bring a tab's plugin switches to ${ownersSwitches}:`, err)
-  }
+  sharePluginSwitchesOfEveryAccount(path.dirname(home), ownersGemini)
   for (const file of SHARED_FILES) linkTo(path.join(home, file), path.join(ownersGemini, file))
-  writeAgyJson(switchesWhenLinked, { plugins: readJson(ownersSwitches).plugins })
   shareFolderOrLeaveItAsItWas(path.join(home, THEMES), path.join(ownersGemini, THEMES))
 }
 
