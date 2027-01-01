@@ -54,7 +54,7 @@ import {
 } from '../remote/launch'
 import { letTheTabItRanUnderSpeakFor, markStartedBeforeTabPasses, TAB_ID_ENV } from '../tabPass'
 import { markAttached } from '../tabIds'
-import { LOOK_AT_THE_SHELL_FILES } from '../remote/gitAccounts'
+import { LOOK_AT_THE_SHELL_FILES, type UpdateSwitches } from '../remote/gitAccounts'
 import { REMOTE_HOOK_DIR, tabPackageDir } from '../remote/paths'
 import { launchMode } from '../remote/sync'
 import {
@@ -103,7 +103,7 @@ export interface TabsOnMachineDeps {
   alive(): ReadonlySet<string>
   firstHeartbeatDone(): Promise<void>
   loginPath(): Promise<string>
-  updateSwitches(shellFiles: string | undefined): () => Promise<Record<string, string>>
+  updateSwitches(shellFiles: string | undefined): () => Promise<UpdateSwitches>
   wasATabHere(tabId: string): boolean
 }
 
@@ -783,7 +783,7 @@ export class SshHost implements Host, Machine {
   updateSwitches(
     names: readonly string[],
     shellFiles: string | undefined
-  ): () => Promise<Record<string, string>> {
+  ): () => Promise<UpdateSwitches> {
     const ofEveryAgent = this.deps.tabs.updateSwitches(shellFiles)
     return async () =>
       Object.fromEntries(
@@ -793,7 +793,7 @@ export class SshHost implements Host, Machine {
 
   async reachAndAskForUpdateSwitches(
     names: readonly string[]
-  ): Promise<() => Promise<Record<string, string>>> {
+  ): Promise<() => Promise<UpdateSwitches>> {
     return this.updateSwitches(names, await this.reachedWith(LOOK_AT_THE_SHELL_FILES))
   }
 

@@ -42,7 +42,8 @@ import {
   parsePreflight,
   type LoginShellSays,
   type MachineAnswer,
-  type MachineFacts
+  type MachineFacts,
+  type UpdateSwitches
 } from './remote/gitAccounts'
 import type { GitRunResult } from './gitSteps'
 import type { SuggestDeps } from './gitAccountSuggest'
@@ -107,7 +108,7 @@ interface RunningAsk extends AskOfTheLoginShell {
 
 interface KeptSwitches {
   shellFiles?: string
-  switches: Record<string, string>
+  switches: UpdateSwitches
   fromAsk: number
 }
 
@@ -371,7 +372,7 @@ export class GitMachineAccounts {
   }
 
   // ADR-0066
-  updateSwitches(machine: string, shellFiles?: string): () => Promise<Record<string, string>> {
+  updateSwitches(machine: string, shellFiles?: string): () => Promise<UpdateSwitches> {
     const kept = (): KeptSwitches | undefined => this.keptSwitches.get(machine)
     const noAnswer = this.asksWithNoAnswer.get(machine)
     const gaveNoneJustNow =

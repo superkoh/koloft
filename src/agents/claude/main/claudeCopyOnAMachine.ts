@@ -2,6 +2,7 @@ import { shq } from '@shared/shellQuote'
 import { signedByTeam } from '@agents/kit/main/ownCopy'
 import { COPY, NO_NETWORK, takeTheChosenCopy, TOLD } from '@agents/kit/main/ownCopyOnAMachine'
 import { ensureOwnCopyOnAMachine, type OwnCopyWanted } from '../../../main/remote/ownCopy'
+import type { UpdateSwitches } from '../../../main/remote/gitAccounts'
 import { ACCOUNT_ENV_HELD_IN_MEMORY } from '../../../main/remote/launch'
 import { agent } from '../agent'
 import { KOLOFTS_CLAUDE_ENV } from './advisorOnFable'
@@ -47,12 +48,16 @@ export function takeTheChosenClaude(
   wanted: OwnCopyWanted | undefined,
   tellThatTheirsIsNewer: boolean,
   loginPath: string | undefined,
-  updateSwitches: Record<string, string>
+  updateSwitches: UpdateSwitches
 ): string {
   if (!wanted) return ''
   const theirsMayBeOnTheLoginPath = loginPath ? `PATH="$PATH":${shq(loginPath)}\n` : ''
-  const switchedInTheirShell = Object.entries(updateSwitches)
-    .map(([name, value]) => `${shq(`${name}=${value}`)} `)
+  const switches = Object.entries(updateSwitches)
+  const takenOutInTheirShell = switches
+    .map(([name, now]) => (now === 'taken-out-by-their-profile' ? `-u ${name} ` : ''))
+    .join('')
+  const switchedInTheirShell = switches
+    .map(([name, now]) => (typeof now === 'object' ? `${shq(`${name}=${now.value}`)} ` : ''))
     .join('')
   return (
     theirsMayBeOnTheLoginPath +
@@ -60,19 +65,11 @@ export function takeTheChosenClaude(
       product: agent.productName,
       tabId,
       tellThatTheirsIsNewer,
-      beforeTheLook: `  koloft_doctor=$(koloft_limited env PATH=/nonexistent DISABLE_TELEMETRY=1 HTTPS_PROXY=${NO_NETWORK} https_proxy=${NO_NETWORK} ${switchedInTheirShell}"$${COPY}" doctor </dev/null 2>/dev/null)
+      beforeTheLook: `  koloft_doctor=$(koloft_limited env ${takenOutInTheirShell}PATH=/nonexistent DISABLE_TELEMETRY=1 HTTPS_PROXY=${NO_NETWORK} https_proxy=${NO_NETWORK} ${switchedInTheirShell}"$${COPY}" doctor </dev/null 2>/dev/null)
   ${UPDATES}=$(printf '%s\\n' "$koloft_doctor" | sed -n 's/^Auto-updates: \\([a-z]*\\).*/\\1/p')`,
       cannotReadTheSettings: `[ -z "$${UPDATES}" ] || printf '%s\\n' "$koloft_doctor" | grep -qx 'Invalid settings'`
     })
   )
-}
-
-// CC§44
-export function handTheSwitchesOfTheirShellToTheTab(switches: Record<string, string>): string {
-  const lines = Object.entries(switches).map(([name, value]) => `\n${name}=${shq(value)}`)
-  return lines.length
-    ? `${ACCOUNT_ENV_HELD_IN_MEMORY}="$${ACCOUNT_ENV_HELD_IN_MEMORY}"${shq(lines.join(''))}\n`
-    : ''
 }
 
 // CC§44

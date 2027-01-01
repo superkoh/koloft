@@ -40,6 +40,7 @@ import {
 import { LAUNCHED_WITH_SUFFIX, STANDING_SUFFIX, writeStandingFiles } from '../standingInstructions'
 import { STATUS_RELAY_FILE } from './statusRelay'
 import type { TabContent, TabProgram } from '../host/machine'
+import type { UpdateSwitches } from './gitAccounts'
 
 export interface MachinePackage {
   dir: string
@@ -182,6 +183,16 @@ const whatToEnsure = ({ ensureTool, ownCopy }: TabProgram, loginPath = ''): stri
       ? ` ${ensureTool}`
       : ''
 
+// AGY§3 CC§45
+const handTheUpdateSwitchesToTheTab = (switches: UpdateSwitches): string =>
+  Object.entries(switches)
+    .map(([name, now]) => {
+      const line = typeof now === 'object' ? `${name}=${shq(now.value)}` : `unset ${name}`
+      const unlessThisStartHasIt = now === 'not-set' ? `[ -n "\${${name}+set}" ] || ` : ''
+      return `${unlessThisStartHasIt}${ACCOUNT_ENV_HELD_IN_MEMORY}=${shq(`${line}\n`)}"$${ACCOUNT_ENV_HELD_IN_MEMORY}"\n`
+    })
+    .join('')
+
 export function tabScript(spec: TabSpec): string {
   const program = spec.program
   const { agentStartedUnder } = spec
@@ -254,7 +265,7 @@ sh "$M/ensure.sh"${whatToEnsure(program, spec.loginPath)} || exit $?
 cd ${shq(spec.cwd)}${spec.fallbackCwd ? ` || cd ${shq(spec.fallbackCwd)}` : ''} || exit 3
 rm -f "${H}.json" "${H}${STATUS_LOG_SUFFIX}" "${H}${LEVEL_SHOWN_SUFFIX}" "${T}.exit" "${T}.screen" "${T}.tmux" "${remoteHeldByFile(spec.tabId)}"
 ${removeReportsOfDeadAgentsUnder(spec.tmuxName, sessionIdOfTmux(spec.tmuxName) ?? spec.tmuxName)}
-${standingFilesOfThisTab}${program.beforeTmux}${passIntoATmuxThatHoldsOne(T, spec.tmuxName, spec.tabId)}
+${standingFilesOfThisTab}${program.beforeTmux}${handTheUpdateSwitchesToTheTab(spec.updateSwitches ?? {})}${passIntoATmuxThatHoldsOne(T, spec.tmuxName, spec.tabId)}
 [ -n "$${TAB_PASS_ENV}" ] && ( umask 077; printf '${TAB_PASS_ENV}=%s\\n' "$${TAB_PASS_ENV}" > "${T}${TAB_PASS_FILE_SUFFIX}" ); unset ${TAB_PASS_ENV}
 [ -n "$${ACCOUNT_ENV_HELD_IN_MEMORY}" ] && ( umask 077; printf '%s\\n' "$${ACCOUNT_ENV_HELD_IN_MEMORY}" > "${T}.env" ); unset ${ACCOUNT_ENV_HELD_IN_MEMORY}
 endsUnderTheTabThatStarted '${spec.tmuxName}'

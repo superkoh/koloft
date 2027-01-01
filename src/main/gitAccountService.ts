@@ -79,6 +79,7 @@ import {
   throughTempStore,
   type MachineRun
 } from './gitMachineAccounts'
+import type { UpdateSwitches } from './remote/gitAccounts'
 import type { GhResult } from '@core/gh'
 import type { GitRunResult } from './gitSteps'
 import type { PushAccess } from './githubApi'
@@ -664,7 +665,7 @@ export class GitAccountService {
   machineUpdateSwitches(
     machine: string,
     shellFiles: string | undefined
-  ): () => Promise<Record<string, string>> {
+  ): () => Promise<UpdateSwitches> {
     return this.onMachine.updateSwitches(machine, shellFiles)
   }
 

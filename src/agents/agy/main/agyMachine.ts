@@ -174,8 +174,7 @@ export async function launchAgy(machine: Machine, spec: AgyMachineLaunch): Promi
   )
   const attach = opened.mode === 'attach'
   const loginPath = attach ? '' : await opened.loginPath
-  // AGY§3
-  const env = attach ? undefined : { ...(await spec.updateSwitchesNow()), ...spec.env }
+  const updateSwitches = attach ? undefined : await spec.updateSwitchesNow()
   return {
     attach,
     tmuxName: opened.tmuxName,
@@ -185,7 +184,8 @@ export async function launchAgy(machine: Machine, spec: AgyMachineLaunch): Promi
     launchCommand: () =>
       opened.launchCommand(spec.tabId, {
         cwd: machine.bare(spec.cwd),
-        env,
+        env: attach ? undefined : spec.env,
+        updateSwitches,
         portOffset: spec.portOffset,
         standing: spec.standing,
         loginPath,
