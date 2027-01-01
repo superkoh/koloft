@@ -426,38 +426,56 @@ it('when the ended tab of a dead session is in another workspace, or a reload of
   expect(await tree()).toEqual({ A: { K: {}, 'its own': {} } })
 })
 
-it.each<{ chain: Chain; above: string[]; below: string[]; alreadyDead: string[] }>([
+it.each<{
+  chain: Chain
+  above: string[]
+  below: string[]
+  alreadyDead: string[]
+  removed: string[]
+}>([
   {
     chain: ['A', ['started', 'S'], ['started', 'K']],
     above: ['A'],
     below: ['K'],
-    alreadyDead: []
+    alreadyDead: [],
+    removed: []
   },
-  { chain: ['S', ['started', 'K']], above: [], below: ['K'], alreadyDead: [] },
+  { chain: ['S', ['started', 'K']], above: [], below: ['K'], alreadyDead: [], removed: [] },
   {
     chain: ['A', ['started', 'S'], ['typed', 'task']],
     above: ['A'],
     below: ['task'],
-    alreadyDead: []
+    alreadyDead: [],
+    removed: []
   },
-  { chain: ['S', ['forked', 'copy']], above: [], below: ['copy'], alreadyDead: [] },
+  { chain: ['S', ['forked', 'copy']], above: [], below: ['copy'], alreadyDead: [], removed: [] },
   {
     chain: ['A', ['started', 'S'], ['started', 'M'], ['started', 'K']],
     above: ['A'],
     below: ['M', 'K'],
-    alreadyDead: ['M']
+    alreadyDead: ['M'],
+    removed: []
   },
   {
     chain: ['A', ['started', 'S'], ['started', 'M']],
     above: ['A'],
     below: ['M'],
-    alreadyDead: ['M']
+    alreadyDead: ['M'],
+    removed: []
+  },
+  {
+    chain: ['A', ['typed', 'T'], ['started', 'S'], ['started', 'K']],
+    above: ['A'],
+    below: ['K'],
+    alreadyDead: [],
+    removed: ['T']
   }
 ])(
-  'Start again on a session that died before its first message was saved, with $above above it and $below below, of which $alreadyDead died before it, keeps its own place and what is under it, while it starts and once it has, each time it dies and is started again, and once Koloft was started again',
-  async ({ chain, above, below, alreadyDead }) => {
+  'Start again on a session that died before its first message was saved, with $above above it and $below below, of which $alreadyDead died before it, and with $removed between them already removed from the list, keeps its own place and what is under it, while it starts and once it has, each time it dies and is started again, and once Koloft was started again',
+  async ({ chain, above, below, alreadyDead, removed }) => {
     const around = (id: string): Nested => nested([...above, id, ...below])
     await build(chain)
+    removed.forEach(sidebar.removes)
     sidebar.itsTabBinds('S')
     alreadyDead.forEach(sidebar.diesWithNothingSaved)
     for (const [dead, next] of [

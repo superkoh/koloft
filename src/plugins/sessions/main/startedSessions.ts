@@ -22,7 +22,8 @@ export class StartedSessions {
 
   moved(oldTabId: string, newTabId: string): void {
     const startedOver = this.sessionOfTab.get(oldTabId) ?? this.sessionATabStartsOver.get(oldTabId)
-    if (startedOver !== undefined) this.sessionATabStartsOver.set(newTabId, startedOver)
+    if (startedOver !== undefined && !this.sessionOfTab.has(newTabId))
+      this.sessionATabStartsOver.set(newTabId, startedOver)
     this.sessionATabStartsOver.delete(oldTabId)
     const parent = this.parentOfWaitingTab.get(oldTabId)
     if (parent === undefined) return
@@ -50,6 +51,8 @@ export class StartedSessions {
       }
       if (previous === startedOver) {
         parents[REMOVED + previous] = sessionId
+        const movedUpUnder = parents[ROW_MOVED_UP + previous]
+        if (movedUpUnder) parents[ROW_MOVED_UP + sessionId] = movedUpUnder
         changed = true
       }
     }
@@ -98,7 +101,8 @@ export class StartedSessions {
   }
 
   aboveInTheList(rowId: string): string | undefined {
-    return this.parentOfRow(rowId) ?? this.parents()[ROW_MOVED_UP + rowId]
+    const sessionId = this.sessionATabStartsOver.get(rowId) ?? rowId
+    return this.parentOfRow(rowId) ?? this.parents()[ROW_MOVED_UP + sessionId]
   }
 
   tabStartingOver(sessionId: string): string | undefined {
