@@ -2103,13 +2103,24 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   instead?" and an empty prompt, and the answer that came 25 s later drew nothing.
   Both measured 2026-10-31, agy 1.4.12, Linux arm64, Docker `--network none`, tmux 3.3a,
   the API-key route against a fake Gemini server. macOS: not probed.
-- Ctrl+A, Ctrl+E and Ctrl+U edit the input box one line at a time: in `hello world`
-  Ctrl+A went before `h`, Ctrl+E after the last letter, Ctrl+U with the caret after the
-  third letter deleted those three, and at the line's end emptied it. In a two-line box
-  (`one`, LF, `two`) Ctrl+A went to the start of the second line; Ctrl+E then Ctrl+U
-  emptied that line, and a second Ctrl+U deleted the line break. 2026-11-09, agy 1.3.6,
-  Linux arm64, Docker `--network none`, tmux 3.3a, keys sent with `send-keys -H`, the
-  API-key route with the folder trusted. macOS: not probed.
+- **Ctrl+A, Ctrl+E and Ctrl+U edit the line the caret is on, on macOS as on Linux, but do
+  nothing in Vim Normal mode.** In `hello world` Ctrl+A went before `h`, Ctrl+E after the
+  last letter, Ctrl+U deleted what was left of the caret and at the line's end emptied the
+  line. In a two-line box (`one two`, LF, `three four`) each did the same to the line the
+  caret was on, first or second, and left the other alone. Ctrl+U at the start of the
+  second line deleted the line break.
+  - The same in the default editor and in Vim Insert mode, `Insert First` on or off.
+  - In Vim Normal mode none of the three moved the caret or changed the text, and neither
+    did Home (`ESC[H`) nor End (`ESC[F`); `0` and `$` moved the caret, and after an `i` the
+    Ctrl keys worked again.
+  2027-01-01, agy 1.6.4 (the GitHub release's arm64 builds, sha256 checked): a throwaway
+  macOS 27.2 tart VM, 2 runs a case, and Linux in Docker `--network none`, 3 runs a case,
+  each in a node-pty read by `@xterm/headless`, no tmux, the API-key route against a fake
+  Gemini server, `altScreenMode: always`, the default editor also inline; the caret
+  checked by typing an `X` after the key. (Home, End, `0`, `$` and `i`: 1 run on
+  macOS, 2 on Linux.)
+  1.3.6 in tmux 3.3a (Linux, default editor, 2026-11-09) did the same on one line and on
+  the second of two.
 
 ## §16 The local Connect API
 
