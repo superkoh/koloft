@@ -257,11 +257,10 @@ page.addEventListener(
 )
 
 const selecting = globalThis as unknown as SelectingPage & {
-  koloftSelectedWords: () => ReturnType<typeof selectedWords>
+  top: unknown
   requestAnimationFrame(fn: () => void): unknown
 }
-const NOWHERE = 'null'
-let endTold = NOWHERE
+let endTold = ''
 let endAsked = false
 const tellWhereTheSelectionEnds = (end: ReturnType<typeof endOfSelection>): void => {
   const now = JSON.stringify(end)
@@ -278,8 +277,12 @@ const theSelectionMayHaveMoved = (): void => {
   })
 }
 // PLATFORM§108
-if (!/^https?:$/.test(guest.location.protocol)) {
-  selecting.koloftSelectedWords = () => selectedWords(selecting)
+const isAFrameInAPage = selecting.top !== globalThis
+if (!isAFrameInAPage) tellWhereTheSelectionEnds(null)
+if (!isAFrameInAPage && !/^https?:$/.test(guest.location.protocol)) {
+  ipcRenderer.on('browser:read-selected-words', () =>
+    ipcRenderer.send('browser:selected-words-read', selectedWords(selecting))
+  )
   for (const moved of ['selectionchange', 'scroll', 'resize', 'pageshow'])
     page.addEventListener(moved, theSelectionMayHaveMoved, true)
   page.addEventListener('pagehide', () => tellWhereTheSelectionEnds(null), true)

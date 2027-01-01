@@ -19,7 +19,7 @@ interface PageRange {
   endOffset: number
   commonAncestorContainer: PageNode
   intersectsNode(node: PageNode): boolean
-  getClientRects(): ArrayLike<{ right: number; bottom: number; top: number }>
+  getClientRects(): Iterable<{ right: number; bottom: number; top: number; width: number }>
 }
 
 interface TextWalker {
@@ -52,8 +52,8 @@ function selectedRange(page: SelectingPage): { range: PageRange; said: string } 
 }
 
 export function endOfSelection(page: SelectingPage): PageSpot | null {
-  const rects = selectedRange(page)?.range.getClientRects()
-  const end = rects?.[rects.length - 1]
+  const rects = [...(selectedRange(page)?.range.getClientRects() ?? [])]
+  const end = rects.findLast((rect) => rect.width > 0)
   if (!end || end.bottom < 0 || end.top > page.innerHeight) return null
   return { right: end.right / page.innerWidth, bottom: end.bottom / page.innerHeight }
 }

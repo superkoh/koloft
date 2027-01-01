@@ -71,6 +71,8 @@ export const CHANNELS = {
   pickStop: 'browser:pick-stop',
   selectionEnd: 'browser:selection-end',
   selectedWords: 'browser:selected-words',
+  readSelectedWords: 'browser:read-selected-words',
+  selectedWordsRead: 'browser:selected-words-read',
   permissionUndecided: 'browser:permission-undecided',
   linkBlocked: 'browser:link-blocked',
   openBackground: 'browser:open-background',

@@ -22,9 +22,6 @@ export interface PageToolsDeps {
   underTest: boolean
 }
 
-// PLATFORM§108
-const WORLD_OF_THE_PRELOAD = 999
-
 function htmlFileIn(page: WebContents): string | null {
   const path = pagePathOf(page.getURL())
   return path && isWebPagePath(path) ? path : null
@@ -195,13 +192,14 @@ export class PageTools {
 
   async selectedWords(id: unknown): Promise<(PageWords & { path: string }) | null> {
     const guest = this.tabPage(id)
-    const path = guest && htmlFileIn(guest)
-    if (!path) return null
-    const words: PageWords | null = await guest.executeJavaScriptInIsolatedWorld(
-      WORLD_OF_THE_PRELOAD,
-      [{ code: 'koloftSelectedWords()' }]
-    )
-    return words && { ...words, path }
+    if (!guest || !htmlFileIn(guest)) return null
+    // PLATFORM§108
+    const words = await new Promise<PageWords | null>((resolve) => {
+      guest.mainFrame.ipc.once(CHANNELS.selectedWordsRead, (_e, read) => resolve(read))
+      guest.mainFrame.send(CHANNELS.readSelectedWords)
+    })
+    const path = htmlFileIn(guest)
+    return words && path ? { ...words, path } : null
   }
 
   async pick(id: unknown, tabId: unknown): Promise<string | null> {

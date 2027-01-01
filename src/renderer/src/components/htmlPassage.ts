@@ -3,7 +3,9 @@ import type { PageWords } from '@shared/types'
 import { MARKDOWN_IT_NEWLINE, passageAt, type Passage } from './changesModel'
 
 const FEWEST_CHARS_ALIKE = 20
+const FEWEST_ALIKE_ON_EACH_SIDE = 3
 const QUOTED_CHARS_KEPT = 2000
+const HALF_A_CHARACTER_AT_AN_END = /^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g
 const HOLDS_NO_PAGE_TEXT = new Set(['script', 'style', 'noscript', 'template'])
 
 class TextWithoutSpaces {
@@ -76,8 +78,13 @@ function theOneMostAlike(
   let best: number | null = null
   let most = -1
   for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + 1)) {
-    const alike =
-      charsAlike(text, at - 1, before, -1) + charsAlike(text, at + words.length, after, 1)
+    const ahead = charsAlike(text, at - 1, before, -1)
+    const behind = charsAlike(text, at + words.length, after, 1)
+    const isAlikeOnBothSides =
+      ahead >= Math.min(FEWEST_ALIKE_ON_EACH_SIDE, before.length) &&
+      behind >= Math.min(FEWEST_ALIKE_ON_EACH_SIDE, after.length)
+    if (words.length < FEWEST_CHARS_ALIKE && !isAlikeOnBothSides) continue
+    const alike = ahead + behind
     if (alike === most) best = null
     if (alike <= most) continue
     most = alike
@@ -98,11 +105,16 @@ export function findInHtml(
     const at = theOneMostAlike(page.text, words, around)
     return at === null ? null : page.inTheFile(at, words.length)
   }
+  const saysNothingOfWhereItIs = !/\p{L}/u.test(words)
+  if (saysNothingOfWhereItIs) return null
   const file = new TextWithoutSpaces()
   file.add(html, (i) => i)
   const at = file.text.indexOf(words)
-  const isTheOnlyOne = at >= 0 && file.text.indexOf(words, at + 1) < 0
-  return isTheOnlyOne ? file.inTheFile(at, words.length) : null
+  if (at < 0 || file.text.indexOf(words, at + 1) >= 0) return null
+  const [from, to] = file.inTheFile(at, words.length)
+  const isPartOfAWord =
+    /^\w\w/.test(html.slice(from - 1, from + 1)) || /^\w\w/.test(html.slice(to, to + 2))
+  return isPartOfAWord ? null : [from, to]
 }
 
 function aroundTheWords(source: string, from: number, length: number): string {
@@ -110,7 +122,8 @@ function aroundTheWords(source: string, from: number, length: number): string {
   const room = Math.max(0, QUOTED_CHARS_KEPT - length)
   const start = Math.max(0, from - Math.floor(room / 2))
   const end = start + QUOTED_CHARS_KEPT
-  return (start ? '…' : '') + source.slice(start, end) + (end < source.length ? '…' : '')
+  const quoted = source.slice(start, end).replace(HALF_A_CHARACTER_AT_AN_END, '')
+  return (start ? '…' : '') + quoted + (end < source.length ? '…' : '')
 }
 
 export async function passageInHtml(rel: string, html: string, page: PageWords): Promise<Passage> {
