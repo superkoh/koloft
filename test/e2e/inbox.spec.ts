@@ -363,7 +363,10 @@ test('the sidebar Inbox edge stays still while nothing new arrives, turns once w
 }) => {
   const entry = page.locator('.ibx-entry')
   const turning = (): Promise<number> =>
-    entry.evaluate((el) => el.getAnimations().filter((a) => !(a instanceof CSSTransition)).length)
+    entry.evaluate(
+      (el) =>
+        el.getAnimations({ subtree: true }).filter((a) => !(a instanceof CSSTransition)).length
+    )
   await waitBooted(page)
   await ownerWatchesTheWindow(app, env)
   await startSessionIn(page, 'ws-a')

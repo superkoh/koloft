@@ -24,9 +24,9 @@ export interface AgyTabWithASender {
   senderTab: string
 }
 
-export async function aClaudeTabToSendFrom(page: Page): Promise<string> {
-  await startSessionIn(page, 'ws-b')
-  const sender = wsRows(page, 'ws-b').first()
+export async function aClaudeTabToSendFrom(page: Page, wsName = 'ws-b'): Promise<string> {
+  await startSessionIn(page, wsName)
+  const sender = wsRows(page, wsName).first()
   await expect(sender).toHaveClass(/\bst-waiting\b/, { timeout: 30_000 })
   return (await sender.getAttribute('data-tab-id'))!
 }

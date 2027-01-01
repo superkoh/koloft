@@ -30,6 +30,8 @@ import {
   codexAsksTrustInAFolderNobodyAnsweredFor,
   installCodex,
   installFakeGh,
+  killEveryProcessNaming,
+  processesNaming,
   seedNoClaudeAccountButStillSetUp,
   seededAccount,
   seedSettings,
@@ -2713,6 +2715,86 @@ test.describe('Codex sessions through the real method chooser, process transport
       await expect(page.locator('.acct-login-state.bad')).toHaveCount(0)
     } finally {
       await quitAndClose(app)
+    }
+  })
+
+  // CODEX§15 CC§7
+  test('once codex cannot be run, Refresh usage in Settings ▸ Accounts says so beside the use read before; Probe now in the usage popover then says at once that the codex put back is too old, in words that fit the popover; and Refresh usage shows the new use without any such words at once when codex works again, though pressed while an automatic read still runs', async ({
+    env
+  }) => {
+    installCodex(env, '{"usedPercent":40}')
+    seedSettings(env, { hintsOff: true })
+    const codex = path.join(env.fakeBin, 'codex')
+    const codexElsewhere = path.join(env.home, 'codex-elsewhere')
+    const olderThanKoloftTakes = path.join(env.fakeBin, 'fake-codex-version')
+    const claudeUsage = await startEchoServer()
+    let claudeAnswers = true
+    const letClaudeAnswer: (() => void)[] = []
+    claudeUsage.route('/v1/messages', (_req, res) => {
+      if (claudeAnswers) res.end('{}')
+      else letClaudeAnswer.push(() => res.end('{}'))
+    })
+    env.launchEnv.KOLOFT_PROBE_BASE_URL = claudeUsage.origin
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const openAccounts = async (): Promise<void> => {
+        await sendShortcut(app, 'shortcut:open-settings')
+        await page.getByRole('tab', { name: 'Accounts', exact: true }).click()
+      }
+      const untilThePressHasReachedMain = (): Promise<unknown> =>
+        page.evaluate(() => window.api.accounts.list())
+      const row = page.locator('.acct-row', { hasText: E2E_CODEX_ACCOUNT })
+      const weekly = row.locator('.acct-meter[data-win="7d"] .m-pct')
+      const refresh = page.getByRole('button', { name: 'Refresh usage' })
+      await openAccounts()
+      await expect(weekly).toHaveText('40%')
+
+      fs.renameSync(codex, codexElsewhere)
+      killEveryProcessNaming(codex)
+      await expect.poll(() => processesNaming(codex)).toEqual([])
+      await refresh.click()
+      await expect(row).toContainText('Could not run Codex CLI from your shell environment.')
+      await expect(weekly).toHaveText('40%')
+      await snap(page, 'accounts-why-codex-cannot-run')
+      await page.keyboard.press('Escape')
+      await expect(row).toHaveCount(0)
+
+      fs.writeFileSync(olderThanKoloftTakes, '0.1.0')
+      fs.renameSync(codexElsewhere, codex)
+      await page.locator('.tbu').click()
+      await page.locator('.tbu-pop').getByRole('button', { name: 'Probe now' }).click()
+      await expect(page.locator('.tbu-pop .tbu-row', { hasText: E2E_CODEX_ACCOUNT })).toContainText(
+        'this Mac has 0.1.0'
+      )
+      const widerThanThePopover = await page
+        .locator('.tbu-pop .tbu-rows')
+        .evaluate((rows) => rows.scrollWidth - rows.clientWidth)
+      expect(widerThanThePopover).toBeLessThanOrEqual(0)
+      await snap(page, 'usage-popover-why-codex-cannot-run')
+      await page.keyboard.press('Escape')
+      await expect(page.locator('.tbu-pop')).toHaveCount(0)
+
+      claudeAnswers = false
+      await openAccounts()
+      await expect(row).toContainText('this Mac has 0.1.0')
+      await expect.poll(() => letClaudeAnswer.length).toBeGreaterThan(0)
+      fs.writeFileSync(
+        path.join(env.userData, 'codex-homes', E2E_CODEX_ACCOUNT, 'auth.json'),
+        '{"usedPercent":55}'
+      )
+      fs.rmSync(olderThanKoloftTakes)
+      await refresh.click()
+      await untilThePressHasReachedMain()
+      claudeAnswers = true
+      for (const answer of letClaudeAnswer) answer()
+      await expect(weekly).toHaveText('55%')
+      await expect(row).not.toContainText('this Mac has')
+      await expect(row).not.toContainText('Probe failed')
+    } finally {
+      await quitAndClose(app)
+      await claudeUsage.close()
     }
   })
 

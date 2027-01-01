@@ -2,13 +2,20 @@ interface Reports {
   starter: string
   sent: number
   taken: number
+  sentTo?: string
 }
 
 export class ReportsToStarters {
   private byHelperTab = new Map<string, Reports>()
 
-  sent(helperTab: string, starter: string): void {
-    this.of(helperTab, starter).sent++
+  sent(helperTab: string, starter: string, starterTab: string): void {
+    const r = this.of(helperTab, starter)
+    r.sent++
+    r.sentTo = starterTab
+  }
+
+  sentTo(helperTab: string): string | undefined {
+    return this.byHelperTab.get(helperTab)?.sentTo
   }
 
   taken(helperTab: string, starter: string, helperIsMidTurn: boolean): void {

@@ -26,7 +26,8 @@ export function pidAlive(pid: number): boolean {
 // PLATFORM§3
 export const SHORT_TMP_DIR = process.platform === 'darwin' ? '/tmp' : os.tmpdir()
 export const MACOS_PID_AT_MOST_FIVE_DIGITS = '\\d{1,5}'
-const OPEN_SHIM_TOKEN = `(${MACOS_PID_AT_MOST_FIVE_DIGITS})-[0-9a-f-]{36}$`
+export const BEING_REMOVED = '-being-removed'
+const OPEN_SHIM_TOKEN = `(${MACOS_PID_AT_MOST_FIVE_DIGITS})-[0-9a-f-]{36}(?:${BEING_REMOVED})?$`
 export const OPEN_SHIM_FOLDER = new RegExp(`^${OPEN_SHIM_TOKEN}`)
 export const OPEN_REQUEST_FOLDER = new RegExp(`^koloft-cx-open-${OPEN_SHIM_TOKEN}`)
 

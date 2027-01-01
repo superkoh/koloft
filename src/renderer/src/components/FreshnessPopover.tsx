@@ -52,6 +52,7 @@ function useGitAccountView(
   const openGitAccounts = useStore((s) => s.openGitAccounts)
   const shown = !!ws
   const machine = ws?.remote?.host
+  const where = machine ?? 'this Mac'
   const acct = shown ? ws?.gitAccount : undefined
   const picked = acct?.id
   const [switching, setSwitching] = useState(false)
@@ -121,7 +122,7 @@ function useGitAccountView(
     if (acct.ssh?.kind === 'https-refused')
       notes.push({
         warn: true,
-        text: `${acct.ssh.sshOnly ? 'This server allows SSH only' : 'This server turned https away, so it may allow SSH only'} — ${acct.login} has no SSH key on this Mac yet.`
+        text: `${acct.ssh.sshOnly ? 'This server allows SSH only' : 'This server turned https away, so it may allow SSH only'} — ${acct.login} has no SSH key on ${where} yet.`
       })
   }
   if (!acct && suggestion) {
@@ -163,7 +164,7 @@ function useGitAccountView(
         <div className="tbu-sep" />
         <div className="tbu-pop-head">
           <span>
-            Account · {host} on {machine ?? 'this Mac'}
+            Account · {host} on {where}
           </span>
         </div>
         {noteRows}
@@ -208,7 +209,7 @@ function useGitAccountView(
         {!withCounts && accountHead}
         <div className="tbu-row">
           <div className="fx-note">
-            Key for {acct.login} on this Mac. Add it to your {gitPlatformName(acct.platform)} SSH
+            Key for {acct.login} on {where}. Add it to your {gitPlatformName(acct.platform)} SSH
             keys, then check again.
           </div>
           <pre className="acct-login-tail">{publicKey}</pre>
@@ -271,7 +272,7 @@ function useGitAccountView(
         ) : refused ? (
           <button
             className="tbu-act"
-            title={`Makes an SSH key on this Mac for ${acct.login} only`}
+            title={`Makes an SSH key on ${where} for ${acct.login} only`}
             onClick={() => void window.api.gitAccounts.makeSshKey(wsPath)}
           >
             <IconPlus size={14} />
