@@ -782,6 +782,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     test.setTimeout(180_000)
     withFakeGcm(env)
     const forge = await startFakeForge('gitea')
+    forge.addUser(GITEA_BOB_TOKEN, { login: 'bob' })
     forge.refuseHttps()
     repoOn(env.workspaces.a, `ssh://git@127.0.0.1:${A_CLOSED_PORT}/acme/app.git`)
     seedGcmAccount(env, 'gitea', forge.url, 'bob', GITEA_BOB_TOKEN, [env.workspaces.a])

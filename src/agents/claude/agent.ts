@@ -5,6 +5,7 @@ import { SLOT_ADDITIONS, SLOT_FILLS } from './prompts/text'
 import { inputBoxDraft } from './shared/inputBox'
 import { claudePriceOf } from './shared/claudePrices'
 import { FOR_KOLOFTS_COPY, WITH_THE_INTERRUPT_HOOK } from './shared/interruptHookSettings'
+import { SAY_SETTINGS_FILES_NAMED_BY_JOBS_SH } from './shared/settingsFilesOfStoppedJobs'
 
 export const agent = {
   id: 'claude',
@@ -59,6 +60,7 @@ export const agent = {
     `${of}.json`,
     `${of}${WITH_THE_INTERRUPT_HOOK}`
   ]),
+  shellSayingTabFilesItsJobsStartFromOrFailing: SAY_SETTINGS_FILES_NAMED_BY_JOBS_SH,
   // CC§2
   atTopOfSessionFolder: {
     internalNames: ['tasks'],
