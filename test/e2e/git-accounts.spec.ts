@@ -253,6 +253,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     const { app, page } = await launched(env)
     try {
       await startAddingGithubAccount(page)
+      await expect(page.locator('.acct-add')).toContainText('Enter this code there')
       await page.getByRole('button', { name: 'Use a token instead' }).click()
       const box = page.getByPlaceholder('Paste a token (ghp_…)')
       await box.fill('github_pat_fine')
