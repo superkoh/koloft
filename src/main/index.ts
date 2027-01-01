@@ -6180,7 +6180,8 @@ const hosts = new Hosts(
         firstHeartbeatDone: () => remoteSync?.firstRoundDone(machine) ?? Promise.resolve(),
         loginPath: () => gitAccounts?.machineLoginPath(machine) ?? Promise.resolve(''),
         updateSwitches: (shellFiles) =>
-          gitAccounts?.machineUpdateSwitches(machine, shellFiles) ?? (async () => ({}))
+          gitAccounts?.machineUpdateSwitches(machine, shellFiles) ?? (async () => ({})),
+        wasATabHere: (tabId) => savedOpenTabs.tabs.some((tab) => tab.tabIds?.includes(tabId))
       }
     })
 )

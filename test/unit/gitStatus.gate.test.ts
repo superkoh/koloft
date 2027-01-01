@@ -6,6 +6,7 @@ import { execFileSync } from 'child_process'
 import { gitStatus } from '../../src/main/gitStatus'
 import { filterGitSpawns, parseGitSpawns, type GitSpawn } from '../e2e/helpers/gitSpawnLog'
 import { gitOnPath, realGit, recordArgv, restorePath, seedRepo } from './helpers/gitShim'
+import { A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN } from './helpers/busyMachine'
 
 let tmp: string
 let repo: string
@@ -77,8 +78,9 @@ describe('the in-flight gate', () => {
 
     const fresh = path.join(repo, 'fresh.txt')
     const a = gitStatus(repo, base)
-    await vi.waitFor(() =>
-      expect(readLog(realGitAnsweredLog).some((s) => s.argv.includes('--others'))).toBe(true)
+    await vi.waitFor(
+      () => expect(readLog(realGitAnsweredLog).some((s) => s.argv.includes('--others'))).toBe(true),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
     )
     fs.writeFileSync(fresh, 'new\n')
     const b = gitStatus(repo, base)

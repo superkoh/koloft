@@ -268,9 +268,10 @@ if (verb === 'new-session') {
   process.exit(0)
 } else if (verb === 'source-file') {
   for (const line of fs.readFileSync(rest[rest.length - 1], 'utf8').split('\n')) {
-    const [cmd, t, name, key, value] = line.split(' ')
-    if (cmd !== 'set-environment' || t !== '-t') continue
-    fs.writeFileSync(envFile(name), JSON.stringify({ ...sessionEnv(name), [key]: value }))
+    const [, name, key, quoted, plain] =
+      /^set-environment -t (\S+) (\S+) (?:"([^"]*)"|(\S+))$/.exec(line) ?? []
+    if (!name) continue
+    fs.writeFileSync(envFile(name), JSON.stringify({ ...sessionEnv(name), [key]: quoted ?? plain }))
   }
   process.exit(0)
 } else if (verb === 'show-environment') {
@@ -280,7 +281,7 @@ if (verb === 'new-session') {
   process.stdout.write(`${key}=${value}\n`)
   process.exit(0)
 } else if (verb === 'has-session') {
-  process.exit(alive(pidOf(flagVal('-t'))) ? 0 : 1)
+  process.exit(alive(pidOf(flagVal('-t').replace(/^=/, ''))) ? 0 : 1)
 } else if (verb === 'kill-session') {
   const name = flagVal('-t')
   const pid = pidOf(name)
