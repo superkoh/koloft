@@ -57,6 +57,7 @@ import {
   type World
 } from './helpers/agentTabs'
 import { THIS_TEST_RUNS } from './helpers/endsWithThisTest'
+import { A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN } from './helpers/busyMachine'
 
 const WORKSPACE_ON_THE_MACHINE = '/home/me/api'
 const TAB = 'codex-on-a-full-machine'
@@ -272,7 +273,10 @@ describe("when the shared connection to a machine has no room for Codex's own ss
     const machine = 'codex-side-line-box'
     await sessions.refreshMachineHistory(machine, true).catch(() => {})
     expect(connectionsUsed()[0]).toBe('%C')
-    await vi.waitFor(() => expect(nextBackgroundCommandUses(machine)).toBe('%C-spill'))
+    await vi.waitFor(
+      () => expect(nextBackgroundCommandUses(machine)).toBe('%C-spill'),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
     const asked = connectionsUsed().length
     await sessions.refreshMachineHistory(machine, true).catch(() => {})
     expect(connectionsUsed()[asked]).toBe('%C-spill')
@@ -282,8 +286,14 @@ describe("when the shared connection to a machine has no room for Codex's own ss
   it("a remote Codex tab's line to its app-server, once refused, moves the machine to a connection of its own, which the tab's next try then uses", async () => {
     const machine = 'codex-tab-line-box'
     const tui = await openTabAndSayHello(machine)
-    await vi.waitFor(() => expect(connectionsUsed(THE_TABS_LINE)).toEqual(['%C']))
-    await vi.waitFor(() => expect(nextBackgroundCommandUses(machine)).toBe('%C-spill'))
+    await vi.waitFor(
+      () => expect(connectionsUsed(THE_TABS_LINE)).toEqual(['%C']),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
+    await vi.waitFor(
+      () => expect(nextBackgroundCommandUses(machine)).toBe('%C-spill'),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
     await vi.waitFor(() => expect(connectionsUsed(THE_TABS_LINE)).toEqual(['%C', '%C-spill']), {
       timeout: 5000
     })
@@ -344,7 +354,10 @@ describe("when the shared connection to a machine has no room for Codex's own ss
       const machine = 'codex-tab-line-stopped-box'
       const tui = await openTabAndSayHello(machine)
       const line = await theTabsLineOnTheSecondConnection()
-      await vi.waitFor(() => expect(connectionsUsed(THE_TABS_LINE)).toContain('%C-spill'))
+      await vi.waitFor(
+        () => expect(connectionsUsed(THE_TABS_LINE)).toContain('%C-spill'),
+        A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+      )
       await sessions.stopAll()
       await line.closed
       expect(nextBackgroundCommandUses(machine)).toBe('%C-spill')

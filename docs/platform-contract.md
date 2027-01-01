@@ -3407,6 +3407,14 @@ forwarded` and still **exits 0**, and the forward stays; the spec exactly as ask
   off the screen (2026-12-06,
   tmux 3.3a in the e2e sshd image, `printf` of the line and a 90-character line, then
   `resize-window`).
+- **`list-clients` goes on naming a client whose ssh line went silent for about 16 minutes.**
+  A Mac that crashes or loses its network sends no goodbye, and a stock sshd asks nothing
+  itself (`sshd -T`: `clientaliveinterval 0`, `tcpkeepalive yes`), so only the machine's own
+  TCP gives up (`tcp_retries2` 15). The client was gone after 950 s with a pane that printed
+  every second, 955 s with one that printed nothing under tmux's status line, and 963 s with
+  one that printed nothing and `status off`, as in Koloft's tmux.conf. (2026-12-30, tmux 3.3a
+  and OpenSSH_9.2p1 in the `koloft-e2e-sshd` Docker image, an ssh with Koloft's
+  `ServerAliveInterval=15`, its packets dropped both ways with iptables, one run each.)
 - **The tmux client exits 0 however the program in the pane ends** — exit 1, SIGKILL, or
   the session killed from outside — and prints `[exited]`. To pass the program's code on,
   the pane's shell runs it in a subshell, writes `$?` to a file, and the script that ran
@@ -4613,6 +4621,9 @@ server unless a line says so.
   unknown one with `Permission denied (publickey).` and exit 255. `core.sshCommand = "ssh
   -i '<key>' -o IdentitiesOnly=yes"` in an included file carried a fetch and a push, on
   that Gitea and, with the key Koloft made added through GitLab's API, on that GitLab.
+- **`GIT_SSH_COMMAND` in the environment wins over `core.sshCommand`**: with both set,
+  `git fetch` ran only the environment's (git 2.54, 2026-12-31). So a run that sets it, to
+  add `-o BatchMode=yes`, has to start from the repository's own `core.sshCommand`.
 - Measured 2026-10-13 with Apple git 2.54 and OpenSSH 10.3p1 on macOS 27.0, a temp
   `HOME`, a 403 stub on 127.0.0.1, and a Gitea 1.24.6 and a GitLab CE 19.4.2 in Docker with
   throwaway users and keys.

@@ -2637,12 +2637,12 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(deps.error).toHaveBeenCalledWith(expect.stringContaining('Connection refused'))
   })
 
-  it("starts agy on that machine over ssh, on the account's own folder there with Koloft's title and hook scripts from its machine package, the owner's own settings and hooks kept, the API key in the tab's env, and the folder trusted when asked", async () => {
+  it("starts agy on that machine over ssh, on the account's own folder there with Koloft's title and hook scripts from its machine package, the owner's own settings kept and their hooks too but for the items agy refuses, the API key in the tab's env, and the folder trusted when asked", async () => {
     fake.apiKey = 'key-1'
     machine.config = {
       ...machine.config,
       ownersSettings: { theme: 'dark', trustedWorkspaces: ['/elsewhere'] },
-      ownersHooks: { mine: { Stop: [] } }
+      ownersHooks: { mine: { Stop: [] }, entries: [{ path: 'x' }], $schema: 'x' }
     }
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, trustFolder: true, firstPrompt: 'hi' })
     const [spec] = machine.launches

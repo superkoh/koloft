@@ -130,6 +130,7 @@ import {
 } from './codexLaunchConfig'
 import {
   configWithoutTheProject,
+  withTheSandboxOfTheNearestFile,
   couldNotReadTheProject,
   couldNotSetTheLimits,
   couldNotTellThatItIsHeldBack,
@@ -147,6 +148,7 @@ import {
   namedLimits,
   namesThePick,
   runsUnasked,
+  saysItAsks,
   type PickedLimits,
   limitsTheProjectGave,
   noLongerAsksAboutEachCommand,
@@ -598,6 +600,7 @@ interface CodexRun extends StoredRun {
   startsNext?: { permission: LaunchPermission; limits?: object }
   mayHoldAPickNobodyNoted?: boolean
   unaskedByAPick?: boolean
+  neverAskedBeforeAPick: Set<string>
 }
 
 type PermissionItRanWith = Pick<CodexRun, 'permission' | 'bypassing' | 'unaskedByAPick'>
@@ -935,7 +938,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         machine
           ? { ...event.thread, cwd: this.machineDeps().keyed(machine, event.thread.cwd) }
           : event.thread,
-        event.change
+        event.change,
+        bound.permission === 'bypass' && !bound.conductor && saysItAsks(event.limits)
+          ? 'default'
+          : bound.permission
       )
       if (forkedFrom && bound.info) this.deps.forked(forkedFrom, bound.info.sessionId)
       this.listenToItsThread(bound, event.thread.id)
@@ -966,11 +972,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const { info, startsNext, limitsNamedInEachItStarted: named } = run
     const isTheOneItTookUp = !info && change === 'switch'
     const left = info?.nativeSessionId
+    const itsServerGaveFullAccess =
+      change === 'switch' && itsServerMayNameLimits(run) && hasFullAccess(limits)
+    if (isTheOneItTookUp && run.permission === 'bypass' && saysItAsks(limits)) {
+      this.keepAsOneThatAsks(run, this.keyOf(thread.id, run.machine))
+      if (run.tookUpAConversation) run.bypassing = itsServerGaveFullAccess
+    }
     if (isTheOneItTookUp || left === thread.id) return
     const { permission, bypassing, unaskedByAPick } = run
     if (left) run.permissionOfEachItLeft[left] = { permission, bypassing, unaskedByAPick }
-    const itsServerGaveFullAccess =
-      change === 'switch' && itsServerMayNameLimits(run) && hasFullAccess(limits)
     if (forkedNowFrom) {
       if (named[forkedNowFrom]) named[thread.id] = named[forkedNowFrom]
       run.bypassing ||= !!run.tookUpAConversation && itsServerGaveFullAccess
@@ -1000,6 +1010,19 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (run.info?.nativeSessionId !== threadId) return
     run.unaskedByAPick = isAPickNeverToAsk(pick)
     if (run.tookUpAConversation) run.bypassing = run.unaskedByAPick
+    const key = run.info.sessionId
+    if (!run.unaskedByAPick) this.keepAsOneThatAsks(run, key)
+    else if (run.neverAskedBeforeAPick.delete(key)) {
+      if (run.tookUpAConversation) run.permission = 'bypass'
+      this.store.updateMember(key, { permission: 'bypass' })
+    }
+  }
+
+  private keepAsOneThatAsks(run: CodexRun, key: string): void {
+    if (run.conductor || this.permissionAResumeKeeps(key) !== 'bypass') return
+    run.neverAskedBeforeAPick.add(key)
+    if (run.tookUpAConversation) run.permission = 'default'
+    this.store.updateMember(key, { permission: undefined })
   }
 
   private permissionOfANewTab(): LaunchPermission {
@@ -1506,6 +1529,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       unaskedByAPick: known.unaskedByAPick,
       permissionOfEachItLeft: known.permissionOfEachItLeft ?? {},
       limitsNamedInEachItStarted: known.limitsNamedInEachItStarted ?? {},
+      neverAskedBeforeAPick: new Set(),
       conductor: known.conductor,
       home: known.home,
       shim: known.shim,
@@ -1872,7 +1896,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const machine = parseRemoteKey(cwd)?.host
     const bareCwd = barePath(cwd)
     const outsideEveryProject = (): Promise<Record<string, unknown> | undefined> =>
-      this.configAt(home, OUTSIDE_EVERY_PROJECT).then(({ config }) => config)
+      this.configAt(home, OUTSIDE_EVERY_PROJECT).then(
+        ({ config, layers }) => config && withTheSandboxOfTheNearestFile(config, layers)
+      )
     const [read, accountOnAMachine] = machine
       ? await Promise.all([
           this.machineConfigAt(machine, bareCwd, version),
@@ -2977,6 +3003,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         tookUpAConversation: !!opts.resumeSessionId,
         permissionOfEachItLeft: {},
         limitsNamedInEachItStarted: {},
+        neverAskedBeforeAPick: new Set(),
         conductor,
         machine,
         serverKey: machine && serverKey,

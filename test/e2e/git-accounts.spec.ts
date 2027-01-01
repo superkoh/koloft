@@ -776,12 +776,13 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     }
   })
 
-  test('GA-13: a Gitea that allows SSH only is named in the panel after a fetch; Make a key leaves a key for bob in Koloft’s folder, switches the repository to it, shows the public key with the keys page, does not blame the key when the SSH server cannot be reached, and removing bob deletes the key', async ({
+  test('GA-13: a Gitea that allows SSH only is named in the panel after a fetch; Make a key leaves a key for bob in Koloft’s folder, switches the repository to it, shows the public key with the keys page, says so and does not blame the key when the SSH server cannot be reached, and removing bob deletes the key', async ({
     env
   }) => {
     test.setTimeout(180_000)
     withFakeGcm(env)
     const forge = await startFakeForge('gitea')
+    forge.addUser(GITEA_BOB_TOKEN, { login: 'bob' })
     forge.refuseHttps()
     repoOn(env.workspaces.a, `ssh://git@127.0.0.1:${A_CLOSED_PORT}/acme/app.git`)
     seedGcmAccount(env, 'gitea', forge.url, 'bob', GITEA_BOB_TOKEN, [env.workspaces.a])
@@ -798,6 +799,10 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
         })
       ).toBeVisible({ timeout: ACCOUNT_SHOWS_WITHIN_MS })
       await panel.locator('.tbu-act', { hasText: 'Make a key for bob' }).click()
+      await expect(page.locator('.toast-msg')).toHaveText(
+        /^Koloft could not check the SSH key on this Mac \(.*Connection refused\)\.$/,
+        { timeout: ACCOUNT_SHOWS_WITHIN_MS }
+      )
 
       await expect(panel.locator('.acct-login-tail')).toContainText(
         /^ssh-ed25519 \S+ bob@koloft$/,
