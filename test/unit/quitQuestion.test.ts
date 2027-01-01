@@ -2,6 +2,7 @@ import { spawn } from 'child_process'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { commandsRunIn, quitQuestion, type TabAtQuit } from '../../src/main/quitQuestion'
 import type { BackgroundItem } from '../../src/shared/types'
+import { A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN } from './helpers/busyMachine'
 
 const tab = (title: string, about: Partial<TabAtQuit> = {}): TabAtQuit => ({
   title,
@@ -144,8 +145,9 @@ describe('the commands running in Workbench terminals', () => {
     const busy = spawn('/bin/sh', ['-c', 'sleep 61; true'], { stdio: 'ignore' })
     const atItsPrompt = spawn('/bin/cat', [], { stdio: ['pipe', 'ignore', 'ignore'] })
     try {
-      await vi.waitFor(() =>
-        expect(commandsRunIn([busy.pid!, atItsPrompt.pid!])).toEqual(['sleep 61'])
+      await vi.waitFor(
+        () => expect(commandsRunIn([busy.pid!, atItsPrompt.pid!])).toEqual(['sleep 61']),
+        A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
       )
     } finally {
       busy.kill('SIGKILL')

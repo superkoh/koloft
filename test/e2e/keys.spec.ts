@@ -37,6 +37,7 @@ import {
   startSessionIn,
   waitBooted,
   waitForCalls,
+  waitStartupTurnOver,
   wsRows
 } from './helpers/p1'
 import { WORKBENCH, openInBrowse, showBrowse, workbenchPanel } from './helpers/workbench'
@@ -116,6 +117,7 @@ test.describe('Keyboard shortcuts · native accelerators are driven as shortcut:
     await startSessionIn(page, 'ws-a')
     const [session] = await waitForCalls(env, 1)
     const row = wsRows(page, 'ws-a').first()
+    await waitStartupTurnOver(page, 'ws-a')
 
     await runIn(page, centerTerm(page), '/busy')
     await expect(row).toHaveClass(/\bst-working\b/, { timeout: 30_000 })
@@ -161,7 +163,7 @@ test.describe('Keyboard shortcuts · native accelerators are driven as shortcut:
     await startSessionIn(page, 'ws-a')
     const [session] = await waitForCalls(env, 1)
     const row = wsRows(page, 'ws-a').first()
-    await expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 40_000 })
+    await waitStartupTurnOver(page, 'ws-a')
 
     await row.click()
     await sendShortcut(app, 'shortcut:close-tab')
