@@ -16,6 +16,7 @@ import {
   settingsFilesOnAMachine
 } from './claudeHooks'
 import { FOR_KOLOFTS_COPY, WITH_THE_INTERRUPT_HOOK } from '../shared/interruptHookSettings'
+import { NOTE_THE_CONFIG_FOLDER_THIS_TAB_USES_SH } from '../shared/settingsFilesOfStoppedJobs'
 import { noticeLine } from '../../../main/hookFiles'
 import { standingFor, type StandingInstructions } from '../../../main/standingInstructions'
 import { resolveSpawnCwd } from '../../../main/projectInfo'
@@ -431,6 +432,7 @@ function claudeRun(tabId: string, c: ClaudeTab): string {
     ...(c.ownerText ? [`$${OWNER_TEXT_VAR}`] : [])
   ].join('\n\n')
   return `${c.accountLine ? `  printf '%s\\n' ${shq(c.accountLine)}\n` : ''}${c.ownerText ? `  ${OWNER_TEXT_VAR}=$(cat ${ownerFile}); rm -f ${ownerFile}\n` : ''}${c.workbenchBrowser ? workbenchBrowserForMcp(tabId) : ''}  ${HAS_THE_INTERRUPT_HOOK_FN}
+  ${NOTE_THE_CONFIG_FOLDER_THIS_TAB_USES_SH}
   settings="${T}"; [ -z "$${KOLOFTS_CLAUDE_ENV}" ] || settings="${T}${FOR_KOLOFTS_COPY}"
   if has_the_interrupt_hook claude; then settings="$settings${WITH_THE_INTERRUPT_HOOK}"; else settings="$settings.json"; fi
   set -- claude --settings "$settings"${c.docsPlugin ? ` --plugin-dir "$M/${DOCS_PLUGIN_DIR}"` : ''}${c.agentPlugin ? ` --plugin-dir "$M/${AGENT_PLUGIN_DIR}"` : ''}${told && ` --append-system-prompt "${told}"`} ${c.claudeArgs.map(shq).join(' ')}

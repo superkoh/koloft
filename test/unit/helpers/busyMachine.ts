@@ -1,0 +1,1 @@
+export const A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN = { timeout: 10_000 }
