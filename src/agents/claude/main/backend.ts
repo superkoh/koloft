@@ -286,6 +286,7 @@ const COMMANDS_THAT_BEGIN_NO_TURN: ReadonlySet<string> = new Set(
 // PLATFORM§28
 const MIRROR_STATUS_LOG_POLL_MS = 2000
 export const A_TURN_A_COMMAND_BEGAN_SHOWS_HERE_WITHIN_MS = 10_000
+const A_LONG_FIRST_PROMPT_IS_TYPED_WITHIN_MS = 30_000
 // PLATFORM§28
 const LOCAL_STATUS_LOG_POLL_MS = 1000
 // CC§1
@@ -528,6 +529,7 @@ export class ClaudeBackend implements SessionBackend {
   private closedClaudes = new Map<string, { pids: Set<number>; until: number }>()
   private heldBeforeStartup = new Map<string, string>()
   private commandsNotTakenYet = new Map<string, string>()
+  private readonly firstPromptsBeingTypedThere = new Set<string>()
   private readonly launchedInWorkspace = new Map<string, string>()
   private messages?: SessionMessages
   private readonly waited: MessagesThatWaited
@@ -707,11 +709,19 @@ export class ClaudeBackend implements SessionBackend {
     return (this.messages ??= claudeMessages({
       sendPeerLine: async (tabId, line, ms) => {
         await this.waited.goFirst(tabId)
+        if (this.firstPromptsBeingTypedThere.has(tabId)) await this.itsFirstPromptGoesFirst(tabId)
         const write = await this.messageSocketOf(tabId, ms)
         await write(line)
       },
       noteKoloftSent: (tabId, note) => this.d.messages.noteKoloftSent(tabId, note)
     }))
+  }
+
+  // ADR-0071
+  private async itsFirstPromptGoesFirst(tabId: string): Promise<void> {
+    const taken = (): boolean => !this.firstPromptsBeingTypedThere.has(tabId)
+    await this.d.pty.whenReady(tabId, taken, A_LONG_FIRST_PROMPT_IS_TYPED_WITHIN_MS)
+    this.firstPromptsBeingTypedThere.delete(tabId)
   }
 
   private messageSocketOf(tabId: string, ms: number): Promise<WriteLine> {
@@ -729,6 +739,7 @@ export class ClaudeBackend implements SessionBackend {
       const task = this.commandsNotTakenYet.get(tabId)
       if (task === undefined) return
       this.commandsNotTakenYet.delete(tabId)
+      this.firstPromptsBeingTypedThere.delete(tabId)
       this.send(tabId, {
         text: task,
         senderPermission: this.permissionClass(tabId),
@@ -1349,6 +1360,7 @@ export class ClaudeBackend implements SessionBackend {
     this.tabsWhoseHookMayAnswerAMove.delete(tabId)
     this.takesMessagesOfAnyClass.delete(tabId)
     this.commandsNotTakenYet.delete(tabId)
+    this.firstPromptsBeingTypedThere.delete(tabId)
     this.launchedIn.delete(tabId)
     this.shimRegistrationOf.delete(tabId)
     this.heldBeforeStartup.delete(tabId)
@@ -1842,6 +1854,7 @@ export class ClaudeBackend implements SessionBackend {
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
     if (event?.type === 'prompt') {
       this.commandsNotTakenYet.delete(obj.tabId)
+      this.firstPromptsBeingTypedThere.delete(obj.tabId)
       if (obj.fromBeforeThisRun) event.beganBeforeThisRun = true
     }
     if (event) this.emit(obj.tabId, event)
@@ -2141,6 +2154,8 @@ export class ClaudeBackend implements SessionBackend {
     })
     if (made.ok && opts.firstPrompt && opts.besideFirstPrompt)
       this.commandsNotTakenYet.set(made.id, opts.firstPrompt)
+    if (made.ok && opts.firstPrompt && !opts.resumeSessionId && this.d.tracker.remoteOf(made.id))
+      this.firstPromptsBeingTypedThere.add(made.id)
     return made
   }
 

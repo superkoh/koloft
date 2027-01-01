@@ -39,7 +39,7 @@ import {
 } from '../hookFiles'
 import { LAUNCHED_WITH_SUFFIX, STANDING_SUFFIX, writeStandingFiles } from '../standingInstructions'
 import { STATUS_RELAY_FILE } from './statusRelay'
-import type { TabContent, TabProgram } from '../host/machine'
+import type { FirstMessage, TabContent, TabProgram } from '../host/machine'
 
 export interface MachinePackage {
   dir: string
@@ -182,6 +182,30 @@ const whatToEnsure = ({ ensureTool, ownCopy }: TabProgram, loginPath = ''): stri
       ? ` ${ensureTool}`
       : ''
 
+const PIECE_OF_THE_FIRST_MESSAGE = '.first-'
+const READY_IS_LOOKED_FOR_EVERY_S = 0.2
+// CC§18
+const PIECES_THIS_FAR_APART_ARE_TYPING_S = 0.05
+// CC§12
+const A_KEY_AFTER_THE_TEXT_COMES_AFTER_S = 0.3
+
+const fileOfPiece = (tabId: string, i: number): string =>
+  `${tabId}${PIECE_OF_THE_FIRST_MESSAGE}${String(i).padStart(6, '0')}`
+
+// ADR-0071
+function typesTheFirstMessage(tabId: string, first: FirstMessage): string {
+  const pieces = `"${remoteTabPath(tabId)}${PIECE_OF_THE_FIRST_MESSAGE}"*`
+  const buffer = `first-${tabId}`
+  const paste = `paste-buffer -d -r${first.asAPaste ? ' -p' : ''} -b ${buffer} -t "$TMUX_PANE"`
+  return `  ( while kill -0 $$; do
+    ${first.onceTrue} || { sleep ${READY_IS_LOOKED_FOR_EVERY_S}; continue; }
+    for f in ${pieces}; do tmux -L koloft load-buffer -b ${buffer} "$f" \\; ${paste}; rm -f "$f"; sleep ${PIECES_THIS_FAR_APART_ARE_TYPING_S}; done
+    for k in ${first.thenKeys.join(' ')}; do sleep ${A_KEY_AFTER_THE_TEXT_COMES_AFTER_S}; tmux -L koloft send-keys -t "$TMUX_PANE" $k; done
+${first.onceTyped ? `    ${first.onceTyped}\n` : ''}    break
+  done; rm -f ${pieces} ) </dev/null >/dev/null 2>&1 &
+`
+}
+
 export function tabScript(spec: TabSpec): string {
   const program = spec.program
   const { agentStartedUnder } = spec
@@ -221,7 +245,7 @@ ${loginPathToo}  KOLOFT_TAB_ID=${spec.tabId}; PATH="${SESSION_TAB_BIN_DIRS}:$PAT
   ${sourceOnceThenRemove(`${T}.env`)}
   ${sourceTabPass(spec.tabId)}
   ${tabPassIntoTmux(T, spec.tmuxName, spec.tabId)}
-${spec.portOffset ? `  KOLOFT_PORT_OFFSET=${spec.portOffset}; export KOLOFT_PORT_OFFSET\n` : ''}  trap : INT QUIT
+${spec.portOffset ? `  KOLOFT_PORT_OFFSET=${spec.portOffset}; export KOLOFT_PORT_OFFSET\n` : ''}${program.firstMessage ? typesTheFirstMessage(spec.tabId, program.firstMessage) : ''}  trap : INT QUIT
 ${program.whenItEnds ? `  trap ${shq(`${program.whenItEnds}; exit ${EXIT_OF_A_SHELL_HUNG_UP_ON}`)} HUP\n` : ''}  (
 ${program.run}  )
   c=$?
@@ -268,6 +292,8 @@ export function writeTabPackage(dir: string, spec: TabSpec): void {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   for (const [name, text] of Object.entries(spec.program.files))
     fs.writeFileSync(path.join(dir, name), text, { mode: 0o600 })
+  for (const [i, piece] of (spec.program.firstMessage?.pieces ?? []).entries())
+    fs.writeFileSync(path.join(dir, fileOfPiece(spec.tabId, i)), piece, { mode: 0o600 })
   fs.writeFileSync(path.join(dir, `${spec.tabId}.sh`), tabScript(spec), { mode: 0o700 })
   if (spec.standing) writeStandingFiles(dir, spec.tabId, spec.standing)
   if (spec.ownerWords) seedHandedOverOwnerWords(saidFile(dir, spec.tabId), spec.ownerWords)

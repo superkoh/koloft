@@ -8,8 +8,17 @@ export interface RunOnMachineOptions {
   input?: Buffer
 }
 
+export interface FirstMessage {
+  pieces: string[]
+  asAPaste: boolean
+  thenKeys: string[]
+  onceTrue: string
+  onceTyped?: string
+}
+
 export interface TabProgram {
   run: string
+  firstMessage?: FirstMessage
   ensureTool?: string
   ownCopy?: OwnCopyWanted
   beforeTmux: string

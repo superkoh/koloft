@@ -1,4 +1,5 @@
 import { shq } from '@shared/shellQuote'
+import { KEEPS_ENTER_FROM_A_MENU_OR_A_LAST_BACKSLASH, withoutControls } from '@core/typeKeys'
 import { record } from '@core/unknownValue'
 import { agent } from '../agent'
 import { AGY_APP_DIR, AGY_LIST_JS, TOP_LEVEL_ROWS, TOP_LEVEL_ROWS_BEFORE_1_6_4 } from './agyStore'
@@ -31,7 +32,7 @@ import type { OwnCopyWanted } from '../../../main/remote/ownCopy'
 import { VERSION_AT_LEAST_AWK } from '../../../main/cliMinimums'
 import { LOOK_AT_THE_SHELL_FILES } from '../../../main/remote/gitAccounts'
 import { remoteAnswerCommand, remoteShCommand } from '../../../main/remote/install'
-import type { TabProgram } from '../../../main/host/machine'
+import type { FirstMessage, TabProgram } from '../../../main/host/machine'
 import {
   EXEC_ARGS_THROUGH_THE_STATUS_RELAY,
   skillsFromMachineLine
@@ -138,6 +139,7 @@ export interface AgyTabSpec {
   account: string
   banner?: string
   args: string[]
+  firstMessage?: string
   apiToken: string
   settings: string
   hooks: string
@@ -155,9 +157,21 @@ const START_OF_THIS_RUN = '"$T.start.$$.json"'
 // AGY§31
 export const AGY_SKILLS = `${AGY_APP_DIR}/skills`
 
+export const FIRST_MESSAGE_TYPED_LINE = '{"koloftTyped":"first-message"}'
+
+// AGY§15 AGY§31 ADR-0071
+const typedOnceItIsIdle = (log: string, text: string): FirstMessage => ({
+  pieces: [withoutControls(text) + KEEPS_ENTER_FROM_A_MENU_OR_A_LAST_BACKSLASH],
+  asAPaste: true,
+  thenKeys: ['Enter'],
+  onceTrue: `grep -q '"agent_state" *: *"idle"' "${log}"`,
+  onceTyped: `printf '%s\\n' ${shq(FIRST_MESSAGE_TYPED_LINE)} >> "${log}"`
+})
+
 // AGY§4 AGY§5 AGY§6
 export function agyTab(s: AgyTabSpec): TabProgram {
   const own = `$A/${AGY_APP_DIR}`
+  const log = `${REMOTE_HOOK_DIR}/${agyLogName(s.tabId)}`
   const link = (rel: string): string =>
     `[ "$(readlink "$A/${rel}")" = "$G/${rel}" ] || { rm -rf "$A/${rel}"; ln -s "$G/${rel}" "$A/${rel}"; }`
   const seed = (file: string, target: string): string =>
@@ -188,7 +202,7 @@ export function agyTab(s: AgyTabSpec): TabProgram {
     `[ -n "$${AGY_SIGN_IN_FROM_KOLOFT}" ] && { [ -f "${own}/antigravity-oauth-token" ] || ( umask 077; printf '%s' "$${AGY_SIGN_IN_FROM_KOLOFT}" > "${own}/antigravity-oauth-token" ); }; unset ${AGY_SIGN_IN_FROM_KOLOFT}`,
     skillsFromMachineLine(`$A/${AGY_SKILLS}`, '$M', { docs: s.docsSkill, koloft: s.koloftSkill }),
     `[ -n "$${AGY_KEY_FROM_KOLOFT}" ] && { ${AGY_KEY_ENV}="$${AGY_KEY_FROM_KOLOFT}"; export ${AGY_KEY_ENV}; }; unset ${AGY_KEY_FROM_KOLOFT}`,
-    `${AGY_LOG_ENV}="${REMOTE_HOOK_DIR}/${agyLogName(s.tabId)}"`,
+    `${AGY_LOG_ENV}="${log}"`,
     `${AGY_COST_ENV}="${REMOTE_TABS_DIR}/${agyCostName(s.tabId)}"; rm -f "$${AGY_COST_ENV}"`,
     `${NOTICE_ENV}="${remoteNoticeFile(s.tabId)}"`,
     // AGY§10 AGY§29
@@ -210,13 +224,14 @@ export function agyTab(s: AgyTabSpec): TabProgram {
   const file = (name: string): string => `${s.tabId}.${name}`
   return {
     run: run.map((line) => `  ${line}\n`).join(''),
+    firstMessage: s.firstMessage ? typedOnceItIsIdle(log, s.firstMessage) : undefined,
     ensureTool: agent.command,
     ownCopy: s.ownCopy,
     beforeTmux: s.ownCopy
       ? takeTheChosenAgy({
           tabId: s.tabId,
           themesIn: [`"${REMOTE_GEMINI}"`, remoteAgyHome(s.account)],
-          log: `${REMOTE_HOOK_DIR}/${agyLogName(s.tabId)}`,
+          log,
           tellThatTheirsIsNewer: !!s.tellThatTheirsIsNewer
         })
       : '',
