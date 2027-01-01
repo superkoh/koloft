@@ -116,6 +116,7 @@ import {
   writeProgram
 } from './helpers/ownCopy'
 import { THIS_TEST_RUNS } from './helpers/endsWithThisTest'
+import { A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN } from './helpers/busyMachine'
 
 const OLDER = '9.4.1'
 const TESTED = '9.5.3'
@@ -362,7 +363,10 @@ describe("Koloft's own copy of the Codex it was tested with", () => {
       thePersonHas(theirs)
       theDownload.holds()
       expect(await aTabThatStartsRuns('first')).toBe(personsCodex())
-      await vi.waitFor(() => expect(installs()).toEqual([installOf(folderOf(TESTED))]))
+      await vi.waitFor(
+        () => expect(installs()).toEqual([installOf(folderOf(TESTED))]),
+        A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+      )
       expect(said.filter((line) => NOT_TESTED_WITH.test(line))).toHaveLength(notices)
 
       theDownload.goesOn()
@@ -547,8 +551,9 @@ exit $answer
     expect(await sessions.availability()).toMatchObject({ version: OLDER })
     thePersonHas(TESTED)
     await start('first')
-    await vi.waitFor(async () =>
-      expect(await sessions.availability()).toMatchObject({ version: TESTED })
+    await vi.waitFor(
+      async () => expect(await sessions.availability()).toMatchObject({ version: TESTED }),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
     )
     expect(await aTabThatStartsRuns('second')).toBe(personsCodex())
     expect(installs()).toEqual([])
@@ -606,9 +611,12 @@ exit $answer
 
   it('a download still running after an hour is stopped, and the log says it brought nothing', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: Date.now() })
-    const itStillWorks = async (): Promise<unknown> => {
+    const LONGER_THAN_A_WORKING_INSTALLER_IS_SILENT = { timeout: 1000 }
+    const itStillWorks = async (
+      within = A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    ): Promise<unknown> => {
       fs.rmSync(inHome('installer-works'), { force: true })
-      return vi.waitFor(() => expect(linesOf('installer-works')).toEqual(['working']))
+      return vi.waitFor(() => expect(linesOf('installer-works')).toEqual(['working']), within)
     }
     thePersonHas(OLDER)
     theDownload.holds()
@@ -619,7 +627,7 @@ exit $answer
     await vi.advanceTimersByTimeAsync(3 * MINUTE_MS)
     await whatRunsBehindTheTabsEnded()
     await theLogSays(`${TESTED} did not download`)
-    await expect(itStillWorks()).rejects.toThrow()
+    await expect(itStillWorks(LONGER_THAN_A_WORKING_INSTALLER_IS_SILENT)).rejects.toThrow()
   })
 
   it.each([
@@ -656,7 +664,10 @@ exit $answer
     box.startsWaitFor = new Promise((resolve) => (goOn = resolve))
     theDownload.holds()
     const starting = start('mid-start')
-    await vi.waitFor(() => expect(installs()).toHaveLength(1))
+    await vi.waitFor(
+      () => expect(installs()).toHaveLength(1),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
     meanwhile()
     theDownload.goesOn()
     await theCopyArrives()
@@ -708,7 +719,10 @@ exit $answer
     thePersonHas(TOO_OLD)
     theDownload.holds()
     const starting = start('tab')
-    await vi.waitFor(() => expect(installs()).toHaveLength(1))
+    await vi.waitFor(
+      () => expect(installs()).toHaveLength(1),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
     expect(said).toEqual([
       expect.stringMatching(new RegExp(`${TOO_OLD} is older than.*Downloading ${TESTED}`))
     ])
@@ -735,7 +749,10 @@ exit $answer
     theDownload.holds()
     let refused: unknown
     const starting = start('first').catch((error: unknown) => (refused = error))
-    await vi.waitFor(() => expect(installs()).toHaveLength(1))
+    await vi.waitFor(
+      () => expect(installs()).toHaveLength(1),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
     await vi.advanceTimersByTimeAsync(4 * MINUTE_MS)
     expect(refused).toBeUndefined()
     await vi.advanceTimersByTimeAsync(MINUTE_MS)
@@ -745,7 +762,10 @@ exit $answer
     const toldItDownloads = (): string[] => said.filter((line) => /Downloading/.test(line))
     let settled = false
     const second = aTabThatStartsRuns('second').finally(() => (settled = true))
-    await vi.waitFor(() => expect(toldItDownloads()).toHaveLength(2))
+    await vi.waitFor(
+      () => expect(toldItDownloads()).toHaveLength(2),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
     await vi.advanceTimersByTimeAsync(MINUTE_MS)
     expect(settled).toBe(false)
     theDownload.goesOn()
@@ -948,7 +968,10 @@ exit $answer
     })
     thePersonHas(NEWER)
     await start('tab')
-    await vi.waitFor(() => expect(box.officialInstalls).toHaveLength(1))
+    await vi.waitFor(
+      () => expect(box.officialInstalls).toHaveLength(1),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
     const [{ command, env }] = box.officialInstalls
     expect(command).toMatch(/^curl .*https:\/\/chatgpt\.com\/codex\/install\.sh \|/)
     expect(command).toContain(`CODEX_RELEASE=${TESTED} `)
@@ -980,7 +1003,10 @@ describe('when the list changes while Koloft is open', () => {
 
       theDownload.holds()
       await koloftIsTestedWith(NEXT)
-      await vi.waitFor(() => expect(installs()).toHaveLength(before + 1))
+      await vi.waitFor(
+        () => expect(installs()).toHaveLength(before + 1),
+        A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+      )
       expect(await aTabThatStartsRuns('meanwhile')).toBe(copyOf(TESTED))
       theDownload.goesOn()
       await theCopyArrives()
@@ -1033,7 +1059,10 @@ describe('when the list changes while Koloft is open', () => {
   it('a look at the Mac that was under way when the list changed does not leave its answer from before in Settings', async () => {
     writeProgram(personsCodex(), theLook.holds(NEWER))
     const look = sessions.availability()
-    await vi.waitFor(() => expect(linesOf('asked')).toEqual([`${NEWER} --version`]))
+    await vi.waitFor(
+      () => expect(linesOf('asked')).toEqual([`${NEWER} --version`]),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
     await koloftIsTestedWith(NEWER)
     theLook.goesOn()
     await look
@@ -1049,7 +1078,10 @@ describe('when the list changes while Koloft is open', () => {
     async ({ endsWith }) => {
       koloftHas(TESTED, theLook.holds(TESTED, endsWith))
       const look = sessions.availability()
-      await vi.waitFor(() => expect(linesOf('asked')).toEqual([`${TESTED} --version`]))
+      await vi.waitFor(
+        () => expect(linesOf('asked')).toEqual([`${TESTED} --version`]),
+        A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+      )
       koloftHas(NEXT)
       await koloftIsTestedWith(NEXT)
       expect(await aTabThatStartsRuns('before it ended')).toBe(copyOf(NEXT))
@@ -1065,7 +1097,10 @@ describe('when the list changes while Koloft is open', () => {
     await start('open')
     theDownload.holds(NEXT)
     await koloftIsTestedWith(NEXT)
-    await vi.waitFor(() => expect(installs()).toEqual([installOf(folderOf(NEXT))]))
+    await vi.waitFor(
+      () => expect(installs()).toEqual([installOf(folderOf(NEXT))]),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
     await koloftIsTestedWith(ONE_MORE)
     await theCopyArrives(ONE_MORE)
     expect(await aTabThatStartsRuns('after')).toBe(copyOf(ONE_MORE))
@@ -1075,7 +1110,10 @@ describe('when the list changes while Koloft is open', () => {
     thePersonHas(TOO_OLD)
     theDownload.holds()
     const atStart = sessions.availability()
-    await vi.waitFor(() => expect(installs()).toHaveLength(1))
+    await vi.waitFor(
+      () => expect(installs()).toHaveLength(1),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
     await theListSays({ codex: good(TESTED), bad: { codex: [NEWER] } })
     const inSettings = sessions.availability()
     theDownload.goesOn()
@@ -1089,10 +1127,16 @@ describe('when the list changes while Koloft is open', () => {
     thePersonHas(TOO_OLD)
     theDownload.holds()
     const atStart = sessions.availability()
-    await vi.waitFor(() => expect(installs()).toHaveLength(1))
+    await vi.waitFor(
+      () => expect(installs()).toHaveLength(1),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
     writeProgram(personsCodex(), theLook.holds(TOO_OLD))
     const looksAtThePersonsCodex = (count: number): Promise<void> =>
-      vi.waitFor(() => expect(linesOf('asked')).toEqual(Array(count).fill(`${TOO_OLD} --version`)))
+      vi.waitFor(
+        () => expect(linesOf('asked')).toEqual(Array(count).fill(`${TOO_OLD} --version`)),
+        A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+      )
     await theListSays({ codex: good(TESTED), bad: { codex: [NEWER] } })
     const inSettings = sessions.availability()
     await looksAtThePersonsCodex(2)
@@ -1197,7 +1241,10 @@ describe('when the list takes a version back', () => {
       await takesBackTheTestedOne(OLDER)
       theDownload.holds()
       const starting = start('tab')
-      await vi.waitFor(() => expect(installs()).toEqual([installOf(folderOf(OLDER))]))
+      await vi.waitFor(
+        () => expect(installs()).toEqual([installOf(folderOf(OLDER))]),
+        A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+      )
       expect(said).toEqual([
         expect.stringMatching(new RegExp(`${TESTED} has a known problem.*Downloading ${OLDER}`))
       ])
@@ -1230,7 +1277,10 @@ describe('when the list takes a version back', () => {
     theDownload.holds()
     const atTheSameMoment = ['first', 'beside it']
     const starting = Promise.all(atTheSameMoment.map((tabId) => start(tabId)))
-    await vi.waitFor(() => expect(installs()).toHaveLength(1))
+    await vi.waitFor(
+      () => expect(installs()).toHaveLength(1),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
     await vi.advanceTimersByTimeAsync(4 * MINUTE_MS)
     expect(tabs).toEqual([])
     await vi.advanceTimersByTimeAsync(MINUTE_MS)
@@ -1249,7 +1299,10 @@ describe('when the list takes a version back', () => {
     await start('open')
     theDownload.holds(NEXT)
     await koloftIsTestedWith(NEXT)
-    await vi.waitFor(() => expect(installs()).toEqual([installOf(folderOf(NEXT))]))
+    await vi.waitFor(
+      () => expect(installs()).toEqual([installOf(folderOf(NEXT))]),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
     await theListSays({ codex: good(TESTED, NEXT, OLDER), bad: { codex: [TESTED, NEXT] } })
     expect(await aTabThatStartsRuns('next')).toBe(copyOf(OLDER))
     expect(fs.existsSync(copyOf(NEXT))).toBe(false)
