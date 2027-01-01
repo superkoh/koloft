@@ -306,10 +306,21 @@ describe.each([
       everythingOn('acme', 'origin')
     ],
     [
-      'one remote only, not called origin: its repository is shown and nothing reaches it, as ever',
-      { sam: 'sam' },
+      'one remote only, not called origin, of somebody else: all of it is on that one, as it is on an origin',
+      { upstream: 'acme' },
       undefined,
-      { ...NOTHING, shown: 'sam', counted: 'sam', offersANewPullRequest: true }
+      everythingOn('acme', 'upstream')
+    ],
+    [
+      'one remote only, not called origin, on a server that is not GitHub: nothing is shown, and Push reaches it, as it does an origin',
+      { heroku: 'heroku' },
+      undefined,
+      {
+        ...NOTHING,
+        pushIsOnTo: 'heroku',
+        pushReached: ['heroku'],
+        pullRequestFetchedFrom: 'heroku'
+      }
     ]
   ])(
     'the panel, the counts in the sidebar, Push and the worktree of a pull request, in a clone with %s',
@@ -370,12 +381,16 @@ describe.each([
     }
   )
 
-  it('the pull request is found in a clone with my own copy and the original, though the look in another clone, whose only remote is not called origin, just failed', async () => {
+  it('the pull request is found in a clone with my own copy and the original, though the look in another clone of my copy, whose origin has an address git cannot reach, just failed', async () => {
     const lookup = new GithubLookup(start().github)
-    const lookIn = async (remotes: Remotes): Promise<unknown> =>
-      (await lookup.info(rootAt(cloneWith(remotes)))).settled
-    expect(await lookIn({ sam: 'sam' })).toMatchObject({ pr: null, failed: true })
-    expect(await lookIn(FORKED)).toMatchObject({ pr: SERVERS.sam.pullRequest, failed: false })
+    const lookIn = async (dir: string): Promise<unknown> => (await lookup.info(rootAt(dir))).settled
+    const unreachable = cloneWith({ origin: 'sam' })
+    git(unreachable, 'remote', 'set-url', 'origin', 'https://github.com/sam-work/shop.git')
+    expect(await lookIn(unreachable)).toMatchObject({ pr: null, failed: true })
+    expect(await lookIn(cloneWith(FORKED))).toMatchObject({
+      pr: SERVERS.sam.pullRequest,
+      failed: false
+    })
   })
 
   it.each<[string, Remotes, AccountOnAServer, AccountOnAServer[], (object | null)[]]>([
