@@ -9,6 +9,7 @@ import {
 } from '../../src/plugins/butler/api'
 import { ownerInstructionsPart } from '../../src/plugins/butler/prompts/role'
 import { DISCORD_BOUND } from '../../src/plugins/discord/api'
+import { GITHUB_NEWS } from '../../src/plugins/github/api'
 import { todoMethod, TODO_NOTICE } from '../../src/plugins/todo/api'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import { agentPluginFiles, docsPluginFiles } from '../../src/main/agentPlugin'
@@ -42,6 +43,7 @@ describe('the full text of what Koloft tells an agent, pinned so that moving it 
     await pin(butlerHelperRole(BUTLER), 'butler/helper')
     await pin(ownerSays('«Merge it.»'), 'butler/message-for-the-owner')
     await pin(TODO_NOTICE, 'butler/todo-notice')
+    await pin(GITHUB_NEWS.text(), 'butler/github-notice')
     await pin(GUIDE_MOVED_NEWS.text(), 'butler/guide-moved-notice')
     await pin(HOW_TO_ASK_NEWS.text('codex'), 'butler/how-to-ask-notice-codex')
   })

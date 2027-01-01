@@ -8991,3 +8991,39 @@ Not observed: tool approvals answered by id (the shapes are the keys' own, secti
 
 Koloft dependents: `AsksInLine`, `codexAnswerById` and `CodexSessions.takeUpItsHelpers` in
 `src/agents/codex/main`, and `codexShowsAnAsk` in `src/agents/codex/shared/inputBox.ts`.
+
+## 50. The GitHub connector of the ChatGPT account comes before `koloft gh`, unless the instructions name `koloft gh` as the only way
+
+2026-12-31, Codex 0.177.3, `gpt-6.3-astra`, the real model behind a ChatGPT login whose
+account has GitHub connected. A Codex butler was asked over a stand-in Discord whether pull
+request 389 of `acme/app` is merged, and told to check it itself on GitHub ("a real Codex
+conductor checks a pull request itself" in `test/e2e/discord-real-smoke.spec.ts`). Only the
+stand-in `gh` knows that pull request. What it did was read from the rollout files.
+
+- **The login brings GitHub tools of its own**, `mcp__codex_apps__github_get_pr_info`,
+  `…_search_prs`, `…_update_pull_request` and more, with no MCP server in the test's
+  `CODEX_HOME`. They reach GitHub as the account connected to ChatGPT, not as the one picked
+  in Koloft, and nothing of Koloft sees the call.
+- **Its instructions named `koloft gh` and it still tried those first**, after a look through
+  `ALL_TOOLS`, then the web, and read the `koloft` skill only when both found nothing. Some
+  runs stopped before that and answered that there is no such pull request.
+- **One sentence in `developer_instructions` ends that:**
+
+  | Sentence | First GitHub step was `koloft gh` | Red runs |
+  | --- | --- | --- |
+  | none | 3 of 12 | 3 of 13 (one kept no rollout) |
+  | "For anything on GitHub use only koloft gh, never another GitHub tool or a web page." | 12 of 12 | 0 of 12 |
+  | "To read or change anything on GitHub, use only koloft gh, never another GitHub tool or a web page." | 14 of 14 | 0 of 14 |
+
+- **Told the sentence in a message, an old conversation does the same.** A conversation begun
+  without the sentence, resumed after a restart of the app, then asked the same: after the
+  notice `GITHUB_NOTICE`, `koloft gh` was the first GitHub step in 6 of 6 and none was red;
+  without the notice it was in 0 of 6 and 5 were red.
+- **Asked in Chinese to open an issue, it used `koloft gh` first with and without the
+  sentence** (4 of 4 each): there the instructions already spell out the command to begin with.
+
+Not observed: an ordinary Codex session, which is not given the sentence; a login with no
+GitHub connected.
+
+Koloft dependents: the first `owners-ai-folder-koloft` text and `GITHUB_NOTICE` in
+`src/plugins/github/prompts/text.ts`.

@@ -3,7 +3,7 @@ import path from 'path'
 import { isCronEffort, type CronEffort } from '@shared/efforts'
 import { shq } from '@shared/shellQuote'
 import { OPENINGS_ONLY_AN_OLDER_TRANSCRIPT_HOLDS } from '@shared/koloftOpenings'
-import { nonEmptyString, record } from '@core/unknownValue'
+import { isRecord, nonEmptyString, record } from '@core/unknownValue'
 import { openingsThatAreNotTheOwnersWords } from '@core/hookMoments'
 import {
   CUT_AN_ENGLISH_HANDOVER,
@@ -263,6 +263,65 @@ export function koloftHookEntry(runScript: string): Record<string, unknown> {
     Stop: flat('Stop')
   }
 }
+
+type Takes = (value: unknown) => boolean
+
+const isText: Takes = (value) => typeof value === 'string'
+const isFlag: Takes = (value) => typeof value === 'boolean'
+const isInt32: Takes = (value) => typeof value === 'number' && value === (value | 0)
+
+const listOf =
+  (takes: Takes): Takes =>
+  (value) =>
+    Array.isArray(value) && value.every(takes)
+
+// AGY§12
+const objectWith =
+  (fields: Record<string, Takes>): Takes =>
+  (value) =>
+    isRecord(value) &&
+    Object.entries(value).every(([key, given]) => {
+      const name = key.toLowerCase()
+      return given === null || !Object.hasOwn(fields, name) || fields[name](given)
+    })
+
+const hasHookFields = objectWith({
+  type: isText,
+  command: isText,
+  prompt: isText,
+  model: isText,
+  timeout: isInt32
+})
+
+// AGY§12
+const MODEL_OF_A_PROMPT_HOOK = /^(inherit|flash|pro|flash_lite)?$/i
+
+// AGY§12 AGY§43
+const agyTakesTheHook: Takes = (value) => {
+  if (!hasHookFields(value)) return false
+  const { type, command, prompt, model } = Object.fromEntries(
+    Object.entries(record(value)).flatMap(([key, given]) =>
+      given === null ? [] : [[key.toLowerCase(), given]]
+    )
+  )
+  if (type === 'prompt')
+    return !!prompt && !command && MODEL_OF_A_PROMPT_HOOK.test(String(model ?? ''))
+  return (!type || type === 'command') && !!command && !prompt && !model
+}
+
+const isToolGroup = objectWith({ matcher: isText, hooks: listOf(agyTakesTheHook) })
+const isToolGroupList = listOf((group) => group === null || isToolGroup(group))
+
+// AGY§12 AGY§43
+export const agyTakesTheHookEntry = objectWith({
+  enabled: isFlag,
+  sessionstart: listOf(agyTakesTheHook),
+  preinvocation: listOf(agyTakesTheHook),
+  postinvocation: listOf(agyTakesTheHook),
+  stop: listOf(agyTakesTheHook),
+  pretooluse: isToolGroupList,
+  posttooluse: isToolGroupList
+})
 
 // AGY§12
 export function sessionStartOutput(text: string): string {
