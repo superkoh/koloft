@@ -733,8 +733,8 @@ describe('which e2e specs a batch runs', () => {
   it.each([
     ['fails in the batch', FAILED_ASSERTION],
     [
-      'fails in the batch for its own reason, its error quoting a full-disk message it waited for',
-      `${FAILED_ASSERTION}\n\nExpected: "Could not start: No space left on device"\nReceived: ""`
+      'fails in the batch for its own reason, its error only quoting full-disk messages',
+      `${FAILED_ASSERTION}\n\nExpected: "Could not save: ENOSPC: no space left on device, write"\nReceived: "Could not start: No space left on device"`
     ]
   ])(
     'sends back the PRs whose records still count when a case they recorded %s',
@@ -764,45 +764,52 @@ describe('which e2e specs a batch runs', () => {
       return { status, stdout: '', stderr: '' }
     }
 
-  function expectQueuedForAFullDisk(r: ReturnType<typeof rig>, n: number): void {
-    expect(r.prs.get(n)).toMatchObject({ state: 'OPEN', labels: [{ name: LABEL }] })
-    expect(lv.latestResult(r.folder, n, '')!.why).toMatch(/\bdisk\b.*\bfull\b/)
-    expect(r.comments).toEqual([])
-  }
+  const whilePr1IsIn =
+    (fails: Run): Run =>
+    (cmd, args, o = {}) => {
+      const pr1IsIn = fs.existsSync(path.join(o.cwd!, 'a.txt'))
+      return (pr1IsIn ? fails : playwrightReadingTheCheckout([]))(cmd, args, o)
+    }
 
   it.each([
-    ['a test fails on the disk it fills', agentCaseFailsWith(DISK_FULL)],
+    [
+      'a test fails on the disk it fills',
+      whilePr1IsIn(agentCaseFailsWith(DISK_FULL.replace('ENOSPC', 'electron.launch: ENOSPC')))
+    ],
     [
       'a program a test started fails on the disk it fills',
-      agentCaseFailsWith(
-        'Error: Command failed: git clone /a /b\nfatal: could not create work tree dir: No space left on device'
+      whilePr1IsIn(
+        agentCaseFailsWith(
+          'Error: Command failed: git clone /a /b\nfatal: could not create work tree dir: No space left on device'
+        )
       )
     ],
     [
       'no worker can make its folder on the disk it fills',
-      runThatEndsBeforeAnyTest(1, { suites: [], errors: [{ message: DISK_FULL }] })
-    ]
+      whilePr1IsIn(runThatEndsBeforeAnyTest(1, { suites: [], errors: [{ message: DISK_FULL }] }))
+    ],
+    ['any e2e run is refused for too little room', runThatEndsBeforeAnyTest(NO_ROOM_IN_THE_VM_EXIT)]
   ])(
-    'keeps a PR queued with its label and no comment, saying the disk is full, when %s each time, and merges the other PR of its batch',
-    async (_, onTheFullDisk) => {
-      const { r, result } = await batchOfTwoWhoseCountingRecordsShareTheAgentCase(
-        (cmd, args, o = {}) => {
-          const pr1IsIn = fs.existsSync(path.join(o.cwd!, 'a.txt'))
-          return (pr1IsIn ? onTheFullDisk : playwrightReadingTheCheckout([]))(cmd, args, o)
-        }
-      )
+    'keeps a PR queued with its label and no comment, saying the disk is full, when %s, and merges the PR beside it that needs no e2e run',
+    async (_, ends) => {
+      const { r, agentCase } = await rigWithAgentCaseOnMain(ends)
+      lv.writeHanded(r.folder, {
+        pr: 1,
+        head: r.openPr(1, { 'a.txt': 'a\n' }),
+        specs: [agentCase]
+      })
+      lv.writeHanded(r.folder, {
+        pr: 2,
+        head: r.openPr(2, { 'b.txt': 'b\n' }),
+        reason: 'no flow fits'
+      })
+      const result = await r.runBatch()
       expect(result).toMatchObject({ merged: [2], rejected: [] })
-      expectQueuedForAFullDisk(r, 1)
+      expect(r.prs.get(1)).toMatchObject({ state: 'OPEN', labels: [{ name: LABEL }] })
+      expect(lv.latestResult(r.folder, 1, '')!.why).toMatch(/\bdisk\b.*\bfull\b/)
+      expect(r.comments).toEqual([])
     }
   )
-
-  it('stops the batch and keeps every PR queued with its label and no comment, saying the disk is full, when the run is refused for too little room', async () => {
-    const { r, result } = await batchOfTwoWhoseCountingRecordsShareTheAgentCase(
-      runThatEndsBeforeAnyTest(NO_ROOM_IN_THE_VM_EXIT)
-    )
-    expect(result).toMatchObject({ ok: false, merged: [], rejected: [] })
-    for (const n of [1, 2]) expectQueuedForAFullDisk(r, n)
-  })
 
   it('sends back the PRs when a case fails for its own reason beside one that met a full disk on its first try and passed on the next', async () => {
     const { result } = await batchOfTwoWhoseCountingRecordsShareTheAgentCase(

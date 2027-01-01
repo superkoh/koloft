@@ -152,7 +152,8 @@ function testsIn(suite, titles = [], lines = []) {
   return tests
 }
 
-const DISK_IS_FULL = /ENOSPC: no space left on device|Command failed:[^]*No space left on device/
+const DISK_IS_FULL =
+  /^(?:[\w.]+: )*(?:ENOSPC: no space left on device|Command failed:[^]*No space left on device)/
 
 function saysTheDiskIsFull(report) {
   const errorsIn = (suite) => [
@@ -282,7 +283,11 @@ export async function runE2eSpecs(dir, specs, { run = exec, own = specs, mustRun
       env: { PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile }
     })
     if (r.status === NO_ROOM_IN_THE_VM_EXIT)
-      return { why: "the test VM's disk is too full for the e2e run to start", noRoom: true }
+      return {
+        why: "the test VM's disk is too full for the e2e run to start",
+        diskFull: true,
+        ranNoTest: true
+      }
     const report = readJsonFile(reportFile)
     const outcome = e2eRunOutcome(report, list.kept, mustRun)
     if (r.status !== 0 && saysTheDiskIsFull(report))

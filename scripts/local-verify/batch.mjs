@@ -292,11 +292,11 @@ export function makeBatch({
       log(`Running e2e: ${specs.join(' ')}`)
       const e2e = await withHeartbeat(log, 'running e2e', () => runE2e(dir, specs, own, mustRun))
       for (const s of e2e.skipped ?? []) log(`  skipped: ${s}`)
-      if (e2e.noRoom) throw new Error(e2e.why)
       result = {
         ...result,
         ok: !e2e.why,
         diskFull: e2e.diskFull,
+        e2eRanNoTest: e2e.ranNoTest,
         steps: [...result.steps, { name: 'e2e', ran: true, ok: !e2e.why, failure: e2e.why }]
       }
     }
@@ -398,8 +398,9 @@ export function makeBatch({
         .map((s) => `#${s.number}`)
         .join(' ')} first.`
     )
-    const after = await attempt(steps.slice(0, half), baseHead, specs)
-    return attempt(steps.slice(half), after, specs)
+    const toRunInBothHalves = result.e2eRanNoTest ? inherited : specs
+    const after = await attempt(steps.slice(0, half), baseHead, toRunInBothHalves)
+    return attempt(steps.slice(half), after, toRunInBothHalves)
   }
 
   async function haltReport(error, prs) {
