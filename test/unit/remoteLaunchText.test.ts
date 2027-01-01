@@ -742,7 +742,7 @@ describe('the order a launch on another machine keeps', () => {
     expect(packagesNamedIn(tab.started[0].typedLine ?? '')).toEqual(inTheScript)
   })
 
-  it('an Antigravity session on a machine that wants a password first is refused while its settings there are read, in the words that say where to sign in, and opens no tab', async () => {
+  it('an Antigravity session on a machine that wants a password first is refused while its settings there are read, the only trip a start makes before it, in the words that say where to sign in, and opens no tab', async () => {
     const tab = agyWith(
       {},
       {},

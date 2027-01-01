@@ -1219,7 +1219,7 @@ describe('a remote Workbench while the ssh link is down', () => {
     const needsPassword = sshFails(255, 'puser@devbox: Permission denied (publickey,password).')
     for (const starts of [
       (on: SshHost) => on.reachOrThrow(),
-      (on: SshHost) => on.reachAndAskForUpdateSwitches()
+      (on: SshHost) => on.reachAndAskForUpdateSwitches([])
     ]) {
       await expect(starts(machine(unreachable))).rejects.toThrow('Operation timed out')
       await starts(machine(needsPassword))

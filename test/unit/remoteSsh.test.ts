@@ -21,6 +21,7 @@ import {
 } from '../../src/main/remote/ssh'
 import { remoteAnswerCommand, remoteShCommand } from '../../src/main/remote/install'
 import { THIS_TEST_RUNS } from './helpers/endsWithThisTest'
+import { A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN } from './helpers/busyMachine'
 
 const UNIX_SOCKET_PATH_MAX_BYTES = 104
 
@@ -229,7 +230,10 @@ describe('when the shared connection to a machine has no room for another comman
     it('one refused by a full shared connection that then goes on over a connection of its own moves the machine at once, while it still runs, and its own later break does not move the machine back', async () => {
       const host = 'stream-turned-away-runs-on-box'
       const stream = await listen(host, 'refused-listen-breaks-later')
-      await vi.waitFor(() => expect(nextBackgroundCommandUses(host)).toBe('%C-spill'))
+      await vi.waitFor(
+        () => expect(nextBackgroundCommandUses(host)).toBe('%C-spill'),
+        A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+      )
       await runSsh(host, 'true', opts)
       fs.writeFileSync(breakNow, '')
       await stream.ended
@@ -258,7 +262,10 @@ describe('when the shared connection to a machine has no room for another comman
       )
     })
     const started = (calls: number): Promise<void> =>
-      vi.waitFor(() => expect(socketsUsed()).toHaveLength(calls))
+      vi.waitFor(
+        () => expect(socketsUsed()).toHaveLength(calls),
+        A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+      )
 
     it('one refused late, started on the shared connection before the machine moved off it and back', async () => {
       const late = runSsh('stale-box', 'refused-late', opts)

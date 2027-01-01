@@ -388,14 +388,19 @@ const FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN = 7 * 24 * 60
 const TMUX_LIST_ANSWERS_WITHIN_S = 5
 
 const readLaterByAnAgent = AGENT_MANIFESTS.flatMap((m) => m.tabFilesItsLaterProcessesRead)
-const removeTheTabsFiles = readLaterByAnAgent.length
-  ? `for g in "$tab".*; do case "$g" in ${readLaterByAnAgent.map((suffix) => `"$tab${suffix}"`).join('|')}) ;; *) rm -f "$g" ;; esac; done`
-  : `rm -f "$tab".*`
+const NO_FILE = '""'
+const oneReadLaterByAnAgent =
+  readLaterByAnAgent.map((suffix) => `"$tab${suffix}"`).join('|') || NO_FILE
+const sayTabFilesJobsStartFromOrFail = AGENT_MANIFESTS.map(
+  (m) => `( ${m.shellSayingTabFilesItsJobsStartFromOrFailing}\n)`
+).join(' && ')
 
 // PLATFORM§75 PLATFORM§76 PLATFORM§35
 const SWEEP_FILES_NO_RUNNING_TAB_READS = remoteShCommand(
   `cd "${REMOTE_TABS_DIR}" 2>/dev/null || exit 0
 set -- *.sh
+tab_files=
+for f in pty-*-*.*; do [ -f "$f" ] && tab_files="$tab_files $f"; done
 tabs_with_hook_files=
 for g in "${REMOTE_HOOK_DIR}"/pty-*-*.*; do
   [ -f "$g" ] || continue
@@ -423,7 +428,7 @@ for f in "$@"; do
   case "$running$fresh" in *"/$tab."*) continue ;; esac
   s=$(cat "$tab.started-by" 2>/dev/null)
   [ -n "$s" ] && case "$running" in *"/$s."*) continue ;; esac
-  ${removeTheTabsFiles}
+  for g in "$tab".*; do case "$g" in ${oneReadLaterByAnAgent}) ;; *) rm -f "$g" ;; esac; done
   rm -f "${REMOTE_HOOK_DIR}/$tab".*
 done
 for tab in $tabs_with_hook_files; do
@@ -431,6 +436,29 @@ for tab in $tabs_with_hook_files; do
   case "$running$fresh" in *"/$tab."*) continue ;; esac
   rm -f "${REMOTE_HOOK_DIR}/$tab".*
 done
+files_jobs_start_from() { ${sayTabFilesJobsStartFromOrFail}; }
+tabs_in_use=
+gone=
+for f in $tab_files; do
+  [ -f "$f" ] || continue
+  tab=\${f%%.*}
+  case "$f" in ${oneReadLaterByAnAgent}) ;; *) continue ;; esac
+  [ -f "$tab.sh" ] && continue
+  if [ -z "$tabs_in_use" ]; then
+    kept_for_jobs=$(files_jobs_start_from) || break
+    tabs_in_use="/
+$(printf '%s\\n' "$running$fresh" | LC_ALL=C tr / '\\n' | LC_ALL=C sed -n 's/^\\(pty-[^.]*[.]\\).*/\\1/p')"
+  fi
+  case "
+$kept_for_jobs
+$tabs_in_use
+" in *"
+$f
+"*|*"
+$tab.
+"*) ;; *) gone="$gone $f" ;; esac
+done
+[ -z "$gone" ] || rm -f $gone
 asked=
 for g in "${REMOTE_HOOK_DIR}"/${tmuxSessionName('')}*; do
   [ -f "$g" ] && [ -n "$(find "$g" -mmin +${FILES_OF_A_TAB_NO_PROCESS_NAMES_GO_AFTER_MIN} 2>/dev/null)" ] || continue
