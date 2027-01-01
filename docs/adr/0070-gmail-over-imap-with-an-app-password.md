@@ -14,10 +14,11 @@ and signs out, and so does each look for the Inbox, which only reads; nothing ke
 ships, and load when first used. A session reads the version of a mail that Gmail shows a
 person: the HTML one where there is one, turned into text in one pass that leaves out what the
 common ways of hiding text hide. A stranger could otherwise write words for an agent that the
-owner never sees. The Inbox's AI gets the same version, without the older mails quoted in it. Of a stylesheet only the rules for one tag, class or id are
-followed, and where two rules disagree, or one sits in a selector Koloft does not read, the words
-stay: to lose words that people see is worse than to let hidden ones through. So this narrows the
-gap and does not close it; what a mail says is always marked as written by an outsider.
+owner never sees. The Inbox's AI gets the same version, without the older mails quoted in it.
+Of a stylesheet only one thing is followed: `display: none` or `opacity: 0` on one class or id,
+and only while no rule Koloft cannot place might show the words again. To lose words that people
+see is worse than to let hidden ones through. So this narrows the gap and does not close it; what
+a mail says is always marked as written by an outsider.
 Changing or sending asks the owner each time, and what they allow is fixed before the box opens:
 the ids of the mails, or the bytes of the mail. A saved draft goes out as the box showed it, or
 not at all when it holds something the box cannot tell in words; only its date and its
