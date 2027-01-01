@@ -63,11 +63,14 @@ import {
 } from './helpers/handOver'
 import {
   REMOTE_WS_NAME,
+  aTmuxClientStaysAttached,
+  anotherKoloftTakesTheTmuxSession,
   copiesOfTheSessionFilesStarted,
   everyHeartbeatTakes,
   killFakeRemote,
   launchWithRemote,
   letCopiesThrough,
+  liveTmuxSessions,
   machineAgyCalls,
   machineCodexLog,
   machineClaudeTranscript,
@@ -78,7 +81,9 @@ import {
   remoteDir,
   remoteKey,
   sshCommands,
-  tabScriptAttaches
+  tabScriptAttaches,
+  tabTheTmuxSessionIsIn,
+  theMachineWantsAPassword
 } from './helpers/remote'
 import { HOOKS_CHANGED } from '../../src/main/remote/install'
 import { crossSessionLine, writeLine } from '../../src/agents/claude/main/crossSessionMessage'
@@ -667,47 +672,124 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
       }
     })
 
-  for (const backend of SESSION_BACKENDS)
-    test(`koloft help that a ${backend} session on the machine runs while Koloft is gone after a crash is answered once Koloft is open again`, async ({
+  async function koloftHelpWaitsThereAfterACrash(
+    env: E2EEnv,
+    backend: BackendId,
+    whileKoloftIsGone: (tmuxName: string) => unknown = () => {},
+    aMoveWaits?: '/clear'
+  ): Promise<{ said: () => string; exit: () => string | undefined }> {
+    installOnTheMachine(env, backend)
+    const [itRuns, koloftIsGone, said, exit] = ['it-runs', 'koloft-is-gone', 'said', 'exit'].map(
+      (name) => path.join(machineHome(env), name)
+    )
+    const requestsWaiting = (): string[] =>
+      fs
+        .readdirSync(path.join(machineHome(env), '.koloft', 'hook-sessions'))
+        .filter((name) => /^req-.*\.json$/.test(name))
+    const first = await launchWithRemote(env)
+    try {
+      const tab = await startRemoteTab(first.page, env, backend)
+      await expect
+        .poll(async () => (await sessionOf(first.page, tab))?.nativeSessionId)
+        .toBeTruthy()
+      await typeIn(
+        first.page,
+        tab,
+        `${RUNS_A_SHELL_LINE[backend]} touch ${itRuns}; until [ -f ${koloftIsGone} ]; do sleep 0.1; done; koloft help > ${said} 2>&1; echo $? > ${exit}\r`
+      )
+      await expect.poll(() => fs.existsSync(itRuns), { timeout: 30_000 }).toBe(true)
+      if (aMoveWaits) {
+        await typeIn(first.page, tab, `/later ${aMoveWaits}\r`)
+        await expect
+          .poll(() => terminalText(first.page, tab), { timeout: 30_000 })
+          .toContain(`armed ${aMoveWaits}`)
+      }
+      const koloft = first.app.process().pid!
+      process.kill(koloft, 'SIGKILL')
+      await expect.poll(() => processAlive(koloft), { timeout: 30_000 }).toBe(false)
+    } finally {
+      await quitAndClose(first.app)
+    }
+    await whileKoloftIsGone(liveTmuxSessions(env)[0])
+    fs.writeFileSync(koloftIsGone, '')
+    await expect.poll(requestsWaiting, { timeout: 30_000 }).toHaveLength(1)
+    return {
+      said: () => fs.readFileSync(said, 'utf8'),
+      exit: () => (fs.existsSync(exit) && fs.readFileSync(exit, 'utf8')) || undefined
+    }
+  }
+
+  const FOUND_AGAIN: {
+    machine: string
+    backends: readonly BackendId[]
+    whileKoloftIsGone?: (env: E2EEnv, tmuxName: string) => unknown
+    aMoveWaits?: '/clear'
+  }[] = [
+    { machine: 'the machine', backends: SESSION_BACKENDS },
+    {
+      machine: 'a machine that by then wants a password first',
+      backends: ['claude'],
+      whileKoloftIsGone: (env) => theMachineWantsAPassword(env, 'the right one')
+    },
+    {
+      machine: 'a machine that by then wants a password first, after a /clear Koloft has not seen,',
+      backends: ['claude'],
+      aMoveWaits: '/clear',
+      whileKoloftIsGone: async (env, tmuxName) => {
+        fs.writeFileSync(path.join(machineHome(env), 'go-later'), '')
+        await expect.poll(() => liveTmuxSessions(env), { timeout: 30_000 }).not.toContain(tmuxName)
+        theMachineWantsAPassword(env, 'the right one')
+      }
+    },
+    {
+      machine: "a machine that still lists Koloft's own dead connection to it",
+      backends: ['claude', 'agy'],
+      whileKoloftIsGone: aTmuxClientStaysAttached
+    }
+  ]
+  for (const { machine, backends, whileKoloftIsGone, aMoveWaits } of FOUND_AGAIN)
+    for (const backend of backends)
+      test(`koloft help that a ${backend} session on ${machine} runs while Koloft is gone after a crash is answered once Koloft is open again`, async ({
+        env
+      }) => {
+        test.setTimeout(240_000)
+        const { said, exit } = await koloftHelpWaitsThereAfterACrash(
+          env,
+          backend,
+          (tmuxName) => whileKoloftIsGone?.(env, tmuxName),
+          aMoveWaits
+        )
+        const again = await launchWithRemote(env)
+        try {
+          await expect.poll(exit, { timeout: 90_000 }).toBeTruthy()
+          expect(said()).toContain('koloft session new')
+          expect(exit()).toBe('0\n')
+        } finally {
+          await quitAndClose(again.app)
+        }
+      })
+
+  for (const wantsAPassword of [false, true])
+    test(`koloft help that a session on a machine${wantsAPassword ? ' that wants a password first' : ''} runs while another Koloft is attached to that session gets no answer from this Koloft, though this one is opened again after a crash and takes the session back`, async ({
       env
     }) => {
       test.setTimeout(240_000)
-      installOnTheMachine(env, backend)
-      const [itRuns, koloftIsGone, said, exit] = ['it-runs', 'koloft-is-gone', 'said', 'exit'].map(
-        (name) => path.join(machineHome(env), name)
-      )
-      const requestsWaiting = (): string[] =>
-        fs
-          .readdirSync(path.join(machineHome(env), '.koloft', 'hook-sessions'))
-          .filter((name) => /^req-.*\.json$/.test(name))
-      const first = await launchWithRemote(env)
-      try {
-        const tab = await startRemoteTab(first.page, env, backend)
-        await expect
-          .poll(async () => (await sessionOf(first.page, tab))?.nativeSessionId)
-          .toBeTruthy()
-        await typeIn(
-          first.page,
-          tab,
-          `${RUNS_A_SHELL_LINE[backend]} touch ${itRuns}; until [ -f ${koloftIsGone} ]; do sleep 0.1; done; koloft help > ${said} 2>&1; echo $? > ${exit}\r`
-        )
-        await expect.poll(() => fs.existsSync(itRuns), { timeout: 30_000 }).toBe(true)
-        const koloft = first.app.process().pid!
-        process.kill(koloft, 'SIGKILL')
-        await expect.poll(() => processAlive(koloft), { timeout: 30_000 }).toBe(false)
-      } finally {
-        await quitAndClose(first.app)
-      }
-      fs.writeFileSync(koloftIsGone, '')
-      await expect.poll(requestsWaiting, { timeout: 30_000 }).toHaveLength(1)
-
+      let tmux = ''
+      let takenByTheOther = ''
+      const { said, exit } = await koloftHelpWaitsThereAfterACrash(env, 'claude', (tmuxName) => {
+        tmux = tmuxName
+        anotherKoloftTakesTheTmuxSession(env, tmux)
+        takenByTheOther = tabTheTmuxSessionIsIn(env, tmux)
+        if (wantsAPassword) theMachineWantsAPassword(env, 'the right one')
+      })
       const again = await launchWithRemote(env)
       try {
         await expect
-          .poll(() => fs.existsSync(exit) && fs.readFileSync(exit, 'utf8'), { timeout: 90_000 })
-          .toBeTruthy()
-        expect(fs.readFileSync(said, 'utf8')).toContain('koloft session new')
-        expect(fs.readFileSync(exit, 'utf8')).toBe('0\n')
+          .poll(() => tabTheTmuxSessionIsIn(env, tmux), { timeout: 50_000 })
+          .not.toBe(takenByTheOther)
+        expect(exit()).toBeUndefined()
+        await expect.poll(exit, { timeout: 90_000 }).toBe('1\n')
+        expect(said()).toContain('koloft: Koloft did not answer.')
       } finally {
         await quitAndClose(again.app)
       }

@@ -59,8 +59,10 @@ const LINE_ACROSS_THE_SCREEN = '─'.repeat(80)
 export const boxToRun = (...commandAsWrapped: string[]): string[] => [
   'Command',
   LINE_ACROSS_THE_SCREEN,
+  '',
   'Requesting permission for:',
   ...commandAsWrapped.map((line) => `   ${line}`),
+  '',
   'Run this command?',
   '> 1. Yes, run command',
   '  2. Yes, and always allow in this conversation',

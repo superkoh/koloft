@@ -312,15 +312,35 @@ export function writeTabPassFile(dir: string, tabId: string): void {
 const tabPassIntoTmux = (T: string, target: string, tabId: string): string =>
   `[ -n "$${TAB_PASS_ENV}" ] && ( umask 077; printf 'set-environment -t %s KOLOFT_TAB_ID %s\\nset-environment -t %s ${TAB_PASS_ENV} %s\\n' "${target}" ${tabId} "${target}" "$${TAB_PASS_ENV}" > "${T}.keys" ) && tmux -L koloft source-file "${T}.keys"; rm -f "${T}.keys"`
 
+export const A_CLIENT_IS_ATTACHED = 'a-client-is-attached'
+const RAN_UNDER_ENV = 'KOLOFT_TAB_RAN_UNDER'
+
+const heldByTmux = (target: string, name: string): string =>
+  `tmux -L koloft show-environment -t "${target}" ${name} 2>/dev/null`
+
+const tabItRunsUnder = (target: string): string =>
+  `[ -n "$(tmux -L koloft list-clients -t "${target}" 2>/dev/null)" ] && echo ${A_CLIENT_IS_ATTACHED}; ${heldByTmux(target, TAB_ID_ENV)}; ${heldByTmux(target, TAB_PASS_ENV)}`
+
+const isInTmux = (target: string, tabId: string): string =>
+  `[ "$(${heldByTmux(target, TAB_ID_ENV)})" = "${TAB_ID_ENV}=${tabId}" ]`
+
+const keepTheTabItRanUnder = (T: string, target: string): string =>
+  `u=$({ ${tabItRunsUnder(target)}; } | tr '\\n' ' '); ( umask 077; printf 'set-environment -t %s ${RAN_UNDER_ENV} "%s"\\n' "${target}" "$u" > "${T}.keys" ) && tmux -L koloft source-file "${T}.keys"; unset u`
+
 // ADR-0052
 const passIntoATmuxThatHoldsOne = (T: string, target: string, tabId: string): string =>
-  `if ${tmuxHoldsATabPass(target)}; then ${tabPassIntoTmux(T, target, tabId)}; fi`
+  `if [ -n "$${TAB_PASS_ENV}" ] && ${tmuxHoldsATabPass(target)}; then ${keepTheTabItRanUnder(T, target)}; ${tabPassIntoTmux(T, target, tabId)}; fi`
 
 export function tabItRunsUnderCmd(tmuxName: string): string {
   assertSafeNames(tmuxName)
+  return remoteShCommand(tabItRunsUnder('$1'), [tmuxName])
+}
+
+export function tabItRanUnderCmd(tmuxName: string, tabId: string): string {
+  assertSafeNames(tmuxName, tabId)
   return remoteShCommand(
-    `[ -n "$(tmux -L koloft list-clients -t "$1" 2>/dev/null)" ] || tmux -L koloft show-environment -t "$1" ${TAB_ID_ENV} 2>/dev/null; tmux -L koloft show-environment -t "$1" ${TAB_PASS_ENV} 2>/dev/null`,
-    [tmuxName]
+    `${isInTmux('$1', '$2')} || exit 1; ${heldByTmux('$1', RAN_UNDER_ENV)} | sed 's/^[^=]*=//' | tr ' ' '\\n'`,
+    [tmuxName, tabId]
   )
 }
 
