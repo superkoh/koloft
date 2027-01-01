@@ -248,6 +248,8 @@ const versionAtLeast = (wanted) => {
 }
 // AGY§14
 const NAMES_LIKE_1_5_24 = versionAtLeast('1.5.24')
+// AGY§10
+const ESCAPES_THE_UNSEEN = versionAtLeast('1.6.7')
 const fileTool = (kind, file) =>
   NAMES_LIKE_1_5_24
     ? { name: kind === 'create' ? 'write_file' : 'edit_file', fileArg: { Path: file } }
@@ -1420,6 +1422,32 @@ function readAsk(file) {
     fromApi: permissionFromApi
   }
 }
+// AGY§10
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\ufffd]/gu
+const LINES_A_BOX_DRAWS = 4
+function escaped(character) {
+  if (character === '\t') return '\\t'
+  if (character === '\r') return '\\r'
+  const code = character.codePointAt(0)
+  const [letter, digits] = code < 0x80 ? ['x', 2] : code <= 0xffff ? ['u', 4] : ['U', 8]
+  return `\\${letter}${code.toString(16).padStart(digits, '0')}`
+}
+const lineInTheBox = (line) =>
+  ESCAPES_THE_UNSEEN
+    ? line.replace(UNSEEN, escaped)
+    : line.replaceAll('\t', '    ').replace(/(?!\x1b)[\p{Cc}\p{Cf}]/gu, '')
+function commandInTheBox(cmd) {
+  const lines = cmd.split(/\r?\n/)
+  const drawn = lines.slice(0, LINES_A_BOX_DRAWS).map(lineInTheBox)
+  const hidden = lines.length - drawn.length
+  if (hidden) drawn.push(`⋯ (${hidden} lines hidden)`)
+  return drawn.map((line) => `   ${line}`).join('\n')
+}
+function keysUnderTheBox(cmd) {
+  if (!ESCAPES_THE_UNSEEN) return '↑/↓ Navigate · tab Amend · ctrl+g edit/expand command'
+  const escapes = cmd.split(/\r?\n/).some((line) => lineInTheBox(line) !== line)
+  return `↑/↓ navigate · tab amend · ctrl+g ${escapes ? 'expand' : 'edit/expand'} command`
+}
 function commandAsk(cmd) {
   const prefix = cmd.split(/\s+/)[0]
   const shellName = path.basename(modelShell())
@@ -1437,12 +1465,12 @@ function commandAsk(cmd) {
     },
     frame: [
       'permission',
-      `Approve ${NAMES_LIKE_1_5_24 ? 'Bash' : 'RunCommand'}: ${cmd}`.slice(
+      `Approve ${NAMES_LIKE_1_5_24 ? 'Bash' : 'RunCommand'}: ${cmd.replace(/\s+/g, ' ')}`.slice(
         0,
         RUN_COMMAND_MESSAGE_LENGTH
       )
     ],
-    screen: `Command\n${lineAboveABox()}\nRequesting permission for:\n   ${cmd}\nRun this command?\n> 1. Yes, run command\n  2. Yes, and always allow in this conversation for commands that start with '${prefix}'\n  3. Yes, and always allow for commands that start with '${prefix}' (Persist to settings.json)\n  4. No, cancel\n  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command`,
+    screen: `Command\n${lineAboveABox()}\n\nRequesting permission for:\n${commandInTheBox(cmd)}\n\nRun this command?\n> 1. Yes, run command\n  2. Yes, and always allow in this conversation for commands that start with '${prefix}'\n  3. Yes, and always allow for commands that start with '${prefix}' (Persist to settings.json)\n  4. No, cancel\n  ${keysUnderTheBox(cmd)}`,
     deniedError: `permission check failed for command ${cmd}: user denied permission`,
     onKey: (key) => {
       if (key === '1' || key === '2' || key === '3' || key === ENTER) return { allow: true }
@@ -1820,13 +1848,14 @@ const CALLS_AT_ONCE = new Map([
   ['read_file', (c, file) => ({ ...readTool(file), did: `Read ${file}`, shown: file })],
   ['subagent_runs', (c, cmd) => ({ ...subagentTool(c, cmd), did: 'A subagent is on it' })]
 ])
+const withTabsAndLineBreaks = (written) => written.replaceAll('\\t', '\t').replaceAll('\\n', '\n')
 async function atOnceScenario(turn, line, together = false) {
   const c = turn.conv
   const tools = line.split(' | ').map((written) => {
     const [, name, rest] = /^(\w+): (.+)$/.exec(written.trim())
     const make = CALLS_AT_ONCE.get(name)
     if (typeof make !== 'function') throw new Error(`fake agy knows no call named ${name}`)
-    return make(c, rest)
+    return make(c, withTabsAndLineBreaks(rest))
   })
   await modelCall(turn, { toolCalls: tools.map(({ name, args }) => ({ name, args })) })
   const answers = await runAtOnce(c, tools, together)
@@ -2532,10 +2561,10 @@ function refuseUnknownCommand(text) {
   typed = text
   drawInputBox(`> Unknown command: ${text}`)
 }
-function redrawOnceTheRefusedTextChanged() {
+function redrawTheRefusedTextUntilItIsGone() {
   if (!refusedCommand || typed === refusedCommand) return
-  refusedCommand = null
   drawInputBox(typed ? `> ${typed}` : '>')
+  if (!typed) refusedCommand = null
 }
 function submit(raw) {
   const text = raw.replace(/\r\n?/g, '\n').trim()
@@ -2741,11 +2770,11 @@ function onKey(key) {
   if (phase !== 'prompt') return setupKey(key)
   if (pendingAsk) return pendingAsk.onKey(key)
   if (panel) return panel.onKey(key)
-  if (key === ESC && refusedCommand && !turnRunning) return
+  // AGY§23
   if (key === ESC) {
+    if (!turnRunning) return
     typed = ''
-    if (turnRunning) cancelTurn()
-    return
+    return cancelTurn()
   }
   if (key === ENTER) {
     const line = typed
@@ -2759,7 +2788,7 @@ function onKey(key) {
   else if (key === CLEAR_THE_LINE)
     typed = typed.endsWith('\n') ? typed.slice(0, -1) : typed.slice(0, typed.lastIndexOf('\n') + 1)
   else if (key === '\n' || (key.length === 1 && key >= ' ')) typed += key
-  redrawOnceTheRefusedTextChanged()
+  redrawTheRefusedTextUntilItIsGone()
 }
 function feed(chunk) {
   let text = chunk
@@ -2778,7 +2807,7 @@ function feed(chunk) {
       }
       // AGY§15
       typed += (pasteBuffer + text.slice(i, end)).replace(/\r\n?/g, '\n').replace(/\n+$/, '')
-      redrawOnceTheRefusedTextChanged()
+      redrawTheRefusedTextUntilItIsGone()
       pasteBuffer = null
       i = end + PASTE_END.length
       continue

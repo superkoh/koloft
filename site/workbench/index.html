@@ -390,9 +390,15 @@
             instead, and the first line ends in <code>(API key, metered)</code>.
           </li>
           <li>
-            In a <a href="../remote/">remote folder</a> the shell runs on the other machine, and
-            those commands use that machine's own login. That shell ends when Koloft quits, restarts
-            or crashes.
+            A command that opens no session, such as <code>claude logs</code> or
+            <code>agy login</code>, runs as you typed it. (<code>agy login</code> adds no account to
+            Koloft.) A whole session, like <code>claude</code> alone, does not start there: start it
+            from the sidebar.
+          </li>
+          <li>
+            In a <a href="../remote/">remote folder</a> the shell runs on the other machine, and an
+            agent's commands there use that machine's own login. That shell ends when Koloft quits,
+            restarts or crashes.
           </li>
           <li>
             In a folder on your Mac, a command you left running in this shell goes on when Koloft
@@ -449,8 +455,13 @@
           <li>
             Push
             <span class="why"
-              >— sends the branch to the same branch on <code>origin</code> and tracks it. Greyed
-              off a branch or with no <code>origin</code>; the button reads Pushing… meanwhile</span
+              >— sends the branch to the same branch on <code>origin</code> and tracks it. When the
+              folder is tied to several servers (git calls them remotes) and none is called
+              <code>origin</code>, it goes to yours, usually the one under your GitHub account; rest
+              the mouse on Push to see which. Greyed off a branch, when the folder has no server or
+              only one that is not called <code>origin</code>, or when there are several, none is
+              <code>origin</code> and Koloft is not sure which one is yours; the button reads
+              Pushing… meanwhile</span
             >
           </li>
         </ul>

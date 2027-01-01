@@ -1406,13 +1406,19 @@ describe('StoppedNudge — a session that slept or survived a restart without ha
     expect(w.nudge.keptAwakeForItsNudge('t1')).toBe(false)
   })
 
-  it('a told tab whose nudged turn never starts is no longer kept awake once a told session would have started it', () => {
+  it('a told tab whose nudged turn never starts is no longer kept awake once a told session would have started it and its nudge is no longer being delivered, while a message on its way to a tab that was not told does not keep it awake', () => {
     const w = world()
     w.stoppedQuietly('t1')
+    w.state.messageOnItsWay = true
+    expect(w.nudge.keptAwakeForItsNudge('t1')).toBe(false)
+    w.state.messageOnItsWay = false
     w.after(QUIET)
     expect(w.told).toEqual([['t1', ASK_THE_OWNER]])
     expect(w.nudge.keptAwakeForItsNudge('t1')).toBe(true)
+    w.state.messageOnItsWay = true
     w.state.now += A_TOLD_SESSION_STARTS_ITS_TURN_WITHIN_MS + 1
+    expect(w.nudge.keptAwakeForItsNudge('t1')).toBe(true)
+    w.state.messageOnItsWay = false
     expect(w.nudge.keptAwakeForItsNudge('t1')).toBe(false)
   })
 })
