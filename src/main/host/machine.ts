@@ -59,9 +59,7 @@ export interface Machine {
     names: readonly string[],
     shellFiles: string | undefined
   ): () => Promise<UpdateSwitches>
-  reachAndAskForUpdateSwitches(
-    names: readonly string[]
-  ): Promise<() => Promise<UpdateSwitches>>
+  reachAndAskForUpdateSwitches(names: readonly string[]): Promise<() => Promise<UpdateSwitches>>
   sshArgs(background: boolean): string[]
   noteRoomWhenItEnds(backgroundSsh: ChildProcess): void
   loginPath(): Promise<string>
