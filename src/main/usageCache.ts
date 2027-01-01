@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import fs from 'fs'
 import type { BackendId, UsageRead, UsageRecord, UsageRow } from '@shared/types'
 import { PrivateRecordFile } from '@core/privateFile'
@@ -17,6 +18,7 @@ export interface AgentWithUsage {
 
 export interface UsageCacheDeps {
   cacheFile: () => string
+  scanner: () => string
   listFiles: () => Promise<UsageFile[]>
   stat: (file: string) => Promise<FileStat | undefined>
   scan: (files: UsageFile[], scanned: (file: ScannedFile) => void, ended: () => void) => void
@@ -59,6 +61,11 @@ export class UsageCache {
     return mark
   }
 
+  // AGY§8
+  private async onlyTheCacheKnowsModelsOf({ db }: UsageFile): Promise<boolean> {
+    return db !== undefined && !(await this.deps.stat(db))
+  }
+
   private async refresh(): Promise<void> {
     this.reading = true
     const ended = (): void => {
@@ -71,15 +78,20 @@ export class UsageCache {
       const cached = this.cached.get()
       const present = new Set<string>()
       const stale = new Map<string, UsageFile & FileStat>()
-      listed.forEach((f, i) => {
+      const scannedBy = this.deps.scanner()
+      for (const [i, f] of listed.entries()) {
         const stat = stats[i]
-        if (!stat) return
+        if (!stat) continue
         present.add(f.file)
         const entry = cached[f.file]
-        if (entry?.mtimeMs === stat.mtimeMs && entry.size === stat.size)
+        const unchanged = entry?.mtimeMs === stat.mtimeMs && entry.size === stat.size
+        if (
+          unchanged &&
+          (entry.scannedBy === scannedBy || (await this.onlyTheCacheKnowsModelsOf(f)))
+        )
           entry.workspace = f.workspace
         else stale.set(f.file, { ...f, ...stat })
-      })
+      }
       const gone = Object.keys(cached).filter((file) => !present.has(file))
       for (const file of gone) {
         this.changedFilesOf(cached[file].backend)
@@ -95,7 +107,7 @@ export class UsageCache {
           const f = stale.get(file)
           if (!f) return
           this.changedFilesOf(f.backend)
-          cached[file] = { ...f, ...scanned }
+          cached[file] = { ...f, ...scanned, scannedBy }
         },
         () => {
           this.cached.save()
@@ -145,6 +157,10 @@ export async function usageFilesOf(
     [undefined, ...machines].flatMap((machine) => agents.map(({ usage }) => usage.filesIn(machine)))
   )
   return found.flat()
+}
+
+export function contentHashOf(file: string): string {
+  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')
 }
 
 export async function statOf(file: string): Promise<FileStat | undefined> {

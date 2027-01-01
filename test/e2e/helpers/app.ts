@@ -14,7 +14,7 @@ import { CH } from '../../../src/shared/ipcChannels'
 import type { AttentionEvent, OsOutletsSeenByTests } from '../../../src/shared/types'
 
 const REPO_ROOT = path.join(__dirname, '..', '..', '..')
-const MAIN_ENTRY = path.join(REPO_ROOT, 'out', 'main', 'index.js')
+export const MAIN_ENTRY = path.join(REPO_ROOT, 'out', 'main', 'index.js')
 
 interface Fixtures {
   env: E2EEnv

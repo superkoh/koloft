@@ -31,7 +31,9 @@ export interface FileStat {
   size: number
 }
 
-export interface CachedUsageFile extends FileStat, UsageFile, Omit<ScannedFile, 'file'> {}
+export interface CachedUsageFile extends FileStat, UsageFile, Omit<ScannedFile, 'file'> {
+  scannedBy?: string
+}
 
 export interface SessionPlace {
   workspace: string

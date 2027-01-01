@@ -62,9 +62,12 @@ function agentsPlacingByThisTest(): AgentWithUsage[] {
   ]
 }
 
-function cache(): UsageCache {
+const savedCache = (): string => path.join(dir, 'usage-cache.json')
+
+function cache(scanner = 'scanner-1'): UsageCache {
   return new UsageCache({
-    cacheFile: () => path.join(dir, 'usage-cache.json'),
+    cacheFile: savedCache,
+    scanner: () => scanner,
     listFiles: async () => listed,
     stat: async (file) => stats.get(file),
     scan: (files, scanned, ended) => void runs.push({ files, scanned, ended }),
@@ -96,6 +99,12 @@ function bigTranscript(nth: number): ReturnType<typeof scanClaudeCalls> {
       })
     ).join('\n')
   )
+}
+
+function forgetWhatScanned(file: string): void {
+  const saved = JSON.parse(fs.readFileSync(savedCache(), 'utf8'))
+  delete saved[file].scannedBy
+  fs.writeFileSync(savedCache(), JSON.stringify(saved))
 }
 
 const A = '/p/ws/a.jsonl'
@@ -145,6 +154,49 @@ describe('UsageCache', () => {
     expect(rows.map((r) => r.outTok).sort()).toEqual([50, 7])
   })
 
+  it('reads an unchanged file again when an older scanner, or nobody knows which, made its records, and counts those until it is read, even when a read of it fails', async () => {
+    await cache().read()
+    finish(runs[0], { [A]: [record('a', 5)], [B]: [record('b', 7)] })
+    forgetWhatScanned(B)
+    const outToks = (read: UsageRead): number[] => read.rows.map((r) => r.outTok)
+
+    const updated = cache('scanner-2')
+    expect(outToks(await updated.read())).toEqual([5, 7])
+    expect(runs[1].files.map((f) => f.file)).toEqual([A, B])
+    finish(runs[1], { [A]: [record('a', 50)] })
+
+    expect(outToks(await updated.read())).toEqual([50, 7])
+    expect(runs[2].files.map((f) => f.file)).toEqual([B])
+    finish(runs[2], { [B]: [record('b', 70)] })
+
+    expect(outToks(await cache('scanner-2').read())).toEqual([50, 70])
+    expect(runs).toHaveLength(3)
+  })
+
+  it('keeps the records of an Antigravity transcript an older scanner read once its conversation db, which named the models, is gone', async () => {
+    const conversation = (id: string): UsageFile => ({
+      file: `/brain/${id}/transcript.jsonl`,
+      backend: 'agy',
+      workspace: '',
+      sessionId: id,
+      db: `/conversations/${id}.db`
+    })
+    const cleaned = conversation('cleaned')
+    const whole = conversation('whole')
+    listed = [cleaned, whole]
+    stats = new Map(
+      [cleaned.file, cleaned.db!, whole.file, whole.db!].map((f) => [f, { mtimeMs: 1, size: 10 }])
+    )
+    await cache().read()
+    finish(runs[0], { [cleaned.file]: [record('cleaned', 5)], [whole.file]: [record('whole', 7)] })
+    stats.delete(cleaned.db!)
+
+    const { rows } = await cache('scanner-2').read()
+
+    expect(runs[1].files.map((f) => f.file)).toEqual([whole.file])
+    expect(rows.map((r) => r.outTok)).toEqual([5, 7])
+  })
+
   it('gives a usage cache reopened from its file its own Claude Code records, though another cache asked the same agents first', async () => {
     const shared = agentsPlacingByThisTest()
     const callOf = (session: string, out: number) =>
@@ -164,6 +216,7 @@ describe('UsageCache', () => {
       const own: Run[] = []
       const usage = new UsageCache({
         cacheFile: () => path.join(dir, `${name}.json`),
+        scanner: () => 'scanner-1',
         listFiles: async () => files,
         stat: async () => ({ mtimeMs: 1, size: 1 }),
         scan: (files, scanned, ended) => void own.push({ files, scanned, ended }),
@@ -226,7 +279,8 @@ describe('UsageCache', () => {
       void told.push({ by, reading: read.reading, calls: callsIn(read) })
     const files = Array.from({ length: BIG_HISTORY.files }, (_, i) => `/p/ws/big-${i}.jsonl`)
     const usage = new UsageCache({
-      cacheFile: () => path.join(dir, 'usage-cache.json'),
+      cacheFile: savedCache,
+      scanner: () => 'scanner-1',
       listFiles: async () => files.map((file) => ({ file, backend: 'claude', workspace: '' })),
       stat: async () => ({ mtimeMs: 1, size: 1 }),
       scan: (files, scanned, ended) => void runs.push({ files, scanned, ended }),
@@ -277,7 +331,8 @@ describe('UsageCache', () => {
   it('tells the page a read ended, with what it found, even when no file needed reading', async () => {
     const pushed: UsageRead[] = []
     const usage = new UsageCache({
-      cacheFile: () => path.join(dir, 'usage-cache.json'),
+      cacheFile: savedCache,
+      scanner: () => 'scanner-1',
       listFiles: async () => [],
       stat: async () => undefined,
       scan: () => {},
@@ -293,7 +348,8 @@ describe('UsageCache', () => {
   it('reads again after a listing that failed, instead of staying "reading" for good', async () => {
     let fail = true
     const usage = new UsageCache({
-      cacheFile: () => path.join(dir, 'usage-cache.json'),
+      cacheFile: savedCache,
+      scanner: () => 'scanner-1',
       listFiles: async () => {
         if (fail) throw new Error('no home')
         return []
