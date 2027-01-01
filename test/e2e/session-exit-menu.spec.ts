@@ -5,7 +5,7 @@ import {
   test,
   expect,
   launchApp,
-  ownerWatchesTheWindow,
+  ownerMovesTheMouseInTheWindowStillInFront,
   pendingAttention,
   quitAndClose
 } from './helpers/app'
@@ -265,7 +265,7 @@ const PLAN_REASK_AGENTS = [
   {
     name: 'Claude Code',
     waitsAgain:
-      'asked for again after a restart only once the owner, away with its tab in front, is back at it, and then once',
+      'asked for again after a restart only once the owner, away with its tab in front, moves the mouse there again, and then once',
     koloftAsksAgain: true,
     install: (): void => {},
     ask: async (page: Page) => {
@@ -281,7 +281,7 @@ const PLAN_REASK_AGENTS = [
   {
     name: 'Antigravity',
     waitsAgain:
-      'waits again once the tab opens after restart, as agy shows it by itself, so Koloft does not ask for it once the owner is back at it',
+      'waits again once the tab opens after restart, as agy shows it by itself, so Koloft does not ask for it once the owner moves the mouse there again',
     koloftAsksAgain: false,
     install: (env: E2EEnv): void => {
       installAgy(env)
@@ -343,7 +343,7 @@ test.describe('re-asking a closed plan approval after Koloft restarts', () => {
           })
           expect(agent.told(env)).not.toContain(SHOW_PLAN_AGAIN)
         } else await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
-        await ownerWatchesTheWindow(app, env)
+        await ownerMovesTheMouseInTheWindowStillInFront(app, page, env)
         if (agent.koloftAsksAgain) {
           await expect
             .poll(() => agent.told(env), { timeout: MESSAGE_DELIVERED_MS })

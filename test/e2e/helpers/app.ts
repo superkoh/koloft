@@ -204,6 +204,25 @@ export async function ownerWatchesTheWindow(app: ElectronApplication, env: E2EEn
   })
 }
 
+// PLATFORM§60
+export async function ownerMovesTheMouseInTheWindowStillInFront(
+  app: ElectronApplication,
+  page: Page,
+  env: E2EEnv
+): Promise<void> {
+  await app.evaluate(({ BrowserWindow, powerMonitor }) => {
+    BrowserWindow.getAllWindows()[0].isFocused = () => true
+    powerMonitor.emit('lock-screen')
+    powerMonitor.getSystemIdleTime = () => 0
+  })
+  ownerIsAtTheMac(env)
+  const { width, height } = await page.evaluate(() => ({
+    width: window.innerWidth,
+    height: window.innerHeight
+  }))
+  await page.mouse.move(width / 2, height / 2)
+}
+
 export async function ownerLooksAway(app: ElectronApplication): Promise<void> {
   await app.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0]
