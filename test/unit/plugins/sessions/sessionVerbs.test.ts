@@ -4905,7 +4905,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     }
   )
 
-  it('a wordless turn that ended after the next one began leaves the reply a session owes the butler for an answered question to that next turn, handed over once; a wordless turn that took the butler’s message settles it with nothing', async () => {
+  it('a wordless turn that ended after the next one began leaves the reply a session owes the butler for an answered question to that next turn, handed over once; a wordless turn that took the butler’s message settles it with nothing, and when its end is heard late, another session that answered a question in the next turn is still handed the reply of that one, once', async () => {
     const h = harness(live, {}, [], conducting({ waitingAsk: () => asksToRun('npm test') }))
     const toButler = (): string[] => h.lines.filter((l) => l.tabId === 'butler').map((l) => l.line)
 
@@ -4918,6 +4918,15 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect((await h.verb(['send', 'fix-login', 'run', 'them again'], from('butler'))).exit).toBe(0)
     expect(h.turnEnded('fix', '', ownerSays('run them again'))).toBe(false)
     expect(h.turnEnded('fix', 'Something else.', ownerSays('run them again'))).toBe(false)
+
+    expect((await h.verb(['send', 'fix-login', THE_WORDS], from('butler'))).exit).toBe(0)
+    expect((await answersWhatItAsks(h, 'fix-login', ['2'], 'cx')).exit).toBe(0)
+    const late = { endedAfterTheNextBegan: true }
+    expect(h.turnEnded('fix', '', ownerSays(THE_WORDS), late)).toBe(false)
+    h.turnEnded('fix', 'Picked option 2.', 'typed by the owner')
+    expect(h.owesItsReply('fix')).toBe(false)
+    h.turnEnded('fix', 'Something later.', 'thanks')
+    await repliesReach(h, 'cx', ['Picked option 2.'])
     expect(toButler()).toHaveLength(1)
   })
 
@@ -5242,19 +5251,37 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     }
   )
 
-  it('a message of the butler’s helper that is handed over again once its receiver restarted has its reply handed to the helper, once, and leaves the receiver owing nothing', async () => {
-    const receiver = session('b', 'claude', { title: 'receiver', status: 'working' })
-    const h = harness([...live, helper, receiver], {}, [], receiverAmong(receiver))
-    expect((await h.verb(['send', 'receiver', LINKS], from('helper'))).exit).toBe(0)
-    receiver.tabId = 'b-restarted'
-    h.moveTab('b', receiver.tabId)
-    h.handedOverAgain(receiver.tabId, ownerSays(LINKS))
-    h.turnEnded(receiver.tabId, 'Links are fine.', ownerSays(LINKS))
-    h.turnEnded(receiver.tabId, 'Something later.', 'thanks')
-    await repliesReach(h, 'helper', ['Links are fine.'])
-    await repliesReach(h, 'butler', [])
-    expect(h.owesItsReply(receiver.tabId)).toBe(false)
-  })
+  it.each([
+    { other: 'helper', does: 'writes too', words: ownerSays(TESTS) },
+    { other: 'lead', does: 'answers its approval with words', words: sessionSays(lead, TESTS) }
+  ])(
+    'when the messages of two senders wait in a session that restarts, and the second is handed over again only after the turn that took the butler’s, each sender is handed the reply to its own, once, and the session then owes nothing: after the butler, $other $does',
+    async ({ other, words }) => {
+      const receiver = session('b', 'claude', { title: 'receiver', status: 'working' })
+      const h = harness(
+        [...live, helper, lead, receiver],
+        {},
+        [],
+        receiverAmong(receiver, saysNoWithWords())
+      )
+      expect((await h.verb(['send', 'receiver', LINKS], from('butler'))).exit).toBe(0)
+      const spoke =
+        other === 'helper'
+          ? await h.verb(['send', 'receiver', TESTS], from(other))
+          : await answersWhatItAsks(h, 'receiver', [TESTS], other)
+      expect(spoke.exit).toBe(0)
+      receiver.tabId = 'b-restarted'
+      h.moveTab('b', receiver.tabId)
+      h.handedOverAgain(receiver.tabId, ownerSays(LINKS))
+      h.turnEnded(receiver.tabId, 'Links are fine.', ownerSays(LINKS))
+      h.handedOverAgain(receiver.tabId, words)
+      h.turnEnded(receiver.tabId, 'All green.', words)
+      expect(h.owesItsReply(receiver.tabId)).toBe(false)
+      h.turnEnded(receiver.tabId, 'Something later.', 'thanks')
+      await repliesReach(h, 'butler', ['Links are fine.'])
+      await repliesReach(h, other, ['All green.'])
+    }
+  )
 
   it.each([
     { starter: 'lead', other: 'butler', does: 'writes, which that turn takes too' },
