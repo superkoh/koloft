@@ -84,8 +84,14 @@ export interface NetResult {
 }
 
 // PLATFORM§33 PLATFORM§53
-const GIT_WITH_THE_REPOS_OWN_SSH_COMMAND =
-  'GIT_SSH_COMMAND="$("$0" -C "$1" config core.sshCommand || echo ssh) -o BatchMode=yes" exec "$0" -C "$@"'
+const GIT_WITH_THE_REPOS_OWN_SSH_COMMAND = `if own=$("$0" -C "$1" config core.sshCommand); then
+  unset GIT_SSH_COMMAND
+  case \${own%% *} in
+    ssh | */ssh) "$0" -C "$1" config --get-regexp '^submodule[.].*[.]url$' >/dev/null ||
+      export GIT_SSH_COMMAND="$own -o BatchMode=yes" ;;
+  esac
+fi
+exec "$0" -C "$@"`
 const SH_FOUND_NO_SUCH_PROGRAM = 127
 
 // PLATFORM§27
