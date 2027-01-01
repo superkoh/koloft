@@ -201,7 +201,7 @@ function typesTheFirstMessage(tabId: string, first: FirstMessage): string {
     ${first.onceTrue} || { sleep ${READY_IS_LOOKED_FOR_EVERY_S}; continue; }
     for f in ${pieces}; do tmux -L koloft load-buffer -b ${buffer} "$f" \\; ${paste}; rm -f "$f"; sleep ${PIECES_THIS_FAR_APART_ARE_TYPING_S}; done
     for k in ${first.thenKeys.join(' ')}; do sleep ${A_KEY_AFTER_THE_TEXT_COMES_AFTER_S}; tmux -L koloft send-keys -t "$TMUX_PANE" $k; done
-${first.onceTyped ? `    ${first.onceTyped}\n` : ''}    break
+    break
   done; rm -f ${pieces} ) </dev/null >/dev/null 2>&1 &
 `
 }

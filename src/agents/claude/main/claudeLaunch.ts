@@ -413,24 +413,22 @@ const A_KEY_OF_ITS_OWN_WHEN_IT_COMES_FIRST = /^[!?]/
 const STARTS_AS_A_COMMAND = /^\s*\//
 const SHUTS_THE_MENU_OF_COMMANDS_ITS_NAME_ONLY_BEGINS = 'Escape'
 
-const typedAsPlainWords = (firstPrompt: string): string[] =>
-  typedPieces(
-    wordsToType(firstPrompt).replace(A_KEY_OF_ITS_OWN_WHEN_IT_COMES_FIRST, ' $&') +
-      KEEPS_ENTER_FROM_A_MENU_OR_A_LAST_BACKSLASH
-  )
-
-// CC§9 ADR-0071
-const typedOnceItsBoxIsThere = (tabId: string, firstPrompt: string): FirstMessage => ({
-  pieces: typedAsPlainWords(firstPrompt),
-  asAPaste: false,
-  thenKeys: [
-    ...(STARTS_AS_A_COMMAND.test(firstPrompt)
-      ? [SHUTS_THE_MENU_OF_COMMANDS_ITS_NAME_ONLY_BEGINS]
-      : []),
-    'Enter'
-  ],
-  onceTrue: `[ -s "${REMOTE_HOOK_DIR}/${tabId}.json" ]`
-})
+// CC§9 CC§18 ADR-0071
+function typedOnceItsBoxIsThere(tabId: string, firstPrompt: string): FirstMessage {
+  const words = wordsToType(firstPrompt)
+  const typed =
+    words.replace(A_KEY_OF_ITS_OWN_WHEN_IT_COMES_FIRST, ' $&') +
+    KEEPS_ENTER_FROM_A_MENU_OR_A_LAST_BACKSLASH
+  return {
+    pieces: typedPieces(typed),
+    asAPaste: false,
+    thenKeys: [
+      ...(STARTS_AS_A_COMMAND.test(words) ? [SHUTS_THE_MENU_OF_COMMANDS_ITS_NAME_ONLY_BEGINS] : []),
+      'Enter'
+    ],
+    onceTrue: `[ -s "${REMOTE_HOOK_DIR}/${tabId}.json" ]`
+  }
+}
 
 // CC§5
 export const claudeTabProgram = (tab: ClaudeTabPlace, c: ClaudeTab): TabProgram => ({

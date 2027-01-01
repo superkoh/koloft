@@ -157,15 +157,12 @@ const START_OF_THIS_RUN = '"$T.start.$$.json"'
 // AGY§31
 export const AGY_SKILLS = `${AGY_APP_DIR}/skills`
 
-export const FIRST_MESSAGE_TYPED_LINE = '{"koloftTyped":"first-message"}'
-
 // AGY§15 AGY§31 ADR-0071
 const typedOnceItIsIdle = (log: string, text: string): FirstMessage => ({
   pieces: [withoutControls(text) + KEEPS_ENTER_FROM_A_MENU_OR_A_LAST_BACKSLASH],
   asAPaste: true,
   thenKeys: ['Enter'],
-  onceTrue: `grep -q '"agent_state" *: *"idle"' "${log}"`,
-  onceTyped: `printf '%s\\n' ${shq(FIRST_MESSAGE_TYPED_LINE)} >> "${log}"`
+  onceTrue: `grep -q '"agent_state" *: *"idle"' "${log}"`
 })
 
 // AGY§4 AGY§5 AGY§6

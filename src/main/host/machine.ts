@@ -13,7 +13,6 @@ export interface FirstMessage {
   asAPaste: boolean
   thenKeys: string[]
   onceTrue: string
-  onceTyped?: string
 }
 
 export interface TabProgram {

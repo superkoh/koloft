@@ -6,6 +6,8 @@ h=$(COPYFILE_DISABLE=1 tar cf - --no-xattrs -C '<home>/userData/remote/tabs/pty-
 ANT_ACCOUNT='work'
 KOLOFT_AGY_SIGN_IN='{"token":"web-sign-in"}'
 
+=== file pty-t1.first-000000 ===
+FIRST PROMPT 
 === file pty-t1.hooks.json ===
 {
   "koloft": {
@@ -113,6 +115,12 @@ if [ "$1" = run ]; then
   [ -f "$HOME/.koloft/tabs/pty-t1.env" ] && { set -a; . "$HOME/.koloft/tabs/pty-t1.env"; set +a; rm -f "$HOME/.koloft/tabs/pty-t1.env"; }
   [ -f "$HOME/.koloft/tabs/pty-t1.pass" ] && { set -a; . "$HOME/.koloft/tabs/pty-t1.pass"; set +a; rm -f "$HOME/.koloft/tabs/pty-t1.pass"; }
   [ -n "$KOLOFT_TAB_PASS" ] && ( umask 077; printf 'set-environment -t %s KOLOFT_TAB_ID %s\nset-environment -t %s KOLOFT_TAB_PASS %s\n' "m-pty-t1-t" pty-t1 "m-pty-t1-t" "$KOLOFT_TAB_PASS" > "$HOME/.koloft/tabs/pty-t1.keys" ) && tmux -L koloft source-file "$HOME/.koloft/tabs/pty-t1.keys"; rm -f "$HOME/.koloft/tabs/pty-t1.keys"
+  ( while kill -0 $$; do
+    grep -q '"agent_state" *: *"idle"' "$HOME/.koloft/hook-sessions/pty-t1.agy.jsonl" || { sleep 0.2; continue; }
+    for f in "$HOME/.koloft/tabs/pty-t1.first-"*; do tmux -L koloft load-buffer -b first-pty-t1 "$f" \; paste-buffer -d -r -p -b first-pty-t1 -t "$TMUX_PANE"; rm -f "$f"; sleep 0.05; done
+    for k in Enter; do sleep 0.3; tmux -L koloft send-keys -t "$TMUX_PANE" $k; done
+    break
+  done; rm -f "$HOME/.koloft/tabs/pty-t1.first-"* ) </dev/null >/dev/null 2>&1 &
   trap : INT QUIT
   trap 'rm -f "$T.start.$$.json"; exit 129' HUP
   (
@@ -151,7 +159,7 @@ if [ "$1" = run ]; then
   chosen="$KOLOFT_AGY_PROGRAM"; unset KOLOFT_AGY_PROGRAM
   if [ -n "$chosen" ]; then version=${chosen%/*}; version=${version##*/}; export AGY_CLI_DISABLE_AUTO_UPDATE=true; else version="$(cat "$M/agy.version" 2>/dev/null)"; fi
   c='--csrf_token=<token>'; awk -v a="$version" -v b=1.5.10 'BEGIN { if (split(a, x, ".") != 3) exit 1; split(b, y, "."); for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit (x[i] + 0 < y[i] + 0); exit 0 }' && { ANTIGRAVITY_SERVER_CSRF_TOKEN='<token>'; export ANTIGRAVITY_SERVER_CSRF_TOKEN; c=; }
-  set -- "${chosen:-agy}" --gemini_dir="$HOME/.koloft/agy"/'work' ${c:+"$c"} '--model' 'pinned-model' '--effort' 'high' '--mode' 'accept-edits' '-i' 'FIRST PROMPT'
+  set -- "${chosen:-agy}" --gemini_dir="$HOME/.koloft/agy"/'work' ${c:+"$c"} '--model' 'pinned-model' '--effort' 'high' '--mode' 'accept-edits'
   [ -x /usr/sbin/taskpolicy ] && set -- /usr/sbin/taskpolicy -a "$@"
   python3 -c 'import pty, termios' >/dev/null 2>&1 && exec python3 "$M/status-relay.py" "$@"
   exec "$@"

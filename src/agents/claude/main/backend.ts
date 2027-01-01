@@ -709,8 +709,8 @@ export class ClaudeBackend implements SessionBackend {
     return (this.messages ??= claudeMessages({
       sendPeerLine: async (tabId, line, ms) => {
         await this.waited.goFirst(tabId)
-        if (this.firstPromptsBeingTypedThere.has(tabId)) await this.itsFirstPromptGoesFirst(tabId)
         const write = await this.messageSocketOf(tabId, ms)
+        if (this.firstPromptsBeingTypedThere.has(tabId)) await this.itsFirstPromptGoesFirst(tabId)
         await write(line)
       },
       noteKoloftSent: (tabId, note) => this.d.messages.noteKoloftSent(tabId, note)

@@ -69,7 +69,9 @@ export async function itsSkillRunsAndItKnowsWhoStartedIt(
     await agyIsToldTheHandoverOnceAfterItsTask(() => agyTranscriptOf(env, id, gemini), kid.parentId)
     return
   }
-  expect(readCalls(env).find((c) => c.sessionId === id)?.firstPrompt).toBe(TASK_THAT_RUNS_A_SKILL)
+  await expect
+    .poll(() => readCalls(env).find((c) => c.sessionId === id)?.firstPrompt, FIRST_TURN_WITHIN)
+    .toBe(TASK_THAT_RUNS_A_SKILL)
   await claudeIsToldTheHandoverOnce(
     kid.remote ? machineClaudeTranscript(env, id) : transcriptFile(env.home, env.workspaces.a, id),
     kid.parentId

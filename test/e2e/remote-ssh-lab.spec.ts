@@ -2329,7 +2329,8 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     })
   })
 
-  test('E-SSH-45: with a folder for new projects remembered on the machine, ⌘P “a new …” there makes the project folder on the machine, adds it as a workspace and starts the agent in it with the words typed, without asking for the folder — Claude Code on ⏎; the same ask again on ⌘⏎ makes <name>-2 and starts Codex there', async ({
+  // ADR-0071
+  test('E-SSH-45: with a folder for new projects remembered on the machine, ⌘P “a new …” there makes the project folder on the machine, adds it as a workspace and starts the agent in it with the words typed, without asking for the folder — Claude Code on ⏎, which gets all their lines once while another user of the machine, reading every command line there, sees none of them; the same ask again on ⌘⏎ makes <name>-2 and starts Codex there', async ({
     env
   }) => {
     seedSettings(env, { hintsOff: true, newProjectFolders: { 'kt-key': '/home/kuser/projects' } })
@@ -2359,15 +2360,34 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           await page.keyboard.press(key)
         }
 
-        await askForANewCrawler('on kt-key, a new price crawler', 'Enter')
+        const words = [
+          'on kt-key, a new price crawler',
+          'that reads three shops a day',
+          '',
+          'and keeps every price it saw'
+        ]
+        runOnTarget(
+          lab,
+          'puser',
+          '(while :; do ps -ww -eo args; sleep 0.05; done) > seen-by-puser 2>/dev/null < /dev/null &'
+        )
+        await askForANewCrawler(words.join('\n'), 'Enter')
         await expect.poll(() => claudeCallsOnTheMachine().length, { timeout: 90_000 }).toBe(1)
         expect(
           fs.readFileSync(path.join(env.home, 'fake-claude-assist-asked.txt'), 'utf8')
-        ).toContain('on kt-key, a new price crawler')
+        ).toContain(words[0])
         const [claude] = claudeCallsOnTheMachine()
         expect(claude.cwd).toBe('/home/kuser/projects/crawler')
-        expect(claude.firstPrompt).toBe('on kt-key, a new price crawler')
         expect(claude.argv[claude.argv.indexOf('--name') + 1]).toBe('Crawler')
+        await expect
+          .poll(() => claudePromptsIn(transcriptOnTarget(lab, claude.sessionId)), {
+            timeout: 60_000
+          })
+          .toEqual([words.join('\n')])
+        const anotherUserSaw = (text: string): boolean =>
+          runOnTarget(lab, 'puser', `grep -cF '${text}' seen-by-puser; :`).trim() !== '0'
+        expect(anotherUserSaw(claude.sessionId)).toBe(true)
+        expect(words.filter(Boolean).filter(anotherUserSaw)).toEqual([])
         await expect(wsRows(page, 'crawler')).toHaveCount(1, { timeout: 60_000 })
 
         await askForANewCrawler('another price crawler on kt-key', 'Meta+Enter')

@@ -227,7 +227,7 @@ describe('what a remote launch hands claude', () => {
   const root = ON_THE_MACHINE
 
   // CC§9
-  it('carries the model, effort, permission, name and first prompt a local launch carries', () => {
+  it('carries the model, effort, permission and name a local launch carries, but not its first prompt, which everyone on that machine could read in the process list', () => {
     expect(
       machineClaudeArgs(
         {
@@ -256,9 +256,7 @@ describe('what a remote launch hands claude', () => {
         '--permission-mode',
         'acceptEdits',
         '--name',
-        'Nightly report',
-        '--',
-        '/daily-report'
+        'Nightly report'
       ]
     })
   })
@@ -269,23 +267,17 @@ describe('what a remote launch hands claude', () => {
       'fix it\n\nPicture: /Users/me/Library/Application Support/Koloft/palette-pictures/a.png'
     expect(machineClaudeArgs({ root, firstPrompt }, 'sid1', false)).toEqual({
       ok: true,
-      args: ['--session-id', 'sid1', '--', firstPrompt]
+      pictures: undefined,
+      args: ['--session-id', 'sid1']
     })
   })
 
-  it('a first prompt that names a pasted picture also hands claude the picture’s folder on the machine with --add-dir, just before the prompt', () => {
+  it('a first prompt that names a pasted picture also hands claude the picture’s folder on the machine with --add-dir', () => {
     const firstPrompt = 'fix it\n\nPicture: /home/me/.koloft/element-picks/a.png'
     expect(machineClaudeArgs({ root, firstPrompt }, 'sid1', false)).toEqual({
       ok: true,
       pictures: '/home/me/.koloft/element-picks',
-      args: [
-        '--session-id',
-        'sid1',
-        '--add-dir',
-        '/home/me/.koloft/element-picks',
-        '--',
-        firstPrompt
-      ]
+      args: ['--session-id', 'sid1', '--add-dir', '/home/me/.koloft/element-picks']
     })
   })
 
@@ -493,6 +485,37 @@ describe('a Claude Code session started on another machine', () => {
       expect((await start(false)).allowed).toEqual([])
       expect(scriptOf(TAB)).not.toContain(BROWSER_RELAY_FILE)
     })
+  })
+
+  it('has its first prompt only in files its user alone can read, not in its start script, its account file or the line typed into the tab; a resumed one has none at all', async () => {
+    const FIRST_PROMPT = 'do not show this to others'
+    const launchedWith = async (spec: Partial<CreateTabOptions>) => {
+      const { started, pty } = recordingPty(TAB)
+      const pickAccount = async () => ({ env: { ANT_ACCOUNT: 'work' }, banner: '' })
+      const backend = claudeBackendIn(world, pty, {
+        machine: { run: recordingSsh().run, pickAccount }
+      })
+      await startedThere(backend, { firstPrompt: FIRST_PROMPT, ...spec })
+      const dir = tabPackageDir(world.userData, TAB)
+      const files = fs.readdirSync(dir).map((name) => path.join(dir, name))
+      return {
+        typedLine: started[0].typedLine,
+        files: files.map((file) => path.basename(file)),
+        holdingIt: files.filter((file) => fs.readFileSync(file, 'utf8').includes(FIRST_PROMPT))
+      }
+    }
+
+    const fresh = await launchedWith({})
+    expect(fresh.files).toEqual(expect.arrayContaining([`${TAB}.sh`, `${TAB}.env`]))
+    expect(fresh.typedLine).not.toContain(FIRST_PROMPT)
+    expect(fresh.holdingIt.map((file) => path.basename(file))).toEqual([`${TAB}.first-000000`])
+    expect(fs.statSync(fresh.holdingIt[0]).mode & 0o777).toBe(0o600)
+
+    fs.rmSync(tabPackageDir(world.userData, TAB), { recursive: true })
+    const resumed = await launchedWith({ resumeSessionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' })
+    expect(resumed.typedLine).not.toContain(FIRST_PROMPT)
+    expect(resumed.holdingIt).toEqual([])
+    expect(scriptOf(TAB)).not.toContain('.first-')
   })
 
   it('resumed after its tmux ended, its account is picked with its own id, so it can stay on the account it ran on', async () => {
@@ -1981,6 +2004,7 @@ describe.each([
     const TASK = '/nosuch do X\n\nthen "Y"'
     const A_TURN_MAY_SHOW_FOR_MS = 10_000
     const WELL_BEFORE_THAT_MS = 8_000
+    const A_FIRST_PROMPT_HOLDS_MESSAGES_FOR_MS = 30_000
 
     const warning = (content: string): object => ({
       type: 'system',
@@ -2003,21 +2027,35 @@ describe.each([
     ): Promise<{
       writes: (...records: object[]) => Promise<void>
       beginsATurn: () => Promise<void>
+      anotherSessionSends: (text: string) => Promise<unknown>
       sent: string[]
     }> => {
       const sent: string[] = []
+      const waitingUntilReady = new Set<() => void>()
+      const whenReady = (_tabId: string, ready: () => boolean, ms: number): Promise<boolean> =>
+        new Promise((resolve) => {
+          waitingUntilReady.add(() => ready() && resolve(true))
+          setTimeout(() => resolve(ready()), ms)
+        })
       let promptsHeard = 0
       const tracker = trackerWiredAsTheAppWiresIt()
       const { pty } = recordingPty(TAB)
       const socketOf = async (sessionId: string): Promise<string> => `socket of ${sessionId}`
       const backend = claudeBackendIn(
         world,
-        { ...(pty as object), get: (id: string) => (id === TAB ? { alive: true } : undefined) },
+        {
+          ...(pty as object),
+          get: (id: string) => (id === TAB ? { alive: true } : undefined),
+          whenReady
+        },
         {
           machine: { run: recordingSsh().run },
           realTracker: tracker,
           remoteTargets: () => (remote ? [{ host: MACHINE, paths: [] }] : []),
-          events: (_tabId, event) => void (event.type === 'prompt' && promptsHeard++),
+          events: (_tabId, event) => {
+            if (event.type === 'prompt') promptsHeard++
+            for (const lookAgain of waitingUntilReady) lookAgain()
+          },
           messages: {
             writeLineInTurn: async (receiver, line) => {
               expect(receiver).toBe(`${remote ? `${MACHINE}:` : ''}socket of ${SESSION}`)
@@ -2066,6 +2104,14 @@ describe.each([
       return {
         sent,
         writes,
+        anotherSessionSends: (text) =>
+          backend.send(TAB, {
+            text,
+            senderPermission: 'prompting',
+            koloftWroteTheOpening: false,
+            sentBy: 'lead',
+            until: Date.now() + A_TURN_MAY_SHOW_FOR_MS
+          }),
         beginsATurn: async () => {
           const hooks = remote ? mirrorHookDir(world.userData, MACHINE) : world.regDir
           fs.mkdirSync(hooks, { recursive: true })
@@ -2143,6 +2189,27 @@ describe.each([
         await helper.writes(...REFUSED)
         await vi.advanceTimersByTimeAsync(A_TURN_MAY_SHOW_FOR_MS)
         expect(helper.sent).toEqual([])
+      }
+    )
+
+    // ADR-0071
+    it.each([
+      { first: 'begins a turn', begins: true },
+      { first: 'began none for 30 s', begins: false }
+    ])(
+      `a message another session sends right after its start ${remote ? 'waits until its first prompt $first' : 'goes in at once, whether its first prompt $first or not'}`,
+      async ({ begins }) => {
+        const helper = await helperStartedWith({ firstPrompt: 'Fix the side bar' })
+        await helper.writes()
+        const sending = helper.anotherSessionSends('and the changelog')
+        await vi.advanceTimersByTimeAsync(WELL_BEFORE_THAT_MS)
+        expect(helper.sent).toHaveLength(remote ? 0 : 1)
+        if (begins) await helper.beginsATurn()
+        else await vi.advanceTimersByTimeAsync(A_FIRST_PROMPT_HOLDS_MESSAGES_FOR_MS)
+        await sending
+        expect(helper.sent).toEqual([expect.stringContaining('and the changelog')])
+        await helper.anotherSessionSends('and the tests')
+        expect(helper.sent).toHaveLength(2)
       }
     )
 

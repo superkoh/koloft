@@ -139,7 +139,6 @@ import {
   agyLogName,
   agyLogPointer,
   agyTab,
-  FIRST_MESSAGE_TYPED_LINE,
   tabThatWroteAgyLog,
   runMachineScript
 } from './agyTab'
@@ -1534,7 +1533,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const { remote } = this.deps
     const machine = remote.machine(where.host)
     const resumeId = opts.resumeSessionId ? this.nativeId(opts.resumeSessionId) : undefined
-    const firstLine = firstMessageForTheMachineToType(opts, resumeId)
+    const firstMessage = firstMessageForTheMachineToType(opts, resumeId)
     if (
       resumeId &&
       (this.goneThere(where.host, resumeId) || (await machine.tmux.endedByKoloft(resumeId))) &&
@@ -1603,8 +1602,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         tabId,
         account: pick.account,
         banner: pick.banner,
-        args: agyArgs(picked, resumeId, permission, firstLine),
-        firstMessage: firstLine,
+        args: agyArgs(picked, resumeId, permission, firstMessage),
+        firstMessage,
         apiToken: randomBytes(24).toString('hex'),
         settings: agyJsonText(settings),
         hooks: agyJsonText(hooks),
@@ -1655,7 +1654,6 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       givenTitle: opts.name,
       permission: opts.permission ?? 'default',
       bypassing: permission === 'bypass',
-      firstLine,
       account: pick.account,
       ownPick: plan.attach ? kept : ownPickOf(picked.model, picked.effort),
       remote: {
@@ -2406,7 +2404,6 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   private onLogLine(run: AgyRun, line: string): void {
     const tmuxName = tmuxNameTold(line)
     if (run.remote && tmuxName) run.remote.tmuxName = tmuxName
-    if (line === FIRST_MESSAGE_TYPED_LINE) run.firstLine = undefined
     const told = run.remote && toldOnTheMachine(line)
     if (told) this.deps.error(`On ${this.deps.remote.machine(run.remote!.host).name}: ${told}`)
     const read = agyLogLine(line)
@@ -2516,7 +2513,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   private onTitle(run: AgyRun, state: AgyTitleState): void {
     if (run.explicitStop || run.stopping) return
     // AGY§31
-    if (run.firstLine && !run.remote && state.agentState === 'idle') {
+    if (run.firstLine && state.agentState === 'idle') {
       this.deps.pty.write(run.tabId, bracketedPaste(run.firstLine) + '\r')
       run.firstLine = undefined
     }

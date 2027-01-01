@@ -8,6 +8,8 @@ TOLD BESIDE THE FIRST PROMPT\n\n
 ANT_ACCOUNT='work'
 CLAUDE_CODE_OAUTH_TOKEN='token-of-the-koloft-account'
 
+=== file pty-t1.first-000000 ===
+FIRST PROMPT 
 === file pty-t1.interrupt.json ===
 {}
 === file pty-t1.json ===
@@ -55,6 +57,12 @@ if [ "$1" = run ]; then
   [ -f "$HOME/.koloft/tabs/pty-t1.pass" ] && { set -a; . "$HOME/.koloft/tabs/pty-t1.pass"; set +a; rm -f "$HOME/.koloft/tabs/pty-t1.pass"; }
   [ -n "$KOLOFT_TAB_PASS" ] && ( umask 077; printf 'set-environment -t %s KOLOFT_TAB_ID %s\nset-environment -t %s KOLOFT_TAB_PASS %s\n' "k-<session id>" pty-t1 "k-<session id>" "$KOLOFT_TAB_PASS" > "$HOME/.koloft/tabs/pty-t1.keys" ) && tmux -L koloft source-file "$HOME/.koloft/tabs/pty-t1.keys"; rm -f "$HOME/.koloft/tabs/pty-t1.keys"
   KOLOFT_PORT_OFFSET=17; export KOLOFT_PORT_OFFSET
+  ( while kill -0 $$; do
+    [ -s "$HOME/.koloft/hook-sessions/pty-t1.json" ] || { sleep 0.2; continue; }
+    for f in "$HOME/.koloft/tabs/pty-t1.first-"*; do tmux -L koloft load-buffer -b first-pty-t1 "$f" \; paste-buffer -d -r -b first-pty-t1 -t "$TMUX_PANE"; rm -f "$f"; sleep 0.05; done
+    for k in Enter; do sleep 0.3; tmux -L koloft send-keys -t "$TMUX_PANE" $k; done
+    break
+  done; rm -f "$HOME/.koloft/tabs/pty-t1.first-"* ) </dev/null >/dev/null 2>&1 &
   trap : INT QUIT
   (
   printf '%s\n' 'koloft: account work'
@@ -69,7 +77,7 @@ if [ "$1" = run ]; then
   if has_the_interrupt_hook claude; then settings="$settings.interrupt.json"; else settings="$settings.json"; fi
   set -- claude --settings "$settings" --plugin-dir "$M/docs-plugin/" --plugin-dir "$M/agent-plugin/" --append-system-prompt "$(cat "$M/agent-plugin/koloft-prompt.md")
 
-$koloft_owner_text" '--session-id' '<session id>' '-w' 'pinned-wt' '--model' 'pinned-model' '--effort' 'xhigh' '--permission-mode' 'acceptEdits' '--name' 'PinnedName' '--' 'FIRST PROMPT'
+$koloft_owner_text" '--session-id' '<session id>' '-w' 'pinned-wt' '--model' 'pinned-model' '--effort' 'xhigh' '--permission-mode' 'acceptEdits' '--name' 'PinnedName'
   [ -x /usr/sbin/taskpolicy ] && set -- /usr/sbin/taskpolicy -a "$@"
   python3 -c 'import pty, termios' >/dev/null 2>&1 && exec python3 "$M/status-relay.py" "$@"
   exec "$@"

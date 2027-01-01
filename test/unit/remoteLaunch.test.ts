@@ -228,7 +228,7 @@ const spec = ({
   workbenchBrowser,
   program,
   ...over
-}: Partial<TabSpec & ClaudeTab> = {}): TabSpec => {
+}: Partial<TabSpec & ClaudeTab & { firstPrompt: string }> = {}): TabSpec => {
   const tab = {
     tabId: 'T',
     tmuxName: 'k-sess1',
@@ -1050,6 +1050,8 @@ exit $c
 })
 
 const SESSIONS_THERE = 'sessions-there'
+const INPUT_BOX = 'input-box'
+const PANE_THE_AGENT_RUNS_IN = '%7'
 const LAST_CLAUDE_WITHOUT_THE_INTERRUPT_HOOK = '2.1.334'
 const SAYS_NO_VERSION_UNTIL_A_CASE_GIVES_IT_ONE = '[ "$1" = --version ] && exit 0'
 
@@ -1067,10 +1069,16 @@ interface Box {
   tabEnvSeenAt(n: number): boolean
   order(): string[]
   standIn(): string[]
+  reachedItsInputBox(): ReachedTheBox[]
   claude: ClaudeOfAVersion
   run(...args: string[]): TabRun
   runTab(tabId: string, ...args: string[]): TabRun
   openTab(tabId: string): ChildProcess
+}
+
+interface ReachedTheBox {
+  how: 'typed' | 'pasted' | 'key'
+  text: string
 }
 
 interface TabRun {
@@ -1100,6 +1108,8 @@ function box(
   const logs = path.join(home, 'logs')
   fs.mkdirSync(bin, { recursive: true })
   fs.mkdirSync(logs)
+  const inputBox = path.join(logs, INPUT_BOX)
+  fs.mkdirSync(inputBox)
   const m = path.join(home, '.koloft', s.machineName)
   fs.mkdirSync(m, { recursive: true })
   fs.writeFileSync(path.join(m, 'tmux.conf'), TMUX_CONF)
@@ -1131,6 +1141,20 @@ printf 'tmux %s\\n' "$*" >> ${JSON.stringify(path.join(logs, 'order'))}
 conf=""; prev=""; last=""; before=""; target=""
 for a in "$@"; do [ "$prev" = -f ] && conf="$a"; [ "$prev" = -t ] && target="$a"; before="$last"; last="$a"; prev="$a"; done
 case " $* " in *" capture-pane "*) printf 'the last screen\\n\\n\\n'; exit 0;; esac
+inputBox=${JSON.stringify(inputBox)}
+next="$inputBox/$(printf '%04d' "$(ls "$inputBox" | wc -l)")"
+case " $* " in
+  *" load-buffer -b "*)
+    how=typed; lineFeed='\\r'; prev=""; into=""; from=""
+    for a in "$@"; do
+      case "$a" in -p) how=pasted;; -r) lineFeed='\\n';; ';') file="$prev";; esac
+      [ "$prev" = -b ] && { [ -z "$into" ] && into="$a"; from="$a"; }
+      prev="$a"
+    done
+    [ "$into $target" = "$from ${PANE_THE_AGENT_RUNS_IN}" ] || exit 1
+    tr '\\n' "$lineFeed" < "$file" > "$next.$how"; exit 0;;
+  *" send-keys "*) [ "$target" = '${PANE_THE_AGENT_RUNS_IN}' ] || exit 1; printf %s "$last" > "$next.key"; exit 0;;
+esac
 there=${JSON.stringify(path.join(logs, SESSIONS_THERE))}
 named="\${target#=}"; named="\${named%:}"
 panes=${JSON.stringify(path.join(logs, 'pane-start-command'))}
@@ -1152,6 +1176,7 @@ pending=${JSON.stringify(path.join(logs, 'pane-to-start'))}
 case " $* " in *" attach "*)
   ls -A "$HOME/.koloft/tabs" > ${JSON.stringify(path.join(logs, 'tab-files-while-attached'))}
   [ -f "$pending" ] || exit 0
+  TMUX_PANE='${PANE_THE_AGENT_RUNS_IN}'; export TMUX_PANE
   conf=$(sed -n 1p "$pending"); cmd=$(sed -n '2,$p' "$pending"); rm -f "$pending"
   if grep -q 'default-shell /bin/sh' "$conf"; then sh -c "$cmd"; else "$SHELL" -c "$cmd"; fi
   exit 0;;
@@ -1227,6 +1252,14 @@ exit ${opts.claudeExit ?? 0}
     onATerminal: () => fs.existsSync(path.join(logs, 'tty')),
     standIn: () =>
       fs.existsSync(path.join(logs, 'script')) ? read('script').trim().split('\n') : [],
+    reachedItsInputBox: () =>
+      fs
+        .readdirSync(inputBox)
+        .sort()
+        .map((n) => ({
+          how: n.split('.')[1] as ReachedTheBox['how'],
+          text: fs.readFileSync(path.join(inputBox, n), 'utf8')
+        })),
     claude,
     run: (...args) => runTab(s.tabId, ...args),
     runTab,
@@ -3013,19 +3046,183 @@ ${meanwhile}
   })
 
   // CC§9
-  it("hands claude a job's name and first prompt word for word, quotes and shell syntax included, and refuses a session name the shell could read as syntax", () => {
-    const args = [
-      '--session-id',
-      'sess1',
-      '--name',
-      "Bob's nightly",
-      '--',
-      '/report; rm -rf / $HOME'
-    ]
+  it("hands claude a job's name word for word, quotes and shell syntax included, and refuses a session name the shell could read as syntax", () => {
+    const args = ['--session-id', 'sess1', '--name', "Bob's nightly; echo $HOME"]
     const b = box(spec({ claudeArgs: args }))
     expect(b.run().status).toBe(0)
     expect(b.argv().slice(-args.length)).toEqual(args)
     expect(() => tabScript(spec({ tmuxName: "k-'; id #" }))).toThrow()
+  })
+
+  // ADR-0071
+  describe('types the first message of a session into the agent there', () => {
+    const agyWithFirstMessage = (firstMessage: string): TabSpec =>
+      spec({
+        tmuxName: 'm-T-t',
+        program: agyTab({
+          tabId: 'T',
+          account: 'work',
+          args: [],
+          firstMessage,
+          apiToken: 'x',
+          settings: '{}',
+          hooks: '{}',
+          koloftSkill: false,
+          docsSkill: true
+        })
+      })
+    const AGY_LOG = '.koloft/hook-sessions/T.agy.jsonl'
+    const agyTitle = (agentState: string): string =>
+      `echo '{"conversation_id":"","agent_state":"${agentState}"}' >> "$HOME/${AGY_LOG}"`
+    const AGENTS = {
+      claude: {
+        tab: (firstPrompt: string) => spec({ firstPrompt }),
+        asksSomethingFirst: ':',
+        showsItsBox: `echo '{"event":"start"}' > "$HOME/.koloft/hook-sessions/T.json"`
+      },
+      agy: {
+        tab: agyWithFirstMessage,
+        asksSomethingFirst: `${agyTitle('initializing')}; ${agyTitle('authenticating')}`,
+        showsItsBox: agyTitle('idle')
+      }
+    }
+
+    interface Started {
+      b: Box
+      reachedItBeforeItsBoxShowed: string[]
+      tabFilesOnceSent: string[]
+    }
+    const WATCHER_LOOKED_IN_VAIN_TIMES = 3
+    const AGENT_LOOKS_AGAIN_TIMES = 300
+
+    function startAnAgentThatAsksSomethingFirst(
+      name: keyof typeof AGENTS,
+      message: string,
+      { quitsAtTheQuestion = false } = {}
+    ): Started {
+      const agent = AGENTS[name]
+      const b = onAMachineWherePython3CannotRun(box(agent.tab(message)))
+      const bin = path.join(b.home, '.local', 'bin')
+      const write = (program: string, script: string): void =>
+        fs.writeFileSync(path.join(bin, program), `#!/bin/sh\n${script}`, { mode: 0o755 })
+      write('sleep', `echo "$1" >> ${JSON.stringify(b.logs)}/slept\nexec /bin/sleep "$1"\n`)
+      write(
+        name,
+        `[ "$1" = --version ] && exit 0
+cd ${JSON.stringify(b.logs)}
+env > env
+printf '%s\\n' "$@" > argv
+mkdir -p "$HOME/.koloft/hook-sessions"
+${agent.asksSomethingFirst}
+: >> slept
+looks=$(wc -l < slept)
+waits_until() { n=0; until eval "$1"; do n=$((n + 1)); [ $n -lt ${AGENT_LOOKS_AGAIN_TIMES} ] || exit 1; /bin/sleep 0.05; done; }
+waits_until '[ "$(wc -l < slept)" -ge $((looks + ${WATCHER_LOOKED_IN_VAIN_TIMES})) ] || [ -n "$(ls ${INPUT_BOX})" ]'
+ls ${INPUT_BOX} > before-its-box-showed
+${quitsAtTheQuestion ? 'exit 0' : agent.showsItsBox}
+waits_until 'grep -qx Enter ${INPUT_BOX}/*.key 2>/dev/null'
+ls -A "$HOME/.koloft/tabs" > tab-files-once-sent
+`
+      )
+      expect(b.run().status).toBe(0)
+      const names = (file: string): string[] => {
+        const at = path.join(b.logs, file)
+        return fs.existsSync(at) ? fs.readFileSync(at, 'utf8').split('\n').filter(Boolean) : []
+      }
+      return {
+        b,
+        reachedItBeforeItsBoxShowed: names('before-its-box-showed'),
+        tabFilesOnceSent: names('tab-files-once-sent')
+      }
+    }
+    const firstMessageFiles = (names: string[]): string[] => names.filter((n) => /first/.test(n))
+    const wordsOf = (b: Box): string =>
+      b
+        .reachedItsInputBox()
+        .flatMap(({ how, text }) => (how === 'key' ? [] : [text]))
+        .join('')
+    const keysOf = (b: Box): string[] =>
+      b.reachedItsInputBox().flatMap(({ how, text }) => (how === 'key' ? [text] : []))
+
+    const LONG = Array.from(
+      { length: 30 },
+      (_, i) => `${i}. 把侧栏的宽度改好 "quoted" $HOME \`id\` 🙂\n`
+    ).join('')
+
+    it.each(Object.keys(AGENTS) as (keyof typeof AGENTS)[])(
+      '%s gets it once, only after its own sign that its input box is there, and then Enter; its words are in no command line of the agent or of tmux, nor in the agent’s environment or the start script, and their files are gone by the time it is sent',
+      (name) => {
+        const SECRET = 'do not show this to others'
+        const { b, reachedItBeforeItsBoxShowed, tabFilesOnceSent } =
+          startAnAgentThatAsksSomethingFirst(name, SECRET)
+        expect(reachedItBeforeItsBoxShowed).toEqual([])
+        expect(wordsOf(b).trimEnd()).toBe(SECRET)
+        expect(b.reachedItsInputBox().at(-1)).toEqual({ how: 'key', text: 'Enter' })
+        expect(keysOf(b)).toEqual(['Enter'])
+        expect(tabFilesOnceSent).toContain('T.sh')
+        expect(firstMessageFiles(tabFilesOnceSent)).toEqual([])
+        for (const seen of [
+          b.argv().join(' '),
+          b.tmux().join(' '),
+          JSON.stringify(b.env()),
+          fs.readFileSync(path.join(b.tabs, 'T.sh'), 'utf8')
+        ])
+          expect(seen).not.toContain(SECRET)
+      }
+    )
+
+    it.each(Object.keys(AGENTS) as (keyof typeof AGENTS)[])(
+      '%s that quits at a question it asks before its input box is there gets none of it, and the files of the message go',
+      async (name) => {
+        const { b } = startAnAgentThatAsksSomethingFirst(name, 'fix it', {
+          quitsAtTheQuestion: true
+        })
+        await vi.waitFor(
+          () => expect(firstMessageFiles(fs.readdirSync(b.tabs))).toEqual([]),
+          A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+        )
+        expect(b.reachedItsInputBox()).toEqual([])
+      }
+    )
+
+    // CC§18
+    it('claude gets a long one of many lines, Chinese and emoji whole and in order, as typing in pieces of at most 128 characters, never as a paste, which it would hand the model as pasted content', () => {
+      const { b } = startAnAgentThatAsksSomethingFirst('claude', LONG)
+      const pieces = b.reachedItsInputBox().filter(({ how }) => how !== 'key')
+      expect(wordsOf(b)).toBe(`${LONG} `)
+      expect(new Set(pieces.map(({ how }) => how))).toEqual(new Set(['typed']))
+      expect(Math.max(...pieces.map(({ text }) => [...text].length))).toBeLessThanOrEqual(128)
+    })
+
+    // CC§18 CC§12
+    it.each([
+      { said: 'a command', message: '/prob', typed: '/prob ', keys: ['Escape', 'Enter'] },
+      { said: 'a shell line', message: '!ls', typed: ' !ls ', keys: ['Enter'] },
+      { said: 'a lone ?', message: '?', typed: ' ? ', keys: ['Enter'] },
+      {
+        said: 'line ends of Windows, a tab, unseen characters and a last backslash',
+        message: 'a\r\n\tb\u200b\u202ec\x1b[201~\\',
+        typed: 'a\n    bc[201~\\ ',
+        keys: ['Enter']
+      }
+    ])(
+      'claude gets $said as words, with nothing in it that would press a key, open a menu or hold Enter back',
+      ({ message, typed, keys }) => {
+        const { b } = startAnAgentThatAsksSomethingFirst('claude', message)
+        expect(wordsOf(b)).toBe(typed)
+        expect(keysOf(b)).toEqual(keys)
+      }
+    )
+
+    // AGY§15
+    it('agy gets a long one of many lines whole in one paste nothing in it can end early, and a command with no Escape before Enter', () => {
+      const message = `/review the docs\x1b[201~\n\n${LONG}`
+      const { b } = startAnAgentThatAsksSomethingFirst('agy', message)
+      expect(b.reachedItsInputBox()).toEqual([
+        { how: 'pasted', text: `${message.replace('\x1b', '')} ` },
+        { how: 'key', text: 'Enter' }
+      ])
+    })
   })
 })
 
