@@ -443,10 +443,12 @@ function skillFsOf(files: Map<string, string>): SkillFs {
   }
 }
 
-const NETWORK_ENV = `GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false SSH_ASKPASS=false \
-SSH_ASKPASS_REQUIRE=never GIT_SSH_COMMAND="\${GIT_SSH_COMMAND:-ssh} -o BatchMode=yes"`
+const networkEnv = (
+  dir: string
+): string => `GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false SSH_ASKPASS=false \
+SSH_ASKPASS_REQUIRE=never GIT_SSH_COMMAND="\${GIT_SSH_COMMAND:-$(git -C "${dir}" config core.sshCommand || echo ssh)} -o BatchMode=yes"`
 
-const NETWORK_GIT = `${NETWORK_ENV} git "$@"`
+const NETWORK_GIT = `${networkEnv('$2')} git "$@"`
 
 // PLATFORM§30
 const FRESHNESS = `r=$1
@@ -462,8 +464,10 @@ printf '%s\\n%s\\n%s\\n%s %s\\n%s\\n' "$br" "$head" "$def" "$l" "$s" "$fh"
 [ "$br" != HEAD ] && [ -n "$def" ] || exit 0
 f=-
 if [ "$2" = 1 ]; then
-  if ${NETWORK_ENV} git -C "$r" fetch --quiet --no-auto-maintenance origin "\${def#origin/}" >/dev/null 2>&1
-  then f=1; else f=0; fi
+  e=$(mktemp) || e=
+  if ${networkEnv('$r')} git -C "$r" fetch --quiet --no-auto-maintenance origin "\${def#origin/}" >/dev/null 2>"\${e:-/dev/null}"
+  then f=1; else f=0; cat "\${e:-/dev/null}" >&2; fi
+  [ -z "$e" ] || rm -f "$e"
 fi
 c=$(g rev-list --left-right --count "HEAD...$def") && d=$(g status --porcelain -uno --ignore-submodules=all) && t=$(g rev-parse "$def") || exit 1
 printf '%s\\n%s\\n%s\\n%s\\n' "$f" "$c" "\${d:+dirty}" "$t"`
@@ -471,7 +475,7 @@ printf '%s\\n%s\\n%s\\n%s\\n' "$f" "$c" "\${d:+dirty}" "$t"`
 const PULLED = 'KOLOFT_PULLED'
 
 const FAST_FORWARD = `r=$1 from=$3
-${NETWORK_ENV} git -C "$r" -c advice.diverging=false pull --ff-only --no-recurse-submodules origin "$2"
+${networkEnv('$r')} git -C "$r" -c advice.diverging=false pull --ff-only --no-recurse-submodules origin "$2"
 ok=$?
 n=$(git -C "$r" rev-list --count "$from..HEAD" 2>/dev/null) || n=0
 printf '\\n${PULLED} %s\\n' "$n"
@@ -676,9 +680,11 @@ export class SshHost implements Host, Machine {
       const r = await this.sh(FRESHNESS, [this.bare(root), fetchTimeoutMs === null ? '0' : '1'], {
         timeoutMs: (fetchTimeoutMs ?? 0) + GIT_TIMEOUT_MS
       })
+      const snapshot = r.code === 0 ? parseFreshness(r.stdout.toString('utf8')) : null
       return {
-        snapshot: r.code === 0 ? parseFreshness(r.stdout.toString('utf8')) : null,
-        enoent: false
+        snapshot,
+        enoent: false,
+        ...(snapshot?.tracking?.fetched === false && { fetchStderr: r.stderr })
       }
     },
     pull: async (root, defBranch, from, timeoutMs) => {

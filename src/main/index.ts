@@ -6599,12 +6599,14 @@ function registerIpc(): void {
   ipcMain.handle(CH.gitAccounts.dismiss, (_e, wsPath: unknown) =>
     isText(wsPath) ? gitAccounts?.dismiss(wsPath) : undefined
   )
-  ipcMain.handle(CH.gitAccounts.makeSshKey, (_e, wsPath: unknown) =>
-    isText(wsPath) ? gitAccounts?.makeSshKey(wsPath) : undefined
-  )
-  ipcMain.handle(CH.gitAccounts.checkSshKey, (_e, wsPath: unknown) =>
-    isText(wsPath) ? gitAccounts?.checkSshKey(wsPath) : undefined
-  )
+  ipcMain.handle(CH.gitAccounts.makeSshKey, async (_e, wsPath: unknown) => {
+    const problem = isText(wsPath) && (await gitAccounts?.makeSshKey(wsPath))
+    if (problem) sendToRenderer(CH.toast.show, problem)
+  })
+  ipcMain.handle(CH.gitAccounts.checkSshKey, async (_e, wsPath: unknown) => {
+    const problem = isText(wsPath) && (await gitAccounts?.checkSshKey(wsPath))
+    if (problem) sendToRenderer(CH.toast.show, problem)
+  })
   ipcMain.handle(CH.project.create, (_e, parent: unknown, name: unknown) =>
     typeof parent === 'string' && parent && typeof name === 'string'
       ? createProject(hosts.of(parent), parent, name, addWorkspacePath)

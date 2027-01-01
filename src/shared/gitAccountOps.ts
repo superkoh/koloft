@@ -205,7 +205,13 @@ export function sanitizeGitPicks(raw: unknown, accounts: GitAccount[]): GitRepoP
     if (!account || !accounts.some((a) => a.id === account)) continue
     if (out.some((o) => o.repo === p.repo)) continue
     const sshKey = GIT_SSH_KEY_STATES.find((s) => s === p.sshKey)
-    out.push({ repo: p.repo, account, ...(sshKey && { sshKey }) })
+    const { publicKeyOnMachine } = p
+    out.push({
+      repo: p.repo,
+      account,
+      ...(sshKey && { sshKey }),
+      ...(typeof publicKeyOnMachine === 'string' && { publicKeyOnMachine })
+    })
   }
   return out
 }
@@ -220,7 +226,7 @@ export function sanitizeGitMachines(raw: unknown): Record<string, GitMachine> {
     const accounts = sanitizeGitAccounts(m.accounts)
     out[machine] = {
       accounts,
-      picks: sanitizeGitPicks(m.picks, accounts).map(({ repo, account }) => ({ repo, account })),
+      picks: sanitizeGitPicks(m.picks, accounts),
       dismissed: Array.isArray(m.dismissed)
         ? m.dismissed.filter((r): r is string => typeof r === 'string')
         : [],
