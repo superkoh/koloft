@@ -404,6 +404,11 @@ async function newClaudeTabOn(page: Page, alias: LabAlias): Promise<string> {
   return tabId
 }
 
+const answersItsFirstMessage = (page: Page, tabId: string): Promise<void> =>
+  expect
+    .poll(() => terminalText(page, tabId), { timeout: 60_000 })
+    .toContain('[fake-claude] answered: hi')
+
 async function startsWithin(page: Page, tabId: string, timeout: number): Promise<void> {
   const row = page.locator(`.ws-tab[data-tab-id="${tabId}"]`)
   await expect
@@ -2262,7 +2267,9 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
       })
       await expect(wsRows(page, 'kt-key')).toHaveCount(2, { timeout: 90_000 })
-      await expect(wsGroup(page, 'kt-key').locator('.ws-subtabs > .ws-tab')).toHaveCount(1)
+      const child = wsGroup(page, 'kt-key').locator('.ws-subtabs > .ws-tab')
+      await expect(child).toHaveCount(1)
+      await answersItsFirstMessage(page, (await child.getAttribute('data-tab-id'))!)
       await expect
         .poll(() => runOnTarget(lab, 'kuser', 'ls proj/.claude/worktrees'), { timeout: 30_000 })
         .toContain('lab-child')
@@ -2305,6 +2312,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         timeout: 90_000
       })
       const kidTab = (await wsRows(page, 'kt-key').first().getAttribute('data-tab-id'))!
+      await answersItsFirstMessage(page, kidTab)
       const write = (tab: string, line: string): Promise<void> =>
         page.evaluate(([t, l]) => window.api.terminal.write(t, l + '\r'), [tab, line])
 
