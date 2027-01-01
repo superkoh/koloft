@@ -63,6 +63,7 @@ import { crossSessionLine } from '../../../../src/agents/claude/main/crossSessio
 import type { SentNote } from '../../../../src/core/agent/sessionBackends'
 import type { BackendId } from '../../../../src/shared/types'
 import { everyAgentsMessages } from '../../helpers/agentMessages'
+import { A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN } from '../../helpers/busyMachine'
 import { dq, REMOTE_HOOK_DIR, remoteMachineDir } from '../../../../src/main/remote/paths'
 import { ClaudeBackend, machineHookSettings } from '../../../../src/agents/claude/main/backend'
 import { AGY_HOOK_SCRIPT, AGY_TITLE_SCRIPT } from '../../../../src/agents/agy/main/agyHooks'
@@ -2192,7 +2193,10 @@ esac
       const child = runAsk('tabA1')
       const printed = feed(child, ask)
       const askFile = askOf(child, 'tabA1')
-      await vi.waitFor(() => expect(fs.existsSync(askFile)).toBe(true))
+      await vi.waitFor(
+        () => expect(fs.existsSync(askFile)).toBe(true),
+        A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+      )
       expect(JSON.parse(fs.readFileSync(askFile, 'utf8'))).toEqual(ask)
       fs.writeFileSync(path.join(regDir, `tabA1.${child.pid}.answer.json`), '{"decided":true}')
       expect(await printed).toBe('{"decided":true}')
@@ -2204,7 +2208,10 @@ esac
       markAnswerable(regDir, 'tabA2', true)
       const child = runAsk('tabA2')
       const closed = feed(child, ask)
-      await vi.waitFor(() => expect(fs.existsSync(askOf(child, 'tabA2'))).toBe(true))
+      await vi.waitFor(
+        () => expect(fs.existsSync(askOf(child, 'tabA2'))).toBe(true),
+        A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+      )
       child.kill('SIGTERM')
       await closed
       expect(hookFiles('tabA2')).toEqual([])
@@ -2216,7 +2223,10 @@ esac
       markAnswerable(regDir, 'tabA3', true)
       const child = runAsk('tabA3', 2)
       const printed = feed(child, ask)
-      await vi.waitFor(() => expect(fs.existsSync(askOf(child, 'tabA3'))).toBe(true))
+      await vi.waitFor(
+        () => expect(fs.existsSync(askOf(child, 'tabA3'))).toBe(true),
+        A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+      )
       expect(await printed).toBe('')
       expect(child.exitCode).toBe(0)
       expect(hookFiles('tabA3')).toEqual([])
@@ -2231,7 +2241,10 @@ esac
       const child = runAsk('tabA4', 2)
       const printed = feed(child, ask)
       const askFile = askOf(child, 'tabA4')
-      await vi.waitFor(() => expect(fs.existsSync(askFile)).toBe(true))
+      await vi.waitFor(
+        () => expect(fs.existsSync(askFile)).toBe(true),
+        A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+      )
       await vi.waitFor(() => expect(fs.existsSync(askFile)).toBe(false), {
         interval: 20,
         timeout: 5000
@@ -2258,7 +2271,10 @@ esac
       })
       const closed = feed(child, ask)
       try {
-        await vi.waitFor(() => expect(fs.existsSync(askOf(child, 'tabSlowRm'))).toBe(true))
+        await vi.waitFor(
+          () => expect(fs.existsSync(askOf(child, 'tabSlowRm'))).toBe(true),
+          A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+        )
         child.kill('SIGTERM')
         const ENDS_WITHIN_MS = 5000
         const end = await Promise.race([
@@ -2284,8 +2300,10 @@ esac
       const printed = feed(child, ask)
       const closed = new Promise<number | null>((resolve) => child.on('close', resolve))
       try {
-        await vi.waitFor(() =>
-          expect(fs.existsSync(path.join(ownReg, `tabGone.${child.pid}.ask.json`))).toBe(true)
+        await vi.waitFor(
+          () =>
+            expect(fs.existsSync(path.join(ownReg, `tabGone.${child.pid}.ask.json`))).toBe(true),
+          A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
         )
         fs.rmSync(ownReg, { recursive: true, force: true })
         const A_FEW_SECONDS_MS = 3000
@@ -2340,7 +2358,10 @@ esac
       const waitsForKoloft = async (tab: string): Promise<boolean> => {
         const child = runAsk(tab)
         const printed = feed(child, ask)
-        await vi.waitFor(() => expect(fs.existsSync(askOf(child, tab))).toBe(true))
+        await vi.waitFor(
+          () => expect(fs.existsSync(askOf(child, tab))).toBe(true),
+          A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+        )
         fs.writeFileSync(path.join(regDir, `${tab}.${child.pid}.answer.json`), '{"ok":1}')
         return (await printed) === '{"ok":1}'
       }

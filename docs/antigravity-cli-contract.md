@@ -34,15 +34,16 @@ only downloaded the public release.
 - `agy` starts the TUI (text user interface). `agy --version` prints only the version
   (`1.3.6`, `1.4.0`); `agy version` exits 2. `--version` and `--help` create no files.
 - `-c` / `--continue` resumes the conversation saved for this folder (§8,
-  `cache/last_conversations.json`). `--conversation=<id>` resumes by id; an unknown id
-  prints `warning: conversation "<id>" not found`, starts a new conversation and
-  (with `-p`) exits 0.
+  `cache/last_conversations.json`). `--conversation=<id>` resumes by id. With an unknown
+  id the TUI says `conversation "<id>" not found` and starts a new conversation; `-p`
+  prints that as an error and exits 1 without asking the model (1.6.6 and 1.6.7, macOS
+  and Linux arm64, 2026-12-31, 2 runs each).
 - Other flags: `--mode accept-edits|auto|plan`, `--dangerously-skip-permissions`,
   `--sandbox`, `--model`, `--effort`, `--add-dir`, `--agent`, `-i`, `-p`,
   `--output-format`, `--input-format`, `--print-timeout`, `--json-schema`. `-p` with
   `-i` exits 2.
-- Subcommands (`agy --help`, the same list on 1.6.4, 1.6.5 and 1.6.6, macOS; 1.4 to
-  1.6.3 not checked): `acp`, `agent`/`agents`, `agentview`, `changelog`,
+- Subcommands (`agy --help`, the same list on 1.6.4 to 1.6.7, macOS, and on 1.6.6 and
+  1.6.7, Linux; 1.4 to 1.6.3 not checked): `acp`, `agent`/`agents`, `agentview`, `changelog`,
   `conversations`, `help`, `install`, `login`, `logout`, `mcp`, `mic-serve`, `models`,
   `plugin`/`plugins`, `remote-control`, `server`, `update`, `usage`. 1.3.6 (Linux,
   2026-10-17) had no `acp`, `agentview`, `conversations`, `login`, `logout`, `server` or
@@ -75,11 +76,15 @@ only downloaded the public release.
   While the model's answer was still awaited:
   `/exit` 74 ms, Ctrl+D twice 75 ms and SIGTERM 57 ms, each with code 0; Ctrl+C twice only
   stopped the turn.
-- Flags that take a value: `--add-dir`, `--agent`, `--conversation`, `--effort`,
-  `-i`/`--prompt-interactive`, `--input-format`, `--json-schema`, `--log-file`,
-  `--mode`, `--model`, `--output-format`, `--print-timeout`, `--project`;
-  `-p`/`--print`/`--prompt` run one prompt without the TUI. Flags parse Go-style, so
-  `--flag=value` works too.
+- Flags that take a value: `--add-dir`, `--agent`, `--conversation` (`-r` and `--resume`
+  too), `--effort`, `--hub-port`, `-i`/`--prompt-interactive`, `--input-format`,
+  `--json-schema`, `--log-file`, `--mode`, `--model`, `--output-format`,
+  `--print-timeout`, `--project`, `--settings`; `-p`/`--print`/`--prompt` run one prompt
+  without the TUI. Flags parse Go-style, so `--flag=value` works too.
+- Before `models`, `agents` or `agent`, a `-p <text>`, `-i <text>`, `--input-format
+  stream-json` or `--json-schema` exits 2 since 1.6.7; 1.6.6 ran the prompt or dropped the
+  flag. `--gemini_dir`, `--csrf_token`, `--log-file`, `--model` and `--conversation`
+  may stand there on both (macOS and Linux arm64, 2026-12-31, 2 runs each).
 - Hidden flags, missing from `--help` but working: `--gemini_dir=<absolute path>`
   (§4) and `--csrf_token=<value>` (§16). `--app_data_dir` exists too: an absolute path
   fails with "must not be absolute", a relative one lands under the gemini dir.
@@ -93,7 +98,8 @@ only downloaded the public release.
 - The `-i` text is in the process's command line: `ps -eww` and `/proc/<pid>/cmdline`
   both showed `agy --gemini_dir=… -i <text>` for the whole 8 s watched (2026-12-03,
   agy 1.5.10 and 1.5.13 linux-arm64, Docker, no network, a scratch `HOME`, signed out,
-  so no turn ran). Whether it stays once a turn has run, and macOS: not probed.
+  so no turn ran). It is still there after the turn (1.6.6 and 1.6.7, `ps -A -ww`, macOS
+  and Linux arm64, 2026-12-31, one run each).
 - No flag or environment variable adds a system prompt. `ANTIGRAVITY_CONVERSATION_ID`
   set at launch is ignored: there is no way to choose a new conversation's id.
 - `/exit` prints `Resume with -c (or command below):` and `agy --conversation=<id>`,
@@ -208,7 +214,26 @@ only downloaded the public release.
   `~/.local/bin/agy` and exited 0 (same container, same day).
 - Only `AGY_CLI_DISABLE_AUTO_UPDATE=true` turns it off (log: `Auto-update disabled via
   environment variable`). `1`, `TRUE`, `True`, `yes` and `on` do not. No
-  `settings.json` key does.
+  `settings.json` key does. Which values count changes between versions: 1.5.32 takes only
+  `true`; 1.6.4 also takes `1`, `TRUE`, `True` and `on`. `t`, `y`, `yes`, `0`, `false`, an empty
+  one and none leave updates on in both. (2026-12-31, linux-arm64 in Docker, `models` with a
+  fresh `--gemini_dir` and no network, one run each.)
+- **The switch in a machine's shell profile, in a Koloft tab over SSH.** 2026-12-31, real ssh to
+  a throwaway Debian 12 container, the person's own 1.6.4 at `~/.local/bin/agy`, 1.6.7 the
+  newest, the API-key route with a made-up key, 14 to 40 s a tab. `ssh host command` reads neither
+  `~/.zshrc`, `~/.profile` nor what follows the "not interactive" line of Debian's `~/.bashrc`, so:
+
+  | In the profile there | agy in the person's own terminal | tab without the switch handed over | tab with it |
+  | --- | --- | --- | --- |
+  | `true`, zsh | stayed 1.6.4 | became 1.6.7 | stayed 1.6.4 |
+  | `true`, bash, fish and sh | not run | became 1.6.7 | stayed 1.6.4 |
+  | `1`, `TRUE`, bash | not run | not run | stayed 1.6.4 |
+  | `false`, empty, bash | not run | not run | became 1.6.7 |
+  | none, zsh | became 1.6.7 | became 1.6.7 | became 1.6.7 |
+
+  A switch in a file that every shell reads (`~/.zshenv`, fish's `config.fish`) reaches the tab
+  without Koloft. The tmux server there keeps it from its own start, so once it is taken out of
+  such a file, new tabs still have it until that server has ended.
 - Two data folders updating the same binary at once: both downloaded, one reported
   success and the other `{"success":false,"message":"Update failed, please install
   from website"}`; the binary was whole and ran, and both runs exited 0.
@@ -581,8 +606,13 @@ only downloaded the public release.
     2026-12-29, macOS 1.4.7 to 1.6.5 and Linux 1.6.4 and 1.6.5, rows aged by rewriting
     their times. So the row alone does not say the conversation is still there; its `.db`
     does, unless its title file is broken (`annotations/<id>.pbtxt`, below).
-    `-p --conversation <id>` of a deleted one warns `conversation "<id>" not found` and
-    starts a new conversation (1.3.6).
+    `-p --conversation <id>` of one that is not there exits 1 (§1).
+  - **`agy conversations clean` never takes a conversation a running agy holds** (its lock,
+    §9), by filter or by id, however long it was idle; nor, since 1.6.7, one whose row says
+    `RUNNING` with no agy left, nor by a filter one whose files changed in the last 10
+    minutes. It leaves `brain/<id>/` behind; the row, the `.db`, the title file and the lock
+    go. The row can come back when another agy renamed it just before. 1.6.6 and 1.6.7, macOS
+    and Linux arm64, also from an account folder of links (§4), 2026-12-31, 1 to 3 runs each.
 - **`conversations/<id>.db`** (about 450 KB): tables `steps(idx, step_type, status,
   step_payload, …)`, `trajectory_meta`, `gen_metadata`, `executor_metadata`,
   `parent_references`, `trajectory_metadata_blob`, `battle_mode_infos`. Payloads are
@@ -785,8 +815,13 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   | Model question | `blocked:kind=question` | the question |
   | No sign-in | `blocked:kind=auth` | "Sign in required" |
   | Failed turn (§22) | `error` | the error text |
-  | Ask declined with Esc or `4` | `idle`, no `done` | — |
+  | Ask declined with Esc or a digit | `idle`, no `done`; after a digit often one frame before it (below) | — |
 
+- **After a digit that says no, a `working` often comes 5 to 32 ms before the `idle`.**
+  2026-12-31, 1.6.6 and 1.6.7 alike, the API-key route against a fake server: in 42 of 60
+  answers on macOS arm64 on each version, in 20 and 25 of 80 on Linux arm64 (Docker). On
+  Linux three of the 160 had a `done` there instead, its `msg` the words the model said before
+  the ask. After Esc: `idle` alone (24 runs). No `Stop` hook in any.
 - The `idle` waiting for the first key after `done` is dropped once the next turn
   starts without a key (a message sent through the API, §16): a key pressed during
   that turn sends no `idle`. (agy 1.5.10, Linux arm64, Docker with no network, a python
@@ -816,10 +851,21 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
     ones. In the other 27 the step in the box had begun to wait 0.18 to 1.85 ms after the
     first; it was the lowest step in 16.
   - **What the box draws** (1.6.4): the last `─` line across the screen, `Requesting
-    permission for:`, the whole command indented by three spaces and wrapped, `Run this
+    permission for:`, the command indented by three spaces and wrapped (of more than four
+    lines of its own, a line break at the end counted, only the first four, then `⋯ (6 lines
+    hidden)`; one hidden line is `(1 lines hidden)`; how it wraps does not count), `Run this
     command?`, `> 1. Yes, run command`; for a read `Read: <path>`, `Reason: outside
     workspace`, `Allow access to this file?`, `> 1. Yes, allow access`. So with several steps
     waiting the screen tells which one is asked, also over SSH, where no 7501 frame comes.
+  - **Since 1.6.7 the box shows a tab as `\t` and other control or invisible characters the
+    same way** (line breaks stay line breaks, CRLF is one); 1.6.6 drew the tab as spaces.
+    Escaped are control characters, format characters (U+00AD, U+200B, U+FEFF), U+2028, U+2029
+    and U+FFFD: `\t`, `\r`, below U+0080 `\x07`, above it `\u200b`, above U+FFFF `\U000e0001`.
+    A no-break space, a full-width space and an emoji are not, and a typed backslash and `t`
+    look the same as a tab. The words around the command are unchanged. 2026-12-31, Linux
+    arm64, Docker, `PreToolUse` hooks of 120 ms, three commands in one reply.
+    Koloft dependent: `drawnInTheBox` in `src/agents/agy/main/agyApi.ts` looks for the API's
+    text of each ask in the box.
   - **The `PreToolUse` hooks fire in any order around the first box**, so the last hook does
     not name it. A command's `PostToolUse` fires once it has run, which can be long after the
     next box came.
@@ -830,8 +876,12 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
     shows. When it is the one in the box, the box goes and the next one shows by itself, and
     after the last one it closes; a step that is not in the box leaves the box as it is. A no
     that way ends that step alone, and the turn goes on.
-  - The `msg` of a `blocked` frame has the command's line breaks and runs of spaces as one
-    space, so it does not tell two such commands apart.
+  - Up to 1.6.6 the `msg` of a `blocked` frame has the command's line breaks and runs of
+    spaces as one space, so it does not tell two such commands apart. 1.6.7 keeps the spaces
+    and writes a line break as `\n` (backslash, n), a tab as `\t`, others as `\r`, `\x1b`,
+    `\x07`, `\u200b`, `\u202e`, `\ufffd`; a file path the same way. A question's `msg` loses
+    its invisible characters instead. The hooks and the local API (§16) hold the raw text on
+    both, and the title script gets no command at all. 2026-12-31, macOS and Linux arm64.
   - **MCP tool calls are asked one after the other**, in 1.6.4 and 1.6.1 alike: the first
     step `WAITING`, the other tool call and a command behind it `PENDING` until it is done
     (macOS, 2026-12-25, the setup above with one stdio MCP server). The waiting step's
@@ -841,7 +891,11 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   `blocked:kind=permission` "Approve subagent action", and the ask is in a panel of its own
   ("ctrl+k approve"). The step waits in the subagent's own conversation: an answer with that
   conversation's id as `cascadeId` ran its command. While the main agent asks as well, the
-  box is the main agent's. agy 1.6.4 and 1.6.1, 2026-12-25, the setup above.
+  box is the main agent's. agy 1.6.4 and 1.6.1, 2026-12-25, the setup above; 1.6.6 and 1.6.7
+  the same (macOS and Linux arm64, 3 runs each, 2026-12-31). One answer runs the command
+  once, also with Ctrl+K or `1` pressed two or three times, or an API answer beside it. An API
+  no sent right behind a Ctrl+K can return `200 {}` though the command ran (1.6.6 in 1 of 6
+  runs, 1.6.7 in 3 of 6).
   Ctrl+K approves it while its card shows. With `/diff` over the card 1.6.4 still ran the
   unseen command; 1.6.5 does nothing until the view is closed (2026-12-29, Linux arm64,
   Docker, 1 run each; `/artifact`, the subagent view and an expanded approval not probed).
@@ -967,8 +1021,10 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
     or `tool_use`, or the input that ends it) is taken as the one it made up, and the
     chase at the turn's end renames it to that name; a first title reported while idle
     (a `/rename`, a resume pick) or any later change is the owner's.
-  - `transcript_path` points to `<geminiDir>/antigravity/brain/…`, beside
-    `antigravity-cli`, where no transcript is; the hooks' path is right (§12).
+  - `transcript_path` is the transcript itself, `<geminiDir>/antigravity-cli/brain/<id>/
+    .system_generated/logs/transcript.jsonl` (1.6.6 and 1.6.7, macOS and Linux arm64,
+    2026-12-31, 2 runs each); on 1.3.6 it named a folder beside `antigravity-cli` that
+    holds none.
   - There is no cost key on the API-key route (1.3.6 and 1.4.0). In `context_window`,
     input = prompt − cached tokens, output = answer + thinking tokens;
     `context_window_size` is 1048576.
@@ -1023,6 +1079,21 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
 - Format: `{"<hookName>": {"<Event>": […], "enabled"?: bool}}`. Plain events take a
   list of `{"type":"command"?, "command", "timeout"?}`; `PreToolUse` and
   `PostToolUse` take `[{"matcher":"*", "hooks":[…]}]`.
+  **One bad top-level value drops the whole file**, every good entry in it too. Only agy's
+  log says so ("failed to parse hooks.json", "loaded 0 named hooks").
+  - The value counts, not its name: a list or a string, as `entries`, `inherits`, `exclude`
+    and `$schema` usually hold, drops the file; a hook object under one of these names runs,
+    and `null` is harmless.
+  - Inside an entry, also one with `enabled: false`, these drop the file: an `enabled` that
+    is no boolean; a known event that is no list; a hook without `command`; `command` beside
+    `prompt` or `model`; a `timeout` not written as a plain int32 (`5.0`, `1e2`); a `matcher`
+    that is no string. Unknown events and fields take any value, `null` means not set, and
+    key names ignore case (of two spellings the last non-null one wins).
+  - A bad `.agents/hooks.json` in the folder does not stop the user file's hooks (1.6.6 and
+    1.6.7, macOS, 1 run each). Up to 1.6.6 agy still ran the files a user file's `entries`
+    list names; 1.6.7 does not.
+  - 207 shapes, `-p`, the same answer on 1.4.0 and 1.5.32 (Linux arm64, 1 run), 1.6.6 and
+    1.6.7 (macOS arm64 2 runs, Linux arm64 1 run), 2026-12-31.
 - Commands run under `sh -c` with agy's whole environment plus
   `ANTIGRAVITY_CONVERSATION_ID`; not `ANTIGRAVITY_LS_ADDRESS` or
   `ANTIGRAVITY_CSRF_TOKEN`.
@@ -1030,16 +1101,17 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   `transcript_full.jsonl`), `artifactDirectoryPath`, `modelName`
   (`gemini-3.1-pro-low`), plus `cwd`, `hookEventName`, `lastUserInput` (1.5.11 macOS,
   2026-11-18; child and grandchild hooks carry that child's own `conversationId` and
-  omit `parentConversationId`, `rootConversationId` and `agentName` at runtime), plus
-  per event:
+  omit `parentConversationId`, `rootConversationId` and `agentName` at runtime; a main
+  conversation's hooks carry `rootConversationId`, equal to `conversationId`, on 1.6.6 and
+  1.6.7, 2026-12-31), plus per event:
 
   | Event | Fires | Extra fields |
   |---|---|---|
   | `SessionStart` | first prompt of a new conversation, after `/clear` or `/new`, and for each subagent; never on `-c`, `--conversation`, in-TUI `/resume` or `/fork` | none (no `source`, no parent id) |
   | `PreInvocation` / `PostInvocation` | around every model call | `invocationNum`, `initialNumSteps` |
-  | `PreToolUse` | before the tool runs. With one ask at a time, before its ask; since 1.6.2 the hooks of one reply's calls fire in any order around the first box (§10) | `toolCall{name, args}`, `stepIdx` |
-  | `PostToolUse` | after the tool really ran (not when denied); for a background command, when it ends | `toolCall`, `stepIdx`, `error:""`; no output, no diff |
-  | `Stop` | end of the agent loop | `executionNum`, `terminationReason` (`NO_TOOL_CALL`, `TERMINAL_CUSTOM_HOOK` after `/compact`, `ERROR`), `fullyIdle` (false while a subagent runs), `error` |
+  | `PreToolUse` | before the tool runs. With one ask at a time, before its ask; since 1.6.2 the hooks of one reply's calls fire in any order around the first box (§10) | `toolCall{id, name, args}`, `stepIdx` |
+  | `PostToolUse` | after the tool really ran (not when denied); for a background command, when it ends | `toolCall`, `stepIdx`, `error:""`, `result` (what the model reads, `Command exited with code 0.…`; seen on 1.6.6 and 1.6.7); no diff |
+  | `Stop` | end of the agent loop | `executionNum`, `continuationActive` (1.6.6 and 1.6.7), `terminationReason` (`NO_TOOL_CALL`, `TERMINAL_CUSTOM_HOOK` after `/compact`, `ERROR`), `fullyIdle` (false while a subagent runs), `error` |
 
 - `artifactDirectoryPath` is a plain absolute path on the machine agy runs on,
   `<geminiDir>/antigravity-cli/brain/<conversationId>` (no `file://`), in every event
@@ -1061,7 +1133,7 @@ wrote `{"conversation_id":"abc-123"}` into the live tab's log.
   The same run of the macOS build (1.4.7 darwin_arm64, macOS 26.6.2, a throwaway tart
   VM, `/bin/sh` being bash there) gave the same stdin and the same `$HOME`.
 - `PermissionRequest`, `Notification`, `UserPromptSubmit` and `SessionEnd` in either
-  `hooks.json` are ignored and never fire (again on 1.6.5, macOS and Linux, 2026-12-29).
+  `hooks.json` are ignored and never fire (again on 1.6.7, macOS and Linux, 2026-12-31).
   **No hook tells that agy waits for the user, or for what**: an
   ask shows as the 7501 `blocked` frame (§10), `tool_use` in §11, a `WAITING` step in the
   local API (§16), and `RUNNING` in the summaries db. Since 1.6.2 the hooks of other calls
@@ -1224,7 +1296,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
 
 ## §13 Tools
 
-- The model gets 13 tools: `view_file`, `run_command`, `manage_task`,
+- Up to agy 1.4.2 the model gets 13 tools: `view_file`, `run_command`, `manage_task`,
   `send_message`, `schedule`, `invoke_subagent`, `define_subagent`,
   `manage_subagents`, `write_to_file`, `replace_file_content`, `read_url_content`,
   `search_web`, `ask_question`. Every one requires `toolSummary` and `toolAction`.
@@ -1246,8 +1318,29 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   ("missing properties 'Path', 'Content'"). PreToolUse and PostToolUse carry
   `toolCall.name` `write_file` / `edit_file` with those `args`. `edit_file`'s result
   reads "Made 1 replacement in <path> starting at line 2 (+1/-1 lines)." with no
-  unified diff. Whether the names depend on the build, the model or the sign-in route
-  was not probed.
+  unified diff.
+- **On the API-key route `write_to_file` and `replace_file_content` are gone since agy
+  1.4.3, whichever Gemini model runs.** 2026-12-31, macOS arm64 builds from the GitHub
+  releases, a throwaway home, `agy -p --dangerously-skip-permissions` against a fake
+  Gemini server (API-key route) that called `replace_file_content` on a file; one run per
+  cell:
+
+  | agy | file tools offered | the forced `replace_file_content` |
+  |---|---|---|
+  | 1.4.0, 1.4.2 | `write_to_file`, `replace_file_content` | edits the file |
+  | 1.4.3, 1.4.4, 1.4.7, 1.5.0, 1.6.4, 1.6.7 | `write_file`, `edit_file` | `unknown tool: "replace_file_content"`, file unchanged |
+
+  Those runs used each version's default model. 1.4.3 and 1.6.7 answered the same with
+  `--model` `gemini-4-argon-high`, `gemini-3.8-flash-low`, `gemini-3.6-flash-low` and
+  `gemini-3.1-pro-low`, and 1.6.7 with `gemini-4-neon-high`. Not probed: 1.4.1, the
+  Google sign-in route, a model that is not Gemini.
+
+  Koloft dependents: `replace_file_content` is the one file tool whose arguments
+  Koloft does not count lines from, so each such edit makes `lastDiffFor` read the whole
+  transcript. On made-up transcripts (same day, median of 25 reads) that took 1.4 ms for
+  1 MB, 4.1 ms for 3.47 MB and 25.6 ms for 25 MB. That only 1.4.0 to 1.4.2 reach it on
+  every route and model is inferred, not checked. Before `lastDiffFor` goes, raise
+  `MIN_AGY_VERSION` to 1.4.3 or later and check a Google sign-in and a Claude model.
 - A command that outlives `WaitMsBeforeAsync` returns "running as a background task
   with task id: <conv>/task-N … logs at file://…/brain/<id>/.system_generated/tasks/task-N.log".
   `manage_task` handles these background tasks (`Action: "list" | "kill" | "status" | "send_input"`,
@@ -1413,7 +1506,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     `PostToolUse` for the `run_command`. Without `toolSummary` the call is valid; with
     it, it fails tool validation and no hook fires.
   - `/tasks` opens a list ("Agent Backgrounded", the command and "running"; keys
-    "enter View output  k Kill Task  x Remove Task From List"). `k` killed the daemon:
+    "enter View output  k Kill Task  x Remove Task From List", lowercase since 1.6.7). `k`
+    killed the daemon:
     the process was gone and `ListBackgroundTasks` empty within 3 s, and no hook came
     in the next 30 s, nor with the next turn.
   - From outside agy, one background command stops with the Connect API's
@@ -1590,6 +1684,12 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
 
 ## §14 Asks in the terminal and the keys that answer them
 
+- **Since 1.6.7 the hint line under a box is lowercase** ("↑/↓ navigate · tab amend", "enter
+  select · esc skip", "enter submit all", "esc disabled during file edits …"); the quotes
+  below are older. Titles, questions, rows, their numbers and what each digit, Esc and Tab
+  does are those of 1.6.6 for a command, a create, an edit and a read in and outside the
+  folder, an MCP tool and a question. 2026-12-31, macOS and Linux arm64, 1 run per key and
+  system. An ask whose scope hides rows was not produced.
 - File create: a diff, then "Allow creation of this file? > 1. Yes, allow creation 2.
   No, deny creation". File edit: "Accept this file edit? 1. Yes, accept this change 2.
   No, reject this change", with "shift+tab to auto-approve file edits". `1` applies;
@@ -1792,10 +1892,11 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   shows `● AskQuestion(<question>)` / `⎿  Interrupted · What should Antigravity CLI do
   instead?`, `GetCascadeTrajectory` (§16) shows the step `CORTEX_STEP_STATUS_CANCELED`,
   and `HandleCascadeUserInteraction` on it answers `500 "input not registered for step
-  <n>"`. The next typed line reaches the model after a `functionResponse` whose error is
-  `Tool execution was canceled` (in `output` on 1.3.6), followed by a system notice that
-  "All your subagents and background tasks have been stopped due to server restart". A
-  canceled command never ran.
+  <n>"` (1.6.7 answers a step not waiting with 400, §16). The next typed line
+  reaches the model after a `functionResponse` whose error is `Tool execution was canceled`
+  (in `output` on 1.3.6), followed by a system notice that "All your
+  subagents and background tasks have been stopped due to server restart". A canceled
+  command never ran.
 - **A mouse click anywhere does nothing to a question, and a question left alone does
   not end by itself.** agy 1.5.10 (Linux arm64, the `koloft-probe-muse-agy` image),
   Docker `--network none`, the API-key route with onboarding and trust seeded, a fake
@@ -1966,8 +2067,33 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   checked), Docker `--network none`, tmux 3.3a, keys sent with `send-keys`, the API-key
   route against a fake Gemini server logging every request body; 1 run each. macOS: not
   probed.
-- During a turn, paste plus Enter queues it ("▸ queued msg", footer "Press up to edit
-  queued messages"); it runs right after the turn (`done`, then `working`).
+- During a turn, paste plus Enter queues it ("▸ queued msg", footer "press ↑ to edit
+  queued messages", up to 1.6.6 "Press up to …"); it runs right after the turn (`done`,
+  then `working`).
+- **In Vim mode with `Insert First` off or unset, Enter no longer sends some commands since
+  1.6.7**: `/plan`, `/goal`, `/browser`, `/swarm`, `/btw` and `/schedule`, each with words
+  behind it, get a new line and stay in the box in Insert mode. One Esc with Ctrl+E Ctrl+U
+  does not empty that box, and a command typed next lands on the line below and is not run.
+  1.6.6 sends them. Still sent on 1.6.7: `/compact`, `/learn` and `/grill-me` with words, a
+  skill, `/model`, `/effort`, `/rename`, `/clear`, a pasted message, and a first message
+  given with `-i`. The default editor and `Insert First` on: all sent. Once an empty line is
+  behind the command, Enter does not send `/clear` or `/rename plum` either.
+  - Two ways send all of these in the default editor and in Vim, on both versions: Esc,
+    then Enter 0.3 s later, or alt+m (`ESC m`) in place of the Enter; `/plan` also inside
+    tmux with Koloft's `TMUX_CONF`. Words that are no command, typed as plain keys with
+    `Insert First` off, are sent by none: Normal mode takes the letters as commands.
+  - The gap between Esc and Enter counts: at 20 ms or less agy reads alt+Enter and adds a
+    line, at 50 ms either happens, from 100 ms on the text is sent (default editor and Vim,
+    macOS 1 run, Linux 2 runs a case).
+  - A refused command (`/stauts`) stays in the box in Vim, also with `Insert First` on: Esc
+    then Ctrl+E Ctrl+U does not empty it, and the next command is sent glued to it. Esc, then
+    `i` with Ctrl+E Ctrl+U in one write, empties it in Vim and in the default editor (macOS 1
+    run, Linux 2 runs a case).
+  - While a turn runs, Enter and alt+m queue the text. Esc then Enter stops the turn in the
+    default editor, then sends; with the completion menu open the Esc closes only the menu.
+    In Vim Insert mode the Esc only leaves that mode; in Normal mode it stops the turn.
+  2026-12-31, 1.6.6 and 1.6.7, `altScreenMode: always`, the API-key route against a fake
+  server: macOS arm64, 1-2 runs a case; Linux arm64, direct and in tmux, 1 run a case.
 - A bare line feed (`\n`, Ctrl+J) is a new line in the input box, not an Enter:
   `first line`, LF, `second line` (one write each, 0.3 s apart) showed as two lines
   in the box and the fake Gemini server got no call in the next 2 s; a CR then sent
@@ -2069,8 +2195,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   sent text reached the model, the new title was in the conversation's annotations. With
   no `agy.version` the same start put `--csrf_token=<value>` on agy's command line, which
   `nobody` and the second user both saw.
-- The port is random; agy listens on two localhost ports, one plain HTTP (the API) and
-  one HTTPS ("Client sent an HTTP request to an HTTPS server"), told apart only by
+- The port is random. Started with `ANTIGRAVITY_SERVER_CSRF_TOKEN`, agy 1.6.6 and 1.6.7
+  listen on one localhost port, plain HTTP (macOS and Linux arm64, 2026-12-31, 2 runs each);
+  older ones listened on two, that and an HTTPS one ("Client sent an HTTP request to an
+  HTTPS server"), told apart only by
   trying. Find them from the pid: `/proc/<pid>/fd` against `/proc/net/tcp` on Linux,
   `lsof -nP -a -p <pid> -iTCP -sTCP:LISTEN` on macOS, where both were listening within
   0.15 s of start. The same calls work on macOS (`GetStatus`,
@@ -2081,8 +2209,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
 - `SendUserCascadeMessage {"cascadeId","items":[{"text":"…"}],"cascadeConfig":{…}}` →
   `200 {}`: the TUI shows the message and runs a full turn (7501 `working`, `done`;
   transcript `USER_INPUT`/`USER_EXPLICIT`). Sent during a turn it queues. Without
-  `cascadeConfig` the turn fails: "failed to construct executor: plan model not
-  specified" (7501 `error`). With only `{"plannerConfig":{"planModel":"MODEL_PLACEHOLDER_M36"}}`
+  `cascadeConfig` the turn failed: "failed to construct executor: plan model not
+  specified" (7501 `error`); on 1.6.6 and 1.6.7 it runs, in a conversation that already had
+  a turn (macOS, 2026-12-31, 2 runs each). With only
+  `{"plannerConfig":{"planModel":"MODEL_PLACEHOLDER_M36"}}`
   (the value is in `GetCascadeTrajectory`, first user step,
   `userInput.userConfig.plannerConfig.planModel`), `write_to_file` ran **with no ask**
   in default mode while `run_command` still asked; with the conversation's full
@@ -2108,7 +2238,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   | `"askQuestion":{"responses":[{"question":"…","writeInResponse":"A ripe mango, please"}]}` | the model gets `A1: A ripe mango, please` (1.4.7, 2026-10-29; the field is `write_in_response` on `AskQuestionEntry` in the binary's strings) |
   | two `responses`, one `selectedOptionIds`, one `writeInResponse`, for a call of two questions | the model gets `A1: A ripe mango\nA2: Large` (same day) |
   | `"askQuestion":{"cancelled":true}` | the question closes, of one question or two: the step goes `CORTEX_STEP_STATUS_ERROR`, the screen reads "❌ AskQuestion cancelled by user" and "Answered from another device.", and the model at once gets the function response `{"error": "Encountered error in tool execution: user cancelled ask_question"}` and the turn goes on (1.5.23, 2026-12-03, the setup of AGY§14's Esc bullet) |
-  | a step not waiting | `500 "input not registered for step <n>"` |
+  | a step not waiting | `500 "input not registered for step <n>"`; since 1.6.7 400 `failed_precondition`, the same words (a second answer to one step, 2026-12-31, macOS and Linux, 6 runs each) |
 
   The TUI shows "Answered from another device." With several steps waiting (since 1.6.2,
   §10) each is answered by its own `stepIndex`, in any order.
@@ -2451,7 +2581,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   conversation loads (`--conversation <id>` with `-p /logout`, `/rename`, `/clear` or
   `/usage`) carries that `conversation_id` since 1.6.6 and `""` on 1.6.5.
 - `--output-format stream-json`: `{"event":"init","conversation_id","init":{cwd,
-  tools[], permission_mode, json_schema?}}`; `{"event":"step_update","step_update":{conversation_id,
+  agent?, tools[], permission_mode, json_schema?}}`; `{"event":"step_update","step_update":{conversation_id,
   step_index, state:"ACTIVE"|"DONE"|"ERROR", step_type
   (user_input|agent_response|tool|finish|error_message), text_delta?, tool_name?,
   tool_info{name, parameters, error?}?, duration_seconds?, usage?}}`; a last
@@ -2464,7 +2594,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `--output-format stream-json`, no `-p`) reads lines
   `{"event":"user","message":{"role":"user","content":"…"}}`, one `result` per turn,
   all in one conversation; other events are skipped with a warning.
-- `--conversation <id>` and `-c` continue that conversation.
+- `--conversation <id>` and `-c` continue that conversation, with the agent it was made
+  with: an `--agent` beside it is ignored. 1.6.7 says so on stderr and names the saved one in
+  `init.agent`; 1.6.6 was silent, named the ignored one, and exited 1 for an unknown one
+  (macOS and Linux arm64, 2026-12-31, 2 runs each).
 - A tool the rules deny (`view_file` outside the workspace) is listed in
   `denied_actions` with a stderr hint ("Add an allow-rule under permissions.allow …
   or --dangerously-skip-permissions"), exit 0.
@@ -2484,7 +2617,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   3 runs: `/proc/<pid>/status` shows SIGTERM caught; a SIGTERM while the model request
   hangs ends it in 26–48 ms with `error: interrupted` on stderr, exit 1. Each run was
   one process (no `--bg-updater` beside it), and a `--gemini_dir` removed 1 s after the
-  exit was not made again. The macOS build: not probed.
+  exit was not made again. The same exit and words in 23–37 ms on 1.6.6 and 1.6.7, macOS
+  and Linux arm64 (2026-12-31, 3 runs each; the folder was not looked at again).
 
 ## §21 Models and effort
 
@@ -2703,6 +2837,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
 | 429 | 8 tries (gaps 4–27 s) | `working` throughout ("Loading..."), `error` at ~140 s | the 429 text |
 | Stream cut off | 9 tries | `working`, `error` at ~152 s | "There was a network issue connecting to the server, please try again." |
 | Refused for the location (since 1.6.6) | none | `error` at once | "This feature is not available in your location." |
+| Blocked by the safety filters | 5 tries, no pause | `error` ~0.1 s after `working` | 1.6.7 "The response was blocked by content safety filters."; 1.6.6 the raw error |
 
 - `Stop` hook: `terminationReason:"ERROR"`, `error:"generating and executing: …"`.
   The stream ends IDLE with `EXECUTOR_TERMINATION_REASON_ERROR`, after one
@@ -2772,6 +2907,18 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   - An ordinary 503 and 429 are still retried on 1.6.6, each failed try with its
     `ERROR_MESSAGE` line in the form above (the first two tries, 3 runs).
   - Not probed: what Google's own server sends, and macOS.
+- **An answer the safety filters block.** 2026-12-31, 1.6.6 and 1.6.7, macOS arm64 (1 run)
+  and Linux arm64 (2 runs), the API-key route against a fake server that sent `finishReason`
+  `SAFETY`, `PROHIBITED_CONTENT` or `RECITATION`, or `promptFeedback.blockReason`.
+  - Each blocked try is a `PLANNER_RESPONSE` with `status:"ERROR"` and any words it had, then
+    an `ERROR_MESSAGE` with no attempt number that also goes to the model ("Please provide a
+    response that complies with content policies, …"). The fifth ends the turn, with no
+    `ERROR_MESSAGE`. When a later try is answered the turn ends as usual.
+  - The `msg` of 7501 `error` holds the words of the table. The `Stop` hook's `error` is raw on
+    both: "generating and executing: A response attempt was blocked by content safety filters",
+    then "Output retries exhausted after 4 attempts" on a second line.
+  - `-p` exits 3; on 1.6.7 `error` is the sentence, `short_error` the raw text.
+  - Koloft dependent: a tab shows the hook's text before the `msg`, so it shows the raw one.
 - `-p`: exit 3, `status:"ERROR"` with `error`, and on stderr `AGY_ERROR:
   {"short_error","status","error_code","code_kind","retryable","error_id"}`.
 
@@ -2779,8 +2926,9 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
 
 - TUI slash commands (`/model`, `/usage`, `/help`, `/config`, …) are not in the
   transcript; they are logged in `history.jsonl` (§8). Their output exists only on
-  screen: `/usage` "Models & Quota" ("Loading quota summary..." keeps spinning on the
-  API-key route); `/model` a picker with an effort slider; `/help` the version, the
+  screen: `/usage` "Models & Quota" (on the API-key route it kept spinning on "Loading quota
+  summary..."; 1.6.6 and 1.6.7 answer "⎿ Not available with a Gemini API key; see …" at
+  once); `/model` a picker with an effort slider; `/help` the version, the
   sign-in kind ("Gemini API key"), workspace, project config path, log path,
   conversation id. Esc closes `/usage` quietly and prints "⎿ Exited /<cmd> command"
   for `/model`, `/help`, `/config`; 7501 does not change. Rechecked 2026-12-01 on agy
@@ -2793,7 +2941,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   `builtin/skills/agy-customizations/SKILL.md`), while an MCP tool's reply from the same
   conversations was in `conversations/<id>.db` and the `brain/<id>/` transcripts.
 - `-p` runs these without a model call or a conversation (output as text, or as
-  `command.data` in json): `/help` (`commands[]`), `/config` (`config{…}`, 46 keys on 1.6.6:
+  `command.data` in json): `/help` (`commands[]`), `/config` (`config{…}`, 46 keys on 1.6.6
+  and 1.6.7:
   agentMode, agentViewGrouping (new in 1.6.6), agentViewOnStart,
   allowNonWorkspaceAccess, altScreenMode,
   artifactReviewPolicy, bots, clearScrollbackOnResize, colorScheme, copyOnSelect,
@@ -2889,7 +3038,8 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   full-width `─` rule, one row starting `>`, and a second full-width rule; empty, that
   row is a bare `>` (no hint text). Typed but not sent, the row reads `> /usage`, and the
   completion menu draws *below* the lower rule, its first row again `> /usage  View model
-  quota usage`, then `↑/↓ Navigate · enter Select · tab Complete` and `esc to cancel`.
+  quota usage`, then `↑/↓ navigate · enter select · tab complete` (up to 1.6.6 with
+  capitals: `Navigate`, `Select`, `Complete`) and `esc to cancel`.
   Earlier turns above the box are split by a shorter rule (60 `─`). One Esc closes only
   the menu and leaves `> /usage` in the box; Ctrl+E then Ctrl+U (`\x05\x15`, one write)
   empties it to a bare `>`, and on an empty box changes nothing. Enter, with or without
@@ -3056,9 +3206,13 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
 - **What `accept-edits` lets through, and a folder opened through a symlink.** 2026-12-30,
   1.6.5 and 1.6.6, Linux arm64 (Docker, the TUI and `-p`, 2 runs each) and macOS arm64 (1
   run each), the API-key route against a fake server.
-  - A write or edit inside the folder runs with no ask. Still asked:
-    `.git/hooks/pre-commit`, a write outside, a write through a link in the folder that
-    leads out, and a command.
+  - A write or edit inside the folder runs with no ask, `.agents/hooks.json` too. Still
+    asked: `.git/hooks/pre-commit`, `.env`, a write outside, a write through a link in the
+    folder that leads out, and a command. 1.6.7 the same (2026-12-31, Linux arm64, 2 runs).
+  - With `command(echo)` allowed, `echo hi` runs but `echo hi > <file>` asks, in the folder
+    too, in the default mode, `accept-edits` and `--mode auto` (which is the default mode on
+    this route): 1.6.6 and 1.6.7, macOS (1 run) and Linux arm64 (2 runs), 2026-12-31. The
+    real Auto mode, which 1.6.7's notes change, needs a Google sign-in: not probed.
   - With the folder opened through a symlink, 1.6.5 took everything in it for outside and
     asked ("Reason: outside workspace"); 1.6.6 does as in a folder opened plainly. In the
     default mode both ask for all of it, 1.6.6 without that reason or the "always allow
@@ -3126,8 +3280,9 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   permission for read_file(<path>)" or the file's lines; nothing saved to
   `settings.json`): the create and the read's no on 1.5.3 and 1.5.5, the edit on 1.5.5,
   the read's yes on 1.5.3. So the key that says no differs per box (`2` only for an edit,
-  Esc for a file to create or read, `4` for a command); Koloft answers through the Connect
-  API and presses none of them.
+  Esc for a file to create or read, `4` for a command, but `2` with `toolPermission:
+  "strict"`, whose command box has only Yes and No, 1.6.6 and 1.6.7); Koloft answers through
+  the Connect API and presses none of them.
 - (1.4.2, same setup) `/config` rows and what they write to `settings.json`; picking
   the default removes the key. Agent Mode `default` / `accept-edits` / `plan`
   (`agentMode`; no `auto` in the list). Tool Permission `request-review` (default) /
@@ -3257,22 +3412,27 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
 
 ## §27 Terminal modes
 
-- At start agy asks `CSI >q` (XTVERSION), DA1, DECRQM 2026/2027 and `OSC 11;?`. It
-  turns on `?2004h` (bracketed paste), `>4;2m` (modifyOtherKeys), a kitty keyboard
-  push `>1u` plus a `?u` query, `?2026` synchronized output around every frame (only
-  when DECRQM 2026 is answered yes; unanswered, as in tmux, none: §29),
-  `?2027h`, and `0 q`; on exit `>4m`, `<1u`, `?2004l`, `0 q`, `?2027l`. No mouse modes
-  (1000/1002/1003/1006) and no focus events (1004) in the default inline mode.
-- With XTVERSION unanswered there is a brief `?1049h … ?1049l` alternate-screen flash
-  at start and a second kitty push; answered (`xterm.js(5.5.0)`), neither.
+- At start agy asks DECRQM 2026/2027, `OSC 11;?` and `?u`; up to 1.5.7 also `CSI >q`
+  (XTVERSION) and DA1, which 1.6.6 and 1.6.7 never send. It turns on `?2004h` (bracketed
+  paste), `>4;2m` (modifyOtherKeys), a kitty keyboard push `>5u`, `?2026` synchronized
+  output around every frame (only when DECRQM 2026 is answered yes; unanswered, as in tmux,
+  none: §29), `?2027h` (not when 2027 is answered unknown), and `0 q`; on exit `?2004l`,
+  `>4m`, `6n`, `<1u` and `0 q`. No mouse modes (1000/1002/1003/1006) and no focus events
+  (1004) in the default inline mode. 1.6.6 and 1.6.7 send the same (macOS and Linux arm64,
+  2026-12-31, 2 runs per mode, a pty that knows 2026 and not 2027).
+- Inline, a start that shows "Signing in..." first has a brief `?1049h … ?1049l`
+  alternate-screen flash, a second kitty push and a second `?u`: 8 of 40 starts on 1.6.6,
+  10 of 40 on 1.6.7 (macOS, 2026-12-31). It is timing, not XTVERSION, which is not asked.
 - Rendering Mode in `/config`: "native terminal (inline)" (the default) or "no
   flickering (altscreen)", which writes `"altScreenMode": "always"`; picking inline
   removes the key (macOS 1.4.2, the owner's account folder after picking it, and
   Linux 1.4.2 in Docker, 2026-10-18). The switch takes effect at once.
 - (Linux 1.4.2, Docker, tmux 120×40, 2026-10-18) `"altScreenMode": "always"` written
   by hand before launch starts agy in the alternate screen (`?1049h`) with mouse modes
-  `?1002h` and `?1006h` (not 1000 or 1003); agy keeps the key when it rewrites the
-  file. On a fresh conversation the prompt box sits right under the banner and
+  `?1002h` and `?1006h` (not 1000 or 1003; 1.6.6 and 1.6.7 also send `?1003h`, before the
+  `?1002h`, and `?1004h` for focus, and turn all four off on exit); agy keeps the key when
+  it rewrites the file. On a fresh conversation the prompt box sits right under the
+  banner and
   reaches the bottom rows once the transcript fills the screen. On exit the screen
   holds only the "Resume with -c" lines.
 - In the default inline mode, with onboarding done, a line printed before agy starts
@@ -3830,8 +3990,11 @@ to 100×30, `/clear`, Ctrl+C twice. An earlier run that answered `?u` (`?0u`) an
 DECRQM as known asked exactly the same.
 
 - At start: `ESC[>q`, `ESC[c`, `ESC[?2026$p`, `ESC[?2027$p`, `ESC]7501;?BEL`,
-  `ESC]11;?BEL`, `ESC[?u`.
-- `ESC[?u` again when the prompt first draws, after the resize and after `/clear`.
+  `ESC]11;?BEL`, `ESC[?u`. 1.6.6 and 1.6.7 ask no `ESC[>q` and no `ESC[c`, ask the 7501 one
+  with `AGY_CLI_OSC7501` empty and not with `on` (macOS), and ask `ESC[6n` once on
+  exit, let through too (macOS and Linux arm64, 2026-12-31).
+- `ESC[?u` again when the prompt first draws, after the resize and after `/clear`; with
+  `altScreenMode: always` on 1.6.6 and 1.6.7 only once, at start.
 - Nothing else: no OSC 10 or OSC 4, no DCS or APC question, and nothing new during the
   turn. `ESC[?5W`, `ESC[=5;1u`, `ESC[>5u` and `ESC[>4;2m` set modes and ask nothing.
 - The run's reads, replayed in order and at their recorded times into Koloft's
@@ -3871,8 +4034,8 @@ tab's environment (`src/main/ptyManager.ts`).
 - Measured 2026-11-25: agy 1.5.17, the Linux arm64 build from the manifest (sha512
   checked), Docker `--network none` on the e2e SSH lab image, tmux 3.3a 120×40, keys by
   `tmux send-keys`, the API-key route against `test/e2e/fixtures/fake-gemini.js`, the
-  folder trusted and onboarding seeded (§5). Not probed: the macOS build, Ctrl+C and
-  Ctrl+D.
+  folder trusted and onboarding seeded (§5). The same on 1.6.6 and 1.6.7, macOS and Linux
+  arm64, for the three above and for Ctrl+C twice and Ctrl+D twice (2026-12-31, one run each).
 
 Koloft dependents: `removesItsWorktreeAsItExits` in `src/agents/agy/agent.ts` and `worktreeExitWatch`
 in `src/agents/agy/main/backend.ts`.
@@ -4052,7 +4215,9 @@ tools and can answer with a tool call; one run per cell.
 - From its changelog, not run: `excludeDefaultComponents` came with 1.2.1, and `-p` with an
   `--agent` it does not know exits 1 since 1.3.4.
 
-Not observed: the Google login route and macOS (inferred to be the same).
+The same on 1.6.6 and 1.6.7, macOS and Linux arm64, with both lines: `manage_task` alone is
+offered, and `run_command`, `write_file` and `read_file` each get "unknown tool" (2026-12-31,
+one run each). Not observed: the Google login route (inferred to be the same).
 
 Koloft dependents: `AGENT_WITH_NO_TOOLS` in `src/agents/agy/main/agyAccounts.ts`, written
 into every one-shot folder; `koloftAssist` adds `--agent` for a job that asks for no tools.
@@ -4127,7 +4292,9 @@ was not run.
   "listen tcp 127.0.0.1:0: bind: operation not permitted" before it reads the settings.
 - In `hooks.json` an unknown event, hook field or option is ignored, but one hook of an
   unknown `type` makes agy drop the whole file, Koloft's hook with it (1.4.0, 1.5.32,
-  1.6.4 alike). `command` is the only type so far.
+  1.6.4 alike). `type: "prompt"` with a non-empty `prompt` loads too (1.4.0, 1.5.32, 1.6.4 to
+  1.6.7) but does nothing: when due, 1.6.6 logs "prompt hooks are not currently supported".
+  Its `model` must be `inherit`, `flash`, `pro` or `flash_lite`, else the file is dropped.
 
 **What else came along.** An MCP server from an `mcp_config.json` with a comment, a trailing
 comma and an unknown field started, and a plugin with an unknown `schemaVersion` and a skill
@@ -4201,7 +4368,8 @@ or none at `~/.local/bin/agy`:
 - With no network the tab opened on the 1.4.0 that was there, with its token in the flag.
 - A `colorScheme` whose file lay only in the account's own `themes` folder, before the start moved
   it to `~/.gemini`, still opened 1.6.4 beside a newer 1.6.5.
-- Where the person's own agy ran the tab, it went on updating itself as before (1.5.32).
+- Where the person's own agy ran the tab, it went on updating itself as before (1.5.32), as
+  nothing there had turned that off (§3).
 
 Not observed: a real sign-in, a Mac as the machine for a whole tab, x64 beyond `--version`.
 
