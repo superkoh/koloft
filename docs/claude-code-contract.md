@@ -3672,7 +3672,7 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   2.1.340 darwin-arm64, the only startup notice was the same auto-mode line). A line typed
   the moment the logo drew and sent with CR 0.5 s later went as the first prompt on both
   builds (`UserPromptSubmit` got it, the model answered); Koloft itself hands a first task
-  as a launch argument after `--`, not by typing. A real login with Remote Control rights:
+  as a launch argument after `--` on this Mac, and types it on another machine (§18). A real login with Remote Control rights:
   not probed.
 - **Model prices** (USD per million tokens, input/output, and context window): Fable 5.2
   $8/$40, 1M (cache read $0.20) — the default `fable` since CC 2.1.321 (changelog: "Added
@@ -8741,6 +8741,40 @@ Both passed again on 2.1.296 (Mac, and linux-arm64 in the lab), 2026-10-11, on
   agent chosen, a worktree session, a remote session, a restart already made, first-run
   onboarding, or the flag `tengu_curious_valley` off. That the restarted claude is a child
   of the first process is inferred, not checked.
+- **A first message typed the moment SessionStart fires arrives whole, as typing, when it
+  comes in pieces of 128 characters.** 2027-01-01, CC 2.1.358 linux-arm64, Docker
+  `--network none`, tmux 3.3a, a scratch `HOME`, a stand-in Messages API, one run per case
+  unless said. Each piece went in with `tmux load-buffer` and `paste-buffer -d -r` (no
+  `-p`), 50 ms apart, then Enter 0.3 s after the last.
+  - 9,919 characters in 260 lines of Chinese and English came back letter for letter with no
+    `<pasted_content>` tag (3 runs, and 1 with one core shared with six busy loops). One
+    write of the same text, and one bracketed paste of several lines, were both wrapped in
+    the tag. An LF stays a line break.
+  - A typed tab is lost (a pasted one becomes 4 spaces). `!` as the first character starts a
+    shell command, where the same text as a launch argument is sent to the model; a lone `?`
+    is swallowed. A space before either sends it as words, and the space is dropped.
+  - A last `\` turns Enter into a line break, and a last `:thu` lets Enter pick an emoji: the
+    text stays in the box. One trailing space sends both as written. `@wor` at the end was
+    sent as written with and without the space.
+  - Enter on `/prob` runs `/probe`, with a trailing space too. Escape 0.3 s before the Enter
+    shuts that menu: `Unknown command: /prob`, as for a launch argument. Escape leaves
+    `/probe one two` and several lines after a command as they are.
+  - A U+202E in plain words, or a U+200B in a command, holds the first Enter back (§12).
+    Without these characters it is sent at once. An emoji joined with U+200D, U+FE0F and a
+    Persian U+200C passed in a command and in plain words.
+  - `exit` and `:q` quit claude, typed or as the launch argument.
+  - **SessionStart comes only after the questions of a start.** With the folder not trusted,
+    with an external import to allow, in the first-run pages, at the warning of
+    `--dangerously-skip-permissions` and at the question about a `.mcp.json` server, no
+    SessionStart had fired; it fired once they were answered. With permission checks skipped
+    the `.mcp.json` question does not show.
+  - **A SessionStart hook cannot hand over the first message in the window**: with
+    `initialUserMessage` in its output no request was made and no UserPromptSubmit fired.
+- **The launch argument is open to everyone on a Linux machine.** 2027-01-01, the same setup:
+  `ps -eo user,args` run by another user showed `claude … -- "<the whole first message>"`
+  during the turn and after it. Typed as above, a second user reading every
+  `/proc/<pid>/cmdline` in a loop (12,812 and 41,303 rounds over some 20 sessions) never met
+  it, and could read no other user's environment.
 
 ## §19 The PostToolUse hook adds text after every tool result
 

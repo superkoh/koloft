@@ -3464,6 +3464,12 @@ linux-arm64, Docker with no network, a scratch `HOME` and `CODEX_HOME`, signed o
 `codex "<text>"` in a pty: `/proc/<pid>/cmdline` and `ps -eww` read `codex <text>` for
 as long as the process ran (signed out, so no turn ran). Whether
 it stays once a turn has run, and macOS: not probed.
+With the window program and the app-server under two different users, as on a Mac and a
+remote machine, only the window program's command line held it: `codex --remote
+ws://127.0.0.1:4500 -C <folder> "<text>"` as one user against `codex app-server --listen` as
+another, a stand-in model that ran one command and answered; no process of the app-server's
+user held the text during the whole turn (2027-01-01, codex-cli 0.180.0 linux-arm64, Docker,
+`--network none`, 1 run).
 
 **Which models a task can name.** 2026-10-26, standalone Codex CLI 0.162.0, `codex
 app-server` on stdio in a throwaway `CODEX_HOME` and `HOME` with no login, `initialize`

@@ -2110,6 +2110,18 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   emptied that line, and a second Ctrl+U deleted the line break. 2026-11-09, agy 1.3.6,
   Linux arm64, Docker `--network none`, tmux 3.3a, keys sent with `send-keys -H`, the
   API-key route with the folder trusted. macOS: not probed.
+- **A paste right after the first `idle` is taken, and Enter 0.3 s later sends it, unless it
+  ends in something Enter acts on.** 2027-01-01, agy 1.6.4 linux-arm64, Docker
+  `--network none`, tmux 3.3a, API-key route against a fake Gemini server, one run per case:
+  one bracketed paste with `tmux load-buffer` and `paste-buffer -p -r`, as soon as the OSC
+  7501 status first said `idle`. Several lines with an indented tab, 260 lines of Chinese and
+  English, `/probe one two`, `!touch …` and a lone `?` each went as one message. A last `\`, a
+  last `@wor` with a folder `world` there (Enter picked `@world/`) and `/hel` (Enter made it
+  `/help`) stayed in the box. With one trailing space the first two were sent as written and
+  the third answered `Unknown command: /hel`; `/help` still opened the help. A U+202E or a
+  U+200B held nothing back. In a folder not yet trusted the first `idle` came after the
+  question was answered. Another user reading every `/proc/<pid>/cmdline` in a loop never met
+  the message (30,856 rounds over 6 sessions).
 
 ## §16 The local Connect API
 
