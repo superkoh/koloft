@@ -43,7 +43,12 @@ import {
   TOLD_FOLDER_BESIDE_THE_HOOK_FOLDER,
   writeStandingFiles
 } from '../../../../src/main/standingInstructions'
-import { COPY_OR_TASK, envOfAForkCopy, envOfAMovedConversation } from '../../helpers/backgroundJob'
+import {
+  COPY_OR_TASK,
+  envOfAForkCopy,
+  envOfAMovedConversation,
+  MOVED_CONVERSATIONS
+} from '../../helpers/backgroundJob'
 import { setupHookScripts } from '../../helpers/hookScripts'
 import { envOutsideATab } from '../../helpers/envOutsideATab'
 import { tempFolderGoneAfterTheTest } from '../../helpers/tempFolder'
@@ -2124,21 +2129,27 @@ esac
       expect(fs.readdirSync(bin).sort()).toEqual(['tmux'])
     })
 
-    it('is told apart from a conversation the owner moved to the background with ←: neither its start nor the start of the spare process beside it takes the tab from its session, and its prompts and turn ends still report for that tab', () => {
-      const moved = envOfAMovedConversation()
-      const spare = { CLAUDE_JOB_DIR: tempFolderGoneAfterTheTest('koloft-spare-job-') }
-      fire(TAB, 'start', { session_id: 'sess-window', source: 'startup' })
-      fire(TAB, 'start', { session_id: 'sess-moved', source: 'fork' }, moved)
-      fire(TAB, 'start', { session_id: 'sess-spare', source: 'startup' }, spare)
-      fire(TAB, 'prompt', { session_id: 'sess-moved' }, moved)
-      fire(TAB, 'stop', { session_id: 'sess-moved' }, moved)
-      expect(readReg(`${TAB}.json`).sessionId).toBe('sess-window')
-      expect(readStatusLog(TAB).map((l) => [l.event, l.sessionId])).toEqual([
-        ['start', 'sess-window'],
-        ['prompt', 'sess-moved'],
-        ['stop', 'sess-moved']
-      ])
-    })
+    it.each(MOVED_CONVERSATIONS)(
+      'is told apart from $who: neither its start nor the start of the spare process beside it takes the tab from its session, its prompts and turn ends still report for that tab, and /clear in it takes the tab along',
+      ({ itsEnv: envOfTheMoved }) => {
+        const moved = envOfTheMoved()
+        const spare = { CLAUDE_JOB_DIR: tempFolderGoneAfterTheTest('koloft-spare-job-') }
+        fire(TAB, 'start', { session_id: 'sess-window', source: 'startup' })
+        fire(TAB, 'start', { session_id: 'sess-moved', source: 'fork' }, moved)
+        fire(TAB, 'start', { session_id: 'sess-spare', source: 'startup' }, spare)
+        fire(TAB, 'prompt', { session_id: 'sess-moved' }, moved)
+        fire(TAB, 'stop', { session_id: 'sess-moved' }, moved)
+        expect(readReg(`${TAB}.json`).sessionId).toBe('sess-window')
+        expect(readStatusLog(TAB).map((l) => [l.event, l.sessionId])).toEqual([
+          ['start', 'sess-window'],
+          ['prompt', 'sess-moved'],
+          ['stop', 'sess-moved']
+        ])
+
+        fire(TAB, 'start', { session_id: 'sess-cleared', source: 'clear' }, moved)
+        expect(readReg(`${TAB}.json`).sessionId).toBe('sess-cleared')
+      }
+    )
   })
 
   describe('a dialog Koloft can answer from Discord (PermissionRequest)', () => {
