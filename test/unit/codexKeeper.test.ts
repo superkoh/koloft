@@ -31,6 +31,7 @@ const TWO_LOOKS_AND_MORE_MS =
   BOTH_PROGRAMS_START_WITHIN_MS +
   3 * ONE_LOOK_AND_ITS_ANSWERS_MS +
   A_CROWDED_MAC_GETS_THERE_WITHIN_MS
+const FAR_MORE_THAN_NODE_READS_FROM_A_PROGRAM_BY_DEFAULT_BYTES = 2 * 1024 * 1024
 const INSTANCE = 'test-instance'
 const FAKE_SERVER = path.join(__dirname, 'helpers', 'fakeMachineCodexServer.cjs')
 const RUN_THE_FAKE_SERVER = [
@@ -104,7 +105,8 @@ interface Machine {
 async function aServerAndItsKeeper(
   lab: Lab,
   loaded: Record<string, Thread>,
-  restMs: number
+  restMs: number,
+  env?: NodeJS.ProcessEnv
 ): Promise<Machine> {
   const folder = lab.folder()
   const S = path.join(folder, 'k')
@@ -119,7 +121,7 @@ async function aServerAndItsKeeper(
   lab.alsoEnds(itsCommand)
   const keeperFile = path.join(folder, KEEPER_FILE)
   fs.writeFileSync(keeperFile, KEEPER_JS)
-  const keeper = lab.run(process.execPath, [keeperFile, S, String(restMs)])
+  const keeper = lab.run(process.execPath, [keeperFile, S, String(restMs)], env)
   await expect.poll(() => fs.existsSync(S + '.keeper'), aStart).toBe(true)
   return {
     lab,
@@ -137,6 +139,24 @@ async function aServerAndItsKeeper(
             .map((line) => JSON.parse(line))
         : []
   }
+}
+
+function whereAllCommandLinesTogetherAreVeryLong(lab: Lab): NodeJS.ProcessEnv {
+  const bin = lab.folder()
+  const manyCommandLines = path.join(bin, 'many-command-lines')
+  const aCommandLine = 'a-program --with its words\n'
+  fs.writeFileSync(
+    manyCommandLines,
+    aCommandLine.repeat(
+      Math.ceil(FAR_MORE_THAN_NODE_READS_FROM_A_PROGRAM_BY_DEFAULT_BYTES / aCommandLine.length)
+    )
+  )
+  fs.writeFileSync(
+    path.join(bin, 'ps'),
+    `#!/bin/sh\ncase "$*" in *args*|*command*) /bin/cat '${manyCommandLines}' ;; esac\nexec /bin/ps "$@"\n`,
+    { mode: 0o755 }
+  )
+  return { ...process.env, PATH: `${bin}:${process.env.PATH}` }
 }
 
 const IDLE = { status: { type: 'idle' } }
@@ -282,11 +302,16 @@ describe('the keeper beside a Codex server on another machine, while no Koloft i
   )
 
   it.concurrent(
-    'keeps its threads only while no Koloft reaches the server: once one does, it lets go of them and asks to keep none while that Koloft stays, and takes them again once it is gone',
+    'keeps its threads only while no Koloft reaches the server, also on a busy machine whose command lines are over 1 MB together: once one does, it lets go of them and asks to keep none while that Koloft stays, and takes them again once it is gone',
     async (context) => {
       const { expect } = context
       const lab = labOf(context)
-      const machine = await aServerAndItsKeeper(lab, { held: BUSY_IN_THE_BACKGROUND }, 0)
+      const machine = await aServerAndItsKeeper(
+        lab,
+        { held: BUSY_IN_THE_BACKGROUND },
+        0,
+        whereAllCommandLinesTogetherAreVeryLong(lab)
+      )
       const resumes = (): number =>
         machine.heard().filter(({ method }) => method === 'thread/resume').length
       const asksWhatToKeep = (): number =>

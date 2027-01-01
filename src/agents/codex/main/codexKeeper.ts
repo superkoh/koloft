@@ -8,6 +8,7 @@ const RECONNECT_MS = 5000
 const STOP_GRACE_MS = 1200
 const SUBSCRIBES_EVERY_MS = 2000
 const SUBSCRIBING = 'k-s-sub-'
+const EVERY_COMMAND_LINE_OF_A_BUSY_MACHINE_BYTES = 64 * 1024 * 1024
 
 // ADR-0039 CODEX§47 PLATFORM§102
 export const KEEPER_JS = `const net = require('net')
@@ -116,7 +117,7 @@ function connect() {
 
 function koloftIsHere() {
   try {
-    return execFileSync('ps', ['-eo', 'args'], { encoding: 'utf8' })
+    return execFileSync('ps', ['-eo', 'args'], { encoding: 'utf8', maxBuffer: ${EVERY_COMMAND_LINE_OF_A_BUSY_MACHINE_BYTES} })
       .split('\\n')
       .some((line) => line.includes('app-server proxy') && line.includes(SOCK))
   } catch {
