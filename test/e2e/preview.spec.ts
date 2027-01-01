@@ -189,34 +189,45 @@ test.describe('artifact rendering in a Workbench `file` tab, driven through the 
   })
 
   test('a file tab’s default view is chosen once per file and only falls back: a code file read on Source stays on Source when an agent first edits it, and Diff is merely offered', async ({
-    page,
+    app,
     env
   }) => {
     test.setTimeout(120_000)
-    committedRepo(env.workspaces.a)
+    const ws = env.workspaces.a
+    committedRepo(ws)
+    const edited = path.join(ws, 'src', 'app.ts')
 
-    await waitBooted(page)
-    await startSessionIn(page, 'ws-a')
-    await openArtifact(page, env, 'src/app.ts')
+    const relaunched = await relaunchWithGitLog(app, env)
+    const page = relaunched.page
+    try {
+      await startSessionIn(page, 'ws-a')
+      await openArtifact(page, env, 'src/app.ts')
 
-    const codeBody = artifactBody(page).locator('.code-body')
-    await expect(codeBody).toContainText('answer', { timeout: 15_000 })
-    await expect(activeView(page)).toHaveText('Source')
-    await expect(viewSegment(page).nth(0)).toBeDisabled()
+      const codeBody = artifactBody(page).locator('.code-body')
+      await expect(codeBody).toContainText('answer', { timeout: 15_000 })
+      const diffsOfApp = (): number =>
+        countGitSpawns(env, {
+          subcommand: 'diff',
+          argv: (argv) => argv.includes('-U1000000000') && argv.includes(edited)
+        })
+      await expect.poll(diffsOfApp, { timeout: 20_000 }).toBeGreaterThan(0)
+      await waitGitQuiet(env)
+      await expect(activeView(page)).toHaveText('Source')
+      await expect(viewSegment(page).nth(0)).toBeDisabled()
 
-    fs.appendFileSync(
-      path.join(env.workspaces.a, 'src', 'app.ts'),
-      'export const editedByAgent = true\n'
-    )
-    await expect(codeBody).toContainText('editedByAgent', { timeout: 10_000 })
-    await expect(viewSegment(page).nth(0)).toBeEnabled({ timeout: 20_000 })
-    await expect(page.locator(`${WORKBENCH.kindBar} .ft-gbadge`)).toHaveText('M', {
-      timeout: 20_000
-    })
+      fs.appendFileSync(edited, 'export const editedByAgent = true\n')
+      await expect(codeBody).toContainText('editedByAgent', { timeout: 10_000 })
+      await expect(viewSegment(page).nth(0)).toBeEnabled({ timeout: 20_000 })
+      await expect(page.locator(`${WORKBENCH.kindBar} .ft-gbadge`)).toHaveText('M', {
+        timeout: 20_000
+      })
 
-    await expect(activeView(page)).toHaveText('Source')
-    await expect(codeBody).toBeVisible()
-    await expect(artifactBody(page).locator('.idiff')).toHaveCount(0)
+      await expect(activeView(page)).toHaveText('Source')
+      await expect(codeBody).toBeVisible()
+      await expect(artifactBody(page).locator('.idiff')).toHaveCount(0)
+    } finally {
+      await relaunched.app.close().catch(() => {})
+    }
   })
 
   test('a diff refetch that parses to no change while Changes still lists the file keeps the last good diff on screen: an untracked file caught at zero bytes by a `cat >` rewrite stays on Diff', async ({
