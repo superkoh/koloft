@@ -115,6 +115,7 @@ function hides(rules: Rule[]): boolean {
 const CLASS_OR_ID = /^[.#]-?[a-z_][\w-]*$/i
 const CLASS_ID_OR_TAG = /^([.#]-?[a-z_][\w-]*|(?!(from|to)$)[a-z]\w*)$/i
 const SHOWS_OR_HIDES = /^(display|opacity|all)$|\\/
+const UNSURE = /[^\S \t\n\f\r]|\\[{}]|[^\s;{}]\/\*|\([^(){}]*[{}]|[\s:,(]["'][^"'{}]*[{}]/
 const HIDES = /^(display:none|opacity:0?\.?0+)\s*(!\s*important)?$/
 
 class Stylesheets {
@@ -126,15 +127,13 @@ class Stylesheets {
     const open: string[] = []
     for (const piece of withoutComments(css).split(/(?<=[{}])/)) {
       const words = piece.slice(0, -1)
-      if (piece.endsWith('{')) {
-        this.mayShowAnything ||= open.at(-1)?.includes('@') === false
-        open.push(words)
-      } else if (piece.endsWith('}')) {
-        this.mayShowAnything ||= !open.length
-        this.add(open.pop() ?? '', words, alwaysCounts && !open.length)
-      }
+      if (piece.endsWith('{')) open.push(words.trim())
+      if (!piece.endsWith('}')) continue
+      const selectors = open.pop() ?? ''
+      this.mayShowAnything ||= !selectors || open.at(-1)?.startsWith('@') === false
+      this.add(selectors, words, alwaysCounts && !open.length)
     }
-    this.mayShowAnything ||= open.length > 0 || /[\u00a0\ufeff]/.test(css)
+    this.mayShowAnything ||= open.length > 0 || UNSURE.test(css)
   }
 
   private add(selectors: string, words: string, alwaysCounts: boolean): void {
@@ -143,14 +142,13 @@ class Stylesheets {
     if (isHiding && !(alwaysCounts && rules.length)) return
     const names = selectors.split(',').map((one) => one.trim())
     const plain = words.includes('!') ? CLASS_OR_ID : CLASS_ID_OR_TAG
-    const isPlain = names.every((name) => plain.test(name))
-    if (isPlain) for (const name of names) (isHiding ? this.hidden : this.shown).add(name)
-    this.mayShowAnything ||= !isHiding && !isPlain
+    if (!names.every((name) => plain.test(name))) this.mayShowAnything ||= !isHiding
+    else for (const name of names) (isHiding ? this.hidden : this.shown).add(name)
   }
 
   hide(at: Record<string, string>, inline: Rule[]): boolean {
     if (this.mayShowAnything || inline.some(([name]) => SHOWS_OR_HIDES.test(name))) return false
-    const names = [`#${at.id ?? ''}`, ...(at.class ?? '').split(/\s+/).map((c) => `.${c}`)]
+    const names = [`#${at.id ?? ''}`, ...(at.class ?? '').split(/[ \t\n\f\r]+/).map((c) => `.${c}`)]
     return names.some((n) => this.hidden.has(n)) && !names.some((n) => this.shown.has(n))
   }
 }
@@ -207,7 +205,8 @@ export async function textFromHtml(
   let hidSome = false
   let link: { href: string; words: string; depth: number } | undefined
   const stylesheets = new Stylesheets()
-  let sheet = { css: '', isForScreens: true }
+  const lastStylesheetAt = html.toLowerCase().lastIndexOf('<style')
+  let sheet = { css: '', counts: true }
   const open: OpenTag[] = [
     { skipped: false, hidden: false, zeroFont: false, unseen: false, keepsLines: false }
   ]
@@ -243,12 +242,13 @@ export async function textFromHtml(
       const rules = rulesIn(at.style ?? '')
       const isLeftOut = !quotes && name === 'blockquote' && !isAnIndent(rules)
       if (isLeftOut && !now().skipped) put(QUOTE_MARK)
+      const isHiddenByClass = parser.startIndex > lastStylesheetAt && stylesheets.hide(at, rules)
       open.push({
         skipped: now().skipped || SKIPPED.has(name) || isLeftOut,
-        hidden: now().hidden || 'hidden' in at || hides(rules) || stylesheets.hide(at, rules),
+        hidden: now().hidden || 'hidden' in at || hides(rules) || isHiddenByClass,
         ...lookOf(name, rules, now())
       })
-      sheet = { css: '', isForScreens: /^(all|screen)?$/i.test(at.media ?? '') }
+      sheet = { css: '', counts: /^(all|screen)?(text\/css)?$/i.test([at.media, at.type].join('')) }
       hidSome ||=
         everything && (!isToldInWords(name, at) || (name === 'a' && !!link && 'href' in at))
       if (
@@ -277,7 +277,7 @@ export async function textFromHtml(
         else if (shown !== href && `mailto:${shown}` !== href) add(` (${href})`)
       }
       open.pop()
-      if (name === 'style') stylesheets.read(sheet.css, sheet.isForScreens && !now().skipped)
+      if (name === 'style') stylesheets.read(sheet.css, sheet.counts && !now().skipped)
       if (name === 'td' || name === 'th') add(' ')
       if (STARTS_A_LINE.has(name)) breakLine(HAS_ROOM_AROUND.has(name))
     }
