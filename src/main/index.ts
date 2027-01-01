@@ -1265,17 +1265,25 @@ function isTheTabTheOwnerPicked(tabId: string): boolean {
   const picked = uiActiveTabId
   return !!picked && (picked === tabId || sleepers.liveTabOf(picked) === tabId)
 }
+function ownerIsHereAndPicked(tabId: string): boolean {
+  return !ownerAway() && isTheTabTheOwnerPicked(tabId)
+}
+const A_KEY_IS_IN_ITS_SESSION_WITHIN_MS = 500
 const askingAgain = new Set<string>()
 // CC§3 CODEX§34 AGY§14
 async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
   if (askingAgain.has(tabId) || !attention.asksAgainOnceOpened(tabId)) return
-  if (!isTheTabTheOwnerPicked(tabId)) return
+  if (!ownerIsHereAndPicked(tabId)) return
   askingAgain.add(tabId)
   try {
     if (!(await tabReady(tabId, RESUMED_TAB_READY_MS, false))) return
     const host = remoteHostOfTab(tabId)
     const pulled = host && remoteSync?.nextPullDone(host)
     if (pulled) await Promise.race([pulled, sleep(RESUMED_TAB_READY_MS)])
+    do {
+      await compositionDone()
+      await sleep(A_KEY_IS_IN_ITS_SESSION_WITHIN_MS)
+    } while (userIsComposing())
     const status = runtime.statusOf(tabId)
     const notNow =
       status === 'working' ||
@@ -1283,7 +1291,7 @@ async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
       !attention.asksAgainOnceOpened(tabId) ||
       sessionCommand.aMessageIsOnItsWay(tabId) ||
       slashDeps.ownerHasUnsentWords(tabId) ||
-      !isTheTabTheOwnerPicked(tabId)
+      !ownerIsHereAndPicked(tabId)
     if (notNow) return
     const reask = attention.questionToAskAgain(tabId)
     if (await nudge.askAgain(tabId, reask)) attention.askedAgain(tabId)
@@ -1507,6 +1515,7 @@ function ownerSeesTheTabTheyWatch(): void {
   if (!tabId) return
   attention.seen(tabId, sessionOfTab(tabId)?.sessionId || sleepers.get(tabId)?.sessionId)
   withdrawOsNotification(tabId)
+  void askAgainIfKoloftClosedItsQuestion(sleepers.liveTabOf(tabId))
 }
 
 function osNotificationText(event: AttentionEvent): { title: string; body: string } {
