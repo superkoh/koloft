@@ -1335,7 +1335,8 @@ export function sessionVerb(
   const names = launchNames(d)
   const mightNotTakeItNow = (backend: BackendId, tab: string): Promise<boolean> =>
     d.mightNotTakeAMessageNow(backend, tab, (turnOf) => d.ready(turnOf, 0, true))
-  const repliesOwed = new RepliesOwed((owner) => d.overseer.target(owner)?.key ?? owner)
+  const receiverOf = (owner: string): string => d.overseer.target(owner)?.key ?? owner
+  const repliesOwed = new RepliesOwed(receiverOf)
   const askCodes = new AskCodes()
   const whatWaits = async (
     ref: string,
@@ -1710,7 +1711,7 @@ export function sessionVerb(
     }
     const turnForOwed = failedReply ? { ...turn, reply: failedReply } : turn
     const payOwner = (owner: string): boolean =>
-      !(reportReached && owner === owedStarter) && handTo(owner)
+      !(reportReached && receiverOf(owner) === receiverOf(owedStarter)) && handTo(owner)
     if (repliesOwed.turnEnded(tabId, turnForOwed, payOwner, endedAfterTheNextBegan)) return true
     if (!starter || !forItsStarter || reported) return false
     const saidSomething = !!starterReply.trim()

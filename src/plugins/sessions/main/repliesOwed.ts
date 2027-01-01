@@ -59,12 +59,10 @@ export class RepliesOwed {
   }
 
   private drop(entry: OwedSessionEntry): void {
-    for (const [tab, owed] of this.toSessions)
-      if (owed.includes(entry))
-        this.keep(
-          tab,
-          owed.filter((other) => other !== entry)
-        )
+    for (const [tab, all] of this.toSessions) {
+      const left = all.filter((owed) => owed !== entry)
+      this.keep(tab, left)
+    }
   }
 
   private add(tab: string, entry: OwedSessionEntry): OwedSessionEntry[] {
@@ -96,11 +94,11 @@ export class RepliesOwed {
   }
 
   oweSessionAgain(tab: string, owed: OwedToSession): void {
-    const before = this.toSessions
-      .get(tab)
-      ?.find((other) => other.asked?.trim() === owed.asked?.trim())
-    if (before) this.drop(before)
-    this.oweSession(tab, { ...owed, owner: before?.owner ?? owed.owner })
+    const all = this.toSessions.get(tab) ?? []
+    const before = all.find((other) => other.asked?.trim() === owed.asked?.trim())
+    if (!before) return this.oweSession(tab, owed)
+    before.waiting = true
+    delete before.suppressedBy
   }
 
   suppressSession(tab: string, matches: (owner: string) => boolean): object | undefined {
@@ -172,13 +170,13 @@ export class RepliesOwed {
     const newestAnswered = all.findLastIndex(
       (owed) => owed.asked === undefined || taken.includes(owed)
     )
+    const theNextTurnPays = (owed: OwedSessionEntry): boolean =>
+      owed.asked === undefined && !reply && theNextBegan
     const answered = all.slice(0, newestAnswered + 1)
-    const newest = answered.at(-1)
-    const theNextTurnPays = !!newest && newest.asked === undefined && !reply && theNextBegan
-    if (theNextTurnPays) return false
+    if (answered.length && answered.every(theNextTurnPays)) return false
     const forALaterTurn = all.slice(answered.length)
     for (const owed of forALaterTurn) delete owed.suppressedBy
-    this.keep(tab, forALaterTurn)
+    this.keep(tab, [...answered.filter(theNextTurnPays), ...forALaterTurn])
     if (!reply) return false
     const owners = new Map(
       answered
