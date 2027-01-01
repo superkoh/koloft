@@ -83,6 +83,11 @@ export interface NetResult {
   enoent: boolean
 }
 
+// PLATFORM§33 PLATFORM§53
+const GIT_WITH_THE_REPOS_OWN_SSH_COMMAND =
+  'GIT_SSH_COMMAND="$("$0" -C "$1" config core.sshCommand || echo ssh) -o BatchMode=yes" exec "$0" -C "$@"'
+const SH_FOUND_NO_SUCH_PROGRAM = 127
+
 // PLATFORM§27
 export function networkGit(
   bin: string,
@@ -92,9 +97,12 @@ export function networkGit(
   live: Set<number>
 ): Promise<NetResult> {
   return new Promise((resolve) => {
+    const [program, ...before] = process.env.GIT_SSH_COMMAND
+      ? [bin, '-C']
+      : ['/bin/sh', '-c', GIT_WITH_THE_REPOS_OWN_SSH_COMMAND, bin]
     let child: ReturnType<typeof spawn>
     try {
-      child = spawn(bin, ['-C', root, ...args], {
+      child = spawn(program, [...before, root, ...args], {
         detached: true,
         stdio: ['ignore', 'pipe', 'pipe'],
         env: credentialGuardEnv(process.env)
@@ -125,7 +133,13 @@ export function networkGit(
       finish({ ok: false, stdout, stderr, timedOut: false, enoent: isEnoent(e) })
     )
     child.on('close', (code) =>
-      finish({ ok: code === 0, stdout, stderr, timedOut: false, enoent: false })
+      finish({
+        ok: code === 0,
+        stdout,
+        stderr,
+        timedOut: false,
+        enoent: code === SH_FOUND_NO_SUCH_PROGRAM
+      })
     )
   })
 }

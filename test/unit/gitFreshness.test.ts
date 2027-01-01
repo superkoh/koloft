@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
@@ -6,6 +6,7 @@ import http from 'http'
 import type { AddressInfo } from 'net'
 import { execFileSync } from 'child_process'
 import { GitFreshnessEngine, LocalRunner, type FreshnessRunner } from '../../src/main/gitFreshness'
+import { sshKeyConfigText } from '../../src/main/gitConfigFile'
 import { parseRemoteKey } from '@shared/remoteKey'
 import type { WorkspaceFreshness } from '@shared/types'
 
@@ -659,6 +660,84 @@ describe('network safety', () => {
     expect(await waitFor(() => !alive(helper) && !alive(child))).toBe(true)
     await p
   })
+})
+
+describe('an origin reached over ssh', () => {
+  const NO_KEY = 'no key'
+
+  beforeEach(() => {
+    vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null')
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1')
+    vi.stubEnv('GIT_CONFIG_COUNT', '0')
+  })
+
+  afterEach(() => vi.unstubAllEnvs())
+
+  function sshFirstOnPathThatServesOnly(key: string): string {
+    const dir = path.join(tmp, 'ssh-bin')
+    const log = path.join(tmp, 'ssh.log')
+    fs.mkdirSync(dir)
+    fs.writeFileSync(
+      path.join(dir, 'ssh'),
+      `#!/bin/sh
+key='${NO_KEY}'
+asks='may ask'
+while getopts i:o: option; do
+  case $option$OPTARG in
+    i*) key=$OPTARG ;;
+    oBatchMode=yes) asks='never asks' ;;
+  esac
+done
+shift $((OPTIND - 1))
+echo "$key, $asks" >> '${log}'
+[ "$key" = '${key}' ] || { echo 'Permission denied (publickey).' >&2; exit 255; }
+exec git shell -c "$2"
+`,
+      { mode: 0o755 }
+    )
+    process.env.PATH = `${dir}:${realPath}`
+    return log
+  }
+
+  it.each([
+    {
+      signsInWith: 'the repository’s own ssh command',
+      repoKey: 'Application Support/repo key',
+      environmentKey: undefined,
+      served: 'Application Support/repo key'
+    },
+    {
+      signsInWith: 'plain ssh when it sets none',
+      repoKey: undefined,
+      environmentKey: undefined,
+      served: undefined
+    },
+    {
+      signsInWith: 'GIT_SSH_COMMAND where both are set',
+      repoKey: 'repo key',
+      environmentKey: 'environment-key',
+      served: 'environment-key'
+    }
+  ])(
+    'the fetch signs in with $signsInWith, and never stops to ask',
+    async ({ repoKey, environmentKey, served }) => {
+      const at = (key: string): string => path.join(tmp, key)
+      const expected = served ? at(served) : NO_KEY
+      const log = sshFirstOnPathThatServesOnly(expected)
+      vi.stubEnv('GIT_SSH_COMMAND', environmentKey && `ssh -i ${at(environmentKey)}`)
+      if (repoKey) {
+        const asKoloftWritesIt = path.join(tmp, 'account.gitconfig')
+        fs.writeFileSync(asKoloftWritesIt, sshKeyConfigText(at(repoKey)))
+        git(work, 'config', 'include.path', asKoloftWritesIt)
+      }
+      git(work, 'remote', 'set-url', 'origin', `ssh://git@host.invalid${origin}`)
+      publish(1)
+
+      const fetched = f(await harness().engine.fetchNow(work))
+      expect(logLines(log)).toEqual([`${expected}, never asks`])
+      expect(fetched).toMatchObject({ state: 'ok', behind: 1 })
+    }
+  )
 })
 
 describe('stop() closes the door on new work (before-quit)', () => {
