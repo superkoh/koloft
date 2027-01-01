@@ -19,7 +19,11 @@ already running, as after a restart, the machine writes the new tab id and pass 
 only into a session that already holds a pass. Koloft first reads the id and pass that session
 holds, over the same ssh connection, and accepts them for the new tab for as long as that tab is
 open: a command sent before the tab was back still carries them. It leaves them alone while
-another Koloft is attached to that session, as that one may be answering. A remote Codex tab does the
+another Koloft is attached to that session, as that one may be answering; when the id is one
+of the tabs this Koloft last had open, the client is its own, left by a connection that died
+without a word. Where Koloft cannot look first, as on a machine that wants a password, the
+tab's script keeps the id and pass it finds in the tmux session's environment, and Koloft
+reads them there once that session sends a request with an id it does not know. A remote Codex tab does the
 same with the id and pass of the server it joins. A tmux session that holds none, or one Koloft
 could not ask about, was started by a Koloft without passes: that tab alone is still found by its tmux name or tab id, without a
 pass, until it starts a session of its own, and it is never handed a pass, so it is found the

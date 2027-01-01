@@ -759,6 +759,7 @@ interface Tracked {
   lastMainActivityTs: number
   lastTalkAt: number
   lastStopAt?: number
+  lastStopPromptId?: string
   bindMs: number
   historyBeforeMs: number
   resetMs: number
@@ -1004,9 +1005,11 @@ export class SessionTracker extends EventEmitter<{
     }
   }
 
-  noteWhenItStopped(tabId: string, atSeconds: unknown): void {
+  noteWhenItStopped(tabId: string, atSeconds: unknown, promptId?: string): void {
     const t = this.tracked.get(tabId)
-    if (t && typeof atSeconds === 'number') t.lastStopAt = atSeconds * 1000
+    if (!t) return
+    t.lastStopPromptId = promptId
+    if (typeof atSeconds === 'number') t.lastStopAt = atSeconds * 1000
   }
 
   noteWhenItWasAsked(tabId: string, atSeconds: unknown): void {
@@ -1053,6 +1056,7 @@ export class SessionTracker extends EventEmitter<{
         tabId,
         hasAPromptOfItsOwn,
         openWhenItsPromptCame,
+        t?.lastStopPromptId,
         t?.lastStopAt,
         event.failed
       )
@@ -1241,6 +1245,7 @@ export class SessionTracker extends EventEmitter<{
     tabId: string,
     hasAPromptOfItsOwn: boolean,
     openWhenItsPromptCame: TalkTurn | undefined,
+    promptId: string | undefined,
     itsMachineSaysAt: number | undefined,
     failed?: string
   ): Promise<void> {
@@ -1266,7 +1271,9 @@ export class SessionTracker extends EventEmitter<{
       t.turns.end(readAsHistory)
       return this.emitTurnEnded(t, readAsHistory, false)
     }
-    const turn = itsSessionIsStillBound ? this.turnItsStopEnds(t, openWhenItsPromptCame) : undefined
+    const turn = itsSessionIsStillBound
+      ? this.turnItsStopEnds(t, openWhenItsPromptCame, promptId)
+      : undefined
     const itsTurnWasCaughtUpAsHistory = t.historyTurnAwaitsItsStop
     t.historyTurnAwaitsItsStop = false
     const itsOwnStopCameAlready = t.stopsBeforeTheirLines.some((s) => s.itsTurn === turn)
@@ -1479,8 +1486,11 @@ export class SessionTracker extends EventEmitter<{
 
   private turnItsStopEnds(
     t: Tracked,
-    openWhenItsPromptCame: TalkTurn | undefined
+    openWhenItsPromptCame: TalkTurn | undefined,
+    promptId: string | undefined
   ): TalkTurn | undefined {
+    const tookItsPrompt = promptId ? t.turns.unendedThatTook(promptId) : undefined
+    if (tookItsPrompt) return tookItsPrompt
     const openWhenTheNextCame = t.promptSinceLastStop ? t.openWhenTheNextPromptCame : undefined
     const itsOwn =
       openWhenTheNextCame !== openWhenItsPromptCame &&
@@ -2896,6 +2906,9 @@ export class SessionTracker extends EventEmitter<{
         const before = t.turns.open()
         const alreadyOver = t.endingTurn?.endsWithTheNext ? undefined : t.endingTurn?.turn
         t.turns.add(piece.line, piece.midTurn, obj.isApiErrorMessage !== true, alreadyOver)
+        const holdsThisLine = t.turns.open()
+        if (promptId && holdsThisLine && piece.line.who !== 'assistant')
+          t.turns.tookPrompt(holdsThisLine, promptId)
         this.theNextTurnsWordsJoinTheWaitingOne(t, piece.line)
         if (t.turns.open() === t.turnStoppedWithEsc) t.turnStoppedWithEsc = undefined
         if (before && before !== t.turns.open()) {
