@@ -3,6 +3,7 @@ import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { envOutsideATab } from './helpers/envOutsideATab'
+import { COPY_OR_TASK, MOVED_CONVERSATIONS } from './helpers/backgroundJob'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { spawn, spawnSync } from 'child_process'
 
@@ -245,18 +246,15 @@ describe('the status line command a Claude Code tab is started with, run in a co
     { where: 'on this Mac', started: onThisMac },
     { where: 'on another machine', started: onAMachine }
   ])(
-    '$where: it draws, and leaves the level and the log of that tab alone, while an ordinary session and a conversation moved to the background still report theirs',
+    '$where: it draws, and leaves the level and the log of that tab alone, while an ordinary session and a conversation moved to the background, also after it entered a worktree, still report theirs',
     ({ started }) => {
       const home = tempFolderGoneAfterTheTest('koloft-sl-copy-')
-      const job = path.join(home, 'job')
-      fs.mkdirSync(job)
       const { command, hooks } = started(home)
-      const draw = (level: string, state?: object): void => {
-        if (state) fs.writeFileSync(path.join(job, 'state.json'), JSON.stringify(state, null, 2))
+      const draw = (level: string, itsEnv: Record<string, string> = {}): void => {
         const drawn = spawnSync('/bin/sh', ['-c', command], {
           input: `${JSON.stringify({ ...JSON.parse(PAYLOAD), effort: { level } })}\n`,
           encoding: 'utf8',
-          env: isolatedEnv(home, state && { CLAUDE_JOB_DIR: job }) as NodeJS.ProcessEnv,
+          env: isolatedEnv(home, itsEnv) as NodeJS.ProcessEnv,
           timeout: 25_000
         })
         expect(drawn.status).toBe(0)
@@ -276,11 +274,15 @@ describe('the status line command a Claude Code tab is started with, run in a co
       expect(levelsReported()).toEqual(['high'])
 
       const before = kept()
-      draw('low', { forkParentSessionId: 'sess-window' })
-      expect(kept()).toEqual(before)
+      for (const { who, itsEnv } of COPY_OR_TASK) {
+        draw('low', itsEnv())
+        expect(kept(), who).toEqual(before)
+      }
 
-      draw('low', { state: 'running' })
-      expect(levelsReported()).toEqual(['high', 'low'])
+      const [moved, movedFromAWorktree] = MOVED_CONVERSATIONS
+      draw('low', moved.itsEnv())
+      draw('high', movedFromAWorktree.itsEnv())
+      expect(levelsReported()).toEqual(['high', 'low', 'high'])
     },
     60_000
   )

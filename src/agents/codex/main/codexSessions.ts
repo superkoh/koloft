@@ -95,6 +95,7 @@ import {
   WantsSignIn,
   type BytesResult
 } from '../../../main/remote/ssh'
+import { noAnswerFrom, whyNoAnswer, type MachineDidNotAnswer } from '../../../main/resumePlan'
 import type { Machine } from '../../../main/host/machine'
 import { readProjectDocs, theProjectIsHeldBack, withTheProjectHeldBack } from './codexProjectDocs'
 import { REMOTE_HOOK_DIR } from '../../../main/remote/paths'
@@ -244,7 +245,6 @@ import {
   hostOfKey,
   ownerTextFor,
   type HistoryListing,
-  type MachineNotListed,
   type StartContext,
   type StoredRun,
   type StoredSessionDeps
@@ -502,8 +502,6 @@ function keyedFiles(machine: string, event: UnboundEvent): UnboundEvent {
     lastWritten: at(event.lastWritten)
   }
 }
-
-class MachineOutOfReach extends Error {}
 
 export interface CodexMachineDeps {
   instance: string
@@ -2298,7 +2296,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   async relistMachine(
     machine: string,
     { firstAnswer, namesAreThere } = { firstAnswer: false, namesAreThere: true }
-  ): Promise<true | MachineNotListed> {
+  ): Promise<true | MachineDidNotAnswer> {
     if (
       firstAnswer &&
       !namesAreThere &&
@@ -2311,8 +2309,8 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     return this.refreshMachineHistory(machine, true).then(
       () => true as const,
       (error) => {
-        if (error instanceof WantsSignIn) return 'sign-in-first'
-        if (error instanceof MachineOutOfReach) return 'unreachable'
+        const unanswered = whyNoAnswer(error)
+        if (unanswered) return unanswered
         if (firstAnswer) console.error(`[koloft] Codex on ${machine} could not list: ${error}`)
         else this.deps.error(String(error))
         return true
@@ -2339,7 +2337,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     if (!homeThere) {
       const home = await this.machine(machine).run(HAS_CODEX_HOME_CMD)
       if (needsSignIn(home)) throw new WantsSignIn(problemOf(home))
-      if (sshLinkBroke(home)) throw new MachineOutOfReach(problemOf(home))
+      if (sshLinkBroke(home)) throw noAnswerFrom(home, problemOf(home))
       homeThere = home.code === 0
       threads = homeThere ? (onOpenLine ?? (await list())) : []
     }
