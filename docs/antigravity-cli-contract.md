@@ -214,7 +214,26 @@ only downloaded the public release.
   `~/.local/bin/agy` and exited 0 (same container, same day).
 - Only `AGY_CLI_DISABLE_AUTO_UPDATE=true` turns it off (log: `Auto-update disabled via
   environment variable`). `1`, `TRUE`, `True`, `yes` and `on` do not. No
-  `settings.json` key does.
+  `settings.json` key does. Which values count changes between versions: 1.5.32 takes only
+  `true`; 1.6.4 also takes `1`, `TRUE`, `True` and `on`. `t`, `y`, `yes`, `0`, `false`, an empty
+  one and none leave updates on in both. (2026-12-31, linux-arm64 in Docker, `models` with a
+  fresh `--gemini_dir` and no network, one run each.)
+- **The switch in a machine's shell profile, in a Koloft tab over SSH.** 2026-12-31, real ssh to
+  a throwaway Debian 12 container, the person's own 1.6.4 at `~/.local/bin/agy`, 1.6.7 the
+  newest, the API-key route with a made-up key, 14 to 40 s a tab. `ssh host command` reads neither
+  `~/.zshrc`, `~/.profile` nor what follows the "not interactive" line of Debian's `~/.bashrc`, so:
+
+  | In the profile there | agy in the person's own terminal | tab without the switch handed over | tab with it |
+  | --- | --- | --- | --- |
+  | `true`, zsh | stayed 1.6.4 | became 1.6.7 | stayed 1.6.4 |
+  | `true`, bash, fish and sh | not run | became 1.6.7 | stayed 1.6.4 |
+  | `1`, `TRUE`, bash | not run | not run | stayed 1.6.4 |
+  | `false`, empty, bash | not run | not run | became 1.6.7 |
+  | none, zsh | became 1.6.7 | became 1.6.7 | became 1.6.7 |
+
+  A switch in a file that every shell reads (`~/.zshenv`, fish's `config.fish`) reaches the tab
+  without Koloft. The tmux server there keeps it from its own start, so once it is taken out of
+  such a file, new tabs still have it until that server has ended.
 - Two data folders updating the same binary at once: both downloaded, one reported
   success and the other `{"success":false,"message":"Update failed, please install
   from website"}`; the binary was whole and ran, and both runs exited 0.
@@ -1277,7 +1296,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
 
 ## §13 Tools
 
-- The model gets 13 tools: `view_file`, `run_command`, `manage_task`,
+- Up to agy 1.4.2 the model gets 13 tools: `view_file`, `run_command`, `manage_task`,
   `send_message`, `schedule`, `invoke_subagent`, `define_subagent`,
   `manage_subagents`, `write_to_file`, `replace_file_content`, `read_url_content`,
   `search_web`, `ask_question`. Every one requires `toolSummary` and `toolAction`.
@@ -1299,8 +1318,29 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   ("missing properties 'Path', 'Content'"). PreToolUse and PostToolUse carry
   `toolCall.name` `write_file` / `edit_file` with those `args`. `edit_file`'s result
   reads "Made 1 replacement in <path> starting at line 2 (+1/-1 lines)." with no
-  unified diff. Whether the names depend on the build, the model or the sign-in route
-  was not probed.
+  unified diff.
+- **On the API-key route `write_to_file` and `replace_file_content` are gone since agy
+  1.4.3, whichever Gemini model runs.** 2026-12-31, macOS arm64 builds from the GitHub
+  releases, a throwaway home, `agy -p --dangerously-skip-permissions` against a fake
+  Gemini server (API-key route) that called `replace_file_content` on a file; one run per
+  cell:
+
+  | agy | file tools offered | the forced `replace_file_content` |
+  |---|---|---|
+  | 1.4.0, 1.4.2 | `write_to_file`, `replace_file_content` | edits the file |
+  | 1.4.3, 1.4.4, 1.4.7, 1.5.0, 1.6.4, 1.6.7 | `write_file`, `edit_file` | `unknown tool: "replace_file_content"`, file unchanged |
+
+  Those runs used each version's default model. 1.4.3 and 1.6.7 answered the same with
+  `--model` `gemini-4-argon-high`, `gemini-3.8-flash-low`, `gemini-3.6-flash-low` and
+  `gemini-3.1-pro-low`, and 1.6.7 with `gemini-4-neon-high`. Not probed: 1.4.1, the
+  Google sign-in route, a model that is not Gemini.
+
+  Koloft dependents: `replace_file_content` is the one file tool whose arguments
+  Koloft does not count lines from, so each such edit makes `lastDiffFor` read the whole
+  transcript. On made-up transcripts (same day, median of 25 reads) that took 1.4 ms for
+  1 MB, 4.1 ms for 3.47 MB and 25.6 ms for 25 MB. That only 1.4.0 to 1.4.2 reach it on
+  every route and model is inferred, not checked. Before `lastDiffFor` goes, raise
+  `MIN_AGY_VERSION` to 1.4.3 or later and check a Google sign-in and a Claude model.
 - A command that outlives `WaitMsBeforeAsync` returns "running as a background task
   with task id: <conv>/task-N … logs at file://…/brain/<id>/.system_generated/tasks/task-N.log".
   `manage_task` handles these background tasks (`Action: "list" | "kill" | "status" | "send_input"`,
@@ -4328,7 +4368,8 @@ or none at `~/.local/bin/agy`:
 - With no network the tab opened on the 1.4.0 that was there, with its token in the flag.
 - A `colorScheme` whose file lay only in the account's own `themes` folder, before the start moved
   it to `~/.gemini`, still opened 1.6.4 beside a newer 1.6.5.
-- Where the person's own agy ran the tab, it went on updating itself as before (1.5.32).
+- Where the person's own agy ran the tab, it went on updating itself as before (1.5.32), as
+  nothing there had turned that off (§3).
 
 Not observed: a real sign-in, a Mac as the machine for a whole tab, x64 beyond `--version`.
 

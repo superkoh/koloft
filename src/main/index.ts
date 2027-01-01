@@ -234,7 +234,7 @@ import { allLimitedNotice } from './accountPicker'
 import { accountModels } from './accountModels'
 import { flushLayout, loadLayout, saveLayout } from './layout'
 import { rowsLeftUnderAnOldHome, settingsOfTheMovedRow } from './movedHome'
-import { ensureNotesFile, keepTheOldNoteToo, notesBaseDir } from './notes'
+import { ensureNotesFile, keepTheOldNoteToo, notesBaseDir, shareNoNoteFromNowOn } from './notes'
 import { rowsToAdopt } from '@shared/firstRun'
 import {
   isWorkspaceWorkbenchKey,
@@ -452,7 +452,7 @@ import { isHandsOn, OwnerPresence, type OwnerWhere } from '@core/presence'
 import { koloftAssist } from './assist'
 import { endOneShots, oneShotsEnded } from './oneShotsAtQuit'
 import { AgentsMain, NO_START_PICK, NO_SUCH_ACTION } from '@core/agent/agentsMain'
-import { AGENT_OF_UNNAMED_OLD_DATA, agentManifest } from '@core/agent/registry'
+import { AGENT_OF_UNNAMED_OLD_DATA, agentManifest, agentOfAccountKind } from '@core/agent/registry'
 import { createProject } from './newProject'
 import { routeSession } from './sessionRouter'
 import { TreeRemovals } from './treeRemovals'
@@ -3968,7 +3968,7 @@ app.whenReady().then(() => {
     toast: (text) => sendToRenderer(CH.toast.show, text),
     notice: async (text) =>
       (await handOver?.tell(butlerRecipient(), text, discordMarks('quiet'))) ?? false,
-    news: [TODO_NEWS, GUIDE_MOVED_NEWS, HOW_TO_ASK_NEWS],
+    news: [TODO_NEWS, GUIDE_MOVED_NEWS, HOW_TO_ASK_NEWS, startedPlugins.github.GITHUB_NEWS],
     noticeWhileOpen: async (text) =>
       (await handOver?.tell(butlerWhileOpen(), text, discordMarks('quiet'))) ?? false,
     pluginsOn: switchesThatAct,
@@ -4582,6 +4582,7 @@ app.whenReady().then(() => {
   screen.on('display-metrics-changed', requestWebglRepair)
 
   markKeyAccountsSavedOnDisk()
+  shareNoNoteFromNowOn(notesBaseDir(), workspaceMgr?.pinnedPathList() ?? [])
   bringRowsFromAnOldHome()
   createWindow()
   takeErrorsNobodyCaught()
@@ -6180,7 +6181,8 @@ const hosts = new Hosts(
         firstHeartbeatDone: () => remoteSync?.firstRoundDone(machine) ?? Promise.resolve(),
         loginPath: () => gitAccounts?.machineLoginPath(machine) ?? Promise.resolve(''),
         updateSwitches: (shellFiles) =>
-          gitAccounts?.machineUpdateSwitches(machine, shellFiles) ?? (async () => ({}))
+          gitAccounts?.machineUpdateSwitches(machine, shellFiles) ?? (async () => ({})),
+        wasATabHere: (tabId) => savedOpenTabs.tabs.some((tab) => tab.tabIds?.includes(tabId))
       }
     })
 )
@@ -6385,7 +6387,16 @@ function registerIpc(): void {
     setAccountEnabled(name, kind, enabled === true)
     pushAccounts()
   })
-  ipcMain.handle(CH.accounts.probe, () => probeAllForPanel())
+  ipcMain.handle(CH.accounts.probe, async (_e, recheck: unknown) => {
+    const cannotRun = accountViews().filter((a) => a.enabled && a.whyNoProgram)
+    if (recheck === true && cannotRun.length > 0) {
+      await probeAllInFlight?.catch(() => {})
+      for (const id of new Set(cannotRun.map((a) => agentOfAccountKind(a.kind)!)))
+        sessionBackends.get(id).forgetAvailability()
+      pushToSessions.toolsChanged()
+    }
+    return probeAllForPanel()
+  })
   ipcMain.handle(
     CH.accounts.beginSignIn,
     (_e, kind: unknown, name: unknown, again: unknown): Promise<SignInStart> | SignInStart =>
@@ -6598,12 +6609,14 @@ function registerIpc(): void {
   ipcMain.handle(CH.gitAccounts.dismiss, (_e, wsPath: unknown) =>
     isText(wsPath) ? gitAccounts?.dismiss(wsPath) : undefined
   )
-  ipcMain.handle(CH.gitAccounts.makeSshKey, (_e, wsPath: unknown) =>
-    isText(wsPath) ? gitAccounts?.makeSshKey(wsPath) : undefined
-  )
-  ipcMain.handle(CH.gitAccounts.checkSshKey, (_e, wsPath: unknown) =>
-    isText(wsPath) ? gitAccounts?.checkSshKey(wsPath) : undefined
-  )
+  ipcMain.handle(CH.gitAccounts.makeSshKey, async (_e, wsPath: unknown) => {
+    const problem = isText(wsPath) && (await gitAccounts?.makeSshKey(wsPath))
+    if (problem) sendToRenderer(CH.toast.show, problem)
+  })
+  ipcMain.handle(CH.gitAccounts.checkSshKey, async (_e, wsPath: unknown) => {
+    const problem = isText(wsPath) && (await gitAccounts?.checkSshKey(wsPath))
+    if (problem) sendToRenderer(CH.toast.show, problem)
+  })
   ipcMain.handle(CH.project.create, (_e, parent: unknown, name: unknown) =>
     typeof parent === 'string' && parent && typeof name === 'string'
       ? createProject(hosts.of(parent), parent, name, addWorkspacePath)

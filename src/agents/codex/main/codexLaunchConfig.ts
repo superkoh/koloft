@@ -284,11 +284,13 @@ export function permissionsWithNonePicked(
   trustedThere: boolean
 ): Partial<Permissions> {
   const profile = nonEmptyString(account.default_permissions)
-  const accountSandbox =
-    account.sandbox_mode ??
-    (profile &&
-      (SANDBOX_OF_A_BUILT_IN_PROFILE[profile] ??
-        (project.trustedOrNot.sandbox_mode ? 'workspace-write' : undefined)))
+  const atMostWorkspaceWrite = STRICTEST_FIRST.sandbox_mode.find(
+    (v) => v === account.sandbox_mode || v === 'workspace-write'
+  )
+  const accountSandbox = profile
+    ? (SANDBOX_OF_A_BUILT_IN_PROFILE[profile] ??
+      ((account.sandbox_mode ?? project.trustedOrNot.sandbox_mode) && atMostWorkspaceWrite))
+    : account.sandbox_mode
   const sandbox =
     settled('sandbox_mode', accountSandbox, project) ??
     (trustedThere ? 'workspace-write' : undefined)

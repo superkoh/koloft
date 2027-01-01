@@ -105,7 +105,7 @@ const OUTSIDE_FILE_WORD = 'zebra-quilt-41'
 const COMMAND_OUTLASTING_ITS_TURN = 'sleep 6'
 const A_CLICK_OF_THE_LEFT_BUTTON = '\x1b[<0;5;21M\x1b[<0;5;21m'
 const A_LATE_ROW_UPDATE_HAS_LANDED_MS = 2000
-const OPENS_SEVERAL_ASKS_AT_ONCE = '1.6.4'
+const OPENS_SEVERAL_ASKS_AT_ONCE_AND_ESCAPES_THE_UNSEEN = '1.6.7'
 const ONLY_ANTIGRAVITY_ON = {
   sessionMethods: { defaultBackend: 'agy', enabled: { claude: false, codex: false, agy: true } }
 }
@@ -647,7 +647,10 @@ test.describe('Antigravity CLI sessions through the real agent chooser, OSC 7501
   test('several asks agy opens at once are answered one by one from another session: the row names the one in the box on the screen, whichever hook came last, and a yes runs that one alone; a yes with no code, with the code of one already answered, or with the code of one the owner answered in the terminal meanwhile, runs nothing, while the next stays named and the command the refusal shows answers it; words in place of a yes reach the model as a no; a subagent’s ask is named once the main agent asks nothing; and two commands that are the same each take their own yes', async ({
     env
   }) => {
-    fs.writeFileSync(path.join(env.home, 'fake-agy-version'), OPENS_SEVERAL_ASKS_AT_ONCE)
+    fs.writeFileSync(
+      path.join(env.home, 'fake-agy-version'),
+      OPENS_SEVERAL_ASKS_AT_ONCE_AND_ESCAPES_THE_UNSEEN
+    )
     installAgy(env)
     trustInAgy(env, env.workspaces.a)
     seedSettings(env, { hintsOff: true, skipPermissions: false })

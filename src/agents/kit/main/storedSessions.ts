@@ -1050,7 +1050,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     this.changed()
   }
 
-  protected bind(run: R, entry: H, change: 'replace' | 'switch'): void {
+  protected bind(run: R, entry: H, change: 'replace' | 'switch', keeps = run.permission): void {
     const key = this.keyOf(entry.id, hostOfPath(entry.cwd)),
       old = run.info?.sessionId
     if (run.info) {
@@ -1061,7 +1061,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
     }
     const m = this.store.getMember(key),
       now = Date.now()
-    const permission = (change === 'switch' && this.permissionAResumeKeeps(key)) || run.permission
+    const permission = (change === 'switch' && this.permissionAResumeKeeps(key)) || keeps
     if (old && old !== key) this.lastRunAt.set(old, now)
     try {
       this.store.upsertMember({

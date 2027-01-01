@@ -424,6 +424,7 @@ export function useAgySessions(): void {
         ownSettings: {},
         accountsSettings: [],
         home: '/home/me',
+        shellFiles: '',
         ownersSkills: undefined
       },
       rows: [],
@@ -506,6 +507,7 @@ export function useAgySessions(): void {
           ({
             name: 'devbox',
             packageName: () => 'm-test',
+            updateSwitches: () => async () => ({}),
             tabFiles: (tabId: string) => ({
               dir: path.join(home, 'remote', 'tabs', tabId),
               pushedLine: () => ''
