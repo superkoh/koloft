@@ -23,8 +23,9 @@ interface OnItsWay {
   target: string
   text: string
   tmp: string
+  stillWanted: () => boolean
   moving: boolean
-  landed: Promise<void>
+  landed: Promise<boolean>
 }
 
 const onTheirWay = new Set<OnItsWay>()
@@ -32,29 +33,36 @@ const onTheirWay = new Set<OnItsWay>()
 const halfWrittenFileNobodyCanGuess = (target: string): string =>
   halfWrittenFileOf(target, `-${randomUUID()}`)
 
-async function land(one: OnItsWay, earlier?: Promise<void>): Promise<void> {
+async function land(one: OnItsWay, earlier?: Promise<boolean>): Promise<boolean> {
   await earlier?.catch(() => {})
+  const landedAtQuit = (): boolean => !onTheirWay.has(one)
   try {
     await fs.promises.mkdir(path.dirname(one.tmp)).catch(() => {})
     await fs.promises.writeFile(one.tmp, one.text, { flag: 'wx' })
-    one.moving = onTheirWay.has(one)
+    one.moving = !landedAtQuit() && one.stillWanted()
     if (one.moving) await fs.promises.rename(one.tmp, one.target)
     else await fs.promises.rm(one.tmp, { force: true })
+    return one.moving || landedAtQuit()
   } catch (error) {
     await fs.promises.rm(one.tmp, { force: true }).catch(() => {})
-    const landedAtQuit = !onTheirWay.has(one)
-    if (!landedAtQuit) throw error
+    if (!landedAtQuit()) throw error
+    return true
   }
 }
 
-export function writeWholeInBackground(target: string, text: string): Promise<void> {
+export function writeWholeInBackground(
+  target: string,
+  text: string,
+  stillWanted = (): boolean => true
+): Promise<boolean> {
   const earlier = [...onTheirWay].findLast((one) => one.target === target)?.landed
   const one: OnItsWay = {
     target,
     text,
     tmp: halfWrittenFileNobodyCanGuess(target),
+    stillWanted,
     moving: false,
-    landed: Promise.resolve()
+    landed: Promise.resolve(false)
   }
   onTheirWay.add(one)
   one.landed = land(one, earlier).finally(() => onTheirWay.delete(one))
@@ -71,10 +79,13 @@ export function landWhatIsOnItsWayNow(): void {
     try {
       const failsIfAlreadyInPlace = { force: !one.moving }
       fs.rmSync(one.tmp, failsIfAlreadyInPlace)
+      if (!one.stillWanted()) continue
       fs.writeFileSync(tmp, one.text, { flag: 'wx' })
       fs.renameSync(tmp, one.target)
     } catch {
-      fs.rmSync(tmp, { force: true })
+      try {
+        fs.rmSync(tmp, { force: true })
+      } catch {}
     }
   }
 }

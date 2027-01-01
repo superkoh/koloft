@@ -652,10 +652,12 @@ export class ClaudeAsks implements AgentAsks {
   }
 
   private release(tab: string, hook: string, output: unknown = {}): void {
-    if (!fs.existsSync(this.hookFile(tab, hook, ASK_SUFFIX))) return
+    const hookStillWaits = (): boolean => fs.existsSync(this.hookFile(tab, hook, ASK_SUFFIX))
+    if (!hookStillWaits()) return
     void writeWholeInBackground(
       this.hookFile(tab, hook, ANSWER_SUFFIX),
-      JSON.stringify(output)
+      JSON.stringify(output),
+      hookStillWaits
     ).catch(() => {})
   }
 

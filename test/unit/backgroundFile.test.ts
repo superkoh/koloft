@@ -182,71 +182,81 @@ describe('a small file Koloft leaves for a program that waits for it', () => {
     return { halfway: () => halfway, goesOn }
   }
 
-  it.each([
-    {
-      what: 'the answer to a koloft command',
-      name: 'res-a.json',
-      whole: replyJson(answered('hi')),
-      leave: () =>
-        void new AgentRequests({
-          commands: testCommands({ echo: () => answered('hi') }),
-          tab: () => ({ util: false }),
-          session: () => ({ tabId: TAB }) as SessionInfo,
-          enabled: () => true,
-          alive: () => true
-        }).answer(dir, 'req-a.json', { ...fromTheTab, argv: ['echo'], cwd: '/w' })
-    },
-    {
-      what: 'a git sign-in answer',
-      name: 'gitres-a.json',
-      whole: JSON.stringify({ token: 'gho_bob' }),
-      leave: () =>
-        void new GitAuthRequests({
-          credential: async () => null,
-          ghToken: async () => 'gho_bob',
-          rejected: () => {}
-        }).answer(dir, 'git-a.json', { kind: 'gh-token', account: 'github.com/bob' })
-    },
-    {
-      what: 'the account pick of a starting agent',
-      name: 'res-p.json',
-      whole: JSON.stringify({ account: 'acct1' }),
-      leave: () =>
-        void answerPickRequest(dir, 'req-p.json', fromTheTab, {
-          resumeSessionIdOf: () => ({}),
-          pick: async () => ({ answer: { account: 'acct1' } })
-        })
-    },
-    {
-      what: 'the answer a held Claude dialog waits for',
-      name: `${TAB}.4242.answer.json`,
-      whole: '{}',
-      leave: () => {
-        const claude = new ClaudeAsks({
-          regDir: () => dir,
-          permissionClass: () => 'prompting',
-          showsDialogsClosing: () => false,
-          onThisMac: () => true,
-          onScreenNoSoonerThan: () => Date.now(),
-          asksInTheBrowser: () => {},
-          waitsForApproval: () => {},
-          hearsAllAskedSoFar: async () => true,
-          screen: async () => [],
-          couldNotBringTheDraftBack: () => {}
-        })
-        const input = { command: 'make' }
-        fs.closeSync(fs.openSync(path.join(dir, `${TAB}.4242.ask.json`), 'w'))
-        claude.onAsk(TAB, { tool_name: 'Bash', tool_input: input }, '4242')
-        claude.toolRan(TAB, { name: 'Bash', input })
+  const ITS_ASK = `${TAB}.4242.ask.json`
+  let commandStillRuns = true
+  const files: { what: string; name: string; whole: string; leave(): void; readerGoes?(): void }[] =
+    [
+      {
+        what: 'the answer to a koloft command',
+        name: 'res-a.json',
+        whole: replyJson(answered('hi')),
+        leave: () =>
+          void new AgentRequests({
+            commands: testCommands({ echo: () => answered('hi') }),
+            tab: () => ({ util: false }),
+            session: () => ({ tabId: TAB }) as SessionInfo,
+            enabled: () => true,
+            alive: () => commandStillRuns
+          }).answer(dir, 'req-a.json', { ...fromTheTab, argv: ['echo'], cwd: '/w', pid: 4242 }),
+        readerGoes: () => void (commandStillRuns = false)
+      },
+      {
+        what: 'a git sign-in answer',
+        name: 'gitres-a.json',
+        whole: JSON.stringify({ token: 'gho_bob' }),
+        leave: () =>
+          void new GitAuthRequests({
+            credential: async () => null,
+            ghToken: async () => 'gho_bob',
+            rejected: () => {}
+          }).answer(dir, 'git-a.json', { kind: 'gh-token', account: 'github.com/bob' })
+      },
+      {
+        what: 'the account pick of a starting agent',
+        name: 'res-p.json',
+        whole: JSON.stringify({ account: 'acct1' }),
+        leave: () =>
+          void answerPickRequest(dir, 'req-p.json', fromTheTab, {
+            resumeSessionIdOf: () => ({}),
+            pick: async () => ({ answer: { account: 'acct1' } })
+          })
+      },
+      {
+        what: 'the answer a held Claude dialog waits for',
+        name: `${TAB}.4242.answer.json`,
+        whole: '{}',
+        leave: () => {
+          const claude = new ClaudeAsks({
+            regDir: () => dir,
+            permissionClass: () => 'prompting',
+            showsDialogsClosing: () => false,
+            onThisMac: () => true,
+            onScreenNoSoonerThan: () => Date.now(),
+            asksInTheBrowser: () => {},
+            waitsForApproval: () => {},
+            hearsAllAskedSoFar: async () => true,
+            screen: async () => [],
+            couldNotBringTheDraftBack: () => {}
+          })
+          const input = { command: 'make' }
+          fs.closeSync(fs.openSync(path.join(dir, ITS_ASK), 'w'))
+          claude.onAsk(TAB, { tool_name: 'Bash', tool_input: input }, '4242')
+          claude.toolRan(TAB, { name: 'Bash', input })
+        },
+        readerGoes: () => fs.rmSync(path.join(dir, ITS_ASK))
+      },
+      {
+        what: 'a notice for a session',
+        name: `${TAB}.notice`,
+        whole: noticeLine('main moved'),
+        leave: () => void localNotice(path.join(dir, `${TAB}.notice`)).leave('main moved')
       }
-    },
-    {
-      what: 'a notice for a session',
-      name: `${TAB}.notice`,
-      whole: noticeLine('main moved'),
-      leave: () => void localNotice(path.join(dir, `${TAB}.notice`)).leave('main moved')
-    }
-  ])(
+    ]
+  beforeEach(() => {
+    commandStillRuns = true
+  })
+
+  it.each(files)(
     '$what never makes the window wait for the disk, and while the disk is stuck halfway its reader sees no file, then the whole one',
     async ({ name, whole, leave }) => {
       const windowWaits = [vi.spyOn(fs, 'writeFileSync'), vi.spyOn(fs, 'renameSync')]
@@ -259,6 +269,41 @@ describe('a small file Koloft leaves for a program that waits for it', () => {
       for (const wait of windowWaits) expect(wait).not.toHaveBeenCalled()
     }
   )
+
+  it.each(
+    files
+      .filter((f) => f.readerGoes)
+      .flatMap((f) => [
+        { ...f, then: 'the disk goes on', koloftQuits: false },
+        { ...f, then: 'Koloft quits', koloftQuits: true }
+      ])
+  )(
+    '$what is left nowhere, not even half of it, when its reader goes away while the disk is stuck halfway and then $then',
+    async ({ whole, leave, readerGoes, koloftQuits }) => {
+      const disk = diskStuckHalfwayThrough(whole)
+      leave()
+      await vi.waitFor(() => expect(disk.halfway()).toBe(true))
+      readerGoes!()
+      if (koloftQuits) landWhatIsOnItsWayNow()
+      else disk.goesOn()
+      await vi.waitFor(() => expect(everyFileIn(dir)).toEqual([]))
+    }
+  )
+
+  it('a session that reads its unread notice while Koloft still writes that one and a new one as one file is told only the new one next, and Koloft knows it', async () => {
+    const notice = localNotice(path.join(dir, `${TAB}.notice`))
+    await notice.leave('main moved')
+    const disk = diskStuckHalfwayThrough(noticeLine('main moved, then moved again'))
+    const left = notice.leave('main moved again', 'main moved, then moved again')
+    await vi.waitFor(() => expect(disk.halfway()).toBe(true))
+    fs.rmSync(path.join(dir, `${TAB}.notice`))
+    disk.goesOn()
+    expect(await left).toEqual({ kept: 'fresh', unread: '' })
+    expect(fs.readFileSync(path.join(dir, `${TAB}.notice`), 'utf8')).toBe(
+      noticeLine('main moved again')
+    )
+    expect(everyFileIn(dir)).toEqual([`${TAB}.notice`])
+  })
 
   it('two answers to the same request land in the order they were given, though the disk is stuck on the first', async () => {
     const disk = diskStuckHalfwayThrough('first')
@@ -337,5 +382,29 @@ describe('a small file Koloft leaves for a program that waits for it', () => {
     expect(fs.lstatSync(file).isFile()).toBe(true)
     expect(fs.readFileSync(file, 'utf8')).toBe('answer')
     await landed
+  })
+
+  it('an answer that cannot be written as Koloft quits, for a full disk or a folder it cannot use, stops neither the quit nor the other answers, and leaves no half of itself', async () => {
+    const unusable = path.join(dir, 'unusable')
+    fs.mkdirSync(unusable)
+    fs.writeFileSync(path.join(unusable, FOLDER_OF_HALF_WRITTEN_FILES), 'not a folder')
+    const realWrite = fs.writeFileSync
+    vi.spyOn(fs, 'writeFileSync').mockImplementation((to, text, options) => {
+      if (text !== 'too long') return realWrite(to, text, options)
+      realWrite(to, 'too', options)
+      throw Object.assign(new Error('disk full'), { code: 'ENOSPC' })
+    })
+    const all = [
+      writeWholeInBackground(path.join(unusable, 'a.json'), 'nowhere to go'),
+      writeWholeInBackground(path.join(dir, 'b.json'), 'too long'),
+      writeWholeInBackground(file, 'answer')
+    ]
+    expect(landWhatIsOnItsWayNow).not.toThrow()
+    expect(fs.readFileSync(file, 'utf8')).toBe('answer')
+    await Promise.all(all)
+    expect(everyFileIn(dir).sort()).toEqual([
+      'state.json',
+      path.join('unusable', FOLDER_OF_HALF_WRITTEN_FILES)
+    ])
   })
 })

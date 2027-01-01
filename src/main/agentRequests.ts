@@ -132,7 +132,7 @@ export class AgentRequests {
     const reply = req && refusal ? refused(refusal) : await this.replyTo(req, tabId, stillWaiting)
     if (stillWaiting && !stillWaiting()) return
     try {
-      await writeWholeInBackground(path.join(dir, `res-${id}.json`), replyJson(reply))
+      await writeWholeInBackground(path.join(dir, `res-${id}.json`), replyJson(reply), stillWaiting)
     } catch {}
   }
 
