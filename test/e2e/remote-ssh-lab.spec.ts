@@ -4206,12 +4206,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     fs.symlinkSync(REAL_CODEX, binary)
     env.launchEnv.KOLOFT_CODEX_CMD = binary
     env.launchEnv.CODEX_HOME = path.join(env.home, '.codex')
-    fs.mkdirSync(env.launchEnv.CODEX_HOME, { recursive: true })
-    fs.writeFileSync(
-      path.join(env.launchEnv.CODEX_HOME, 'config.toml'),
-      NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE
-    )
-    addCopyOfCodexLoginThatCannotRefresh(env, REAL_CODEX_AUTH)
+    addCopyOfCodexLoginThatCannotRefresh(env, REAL_CODEX_AUTH, NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE)
     const accountAuth = path.join(env.userData, 'codex-homes', 'e2e-codex', 'auth.json')
     const before = {
       text: fs.readFileSync(accountAuth, 'utf8'),

@@ -2,6 +2,13 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { acceptCodexTrust } from '../../src/agents/codex/main/codexTrust'
+import {
+  addBorrowedCodexLogin,
+  addCopyOfCodexLoginThatCannotRefresh,
+  setupE2EEnv,
+  type E2EEnv
+} from '../e2e/helpers/env'
 import { codexLoan } from '../handtest/codexLoan'
 
 const HOUR = 3_600_000
@@ -97,4 +104,57 @@ describe('the hand-test sandbox lends a Codex login only while no refresh can co
       'notLent'
     )
   })
+})
+
+function settingsIn(toml: string): Record<string, unknown> {
+  const settings: Record<string, unknown> = {}
+  let table = ''
+  for (const line of toml.split('\n').filter(Boolean)) {
+    const header = /^\[(.+)\]$/.exec(line)
+    if (header) {
+      table = `${header[1]}.`
+      continue
+    }
+    const [name, value] = line.split(' = ')
+    if (table + name in settings) throw new Error(`set twice, not valid TOML: ${table}${name}`)
+    settings[table + name] = JSON.parse(value)
+  }
+  return settings
+}
+
+describe('a real Codex on a borrowed login cannot use the apps connected in ChatGPT', () => {
+  const MADE_UP_LOGIN = JSON.stringify({
+    tokens: { access_token: 'made-up', refresh_token: 'made-up' }
+  })
+
+  it.each<[string, (env: E2EEnv, config: string) => void]>([
+    ['lent to the sandbox', (env, config) => addBorrowedCodexLogin(env, MADE_UP_LOGIN, config)],
+    [
+      'copied for a real-Codex spec',
+      (env, config) => {
+        const login = path.join(env.home, 'made-up-login.json')
+        fs.writeFileSync(login, MADE_UP_LOGIN)
+        addCopyOfCodexLoginThatCannotRefresh(env, login, config)
+      }
+    ]
+  ])(
+    'a login %s: apps and plugins are off in the shared config.toml, beside the settings and folder trust of the caller and a folder trusted later',
+    (_, borrow) => {
+      const env = setupE2EEnv()
+      try {
+        borrow(env, 'sandbox_mode = "read-only"\n\n[projects."/first"]\ntrust_level = "trusted"\n')
+        const shared = path.join(env.home, '.codex', 'config.toml')
+        acceptCodexTrust(shared, env.workspaces.a)
+        expect(settingsIn(fs.readFileSync(shared, 'utf8'))).toEqual({
+          'features.apps': false,
+          'features.plugins': false,
+          sandbox_mode: 'read-only',
+          'projects."/first".trust_level': 'trusted',
+          [`projects.${JSON.stringify(env.workspaces.a)}.trust_level`]: 'trusted'
+        })
+      } finally {
+        env.cleanup()
+      }
+    }
+  )
 })

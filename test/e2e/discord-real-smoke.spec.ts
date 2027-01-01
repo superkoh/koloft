@@ -108,16 +108,14 @@ function useRealClaude(env: E2EEnv): void {
 function useRealCodex(env: E2EEnv): void {
   const spot = path.join(env.fakeBin, 'codex')
   fs.symlinkSync(REAL_CODEX, spot)
-  const home = path.join(env.home, '.codex')
-  fs.mkdirSync(home, { recursive: true })
-  addCopyOfCodexLoginThatCannotRefresh(env, path.join(SIGNED_IN_CODEX_HOME, 'auth.json'))
   // CODEX§11
-  fs.writeFileSync(
-    path.join(home, 'config.toml'),
+  addCopyOfCodexLoginThatCannotRefresh(
+    env,
+    path.join(SIGNED_IN_CODEX_HOME, 'auth.json'),
     `[projects.${JSON.stringify(env.workspaces.a)}]\ntrust_level = "trusted"\n`
   )
   env.launchEnv.KOLOFT_CODEX_CMD = spot
-  env.launchEnv.CODEX_HOME = home
+  env.launchEnv.CODEX_HOME = path.join(env.home, '.codex')
 }
 
 function addClaudeAccountToKeychain(env: E2EEnv): void {

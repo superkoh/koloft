@@ -8,7 +8,7 @@ import { pipeline } from 'stream/promises'
 import type { ReadableStream as WebReadableStream } from 'stream/web'
 import { parseArgs } from 'util'
 import {
-  addCodexAccount,
+  addBorrowedCodexLogin,
   addKeychainEntry,
   killEveryProcessNaming,
   processesNaming,
@@ -56,7 +56,8 @@ start prints JSON: the debug address (cdp), its home, its workspaces, the stop l
 codex: which enabled Codex account of the installed Koloft it lent, or why it lent none.
 Only an enabled account is lent (never ~/.codex), an API key always, a ChatGPT login only
 while Codex would not refresh it for a day; the sandbox then stops itself before that
-refresh, which would sign the installed Koloft out of it (CODEX§15).
+refresh, which would sign the installed Koloft out of it (CODEX§15). The apps connected in
+ChatGPT (Gmail and the like) are off in the sandbox, so no session there can use them.
 drive runs a script whose default export takes the Driver of test/handtest/driver.ts
 (start a session, type, wait for a row state, read a terminal, toasts, screenshots) and
 prints what it returns as JSON. menu clicks an app-menu item (an id from
@@ -202,7 +203,7 @@ async function useRealCodex(
       `  shift\n  exec '${codex}' login --device-auth "$@"\nfi\n` +
       `exec '${codex}' "$@"\n`
   )
-  addCodexAccount(env, loan.auth)
+  addBorrowedCodexLogin(env, loan.auth, '')
   env.launchEnv.KOLOFT_CODEX_CMD = wrapper
   env.launchEnv.CODEX_HOME = path.join(env.home, '.codex')
   for (const dir of Object.values(env.workspaces))
