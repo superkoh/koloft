@@ -228,7 +228,7 @@ export function AccountsPane(): JSX.Element {
     clearTimeout(refreshBeat.current)
     setRefresh('busy')
     try {
-      setAccounts(await window.api.accounts.probe())
+      setAccounts(await window.api.accounts.probe(true))
     } finally {
       setRefresh('done')
       refreshBeat.current = setTimeout(() => setRefresh('idle'), REFRESH_DONE_LABEL_BEAT_MS)

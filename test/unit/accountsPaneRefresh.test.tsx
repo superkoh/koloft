@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { render, cleanup, act, fireEvent, screen } from '@testing-library/react'
+import type { AccountView } from '../../src/shared/types'
 
 vi.mock('../../src/renderer/src/components/settings/GitAccountsSection', () => ({
   GitAccountsSection: () => null
@@ -17,11 +18,23 @@ function anyApi(): unknown {
   })
 }
 
+const WORK: AccountView = {
+  name: 'work',
+  kind: 'codex-home',
+  enabled: true,
+  fable: 'unknown',
+  status: 'ok',
+  addedAt: 0
+}
 const probes: ((v: unknown[]) => void)[] = []
+const looksForTheProgramsAgain: boolean[] = []
 const accounts = {
-  list: () => Promise.resolve([]),
+  list: () => Promise.resolve([WORK]),
   onUpdate: () => () => {},
-  probe: () => new Promise<unknown[]>((resolve) => probes.push(resolve)),
+  probe: (recheck?: boolean) => {
+    looksForTheProgramsAgain.push(recheck === true)
+    return new Promise<unknown[]>((resolve) => probes.push(resolve))
+  },
   heldSignInFailure: () => Promise.resolve(null),
   onSignInProgress: () => () => {}
 }
@@ -32,9 +45,14 @@ const rest = anyApi() as Record<string, unknown>
 )
 
 const { AccountsPane } = await import('../../src/renderer/src/components/settings/AccountsPane')
+const { SettingsModal } = await import('../../src/renderer/src/components/settings/SettingsModal')
+const { TopbarUsage } = await import('../../src/renderer/src/components/TopbarUsage')
+const { useStore } = await import('../../src/renderer/src/store')
 
 afterEach(() => {
   cleanup()
+  probes.length = 0
+  looksForTheProgramsAgain.length = 0
   vi.useRealTimers()
 })
 
@@ -59,5 +77,32 @@ describe('Settings ▸ Accounts Refresh usage', () => {
 
     await act(async () => probes[1]([]))
     expect(button().textContent).toContain('Updated')
+  })
+})
+
+describe('a read of every account’s usage looks for the agents’ programs again only when a person presses for it', () => {
+  it.each([
+    {
+      what: 'opening Settings ▸ Accounts does not, its Refresh usage does',
+      open: async () => {
+        render(<SettingsModal />)
+        await act(async () => useStore.getState().setSettingsOpen(true))
+      },
+      press: 'Refresh usage'
+    },
+    {
+      what: 'opening the usage popover does not, its Probe now does',
+      open: async () => {
+        render(<TopbarUsage />)
+        fireEvent.click(await screen.findByRole('button'))
+      },
+      press: /^Probe now/
+    }
+  ])('$what', async ({ open, press }) => {
+    await open()
+    expect(looksForTheProgramsAgain).toEqual([false])
+    await act(async () => probes[0]([WORK]))
+    fireEvent.click(screen.getByRole('button', { name: press }))
+    expect(looksForTheProgramsAgain).toEqual([false, true])
   })
 })

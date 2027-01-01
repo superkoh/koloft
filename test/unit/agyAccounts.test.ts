@@ -19,12 +19,13 @@ import {
   type AgyHomeAccountsDeps
 } from '../../src/agents/agy/main/agyAccounts'
 import { agyOneShot } from '../../src/agents/agy/main/agyCatalog'
-import type { AccountMeta, AccountView } from '../../src/shared/types'
+import type { AccountMeta, AccountView, BackendAvailability } from '../../src/shared/types'
 import { FAILED_READ_RETRY_MS } from '../../src/shared/accountUsage'
 import type { AgentAccounts } from '../../src/core/agent/agentsMain'
 import { AgySessions } from '../../src/agents/agy/main/agySessions'
 import { start } from '../../src/agents/agy/main/start'
 import type { KoloftForAgents, KoloftSessions } from '../../src/main/agentServices'
+import { usage as agyUsage } from '../../src/agents/agy/renderer/usage'
 import { AGY_NOT_INSTALLED } from '../../src/agents/agy/shared/agyInstaller'
 import {
   bothSidesHoldThemes,
@@ -724,7 +725,7 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
     expect(keychainRead).toHaveBeenCalledWith('agy-home', 'work')
   })
 
-  it("a read that throws, as when a file in the owner's ~/.gemini is in the way of the account's folder, shows the account's row as failed, as a read that fails does", async () => {
+  it("a read that throws, as when a file in the owner's ~/.gemini is in the way of the account's folder, shows the account's row as failed, as a read that fails does, and no longer says that agy is missing", async () => {
     const acct: AccountMeta = {
       name: 'work',
       kind: 'agy-home',
@@ -736,7 +737,9 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
     const blocker = path.join(owners, SHARED_FOLDERS[0])
     fs.mkdirSync(path.dirname(blocker), { recursive: true })
     fs.writeFileSync(blocker, '')
-    const usageViews = new Map<string, Partial<AccountView>>()
+    const usageViews = new Map<string, Partial<AccountView>>([
+      ['agy-home:work', { probeError: 'unknown', whyNoProgram: AGY_NOT_INSTALLED }]
+    ])
     const pushHomeAccount = vi.fn()
     const { probeAgyAccounts } = agyHomeAccounts({
       app: { getPath: () => path.join(root, 'userData') },
@@ -762,16 +765,18 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     await probeAgyAccounts()
     logged.mockRestore()
-    expect(usageViews.get('agy-home:work')?.probeError).toBe('unknown')
+    const row = agyUsage.account({ ...acct, ...usageViews.get('agy-home:work') }, Date.now())
+    expect(row.pane.instead).toEqual(['Probe failed'])
     expect(pushHomeAccount).toHaveBeenCalledWith('work', 'agy-home')
   })
 
   it.each([
-    [AGY_NOT_INSTALLED, 'program-missing'],
-    ['Could not load the shell environment.', 'network']
+    AGY_NOT_INSTALLED,
+    'Could not run Antigravity CLI from your shell environment.',
+    'Could not load the shell environment for Antigravity. Check that your login shell starts successfully.'
   ])(
-    'a Google sign-in whose agy cannot be run because %j is marked %s',
-    async (reason, probeError) => {
+    'a Google sign-in whose agy cannot be run says why beside the use read before, and no longer once a read fails for another cause or works: %s',
+    async (reason) => {
       const acct: AccountMeta = {
         name: 'work',
         kind: 'agy-home',
@@ -786,6 +791,19 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
         onboardingComplete: true
       })
       fs.writeFileSync(agyTokenFile(signedInHome), '{}')
+      const agy = path.join(root, 'agy')
+      const agyAnswers = (script: string): void =>
+        fs.writeFileSync(agy, `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+      const tellsTheUse = `echo '${JSON.stringify({
+        command: {
+          data: {
+            groups: [{ name: 'Gemini', buckets: [{ window: '5h', remaining_fraction: 0.6 }] }]
+          }
+        }
+      })}'`
+      const cannotRun: BackendAvailability = { id: 'agy', available: false, reason }
+      const runs: BackendAvailability = { id: 'agy', available: true }
+      let program = runs
       const usageViews = new Map<string, Partial<AccountView>>()
       const { probeAgyAccounts } = agyHomeAccounts({
         app: { getPath: () => userData },
@@ -804,15 +822,28 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
         keychainWrite: async () => true,
         ownersGemini: () => owners,
         agySessions: () =>
-          ({
-            availability: async () => ({ id: 'agy', available: false, reason })
-          }) as unknown as AgySessions,
+          ({ availability: async () => program, cliBinary: agy }) as unknown as AgySessions,
         signInInATab: async () => {
           throw new Error('no sign-in here')
         }
       })
-      await probeAgyAccounts()
-      expect(usageViews.get('agy-home:work')?.probeError).toBe(probeError)
+      const readAndSay = async (): Promise<{ used: number | null; failure: string | null }> => {
+        await probeAgyAccounts()
+        const row = agyUsage.account({ ...acct, ...usageViews.get('agy-home:work') }, Date.now())
+        return { used: row.bars[0].used, failure: row.failureBesideBars }
+      }
+      agyAnswers(tellsTheUse)
+      expect(await readAndSay()).toEqual({ used: 0.4, failure: null })
+      program = cannotRun
+      expect(await readAndSay()).toEqual({ used: 0.4, failure: reason })
+      program = runs
+      agyAnswers('exit 1')
+      expect(await readAndSay()).toEqual({ used: 0.4, failure: 'Probe failed: network' })
+      program = cannotRun
+      expect(await readAndSay()).toEqual({ used: 0.4, failure: reason })
+      program = runs
+      agyAnswers(tellsTheUse)
+      expect(await readAndSay()).toEqual({ used: 0.4, failure: null })
     }
   )
 })

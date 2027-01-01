@@ -18,6 +18,11 @@ import {
 } from './helpers/app'
 import { holdTheQueueOfTurnsCutOffIn, promptsAnswered } from './helpers/codexQueue'
 import {
+  A_HELPERS_FIRST_TURN_RUNS_IN_PLACE_OF_ITS_TASK,
+  A_HELPERS_HELD_LINE_RUNS_ONCE_THIS_EXISTS,
+  A_SECOND_HAND_OVER_WOULD_ARRIVE_WITHIN_MS
+} from './helpers/handOver'
+import {
   asleepOnlyAfterItsNudgeMs,
   installAgentFor,
   seedSettings,
@@ -2213,8 +2218,6 @@ async function isHeldWhileTheOtherWorkRuns(
 }
 
 const WHAT_A_HELPER_SENDS_BACK = 'the tests pass, sent back once'
-const A_HELPERS_FIRST_TURN_RUNS_IN_PLACE_OF_ITS_TASK = 'fake-claude-task-line'
-const A_HELPERS_HELD_LINE_RUNS_ONCE_THIS_EXISTS = 'go-later'
 const A_TURN_ONLY_ESC_ENDS: Record<BackendId, { line: string; lengthFile?: string }> = {
   claude: { line: '/hold' },
   // CODEX§25
@@ -2223,7 +2226,6 @@ const A_TURN_ONLY_ESC_ENDS: Record<BackendId, { line: string; lengthFile?: strin
   agy: { line: 'a long turn', lengthFile: 'fake-agy-delay' }
 }
 const WHAT_CODEX_SAID_BACK = '"direction":"server"'
-const A_SECOND_HAND_OVER_WOULD_ARRIVE_WITHIN_MS = 15_000
 
 const THE_HELPERS_TURN_REPLY_OPENS = 'Ran koloft session send'
 
