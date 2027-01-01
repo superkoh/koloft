@@ -16,7 +16,7 @@ import {
   type TreeIo
 } from '../../../main/sessionWorktrees'
 import { sshLinkBroke } from '../../../main/remote/ssh'
-import { halfMadeByGit, MachineOutOfReach, worktreeHomeRoot } from '../../../main/resumePlan'
+import { halfMadeByGit, noAnswerFrom, worktreeHomeRoot } from '../../../main/resumePlan'
 import { preparedKeyOf, whenNobodyPrepares } from '../../../main/worktreesBeingPrepared'
 import type { SessionStore } from './sessionStore'
 
@@ -157,9 +157,9 @@ export class SessionWorktrees {
     return halfMadeByGit(cwd, {
       halfMade: (tree) => this.halfMade(tree),
       branchExists: (root, branch) =>
-        branchExists(io, root, branch).catch((error: { code?: number }) => {
+        branchExists(io, root, branch).catch((error: Error & { code?: number }) => {
           if (io.machine && sshLinkBroke({ code: error.code ?? null }))
-            throw new MachineOutOfReach()
+            throw noAnswerFrom({ stderr: error.message })
           return false
         })
     })

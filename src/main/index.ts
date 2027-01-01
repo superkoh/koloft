@@ -330,7 +330,8 @@ import {
   type SignInFolderKind,
   type GitPlatform,
   type GitTokenAdd,
-  START_CALLED_OFF
+  START_CALLED_OFF,
+  CONNECTION_FULL_NOTICE
 } from '@shared/types'
 import {
   ACCOUNT_KINDS_OF,
@@ -5767,13 +5768,15 @@ async function resumeRow(
     const why =
       plan.reason === 'unreachable'
         ? `${machineOfRow(row)} cannot be reached.`
-        : plan.reason === 'sign-in-first'
-          ? signInFirstNotice(machineOfRow(row))
-          : 'its folder is gone.'
+        : plan.reason === 'connection-full'
+          ? CONNECTION_FULL_NOTICE
+          : plan.reason === 'sign-in-first'
+            ? signInFirstNotice(machineOfRow(row))
+            : 'its folder is gone.'
     return {
       ok: false,
       error: couldNotStart(row.title, why),
-      outOfReach: plan.reason === 'unreachable'
+      outOfReach: plan.reason === 'unreachable' || plan.reason === 'connection-full'
     }
   }
   const opening = sessionBackends.resume({
