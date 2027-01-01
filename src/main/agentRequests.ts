@@ -3,7 +3,8 @@ import path from 'path'
 import type { SessionInfo } from '@shared/types'
 import { answered, GH_ASK_VERB, refused, splitAtDashes, type AgentReply } from '@core/command'
 import type { Commands } from '@core/commands'
-import { watchAndSweepJsonDrops, writeWholeBeforeVisible } from './jsonDrops'
+import { writeWholeInBackground } from './backgroundFile'
+import { watchAndSweepJsonDrops } from './jsonDrops'
 import { anotherLiveInstanceOwns } from './ptyManager'
 import { holdsPass, TAB_PASS_ENV } from './tabPass'
 
@@ -131,7 +132,7 @@ export class AgentRequests {
     const reply = req && refusal ? refused(refusal) : await this.replyTo(req, tabId, stillWaiting)
     if (stillWaiting && !stillWaiting()) return
     try {
-      writeWholeBeforeVisible(path.join(dir, `res-${id}.json`), replyJson(reply))
+      await writeWholeInBackground(path.join(dir, `res-${id}.json`), replyJson(reply))
     } catch {}
   }
 

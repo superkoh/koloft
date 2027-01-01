@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { REMOTE_HOOK_DIR } from './remote/paths'
-import { writeWholeBeforeVisible } from './jsonDrops'
+import { writeWholeInBackground } from './backgroundFile'
 import { OWNER_WORDS_QUOTED_CHARS } from '@core/ownerWords'
 
 export const NOTICE_ENV = 'KOLOFT_NOTICE'
@@ -146,7 +146,7 @@ export function localNotice(file: string, unreadUnder?: string): NoticeFile {
       const taken = earlier ? claimed(earlier) : undefined
       const before = taken?.text ?? ''
       try {
-        writeWholeBeforeVisible(file, before + noticeLine(kept === 'merged' ? merged! : fresh))
+        await writeWholeInBackground(file, before + noticeLine(kept === 'merged' ? merged! : fresh))
       } catch (error) {
         if (taken && earlier) fs.renameSync(taken.put, earlier)
         throw error

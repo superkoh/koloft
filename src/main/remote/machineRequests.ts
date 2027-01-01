@@ -7,6 +7,7 @@ import { NOT_ITS_PASS, REQUEST_NAME, replyJson, tabSpokenFor } from '../agentReq
 import { withAsyncLivenessCheck } from '../callerLiveness'
 import { holdsPass, isStartedBeforeTabPasses, tabSpeakingAs } from '../tabPass'
 import { attachedToAnAgentThatKeptRunning } from '../tabIds'
+import { writeWholeInBackground } from '../backgroundFile'
 import {
   oncePerName,
   watchAndSweepJsonDrops,
@@ -172,7 +173,7 @@ export class MachineRequests {
           said.ownerWords
         )
       answer(request, said.name)
-      writeWholeBeforeVisible(this.mirrored(machine, said.name), said.request)
+      void writeWholeInBackground(this.mirrored(machine, said.name), said.request).catch(() => {})
     }
     const lookAgainSoon = (): void =>
       void waiting.set(

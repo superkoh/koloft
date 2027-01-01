@@ -1,5 +1,7 @@
+import { randomUUID } from 'crypto'
 import fs from 'fs'
 import path from 'path'
+import { writeWholeBeforeVisible } from './jsonDrops'
 
 // PLATFORM§69
 export const FOLDER_OF_HALF_WRITTEN_FILES = '.koloft-writes'
@@ -16,6 +18,32 @@ function dropTheOlderSaveStillOnItsWayIn(target: string): void {
   try {
     fs.unlinkSync(halfWrittenFileOf(target))
   } catch {}
+}
+
+const onTheirWay = new Map<string, { text: string; landed: Promise<void> }>()
+
+async function land(target: string, text: string, earlier?: Promise<void>): Promise<void> {
+  await earlier?.catch(() => {})
+  const tmp = halfWrittenFileOf(target, `-${randomUUID()}`)
+  await fs.promises.mkdir(path.dirname(tmp)).catch(() => {})
+  await fs.promises.writeFile(tmp, text, { flag: 'wx' })
+  await fs.promises.rename(tmp, target)
+}
+
+export function writeWholeInBackground(target: string, text: string): Promise<void> {
+  const landed = land(target, text, onTheirWay.get(target)?.landed)
+  const mine = { text, landed }
+  onTheirWay.set(target, mine)
+  return landed.finally(() => {
+    if (onTheirWay.get(target) === mine) onTheirWay.delete(target)
+  })
+}
+
+export function landWhatIsOnItsWayNow(): void {
+  for (const [target, { text }] of onTheirWay)
+    try {
+      writeWholeBeforeVisible(target, text)
+    } catch {}
 }
 
 export class BackgroundFile {
