@@ -95,6 +95,7 @@ function withoutComments(css: string): string {
 }
 
 type Rule = [name: string, value: string]
+type Styles = Map<string, string>
 
 const rulesIn = (style: string): Rule[] =>
   withoutComments(style.toLowerCase())
@@ -119,6 +120,49 @@ function hides(rules: Rule[]): boolean {
     (some(['overflow', 'overflow-y'], (value) => value.includes('hidden')) &&
       some(['height', 'max-height'], isNothing))
   )
+}
+
+const CAN_HIDE = /^(display|visibility|opacity|overflow|height|max-height|font)$/
+const UNCLEAR = ''
+
+const whatItSets = (name: string): string => name.replace(/^(font)-size$|^(overflow)-y$/, '$1$2')
+
+function addTo(styles: Styles, [name, value]: Rule): void {
+  const sets = whatItSets(name)
+  const agrees = (styles.get(sets) ?? value) === value
+  if (CAN_HIDE.test(sets)) styles.set(sets, agrees ? value : UNCLEAR)
+}
+
+function readStylesheet(css: string, all: Map<string, Styles>): void {
+  let depth = 0
+  let selectors = ''
+  for (const piece of withoutComments(css).split(/(?<=[{}])/)) {
+    const words = piece.slice(0, -1)
+    if (piece.endsWith('{') && depth++ === 0) selectors = words
+    if (!piece.endsWith('}') || --depth > 0 || selectors.includes('@')) continue
+    if (depth < 0) return
+    const block: Styles = new Map()
+    for (const rule of rulesIn(words)) addTo(block, rule)
+    for (const selector of selectors.split(',').map((s) => s.trim())) {
+      for (const part of selector.match(/[.#]?[\w-]+|\*(?![[.#])|(?<![\w-])\[[\w-]+/g) ?? []) {
+        const styles = all.get(part) ?? new Map()
+        all.set(part, styles)
+        for (const [key, value] of block) addTo(styles, [key, part === selector ? value : UNCLEAR])
+      }
+    }
+  }
+}
+
+function rulesOf(tag: string, at: Record<string, string>, all: Map<string, Styles>): Rule[] {
+  const inline = rulesIn(at.style ?? '')
+  const rulesFor = (parts: string[]): Rule[] => parts.flatMap((p) => [...(all.get(p) ?? [])])
+  const ofNames: Styles = new Map()
+  for (const rule of rulesFor([`#${at.id}`, ...(at.class ?? '').split(/\s+/).map((c) => `.${c}`)]))
+    addTo(ofNames, rule)
+  const ofTag = rulesFor(['*', tag, ...Object.keys(at).map((a) => `[${a}`)])
+  const styles = new Map([...ofTag, ...ofNames, ...ofTag.filter(([, value]) => value === UNCLEAR)])
+  for (const [name] of inline) styles.delete(whatItSets(name))
+  return [...styles, ...inline]
 }
 
 const GOES_BY_THE_PARENT = /^(inherit|larger|smaller|[\d.]+(em|%))/
@@ -172,6 +216,8 @@ export async function textFromHtml(
   let end = '\n\n'
   let hidSome = false
   let link: { href: string; words: string; depth: number } | undefined
+  const stylesheets = new Map<string, Styles>()
+  let css: string | undefined
   const open: OpenTag[] = [
     { skipped: false, hidden: false, zeroFont: false, unseen: false, keepsLines: false }
   ]
@@ -189,6 +235,7 @@ export async function textFromHtml(
   const add = (text: string): void => {
     const { skipped, hidden, zeroFont, unseen, keepsLines } = now()
     if (skipped) {
+      if (css !== undefined) css += text
       hidSome ||= everything && !!text.trim()
       return
     }
@@ -203,7 +250,7 @@ export async function textFromHtml(
   const parser = new Parser({
     onopentag(name, at) {
       if (STARTS_A_LINE.has(name)) breakLine(HAS_ROOM_AROUND.has(name))
-      const rules = rulesIn(at.style ?? '')
+      const rules = rulesOf(name, at, stylesheets)
       const isLeftOut = !quotes && name === 'blockquote' && !isAnIndent(rules)
       if (isLeftOut && !now().skipped) put(QUOTE_MARK)
       open.push({
@@ -211,6 +258,7 @@ export async function textFromHtml(
         hidden: now().hidden || 'hidden' in at || hides(rules),
         ...lookOf(name, rules, now())
       })
+      css = name === 'style' && /^(all|screen)?$/i.test(at.media ?? '') ? '' : undefined
       hidSome ||=
         everything && (!isToldInWords(name, at) || (name === 'a' && !!link && 'href' in at))
       if (
@@ -239,6 +287,7 @@ export async function textFromHtml(
         else if (shown !== href && `mailto:${shown}` !== href) add(` (${href})`)
       }
       open.pop()
+      if (name === 'style' && css && !now().skipped) readStylesheet(css, stylesheets)
       if (name === 'td' || name === 'th') add(' ')
       if (STARTS_A_LINE.has(name)) breakLine(HAS_ROOM_AROUND.has(name))
     }
