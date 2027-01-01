@@ -54,14 +54,19 @@ export function typedPieces(text: string): string[] {
 
 const A_TAB_KEY_COMPLETES_WORDS_SO_TYPED_AS = '    '
 
-// CC§12
-const UNSEEN_AND_HOLDS_ENTER_BACK = /[\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g
+// CC§12 CC§18
+const UNSEEN_AND_HOLDS_ENTER_BACK_OR_PART_OF_WHAT_SHOWS = new RegExp(
+  '(\\p{RGI_Emoji}|(?<=[\\p{Script=Arabic}[\\p{Mark}--\\p{Script=Inherited}]])[\\u200c\\u200d])|\\p{Default_Ignorable_Code_Point}',
+  'gv'
+)
 
 // CC§18
 export function wordsToType(text: string): string {
   return withoutControls(
-    text.replace(/\r\n?/g, '\n').replaceAll('\t', A_TAB_KEY_COMPLETES_WORDS_SO_TYPED_AS)
-  ).replace(UNSEEN_AND_HOLDS_ENTER_BACK, '')
+    text
+      .replace(/\r\n?|[\u2028\u2029]/g, '\n')
+      .replaceAll('\t', A_TAB_KEY_COMPLETES_WORDS_SO_TYPED_AS)
+  ).replace(UNSEEN_AND_HOLDS_ENTER_BACK_OR_PART_OF_WHAT_SHOWS, '$1')
 }
 
 // CC§18 AGY§15

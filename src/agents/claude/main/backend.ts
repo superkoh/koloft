@@ -713,18 +713,26 @@ export class ClaudeBackend implements SessionBackend {
       sendPeerLine: async (tabId, line, ms) => {
         await this.waited.goFirst(tabId)
         const write = await this.messageSocketOf(tabId, ms)
-        if (this.firstPromptsBeingTypedThere.has(tabId)) await this.itsFirstPromptGoesFirst(tabId)
+        if (this.firstPromptsBeingTypedThere.has(tabId))
+          await this.itsFirstPromptGoesFirst(tabId, ms)
         await write(line)
       },
       noteKoloftSent: (tabId, note) => this.d.messages.noteKoloftSent(tabId, note)
     }))
   }
 
+  private expectsItsFirstPromptSoon(tabId: string): void {
+    if (this.firstPromptsBeingTypedThere.has(tabId))
+      setTimeout(
+        () => this.firstPromptsBeingTypedThere.delete(tabId),
+        A_LONG_FIRST_PROMPT_IS_TYPED_WITHIN_MS
+      )
+  }
+
   // ADR-0071
-  private async itsFirstPromptGoesFirst(tabId: string): Promise<void> {
+  private async itsFirstPromptGoesFirst(tabId: string, ms: number): Promise<void> {
     const taken = (): boolean => !this.firstPromptsBeingTypedThere.has(tabId)
-    await this.d.pty.whenReady(tabId, taken, A_LONG_FIRST_PROMPT_IS_TYPED_WITHIN_MS)
-    this.firstPromptsBeingTypedThere.delete(tabId)
+    await this.d.pty.whenReady(tabId, taken, Math.min(ms, A_LONG_FIRST_PROMPT_IS_TYPED_WITHIN_MS))
   }
 
   private messageSocketOf(tabId: string, ms: number): Promise<WriteLine> {
@@ -737,12 +745,12 @@ export class ClaudeBackend implements SessionBackend {
 
   // CC§17
   sendItsTaskAgainUnlessATurnBegan(tabId: string): void {
+    this.firstPromptsBeingTypedThere.delete(tabId)
     if (!this.commandsNotTakenYet.has(tabId)) return
     setTimeout(() => {
       const task = this.commandsNotTakenYet.get(tabId)
       if (task === undefined) return
       this.commandsNotTakenYet.delete(tabId)
-      this.firstPromptsBeingTypedThere.delete(tabId)
       this.send(tabId, {
         text: task,
         senderPermission: this.permissionClass(tabId),
@@ -756,7 +764,7 @@ export class ClaudeBackend implements SessionBackend {
     tabId: string,
     turnHasEnded: (tabId: string) => Promise<boolean>
   ): Promise<boolean> {
-    return this.waited.isHandingOver(tabId)
+    return this.waited.isHandingOver(tabId) || this.firstPromptsBeingTypedThere.has(tabId)
       ? Promise.resolve(true)
       : this.messagesNow().mightNotTakeAMessageNow(tabId, turnHasEnded)
   }
@@ -886,8 +894,9 @@ export class ClaudeBackend implements SessionBackend {
     return false
   }
 
-  queueDrained(): boolean {
-    return true
+  // ADR-0071
+  queueDrained(tabId: string): boolean {
+    return !this.firstPromptsBeingTypedThere.has(tabId)
   }
 
   sessionGone(): boolean {
@@ -2075,6 +2084,7 @@ export class ClaudeBackend implements SessionBackend {
       }
       return
     }
+    this.expectsItsFirstPromptSoon(obj.tabId)
     if (obj.cwd) store?.onSessionStart(obj.tabId, obj.cwd)
     const prevId = this.sessionIdOf(obj.tabId)
     tracker.bindSession(

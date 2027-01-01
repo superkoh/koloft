@@ -2128,7 +2128,7 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   7501 status first said `idle`. Several lines with an indented tab, 260 lines of Chinese and
   English, `/probe one two`, `!touch …` and a lone `?` each went as one message. A last `\`, a
   last `@wor` with a folder `world` there (Enter picked `@world/`) and `/hel` (Enter made it
-  `/help`) stayed in the box. With one trailing space the first two were sent as written and
+  `/help`) stayed in the box. With one trailing space, which the transcript does not hold, the first two were sent as written and
   the third answered `Unknown command: /hel`; `/help` still opened the help. A U+202E or a
   U+200B held nothing back. In a folder not yet trusted the first `idle` came after the
   question was answered. Another user reading every `/proc/<pid>/cmdline` in a loop never met

@@ -63,6 +63,7 @@ import { textOfNoticeLines } from '../../src/main/hookFiles'
 import { passOf } from '../../src/main/tabPass'
 import { STATUS_RELAY_FILE, STATUS_RELAY_PY } from '../../src/main/remote/statusRelay'
 import { BROWSER_RELAY_FILE, BROWSER_RELAY_JS } from '../../src/main/remote/browserRelay'
+import { FILE_THAT_TELLS_THE_FIRST_IDLE_ENV } from '../../src/main/remote/paths'
 import { addressFilesCmd } from '../../src/main/remote/browserTunnel'
 import {
   MACHINE_PLAYWRIGHT_CLI,
@@ -3074,18 +3075,35 @@ ${meanwhile}
     const AGY_LOG = '.koloft/hook-sessions/T.agy.jsonl'
     const agyTitle = (agentState: string): string =>
       `echo '{"conversation_id":"","agent_state":"${agentState}"}' >> "$HOME/${AGY_LOG}"`
+    const reports = (state: string): string =>
+      `printf '\\033]7501;state=${state}:app=claude-code\\007'`
     const AGENTS = {
       claude: {
+        program: 'claude',
+        relayed: false,
         tab: (firstPrompt: string) => spec({ firstPrompt }),
         asksSomethingFirst: ':',
         showsItsBox: `echo '{"event":"start"}' > "$HOME/.koloft/hook-sessions/T.json"`
       },
+      'claude where a company turned its hooks off': {
+        program: 'claude',
+        relayed: true,
+        tab: (firstPrompt: string) => spec({ firstPrompt }),
+        asksSomethingFirst: reports('blocked'),
+        showsItsBox: reports('idle')
+      },
       agy: {
+        program: 'agy',
+        relayed: false,
         tab: agyWithFirstMessage,
         asksSomethingFirst: `${agyTitle('initializing')}; ${agyTitle('authenticating')}`,
         showsItsBox: agyTitle('idle')
       }
     }
+
+    const AGENTS_THIS_MAC_CAN_RUN = (Object.keys(AGENTS) as (keyof typeof AGENTS)[]).filter(
+      (name) => PYTHON_WITH_PTY || !AGENTS[name].relayed
+    )
 
     interface Started {
       b: Box
@@ -3101,13 +3119,14 @@ ${meanwhile}
       { quitsAtTheQuestion = false } = {}
     ): Started {
       const agent = AGENTS[name]
-      const b = onAMachineWherePython3CannotRun(box(agent.tab(message)))
+      const b = box(agent.tab(message))
+      if (!agent.relayed) onAMachineWherePython3CannotRun(b)
       const bin = path.join(b.home, '.local', 'bin')
       const write = (program: string, script: string): void =>
         fs.writeFileSync(path.join(bin, program), `#!/bin/sh\n${script}`, { mode: 0o755 })
       write('sleep', `echo "$1" >> ${JSON.stringify(b.logs)}/slept\nexec /bin/sleep "$1"\n`)
       write(
-        name,
+        agent.program,
         `[ "$1" = --version ] && exit 0
 cd ${JSON.stringify(b.logs)}
 env > env
@@ -3149,9 +3168,9 @@ ls -A "$HOME/.koloft/tabs" > tab-files-once-sent
       (_, i) => `${i}. 把侧栏的宽度改好 "quoted" $HOME \`id\` 🙂\n`
     ).join('')
 
-    it.each(Object.keys(AGENTS) as (keyof typeof AGENTS)[])(
-      '%s gets it once, only after its own sign that its input box is there, and then Enter; its words are in no command line of the agent or of tmux, nor in the agent’s environment or the start script, and their files are gone by the time it is sent',
-      (name) => {
+    it.each(AGENTS_THIS_MAC_CAN_RUN)(
+      '%s gets it once, only after a sign of its own that its input box is there, and then Enter; its words are in no command line of the agent or of tmux, nor in the agent’s environment or the start script, and their files are gone by the time it is sent',
+      async (name) => {
         const SECRET = 'do not show this to others'
         const { b, reachedItBeforeItsBoxShowed, tabFilesOnceSent } =
           startAnAgentThatAsksSomethingFirst(name, SECRET)
@@ -3168,10 +3187,16 @@ ls -A "$HOME/.koloft/tabs" > tab-files-once-sent
           fs.readFileSync(path.join(b.tabs, 'T.sh'), 'utf8')
         ])
           expect(seen).not.toContain(SECRET)
+        if (AGENTS[name].relayed)
+          expect(Object.keys(b.env())).not.toContain(FILE_THAT_TELLS_THE_FIRST_IDLE_ENV)
+        await vi.waitFor(
+          () => expect(fs.readdirSync(b.tabs)).not.toContain('T.idle'),
+          A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+        )
       }
     )
 
-    it.each(Object.keys(AGENTS) as (keyof typeof AGENTS)[])(
+    it.each(AGENTS_THIS_MAC_CAN_RUN)(
       '%s that quits at a question it asks before its input box is there gets none of it, and the files of the message go',
       async (name) => {
         const { b } = startAnAgentThatAsksSomethingFirst(name, 'fix it', {
@@ -3197,6 +3222,12 @@ ls -A "$HOME/.koloft/tabs" > tab-files-once-sent
     // CC§18 CC§12
     it.each([
       { said: 'a command', message: '/prob', typed: '/prob ', keys: ['Escape', 'Enter'] },
+      {
+        said: 'a command after an unseen character',
+        message: '\u200b/prob',
+        typed: '/prob ',
+        keys: ['Escape', 'Enter']
+      },
       { said: 'a shell line', message: '!ls', typed: ' !ls ', keys: ['Enter'] },
       { said: 'a lone ?', message: '?', typed: ' ? ', keys: ['Enter'] },
       {

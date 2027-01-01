@@ -17,6 +17,7 @@ import {
   tmuxHoldsATabPass
 } from './install'
 import {
+  FILE_THAT_TELLS_THE_FIRST_IDLE_ENV,
   REMOTE_HOOK_DIR,
   remoteHeldByFile,
   remotePtsFile,
@@ -196,13 +197,15 @@ const fileOfPiece = (tabId: string, i: number): string =>
 function typesTheFirstMessage(tabId: string, first: FirstMessage): string {
   const pieces = `"${remoteTabPath(tabId)}${PIECE_OF_THE_FIRST_MESSAGE}"*`
   const buffer = `first-${tabId}`
+  const idle = `"${remoteTabPath(tabId)}.idle"`
   const paste = `paste-buffer -d -r${first.asAPaste ? ' -p' : ''} -b ${buffer} -t "$TMUX_PANE"`
-  return `  ( while kill -0 $$; do
-    ${first.onceTrue} || { sleep ${READY_IS_LOOKED_FOR_EVERY_S}; continue; }
+  return `  ${FILE_THAT_TELLS_THE_FIRST_IDLE_ENV}=${idle}; rm -f ${idle}; export ${FILE_THAT_TELLS_THE_FIRST_IDLE_ENV}
+  ( while kill -0 $$; do
+    { [ -e ${idle} ] || ${first.onceTrue}; } || { sleep ${READY_IS_LOOKED_FOR_EVERY_S}; continue; }
     for f in ${pieces}; do tmux -L koloft load-buffer -b ${buffer} "$f" \\; ${paste}; rm -f "$f"; sleep ${PIECES_THIS_FAR_APART_ARE_TYPING_S}; done
     for k in ${first.thenKeys.join(' ')}; do sleep ${A_KEY_AFTER_THE_TEXT_COMES_AFTER_S}; tmux -L koloft send-keys -t "$TMUX_PANE" $k; done
     break
-  done; rm -f ${pieces} ) </dev/null >/dev/null 2>&1 &
+  done; rm -f ${idle} ${pieces} ) </dev/null >/dev/null 2>&1 &
 `
 }
 

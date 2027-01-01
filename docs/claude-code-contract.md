@@ -8759,15 +8759,20 @@ Both passed again on 2.1.296 (Mac, and linux-arm64 in the lab), 2026-10-11, on
   - Enter on `/prob` runs `/probe`, with a trailing space too. Escape 0.3 s before the Enter
     shuts that menu: `Unknown command: /prob`, as for a launch argument. Escape leaves
     `/probe one two` and several lines after a command as they are.
-  - A U+202E in plain words, or a U+200B in a command, holds the first Enter back (§12).
-    Without these characters it is sent at once. An emoji joined with U+200D, U+FE0F and a
-    Persian U+200C passed in a command and in plain words.
+  - A U+202E in plain words holds the first Enter back (§12), and so does, between two Latin
+    letters in a command, each of U+00AD, 034F, 061C, 115F, 1160, 17B4, 180B, 180E, 200B, 200C,
+    200D, 2028, 3164, FE00, FE0E, FE0F, FFA0, FFF0, 1BCA0, 1D173, E0041 and E0100. Emoji joined
+    with U+200D, U+FE0F after a heart, a keycap, the flag of England, a U+200C in a Persian word
+    and a U+200D after a Hindi virama did not.
   - `exit` and `:q` quit claude, typed or as the launch argument.
   - **SessionStart comes only after the questions of a start.** With the folder not trusted,
     with an external import to allow, in the first-run pages, at the warning of
     `--dangerously-skip-permissions` and at the question about a `.mcp.json` server, no
     SessionStart had fired; it fired once they were answered. With permission checks skipped
-    the `.mcp.json` question does not show.
+    the `.mcp.json` question does not show. The first `state=idle` on OSC 7501 kept the same
+    order, 10 to 30 ms before or after SessionStart; the trust question said `blocked`, the others
+    nothing. With `disableAllHooks: true` in the managed settings SessionStart never fired, the
+    first `idle` came as before, and a message typed on it arrived whole.
   - **A SessionStart hook cannot hand over the first message in the window**: with
     `initialUserMessage` in its output no request was made and no UserPromptSubmit fired.
 - **The launch argument is open to everyone on a Linux machine.** 2027-01-01, the same setup:

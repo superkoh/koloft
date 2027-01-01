@@ -57,12 +57,13 @@ if [ "$1" = run ]; then
   [ -f "$HOME/.koloft/tabs/pty-t1.pass" ] && { set -a; . "$HOME/.koloft/tabs/pty-t1.pass"; set +a; rm -f "$HOME/.koloft/tabs/pty-t1.pass"; }
   [ -n "$KOLOFT_TAB_PASS" ] && ( umask 077; printf 'set-environment -t %s KOLOFT_TAB_ID %s\nset-environment -t %s KOLOFT_TAB_PASS %s\n' "k-<session id>" pty-t1 "k-<session id>" "$KOLOFT_TAB_PASS" > "$HOME/.koloft/tabs/pty-t1.keys" ) && tmux -L koloft source-file "$HOME/.koloft/tabs/pty-t1.keys"; rm -f "$HOME/.koloft/tabs/pty-t1.keys"
   KOLOFT_PORT_OFFSET=17; export KOLOFT_PORT_OFFSET
+  KOLOFT_FIRST_IDLE_FILE="$HOME/.koloft/tabs/pty-t1.idle"; rm -f "$HOME/.koloft/tabs/pty-t1.idle"; export KOLOFT_FIRST_IDLE_FILE
   ( while kill -0 $$; do
-    [ -s "$HOME/.koloft/hook-sessions/pty-t1.json" ] || { sleep 0.2; continue; }
+    { [ -e "$HOME/.koloft/tabs/pty-t1.idle" ] || [ -s "$HOME/.koloft/hook-sessions/pty-t1.json" ]; } || { sleep 0.2; continue; }
     for f in "$HOME/.koloft/tabs/pty-t1.first-"*; do tmux -L koloft load-buffer -b first-pty-t1 "$f" \; paste-buffer -d -r -b first-pty-t1 -t "$TMUX_PANE"; rm -f "$f"; sleep 0.05; done
     for k in Enter; do sleep 0.3; tmux -L koloft send-keys -t "$TMUX_PANE" $k; done
     break
-  done; rm -f "$HOME/.koloft/tabs/pty-t1.first-"* ) </dev/null >/dev/null 2>&1 &
+  done; rm -f "$HOME/.koloft/tabs/pty-t1.idle" "$HOME/.koloft/tabs/pty-t1.first-"* ) </dev/null >/dev/null 2>&1 &
   trap : INT QUIT
   (
   printf '%s\n' 'koloft: account work'
