@@ -375,6 +375,18 @@ async function aTurnThatLeftACommand(
       shells.length = 0
       appendJsonl(transcriptOf(conversation), [shellEndedRec('toolu_r')])
     },
+    startsAnotherCommand: (): void => {
+      shells.push(machineShell('btoolu_next'))
+      appendJsonl(transcriptOf(conversation), [
+        commandUseRec('toolu_next', cwd, BUILD_THEN_EXEC_TO_A_FILE),
+        shellAckRec('toolu_next', cwd)
+      ])
+    },
+    asksForAYesInThatTurn: (): void =>
+      reports('notify', {
+        promptId: THE_NEXT_TURN,
+        message: 'Claude needs your permission to use Bash'
+      }),
     turnEnds,
     asksTheOwner: (): void => {
       reports('prompt')
@@ -695,6 +707,55 @@ describe('what Claude left in the background when Koloft itself is restarted: th
           await sleep(SILENCE_MS + SCAN_MS * 2)
           expect(status(tracker, shownIn(tracker))).toMatch(rests)
           expect(listed).toEqual([])
+        } finally {
+          claude.ends()
+        }
+      },
+      20_000
+    )
+
+    it.each([
+      {
+        does: 'started another command',
+        itDoes: (claude) => claude.startsAnotherCommand(),
+        shows: 'working',
+        listed: ['btoolu_next', 'btoolu_r']
+      },
+      {
+        does: 'asked for a permission',
+        itDoes: (claude) => claude.asksForAYesInThatTurn(),
+        shows: 'approval',
+        listed: ['btoolu_r']
+      }
+    ] as {
+      does: string
+      itDoes: (claude: ATabWithACommand) => void
+      shows: string
+      listed: string[]
+    }[])(
+      `on ${where}, every command that still runs is listed, and the tab shows working, once the owner pressed Esc in a turn that went on over a restart of Koloft and $does as Koloft came back`,
+      async ({ does, itDoes, shows, listed }) => {
+        const tab = `pty-goes-on-and-${ID_OF[where]}-${does}`.replace(/\W+/g, '-')
+        const claude = await aTurnThatLeftACommand(where, tab, [machineShell('btoolu_r')])
+        try {
+          claude.turnEnds('btoolu_r:shell')
+          await waitFor(claude.first, isWorking)
+          await claude.theOwnerAsksForMore()
+
+          const tracker = await claude.restarts()
+          itDoes(claude)
+          await sleep(THE_HOOK_LOG_IS_READ_WITHIN_MS)
+          expect(status(tracker, shownIn(tracker))).toBe(shows)
+          claude.theOwnerPressesEsc('the transcript')
+          await waitFor(tracker, isWorking, 6000)
+          await sleep(SILENCE_MS + SCAN_MS * 2)
+          expect(status(tracker, shownIn(tracker))).toBe('working')
+          expect(
+            tracker
+              .list()[0]
+              .background?.map(({ id }) => id)
+              .sort()
+          ).toEqual(listed)
         } finally {
           claude.ends()
         }
