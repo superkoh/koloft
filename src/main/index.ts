@@ -234,7 +234,7 @@ import { allLimitedNotice } from './accountPicker'
 import { accountModels } from './accountModels'
 import { flushLayout, loadLayout, saveLayout } from './layout'
 import { rowsLeftUnderAnOldHome, settingsOfTheMovedRow } from './movedHome'
-import { ensureNotesFile, keepTheOldNoteToo, notesBaseDir } from './notes'
+import { ensureNotesFile, keepTheOldNoteToo, notesBaseDir, shareNoNoteFromNowOn } from './notes'
 import { rowsToAdopt } from '@shared/firstRun'
 import {
   isWorkspaceWorkbenchKey,
@@ -4582,6 +4582,7 @@ app.whenReady().then(() => {
   screen.on('display-metrics-changed', requestWebglRepair)
 
   markKeyAccountsSavedOnDisk()
+  shareNoNoteFromNowOn(notesBaseDir(), workspaceMgr?.pinnedPathList() ?? [])
   bringRowsFromAnOldHome()
   createWindow()
   takeErrorsNobodyCaught()
