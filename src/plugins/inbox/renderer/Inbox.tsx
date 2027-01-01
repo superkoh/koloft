@@ -166,7 +166,7 @@ export function InboxRow(): JSX.Element {
   const open = useStore((s) => s.centrePage === INBOX_PAGE)
   const cards = useStore((s) => s.inbox.cards)
   const c = inboxCounts(cards, Date.now())
-  const entry = useRef<HTMLDivElement>(null)
+  const edge = useRef<HTMLSpanElement>(null)
   const turn = useRef<Animation>(undefined)
   const arrivedUpTo = useRef(Date.now())
   const arrival = lastArrival(cards)
@@ -176,18 +176,18 @@ export function InboxRow(): JSX.Element {
     arrivedUpTo.current = arrival
     if (motionReduced()) return
     turn.current?.cancel()
-    turn.current = entry.current?.animate(
-      [{ '--ibx-a': '0deg' }, { '--ibx-a': '360deg' }],
-      ONE_TURN_MS
-    )
+    turn.current = edge.current?.animate([{ rotate: '0deg' }, { rotate: '360deg' }], {
+      duration: ONE_TURN_MS,
+      pseudoElement: '::before'
+    })
   }, [arrival])
   return (
     <div className="ibx-entry-wrap">
       <div
-        ref={entry}
         className={'ibx-entry' + (c.badge > 0 ? ' lit' : '') + (open ? ' on' : '')}
         onClick={() => useStore.getState().setCentrePage(INBOX_PAGE)}
       >
+        <span ref={edge} className="ibx-entry-edge" aria-hidden />
         <svg className="ibx-ink-defs" aria-hidden>
           <linearGradient id="ibx-ink" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0" stopColor="var(--accent)" />

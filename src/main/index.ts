@@ -3968,7 +3968,7 @@ app.whenReady().then(() => {
     toast: (text) => sendToRenderer(CH.toast.show, text),
     notice: async (text) =>
       (await handOver?.tell(butlerRecipient(), text, discordMarks('quiet'))) ?? false,
-    news: [TODO_NEWS, GUIDE_MOVED_NEWS, HOW_TO_ASK_NEWS],
+    news: [TODO_NEWS, GUIDE_MOVED_NEWS, HOW_TO_ASK_NEWS, startedPlugins.github.GITHUB_NEWS],
     noticeWhileOpen: async (text) =>
       (await handOver?.tell(butlerWhileOpen(), text, discordMarks('quiet'))) ?? false,
     pluginsOn: switchesThatAct,
@@ -6181,7 +6181,8 @@ const hosts = new Hosts(
         firstHeartbeatDone: () => remoteSync?.firstRoundDone(machine) ?? Promise.resolve(),
         loginPath: () => gitAccounts?.machineLoginPath(machine) ?? Promise.resolve(''),
         updateSwitches: (shellFiles) =>
-          gitAccounts?.machineUpdateSwitches(machine, shellFiles) ?? (async () => ({}))
+          gitAccounts?.machineUpdateSwitches(machine, shellFiles) ?? (async () => ({})),
+        wasATabHere: (tabId) => savedOpenTabs.tabs.some((tab) => tab.tabIds?.includes(tabId))
       }
     })
 )
@@ -6599,12 +6600,14 @@ function registerIpc(): void {
   ipcMain.handle(CH.gitAccounts.dismiss, (_e, wsPath: unknown) =>
     isText(wsPath) ? gitAccounts?.dismiss(wsPath) : undefined
   )
-  ipcMain.handle(CH.gitAccounts.makeSshKey, (_e, wsPath: unknown) =>
-    isText(wsPath) ? gitAccounts?.makeSshKey(wsPath) : undefined
-  )
-  ipcMain.handle(CH.gitAccounts.checkSshKey, (_e, wsPath: unknown) =>
-    isText(wsPath) ? gitAccounts?.checkSshKey(wsPath) : undefined
-  )
+  ipcMain.handle(CH.gitAccounts.makeSshKey, async (_e, wsPath: unknown) => {
+    const problem = isText(wsPath) && (await gitAccounts?.makeSshKey(wsPath))
+    if (problem) sendToRenderer(CH.toast.show, problem)
+  })
+  ipcMain.handle(CH.gitAccounts.checkSshKey, async (_e, wsPath: unknown) => {
+    const problem = isText(wsPath) && (await gitAccounts?.checkSshKey(wsPath))
+    if (problem) sendToRenderer(CH.toast.show, problem)
+  })
   ipcMain.handle(CH.project.create, (_e, parent: unknown, name: unknown) =>
     typeof parent === 'string' && parent && typeof name === 'string'
       ? createProject(hosts.of(parent), parent, name, addWorkspacePath)

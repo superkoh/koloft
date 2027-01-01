@@ -107,6 +107,7 @@ interface TabFedByItsFiles {
   status(): string | undefined
   turnIsOver(): boolean
   background(): string[]
+  endedTurns(): { said: string[]; reply: string }[]
 }
 
 async function withTab(
@@ -132,6 +133,10 @@ async function withTab(
   const tracker = trackerWiredAsTheAppWiresIt()
   const info = (): ReturnType<typeof tracker.list>[number] | undefined =>
     tracker.list().find((x) => x.tabId === tabId)
+  const ended: { said: string[]; reply: string }[] = []
+  tracker.on('turn-ended', ({ turn }) =>
+    ended.push({ said: turn.said.map((line) => line.text), reply: turn.reply })
+  )
   const { ClaudeBackend } = await import('../../../../src/agents/claude/main/backend')
   const backend: ClaudeBackend = new ClaudeBackend({
     pty: { get: () => ({ alive: true }), pidOf: () => undefined, clearResumeIntent: () => {} },
@@ -168,7 +173,8 @@ async function withTab(
           .toContain(words),
       status: () => info()?.status,
       turnIsOver: () => runtimeOf(tracker).turnOver(tabId),
-      background: () => (info()?.background ?? []).map((item) => item.id)
+      background: () => (info()?.background ?? []).map((item) => item.id),
+      endedTurns: () => ended
     })
   } finally {
     tracker.untrack(tabId)
@@ -344,6 +350,95 @@ describe('a tab whose turn is done, by the times its own machine wrote', () => {
         await tab.hasRead('now the docs')
         expect(tab.turnIsOver()).toBe(false)
         expect(tab.status()).toBe('working')
+      })
+    }
+  )
+})
+
+// CC§13
+const anotherSessionSends = (words: string, promptId: string, at: number): string =>
+  JSON.stringify({
+    type: 'user',
+    isSidechain: false,
+    isMeta: true,
+    promptId,
+    turnOrigin: 'peer',
+    origin: { kind: 'peer', from: 'unknown', fromMode: 'bypass' },
+    timestamp: new Date(at).toISOString(),
+    message: {
+      role: 'user',
+      content: `Another Claude session sent a message:\n<cross-session-message from-mode="bypass">\n${words}\n</cross-session-message>\n\nThis came from another Claude session — not typed by your user.`
+    }
+  }) + '\n'
+const PAST_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS = TURN_TEXT_WAIT_SHORTENED_BUT_LONGER_THAN_THAT_MS * 2
+
+// CC§2
+describe('a tab whose next message began, and was read, before the Stop of the turn it waited for', () => {
+  const FIRST = { said: ['Check the build'], reply: 'The build passed.' }
+  const SECOND = { said: ['Check the docs'], reply: 'The docs are fine.' }
+
+  it.each([
+    {
+      order: 'the second’s own prompt report comes right after that Stop',
+      where: 'on another machine',
+      theSecondReportsItsPrompt: true,
+      theSecondIsOverToo: false,
+      id: '1'
+    },
+    {
+      order: 'the second’s prompt was reported while the first ran, under the first’s id',
+      where: 'on another machine',
+      theSecondReportsItsPrompt: false,
+      theSecondIsOverToo: false,
+      id: '2'
+    },
+    {
+      order: 'the second’s reply was read before that Stop as well',
+      where: 'on another machine',
+      theSecondReportsItsPrompt: true,
+      theSecondIsOverToo: true,
+      id: '3'
+    },
+    {
+      order: 'the second’s own prompt report comes right after that Stop',
+      where: 'on this Mac',
+      theSecondReportsItsPrompt: true,
+      theSecondIsOverToo: false,
+      id: '4'
+    }
+  ] as const)(
+    'ends each turn once, at its own Stop, with its own message and its own reply, though all was written in one second: $where, $order',
+    async ({ where, theSecondReportsItsPrompt, theSecondIsOverToo, id }) => {
+      await withTab(`45300000-0000-4000-8000-00000000000${id}`, where, async (tab) => {
+        const allWrittenAt = wholeSecondOnAClock(0)
+        const at = allWrittenAt / 1000
+        const [first, next] = [`first-${id}`, `next-${id}`]
+        tab.hookLog('prompt', { promptId: first, at })
+        if (!theSecondReportsItsPrompt) tab.hookLog('prompt', { promptId: first, at })
+        await expect.poll(tab.status, A_FILE_IS_READ_WITHIN).toBe('working')
+        const theSecondsReply = says(SECOND.reply, allWrittenAt + 400)
+        tab.transcript(
+          anotherSessionSends(FIRST.said[0], first, allWrittenAt + 100),
+          says(FIRST.reply, allWrittenAt + 200),
+          anotherSessionSends(SECOND.said[0], next, allWrittenAt + 300),
+          ...(theSecondIsOverToo ? [theSecondsReply] : [])
+        )
+        await tab.hasRead(theSecondIsOverToo ? SECOND.reply : SECOND.said[0])
+        expect(tab.endedTurns()).toEqual([])
+
+        tab.hookLog('stop', { promptId: first, at })
+        if (theSecondReportsItsPrompt) tab.hookLog('prompt', { promptId: next, at })
+        if (!theSecondIsOverToo) {
+          await expect.poll(tab.endedTurns, A_FILE_IS_READ_WITHIN).toEqual([FIRST])
+          await new Promise((r) => setTimeout(r, PAST_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS))
+          expect(tab.endedTurns()).toEqual([FIRST])
+          tab.transcript(theSecondsReply)
+          await tab.hasRead(SECOND.reply)
+          expect(tab.endedTurns()).toEqual([FIRST])
+        }
+
+        tab.hookLog('stop', { promptId: next, at })
+        await expect.poll(tab.endedTurns, A_FILE_IS_READ_WITHIN).toEqual([FIRST, SECOND])
       })
     }
   )

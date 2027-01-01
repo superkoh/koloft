@@ -316,7 +316,8 @@ your Mac
           <li>A turn that only finishes sends nothing.</li>
           <li>
             A session with no room that stops by surprise gets one line in your butler's channel:
-            <code>⚠ &lt;session&gt; stopped unexpectedly.</code>
+            <code>⚠ &lt;session&gt; stopped unexpectedly.</code> Sessions that stop together share
+            one line, which names them all.
           </li>
           <li>
             A password, code, sign-in, robot check, Instructions or
@@ -397,7 +398,9 @@ your Mac
           </li>
           <li>
             Press a key in the session's terminal at the Mac, and the room folds away (Discord
-            archives it). It comes back when you ask your butler again or write in it.
+            archives it). If the session is still working on something you wrote from Discord, that
+            one answer still comes into the room when it is ready, and the room folds away again.
+            The room comes back when you ask your butler again or write in it.
           </li>
           <li>
             It keeps the same room after <code>/clear</code>, a resume, a restart, or a restart of
