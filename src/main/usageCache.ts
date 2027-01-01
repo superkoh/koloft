@@ -27,6 +27,10 @@ export interface UsageCacheDeps {
 }
 
 const FILES_AT_ONCE = 16
+
+const isUnchanged = (entry: CachedUsageFile | undefined, now: FileStat): entry is CachedUsageFile =>
+  entry?.mtimeMs === now.mtimeMs && entry.size === now.size
+
 export class UsageCache {
   private reading = false
   private lastSnapshot: Promise<unknown> = Promise.resolve()
@@ -61,11 +65,6 @@ export class UsageCache {
     return mark
   }
 
-  // AGY§8
-  private async onlyTheCacheKnowsModelsOf({ db }: UsageFile): Promise<boolean> {
-    return db !== undefined && !(await this.deps.stat(db))
-  }
-
   private async refresh(): Promise<void> {
     this.reading = true
     const ended = (): void => {
@@ -79,19 +78,14 @@ export class UsageCache {
       const present = new Set<string>()
       const stale = new Map<string, UsageFile & FileStat>()
       const scannedBy = this.deps.scanner()
-      for (const [i, f] of listed.entries()) {
+      listed.forEach((f, i) => {
         const stat = stats[i]
-        if (!stat) continue
+        if (!stat) return
         present.add(f.file)
         const entry = cached[f.file]
-        const unchanged = entry?.mtimeMs === stat.mtimeMs && entry.size === stat.size
-        if (
-          unchanged &&
-          (entry.scannedBy === scannedBy || (await this.onlyTheCacheKnowsModelsOf(f)))
-        )
-          entry.workspace = f.workspace
+        if (isUnchanged(entry, stat) && entry.scannedBy === scannedBy) entry.workspace = f.workspace
         else stale.set(f.file, { ...f, ...stat })
-      }
+      })
       const gone = Object.keys(cached).filter((file) => !present.has(file))
       for (const file of gone) {
         this.changedFilesOf(cached[file].backend)
@@ -103,11 +97,14 @@ export class UsageCache {
       }
       this.deps.scan(
         [...stale.values()],
-        ({ file, ...scanned }) => {
+        ({ file, dbGone, ...scanned }) => {
           const f = stale.get(file)
           if (!f) return
           this.changedFilesOf(f.backend)
-          cached[file] = { ...f, ...scanned, scannedBy }
+          const entry = cached[file]
+          // AGY§8
+          const onlyTheCacheKnowsItsModels = dbGone && isUnchanged(entry, f)
+          cached[file] = { ...(onlyTheCacheKnowsItsModels ? entry : scanned), ...f, scannedBy }
         },
         () => {
           this.cached.save()

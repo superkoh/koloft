@@ -511,14 +511,17 @@ function everyAgentsUsage(homes: Homes): AgentWithUsage[] {
   ]
 }
 
-async function readUsage(homes: Homes): Promise<{ listed: UsageFile[]; read: UsageRead }> {
+async function readUsage(
+  homes: Homes,
+  scanner = 'scanner-1'
+): Promise<{ listed: UsageFile[]; read: UsageRead }> {
   let listed: UsageFile[] = []
   let finished!: () => void
   const changed = new Promise<void>((resolve) => (finished = resolve))
   const agents = everyAgentsUsage(homes)
   const usage = new UsageCache({
     cacheFile: () => path.join(root, 'usage-cache.json'),
-    scanner: () => 'scanner-1',
+    scanner: () => scanner,
     listFiles: async () => (listed = await usageFilesOf(agents, [MACHINE])),
     stat: statOf,
     scan: (files, scanned, ended) =>
@@ -573,11 +576,13 @@ function rowsText(read: UsageRead): string {
 }
 
 describe("usage records read from every agent's own files, on this Mac and from a machine", () => {
+  let homes: Homes
   let got: { listed: UsageFile[]; read: UsageRead }
 
   beforeAll(async () => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-usage-records-')))
-    got = await readUsage(seed())
+    homes = seed()
+    got = await readUsage(homes)
   })
   afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
@@ -600,6 +605,12 @@ describe("usage records read from every agent's own files, on this Mac and from 
       'ssh://box/home/me/app': { 'c-remote': 300 + 100 },
       '': { 'c-outside': 200 + 80 }
     })
+  })
+
+  it('reads them again with a newer scanner into the same records, models and prices, though the db of an Antigravity conversation is gone since', async () => {
+    fs.rmSync(path.join(homes.geminiDir, 'antigravity-cli', 'conversations', 'g-one.db'))
+    const again = await readUsage(homes, 'scanner-2')
+    expect(rowsText(again.read)).toBe(rowsText(got.read))
   })
 })
 

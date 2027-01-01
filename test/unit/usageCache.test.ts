@@ -173,7 +173,7 @@ describe('UsageCache', () => {
     expect(runs).toHaveLength(3)
   })
 
-  it('keeps the records of an Antigravity transcript an older scanner read once its conversation db, which named the models, is gone', async () => {
+  it('keeps the records of an unchanged Antigravity transcript when a newer scanner finds its conversation db, which named the models, gone, and asks for it no more', async () => {
     const conversation = (id: string): UsageFile => ({
       file: `/brain/${id}/transcript.jsonl`,
       backend: 'agy',
@@ -184,17 +184,19 @@ describe('UsageCache', () => {
     const cleaned = conversation('cleaned')
     const whole = conversation('whole')
     listed = [cleaned, whole]
-    stats = new Map(
-      [cleaned.file, cleaned.db!, whole.file, whole.db!].map((f) => [f, { mtimeMs: 1, size: 10 }])
-    )
+    stats = new Map(listed.map(({ file }) => [file, { mtimeMs: 1, size: 10 }]))
     await cache().read()
     finish(runs[0], { [cleaned.file]: [record('cleaned', 5)], [whole.file]: [record('whole', 7)] })
-    stats.delete(cleaned.db!)
+
+    await cache('scanner-2').read()
+    const withoutModel = { ...record('cleaned', 5), model: '' }
+    runs[1].scanned({ file: cleaned.file, records: [withoutModel], dbGone: true })
+    runs[1].scanned({ file: whole.file, records: [record('whole', 70)], dbGone: false })
+    runs[1].ended()
 
     const { rows } = await cache('scanner-2').read()
-
-    expect(runs[1].files.map((f) => f.file)).toEqual([whole.file])
-    expect(rows.map((r) => r.outTok)).toEqual([5, 7])
+    expect(runs).toHaveLength(2)
+    expect(rows).toMatchObject([record('cleaned', 5), record('whole', 70)])
   })
 
   it('gives a usage cache reopened from its file its own Claude Code records, though another cache asked the same agents first', async () => {
