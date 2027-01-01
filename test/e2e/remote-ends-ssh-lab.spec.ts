@@ -10,10 +10,12 @@ import {
   expectNoToastAtAnyMomentOfAWindow,
   launchApp,
   osOutlets,
+  ownerIsAtTheMac,
   pendingAttention,
   quitAndClose
 } from './helpers/app'
 import { installCodex, seedSettings, type E2EEnv } from './helpers/env'
+import { AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS } from './helpers/handOver'
 import { defaultControlDir } from '../../src/main/remote/ssh'
 import { mirrorHookDir } from '../../src/main/remote/paths'
 import {
@@ -263,7 +265,6 @@ async function koloftHelpAnswersInCodexTab(page: Page, tabId: string): Promise<v
 }
 
 const A_QUESTION_OF_ITS_OWN = '/ask Ship it?|Yes|No'
-const AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS = 15_000
 const SEVERAL_MIRROR_PULLS_MS = 30_000
 const LEFT_ALONE_BEFORE_A_NUDGE_MS = 3_000
 const THE_QUESTION_A_NUDGE_HAS_IT_ASK = '/ask Next step?|Go on|Close it'
@@ -445,6 +446,7 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
         .toBe(1)
       const row = wsRows(page, 'kt-key')
       await expect(row).toHaveClass(/\bst-approval\b/, { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+      ownerIsAtTheMac(env)
       await row.click()
       const attached = (await row.getAttribute('data-tab-id'))!
       await screenOf(page, attached, A_TURN_THROUGH_THE_MIRROR_MS).toContain('Ship it?')
@@ -505,6 +507,7 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
         .toBe(1)
       const row = wsRows(page, 'kt-key')
       await expect(row).toHaveClass(/\bst-approval\b/, { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
+      ownerIsAtTheMac(env)
       await row.click()
       const attached = (await row.getAttribute('data-tab-id'))!
       await screenOf(page, attached, A_TURN_THROUGH_THE_MIRROR_MS).toContain(A_DIALOG_ON_SCREEN)
@@ -560,6 +563,7 @@ test.describe('how a Claude Code and a Codex session on a real sshd machine behi
         await expect
           .poll(() => fs.existsSync(mirrored), { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
           .toBe(false)
+        ownerIsAtTheMac(env)
         await wsRows(page, 'kt-key').click()
         await expect.poll(() => timesHandedItsQuestion(lab), { timeout: 60_000 }).toBe(1)
         const asksTheOwnerNow = async (p: Page): Promise<boolean> =>
