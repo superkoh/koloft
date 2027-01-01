@@ -292,6 +292,7 @@ export function makeBatch({
       log(`Running e2e: ${specs.join(' ')}`)
       const e2e = await withHeartbeat(log, 'running e2e', () => runE2e(dir, specs, own, mustRun))
       for (const s of e2e.skipped ?? []) log(`  skipped: ${s}`)
+      if (e2e.diskFull) throw new Error(e2e.why)
       result = {
         ...result,
         ok: !e2e.why,

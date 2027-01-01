@@ -8,8 +8,12 @@ import { THIS_TEST_RUNS } from './helpers/endsWithThisTest'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 // @ts-expect-error
 import { sshArgs } from '../../scripts/macos-vm.mjs'
+// @ts-expect-error
+import { NO_ROOM_IN_THE_VM_EXIT } from '../../scripts/local-verify/e2e.mjs'
 
-const VM_SCRIPT = pathToFileURL(path.resolve(__dirname, '../../scripts/e2e/vm.mjs')).href
+const SCRIPTS = path.resolve(__dirname, '../../scripts')
+const VM_SCRIPT = pathToFileURL(path.join(SCRIPTS, 'e2e/vm.mjs')).href
+const THIS_MAC_CAN_RUN_THE_VM = process.platform === 'darwin' && process.arch === 'arm64'
 const VM_NAME = 'koloft-e2e'
 const VM_IP = '192.0.2.1'
 const WANTED_DISK_GB = 60
@@ -53,7 +57,8 @@ until [ $# -eq 0 ]; do
     *@${VM_IP})
       shift
       ends_if_the_link_is_down
-      PATH="$FAKE_VM/guest-bin" /bin/sh -c "$*"
+      in_the_guest=$(echo "$*" | /usr/bin/sed "s#\${FAKE_COPIES_ON_THE_MAC:-no copies}#$FAKE_COPIES#g")
+      PATH="$FAKE_VM/guest-bin" /bin/sh -c "$in_the_guest"
       ended=$?
       ends_if_the_link_is_down
       exit $ended ;;
@@ -68,6 +73,7 @@ const FAKE_GUEST_TOOLS = {
   rsync: `#!/bin/sh
 for copy; do :; done
 name=$(/usr/bin/basename "$copy")
+[ -d "$copy" ] || { echo "rsync: $copy: No such file or directory" >&2; exit 11; }
 /bin/cp "$FAKE_VM/free-kib-last-seen" "$FAKE_VM/free-kib-seen-before-the-copy"
 echo "$name starts its copy" >> "$FAKE_VM/events"
 while [ -f "$FAKE_VM/hold-copies" ] && ${THIS_TEST_RUNS}; do /bin/sleep 0.05; done
@@ -96,12 +102,18 @@ exec /bin/ls "$@"
 echo /sbin/launchd
 [ ! -f "$FAKE_VM/tests-go-on" ] || /bin/cat "$FAKE_VM/tests-go-on"
 `,
-  df: `#!/bin/sh
-echo "$(/usr/bin/basename "$2") looks at the free space" >> "$FAKE_VM/events"
-copies=$(/bin/ls "$FAKE_COPIES" | /usr/bin/wc -l)
+  'free-kib': `#!/bin/sh
+copies=$(/bin/ls -d "$FAKE_COPIES"/*/node_modules 2>/dev/null | /usr/bin/wc -l)
 given_back=0
 [ -f "$FAKE_VM/given-back-kib" ] && read -r given_back < "$FAKE_VM/given-back-kib"
-free=$((FAKE_FREE_KIB_WITH_NO_COPIES - copies * ${KIB_PER_GIB} + given_back))
+echo $((FAKE_FREE_KIB_WITH_NO_COPIES - copies * ${KIB_PER_GIB} + given_back))
+`,
+  df: `#!/bin/sh
+case "$2" in
+  "$FAKE_COPIES"/*) [ -e "$2" ] || { echo "df: $2: No such file or directory" >&2; exit 1; } ;;
+esac
+echo "$(/usr/bin/basename "$2") looks at the free space" >> "$FAKE_VM/events"
+free=$(free-kib)
 echo $free > "$FAKE_VM/free-kib-last-seen"
 echo "Filesystem 1024-blocks Used Available Capacity Mounted"
 echo "/dev/disk3s5 62000000 0 $free 50% /"
@@ -113,6 +125,10 @@ case "$1 $2" in
     for target in "$@"; do
       case "$target" in rm|mkdir|-rf|-p) ;; *..*) refuse "$@" ;; "$FAKE_COPIES"/?*) ;; *) refuse "$@" ;; esac
     done
+    if [ "$1" = mkdir ] && [ ! -d "$3" ] && [ "$(free-kib)" -le 0 ]; then
+      echo "mkdir: $3: No space left on device" >&2
+      exit 1
+    fi
     exec "/bin/$@" ;;
   "chown admin"|"lsof -d") exit 0 ;;
   "launchctl asuser") exec /bin/sh "$FAKE_VM/tests" "$@" ;;
@@ -143,23 +159,13 @@ function onAFakeMac(env: Record<string, string> = {}) {
   writeCommand(bin, 'ssh', FAKE_SSH_RUNNING_THE_COMMAND_WITH_GUEST_TOOLS_ONLY)
   for (const [name, text] of Object.entries(FAKE_GUEST_TOOLS))
     writeCommand(path.join(vm, 'guest-bin'), name, text)
-  const run = async (call: string, onOutput: (soFar: string) => void = () => {}) => {
-    const child = spawn(
-      process.execPath,
-      [
-        '--input-type=module',
-        '-e',
-        `const vm = await import(${JSON.stringify(VM_SCRIPT)})
-const stop = { asked: null, actions: [] }
-try { await ${call} } catch (error) { process.stderr.write(error.message) }`
-      ],
-      {
-        cwd: home,
-        env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, FAKE_VM: vm, ...env },
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: CHILD_DEADLINE_MS
-      }
-    )
+  const runNode = async (args: string[], onOutput: (soFar: string) => void = () => {}) => {
+    const child = spawn(process.execPath, args, {
+      cwd: home,
+      env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, FAKE_VM: vm, ...env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: CHILD_DEADLINE_MS
+    })
     let output = ''
     let stderr = ''
     child.stdout.setEncoding('utf8').on('data', (text: string) => {
@@ -167,14 +173,21 @@ try { await ${call} } catch (error) { process.stderr.write(error.message) }`
       onOutput(output)
     })
     child.stderr.setEncoding('utf8').on('data', (text: string) => (stderr += text))
-    await once(child, 'close')
+    const [exitCode] = await once(child, 'close')
     expect(linesOf(path.join(vm, 'refused-sudo'))).toEqual([])
-    return stderr
+    return { stderr, exitCode }
+  }
+  const run = async (call: string, onOutput?: (soFar: string) => void) => {
+    const script = `const vm = await import(${JSON.stringify(VM_SCRIPT)})
+const stop = { asked: null, actions: [] }
+try { await ${call} } catch (error) { process.stderr.write(error.message) }`
+    return (await runNode(['--input-type=module', '-e', script], onOutput)).stderr
   }
   return {
     home,
     vm,
     run,
+    runNode,
     runs: path.join(home, 'Library', 'Caches', 'koloft-e2e-vm', 'shared', 'runs')
   }
 }
@@ -209,26 +222,29 @@ describe('the disk the test VM starts with', () => {
 
 const MINE = 'mine'
 
-function vmHoldingCopies(input: { freeGib: number; oldestFirst: string[]; copied: string[] }) {
+function vmHoldingCopies(input: { freeGib: number; oldestFirst: string[] }) {
   const repo = tmp()
   execFileSync('git', ['init', '-q', repo])
-  const copies = path.join(repo, '.claude', 'worktrees')
+  const onTheMac = path.join(repo, '.claude', 'worktrees')
+  const copies = tmp()
+  for (const name of [MINE, ...input.oldestFirst])
+    fs.mkdirSync(path.join(onTheMac, name), { recursive: true })
   input.oldestFirst.forEach((name, i) => {
     const copy = path.join(copies, name)
-    fs.mkdirSync(copy, { recursive: true })
-    if (input.copied.includes(name)) fs.mkdirSync(path.join(copy, 'node_modules'))
+    fs.mkdirSync(path.join(copy, 'node_modules'), { recursive: true })
     fs.utimesSync(copy, 1_000_000 + i * 1000, 1_000_000 + i * 1000)
   })
-  const { vm, run, runs } = onAFakeMac({
+  const mac = onAFakeMac({
+    FAKE_COPIES_ON_THE_MAC: onTheMac,
     FAKE_COPIES: copies,
     FAKE_FREE_KIB_WITH_NO_COPIES: String((input.freeGib + input.oldestFirst.length) * KIB_PER_GIB)
   })
   const runFrom = (name: string, onOutput?: (soFar: string) => void) =>
-    run(
-      `vm.runInVm({ stop, ip: '${VM_IP}', cwd: ${JSON.stringify(path.join(copies, name))} })`,
+    mac.run(
+      `vm.runInVm({ stop, ip: '${VM_IP}', cwd: ${JSON.stringify(path.join(onTheMac, name))} })`,
       onOutput
     )
-  return { copies, vm, run, runs, runFrom }
+  return { ...mac, onTheMac, copies, runFrom }
 }
 
 type OtherRun = { pid: number; workers: number; waitingSince?: number }
@@ -241,16 +257,23 @@ async function startRun(input: {
   gibGivenBackOnceItSaysItWaits?: number
 }) {
   const otherRuns = Object.entries(input.otherRuns ?? {})
-  const { copies, vm, runs, runFrom } = vmHoldingCopies({
+  const { onTheMac, copies, vm, runs, runFrom } = vmHoldingCopies({
     freeGib: input.freeGib,
-    oldestFirst: [MINE, ...otherRuns.map(([name]) => name), ...(input.idleOldestFirst ?? [])],
-    copied: input.mineIsCopied ? [MINE] : []
+    oldestFirst: [
+      ...(input.mineIsCopied ? [MINE] : []),
+      ...otherRuns.map(([name]) => name),
+      ...(input.idleOldestFirst ?? [])
+    ]
   })
   for (const [name, holder] of otherRuns) {
     fs.mkdirSync(path.join(runs, name), { recursive: true })
     fs.writeFileSync(
       path.join(runs, name, 'copy'),
-      JSON.stringify({ ...holder, since: new Date().toISOString(), copy: path.join(copies, name) })
+      JSON.stringify({
+        ...holder,
+        since: new Date().toISOString(),
+        copy: path.join(onTheMac, name)
+      })
     )
   }
   let saidItWaits = false
@@ -303,6 +326,38 @@ describe('a run in a test VM with little free space, each copy in it taking 1 Gi
     expect(firstCopy.copyStarted).toBe(false)
   })
 
+  it('makes room from the idle copies first when the disk is completely full and the worktree has no folder in the VM yet, then goes on', async () => {
+    const run = await startRun({
+      freeGib: 0,
+      idleOldestFirst: ['6-oldest', '5', '4', '3', '2', '1', '0-newest'],
+      mineIsCopied: false
+    })
+    expect(run.copiesLeft).toEqual(['0-newest', MINE])
+    expect(run.copyStarted).toBe(true)
+  })
+
+  it.runIf(THIS_MAC_CAN_RUN_THE_VM)(
+    'ends npm run test:e2e with the exit code the merger reads as a full disk when it is refused for too little room',
+    async () => {
+      const { onTheMac, vm, runNode } = vmHoldingCopies({ freeGib: 2, oldestFirst: [MINE] })
+      fs.writeFileSync(path.join(vm, 'disk'), String(WANTED_DISK_GB))
+      const checkout = path.join(onTheMac, MINE)
+      const scripts = path.join(checkout, 'scripts')
+      fs.cpSync(SCRIPTS, scripts, { recursive: true })
+      writeCommand(path.join(checkout, 'test/e2e'), 'a.spec.ts', '')
+      writeCommand(path.join(checkout, 'node_modules/electron'), 'path.txt', '')
+      writeCommand(
+        path.join(checkout, 'node_modules/@playwright/test'),
+        'cli.js',
+        `const suites = [{ title: 'a.spec.ts', file: 'a.spec.ts', specs: [{ title: 'a' }] }]
+require('fs').writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_NAME, JSON.stringify({ suites }))`
+      )
+      const { stderr, exitCode } = await runNode([path.join(scripts, 'e2e.mjs')])
+      expect(stderr).toMatch(/GiB free/)
+      expect(exitCode).toBe(NO_ROOM_IN_THE_VM_EXIT)
+    }
+  )
+
   it('says it waits while another run has tests running in the VM, and goes on once that run gives enough room back', async () => {
     const run = await startRun({
       freeGib: 3,
@@ -335,8 +390,7 @@ describe('two runs from different worktrees that copy into the test VM at the sa
   it('the later one looks at the free space only once the first has ended its copy', async () => {
     const { vm, runFrom } = vmHoldingCopies({
       freeGib: 20,
-      oldestFirst: ['first', 'later'],
-      copied: ['first', 'later']
+      oldestFirst: ['first', 'later']
     })
     const events = () => linesOf(path.join(vm, 'events'))
     const hold = path.join(vm, 'hold-copies')
@@ -372,11 +426,7 @@ const TESTS_IN_THE_VM = {
 type Tests = keyof typeof TESTS_IN_THE_VM
 
 function vmToRunTestsIn() {
-  const { copies, vm, run, runs } = vmHoldingCopies({
-    freeGib: 20,
-    oldestFirst: [MINE],
-    copied: [MINE]
-  })
+  const { onTheMac, vm, run, runs } = vmHoldingCopies({ freeGib: 20, oldestFirst: [MINE] })
   const macHalf = path.join(vm, 'mac-half-runs')
   const onlyMacHalf = path.join(vm, 'only-the-mac-half-runs')
   const runTests = async (tests: Tests, { stoppedByTheUser = false, hasAMacHalf = false } = {}) => {
@@ -384,7 +434,7 @@ function vmToRunTestsIn() {
       path.join(vm, 'tests'),
       `PATH=/usr/bin:/bin\necho started\n${TESTS_IN_THE_VM[tests]}\n`
     )
-    const cwd = path.join(copies, MINE)
+    const cwd = path.join(onTheMac, MINE)
     const seen = path.join(vm, 'seen.json')
     let printed = ''
     const said = await run(

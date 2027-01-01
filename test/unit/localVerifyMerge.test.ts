@@ -5,6 +5,8 @@ import os from 'os'
 import path from 'path'
 // @ts-expect-error
 import * as untyped from '../../scripts/local-verify/index.mjs'
+// @ts-expect-error
+import { NO_ROOM_IN_THE_VM_EXIT } from '../../scripts/local-verify/e2e.mjs'
 
 type RunResult = { status: number | null; stdout: string; stderr: string }
 type Run = (cmd: string, args: string[], o?: { cwd?: string; env?: object }) => Promise<RunResult>
@@ -94,7 +96,7 @@ const lv = untyped as {
     folder: string,
     pr: number,
     since: string
-  ) => { outcome: string; note?: string } | null
+  ) => { outcome: string; why?: string | null; note?: string } | null
   outcomeOf: (o: {
     pr: number
     label: string
@@ -593,11 +595,21 @@ describe('which e2e specs a batch runs', () => {
     )
   })
 
+  const FAILED_ASSERTION = 'Error: expect(received).toBe(expected)'
+
+  function triesOf(status: string, message: string): { errors: { message: string }[] }[] {
+    const failed = { errors: [{ message }] }
+    if (status === 'unexpected') return [failed, failed]
+    return status === 'flaky' ? [failed, { errors: [] }] : [{ errors: [] }]
+  }
+
   function playwrightReadingTheCheckout(
     ran: string[][],
-    statuses: { [title: string]: string } = {}
+    statuses: { [title: string]: string } = {},
+    message = FAILED_ASSERTION
   ): Run {
     const ok = { status: 0, stdout: '', stderr: '' }
+    const statusOf = (title: string): string => statuses[title] ?? 'expected'
     const suiteOf = (cwd: string, file: string, keep: (title: string) => boolean) => ({
       title: file,
       file,
@@ -608,7 +620,7 @@ describe('which e2e specs a batch runs', () => {
         .map((title, i) => ({
           title,
           line: i + 1,
-          tests: [{ status: statuses[title] ?? 'expected' }]
+          tests: [{ status: statusOf(title), results: triesOf(statusOf(title), message) }]
         }))
         .filter((s) => s.title !== '' && keep(`${file} › ${s.title}`))
     })
@@ -637,8 +649,10 @@ describe('which e2e specs a batch runs', () => {
       const files = [...new Set(list.map((l) => l.split(' › ')[0]))].filter((f) => there(cwd, f))
       const keep = (title: string): boolean =>
         list.includes(title) || list.includes(title.split(' › ')[0])
-      fs.writeFileSync(out, JSON.stringify({ suites: files.map((f) => suiteOf(cwd, f, keep)) }))
-      return ok
+      const suites = files.map((f) => suiteOf(cwd, f, keep))
+      fs.writeFileSync(out, JSON.stringify({ suites }))
+      const failed = suites.some((s) => s.specs.some((c) => statusOf(c.title) === 'unexpected'))
+      return { ...ok, status: failed ? 1 : 0 }
     }
   }
 
@@ -681,18 +695,20 @@ describe('which e2e specs a batch runs', () => {
 
   const AGENT_CASE = 'asks a real agent'
 
-  async function rigWithAgentCaseOnMain(status: string) {
+  async function rigWithAgentCaseOnMain(ends: string | Run) {
     const r = rig()
     r.pushToMain({ 'test/e2e/agent.spec.ts': `${AGENT_CASE}\n` })
-    r.runsTheRealE2eWith(playwrightReadingTheCheckout([], { [AGENT_CASE]: status }))
+    r.runsTheRealE2eWith(
+      typeof ends === 'string' ? playwrightReadingTheCheckout([], { [AGENT_CASE]: ends }) : ends
+    )
     return { r, agentCase: await caseId('agent.spec.ts', AGENT_CASE) }
   }
 
   async function batchOfTwoWhoseCountingRecordsShareTheAgentCase(
-    status: string,
+    ends: string | Run,
     alsoRecorded: string[] = []
   ) {
-    const { r, agentCase } = await rigWithAgentCaseOnMain(status)
+    const { r, agentCase } = await rigWithAgentCaseOnMain(ends)
     const specs = [agentCase, ...alsoRecorded]
     r.records.set(1, { head: r.openPr(1, { 'a.txt': 'a\n' }), specs })
     r.records.set(2, { head: r.openPr(2, { 'b.txt': 'b\n' }), specs })
@@ -705,16 +721,71 @@ describe('which e2e specs a batch runs', () => {
     expect(r.logs.some((l) => /skipped/.test(l) && l.includes(AGENT_CASE))).toBe(true)
   })
 
-  it('sends back the PRs whose records still count when a case they recorded fails in the batch', async () => {
-    const { result } = await batchOfTwoWhoseCountingRecordsShareTheAgentCase('unexpected')
-    expect(result).toMatchObject({ merged: [], rejected: [1, 2] })
-  })
+  it.each([
+    ['fails in the batch', FAILED_ASSERTION],
+    [
+      'fails in the batch for its own reason, its error quoting a full-disk message it waited for',
+      `${FAILED_ASSERTION}\n\nExpected: "Could not start: No space left on device"\nReceived: ""`
+    ]
+  ])(
+    'sends back the PRs whose records still count when a case they recorded %s',
+    async (_, message) => {
+      const { result } = await batchOfTwoWhoseCountingRecordsShareTheAgentCase(
+        playwrightReadingTheCheckout([], { [AGENT_CASE]: 'unexpected' }, message)
+      )
+      expect(result).toMatchObject({ merged: [], rejected: [1, 2] })
+    }
+  )
 
   it('sends back the PRs whose records still count when a whole spec file they recorded has no test in the batch', async () => {
     const gone = 'test/e2e/gone.spec.ts'
     const { r, result } = await batchOfTwoWhoseCountingRecordsShareTheAgentCase('expected', [gone])
     expect(result).toMatchObject({ merged: [], rejected: [1, 2] })
     for (const c of r.comments) expect(c.body).toContain(`no test ran in ${gone}`)
+  })
+
+  const DISK_FULL = "Error: ENOSPC: no space left on device, mkdir '/var/folders/x/koloft-e2e'"
+
+  const runThatEndsBeforeAnyTest =
+    (status: number, report?: object): Run =>
+    async (cmd, args, o = {}) => {
+      if (!args.includes('--test-list')) return playwrightReadingTheCheckout([])(cmd, args, o)
+      const out = (o.env as { PLAYWRIGHT_JSON_OUTPUT_NAME: string }).PLAYWRIGHT_JSON_OUTPUT_NAME
+      if (report) fs.writeFileSync(out, JSON.stringify(report))
+      return { status, stdout: '', stderr: '' }
+    }
+
+  it.each([
+    [
+      'a test fails on the full disk',
+      playwrightReadingTheCheckout([], { [AGENT_CASE]: 'unexpected' }, DISK_FULL)
+    ],
+    [
+      'no test starts because a worker cannot make its folder on the full disk',
+      runThatEndsBeforeAnyTest(1, { suites: [], errors: [{ message: DISK_FULL }] })
+    ],
+    [
+      'the run is refused for too little free space and leaves no report',
+      runThatEndsBeforeAnyTest(NO_ROOM_IN_THE_VM_EXIT)
+    ]
+  ])(
+    'says the disk is full and keeps every PR queued with its label, no comment on any, when %s',
+    async (_, ends) => {
+      const { r, result } = await batchOfTwoWhoseCountingRecordsShareTheAgentCase(ends)
+      expect(result).toMatchObject({ ok: false, merged: [], rejected: [] })
+      expect(r.comments).toEqual([])
+      for (const n of [1, 2]) {
+        expect(r.prs.get(n)).toMatchObject({ state: 'OPEN', labels: [{ name: LABEL }] })
+        expect(lv.latestResult(r.folder, n, '')!.why).toMatch(/\bdisk\b.*\bfull\b/)
+      }
+    }
+  )
+
+  it('merges the PRs when a case met a full disk on its first try and passed on the next', async () => {
+    const { result } = await batchOfTwoWhoseCountingRecordsShareTheAgentCase(
+      playwrightReadingTheCheckout([], { [AGENT_CASE]: 'flaky' }, DISK_FULL)
+    )
+    expect(result).toMatchObject({ merged: [1, 2], rejected: [] })
   })
 
   it.each([
