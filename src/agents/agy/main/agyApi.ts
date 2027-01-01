@@ -199,7 +199,31 @@ function waitedFromTo(step: Record<string, unknown>): { since: string; left?: st
   }
 }
 
-const withoutSpaces = (text: string): string => text.replace(/\s+/g, '')
+const withoutSpacesAndUnseen = (text: string): string => text.replace(/[\s\p{Cc}\p{Cf}]+/gu, '')
+
+function escapeOf(character: string): string {
+  if (character === '\t') return '\\t'
+  if (character === '\r') return '\\r'
+  const code = character.codePointAt(0)!
+  const hex = code.toString(16)
+  if (code < 0x80) return `\\x${hex.padStart(2, '0')}`
+  return code <= 0xffff ? `\\u${hex.padStart(4, '0')}` : `\\U${hex.padStart(8, '0')}`
+}
+
+// AGY§10
+const withUnseenCharactersEscaped = (text: string): string =>
+  text.replaceAll('\r\n', '\n').replace(/(?!\n)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\ufffd]/gu, escapeOf)
+
+const LINES_A_BOX_SHOWS = 4
+function foldedAsInABox(text: string): string {
+  const lines = text.split('\n')
+  const hidden = lines.length - LINES_A_BOX_SHOWS
+  if (hidden <= 0) return text
+  return `${lines.slice(0, LINES_A_BOX_SHOWS).join('\n')}⋯ (${hidden} lines hidden)`
+}
+
+const wholeAndFolded = (text: string): string[] =>
+  [text, foldedAsInABox(text)].map(withoutSpacesAndUnseen)
 
 const targetOf = (step: Record<string, unknown>): string =>
   str(record(record(record(step.requestedInteraction).permission).resource).target) ?? ''
@@ -217,7 +241,7 @@ function boxOn(screen: string[] = []): string | undefined {
   if (end < 0) return undefined
   const above = screen.slice(0, end)
   const start = above.findLastIndex((line) => LINE_ABOVE_A_BOX.test(line)) + 1
-  return withoutSpaces(above.slice(start).join(''))
+  return withoutSpacesAndUnseen(above.slice(start).join(''))
 }
 
 // AGY§10
@@ -235,18 +259,26 @@ async function drawnInTheBox(
     await sleep(A_BOX_NOT_DRAWN_YET_IS_LOOKED_FOR_AGAIN_AFTER_MS)
     box = boxOn(await readScreen()) ?? ''
   }
-  const asks = waiting.map((w) => ({ w, target: withoutSpaces(targetOf(w.step)) }))
-  const read = asks.map((a) => a.target).filter((target) => target && box!.includes(target))
-  const stepsAskingFor = (target: string): WaitingStep[] =>
-    asks.filter((a) => a.target === target).map((a) => a.w)
-  const whole = read.find((target) => isDrawnWholeIn(box!, target))
-  if (whole) return stepsAskingFor(whole)
-  const longest = read.sort((a, b) => b.length - a.length)[0]
+  const asks = waiting.map((w) => {
+    const target = targetOf(w.step)
+    const escaped = wholeAndFolded(withUnseenCharactersEscaped(target))
+    return { w, escaped, drawn: [...escaped, ...wholeAndFolded(target)] }
+  })
+  const stepsDrawn = (as: (target: string) => boolean): WaitingStep[] =>
+    asks.filter((a) => a.drawn.some(as)).map((a) => a.w)
+  const isWhole = (target: string): boolean => isDrawnWholeIn(box!, target)
+  const escaped = asks.filter((a) => a.escaped.some(isWhole)).map((a) => a.w)
+  const whole = escaped.length ? escaped : stepsDrawn(isWhole)
+  if (whole.length) return whole
+  const longest = asks
+    .flatMap((a) => a.drawn)
+    .filter((target) => target && box!.includes(target))
+    .sort((a, b) => b.length - a.length)[0]
   if (!longest) return []
   const mayBeALongerOneCutShort = asks.some(
-    ({ target }) => target !== longest && target.includes(longest)
+    ({ drawn }) => !drawn.includes(longest) && drawn.some((target) => target.includes(longest))
   )
-  return mayBeALongerOneCutShort ? [] : stepsAskingFor(longest)
+  return mayBeALongerOneCutShort ? [] : stepsDrawn((target) => target === longest)
 }
 
 // AGY§10 AGY§16

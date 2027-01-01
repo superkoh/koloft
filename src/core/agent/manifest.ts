@@ -127,6 +127,7 @@ export interface AgentManifest {
   textItsMessagesCannotHold?: string
   ownLogFolderNames: readonly string[]
   tabFilesItsLaterProcessesRead: readonly string[]
+  shellSayingTabFilesItsJobsStartFromOrFailing: string
   atTopOfSessionFolder: AtTopOfSessionFolder
   envOfItsSessionThatMisleadsWhatStartsInside: EnvNames
   envNameOfItsSessionIdInCommandsItRuns: string
