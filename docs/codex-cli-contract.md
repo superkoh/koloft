@@ -8888,8 +8888,34 @@ and can answer with a tool call; one run per cell.
 
 Not observed: the real service, and macOS (the same code, inferred).
 
-Koloft dependents: `CODEX_WITH_NO_TOOLS` in `src/agents/codex/main/codexCatalog.ts`, which
-`koloftAssist` adds for a job that asks for no tools.
+### The apps connected in a ChatGPT account
+
+2027-01-01, codex-cli 0.161.0 (Koloft's oldest), 0.177.3 and 0.180.0 on macOS arm64,
+`CODEX_ONE_SHOT`'s argv, a throwaway `CODEX_HOME` with a copied ChatGPT login that has apps
+connected (a dummy refresh token), `-c model_provider` pointed at a stand-in that logs tool
+names and calls no account tool. Two runs per cell, all alike.
+
+- **A one-shot brings the apps along, mail among them.** `--ignore-user-config` skips
+  `config.toml`, so apps turned off there are on again.
+- **`--disable apps --disable plugins` leaves none.** Both names are stable features, on by
+  default, in `codex features list` of all three versions; every run answered with exit 0
+  and no warning about them, with a made-up API key too (one run per version).
+
+| what the model is offered | without the two | with them |
+| --- | --- | --- |
+| a model that calls tools directly, all three versions | `mcp__codex_apps__…` namespaces | no such namespace |
+| `gpt-6.1-sol` (code mode), 0.177.3 and 0.180.0: `codex_apps` in the request | 17 times | 0 |
+| the same, 0.161.0 | once, a fixed text on what an app is | the same text |
+| what code mode can reach (`ALL_TOOLS`, names only, one run each), 0.177.3 and 0.180.0 | 491 tools | 13, none of an app |
+| the same, 0.161.0 | 490 tools | 9, none of an app |
+
+- The other tools of the plain argv stay (`exec_command`, `image_gen`, goals, child agents).
+
+Not observed: a real model calling such a tool in a one-shot.
+
+Koloft dependents: `CODEX_ONE_SHOT` in `src/agents/codex/main/codexCatalog.ts` turns `apps`
+and `plugins` off for every job of `koloftAssist`, which runs on this Mac for sessions over
+SSH too; `CODEX_WITH_NO_TOOLS` there is what a job that asks for no tools adds to it.
 
 ## 49. Several asks at once: one box at a time, newest first, and an answer sent by the ask's id
 
