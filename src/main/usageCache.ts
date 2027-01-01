@@ -103,7 +103,8 @@ export class UsageCache {
           this.changedFilesOf(f.backend)
           const entry = cached[file]
           // AGY§8
-          const onlyTheCacheKnowsItsModels = dbGone && isUnchanged(entry, f)
+          const onlyTheCacheKnowsItsModels =
+            dbGone && isUnchanged(entry, f) && entry.records.some((r) => r.model)
           cached[file] = { ...(onlyTheCacheKnowsItsModels ? entry : scanned), ...f, scannedBy }
         },
         () => {

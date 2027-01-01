@@ -173,7 +173,7 @@ describe('UsageCache', () => {
     expect(runs).toHaveLength(3)
   })
 
-  it('keeps the records of an unchanged Antigravity transcript when a newer scanner finds its conversation db, which named the models, gone, and asks for it no more', async () => {
+  it('keeps the records of an unchanged Antigravity transcript when a newer scanner finds its conversation db, which named the models, gone, unless those name no model either, and asks for it no more', async () => {
     const conversation = (id: string): UsageFile => ({
       file: `/brain/${id}/transcript.jsonl`,
       backend: 'agy',
@@ -182,21 +182,39 @@ describe('UsageCache', () => {
       db: `/conversations/${id}.db`
     })
     const cleaned = conversation('cleaned')
+    const neverNamed = conversation('never-named')
     const whole = conversation('whole')
-    listed = [cleaned, whole]
+    const withoutModel = (id: string, outTok: number) => ({ ...record(id, outTok), model: '' })
+    listed = [cleaned, neverNamed, whole]
     stats = new Map(listed.map(({ file }) => [file, { mtimeMs: 1, size: 10 }]))
     await cache().read()
-    finish(runs[0], { [cleaned.file]: [record('cleaned', 5)], [whole.file]: [record('whole', 7)] })
+    finish(runs[0], {
+      [cleaned.file]: [record('cleaned', 5)],
+      [neverNamed.file]: [withoutModel('never-named', 6)],
+      [whole.file]: [record('whole', 7)]
+    })
 
     await cache('scanner-2').read()
-    const withoutModel = { ...record('cleaned', 5), model: '' }
-    runs[1].scanned({ file: cleaned.file, records: [withoutModel], dbGone: true })
+    runs[1].scanned({
+      file: cleaned.file,
+      records: [withoutModel('cleaned', 50)],
+      dbGone: true
+    })
+    runs[1].scanned({
+      file: neverNamed.file,
+      records: [withoutModel('never-named', 60)],
+      dbGone: true
+    })
     runs[1].scanned({ file: whole.file, records: [record('whole', 70)], dbGone: false })
     runs[1].ended()
 
     const { rows } = await cache('scanner-2').read()
     expect(runs).toHaveLength(2)
-    expect(rows).toMatchObject([record('cleaned', 5), record('whole', 70)])
+    expect(rows).toMatchObject([
+      record('cleaned', 5),
+      withoutModel('never-named', 60),
+      record('whole', 70)
+    ])
   })
 
   it('gives a usage cache reopened from its file its own Claude Code records, though another cache asked the same agents first', async () => {
