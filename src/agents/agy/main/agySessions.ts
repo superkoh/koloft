@@ -1537,6 +1537,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       readAgyConfig(machine, pick.account, remote.saidWhenTheMachineWantsAPasswordFirst(this.id)),
       this.pickToResumeOn(opts, launch)
     ])
+    const updateSwitchesNow = machine.updateSwitches(
+      agyManifest.envNamesThatSwitchItsUpdates,
+      config.shellFiles
+    )
     const picked = { ...opts, ...resumesOn }
     this.assertStarting()
     const tabId = opts.tabId ?? this.deps.pty.nextId()
@@ -1585,6 +1589,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         ...(signIn ? { [AGY_SIGN_IN_FROM_KOLOFT]: signIn } : {}),
         ...(ownerTitle ? { [AGY_OWNER_TITLE_ENV]: ownerTitle } : {})
       },
+      updateSwitchesNow,
       program: agyTab({
         tabId,
         account: pick.account,

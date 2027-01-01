@@ -11,6 +11,8 @@ import { agyPriceOf } from './shared/agyPrices'
 import { EMPTY_THE_BOX, ESC } from '@shared/lineEditKeys'
 import { SLOT_ADDITIONS, SLOT_FILLS } from './prompts/text'
 
+const INSERT_MODE_IN_VIM_ELSE_A_LETTER_WIPED_WITH_THE_BOX = 'i'
+
 export const agent = {
   id: 'agy',
   name: 'Antigravity',
@@ -70,7 +72,8 @@ export const agent = {
   },
   // AGY§25
   envNameOfItsSessionIdInCommandsItRuns: 'ANTIGRAVITY_CONVERSATION_ID',
-  envNamesThatSwitchItsUpdates: [],
+  // AGY§3
+  envNamesThatSwitchItsUpdates: ['AGY_CLI_DISABLE_AUTO_UPDATE'],
   shellTestThatABackgroundCopyRunsTheCommand: 'false',
   // AGY§21
   namedModels: [
@@ -91,8 +94,8 @@ export const agent = {
   // AGY§23
   inputBoxKeys: {
     clearALeftoverCommand: [],
-    makeEnterRunTheTypedText: [],
-    backToAnEmptyBox: [ESC, EMPTY_THE_BOX]
+    makeEnterRunTheTypedText: [ESC],
+    backToAnEmptyBox: [ESC, INSERT_MODE_IN_VIM_ELSE_A_LETTER_WIPED_WITH_THE_BOX + EMPTY_THE_BOX]
   },
   // AGY§13
   howToStopItsBackgroundTasks:

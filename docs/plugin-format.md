@@ -1182,7 +1182,8 @@ either:
   `(From Koloft:) `, and the key is added; a new conversation is added to every list whose
   `on()` holds when it binds, as it already knows. The plugin that hands in a news names its own
   list, so the saved record keeps that name. `src/main/index.ts` hands in Todo's `TODO_NEWS`
-  (`knownBy: 'knowsTodo'`, given back by Todo's start) and the butler's `GUIDE_MOVED_NEWS` (`knownBy: 'knowsAllItsOwnLines'`).
+  (`knownBy: 'knowsTodo'`, given back by Todo's start), GitHub's `GITHUB_NEWS`
+  (`knownBy: 'knowsGithubOnlyThroughKoloft'`, given back by GitHub's start) and the butler's `GUIDE_MOVED_NEWS` (`knownBy: 'knowsAllItsOwnLines'`).
 
 ## Format version
 
