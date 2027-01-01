@@ -2,6 +2,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { NODE_ENDS_WITH_THIS_TEST, THIS_TEST_RUNS } from './helpers/endsWithThisTest'
+import { resultWithATimeLimit, runWithATimeLimit } from './helpers/childWithATimeLimit'
 import { envOutsideATab } from './helpers/envOutsideATab'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import { spawn, spawnSync } from 'child_process'
@@ -80,14 +81,13 @@ describe('a Codex session that another session starts on a machine', () => {
         seed,
         `S=${JSON.stringify(path.join(dir, 'machine'))}\n${ownerWordsLines(ownerWords)}`
       )
-      expect(spawnSync('/bin/sh', [seed]).status).toBe(0)
+      runWithATimeLimit('/bin/sh', [seed])
       seedHandedOverOwnerWords(path.join(dir, 'mac.said'), ownerWords)
       const script = path.join(dir, 'reply-language.bash')
       fs.writeFileSync(script, CODEX_REPLY_LANGUAGE_SCRIPT)
       const hook = (said: string, event: string, payload: unknown): string =>
-        spawnSync('bash', [script, event], {
+        resultWithATimeLimit('bash', [script, event], {
           input: JSON.stringify(payload),
-          encoding: 'utf8',
           env: { ...envOutsideATab(), KOLOFT_CODEX_SAID: path.join(dir, said) }
         }).stdout
       const answers = (said: string): string[] => [
@@ -130,12 +130,11 @@ describe('the tab script of a Codex session on a machine', () => {
         .split('\n')
         .filter((line) => line.startsWith('PATH="$PATH"'))
         .join('\n')
-    const printed = spawnSync(
+    const printed = resultWithATimeLimit(
       '/bin/sh',
       ['-c', `${pathLines("/opt/it's here/bin:/b")}\necho "$PATH"`],
       {
-        env: { PATH: '/usr/bin:/bin' },
-        encoding: 'utf8'
+        env: { PATH: '/usr/bin:/bin' }
       }
     )
     expect(printed.stdout).toBe("/usr/bin:/bin:/opt/it's here/bin:/b\n")
@@ -149,10 +148,13 @@ describe('the tab script of a Codex session on a machine', () => {
     const envLine = tabScript(false)
       .split('\n')
       .find((line) => line.includes(`${CODEX_SENT_WORDS_ENV}=`))!
-    const printed = spawnSync('/bin/sh', ['-c', `${envLine}\necho "$${CODEX_SENT_WORDS_ENV}"`], {
-      env: { PATH: '/usr/bin:/bin', HOME: home },
-      encoding: 'utf8'
-    })
+    const printed = resultWithATimeLimit(
+      '/bin/sh',
+      ['-c', `${envLine}\necho "$${CODEX_SENT_WORDS_ENV}"`],
+      {
+        env: { PATH: '/usr/bin:/bin', HOME: home }
+      }
+    )
     expect(printed.stdout.trim()).toBe(remoteSentWordsFile('T').replace('$HOME', home))
     fs.rmSync(home, { recursive: true, force: true })
   })
@@ -173,7 +175,7 @@ describe('the tab script of a Codex session on a machine', () => {
       .split('\n')
       .filter((line) => line.includes('/codex-home'))
       .join('\n')
-    expect(spawnSync('/bin/sh', ['-c', homeLines], { env: { HOME: home } }).status).toBe(0)
+    runWithATimeLimit('/bin/sh', ['-c', homeLines], { env: { HOME: home } })
     expect(fs.readdirSync(codexHome)).toEqual(['config.toml'])
   })
 })
@@ -194,7 +196,7 @@ describe('the trust a Codex tab on a machine writes into its config.toml there',
     fs.writeFileSync(script, `H=${JSON.stringify(home)}\n${trustLines([folder], [hook])}`)
     const inodes = new Set<number>()
     for (let i = 0; i < 2; i++) {
-      expect(spawnSync('/bin/sh', [script], { env: { PATH: '/usr/bin:/bin' } }).status).toBe(0)
+      runWithATimeLimit('/bin/sh', [script], { env: { PATH: '/usr/bin:/bin' } })
       inodes.add(fs.statSync(file).ino)
     }
     expect(fs.readdirSync(home).sort()).toEqual(['config.toml', path.basename(folder), 'trust.sh'])
@@ -356,8 +358,7 @@ exec cat
     await vi.waitFor(() => expect(fs.existsSync(path.join(m.home, 'side-runs'))).toBe(true), {
       timeout: 10_000
     })
-    const reader = spawnSync('/bin/sh', ['-c', READS_WITHOUT_HOLDING_CMD], { env, input: '' })
-    expect(reader.status).toBe(0)
+    runWithATimeLimit('/bin/sh', ['-c', READS_WITHOUT_HOLDING_CMD], { env, input: '' })
     const [itsHome, ...saw] = read(m.home, 'reader-saw').trimEnd().split('\n')
     expect(saw).toEqual(['archived_sessions', 'config.toml', 'sessions', 'said'])
     expect(fs.existsSync(itsHome)).toBe(false)
@@ -372,10 +373,9 @@ exec cat
     const bin = path.join(home, '.koloft', 'codex-cli', 'bin')
     fs.mkdirSync(bin, { recursive: true })
     fs.writeFileSync(path.join(bin, 'codex'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
-    const started = spawnSync('/bin/sh', ['-c', `exec ${machineAppServerCmd('inst')}`], {
+    runWithATimeLimit('/bin/sh', ['-c', `exec ${machineAppServerCmd('inst')}`], {
       env: { PATH: process.env.PATH, HOME: home }
     })
-    expect(started.status).toBe(0)
     expect(fs.existsSync(path.join(codexHome, 'auth.json'))).toBe(false)
     expect(read(codexHome, 'config.toml')).toBe('model = "m"\n')
   })
@@ -984,7 +984,7 @@ exit $failed
     const sent = Buffer.from(cmd.split(' ').at(-1)!, 'base64').toString('utf8')
     const script = sent.replace(':/opt/homebrew/bin:/usr/local/bin:', ':')
     expect(script).not.toBe(sent)
-    return spawnSync('/bin/sh', ['-c', script], {
+    return resultWithATimeLimit('/bin/sh', ['-c', script], {
       env: { PATH: '/usr/bin:/bin', HOME: m.home, SHELL }
     })
   }
@@ -1081,9 +1081,8 @@ exit $failed
     const DAY_FOLDERS = ['sessions/2026/12/01', 'archived_sessions']
 
     const heartbeatOf = (m: Machine): string =>
-      spawnSync('/bin/sh', ['-c', codexThreadNamesHeartbeat.shell], {
-        env: { PATH: '/usr/bin:/bin', HOME: m.home },
-        encoding: 'utf8'
+      resultWithATimeLimit('/bin/sh', ['-c', codexThreadNamesHeartbeat.shell], {
+        env: { PATH: '/usr/bin:/bin', HOME: m.home }
       }).stdout.trim()
 
     const saysSessionsAreThere = (answer: string): Promise<boolean> =>
@@ -1513,11 +1512,9 @@ describe('the Codex server a tab starts on a machine, which runs on there withou
       expect(processAlive(server)).toBe(true)
       expect(keeperOf(m, 'T') > 0).toBe(keeperRuns)
 
-      const quit = spawnSync('/bin/sh', ['-c', stopCodexServerNobodyKeepsCmd('i', 'T')], {
-        env: { PATH: `${NODE_DIR}/usr/bin:/bin`, HOME: m.home },
-        encoding: 'utf8'
+      runWithATimeLimit('/bin/sh', ['-c', stopCodexServerNobodyKeepsCmd('i', 'T')], {
+        env: { PATH: `${NODE_DIR}/usr/bin:/bin`, HOME: m.home }
       })
-      expect(quit.status).toBe(0)
       expect(processAlive(server)).toBe(leftRunning)
       expect(fs.existsSync(path.join(servers, 'T.pid'))).toBe(leftRunning)
     }
@@ -1549,7 +1546,7 @@ describe('the Codex server a tab starts on a machine, which runs on there withou
         stopCodexServerCmd('i', 'T'),
         ...(aNextKoloftLooks ? [sweepCodexServersCmd('i')] : [])
       ])
-        spawnSync('/bin/sh', ['-c', cmd], {
+        resultWithATimeLimit('/bin/sh', ['-c', cmd], {
           env: { PATH: `${NODE_DIR}/usr/bin:/bin`, HOME: m.home }
         })
       fs.writeFileSync(path.join(m.home, 'script-goes-on'), '')
@@ -1637,14 +1634,13 @@ describe('the Codex server a tab starts on a machine, which runs on there withou
         )
       const nextTurn = (conversation: string): string => {
         const env = envOfItsHooks()
-        const ran = spawnSync('/bin/sh', [env[CODEX_REPLY_LANGUAGE_ENV], 'prompt'], {
+        const ran = resultWithATimeLimit('/bin/sh', [env[CODEX_REPLY_LANGUAGE_ENV], 'prompt'], {
           input: JSON.stringify({
             session_id: conversation,
             transcript_path: path.join(m.home, 'no-rollout.jsonl'),
             hook_event_name: 'UserPromptSubmit',
             prompt: 'go on'
           }),
-          encoding: 'utf8',
           env: { ...envOutsideATab(), HOME: m.home, ...env }
         })
         expect([ran.status, ran.stderr]).toEqual([0, ''])
@@ -1721,9 +1717,8 @@ describe('seeing to Codex on a machine', () => {
       { mode: 0o755 }
     )
 
-    const ran = spawnSync('/bin/sh', ['-c', ENSURE_CODEX_SH, 'sh', '9.9.9'], {
-      env: { ...envOutsideATab(), HOME: home, PATH: '/usr/bin:/bin' },
-      encoding: 'utf8'
+    const ran = resultWithATimeLimit('/bin/sh', ['-c', ENSURE_CODEX_SH, 'sh', '9.9.9'], {
+      env: { ...envOutsideATab(), HOME: home, PATH: '/usr/bin:/bin' }
     })
 
     expect(ran.status).toBe(0)

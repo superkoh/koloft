@@ -29,11 +29,17 @@ export interface ChildOptions {
   limitMs?: number
 }
 
-export function runWithATimeLimit(
+export interface ChildResult {
+  status: number
+  stdout: string
+  stderr: string
+}
+
+export function resultWithATimeLimit(
   file: string,
   args: readonly string[],
   { input, env, cwd, limitMs = CHILD_TIME_LIMIT_MS }: ChildOptions = {}
-): string {
+): ChildResult {
   const command = [file, ...args].join(' ')
   const res = spawnSync(
     '/usr/bin/perl',
@@ -45,6 +51,15 @@ export function runWithATimeLimit(
     throw new Error(
       `${command} did not finish within ${limitMs} ms; it and every process it started were killed.\n${res.stderr}`
     )
-  if (res.status !== 0) throw new Error(`${command} exited ${res.status}:\n${res.stderr}`)
-  return res.stdout
+  return { status: res.status!, stdout: res.stdout, stderr: res.stderr }
+}
+
+export function runWithATimeLimit(
+  file: string,
+  args: readonly string[],
+  options?: ChildOptions
+): string {
+  const { status, stdout, stderr } = resultWithATimeLimit(file, args, options)
+  if (status !== 0) throw new Error(`${[file, ...args].join(' ')} exited ${status}:\n${stderr}`)
+  return stdout
 }
