@@ -123,6 +123,15 @@ function nudgesAfter(env: E2EEnv, ms = LEFT_ALONE_FOR_MS): void {
 const typeInto = (page: Page, tabId: string, keys: string): Promise<void> =>
   page.evaluate(([id, k]) => window.api.terminal.write(id, k), [tabId, keys])
 
+const typesTheMomentTheWindowIsInFront = (page: Page, tabId: string, keys: string): Promise<void> =>
+  page.evaluate(
+    ([id, k]) =>
+      void window.api.windowFocus.onChange((inFront) => {
+        if (inFront) window.api.terminal.write(id, k)
+      }),
+    [tabId, keys]
+  )
+
 async function startLocalTab(page: Page, backend: BackendId): Promise<string> {
   const row = wsRows(page, 'ws-a').first()
   if (backend === 'claude') await startSessionIn(page, 'ws-a')
@@ -1324,6 +1333,48 @@ test.describe(() => {
       })
       await stillAsksWithItsRedDot(page, 'ws-a', sessionId)
       await opensAndIsAskedAgain(page, env, 'ws-a', sessionId, told)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+  test('a session whose tab is in front and still has a question of last run to ask is not told to ask it again when the owner, back at the Mac, types there at once: the question keeps its mark while the words sit unsent, and lets go once the owner sends them', async ({
+    env
+  }) => {
+    seedSettings(env, { hintsOff: true })
+    let asked = { sessionId: '', question: '' }
+    const first = await launchApp(env)
+    try {
+      const page = await first.firstWindow()
+      await waitBooted(page)
+      asked = await asksItsOwnQuestion(page, await startLocalTab(page, 'claude'), 'claude')
+    } finally {
+      await quitAndClose(first)
+    }
+
+    fs.writeFileSync(path.join(env.home, 'fake-claude-resume-runs-no-turn'), '')
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      const row = wsRows(page, 'ws-a').first()
+      await expect(row).toHaveClass(QUIET, { timeout: 30_000 })
+      await expect(row).toHaveClass(/\bactive\b/)
+      const tabId = (await row.getAttribute('data-tab-id'))!
+      await typesTheMomentTheWindowIsInFront(page, tabId, 'half a thought')
+      await ownerWatchesTheWindow(app, env)
+      await expect.poll(() => terminalText(page, tabId)).toContain('half a thought')
+      await page.waitForTimeout(AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS)
+      expect(timesToldToAskAgain('claude', env.home)).toBe(0)
+      await stillAsksItsOwnQuestion(page, 'ws-a', asked.sessionId, asked.question)
+
+      await typeInto(page, tabId, '\r')
+      await expect
+        .poll(async () => (await markOfSession(page, asked.sessionId))?.wasAsking, {
+          timeout: 30_000
+        })
+        .toBeUndefined()
+      expect(timesToldToAskAgain('claude', env.home)).toBe(0)
     } finally {
       await quitAndClose(app)
     }

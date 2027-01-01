@@ -1267,6 +1267,7 @@ function isTheTabTheOwnerPicked(tabId: string): boolean {
 function ownerIsHereAndPicked(tabId: string): boolean {
   return !ownerAway() && isTheTabTheOwnerPicked(tabId)
 }
+const A_KEY_IS_IN_ITS_SESSION_WITHIN_MS = 500
 const askingAgain = new Set<string>()
 // CC§3 CODEX§34 AGY§14
 async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
@@ -1278,13 +1279,14 @@ async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
     const host = remoteHostOfTab(tabId)
     const pulled = host && remoteSync?.nextPullDone(host)
     if (pulled) await Promise.race([pulled, sleep(RESUMED_TAB_READY_MS)])
+    await sleep(A_KEY_IS_IN_ITS_SESSION_WITHIN_MS)
     const status = runtime.statusOf(tabId)
     const notNow =
       status === 'working' ||
       status === 'approval' ||
       !attention.asksAgainOnceOpened(tabId) ||
       sessionCommand.aMessageIsOnItsWay(tabId) ||
-      slashDeps.ownerHasUnsentWords(tabId) ||
+      nudgeDeps.ownerHasUnsentWords(tabId) ||
       !ownerIsHereAndPicked(tabId)
     if (notNow) return
     const reask = attention.questionToAskAgain(tabId)
