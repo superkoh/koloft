@@ -129,6 +129,7 @@ import {
 } from './codexLaunchConfig'
 import {
   configWithoutTheProject,
+  withTheSandboxOfTheNearestFile,
   couldNotReadTheProject,
   couldNotSetTheLimits,
   couldNotTellThatItIsHeldBack,
@@ -1897,7 +1898,9 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const machine = parseRemoteKey(cwd)?.host
     const bareCwd = barePath(cwd)
     const outsideEveryProject = (): Promise<Record<string, unknown> | undefined> =>
-      this.configAt(home, OUTSIDE_EVERY_PROJECT).then(({ config }) => config)
+      this.configAt(home, OUTSIDE_EVERY_PROJECT).then(
+        ({ config, layers }) => config && withTheSandboxOfTheNearestFile(config, layers)
+      )
     const [read, accountOnAMachine] = machine
       ? await Promise.all([
           this.machineConfigAt(machine, bareCwd, version),

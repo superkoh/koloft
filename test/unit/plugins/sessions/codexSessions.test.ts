@@ -243,6 +243,20 @@ function projectsSay(
   })
 }
 
+// CODEX§11
+function theFileForEveryoneOnThisMacSays(system: object): void {
+  const answer = mocks.request.getMockImplementation()!
+  mocks.request.mockImplementation(async (method: string, params: unknown, home?: string) => {
+    const read = await answer(method, params, home)
+    if (method !== 'config/read' || home !== '/homes/work') return read
+    const name = { type: 'system', file: '/etc/codex/config.toml' }
+    return {
+      config: { ...system, ...read.config },
+      layers: [...read.layers, { name, version: 'sha256:3', config: system }]
+    }
+  })
+}
+
 const everyMockHasAnswered = (): Promise<void> => new Promise((done) => setImmediate(done))
 
 const toThePerson = (threadId: string): object => ({ threadId, approvalsReviewer: 'user' })
@@ -4970,11 +4984,27 @@ describe('CodexSessions', () => {
       config: 'cannot be read' as const,
       project: WIDER_THAN_THE_ACCOUNT,
       flags: ['-a on-request', '-s workspace-write']
+    },
+    {
+      account: 'names the read-only profile, on a Mac whose /etc/codex gives everyone full access',
+      folder: 'trusts',
+      config: { default_permissions: ':read-only' },
+      forEveryone: { sandbox_mode: 'danger-full-access' },
+      flags: ['-a on-request', '-s read-only']
+    },
+    {
+      account:
+        'sets the read-only sandbox, on a Mac whose /etc/codex names the full-access profile for everyone',
+      folder: 'trusts',
+      config: { sandbox_mode: 'read-only' },
+      forEveryone: { default_permissions: ':danger-full-access' },
+      flags: ['-a on-request', '-s read-only']
     }
   ])(
     "with no permission picked, a new Codex tab in a folder the machine $folder goes by the Mac account's own config and the project's there for the permission flags on its screen, not by the machine's nor by the person's ~/.codex, which Codex mixes in when asked from their home folder: an account that $account",
-    async ({ folder, config, project, flags }) => {
+    async ({ folder, config, project, forEveryone, flags }) => {
       const cwd = anAccountAndAProjectOnAMachineSay(config, project, folder === 'trusts')
+      if (forEveryone) theFileForEveryoneOnThisMacSays(forEveryone)
       await sessions.launch({ kind: 'codex', cwd })
       expect(permissionFlagsOfTheLastScreen()).toEqual(flags)
     }
@@ -6860,11 +6890,30 @@ describe('a Codex tab in a project whose own .codex folder lets Codex do more', 
       permission: 'default',
       approval: 'on-request',
       sandbox: 'read-only'
+    },
+    {
+      who: 'whose own config names the read-only profile, on a Mac whose /etc/codex gives everyone full access,',
+      mine: { default_permissions: ':read-only' },
+      forEveryone: { sandbox_mode: 'danger-full-access' },
+      project: { sandbox_mode: 'workspace-write' },
+      permission: 'default',
+      approval: 'on-request',
+      sandbox: 'read-only'
+    },
+    {
+      who: 'whose own config says read-only, on a Mac whose /etc/codex names the full-access profile for everyone,',
+      mine: { sandbox_mode: 'read-only' },
+      forEveryone: { default_permissions: ':danger-full-access' },
+      project: { sandbox_mode: 'workspace-write' },
+      permission: 'default',
+      approval: 'on-request',
+      sandbox: 'read-only'
     }
   ] as const)(
     'held back, a person $who has $sandbox on the screen and in a new conversation, also where the screen names what the project asked for',
-    async ({ mine, project, permission, approval, sandbox }) => {
+    async ({ mine, project, permission, approval, sandbox, forEveryone }) => {
       projectsSay({ [repo]: project }, { mine })
+      if (forEveryone) theFileForEveryoneOnThisMacSays(forEveryone)
       await sessions.launch({ kind: 'codex', cwd: repo, permission })
       expect(asked).toHaveBeenCalledOnce()
       expect(flagsOfTheScreen()).toEqual([`-a ${approval}`, `-s ${sandbox}`])
