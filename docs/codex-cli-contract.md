@@ -6022,6 +6022,8 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
   - `tools.request_user_input_async` does not exist inside `exec` there
     ("tools.request_user_input_async is not a function", 2 models); only the call as a tool
     of its own works, and that one runs the hook.
+  - A helper (`spawn_agent`) is not offered the `_async` tool: 2 of 2 found neither question
+    tool among the ones it calls directly.
   - The Linux build (arm64, a container, an app-server client, the same card, the same
     hook): a box in 6 of 6, 5 of them at the first question. No run over SSH.
   - The hook took 14–16 ms on macOS and 1–4 ms on Linux for the refused call. With
