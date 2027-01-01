@@ -23,6 +23,7 @@ import {
 import {
   agyConversationOnceFirstTurnEnded,
   centerTerm,
+  handedFromKoloft,
   newSessionInWith,
   runIn,
   sendShortcut,
@@ -32,7 +33,7 @@ import {
   wsRows
 } from './helpers/p1'
 import { answerAsItsScreenSays } from './helpers/answerByCode'
-import { rowOfTab } from './helpers/remoteTab'
+import { koloftInSession, rowOfTab } from './helpers/remoteTab'
 import { aClaudeTabToSendFrom } from './helpers/agyUnread'
 import {
   realAgysAsksOfOneReplyAreAnsweredOneByOne,
@@ -308,6 +309,59 @@ test('a command a subagent of real Antigravity asks to run is named on the row o
     await agy.stop()
   }
 })
+
+const EDITORS_THE_PERSON_CAN_PICK = {
+  'the default editor': {},
+  'Vim mode': { editorMode: 'vim' },
+  'Vim mode with Insert First on': { editorMode: 'vim', vimInsertFirst: true }
+}
+
+// AGY§15 AGY§23
+for (const [editor, picked] of Object.entries(EDITORS_THE_PERSON_CAN_PICK))
+  test(`in ${editor} of real Antigravity, a /plan with words that another session has Koloft type is sent, and after a command agy refuses the next /plan is sent as typed, with nothing of the refused one in front`, async ({
+    env
+  }) => {
+    const agy = await realAgyIsKoloftsCopy(env, OLDER_THAN_ANY)
+    const settings = path.join(ownersGemini(env), 'antigravity-cli', 'settings.json')
+    const seeded = JSON.parse(fs.readFileSync(settings, 'utf8'))
+    fs.writeFileSync(settings, JSON.stringify({ ...seeded, ...picked }))
+    const promptsTheModelGot = (): string[] =>
+      [
+        ...(agy.turns().at(-1)?.everyUserText.join('\n') ?? '').matchAll(
+          /<USER_REQUEST>\n([\s\S]*?)\n<\/USER_REQUEST>/g
+        )
+      ].map((m) => m[1])
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      await koloftsCopyIs(page, 'agy', agy.version)
+      const senderTab = await aClaudeTabToSendFrom(page, 'ws-a')
+      const koloft = async (args: string): Promise<void> =>
+        expect(await koloftInSession(page, senderTab, args)).toBe('0')
+
+      await koloft('session new --backend agy -- say the word')
+      const { id } = await agyConversationOnceFirstTurnEnded(page, undefined, 60_000)
+      const [firstPrompt] = promptsTheModelGot()
+
+      await koloft(`session command ${id} /plan look around`)
+      await expect
+        .poll(promptsTheModelGot, { timeout: 60_000 })
+        .toEqual([firstPrompt, '/plan look around'])
+
+      await koloft(`session command ${id} /stauts`)
+      await expect
+        .poll(() => handedFromKoloft(env).join('\n'), { timeout: 60_000 })
+        .toContain('Unknown command: /stauts')
+      await koloft(`session command ${id} /plan now the tests`)
+      await expect
+        .poll(promptsTheModelGot, { timeout: 60_000 })
+        .toEqual([firstPrompt, '/plan look around', '/plan now the tests'])
+    } finally {
+      await quitAndClose(app)
+      await agy.stop()
+    }
+  })
 
 // AGY§43
 test('real Antigravity as Koloft’s copy, older than the person’s own: while their settings hold a value it does not know, a tab runs theirs, and once every value is one it knows, Koloft opened again runs the copy and its tab gets ready with no settings error', async ({
