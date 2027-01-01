@@ -98,13 +98,9 @@ export class RepliesOwed {
   oweSessionAgain(tab: string, owed: OwedToSession): void {
     const before = this.toSessions
       .get(tab)
-      ?.find(
-        (other) =>
-          this.receiverOf(other.owner) === this.receiverOf(owed.owner) &&
-          other.asked?.trim() === owed.asked?.trim()
-      )
+      ?.find((other) => other.asked?.trim() === owed.asked?.trim())
     if (before) this.drop(before)
-    this.oweSession(tab, owed)
+    this.oweSession(tab, { ...owed, owner: before?.owner ?? owed.owner })
   }
 
   suppressSession(tab: string, matches: (owner: string) => boolean): object | undefined {
