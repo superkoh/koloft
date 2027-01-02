@@ -166,12 +166,12 @@ test.describe('Picking a workspace: its head picks it and shows its welcome pane
     fs.mkdirSync(added)
     const app = await launchApp(env)
     try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
       // PLATFORM§109
       await app.evaluate(({ dialog }) => {
         dialog.showOpenDialog = () => new Promise(() => {})
       })
-      const page = await app.firstWindow()
-      await waitBooted(page)
       const addLocalFolder = async (): Promise<void> => {
         await page.locator('.tb-ico[aria-label="Add workspace"]').click()
         await page.locator('.menu .mi', { hasText: 'Local folder' }).click()
@@ -181,6 +181,11 @@ test.describe('Picking a workspace: its head picks it and shows its welcome pane
       await expect(page.locator('.toast-msg')).toHaveText(
         'macOS could not open the file dialog. Restart the Mac and try again.'
       )
+      await page
+        .locator('.toast')
+        .evaluate((toast) =>
+          Promise.all(toast.getAnimations().map((a) => a.finished)).then(() => {})
+        )
       await snap(page, 'N15')
       expect((await workspaceNames(page)).sort()).toEqual(['ws-a', 'ws-b'])
 
