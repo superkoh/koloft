@@ -52,7 +52,6 @@ import {
   codexEnvironment,
   createCodexTransport,
   DEFAULT_MAX_FRAME,
-  exitedWith,
   SERVER_PID_FILE,
   type CodexProcessOptions,
   type BeforeAThreadOpens,
@@ -67,8 +66,6 @@ import {
   CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
   NO_CODEX_CONFIG_THERE,
   HAS_CODEX_HOME_CMD,
-  NO_CODEX_HOME_EXIT,
-  appServerWhereACodexHomeIsCmd,
   READS_WITHOUT_HOLDING_CMD,
   machineAppServerCmd,
   MachineCodexUpstream,
@@ -92,6 +89,7 @@ import { codexUsageFolders } from './codexMirror'
 import type { MirrorFolder } from '@core/agent/mirrorFolders'
 import { assertSafeNames, writeTabPassFile } from '../../../main/remote/launch'
 import {
+  AN_SSH_CALL_IS_STOPPED_AFTER_MS,
   needsSignIn,
   problemOf,
   sshLinkBroke,
@@ -1684,15 +1682,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   // CODEX§16
   private machineRpc(
     machine: string,
-    command = machineAppServerCmd(this.machineDeps().instance),
-    startsAgainAfter?: CodexProcessOptions['startsAgainAfter']
+    command = machineAppServerCmd(this.machineDeps().instance)
   ): CodexRpc {
     return new CodexRpc({
       binary: 'ssh',
       args: [...this.machine(machine).sshArgs(true), machine, command],
       cwd: os.homedir(),
-      started: (ssh) => this.machine(machine).noteRoomWhenItEnds(ssh),
-      startsAgainAfter
+      started: (ssh) => this.machine(machine).noteRoomWhenItEnds(ssh)
     })
   }
 
@@ -1701,20 +1697,6 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     await this.machine(machine).ready()
     await this.sweptOnce(machine)
     return this.machineSideServers.ask(machine, use)
-  }
-
-  // CODEX§16 CODEX§28
-  private async listedWhereACodexHomeIs(
-    machine: string
-  ): Promise<ListedThread[] | null | undefined> {
-    await this.machine(machine).ready()
-    await this.sweptOnce(machine)
-    const command = appServerWhereACodexHomeIsCmd(this.machineDeps().instance)
-    return this.machineSideServers
-      .ask(machine, listThreads, () =>
-        this.machineRpc(machine, command, (error) => exitedWith(error, 1))
-      )
-      .catch((error) => (exitedWith(error, NO_CODEX_HOME_EXIT) ? null : undefined))
   }
 
   private withRpcFor<T>(
@@ -2346,21 +2328,25 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   private async readMachineHistory(machine: string): Promise<void> {
     const startedAt = Date.now()
+    const list = (): Promise<ListedThread[]> =>
+      this.withMachineRpc(machine, (rpc) => listThreads(rpc))
     // CODEX§16
-    const lineWasOpen = this.machineSideServers.isOpen(machine)
-    const reachedBefore = this.machinesSwept.has(machine) && this.machineDeps().connected(machine)
+    const reached = this.machinesSwept.has(machine) && this.machineDeps().connected(machine)
     const onItsLine =
-      lineWasOpen || reachedBefore ? await this.listedWhereACodexHomeIs(machine) : undefined
+      reached || this.machineSideServers.isOpen(machine)
+        ? await within(list(), AN_SSH_CALL_IS_STOPPED_AFTER_MS, 'the session list').catch(
+            () => undefined
+          )
+        : undefined
     if (this.shuttingDown) return
-    const noHome = onItsLine === null
     let threads = onItsLine ?? []
-    let homeThere = threads.length > 0 || (!!onItsLine && !lineWasOpen)
-    if (!homeThere && !noHome) {
+    let homeThere = threads.length > 0
+    if (!homeThere) {
       const home = await this.machine(machine).run(HAS_CODEX_HOME_CMD)
       if (needsSignIn(home)) throw new WantsSignIn(problemOf(home))
       if (sshLinkBroke(home)) throw noAnswerFrom(home, problemOf(home))
       homeThere = home.code === 0
-      threads = homeThere ? (onItsLine ?? (await this.withMachineRpc(machine, listThreads))) : []
+      threads = homeThere ? (onItsLine ?? (await list())) : []
     }
     if (this.shuttingDown) return
     const others = (key: string): boolean => hostOfKey(key) !== machine

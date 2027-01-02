@@ -27,7 +27,6 @@ export interface CodexProcessOptions {
   configOverrides?: readonly string[]
   args?: string[]
   started?: (child: ChildProcessWithoutNullStreams) => void
-  startsAgainAfter?: (error: unknown) => boolean
   timeoutMs?: number
   maxFrameBytes?: number
 }
@@ -40,17 +39,7 @@ export interface CodexUpstream {
   newScreen?(): void
 }
 
-class CodexServerExited extends Error {
-  constructor(
-    message: string,
-    readonly code?: number | null
-  ) {
-    super(message)
-  }
-}
-
-export const exitedWith = (error: unknown, code: number): boolean =>
-  error instanceof CodexServerExited && error.code === code
+class CodexServerExited extends Error {}
 
 export class CodexRefused extends Error {}
 
@@ -407,9 +396,7 @@ class CodexProcess implements CodexUpstream {
     this.child.on('exit', (code, sig) => {
       this.exited = true
       if (!this.stopping)
-        this.fail(
-          new CodexServerExited(`Codex app-server exited (${sig ?? code ?? 'unknown'})`, code)
-        )
+        this.fail(new CodexServerExited(`Codex app-server exited (${sig ?? code ?? 'unknown'})`))
     })
   }
 
@@ -1061,8 +1048,7 @@ export class CodexRpc {
   constructor(private options: CodexProcessOptions) {
     this.process = this.spawn()
     // CODEX§28
-    this.initialized = this.handshake().catch(async (error) => {
-      if (options.startsAgainAfter?.(error) === false) throw error
+    this.initialized = this.handshake().catch(async () => {
       await this.process.stop().catch(() => {})
       if (this.closed) throw new Error('Codex RPC connection is closed')
       this.process = this.spawn()

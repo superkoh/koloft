@@ -24,10 +24,10 @@ export class CodexSideServers<Key = string | undefined> {
     return !!side?.answered && !side.rpc.isClosed
   }
 
-  async ask<T>(key: Key, use: (rpc: CodexRpc) => Promise<T>, start = this.start): Promise<T> {
+  async ask<T>(key: Key, use: (rpc: CodexRpc) => Promise<T>): Promise<T> {
     let side = this.open.get(key)
     if (!side || side.rpc.isClosed) {
-      side = { rpc: start(key), asking: 0 }
+      side = { rpc: this.start(key), asking: 0 }
       this.open.set(key, side)
     }
     clearTimeout(side.idle)

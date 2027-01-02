@@ -741,13 +741,11 @@ export function serverOfThreadCmd(instance: string, threadId: string): string {
 }
 
 // CODEX§16
-const EXITS_0_WHEN_A_CODEX_HOME_IS_THERE = `[ -d "${REMOTE_CODEX_HOME}" ] && exit 0
+export const HAS_CODEX_HOME_CMD = remoteShCommand(`[ -d "${REMOTE_CODEX_HOME}" ] && exit 0
 [ -d "${OWNERS_CODEX_HOME}/sessions" ] || exit 1
 ${FIND_CODEX_ON_THE_USERS_OWN_PATH_TOO}
 ${VERSION_OF_THE_CODEX_THERE}
-[ -n "$there" ] && ${IS_NO_OLDER_THAN_KOLOFT_NEEDS}`
-
-export const HAS_CODEX_HOME_CMD = remoteShCommand(EXITS_0_WHEN_A_CODEX_HOME_IS_THERE)
+[ -n "$there" ] && ${IS_NO_OLDER_THAN_KOLOFT_NEEDS}`)
 
 // CODEX§11
 export function realDirAndConfigCmd(dir: string): string {
@@ -762,23 +760,13 @@ const SIDE_SERVER = 'side'
 const SIDE_APP_SERVER = 'codex app-server --stdio -c check_for_update_on_startup=false'
 
 // ADR-0039 CODEX§16
-export function machineAppServerCmd(instance: string, first = ''): string {
+export function machineAppServerCmd(instance: string): string {
   assertSafeNames(instance)
   return remoteAnswerCommand(
-    `${first}D="${serversDir(instance)}"\n${STOP_SERVER_FN}\n` +
+    `D="${serversDir(instance)}"\n${STOP_SERVER_FN}\n` +
       `mkdir -p "$D" && chmod 700 "$D" || exit 3\n${REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT}\n${READ_THE_OWNERS_OWN_CODEX_FILES}\n${SHARE_THE_SESSIONS_WITH_THE_OWNERS_OWN_CODEX}\n` +
       `stop_one ${SIDE_SERVER}\necho $$ > "$D/${SIDE_SERVER}.pid"\n` +
       `${FIND_CODEX_ON_THE_USERS_OWN_PATH_TOO}\nCODEX_HOME="${REMOTE_CODEX_HOME}"; export CODEX_HOME\nexec ${SIDE_APP_SERVER}`
-  )
-}
-
-export const NO_CODEX_HOME_EXIT = 44
-
-// CODEX§16
-export function appServerWhereACodexHomeIsCmd(instance: string): string {
-  return machineAppServerCmd(
-    instance,
-    `( ${EXITS_0_WHEN_A_CODEX_HOME_IS_THERE} ) </dev/null >/dev/null || exit ${NO_CODEX_HOME_EXIT}\n`
   )
 }
 
