@@ -1,4 +1,5 @@
 import { PROGRAM_STATUS_REPLY } from '../programStatus'
+import { FILE_THAT_TELLS_THE_FIRST_IDLE_ENV } from './paths'
 
 export const STATUS_RELAY_FILE = 'status-relay.py'
 
@@ -126,6 +127,7 @@ frames_by = None
 drawing = False
 frame_open = False
 reads_owed = []
+tells_the_first_idle = os.environ.pop('${FILE_THAT_TELLS_THE_FIRST_IDLE_ENV}', None)
 
 ${CHILD_IN_A_PTY_PY}
 
@@ -180,7 +182,7 @@ def heard(keys):
 
 
 def passed_on(m):
-    global blocked, sent_at
+    global blocked, sent_at, tells_the_first_idle
     body = m.group(1)
     if body == b'?':
         write_all(fd, STATUS_REPLY)
@@ -189,6 +191,9 @@ def passed_on(m):
     if not any(part.startswith(b'id=') for part in parts):
         blocked = m.group(0) if b'state=blocked' in parts else None
         sent_at = time.time()
+        if tells_the_first_idle and b'state=idle' in parts:
+            open(tells_the_first_idle, 'w').close()
+            tells_the_first_idle = None
     return through_tmux(m.group(0))
 
 

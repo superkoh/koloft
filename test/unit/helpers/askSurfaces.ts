@@ -237,6 +237,7 @@ export class AskSurfaces {
       channels: () => [],
       replyChannelOf: () => CHANNEL,
       putDownRoomOf: () => undefined,
+      isPutDown: () => false,
       foldIfPutDown: () => {},
       askChannelOf: () => this.askChannel,
       lobbyLink: () => undefined,

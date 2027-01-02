@@ -300,7 +300,8 @@ export class GitAccountService {
   stop(): void {
     this.login.cancel()
     this.loginCancel()
-    fs.rmSync(this.d.requestDir, { recursive: true, force: true })
+    // PLATFORM§69
+    fs.rmSync(this.d.requestDir, { recursive: true, force: true, maxRetries: 3 })
   }
 
   // ADR-0033

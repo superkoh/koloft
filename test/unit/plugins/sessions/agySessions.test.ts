@@ -36,7 +36,7 @@ import {
   writeSummaries,
   type StepFixture
 } from '../../helpers/agyStore'
-import { WANTS_A_SIGN_IN } from '../../helpers/anotherMachine'
+import { SHARED_CONNECTION_IS_FULL, WANTS_A_SIGN_IN } from '../../helpers/anotherMachine'
 import { runWithATimeLimit } from '../../helpers/childWithATimeLimit'
 import { standInMachine } from '../../helpers/standInMachine'
 import { mocks } from '../../helpers/cliRuntimeStandIn'
@@ -2644,7 +2644,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
       ownersSettings: { theme: 'dark', trustedWorkspaces: ['/elsewhere'] },
       ownersHooks: { mine: { Stop: [] }, entries: [{ path: 'x' }], $schema: 'x' }
     }
-    await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, trustFolder: true, firstPrompt: 'hi' })
+    await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, trustFolder: true })
     const [spec] = machine.launches
     expect(created).toHaveLength(1)
     expect(spec.cwd).toBe(REMOTE_WS)
@@ -2660,7 +2660,6 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(Object.keys(hooks).sort()).toEqual(['koloft', 'mine'])
     expect(JSON.stringify(hooks.koloft)).toContain('$HOME/.koloft/m-test/agy-hook.sh')
     expect(spec.program.run).toContain(`--gemini_dir="$HOME/.koloft/agy"/'work'`)
-    expect(spec.program.run).toMatch(/set -- "\$\{chosen:-agy\}" .*'-i' 'hi'\n/)
   })
 
   // AGY§43
@@ -2698,15 +2697,34 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(Object.keys(spec.program.files).filter((n) => n.includes('auth'))).toEqual([])
   })
 
-  it('a first prompt that starts with / is typed into the tab once the mirrored title says agy is idle, not given with -i', async () => {
-    const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, firstPrompt: '/review' })
-    expect(machine.launches[0].program.run).not.toContain("'-i'")
-    mirrored(id, [{ conversation_id: '', agent_state: 'authenticating' }])
-    expect(pty.write).not.toHaveBeenCalled()
-    mirrored(id, [{ conversation_id: '', agent_state: 'idle' }])
-    await vi.waitFor(() =>
-      expect(pty.write.mock.calls).toEqual([[id, `${ESC}[200~/review${ESC}[201~\r`]])
-    )
+  // ADR-0071
+  it.each(['/review the docs', 'review the docs'])(
+    'a first prompt (%s) is left to that machine to type and is not in the command that starts agy; once agy there is idle this Mac types nothing, and nobody else is told the tab takes typing before its conversation is known',
+    async (firstPrompt) => {
+      const { id } = await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, firstPrompt })
+      const { firstMessage, run } = machine.launches[0].program
+      expect(firstMessage?.pieces.join('').trimEnd()).toBe(firstPrompt)
+      expect(run).not.toContain('review the docs')
+      expect(run).not.toContain("'-i'")
+      say(id, state('idle'))
+      mirrored(id, [{ conversation_id: '', agent_state: 'idle' }])
+      expect(sessions.showsPromptBeforeBind(id)).toBe(false)
+      expect(pty.write).not.toHaveBeenCalled()
+    }
+  )
+
+  it('a resume there hands the machine no first prompt to type, though its launch named one', async () => {
+    remoteMember(A)
+    await sessions.launch({
+      kind: 'agy',
+      cwd: REMOTE_WS,
+      resumeSessionId: agySessionKey(A, 'devbox'),
+      firstPrompt: 'review the docs'
+    })
+    const [{ program }] = machine.launches
+    expect(program.run).toContain(`--conversation=${A}`)
+    expect(program.run).not.toContain('review the docs')
+    expect(program.firstMessage).toBeUndefined()
   })
 
   // AGY§11
@@ -4353,7 +4371,7 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(sessions.rows(repo)).toEqual([])
   })
 
-  it('opening a remote conversation by its id before the background sync has reached the machine asks the machine itself and finds it; a machine out of reach is said to be so, and one that wants a sign-in is said to want it first', async () => {
+  it('opening a remote conversation by its id before the background sync has reached the machine asks the machine itself and finds it; a machine out of reach is said to be so, one whose shared connection is full is said to be that, and one that wants a sign-in is said to want it first', async () => {
     machine.connected = false
     machine.rows = [
       {
@@ -4382,6 +4400,8 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     onTestFinished(() => void (overSsh.listingRefused = undefined))
     overSsh.listingRefused = { code: 255, stderr: 'ssh: connect to host devbox: timed out' }
     expect(await plan()).toEqual({ action: 'unavailable', reason: 'unreachable' })
+    overSsh.listingRefused = SHARED_CONNECTION_IS_FULL
+    expect(await plan()).toEqual({ action: 'unavailable', reason: 'connection-full' })
     overSsh.listingRefused = WANTS_A_SIGN_IN
     expect(await plan()).toEqual({ action: 'unavailable', reason: 'sign-in-first' })
     overSsh.listingRefused = undefined

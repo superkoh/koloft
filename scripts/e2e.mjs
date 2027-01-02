@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { mergeReports, realAccountsGiven, runnerSwitches, splitFiles } from './e2e/split.mjs'
 import { ENTRY_MARK } from './e2e/gate.mjs'
-import { JSON_REPORT, ensureVm, runInVm, whyNoVm } from './e2e/vm.mjs'
+import { JSON_REPORT, NoRoomInTheVm, ensureVm, runInVm, whyNoVm } from './e2e/vm.mjs'
+import { NO_ROOM_IN_THE_VM_EXIT } from './local-verify/e2e.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const CONFIG = 'playwright.config.ts'
@@ -229,6 +230,6 @@ process.exitCode = await run(scratch)
   .catch((error) => {
     if (stop.asked) return stoppedCode()
     console.error(`e2e: ${error.message}`)
-    return 2
+    return error instanceof NoRoomInTheVm ? NO_ROOM_IN_THE_VM_EXIT : 2
   })
   .finally(() => fs.rmSync(scratch, { recursive: true, force: true }))

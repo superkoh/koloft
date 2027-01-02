@@ -15,7 +15,7 @@ export interface GitSpawnFilter {
   argv?: (argv: string[]) => boolean
 }
 
-export const WORKBENCH_GIT = /^(merge-base|diff|ls-files|check-ignore|config|ls-remote)$/
+export const WORKBENCH_GIT = /^(merge-base|diff|ls-files|check-ignore|ls-remote)$/
 
 export function installGitSpawnLog(env: E2EEnv): void {
   const wrapper = path.join(env.fakeBin, 'git')
