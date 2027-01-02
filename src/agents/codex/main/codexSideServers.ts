@@ -5,6 +5,7 @@ export const SIDE_SERVER_IDLE_MS = 60_000
 interface SideServer {
   rpc: CodexRpc
   asking: number
+  answered?: true
   idle?: ReturnType<typeof setTimeout>
 }
 
@@ -20,7 +21,7 @@ export class CodexSideServers<Key = string | undefined> {
 
   isOpen(key: Key): boolean {
     const side = this.open.get(key)
-    return !!side && !side.rpc.isClosed
+    return !!side?.answered && !side.rpc.isClosed
   }
 
   async ask<T>(key: Key, use: (rpc: CodexRpc) => Promise<T>, start = this.start): Promise<T> {
@@ -32,7 +33,9 @@ export class CodexSideServers<Key = string | undefined> {
     clearTimeout(side.idle)
     side.asking++
     try {
-      return await use(side.rpc)
+      const answer = await use(side.rpc)
+      side.answered = true
+      return answer
     } finally {
       side.asking--
       if (!side.asking && this.open.get(key) === side)

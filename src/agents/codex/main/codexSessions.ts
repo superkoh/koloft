@@ -2348,10 +2348,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
     const startedAt = Date.now()
     // CODEX§16
     const lineWasOpen = this.machineSideServers.isOpen(machine)
+    const reachedBefore = this.machinesSwept.has(machine) && this.machineDeps().connected(machine)
     const onItsLine =
-      lineWasOpen || this.machineDeps().connected(machine)
-        ? await this.listedWhereACodexHomeIs(machine)
-        : undefined
+      lineWasOpen || reachedBefore ? await this.listedWhereACodexHomeIs(machine) : undefined
+    if (this.shuttingDown) return
     const noHome = onItsLine === null
     let threads = onItsLine ?? []
     let homeThere = threads.length > 0 || (!!onItsLine && !lineWasOpen)
