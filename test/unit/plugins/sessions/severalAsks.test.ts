@@ -55,7 +55,8 @@ beforeEach(() => {
 afterEach(() => {
   for (const tab of tabs) tab.stop()
   vi.useRealTimers()
-  fs.rmSync(dir, { recursive: true, force: true })
+  // PLATFORM§69
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
 })
 
 function claudeTab(...options: [Parameters<typeof claudeAsking>[1]?]) {

@@ -43,7 +43,7 @@ import {
   killFakeRemote,
   machineHome,
   machineAgyApiCalls,
-  machineAgyCalls
+  machineAgyGotToldByItsUser
 } from './helpers/remote'
 import { EVERY_KIND_OF_TAB, aliveSessions } from './helpers/sessionKinds'
 import { identityOf } from '../../src/shared/sessionBackend'
@@ -71,7 +71,7 @@ const WHAT_EACH_KIND_HEARD: Record<string, (env: E2EEnv) => string> = {
     JSON.stringify(readCalls(env)),
   'remote Codex': (env) => fileText(path.join(machineHome(env), 'fake-codex-wire.jsonl')),
   'remote Antigravity': (env) =>
-    JSON.stringify(machineAgyApiCalls(env)) + JSON.stringify(machineAgyCalls(env))
+    JSON.stringify(machineAgyApiCalls(env)) + machineAgyGotToldByItsUser(env).join('\n')
 }
 
 const KINDS_THAT_ALSO_WAIT_FOR_THE_RING = new Set([
