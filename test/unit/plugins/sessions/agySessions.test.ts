@@ -3714,6 +3714,8 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
 
   const filesTheCostIsKeptIn = (): string[] =>
     machine.sh.filter((c) => c.script === AGY_KEEP_COST_SH).map((c) => c.args[0])
+  const costFilesRemoved = (): string[] =>
+    machine.sh.filter((c) => c.script === AGY_DROP_COST_SH).map((c) => c.args[0])
 
   const takenBackAfterARestart = async (attach: boolean) => {
     remoteMember(A)
@@ -3739,21 +3741,23 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     { how: 'when it came back on the agy that still runs', attach: true },
     { how: 'when the machine could not say that it still runs', attach: false }
   ])(
-    'closing a tab taken back after a Koloft restart tells the machine which tab started its agy, so that one is ended, $how',
+    'closing a tab taken back after a Koloft restart tells the machine which tab started its agy, so that one is ended, and removes the cost file with it, $how',
     async ({ attach }) => {
       const { id, end } = await takenBackAfterARestart(attach)
       await sessions.stop(id)
       expect(end.mock.calls).toEqual([[expect.any(String), id, 'pty-gone']])
+      expect(costFilesRemoved()).toEqual([`${attach ? 'pty-gone' : id}.agy-cost`])
     }
   )
 
   // ADR-0044
-  it('a tab taken back after a Koloft restart whose terminal ends by itself, as when its files could not land on the machine, names no other tab there, so the agy that still works there is left alone', async () => {
+  it('a tab taken back after a Koloft restart whose terminal ends by itself, as when its files could not land on the machine, names no other tab there, so the agy that still works there is left alone, with the cost file its status line reads', async () => {
     const FILES_DID_NOT_LAND_EXIT = 4
     const { id, end } = await takenBackAfterARestart(true)
     vi.mocked(pty.get).mockReturnValue({ id, alive: false })
     await sessions.stop(id, FILES_DID_NOT_LAND_EXIT)
     expect(end.mock.calls).toEqual([[expect.any(String), id, undefined]])
+    expect(costFilesRemoved()).toEqual([])
   })
 
   it("a tab whose tmux session left the machine closes once the machine still lacks it a moment later, also when the tab shows a newer conversation by then; a tab whose own session has another name stays open, its session running, when another tmux session that had its conversation's name leaves", async () => {
