@@ -33,7 +33,7 @@ export function parseGithubRemote(url: string): GithubRepo | null {
   }
 }
 
-export function pickRemoteUrl(configOut: string): string | null {
+export function pickRemote(configOut: string): { name: string; url: string } | null {
   const urls = new Map<string, string>()
   for (const line of configOut.split('\n')) {
     const sp = line.indexOf(' ')
@@ -42,9 +42,9 @@ export function pickRemoteUrl(configOut: string): string | null {
     const url = line.slice(sp + 1).trim()
     if (m && url && !urls.has(m[1])) urls.set(m[1], url)
   }
-  const origin = urls.get('origin')
-  if (origin) return origin
-  return urls.size === 1 ? [...urls.values()][0] : null
+  const remotes = [...urls].map(([name, url]) => ({ name, url }))
+  const origin = remotes.find(({ name }) => name === 'origin')
+  return origin ?? (remotes.length === 1 ? remotes[0] : null)
 }
 
 export function prNumbersByBranch(lsRemoteOut: string): Map<string, number> {

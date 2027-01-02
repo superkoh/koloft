@@ -1,7 +1,15 @@
+import { execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { acceptCodexTrust } from '../../src/agents/codex/main/codexTrust'
+import {
+  installRealCodexOnACopiedLoginThatCannotRefresh,
+  installRealCodexWithNoConnectedApps,
+  setupE2EEnv,
+  type E2EEnv
+} from '../e2e/helpers/env'
 import { codexLoan } from '../handtest/codexLoan'
 
 const HOUR = 3_600_000
@@ -96,5 +104,79 @@ describe('the hand-test sandbox lends a Codex login only while no refresh can co
     expect(codexLoan(profile, [account('off', false), account('none')], NOW)).toHaveProperty(
       'notLent'
     )
+  })
+})
+
+function settingsIn(toml: string): Record<string, unknown> {
+  const settings: Record<string, unknown> = {}
+  let table = ''
+  for (const line of toml.split('\n').filter(Boolean)) {
+    const header = /^\[(.+)\]$/.exec(line)
+    if (header) {
+      table = `${header[1]}.`
+      continue
+    }
+    const [name, value] = line.split(' = ')
+    if (table + name in settings) throw new Error(`set twice, not valid TOML: ${table}${name}`)
+    settings[table + name] = JSON.parse(value)
+  }
+  return settings
+}
+
+describe.each<[string, (env: E2EEnv, codex: string, config: string) => void]>([
+  ['the real Codex of the sandbox', installRealCodexWithNoConnectedApps],
+  [
+    'the real Codex of a spec, on a copied login',
+    (env, codex, config) => {
+      const login = path.join(env.home, 'made-up-login.json')
+      fs.writeFileSync(
+        login,
+        JSON.stringify({ tokens: { access_token: 'made-up', refresh_token: 'made-up' } })
+      )
+      installRealCodexOnACopiedLoginThatCannotRefresh(env, codex, login, config)
+    }
+  ]
+])('%s cannot use the apps connected in ChatGPT', (_, install) => {
+  let env: E2EEnv
+  let argsCodexGot: string
+
+  beforeEach(() => {
+    env = setupE2EEnv()
+    argsCodexGot = path.join(env.home, 'args-codex-got')
+    const codex = path.join(env.home, 'recording-codex')
+    fs.writeFileSync(codex, `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsCodexGot}'\n`, { mode: 0o755 })
+    install(
+      env,
+      codex,
+      'sandbox_mode = "read-only"\n\n[projects."/first"]\ntrust_level = "trusted"\n'
+    )
+  })
+
+  afterEach(() => env.cleanup())
+
+  it('has apps and plugins off in the shared config.toml, beside the settings and folder trust of the caller and a folder trusted later', () => {
+    const shared = path.join(env.home, '.codex', 'config.toml')
+    acceptCodexTrust(shared, env.workspaces.a)
+    expect(settingsIn(fs.readFileSync(shared, 'utf8'))).toEqual({
+      'features.apps': false,
+      'features.plugins': false,
+      sandbox_mode: 'read-only',
+      'projects."/first".trust_level': 'trusted',
+      [`projects.${JSON.stringify(env.workspaces.a)}.trust_level`]: 'trusted'
+    })
+  })
+
+  it('has them off on the command line too, for a run that skips config.toml, and gets its own arguments unchanged', () => {
+    const standIn = path.join(env.fakeBin, 'codex')
+    expect(env.launchEnv.KOLOFT_CODEX_CMD).toBe(standIn)
+    const args = ['exec', '--ignore-user-config', '-c', 'model="m"', 'say two words']
+    execFileSync(standIn, args, { env: env.launchEnv })
+    expect(fs.readFileSync(argsCodexGot, 'utf8').trimEnd().split('\n')).toEqual([
+      '--disable',
+      'apps',
+      '--disable',
+      'plugins',
+      ...args
+    ])
   })
 })

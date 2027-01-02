@@ -186,13 +186,16 @@ import type {
 } from '@core/agent/ask'
 import type { ToolCall } from '@core/moment'
 import { oncePerName, watchAndSweepJsonDrops, watchJsonDrops } from '../../../main/jsonDrops'
+import { sshLinkBroke } from '../../../main/remote/ssh'
 import { isAHalfMadeWorktree, makeOrRefillWorktree } from '../../../main/sessionWorktrees'
 import { GIT_REF_RE } from '../../../main/gitSteps'
 import {
   dirExistsSync,
   dirProbeOn,
   gitProbes,
+  ConnectionIsFull,
   MachineOutOfReach,
+  noAnswerFrom,
   occupantName,
   planResume,
   rebuildRefused,
@@ -286,6 +289,8 @@ const COMMANDS_THAT_BEGIN_NO_TURN: ReadonlySet<string> = new Set(
 // PLATFORM§28
 const MIRROR_STATUS_LOG_POLL_MS = 2000
 export const A_TURN_A_COMMAND_BEGAN_SHOWS_HERE_WITHIN_MS = 10_000
+const A_FIRST_PROMPT_BEGINS_A_TURN_WITHIN_MS = 30_000
+const A_CHARACTER_OF_IT_IS_TYPED_WITHIN_MS = 2
 // PLATFORM§28
 const LOCAL_STATUS_LOG_POLL_MS = 1000
 // CC§1
@@ -528,6 +533,7 @@ export class ClaudeBackend implements SessionBackend {
   private closedClaudes = new Map<string, { pids: Set<number>; until: number }>()
   private heldBeforeStartup = new Map<string, string>()
   private commandsNotTakenYet = new Map<string, string>()
+  private readonly firstPromptsBeingTypedThere = new Map<string, number>()
   private readonly launchedInWorkspace = new Map<string, string>()
   private messages?: SessionMessages
   private readonly waited: MessagesThatWaited
@@ -708,10 +714,26 @@ export class ClaudeBackend implements SessionBackend {
       sendPeerLine: async (tabId, line, ms) => {
         await this.waited.goFirst(tabId)
         const write = await this.messageSocketOf(tabId, ms)
+        if (this.firstPromptsBeingTypedThere.has(tabId))
+          await this.itsFirstPromptGoesFirst(tabId, ms)
         await write(line)
       },
       noteKoloftSent: (tabId, note) => this.d.messages.noteKoloftSent(tabId, note)
     }))
+  }
+
+  private itsFirstPromptIsIn(tabId: string): void {
+    if (this.firstPromptsBeingTypedThere.delete(tabId)) this.d.pty.wakeReady(tabId)
+  }
+
+  private expectsItsFirstPromptSoon(tabId: string): void {
+    const atMostMs = this.firstPromptsBeingTypedThere.get(tabId)
+    if (atMostMs) setTimeout(() => this.itsFirstPromptIsIn(tabId), atMostMs)
+  }
+
+  // ADR-0071
+  private async itsFirstPromptGoesFirst(tabId: string, ms: number): Promise<void> {
+    await this.d.pty.whenReady(tabId, () => !this.firstPromptsBeingTypedThere.has(tabId), ms)
   }
 
   private messageSocketOf(tabId: string, ms: number): Promise<WriteLine> {
@@ -724,6 +746,7 @@ export class ClaudeBackend implements SessionBackend {
 
   // CC§17
   sendItsTaskAgainUnlessATurnBegan(tabId: string): void {
+    this.itsFirstPromptIsIn(tabId)
     if (!this.commandsNotTakenYet.has(tabId)) return
     setTimeout(() => {
       const task = this.commandsNotTakenYet.get(tabId)
@@ -742,7 +765,7 @@ export class ClaudeBackend implements SessionBackend {
     tabId: string,
     turnHasEnded: (tabId: string) => Promise<boolean>
   ): Promise<boolean> {
-    return this.waited.isHandingOver(tabId)
+    return this.waited.isHandingOver(tabId) || this.firstPromptsBeingTypedThere.has(tabId)
       ? Promise.resolve(true)
       : this.messagesNow().mightNotTakeAMessageNow(tabId, turnHasEnded)
   }
@@ -872,8 +895,9 @@ export class ClaudeBackend implements SessionBackend {
     return false
   }
 
-  queueDrained(): boolean {
-    return true
+  // ADR-0071
+  queueDrained(tabId: string): boolean {
+    return !this.firstPromptsBeingTypedThere.has(tabId)
   }
 
   sessionGone(): boolean {
@@ -1349,6 +1373,7 @@ export class ClaudeBackend implements SessionBackend {
     this.tabsWhoseHookMayAnswerAMove.delete(tabId)
     this.takesMessagesOfAnyClass.delete(tabId)
     this.commandsNotTakenYet.delete(tabId)
+    this.firstPromptsBeingTypedThere.delete(tabId)
     this.launchedIn.delete(tabId)
     this.shimRegistrationOf.delete(tabId)
     this.heldBeforeStartup.delete(tabId)
@@ -1842,6 +1867,7 @@ export class ClaudeBackend implements SessionBackend {
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
     if (event?.type === 'prompt') {
       this.commandsNotTakenYet.delete(obj.tabId)
+      this.itsFirstPromptIsIn(obj.tabId)
       if (obj.fromBeforeThisRun) event.beganBeforeThisRun = true
     }
     if (event) this.emit(obj.tabId, event)
@@ -2059,6 +2085,7 @@ export class ClaudeBackend implements SessionBackend {
       }
       return
     }
+    this.expectsItsFirstPromptSoon(obj.tabId)
     if (obj.cwd) store?.onSessionStart(obj.tabId, obj.cwd)
     const prevId = this.sessionIdOf(obj.tabId)
     tracker.bindSession(
@@ -2141,6 +2168,12 @@ export class ClaudeBackend implements SessionBackend {
     })
     if (made.ok && opts.firstPrompt && opts.besideFirstPrompt)
       this.commandsNotTakenYet.set(made.id, opts.firstPrompt)
+    if (made.ok && opts.firstPrompt && !opts.resumeSessionId && this.d.tracker.remoteOf(made.id))
+      this.firstPromptsBeingTypedThere.set(
+        made.id,
+        A_FIRST_PROMPT_BEGINS_A_TURN_WITHIN_MS +
+          opts.firstPrompt.length * A_CHARACTER_OF_IT_IS_TYPED_WITHIN_MS
+      )
     return made
   }
 
@@ -2226,6 +2259,8 @@ export class ClaudeBackend implements SessionBackend {
         : await this.localWorktreePlan(sid)
       if (plan.action === 'unavailable' && plan.reason === 'unreachable')
         throw new MachineOutOfReach()
+      if (plan.action === 'unavailable' && plan.reason === 'connection-full')
+        throw new ConnectionIsFull()
       if (plan.action === 'unavailable' && plan.reason === 'sign-in-first')
         throw new Error(signInFirstNotice('this session’s machine'))
       if (plan.action === 'rebuild') {
@@ -2283,10 +2318,11 @@ export class ClaudeBackend implements SessionBackend {
   ): Promise<string | undefined> {
     const named = await machine.tmux.sessionStartedUnder(agentStartedUnder)
     if (!named) return undefined
-    const { code, stdout } = await machine.sh(LAST_MOVE_OR_TURN_IN_A_STATUS_LOG_SH, [
+    const { code, stdout, stderr } = await machine.sh(LAST_MOVE_OR_TURN_IN_A_STATUS_LOG_SH, [
       agentStartedUnder
     ])
-    if (code !== 0) throw new MachineOutOfReach()
+    if (code !== 0)
+      throw sshLinkBroke({ code }) ? noAnswerFrom({ stderr }) : new MachineOutOfReach()
     let last: StatusLine
     try {
       last = JSON.parse(stdout.toString('utf8'))
