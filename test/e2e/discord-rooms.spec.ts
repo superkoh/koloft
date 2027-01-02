@@ -837,8 +837,10 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
     })
 
   // CC§13 CC§14
-  for (const remote of [false, true])
-    test(`when another session answers the approval of a Claude session ${remote ? 'on another machine' : 'at the Mac'} with a no and some words, while a message that holds the same words already waits there, it is handed the reply to its words, once, and never the reply to that message`, async ({
+  for (const { remote, endsAtOnce } of [false, true].flatMap((endsAtOnce) =>
+    [false, true].map((remote) => ({ remote, endsAtOnce }))
+  ))
+    test(`when another session answers the approval of a Claude session ${remote ? 'on another machine' : 'at the Mac'} with a no and some words, while a message that holds the same words already waits there, whose turn ${endsAtOnce ? 'ends at once' : 'still runs when the words arrive'}, it is handed the reply to its words, once, and never the reply to that message`, async ({
       env
     }) => {
       test.setTimeout(300_000)
@@ -855,12 +857,14 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
         const answerer = await anotherSessionIsStarted(page, claude.session)
 
         const answer = await howToAnswer(page, answerer.tabId, sessionId)
+        if (endsAtOnce) claude.theWaitingOneEnds()
         await koloftTakes(page, answerer, `${answer} ${THE_WORDS}`)
         const itsWords = expect.stringContaining(SENT_AS_THE_WORDS)
         await expect.poll(claude.queued, within).toEqual([FROM_ANOTHER_SESSION, itsWords])
-        expect(claude.read()).toEqual([FROM_ANOTHER_SESSION])
-
-        claude.theWaitingOneEnds()
+        if (!endsAtOnce) {
+          expect(claude.read()).toEqual([FROM_ANOTHER_SESSION])
+          claude.theWaitingOneEnds()
+        }
         await expect.poll(claude.read, within).toEqual([FROM_ANOTHER_SESSION, itsWords])
         if (remote)
           await waitRemoteFakeClaudeTurnsEnded(

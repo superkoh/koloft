@@ -7281,9 +7281,19 @@ below was one run.
     after that one, with a second `dequeue`.
   - The same second message written 2 to 3 ms after the Esc (4 of 4) went in one request
     with the first, behind it.
+  - In a real Koloft window too. 2027-01-02, CC 2.1.358, darwin-arm64, throwaway homes, a
+    stand-in Messages API, `defaultMode: default`, the no and its words given by a second
+    real session with `koloft session answer`, 2 or 9 s into the box (24 runs with a waiting
+    message, 6 with none). Koloft's hook log held `Interrupt`, then the waiting message's
+    `UserPromptSubmit`, its `Stop`, then the `UserPromptSubmit` and `Stop` of the words: a
+    turn of their own, 24 of 24. A waiting message answered in 0.5 s (12 runs) had its turn
+    over before Koloft sent the words, and the text of that turn reached Koloft only after
+    they were sent. So neither the order of the two nor a look at the state tells whose
+    reply it is; only the words in the turn do.
   - Not run: linux-arm64, an older version, a plan box, a typed line that waits.
 
-  Koloft dependents: `aMessageKoloftCannotSeeMayRunAfterANo` in
+  Koloft dependents: `RepliesOwed` in `src/plugins/sessions/main/repliesOwed.ts`, and
+  `aMessageKoloftCannotSeeMayRunAfterANo` in
   `src/agents/claude/agent.ts`, read by `sayOnceTheTurnIsOver` in
   `src/plugins/sessions/main/sessionAsks.ts`: a tab still at work 15 s after a no gets the
   owner's words in Claude's own queue.

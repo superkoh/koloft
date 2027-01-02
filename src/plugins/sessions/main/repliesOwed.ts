@@ -6,6 +6,7 @@ export interface OwedToSession {
 interface OwedSessionEntry extends OwedToSession {
   waiting: boolean
   stillBeingSent?: boolean
+  itsWordsFollow?: boolean
   cameFromItsOldTab?: boolean
   suppressedBy?: Set<object>
 }
@@ -23,7 +24,8 @@ export function takenBy<M extends { text?: string }>(
 ): Set<M> {
   const taken = new Set<M>()
   const said = turn.said.map((line) => withItsLineEnd(line.text))
-  const longestFirst = [...messages].sort((a, b) => (b.text?.length ?? 0) - (a.text?.length ?? 0))
+  const length = ({ text }: M): number => text?.trimEnd().length ?? 0
+  const longestFirst = [...messages].sort((a, b) => length(b) - length(a))
   for (const message of longestFirst) {
     const { text } = message
     const line = text ? said.findIndex((words) => words.includes(text)) : -1
@@ -119,7 +121,7 @@ export class RepliesOwed {
   async owing<T>(
     tab: string,
     owed: OwedToSession | undefined,
-    act: (failedLater: () => void) => Promise<T>,
+    act: (failedLater: () => void, itsWordsFollow: () => void) => Promise<T>,
     failed: (result: T) => boolean = () => false
   ): Promise<T> {
     const entry: OwedSessionEntry | undefined = owed && {
@@ -136,7 +138,10 @@ export class RepliesOwed {
       this.keep(tab, left)
     }
     try {
-      const result = await act(() => entry && this.drop(entry))
+      const result = await act(
+        () => entry && this.drop(entry),
+        () => entry && (entry.itsWordsFollow = true)
+      )
       if (failed(result)) takeBack()
       return result
     } catch (error) {
@@ -144,6 +149,7 @@ export class RepliesOwed {
       throw error
     } finally {
       delete entry?.stillBeingSent
+      delete entry?.itsWordsFollow
     }
   }
 
@@ -179,12 +185,14 @@ export class RepliesOwed {
     if (!reply) return false
     const owners = new Map(
       answered
+        .filter((owed) => !owed.itsWordsFollow)
         .filter((owed) => owed.asked === undefined || taken.includes(owed))
         .map((owed) => [this.receiverOf(owed.owner), owed.owner])
     )
     for (const owed of answered)
       if (owed.suppressedBy?.size) owners.delete(this.receiverOf(owed.owner))
-    return payEach([...owners.values()], payOwner)
+    const paid = payEach([...owners.values()], payOwner)
+    return paid || answered.some((owed) => owed.itsWordsFollow)
   }
 
   forget(tab: string): void {

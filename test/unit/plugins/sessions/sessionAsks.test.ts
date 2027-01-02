@@ -1003,17 +1003,15 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
       s.asks.dialogGone(TAB, false)
     }
     const saidAsAMessage: string[] = []
-    const saidBehindOthers: boolean[] = []
     const answer = (reply: string, messageNotSent?: string): Promise<string | undefined> =>
       s.asks.answerSession(TAB, reply, {
-        sayAsItsOwnMessage: async (words, behindOthers) => {
+        sayAsItsOwnMessage: async (words) => {
           saidAsAMessage.push(words)
-          saidBehindOthers.push(behindOthers)
           return messageNotSent
         }
       })
     const typed = (): string[] => s.writes.map((w) => w.data)
-    return { ...s, tab, theNoIsTaken, answer, saidAsAMessage, saidBehindOthers, typed }
+    return { ...s, tab, theNoIsTaken, answer, saidAsAMessage, typed }
   }
 
   for (const [backend, words] of [
@@ -1021,8 +1019,7 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
     ['codex', `no, use pnpm\ninstead of ${NOT_IN_A_CLAUDE_MESSAGE}`]
   ] as const)
     it(`${backend}: the no key alone is typed, and the words, whatever text its messages can hold, are handed over as a message of their own once the approval is gone and the turn is over`, async () => {
-      const { tab, theNoIsTaken, answer, saidAsAMessage, saidBehindOthers, typed } =
-        approvalOf(backend)
+      const { tab, theNoIsTaken, answer, saidAsAMessage, typed } = approvalOf(backend)
       const answering = answer(words)
       await vi.advanceTimersByTimeAsync(5000)
       theNoIsTaken('working')
@@ -1032,14 +1029,12 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
       await vi.advanceTimersByTimeAsync(1000)
       expect(await answering).toBeUndefined()
       expect(saidAsAMessage).toEqual([words])
-      expect(saidBehindOthers).toEqual([false])
       expect(typed()).toEqual([ESC])
     })
 
   // CODEX§17
   it('codex: with other messages already waiting for its turn, the words are handed over behind them once the approval is gone, without waiting for the turn those start to end', async () => {
-    const { tab, theNoIsTaken, answer, saidAsAMessage, saidBehindOthers, typed } =
-      approvalOf('codex')
+    const { tab, theNoIsTaken, answer, saidAsAMessage, typed } = approvalOf('codex')
     tab.othersWait = true
     const answering = answer('no, use pnpm')
     await vi.advanceTimersByTimeAsync(1000)
@@ -1049,7 +1044,6 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
     await vi.advanceTimersByTimeAsync(1000)
     expect(await answering).toBeUndefined()
     expect(saidAsAMessage).toEqual(['no, use pnpm'])
-    expect(saidBehindOthers).toEqual([true])
     expect(typed()).toEqual([ESC])
   })
 
@@ -1060,17 +1054,13 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
   ])(
     'claude: words given with a no to %s go in once, behind a message that already waited and runs for 20 s, and the owner is told no error',
     async (_, claudeAsks) => {
-      const { tab, theNoIsTaken, answer, saidAsAMessage, saidBehindOthers, typed } = approvalOf(
-        'claude',
-        claudeAsks
-      )
+      const { tab, theNoIsTaken, answer, saidAsAMessage, typed } = approvalOf('claude', claudeAsks)
       const answering = answer('no, use pnpm')
       await vi.advanceTimersByTimeAsync(0)
       theNoIsTaken('working')
       await vi.advanceTimersByTimeAsync(A_MESSAGE_THAT_WAITED_RUNS_FOR_MS)
       expect(await answering).toBeUndefined()
       expect(saidAsAMessage).toEqual(['no, use pnpm'])
-      expect(saidBehindOthers).toEqual([true])
       tab.status = 'waiting'
       await vi.advanceTimersByTimeAsync(A_MESSAGE_THAT_WAITED_RUNS_FOR_MS)
       expect(saidAsAMessage).toEqual(['no, use pnpm'])
@@ -1085,7 +1075,7 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
   ])(
     'claude: when %s, words given with a no go in at once after it, and not again while the turn they start runs on',
     async (_, runsForMs) => {
-      const { tab, theNoIsTaken, answer, saidAsAMessage, saidBehindOthers } = approvalOf('claude')
+      const { tab, theNoIsTaken, answer, saidAsAMessage } = approvalOf('claude')
       const answering = answer('no, use pnpm')
       await vi.advanceTimersByTimeAsync(0)
       theNoIsTaken(runsForMs ? 'working' : 'waiting')
@@ -1093,7 +1083,6 @@ describe('SessionAsks: words that are not yes or no, to an approval answered by 
       tab.status = 'waiting'
       await vi.advanceTimersByTimeAsync(100)
       expect(saidAsAMessage).toEqual(['no, use pnpm'])
-      expect(saidBehindOthers).toEqual([false])
       expect(await answering).toBeUndefined()
       tab.status = 'working'
       await vi.advanceTimersByTimeAsync(A_MESSAGE_THAT_WAITED_RUNS_FOR_MS)
