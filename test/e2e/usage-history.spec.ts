@@ -3,7 +3,9 @@ import path from 'path'
 import crypto from 'crypto'
 import { DatabaseSync } from 'node:sqlite'
 import type { Locator, Page } from '@playwright/test'
-import { expect, launchApp, test, quitAndClose } from './helpers/app'
+import type { CachedUsageFile } from '../../src/core/agent/usage'
+import type { BackendId, UsageRecord } from '../../src/shared/types'
+import { expect, launchApp, MAIN_ENTRY, test, quitAndClose } from './helpers/app'
 import { installAgy, seedSettings, type E2EEnv } from './helpers/env'
 import { openSettings } from './helpers/extensions'
 import {
@@ -63,7 +65,7 @@ function seedClaude(
   ])
 }
 
-function seedCodex(codexHome: string, cwd: string, now: Date): void {
+function seedCodex(codexHome: string, cwd: string, now: Date, model = 'gpt-5.5'): string {
   const thread = crypto.randomUUID()
   const file = path.join(
     codexHome,
@@ -74,7 +76,7 @@ function seedCodex(codexHome: string, cwd: string, now: Date): void {
   const ts = now.toISOString()
   appendLines(file, [
     { timestamp: ts, type: 'session_meta', payload: { id: thread, cwd } },
-    { timestamp: ts, type: 'turn_context', payload: { turn_id: 't1', model: 'gpt-5.5' } },
+    { timestamp: ts, type: 'turn_context', payload: { turn_id: 't1', model } },
     {
       timestamp: ts,
       type: 'token_usage_record',
@@ -85,6 +87,7 @@ function seedCodex(codexHome: string, cwd: string, now: Date): void {
       }
     }
   ])
+  return file
 }
 
 function protobufString(field: number, inner: Buffer): Buffer {
@@ -101,10 +104,11 @@ function varint(n: number): Buffer {
   return Buffer.from(out)
 }
 
-function seedAntigravity(env: E2EEnv, now: Date): void {
+function seedAntigravity(env: E2EEnv, now: Date): { id: string; transcript: string; db: string } {
   const id = crypto.randomUUID()
   const app = path.join(env.home, '.gemini', 'antigravity-cli')
-  appendLines(path.join(app, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl'), [
+  const transcript = path.join(app, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl')
+  appendLines(transcript, [
     { type: 'USER_INPUT', created_at: now.toISOString(), content: 'hi' },
     {
       type: 'PLANNER_RESPONSE',
@@ -116,12 +120,31 @@ function seedAntigravity(env: E2EEnv, now: Date): void {
     }
   ])
   fs.mkdirSync(path.join(app, 'conversations'), { recursive: true })
-  const db = new DatabaseSync(path.join(app, 'conversations', `${id}.db`))
+  const file = path.join(app, 'conversations', `${id}.db`)
+  const db = new DatabaseSync(file)
   db.exec('create table gen_metadata (idx integer primary key, data blob)')
   db.exec('create table executor_metadata (idx integer primary key, data blob)')
   const model = protobufString(1, protobufString(19, Buffer.from('gemini-3.1-pro')))
   db.prepare('insert into gen_metadata (idx, data) values (?, ?)').run(0, model)
   db.close()
+  return { id, transcript, db: file }
+}
+
+function cachedByAnOlderKoloft(
+  of: { file: string; backend: BackendId; sessionId?: string; db?: string },
+  record: Pick<UsageRecord, 'sessionId' | 'model' | 'inTok'>,
+  now: Date
+): CachedUsageFile {
+  const { mtimeMs, size } = fs.statSync(of.file)
+  const noOtherTokens = { outTok: 0, cacheReadTok: 0, cacheWriteTok: 0, cacheWrite1hTok: 0 }
+  const day = dateDir(now).join('-')
+  return {
+    ...of,
+    workspace: '',
+    mtimeMs,
+    size,
+    records: [{ ...record, ...noOtherTokens, day, surchargeUsd: 0 }]
+  }
 }
 
 test('Settings ▸ Usage counts Claude Code, Codex and Antigravity sessions from their own files, priced per model, what was spent in a folder that is no workspace under Other', async ({
@@ -171,6 +194,59 @@ test('Settings ▸ Usage counts Claude Code, Codex and Antigravity sessions from
     const claude = page.locator('.costs-row', { hasText: CLAUDE_TITLE })
     await expect(claude).toContainText('ws-a · claude-opus-5-5 · 1 day')
     await expect(claude.locator('.tk')).toHaveText('1.10M')
+  } finally {
+    await quitAndClose(app)
+  }
+})
+
+test('Settings ▸ Usage, updated from a Koloft that knew no long-context price, gives an old Codex session its right cost though its file never changed, and an Antigravity session whose conversation db is gone keeps its cost', async ({
+  env
+}) => {
+  test.setTimeout(120_000)
+  const now = new Date()
+  const rollout = seedCodex(path.join(env.home, '.codex'), env.workspaces.a, now, 'gpt-6.1-sol')
+  const agy = seedAntigravity(env, now)
+  fs.rmSync(agy.db)
+  const cacheFile = path.join(env.userData, 'usage-cache-4.json')
+  const savedCache = (): Record<string, CachedUsageFile> =>
+    JSON.parse(fs.readFileSync(cacheFile, 'utf8'))
+  const tooCheap = cachedByAnOlderKoloft(
+    { file: rollout, backend: 'codex' },
+    { sessionId: 'old-codex', model: 'gpt-6.1-sol', inTok: 400_000 },
+    now
+  )
+  const onlyTheCacheKnowsItsModel = cachedByAnOlderKoloft(
+    { file: agy.transcript, backend: 'agy', sessionId: agy.id, db: agy.db },
+    { sessionId: agy.id, model: 'gemini-3.1-pro', inTok: 500_000 },
+    now
+  )
+  fs.writeFileSync(
+    cacheFile,
+    JSON.stringify({ [rollout]: tooCheap, [agy.transcript]: onlyTheCacheKnowsItsModel })
+  )
+
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await openSettings(page)
+    await page.locator('.set-ni', { hasText: 'Usage' }).click()
+
+    const hashOfTheShippedScanner = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(path.join(path.dirname(MAIN_ENTRY), 'usageScanWorker.js')))
+      .digest('hex')
+    await expect
+      .poll(() => savedCache()[rollout].scannedBy, { timeout: 30_000 })
+      .toBe(hashOfTheShippedScanner)
+    expect(savedCache()[agy.transcript].records).toEqual(onlyTheCacheKnowsItsModel.records)
+
+    await expect(page.locator('.costs-sum .n').first()).toHaveText('$2.60')
+    await page.locator('.costs-head button', { hasText: 'Model' }).click()
+    const costOf = (model: string): Locator =>
+      page.locator('.costs-row', { hasText: model }).locator('.c')
+    await expect(costOf('gpt-6.1-sol')).toHaveText('$1.60')
+    await expect(costOf('gemini-3.1-pro')).toHaveText('$1.00')
   } finally {
     await quitAndClose(app)
   }

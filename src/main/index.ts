@@ -17,6 +17,7 @@ import path from 'path'
 import fs from 'fs'
 import os from 'os'
 import { pathToFileURL } from 'url'
+import { Worker } from 'worker_threads'
 import { anotherLiveInstanceOwns, PtyManager, tabInstancePid, type PtyHandle } from './ptyManager'
 import { adoptableTabs, shellsComingBack } from './tabInventory'
 import { allowCrashReload } from './crashGuard'
@@ -26,7 +27,7 @@ import { keyOfTheTerminalHosts } from './accounts'
 import { commandsRunIn, quitQuestion } from './quitQuestion'
 import { SkipAsksQuestion } from './skipAsksQuestion'
 import { browserControlPathOf } from './tabPass'
-import { shippedNode, terminalHostProgram } from './shippedFiles'
+import { shippedNode, terminalHostProgram, usageScanProgram } from './shippedFiles'
 import type { MachineReach, ModeClass } from '@core/agent/sessionBackends'
 import type { TreeIo } from './sessionWorktrees'
 import { sharedProcessTable, type ProcessTable } from './processTable'
@@ -306,8 +307,7 @@ import { parseSessionPorts, scanPortsHere, scanPortsOnMachine } from './sessionP
 import { reachesThisMacsServer } from '@core/thisMacsServers'
 import { mapAtMost } from '@core/mapAtMost'
 import { SessionSearch } from './sessionSearch'
-import createUsageScanWorker from './usageScanWorker?nodeWorker'
-import { UsageCache, usageFilesOf, statOf } from './usageCache'
+import { UsageCache, contentHashOf, usageFilesOf, statOf } from './usageCache'
 import type { ScannedFile } from '@core/agent/usage'
 import { applyWindowCommand } from '@shared/shortcutDispatch'
 import {
@@ -6685,6 +6685,7 @@ function registerIpc(): void {
 
   const usageCache = new UsageCache({
     cacheFile: () => path.join(app.getPath('userData'), 'usage-cache-4.json'),
+    scanner: () => contentHashOf(usageScanProgram()),
     listFiles: async () => {
       await workspaceMgr?.firstScan
       return usageFilesOf(
@@ -6695,7 +6696,7 @@ function registerIpc(): void {
     stat: statOf,
     scan: (files, scanned, ended) => {
       // PLATFORM§4
-      const worker = createUsageScanWorker({ workerData: { files } })
+      const worker = new Worker(usageScanProgram(), { workerData: { files } })
       worker.on('message', (file: ScannedFile) => scanned(file))
       worker.on('error', (error) => console.error('[koloft] usage read failed', error))
       worker.once('exit', ended)
