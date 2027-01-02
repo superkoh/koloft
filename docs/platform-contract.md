@@ -6350,6 +6350,9 @@ The window's `sheet-begin` tells the two apart without waiting:
 | the dialog opens (6 of 6, window shown or hidden) | after 396 to 560 ms, inside the call | 265 to 278 ms later | after the person's answer |
 | macOS cannot make it (3 of 3) | never | after 16 to 19 ms | never |
 
+- Measured 2027-01-02, once each: `sheet-begin` also comes before the call returns when the window
+  is minimized (macOS restores it first), on its way to the Dock, in an app that is hidden, in full
+  screen, and 150 ms into entering or leaving full screen (311 to 877 ms after the call).
 - Cancel sends one `sheet-end`, then `{ canceled: true, filePaths: [] }`.
 - A second call while a sheet is up returns without a `sheet-begin` of its own, so a missing event
   alone does not mean that the dialog failed: ask whether the window has a sheet.
