@@ -132,6 +132,7 @@ export async function agyConversationTitle(
   conversationId: string
 ): Promise<string | undefined> {
   const r = await machine.run(agyTitleCmd(conversationId))
+  if (sshLinkBroke(r)) throw new Error(problemOf(r))
   if (r.code !== 0) return undefined
   const text = r.stdout.toString('utf8').trim()
   if (!text) return undefined

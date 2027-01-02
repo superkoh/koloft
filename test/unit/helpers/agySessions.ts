@@ -103,6 +103,7 @@ export let machine: {
   rows: unknown[]
   titles: Record<string, string | undefined>
   titleReads: number
+  linkBreaksDuringTitleReads: boolean
   connected: boolean
   held: boolean
   alive: Set<string>
@@ -430,6 +431,7 @@ export function useAgySessions(): void {
       rows: [],
       titles: {},
       titleReads: 0,
+      linkBreaksDuringTitleReads: false,
       connected: true,
       held: false,
       alive: new Set(),
