@@ -1648,7 +1648,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     })
     const mirror = remote.mirrorDir(where.host)
     const attachTo = plan.attach ? resumeId : undefined
-    const logName = (attachTo && attachedLog(mirror, attachTo)) || agyLogName(tabId)
+    const tabItsAgentWritesAs = (attachTo && opts.agentStartedUnder) || tabId
+    const logName = (attachTo && attachedLog(mirror, attachTo)) || agyLogName(tabItsAgentWritesAs)
     const logFile = path.join(mirror, logName)
     const run: AgyRun = {
       tabId: handle.id,
@@ -1721,6 +1722,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const named = await machine.runScript(TAB_TMUX_NAME_SH, [run.tabId])
     await this.endTmuxThere(host, named?.trim() || tmuxName, title, run.tabId, agentStartedUnder)
     await run.remote.costWrite
+    const itsAgentMayRunOn = !itsTerminalStillRuns && !!run.remote.agentStartedUnder
+    if (itsAgentMayRunOn) return
     await machine.sh(AGY_DROP_COST_SH, [run.remote.costFile]).catch(() => undefined)
   }
 
