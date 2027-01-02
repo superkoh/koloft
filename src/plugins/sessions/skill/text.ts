@@ -68,7 +68,7 @@ koloft session send <id or name> "<message>"
 
 koloft session command <id or name | me> /<command> [arguments]
     Run one slash command (like /compact or /clear) in any session, or in yourself with "me". Koloft waits until that session is idle with no question showing, types the command, and hands you what it printed as a message from Koloft. The command line itself only tells you it was handed over. After /clear{{koloft-help-new-conversation-also}}, the session gets a new id: reach it by its name, or run koloft session list again. A command that opens a menu is closed with Esc, so give the command its arguments{{koloft-help-command-arguments-example}}.
-    Example: koloft session command fix-login /compact keep the test plan
+    Example: koloft session command fix-login /compact
 
 koloft session screen <id or name | me>
     Print what an open session's terminal shows right now: a question, a menu, a list of options, an error. When the session waits for an answer, it also prints what is asked and the command to answer it. Use it to see what a session is waiting on, or when the owner asks what a command showed that Koloft could only see on the screen.

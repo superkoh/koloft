@@ -121,8 +121,8 @@ koloft session send <id or name> "<message>"
     Example: koloft session send 0199c3f2-7a41-7c30-9e55-1d2b8f6a0c11 "Tell me what you found."
 
 koloft session command <id or name | me> /<command> [arguments]
-    Run one slash command (like /compact or /clear) in any session, or in yourself with "me". Koloft waits until that session is idle with no question showing, types the command, and hands you what it printed as a message from Koloft. The command line itself only tells you it was handed over. After /clear or /new in Codex or /new in Antigravity, the session gets a new id: reach it by its name, or run koloft session list again. A command that opens a menu is closed with Esc, so give the command its arguments (like /model haiku).
-    Example: koloft session command fix-login /compact keep the test plan
+    Run one slash command (like /compact or /clear) in any session, or in yourself with "me". Koloft waits until that session is idle with no question showing, types the command, and hands you what it printed as a message from Koloft. The command line itself only tells you it was handed over. After /clear or /new in Codex or /new in Antigravity, the session gets a new id: reach it by its name, or run koloft session list again. A command that opens a menu is closed with Esc, so give the command its arguments (in Claude Code, like /model haiku or /compact keep the test plan).
+    Example: koloft session command fix-login /compact
 
 koloft session screen <id or name | me>
     Print what an open session's terminal shows right now: a question, a menu, a list of options, an error. When the session waits for an answer, it also prints what is asked and the command to answer it. Use it to see what a session is waiting on, or when the owner asks what a command showed that Koloft could only see on the screen.
