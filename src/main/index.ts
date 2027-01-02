@@ -47,7 +47,7 @@ import {
 import { SessionAccounts } from './sessionAccounts'
 import { SessionOwnPicks } from './sessionOwnPicks'
 import { folderOnOneOf, OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
-import { BackgroundFile } from './backgroundFile'
+import { BackgroundFile, landWhatIsOnItsWayNow } from './backgroundFile'
 import {
   checkedOutBranchOf,
   repositoriesInFolder,
@@ -185,7 +185,7 @@ import {
 } from './connectors'
 import { passwordsOn } from '@plugins/passwords/api'
 import { agentsInLoginShell, sshEnvFromLogin } from './loginShell'
-import { oncePerName, readJson, watchAndSweepJsonDrops, writeWholeBeforeVisible } from './jsonDrops'
+import { oncePerName, readJson, watchAndSweepJsonDrops } from './jsonDrops'
 import { answerPickRequest } from './pickRequests'
 import { setupStatusline } from './statusline'
 import { setupPlaywrightCli } from './playwrightCli'
@@ -4733,11 +4733,11 @@ app.on('before-quit', (e) => {
 })
 
 // ADR-0062
-app.on('quit', () =>
-  terminalsRunOn
-    ? terminalHost.leaveRunning()
-    : terminalHost.endAllAndWait({ andThoseNotBackYet: whatIsNotBackYetStopsToo })
-)
+app.on('quit', () => {
+  landWhatIsOnItsWayNow()
+  if (terminalsRunOn) terminalHost.leaveRunning()
+  else terminalHost.endAllAndWait({ andThoseNotBackYet: whatIsNotBackYetStopsToo })
+})
 
 function setupLine(playwrightBin?: string): string | undefined {
   if (!ptyMgr.shimDir) return undefined

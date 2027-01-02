@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { REMOTE_HOOK_DIR } from './remote/paths'
-import { writeWholeBeforeVisible } from './jsonDrops'
+import { writeWholeInBackground } from './backgroundFile'
 import { OWNER_WORDS_QUOTED_CHARS } from '@core/ownerWords'
 
 export const NOTICE_ENV = 'KOLOFT_NOTICE'
@@ -142,11 +142,16 @@ export function localNotice(file: string, unreadUnder?: string): NoticeFile {
   const earlier = unreadUnder === file ? undefined : unreadUnder
   return {
     leave: async (fresh, merged) => {
-      const kept: NoticeKept = merged !== undefined && fs.existsSync(file) ? 'merged' : 'fresh'
+      let kept: NoticeKept = 'fresh'
       const taken = earlier ? claimed(earlier) : undefined
       const before = taken?.text ?? ''
+      const unreadIsStillThere = (): boolean => fs.existsSync(file)
       try {
-        writeWholeBeforeVisible(file, before + noticeLine(kept === 'merged' ? merged! : fresh))
+        if (merged !== undefined && unreadIsStillThere()) {
+          const text = before + noticeLine(merged)
+          if (await writeWholeInBackground(file, text, unreadIsStillThere)) kept = 'merged'
+        }
+        if (kept === 'fresh') await writeWholeInBackground(file, before + noticeLine(fresh))
       } catch (error) {
         if (taken && earlier) fs.renameSync(taken.put, earlier)
         throw error
