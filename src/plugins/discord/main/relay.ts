@@ -93,6 +93,7 @@ export interface RelayDeps {
   channels(): CaughtUpChannel[]
   replyChannelOf(tabId: string): string | undefined
   putDownRoomOf(tabId: string): string | undefined
+  isPutDown(channelId: string): boolean
   foldIfPutDown(channelId: string): void
   askChannelOf(tabId: string): string | undefined
   lobbyLink(): string | undefined
@@ -177,7 +178,7 @@ export class DiscordRelay {
   private running = new Map<string, RunningTurn>()
   private typedToTheRunBefore = new Map<string, Typed[]>()
   private answering = new Map<string, AnswerClaim[]>()
-  private turnsEnded = new Map<string, number>()
+  private untilForgotten = new Map<string, symbol>()
   private held = new Set<string>()
   private answerGoingIn = new Map<string, Promise<void>>()
   private unreadable = new Set<string>()
@@ -379,10 +380,14 @@ export class DiscordRelay {
 
   async sendParts(channelId: string, files: DiscordFile[], parts: string[]): Promise<void> {
     const [first = '', ...more] = parts
-    await (files.length
-      ? this.d.link.upload(channelId, files, first)
-      : this.d.link.post(channelId, first))
-    for (const part of more) await this.d.link.post(channelId, part)
+    try {
+      await (files.length
+        ? this.d.link.upload(channelId, files, first)
+        : this.d.link.post(channelId, first))
+      for (const part of more) await this.d.link.post(channelId, part)
+    } finally {
+      this.d.foldIfPutDown(channelId)
+    }
   }
 
   private react(m: DiscordMessage, emoji: string, on: boolean): void {
@@ -467,6 +472,7 @@ export class DiscordRelay {
   }
 
   command(dest: Destination, command: string, channelId: string): void {
+    dest.ownerSpoke?.()
     this.d.handOver.hand(dest, {
       clientId: `koloft-command-${++this.commands}`,
       text: async () => command,
@@ -599,7 +605,6 @@ export class DiscordRelay {
     onlyAnsweredANudge = false,
     endedAfterTheNextBegan = false
   ): void {
-    this.turnsEnded.set(tabId, (this.turnsEnded.get(tabId) ?? 0) + 1)
     const isOwed =
       turn.cutShort !== 'interrupted' &&
       this.answersAMessageItsRunTook(tabId, turn, endedAfterTheNextBegan)
@@ -626,13 +631,25 @@ export class DiscordRelay {
     if (postsNoReply) return
     const copies = this.sendingByTab.get(tabId)
     if (!copies) return void this.sayItsReply(tabId, channelId, turn.reply)
+    const token = this.untilForgotten.get(tabId) ?? Symbol(tabId)
+    this.untilForgotten.set(tabId, token)
     this.cardsWaitFor(
       tabId,
       channelId,
       copies.then(() => {
-        if (this.turnsEnded.has(tabId)) void this.sayItsReply(tabId, channelId, turn.reply)
+        const stillGoesThere = isOwed || !this.d.isPutDown(channelId)
+        if (this.untilForgotten.get(tabId) === token && stillGoesThere)
+          void this.sayItsReply(tabId, channelId, turn.reply)
       })
     )
+  }
+
+  commandResult(tab: string, channelId: string, card: Card): void {
+    const post = (): Promise<void> =>
+      this.card(channelId, card).then(() => this.d.foldIfPutDown(channelId))
+    const copies = this.sendingByTab.get(tab)
+    if (!copies) return void post()
+    this.cardsWaitFor(tab, channelId, copies.then(post))
   }
 
   askerName(tab: string): string {
@@ -806,7 +823,7 @@ export class DiscordRelay {
     this.lastAskInTheRoom.delete(tab)
     this.seenAsAsked.delete(tab)
     this.answering.delete(tab)
-    this.turnsEnded.delete(tab)
+    this.untilForgotten.delete(tab)
     this.held.delete(tab)
     this.unreadable.delete(tab)
     this.replyLost.delete(tab)

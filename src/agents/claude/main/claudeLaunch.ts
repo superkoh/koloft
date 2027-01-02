@@ -8,7 +8,12 @@ import { pictureFolderIn } from '@shared/pastedPictures'
 import { aboveItsTools } from '../../../main/agentLift'
 import { agentPromptFile } from './claudePlugin'
 import type { RemoteTab } from '../../../main/host/host'
-import type { Machine, TabProgram } from '../../../main/host/machine'
+import {
+  KEEPS_ENTER_FROM_A_MENU_OR_A_LAST_BACKSLASH,
+  typedPieces,
+  wordsToType
+} from '@core/typeKeys'
+import type { FirstMessage, Machine, TabProgram } from '../../../main/host/machine'
 import { ownerTextOver, type LaunchIdentity } from '../../../main/launchPrompt'
 import {
   BESIDE_FIRST_PROMPT_SUFFIX,
@@ -366,8 +371,7 @@ export function machineClaudeArgs(
       ...argv.argv.slice(1),
       ...(fresh && spec.name ? ['--name', spec.name] : []),
       // CC§18
-      ...(pictures ? ['--add-dir', pictures] : []),
-      ...(fresh && spec.firstPrompt ? ['--', spec.firstPrompt] : [])
+      ...(pictures ? ['--add-dir', pictures] : [])
     ]
   }
 }
@@ -391,6 +395,7 @@ export interface ClaudeTab {
 
 interface ClaudeTabPlace {
   tabId: string
+  firstPrompt?: string
   tmuxName: string
   cwd: string
   ownerWords?: string
@@ -403,9 +408,32 @@ interface ClaudeTabPlace {
 const OWNER_TEXT_SUFFIX = '.owner.md'
 const OWNER_TEXT_VAR = 'koloft_owner_text'
 
+// CC§18
+const A_KEY_OF_ITS_OWN_WHEN_IT_COMES_FIRST = /^[!?]/
+const STARTS_AS_A_COMMAND = /^\s*\//
+const SHUTS_THE_MENU_OF_COMMANDS_ITS_NAME_ONLY_BEGINS = 'Escape'
+
+// CC§9 CC§18 ADR-0071
+function typedOnceItsBoxIsThere(tabId: string, firstPrompt: string): FirstMessage {
+  const words = wordsToType(firstPrompt)
+  const typed =
+    words.replace(A_KEY_OF_ITS_OWN_WHEN_IT_COMES_FIRST, ' $&') +
+    KEEPS_ENTER_FROM_A_MENU_OR_A_LAST_BACKSLASH
+  return {
+    pieces: typedPieces(typed),
+    asAPaste: false,
+    thenKeys: [
+      ...(STARTS_AS_A_COMMAND.test(words) ? [SHUTS_THE_MENU_OF_COMMANDS_ITS_NAME_ONLY_BEGINS] : []),
+      'Enter'
+    ],
+    onceTrue: `[ -s "${REMOTE_HOOK_DIR}/${tabId}.json" ]`
+  }
+}
+
 // CC§5
 export const claudeTabProgram = (tab: ClaudeTabPlace, c: ClaudeTab): TabProgram => ({
   run: claudeRun(tab.tabId, c),
+  firstMessage: tab.firstPrompt ? typedOnceItsBoxIsThere(tab.tabId, tab.firstPrompt) : undefined,
   ownCopy: c.ownCopy,
   beforeTmux: `${takeTheChosenClaude(tab.tabId, c.ownCopy, !!c.tellThatTheirsIsNewer, tab.loginPath, tab.updateSwitches)}${c.trustFolder ? trustOnTheMachine(tab.cwd) : ''}${c.pictureFolder ? trustOnTheMachine(c.pictureFolder) : ''}${c.onAGateway ? KEEP_A_SAVED_KEY_FROM_THE_GATEWAY : ''}${claudeFirstRun(tab)}${c.ownCopy || c.onAGateway ? HAND_THE_CHOICE_TO_THE_TAB : ''}`,
   whenItEnds: '',
@@ -550,6 +578,7 @@ export async function launchClaudeOnMachine(
         program: claudeTabProgram(
           {
             tabId,
+            firstPrompt: starts && !spec.resumeSessionId ? spec.firstPrompt : undefined,
             tmuxName: opened.tmuxName,
             cwd,
             ownerWords: spec.ownerWords,

@@ -1513,6 +1513,10 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
     killed the daemon:
     the process was gone and `ListBackgroundTasks` empty within 3 s, and no hook came
     in the next 30 s, nor with the next turn.
+    The state stream (§16) told of it within 10 ms: `IDLE`, `fullyIdle:true`,
+    `"backgroundTasksUpdate": {}`, and a list asked for the moment that message came was
+    already `{}`, 30 of 30 (agy 1.6.7, Linux arm64, Docker `--network none`, a fake Gemini
+    server, 2027-01-01, 8 runs, one of them without `IsDaemon`).
   - From outside agy, one background command stops with the Connect API's
     `CancelCascadeSteps {cascadeId, stepIndices: [<the task's stepIndex>]}`, which
     answered `{}`: that command's process was gone, a second background command kept
@@ -2124,6 +2128,18 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   macOS, 2 on Linux.)
   1.3.6 in tmux 3.3a (Linux, default editor, 2026-11-09) did the same on one line and on
   the second of two.
+- **A paste right after the first `idle` is taken, and Enter 0.3 s later sends it, unless it
+  ends in something Enter acts on.** 2027-01-01, agy 1.6.4 linux-arm64, Docker
+  `--network none`, tmux 3.3a, API-key route against a fake Gemini server, one run per case:
+  one bracketed paste with `tmux load-buffer` and `paste-buffer -p -r`, as soon as the OSC
+  7501 status first said `idle`. Several lines with an indented tab, 260 lines of Chinese and
+  English, `/probe one two`, `!touch …` and a lone `?` each went as one message. A last `\`, a
+  last `@wor` with a folder `world` there (Enter picked `@world/`) and `/hel` (Enter made it
+  `/help`) stayed in the box. With one trailing space, which the transcript does not hold, the first two were sent as written and
+  the third answered `Unknown command: /hel`; `/help` still opened the help. A U+202E or a
+  U+200B held nothing back. In a folder not yet trusted the first `idle` came after the
+  question was answered. Another user reading every `/proc/<pid>/cmdline` in a loop never met
+  the message (30,856 rounds over 6 sessions).
 
 ## §16 The local Connect API
 
@@ -3091,6 +3107,24 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   model call. Idle after a finished turn the box row is a bare `>`. A draft longer than
   the screen is wide wraps onto a second row between the same two rules, indented two
   spaces.
+- **Esc while a turn runs and unsent words are in the box: in the default editor the turn
+  stops and the words stay; in Vim the turn goes on.** 2027-01-01, agy 1.6.7 on macOS arm64,
+  a python pty 120×40, `altScreenMode: always`, the API-key route against a stand-in model
+  that answers after 6 s, `/plan one` and `/plan two`, each as text, Esc, Enter 0.3 s apart,
+  2 runs a case. The default editor, Vim, and Vim with `Insert First` on were each run with
+  the second command typed 2 s into the first one's turn, and right behind its Enter.
+  - Default editor, both timings: the Esc gave `idle` 53-68 ms later and "⎿ Interrupted ·
+    What should Antigravity CLI do instead?"; the box still read `> /plan two`, and the Enter
+    sent it. So the first command got no answer, and the second ran.
+  - Both kinds of Vim, both timings: no `idle`; the second command waited for the first one's
+    turn, and both were answered. The Esc only leaves Insert mode (§15).
+  - Without the Esc, in the default editor (2 runs), the second command was queued and both
+    were answered.
+  - `working` on 7501 came 14-36 ms after the Enter that started the turn. Over SSH Koloft
+    reads it later: 0.4-0.7 s with the stand-in agy and ssh of the e2e tests (2026-12-31), and
+    for a Claude Code tab that rests Koloft asks the machine only every 5 s.
+
+  Koloft dependent: `aTurnMayBeAboutToStart` in `src/plugins/sessions/main/slashCommands.ts`.
 - Desktop-app conversations in `<geminiDir>/antigravity/conversations` show only in
   the `/resume` picker's "Other" tab (also through a symlinked folder), titled by
   their first message; Enter asks "Import this conversation? (y/n)". A real desktop
@@ -3706,7 +3740,18 @@ fake Gemini server with MCP servers that logged their start.
   `--gemini_dir` an account folder whose `config/plugins` and
   `config/config.json` link to another `<gd>`'s (as Koloft sets one up, §4), the linked
   plugins loaded, and `agy plugin disable` replaced the `config.json` link with a plain
-  file holding the switch, leaving the linked-to file as it was. On 1.6.5,
+  file holding the switch, leaving the linked-to file as it was. 1.6.7 (GitHub release,
+  Linux arm64, 2027-01-01, Docker `--network none`, 1 to 2 runs) still replaces the link.
+  The command, on `enable` too, writes only the named plugin's entry and keeps every other
+  entry and key as the linked-to file had them (keys sorted, 2-space indent, mode 0600);
+  `agy plugin list`, `install` and `uninstall` left `config.json` alone, and with a
+  linked-to file that is not JSON `disable` failed (`failed to parse user config`) and kept
+  the link. The TUI replaces the link as soon as it starts, with a copy that has `"enabled":
+  true` added for every plugin with no entry, `swarm` among them, and its `/plugin` panel
+  (Space on a plugin) writes the switch there; once the link was put back under a running
+  TUI, the panel showed the linked-to file's switches and the next Space replaced the link
+  again, with no entries added. `/mcp` ▸ Disable replaced a linked `mcp_config.json` the same
+  way, with `"disabled": true` in the server's entry. On 1.6.5,
   1.6.4 and 1.6.3 (Linux, 2026-12-29) own plugins also loaded when `plugin.json` is a link,
   even one leading outside the plugin folder, with `config/plugins` itself a link or not. In
   a workspace a `plugin.json` link loaded only when it stayed inside the workspace. macOS
@@ -3743,7 +3788,9 @@ fake Gemini server with MCP servers that logged their start.
   looked at). macOS: not probed.
 
 Koloft dependents: `koloft todo`'s list of MCP servers, plugins' included
-(`src/agents/agy/main/agyCatalog.ts`); the
+(`src/agents/agy/main/agyCatalog.ts`); plugin
+switches made in a local tab, brought to the owner's `config.json` when an account's folder is
+next set up (`src/agents/agy/main/agyAccounts.ts`); the
 Workbench browser's address in agy's environment (`src/agents/agy/main/agySessions.ts`); the allow
 rule for the owner's Playwright entries (`src/agents/agy/main/agyAccounts.ts`); the manifest flag
 `aNewSessionInItsTabGetsNewMcpServersWhileTheOldOnesStayConnected`, `false`

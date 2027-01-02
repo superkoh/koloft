@@ -17,6 +17,7 @@ import {
   tmuxHoldsATabPass
 } from './install'
 import {
+  FILE_THAT_TELLS_THE_FIRST_IDLE_ENV,
   REMOTE_HOOK_DIR,
   remoteHeldByFile,
   remotePtsFile,
@@ -39,7 +40,7 @@ import {
 } from '../hookFiles'
 import { LAUNCHED_WITH_SUFFIX, STANDING_SUFFIX, writeStandingFiles } from '../standingInstructions'
 import { STATUS_RELAY_FILE } from './statusRelay'
-import type { TabContent, TabProgram } from '../host/machine'
+import type { FirstMessage, TabContent, TabProgram } from '../host/machine'
 import type { UpdateSwitches } from './gitAccounts'
 
 export interface MachinePackage {
@@ -193,6 +194,35 @@ const handTheUpdateSwitchesToTheTab = (switches: UpdateSwitches): string =>
     })
     .join('')
 
+const PIECE_OF_THE_FIRST_MESSAGE = '.first-'
+const READY_IS_LOOKED_FOR_EVERY_S = 0.2
+// CC§18
+const PIECES_THIS_FAR_APART_ARE_TYPING_S = 0.05
+// CC§12
+const A_KEY_AFTER_THE_TEXT_COMES_AFTER_S = 0.3
+
+const fileOfPiece = (tabId: string, i: number): string =>
+  `${tabId}${PIECE_OF_THE_FIRST_MESSAGE}${String(i).padStart(6, '0')}`
+
+const everyPieceOf = (tabId: string): string =>
+  `"${remoteTabPath(tabId)}${PIECE_OF_THE_FIRST_MESSAGE}"*`
+
+// ADR-0071
+function typesTheFirstMessage(tabId: string, first: FirstMessage): string {
+  const pieces = everyPieceOf(tabId)
+  const buffer = `first-${tabId}`
+  const idle = `"${remoteTabPath(tabId)}.idle"`
+  const paste = `paste-buffer -d -r${first.asAPaste ? ' -p' : ''} -b ${buffer} -t "$TMUX_PANE"`
+  return `  ${FILE_THAT_TELLS_THE_FIRST_IDLE_ENV}=${idle}; rm -f ${idle}; export ${FILE_THAT_TELLS_THE_FIRST_IDLE_ENV}
+  ( trap 'exit' HUP TERM; trap 'rm -f ${idle} ${pieces}' EXIT; while kill -0 $$; do
+    { [ -e ${idle} ] || ${first.onceTrue}; } || { sleep ${READY_IS_LOOKED_FOR_EVERY_S}; continue; }
+    for f in ${pieces}; do until tmux -L koloft load-buffer -b ${buffer} "$f" \\; ${paste}; do kill -0 $$ || exit; sleep ${READY_IS_LOOKED_FOR_EVERY_S}; done; rm -f "$f"; sleep ${PIECES_THIS_FAR_APART_ARE_TYPING_S}; done
+    for k in ${first.thenKeys.join(' ')}; do sleep ${A_KEY_AFTER_THE_TEXT_COMES_AFTER_S}; tmux -L koloft send-keys -t "$TMUX_PANE" $k; done
+    break
+  done ) </dev/null >/dev/null 2>&1 &
+`
+}
+
 export function tabScript(spec: TabSpec): string {
   const program = spec.program
   const { agentStartedUnder } = spec
@@ -232,7 +262,7 @@ ${loginPathToo}  KOLOFT_TAB_ID=${spec.tabId}; PATH="${SESSION_TAB_BIN_DIRS}:$PAT
   ${sourceOnceThenRemove(`${T}.env`)}
   ${sourceTabPass(spec.tabId)}
   ${tabPassIntoTmux(T, spec.tmuxName, spec.tabId)}
-${spec.portOffset ? `  KOLOFT_PORT_OFFSET=${spec.portOffset}; export KOLOFT_PORT_OFFSET\n` : ''}  trap : INT QUIT
+${spec.portOffset ? `  KOLOFT_PORT_OFFSET=${spec.portOffset}; export KOLOFT_PORT_OFFSET\n` : ''}${program.firstMessage ? typesTheFirstMessage(spec.tabId, program.firstMessage) : ''}  trap : INT QUIT
 ${program.whenItEnds ? `  trap ${shq(`${program.whenItEnds}; exit ${EXIT_OF_A_SHELL_HUNG_UP_ON}`)} HUP\n` : ''}  (
 ${program.run}  )
   c=$?
@@ -261,7 +291,7 @@ exited() {
 ${agentStartedUnder ? attachesToWhereItsAgentMoved(agentStartedUnder, spec.tmuxName) : ''}[ "$1" = attach ] && { ${theNameOfThisTabsSession}; [ -n "$n" ] || { E="${REMOTE_TABS_DIR}/$b"; false; exited; }; endsUnderTheTabThatStarted "$n"; ${renewsTheStandingFileOfTheTabThatStarted}${removeReportsOfDeadAgentsUnder('$n', '${n#k-}')}; ${passIntoATmuxThatHoldsOne(T, '$n', spec.tabId)}; unset ${TAB_PASS_ENV}; ${SETTINGS_ON_A_TMUX_ALREADY_RUNNING}tmux -L koloft -u attach -d -t "$n"; exited; }
 printf %s ${spec.tabId} > "${T}.started-by"
 unset ${ACCOUNT_ENV_HELD_IN_MEMORY}; ${ACCOUNT_ENV_HELD_IN_MEMORY}=$(cat "${T}.env" 2>/dev/null); rm -f "${T}.env"
-sh "$M/ensure.sh"${whatToEnsure(program, spec.loginPath)} || exit $?
+${program.firstMessage ? `trap 'rm -f ${everyPieceOf(spec.tabId)}' EXIT\n` : ''}sh "$M/ensure.sh"${whatToEnsure(program, spec.loginPath)} || exit $?
 cd ${shq(spec.cwd)}${spec.fallbackCwd ? ` || cd ${shq(spec.fallbackCwd)}` : ''} || exit 3
 rm -f "${H}.json" "${H}${STATUS_LOG_SUFFIX}" "${H}${LEVEL_SHOWN_SUFFIX}" "${T}.exit" "${T}.screen" "${T}.tmux" "${remoteHeldByFile(spec.tabId)}"
 ${removeReportsOfDeadAgentsUnder(spec.tmuxName, sessionIdOfTmux(spec.tmuxName) ?? spec.tmuxName)}
@@ -269,7 +299,7 @@ ${standingFilesOfThisTab}${program.beforeTmux}${handTheUpdateSwitchesToTheTab(sp
 [ -n "$${TAB_PASS_ENV}" ] && ( umask 077; printf '${TAB_PASS_ENV}=%s\\n' "$${TAB_PASS_ENV}" > "${T}${TAB_PASS_FILE_SUFFIX}" ); unset ${TAB_PASS_ENV}
 [ -n "$${ACCOUNT_ENV_HELD_IN_MEMORY}" ] && ( umask 077; printf '%s\\n' "$${ACCOUNT_ENV_HELD_IN_MEMORY}" > "${T}.env" ); unset ${ACCOUNT_ENV_HELD_IN_MEMORY}
 endsUnderTheTabThatStarted '${spec.tmuxName}'
-${SETTINGS_ON_A_TMUX_ALREADY_RUNNING}s=$(stty size 2>/dev/null); case "$s" in '0 '*|*' 0') s= ;; esac; i=$(tmux -L koloft -u -f "$M/tmux.conf" new-session -d -P -F '#{session_id}' \${s:+-x \${s#* } -y \${s% *}} -s '${spec.tmuxName}' 'sh "${T}.sh" run') || { rm -f "${T}.env" "${T}${TAB_PASS_FILE_SUFFIX}"; tmux -L koloft has-session -t '=${spec.tmuxName}' 2>/dev/null || exited; i='=${spec.tmuxName}'; }
+${SETTINGS_ON_A_TMUX_ALREADY_RUNNING}s=$(stty size 2>/dev/null); case "$s" in '0 '*|*' 0') s= ;; esac; i=$(tmux -L koloft -u -f "$M/tmux.conf" new-session -d -P -F '#{session_id}' \${s:+-x \${s#* } -y \${s% *}} -s '${spec.tmuxName}' 'sh "${T}.sh" run')${program.firstMessage ? ' && trap - EXIT' : ''} || { rm -f "${T}.env" "${T}${TAB_PASS_FILE_SUFFIX}"; tmux -L koloft has-session -t '=${spec.tmuxName}' 2>/dev/null || exited; i='=${spec.tmuxName}'; }
 tmux -L koloft -u attach -d -t "$i"
 exited
 `
@@ -279,6 +309,8 @@ export function writeTabPackage(dir: string, spec: TabSpec): void {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   for (const [name, text] of Object.entries(spec.program.files))
     fs.writeFileSync(path.join(dir, name), text, { mode: 0o600 })
+  for (const [i, piece] of (spec.program.firstMessage?.pieces ?? []).entries())
+    fs.writeFileSync(path.join(dir, fileOfPiece(spec.tabId, i)), piece, { mode: 0o600 })
   fs.writeFileSync(path.join(dir, `${spec.tabId}.sh`), tabScript(spec), { mode: 0o700 })
   if (spec.standing) writeStandingFiles(dir, spec.tabId, spec.standing)
   if (spec.ownerWords) seedHandedOverOwnerWords(saidFile(dir, spec.tabId), spec.ownerWords)
