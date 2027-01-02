@@ -472,6 +472,7 @@ export class DiscordRelay {
   }
 
   command(dest: Destination, command: string, channelId: string): void {
+    dest.ownerSpoke?.()
     this.d.handOver.hand(dest, {
       clientId: `koloft-command-${++this.commands}`,
       text: async () => command,
@@ -641,6 +642,14 @@ export class DiscordRelay {
           void this.sayItsReply(tabId, channelId, turn.reply)
       })
     )
+  }
+
+  commandResult(tab: string, channelId: string, card: Card): void {
+    const post = (): Promise<void> =>
+      this.card(channelId, card).then(() => this.d.foldIfPutDown(channelId))
+    const copies = this.sendingByTab.get(tab)
+    if (!copies) return void post()
+    this.cardsWaitFor(tab, channelId, copies.then(post))
   }
 
   askerName(tab: string): string {

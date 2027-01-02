@@ -2528,7 +2528,9 @@ const INSTANT_COMMANDS = new Set([
 ])
 function handleLine(text, origin = {}) {
   if (text.startsWith('!')) return shellEscape(text.slice(1))
-  if (text.startsWith('/koloft ')) return koloftCommand(text.slice('/koloft '.length).trim())
+  const runsInATurn = fs.existsSync(sentinel('fake-agy-runs-koloft-in-a-turn'))
+  if (text.startsWith('/koloft ') && !runsInATurn)
+    return koloftCommand(text.slice('/koloft '.length).trim())
   const command = text.split(/\s/)[0]
   const argument = text.slice(command.length).trim()
   const instant = INSTANT_COMMANDS.has(command)
