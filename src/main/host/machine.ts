@@ -75,7 +75,7 @@ export interface Machine {
   tabFiles(tabId: string): { dir: string; pushedLine(): string }
   tmux: {
     open(named: TmuxSessionNamedFor): Promise<OpenedTmux>
-    end(tmuxName: string, tabId?: string): Promise<string | undefined>
+    end(tmuxName: string, tabId?: string, agentStartedUnder?: string): Promise<string | undefined>
     endedByKoloft(sessionId: string): Promise<boolean>
     rename(tabId: string, from: string, to: string): Promise<boolean>
     sessionStartedUnder(tabId: string): Promise<string | undefined>

@@ -328,7 +328,13 @@ interface AgyRun extends StoredRun {
   shim?: OpenShim
   agentTools?: boolean
   dir?: string
-  remote?: { host: string; tmuxName: string; costFile: string; costWrite?: Promise<unknown> }
+  remote?: {
+    host: string
+    tmuxName: string
+    agentStartedUnder?: string
+    costFile: string
+    costWrite?: Promise<unknown>
+  }
   shown?: string
   lastTitleState?: string
   statesBeforeBind?: ProgramStatus[]
@@ -1660,6 +1666,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       remote: {
         host: where.host,
         tmuxName: plan.tmuxName,
+        agentStartedUnder: opts.agentStartedUnder,
         costFile: agyCostName(tabThatWroteAgyLog(logName))
       },
       log: new LineTail(
@@ -1694,6 +1701,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     this.clearForeignTimers(run)
     if (!run.remote) return
     const { host, tmuxName } = run.remote
+    const itsTerminalStillRuns = this.deps.pty.get(run.tabId)?.alive
+    const agentStartedUnder = itsTerminalStillRuns ? run.remote.agentStartedUnder : undefined
     const machine = this.deps.remote.machine(host)
     const title = this.shownTitleOf(run.info)
     try {
@@ -1710,7 +1719,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     }
     // ADR-0044
     const named = await machine.runScript(TAB_TMUX_NAME_SH, [run.tabId])
-    await this.endTmuxThere(host, named?.trim() || tmuxName, title, run.tabId)
+    await this.endTmuxThere(host, named?.trim() || tmuxName, title, run.tabId, agentStartedUnder)
     await run.remote.costWrite
     await machine.sh(AGY_DROP_COST_SH, [run.remote.costFile]).catch(() => undefined)
   }
@@ -2253,9 +2262,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     host: string,
     name: string,
     title: string | undefined,
-    tabId?: string
+    tabId?: string,
+    agentStartedUnder?: string
   ): Promise<boolean> {
-    const problem = await this.deps.remote.machine(host).tmux.end(name, tabId)
+    const problem = await this.deps.remote.machine(host).tmux.end(name, tabId, agentStartedUnder)
     if (problem) this.stillRunningOn(host, problem, title)
     return !!problem
   }

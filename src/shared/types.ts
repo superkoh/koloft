@@ -597,6 +597,7 @@ export interface CreateTabOptions {
   ownerWords?: string
   conductor?: boolean
   quietTurnEnds?: boolean
+  agentStartedUnder?: string
   trustFolder?: boolean
   startedFor?: string
   picksUpFrom?: string

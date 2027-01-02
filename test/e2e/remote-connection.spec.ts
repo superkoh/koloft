@@ -5,6 +5,7 @@ import type { Locator, Page } from '@playwright/test'
 import {
   test,
   expect,
+  expectNoToastAtAnyMomentOfAWindow,
   launchApp,
   ownerWatchesTheWindow,
   pendingAttention,
@@ -20,6 +21,7 @@ import {
   linksBrokenSoFar,
   dropTabLinkWhileItsSessionLives,
   healConnection,
+  holdCallsNamingAllOf,
   installFakeRemote,
   killFakeRemote,
   launchWithRemote,
@@ -45,6 +47,7 @@ import {
   type ClaudeCall,
   boundSessionId,
   centerTerm,
+  closeActiveTab,
   continuedInOf,
   FAKE_SESSION_TITLE,
   goBackFromTheListToTheConversation,
@@ -211,6 +214,7 @@ async function startOnTheMachine(
 
 const A_ROW_WHOSE_SESSION_RUNS_THERE_WITH_NO_TAB_HERE = /\b(cold|st-idle)\b/
 const EVERY_CALL_FROM_THEN_ON = Number.MAX_SAFE_INTEGER
+const RECONNECTS_THE_TERMINAL_OF_A_TAB = ['.koloft/tabs/', '.sh" attach']
 const WHICH_SESSION_RUNS_UNDER_A_TAB = '#{session_name} #{pane_start_command}'
 
 async function untilItCameBackOnTheMachine(
@@ -842,6 +846,55 @@ test.describe('losing and regaining the machine: Koloft never invents an ending 
           .toContain('stopped with exit code 137')
         await expect(row.locator('.ws-tab-sub')).toContainText('exited (code 137)')
         expect(await remoteTabIds(page2)).toEqual([tabId])
+      } finally {
+        await quitAndClose(app2)
+      }
+    })
+  }
+
+  for (const agent of EVERY_AGENT_ON_THE_MACHINE) {
+    const pidThere = AGENT_PID_IN_A_TMUX_ON_THE_MACHINE[agent.label]
+    if (!pidThere) continue
+
+    // ADR-0044
+    test(`closing a remote ${agent.label} tab taken back after a Koloft restart, before its terminal reached the machine again, ends its agent there and says nothing`, async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      agent.install?.(env)
+      seedSettings(env, { hintsOff: true })
+      const { app, page } = await launchWithRemote(env)
+      try {
+        await addRemoteWorkspace(page, env)
+        await startOnTheMachine(page, agent)
+        await page.waitForTimeout(LAYOUT_SAVE_DEBOUNCE_SETTLE_MS)
+      } finally {
+        await quitAndClose(app)
+      }
+      expect(liveTmuxSessions(env)).toHaveLength(1)
+      expect(processAlive(pidThere(env))).toBe(true)
+
+      holdCallsNamingAllOf(env, RECONNECTS_THE_TERMINAL_OF_A_TAB)
+      const app2 = await launchApp(env)
+      try {
+        const page2 = await app2.firstWindow()
+        await waitBooted(page2)
+        await expect
+          .poll(() => sshCommands(env, 'held').length, { timeout: 60_000 })
+          .toBeGreaterThan(0)
+        await expect.poll(async () => (await remoteTabIds(page2))[0]).toBeTruthy()
+        const [tabId] = await remoteTabIds(page2)
+        await switchToRow(page2, tabRow(page2, tabId))
+
+        await closeActiveTab(app2, page2)
+
+        await expect.poll(() => liveTmuxSessions(env), { timeout: 30_000 }).toEqual([])
+        await expect.poll(() => processAlive(pidThere(env)), { timeout: 30_000 }).toBe(false)
+        await expectNoToastAtAnyMomentOfAWindow(page2)
+        const whatAReconnectWrites = path.join(
+          ...[machineHome(env), '.koloft', 'tabs', `${tabId}.started-by`]
+        )
+        expect(fs.existsSync(whatAReconnectWrites)).toBe(false)
       } finally {
         await quitAndClose(app2)
       }

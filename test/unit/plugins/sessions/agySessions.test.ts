@@ -3712,6 +3712,47 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(machine.ended).toEqual([...closed, `m-${untouched.id}-t`])
   })
 
+  const takenBackAfterARestart = async (attach: boolean) => {
+    remoteMember(A)
+    machine.attach = attach
+    if (attach) machine.alive.add(A)
+    const deps = sessions['deps']
+    const there = deps.remote.machine('devbox')
+    const end = vi.fn<Machine['tmux']['end']>(async () => undefined)
+    vi.spyOn(deps.remote, 'machine').mockReturnValue({
+      ...there,
+      tmux: { ...there.tmux, end }
+    } as Machine)
+    const { id } = await sessions.resume({
+      sessionId: agySessionKey(A, 'devbox'),
+      cwd: REMOTE_WS,
+      agentStartedUnder: 'pty-gone'
+    })
+    return { id, end }
+  }
+
+  // ADR-0044
+  it.each([
+    { how: 'when it came back on the agy that still runs', attach: true },
+    { how: 'when the machine could not say that it still runs', attach: false }
+  ])(
+    'closing a tab taken back after a Koloft restart tells the machine which tab started its agy, so that one is ended, $how',
+    async ({ attach }) => {
+      const { id, end } = await takenBackAfterARestart(attach)
+      await sessions.stop(id)
+      expect(end.mock.calls).toEqual([[expect.any(String), id, 'pty-gone']])
+    }
+  )
+
+  // ADR-0044
+  it('a tab taken back after a Koloft restart whose terminal ends by itself, as when its files could not land on the machine, names no other tab there, so the agy that still works there is left alone', async () => {
+    const FILES_DID_NOT_LAND_EXIT = 4
+    const { id, end } = await takenBackAfterARestart(true)
+    vi.mocked(pty.get).mockReturnValue({ id, alive: false })
+    await sessions.stop(id, FILES_DID_NOT_LAND_EXIT)
+    expect(end.mock.calls).toEqual([[expect.any(String), id, undefined]])
+  })
+
   it("a tab whose tmux session left the machine closes once the machine still lacks it a moment later, also when the tab shows a newer conversation by then; a tab whose own session has another name stays open, its session running, when another tmux session that had its conversation's name leaves", async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {

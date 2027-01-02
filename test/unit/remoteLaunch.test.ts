@@ -2443,8 +2443,12 @@ ${meanwhile}
       '"sh \\"\\$HOME/.koloft/tabs/X.sh\\" run"\n'
     )
   }
-  const killThere = (b: Box, trackerName: string): ReturnType<typeof spawnSync> =>
-    spawnSync('/bin/sh', ['-c', killSessionCmd(trackerName, undefined, 'NEW')], {
+  const killThere = (
+    b: Box,
+    trackerName: string,
+    agentStartedUnder?: string
+  ): ReturnType<typeof spawnSync> =>
+    spawnSync('/bin/sh', ['-c', killSessionCmd(trackerName, undefined, 'NEW', agentStartedUnder)], {
       encoding: 'utf8',
       env: { HOME: b.home, PATH: '/usr/bin:/bin' }
     })
@@ -2567,6 +2571,38 @@ ${meanwhile}
     expect(kill.status).toBe(0)
     expect(kill.stdout).toMatch(/k-sess2$/)
     expect(sessionsLeft(b)).toEqual([])
+  })
+
+  // ADR-0044
+  it('closing a tab taken back after a Koloft restart before it ever reconnected ends its own agent, but neither another tab’s session that took its name nor the conversation its old agent went on to, which may be open in another tab', () => {
+    const b = box(spec({ tabId: 'OLD' }))
+    startedByOld(b)
+    liveThere(b, 'k-sess1')
+    const underItsOwnName = killThere(b, 'k-sess1', 'OLD')
+    expect(underItsOwnName.status).toBe(0)
+    expect(underItsOwnName.stdout).toMatch(/k-sess1$/)
+    expect(sessionsLeft(b)).toEqual([])
+
+    agentRenames(b, 'k-sess2')
+    resumedInTabX(b, 'k-sess1')
+    expect(killThere(b, 'k-sess1', 'OLD').stdout).toMatch(
+      new RegExp(`\\n${LEFT_TO_ANOTHER_TAB}k-sess1\\n$`)
+    )
+    expect(sessionsLeft(b)).toEqual(['k-sess2', 'k-sess1'])
+  })
+
+  // ADR-0044
+  it('closing a tab taken back after a Koloft restart that found its old agent gone and started a new one leaves a session its old tab id started, as the machine says the tab has its own', () => {
+    const b = box(spec({ tabId: 'OLD' }))
+    startedByOld(b)
+    liveThere(b)
+    b.runTab('NEW', 'start')
+    expect(b.tmux()).toContain('new-session')
+    liveThere(b, 'k-sess1')
+    expect(killThere(b, 'k-sess1', 'OLD').stdout).toMatch(
+      new RegExp(`\\n${LEFT_TO_ANOTHER_TAB}k-sess1\\n$`)
+    )
+    expect(sessionsLeft(b)).toEqual(['k-sess1'])
   })
 
   // ADR-0044

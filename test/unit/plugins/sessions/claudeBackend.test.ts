@@ -2071,7 +2071,7 @@ describe('ClaudeBackend: opening again a tab on a machine whose claude went on t
     const link = {
       ...{ says: '', listsIt: true, looksInTime: true, ranInAWorktree: false },
       ...{ stillRuns: true, copiesItsLog: () => {}, saysWhatItsLogEndsWith: 0 as number | null },
-      ...{ andSshSays: '' }
+      ...{ andSshSays: '', runsInTheTmuxOf: HOLDS_NOW }
     }
     const asked: string[] = []
     const events: unknown[] = []
@@ -2084,7 +2084,7 @@ describe('ClaudeBackend: opening again a tab on a machine whose claude went on t
       asked.push(cmd)
       if (link.says) return { code: 255, stderr: link.says }
       if (cmd.includes('list-panes -a'))
-        return { stdout: Buffer.from(link.stillRuns ? HOLDS_NOW : '') }
+        return { stdout: Buffer.from(link.stillRuns ? link.runsInTheTmuxOf : '') }
       if (cmd.includes(STATUS_LOG_SUFFIX))
         return { code: link.saysWhatItsLogEndsWith, stderr: link.andSshSays }
       return cmd.includes(TREE) ? { code: 1 } : {}
@@ -2249,6 +2249,42 @@ describe('ClaudeBackend: opening again a tab on a machine whose claude went on t
     }
   })
 
+  // ADR-0044
+  it.each([
+    { how: 'when it came back on the claude that still runs', says: '', joins: false },
+    {
+      how: 'when the machine wanted a password first, so Koloft could not ask it anything',
+      says: WANTS_A_PASSWORD,
+      joins: false
+    },
+    {
+      how: 'when the password typed in another tab let Koloft find its claude before its own terminal got there',
+      says: WANTS_A_PASSWORD,
+      joins: true
+    }
+  ])(
+    'closing the tab tells the machine which tab started its claude, so that one is ended, $how',
+    async ({ says, joins }) => {
+      const world = makeWorld()
+      try {
+        const { backend, link, asked, conversationsOfTheTab, opensTheRowItHeld } =
+          koloftOpenedAgain(world)
+        link.says = says
+        expect(await opensTheRowItHeld()).toMatchObject({ ok: true, id: 'pty-a' })
+        if (joins) {
+          link.says = ''
+          backend.mirrorPulled(MACHINE)
+          await vi.waitFor(() => expect(conversationsOfTheTab).toEqual([HELD, HOLDS_NOW]))
+        }
+        backend.stop('pty-a')
+        const ends = asked.filter((cmd) => cmd.includes('kill-session'))
+        expect(ends).toEqual([expect.stringContaining("set -- 'pty-a' 'pty-gone'\n")])
+      } finally {
+        await world.gone()
+      }
+    }
+  )
+
   const goesThroughThemAllIn = (world: World) => (): void =>
     fs.writeFileSync(
       logOfTheClaudeStillRunningThere(world),
@@ -2314,6 +2350,49 @@ describe('ClaudeBackend: opening again a tab on a machine whose claude went on t
       }
     }
   )
+
+  // CC§5 ADR-0044
+  it('once the password is in, a tab whose claude moved its conversation to a new id by itself while Koloft was closed follows it, and its tmux session on the machine gets the new id’s name', async () => {
+    const world = makeWorld()
+    try {
+      const { backend, link, asked, conversationsOfTheTab, opensTheRowItHeld } =
+        koloftOpenedAgain(world)
+      Object.assign(link, { says: WANTS_A_PASSWORD, runsInTheTmuxOf: HELD })
+      const transcript = (sid: string, ...records: object[]): void =>
+        fs.writeFileSync(
+          path.join(world.home, `${sid}.jsonl`),
+          records.map((r) => `${JSON.stringify(r)}\n`).join('')
+        )
+      transcript(HELD, { type: 'continued-in', continuedInSessionId: HOLDS_NOW })
+      transcript(HOLDS_NOW, { type: 'user', sessionId: HOLDS_NOW })
+      fs.writeFileSync(
+        logOfTheClaudeStillRunningThere(world),
+        [
+          lastRun('start', HELD, { source: 'startup', tmux: tmuxSessionName(HELD) }),
+          lastRun('prompt', HOLDS_NOW, { tmux: '' }),
+          lastRun('stop', HOLDS_NOW, { tmux: '' })
+        ]
+          .map((line) => `${JSON.stringify(line)}\n`)
+          .join('')
+      )
+      await opensTheRowItHeld()
+      backend.watchRemoteHookMirrors()
+      link.says = ''
+      backend.mirrorPulled(MACHINE)
+      await vi.waitFor(() => expect(conversationsOfTheTab).toContain(HELD), { timeout: 5000 })
+      backend.mirrorPulled(MACHINE)
+      await vi.waitFor(() => expect(conversationsOfTheTab).toEqual([HELD, HOLDS_NOW]), {
+        timeout: 5000
+      })
+      expect(asked.filter((cmd) => cmd.includes('rename-session'))).toEqual([
+        expect.stringContaining(
+          `rename-session -t ${tmuxSessionName(HELD)} ${tmuxSessionName(HOLDS_NOW)}`
+        )
+      ])
+    } finally {
+      await world.gone()
+    }
+  })
 
   it('does not make the deleted worktree of the conversation it held again when the claude went on to another one', async () => {
     const world = makeWorld()
