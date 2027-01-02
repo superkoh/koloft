@@ -126,6 +126,127 @@ describe("prepareAgyHome (an account's folder shares the owner's conversations, 
       expect(themesNow(themes())).toEqual(before)
     }
   )
+
+  const switchesOf = (dir: string): string => path.join(dir, 'config', 'config.json')
+  function agyReplacesTheLinkWith(config: unknown, account = home): void {
+    fs.rmSync(switchesOf(account), { force: true })
+    writeJson(switchesOf(account), config)
+  }
+
+  // AGY§30
+  it.each([
+    ['off', false],
+    ['on', true]
+  ])(
+    "brings a plugin the owner switched %s in a tab to the owner's own config.json and links it again, keeping what the owner's file says by now of everything else",
+    (_, enabled) => {
+      const config = (theme: string, tracker: unknown) => ({ theme, plugins: { tracker } })
+      writeJson(switchesOf(owners), config('old', { enabled: !enabled, source: 'local' }))
+      prepareAgyHome(home, owners)
+      agyReplacesTheLinkWith(config('old', { enabled }))
+      writeJson(switchesOf(owners), config('new', { enabled: !enabled, source: 'local' }))
+      prepareAgyHome(home, owners)
+      expect(readJson(switchesOf(owners))).toEqual(config('new', { enabled, source: 'local' }))
+      expect(fs.readlinkSync(switchesOf(home))).toBe(switchesOf(owners))
+    }
+  )
+
+  // AGY§30
+  it("brings over a switch made in another account's tab too and links every account again, so the same plugin switched back later in the other account is brought over as well", () => {
+    const other = path.join(path.dirname(home), 'personal')
+    prepareAgyHome(home, owners)
+    prepareAgyHome(other, owners)
+    for (const [account, enabled] of [
+      [home, false],
+      [other, true]
+    ] as const) {
+      agyReplacesTheLinkWith({ plugins: { tracker: { enabled } } }, account)
+      prepareAgyHome(home, owners)
+      expect(readJson(switchesOf(owners))).toEqual({ plugins: { tracker: { enabled } } })
+      for (const each of [home, other])
+        expect(fs.readlinkSync(switchesOf(each))).toBe(switchesOf(owners))
+    }
+  })
+
+  // AGY§30
+  it.each([
+    [
+      "brings over only the plugin switched off in a tab, though the owner's file has come to say it is on, and leaves off one the owner switched off elsewhere, though agy wrote every other plugin down as on",
+      { setUpBefore: true, trackerEndsUpOn: false }
+    ],
+    [
+      "brings nothing over from an account's folder Koloft has kept no note in, and links it",
+      { setUpBefore: false, trackerEndsUpOn: true }
+    ]
+  ])('%s', (_, { setUpBefore, trackerEndsUpOn }) => {
+    if (setUpBefore) prepareAgyHome(home, owners)
+    agyReplacesTheLinkWith({
+      plugins: { tracker: { enabled: false }, notes: { enabled: true }, swarm: { enabled: true } }
+    })
+    writeJson(switchesOf(owners), {
+      plugins: { tracker: { enabled: true }, notes: { enabled: false } }
+    })
+    prepareAgyHome(home, owners)
+    expect(readJson(switchesOf(owners))).toEqual({
+      plugins: { tracker: { enabled: trackerEndsUpOn }, notes: { enabled: false } }
+    })
+    expect(fs.readlinkSync(switchesOf(home))).toBe(switchesOf(owners))
+  })
+
+  // AGY§30
+  it.each<[string, (file: string) => void]>([
+    ['is not JSON', (file) => fs.writeFileSync(file, '{\n  "plugins": { "notes": \n')],
+    [
+      'is a link to a missing file',
+      (file) => fs.symlinkSync(path.join(root, 'dotfiles', 'gone.json'), file)
+    ]
+  ])(
+    "leaves an owner's config.json that %s exactly as it is and still links the account's folder to it, and brings over a switch made in another account's tab once the file can be read again",
+    (_, makeUnreadable) => {
+      const other = path.join(path.dirname(home), 'personal')
+      const switchedOff = { plugins: { tracker: { enabled: false } } }
+      prepareAgyHome(home, owners)
+      prepareAgyHome(other, owners)
+      agyReplacesTheLinkWith({})
+      agyReplacesTheLinkWith(switchedOff, other)
+      makeUnreadable(switchesOf(owners))
+      const asItIs = (): string =>
+        fs.lstatSync(switchesOf(owners)).isSymbolicLink()
+          ? fs.readlinkSync(switchesOf(owners))
+          : fs.readFileSync(switchesOf(owners), 'utf8')
+      const before = asItIs()
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      onTestFinished(() => void vi.restoreAllMocks())
+      prepareAgyHome(home, owners)
+      expect(asItIs()).toBe(before)
+      expect(fs.readlinkSync(switchesOf(home))).toBe(switchesOf(owners))
+
+      fs.rmSync(switchesOf(owners))
+      writeJson(switchesOf(owners), {})
+      prepareAgyHome(home, owners)
+      expect(readJson(switchesOf(owners))).toEqual(switchedOff)
+    }
+  )
+
+  // AGY§30
+  it.each([
+    ['is a link, which stays one', true],
+    ['is not there yet', false]
+  ])("brings the switch to an owner's config.json that %s", (_, isALink) => {
+    const dotfile = path.join(root, 'dotfiles', 'config.json')
+    if (isALink) {
+      writeJson(dotfile, {})
+      fs.mkdirSync(path.dirname(switchesOf(owners)), { recursive: true })
+      fs.symlinkSync(dotfile, switchesOf(owners))
+    }
+    prepareAgyHome(home, owners)
+    agyReplacesTheLinkWith({ plugins: { tracker: { enabled: false } } })
+    prepareAgyHome(home, owners)
+    expect(readJson(isALink ? dotfile : switchesOf(owners))).toEqual({
+      plugins: { tracker: { enabled: false } }
+    })
+    expect(fs.lstatSync(switchesOf(owners)).isSymbolicLink()).toBe(isALink)
+  })
 })
 
 describe("mergeAgySettings (agy's settings.json in an account's folder, AGY§4 AGY§5 AGY§11)", () => {
