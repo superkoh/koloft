@@ -24,6 +24,7 @@ import {
   useCodexSessions
 } from '../../helpers/codexSessions'
 import { BackgroundFile } from '../../../../src/main/backgroundFile'
+import { AN_SSH_CALL_IS_STOPPED_AFTER_MS } from '../../../../src/main/remote/ssh'
 import {
   CodexSessions,
   machineImagesDir,
@@ -679,9 +680,11 @@ describe('CodexSessions', () => {
   })
 
   // CODEX§16
-  it("a remembered session on a remote machine Koloft is not connected to stays through a listing of this Mac alone and while the machine shows no Codex home, and leaves once that machine's own listing left it out", async () => {
+  it("a remembered session on a remote machine stays through a listing of this Mac alone and while the machine shows no Codex home, and leaves once that machine's own listing left it out", async () => {
     let homeThere = false
-    deps.machine = fakeMachine({ run: () => ({ code: homeThere ? 0 : 1 }) }, () => false)
+    deps.machine = fakeMachine({
+      run: () => ({ code: homeThere ? 0 : 1 })
+    })
     const remoteRepo = keyedOn('box', '/srv/repo')!
     const key = codexSessionKey(A, 'box')
     sessions.store.upsertMember({
@@ -825,7 +828,7 @@ describe('CodexSessions', () => {
   })
 
   // CODEX§16
-  it("a later listing of a remote machine asks its open Codex line alone while that line lists sessions, and checks the machine's Codex home once it lists none", async () => {
+  it("a later listing of a remote machine asks its open Codex line alone while that line lists sessions, and checks the machine's Codex home again once it lists none", async () => {
     let homeChecks = 0
     let homeThere = true
     deps.machine = fakeMachine({
@@ -850,20 +853,21 @@ describe('CodexSessions', () => {
       data: params.archived ? [] : [{ id: A, cwd: '/srv/repo' }]
     }))
     await sessions.refreshMachineHistory('box', true)
+    expect(homeChecks).toBe(1)
     expect(shown()).toEqual([])
     await sessions.refreshMachineHistory('box', true)
-    expect(homeChecks).toBe(0)
+    expect(homeChecks).toBe(1)
     expect(mocks.rpcOptions).toHaveLength(1)
     expect(shown()).toEqual([])
     homeThere = false
     mocks.request.mockImplementation(async () => ({ data: [] }))
     await sessions.refreshMachineHistory('box', true)
-    expect(homeChecks).toBe(1)
+    expect(homeChecks).toBe(2)
     expect(shown()).toEqual([remembered])
   })
 
   // CODEX§16
-  it("a listing that fails on a remote machine's open Codex line is asked again once the machine's Codex home is seen there, and a machine out of reach is said to be so in ssh's own words", async () => {
+  it("a listing that fails on a remote machine's open Codex line is asked again once the machine's Codex home is seen there, and a machine that stops answering on that line is waited for no longer than for any ssh command, then said to be out of reach in ssh's own words", async () => {
     let linkUp = true
     let homeChecks = 0
     deps.machine = fakeMachine({
@@ -878,13 +882,16 @@ describe('CodexSessions', () => {
     mocks.request.mockReset()
     mocks.request.mockRejectedValueOnce(new Error('line stalled')).mockResolvedValue(threads)
     await sessions.refreshMachineHistory('box', true)
-    expect(homeChecks).toBe(1)
+    expect(homeChecks).toBe(2)
     expect(mocks.request).toHaveBeenCalledTimes(3)
     linkUp = false
-    mocks.request.mockRejectedValue(new Error('line stalled'))
-    await expect(sessions.refreshMachineHistory('box', true)).rejects.toThrow(
+    vi.useFakeTimers()
+    mocks.request.mockReturnValue(new Promise(() => {}))
+    const saysSo = expect(sessions.refreshMachineHistory('box', true)).rejects.toThrow(
       'ssh: connect to host box: timed out'
     )
+    await vi.advanceTimersByTimeAsync(AN_SSH_CALL_IS_STOPPED_AFTER_MS)
+    await saysSo
   })
 
   it('opening a session of this Mac by its id before Koloft has read the session list reads it and finds the session; only one the list does not have can no longer be found (the shared stored-sessions plan, so Antigravity too)', async () => {
@@ -912,10 +919,9 @@ describe('CodexSessions', () => {
       stderr: 'ssh: connect to host box: timed out'
     }
     deps.machine = fakeMachine({ run: () => (linkUp ? { code: 0 } : answersSsh) })
-    mocks.request.mockImplementation(async (_method, params) => {
-      if (!linkUp) throw new Error('the line to the machine ended')
-      return { data: params.archived ? [] : [{ id: A, cwd: '/srv/repo' }] }
-    })
+    mocks.request.mockImplementation(async (_method, params) => ({
+      data: params.archived ? [] : [{ id: A, cwd: '/srv/repo' }]
+    }))
     const backend = storedBackend(
       sessions,
       ON_DISK,

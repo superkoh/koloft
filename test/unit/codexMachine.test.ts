@@ -27,9 +27,8 @@ import {
   stopCodexServerCmd,
   stopCodexServerNobodyKeepsCmd,
   sweepCodexServersCmd,
+  ENDS_WITH_NO_CODEX_HOME_THERE,
   HAS_CODEX_HOME_CMD,
-  NO_CODEX_HOME_EXIT,
-  appServerWhereACodexHomeIsCmd,
   machineAppServerCmd,
   ownerWordsLines,
   READS_WITHOUT_HOLDING_CMD,
@@ -56,6 +55,7 @@ import { relistWhenSessionNamesChange } from '../../src/agents/kit/main/sessionN
 import { MIN_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum'
 import { KEEPER_FILE, KEEPER_JS } from '../../src/agents/codex/main/codexKeeper'
 import { REMOTE_HOOK_DIR } from '../../src/main/remote/paths'
+import { ANSWER_STARTS } from '../../src/main/remote/ssh'
 import { remoteSentWordsFile, seedHandedOverOwnerWords } from '../../src/main/hookFiles'
 import {
   THE_STANDING_INSTRUCTIONS_CHANGED,
@@ -371,6 +371,25 @@ exec cat
     expect(read(m.owner, rollout)).toBe('said\n')
     expect(read(m.owner, 'config.toml')).toBe(OWNERS_CONFIG)
     expect(processAlive(side.pid!)).toBe(true)
+  })
+
+  // CODEX§16
+  it('that a later look at the sessions starts ends where there is no Codex home, and makes none there, and where there is one hands what it is sent on to Codex untouched', () => {
+    const m = aMachine()
+    const codex = path.join(m.home, '.koloft', 'codex-cli', 'bin', 'codex')
+    fs.writeFileSync(codex, '#!/bin/sh\nexec cat\n', { mode: 0o755 })
+    const sent = '{"id":1,"method":"initialize"}\n'
+    const look = () =>
+      resultWithATimeLimit(
+        '/bin/sh',
+        ['-c', machineAppServerCmd('inst', ENDS_WITH_NO_CODEX_HOME_THERE)],
+        { env: { PATH: '/usr/bin:/bin', HOME: m.home }, input: sent }
+      )
+    expect(look().status).toBe(1)
+    expect(fs.existsSync(m.koloft)).toBe(false)
+    fs.mkdirSync(m.koloft)
+    const { status, stdout } = look()
+    expect({ status, stdout }).toEqual({ status: 0, stdout: `${ANSWER_STARTS}\n${sent}` })
   })
 
   // ADR-0039 CODEX§16
@@ -986,13 +1005,12 @@ exit $failed
     return shell
   }
 
-  const withNoToolsOfThisMac = (m: Machine, cmd: string, SHELL: string, input = '') => {
+  const withNoToolsOfThisMac = (m: Machine, cmd: string, SHELL: string) => {
     const sent = Buffer.from(cmd.split(' ').at(-1)!, 'base64').toString('utf8')
     const script = sent.replace(':/opt/homebrew/bin:/usr/local/bin:', ':')
     expect(script).not.toBe(sent)
     return spawnSync('/bin/sh', ['-c', script], {
       env: { PATH: '/usr/bin:/bin', HOME: m.home, SHELL },
-      input,
       timeout: CHILD_TIME_LIMIT_MS
     })
   }
@@ -1005,8 +1023,6 @@ exit $failed
     }
   }
 
-  const FIRST_FRAME = '{"id":1,"method":"initialize"}\n'
-  const SHELL_FOUND_NO_SUCH_PROGRAM_EXIT = 127
   const OF_KOLOFT = { [active('koloft')]: 'koloft\n', [archived('koloft-old')]: 'koloft old\n' }
   const OF_PLAIN_CODEX = { [active('plain')]: 'plain\n', [archived('plain-old')]: 'plain old\n' }
 
@@ -1074,40 +1090,17 @@ exit $failed
     { on: 'whose Codex is gone', codex: undefined, are: 'are not' },
     { on: 'where Codex never kept a session', codex: MIN_CODEX_VERSION, kept: {}, are: 'are not' }
   ])(
-    '$are asked for on a machine $on that no Koloft ever started Codex on, by the check alone and by the line that lists them, which makes no Codex home there when they are not',
+    '$are asked for on a machine $on that no Koloft ever started Codex on',
     ({ codex, kept = OF_PLAIN_CODEX, are }) => {
       const m = aMachine()
       has(m.owner, kept)
       const binary = path.join(m.home, '.koloft', 'codex-cli', 'bin', 'codex')
-      if (codex)
-        fs.writeFileSync(
-          binary,
-          `#!/bin/sh\n[ "$1" != --version ] || exec echo "codex-cli ${codex}"\nexec cat\n`
-        )
+      if (codex) fs.writeFileSync(binary, `#!/bin/sh\necho "codex-cli ${codex}"\n`)
       else fs.rmSync(binary)
-      const shell = aShellThatAddsToItsPath(m, '/none')
-      const ran = withNoToolsOfThisMac(m, HAS_CODEX_HOME_CMD, shell)
+      const ran = withNoToolsOfThisMac(m, HAS_CODEX_HOME_CMD, aShellThatAddsToItsPath(m, '/none'))
       expect(ran.status === 0 ? 'are' : 'are not').toBe(are)
-      const line = withNoToolsOfThisMac(m, appServerWhereACodexHomeIsCmd('i'), shell, FIRST_FRAME)
-      expect({ status: line.status, answer: String(line.stdout) }).toEqual(
-        are === 'are'
-          ? { status: 0, answer: FIRST_FRAME }
-          : { status: NO_CODEX_HOME_EXIT, answer: '' }
-      )
-      expect(fs.existsSync(m.koloft)).toBe(are === 'are')
     }
   )
-
-  // CODEX§16
-  it("a machine with Koloft's own Codex home whose Codex is gone is not taken for one with no Codex home by the line that lists its sessions", () => {
-    const m = aMachine()
-    has(m.koloft, OF_KOLOFT)
-    fs.rmSync(path.join(m.home, '.koloft', 'codex-cli', 'bin', 'codex'))
-    const shell = aShellThatAddsToItsPath(m, '/none')
-    expect(withNoToolsOfThisMac(m, appServerWhereACodexHomeIsCmd('i'), shell).status).toBe(
-      SHELL_FOUND_NO_SUCH_PROGRAM_EXIT
-    )
-  })
 
   // ADR-0039 CODEX§16
   describe('are looked for by each heartbeat, which', () => {

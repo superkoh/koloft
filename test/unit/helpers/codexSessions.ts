@@ -75,7 +75,6 @@ vi.mock('../../../src/agents/codex/main/codexTransport', async (importOriginal) 
     DEFAULT_MAX_FRAME: actual.DEFAULT_MAX_FRAME,
     SERVER_PID_FILE: actual.SERVER_PID_FILE,
     CodexRefused: actual.CodexRefused,
-    exitedWith: actual.exitedWith,
     createCodexTransport: mocks.create,
     CodexRpc: class {
       private home?: string
@@ -278,7 +277,7 @@ export async function aSavedSessionInAWorktreeOnAnotherMachine(
 ): Promise<{ key: string; worktreePath: string }> {
   seedRepo(repo)
   commitIncludeRules(repo)
-  deps.machine = fakeMachine({ run }, () => false)
+  deps.machine = fakeMachine({ run })
   deps.remoteTreeIo = io
   deps.remoteDirExists = dirExists
   sessions = new CodexSessions(path.join(directory, 'sessions-there.json'), deps)
