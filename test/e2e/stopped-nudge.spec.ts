@@ -2380,6 +2380,9 @@ async function startsAClaudeHelperThatKeepsWorking(page: Page, tabId: string): P
   await expect.poll(newHelper, { timeout: 90_000 }).toBeTruthy()
   const helperTab = (await newHelper())!
   await expect
+    .poll(() => terminalText(page, helperTab), { timeout: 90_000 })
+    .toContain('[fake-claude] handled: ')
+  await expect
     .poll(async () => (await sessionAsMainSeesIt(page, helperTab))?.turnOver, {
       timeout: 90_000
     })

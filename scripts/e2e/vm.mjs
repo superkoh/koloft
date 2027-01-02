@@ -595,13 +595,15 @@ async function makeRoomFromIdleCopies(stop, ip, cwd) {
   return room
 }
 
+export class NoRoomInTheVm extends Error {}
+
 async function waitForRoomForTheCopy(stop, ip, cwd) {
   let told = false
   for (;;) {
     const room = await makeRoomFromIdleCopies(stop, ip, cwd)
     if (!tooLittle(room)) return
     const free = `the test VM has ${room.freeGib.toFixed(1)} GiB free, less than the ${room.neededGib} GiB this copy and its run need`
-    if (!liveRuns().some((run) => testsHeldBy(run) > 0)) throw new Error(free)
+    if (!liveRuns().some((run) => testsHeldBy(run) > 0)) throw new NoRoomInTheVm(free)
     if (!told) console.log(`e2e: ${free}; waiting for other runs in it to give some back`)
     told = true
     await sleep(SECONDS_BETWEEN_LOOKS_FOR_ROOM * 1000)
@@ -613,7 +615,7 @@ function roomForTheCopy(ip, cwd) {
   const r = ssh(
     ip,
     KIT,
-    `df -k ${quote(cwd)} && { test -d ${quote(`${cwd}/node_modules`)} && echo ${HAS_A_COPY} || true; }`
+    `{ df -k ${quote(cwd)} 2>/dev/null || df -k ${GUEST_HOME}; } && { test -d ${quote(`${cwd}/node_modules`)} && echo ${HAS_A_COPY} || true; }`
   )
   if (r.status !== 0) return null
   const lines = r.stdout.trim().split('\n')
@@ -632,15 +634,17 @@ export function foldersTheGuestOwns(cwd, mainRoot) {
 // PLATFORM§85
 async function copyIntoVm(stop, ip, cwd) {
   const owned = foldersTheGuestOwns(cwd, worktreeOf(cwd).mainRoot).map(quote).join(' ')
-  ssh(ip, KIT, `sudo mkdir -p ${quote(cwd)} && sudo chown ${GUEST_LOGIN} ${owned}`)
   removeCopiesOfGoneWorktrees(ip, cwd)
   await withLock(
     stop,
     async () => {
       await waitForRoomForTheCopy(stop, ip, cwd)
+      ssh(ip, KIT, `sudo mkdir -p ${quote(cwd)} && sudo chown ${GUEST_LOGIN} ${owned}`)
       const r = rsync(`${cwd}/`, `${GUEST_LOGIN}@${ip}:${quote(cwd)}/`)
-      if (r.status !== 0)
-        throw new Error(`copying ${cwd} into ${VM_NAME} failed: ${r.stderr.trim()}`)
+      if (r.status !== 0) {
+        const why = `copying ${cwd} into ${VM_NAME} failed: ${r.stderr.trim()}`
+        throw /No space left on device/.test(why) ? new NoRoomInTheVm(why) : new Error(why)
+      }
     },
     COPYING_LOCK_FILE,
     `copying its checkout into ${VM_NAME}`

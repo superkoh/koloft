@@ -48,6 +48,7 @@ import {
   itsFirstTurnHasEndedOnItsRow,
   killFakeRemote,
   machineAgyCalls,
+  machineAgyGotToldByItsUser,
   machineCodexLog,
   machineHome,
   OTHER_AGENTS_ON_THE_MACHINE,
@@ -61,6 +62,7 @@ import {
 test.afterEach(({ env }) => killFakeRemote(env))
 
 const PROMPT = 'Fold the session search into the command palette'
+const FIRST_PROMPT_IS_TYPED_THERE_WITHIN = { timeout: 60_000 }
 const BUSY_ROW = /\bst-(working|approval)\b/
 
 const palette = (page: Page): Locator => page.locator('.modal.palette')
@@ -237,18 +239,27 @@ function worktreeItStartedIn(workspace: string, call: Launch): string | undefine
   return inside && !inside.startsWith('..') ? inside : undefined
 }
 
-const ON_THE_MACHINE: Record<OtherAgentName, { backend: BackendId } & AgentStart> = {
+const firstPromptClaudeGot = (env: E2EEnv): string | null | undefined =>
+  readAllCalls(env)[0]?.firstPrompt
+
+const ON_THE_MACHINE: Record<
+  OtherAgentName,
+  {
+    backend: BackendId
+    firstPromptItGot: (env: E2EEnv) => string | undefined
+  } & Omit<AgentStart, 'firstPrompt'>
+> = {
   Codex: {
     backend: 'codex',
     launches: codexFreshLaunches,
-    firstPrompt: lastArgument,
+    firstPromptItGot: (env) => lastArgument(codexFreshLaunches(env)[0]?.argv ?? []),
     titleSentToTheAgent: (env) =>
       codexNamesSet(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
   },
   Antigravity: {
     backend: 'agy',
     launches: machineAgyCalls,
-    firstPrompt: firstPromptAfter('-i'),
+    firstPromptItGot: (env) => machineAgyGotToldByItsUser(env)[0],
     titleSentToTheAgent: (env) => agyTitlesSet(env, machineHome(env))
   }
 }
@@ -867,7 +878,9 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
         await page.keyboard.press('Enter')
         const [onRemote] = await waitForAllCalls(env, 1, 90_000)
         expect(onRemote.cwd).toBe(remoteDir(env))
-        expect(textAfterDashes(onRemote)).toBe('read the logs')
+        await expect
+          .poll(() => firstPromptClaudeGot(env), FIRST_PROMPT_IS_TYPED_THERE_WITHIN)
+          .toBe('read the logs')
         expect(assistWasAsked(env)).toBe('')
       } finally {
         await quitAndClose(app)
@@ -913,7 +926,9 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
         await page.keyboard.press('Enter')
         const [onRemote] = await waitForAllCalls(env, 1, 90_000)
         expect(onRemote.cwd).toBe(remoteDir(env))
-        expect(textAfterDashes(onRemote)).toBe('check the deploy script')
+        await expect
+          .poll(() => firstPromptClaudeGot(env), FIRST_PROMPT_IS_TYPED_THERE_WITHIN)
+          .toBe('check the deploy script')
         expect(nameOf(onRemote)).toBe('Deploy check')
         await expect(titledRow(page, REMOTE_WS_NAME, 'Deploy check')).toHaveCount(1, {
           timeout: 60_000
@@ -938,7 +953,8 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
     })
 
     for (const agent of OTHER_AGENTS_ON_THE_MACHINE) {
-      const { backend, launches, firstPrompt, titleSentToTheAgent } = ON_THE_MACHINE[agent.label]
+      const { backend, launches, firstPromptItGot, titleSentToTheAgent } =
+        ON_THE_MACHINE[agent.label]
       test(`remote ${agent.label}: a request starts ${agent.label} at once in the ssh workspace with its first prompt and the title Assist gave, which ${agent.label} on that machine takes too, so the row keeps it once its tab is closed and after Koloft starts again`, async ({
         env
       }) => {
@@ -959,7 +975,9 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
           await expect(page.locator('.modal')).toHaveCount(0)
           const [call] = launches(env)
           expect(fs.realpathSync(call.cwd)).toBe(fs.realpathSync(remoteDir(env)))
-          expect(firstPrompt(call.argv)).toBe('check the deploy script')
+          await expect
+            .poll(() => firstPromptItGot(env), FIRST_PROMPT_IS_TYPED_THERE_WITHIN)
+            .toBe('check the deploy script')
           const row = titledRow(page, REMOTE_WS_NAME, 'Deploy check')
           const tabId = await row.getAttribute('data-tab-id', { timeout: 60_000 })
           await itsFirstTurnHasEndedOnItsRow(page, tabId!)
@@ -1033,11 +1051,17 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
         install: (): void => {},
         launches: (env: E2EEnv): Launch[] =>
           readAllCalls(env).map(({ argv, cwd }) => ({ argv, cwd })),
-        firstPrompt: firstPromptAfter('--')
+        firstPromptItGot: firstPromptClaudeGot
       },
       ...OTHER_AGENTS_ON_THE_MACHINE.map((agent) => ({ ...agent, ...ON_THE_MACHINE[agent.label] }))
     ]
-    for (const { label, backend, install, launches, firstPrompt } of EVERY_AGENT_ON_THE_MACHINE) {
+    for (const {
+      label,
+      backend,
+      install,
+      launches,
+      firstPromptItGot
+    } of EVERY_AGENT_ON_THE_MACHINE) {
       test(`remote ${label}: @ naming a git ssh workspace starts it on that machine in a worktree Assist names for the task`, async ({
         env
       }) => {
@@ -1063,7 +1087,9 @@ test.describe('starting work from ⌘P: Koloft Assist picks the workspace, workt
           await expect.poll(() => launches(env).length, { timeout: 90_000 }).toBe(1)
           const [call] = launches(env)
           expect(worktreeItStartedIn(remoteDir(env), call)).toBe('read-the-readme')
-          expect(firstPrompt(call.argv)).toBe('read the readme')
+          await expect
+            .poll(() => firstPromptItGot(env), FIRST_PROMPT_IS_TYPED_THERE_WITHIN)
+            .toBe('read the readme')
           await expect(page.locator('.modal')).toHaveCount(0)
           expect(readAllCalls(env)).toHaveLength(backend === 'claude' ? 1 : 0)
         } finally {
@@ -1262,7 +1288,10 @@ test.describe('a picture pasted in ⌘P goes with the words to the session that 
         await page.keyboard.press('Enter')
         const [onRemote] = await waitForAllCalls(env, 1, 90_000)
         expect(onRemote.cwd).toBe(remoteDir(env))
-        expectThePastedPictureUnder(picturesOnTheMachine(env), textAfterDashes(onRemote))
+        await expect
+          .poll(() => firstPromptClaudeGot(env), FIRST_PROMPT_IS_TYPED_THERE_WITHIN)
+          .toBeTruthy()
+        expectThePastedPictureUnder(picturesOnTheMachine(env), firstPromptClaudeGot(env)!)
         expect(folderClaudeMayRead(onRemote)).toBe(fs.realpathSync(picturesOnTheMachine(env)))
       } finally {
         await quitAndClose(app)
@@ -1270,7 +1299,7 @@ test.describe('a picture pasted in ⌘P goes with the words to the session that 
     })
 
     for (const agent of OTHER_AGENTS_ON_THE_MACHINE) {
-      const { backend, launches, firstPrompt } = ON_THE_MACHINE[agent.label]
+      const { backend, launches, firstPromptItGot } = ON_THE_MACHINE[agent.label]
       test(`remote ${agent.label}: the picture is copied to the machine, and the first prompt names the copy there`, async ({
         env
       }) => {
@@ -1287,10 +1316,10 @@ test.describe('a picture pasted in ⌘P goes with the words to the session that 
           await askWithPicture(app, page, 'check the deploy script')
           await page.keyboard.press('Enter')
           await expect.poll(() => launches(env).length, { timeout: 90_000 }).toBe(1)
-          expectThePastedPictureUnder(
-            picturesOnTheMachine(env),
-            firstPrompt(launches(env)[0].argv) ?? ''
-          )
+          await expect
+            .poll(() => firstPromptItGot(env), FIRST_PROMPT_IS_TYPED_THERE_WITHIN)
+            .toBeTruthy()
+          expectThePastedPictureUnder(picturesOnTheMachine(env), firstPromptItGot(env)!)
         } finally {
           await quitAndClose(app)
         }

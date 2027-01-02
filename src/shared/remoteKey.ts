@@ -31,6 +31,13 @@ export function keyedOn(machine: string | undefined, p: string | undefined): str
   return machine && p?.startsWith('/') ? formatRemoteKey(machine, p) : p
 }
 
+export function machineOfSession(s: {
+  cwd: string
+  remote?: { host: string }
+}): string | undefined {
+  return s.remote?.host ?? parseRemoteKey(s.cwd)?.host
+}
+
 export function isRemoteKey(key: string): boolean {
   return parseRemoteKey(key) !== null
 }

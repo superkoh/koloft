@@ -7,7 +7,10 @@ import { withSystemFirst, type ModelAndEffort } from '@core/assistModels'
 import { parsedLines } from '@agents/kit/main/usageLines'
 import { textOrNull } from '../../../main/mcpServers'
 
-// CODEX§15 CODEX§43
+const turnedOff = (features: string[]): string[] =>
+  features.flatMap((feature) => ['--disable', feature])
+
+// CODEX§15 CODEX§43 CODEX§48
 const CODEX_ONE_SHOT = (launch: ModelAndEffort): string[] => [
   'exec',
   '--json',
@@ -19,6 +22,7 @@ const CODEX_ONE_SHOT = (launch: ModelAndEffort): string[] => [
   'read-only',
   '-c',
   'approval_policy="never"',
+  ...turnedOff(['apps', 'plugins']),
   ...(launch.model ? ['-m', launch.model] : []),
   ...(launch.effort ? ['-c', `model_reasoning_effort="${launch.effort}"`] : []),
   '-C',
@@ -28,16 +32,14 @@ const CODEX_ONE_SHOT = (launch: ModelAndEffort): string[] => [
 
 // CODEX§48
 const CODEX_WITH_NO_TOOLS = [
-  ...[
+  ...turnedOff([
     'shell_tool',
     'code_mode_host',
     'view_image',
     'image_generation',
-    'apps',
-    'plugins',
     'goals',
     'sleep_tool'
-  ].flatMap((feature) => ['--disable', feature]),
+  ]),
   ...[
     'web_search="disabled"',
     'agents.enabled=false',
