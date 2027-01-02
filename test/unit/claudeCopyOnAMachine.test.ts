@@ -20,6 +20,7 @@ import type { CreateTabOptions } from '@shared/types'
 import { machineHookSettings } from '../../src/agents/claude/main/backend'
 import { accountEnv } from '../../src/agents/claude/main/claudeAccountEnv'
 import { BackgroundCopies } from '../../src/agents/claude/main/backgroundCopies'
+import type { MachineAccount } from '../../src/agents/claude/main/claudeLaunch'
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
 import {
   BACKGROUND_COPY_LINE,
@@ -71,8 +72,7 @@ const machineThere = machineWithOwnCopies({ command: 'claude', home: () => home 
 const { inHome, linesOf, write, onItsPath, give, copies, theMachineIs, theLine, lastTouched } =
   machineThere
 const theirLoginShell = theirLoginShellThere(machineThere)
-const { theirProfileSays, theirLoginShellReads, aFishThatRewritesItsOwnFileAtEachStart } =
-  theirLoginShell
+const { theirProfileSays, theirLoginShellReads, sshdSetsForEveryShell } = theirLoginShell
 
 beforeAll(() => machineThere.makeItsToolsAndPackage(app.getPath('userData')))
 
@@ -221,7 +221,7 @@ async function tab(
   const script = await scriptOfATab(wanted, asked, machine)
   for (const name of ['ran', 'args-of-the-last', 'env-of-the-last', 'claude-typed-inside'])
     fs.rmSync(inHome(name), { force: true })
-  const { status, onTheScreen } = await machineThere.run(script)
+  const { status, onTheScreen } = await machineThere.runOver(theirLoginShell.connection(), script)
   await theirLoginShell.hasAnsweredEveryAsk()
   const ran = linesOf('ran')
   expect(ran.length, onTheScreen).toBeLessThanOrEqual(1)
@@ -971,6 +971,14 @@ it.each([
     updated: '1'
   },
   {
+    person: 'switched updates on again in the .zshrc there, on a machine that has them off for all',
+    given: () => {
+      sshdSetsForEveryShell('DISABLE_UPDATES', '1')
+      theirLoginShellReads('/bin/zsh', '.zshrc', 'unset DISABLE_UPDATES')
+    },
+    updated: '1'
+  },
+  {
     person: 'has a .zshrc there that ends the login shell before it answers',
     given: () => theirLoginShellReads('/bin/zsh', '.zshrc', 'exit 1'),
     updated: '1'
@@ -993,20 +1001,39 @@ it.each([
   {
     person: 'turned updates off in the .zshrc there',
     lines: ['export DISABLE_AUTOUPDATER=1 AGY_CLI_DISABLE_AUTO_UPDATE=true'],
-    reaches: { DISABLE_AUTOUPDATER: '1' }
+    reaches: { DISABLE_AUTOUPDATER: '1' },
+    takenOut: []
   },
-  { person: 'left updates on', lines: [], reaches: {} }
+  { person: 'left updates on', lines: [], reaches: {}, takenOut: [] },
+  {
+    person: 'took out there what sshd sets for every shell',
+    lines: ['unset DISABLE_UPDATES AGY_CLI_DISABLE_AUTO_UPDATE EDITOR'],
+    reaches: {},
+    takenOut: ['DISABLE_UPDATES'],
+    setBySshd: { DISABLE_UPDATES: '1', AGY_CLI_DISABLE_AUTO_UPDATE: 'true', EDITOR: 'vi' }
+  }
 ])(
-  'the person’s own claude, in a new tab and a resumed one, gets Claude Code’s update switches of their login shell and nothing else of it, when the person $person',
-  async ({ lines, reaches }) => {
+  'the person’s own claude, in a new tab and a resumed one, follows Claude Code’s update switches of their login shell and nothing else of it, and keeps the variables of its account, when the person $person',
+  async ({ lines, reaches, takenOut, setBySshd = {} }) => {
     thePersonHas(OLDER)
+    for (const [name, value] of Object.entries(setBySshd)) sshdSetsForEveryShell(name, value)
     theirLoginShellReads('/bin/zsh', '.zshrc', ...lines)
-    const withItsPathOnly = await tab(undefined, {}, { updateSwitches: () => async () => ({}) })
+    const pickAccount = async (): Promise<MachineAccount> => ({
+      env: { A_VARIABLE_OF_THE_ACCOUNT: 'made-up' },
+      banner: ''
+    })
+    const withItsPathOnly = await tab(
+      undefined,
+      {},
+      { pickAccount, updateSwitches: () => async () => ({}) }
+    )
     for (const asked of [{}, { sessionId: randomUUID() }]) {
-      const { status, ran, env } = await tab(undefined, asked)
+      const { status, ran, env } = await tab(undefined, asked, { pickAccount })
       expect({ status, ran }).toEqual({ status: 0, ran: personsClaude() })
+      expect(env.A_VARIABLE_OF_THE_ACCOUNT).toBe('made-up')
       const added = Object.entries(env).filter(([name]) => !(name in withItsPathOnly.env))
       expect(Object.fromEntries(added)).toEqual(reaches)
+      expect(Object.keys(withItsPathOnly.env).filter((name) => !(name in env))).toEqual(takenOut)
     }
   }
 )
@@ -1021,6 +1048,8 @@ describe('updates switched off, and on again, in the shell profile there while K
     for (const { ran } of [resumedOnTheirs, scheduledOnTheirs]) expect(ran).toBe(personsClaude())
     return [newOnTheCopy, resumedOnTheirs, scheduledOnTheirs].map(({ env }) => env.DISABLE_UPDATES)
   }
+  const switchInTheNextTab = async (): Promise<string | undefined> =>
+    (await tab(undefined)).env.DISABLE_UPDATES
 
   beforeEach(() => {
     thePersonHas(OLDER)
@@ -1029,6 +1058,7 @@ describe('updates switched off, and on again, in the shell profile there while K
 
   it.each([
     { shell: 'zsh', file: '.zshrc', given: () => '/bin/zsh' },
+    { shell: 'zsh, which reads it for every command', file: '.zshenv', given: () => '/bin/zsh' },
     {
       shell: 'zsh with a ZDOTDIR',
       file: 'dots/.zshrc',
@@ -1046,14 +1076,35 @@ describe('updates switched off, and on again, in the shell profile there while K
       }
     },
     theirLoginShell.aBashWhoseProfileLoadsItsBashrc,
-    aFishThatRewritesItsOwnFileAtEachStart
-  ])('reach the very next tab when the file is $file of $shell', async ({ file, given }) => {
-    theirLoginShellReads(given(), file)
-    expect(await switchesOfEachKindOfTab()).toEqual([undefined, undefined, undefined])
-    theirProfileSays(file, 'export DISABLE_UPDATES=1')
-    expect(await switchesOfEachKindOfTab()).toEqual(['1', '1', '1'])
-    theirProfileSays(file)
-    expect(await switchesOfEachKindOfTab()).toEqual([undefined, undefined, undefined])
+    theirLoginShell.aFishThatReadsItsFileForEveryCommand
+  ])(
+    'reach the very next tab, though the older tabs there are still open, when the file is $file of $shell',
+    async ({ file, given }) => {
+      machineThere.olderTabsStayOpen()
+      theirLoginShellReads(given(), file, 'export DISABLE_UPDATES=1')
+      expect(await switchesOfEachKindOfTab()).toEqual(['1', '1', '1'])
+      theirProfileSays(file)
+      expect(await switchesOfEachKindOfTab()).toEqual([undefined, undefined, undefined])
+      theirProfileSays(file, 'export DISABLE_UPDATES=true')
+      expect(await switchesOfEachKindOfTab()).toEqual(['true', 'true', 'true'])
+    }
+  )
+
+  it('stay off in a new tab, as before, when .zshenv has them on again but the login shell there never answers and an older tab is still open', async () => {
+    machineThere.olderTabsStayOpen()
+    write(inHome('.zshrc'), 'exit 1\n')
+    theirLoginShellReads('/bin/zsh', '.zshenv', 'export DISABLE_UPDATES=1')
+    expect(await switchInTheNextTab()).toBe('1')
+    theirProfileSays('.zshenv')
+    expect(await switchInTheNextTab()).toBe('1')
+  })
+
+  it('are off in the very next tab too when sshd switches them off for every shell, though the login shell there last answered before that', async () => {
+    theirLoginShellReads('/bin/zsh', '.zshrc')
+    expect(await switchInTheNextTab()).toBeUndefined()
+    sshdSetsForEveryShell('DISABLE_UPDATES', '1')
+    expect(await switchInTheNextTab()).toBe('1')
+    expect(await switchInTheNextTab()).toBe('1')
   })
 
   it('stay as they were when .zshrc is changed so that it ends the login shell before it answers', async () => {
@@ -1065,7 +1116,7 @@ describe('updates switched off, and on again, in the shell profile there while K
 
   it.each([
     { shell: 'zsh', file: '.zshrc', given: () => '/bin/zsh' },
-    aFishThatRewritesItsOwnFileAtEachStart
+    theirLoginShell.aFishWhoseFileIsForTypedCommandsOnly
   ])(
     'reach the tab after the next when the file is one that $file loads, as no tab waits for the login shell then',
     async ({ file, given }) => {
@@ -1080,8 +1131,6 @@ describe('updates switched off, and on again, in the shell profile there while K
   )
 
   it('make neither a tab wait whose look at the shell files fails, nor the next one, which gets what was asked behind it', async () => {
-    const switchInTheNextTab = async (): Promise<string | undefined> =>
-      (await tab(undefined)).env.DISABLE_UPDATES
     write(inHome('.aliases'), '')
     theirLoginShellReads('/bin/zsh', '.zshrc', '. "$HOME/.aliases"')
     expect(await switchInTheNextTab()).toBeUndefined()

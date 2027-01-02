@@ -31,6 +31,7 @@ import type { Machine } from '../../../src/main/host/machine'
 import { signInThroughATabThatCanAskFirst, SshHost } from '../../../src/main/host/sshHost'
 import { answerOf, type BytesResult } from '../../../src/main/remote/ssh'
 import { tabPushed } from '../../../src/main/remote/launch'
+import type { UpdateSwitches } from '../../../src/main/remote/gitAccounts'
 import type { OwnCopyWanted } from '../../../src/main/remote/ownCopy'
 import { keepSkillsIn } from '../../../src/main/agentPlugin'
 import { startToolShimAsKoloftDoes as startToolShim } from './agentShims'
@@ -122,12 +123,13 @@ function readableCommand(cmd: string, input?: Buffer): string {
 
 export function shellOnThisMacAsTheMachine(
   machineHome: () => string,
-  loginShell: () => string
+  loginShell: () => string,
+  environmentSetBySshd: () => Record<string, string> = () => ({})
 ): SshRun {
   return (cmd, opts) =>
     new Promise((resolve) => {
       const c = spawn(loginShell(), ['-c', cmd], {
-        env: { HOME: machineHome(), PATH: '/usr/bin:/bin' },
+        env: { HOME: machineHome(), PATH: '/usr/bin:/bin', ...environmentSetBySshd() },
         detached: true,
         stdio: ['pipe', 'pipe', 'pipe']
       })
@@ -235,7 +237,7 @@ export interface MachineSetup {
   noAccountMessage?: () => string
   ownCopy?: () => OwnCopyWanted | undefined
   loginPath?: () => Promise<string>
-  updateSwitches?: (shellFiles: string) => () => Promise<Record<string, string>>
+  updateSwitches?: (shellFiles: string) => () => Promise<UpdateSwitches>
   wasATabHere?: (tabId: string) => boolean
   agentTools?: boolean
   skipPermissions?: boolean

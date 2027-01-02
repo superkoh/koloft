@@ -66,7 +66,7 @@ const machineThere = machineWithOwnCopies({ command: 'agy', home: () => home })
 const { inHome, linesOf, write, onItsPath, give, copies, theMachineIs, theLine, lastTouched } =
   machineThere
 const theirLoginShell = theirLoginShellThere(machineThere)
-const { theirProfileSays, theirLoginShellReads } = theirLoginShell
+const { theirProfileSays, theirLoginShellReads, sshdSetsForEveryShell } = theirLoginShell
 const { listFor, aNewListSays } = ownCopyTestsOf({
   agent: 'agy',
   home: () => world.home,
@@ -193,7 +193,7 @@ interface TabThere {
 async function tab(
   asked: Partial<CreateTabOptions> = {},
   account: Partial<AgySetup> = ON_A_KEY,
-  run = machineThere.run
+  run = (script: string) => machineThere.runOver(theirLoginShell.connection(), script)
 ): Promise<TabThere> {
   const tabId = `pty-t${++tabsMade}`
   const notices: string[] = []
@@ -579,9 +579,9 @@ describe('the update switch in the shell profile there', () => {
     { shell: 'zsh', file: '.zshrc', given: () => '/bin/zsh' },
     { shell: 'sh', file: '.profile', given: () => '/bin/sh' },
     theirLoginShell.aBashWhoseProfileLoadsItsBashrc,
-    theirLoginShell.aFishThatRewritesItsOwnFileAtEachStart
+    theirLoginShell.aFishThatReadsItsFileForEveryCommand
   ])(
-    'set while Koloft is open, and taken out again, is followed by the person’s own agy in the very next tab, new, resumed or scheduled, when the file is $file of $shell',
+    'taken out while Koloft is open, and set again, is followed by the person’s own agy in the very next tab, new, resumed or scheduled, though the older tabs there are still open, when the file is $file of $shell',
     async ({ file, given }) => {
       const switchInEachKindOfTab = async (): Promise<(string | undefined)[]> => {
         const switches: (string | undefined)[] = []
@@ -598,12 +598,13 @@ describe('the update switch in the shell profile there', () => {
       }
       thePersonHas(OLDER)
       await theListNamesNone()
-      theirLoginShellReads(given(), file)
-      expect(await switchInEachKindOfTab()).toEqual([undefined, undefined, undefined])
-      theirProfileSays(file, 'export AGY_CLI_DISABLE_AUTO_UPDATE=true')
+      machineThere.olderTabsStayOpen()
+      theirLoginShellReads(given(), file, 'export AGY_CLI_DISABLE_AUTO_UPDATE=true')
       expect(await switchInEachKindOfTab()).toEqual(['true', 'true', 'true'])
       theirProfileSays(file)
       expect(await switchInEachKindOfTab()).toEqual([undefined, undefined, undefined])
+      theirProfileSays(file, 'export AGY_CLI_DISABLE_AUTO_UPDATE=1')
+      expect(await switchInEachKindOfTab()).toEqual(['1', '1', '1'])
     }
   )
 
@@ -621,13 +622,32 @@ describe('the update switch in the shell profile there', () => {
     expect(env).not.toHaveProperty('A_KEY_OF_THEIR_SHELL')
   })
 
-  it('never lets Koloft’s own copy update itself, whatever it says', async () => {
-    koloftHas(LISTED)
-    theirLoginShellReads('/bin/zsh', '.zshrc', 'export AGY_CLI_DISABLE_AUTO_UPDATE=false')
-    const there = await tab()
-    expect(there.ran).toBe(copyOf(LISTED))
-    expect(mayUpdateItself(there)).toBe(false)
+  it('is out of the tab of the person’s own agy when sshd sets it for every shell and their .zshrc takes it out, as in their own terminal; a switch of Claude Code taken out there stays, and the key of the account is there', async () => {
+    thePersonHas(LISTED)
+    sshdSetsForEveryShell('AGY_CLI_DISABLE_AUTO_UPDATE', 'true')
+    sshdSetsForEveryShell('DISABLE_AUTOUPDATER', '1')
+    theirLoginShellReads(
+      '/bin/zsh',
+      '.zshrc',
+      'unset AGY_CLI_DISABLE_AUTO_UPDATE DISABLE_AUTOUPDATER'
+    )
+    const { ran, env } = await tab()
+    expect(ran).toBe(personsAgy())
+    expect(env).not.toHaveProperty('AGY_CLI_DISABLE_AUTO_UPDATE')
+    expect(env).toMatchObject({ DISABLE_AUTOUPDATER: '1', GEMINI_API_KEY: ON_A_KEY.apiKey })
   })
+
+  it.each(['export AGY_CLI_DISABLE_AUTO_UPDATE=false', 'unset AGY_CLI_DISABLE_AUTO_UPDATE'])(
+    'never lets Koloft’s own copy update itself, whatever it says, as with `%s`',
+    async (line) => {
+      koloftHas(LISTED)
+      sshdSetsForEveryShell('AGY_CLI_DISABLE_AUTO_UPDATE', 'true')
+      theirLoginShellReads('/bin/zsh', '.zshrc', line)
+      const there = await tab()
+      expect(there.ran).toBe(copyOf(LISTED))
+      expect(mayUpdateItself(there)).toBe(false)
+    }
+  )
 })
 
 // AGY§16

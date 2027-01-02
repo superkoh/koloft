@@ -3,6 +3,7 @@ import { LOOK_AT_THE_SHELL_FILES } from '../../../src/main/remote/gitAccounts'
 import { remoteAnswerCommand } from '../../../src/main/remote/install'
 import type { RunResult } from '../../../src/main/remote/ssh'
 import { MACHINE, shellOnThisMacAsTheMachine, type MachineSetup } from './agentTabs'
+import type { SshConnection } from './machineWithOwnCopies'
 import { writeProgram } from './ownCopy'
 
 export const scriptIn = (cmd: string): string =>
@@ -16,12 +17,14 @@ export function theirLoginShellThere(there: {
 }) {
   const { inHome, write } = there
   let shell: string
+  let environmentSetBySshd: Record<string, string>
   let says: Partial<MachineSetup>
   let answers: Promise<unknown>[]
 
   const inItsShell = shellOnThisMacAsTheMachine(
     () => inHome(),
-    () => shell
+    () => shell,
+    () => environmentSetBySshd
   )
   const run: MachineSetup['run'] = (cmd, opts) => inItsShell(`export SHELL=${shell}; ${cmd}`, opts)
 
@@ -65,14 +68,32 @@ export function theirLoginShellThere(there: {
     }
   }
 
+  const aFishThatRewritesItsOwnFileAtEachStart = (
+    readsItsConfigWhen: string
+  ): { file: string; given: () => string } => ({
+    file: '.config/fish/config.fish',
+    given: () => {
+      const config = '"$HOME/.config/fish/config.fish"'
+      const itsOwnFile = '"$HOME/.config/fish/fish_variables"'
+      const starts = `${readsItsConfigWhen} && { . ${config}; echo started >> ${itsOwnFile}; }`
+      writeProgram(inHome('fish'), `#!/bin/sh\n${starts}\nshift\nexec sh -c "$@"\n`)
+      return inHome('fish')
+    }
+  })
+
   return {
     theirProfileSays,
     theirLoginShellReads,
     run,
     says: () => says,
+    sshdSetsForEveryShell: (name: string, value: string): void => {
+      environmentSetBySshd[name] = value
+    },
+    connection: (): SshConnection => ({ loginShell: shell, environmentSetBySshd }),
     hasAnsweredEveryAsk: () => Promise.all(answers),
     isAPlainShThatIsNeverAsked: (): void => {
       shell = '/bin/sh'
+      environmentSetBySshd = {}
       says = {}
       answers = []
     },
@@ -84,16 +105,13 @@ export function theirLoginShellThere(there: {
         return '/bin/bash'
       }
     },
-    aFishThatRewritesItsOwnFileAtEachStart: {
+    aFishThatReadsItsFileForEveryCommand: {
       shell: 'a stand-in for fish',
-      file: '.config/fish/config.fish',
-      given: () => {
-        const config = '"$HOME/.config/fish/config.fish"'
-        const itsOwnFile = '"$HOME/.config/fish/fish_variables"'
-        const starts = `[ "$1" = -c ] || { . ${config}; echo started >> ${itsOwnFile}; }`
-        writeProgram(inHome('fish'), `#!/bin/sh\n${starts}\nshift\nexec sh -c "$@"\n`)
-        return inHome('fish')
-      }
+      ...aFishThatRewritesItsOwnFileAtEachStart('true')
+    },
+    aFishWhoseFileIsForTypedCommandsOnly: {
+      shell: 'a stand-in for fish',
+      ...aFishThatRewritesItsOwnFileAtEachStart('[ "$1" != -c ]')
     }
   }
 }

@@ -5,6 +5,7 @@ import type { AddressInfo } from 'net'
 import os from 'os'
 import path from 'path'
 import { spawn, spawnSync } from 'child_process'
+import { ENV_NAMES_THAT_SWITCH_UPDATES } from '../../src/core/agent/registry'
 import { REMOTE_ENV_LINES, remoteShCommand } from '../../src/main/remote/install'
 import { formatRemoteKey } from '../../src/shared/remoteKey'
 import {
@@ -16,7 +17,8 @@ import {
   machineHelperScript,
   machinePaths,
   parseClueAll,
-  parsePreflight
+  parsePreflight,
+  type UpdateSwitches
 } from '../../src/main/remote/gitAccounts'
 import {
   GitMachineAccounts,
@@ -957,7 +959,11 @@ describe('what a tab on a machine gets from the login shell there', () => {
   })
   const UPDATES_ON = says()
   const UPDATES_OFF = says('DISABLE_UPDATES=1')
-  const OFF = { DISABLE_UPDATES: '1' }
+  const ON: UpdateSwitches = Object.fromEntries(
+    ENV_NAMES_THAT_SWITCH_UPDATES.map((name) => [name, 'not-set'])
+  )
+  const OFF: UpdateSwitches = { ...ON, DISABLE_UPDATES: { value: '1' } }
+  const NOTHING_KNOWN: UpdateSwitches = {}
   const NO_ANSWER: RunResult = { code: null, stdout: '', stderr: '' }
   const CANNOT_BE_ASKED = 'ssh cannot be started'
 
@@ -993,10 +999,10 @@ describe('what a tab on a machine gets from the login shell there', () => {
     expect(asks()).toBe(3)
     const itWaits = afterAChange[0]()
     await ask(3, UPDATES_ON)
-    expect(await itWaits).toEqual({})
-    expect(await afterAChange[1]()).toEqual({})
+    expect(await itWaits).toEqual(ON)
+    expect(await afterAChange[1]()).toEqual(ON)
     await ask(2, UPDATES_OFF)
-    expect(await aTabStarts('changed')()).toEqual({})
+    expect(await aTabStarts('changed')()).toEqual(ON)
 
     const slowInItsOtherSteps = aTabStarts('changed')
     expect(asks()).toBe(4)
@@ -1056,8 +1062,8 @@ describe('what a tab on a machine gets from the login shell there', () => {
         const next = aTabStarts('changed')()
         expect(asks()).toBe(3)
         await ask(3, UPDATES_ON)
-        expect(await next).toEqual(whoGetsIt === 'next' ? {} : OFF)
-        expect(await aTabStarts('changed')()).toEqual({})
+        expect(await next).toEqual(whoGetsIt === 'next' ? ON : OFF)
+        expect(await aTabStarts('changed')()).toEqual(ON)
       } finally {
         vi.useRealTimers()
       }
@@ -1072,9 +1078,9 @@ describe('what a tab on a machine gets from the login shell there', () => {
       const firstPath = loginPath()
       await ask(1, CANNOT_BE_ASKED)
       expect(await firstPath).toBe('')
-      expect(await first()).toEqual({})
+      expect(await first()).toEqual(NOTHING_KNOWN)
       expect(await loginPath()).toBe('')
-      expect(await aTabStarts('as first seen')()).toEqual({})
+      expect(await aTabStarts('as first seen')()).toEqual(NOTHING_KNOWN)
       expect(asks()).toBe(1)
 
       vi.setSystemTime(Date.now() + 61_000)
@@ -1092,10 +1098,10 @@ describe('what a tab on a machine gets from the login shell there', () => {
       const afterAnotherChange = aTabStarts('changed again')
       expect(asks()).toBe(4)
       await ask(4, UPDATES_ON)
-      expect(await afterAnotherChange()).toEqual({})
+      expect(await afterAnotherChange()).toEqual(ON)
 
       for (const nth of [5, 6]) {
-        expect(await aTabStarts('changed again')()).toEqual({})
+        expect(await aTabStarts('changed again')()).toEqual(ON)
         expect(asks()).toBe(nth)
         await ask(nth, NO_ANSWER)
         vi.setSystemTime(Date.now() + 61_000)
