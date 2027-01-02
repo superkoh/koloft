@@ -44,18 +44,31 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
 })
 
 import type { CodexSessions } from '../../src/agents/codex/main/codexSessions'
-import { machineAppServerCmd, proxyCmd } from '../../src/agents/codex/main/codexMachine'
+import {
+  appServerWhereACodexHomeIsCmd,
+  HAS_CODEX_HOME_CMD,
+  machineAppServerCmd,
+  NO_CODEX_HOME_EXIT,
+  proxyCmd,
+  sweepCodexServersCmd
+} from '../../src/agents/codex/main/codexMachine'
+import { CodexSideServers } from '../../src/agents/codex/main/codexSideServers'
+import { codexSessionKey } from '../../src/agents/codex/main/codexSessionKey'
 import type { SshHost } from '../../src/main/host/sshHost'
+import { runSshBytes } from '../../src/main/remote/ssh'
+import { whyNoAnswer } from '../../src/main/resumePlan'
 import {
   codexSessionsIn,
   filesUnder,
   machineIn,
+  type MachineSetup,
   makeWorld,
   recordingPty,
   recordingSsh,
   type TabStarted,
   type World
 } from './helpers/agentTabs'
+import { SHARED_CONNECTION_IS_FULL, WANTS_A_SIGN_IN } from './helpers/anotherMachine'
 import { THIS_TEST_RUNS } from './helpers/endsWithThisTest'
 import { A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN } from './helpers/busyMachine'
 
@@ -63,6 +76,7 @@ const WORKSPACE_ON_THE_MACHINE = '/home/me/api'
 const TAB = 'codex-on-a-full-machine'
 const INSTANCE = 'table-instance'
 const KOLOFTS_QUESTIONS = machineAppServerCmd(INSTANCE)
+const THE_FIRST_LOOK = appServerWhereACodexHomeIsCmd(INSTANCE)
 const THE_TABS_LINE = proxyCmd(INSTANCE, TAB)
 const SSH_MASTER_FULL =
   'mux_client_request_session: session request failed: Session open refused by peer'
@@ -100,9 +114,10 @@ let sshLines: SshLine[]
 let sshCalls: string
 let roomForTheConfigQuestion: string
 let cleanups: (() => void)[]
+let runOnTheMachine: (machine: string) => MachineSetup['run']
 const savedPath = process.env.PATH
 
-const sshWhoseSharedConnectionIsFull = (secondConnection: string): void => {
+const sshThat = (...answers: string[]): void => {
   const bin = path.join(world.home, 'bin')
   fs.mkdirSync(bin, { recursive: true })
   fs.writeFileSync(
@@ -111,11 +126,7 @@ const sshWhoseSharedConnectionIsFull = (secondConnection: string): void => {
       '#!/bin/sh',
       "trap 'exit 255' TERM",
       `printf '%s\\n' "$*" >> ${JSON.stringify(sshCalls)}`,
-      `case "$*" in *${shq(KOLOFTS_QUESTIONS)}) [ ! -f ${JSON.stringify(roomForTheConfigQuestion)} ] || . ${JSON.stringify(roomForTheConfigQuestion)};; esac`,
-      'case "$*" in',
-      `  *%C-spill*) ${secondConnection};;`,
-      `  *) echo "${SSH_MASTER_FULL}" >&2; exit 255;;`,
-      'esac',
+      ...answers,
       ''
     ].join('\n'),
     { mode: 0o755 }
@@ -123,15 +134,22 @@ const sshWhoseSharedConnectionIsFull = (secondConnection: string): void => {
   process.env.PATH = `${bin}:/usr/bin:/bin`
 }
 
+const sshWhoseSharedConnectionIsFull = (secondConnection: string): void =>
+  sshThat(
+    `case "$*" in *${shq(KOLOFTS_QUESTIONS)}) [ ! -f ${JSON.stringify(roomForTheConfigQuestion)} ] || . ${JSON.stringify(roomForTheConfigQuestion)};; esac`,
+    'case "$*" in',
+    `  *%C-spill*) ${secondConnection};;`,
+    `  *) echo "${SSH_MASTER_FULL}" >&2; exit 255;;`,
+    'esac'
+  )
+
+const sshCommands = (): string[] =>
+  fs.existsSync(sshCalls) ? fs.readFileSync(sshCalls, 'utf8').trim().split('\n') : []
+
 const connectionsUsed = (by = ''): string[] =>
-  fs.existsSync(sshCalls)
-    ? fs
-        .readFileSync(sshCalls, 'utf8')
-        .trim()
-        .split('\n')
-        .filter((l) => l.endsWith(by))
-        .map((l) => /ControlPath=\S+\/(%C\S*)/.exec(l)?.[1] ?? '')
-    : []
+  sshCommands()
+    .filter((l) => l.endsWith(by))
+    .map((l) => /ControlPath=\S+\/(%C\S*)/.exec(l)?.[1] ?? '')
 
 const nextBackgroundCommandUses = (machine: string): string =>
   /ControlPath=\S+\/(%C\S*)/.exec(machines.get(machine)!.sshArgs(true).join(' '))?.[1] ?? ''
@@ -194,14 +212,14 @@ const linkTo = (sock: string): string => {
   return `echo koloft-answer-starts-here; exec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)}`
 }
 
-const appServerWhoseConfigIs = (config: Record<string, unknown>): string => {
+const appServerThatAnswers = (results: Record<string, unknown>): string => {
   const script = path.join(world.home, 'app-server.cjs')
   fs.writeFileSync(
     script,
     [
       "require('readline').createInterface({ input: process.stdin }).on('line', (line) => {",
       '  const { id, method } = JSON.parse(line)',
-      `  const result = method === 'config/read' ? ${JSON.stringify({ config })} : {}`,
+      `  const result = ${JSON.stringify(results)}[method] ?? {}`,
       "  if (id !== undefined) process.stdout.write(JSON.stringify({ id, result }) + '\\n')",
       '})',
       ''
@@ -209,6 +227,9 @@ const appServerWhoseConfigIs = (config: Record<string, unknown>): string => {
   )
   return `echo koloft-answer-starts-here; exec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)}`
 }
+
+const appServerWhoseConfigIs = (config: Record<string, unknown>): string =>
+  appServerThatAnswers({ 'config/read': { config } })
 
 const openTab = (machine: string): Promise<unknown> =>
   sessions.launch({
@@ -235,6 +256,7 @@ beforeEach(() => {
   machines = new Map()
   sshLines = []
   cleanups = []
+  runOnTheMachine = () => recordingSsh().run
   const pty = recordingPty(TAB)
   tabsStarted = pty.started
   sessions = codexSessionsIn(world, pty.pty, {
@@ -242,7 +264,7 @@ beforeEach(() => {
     run: () => ({ code: 0 }),
     realMachine: (name) => {
       if (!machines.has(name)) {
-        const machine = machineIn(world, name, { run: recordingSsh().run })
+        const machine = machineIn(world, name, { run: runOnTheMachine(name) })
         const noteRoom = machine.noteRoomWhenItEnds.bind(machine)
         machine.noteRoomWhenItEnds = (ssh: ChildProcess) => {
           noteRoom(ssh)
@@ -403,5 +425,113 @@ describe("when the shared connection to a machine has no room for Codex's own ss
       ).closed
       expect(nextBackgroundCommandUses(machine)).toBe('%C-spill')
     })
+  })
+})
+
+// CODEX§16
+describe("the first look at a machine's Codex sessions while Koloft is connected to it", () => {
+  const THREAD = '11111111-1111-4111-8111-111111111111'
+  const NO_SUCH_PROGRAM = 'exit 127'
+  const NO_CODEX_HOME = `exit ${NO_CODEX_HOME_EXIT}`
+
+  const sshAnswersWith = (by: { firstLook: string; homeCheck?: string; line?: string }): void =>
+    sshThat(
+      'case "$*" in',
+      `  *${shq(THE_FIRST_LOOK)}) ${by.firstLook};;`,
+      `  *${shq(HAS_CODEX_HOME_CMD)}) ${by.homeCheck ?? 'exit 0'};;`,
+      `  *${shq(KOLOFTS_QUESTIONS)}) ${by.line ?? 'exit 1'};;`,
+      'esac'
+    )
+
+  const askedToList = (): string[] =>
+    sshCommands().filter((l) => !l.endsWith(sweepCodexServersCmd(INSTANCE)))
+
+  const rememberASessionOn = (machine: string): (() => string[]) => {
+    const workspace = `ssh://${machine}${WORKSPACE_ON_THE_MACHINE}`
+    const key = codexSessionKey(THREAD, machine)
+    sessions.store.upsertMember({
+      id: THREAD,
+      key,
+      workspacePath: workspace,
+      cwd: workspace,
+      title: 'Saved',
+      createdAt: 1,
+      updatedAt: 1
+    })
+    return () => sessions.rows(workspace).map((row) => row.title)
+  }
+
+  beforeEach(() => {
+    runOnTheMachine = (machine) => (cmd, opts) =>
+      runSshBytes(machine, cmd, { ...opts, controlDir: world.controlDir })
+  })
+
+  it('takes one ssh command, and a remembered session stays in the list while the machine has no Codex home and leaves once a Codex home there lists none', async () => {
+    const machine = 'codex-first-look-box'
+    const shown = rememberASessionOn(machine)
+    sshAnswersWith({ firstLook: NO_CODEX_HOME })
+    await sessions.refreshMachineHistory(machine, true)
+    expect(askedToList()).toHaveLength(1)
+    expect(shown()).toEqual(['Saved'])
+    sshAnswersWith({ firstLook: appServerThatAnswers({ 'thread/list': { data: [] } }) })
+    await sessions.refreshMachineHistory(machine, true)
+    expect(askedToList()).toHaveLength(2)
+    expect(shown()).toEqual([])
+  })
+
+  it('fails where Codex is not installed, with a remembered session still in the list, and that is not taken for a machine out of reach', async () => {
+    const machine = 'codex-not-installed-box'
+    const shown = rememberASessionOn(machine)
+    sshAnswersWith({ firstLook: NO_SUCH_PROGRAM, line: NO_SUCH_PROGRAM })
+    const error = await sessions.refreshMachineHistory(machine, true).catch((e: unknown) => e)
+    expect(String(error)).toContain('Codex app-server exited (127)')
+    expect(whyNoAnswer(error)).toBeUndefined()
+    expect(shown()).toEqual(['Saved'])
+  })
+
+  it.each([
+    {
+      why: 'unreachable',
+      machine: 'codex-unreachable-box',
+      stderr: 'ssh: connect to host box port 22: Operation timed out'
+    },
+    { why: 'connection-full', machine: 'codex-full-box', ...SHARED_CONNECTION_IS_FULL },
+    { why: 'sign-in-first', machine: 'codex-sign-in-box', ...WANTS_A_SIGN_IN }
+  ])(
+    'says $why when that is why ssh got no answer, with a remembered session still in the list',
+    async ({ why, machine, stderr }) => {
+      const shown = rememberASessionOn(machine)
+      sshThat(`printf '%s\\n' ${shq(stderr)} >&2`, 'exit 255')
+      const error = await sessions.refreshMachineHistory(machine, true).catch((e: unknown) => e)
+      expect(whyNoAnswer(error)).toBe(why)
+      expect(shown()).toEqual(['Saved'])
+    }
+  )
+
+  it("a new tab that reads the machine owner's Codex config on the line of a first look that finds no Codex home still follows the owner's instructions", async () => {
+    const machine = 'codex-shared-first-look-box'
+    const bothWait = path.join(world.home, 'both-wait-on-the-line')
+    sshAnswersWith({
+      firstLook: `while [ ! -f ${JSON.stringify(bothWait)} ] && ${THIS_TEST_RUNS}; do /bin/sleep 0.05; done; ${NO_CODEX_HOME}`,
+      line: appServerWhoseConfigIs({ developer_instructions: 'OWNER-OTTER' })
+    })
+    const asked = vi.spyOn(CodexSideServers.prototype, 'ask')
+    const waitingOnTheLine = (): number =>
+      asked.mock.calls.filter(([key]) => key === machine).length
+    const looked = sessions.refreshMachineHistory(machine, true)
+    await vi.waitFor(
+      () => expect(connectionsUsed(THE_FIRST_LOOK)).toHaveLength(1),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
+    const opened = openTab(machine)
+    await vi.waitFor(
+      () => expect(waitingOnTheLine()).toBe(2),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
+    expect(connectionsUsed(KOLOFTS_QUESTIONS)).toEqual([])
+    fs.writeFileSync(bothWait, '')
+    asked.mockRestore()
+    await Promise.all([looked, opened])
+    expect(filesUnder(world.userData)).toContain('OWNER-OTTER')
   })
 })
