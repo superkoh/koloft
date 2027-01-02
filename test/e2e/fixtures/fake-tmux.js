@@ -10,6 +10,7 @@ fs.mkdirSync(aliveDir, { recursive: true })
 fs.mkdirSync(ioDir, { recursive: true })
 
 const raw = process.argv.slice(2)
+fs.appendFileSync(path.join(STATE, 'tmux-log'), JSON.stringify(raw) + '\n')
 let verb = null
 const rest = []
 for (let i = 0; i < raw.length; i++) {
@@ -145,9 +146,59 @@ function attach(name, paneJustStarted = false) {
   }, 200)
 }
 
+// PLATFORM§35
+const buffersDir = path.join(STATE, 'tmux-buffers')
+const KEYS = { Enter: '\r', Escape: '\x1b' }
+const PASTE_MARKS_ASKED_FOR = '\x1b[?2004h'
+const PASTE_MARKS_NO_LONGER_ASKED_FOR = '\x1b[?2004l'
+const paneIo = (args) => {
+  const pane = args[args.indexOf('-t') + 1]
+  if (args.includes('-t') && pane === process.env.TMUX_PANE) return process.env.KOLOFT_FAKE_TMUX_IO
+  process.stderr.write(`can't find pane: ${pane}\n`)
+  process.exit(1)
+}
+const typeInto = (io, text) => fs.writeFileSync(openFifoNeverSeeingEof(fifoPath(io)), text)
+const asksForPasteMarks = (io) => {
+  const drawn = fs.readFileSync(outPath(io), 'latin1')
+  return (
+    drawn.lastIndexOf(PASTE_MARKS_ASKED_FOR) > drawn.lastIndexOf(PASTE_MARKS_NO_LONGER_ASKED_FOR)
+  )
+}
+const bufferNamedIn = (args) => path.join(buffersDir, args[args.indexOf('-b') + 1])
+const TYPES_INTO_A_PANE = {
+  'load-buffer': (args) => {
+    fs.mkdirSync(buffersDir, { recursive: true })
+    fs.copyFileSync(args[args.length - 1], bufferNamedIn(args))
+  },
+  'paste-buffer': (args) => {
+    const io = paneIo(args)
+    const held = fs.readFileSync(bufferNamedIn(args), 'utf8')
+    const text = args.includes('-r') ? held : held.replace(/\n/g, '\r')
+    typeInto(io, args.includes('-p') && asksForPasteMarks(io) ? `\x1b[200~${text}\x1b[201~` : text)
+    if (args.includes('-d')) fs.rmSync(bufferNamedIn(args))
+  },
+  'send-keys': (args) => {
+    const io = paneIo(args)
+    for (const key of args.slice(args.indexOf('-t') + 2)) {
+      if (!(key in KEYS)) throw new Error(`the stand-in tmux knows no key ${key}`)
+      typeInto(io, KEYS[key])
+    }
+  }
+}
+const commandsOfThisCall = () => {
+  const commands = [[]]
+  for (const word of [verb, ...rest])
+    if (word === ';') commands.push([])
+    else commands.at(-1).push(word)
+  return commands
+}
+
 const startedForTheNextAttach = (name) => path.join(STATE, `tmux-started-${name}`)
 
-if (verb === 'new-session') {
+if (verb in TYPES_INTO_A_PANE) {
+  for (const [command, ...args] of commandsOfThisCall()) TYPES_INTO_A_PANE[command](args)
+  process.exit(0)
+} else if (verb === 'new-session') {
   const name = flagVal('-s')
   const cmd = rest[rest.length - 1]
   const paneJustStarted = !alive(pidOf(name))

@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
-import { watchAndSweepJsonDrops, writeWholeBeforeVisible } from './jsonDrops'
+import { writeWholeInBackground } from './backgroundFile'
+import { watchAndSweepJsonDrops } from './jsonDrops'
 
 export const GIT_AUTH_REQUEST_NAME = /^git-([A-Za-z0-9-]+)\.json$/
 const CLAIM_OUTLIVES_DROP_REREADS_MS = 500
@@ -64,7 +65,7 @@ export class GitAuthRequests {
       if (token) reply = { token }
     }
     try {
-      writeWholeBeforeVisible(path.join(dir, `gitres-${id}.json`), JSON.stringify(reply))
+      await writeWholeInBackground(path.join(dir, `gitres-${id}.json`), JSON.stringify(reply))
     } catch {}
   }
 }
