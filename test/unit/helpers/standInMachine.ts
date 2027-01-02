@@ -38,6 +38,7 @@ export function standInMachine(name: string, s: StandInSetup = {}): Machine {
       s.sh ? bytes(await s.sh(script, args)) : run(remoteAnswerCommand(script, args), opts),
     runScript: notSetUp('runScript'),
     reachOrThrow: notSetUp('reachOrThrow'),
+    updateSwitches: notSetUp('updateSwitches'),
     reachAndAskForUpdateSwitches: notSetUp('reachAndAskForUpdateSwitches'),
     sshArgs: s.sshArgs ?? (() => []),
     noteRoomWhenItEnds: () => {},
@@ -48,6 +49,7 @@ export function standInMachine(name: string, s: StandInSetup = {}): Machine {
       open: notSetUp('tmux.open'),
       end: notSetUp('tmux.end'),
       endedByKoloft: notSetUp('tmux.endedByKoloft'),
+      speakForWhoRanThere: notSetUp('tmux.speakForWhoRanThere'),
       rename: notSetUp('tmux.rename'),
       sessionStartedUnder: notSetUp('tmux.sessionStartedUnder')
     },

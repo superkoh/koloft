@@ -53,7 +53,13 @@ export interface Machine {
   sh(script: string, args: string[], opts?: RunOnMachineOptions): Promise<BytesResult>
   runScript(script: string, args: string[], timeoutMs?: number): Promise<string | null>
   reachOrThrow(): Promise<void>
-  reachAndAskForUpdateSwitches(): Promise<() => Promise<Record<string, string>>>
+  updateSwitches(
+    names: readonly string[],
+    shellFiles: string | undefined
+  ): () => Promise<Record<string, string>>
+  reachAndAskForUpdateSwitches(
+    names: readonly string[]
+  ): Promise<() => Promise<Record<string, string>>>
   sshArgs(background: boolean): string[]
   noteRoomWhenItEnds(backgroundSsh: ChildProcess): void
   loginPath(): Promise<string>
@@ -65,6 +71,7 @@ export interface Machine {
     endedByKoloft(sessionId: string): Promise<boolean>
     rename(tabId: string, from: string, to: string): Promise<boolean>
     sessionStartedUnder(tabId: string): Promise<string | undefined>
+    speakForWhoRanThere(tabId: string, tmuxName: string): Promise<void>
   }
   answerRequest(requestId: string, reply: string | null): Promise<void>
   requestCallerWaits(requestId: string, pid: number): Promise<RequestCallerState | undefined>

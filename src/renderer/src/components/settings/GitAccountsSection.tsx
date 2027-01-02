@@ -471,7 +471,7 @@ function GitAccountRow({
             Koloft could not reach {where} ({removal.problem}), so <b>{a.login}</b> is still there.
             Try again when {where} is back. If {where} is gone for good, remove it from this list
             only — it keeps working on {where} until Koloft next updates {where}, and its token file
-            stays there.
+            and any SSH key Koloft made for it stay there.
           </span>
           <button className="mini" onClick={() => onRemove(false)}>
             Try again

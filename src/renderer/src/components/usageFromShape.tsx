@@ -515,11 +515,12 @@ export function PaneBadges({ u }: { u: UsageAccount }): JSX.Element {
 }
 
 export function PaneUsage({ u }: { u: UsageAccount }): JSX.Element {
+  const { instead, after } = u.pane
   return (
     <Bars
       bars={u.bars.filter((b) => b.used !== null)}
-      instead={u.pane.instead}
-      after={u.pane.after}
+      instead={instead}
+      after={!instead && u.failureBesideBars ? [...after, [u.failureBesideBars]] : after}
     />
   )
 }

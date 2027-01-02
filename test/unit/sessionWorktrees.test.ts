@@ -17,7 +17,14 @@ import {
   restorePath,
   someoneElseMakesTheFolderJustBeforeGitCall
 } from './helpers/gitShim'
-import { MACHINE, machineHost, machineIo, machineThatAnswers } from './helpers/anotherMachine'
+import {
+  MACHINE,
+  machineHost,
+  machineIo,
+  machineThatAnswers,
+  SHARED_CONNECTION_IS_FULL
+} from './helpers/anotherMachine'
+import { CONNECTION_FULL_NOTICE, UNREACHABLE_NOTICE } from '../../src/shared/types'
 import { filesIn, leaveHalfMade, NO_GIT_FILE_BUT_STILL_LISTED } from './helpers/halfMadeWorktree'
 import { isGone, reopenLeftWorktree, type TreeIo } from '../../src/main/sessionWorktrees'
 import { barePath, formatRemoteKey } from '../../src/shared/remoteKey'
@@ -365,6 +372,39 @@ describe.each(SIDES)(
 
 const LONG_ENOUGH_TO_ADOPT_A_FOLDER_MS = 1000
 const GIT_ADDS_A_WORKTREE_WITHIN_MS = 15_000
+
+// PLATFORM§33
+describe('a folder on another machine that looks half made and of which Koloft has no record, as a Codex or Antigravity session there starts again', () => {
+  const [refusedLine] = SHARED_CONNECTION_IS_FULL.stderr.split('\n')
+
+  const looksHalfMadeWhenGitSays = (said: { code: number; stderr: string }): Promise<boolean> => {
+    const tree = path.join(repo, '.claude', 'worktrees', 'half')
+    fs.mkdirSync(tree, { recursive: true })
+    const io: TreeIo = {
+      ...machineIo,
+      git: async () => {
+        throw Object.assign(new Error(said.stderr), { code: said.code })
+      }
+    }
+    return new SessionWorktrees(store, alone(), () => io).halfMadeWithNoRecord(
+      formatRemoteKey(MACHINE, tree)
+    )
+  }
+
+  it('says that too many tabs share one connection when that one is full as git is asked for its branch, and that the machine cannot be reached only when it is out of reach', async () => {
+    await expect(looksHalfMadeWhenGitSays(SHARED_CONNECTION_IS_FULL)).rejects.toThrow(
+      CONNECTION_FULL_NOTICE
+    )
+    await expect(
+      looksHalfMadeWhenGitSays({ code: 255, stderr: 'ssh: connect to host lab: timed out' })
+    ).rejects.toThrow(UNREACHABLE_NOTICE)
+  })
+
+  it('takes what git answers over a login of its own, after the full connection refused the question, as its answer', async () => {
+    const stderr = `${refusedLine}\nfatal: not a git repository`
+    expect(await looksHalfMadeWhenGitSays({ code: 128, stderr })).toBe(false)
+  })
+})
 
 describe('while one agent is still making a worktree folder over ssh, after its git worktree add', () => {
   afterEach(restorePath)

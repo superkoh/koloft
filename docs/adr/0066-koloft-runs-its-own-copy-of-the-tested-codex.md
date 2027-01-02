@@ -48,7 +48,7 @@ network, no new process and no writes, since the folder may be one nobody has tr
 (CC§44). The copy never updates itself, but plugins still do, unless the person turned
 updates off. On a machine they may have done so in their shell profile, which a command over
 SSH does not read. So Koloft asks the login shell there for the update switches by name, hands
-those to the tab, also when the person's own program runs, and takes nothing else of that
+each agent's own to its tab, also when the person's own program runs, and takes nothing else of that
 shell's environment: the rest is the person's, may hold secrets, and would change what every
 agent there sees.
 A switch changed while Koloft is open counts in the next tab. On the Mac the tab itself asks the
