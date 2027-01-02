@@ -171,7 +171,8 @@
   transition: width 0.2s var(--ease);
 }
 .update-progress-fill.indet {
-  width: 35%;
+  --indet-share-of-bar: 0.35;
+  width: calc(var(--indet-share-of-bar) * 100%);
   animation: updateIndet 1.1s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -186,9 +187,9 @@
 }
 @keyframes updateIndet {
   0% {
-    margin-left: -35%;
+    transform: translateX(-100%);
   }
   100% {
-    margin-left: 100%;
+    transform: translateX(calc(100% / var(--indet-share-of-bar)));
   }
 }

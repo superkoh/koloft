@@ -126,6 +126,7 @@ export interface GitRepoPick {
   repo: string
   account: string
   sshKey?: GitSshKeyState
+  publicKeyOnMachine?: string
 }
 
 export type WorkspaceGitSsh =
@@ -270,8 +271,7 @@ export function sanitizeAccountList(raw: unknown): AccountMeta[] {
 }
 
 // PLATFORM§27
-export type ProbeErrorKind =
-  'expired' | 'network' | 'model-unavailable' | 'program-missing' | 'unknown'
+export type ProbeErrorKind = 'expired' | 'network' | 'model-unavailable' | 'unknown'
 
 export interface UsageSnapshot {
   u5: number
@@ -320,6 +320,7 @@ export interface AccountView extends AccountMeta {
   quota?: QuotaBucket[]
   quotaAt?: number
   probeError?: ProbeErrorKind
+  whyNoProgram?: string
   apiKey?: true
 }
 
@@ -1402,7 +1403,7 @@ export interface CoreApi {
     replaceKey(name: string, kind: AccountKind, key: string): Promise<AccountAddResult>
     remove(name: string, kind: AccountKind): Promise<boolean>
     toggle(name: string, kind: AccountKind, enabled: boolean): Promise<void>
-    probe(): Promise<AccountView[]>
+    probe(recheck?: boolean): Promise<AccountView[]>
     act(kind: AccountKind, name: string, action: string): Promise<string>
     beginSignIn(kind: AccountKind, name: string, again?: boolean): Promise<SignInStart>
     heldSignInFailure(): Promise<SignInProgress | null>
@@ -1875,6 +1876,9 @@ export interface SessionResumeRequest {
 export const UNREACHABLE_NOTICE =
   "This session's machine cannot be reached — try again once it is back."
 
+export const CONNECTION_FULL_NOTICE =
+  'Too many tabs share one connection to this machine (its sshd MaxSessions) — close some, or raise MaxSessions there'
+
 export type ResumeFailure = 'cwd-missing' | 'invalid-args' | 'rebuild-failed' | 'called-off'
 
 export type SessionResumeResult =
@@ -1903,5 +1907,11 @@ export type ResumePlan =
   | {
       action: 'unavailable'
       reason:
-        'no-cwd' | 'not-found' | 'running' | 'unreachable' | 'sign-in-first' | 'agent-not-loaded'
+        | 'no-cwd'
+        | 'not-found'
+        | 'running'
+        | 'unreachable'
+        | 'connection-full'
+        | 'sign-in-first'
+        | 'agent-not-loaded'
     }

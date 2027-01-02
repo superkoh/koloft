@@ -1567,6 +1567,7 @@
 <span class="m-pct">⟨60⟩⟨%⟩</span>
 </span>
 <span class="acct-note">⟨5h resets ⟩⟨11:30⟩</span>
+<span class="acct-note">⟨Probe failed: model unavailable⟩</span>
 </div>
 </div>
 <div class="acct-row off">
@@ -1891,6 +1892,7 @@
 <span class="m-pct">⟨61⟩⟨%⟩</span>
 </span>
 <span class="acct-note">⟨5h⟩⟨ resets⟩⟨ ⟩⟨14:00⟩</span>
+<span class="acct-note">⟨Probe failed: network⟩</span>
 </div>
 </div>
 <div class="acct-row">
@@ -1952,6 +1954,7 @@
 <span class="m-pct">⟨61⟩⟨%⟩</span>
 </span>
 <span class="acct-note">⟨5h⟩⟨ resets⟩⟨ ⟩⟨14:00⟩</span>
+<span class="acct-note">⟨Install Codex CLI 0.161.0 or newer to start Codex sessions.⟩</span>
 </div>
 </div>
 <div class="acct-row">
@@ -2181,6 +2184,7 @@
 <span class="m-pct">⟨10⟩⟨%⟩</span>
 </span>
 <span class="acct-note">⟨Gemini Models · 7d⟩⟨ resets ⟩⟨3-9 09:30⟩</span>
+<span class="acct-note">⟨Probe failed: network⟩</span>
 </div>
 </div>
 <div class="acct-row">

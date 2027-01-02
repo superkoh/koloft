@@ -1,7 +1,7 @@
 import path from 'path'
 import { barePath, parseRemoteKey } from '@shared/remoteKey'
 import { shq } from '@shared/shellQuote'
-import type { ProjectInfo } from '@shared/types'
+import { CONNECTION_FULL_NOTICE, type ProjectInfo } from '@shared/types'
 import { branchExists, worktreeRegisteredAt, type GitOut, type TidyResult } from '@core/worktree'
 
 export type ClosingTree = ProjectInfo & {
@@ -237,7 +237,8 @@ async function deleteBranches(git: GitOut, root: string, branches: string[]): Pr
 const MACHINE_UNREACHABLE = 'machine unreachable'
 
 export function machineUnreachable(why?: string): TidyResult {
-  const kept = why ? `${MACHINE_UNREACHABLE}: ${why}` : MACHINE_UNREACHABLE
+  const said = why ? `${MACHINE_UNREACHABLE}: ${why}` : MACHINE_UNREACHABLE
+  const kept = why === CONNECTION_FULL_NOTICE ? why : said
   return { removed: false, kept: [kept], unreachable: true }
 }
 
