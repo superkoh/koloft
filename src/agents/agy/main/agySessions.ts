@@ -3619,10 +3619,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (existing) {
       if (delayFirst) return
       existing.sinceATurnEnded = true
-      if (!run.listedNoTitleAfterATurn) {
-        existing.readsLeft = LISTED_TITLE_REREADS_AFTER_A_TURN
+      existing.readsLeft = LISTED_TITLE_REREADS_AFTER_A_TURN
+      if (!run.listedNoTitleAfterATurn)
         existing.slowReadsLeft = A_TITLE_STILL_MISSING_ON_THE_MACHINE_IS_READ_AT_MOST_TIMES
-      }
       if (!existing.timer) return
       clearTimeout(existing.timer)
       existing.timer = undefined
@@ -3631,7 +3630,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     }
     const chase: NonNullable<AgyRun['titleChase']> = {
       id,
-      readsLeft: run.listedNoTitleAfterATurn ? 0 : LISTED_TITLE_REREADS_AFTER_A_TURN,
+      readsLeft: LISTED_TITLE_REREADS_AFTER_A_TURN,
       slowReadsLeft: run.listedNoTitleAfterATurn
         ? 0
         : A_TITLE_STILL_MISSING_ON_THE_MACHINE_IS_READ_AT_MOST_TIMES,
@@ -3672,7 +3671,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       !run.explicitStop &&
       !run.stopping &&
       run.info?.nativeSessionId === id
-    if (current && !name && chase.readsLeft-- > 0) return this.takeListedTitleSoon(run, id, chase)
+    const stillNoTitle = !!run.listedNoTitleAfterATurn && listRead
+    if (current && !name && !stillNoTitle && chase.readsLeft-- > 0)
+      return this.takeListedTitleSoon(run, id, chase)
     if (current && !name && listRead && chase.sinceATurnEnded) run.listedNoTitleAfterATurn = true
     if (
       current &&

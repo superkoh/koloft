@@ -237,6 +237,7 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     const SLOW_READS_LAST_ABOUT_MS = 10 * 60_000
     const A_READ_SETTLES_WITHIN_MS = 500
     const A_TITLE_LANDS_AFTER_THE_TURN_MS = 5000
+    const THE_LINK_IS_BACK_AFTER_MS = 3000
     const LONGER_THAN_THE_SLOW_READS_LAST_MS = 30 * 60_000
 
     async function remoteTabWorkingWithFakeTimers(): Promise<string> {
@@ -377,6 +378,38 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
         }
       }
     )
+
+    it("a remote tab known to have no title tries a later turn's one read again each second while its ssh command fails, but not without end, stops at the first read the machine answers, and takes the title if it is there", async () => {
+      try {
+        const id = await remoteTabWorkingWithFakeTimers()
+        const aTurnEndsWhileTheLinkBreaks = (): void => {
+          machine.linkBreaksDuringTitleReads = true
+          remoteTurnEnds(id)
+        }
+        remoteTurnEnds(id)
+        await vi.advanceTimersByTimeAsync(LONGER_THAN_THE_SLOW_READS_LAST_MS)
+
+        aTurnEndsWhileTheLinkBreaks()
+        await vi.advanceTimersByTimeAsync(PAST_THE_QUICK_READS_MS)
+        expect(await readsWithin(LONG_AFTER_MS)).toBe(0)
+
+        aTurnEndsWhileTheLinkBreaks()
+        await vi.advanceTimersByTimeAsync(THE_LINK_IS_BACK_AFTER_MS)
+        machine.linkBreaksDuringTitleReads = false
+        expect(await readsWithin(LONG_AFTER_MS)).toBe(1)
+        expect(sessions.list()[0].title).toBe(PLACEHOLDER_TITLES.agy)
+
+        machine.titles[A] = 'Late title'
+        aTurnEndsWhileTheLinkBreaks()
+        await vi.advanceTimersByTimeAsync(THE_LINK_IS_BACK_AFTER_MS)
+        expect(sessions.list()[0].title).toBe(PLACEHOLDER_TITLES.agy)
+        machine.linkBreaksDuringTitleReads = false
+        await vi.advanceTimersByTimeAsync(QUICK_READS_COME_EVERY_MS)
+        expect(sessions.list()[0].title).toBe('Late title')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
 
     it('a remote tab that ends while it still shows the default name reads its title from the machine no more', async () => {
       try {
