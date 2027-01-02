@@ -1047,6 +1047,32 @@ describe('a tab on another machine, whose lines reach Koloft later than its scre
     expect(await t.answer('yes')).toBeUndefined()
     expect(t.answeredYes).toEqual([a.name])
   })
+
+  for (const firstWasShown of [true, false])
+    it.each([
+      ['question', question('Which colour?', 'Red', 'Green')],
+      ['command', command('make a')]
+    ])(
+      `a question that comes in the same pull as the end of a %s the owner answered in the terminal, ${firstWasShown ? 'once Koloft showed that one' : 'in the pull that also brought that one'}, still takes an outside answer, as the keys on the first came before it`,
+      async (_what, first) => {
+        const second = questionOfManyPicks('Which fruits?', 'Apple', 'Banana')
+        const t = claudeTab({ onAnotherMachine: true })
+        t.waitsFor(first)
+        if (firstWasShown) t.hears(first)
+        await t.later()
+        t.whatIsHeardFromNowOnCameInOnePull()
+        await t.later(500)
+        t.personPresses('1')
+        t.waitsFor(second)
+        await t.later(LINES_FROM_ANOTHER_MACHINE_COME_WITHIN_MS)
+        if (!firstWasShown) t.hears(first)
+        t.hears(second)
+        await t.later()
+        expect(t.named()).toBe(second.name)
+        expect(await t.answer(second.yes)).toBeUndefined()
+        expect(t.answeredYes).toEqual([first.name, second.name])
+      }
+    )
 })
 
 describe('hooks that wait for an answer', () => {

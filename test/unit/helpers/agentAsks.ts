@@ -47,6 +47,7 @@ export interface AgentSide {
   waitsForApproval(tabId: string): void
   queueDrained(tabId: string): boolean
   onThisMac(tabId: string): boolean
+  onScreenNoSoonerThan(tabId: string): number
   hearsAllAskedSoFar(tabId: string): Promise<boolean>
 }
 
@@ -74,6 +75,7 @@ export function agentsAsking(
     waitsForApproval: () => {},
     queueDrained: () => true,
     onThisMac: () => true,
+    onScreenNoSoonerThan: () => Date.now(),
     hearsAllAskedSoFar: async () => true,
     ...more
   }
@@ -83,7 +85,7 @@ export function agentsAsking(
     showsDialogsClosing: (t) => side.showsDialogsClosing(t),
     onThisMac: (t) => side.onThisMac(t),
     hearsAllAskedSoFar: (t) => side.hearsAllAskedSoFar(t),
-    onScreenNoSoonerThan: () => Date.now(),
+    onScreenNoSoonerThan: (t) => side.onScreenNoSoonerThan(t),
     asksInTheBrowser: () => {},
     waitsForApproval: (t) => side.waitsForApproval(t),
     screen: (t) => side.screen(t),
