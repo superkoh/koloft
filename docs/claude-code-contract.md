@@ -1334,12 +1334,14 @@ Unless a bullet below says more, it is inferred, not checked.
     file.
   - Typed while a turn streams text (2027-01-02, CC 2.1.358, darwin-arm64, the TUI in a
     python pty, a throwaway `HOME`, a stand-in Messages API holding the reply for 6 s, one
-    run each): `/goal` and `/goal clear`, with a goal set and with none, wrote no record and
-    fired no hook. `/compact` wrote an `enqueue`, and after the turn's Stop its
-    `<command-name>` record with an id of its own; the plain `"/compact"` record of the older
-    builds above was not there. So of these only an older build's plain `"/compact"` looks
-    like a prompt that opens a turn (`opensATurnClaudeAnswers` in
-    `src/agents/claude/main/sessionTracker.ts` leaves it out).
+    run each): `/goal` and `/goal clear`, with a goal set and with none, wrote no record
+    and fired no hook; typed 3 s after the turn with no goal set, `/goal clear` wrote only
+    two `system`/`local_command` records and `/goal` none. `/compact` wrote an `enqueue`,
+    and after the turn's Stop its `<command-name>` record with an id of its own; the plain
+    `"/compact"` record of the older builds above was not there. So of these only an older
+    build's plain `"/compact"` looks like a prompt that opens a turn
+    (`opensATurnClaudeAnswers` in `src/agents/claude/main/sessionTracker.ts` leaves it
+    out).
   - Rechecked 2026-12-01 on CC 2.1.334 (the macOS binary run straight from its versions
     folder in a python pty read through `pyte`, a throwaway `HOME` and
     `CLAUDE_CONFIG_DIR`, `apiKeyHelper` with a made-up key, a stand-in Messages API on

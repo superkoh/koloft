@@ -107,7 +107,8 @@ const STILL_IN_THE_SECOND_ITS_STOP_IS_WRITTEN_AS_MS = 900
 const PAST_THE_SECOND_ITS_STOP_IS_WRITTEN_AS_MS = 1600
 
 interface TabFedByItsFiles {
-  hookLog(event: 'prompt' | 'stop' | 'stop-failed', more?: object): void
+  hookLog(event: 'prompt' | 'notify' | 'stop' | 'stop-failed', more?: object): void
+  pullArrives(): void
   transcript(...lines: string[]): void
   hasRead(words: string): Promise<void>
   status(): string | undefined
@@ -177,6 +178,7 @@ async function withTab(
           path.join(hookDir, `${tabId}.status.jsonl`),
           JSON.stringify({ tabId, event, sessionId: sid, message: '', tmux: '', ...more }) + '\n'
         ),
+      pullArrives: () => backend.mirrorPulled('devbox'),
       transcript: (...lines) => fs.appendFileSync(file, lines.join('')),
       hasRead: (words) =>
         expect
@@ -516,6 +518,41 @@ describe('the row of a tab whose waiting line was read before the Stop of the tu
     }
   )
 
+  it('goes from waiting for a yes to working, and reads done at the Stop of the next turn, when the yes was given on the other machine and the rest of that turn and the message that started the next one arrive together with its Stop', async () => {
+    await withTab('39210000-0000-4000-8000-00000000000b', 'on another machine', async (tab) => {
+      const stoppedAt = wholeSecondOnAClock(0)
+      const at = stoppedAt / 1000
+      tab.hookLog('prompt', { promptId: 'first', at })
+      tab.hookLog('notify', {
+        promptId: 'first',
+        at,
+        message: 'Claude needs your permission to use Bash'
+      })
+      await expect.poll(tab.status, A_FILE_IS_READ_WITHIN).toBe('approval')
+      const statusesBeforeTheStop = tab.everyStatusSoFar().length
+
+      tab.transcript(
+        types(FIRST.said[0], stoppedAt - 3000, 'first'),
+        callsATool(stoppedAt - 2000),
+        says(FIRST.reply, stoppedAt - 1000),
+        anotherSessionSends(
+          'now the docs',
+          'next',
+          stoppedAt + STILL_IN_THE_SECOND_ITS_STOP_IS_WRITTEN_AS_MS
+        )
+      )
+      tab.hookLog('stop', { promptId: 'first', at, bgl: '' })
+      tab.pullArrives()
+      await expect.poll(tab.endedTurns, A_FILE_IS_READ_WITHIN).toEqual([FIRST])
+      await longAfterTheRowTurnedDone()
+      expect(tab.status()).toBe('working')
+
+      tab.hookLog('stop', { promptId: 'next', at: at + 1, bgl: '' })
+      await expect.poll(tab.status, A_FILE_IS_READ_WITHIN).toBe('waiting')
+      expect(tab.everyStatusSoFar().slice(statusesBeforeTheStop)).toEqual(['working', 'waiting'])
+    })
+  })
+
   it.each([
     {
       why: 'two lines went as one turn, and its Stop names the second',
@@ -523,6 +560,13 @@ describe('the row of a tab whose waiting line was read before the Stop of the tu
       answeredWithTheFirst: true,
       theStopNames: { promptId: 'next' },
       id: '5'
+    },
+    {
+      why: 'the line was typed during a tool call and taken into the running turn, and its Stop names the first',
+      waiting: (at: number) => [callsATool(at - 500), types('now the docs', at, 'next')],
+      answeredWithTheFirst: true,
+      theStopNames: { promptId: 'first' },
+      id: 'a'
     },
     {
       why: 'an older hook script does not say which turn the Stop ended',
