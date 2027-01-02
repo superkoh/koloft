@@ -4146,6 +4146,27 @@ printed): each access token was issued at `last_refresh` and expires 240 h later
 `id_token` lives 1 h. The enabled login had not refreshed 9 days after `last_refresh`,
 past the 8-day mark, as the `exp` rule predicts. Not probed: a refresh forced by a 401.
 
+- **A ChatGPT login brings the apps connected in ChatGPT along as tools, and a config
+  file keeps them out of a tab, command-line flags out of a one-shot.** 2026-12-31 and 2027-01-01, a copied ChatGPT login
+  (dummy refresh token), a stand-in Responses provider with `requires_openai_auth = true`
+  that logged tool names and called none, one run per row:
+
+  | codex-cli | switch | `codex_apps` tools in `mcpServerStatus/list` |
+  |---|---|---|
+  | 0.177.3, 0.180.0 | none | 582 (Gmail, GitHub, Figma and more) |
+  | 0.177.3, 0.180.0 | `features.apps=false` and `features.plugins=false` in `config.toml` | none, also with Koloft's `-c features.*` on the app-server and in `thread/start` |
+  | 0.180.0 | `features.apps=false` alone in `config.toml` | none |
+  | 0.180.0 | `features.plugins=false` alone in `config.toml` | 582 |
+  | 0.180.0 | both as `-c` on the app-server | none, but 582 again once `thread/start` carries the TUI's features (§20) |
+  | 0.177.3, 0.180.0 | both in `config.toml`, `codex exec --ignore-user-config` (Koloft's one-shots) | the file is skipped: the request named them (17 times `codex_apps`) |
+  | 0.177.3, 0.180.0 | `--disable apps --disable plugins` before or after `exec`, with `--ignore-user-config` | the request named none |
+  | 0.180.0, Linux arm64 | both in `/etc/codex/config.toml` | none, with the TUI's features too; 582 without that file |
+
+  Such a request names them in its text (`mcp__codex_apps__gmail`), not in its tool list, so a
+  check has to search the whole body. In a hand-test sandbox (0.177.3) with the keys in the
+  shared `config.toml`, a tab, a tab over SSH, a scheduled run, the butler and `codex exec` in
+  a shell tab each sent none of them; with `features.apps` set to true there, a new tab and
+  `codex exec` sent them again.
 - **0.180.0's `app-server --forced-login-method <chatgpt|api>` ignores a saved login of the
   other kind** (openai/codex#68696; 2026-12-23, `account/read`, one run per cell): a
   ChatGPT `auth.json` under `api`, and an API-key one under `chatgpt`, read as no account;

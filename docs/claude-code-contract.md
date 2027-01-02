@@ -9256,6 +9256,10 @@ servers `globalprobe` (top-level `mcpServers` of `~/.claude.json`), `localprobe`
   the binary (`strings`): each connector is named `claude.ai <display_name>`, and
   `.claude.json`'s `claudeAiMcpEverConnected` only ever gains the name of a connector
   whose tools were listed once — a history, not the current list.
+  Still so on 2.1.358 (2026-12-31, macOS, a real `CLAUDE_CODE_OAUTH_TOKEN`, a throwaway
+  `HOME`, the TUI with `--debug-file` and no prompt, 1 run): the same `Missing
+  user:mcp_servers scope` line. It did connect to Claude's own `claude-artifacts` server
+  (`https://api.anthropic.com/api/artifacts/mcp`), which offered tools.
 - **Since 2.1.354 files a connector offers are saved in a `connector-downloads` folder under
   `~/.claude/projects` (changelog); where under it was not settled.** 2026-12-22, 2.1.355
   and 2.1.353 darwin-arm64. No file was really saved: that needs a claude.ai login with
