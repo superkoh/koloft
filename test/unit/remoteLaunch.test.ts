@@ -2574,7 +2574,7 @@ ${meanwhile}
   })
 
   // ADR-0044
-  it('closing a tab taken back after a Koloft restart before it ever reconnected ends its own agent, also once that agent renamed its tmux session, and never the agent of another tab that took the old name', () => {
+  it('closing a tab taken back after a Koloft restart before it ever reconnected ends its own agent, but neither another tab’s session that took its name nor the conversation its old agent went on to, which may be open in another tab', () => {
     const b = box(spec({ tabId: 'OLD' }))
     startedByOld(b)
     liveThere(b, 'k-sess1')
@@ -2585,10 +2585,10 @@ ${meanwhile}
 
     agentRenames(b, 'k-sess2')
     resumedInTabX(b, 'k-sess1')
-    const renamed = killThere(b, 'k-sess1', 'OLD')
-    expect(renamed.status).toBe(0)
-    expect(renamed.stdout).toMatch(/k-sess2$/)
-    expect(sessionsLeft(b)).toEqual(['k-sess1'])
+    expect(killThere(b, 'k-sess1', 'OLD').stdout).toMatch(
+      new RegExp(`\\n${LEFT_TO_ANOTHER_TAB}k-sess1\\n$`)
+    )
+    expect(sessionsLeft(b)).toEqual(['k-sess2', 'k-sess1'])
   })
 
   // ADR-0044

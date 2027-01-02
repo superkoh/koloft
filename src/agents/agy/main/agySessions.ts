@@ -1700,7 +1700,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     if (run.compacting?.timer) clearTimeout(run.compacting.timer)
     this.clearForeignTimers(run)
     if (!run.remote) return
-    const { host, tmuxName, agentStartedUnder } = run.remote
+    const { host, tmuxName } = run.remote
+    const itsTerminalStillRuns = this.deps.pty.get(run.tabId)?.alive
+    const agentStartedUnder = itsTerminalStillRuns ? run.remote.agentStartedUnder : undefined
     const machine = this.deps.remote.machine(host)
     const title = this.shownTitleOf(run.info)
     try {
