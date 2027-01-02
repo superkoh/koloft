@@ -42,6 +42,7 @@ import {
   addRemoteWorkspace,
   anotherKoloftAttachesToEverySession,
   installFakeRemote,
+  itsFirstMessageIsInThere,
   killFakeRemote,
   machineHome,
   tmuxClientsOnTheMachine
@@ -105,6 +106,7 @@ async function starterWithAKid(
 
   await run('session new -- hello')
   const kidTab = await kidRuns(2)
+  if (kind.remote) await itsFirstMessageIsInThere(env, kind.backend, 'hello')
   const kid = await sessionIn(page, kidTab)
   return {
     page,

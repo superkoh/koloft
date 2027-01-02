@@ -1606,4 +1606,157 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       ])
     )
   })
+
+  const SERVER = `${A}/task-3`
+  const OWN_TIMER = `${A}/task-4`
+  const SUBAGENTS_TIMER = `${CHILD}/task-2`
+
+  // AGY§13 AGY§16
+  it.each([
+    {
+      how: 'the old answer, then agy’s next title',
+      stillRuns: []
+    },
+    {
+      how: 'agy’s next title, then the old answer',
+      titleComesFirst: true,
+      stillRuns: []
+    },
+    {
+      how: 'the stream still lists the timer, which runs on, as does a subagent’s',
+      streamStillListsTheTimer: true,
+      stillRuns: [OWN_TIMER, SUBAGENTS_TIMER]
+    },
+    {
+      how: 'the stream lists nothing, yet agy, asked afresh, says the dev server runs on',
+      titleComesFirst: true,
+      stillRuns: [SERVER]
+    },
+    {
+      how: 'agy does not answer when asked afresh, and what the old answer says of the other timers, a subagent’s too, still counts',
+      streamStillListsTheTimer: true,
+      freshAnswerFails: true,
+      stillRuns: [OWN_TIMER, SUBAGENTS_TIMER]
+    },
+    {
+      how: 'a command that the next prompt is starting, which neither answer lists yet, is listed once it runs on in the background',
+      nextPromptStartsACommand: true,
+      stillRuns: []
+    },
+    {
+      how: 'a command that starts and runs on in the background while a slow fresh answer, which does not list it, is on its way stays listed',
+      nextPromptStartsACommand: true,
+      freshAnswerIsSlow: true,
+      stillRuns: []
+    }
+  ])(
+    'a local tab never lists again a dev server or a timer that ended with no hook, only on agy’s state stream, while an old answer that still lists them was on its way: $how',
+    async ({
+      titleComesFirst,
+      streamStillListsTheTimer,
+      freshAnswerFails,
+      nextPromptStartsACommand,
+      freshAnswerIsSlow,
+      stillRuns
+    }) => {
+      fake.apiAnswers = true
+      let pushStream!: (msg: unknown) => void
+      fake.streamHandler = (res) => {
+        res.writeHead(200, { 'content-type': 'application/connect+json' })
+        pushStream = (msg) => res.write(streamFrame(msg))
+      }
+      const id = await boundTab()
+      await vi.waitFor(() => expect(pushStream).toBeDefined())
+      const all = [SERVER, OWN_TIMER, SUBAGENTS_TIMER]
+      const tasksOf = (ids: string[], description: string): Record<string, unknown>[] =>
+        ids.map((taskId) =>
+          taskId === SERVER
+            ? { taskId, description, toolName: 'run_command', isDaemon: true }
+            : { taskId, description, toolName: 'schedule' }
+        )
+      const agyLists = (ids: string[], description: string): void => {
+        fake.backgroundTasks = {
+          tasks: tasksOf(ids, description).map((task) => ({
+            conversationId: String(task.taskId).split('/')[0],
+            task
+          }))
+        }
+      }
+      const shown = (): { id: string; label: string }[] =>
+        (sessions.list()[0].background ?? []).map(({ id, label }) => ({ id, label }))
+      const shownIds = (): string[] => shown().map((item) => item.id)
+      const agyTitle = (taskCount: number): void =>
+        title(id, { conversation_id: A, agent_state: 'idle', task_count: taskCount })
+      const everyAnswerIsIn = (): Promise<void> =>
+        vi.waitFor(() => expect(sessions['runs'].get(id)?.askingCommands).toBe(false))
+
+      hook(id, 'PreToolUse', { toolCall: daemon('npm run dev'), stepIdx: 3 })
+      hook(id, 'PreToolUse', { toolCall: TIMER, stepIdx: 4 })
+      hook(id, 'SessionStart', { conversationId: CHILD })
+      hook(id, 'PreToolUse', { conversationId: CHILD, toolCall: TIMER, stepIdx: 2 })
+      hook(id, 'Stop', { conversationId: CHILD, fullyIdle: true })
+      agyLists(all, 'in the first answer')
+      agyTitle(all.length)
+      await vi.waitFor(() => expect(shownIds()).toEqual(all))
+      await everyAnswerIsIn()
+
+      let letTheOldAnswerIn!: () => void
+      fake.backgroundTasksHeldUntil = new Promise((resolve) => (letTheOldAnswerIn = resolve))
+      agyLists(all, 'in the old answer')
+      const asked = sent('ListBackgroundTasks').length
+      agyTitle(all.length)
+      await vi.waitFor(() => expect(sent('ListBackgroundTasks')).toHaveLength(asked + 2))
+      agyLists(stillRuns, 'in the fresh answer')
+      if (freshAnswerFails) fake.apiAnswers = false
+      pushStream({
+        update: {
+          conversationId: A,
+          status: 'CASCADE_RUN_STATUS_IDLE',
+          fullyIdle: !streamStillListsTheTimer,
+          backgroundTasksUpdate: streamStillListsTheTimer
+            ? { totalLength: 1, backgroundTasks: tasksOf([OWN_TIMER], 'on the stream') }
+            : {}
+        }
+      })
+      await vi.waitFor(() =>
+        expect(shownIds()).toEqual(streamStillListsTheTimer ? [OWN_TIMER, SUBAGENTS_TIMER] : [])
+      )
+      const listsBefore = events('background-changed').length
+
+      if (titleComesFirst) agyTitle(stillRuns.length)
+      let letTheFreshAnswerIn = (): void => {}
+      if (freshAnswerIsSlow) {
+        fake.backgroundTasksHeldUntil = new Promise((resolve) => (letTheFreshAnswerIn = resolve))
+        letTheOldAnswerIn()
+        await vi.waitFor(() => expect(sent('ListBackgroundTasks')).toHaveLength(asked + 4))
+      }
+      if (nextPromptStartsACommand) {
+        hook(id, 'PreInvocation', { invocationNum: 0 })
+        hook(id, 'PreToolUse', { toolCall: command('npm test'), stepIdx: 6 })
+      }
+      if (freshAnswerIsSlow) hook(id, 'Stop', { fullyIdle: false })
+      await hooksTaken(id)
+      letTheOldAnswerIn()
+      letTheFreshAnswerIn()
+      await everyAnswerIsIn()
+      if (nextPromptStartsACommand && !freshAnswerIsSlow) hook(id, 'Stop', { fullyIdle: false })
+      if (!nextPromptStartsACommand && !titleComesFirst) agyTitle(stillRuns.length)
+      await hooksTaken(id)
+      await everyAnswerIsIn()
+
+      const listedSince = events('background-changed')
+        .slice(listsBefore)
+        .flatMap((event) => (event.type === 'background-changed' ? event.items : []))
+        .map((item) => item.id)
+      const ended = all.filter((one) => !stillRuns.some((id) => id === one))
+      expect(listedSince.filter((one) => ended.includes(one))).toEqual([])
+      expect(shown()).toEqual([
+        ...stillRuns.map((one) => ({
+          id: one,
+          label: freshAnswerFails ? 'in the old answer' : 'in the fresh answer'
+        })),
+        ...(nextPromptStartsACommand ? [{ id: `${A}/task-6`, label: 'npm test' }] : [])
+      ])
+    }
+  )
 })

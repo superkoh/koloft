@@ -25,6 +25,7 @@ import { codexCalls } from './helpers/codex'
 import { hostResolverSwitch, startEchoServer } from './helpers/fixtureServer'
 import { PNG_1X1 } from './helpers/filesFixture'
 import { machinePageUrl } from '../../src/shared/browserRoute'
+import { BACKEND_LABEL, SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import {
   type E2EEnv,
   E2E_CLAUDE_ACCOUNT,
@@ -89,6 +90,7 @@ import {
   waitForCalls,
   wsRows
 } from './helpers/p1'
+import { installOnTheMachine, koloftInSession, startRemoteTab } from './helpers/remoteTab'
 import { CACHE_SEGMENT, promptCacheAfterAReply } from './helpers/statusline'
 import {
   FAILED_LOG,
@@ -369,27 +371,50 @@ test.describe('remote workspaces: a workspace on another machine over ssh, with 
     }
   })
 
-  test('E-RW-56: koloft session list run in a Claude Code session on the machine gives its transcript as the file in that machine’s home, which the session there can read, never the copy mirrored to this Mac', async ({
-    env
-  }) => {
-    test.setTimeout(180_000)
-    const { app, page } = await launchWithRemote(env)
-    try {
-      await addRemoteWorkspace(page, env)
-      await startSessionIn(page, REMOTE_WS_NAME, { remote: true })
-      const [first] = await waitForCalls(env, 1)
-      const tabId = await wsRows(page, REMOTE_WS_NAME).first().getAttribute('data-tab-id')
-      const listed = path.join(remoteDir(env), 'listed.txt')
-      await agentShell(page, tabId!, 60_000)(`koloft session list > ${listed}`)
-      const transcript = /· transcript: (\S+)$/m.exec(fs.readFileSync(listed, 'utf8'))?.[1]
-      expect(transcript).toBe(
-        `~/.claude/projects/${encodeCwd(remoteDir(env))}/${first.sessionId}.jsonl`
-      )
-      expect(fs.existsSync(path.join(machineHome(env), transcript!.slice('~/'.length)))).toBe(true)
-    } finally {
-      await quitAndClose(app)
-    }
-  })
+  for (const backend of SESSION_BACKENDS) {
+    const keepsACopyOnThisMac = backend !== 'codex'
+    test(`E-RW-56: koloft session list gives the transcript of a ${BACKEND_LABEL[backend]} session on the machine as a file the caller can read: run in that session, the file in that machine’s home, never a path of this Mac; run in a session of this Mac, ${keepsACopyOnThisMac ? 'the copy mirrored here' : 'that same file as machine:path, as no copy is kept here'}`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      installOnTheMachine(env, backend)
+      const { app, page } = await launchWithRemote(env)
+      try {
+        const remoteTab = await startRemoteTab(page, env, backend)
+        const id = await nativeIdInRow(page, wsRows(page, REMOTE_WS_NAME).first())
+        expect(id).toBeTruthy()
+        const transcriptGivenTo = async (tabId: string): Promise<string> => {
+          const listed = path.join(remoteDir(env), 'listed.txt')
+          const list = `session list --workspace ${REMOTE_WS_NAME} > ${listed}`
+          expect(await koloftInSession(page, tabId, list)).toBe('0')
+          const text = fs.readFileSync(listed, 'utf8')
+          expect(text).toMatch(/ · transcript: \S+$/m)
+          return / · transcript: (\S+)$/m.exec(text)![1]
+        }
+
+        const there = await transcriptGivenTo(remoteTab)
+        const fileThere = there.replace(/^~(?=\/)/, machineHome(env))
+        expect(fileThere.startsWith(`${machineHome(env)}/`), there).toBe(true)
+        expect(fileThere).toContain(id!)
+        expect(fs.existsSync(fileThere), there).toBe(true)
+
+        await startSessionIn(page, 'ws-a', {
+          ...(backend !== 'claude' && { method: 'Claude' as const })
+        })
+        const localTab = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
+        const here = await transcriptGivenTo(localTab)
+        if (keepsACopyOnThisMac) {
+          expect(here.startsWith(`${path.join(env.userData, 'remote', REMOTE_HOST)}/`), here).toBe(
+            true
+          )
+          expect(here).toContain(id!)
+          await expect.poll(() => fs.existsSync(here), { timeout: 60_000 }).toBe(true)
+        } else expect(here).toBe(`${REMOTE_HOST}:${fileThere}`)
+      } finally {
+        await quitAndClose(app)
+      }
+    })
+  }
 
   test('E-RW-59: text an agent on the machine copies, sent as OSC 52 through ssh and tmux, lands on this Mac’s clipboard, while a request to read the clipboard, or the same code printed in a local session, copies nothing', async ({
     env

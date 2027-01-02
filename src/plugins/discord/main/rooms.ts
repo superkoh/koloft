@@ -179,15 +179,17 @@ export class Rooms {
     this.foldIfPutDown(threadId)
   }
 
+  isPutDown(threadId: string): boolean {
+    return !!this.ofThread(threadId)?.putDown
+  }
+
   // PLATFORM§39
   foldIfPutDown(threadId: string): void {
-    if (this.ofThread(threadId)?.putDown)
-      void this.d.link.archiveThread(threadId).catch(() => undefined)
+    if (this.isPutDown(threadId)) void this.d.link.archiveThread(threadId).catch(() => undefined)
   }
 
   ownerSpoke(threadId: string): void {
-    if (this.ofThread(threadId)?.putDown)
-      this.change(threadId, { putDown: undefined, closed: undefined })
+    if (this.isPutDown(threadId)) this.change(threadId, { putDown: undefined, closed: undefined })
   }
 
   seen(threadId: string, messageId: string): void {

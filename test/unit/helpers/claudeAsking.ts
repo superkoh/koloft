@@ -9,6 +9,7 @@ import { aMomentLaterForAMove } from '../../../src/agents/claude/main/jobMoves'
 import { SessionAsks } from '../../../src/plugins/sessions/main/sessionAsks'
 import { sleep } from '../../../src/core/sleep'
 import { agentsAsking } from './agentAsks'
+import { isLeftOrOnItsWay } from './leftAnswers'
 import { besideAScrap, boxOf, SCRAP_OF_OLDER_WORDS } from './claudeBoxes'
 
 const TAB = 'pty-x-1'
@@ -252,7 +253,7 @@ export function claudeAsking(
   }
   function hookLooksForItsAnswer(a: Ask): void {
     const hook = hooks.get(a)
-    if (!hook || !fs.existsSync(hookFile(hook, 'answer'))) return
+    if (!hook || !isLeftOrOnItsWay(hookFile(hook, 'answer'))) return
     const { hookSpecificOutput } = JSON.parse(fs.readFileSync(hookFile(hook, 'answer'), 'utf8'))
     const behavior = hookSpecificOutput?.decision.behavior
     hookEnds(a)
@@ -346,7 +347,7 @@ export function claudeAsking(
     mainConversationCompacts: (): void =>
       claude.heard(TAB, { type: 'bound', key: 'session-1', idleCompaction: true }),
     stillHeld: (): string[] =>
-      [...hooks].filter(([, h]) => !fs.existsSync(hookFile(h, 'answer'))).map(([a]) => a.name),
+      [...hooks].filter(([, h]) => !isLeftOrOnItsWay(hookFile(h, 'answer'))).map(([a]) => a.name),
     personPresses(key: string): void {
       personPressedAt = Date.now() - THE_NEXT_BOX_COMES_AFTER_A_KEY_MS
       press(key)
