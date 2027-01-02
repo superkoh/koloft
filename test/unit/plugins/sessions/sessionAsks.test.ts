@@ -27,6 +27,7 @@ import {
 import { typeKeys } from '../../../../src/core/typeKeys'
 import type { ToolCall } from '../../../../src/core/moment'
 import type { AgentsWithAsks } from '../../../../src/plugins/sessions/main/sessionAsks'
+import { answerOnceLeftAt, isLeftOrOnItsWay } from '../../helpers/leftAnswers'
 import { agentsAsking, stored, type AgentSide, type CodexQuestion } from '../../helpers/agentAsks'
 import {
   A_HOOK_COMES_AFTER_ITS_DIALOG_CLOSED_WITHIN_MS,
@@ -103,6 +104,7 @@ function setup(more: Partial<Omit<SessionAskDeps, 'agents'> & AgentSide> = {}) {
 const HOOK = '4242'
 const hookFile = (tab: string, suffix: string, hook = HOOK): string =>
   path.join(dir, `${tab}.${hook}.${suffix}.json`)
+const answerLeft = (tab: string, hook = HOOK) => answerOnceLeftAt(hookFile(tab, 'answer', hook))
 const drop = (file: string, payload: unknown): void =>
   fs.writeFileSync(file, JSON.stringify(payload))
 const QUESTION = {
@@ -138,9 +140,7 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
       drop(hookFile(MANAGED, 'ask'), BASH)
       await vi.waitFor(() => expect(dialogOf(asks, MANAGED)).toBeDefined())
       expect(await asks.answerSession(MANAGED, reply)).toBeUndefined()
-      expect(
-        JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer'), 'utf8')).hookSpecificOutput.decision
-      ).toEqual(decision)
+      expect((await answerLeft(MANAGED)).hookSpecificOutput.decision).toEqual(decision)
       fs.rmSync(hookFile(MANAGED, 'ask'))
     }
     expect(await asks.answerSession(MANAGED, 'yes')).toBe(SHOWS_NO_DIALOG)
@@ -157,13 +157,14 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     await vi.waitFor(() => expect(dialogOf(asks, MANAGED)).toBeDefined())
     await vi.waitFor(() => expect(dialogOf(asks, ASKING)).toBeDefined())
     expect(await asks.closeQuestionsForAMessage(MANAGED, Date.now(), 'prompting')).toBe(false)
-    expect(fs.existsSync(hookFile(MANAGED, 'answer'))).toBe(false)
+    expect(isLeftOrOnItsWay(hookFile(MANAGED, 'answer'))).toBe(false)
     expect(await asks.closeQuestionsForAMessage(ASKING, Date.now(), 'bypass')).toBe(false)
-    expect(fs.existsSync(hookFile(ASKING, 'answer'))).toBe(false)
+    expect(isLeftOrOnItsWay(hookFile(ASKING, 'answer'))).toBe(false)
     expect(await asks.closeQuestionsForAMessage(ASKING, Date.now(), 'prompting')).toBe(true)
-    expect(
-      JSON.parse(fs.readFileSync(hookFile(ASKING, 'answer'), 'utf8')).hookSpecificOutput.decision
-    ).toMatchObject({ behavior: 'deny', interrupt: true })
+    expect((await answerLeft(ASKING)).hookSpecificOutput.decision).toMatchObject({
+      behavior: 'deny',
+      interrupt: true
+    })
     watcher()
   })
 
@@ -184,13 +185,13 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     await vi.waitFor(() => expect(dialogOf(asks, MANAGED)).toBeDefined())
     for (const reply of ['2', '2\n1\n1'])
       expect(await asks.answerSession(MANAGED, reply)).toBe(ONE_LINE_PER_QUESTION)
-    expect(fs.existsSync(hookFile(MANAGED, 'answer'))).toBe(false)
+    expect(isLeftOrOnItsWay(hookFile(MANAGED, 'answer'))).toBe(false)
     expect(answered).toEqual([])
     expect(await asks.answerSession(MANAGED, '2\nlarge')).toBeUndefined()
-    expect(
-      JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer'), 'utf8')).hookSpecificOutput.decision
-        .updatedInput.answers
-    ).toEqual({ 'Which colour?': 'Green', 'Which size?': 'Large' })
+    expect((await answerLeft(MANAGED)).hookSpecificOutput.decision.updatedInput.answers).toEqual({
+      'Which colour?': 'Green',
+      'Which size?': 'Large'
+    })
     watcher()
   })
 
@@ -202,10 +203,9 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     await vi.waitFor(() => expect(dialogOf(asks, MANAGED)?.text).toContain('rm -rf build'))
     const next = { tool_name: 'Bash', tool_input: { command: 'make' } }
     drop(hookFile(MANAGED, 'ask', '2'), next)
-    await vi.waitFor(() => expect(fs.existsSync(hookFile(MANAGED, 'answer', '1'))).toBe(true))
-    expect(JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer', '1'), 'utf8'))).toEqual({})
+    expect(await answerLeft(MANAGED, '1')).toEqual({})
     toolDone(asks, MANAGED, { name: 'Bash', input: BASH.tool_input })
-    expect(fs.existsSync(hookFile(MANAGED, 'answer', '2'))).toBe(false)
+    expect(isLeftOrOnItsWay(hookFile(MANAGED, 'answer', '2'))).toBe(false)
     expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run:\n```\nmake\n```')
     watcher()
   })
@@ -223,8 +223,8 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
     drop(hookFile(MANAGED, 'ask', '2'), next)
     await vi.waitFor(() => expect(onAskSeen).toHaveBeenCalledWith(MANAGED, next, '2'))
     claude.boxShows(MANAGED, 'approve Bash: make')
-    expect(JSON.parse(fs.readFileSync(hookFile(MANAGED, 'answer', '1'), 'utf8'))).toEqual({})
-    expect(fs.existsSync(hookFile(MANAGED, 'answer', '2'))).toBe(false)
+    expect(await answerLeft(MANAGED, '1')).toEqual({})
+    expect(isLeftOrOnItsWay(hookFile(MANAGED, 'answer', '2'))).toBe(false)
     expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run:\n```\nmake\n```')
     watcher()
   })
@@ -254,7 +254,7 @@ describe('SessionAsks: a dialog of a session a conductor looks after', () => {
       await vi.waitFor(() =>
         expect(dialogOf(asks, MANAGED)?.text).toBe('Claude asks to run:\n```\npwd\n```')
       )
-      expect(fs.existsSync(hookFile(MANAGED, 'answer', '4'))).toBe(false)
+      expect(isLeftOrOnItsWay(hookFile(MANAGED, 'answer', '4'))).toBe(false)
     } finally {
       vi.mocked(Date.now).mockRestore()
     }
@@ -1322,7 +1322,7 @@ describe('Claude Code: an ask its hook holds for an answer from Discord', () => 
         answered: () => {},
         goingIn: () => {}
       })
-      expect(fs.existsSync(hookFile('here', 'answer', LIVE_HOOK))).toBe(true)
+      expect(await answerLeft('here', LIVE_HOOK)).toBeDefined()
     } finally {
       spy.mockRestore()
       for (const stop of watching.splice(0)) stop()
@@ -1372,7 +1372,7 @@ describe('Claude Code: an ask its hook holds for an answer from Discord', () => 
     await new Promise((r) => setTimeout(r, TWO_SWEEPS_MS))
     expect(asked).toHaveLength(2)
     expect(claude.askNow('here')?.id).toBe(asked[1]!.id)
-    expect(fs.existsSync(hookFile('here', 'answer', NEXT_LIVE_HOOK))).toBe(false)
+    expect(isLeftOrOnItsWay(hookFile('here', 'answer', NEXT_LIVE_HOOK))).toBe(false)
   })
 })
 

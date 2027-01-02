@@ -83,16 +83,7 @@ const STARTS_A_LINE = new Set(
 )
 const HAS_ROOM_AROUND = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote'])
 
-function withoutComments(css: string): string {
-  return css
-    .split('/*')
-    .map((piece, i) => {
-      if (i === 0) return piece
-      const end = piece.indexOf('*/')
-      return end < 0 ? '' : piece.slice(end + 2)
-    })
-    .join('')
-}
+const withoutComments = (css: string): string => css.replace(/\/\*[^]*?(\*\/|$)/g, ' ')
 
 type Rule = [name: string, value: string]
 
@@ -119,6 +110,47 @@ function hides(rules: Rule[]): boolean {
     (some(['overflow', 'overflow-y'], (value) => value.includes('hidden')) &&
       some(['height', 'max-height'], isNothing))
   )
+}
+
+const CLASS_OR_ID = /^[.#]-?[a-z_][\w-]*$/i
+const CLASS_ID_OR_TAG = /^([.#]-?[a-z_][\w-]*|(?!(from|to)$)[a-z]\w*)$/i
+const SHOWS_OR_HIDES = /^(display|opacity|all)$|\\/
+const UNSURE = /[^\S \t\n\f\r]|\\[{}]|[^\s;{}]\/\*|\([^(){}]*[{}]|[\s:,(]["'][^"'{}]*[{}]/
+const HIDES = /^(display:none|opacity:0?\.?0+)\s*(!\s*important)?$/
+
+class Stylesheets {
+  private readonly hidden = new Set<string>()
+  private readonly shown = new Set<string>()
+  private mayShowAnything = false
+
+  read(css: string, alwaysCounts: boolean): void {
+    const open: string[] = []
+    for (const piece of withoutComments(css).split(/(?<=[{}])/)) {
+      const words = piece.slice(0, -1)
+      if (piece.endsWith('{')) open.push(words.trim())
+      if (!piece.endsWith('}')) continue
+      const selectors = open.pop() ?? ''
+      this.mayShowAnything ||= !selectors || open.at(-1)?.startsWith('@') === false
+      this.add(selectors, words, alwaysCounts && !open.length)
+    }
+    this.mayShowAnything ||= open.length > 0 || UNSURE.test(css)
+  }
+
+  private add(selectors: string, words: string, alwaysCounts: boolean): void {
+    const rules = rulesIn(words).filter(([name]) => SHOWS_OR_HIDES.test(name))
+    const isHiding = rules.every((rule) => HIDES.test(rule.join(':')))
+    if (isHiding && !(alwaysCounts && rules.length)) return
+    const names = selectors.split(',').map((one) => one.trim())
+    const plain = words.includes('!') ? CLASS_OR_ID : CLASS_ID_OR_TAG
+    if (!names.every((name) => plain.test(name))) this.mayShowAnything ||= !isHiding
+    else for (const name of names) (isHiding ? this.hidden : this.shown).add(name)
+  }
+
+  hide(at: Record<string, string>, inline: Rule[]): boolean {
+    if (this.mayShowAnything || inline.some(([name]) => SHOWS_OR_HIDES.test(name))) return false
+    const names = [`#${at.id ?? ''}`, ...(at.class ?? '').split(/[ \t\n\f\r]+/).map((c) => `.${c}`)]
+    return names.some((n) => this.hidden.has(n)) && !names.some((n) => this.shown.has(n))
+  }
 }
 
 const GOES_BY_THE_PARENT = /^(inherit|larger|smaller|[\d.]+(em|%))/
@@ -172,6 +204,9 @@ export async function textFromHtml(
   let end = '\n\n'
   let hidSome = false
   let link: { href: string; words: string; depth: number } | undefined
+  const stylesheets = new Stylesheets()
+  const lastStylesheetAt = html.toLowerCase().lastIndexOf('<style')
+  let sheet = { css: '', counts: true }
   const open: OpenTag[] = [
     { skipped: false, hidden: false, zeroFont: false, unseen: false, keepsLines: false }
   ]
@@ -189,6 +224,7 @@ export async function textFromHtml(
   const add = (text: string): void => {
     const { skipped, hidden, zeroFont, unseen, keepsLines } = now()
     if (skipped) {
+      sheet.css += text
       hidSome ||= everything && !!text.trim()
       return
     }
@@ -206,11 +242,13 @@ export async function textFromHtml(
       const rules = rulesIn(at.style ?? '')
       const isLeftOut = !quotes && name === 'blockquote' && !isAnIndent(rules)
       if (isLeftOut && !now().skipped) put(QUOTE_MARK)
+      const isHiddenByClass = parser.startIndex > lastStylesheetAt && stylesheets.hide(at, rules)
       open.push({
         skipped: now().skipped || SKIPPED.has(name) || isLeftOut,
-        hidden: now().hidden || 'hidden' in at || hides(rules),
+        hidden: now().hidden || 'hidden' in at || hides(rules) || isHiddenByClass,
         ...lookOf(name, rules, now())
       })
+      sheet = { css: '', counts: /^(all|screen)?(text\/css)?$/i.test([at.media, at.type].join('')) }
       hidSome ||=
         everything && (!isToldInWords(name, at) || (name === 'a' && !!link && 'href' in at))
       if (
@@ -239,6 +277,7 @@ export async function textFromHtml(
         else if (shown !== href && `mailto:${shown}` !== href) add(` (${href})`)
       }
       open.pop()
+      if (name === 'style') stylesheets.read(sheet.css, sheet.counts && !now().skipped)
       if (name === 'td' || name === 'th') add(' ')
       if (STARTS_A_LINE.has(name)) breakLine(HAS_ROOM_AROUND.has(name))
     }

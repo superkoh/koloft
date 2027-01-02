@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
@@ -6,6 +6,7 @@ import http from 'http'
 import type { AddressInfo } from 'net'
 import { execFileSync } from 'child_process'
 import { GitFreshnessEngine, LocalRunner, type FreshnessRunner } from '../../src/main/gitFreshness'
+import { sshKeyConfigText } from '../../src/main/gitConfigFile'
 import { parseRemoteKey } from '@shared/remoteKey'
 import type { WorkspaceFreshness } from '@shared/types'
 
@@ -658,6 +659,130 @@ describe('network safety', () => {
     h.engine.stop()
     expect(await waitFor(() => !alive(helper) && !alive(child))).toBe(true)
     await p
+  })
+})
+
+describe('an origin reached over ssh', () => {
+  const NO_KEY = 'no key'
+
+  beforeEach(() => {
+    vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null')
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1')
+    vi.stubEnv('GIT_CONFIG_COUNT', '0')
+    vi.stubEnv('GIT_SSH_COMMAND', undefined)
+  })
+
+  afterEach(() => vi.unstubAllEnvs())
+
+  const overSsh = (repo: string): string => `ssh://git@host.invalid${repo}`
+
+  function sshFirstOnPathThatServesOnly(keyOfRepo: Record<string, string>): string {
+    const dir = path.join(tmp, 'ssh-bin')
+    const log = path.join(tmp, 'ssh.log')
+    fs.mkdirSync(dir)
+    fs.writeFileSync(
+      path.join(dir, 'ssh'),
+      `#!/bin/sh
+key='${NO_KEY}'
+asks='may ask'
+while getopts i:o: option; do
+  case $option$OPTARG in
+    i*) key=$OPTARG ;;
+    oBatchMode=yes) asks='never asks' ;;
+  esac
+done
+shift $((OPTIND - 1))
+echo "$key, $asks" >> '${log}'
+case "$2 $key" in
+${Object.entries(keyOfRepo)
+  .map(([repo, key]) => `  "git-upload-pack '${repo}' ${key}") exec git shell -c "$2" ;;`)
+  .join('\n')}
+esac
+echo 'Permission denied (publickey).' >&2
+exit 255
+`,
+      { mode: 0o755 }
+    )
+    process.env.PATH = `${dir}:${realPath}`
+    return log
+  }
+
+  it.each([
+    {
+      signsInWith: 'the repository’s own ssh command',
+      repoKey: 'Application Support/repo key',
+      environmentKey: undefined,
+      served: 'Application Support/repo key'
+    },
+    {
+      signsInWith: 'plain ssh when it sets none',
+      repoKey: undefined,
+      environmentKey: undefined,
+      served: undefined
+    },
+    {
+      signsInWith: 'GIT_SSH_COMMAND where both are set',
+      repoKey: 'repo key',
+      environmentKey: 'environment-key',
+      served: 'environment-key'
+    }
+  ])(
+    'the fetch signs in with $signsInWith, and never stops to ask',
+    async ({ repoKey, environmentKey, served }) => {
+      const at = (key: string): string => path.join(tmp, key)
+      const expected = served ? at(served) : NO_KEY
+      const log = sshFirstOnPathThatServesOnly({ [origin]: expected })
+      vi.stubEnv('GIT_SSH_COMMAND', environmentKey && `ssh -i ${at(environmentKey)}`)
+      if (repoKey) {
+        const asKoloftWritesIt = path.join(tmp, 'account.gitconfig')
+        fs.writeFileSync(asKoloftWritesIt, sshKeyConfigText(at(repoKey)))
+        git(work, 'config', 'include.path', asKoloftWritesIt)
+      }
+      git(work, 'remote', 'set-url', 'origin', overSsh(origin))
+      publish(1)
+
+      const fetched = f(await harness().engine.fetchNow(work))
+      expect(logLines(log)).toEqual([`${expected}, never asks`])
+      expect(fetched).toMatchObject({ state: 'ok', behind: 1 })
+    }
+  )
+
+  it('a submodule that a fetched commit moves is fetched too, with its own sign-in and not the one of its parent', async () => {
+    const seed = path.join(tmp, 'seed')
+    const libOrigin = path.join(tmp, 'lib.git')
+    const lib = path.join(work, 'lib')
+    execFileSync('git', ['clone', '-q', '--bare', seed, libOrigin])
+    git(work, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', libOrigin, 'lib')
+    git(work, 'commit', '-q', '-m', 'add lib')
+    git(work, 'push', '-q', 'origin', 'main')
+
+    commit(seed, 'new-in-lib.txt')
+    git(seed, 'push', '-q', libOrigin, 'main')
+    const moved = git(seed, 'rev-parse', 'HEAD').trim()
+    git(publisherClone, 'pull', '-q', '--ff-only')
+    git(publisherClone, 'update-index', '--cacheinfo', `160000,${moved},lib`)
+    git(publisherClone, 'commit', '-q', '-m', 'move lib')
+    git(publisherClone, 'push', '-q', 'origin', 'main')
+
+    sshFirstOnPathThatServesOnly({ [origin]: '/parent-key', [libOrigin]: NO_KEY })
+    git(work, 'config', 'core.sshCommand', 'ssh -i /parent-key')
+    git(work, 'remote', 'set-url', 'origin', overSsh(origin))
+    git(lib, 'remote', 'set-url', 'origin', overSsh(libOrigin))
+
+    expect(f(await harness().engine.fetchNow(work))).toMatchObject({ state: 'ok', behind: 1 })
+    expect(git(lib, 'rev-list', '--all')).toContain(moved)
+  })
+
+  it('an ssh command of the repository that takes only the host and the command is given no option', async () => {
+    const script = path.join(tmp, 'host-and-command-only')
+    fs.writeFileSync(script, '#!/bin/sh\n[ $# = 2 ] && exec git shell -c "$2"\nexit 255\n', {
+      mode: 0o755
+    })
+    git(work, 'config', 'core.sshCommand', script)
+    git(work, 'config', 'ssh.variant', 'simple')
+    git(work, 'remote', 'set-url', 'origin', overSsh(origin))
+    publish(1)
+    expect(f(await harness().engine.fetchNow(work))).toMatchObject({ state: 'ok', behind: 1 })
   })
 })
 

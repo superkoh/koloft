@@ -172,7 +172,8 @@ async function claudeTab(
       movePick: () => {},
       setOwnPick: () => {},
       list: () => [],
-      infoOf: () => undefined
+      infoOf: () => undefined,
+      remoteOf: () => undefined
     },
     keptPickOf: () => undefined,
     hosts: new Hosts(
@@ -441,7 +442,7 @@ const FEATURES: Record<
     marker: 'FIRST-PROMPT-TEXT',
     on: {
       'Claude Code on this Mac': { handed: ['"KOLOFT_FIRST_PROMPT":"FIRST-PROMPT-TEXT"'] },
-      'Claude Code over SSH': { handed: ['FIRST-PROMPT-TEXT'] },
+      'Claude Code over SSH': { handed: [`${TAB}.first-000000: FIRST-PROMPT-TEXT`] },
       'Codex on this Mac': { handed: ['"FIRST-PROMPT-TEXT"'] },
       'Codex over SSH': { handed: ["'FIRST-PROMPT-TEXT'"] }
     }
