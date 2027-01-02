@@ -901,20 +901,28 @@
             if Koloft cannot reach the machine when you click <code>Remove</code>, the account stays
             listed and the row says so, with <code>Try again</code>,
             <code>Remove from list anyway</code> and <code>Cancel</code>.
-            <code>Remove from list anyway</code> only takes it off the list: its token file stays on
-            the machine, and the account keeps working there until Koloft next updates that machine
+            <code>Remove from list anyway</code> only takes it off the list: its token file, and any
+            SSH key Koloft made for it, stay on the machine, and the account keeps working there
+            until Koloft next updates that machine
           </li>
-          <li><code>Make a key</code> (below) is for this Mac only; there is none for a machine</li>
         </ul>
         <h3>Servers that allow SSH only</h3>
         <p>
-          Some GitLab and Gitea servers allow SSH only. Then the
+          Some GitLab and Gitea servers allow SSH only. Say you picked an account for a folder, and
+          the folder's git address is an SSH one. When Koloft's own fetch then fails because the
+          server allows SSH only, the
           <a href="../sessions/#git-panel">git panel</a> says
           <code>This server allows SSH only — bob has no SSH key on this Mac yet.</code> with a
           <code>Make a key for bob</code> button. Press it, and Koloft makes the key, shows it with
-          <code>Copy key</code> and <code>Open SSH keys page</code>, and <code>Check again</code>
-          tells you whether the server knows it yet. Pushes and fetches in that folder then use that
-          key.
+          <code>Copy key</code> and <code>Open SSH keys page</code>, and
+          <code>Check again</code> tells you whether the server knows it yet. Pushes and fetches in
+          that folder then use that key.
+        </p>
+        <p>
+          In a <a href="../remote/">remote folder</a> it works the same way, and the panel names the
+          machine instead of this Mac. The key is made on that machine. Only its public half, the
+          part you give to the server, comes to your Mac. Click <code>Remove</code> on the account,
+          and its key is deleted from the machine too.
         </p>
 
         <h2 id="gmail">Gmail</h2>

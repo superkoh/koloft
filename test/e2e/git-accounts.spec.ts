@@ -253,6 +253,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     const { app, page } = await launched(env)
     try {
       await startAddingGithubAccount(page)
+      await expect(page.locator('.acct-add')).toContainText('Enter this code there')
       await page.getByRole('button', { name: 'Use a token instead' }).click()
       const box = page.getByPlaceholder('Paste a token (ghp_…)')
       await box.fill('github_pat_fine')
@@ -776,7 +777,7 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
     }
   })
 
-  test('GA-13: a Gitea that allows SSH only is named in the panel after a fetch; Make a key leaves a key for bob in Koloft’s folder, switches the repository to it, shows the public key with the keys page, does not blame the key when the SSH server cannot be reached, and removing bob deletes the key', async ({
+  test('GA-13: a Gitea that allows SSH only is named in the panel after a fetch; Make a key leaves a key for bob in Koloft’s folder, switches the repository to it, shows the public key with the keys page, says so and does not blame the key when the SSH server cannot be reached, and removing bob deletes the key', async ({
     env
   }) => {
     test.setTimeout(180_000)
@@ -799,6 +800,10 @@ test.describe('Git accounts · sign in, pick per repository, and git and gh use 
         })
       ).toBeVisible({ timeout: ACCOUNT_SHOWS_WITHIN_MS })
       await panel.locator('.tbu-act', { hasText: 'Make a key for bob' }).click()
+      await expect(page.locator('.toast-msg')).toHaveText(
+        /^Koloft could not check the SSH key on this Mac \(.*Connection refused\)\.$/,
+        { timeout: ACCOUNT_SHOWS_WITHIN_MS }
+      )
 
       await expect(panel.locator('.acct-login-tail')).toContainText(
         /^ssh-ed25519 \S+ bob@koloft$/,

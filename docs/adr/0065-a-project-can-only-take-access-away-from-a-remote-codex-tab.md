@@ -15,8 +15,11 @@ the project's is such a value, the strictest one when the account's is. When onl
 project sets the key, the flag is left out and Codex reads the project's file. A project's
 `default_permissions` counts as the sandbox it names, and one the person wrote themselves as
 such a value. An account
-limited by `default_permissions`, which no flag takes, counts as `workspace-write` next to a
-project's sandbox. An account that cannot be read counts as `workspace-write` and
+limited by a `default_permissions` of its own making, which no flag takes, counts as
+`workspace-write` next to a project's sandbox. When one file of the account sets both keys,
+`default_permissions` counts, as in Codex, and of two files the nearer one (CODEX§11). A
+`sandbox_mode` beside a profile of the person's own making can only make that
+`workspace-write` smaller, never bigger. An account that cannot be read counts as `workspace-write` and
 `on-request`, never as one that sets nothing. The machine user's own `~/.codex` is no
 project, though Codex lists it as one in their home folder. A permission
 the person picks in Koloft beats both. A tab on this Mac still follows Codex's own rule for

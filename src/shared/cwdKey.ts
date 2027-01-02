@@ -4,7 +4,7 @@ export function encodeCwd(cwd: string): string {
 }
 
 export function notesOwner(wsPath: string): string {
-  return NOTES_OWNER_PREFIX + encodeCwd(wsPath)
+  return NOTES_OWNER_PREFIX + encodeURIComponent(wsPath)
 }
 
 export const NOTES_OWNER_PREFIX = 'notes-'

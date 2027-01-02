@@ -39,7 +39,9 @@ import {
 import type { SshHost } from '../../../../src/main/host/sshHost'
 import { mirrorHookDir } from '../../../../src/main/remote/paths'
 import { WantsSignIn } from '../../../../src/main/remote/ssh'
-import { WANTS_A_SIGN_IN } from '../../helpers/anotherMachine'
+import { ConnectionIsFull } from '../../../../src/main/resumePlan'
+import { CONNECTION_FULL_NOTICE } from '../../../../src/shared/types'
+import { SHARED_CONNECTION_IS_FULL, WANTS_A_SIGN_IN } from '../../helpers/anotherMachine'
 import { STATUS_LOG_SUFFIX, saidFile, seedOwnerWords } from '../../../../src/main/hookFiles'
 import {
   FROM_SESSION_FIELD,
@@ -1899,6 +1901,10 @@ describe('ClaudeBackend: resuming a session on a remote machine that ran in a wo
     throw new WantsSignIn(WANTS_A_SIGN_IN.stderr)
   }
 
+  const isFull = async (): Promise<boolean> => {
+    throw new ConnectionIsFull()
+  }
+
   interface ItsMachine {
     lookForItsFolder?: () => Promise<boolean>
     ranInAWorktree?: boolean
@@ -1968,7 +1974,7 @@ describe('ClaudeBackend: resuming a session on a remote machine that ran in a wo
     return backend
   }
 
-  it('says to sign in first, when the session ran in a worktree and the machine wants a sign-in, instead of opening a tab, and says the machine cannot be reached when it is down; a session that ran in no worktree opens its tab, which asks for the sign-in', async () => {
+  it('says to sign in first, when the session ran in a worktree and the machine wants a sign-in, instead of opening a tab, says the machine cannot be reached when it is down, and that too many tabs share its connection when that one is full; a session that ran in no worktree opens its tab, which asks for the sign-in', async () => {
     const down = async (): Promise<boolean> => {
       throw new Error('ssh: connect to host lab port 22: Operation timed out')
     }
@@ -1980,15 +1986,42 @@ describe('ClaudeBackend: resuming a session on a remote machine that ran in a wo
       action: 'unavailable',
       reason: 'unreachable'
     })
+    expect(await planWith(NOBODY_ELSE, { lookForItsFolder: isFull })).toEqual({
+      action: 'unavailable',
+      reason: 'connection-full'
+    })
     expect(
       await planWith(NOBODY_ELSE, { lookForItsFolder: wantsASignIn, ranInAWorktree: false })
     ).toMatchObject({ action: 'direct', cwd: '/srv/repo' })
   })
 
-  it.each([
+  const OPENED_AGAIN = [
     { does: 'restarting it', cwd: TREE, mode: undefined },
     { does: 'making its worktree again', cwd: '/srv/repo', mode: 'rebuild' as const }
-  ])(
+  ]
+
+  it.each(OPENED_AGAIN)(
+    '$does on a machine whose shared connection is full opens no tab and says that too many tabs share one connection, as something that waits for the machine',
+    async ({ cwd, mode }) => {
+      const backend = backendWith(NOBODY_ELSE, {
+        lookForItsFolder: isFull,
+        sh: { ...SHARED_CONNECTION_IS_FULL, stdout: Buffer.from('') }
+      })
+      const opensATab = vi
+        .spyOn(backend, 'createTab')
+        .mockResolvedValue({ ok: true, id: 'pty-opened', cwd: '/srv/repo' })
+
+      expect(await backend.resume({ sessionId: SID, cwd: `ssh://lab${cwd}`, mode })).toEqual({
+        ok: false,
+        code: 'backend',
+        message: CONNECTION_FULL_NOTICE,
+        outOfReach: true
+      })
+      expect(opensATab).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(OPENED_AGAIN)(
     '$does on a machine that wants a sign-in, where nobody can see whether the worktree is still there, opens no tab, which would run in the main checkout once signed in if it is gone, and says to sign in first',
     async ({ cwd, mode }) => {
       const backend = backendWith(NOBODY_ELSE, {
@@ -2037,7 +2070,8 @@ describe('ClaudeBackend: opening again a tab on a machine whose claude went on t
   function koloftOpenedAgain(world: World) {
     const link = {
       ...{ says: '', listsIt: true, looksInTime: true, ranInAWorktree: false },
-      ...{ stillRuns: true, copiesItsLog: () => {}, saysWhatItsLogEndsWith: 0 as number | null }
+      ...{ stillRuns: true, copiesItsLog: () => {}, saysWhatItsLogEndsWith: 0 as number | null },
+      ...{ andSshSays: '' }
     }
     const asked: string[] = []
     const events: unknown[] = []
@@ -2051,7 +2085,8 @@ describe('ClaudeBackend: opening again a tab on a machine whose claude went on t
       if (link.says) return { code: 255, stderr: link.says }
       if (cmd.includes('list-panes -a'))
         return { stdout: Buffer.from(link.stillRuns ? HOLDS_NOW : '') }
-      if (cmd.includes(STATUS_LOG_SUFFIX)) return { code: link.saysWhatItsLogEndsWith }
+      if (cmd.includes(STATUS_LOG_SUFFIX))
+        return { code: link.saysWhatItsLogEndsWith, stderr: link.andSshSays }
       return cmd.includes(TREE) ? { code: 1 } : {}
     })
     const backend = claudeBackendIn(
@@ -2173,6 +2208,33 @@ describe('ClaudeBackend: opening again a tab on a machine whose claude went on t
       }
     }
   )
+
+  // PLATFORM§33
+  it.each([
+    {
+      how: 'has no room left for the question how its log ends, and turns a login of its own down, opens nothing yet and says that too many tabs share one connection',
+      code: SHARED_CONNECTION_IS_FULL.code,
+      andSshSays: SHARED_CONNECTION_IS_FULL.stderr,
+      answer: { ok: false, message: CONNECTION_FULL_NOTICE, outOfReach: true }
+    },
+    {
+      how: 'has no room left for that question, but answers it over a login of its own, comes back on the claude that still runs',
+      code: 0,
+      andSshSays:
+        'mux_client_request_session: session request failed: Session open refused by peer',
+      answer: { ok: true, movedTo: HOLDS_NOW }
+    }
+  ])('a machine whose shared connection $how', async ({ code, andSshSays, answer }) => {
+    const world = makeWorld()
+    try {
+      const { link, started, opensTheRowItHeld } = koloftOpenedAgain(world)
+      Object.assign(link, { saysWhatItsLogEndsWith: code, andSshSays })
+      expect(await opensTheRowItHeld()).toMatchObject(answer)
+      expect(started).toHaveLength(answer.ok ? 1 : 0)
+    } finally {
+      await world.gone()
+    }
+  })
 
   it('opens the tab of a machine that wants a password first, on the conversation it held, with a script that asks the machine itself where the claude went', async () => {
     const world = makeWorld()
