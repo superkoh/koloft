@@ -543,6 +543,7 @@ export class ClaudeBackend implements SessionBackend {
   private readonly boundThisRun = new Set<string>()
   private readonly jobJoinedBy = new Map<string, string>()
   private readonly agentRunsSinceTab = new Map<string, string>()
+  private readonly takenBackFromTab = new Map<string, string>()
   private readonly tmuxRenameUnderWay = new Map<string, Promise<void>>()
   readonly copies = new BackgroundCopies({
     parentsFile: () => path.join(this.d.userData(), 'background-copies.json'),
@@ -1283,18 +1284,12 @@ export class ClaudeBackend implements SessionBackend {
     this.closedClaudes.set(sessionId, { pids, until: now + OLD_CLAUDE_GOES_WITHIN_MS })
   }
 
-  private agentInTheTabStartedUnder(tabId: string): string | undefined {
-    return (
-      this.agentRunsSinceTab.get(tabId) ?? this.openedWithoutAsking.get(tabId)?.agentStartedUnder
-    )
-  }
-
   endRemoteTmux(machine: string, tmuxName: string, tabId?: string): Promise<boolean> {
     const id = sessionIdOfTmux(tmuxName) ?? (tabId ? this.sessionIdOf(tabId) : undefined)
     const title = id ? this.d.store()?.findRow(id)?.title : undefined
     return this.d.hosts
       .machine(machine)
-      .tmux.end(tmuxName, tabId, tabId && this.agentInTheTabStartedUnder(tabId))
+      .tmux.end(tmuxName, tabId, tabId && this.takenBackFromTab.get(tabId))
       .then((problem) => {
         if (problem) this.d.error(couldNotStopThere(machine, problem, title))
         this.d.machines.pokeNow(machine)
@@ -1375,6 +1370,7 @@ export class ClaudeBackend implements SessionBackend {
     this.launchedBypassing.delete(tabId)
     this.jobJoinedBy.delete(tabId)
     this.agentRunsSinceTab.delete(tabId)
+    this.takenBackFromTab.delete(tabId)
     this.tmuxRenameUnderWay.delete(tabId)
     this.tabsWhoseHookMayAnswerAMove.delete(tabId)
     this.takesMessagesOfAnyClass.delete(tabId)
@@ -2575,6 +2571,7 @@ export class ClaudeBackend implements SessionBackend {
       this.forgetHookReports(machine.hookMirror, handle.id)
       tracker.track(handle.id, machine.cwd, machine.tracking)
       if (machine.pickKey) tracker.movePick(machine.pickKey, handle.id)
+      if (agentStartedUnder) this.takenBackFromTab.set(handle.id, agentStartedUnder)
       if (machine.attachTo) {
         const held = movedFrom ?? machine.attachTo
         if (agentStartedUnder) this.agentRunsSinceTab.set(handle.id, agentStartedUnder)
