@@ -6783,6 +6783,13 @@ message" (3 runs).
   prompt `<words>\n\nPicture: <userData>/palette-pictures/<uuid>.png` in a fresh
   worktree. It printed "Viewed image <uuid>.png" and answered `ZEBRA`, with no approval
   in between, the file being outside the workspace.
+- **The same on 0.180.0, so Koloft sets nothing for it.** 2027-01-02, linux-arm64 from npm,
+  Docker `--network none --privileged`, the TUI alone (no `--remote`) in a python pty, no
+  approval or sandbox flag, the project trusted, a stand-in Responses server answering with
+  `view_image` on a PNG outside the project, 2 runs each for `~/.koloft/element-picks` and
+  `~/Library/Application Support/Koloft/element-picks`: the next request carried the
+  picture, with no ask. In the same setup an `exec_command` with `sandbox_permissions:
+  "require_escalated"` did stop on "Would you like to run the following command?".
 - **A `Picture:` line changes nothing about a first prompt that starts with `/` or
   `$`.** Measured 2026-11-17, Codex CLI 0.169.0 on this Mac, `codex app-server --listen
   unix://…` and the TUI `--remote` to it in a python pty, a scratch `HOME` and

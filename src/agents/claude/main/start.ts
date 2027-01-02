@@ -182,7 +182,7 @@ export const start: StartAgent = (koloft) => {
       ) => {
         const statusline = k.builtInStatusLine()
         return writeTabHookSettings(
-          { hookScript, settingsDir, regDir },
+          { hookScript, settingsDir, regDir, userData },
           tabId,
           statusline ? statusLineSetting(statusline) : undefined,
           allowKoloft,

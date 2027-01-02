@@ -65,13 +65,15 @@ KOLOFT_TAB_PASS=<pass>
   "koloftCopiedFromTheUsers": [],
   "koloftPermissionsNotTheUsers": {
     "allow": [
-      "read_file(/home/me/.koloft/playwright-output)"
+      "read_file(/home/me/.koloft/playwright-output)",
+      "read_file(/home/me/.koloft/element-picks)"
     ]
   },
   "modelProvider": "gemini",
   "permissions": {
     "allow": [
-      "read_file(/home/me/.koloft/playwright-output)"
+      "read_file(/home/me/.koloft/playwright-output)",
+      "read_file(/home/me/.koloft/element-picks)"
     ]
   },
   "title": {

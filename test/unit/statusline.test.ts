@@ -223,7 +223,12 @@ describe('the status line command a Claude Code tab is started with, run in a co
   const onThisMac = (home: string): { command: string; hooks: string } => {
     const hooks = path.join(home, 'Application Support', 'hook-sessions')
     fs.mkdirSync(hooks, { recursive: true })
-    const paths = { hookScript: path.join(home, 'hook.sh'), settingsDir: home, regDir: hooks }
+    const paths = {
+      hookScript: path.join(home, 'hook.sh'),
+      settingsDir: home,
+      regDir: hooks,
+      userData: home
+    }
     const file = writeTabHookSettings(paths, TAB, statusLineSetting({ wrapper, config }))
     return { command: JSON.parse(fs.readFileSync(file, 'utf8')).statusLine.command, hooks }
   }

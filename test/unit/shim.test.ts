@@ -1518,7 +1518,12 @@ describe('claude shim (a Claude Code too old for what the session needs)', () =>
 
   const settingsForItsTab = (): string =>
     writeTabHookSettings(
-      { hookScript: '/usr/bin/true', settingsDir: versionedBin, regDir: versionedBin },
+      {
+        hookScript: '/usr/bin/true',
+        settingsDir: versionedBin,
+        regDir: versionedBin,
+        userData: versionedBin
+      },
       'tab-shim'
     )
 

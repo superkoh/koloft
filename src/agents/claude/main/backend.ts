@@ -89,7 +89,11 @@ import { sizesOfTheFilesIn } from '../../../main/remote/mirrorSizes'
 import { errorText } from '@core/errorText'
 import { sleep } from '@core/sleep'
 import { within } from '@core/within'
-import { sessionIdOfTmux, tmuxSessionName } from '../../../main/remote/launch'
+import {
+  MACHINE_PICTURES_IN_HOME,
+  sessionIdOfTmux,
+  tmuxSessionName
+} from '../../../main/remote/launch'
 import { attachedToAnAgentThatKeptRunning, markAttached } from '../../../main/tabIds'
 import { dq, mirrorHookDir, REMOTE_HOOK_DIR, tabPackageDir } from '../../../main/remote/paths'
 import { PLAYWRIGHT_OUTPUT_IN_HOME } from '../../../main/remote/playwrightCli'
@@ -2709,12 +2713,13 @@ export function machineHookSettings(
     dialogs: 'record-only',
     mayMoveFiles
   })
-  // CC§13 ADR-0048 CC§24 CC§33
+  // CC§13 CC§18 ADR-0048 CC§24 CC§33
   settings.permissions = {
     allow: [
       ...(allowKoloft ? KOLOFT_ALLOW_RULE.allow : []),
       ...playwrightServers.map(allowEveryToolOf),
-      readAnythingIn(`~/${PLAYWRIGHT_OUTPUT_IN_HOME}/${tabId}`)
+      readAnythingIn(`~/${PLAYWRIGHT_OUTPUT_IN_HOME}/${tabId}`),
+      readAnythingIn(`~/${MACHINE_PICTURES_IN_HOME}`)
     ]
   }
   return settings

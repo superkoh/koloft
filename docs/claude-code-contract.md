@@ -8689,6 +8689,30 @@ Both passed again on 2.1.296 (Mac, and linux-arm64 in the lab), 2026-10-11, on
   - Started by Koloft with `--add-dir <userData>/palette-pictures -- "<prompt>"`: no ask,
     `Read`, `ZEBRA`. 1 run. `--add-dir` is variadic (§9's flag list), so it sits right
     before the `--`.
+- **A `Read(…)` rule for the picture folder stops the ask at any moment of the session, which
+  `--add-dir` at launch does only for a picture known at launch.** 2027-01-02, CC 2.1.358, a
+  fresh `HOME` per case, the TUI in a python pty, a stand-in Messages API answering the
+  prompt with one `Read` of a PNG, the rule in a `--settings` file; linux-arm64 in Docker
+  `--network none` (2 runs per case, the same both times) and darwin-arm64 in a throwaway
+  macOS 27.2 VM (1 run per case).
+  - No rule: `--permission-mode default` and `acceptEdits` ask ("Read file … Do you want to
+    proceed? 1. Yes / 2. Yes, allow reading from `<folder>` during this session / 3. No").
+    With no mode flag (auto mode) the read runs with and without the rule, as since 2.1.339
+    (§33).
+  - `Read(//<HOME>/Library/Application Support/Koloft/element-picks/**)`, the same with
+    `koloft (dev)/palette-pictures` (a space and brackets in the path, both as they are), and
+    on Linux `Read(~/.koloft/element-picks/**)`: the picture is read with no ask in both
+    modes, also when the folder was first made after claude started.
+  - With the rule, a PNG one level up and a `Write` into the folder still ask.
+  - The whole settings Koloft writes for a tab on a machine (`machineHookSettings`), Linux, 1
+    run per mode: with the rule no ask; without it an ask, and none when claude was started
+    with `--add-dir ~/.koloft/element-picks` on the trusted folder. In the container, not
+    over ssh.
+  - Linux, `HOME` a link to another folder, the file named by its real path: `Read(~/…/**)`
+    still asks, as a rule must spell the folder as the path does (§33). Koloft names a
+    picture on a machine by its real path (`SAVE_PICK` in `src/main/host/sshHost.ts`).
+  - Koloft dependents: `pictureFoldersIn` (`src/main/pictureFolders.ts`) in
+    `writeTabHookSettings`, `MACHINE_PICTURES_IN_HOME` in `machineHookSettings`.
 - **A first prompt that starts with `/` still runs its command; the `Picture:` line
   becomes the command's arguments.** Measured 2026-11-17, CC 2.1.326 on this Mac,
   interactive in a python pty, a scratch `HOME` and `CLAUDE_CONFIG_DIR`, a fake Messages
@@ -10036,7 +10060,7 @@ Koloft dependents: `readAnythingIn` in `src/agents/claude/main/claudeHooks.ts`, 
 `src/main/browserControlEnv.ts`) and `machineHookSettings` in
 `src/agents/claude/main/backend.ts` (a tab on a machine, `PLAYWRIGHT_OUTPUT_IN_HOME` of
 `src/main/remote/playwrightCli.ts`) put in each tab's settings for that tab's own page
-snapshot folder.
+snapshot folder. The same two put it there for Koloft's picture folders (§18).
 
 ## §34 A turn the model API ends with an error fires `StopFailure`, never `Stop`
 

@@ -39,6 +39,7 @@ import {
 } from '../shared/interruptHookSettings'
 import { playwrightOutputDir } from '../../../main/browserControlEnv'
 import { VERSION_AT_LEAST_AWK } from '../../../main/cliMinimums'
+import { pictureFoldersIn } from '../../../main/pictureFolders'
 import type { ClaudeForATab } from './claudeProgram'
 import { yesToOnePlainMvElse } from './jobMoves'
 import { TOLD_AT_START_ENV } from './savedKeyToGateway'
@@ -47,6 +48,7 @@ export interface ClaudeHookPaths {
   hookScript: string
   settingsDir: string
   regDir: string
+  userData: string
 }
 
 // CC§25
@@ -606,12 +608,14 @@ export function writeTabHookSettings(
     statusLine,
     mayMoveFiles: claude.mayMoveFiles
   })
-  // CC§13 ADR-0048 CC§24 CC§33
+  // CC§13 CC§18 ADR-0048 CC§24 CC§33
   settings.permissions = {
     allow: [
       ...(allowKoloft ? KOLOFT_ALLOW_RULE.allow : []),
       ...playwrightServers.map(allowEveryToolOf),
-      readAnythingIn(`/${playwrightOutputDir(tabId)}`)
+      ...[playwrightOutputDir(tabId), ...pictureFoldersIn(paths.userData)].map((folder) =>
+        readAnythingIn(`/${folder}`)
+      )
     ]
   }
   // CC§13 ADR-0028

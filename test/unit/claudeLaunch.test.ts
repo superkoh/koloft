@@ -1369,7 +1369,8 @@ describe.each([
       const paths = {
         hookScript: path.join(world.home, 'hook.sh'),
         settingsDir: world.userData,
-        regDir: world.regDir
+        regDir: world.regDir,
+        userData: world.userData
       }
       const file = writeTabHookSettings(paths, tabId, statusLineSetting(setupStatusline()))
       statusLineCommands.set(tabId, commandOf(JSON.parse(fs.readFileSync(file, 'utf8'))))

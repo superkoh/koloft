@@ -186,8 +186,11 @@ export function hook(tabId: string, event: string, input: Record<string, unknown
   })
 }
 
-export const snapshotsHere = (): string =>
-  `read_file(${path.join(fs.realpathSync(os.tmpdir()), 'koloft-playwright')})`
+export const foldersReadHereWithNoAsk = (): string[] => [
+  `read_file(${path.join(fs.realpathSync(os.tmpdir()), 'koloft-playwright')})`,
+  `read_file(${path.join(home, 'userData', 'element-picks')})`,
+  `read_file(${path.join(home, 'userData', 'palette-pictures')})`
+]
 
 export function title(tabId: string, input: Record<string, unknown>): void {
   const settings = JSON.parse(
@@ -374,6 +377,7 @@ export function useAgySessions(): void {
     home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sessions-')))
     repo = path.join(home, 'repo')
     fs.mkdirSync(repo)
+    fs.mkdirSync(path.join(home, 'userData'))
     gemini = path.join(home, '.gemini')
     const tools = path.join(home, 'tools')
     fs.mkdirSync(tools)

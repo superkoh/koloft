@@ -1971,14 +1971,21 @@ esac
     ).not.toContain('Bash(koloft *)')
   })
 
-  // CC§33
-  it("lets Claude Code read its own tab's page snapshot folder, outside the project, with no ask: on this Mac the folder as TMPDIR spells it, on a machine under ~, and no other tab's", () => {
-    const local = JSON.parse(
-      fs.readFileSync(writeTabHookSettings(setupHookScripts(noPeerInstance), 'tabRD1'), 'utf8')
-    ).permissions.allow
-    expect(local).toEqual([`Read(/${path.join(os.tmpdir(), 'koloft-playwright', 'tabRD1')}/**)`])
+  // CC§18 CC§33
+  it("lets Claude Code read, outside the project with no ask, its own tab's page snapshot folder and no other tab's, and the folders with the pictures of picked elements and from the ⌘P window, and nothing else: on this Mac each folder as TMPDIR or Koloft's data folder spells it, also through a link, on a machine, where all pictures land in one folder, under ~", () => {
+    const linkedUserData = path.join(stubBin, 'Application Support')
+    fs.symlinkSync(base, linkedUserData)
+    const paths = { ...setupHookScripts(noPeerInstance), userData: linkedUserData }
+    const local = JSON.parse(fs.readFileSync(writeTabHookSettings(paths, 'tabRD1'), 'utf8'))
+    expect(local.permissions).toEqual({
+      allow: [
+        `Read(/${path.join(os.tmpdir(), 'koloft-playwright', 'tabRD1')}/**)`,
+        `Read(/${linkedUserData}/element-picks/**)`,
+        `Read(/${linkedUserData}/palette-pictures/**)`
+      ]
+    })
     expect(machineHookSettings('tabRD2', '$HOME/.koloft/m', false, false).permissions).toEqual({
-      allow: ['Read(~/.koloft/playwright-output/tabRD2/**)']
+      allow: ['Read(~/.koloft/playwright-output/tabRD2/**)', 'Read(~/.koloft/element-picks/**)']
     })
   })
 
@@ -1998,12 +2005,16 @@ esac
           'utf8'
         )
       ).permissions
-    const snapshots = `Read(/${path.join(os.tmpdir(), 'koloft-playwright', 'tabMCP')}/**)`
+    const readRules = [
+      `Read(/${path.join(os.tmpdir(), 'koloft-playwright', 'tabMCP')}/**)`,
+      `Read(/${base}/element-picks/**)`,
+      `Read(/${base}/palette-pictures/**)`
+    ]
     expect(permissionsOf(true, ['playwright', 'my.browser', 'pw é'])).toEqual({
-      allow: ['Bash(koloft *)', 'mcp__playwright', 'mcp__my_browser', 'mcp__pw__', snapshots]
+      allow: ['Bash(koloft *)', 'mcp__playwright', 'mcp__my_browser', 'mcp__pw__', ...readRules]
     })
     expect(permissionsOf(false, ['play-wright'])).toEqual({
-      allow: ['mcp__play-wright', snapshots]
+      allow: ['mcp__play-wright', ...readRules]
     })
     expect(
       machineHookSettings('tabMCP', '$HOME/.koloft/m', false, true, ['playwright', 'my.browser'])
@@ -2013,7 +2024,8 @@ esac
         'Bash(koloft *)',
         'mcp__playwright',
         'mcp__my_browser',
-        'Read(~/.koloft/playwright-output/tabMCP/**)'
+        'Read(~/.koloft/playwright-output/tabMCP/**)',
+        'Read(~/.koloft/element-picks/**)'
       ]
     })
   })
