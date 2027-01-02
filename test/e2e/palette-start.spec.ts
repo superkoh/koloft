@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
@@ -18,11 +19,13 @@ import {
   type E2EEnv
 } from './helpers/env'
 import { codexCalls, fakeCodexLog, type CodexWireLine } from './helpers/codex'
+import { promptsAnswered } from './helpers/codexQueue'
 import {
   butlerHelperRows,
   butlerRow,
   centerTerm,
   gitInit,
+  koloftMessagesIn,
   landsOnTheWorkspaceRow,
   readAllCalls,
   runIn,
@@ -38,17 +41,19 @@ import {
   wsRows,
   type ClaudeCall
 } from './helpers/p1'
-import { answerFileDialog } from './helpers/workbench'
+import { answerFileDialog, claudePrompts } from './helpers/workbench'
 import { setupGitFixture } from './helpers/gitFixture'
 import { agentManifest } from '../../src/core/agent/registry'
 import { BACKEND_LABEL } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
 import {
+  boundRemoteSession,
   installFakeRemote,
   itsFirstTurnHasEndedOnItsRow,
   killFakeRemote,
   machineAgyCalls,
   machineAgyGotToldByItsUser,
+  machineClaudeTranscript,
   machineCodexLog,
   machineHome,
   OTHER_AGENTS_ON_THE_MACHINE,
@@ -58,6 +63,7 @@ import {
   seedRemoteWorkspace,
   type OtherAgentName
 } from './helpers/remote'
+import { koloftInSession } from './helpers/remoteTab'
 
 test.afterEach(({ env }) => killFakeRemote(env))
 
@@ -247,12 +253,14 @@ const ON_THE_MACHINE: Record<
   {
     backend: BackendId
     firstPromptItGot: (env: E2EEnv) => string | undefined
+    messagesItGot: (env: E2EEnv) => string[]
   } & Omit<AgentStart, 'firstPrompt'>
 > = {
   Codex: {
     backend: 'codex',
     launches: codexFreshLaunches,
     firstPromptItGot: (env) => lastArgument(codexFreshLaunches(env)[0]?.argv ?? []),
+    messagesItGot: (env) => promptsAnswered(machineHome(env)),
     titleSentToTheAgent: (env) =>
       codexNamesSet(machineCodexLog<CodexWireLine>(env, 'fake-codex-wire.jsonl'))
   },
@@ -260,6 +268,7 @@ const ON_THE_MACHINE: Record<
     backend: 'agy',
     launches: machineAgyCalls,
     firstPromptItGot: (env) => machineAgyGotToldByItsUser(env)[0],
+    messagesItGot: machineAgyGotToldByItsUser,
     titleSentToTheAgent: (env) => agyTitlesSet(env, machineHome(env))
   }
 }
@@ -1153,6 +1162,38 @@ const picturesOnThisMac = (env: E2EEnv): string => path.join(env.userData, 'pale
 const picturesOnTheMachine = (env: E2EEnv): string =>
   path.join(machineHome(env), '.koloft', 'element-picks')
 
+function aNewPictureOnThisMac(env: E2EEnv): string {
+  const file = path.join(fs.realpathSync(picturesOnThisMac(env)), `${randomUUID()}.png`)
+  fs.writeFileSync(file, Buffer.from(ONE_PIXEL_PNG, 'base64'))
+  return file
+}
+
+async function aMessageToItWhileItIsOpenNamesItsPictureThere(
+  page: Page,
+  env: E2EEnv,
+  backend: BackendId,
+  messagesItGot: (id: string) => string[]
+): Promise<{ id: string; senderTab: string }> {
+  const isWaiting = (row: Locator): Promise<void> =>
+    expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
+  await isWaiting(wsRows(page, REMOTE_WS_NAME).first())
+  const { id } = await boundRemoteSession(page, backend)
+  await startSessionIn(page, 'ws-a', backend === 'claude' ? {} : { method: 'Claude' })
+  const sender = wsRows(page, 'ws-a').first()
+  await isWaiting(sender)
+
+  const words = 'make it look like this'
+  const file = aNewPictureOnThisMac(env)
+  const message = `"$(printf '${words}\\n\\n${PICTURE_LINE}%s' '${file}')"`
+  const senderTab = (await sender.getAttribute('data-tab-id'))!
+  expect(await koloftInSession(page, senderTab, `session send ${id} ${message}`)).toBe('0')
+  const got = (): string[] => messagesItGot(id).filter((text) => text.includes(words))
+  await expect.poll(got, { timeout: 90_000 }).toHaveLength(1)
+  expectThePastedPictureUnder(picturesOnTheMachine(env), got()[0])
+  expect(got()[0]).not.toContain(file)
+  return { id, senderTab }
+}
+
 test.describe('a picture pasted in ⌘P goes with the words to the session that takes them', () => {
   test('local Claude: each pasted picture shows under the words, also one copied with a browser’s Copy Image, while cells copied with their text stay a text paste; × takes one away; a picture with no words cannot start; ⏎ sends the words with a "Picture:" line naming the saved file and lets Claude read that folder without asking, Assist is asked about the words only, and no toast says a picture was not sent', async ({
     env
@@ -1273,7 +1314,7 @@ test.describe('a picture pasted in ⌘P goes with the words to the session that 
   })
 
   test.describe('remote', () => {
-    test('remote Claude: the picture is copied to the machine, and the first prompt names the copy there', async ({
+    test('remote Claude: the picture is copied to the machine, and the first prompt names the copy there; so do a message and a slash command another session sends it, each with a picture of its own, while it is open', async ({
       env
     }) => {
       test.setTimeout(300_000)
@@ -1293,14 +1334,31 @@ test.describe('a picture pasted in ⌘P goes with the words to the session that 
           .toBeTruthy()
         expectThePastedPictureUnder(picturesOnTheMachine(env), firstPromptClaudeGot(env)!)
         expect(folderClaudeMayRead(onRemote)).toBe(fs.realpathSync(picturesOnTheMachine(env)))
+        const { id, senderTab } = await aMessageToItWhileItIsOpenNamesItsPictureThere(
+          page,
+          env,
+          'claude',
+          (id) => koloftMessagesIn(machineClaudeTranscript(env, id)).read
+        )
+
+        const file = aNewPictureOnThisMac(env)
+        const command = `session command ${id} "/review ${PICTURE_LINE}${file}"`
+        expect(await koloftInSession(page, senderTab, command)).toBe('0')
+        const whatItReviews = (): string[] =>
+          claudePrompts(machineClaudeTranscript(env, id)).flatMap(
+            (typed) => /^\/review (.*)$/.exec(typed)?.[1] ?? []
+          )
+        await expect.poll(whatItReviews, { timeout: 90_000 }).toHaveLength(1)
+        expectThePastedPictureUnder(picturesOnTheMachine(env), whatItReviews()[0])
+        expect(whatItReviews()[0]).not.toContain(file)
       } finally {
         await quitAndClose(app)
       }
     })
 
     for (const agent of OTHER_AGENTS_ON_THE_MACHINE) {
-      const { backend, launches, firstPromptItGot } = ON_THE_MACHINE[agent.label]
-      test(`remote ${agent.label}: the picture is copied to the machine, and the first prompt names the copy there`, async ({
+      const { backend, launches, firstPromptItGot, messagesItGot } = ON_THE_MACHINE[agent.label]
+      test(`remote ${agent.label}: the picture is copied to the machine, and the first prompt names the copy there; so does a message another session sends it, with a picture of its own, while it is open`, async ({
         env
       }) => {
         test.setTimeout(300_000)
@@ -1320,6 +1378,9 @@ test.describe('a picture pasted in ⌘P goes with the words to the session that 
             .poll(() => firstPromptItGot(env), FIRST_PROMPT_IS_TYPED_THERE_WITHIN)
             .toBeTruthy()
           expectThePastedPictureUnder(picturesOnTheMachine(env), firstPromptItGot(env)!)
+          await aMessageToItWhileItIsOpenNamesItsPictureThere(page, env, backend, () =>
+            messagesItGot(env)
+          )
         } finally {
           await quitAndClose(app)
         }

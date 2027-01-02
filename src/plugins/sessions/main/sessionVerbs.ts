@@ -541,6 +541,7 @@ export interface SessionVerbDeps extends Pick<
   failedTurn?(tabId: string): string | undefined
   closeTheQuestionOfANudge(tabId: string, until: number, from: ModeClass): Promise<boolean>
   nothingCameAfterItsQuestionClosed(tabId: string): void
+  withPastedPicturesWhereTheTabRuns(tabId: string, text: string): Promise<string>
   press(tabId: string, keys: string[]): Promise<void>
   modeOf(tabId: string): ModeClass
   opensAsOnlyKoloftSends(text: string): boolean
@@ -1333,6 +1334,7 @@ export function sessionVerb(
   ): Promise<StartSessionOutcome>
 } {
   const opening = new Map<string, Promise<string>>()
+  const lastGettingItsPictures = new Map<string, Promise<string>>()
   const lastInLine = new Map<string, Promise<void>>()
   const names = launchNames(d)
   const mightNotTakeItNow = (backend: BackendId, tab: string): Promise<boolean> =>
@@ -1497,6 +1499,19 @@ export function sessionVerb(
     return sent
   }
 
+  const withItsPicturesInTurn = (tab: string, text: string): Promise<string> => {
+    const said = Promise.all([
+      d.withPastedPicturesWhereTheTabRuns(tab, text),
+      lastGettingItsPictures.get(tab)
+    ]).then(([words]) => words)
+    const over = (): void => {
+      if (lastGettingItsPictures.get(tab) === said) lastGettingItsPictures.delete(tab)
+    }
+    void said.then(over, over)
+    lastGettingItsPictures.set(tab, said)
+    return said
+  }
+
   const sendNow = async (
     t: Target,
     tab: string,
@@ -1509,19 +1524,20 @@ export function sessionVerb(
     assist?: string
   ): Promise<string> => {
     return onItsWayTo(tab, async () => {
+      const said = await withItsPicturesInTurn(tab, text)
       const senderPermission = modeFor(tab)
       const closed = await d.closeTheQuestionOfANudge(tab, until, senderPermission)
-      const owed = assist ? { owner: assist, asked: text.trim() } : undefined
+      const owed = assist ? { owner: assist, asked: said.trim() } : undefined
       const sent = await repliesOwed
         .owing(tab, owed, () =>
-          sendInto(t, tab, text, sentBy, senderPermission, until, wroteTheOpening)
+          sendInto(t, tab, said, sentBy, senderPermission, until, wroteTheOpening)
         )
         .catch((error: unknown) => {
           if (closed) d.nothingCameAfterItsQuestionClosed(tab)
           throw error
         })
       const closedMeanwhile = !onItsWay.has(tab)
-      if (!closedMeanwhile) noteMessagedBy(tab, from, text)
+      if (!closedMeanwhile) noteMessagedBy(tab, from, said)
       return sent
     })
   }
@@ -1909,7 +1925,7 @@ export function sessionVerb(
       : wholeName(sub === 'resume' ? resume.before : rest)
     if (!split.ok) return refused(`koloft session ${sub}: ${split.error}`, EXIT_USAGE)
     const { ref, tail } = split.value
-    const text = sub === 'resume' ? resume.after : tail.join(' ').trim()
+    let text = sub === 'resume' ? resume.after : tail.join(' ').trim()
     if (!ref || code === '' || (takesWords && !text))
       return refused(SESSION_ACT_USAGE[sub], EXIT_USAGE)
     if (sub === 'command') {
@@ -1950,6 +1966,7 @@ export function sessionVerb(
         `Pressed ${text} in ${t.name}. See what it shows now with koloft session screen ${asArgument(ref)}.`
       )
     }
+    if (sub === 'answer' && t.tabId) text = await d.withPastedPicturesWhereTheTabRuns(t.tabId, text)
     const toAnotherHelper = !d.overseer.is(caller.tabId) && t.workspace === d.overseer.folder()
     const asTheOwner = forTheOwner && !t.overseer && !toAnotherHelper
     const asSent = (words: string): string =>

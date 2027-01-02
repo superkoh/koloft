@@ -180,6 +180,7 @@ interface Conducting {
   resumed?: Promise<void>
   ownersModelSettingRefuses?: string
   workspaces?: Record<string, string>
+  withPicturesThere?: (tabId: string, text: string) => string | Promise<string>
 }
 
 function harness(
@@ -410,6 +411,8 @@ function harness(
         return true
       },
       nothingCameAfterItsQuestionClosed: (tabId) => void leftWithoutItsQuestion.push(tabId),
+      withPastedPicturesWhereTheTabRuns: async (tabId, text) =>
+        (await conducting.withPicturesThere?.(tabId, text)) ?? text,
       ...everyAgentsMessages({
         sendLine: async (tabId, line) => {
           if (conducting.unreachable?.includes(tabId)) throw new Error('no message socket')
@@ -5613,6 +5616,71 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(h.turnEnded('fix', 'Picked option 2.', 'typed by the owner')).toBe(true)
     expect(h.turnEnded('fix', 'All green.', ownerSays(TESTS))).toBe(true)
     expect(h.turnEnded('fix', 'Something later.', 'thanks')).toBe(false)
+  })
+
+  const ON_THE_MAC = '/mac/palette-pictures/shot.png'
+  const ON_THE_MACHINE = '/box/.koloft/element-picks/shot.png'
+  const ITS_LOOKS = `make it look like this\n\nPicture: ${ON_THE_MAC}`
+  it.each([
+    {
+      how: 'sent with koloft session send',
+      reaches: (h: ReturnType<typeof harness>) =>
+        h.verb(['send', 'api-fix', ITS_LOOKS], from('butler'))
+    },
+    {
+      how: 'that followed a no, given with koloft session answer',
+      reaches: (h: ReturnType<typeof harness>) =>
+        answersWhatItAsks(h, 'api-fix', [ITS_LOOKS], 'butler')
+    }
+  ])(
+    'words of the butler that name a picture pasted on this Mac reach a session on another machine naming the copy there, and what it says to them is still handed back to the butler: words $how',
+    async ({ reaches }) => {
+      const h = harness(
+        live,
+        {},
+        [],
+        conducting({
+          ...saysNoWithWords(),
+          withPicturesThere: (tab, text) =>
+            tab === 'api' ? text.replaceAll(ON_THE_MAC, ON_THE_MACHINE) : text
+        })
+      )
+      expect((await reaches(h)).exit).toBe(0)
+      const itGot = messagesAsRecordedBy(h, 'api')
+      expect(itGot).toEqual([
+        expect.stringContaining(ITS_LOOKS.replace(ON_THE_MAC, ON_THE_MACHINE))
+      ])
+      h.turnEnded('api', 'It looks like that now.', itGot[0])
+      await repliesReach(h, 'butler', ['It looks like that now.'])
+    }
+  )
+
+  it('two messages sent to a busy Antigravity session reach it in the order they were sent, though the first names a picture pasted on this Mac that is still being copied when the second is sent', async () => {
+    const THE_COPY_TAKES_MS = 30
+    const h = harness(
+      [...live, agySession],
+      {},
+      [],
+      conducting({
+        sidebar: withAgy,
+        ready: (_tab, _turnEnded, waitsUpToMs) => waitsUpToMs > 0,
+        withPicturesThere: async (_tab, text) => {
+          if (text.includes(ON_THE_MAC))
+            await new Promise((copied) => setTimeout(copied, THE_COPY_TAKES_MS))
+          return text.replaceAll(ON_THE_MAC, ON_THE_MACHINE)
+        }
+      })
+    )
+    for (const words of [ITS_LOOKS, TESTS])
+      expect((await h.verb(['send', AG.name, words], from('butler'))).text).toBe(
+        'Will deliver when site-map is ready.'
+      )
+    await vi.waitFor(() =>
+      expect(messagesAsRecordedBy(h, AG.tab)).toEqual([
+        expect.stringContaining(ON_THE_MACHINE),
+        expect.stringContaining(TESTS)
+      ])
+    )
   })
 
   it('command hands one slash command to Koloft for any session, in any workspace, or for the caller itself with "me"', async () => {

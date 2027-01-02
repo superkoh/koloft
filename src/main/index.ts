@@ -1847,26 +1847,34 @@ async function savePastedPicture(dataUrl: string): Promise<string | null> {
   )
 }
 
-async function withPastedPicturesOnItsMachine(
-  options: CreateTabOptions
-): Promise<CreateTabOptions> {
-  const machine = typeof options.cwd === 'string' ? parseRemoteKey(options.cwd)?.host : undefined
-  if (!machine || !options.firstPrompt) return options
-  let firstPrompt = options.firstPrompt
+async function withPastedPicturesOn(machine: string | undefined, text: string): Promise<string> {
+  if (!machine) return text
+  let there = text
   await Promise.all(
-    pastedPicturesIn(firstPrompt, pastedPicturesDir()).map(async (file) => {
+    pastedPicturesIn(text, pastedPicturesDir()).map(async (file) => {
       try {
         const picture = await fs.promises.readFile(file)
-        const there = await hosts.machine(machine).savePick(path.basename(file), picture)
-        firstPrompt = firstPrompt.replaceAll(file, there)
+        const copy = await hosts.machine(machine).savePick(path.basename(file), picture)
+        there = there.replaceAll(file, copy)
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error)
         sendToRenderer(CH.toast.show, `A pasted picture could not be copied to ${machine}: ${why}`)
       }
     })
   )
-  return { ...options, firstPrompt }
+  return there
 }
+
+async function withPastedPicturesOnItsMachine(
+  options: CreateTabOptions
+): Promise<CreateTabOptions> {
+  const machine = typeof options.cwd === 'string' ? parseRemoteKey(options.cwd)?.host : undefined
+  if (!options.firstPrompt) return options
+  return { ...options, firstPrompt: await withPastedPicturesOn(machine, options.firstPrompt) }
+}
+
+const withPastedPicturesWhereTheTabRuns = (tabId: string, text: string): Promise<string> =>
+  withPastedPicturesOn(machineOfTab(tabId), text)
 
 function syncAnswerable(): void {
   const binding = discordBinding()
@@ -2465,6 +2473,7 @@ const sessionDeps: SessionVerbDeps = {
     sessionBackends.handOverLaunch(backend, handOver, task),
   assist,
   ...messaging.forSessionVerbs,
+  withPastedPicturesWhereTheTabRuns,
   get startedSessions() {
     return startedSessions
   },
@@ -5997,12 +6006,13 @@ function butlerRecipient(): Recipient {
   }
 }
 
-function typeCommandInto(t: Target, text: string, to: SlashReplyTo): string {
+async function typeCommandInto(t: Target, text: string, to: SlashReplyTo): Promise<string> {
   const target = (tabId: string): SlashTarget => ({ name: t.name, tabId, overseer: !!t.overseer })
-  if (t.tabId) return slash.run(target(t.tabId), text, to)
+  const typed = (tabId: string): Promise<string> => withPastedPicturesWhereTheTabRuns(tabId, text)
+  if (t.tabId) return slash.run(target(t.tabId), await typed(t.tabId), to)
   void t
     .open()
-    .then((tabId) => slash.typeWhenIdle(target(tabId), text, to))
+    .then(async (tabId) => slash.typeWhenIdle(target(tabId), await typed(tabId), to))
     .catch((error: unknown) => to.say(`⚠ ${errorText(error)}`))
   return `${t.name} is closed; Koloft resumes it, types ${text} once it is ready, and will ${to.where}.`
 }
