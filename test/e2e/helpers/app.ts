@@ -14,7 +14,7 @@ import { CH } from '../../../src/shared/ipcChannels'
 import type { AttentionEvent, OsOutletsSeenByTests } from '../../../src/shared/types'
 
 const REPO_ROOT = path.join(__dirname, '..', '..', '..')
-const MAIN_ENTRY = path.join(REPO_ROOT, 'out', 'main', 'index.js')
+export const MAIN_ENTRY = path.join(REPO_ROOT, 'out', 'main', 'index.js')
 
 interface Fixtures {
   env: E2EEnv
@@ -191,13 +191,36 @@ export async function triggerRestart(app: ElectronApplication, times = 1): Promi
   }, times)
 }
 
-export async function ownerWatchesTheWindow(app: ElectronApplication, env: E2EEnv): Promise<void> {
+export function ownerIsAtTheMac(env: E2EEnv): void {
   fs.writeFileSync(env.launchEnv.KOLOFT_TEST_PRESENCE_FILE!, 'active')
+}
+
+export async function ownerWatchesTheWindow(app: ElectronApplication, env: E2EEnv): Promise<void> {
+  ownerIsAtTheMac(env)
   await app.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0]
     win.isFocused = () => true
     win.emit('focus')
   })
+}
+
+// PLATFORM§60
+export async function ownerMovesTheMouseInTheWindowStillInFront(
+  app: ElectronApplication,
+  page: Page,
+  env: E2EEnv
+): Promise<void> {
+  await app.evaluate(({ BrowserWindow, powerMonitor }) => {
+    BrowserWindow.getAllWindows()[0].isFocused = () => true
+    powerMonitor.emit('lock-screen')
+    powerMonitor.getSystemIdleTime = () => 0
+  })
+  ownerIsAtTheMac(env)
+  const { width, height } = await page.evaluate(() => ({
+    width: window.innerWidth,
+    height: window.innerHeight
+  }))
+  await page.mouse.move(width / 2, height / 2)
 }
 
 export async function ownerLooksAway(app: ElectronApplication): Promise<void> {

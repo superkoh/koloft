@@ -14,6 +14,7 @@ import { REMOTE_AGENT_SHIM, SHARED_FOLDER_AGENT_SHIM } from '../../src/main/agen
 import { ghAskOf } from '../../src/plugins/github/main/ghAsks'
 import { envOfAForkCopy } from './helpers/backgroundJob'
 import { fileNamingTheRunningKoloft } from './helpers/holderFile'
+import { everyFileIn } from './helpers/tempFolder'
 import { ASKED_COMMANDS, NEVER_ASKED_COMMANDS, THE_VALUE } from './helpers/ghHardToUndo'
 
 let root: string
@@ -163,7 +164,7 @@ describe('git credential helper', () => {
     const r = await run(helper, [BOB, 'get'], {}, 'protocol=https\nhost=github.com\n\n')
     expect(r.status).toBe(0)
     expect(r.stdout).toBe('username=bob-at-server\npassword=gho_bob\n')
-    expect(fs.readdirSync(requestDir)).toEqual([])
+    expect(everyFileIn(requestDir)).toEqual([])
   })
 
   // CC§5

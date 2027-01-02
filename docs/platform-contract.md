@@ -3006,6 +3006,16 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   on the machine as a child of the one `sshd: puser@notty` process. (2026-11-15,
   OpenSSH_10.3p1 on macOS 27 to OpenSSH_9.2p1 on Debian bookworm, the e2e Docker ssh
   lab image reached on a published port, a scratch node script.)
+- **On a password login a refusal is over before its own failed login is, and a second
+  master cannot help there.** Koloft's own commands and pulls after a click filled the 10
+  sessions for a moment: 9 commands were refused in 12 runs, with 6 to 9 of Koloft's
+  short commands and three tabs open when each one started. Each refused ssh took 155 to
+  190 ms to print `Permission denied (password).` and exit 255, and by then 3 to 5 short
+  commands were left. All 17 commands and pulls sent over the `%C-spill` master after
+  those refusals ended the same way. In 24 more runs 12 commands were refused, and each,
+  asked again at once over the shared master, was answered in 28 to 65 ms. (2026-12-31, OpenSSH_10.5p1 on macOS 27.2 to
+  OpenSSH_9.2p1 on Debian bookworm through a ProxyJump bastion, the e2e Docker ssh lab
+  image, e2e E-SSH-75 with every background ssh logged.)
 - **`ssh -W <socket>` is not a session: a full master still carries it, and its only
   "refused" means the socket is not there.** With `MaxSessions 2` and two `sleep`
   sessions held on the master (a plain command then printed the refusal line), `-W` to a
@@ -4614,6 +4624,16 @@ server unless a line says so.
 - **`GIT_SSH_COMMAND` in the environment wins over `core.sshCommand`**: with both set,
   `git fetch` ran only the environment's (git 2.54, 2026-12-31). So a run that sets it, to
   add `-o BatchMode=yes`, has to start from the repository's own `core.sshCommand`.
+- **`git fetch` hands `GIT_SSH_COMMAND`, and `-c core.sshCommand=…` too, on to the
+  submodules it fetches by itself**, where both beat the submodule's own setting. With
+  only `core.sshCommand` in the parent's config, the submodule was fetched with plain
+  `ssh`. (2027-01-01, Apple git 2.54, `ssh://` remotes and a stand-in `ssh`.)
+- **Without `BatchMode=yes`, ssh with no terminal does not wait for an answer, but it sends
+  empty passwords.** To an sshd that takes passwords, with a key it refused or one whose
+  passphrase was not given, `git ls-remote` ended by itself after 7 s with `Permission
+  denied, please try again.`; a host key not known yet ended it at once. (2027-01-01,
+  OpenSSH_10.6p1 on macOS 27.3, started in a session of its own with no stdin,
+  `SSH_ASKPASS_REQUIRE=never`; sshd of Debian bookworm in Docker.)
 - Measured 2026-10-13 with Apple git 2.54 and OpenSSH 10.3p1 on macOS 27.0, a temp
   `HOME`, a 403 stub on 127.0.0.1, and a Gitea 1.24.6 and a GitLab CE 19.4.2 in Docker with
   throwaway users and keys.
@@ -5137,6 +5157,20 @@ below a folder D, once every 5 ms:
     level 1–2.
   - A settings save (`fs.writeFileSync` of a new `settings.json.tmp` in `userData`, 31
     of them in the busy 30 s): 19 over 50 ms, longest 315 ms.
+- **The small files Koloft leaves for a waiting program stalled it too** (measured
+  2027-01-01, macOS 27.3.1, Node 24.22.3, Koloft's own `AgentRequests` and `localNotice`
+  bundled into a script, a 5 ms timer as the stall gauge, 8 s idle then twice 8 s of the
+  busy disk above; load average 12–32 from other work). Six clients asking at once, each
+  answer a new 2 KB file created and renamed synchronously: idle, 319 creates, the longest
+  0.6 ms; busy, 430 creates, 70 over 16 ms, 22 of 50 ms or more, the longest 81 ms, and the
+  timer came 50 ms or more late 22 times. A notice left every 100 ms: busy, 117 creates,
+  100 over 16 ms, 17 of 50 ms or more, the longest 75 ms. With the same files created in
+  `.koloft-writes` and moved into place through `fs.promises`, two runs of the answers and
+  one of the notices: 806 answers and about 130 notices, the timer never over 10 ms late,
+  and a client's wait unchanged (median 118–127 ms, before 102–136 ms).
+- **`fs.rmSync` of a folder throws `ENOTEMPTY`, `force` or not, when the same process is
+  creating a file in it through `fs.promises`**: 769 of 3000 tries (2027-01-01, Node
+  24.22.3), none of 3000 with `maxRetries: 3`, none of 3000 with the folder renamed first.
 - **What the busy disk did not slow in any of those runs**: `fs.statSync` and
   `fs.existsSync` (at most 0.2 ms but for the one above), `fs.writeFileSync` over a
   file already holding text (at most 18 ms), starting a child with `execFile` (at most
@@ -5147,7 +5181,11 @@ in a `.koloft-writes` folder inside the target's folder and moves it into place 
 main thread; `fileWatch.ts` keeps a folder's watcher open after its last viewer leaves;
 `fileEdit.ts` finds, reads, creates and flushes through `fs.promises`, and keeps only a
 save's last check and its rename together on the main thread; `signalLog`
-(`machineRoom.ts`) appends to and trims its log through `fs.promises`; `saveSettings`
+(`machineRoom.ts`) appends to and trims its log through `fs.promises`;
+`writeWholeInBackground` (`backgroundFile.ts`) does the same as `BackgroundFile` for a
+session's notices and for the answers to `koloft …` commands on this Mac, git sign-ins,
+account picks and held Claude dialogs, and `landWhatIsOnItsWayNow` writes what is still on
+its way when Koloft quits; `GitAccountService.stop` retries its `fs.rmSync`; `saveSettings`
 writes `settings.json` through `BackgroundFile`; `watchDir` and the GitHub-counts and
 git-freshness sweeps' "is the workspace folder still there" stat them through `fs.promises`.
 

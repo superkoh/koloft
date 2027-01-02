@@ -8,7 +8,7 @@ import {
   type GithubFixture,
   type RepoPlace
 } from '@core/gh'
-import { parseGithubRemote, pickRemoteUrl, type GithubRepo } from '@shared/githubUrl'
+import { parseGithubRemote, pickRemote, type GithubRepo } from '@shared/githubUrl'
 import { remotesOfAClone, type AccountOnAServer } from './checkedOutBranch'
 import type { RepoOfAFolder } from './projectDefaults'
 import { THIS_MAC, type ScriptRunner } from './sessionWorktrees'
@@ -147,10 +147,10 @@ export class GithubRepos {
   private async lookOrThrow(root: string): Promise<RepoPlace> {
     try {
       const out = await this.gitOrThrow(root, ['config', '--get-regexp', '^remote\\..*\\.url'])
-      const url = pickRemoteUrl(out ?? '')
-      if (url || !out) {
-        const place = url
-          ? { repo: parseGithubRemote(url), remote: USUAL_REMOTE, mayBePushedTo: true }
+      const remote = pickRemote(out ?? '')
+      if (remote || !out) {
+        const place = remote
+          ? { repo: parseGithubRemote(remote.url), remote: remote.name, mayBePushedTo: true }
           : NOWHERE
         this.places.set(root, { at: this.now(), place })
         return place

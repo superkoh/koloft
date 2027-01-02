@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'child_process'
 import fs from 'fs'
 import readline from 'readline'
 import { pipeline, Transform, type Readable, type TransformCallback } from 'stream'
+import { CONNECTION_FULL_NOTICE } from '@shared/types'
 
 // PLATFORM§3
 export function defaultControlDir(): string {
@@ -73,7 +74,7 @@ function noteMasterRoom<R extends { code: number | null; stderr: string }>(
 ): R {
   const said = onSpill(movesAtStart) ? saidByTheFullMasterItLeft(r) : r
   if (movesOf(host) !== movesAtStart) return said
-  const moveToSpill = !onSpill(movesAtStart) && refusedByAFullMaster(r)
+  const moveToSpill = !onSpill(movesAtStart) && refusedByAFullMaster(r) && !aTabCouldSignIn(r)
   const moveBack = onSpill(movesAtStart) && r.code === SSH_LINK_BROKE_EXIT && !endedByKoloft
   if (moveToSpill || moveBack) connectionMovesOfHost.set(host, movesAtStart + 1)
   return said
@@ -89,12 +90,17 @@ function aTabCouldSignIn(r: { code: number | null; stderr: string }): boolean {
 }
 
 // PLATFORM§33
+export function turnedAwayByAFullMaster(r: { stderr: string }): boolean {
+  return refusedByAFullMaster(r) && NEEDS_SOMEONE_TO_SIGN_IN.test(r.stderr)
+}
+
+// PLATFORM§33
 export function needsSignIn(r: { code: number | null; stderr: string }): boolean {
   return aTabCouldSignIn(r) && !refusedByAFullMaster(r)
 }
 
 export function gaveNoAnswer(r: { code: number | null; stderr: string }): boolean {
-  return sshLinkBroke(r) && !aTabCouldSignIn(r)
+  return sshLinkBroke(r) && !needsSignIn(r)
 }
 
 export function machineOutOfReach(r: { code: number | null; stderr: string }): boolean {
@@ -107,8 +113,7 @@ const NO_RSYNC_THERE =
   /\brsync: (command |inaccessible or )?not found|(command not found|unknown command): rsync\b/i
 
 export function problemOf(r: { code: number | null; stderr: string }): string {
-  if (refusedByAFullMaster(r))
-    return 'Too many tabs share one connection to this machine (its sshd MaxSessions) — close some, or raise MaxSessions there'
+  if (refusedByAFullMaster(r)) return CONNECTION_FULL_NOTICE
   if (SHELL_PRINTS_AT_LOGIN.test(r.stderr))
     return "This machine's shell prints text when it starts (see ~/.bashrc there); session sync needs it to print nothing"
   if (NO_RSYNC_THERE.test(r.stderr))
@@ -235,17 +240,30 @@ export function masterCommandOutlivingKoloft(
 
 export const AN_SSH_CALL_IS_STOPPED_AFTER_MS = 10_000
 
-export function runSshBytes(
+interface RunSshOptions {
+  controlDir: string
+  timeoutMs?: number
+  connectTimeoutS?: number
+  input?: Buffer
+  maxBuffer?: number
+}
+
+// PLATFORM§33
+export async function runSshBytes(
   host: string,
   remoteCmd: string,
-  opts: {
-    controlDir: string
-    timeoutMs?: number
-    connectTimeoutS?: number
-    input?: Buffer
-    maxBuffer?: number
-  }
+  opts: RunSshOptions
 ): Promise<BytesResult> {
+  const first = await runSshBytesOnce(host, remoteCmd, opts)
+  const turnedAway = refusedByAFullMaster(first.r) && aTabCouldSignIn(first.r)
+  return turnedAway && !first.started ? (await runSshBytesOnce(host, remoteCmd, opts)).r : first.r
+}
+
+function runSshBytesOnce(
+  host: string,
+  remoteCmd: string,
+  opts: RunSshOptions
+): Promise<{ r: BytesResult; started: boolean }> {
   const sent = markedFirst(remoteCmd)
   const { onTheLine, input } = fittingTheSharedConnection(sent, opts.input)
   const movesAtStart = movesOf(host)
@@ -261,7 +279,10 @@ export function runSshBytes(
     timeoutMs: opts.timeoutMs ?? AN_SSH_CALL_IS_STOPPED_AFTER_MS,
     maxBuffer: opts.maxBuffer ?? 64 * 1024 * 1024,
     input
-  }).then((r) => noteMasterRoom(host, movesAtStart, { ...r, stdout: answerOf(sent, r.stdout) }))
+  }).then((r) => ({
+    r: noteMasterRoom(host, movesAtStart, { ...r, stdout: answerOf(sent, r.stdout) }),
+    started: r.stdout.includes(ANSWER_LINE)
+  }))
 }
 
 const HALF_OF_WHAT_THE_SHARED_CONNECTION_TAKES_AT_ONCE = 4096
@@ -326,8 +347,8 @@ export function noteMasterRoomWhenItEnds(host: string, child: ChildProcess): voi
   let stderr = ''
   child.stderr?.on('data', (chunk: Buffer) => {
     stderr = (stderr + chunk.toString('utf8')).slice(-STDERR_TAIL_KEPT)
-    if (refusedByAFullMaster({ stderr })) noteMasterRoom(host, movesAtStart, { code: null, stderr })
   })
+  child.stdout?.once('data', () => noteMasterRoom(host, movesAtStart, { code: null, stderr }))
   child.on('close', (code) =>
     noteMasterRoom(host, movesAtStart, { code, stderr }, endedByKoloft.has(child))
   )

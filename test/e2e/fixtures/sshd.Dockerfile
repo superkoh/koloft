@@ -44,6 +44,8 @@ RUN useradd -m -s /bin/bash kuser \
       && chown -R "$u:$u" "/home/$u"; \
     done \
  && sed -i '1i echo "Welcome to the box"' /home/nuser/.bashrc
+RUN mkdir /etc/codex \
+ && printf '%s\n' 'features.apps = false' 'features.plugins = false' > /etc/codex/config.toml
 COPY fake-claude.js /usr/local/bin/claude
 COPY sshd-entrypoint.sh /usr/local/sbin/sshd-entrypoint
 RUN chmod 755 /usr/local/bin/claude /usr/local/sbin/sshd-entrypoint

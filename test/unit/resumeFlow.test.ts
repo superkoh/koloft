@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { UNREACHABLE_NOTICE, type ResumePlan } from '@shared/types'
+import { CONNECTION_FULL_NOTICE, UNREACHABLE_NOTICE, type ResumePlan } from '@shared/types'
 import { BACKEND_LABEL, SESSION_BACKENDS } from '@shared/sessionBackend'
 import {
   existingRequest,
@@ -89,6 +89,15 @@ describe('planToStep (D6/D8 routing)', () => {
     expect(step).toMatchObject({ kind: 'notice', message: UNREACHABLE_NOTICE })
     expect(UNREACHABLE_NOTICE).toMatch(/cannot be reached/)
     expect(UNREACHABLE_NOTICE).not.toBe(UNAVAILABLE_NOTICE)
+  })
+
+  it('says that too many tabs share one connection, never that the machine cannot be reached or the folder is gone, when the shared connection to the session’s machine is full, whichever agent’s session it is', () => {
+    for (const backendId of SESSION_BACKENDS)
+      expect(
+        planToStep({ action: 'unavailable', reason: 'connection-full' }, { ...target, backendId })
+      ).toEqual({ kind: 'notice', message: CONNECTION_FULL_NOTICE })
+    expect(CONNECTION_FULL_NOTICE).toMatch(/^Too many tabs share one connection/)
+    expect(CONNECTION_FULL_NOTICE).not.toMatch(/reached|no longer exists/)
   })
 
   it('says to sign in to the machine first, in the tab of a new Claude Code or Codex session there (an Antigravity one cannot ask for it), and then open this one again, whichever agent’s session it is, and never that the machine cannot be reached, when it only wants a sign-in', () => {
