@@ -301,6 +301,7 @@ function workspaceLine(
   now: number
 ): string {
   const note = notes[w.repo ?? w.path]
+  const olderNote = w.repo && notes[w.path] !== note ? notes[w.path] : undefined
   const used = w.lastUsed ? `last used ${ageLabel(w.lastUsed, now)}` : 'no sessions yet'
   const files = outOfReach ?? names.join(', ')
   if (w.couldNotAsk)
@@ -321,6 +322,11 @@ function workspaceLine(
     note === undefined
       ? 'no to-do note yet'
       : `to-do note${w.repo ? ` (for every workspace of ${w.repo})` : ''}: ${JSON.stringify(note)}`,
+    ...(olderNote === undefined
+      ? []
+      : [
+          `an older note of this folder alone, which does not count and is removed when the to-do note is next saved, so first ask the owner what to keep of it: ${JSON.stringify(olderNote)}`
+        ]),
     ...(files ? [`files: ${files}`] : [])
   ].join(' · ')
 }
