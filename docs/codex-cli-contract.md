@@ -2852,6 +2852,18 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
   `sandbox_mode`. Between two folders the nearer file won, whichever of the two keys it held.
   An explicit `sandbox: "workspace-write"` beat a project's `:read-only`. Each layer of
   `config/read` holds the key in its `config`, an untrusted project's too.
+- **The account's own files settle the sandbox file by file too, and `config/read` does not say
+  which key won.** 2026-12-31, 0.161.0 and 0.180.0, the linux-arm64 npm packages in a
+  container, a stand-in model, a trusted folder with no `.codex`, `thread/start` with no
+  settings and one turn, one run per cell, the same on both. The thread's answer and the
+  sandbox named to the model agreed each time:
+  - Both keys in the home's `config.toml`: `danger-full-access` with `:read-only` gave
+    `readOnly`, with `:workspace` `workspaceWrite`, `read-only` with `:danger-full-access`
+    `dangerFullAccess`. With a profile of its own that extends `:read-only`, `readOnly`.
+  - One key in the home's file and the other in `/etc/codex/config.toml`: the home's won in all
+    four mixes tried, whichever of the two keys it held.
+  - `config/read` gave both keys back in `config` in every one of these; only `layers` says
+    which file each is from.
 - **A trusted project's `approvals_reviewer` beats the home's, and only a `-c` beats it.**
   2026-12-23, 0.161.0, 0.173.0, 0.178.0 and 0.180.0, the native binary of each darwin-arm64
   npm package on this Mac, throwaway homes, a stand-in model that asks to run a `touch`

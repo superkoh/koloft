@@ -24,6 +24,7 @@ import { readJson } from '../../../main/jsonDrops'
 import { joinProjectTables } from './codexTrust'
 import type { CodexSessions } from './codexSessions'
 import type { ListedModel } from '@shared/sessionPicks'
+import { whyAReadFailed } from '@shared/usageWords'
 
 const CODEX_HOMES = 'codex-homes'
 
@@ -256,12 +257,7 @@ export function codexHomeAccounts(deps: CodexHomeAccountsDeps) {
     } catch {
       codexReadTriedAt.set(name, Date.now())
       const availability = await codexSessions.availability().catch(() => undefined)
-      const missing =
-        availability?.available === false && availability.reason === CODEX_NOT_INSTALLED
-      usageViews.set(key, {
-        ...usageViews.get(key),
-        probeError: missing ? 'program-missing' : 'network'
-      })
+      usageViews.set(key, { ...usageViews.get(key), ...whyAReadFailed(availability) })
     }
     pushHomeAccount(name, 'codex-home')
   }

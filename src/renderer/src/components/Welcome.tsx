@@ -77,7 +77,18 @@ const backendOf = (l: Launch): BackendId => (l.kind === 'resume' ? l.row.backend
 function Title({ plain, script }: { plain: string; script: string }): JSX.Element {
   return (
     <h1 className="wl-title">
-      {plain} <span className="wl-script">{script}</span>
+      {plain}{' '}
+      <span className="wl-script">
+        {script}
+        <svg aria-hidden>
+          <mask id="wl-script-letters">
+            <text>{script}</text>
+          </mask>
+        </svg>
+        <span className="wl-sheen" aria-hidden>
+          <i />
+        </span>
+      </span>
     </h1>
   )
 }
