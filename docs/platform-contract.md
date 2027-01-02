@@ -4624,6 +4624,16 @@ server unless a line says so.
 - **`GIT_SSH_COMMAND` in the environment wins over `core.sshCommand`**: with both set,
   `git fetch` ran only the environment's (git 2.54, 2026-12-31). So a run that sets it, to
   add `-o BatchMode=yes`, has to start from the repository's own `core.sshCommand`.
+- **`git fetch` hands `GIT_SSH_COMMAND`, and `-c core.sshCommand=…` too, on to the
+  submodules it fetches by itself**, where both beat the submodule's own setting. With
+  only `core.sshCommand` in the parent's config, the submodule was fetched with plain
+  `ssh`. (2027-01-01, Apple git 2.54, `ssh://` remotes and a stand-in `ssh`.)
+- **Without `BatchMode=yes`, ssh with no terminal does not wait for an answer, but it sends
+  empty passwords.** To an sshd that takes passwords, with a key it refused or one whose
+  passphrase was not given, `git ls-remote` ended by itself after 7 s with `Permission
+  denied, please try again.`; a host key not known yet ended it at once. (2027-01-01,
+  OpenSSH_10.6p1 on macOS 27.3, started in a session of its own with no stdin,
+  `SSH_ASKPASS_REQUIRE=never`; sshd of Debian bookworm in Docker.)
 - Measured 2026-10-13 with Apple git 2.54 and OpenSSH 10.3p1 on macOS 27.0, a temp
   `HOME`, a 403 stub on 127.0.0.1, and a Gitea 1.24.6 and a GitLab CE 19.4.2 in Docker with
   throwaway users and keys.
