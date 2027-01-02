@@ -11,7 +11,7 @@ import {
   HAVE_REAL_GH,
   NEEDS_REAL_GH,
   addCodexAccount,
-  addCopyOfCodexLoginThatCannotRefresh,
+  installRealCodexOnACopiedLoginThatCannotRefresh,
   addKeychainEntry,
   installAgy,
   installCodex,
@@ -403,6 +403,11 @@ async function newClaudeTabOn(page: Page, alias: LabAlias): Promise<string> {
     .not.toBe('')
   return tabId
 }
+
+const answersItsFirstMessage = (page: Page, tabId: string): Promise<void> =>
+  expect
+    .poll(() => terminalText(page, tabId), { timeout: 60_000 })
+    .toContain('[fake-claude] answered: hi')
 
 async function startsWithin(page: Page, tabId: string, timeout: number): Promise<void> {
   const row = page.locator(`.ws-tab[data-tab-id="${tabId}"]`)
@@ -2262,7 +2267,9 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         timeout: KOLOFT_ON_THE_MACHINE_WAITS_UP_TO_30S_PLUS_ROOM_MS
       })
       await expect(wsRows(page, 'kt-key')).toHaveCount(2, { timeout: 90_000 })
-      await expect(wsGroup(page, 'kt-key').locator('.ws-subtabs > .ws-tab')).toHaveCount(1)
+      const child = wsGroup(page, 'kt-key').locator('.ws-subtabs > .ws-tab')
+      await expect(child).toHaveCount(1)
+      await answersItsFirstMessage(page, (await child.getAttribute('data-tab-id'))!)
       await expect
         .poll(() => runOnTarget(lab, 'kuser', 'ls proj/.claude/worktrees'), { timeout: 30_000 })
         .toContain('lab-child')
@@ -2305,6 +2312,7 @@ test.describe('remote workspaces against real sshd machines behind a company jum
         timeout: 90_000
       })
       const kidTab = (await wsRows(page, 'kt-key').first().getAttribute('data-tab-id'))!
+      await answersItsFirstMessage(page, kidTab)
       const write = (tab: string, line: string): Promise<void> =>
         page.evaluate(([t, l]) => window.api.terminal.write(t, l + '\r'), [tab, line])
 
@@ -2329,7 +2337,8 @@ test.describe('remote workspaces against real sshd machines behind a company jum
     })
   })
 
-  test('E-SSH-45: with a folder for new projects remembered on the machine, ⌘P “a new …” there makes the project folder on the machine, adds it as a workspace and starts the agent in it with the words typed, without asking for the folder — Claude Code on ⏎; the same ask again on ⌘⏎ makes <name>-2 and starts Codex there', async ({
+  // ADR-0071
+  test('E-SSH-45: with a folder for new projects remembered on the machine, ⌘P “a new …” there makes the project folder on the machine, adds it as a workspace and starts the agent in it with the words typed, without asking for the folder — Claude Code on ⏎, which gets all their lines once while another user of the machine, reading every command line there, sees none of them; the same ask again on ⌘⏎ makes <name>-2 and starts Codex there', async ({
     env
   }) => {
     seedSettings(env, { hintsOff: true, newProjectFolders: { 'kt-key': '/home/kuser/projects' } })
@@ -2359,15 +2368,34 @@ test.describe('remote workspaces against real sshd machines behind a company jum
           await page.keyboard.press(key)
         }
 
-        await askForANewCrawler('on kt-key, a new price crawler', 'Enter')
+        const words = [
+          'on kt-key, a new price crawler',
+          'that reads three shops a day',
+          '',
+          'and keeps every price it saw'
+        ]
+        runOnTarget(
+          lab,
+          'puser',
+          '(while :; do ps -ww -eo args; sleep 0.05; done) > seen-by-puser 2>/dev/null < /dev/null &'
+        )
+        await askForANewCrawler(words.join('\n'), 'Enter')
         await expect.poll(() => claudeCallsOnTheMachine().length, { timeout: 90_000 }).toBe(1)
         expect(
           fs.readFileSync(path.join(env.home, 'fake-claude-assist-asked.txt'), 'utf8')
-        ).toContain('on kt-key, a new price crawler')
+        ).toContain(words[0])
         const [claude] = claudeCallsOnTheMachine()
         expect(claude.cwd).toBe('/home/kuser/projects/crawler')
-        expect(claude.firstPrompt).toBe('on kt-key, a new price crawler')
         expect(claude.argv[claude.argv.indexOf('--name') + 1]).toBe('Crawler')
+        await expect
+          .poll(() => claudePromptsIn(transcriptOnTarget(lab, claude.sessionId)), {
+            timeout: 60_000
+          })
+          .toEqual([words.join('\n')])
+        const anotherUserSaw = (text: string): boolean =>
+          runOnTarget(lab, 'puser', `grep -cF '${text}' seen-by-puser; :`).trim() !== '0'
+        expect(anotherUserSaw(claude.sessionId)).toBe(true)
+        expect(words.filter(Boolean).filter(anotherUserSaw)).toEqual([])
         await expect(wsRows(page, 'crawler')).toHaveCount(1, { timeout: 60_000 })
 
         await askForANewCrawler('another price crawler on kt-key', 'Meta+Enter')
@@ -4202,16 +4230,12 @@ test.describe('remote workspaces against real sshd machines behind a company jum
       'set KOLOFT_SMOKE_CODEX (the real codex on this Mac) and KOLOFT_SMOKE_CODEX_AUTH (a signed-in auth.json; it is copied with its refresh token swapped for a dummy)'
     )
     test.setTimeout(A_FIRST_CODEX_INSTALL_ON_THE_MACHINE_MS + 600_000)
-    const binary = path.join(env.fakeBin, 'codex')
-    fs.symlinkSync(REAL_CODEX, binary)
-    env.launchEnv.KOLOFT_CODEX_CMD = binary
-    env.launchEnv.CODEX_HOME = path.join(env.home, '.codex')
-    fs.mkdirSync(env.launchEnv.CODEX_HOME, { recursive: true })
-    fs.writeFileSync(
-      path.join(env.launchEnv.CODEX_HOME, 'config.toml'),
+    installRealCodexOnACopiedLoginThatCannotRefresh(
+      env,
+      REAL_CODEX,
+      REAL_CODEX_AUTH,
       NO_SANDBOX_DOCKER_CANNOT_MAKE_ONE
     )
-    addCopyOfCodexLoginThatCannotRefresh(env, REAL_CODEX_AUTH)
     const accountAuth = path.join(env.userData, 'codex-homes', 'e2e-codex', 'auth.json')
     const before = {
       text: fs.readFileSync(accountAuth, 'utf8'),

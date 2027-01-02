@@ -51,6 +51,25 @@ describe('which session started which, kept across a Koloft restart', () => {
     expect(after.startedBy({ sessionId: 'kid-1' }, { sessionId: 'parent-1' })).toBe(false)
   })
 
+  it.each([
+    ['before', ['moved', 'bound']],
+    ['only after', ['bound', 'moved']]
+  ])(
+    'when a tab is opened again on a session that kept running, and the window says so %s the new tab holds it, a /clear there leaves the new session started by the same one, and the old one by none',
+    (_when, order) => {
+      const started = record()
+      started.started('first-tab', 'parent')
+      started.bound('first-tab', 'kid-1')
+      for (const step of order)
+        if (step === 'moved') started.moved('first-tab', 'second-tab')
+        else started.bound('second-tab', 'kid-1')
+      started.bound('second-tab', 'kid-2')
+      const after = record()
+      expect(after.startedBy({ sessionId: 'kid-2' }, { sessionId: 'parent' })).toBe(true)
+      expect(after.startersOf({ sessionId: 'kid-1' })).toEqual([])
+    }
+  )
+
   it('after a /branch the conversation the tab left and the new one both stay under the session that started them, and what the tab started goes with it', () => {
     const started = record()
     started.started('kid-tab', 'parent')

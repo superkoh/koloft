@@ -21,6 +21,7 @@ import {
   breakLinkOnCallsNaming,
   healConnection,
   installFakeRemote,
+  itsFirstMessageIsInThere,
   killFakeRemote,
   launchWithRemote,
   liveTmuxSessions,
@@ -78,6 +79,7 @@ async function endedKidOnTheMachine(
     `.ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
   )
   await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+  await itsFirstMessageIsInThere(env, backend, 'hello')
   const kidTab = (await kidRow.getAttribute('data-tab-id'))!
   const kid = (await page.evaluate(() => window.api.sessions.list())).find(
     (s) => s.tabId === kidTab

@@ -375,7 +375,7 @@ interface AgyRun extends StoredRun {
   pendingForeignHooks?: Map<string, AgyHook[]>
   wokenBySend?: Map<string, { id: string; prev: 'working' | 'waiting' }[]>
   askingCommands?: boolean
-  askCommandsAgain?: { run: boolean; pruneFor?: string }
+  askCommandsAgain?: { everyTask: boolean; pruneFor?: string; droppedIn?: Set<string> }
   endedSinceAsked?: Set<string>
   remoteCountAskedAbout?: string
   countsTasks?: boolean
@@ -543,6 +543,14 @@ function permissionFlags(permission: LaunchPermission): string[] {
 // AGY§31
 function firstLineToType(opts: CreateTabOptions, resumeId: string | undefined): string | undefined {
   return !resumeId && opts.firstPrompt?.startsWith('/') ? opts.firstPrompt : undefined
+}
+
+// ADR-0071
+function firstMessageForTheMachineToType(
+  opts: CreateTabOptions,
+  resumeId: string | undefined
+): string | undefined {
+  return resumeId ? undefined : opts.firstPrompt || undefined
 }
 
 // AGY§21
@@ -789,6 +797,10 @@ function stepOfTask(taskId: string): number | undefined {
 function taskIdOfCall(callKey: string): string {
   const at = callKey.lastIndexOf(':')
   return `${callKey.slice(0, at)}${TASK_OF_STEP}${callKey.slice(at + 1)}`
+}
+
+function taskIdsOf(run: AgyRun): string[] {
+  return [...(run.commands?.keys() ?? []), ...(run.schedules?.keys() ?? [])]
 }
 
 function schedulesOf(run: AgyRun, conversationId: string): [string, AgySchedule][] {
@@ -1522,7 +1534,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const { remote } = this.deps
     const machine = remote.machine(where.host)
     const resumeId = opts.resumeSessionId ? this.nativeId(opts.resumeSessionId) : undefined
-    const firstLine = firstLineToType(opts, resumeId)
+    const firstMessage = firstMessageForTheMachineToType(opts, resumeId)
     if (
       resumeId &&
       (this.goneThere(where.host, resumeId) || (await machine.tmux.endedByKoloft(resumeId))) &&
@@ -1591,7 +1603,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         tabId,
         account: pick.account,
         banner: pick.banner,
-        args: agyArgs(picked, resumeId, permission, firstLine),
+        args: agyArgs(picked, resumeId, permission, firstMessage),
+        firstMessage,
         apiToken: randomBytes(24).toString('hex'),
         settings: agyJsonText(settings),
         hooks: agyJsonText(hooks),
@@ -1642,7 +1655,6 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       givenTitle: opts.name,
       permission: opts.permission ?? 'default',
       bypassing: permission === 'bypass',
-      firstLine,
       account: pick.account,
       ownPick: plan.attach ? kept : ownPickOf(picked.model, picked.effort),
       remote: {
@@ -1871,18 +1883,24 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   }
 
   // AGY§13 AGY§16
-  private askCommands(run: AgyRun, pruneDeclinedFor?: string): void {
+  private askCommands(
+    run: AgyRun,
+    pruneDeclinedFor?: string,
+    droppedIn: ReadonlySet<string> = new Set(),
+    everyTask = true
+  ): void {
     const backgroundTasks = this.backgroundTasksOf(run)
     if (!backgroundTasks) return
     if (run.askingCommands) {
       run.askCommandsAgain = {
-        run: true,
+        ...run.askCommandsAgain,
+        everyTask: true,
         pruneFor: pruneDeclinedFor ?? run.askCommandsAgain?.pruneFor
       }
       return
     }
-    const asked = new Set([...(run.commands?.keys() ?? []), ...(run.schedules?.keys() ?? [])])
-    const conversations = new Set([...asked].map((id) => id.split('/')[0]))
+    const asked = new Set(everyTask ? taskIdsOf(run) : [])
+    const conversations = new Set([...droppedIn, ...[...asked].map((id) => id.split('/')[0])])
     if (!conversations.size) return
     run.askingCommands = true
     run.endedSinceAsked = new Set()
@@ -1902,9 +1920,19 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         run.askingCommands = false
         const next = run.askCommandsAgain
         run.askCommandsAgain = undefined
-        if (next?.run && this.runs.get(run.tabId) === run && !run.explicitStop)
-          this.askCommands(run, next.pruneFor)
+        if (next && this.runs.get(run.tabId) === run && !run.explicitStop)
+          this.askCommands(run, next.pruneFor, next.droppedIn, next.everyTask)
       })
+  }
+
+  private askAgainForWhatTheStreamDropped(run: AgyRun, dropped: string[]): void {
+    if (!run.askingCommands || !dropped.length) return
+    const droppedIn = new Set(run.askCommandsAgain?.droppedIn)
+    for (const id of dropped) {
+      run.endedSinceAsked?.add(id)
+      droppedIn.add(id.split('/')[0]!)
+    }
+    run.askCommandsAgain = { everyTask: false, ...run.askCommandsAgain, droppedIn }
   }
 
   private applyApiTasks(
@@ -1980,7 +2008,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         }
       }
     }
+    const askedOnlyForWhatTheStreamDropped = asked?.size === 0
     const canDrop = (id: string, shown: boolean): boolean =>
+      !askedOnlyForWhatTheStreamDropped &&
       !live.has(id) &&
       (run.remote
         ? (!asked || asked.has(id)) && (shown || dropUnshown)
@@ -1993,6 +2023,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       .map(([id]) => id)
     for (const id of deadCommands) run.commands?.delete(id)
     for (const id of deadSchedules) run.schedules?.delete(id)
+    if (!asked) this.askAgainForWhatTheStreamDropped(run, [...deadCommands, ...deadSchedules])
     this.syncWakeupPending(run)
     if (publish) this.publishBackground(run)
   }
@@ -3800,6 +3831,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         if (!run.waiting?.plan) run.waiting = undefined
         for (const [cid, ch] of [...(run.children ?? [])])
           if (ch.state === 'working') this.removeChild(run, cid)
+        const listed = taskIdsOf(run)
         for (const [tid, c] of [...(run.commands ?? [])])
           if (
             update.backgroundTasksTotal === 0 ||
@@ -3810,6 +3842,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         for (const [tid, s] of [...(run.schedules ?? [])])
           if (update.backgroundTasksTotal === 0 || (!s.ran && !s.shown) || !s.isDaemon)
             run.schedules?.delete(tid)
+        this.askAgainForWhatTheStreamDropped(
+          run,
+          listed.filter((tid) => !run.commands?.has(tid) && !run.schedules?.has(tid))
+        )
         this.syncWakeupPending(run)
         this.publishBackground(run)
         if (!run.waiting?.plan) {

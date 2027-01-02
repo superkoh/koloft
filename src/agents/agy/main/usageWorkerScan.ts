@@ -79,8 +79,10 @@ const AGY_CALL_MODEL = [1, 19]
 const AGY_CONFIGURED_MODEL = [10, 1, 28]
 
 // AGY§8
-async function agyModels(db = ''): Promise<{ calls: string[]; configured: string }> {
-  if (!fs.existsSync(db)) return { calls: [], configured: '' }
+async function agyModels(
+  db = ''
+): Promise<{ calls: string[]; configured: string; dbGone: boolean }> {
+  if (!fs.existsSync(db)) return { calls: [], configured: '', dbGone: true }
   const { DatabaseSync } = await import('node:sqlite')
   const sqlite = new DatabaseSync(db, { readOnly: true })
   try {
@@ -93,7 +95,8 @@ async function agyModels(db = ''): Promise<{ calls: string[]; configured: string
       .find(Boolean)
     return {
       calls: blobs('gen_metadata').map((b) => protobufString(b, AGY_CALL_MODEL) ?? ''),
-      configured: configured ?? ''
+      configured: configured ?? '',
+      dbGone: false
     }
   } finally {
     sqlite.close()
@@ -105,8 +108,8 @@ export const usageWorkerScan: UsageWorkerScan = {
   priceOf: agyPriceOf,
   async scan(f, priceOf) {
     const sessionId = f.sessionId ?? ''
-    const { calls, configured } = await agyModels(f.db)
+    const { calls, configured, dbGone } = await agyModels(f.db)
     const { text } = await linesWithAny(f.file, AGY_USAGE_WORDS)
-    return { records: scanAgyLines(text, sessionId, calls, configured, priceOf) }
+    return { records: scanAgyLines(text, sessionId, calls, configured, priceOf), dbGone }
   }
 }

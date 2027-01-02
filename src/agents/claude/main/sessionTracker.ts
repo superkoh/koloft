@@ -2061,21 +2061,29 @@ export class SessionTracker extends EventEmitter<{
     tabId: string,
     list: ReportedTask[],
     leftSince: string[] = [],
-    listedAtMs = 0
+    listedAtMs = 0,
+    aTurnAfterItGoesOn = false
   ): Promise<void> {
     const t = this.tracked.get(tabId)
     if (!t) return
     const seq = t.statusSeq
+    const takeTheList = (): void => {
+      const left = list.filter((task) => !t.ledger.hasEnded(task.id, listedAtMs))
+      const startedSince = t.reported.filter((task) => !left.some((x) => x.id === task.id))
+      t.reportedAt = Date.now()
+      t.reported = aTurnAfterItGoesOn ? [...left, ...startedSince] : left
+      t.ledger.noteStillAtWork(t.reported.map((task) => task.id))
+      this.rememberWhatItWasToldToCheckBeforeThisRun(t)
+    }
+    if (aTurnAfterItGoesOn) takeTheList()
     t.leftWithNoTranscriptYet.push(...leftSince)
     t.sessionsThisClaudeLeft.push(...leftSince)
     try {
       await this.parse(t)
     } catch {}
     if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
-    this.rememberWhatItWasToldToCheckBeforeThisRun(t)
-    t.reportedAt = Date.now()
-    t.reported = list.filter((task) => !t.ledger.hasEnded(task.id, listedAtMs))
-    t.ledger.noteStillAtWork(t.reported.map((task) => task.id))
+    takeTheList()
+    if (aTurnAfterItGoesOn) return
     await this.refreshProcs(t, true)
     if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     this.applyStatus(t, 'ended', this.judgeReported(t))
@@ -2629,6 +2637,13 @@ export class SessionTracker extends EventEmitter<{
     if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     if (t.escEndedEveryTurnRead && t.promptIdsRead.includes(promptId))
       await this.endTheStoppedTurn(t, t.promptIdsRead.at(-1)!)
+  }
+
+  // CC§1 CC§2
+  wasJustStoppedByItsHook(tabId: string, promptId: string): boolean {
+    const t = this.tracked.get(tabId)
+    const stopped = t?.stoppedByItsHook
+    return !!stopped && stopped.promptId === promptId && stopped.statusSeq === t.statusSeq
   }
 
   // CC§1 CC§2

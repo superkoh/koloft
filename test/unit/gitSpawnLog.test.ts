@@ -99,7 +99,15 @@ describe('WORKBENCH_GIT', () => {
   })
 
   it('matches nothing the freshness engine or workspace ops issue', () => {
-    for (const sub of ['rev-parse', 'symbolic-ref', 'status', 'rev-list', 'fetch', 'pull']) {
+    for (const sub of [
+      'rev-parse',
+      'symbolic-ref',
+      'status',
+      'rev-list',
+      'config',
+      'fetch',
+      'pull'
+    ]) {
       expect(WORKBENCH_GIT.test(sub)).toBe(false)
     }
   })

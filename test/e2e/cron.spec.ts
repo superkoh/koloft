@@ -11,9 +11,11 @@ import {
   launchWithRemote,
   machineAgyApiCalls,
   machineAgyCalls,
+  machineAgyGotToldByItsUser,
   machineClaudeTranscript,
   machineCodexLog,
   machineHome,
+  noCommandLineOnTheMachineHolds,
   REMOTE_WS_NAME,
   remoteDir
 } from './helpers/remote'
@@ -39,6 +41,7 @@ import {
   type CodexWireLine
 } from './helpers/codex'
 import { holdTheQueueOfTurnsCutOffIn, promptsAnswered } from './helpers/codexQueue'
+import { claudePromptsIn } from './helpers/workbench'
 import { cronDialog, histLines, showJobs, shownHistLines, showRunHistory } from './helpers/cron'
 import { expectBranchGone, runGit } from './helpers/gitFixture'
 import {
@@ -3578,12 +3581,18 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     }
   })
 
-  // CC§9
-  test('BB-M17: a job in a remote workspace starts claude on the machine with its task, name, model and permission, waits for you when its turn ends, and once you close it its folder on the machine goes', async ({
+  const A_TASK_OF_SEVERAL_LINES = [
+    `/daily-report please "quote" it's $HOME`,
+    'then say what broke last night, in more words than one piece of typing holds, so that it goes in as two or more of them',
+    '',
+    '第二段: keep \\ and this last line whole'
+  ].join('\n')
+
+  // CC§9 ADR-0071
+  test('BB-M17: a job in a remote workspace starts claude on the machine with its name, model and permission; claude there gets its task of several lines once, as written, and no command line on the machine, where others can read them, holds any of it; it waits for you when its turn ends, and once you close it its folder on the machine goes', async ({
     env
   }) => {
     test.setTimeout(300_000)
-    const TASK = `/daily-report please "quote" it's $HOME`
     installFakeRemote(env)
     gitInit(remoteDir(env))
     trustClaudeOnTheMachine(env)
@@ -3597,14 +3606,13 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       const dlg = await openCron(page, REMOTE_WS_NAME)
       await createJob(page, dlg, {
         name: 'Remote report',
-        task: TASK,
+        task: A_TASK_OF_SEVERAL_LINES,
         model: 'Sonnet',
         permission: 'Let it edit files without asking'
       })
       await clickRunNow(page, 'Remote report')
 
       const call = await waitNewCall(env, 0, 120_000)
-      expect(call.firstPrompt).toBe(TASK)
       expect(call.cwd).toBe(remoteDir(env))
       expect(call.argv[call.argv.indexOf('--name') + 1]).toBe('Remote report')
       expect(call.argv[call.argv.indexOf('--model') + 1]).toBe('sonnet')
@@ -3614,6 +3622,12 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
 
       const row = wsRows(page, REMOTE_WS_NAME)
       await waitTurnDoneThenTheRowCatchesUpBeforeClosingIt(page, 'Remote report', row)
+      expect(
+        claudePromptsIn(readIfThere(machineClaudeTranscript(env, call.sessionId))).filter((p) =>
+          p.includes('/daily-report')
+        )
+      ).toEqual([A_TASK_OF_SEVERAL_LINES])
+      noCommandLineOnTheMachineHolds(env, A_TASK_OF_SEVERAL_LINES)
       await closeCron(page)
       await row.click()
       await expect(row).toHaveClass(/\bactive\b/)
@@ -3730,6 +3744,8 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     setUp: (env: E2EEnv) => void
     pickModel: (dlg: Locator) => Promise<void>
     launched: (env: E2EEnv) => { argv: string[]; cwd: string } | undefined
+    task: string
+    typedOnceItIsReady?: (env: E2EEnv) => string[]
     flags: string[]
     onTheMachine?: { read: (env: E2EEnv) => unknown; is: unknown }
     named: string
@@ -3751,6 +3767,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         const start = codexCalls(env).find((c) => c.method === 'thread/start')
         return start && { argv: start.argv, cwd: start.effectiveCwd }
       },
+      task: REMOTE_TASK,
       flags: ['-a', 'never', '-s', 'danger-full-access', '-m', 'gpt-6-luna', REMOTE_TASK],
       // CODEX§11 CODEX§17
       onTheMachine: {
@@ -3777,8 +3794,10 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
       },
       pickModel: (dlg) => dlg.locator('.chip', { hasText: /^Neon$/ }).click(),
       launched: (env) => machineAgyCalls(env)[0],
+      task: A_TASK_OF_SEVERAL_LINES,
+      typedOnceItIsReady: machineAgyGotToldByItsUser,
       flags: ['--model', 'gemini-4-neon', '--dangerously-skip-permissions'],
-      // AGY§8 AGY§16 AGY§21 AGY§29 AGY§31
+      // AGY§8 AGY§16 AGY§21 AGY§29 AGY§31 ADR-0071
       onTheMachine: {
         read: (env) => [
           ...new Set(
@@ -3790,7 +3809,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         is: ['Remote report']
       },
       named:
-        'its /task typed in once agy is ready rather than given with -i, its Neon picked from the models this Mac’s account lists, the job’s name on its row and sent to agy on the machine as its title'
+        'all its lines typed in once when agy is ready and on no command line on the machine, where others can read them, its Neon picked from the models this Mac’s account lists, the job’s name on its row and sent to agy on the machine as its title'
     }
   ]
   for (const {
@@ -3799,6 +3818,8 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     setUp,
     pickModel,
     launched,
+    task,
+    typedOnceItIsReady,
     flags,
     onTheMachine,
     named
@@ -3821,7 +3842,7 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         await fillForm(dlg, {
           agent,
           name: 'Remote report',
-          task: REMOTE_TASK,
+          task,
           permission: 'Never ask'
         })
         await pickModel(dlg)
@@ -3848,6 +3869,10 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
         const row = wsRows(page, REMOTE_WS_NAME)
         await waitTurnDoneThenTheRowCatchesUpBeforeClosingIt(page, 'Remote report', row)
         await expect(row.locator('.ws-tab-title')).toHaveText('Remote report')
+        if (typedOnceItIsReady) {
+          expect(typedOnceItIsReady(env).filter((t) => t.includes('/daily-report'))).toEqual([task])
+          noCommandLineOnTheMachineHolds(env, task)
+        }
         await closeCron(page)
         await row.click()
         await expect(row).toHaveClass(/\bactive\b/)
@@ -4195,13 +4220,13 @@ test.describe('Scheduled jobs · main flow (edge cases in cron-edge.spec.ts)', (
     {
       backend: 'claude',
       setUp: trustRemoteDirInClaude,
-      prompts: (env) => readCalls(env).flatMap((c) => c.argv)
+      prompts: (env) => readCalls(env).map((c) => c.firstPrompt)
     },
     { ...REMOTE_AGENTS[0], backend: 'codex', prompts: (env) => codexPromptsSent(machineWire(env)) },
     {
       ...REMOTE_AGENTS[1],
       backend: 'agy',
-      prompts: (env) => machineAgyCalls(env).flatMap((c) => c.argv)
+      prompts: machineAgyGotToldByItsUser
     }
   ]
   for (const { agent, backend, setUp, prompts } of REMOTE_PROMPTS) {

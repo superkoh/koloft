@@ -31,3 +31,7 @@ export function terminalHostProgram(): string {
     ? path.join(process.resourcesPath, TERMINAL_HOST_FOLDER, 'terminalHost.js')
     : path.join(__dirname, 'terminalHost.js')
 }
+
+export function usageScanProgram(): string {
+  return path.join(__dirname, 'usageScanWorker.js')
+}
