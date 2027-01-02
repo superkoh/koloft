@@ -156,4 +156,55 @@ test.describe('Picking a workspace: its head picks it and shows its welcome pane
     expect((await workspaceNames(page)).sort()).toEqual(['ws-a', 'ws-b', 'ws-new'])
     await snap(page, 'N14')
   })
+
+  test('+ > Local folder… says so in a toast when macOS cannot make its file dialog, and adds the picked folder once it can', async ({
+    env
+  }) => {
+    test.setTimeout(120_000)
+    env.launchEnv.KOLOFT_FILE_DIALOG_FILE = ''
+    const added = path.join(env.home, 'ws-new')
+    fs.mkdirSync(added)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      // PLATFORM§109
+      await app.evaluate(({ dialog }) => {
+        dialog.showOpenDialog = () => new Promise(() => {})
+      })
+      const addLocalFolder = async (): Promise<void> => {
+        await page.locator('.tb-ico[aria-label="Add workspace"]').click()
+        await page.locator('.menu .mi', { hasText: 'Local folder' }).click()
+      }
+
+      await addLocalFolder()
+      await expect(page.locator('.toast-msg')).toHaveText(
+        'macOS could not open the file dialog. Restart the Mac and try again.'
+      )
+      await page
+        .locator('.toast')
+        .evaluate((toast) =>
+          Promise.all(toast.getAnimations().map((a) => a.finished)).then(() => {})
+        )
+      await snap(page, 'N15')
+      expect((await workspaceNames(page)).sort()).toEqual(['ws-a', 'ws-b'])
+
+      await app.evaluate(({ BrowserWindow, dialog }, folder) => {
+        dialog.showOpenDialog = () => {
+          const win = BrowserWindow.getAllWindows()[0] as unknown as NodeJS.EventEmitter
+          win.emit('sheet-begin')
+          return new Promise((answer) =>
+            setImmediate(() => {
+              win.emit('sheet-end')
+              answer({ canceled: false, filePaths: [folder] })
+            })
+          )
+        }
+      }, added)
+      await addLocalFolder()
+      await expect(head(page, 'ws-new')).toHaveClass(/\bactive\b/, { timeout: 20_000 })
+    } finally {
+      await app.close().catch(() => {})
+    }
+  })
 })

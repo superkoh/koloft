@@ -4,7 +4,6 @@ import {
   clipboard,
   ipcMain,
   protocol,
-  dialog,
   session,
   shell,
   powerMonitor,
@@ -255,6 +254,7 @@ import { shq } from '@shared/shellQuote'
 import { OwnerInput } from './ownerInput'
 import { ResourceGuard } from './resourceGuard'
 import { registerTerminalChannels } from './terminalChannels'
+import { followSheets, pickInMacFileDialog } from './macFileDialog'
 import { readTheMachine, signalLog } from './machineRoom'
 import { STUCK_AFTER_MS, StallWatchWhileFocused, answerTheStuckWatch } from './mainThreadStalls'
 import createMainThreadStuckWorker from './mainThreadStuckWorker?nodeWorker'
@@ -2992,6 +2992,18 @@ function takeStubbedDialogPick(queueFile: string): string | null {
   return picked
 }
 
+async function pickPath(pick: 'openDirectory' | 'openFile'): Promise<string | null> {
+  const stub = process.env.KOLOFT_FILE_DIALOG_FILE
+  if (stub) return takeStubbedDialogPick(stub)
+  if (!mainWindow) return null
+  return pickInMacFileDialog(mainWindow, pick, () =>
+    sendToRenderer(
+      CH.toast.show,
+      'macOS could not open the file dialog. Restart the Mac and try again.'
+    )
+  )
+}
+
 function mimeOf(p: string): string {
   const map: Record<string, string> = {
     '.html': 'text/html',
@@ -3303,6 +3315,7 @@ function createWindow(): void {
   // PLATFORM§20
   const WEBGL_REPAIR_BLUR_MS = 30_000
   let blurredAt = 0
+  followSheets(mainWindow)
   mainWindow.on('restore', requestWebglRepair)
   mainWindow.on('show', () => pushToPages.windowShown())
   mainWindow.on('enter-full-screen', () => sendToRenderer(CH.window.fullscreen, true))
@@ -6750,14 +6763,7 @@ function registerIpc(): void {
   })
   ipcMain.handle(CH.window.isFullScreen, () => mainWindow?.isFullScreen() ?? false)
 
-  ipcMain.handle(CH.workspace.pickFolder, async () => {
-    const stub = process.env.KOLOFT_FILE_DIALOG_FILE
-    if (stub) return takeStubbedDialogPick(stub)
-    if (!mainWindow) return null
-    const res = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory'] })
-    if (res.canceled || res.filePaths.length === 0) return null
-    return res.filePaths[0]
-  })
+  ipcMain.handle(CH.workspace.pickFolder, () => pickPath('openDirectory'))
 
   ipcMain.on(CH.os.open, (_e, p: string) => {
     if (typeof p === 'string' && p) hosts.of(p).osOpen(p)
@@ -6947,14 +6953,7 @@ const startedPlugins: PluginsStarted = startPlugins(
         previewProblem: (view) => previewProblems.of(view),
         base: sanitizeBase,
         notesFile: notesFileOfScope,
-        pickFile: async () => {
-          const stub = process.env.KOLOFT_FILE_DIALOG_FILE
-          if (stub) return takeStubbedDialogPick(stub)
-          if (!mainWindow) return null
-          const res = await dialog.showOpenDialog(mainWindow, { properties: ['openFile'] })
-          if (res.canceled || res.filePaths.length === 0) return null
-          return res.filePaths[0]
-        },
+        pickFile: () => pickPath('openFile'),
         state: (sessionId) => workspaceMgr?.workbenchState(sessionId),
         setState: (sessionId, state) => {
           if (!workspaceMgr) return

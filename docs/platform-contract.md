@@ -6334,3 +6334,33 @@ running.
 
 Koloft dependents: `src/preload/selectedWords.ts`, `src/preload/guest.ts` and
 `PageTools.selectedWords` (`src/plugins/workbench/main/pageTools.ts`).
+
+## §109 Electron's `showOpenDialog` never answers when macOS cannot make the file dialog
+
+Measured 2027-01-01 on Electron 43.9.1, macOS 27, in a throwaway app. The dialog lives in a
+helper process of macOS (`openAndSavePanelService`). With that helper out of reach
+(`sandbox-exec` with a `deny mach-lookup` on it), `+[NSOpenPanel openPanel]` gives `nil`, and the
+promise of `dialog.showOpenDialog(win, …)` neither resolves nor rejects (9 s watched). Nothing is
+drawn and nothing is logged by Electron.
+
+The window's `sheet-begin` tells the two apart without waiting:
+
+| | `sheet-begin` | the call returns | the promise |
+| --- | --- | --- | --- |
+| the dialog opens (6 of 6, window shown or hidden) | after 396 to 560 ms, inside the call | 265 to 278 ms later | after the person's answer |
+| macOS cannot make it (3 of 3) | never | after 16 to 19 ms | never |
+
+- Measured 2027-01-02, once each: `sheet-begin` also comes before the call returns when the window
+  is minimized (macOS restores it first), on its way to the Dock, in an app that is hidden, in full
+  screen, and 150 ms into entering or leaving full screen (311 to 877 ms after the call).
+- Cancel sends one `sheet-end`, then `{ canceled: true, filePaths: [] }`.
+- A second call while a sheet is up returns without a `sheet-begin` of its own, so a missing event
+  alone does not mean that the dialog failed: ask whether the window has a sheet.
+
+Seen for real on 2026-12-31, macOS 27.2.1: launchd refused nearly every new process the system
+services, the helper died as it started (`getpwuid(501), error 0x72` in
+`/var/log/com.apple.xpc.launchd/launchd.log`), and the call held main for about 5 s before it
+returned. Spotlight's workers failed the same way; after a restart of the Mac, together with an
+update to 27.3.1, it was gone. What set it off is not known.
+
+Koloft dependents: `pickInMacFileDialog` (`src/main/macFileDialog.ts`).
