@@ -86,7 +86,8 @@ beforeEach(() => {
 const watching: (() => void)[] = []
 afterEach(() => {
   for (const stop of watching.splice(0)) stop()
-  fs.rmSync(dir, { recursive: true, force: true })
+  // PLATFORM§69
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
 })
 
 function message(id: string, authorId = OWNER, content = `said ${id}`): DiscordMessage {

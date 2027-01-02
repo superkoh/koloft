@@ -655,7 +655,8 @@ export function useAskTable(): void {
 
   afterAll(() => {
     server.close()
-    fs.rmSync(app.getPath('userData'), { recursive: true, force: true })
+    // PLATFORM§69
+    fs.rmSync(app.getPath('userData'), { recursive: true, force: true, maxRetries: 3 })
   })
 }
 

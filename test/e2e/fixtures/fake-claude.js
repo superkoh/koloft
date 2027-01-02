@@ -1625,7 +1625,9 @@ const clearTheLine = () => {
   echo += '\r\x1b[K'
 }
 const send = (sent) => {
-  const line = firstPromptStillToBeTyped ? takeTheTypedFirstPrompt(sent) : sent
+  const isTheFirstPrompt = firstPromptStillToBeTyped
+  const line = isTheFirstPrompt ? takeTheTypedFirstPrompt(sent) : sent
+  if (isTheFirstPrompt && lazyTranscript()) return
   if (linesSentBeforeTheStart) linesSentBeforeTheStart.push(line)
   else handleLine(line)
 }

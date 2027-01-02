@@ -164,10 +164,6 @@ async function waitForCalls(env: E2EEnv, n: number, timeoutMs = 30_000): Promise
   }
 }
 
-async function visibleTerminalText(page: Page): Promise<string> {
-  return centerTerm(page).innerText()
-}
-
 async function launchConfigured(env: E2EEnv): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await launchApp(env)
   const page = await app.firstWindow()
@@ -867,11 +863,20 @@ test('E7: leak scan — no token bytes in the renderer, the scrollback or userDa
 
     const html = await page.evaluate(() => document.documentElement.outerHTML)
     for (const t of Object.values(TOKENS)) expect(html).not.toContain(t)
-    const term = await visibleTerminalText(page)
+    const tab = (await wsRows(page, 'ws-a').first().getAttribute('data-tab-id'))!
+    const wholeTerminal = async (): Promise<string> =>
+      (await terminalText(page, tab)).replaceAll('\n', '')
+    await expect.poll(wholeTerminal).toContain('fake-claude')
+    const term = await wholeTerminal()
     for (const t of Object.values(TOKENS)) expect(term).not.toContain(t)
     expect(scanForTokens(env.userData, () => false)).toEqual([])
     const picks = path.join(env.userData, 'picks')
-    if (fs.existsSync(picks)) expect(fs.readdirSync(picks)).toEqual([])
+    const filesLeft = (): string[] =>
+      fs
+        .readdirSync(picks, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => entry.name)
+    if (fs.existsSync(picks)) expect(filesLeft()).toEqual([])
   } finally {
     await app.close().catch(() => {})
     await mock.close()
