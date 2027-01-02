@@ -23,9 +23,9 @@ it is done.
 - A manifest names no agent: where a plugin's text or a small job differs by agent, the
   agent's own manifest (`src/agents/<id>/agent.ts`) holds that part
   ([Text blocks](#text-blocks), [Assist jobs](#assist-jobs)).
-- The shape of the manifest and of what a plugin registers through is pinned for format
-  version 5. Changing it fails Koloft's typecheck until the change is pinned or the version
-  goes up ([Format version](#format-version)).
+- The shape of the manifest and of what a plugin registers through is pinned for the
+  current format version. Changing it fails Koloft's typecheck until the change is pinned or
+  the version goes up ([Format version](#format-version)).
 - A change that adds a registration (a moment, a slot, a UI entry, a command, a setting) or
   changes a pinned shape updates this page, and the pin in `test/unit/pluginFormat.test.ts`,
   in the same pull request; that test fails until it does.
