@@ -72,9 +72,10 @@ export interface AnswerReader {
   byASession?: boolean
   askId?: string
   sayAsItsOwnMessage?: SaysWords
+  itsWordsFollow?: () => void
 }
 
-export type SaysWords = (words: string, behindOthers: boolean) => Promise<string | undefined>
+export type SaysWords = (words: string) => Promise<string | undefined>
 
 interface SentAnswer {
   error?: string
@@ -187,12 +188,19 @@ export class SessionAsks {
   answerSession(
     tab: string,
     reply: string,
-    { toItsCard = false, byASession = false, askId, sayAsItsOwnMessage }: AnswerReader = {}
+    {
+      toItsCard = false,
+      byASession = false,
+      askId,
+      sayAsItsOwnMessage,
+      itsWordsFollow
+    }: AnswerReader = {}
   ): Promise<string | undefined> {
     return this.answerTaken(
       tab,
       () => this.sendAnswer(tab, reply, toItsCard, byASession, askId),
-      sayAsItsOwnMessage
+      sayAsItsOwnMessage,
+      itsWordsFollow
     )
   }
 
@@ -200,7 +208,8 @@ export class SessionAsks {
   private async answerTaken(
     tab: string,
     send: () => Promise<SentAnswer>,
-    say: SaysWords | undefined
+    say: SaysWords | undefined,
+    itsWordsFollow: (() => void) | undefined
   ): Promise<string | undefined> {
     let timer: ReturnType<typeof setTimeout> | undefined
     let resolve!: (taken: boolean) => void
@@ -222,6 +231,7 @@ export class SessionAsks {
       settle(sent.error === undefined)
       return sent.error
     }
+    if (sent.thenSay !== undefined) itsWordsFollow?.()
     if (waiting.has(settle)) timer = setTimeout(() => settle(false), A_TAKEN_ANSWER_SHOWS_WITHIN_MS)
     if (!(await took)) return ANSWER_NOT_TAKEN
     return sent.thenSay === undefined
@@ -253,7 +263,7 @@ export class SessionAsks {
       this.d.status(tab) === 'working' &&
       agentManifest(backend).flags.aMessageKoloftCannotSeeMayRunAfterANo
     if (!say || !(takesAMessage() || anotherMessageRuns)) return NO_TAKEN_WORDS_NOT_SENT
-    const notSent = await say(words, messagesWaitForItsTurn || anotherMessageRuns)
+    const notSent = await say(words)
     return notSent === undefined ? undefined : noTakenWordsNotSent(notSent)
   }
 

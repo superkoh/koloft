@@ -549,7 +549,7 @@ export interface SessionVerbDeps extends Pick<
   answer(
     tabId: string,
     reply: string,
-    reader: Required<Pick<AnswerReader, 'byASession' | 'sayAsItsOwnMessage'>> &
+    reader: Required<Pick<AnswerReader, 'byASession' | 'sayAsItsOwnMessage' | 'itsWordsFollow'>> &
       Pick<AnswerReader, 'askId'>
   ): Promise<string | undefined>
   undelivered(callerTab: string, target: Target, why: string, sentBy?: string): void
@@ -1960,16 +1960,13 @@ export function sessionVerb(
           `koloft session answer: ${t.name}: ${t.asksUnseen ? asksWhereItsTabDoesNotShowIt(ref) : SHOWS_NOTHING_WHILE_CLOSED}`
         )
       const tab = t.tabId
-      const sayAsTheCallersMessage: SaysWords = async (words, behindOthers) => {
+      const sayAsTheCallersMessage: SaysWords = async (words) => {
+        const text = asSent(words)
         const sent = await repliesOwed
           .owing(
             tab,
-            {
-              owner: caller.session.sessionId,
-              asked: behindOthers ? withItsLineEnd(asSent(words)) : undefined
-            },
-            (failedLater) =>
-              deliver(sub, t, asSent(words), caller, asTheOwner && !behindOthers, failedLater),
+            { owner: caller.session.sessionId, asked: withItsLineEnd(text) },
+            (failedLater) => deliver(sub, t, text, caller, false, failedLater),
             (reply) => reply.exit !== 0
           )
           .catch((error: unknown) => refused(errorText(error)))
@@ -1982,11 +1979,12 @@ export function sessionVerb(
       const error = await repliesOwed.owing(
         tab,
         { owner: caller.session.sessionId },
-        () =>
+        (_, itsWordsFollow) =>
           d.answer(tab, text, {
             byASession: true,
             askId: askId ?? NO_SUCH_ASK,
-            sayAsItsOwnMessage: sayAsTheCallersMessage
+            sayAsItsOwnMessage: sayAsTheCallersMessage,
+            itsWordsFollow
           }),
         (e) => e !== undefined && !saidNoWithoutTheWords(e)
       )

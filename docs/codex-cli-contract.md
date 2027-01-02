@@ -8528,6 +8528,10 @@ Koloft dependents: `TAB_PASS_ENV` in `src/main/tabPass.ts`, given to the app-ser
   with `willRetry: false`, then `turn/completed` with `status: "failed"`** (an HTTP 400
   answer). No `idle` follows; the thread stays `systemError` until the next `turn/start`,
   which goes `active`, then `idle` and `completed` as usual.
+- **A turn whose first model request is refused still holds its words**: `turn/started`, the
+  `userMessage` item started and completed, then `turn/completed` `failed`. Measured
+  2027-01-02: codex-cli 0.180.0 (macOS 27.3), a stdio `app-server` in a throwaway
+  `CODEX_HOME`, the fake provider answering HTTP 400 without retries; 3 of 3 turns.
 - **A reply stream that drops on every try fails the turn the same way once the retries
   run out**: `error` `Reconnecting... 1/2` and `2/2` (`willRetry: true`, thread `active`),
   then `systemError`, `error` with `willRetry: false`, `codexErrorInfo: "other"` and the
