@@ -2969,6 +2969,10 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
 - **fish rewrites `~/.config/fish/fish_variables` by itself**: with `set -U fish_user_paths /tmp
   $fish_user_paths` in `config.fish` each start of fish gave the file a new date and inode, so its
   date does not say that a person changed something. (2026-12-30, Alpine's fish in Docker.)
+- **A shared ssh connection keeps the `/etc/environment` it was opened with**: a variable taken
+  out of that file was still there in the next command over the same `ControlMaster`, and gone in
+  one over a new connection. (2027-01-01, OpenSSH on macOS 27.3 to OpenSSH_9.2p1 on Debian 12
+  with `UsePAM yes`, in Docker.)
 - **ssh exits 255 when the host cannot be reached**, and rsync over ssh does the same.
 - **A `RemoteCommand` in `~/.ssh/config` makes every ssh that also names a command
   fail** with `Cannot execute command-line and remote command.` (exit 255);

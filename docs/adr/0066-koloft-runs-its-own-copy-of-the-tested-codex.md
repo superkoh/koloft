@@ -57,7 +57,11 @@ it may be old. A tab over SSH reads no profile, and asking for one takes as long
 does. So each start looks at the dates of the usual shell files, on a trip it makes anyway, and
 waits for the login shell only when one changed, and once for each change, as a shell that hangs
 would hold every tab. Otherwise it uses the last answer while the shell
-is asked behind it, so a switch in another file that the profile loads can be one tab late. The PATH
+is asked behind it, so a switch in another file that the profile loads can be one tab late.
+The tmux server there gives each tab the environment of the ssh command that started it, which may
+be days old. So a switch the login shell does not name is unset in the tab. One thing stops that:
+the tab's own ssh command has the switch while the last answer knew of none. Then that answer is
+the older one, and the switch may also come from sshd and not from a shell file. The PATH
 from the same answer is still kept 30 minutes, since it is every agent's.
 **Rejected**:
 - Updating the person's own install: Homebrew cannot give the tested version, the three ways

@@ -10710,5 +10710,11 @@ A native 2.1.357 of the person's own in such a tab, about 50 s each:
 
 With the switch in `~/.claude/settings.json` and nothing handed over it stayed 2.1.357.
 
+A file that every shell reads (`~/.zshenv`, fish's `config.fish`, a `~/.bashrc` without Debian's
+"not interactive" line) does reach such a tab, through the tmux server, which keeps what it was
+started with. With an older tab open all along and `DISABLE_AUTOUPDATER=1` just taken out of
+`~/.zshenv`, the person's own 2.1.357 in a new tab, 50 s: still had it and stayed 2.1.357; with
+the switch unset in the tab it became 2.1.358 (2027-01-01, same kind of machine).
+
 **A model's name in the program's bytes** (§44): GNU `grep -F` finds one in 0.06–0.09 s and
 says no in 0.3 s; Alpine's takes 1.6 s and 7.7 s.
