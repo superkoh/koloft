@@ -2772,8 +2772,10 @@ the removal if Koloft quits first.
     background process had the `KOLOFT_TAB_ID` of the window that started the service. No field
     holds the id of the conversation. The window's own registry entry names the job its
     conversation moved to, in `parkedJobId`.
-  - In `state.json`, `originCwd` and `template: "claude"` were on every task, also one that names
-    an agent with `@`, and on nothing else. `template` was `"bg"`, with no `originCwd`, on a
+  - In `state.json`, `originCwd` was on every task, and on nothing else until a moved conversation
+    enters a worktree (below). `template` names what the task runs: `"claude"`; the agent's name for
+    one that begins with `@helperx` or `helperx`; `"exec"`, with empty `respawnFlags`, for a `!`
+    command (2026-12-31, 1 run each on 2.1.293 and 2.1.358). It was `"bg"`, with no `originCwd`, on a
     conversation moved with ← or `/background`, on a `/fork` copy and on `claude --bg <prompt>`.
     A moved conversation had neither after it entered a worktree. All but the last hold
     `interactiveLineage: true`. `movedFromSessionId` was not there when the list was opened
@@ -2814,6 +2816,9 @@ the removal if Koloft quits first.
     `respawnFlags`, no `forkParentSessionId`; after `/clear` `resumeSessionId` held the new id and
     `sessionId` the one before (1 of 1). A conversation that had entered a worktree **before** ← also
     had `originCwd`, with `template: "bg"` (1 of 1), so `originCwd` alone does not tell a typed task.
+    2026-12-31, 2.1.293 and 2.1.358 linux-arm64 in Docker (`--network none`): the same (5 of 5), and it
+    stayed so after `/clear`. `template` tells them apart (a task for an agent itself named
+    `bg` was not tried).
   - With no turn after ←, the command stopped in `/tasks` and then `/clear`, the moved conversation
     had no transcript, and no record of the stop was found on disk (1 run on the Mac).
 - **What waking a stopped background session needs, seen in Koloft on a Mac.** 2026-12-29, CC
@@ -3672,7 +3677,7 @@ ccstatusline side is platform ledger §36), `writeTabHookSettings` in
   2.1.340 darwin-arm64, the only startup notice was the same auto-mode line). A line typed
   the moment the logo drew and sent with CR 0.5 s later went as the first prompt on both
   builds (`UserPromptSubmit` got it, the model answered); Koloft itself hands a first task
-  as a launch argument after `--`, not by typing. A real login with Remote Control rights:
+  as a launch argument after `--` on this Mac, and types it on another machine (§18). A real login with Remote Control rights:
   not probed.
 - **Model prices** (USD per million tokens, input/output, and context window): Fable 5.2
   $8/$40, 1M (cache read $0.20) — the default `fable` since CC 2.1.321 (changelog: "Added
@@ -8741,6 +8746,52 @@ Both passed again on 2.1.296 (Mac, and linux-arm64 in the lab), 2026-10-11, on
   agent chosen, a worktree session, a remote session, a restart already made, first-run
   onboarding, or the flag `tengu_curious_valley` off. That the restarted claude is a child
   of the first process is inferred, not checked.
+- **A first message typed the moment SessionStart fires arrives whole, as typing, when it
+  comes in pieces of 128 characters.** 2027-01-01, CC 2.1.358 linux-arm64, Docker
+  `--network none`, tmux 3.3a, a scratch `HOME`, a stand-in Messages API, one run per case
+  unless said. Each piece went in with `tmux load-buffer` and `paste-buffer -d -r` (no
+  `-p`), 50 ms apart, then Enter 0.3 s after the last.
+  - 9,919 characters in 260 lines of Chinese and English came back letter for letter with no
+    `<pasted_content>` tag (3 runs, and 1 with one core shared with six busy loops). One
+    write of the same text, and one bracketed paste of several lines, were both wrapped in
+    the tag. An LF stays a line break.
+  - A typed tab is lost (a pasted one becomes 4 spaces). `!` as the first character starts a
+    shell command, where the same text as a launch argument is sent to the model; a lone `?`
+    is swallowed. A space before either sends it as words, and the space is dropped.
+  - A last `\` turns Enter into a line break, and a last `:thu` lets Enter pick an emoji: the
+    text stays in the box. One trailing space sends both as written. `@wor` at the end was
+    sent as written with and without the space.
+  - Enter on `/prob` runs `/probe`, with a trailing space too. Escape 0.3 s before the Enter
+    shuts that menu: `Unknown command: /prob`, as for a launch argument. Escape leaves
+    `/probe one two` and several lines after a command as they are.
+  - A U+202E in plain words holds the first Enter back (§12), and so does, between two Latin
+    letters in a command, each of U+00AD, 034F, 061C, 115F, 1160, 17B4, 180B, 180E, 200B, 200C,
+    200D, 2028, 3164, FE00, FE0E, FE0F, FFA0, FFF0, 1BCA0, 1D173, E0041 and E0100. Emoji joined
+    with U+200D, U+FE0F after a heart, a keycap and the flag of England did not, nor did
+    U+200C or 200D after a letter of Arabic, Syriac, Devanagari, Bengali, Gurmukhi, Gujarati,
+    Oriya, Tamil, Telugu, Kannada, Malayalam, Sinhala or Myanmar, U+200B after a Thai, Lao or
+    Khmer one, or U+180B and 180E after a Mongolian one. After a Greek, Cyrillic, Hebrew, Hangul or
+    Han letter the joiners and U+E0100 did. In plain words only the characters that set a
+    text's direction held it (U+061C, 200E, 202E, 2066); the others were dropped and the text
+    went at once.
+  - With `enter` bound to `chat:newline` in the user's `keybindings.json` the Enter only adds a
+    line, and the text stays in the box; a launch argument does not meet that key.
+  - `exit` and `:q` quit claude, typed or as the launch argument.
+  - **SessionStart comes only after the questions of a start.** With the folder not trusted,
+    with an external import to allow, in the first-run pages, at the warning of
+    `--dangerously-skip-permissions` and at the question about a `.mcp.json` server, no
+    SessionStart had fired; it fired once they were answered. With permission checks skipped
+    the `.mcp.json` question does not show. The first `state=idle` on OSC 7501 kept the same
+    order, 10 to 30 ms before or after SessionStart; the trust question said `blocked`, the others
+    nothing. With `disableAllHooks: true` in the managed settings SessionStart never fired, the
+    first `idle` came as before, and a message typed on it arrived whole.
+  - **A SessionStart hook cannot hand over the first message in the window**: with
+    `initialUserMessage` in its output no request was made and no UserPromptSubmit fired.
+- **The launch argument is open to everyone on a Linux machine.** 2027-01-01, the same setup:
+  `ps -eo user,args` run by another user showed `claude … -- "<the whole first message>"`
+  during the turn and after it. Typed as above, a second user reading every
+  `/proc/<pid>/cmdline` in a loop (12,812 and 41,303 rounds over some 20 sessions) never met
+  it, and could read no other user's environment.
 
 ## §19 The PostToolUse hook adds text after every tool result
 
@@ -9251,6 +9302,10 @@ servers `globalprobe` (top-level `mcpServers` of `~/.claude.json`), `localprobe`
   the binary (`strings`): each connector is named `claude.ai <display_name>`, and
   `.claude.json`'s `claudeAiMcpEverConnected` only ever gains the name of a connector
   whose tools were listed once — a history, not the current list.
+  Still so on 2.1.358 (2026-12-31, macOS, a real `CLAUDE_CODE_OAUTH_TOKEN`, a throwaway
+  `HOME`, the TUI with `--debug-file` and no prompt, 1 run): the same `Missing
+  user:mcp_servers scope` line. It did connect to Claude's own `claude-artifacts` server
+  (`https://api.anthropic.com/api/artifacts/mcp`), which offered tools.
 - **Since 2.1.354 files a connector offers are saved in a `connector-downloads` folder under
   `~/.claude/projects` (changelog); where under it was not settled.** 2026-12-22, 2.1.355
   and 2.1.353 darwin-arm64. No file was really saved: that needs a claude.ai login with

@@ -227,7 +227,7 @@ describe('what a remote launch hands claude', () => {
   const root = ON_THE_MACHINE
 
   // CC§9
-  it('carries the model, effort, permission, name and first prompt a local launch carries', () => {
+  it('carries the model, effort, permission and name a local launch carries, but not its first prompt, which everyone on that machine could read in the process list', () => {
     expect(
       machineClaudeArgs(
         {
@@ -256,9 +256,7 @@ describe('what a remote launch hands claude', () => {
         '--permission-mode',
         'acceptEdits',
         '--name',
-        'Nightly report',
-        '--',
-        '/daily-report'
+        'Nightly report'
       ]
     })
   })
@@ -269,23 +267,17 @@ describe('what a remote launch hands claude', () => {
       'fix it\n\nPicture: /Users/me/Library/Application Support/Koloft/palette-pictures/a.png'
     expect(machineClaudeArgs({ root, firstPrompt }, 'sid1', false)).toEqual({
       ok: true,
-      args: ['--session-id', 'sid1', '--', firstPrompt]
+      pictures: undefined,
+      args: ['--session-id', 'sid1']
     })
   })
 
-  it('a first prompt that names a pasted picture also hands claude the picture’s folder on the machine with --add-dir, just before the prompt', () => {
+  it('a first prompt that names a pasted picture also hands claude the picture’s folder on the machine with --add-dir', () => {
     const firstPrompt = 'fix it\n\nPicture: /home/me/.koloft/element-picks/a.png'
     expect(machineClaudeArgs({ root, firstPrompt }, 'sid1', false)).toEqual({
       ok: true,
       pictures: '/home/me/.koloft/element-picks',
-      args: [
-        '--session-id',
-        'sid1',
-        '--add-dir',
-        '/home/me/.koloft/element-picks',
-        '--',
-        firstPrompt
-      ]
+      args: ['--session-id', 'sid1', '--add-dir', '/home/me/.koloft/element-picks']
     })
   })
 
@@ -493,6 +485,37 @@ describe('a Claude Code session started on another machine', () => {
       expect((await start(false)).allowed).toEqual([])
       expect(scriptOf(TAB)).not.toContain(BROWSER_RELAY_FILE)
     })
+  })
+
+  it('has its first prompt only in files its user alone can read, not in its start script, its account file or the line typed into the tab; a resumed one has none at all', async () => {
+    const FIRST_PROMPT = 'do not show this to others'
+    const launchedWith = async (spec: Partial<CreateTabOptions>) => {
+      const { started, pty } = recordingPty(TAB)
+      const pickAccount = async () => ({ env: { ANT_ACCOUNT: 'work' }, banner: '' })
+      const backend = claudeBackendIn(world, pty, {
+        machine: { run: recordingSsh().run, pickAccount }
+      })
+      await startedThere(backend, { firstPrompt: FIRST_PROMPT, ...spec })
+      const dir = tabPackageDir(world.userData, TAB)
+      const files = fs.readdirSync(dir).map((name) => path.join(dir, name))
+      return {
+        typedLine: started[0].typedLine,
+        files: files.map((file) => path.basename(file)),
+        holdingIt: files.filter((file) => fs.readFileSync(file, 'utf8').includes(FIRST_PROMPT))
+      }
+    }
+
+    const fresh = await launchedWith({})
+    expect(fresh.files).toEqual(expect.arrayContaining([`${TAB}.sh`, `${TAB}.env`]))
+    expect(fresh.typedLine).not.toContain(FIRST_PROMPT)
+    expect(fresh.holdingIt.map((file) => path.basename(file))).toEqual([`${TAB}.first-000000`])
+    expect(fs.statSync(fresh.holdingIt[0]).mode & 0o777).toBe(0o600)
+
+    fs.rmSync(tabPackageDir(world.userData, TAB), { recursive: true })
+    const resumed = await launchedWith({ resumeSessionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' })
+    expect(resumed.typedLine).not.toContain(FIRST_PROMPT)
+    expect(resumed.holdingIt).toEqual([])
+    expect(scriptOf(TAB)).not.toContain('.first-')
   })
 
   it('resumed after its tmux ended, its account is picked with its own id, so it can stay on the account it ran on', async () => {
@@ -815,7 +838,11 @@ describe.each([
       },
       {
         opened: 'typed as a task in the list ← opens in the tab Koloft brings back',
-        state: { ...settingsOf(TAB_OF_THE_LAST_RUN), originCwd: MACHINE_FOLDER },
+        state: {
+          ...settingsOf(TAB_OF_THE_LAST_RUN),
+          template: 'claude',
+          originCwd: MACHINE_FOLDER
+        },
         broughtBack: TAB_OF_THE_LAST_RUN,
         joins: 'the job',
         joinsTheJob: true
@@ -1981,6 +2008,11 @@ describe.each([
     const TASK = '/nosuch do X\n\nthen "Y"'
     const A_TURN_MAY_SHOW_FOR_MS = 10_000
     const WELL_BEFORE_THAT_MS = 8_000
+    const A_FIRST_PROMPT_HOLDS_MESSAGES_FOR_MS = 30_000
+    const WAITS_FOR_AN_HOUR_MS = 3_600_000
+    const LONG_PROMPT = 'Fix the side bar. '.repeat(1000)
+    const HELD = { commands: true, messages: true }
+    const LET_IN = { commands: false, messages: false }
 
     const warning = (content: string): object => ({
       type: 'system',
@@ -1999,25 +2031,52 @@ describe.each([
     afterEach(() => vi.useRealTimers())
 
     const helperStartedWith = async (
-      launch: Partial<CreateTabOptions>
+      launch: Partial<CreateTabOptions>,
+      { socketShowsAfterMs = 0 } = {}
     ): Promise<{
       writes: (...records: object[]) => Promise<void>
       beginsATurn: () => Promise<void>
+      itsSessionStarts: () => Promise<void>
+      anotherSessionSends: (text: string, withinMs?: number) => Promise<unknown>
+      holdsWhatWouldReachItsBox: () => Promise<{ commands: boolean; messages: boolean }>
       sent: string[]
     }> => {
       const sent: string[] = []
+      const waitingUntilReady = new Set<() => void>()
+      const whenReady = (_tabId: string, ready: () => boolean, ms: number): Promise<boolean> =>
+        new Promise((resolve) => {
+          waitingUntilReady.add(() => ready() && resolve(true))
+          setTimeout(() => resolve(ready()), ms)
+        })
       let promptsHeard = 0
+      let startsHeard = 0
       const tracker = trackerWiredAsTheAppWiresIt()
       const { pty } = recordingPty(TAB)
-      const socketOf = async (sessionId: string): Promise<string> => `socket of ${sessionId}`
+      const socketShows = socketShowsAfterMs
+        ? new Promise((shown) => setTimeout(shown, socketShowsAfterMs))
+        : Promise.resolve()
+      const socketOf = async (sessionId: string): Promise<string> => {
+        await socketShows
+        return `socket of ${sessionId}`
+      }
       const backend = claudeBackendIn(
         world,
-        { ...(pty as object), get: (id: string) => (id === TAB ? { alive: true } : undefined) },
+        {
+          ...(pty as object),
+          get: (id: string) => (id === TAB ? { alive: true } : undefined),
+          whenReady,
+          wakeReady: () => {
+            for (const lookAgain of waitingUntilReady) lookAgain()
+          }
+        },
         {
           machine: { run: recordingSsh().run },
           realTracker: tracker,
           remoteTargets: () => (remote ? [{ host: MACHINE, paths: [] }] : []),
-          events: (_tabId, event) => void (event.type === 'prompt' && promptsHeard++),
+          events: (_tabId, event) => {
+            if (event.type === 'prompt') promptsHeard++
+            if (event.type === 'bound') startsHeard++
+          },
           messages: {
             writeLineInTurn: async (receiver, line) => {
               expect(receiver).toBe(`${remote ? `${MACHINE}:` : ''}socket of ${SESSION}`)
@@ -2063,16 +2122,35 @@ describe.each([
           tracker.bindSession(TAB, transcript, SESSION, world.repo, '', 'startup')
         await vi.waitFor(() => expect(tracker.list()[0].title).toBe(customTitle), { timeout: 5000 })
       }
+      const reports = (file: string, report: object): void => {
+        const hooks = remote ? mirrorHookDir(world.userData, MACHINE) : world.regDir
+        fs.mkdirSync(hooks, { recursive: true })
+        const line = JSON.stringify({ tabId: TAB, sessionId: SESSION, tmux: '', ...report })
+        fs.appendFileSync(path.join(hooks, file), `${line}\n`)
+      }
       return {
         sent,
         writes,
+        itsSessionStarts: async () => {
+          const start = { event: 'start', source: 'startup', cwd: world.repo, transcript }
+          reports(`${TAB}.status.jsonl`, start)
+          reports(`${TAB}.json`, start)
+          await vi.waitFor(() => expect(startsHeard).toBeGreaterThan(0), { timeout: 5000 })
+        },
+        holdsWhatWouldReachItsBox: async () => ({
+          commands: !backend.queueDrained(TAB),
+          messages: await backend.mightNotTakeAMessageNow(TAB, async () => true)
+        }),
+        anotherSessionSends: (text, withinMs = A_TURN_MAY_SHOW_FOR_MS) =>
+          backend.send(TAB, {
+            text,
+            senderPermission: 'prompting',
+            koloftWroteTheOpening: false,
+            sentBy: 'lead',
+            until: Date.now() + withinMs
+          }),
         beginsATurn: async () => {
-          const hooks = remote ? mirrorHookDir(world.userData, MACHINE) : world.regDir
-          fs.mkdirSync(hooks, { recursive: true })
-          fs.appendFileSync(
-            path.join(hooks, `${TAB}.status.jsonl`),
-            `${JSON.stringify({ tabId: TAB, event: 'prompt', sessionId: SESSION, tmux: '' })}\n`
-          )
+          reports(`${TAB}.status.jsonl`, { event: 'prompt' })
           await vi.waitFor(() => expect(promptsHeard).toBe(1), { timeout: 5000 })
         }
       }
@@ -2143,6 +2221,87 @@ describe.each([
         await helper.writes(...REFUSED)
         await vi.advanceTimersByTimeAsync(A_TURN_MAY_SHOW_FOR_MS)
         expect(helper.sent).toEqual([])
+      }
+    )
+
+    // ADR-0071
+    it.each([
+      { until: 'its first prompt begins a turn', begins: true },
+      { until: 'the time its sender gave is over, if that comes first', begins: false }
+    ])(
+      `a message another session sends right after its start ${remote ? 'waits until $until' : 'goes in at once and does not wait until $until'}`,
+      async ({ begins }) => {
+        const helper = await helperStartedWith({ firstPrompt: 'Fix the side bar' })
+        await helper.writes()
+        const sending = helper.anotherSessionSends('and the changelog')
+        await vi.advanceTimersByTimeAsync(WELL_BEFORE_THAT_MS)
+        expect(helper.sent).toHaveLength(remote ? 0 : 1)
+        if (begins) await helper.beginsATurn()
+        else await vi.advanceTimersByTimeAsync(A_TURN_MAY_SHOW_FOR_MS - WELL_BEFORE_THAT_MS)
+        await sending
+        expect(helper.sent).toEqual([expect.stringContaining('and the changelog')])
+        if (!begins) return
+        await helper.anotherSessionSends('and the tests')
+        expect(helper.sent).toHaveLength(2)
+      }
+    )
+
+    // ADR-0071
+    it.each<{
+      ends: string
+      firstPrompt?: string
+      end: (helper: Awaited<ReturnType<typeof helperStartedWith>>) => Promise<unknown>
+    }>([
+      { ends: 'begins a turn', end: (helper) => helper.beginsATurn() },
+      {
+        ends: 'turns out to be a command it does not know',
+        end: (helper) => helper.writes(...REFUSED)
+      },
+      {
+        ends: 'has begun no turn in the 30 s after its session started, and 2 ms more for each character',
+        firstPrompt: LONG_PROMPT,
+        end: async (helper) => {
+          await helper.itsSessionStarts()
+          const holdsForMs = A_FIRST_PROMPT_HOLDS_MESSAGES_FOR_MS + 2 * LONG_PROMPT.length
+          await vi.advanceTimersByTimeAsync(holdsForMs - 1000)
+          expect(await helper.holdsWhatWouldReachItsBox()).toEqual(remote ? HELD : LET_IN)
+          await vi.advanceTimersByTimeAsync(1000)
+        }
+      }
+    ])(
+      remote
+        ? 'has Koloft type no command into its box and tell a sender its message may wait, however long a question holds its start, and lets that message in the moment its first prompt $ends'
+        : 'never has a command of Koloft’s or a message held back, before or after its first prompt $ends',
+      async ({ end, firstPrompt = TASK }) => {
+        const helper = await helperStartedWith({ firstPrompt })
+        await helper.writes()
+        const sending = helper.anotherSessionSends('and the changelog', WAITS_FOR_AN_HOUR_MS)
+        await vi.advanceTimersByTimeAsync(2 * A_FIRST_PROMPT_HOLDS_MESSAGES_FOR_MS)
+        expect(await helper.holdsWhatWouldReachItsBox()).toEqual(remote ? HELD : LET_IN)
+        expect(helper.sent).toHaveLength(remote ? 0 : 1)
+        await end(helper)
+        expect(await helper.holdsWhatWouldReachItsBox()).toEqual(LET_IN)
+        await sending
+        expect(helper.sent).toEqual([expect.stringContaining('and the changelog')])
+      }
+    )
+
+    // ADR-0071
+    it.runIf(remote)(
+      'a message another session sends while a question holds its start for longer than 30 s still waits, once it takes messages, until its first prompt begins a turn',
+      async () => {
+        const socketShowsAfterMs = A_FIRST_PROMPT_HOLDS_MESSAGES_FOR_MS + 10_000
+        const helper = await helperStartedWith(
+          { firstPrompt: 'Fix the side bar' },
+          { socketShowsAfterMs }
+        )
+        await helper.writes()
+        const sending = helper.anotherSessionSends('and the changelog', 2 * socketShowsAfterMs)
+        await vi.advanceTimersByTimeAsync(socketShowsAfterMs + WELL_BEFORE_THAT_MS)
+        expect(helper.sent).toEqual([])
+        await helper.beginsATurn()
+        await sending
+        expect(helper.sent).toEqual([expect.stringContaining('and the changelog')])
       }
     )
 

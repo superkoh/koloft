@@ -4,12 +4,12 @@ import type { DiscordRelay } from './relay'
 
 export const toChannel = (
   channelId: string,
-  poster: () => Pick<DiscordRelay, 'say' | 'card'> | null | undefined
+  poster: () => Pick<DiscordRelay, 'say' | 'commandResult'> | null | undefined
 ): SlashReplyTo => ({
   where: 'post what it prints in Discord',
   say: (text) => poster()?.say(channelId, text),
   result: ({ target, header, body }) =>
-    void poster()?.card(channelId, {
+    poster()?.commandResult(target.tabId, channelId, {
       accent: target.overseer ? CONDUCTOR_ACCENT : accentOf(target.name),
       header,
       body
