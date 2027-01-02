@@ -9,18 +9,18 @@ import { BROWSER_RELAY_FILE } from './remote/browserRelay'
 const SCAN_DEADLINE_MS = 5000
 const SCAN_FINISHED = 'scanned'
 
-// PLATFORM§59 PLATFORM§67
+// PLATFORM§3 PLATFORM§59 PLATFORM§67
 export const SESSION_PORTS_SH = String.raw`tags() {
   if [ -r /proc/self/environ ]; then
     grep -a -o -s -E 'KOLOFT_(TAB_ID|HOLD_TAB)=[^[:cntrl:]]+' /proc/[0-9]*/environ | sed 's#^/proc/\([0-9]*\)/environ:[^=]*=#\1 #'
   else
-    ps -A -E -ww -o pid= -o command= | awk '{ s = $0; while (match(s, /KOLOFT_(TAB_ID|HOLD_TAB)=[^ ]+/)) { t = substr(s, RSTART, RLENGTH); sub(/^[^=]*=/, "", t); print $1, t; s = substr(s, RSTART + RLENGTH) } }'
+    ps -A -E -ww -o pid= -o command= | LC_ALL=C awk '{ s = $0; while (match(s, /KOLOFT_(TAB_ID|HOLD_TAB)=[^ ]+/)) { t = substr(s, RSTART, RLENGTH); sub(/^[^=]*=/, "", t); print $1, t; s = substr(s, RSTART + RLENGTH) } }'
   fi
 }
 panes=" "
 [ -n "$2" ] && panes=" $(tmux -L koloft list-panes -s -t "=$2:" -F '#{pane_pid}' 2>/dev/null | tr '\n' ' ')"
 table=$(ps -A -ww -o pid= -o ppid= -o args=) || exit 1
-members=$({ tags; echo -; printf '%s\n' "$table"; } | awk -v ids="$1" -v panes="$panes" '
+members=$({ tags; echo -; printf '%s\n' "$table"; } | LC_ALL=C awk -v ids="$1" -v panes="$panes" '
 !table && $0 == "-" { table = 1; next }
 !table { tagged[++t] = $1; tag[t] = $2; next }
 { pid = $1; up[pid] = $2; a = $0; sub(/^ *[0-9]+ +[0-9]+ */, "", a); args[pid] = a; order[++m] = pid }
@@ -66,7 +66,7 @@ export function parseSessionPorts(stdout: string): ListeningPort[] | null {
   const found = new Map<number, ListeningPort>()
   let pid = 0
   for (const line of lines) {
-    const member = /^P (\d+) (.*)$/.exec(line)
+    const member = /^P (\d+) (.*)$/s.exec(line)
     if (member) commandOf.set(Number(member[1]), member[2])
     else if (line.startsWith('p')) pid = Number(line.slice(1))
     else if (line.startsWith('n')) {
@@ -80,9 +80,12 @@ export function parseSessionPorts(stdout: string): ListeningPort[] | null {
 }
 
 const runHere = makeExec(SCAN_DEADLINE_MS)
+const PS_PRINTS_EVERY_LETTER_AS_ITSELF = 'LC_CTYPE=UTF-8'
 
+// PLATFORM§3
 export function scanPortsHere(tags: string[]): Promise<string> {
-  return runHere('/bin/sh', ['-c', SESSION_PORTS_SH, 'ports', tags.join(' ')])
+  const scan = ['/bin/sh', '-c', SESSION_PORTS_SH, 'ports', tags.join(' ')]
+  return runHere('/usr/bin/env', [PS_PRINTS_EVERY_LETTER_AS_ITSELF, ...scan])
 }
 
 export async function scanPortsOnMachine(
