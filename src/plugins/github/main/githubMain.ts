@@ -24,7 +24,7 @@ import { isUnderAnyRoot } from '@core/isUnderAnyRoot'
 import { pluginStateOf } from '@core/switches'
 import { within } from '@core/within'
 import { gitPlatformName, isGhPlatform } from '@shared/gitAccountOps'
-import { pickRemoteUrl, serverNamed } from '@shared/githubUrl'
+import { pickRemote, serverNamed } from '@shared/githubUrl'
 import { barePath, formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
 import type { GitAccount, GitAccountView } from '@shared/types'
 import { plugin } from '../plugin'
@@ -177,8 +177,8 @@ export function startGithubMain(d: GithubMainDeps): GithubMain {
 
   const repoOfWorkspace = async (wsPath: string): Promise<string | undefined> => {
     const repos = d.repos(wsPath)
-    const url = pickRemoteUrl((await repos.git(wsPath, REMOTES_GH_READS)) ?? '')
-    if (url) return ownerSlashNameOnAnyHost(url)
+    const remote = pickRemote((await repos.git(wsPath, REMOTES_GH_READS)) ?? '')
+    if (remote) return ownerSlashNameOnAnyHost(remote.url)
     const { amongSeveral } = await repos.placeOf(wsPath, false)
     return amongSeveral?.own?.split('/').slice(1).join('/')
   }

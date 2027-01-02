@@ -41,6 +41,7 @@ import {
   runsStillWaitingOnWorkTheyLeft
 } from '@shared/cronHistory'
 import {
+  CONNECTION_FULL_NOTICE,
   endedRowNote,
   isCronEffort,
   type BackendId,
@@ -614,10 +615,9 @@ export class CronRunner {
       }
       return { git: await this.d.gitDirExists(workspacePath) }
     } catch (error) {
-      return {
-        reason: 'unreachable',
-        note: `${remote?.host} cannot be reached: ${errorText(error)}`
-      }
+      const why = errorText(error)
+      const said = why === CONNECTION_FULL_NOTICE ? '' : ' cannot be reached'
+      return { reason: 'unreachable', note: `${remote?.host}${said}: ${why}` }
     }
   }
 

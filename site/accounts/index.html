@@ -460,8 +460,8 @@
           <mark class="hl">Assist</mark> is Koloft's own AI. It does small jobs for Koloft, and it
           is always on. Your butler, the AI you talk to, runs on it too. It runs on your accounts.
           Each small job costs a little of the plan or API balance of the account it runs on: about
-          a cent or less for most. Putting GitHub things in order can cost more: on Claude and Codex
-          it uses a bigger model. There is nothing to set up for the small jobs.
+          a cent or less for most. Putting GitHub things and mails in order can cost more: on Claude
+          and Codex it uses a bigger model. There is nothing to set up for the small jobs.
         </p>
         <p>The small jobs:</p>
         <ul class="dash">
@@ -485,6 +485,10 @@
             Put the GitHub issues and pull requests that wait for you in order, only once you turn a
             GitHub account on in Settings ▸ Inbox (see
             <a href="../sessions/#github-cards">the Inbox</a>)
+          </li>
+          <li>
+            Pick out the mails you must deal with, only once you turn a Gmail mailbox on there (see
+            <a href="../sessions/#mail-cards">mails in the Inbox</a>)
           </li>
         </ul>
         <p>
@@ -542,25 +546,25 @@
           </li>
           <li>
             each agent gets about 15 seconds to answer. If it fails or is too slow, the job tries
-            the next one. After 30 seconds in all, the job stops trying. Putting GitHub things in
-            order may take longer: about a minute for each agent
+            the next one. After 30 seconds in all, the job stops trying. Putting GitHub things and
+            mails in order may take longer: about a minute for each agent
           </li>
           <li>
-            you see no note about it, with one exception: while new GitHub things have no place in
-            the order yet, the Inbox says so, like <code>3 new things not ranked yet</code>
+            you see no note about it, with one exception: while new GitHub things or mails have no
+            place in the order yet, the Inbox says so, like <code>3 new things not ranked yet</code>
           </li>
           <li>
             when no answer comes, the job goes on its own way: the session is named after the first
             line of its task; the handover note stays in English; the card lists every doc the agent
             wrote; and in
-            <kbd>⌘P</kbd> your words go to a helper of your butler. New GitHub things stay out of
-            the Inbox until an answer comes
+            <kbd>⌘P</kbd> your words go to a helper of your butler. New GitHub things and mails stay
+            out of the Inbox until an answer comes
           </li>
           <li>
             when none of your accounts can run Assist (each is turned off or not working, or its
             agent is off in Settings ▸ Sessions), the <kbd>⌘P</kbd> button still reads
             <code>Ask AI</code>, but ⏎ opens the folder picker with your words kept (unless you
-            named a folder with @), and no new GitHub cards come into the Inbox
+            named a folder with @), and no new GitHub or mail cards come into the Inbox
           </li>
         </ul>
 
@@ -897,20 +901,28 @@
             if Koloft cannot reach the machine when you click <code>Remove</code>, the account stays
             listed and the row says so, with <code>Try again</code>,
             <code>Remove from list anyway</code> and <code>Cancel</code>.
-            <code>Remove from list anyway</code> only takes it off the list: its token file stays on
-            the machine, and the account keeps working there until Koloft next updates that machine
+            <code>Remove from list anyway</code> only takes it off the list: its token file, and any
+            SSH key Koloft made for it, stay on the machine, and the account keeps working there
+            until Koloft next updates that machine
           </li>
-          <li><code>Make a key</code> (below) is for this Mac only; there is none for a machine</li>
         </ul>
         <h3>Servers that allow SSH only</h3>
         <p>
-          Some GitLab and Gitea servers allow SSH only. Then the
+          Some GitLab and Gitea servers allow SSH only. Say you picked an account for a folder, and
+          the folder's git address is an SSH one. When Koloft's own fetch then fails because the
+          server allows SSH only, the
           <a href="../sessions/#git-panel">git panel</a> says
           <code>This server allows SSH only — bob has no SSH key on this Mac yet.</code> with a
           <code>Make a key for bob</code> button. Press it, and Koloft makes the key, shows it with
-          <code>Copy key</code> and <code>Open SSH keys page</code>, and <code>Check again</code>
-          tells you whether the server knows it yet. Pushes and fetches in that folder then use that
-          key.
+          <code>Copy key</code> and <code>Open SSH keys page</code>, and
+          <code>Check again</code> tells you whether the server knows it yet. Pushes and fetches in
+          that folder then use that key.
+        </p>
+        <p>
+          In a <a href="../remote/">remote folder</a> it works the same way, and the panel names the
+          machine instead of this Mac. The key is made on that machine. Only its public half, the
+          part you give to the server, comes to your Mac. Click <code>Remove</code> on the account,
+          and its key is deleted from the machine too.
         </p>
 
         <h2 id="gmail">Gmail</h2>
@@ -935,6 +947,10 @@
             mailbox you connected
           </li>
           <li>
+            Turn the mailbox on in Settings ▸ Inbox too, if you like: then the mails you must deal
+            with become cards in your <a href="../sessions/#mail-cards">Inbox</a>
+          </li>
+          <li>
             Koloft locks the app password like your other tokens, and does not show it to the agents
           </li>
           <li>
@@ -944,8 +960,8 @@
           </li>
           <li>
             Turn off the <code>Gmail</code> switch in Settings ▸ Connectors, and
-            <code>koloft gmail</code> stops in every session. Your mailboxes and the folders you
-            picked are kept
+            <code>koloft gmail</code> stops in every session, and its mail cards leave your Inbox.
+            Your mailboxes and the folders you picked are kept
           </li>
         </ul>
         <p>Every agent can do this, on your Mac and in a <a href="../remote/">remote folder</a>.</p>

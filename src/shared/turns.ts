@@ -102,6 +102,7 @@ export class ReplyTails {
 export class TurnLog {
   private turns: Turn[] = []
   private ended = new WeakSet<Turn>()
+  private promptIds = new WeakMap<Turn, string>()
   private silentTurnsDroppedAfter = new WeakMap<Turn, number>()
   private tails = new ReplyTails()
   private lines = new WeakMap<Turn, TurnLine[]>()
@@ -169,6 +170,14 @@ export class TurnLog {
 
   holdsUnended(turn: Turn | undefined): turn is Turn {
     return !!turn && this.turns.includes(turn) && !this.ended.has(turn)
+  }
+
+  tookPrompt(turn: Turn, promptId: string): void {
+    this.promptIds.set(turn, promptId)
+  }
+
+  unendedThatTook(promptId: string): Turn | undefined {
+    return this.turns.find((turn) => this.promptIds.get(turn) === promptId && !this.ended.has(turn))
   }
 
   end(turn: Turn): boolean {

@@ -234,7 +234,7 @@ import { allLimitedNotice } from './accountPicker'
 import { accountModels } from './accountModels'
 import { flushLayout, loadLayout, saveLayout } from './layout'
 import { rowsLeftUnderAnOldHome, settingsOfTheMovedRow } from './movedHome'
-import { ensureNotesFile, keepTheOldNoteToo, notesBaseDir } from './notes'
+import { ensureNotesFile, keepTheOldNoteToo, notesBaseDir, shareNoNoteFromNowOn } from './notes'
 import { rowsToAdopt } from '@shared/firstRun'
 import {
   isWorkspaceWorkbenchKey,
@@ -330,7 +330,8 @@ import {
   type SignInFolderKind,
   type GitPlatform,
   type GitTokenAdd,
-  START_CALLED_OFF
+  START_CALLED_OFF,
+  CONNECTION_FULL_NOTICE
 } from '@shared/types'
 import {
   ACCOUNT_KINDS_OF,
@@ -452,7 +453,7 @@ import { isHandsOn, OwnerPresence, type OwnerWhere } from '@core/presence'
 import { koloftAssist } from './assist'
 import { endOneShots, oneShotsEnded } from './oneShotsAtQuit'
 import { AgentsMain, NO_START_PICK, NO_SUCH_ACTION } from '@core/agent/agentsMain'
-import { AGENT_OF_UNNAMED_OLD_DATA, agentManifest } from '@core/agent/registry'
+import { AGENT_OF_UNNAMED_OLD_DATA, agentManifest, agentOfAccountKind } from '@core/agent/registry'
 import { createProject } from './newProject'
 import { routeSession } from './sessionRouter'
 import { TreeRemovals } from './treeRemovals'
@@ -845,6 +846,9 @@ const slashDeps: PluginStartDeps['sessions']['slash'] = {
   ownerPressedAKeySince: (tabId, at) => ownerInput.pressedAKeySince(tabId, at),
   ownerPressedEnterSince: (tabId, at) => ownerInput.pressedEnterSince(tabId, at),
   timesKoloftReached: (tabId) => ptyMgr.timesKoloftReached(tabId),
+  koloftReachedAt: (tabId) => ptyMgr.koloftReachedAt(tabId),
+  aMessageIsOnItsWay: (tabId) => sessionCommand.aMessageIsOnItsWay(tabId),
+  turnSince: (tabId) => runtime.turnSince(tabId),
   ownerTypedWordsSince: (tabId, at) => ownerInput.typedWordsSince(tabId, at),
   ownerHasUnsentWords: (tabId) => ownerInput.hasUnsentWords(tabId),
   ready: (tabId, ready, ms) => ptyMgr.whenReady(tabId, ready, ms),
@@ -1264,17 +1268,25 @@ function isTheTabTheOwnerPicked(tabId: string): boolean {
   const picked = uiActiveTabId
   return !!picked && (picked === tabId || sleepers.liveTabOf(picked) === tabId)
 }
+function ownerIsHereAndPicked(tabId: string): boolean {
+  return !ownerAway() && isTheTabTheOwnerPicked(tabId)
+}
+const A_KEY_IS_IN_ITS_SESSION_WITHIN_MS = 500
 const askingAgain = new Set<string>()
 // CC§3 CODEX§34 AGY§14
 async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
   if (askingAgain.has(tabId) || !attention.asksAgainOnceOpened(tabId)) return
-  if (!isTheTabTheOwnerPicked(tabId)) return
+  if (!ownerIsHereAndPicked(tabId)) return
   askingAgain.add(tabId)
   try {
     if (!(await tabReady(tabId, RESUMED_TAB_READY_MS, false))) return
     const host = remoteHostOfTab(tabId)
     const pulled = host && remoteSync?.nextPullDone(host)
     if (pulled) await Promise.race([pulled, sleep(RESUMED_TAB_READY_MS)])
+    do {
+      await compositionDone()
+      await sleep(A_KEY_IS_IN_ITS_SESSION_WITHIN_MS)
+    } while (userIsComposing())
     const status = runtime.statusOf(tabId)
     const notNow =
       status === 'working' ||
@@ -1282,7 +1294,7 @@ async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
       !attention.asksAgainOnceOpened(tabId) ||
       sessionCommand.aMessageIsOnItsWay(tabId) ||
       slashDeps.ownerHasUnsentWords(tabId) ||
-      !isTheTabTheOwnerPicked(tabId)
+      !ownerIsHereAndPicked(tabId)
     if (notNow) return
     const reask = attention.questionToAskAgain(tabId)
     if (await nudge.askAgain(tabId, reask)) attention.askedAgain(tabId)
@@ -1506,6 +1518,7 @@ function ownerSeesTheTabTheyWatch(): void {
   if (!tabId) return
   attention.seen(tabId, sessionOfTab(tabId)?.sessionId || sleepers.get(tabId)?.sessionId)
   withdrawOsNotification(tabId)
+  void askAgainIfKoloftClosedItsQuestion(sleepers.liveTabOf(tabId))
 }
 
 function osNotificationText(event: AttentionEvent): { title: string; body: string } {
@@ -3968,7 +3981,7 @@ app.whenReady().then(() => {
     toast: (text) => sendToRenderer(CH.toast.show, text),
     notice: async (text) =>
       (await handOver?.tell(butlerRecipient(), text, discordMarks('quiet'))) ?? false,
-    news: [TODO_NEWS, GUIDE_MOVED_NEWS, HOW_TO_ASK_NEWS],
+    news: [TODO_NEWS, GUIDE_MOVED_NEWS, HOW_TO_ASK_NEWS, startedPlugins.github.GITHUB_NEWS],
     noticeWhileOpen: async (text) =>
       (await handOver?.tell(butlerWhileOpen(), text, discordMarks('quiet'))) ?? false,
     pluginsOn: switchesThatAct,
@@ -4582,6 +4595,7 @@ app.whenReady().then(() => {
   screen.on('display-metrics-changed', requestWebglRepair)
 
   markKeyAccountsSavedOnDisk()
+  shareNoNoteFromNowOn(notesBaseDir(), workspaceMgr?.pinnedPathList() ?? [])
   bringRowsFromAnOldHome()
   createWindow()
   takeErrorsNobodyCaught()
@@ -5766,13 +5780,15 @@ async function resumeRow(
     const why =
       plan.reason === 'unreachable'
         ? `${machineOfRow(row)} cannot be reached.`
-        : plan.reason === 'sign-in-first'
-          ? signInFirstNotice(machineOfRow(row))
-          : 'its folder is gone.'
+        : plan.reason === 'connection-full'
+          ? CONNECTION_FULL_NOTICE
+          : plan.reason === 'sign-in-first'
+            ? signInFirstNotice(machineOfRow(row))
+            : 'its folder is gone.'
     return {
       ok: false,
       error: couldNotStart(row.title, why),
-      outOfReach: plan.reason === 'unreachable'
+      outOfReach: plan.reason === 'unreachable' || plan.reason === 'connection-full'
     }
   }
   const opening = sessionBackends.resume({
@@ -6180,7 +6196,8 @@ const hosts = new Hosts(
         firstHeartbeatDone: () => remoteSync?.firstRoundDone(machine) ?? Promise.resolve(),
         loginPath: () => gitAccounts?.machineLoginPath(machine) ?? Promise.resolve(''),
         updateSwitches: (shellFiles) =>
-          gitAccounts?.machineUpdateSwitches(machine, shellFiles) ?? (async () => ({}))
+          gitAccounts?.machineUpdateSwitches(machine, shellFiles) ?? (async () => ({})),
+        wasATabHere: (tabId) => savedOpenTabs.tabs.some((tab) => tab.tabIds?.includes(tabId))
       }
     })
 )
@@ -6385,7 +6402,16 @@ function registerIpc(): void {
     setAccountEnabled(name, kind, enabled === true)
     pushAccounts()
   })
-  ipcMain.handle(CH.accounts.probe, () => probeAllForPanel())
+  ipcMain.handle(CH.accounts.probe, async (_e, recheck: unknown) => {
+    const cannotRun = accountViews().filter((a) => a.enabled && a.whyNoProgram)
+    if (recheck === true && cannotRun.length > 0) {
+      await probeAllInFlight?.catch(() => {})
+      for (const id of new Set(cannotRun.map((a) => agentOfAccountKind(a.kind)!)))
+        sessionBackends.get(id).forgetAvailability()
+      pushToSessions.toolsChanged()
+    }
+    return probeAllForPanel()
+  })
   ipcMain.handle(
     CH.accounts.beginSignIn,
     (_e, kind: unknown, name: unknown, again: unknown): Promise<SignInStart> | SignInStart =>
@@ -6598,12 +6624,14 @@ function registerIpc(): void {
   ipcMain.handle(CH.gitAccounts.dismiss, (_e, wsPath: unknown) =>
     isText(wsPath) ? gitAccounts?.dismiss(wsPath) : undefined
   )
-  ipcMain.handle(CH.gitAccounts.makeSshKey, (_e, wsPath: unknown) =>
-    isText(wsPath) ? gitAccounts?.makeSshKey(wsPath) : undefined
-  )
-  ipcMain.handle(CH.gitAccounts.checkSshKey, (_e, wsPath: unknown) =>
-    isText(wsPath) ? gitAccounts?.checkSshKey(wsPath) : undefined
-  )
+  ipcMain.handle(CH.gitAccounts.makeSshKey, async (_e, wsPath: unknown) => {
+    const problem = isText(wsPath) && (await gitAccounts?.makeSshKey(wsPath))
+    if (problem) sendToRenderer(CH.toast.show, problem)
+  })
+  ipcMain.handle(CH.gitAccounts.checkSshKey, async (_e, wsPath: unknown) => {
+    const problem = isText(wsPath) && (await gitAccounts?.checkSshKey(wsPath))
+    if (problem) sendToRenderer(CH.toast.show, problem)
+  })
   ipcMain.handle(CH.project.create, (_e, parent: unknown, name: unknown) =>
     typeof parent === 'string' && parent && typeof name === 'string'
       ? createProject(hosts.of(parent), parent, name, addWorkspacePath)

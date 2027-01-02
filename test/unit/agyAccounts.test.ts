@@ -19,12 +19,13 @@ import {
   type AgyHomeAccountsDeps
 } from '../../src/agents/agy/main/agyAccounts'
 import { agyOneShot } from '../../src/agents/agy/main/agyCatalog'
-import type { AccountMeta, AccountView } from '../../src/shared/types'
+import type { AccountMeta, AccountView, BackendAvailability } from '../../src/shared/types'
 import { FAILED_READ_RETRY_MS } from '../../src/shared/accountUsage'
 import type { AgentAccounts } from '../../src/core/agent/agentsMain'
 import { AgySessions } from '../../src/agents/agy/main/agySessions'
 import { start } from '../../src/agents/agy/main/start'
 import type { KoloftForAgents, KoloftSessions } from '../../src/main/agentServices'
+import { usage as agyUsage } from '../../src/agents/agy/renderer/usage'
 import { AGY_NOT_INSTALLED } from '../../src/agents/agy/shared/agyInstaller'
 import {
   bothSidesHoldThemes,
@@ -360,6 +361,77 @@ describe("mergeAgyHooks (agy's hooks.json, AGY§12)", () => {
       mine: { Stop: [{ command: '/owner/stop' }] }
     })
   })
+
+  const command = '/owner/hook'
+  const good = { Stop: [{ type: 'command', command }] }
+  const koloft = { Stop: [{ type: 'command', command: '/k/hook Stop' }] }
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a list named entries', { entries: [{ path: 'x' }] }],
+    ['a list named inherits', { inherits: [{ path: 'x' }] }],
+    ['a list named exclude', { exclude: [{ path: 'x' }] }],
+    ['a $schema address', { $schema: 'https://example.com/hooks.json' }],
+    ['a plain string', { note: 'mine' }],
+    ['a switch that is not true or false', { odd: { ...good, enabled: 'false' } }],
+    ['one bad event beside a good one', { odd: { ...good, PreInvocation: 'x' } }],
+    ['one empty hook beside a good one', { odd: { Stop: [{}, ...good.Stop] } }],
+    ['a bad event in small letters', { odd: { stop: 'x' } }],
+    ['a switched-off hook of a wrong type', { odd: { enabled: false, Stop: [{ type: 'http' }] } }],
+    ['a hook with no command', { odd: { Stop: [{ type: 'command' }] } }],
+    ['a command hook with a prompt', { odd: { Stop: [{ command, prompt: 'x' }] } }],
+    ['a command hook with a model', { odd: { Stop: [{ command, model: 'x' }] } }],
+    ['a prompt hook with a command', { odd: { Stop: [{ type: 'prompt', prompt: 'x', command }] } }],
+    [
+      'a prompt hook with an unknown model',
+      { odd: { Stop: [{ type: 'prompt', prompt: 'x', model: 'y' }] } }
+    ],
+    [
+      'a command whose empty spelling is written last',
+      { odd: { Stop: [{ command: '', Command: command }] } }
+    ],
+    ['a timeout in quotes', { odd: { Stop: [{ command, timeout: '5' }] } }],
+    ['a timeout with a fraction', { odd: { Stop: [{ command, timeout: 1.5 }] } }],
+    ['a timeout past 32 bits', { odd: { Stop: [{ command, timeout: 2 ** 31 }] } }],
+    [
+      'a tool matcher that is a number',
+      { odd: { PreToolUse: [{ matcher: 1, hooks: good.Stop }] } }
+    ],
+    ['a bad hook in a tool group', { odd: { PostToolUse: [{ hooks: [{ type: 'http' }] }] } }]
+  ])("leaves out %s, which agy refuses, and keeps the owner's good hook", (_, refused) => {
+    writeJson(hooksOf(owners), { ...refused, mine: good })
+    mergeAgyHooks(home, owners, koloft)
+    expect(readJson(hooksOf(home))).toEqual({ mine: good, koloft })
+  })
+
+  it("keeps every one of the owner's hooks that agy accepts, however unusual", () => {
+    const accepted = {
+      entries: good,
+      $schema: good,
+      empty: {},
+      off: { ...good, enabled: false },
+      smallLetters: { stop: [{ Command: command }] },
+      emptyValues: {
+        enabled: null,
+        PreToolUse: null,
+        Stop: [{ type: null, command, timeout: null }]
+      },
+      namesAgyDoesNotKnow: {
+        description: 'x',
+        Banana: 1,
+        Stop: [{ command, async: true, cwd: 1 }]
+      },
+      prompt: { Stop: [{ type: 'prompt', prompt: 'say ok' }] },
+      promptWithModel: { Stop: [{ type: 'prompt', prompt: 'say ok', model: 'flash_lite' }] },
+      timeouts: { Stop: [-1, 0, 2 ** 31 - 1].map((timeout) => ({ command, timeout })) },
+      tools: {
+        PreToolUse: [null, {}, { hooks: good.Stop }, { matcher: '(', hooks: null }],
+        PostToolUse: good.Stop
+      }
+    }
+    writeJson(hooksOf(owners), accepted)
+    mergeAgyHooks(home, owners, koloft)
+    expect(readJson(hooksOf(home))).toEqual({ ...accepted, koloft })
+  })
 })
 
 describe('agySignedIn (AGY§5 AGY§6)', () => {
@@ -653,7 +725,7 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
     expect(keychainRead).toHaveBeenCalledWith('agy-home', 'work')
   })
 
-  it("a read that throws, as when a file in the owner's ~/.gemini is in the way of the account's folder, shows the account's row as failed, as a read that fails does", async () => {
+  it("a read that throws, as when a file in the owner's ~/.gemini is in the way of the account's folder, shows the account's row as failed, as a read that fails does, and no longer says that agy is missing", async () => {
     const acct: AccountMeta = {
       name: 'work',
       kind: 'agy-home',
@@ -665,7 +737,9 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
     const blocker = path.join(owners, SHARED_FOLDERS[0])
     fs.mkdirSync(path.dirname(blocker), { recursive: true })
     fs.writeFileSync(blocker, '')
-    const usageViews = new Map<string, Partial<AccountView>>()
+    const usageViews = new Map<string, Partial<AccountView>>([
+      ['agy-home:work', { probeError: 'unknown', whyNoProgram: AGY_NOT_INSTALLED }]
+    ])
     const pushHomeAccount = vi.fn()
     const { probeAgyAccounts } = agyHomeAccounts({
       app: { getPath: () => path.join(root, 'userData') },
@@ -691,16 +765,18 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     await probeAgyAccounts()
     logged.mockRestore()
-    expect(usageViews.get('agy-home:work')?.probeError).toBe('unknown')
+    const row = agyUsage.account({ ...acct, ...usageViews.get('agy-home:work') }, Date.now())
+    expect(row.pane.instead).toEqual(['Probe failed'])
     expect(pushHomeAccount).toHaveBeenCalledWith('work', 'agy-home')
   })
 
   it.each([
-    [AGY_NOT_INSTALLED, 'program-missing'],
-    ['Could not load the shell environment.', 'network']
+    AGY_NOT_INSTALLED,
+    'Could not run Antigravity CLI from your shell environment.',
+    'Could not load the shell environment for Antigravity. Check that your login shell starts successfully.'
   ])(
-    'a Google sign-in whose agy cannot be run because %j is marked %s',
-    async (reason, probeError) => {
+    'a Google sign-in whose agy cannot be run says why beside the use read before, and no longer once a read fails for another cause or works: %s',
+    async (reason) => {
       const acct: AccountMeta = {
         name: 'work',
         kind: 'agy-home',
@@ -715,6 +791,19 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
         onboardingComplete: true
       })
       fs.writeFileSync(agyTokenFile(signedInHome), '{}')
+      const agy = path.join(root, 'agy')
+      const agyAnswers = (script: string): void =>
+        fs.writeFileSync(agy, `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+      const tellsTheUse = `echo '${JSON.stringify({
+        command: {
+          data: {
+            groups: [{ name: 'Gemini', buckets: [{ window: '5h', remaining_fraction: 0.6 }] }]
+          }
+        }
+      })}'`
+      const cannotRun: BackendAvailability = { id: 'agy', available: false, reason }
+      const runs: BackendAvailability = { id: 'agy', available: true }
+      let program = runs
       const usageViews = new Map<string, Partial<AccountView>>()
       const { probeAgyAccounts } = agyHomeAccounts({
         app: { getPath: () => userData },
@@ -733,15 +822,28 @@ describe('probeAgyAccounts (a probe round of every Antigravity account)', () => 
         keychainWrite: async () => true,
         ownersGemini: () => owners,
         agySessions: () =>
-          ({
-            availability: async () => ({ id: 'agy', available: false, reason })
-          }) as unknown as AgySessions,
+          ({ availability: async () => program, cliBinary: agy }) as unknown as AgySessions,
         signInInATab: async () => {
           throw new Error('no sign-in here')
         }
       })
-      await probeAgyAccounts()
-      expect(usageViews.get('agy-home:work')?.probeError).toBe(probeError)
+      const readAndSay = async (): Promise<{ used: number | null; failure: string | null }> => {
+        await probeAgyAccounts()
+        const row = agyUsage.account({ ...acct, ...usageViews.get('agy-home:work') }, Date.now())
+        return { used: row.bars[0].used, failure: row.failureBesideBars }
+      }
+      agyAnswers(tellsTheUse)
+      expect(await readAndSay()).toEqual({ used: 0.4, failure: null })
+      program = cannotRun
+      expect(await readAndSay()).toEqual({ used: 0.4, failure: reason })
+      program = runs
+      agyAnswers('exit 1')
+      expect(await readAndSay()).toEqual({ used: 0.4, failure: 'Probe failed: network' })
+      program = cannotRun
+      expect(await readAndSay()).toEqual({ used: 0.4, failure: reason })
+      program = runs
+      agyAnswers(tellsTheUse)
+      expect(await readAndSay()).toEqual({ used: 0.4, failure: null })
     }
   )
 })

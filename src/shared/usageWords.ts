@@ -1,4 +1,4 @@
-import type { ProbeErrorKind } from './types'
+import type { AccountView, BackendAvailability, ProbeErrorKind } from './types'
 import type { Subline } from './accountUsage'
 
 // CC§7
@@ -31,6 +31,17 @@ export function probeErrorLabel(e: ProbeErrorKind): string {
     default:
       return 'Probe failed'
   }
+}
+
+export type ReadFailure = Pick<AccountView, 'probeError' | 'whyNoProgram'>
+
+export function whyAReadFailed(program?: BackendAvailability): ReadFailure {
+  const whyNoProgram = program?.available === false ? program.reason : undefined
+  return { probeError: whyNoProgram ? 'unknown' : 'network', whyNoProgram }
+}
+
+export function readFailureLabel(a: ReadFailure): string | null {
+  return a.whyNoProgram ?? (a.probeError ? probeErrorLabel(a.probeError) : null)
 }
 
 function stamp(countdown: boolean, epoch: number, now: number): string {

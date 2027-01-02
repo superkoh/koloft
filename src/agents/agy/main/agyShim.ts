@@ -13,7 +13,10 @@ const AGY_FLAGS_FOLLOWED_BY_A_VALUE = [
   '--add-dir',
   '--agent',
   '--conversation',
+  '-r',
+  '--resume',
   '--effort',
+  '--hub-port',
   '-i',
   '--prompt-interactive',
   '--input-format',
@@ -23,7 +26,8 @@ const AGY_FLAGS_FOLLOWED_BY_A_VALUE = [
   '--model',
   '--output-format',
   '--print-timeout',
-  '--project'
+  '--project',
+  '--settings'
 ].join('|')
 
 // AGY§1

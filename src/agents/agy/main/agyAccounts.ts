@@ -38,8 +38,9 @@ import { knownEfforts, type ListedModel } from '@shared/sessionPicks'
 import { record } from '@core/unknownValue'
 import { oneShotsEnded, untilKoloftQuits } from '../../../main/oneShotsAtQuit'
 import { readJson, writeWholeBeforeVisible } from '../../../main/jsonDrops'
+import { agyTakesTheHookEntry } from './agyHooks'
 import { AGY_APP_DIR } from './agyStore'
-import { AGY_NOT_INSTALLED } from '../shared/agyInstaller'
+import { whyAReadFailed, type ReadFailure } from '@shared/usageWords'
 import { runsPlaywrightMcp } from '../../../main/browserControlEnv'
 
 const AGY_HOMES = 'agy-homes'
@@ -555,9 +556,9 @@ export function mergedAgyHooks(
   owners: Record<string, unknown>,
   koloft: Record<string, unknown>
 ): Record<string, unknown> {
-  const rest = { ...owners }
-  delete rest[KOLOFT_HOOK_ENTRY]
-  return { ...rest, [KOLOFT_HOOK_ENTRY]: koloft }
+  const ownersAsWritten = record(sortedDeep(owners))
+  const agyTakes = Object.entries(ownersAsWritten).filter(([, e]) => agyTakesTheHookEntry(e))
+  return { ...Object.fromEntries(agyTakes), [KOLOFT_HOOK_ENTRY]: koloft }
 }
 
 // AGY§42
@@ -736,13 +737,13 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
           key,
           Array.isArray(quota)
             ? { quota, quotaAt: Date.now() }
-            : { ...usageViews.get(key), probeError: quota }
+            : { ...usageViews.get(key), ...quota }
         )
       } else usageViews.set(key, agyApiKeyRoute(home) ? { apiKey: true } : {})
     } catch (err) {
       console.error(`[koloft] could not probe the Antigravity account ${name}:`, err)
       agyProbedAt.set(name, Date.now())
-      usageViews.set(key, { ...usageViews.get(key), probeError: 'unknown' })
+      usageViews.set(key, { ...usageViews.get(key), ...whyAReadFailed(), probeError: 'unknown' })
     }
     pushHomeAccount(name, 'agy-home')
   }
@@ -752,16 +753,14 @@ export function agyHomeAccounts(deps: AgyHomeAccountsDeps) {
     return ((await agySessions?.availability())?.available && agySessions?.cliBinary) || undefined
   }
 
-  async function agyUsage(home: string): Promise<QuotaBucket[] | 'program-missing' | 'network'> {
+  async function agyUsage(home: string): Promise<QuotaBucket[] | ReadFailure> {
     const agySessions = deps.agySessions()
     const availability = await agySessions?.availability()
-    if (availability?.available === false && availability.reason === AGY_NOT_INSTALLED)
-      return 'program-missing'
     const binary = availability?.available && agySessions?.cliBinary
-    if (!binary) return 'network'
+    if (!binary) return whyAReadFailed(availability)
     return (
       (await readAgyQuota(binary, { ...agySessions?.defaultEnv, ...agyAccountEnv() }, home)) ??
-      'network'
+      whyAReadFailed()
     )
   }
 
