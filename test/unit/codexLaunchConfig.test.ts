@@ -98,6 +98,37 @@ describe('the permission flags of a new Codex tab on a machine when the person p
       trusted: '-s workspace-write',
       notTrusted: ''
     },
+    ...[
+      {
+        sets: 'full access and the read-only profile in one file, where the profile counts, as in Codex',
+        sandbox_mode: 'danger-full-access',
+        default_permissions: ':read-only',
+        sandbox: 'read-only'
+      },
+      {
+        sets: 'read-only and the full-access profile in one file, where the profile counts, as in Codex',
+        sandbox_mode: 'read-only',
+        default_permissions: ':danger-full-access',
+        sandbox: 'danger-full-access'
+      },
+      {
+        sets: 'full access beside a profile the person wrote, which no flag can carry, so the tab gets no more than workspace-write',
+        sandbox_mode: 'danger-full-access',
+        default_permissions: 'my-own-profile',
+        sandbox: 'workspace-write'
+      },
+      {
+        sets: 'read-only beside a profile the person wrote, which stays read-only',
+        sandbox_mode: 'read-only',
+        default_permissions: 'my-own-profile',
+        sandbox: 'read-only'
+      }
+    ].map(({ sets, sandbox, ...both }) => ({
+      sets,
+      account: { ...both, approval_policy: 'never' },
+      trusted: `-a never -s ${sandbox}`,
+      notTrusted: `-a never -s ${sandbox}`
+    })),
     {
       sets: 'neither',
       account: { sandbox_mode: null, approval_policy: null },

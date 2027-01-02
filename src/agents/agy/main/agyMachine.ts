@@ -1,5 +1,6 @@
 import type { Machine } from '../../../main/host/machine'
 import { needsSignIn, problemOf, sshLinkBroke, WantsSignIn } from '../../../main/remote/ssh'
+import { noAnswerFrom } from '../../../main/resumePlan'
 import { record } from '@core/unknownValue'
 import {
   backgroundTasksIn,
@@ -142,8 +143,6 @@ export async function agyConversationTitle(
   return undefined
 }
 
-export class AgyMachineOutOfReach extends Error {}
-
 interface ListedOnAMachine {
   rows: SummaryRow[]
   ownersSettings: unknown
@@ -156,7 +155,7 @@ export async function agyConversations(
 ): Promise<SummaryRow[]> {
   const r = await machine.run(listAgyCmd(accountNames))
   if (needsSignIn(r)) throw new WantsSignIn(problemOf(r))
-  if (sshLinkBroke(r)) throw new AgyMachineOutOfReach(problemOf(r))
+  if (sshLinkBroke(r)) throw noAnswerFrom(r, problemOf(r))
   if (r.code !== 0) throw new Error(problemOf(r))
   const { rows, ownersSettings, accountsSettings } = JSON.parse(
     r.stdout.toString('utf8')
@@ -174,6 +173,8 @@ export async function launchAgy(machine: Machine, spec: AgyMachineLaunch): Promi
   )
   const attach = opened.mode === 'attach'
   const loginPath = attach ? '' : await opened.loginPath
+  // AGY§3
+  const env = attach ? undefined : { ...(await spec.updateSwitchesNow()), ...spec.env }
   return {
     attach,
     tmuxName: opened.tmuxName,
@@ -183,7 +184,7 @@ export async function launchAgy(machine: Machine, spec: AgyMachineLaunch): Promi
     launchCommand: () =>
       opened.launchCommand(spec.tabId, {
         cwd: machine.bare(spec.cwd),
-        env: attach ? undefined : spec.env,
+        env,
         portOffset: spec.portOffset,
         standing: spec.standing,
         loginPath,

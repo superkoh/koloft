@@ -114,7 +114,7 @@ const sshWhoseSharedConnectionIsFull = (secondConnection: string): void => {
       `case "$*" in *${shq(KOLOFTS_QUESTIONS)}) [ ! -f ${JSON.stringify(roomForTheConfigQuestion)} ] || . ${JSON.stringify(roomForTheConfigQuestion)};; esac`,
       'case "$*" in',
       `  *%C-spill*) ${secondConnection};;`,
-      `  *) echo "${SSH_MASTER_FULL}" >&2; echo "Permission denied (password)." >&2; exit 255;;`,
+      `  *) echo "${SSH_MASTER_FULL}" >&2; exit 255;;`,
       'esac',
       ''
     ].join('\n'),

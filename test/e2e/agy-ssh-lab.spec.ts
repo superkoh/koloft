@@ -1049,7 +1049,7 @@ test.describe('Antigravity sessions on real sshd machines behind a company jump 
         await page.evaluate((id) => window.api.terminal.write(id, '/tasks\r'), tabId)
         await expect
           .poll(() => terminalText(page, tabId), { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
-          .toContain('k Kill Task')
+          .toContain('k kill task')
         await page.evaluate((id) => window.api.terminal.write(id, 'k'), tabId)
         await expect(running).toHaveText('↻ 1', { timeout: A_TURN_THROUGH_THE_MIRROR_MS })
       },

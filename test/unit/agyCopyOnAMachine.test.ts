@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { spawnSync } from 'child_process'
-import { createHash } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { app } from 'electron'
@@ -21,6 +21,7 @@ vi.mock('../../src/main/cliRuntime', async (importOriginal) =>
 
 import type { CreateTabOptions } from '@shared/types'
 import { MIN_AGY_VERSION } from '../../src/agents/agy/main/agyMinimum'
+import { agySessionKey } from '../../src/agents/agy/main/agySessionKey'
 import type { AgySessions } from '../../src/agents/agy/main/agySessions'
 import { isNewer } from '../../src/main/releaseNotes'
 import type { TestedVersions } from '../../src/main/testedVersions'
@@ -29,13 +30,13 @@ import {
   MACHINE,
   makeWorld,
   recordingPty,
-  shellOnThisMacAsTheMachine,
   type AgySetup,
   type World
 } from './helpers/agentTabs'
 import { A_DAY_MIN, machineWithOwnCopies } from './helpers/machineWithOwnCopies'
 import { good, ownCopyTestsOf, THIS_KOLOFT, writeProgram } from './helpers/ownCopy'
 import { ONLY_A_NEWER_AGY_KNOWS_IT, standInAgy } from './helpers/standInAgy'
+import { theirLoginShellThere } from './helpers/theirLoginShell'
 
 const TOO_OLD = '1.3.9'
 const LAST_THAT_TAKES_THE_TOKEN_ONLY_AS_A_FLAG = '1.5.9'
@@ -64,6 +65,8 @@ let opened: AgySessions[]
 const machineThere = machineWithOwnCopies({ command: 'agy', home: () => home })
 const { inHome, linesOf, write, onItsPath, give, copies, theMachineIs, theLine, lastTouched } =
   machineThere
+const theirLoginShell = theirLoginShellThere(machineThere)
+const { theirProfileSays, theirLoginShellReads } = theirLoginShell
 const { listFor, aNewListSays } = ownCopyTestsOf({
   agent: 'agy',
   home: () => world.home,
@@ -147,6 +150,7 @@ beforeEach(async () => {
   list = listFor(THIS_KOLOFT)
   tabsMade = 0
   opened = []
+  theirLoginShell.isAPlainShThatIsNeverAsked()
   machineThere.setUp({
     beforeTheLine: `if [ "$url" = ${INSTALLER} ]; then
   printf '%s\\n' 'cp "$HOME/from-the-installer" "$HOME/.local/bin/agy"'
@@ -197,12 +201,7 @@ async function tab(
     ...account,
     testedVersions: list,
     error: (message) => message.includes(AGY_ON_THIS_MAC) || notices.push(message),
-    machine: {
-      run: shellOnThisMacAsTheMachine(
-        () => home,
-        () => '/bin/sh'
-      )
-    }
+    machine: { run: theirLoginShell.run, ...theirLoginShell.says() }
   })
   opened.push(sessions)
   await sessions.launch({
@@ -215,6 +214,7 @@ async function tab(
   for (const name of ['ran', 'args-of-the-last', 'env-of-the-last'])
     fs.rmSync(inHome(name), { force: true })
   const { status, onTheScreen } = await run(script)
+  await theirLoginShell.hasAnsweredEveryAsk()
   fs.cpSync(inHome('.koloft', 'hook-sessions'), path.join(world.home, 'mirror-hooks'), {
     recursive: true
   })
@@ -570,6 +570,63 @@ describe('a person’s own agy there, newer than the listed version', () => {
     expect(lookedIn).toHaveLength(1)
     expect(fs.existsSync(lookedIn[0])).toBe(false)
     expect(modesAfter).toEqual(readOnly)
+  })
+})
+
+// AGY§3 PLATFORM§33
+describe('the update switch in the shell profile there', () => {
+  it.each([
+    { shell: 'zsh', file: '.zshrc', given: () => '/bin/zsh' },
+    { shell: 'sh', file: '.profile', given: () => '/bin/sh' },
+    theirLoginShell.aBashWhoseProfileLoadsItsBashrc,
+    theirLoginShell.aFishThatRewritesItsOwnFileAtEachStart
+  ])(
+    'set while Koloft is open, and taken out again, is followed by the person’s own agy in the very next tab, new, resumed or scheduled, when the file is $file of $shell',
+    async ({ file, given }) => {
+      const switchInEachKindOfTab = async (): Promise<(string | undefined)[]> => {
+        const switches: (string | undefined)[] = []
+        for (const asked of [
+          {},
+          { resumeSessionId: agySessionKey(randomUUID(), MACHINE) },
+          { scheduled: true }
+        ]) {
+          const there = await tab(asked)
+          expect(there, there.onTheScreen).toMatchObject({ status: 0, ran: personsAgy() })
+          switches.push(there.env.AGY_CLI_DISABLE_AUTO_UPDATE)
+        }
+        return switches
+      }
+      thePersonHas(OLDER)
+      await theListNamesNone()
+      theirLoginShellReads(given(), file)
+      expect(await switchInEachKindOfTab()).toEqual([undefined, undefined, undefined])
+      theirProfileSays(file, 'export AGY_CLI_DISABLE_AUTO_UPDATE=true')
+      expect(await switchInEachKindOfTab()).toEqual(['true', 'true', 'true'])
+      theirProfileSays(file)
+      expect(await switchInEachKindOfTab()).toEqual([undefined, undefined, undefined])
+    }
+  )
+
+  it('reaches the person’s own agy with the very value they gave, as agy judges it, and nothing else of their login shell does, not even a switch of Claude Code', async () => {
+    thePersonHas(LISTED)
+    theirLoginShellReads(
+      '/bin/zsh',
+      '.zshrc',
+      'export AGY_CLI_DISABLE_AUTO_UPDATE="As They Like" DISABLE_AUTOUPDATER=1'
+    )
+    const { ran, env } = await tab()
+    expect(ran).toBe(personsAgy())
+    expect(env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('As They Like')
+    expect(env).not.toHaveProperty('DISABLE_AUTOUPDATER')
+    expect(env).not.toHaveProperty('A_KEY_OF_THEIR_SHELL')
+  })
+
+  it('never lets Koloft’s own copy update itself, whatever it says', async () => {
+    koloftHas(LISTED)
+    theirLoginShellReads('/bin/zsh', '.zshrc', 'export AGY_CLI_DISABLE_AUTO_UPDATE=false')
+    const there = await tab()
+    expect(there.ran).toBe(copyOf(LISTED))
+    expect(mayUpdateItself(there)).toBe(false)
   })
 })
 
