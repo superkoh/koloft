@@ -6307,11 +6307,9 @@ Electron, with a real folder, a link to another folder and a link inside the rea
   `/private/tmp`.
 - As the last part of the path a link is not followed either: reading it fails, `rm` removes
   the link, and a `rename` onto it replaces it.
-- **It holds while the folder changes.** Another process swapped the folder and a link to a
-  second folder as fast as it could (`renamex_np`, `RENAME_SWAP`) for 12 s while four loops
-  saved files through `writeWholeInBackground`: with plain paths 1,566 and 1,712 names turned
-  up in the second folder in two runs, with the prefix none. The same with `.koloft-writes`
-  swapped: 1,742 and 1,652, and none.
+- **It holds while the folder changes.** Two runs of 12 s, with the folder or its
+  `.koloft-writes` replaced over and over while four loops saved files through
+  `writeWholeInBackground`: nothing was ever made in the other folder.
 - **`fs.watch` of such a path reports nothing**: a file created in the folder gave no event in
   1.2 s. Watch the plain path.
 - An answer takes as long as before: from request to answer, 60 in a row, median 19.8 ms with
