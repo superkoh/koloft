@@ -1134,6 +1134,22 @@ export interface BrowserPageFullscreen {
   on: boolean
 }
 
+export interface PageSpot {
+  right: number
+  bottom: number
+}
+
+export interface PageSelection {
+  guestId: number
+  end: PageSpot | null
+}
+
+export interface PageWords {
+  said: string
+  words: string
+  around: { before: string; after: string } | null
+}
+
 export interface BrowserPermissionRefusal {
   origin: string
   permission: string
@@ -1761,6 +1777,7 @@ export interface BackendSessionRow {
 export interface SessionRow extends BackendSessionRow, SessionSource {
   resident?: boolean
   parentId?: string
+  wayUp?: string[]
   inBackground?: InBackground
 }
 
@@ -1828,6 +1845,7 @@ export interface WorkspaceRows {
     claim?: WorkspaceClaim
   }
   rows: SessionRow[]
+  waysUpOfEndedTabs?: Record<string, string[] | undefined>
 }
 
 export interface WorktreeInfo {

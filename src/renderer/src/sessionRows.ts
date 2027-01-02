@@ -410,13 +410,26 @@ export function withEndedRows(all: WorkspaceRows[], tabs: readonly EndedTab[]): 
   return all.map((w) => {
     const here = lost.filter((t) => t.ended.wsPath === w.workspace.path)
     if (!here.length) return w
-    const kept = here.map(({ title, ended: { row } }): SessionRow => ({
+    const kept = here.map(({ id, sessionId, title, ended: { row } }): SessionRow => ({
       ...row,
+      wayUp: w.waysUpOfEndedTabs?.[sessionId ?? id] ?? row.wayUp,
       title: row.pending ? title : row.title,
       running: false,
       pending: false
     }))
-    return { ...w, rows: [...kept, ...w.rows] }
+    const rowOn = (wayUp: string[] = []): string | undefined => {
+      for (const id of wayUp) {
+        const drawn = here.find((t) => [t.id, t.sessionId, t.ended.row.id].includes(id))?.ended.row
+          .id
+        if (drawn || shown.has(id)) return drawn ?? id
+      }
+      return undefined
+    }
+    const placed = [...kept, ...w.rows].map((r) => ({
+      ...r,
+      parentId: rowOn(r.wayUp) ?? r.parentId
+    }))
+    return { ...w, rows: placed }
   })
 }
 

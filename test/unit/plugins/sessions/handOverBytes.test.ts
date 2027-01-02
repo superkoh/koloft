@@ -364,7 +364,7 @@ async function bench(scene: Scene): Promise<Bench> {
   let before = new Map<string, string>()
   return {
     run: async (args) => {
-      before = filesIn(world.home)
+      before = withThePiecesOfAMessageJoined(filesIn(world.home))
       const r = await verbs.verb(args, { tabId: scene.from, cwd: caller.cwd, session: caller })
       reply = `exit ${r.exit}: ${r.text}`
       return reply
@@ -381,7 +381,7 @@ async function bench(scene: Scene): Promise<Bench> {
           ...carrying(appServer.started, "Codex's app-server"),
           ...carrying(onTheMachine.ran, 'run on the machine'),
           ...carrying(codexRan, 'run on the machine for Codex'),
-          ...filesWritten(before, filesIn(world.home))
+          ...filesWritten(before, withThePiecesOfAMessageJoined(filesIn(world.home)))
         ].join('\n'),
         world
       )
@@ -406,7 +406,8 @@ function carrying(value: unknown, where: string): string[] {
   return []
 }
 
-const SAID = /said|task-first/
+const SAID = /said|task-first|\.first-/
+const NUMBER_OF_A_PIECE = /(?<=\.first-)\d+$/
 const HOOK_SCRIPTS_FOLDER = `scripts${path.sep}`
 
 function filesIn(dir: string): Map<string, string> {
@@ -417,6 +418,15 @@ function filesIn(dir: string): Map<string, string> {
       .filter((rel) => fs.lstatSync(path.join(dir, rel)).isFile())
       .map((rel) => [rel, fs.readFileSync(path.join(dir, rel), 'utf8')])
   )
+}
+
+function withThePiecesOfAMessageJoined(files: Map<string, string>): Map<string, string> {
+  const joined = new Map<string, string>()
+  for (const [rel, text] of files) {
+    const message = rel.replace(NUMBER_OF_A_PIECE, 'all its pieces in order')
+    joined.set(message, (joined.get(message) ?? '') + text)
+  }
+  return joined
 }
 
 function filesWritten(before: Map<string, string>, after: Map<string, string>): string[] {

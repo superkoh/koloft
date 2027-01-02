@@ -6,6 +6,8 @@ h=$(COPYFILE_DISABLE=1 tar cf - --no-xattrs -C '<home>/userData/remote/tabs/pty-
 ANT_ACCOUNT='work'
 KOLOFT_AGY_SIGN_IN='{"token":"web-sign-in"}'
 
+=== file pty-t1.first-000000 ===
+FIRST PROMPT 
 === file pty-t1.hooks.json ===
 {
   "koloft": {
@@ -113,6 +115,13 @@ if [ "$1" = run ]; then
   [ -f "$HOME/.koloft/tabs/pty-t1.env" ] && { set -a; . "$HOME/.koloft/tabs/pty-t1.env"; set +a; rm -f "$HOME/.koloft/tabs/pty-t1.env"; }
   [ -f "$HOME/.koloft/tabs/pty-t1.pass" ] && { set -a; . "$HOME/.koloft/tabs/pty-t1.pass"; set +a; rm -f "$HOME/.koloft/tabs/pty-t1.pass"; }
   [ -n "$KOLOFT_TAB_PASS" ] && ( umask 077; printf 'set-environment -t %s KOLOFT_TAB_ID %s\nset-environment -t %s KOLOFT_TAB_PASS %s\n' "m-pty-t1-t" pty-t1 "m-pty-t1-t" "$KOLOFT_TAB_PASS" > "$HOME/.koloft/tabs/pty-t1.keys" ) && tmux -L koloft source-file "$HOME/.koloft/tabs/pty-t1.keys"; rm -f "$HOME/.koloft/tabs/pty-t1.keys"
+  KOLOFT_FIRST_IDLE_FILE="$HOME/.koloft/tabs/pty-t1.idle"; rm -f "$HOME/.koloft/tabs/pty-t1.idle"; export KOLOFT_FIRST_IDLE_FILE
+  ( trap 'exit' HUP TERM; trap 'rm -f "$HOME/.koloft/tabs/pty-t1.idle" "$HOME/.koloft/tabs/pty-t1.first-"*' EXIT; while kill -0 $$; do
+    { [ -e "$HOME/.koloft/tabs/pty-t1.idle" ] || grep -q '"agent_state" *: *"idle"' "$HOME/.koloft/hook-sessions/pty-t1.agy.jsonl"; } || { sleep 0.2; continue; }
+    for f in "$HOME/.koloft/tabs/pty-t1.first-"*; do until tmux -L koloft load-buffer -b first-pty-t1 "$f" \; paste-buffer -d -r -p -b first-pty-t1 -t "$TMUX_PANE"; do kill -0 $$ || exit; sleep 0.2; done; rm -f "$f"; sleep 0.05; done
+    for k in Enter; do sleep 0.3; tmux -L koloft send-keys -t "$TMUX_PANE" $k; done
+    break
+  done ) </dev/null >/dev/null 2>&1 &
   trap : INT QUIT
   trap 'rm -f "$T.start.$$.json"; exit 129' HUP
   (
@@ -151,7 +160,7 @@ if [ "$1" = run ]; then
   chosen="$KOLOFT_AGY_PROGRAM"; unset KOLOFT_AGY_PROGRAM
   if [ -n "$chosen" ]; then version=${chosen%/*}; version=${version##*/}; export AGY_CLI_DISABLE_AUTO_UPDATE=true; else version="$(cat "$M/agy.version" 2>/dev/null)"; fi
   c='--csrf_token=<token>'; awk -v a="$version" -v b=1.5.10 'BEGIN { if (split(a, x, ".") != 3) exit 1; split(b, y, "."); for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit (x[i] + 0 < y[i] + 0); exit 0 }' && { ANTIGRAVITY_SERVER_CSRF_TOKEN='<token>'; export ANTIGRAVITY_SERVER_CSRF_TOKEN; c=; }
-  set -- "${chosen:-agy}" --gemini_dir="$HOME/.koloft/agy"/'work' ${c:+"$c"} '--model' 'pinned-model' '--effort' 'high' '--mode' 'accept-edits' '-i' 'FIRST PROMPT'
+  set -- "${chosen:-agy}" --gemini_dir="$HOME/.koloft/agy"/'work' ${c:+"$c"} '--model' 'pinned-model' '--effort' 'high' '--mode' 'accept-edits'
   [ -x /usr/sbin/taskpolicy ] && set -- /usr/sbin/taskpolicy -a "$@"
   python3 -c 'import pty, termios' >/dev/null 2>&1 && exec python3 "$M/status-relay.py" "$@"
   exec "$@"
@@ -187,6 +196,7 @@ exited() {
 [ "$1" = attach ] && { b=$(cat "$HOME/.koloft/tabs/pty-t1.started-by" 2>/dev/null); n=""; [ -n "$b" ] && for c in "$(cat "$HOME/.koloft/tabs/$b.tmux" 2>/dev/null)" "$(cat "$HOME/.koloft/tabs/pty-t1.tmux" 2>/dev/null)" 'm-pty-t1-t'; do [ -n "$c" ] || continue; f=$(tmux -L koloft list-panes -s -t "=$c:" -F '#{pane_start_command}' 2>/dev/null | sed -n 's|.*/\.koloft/tabs/\([A-Za-z0-9._=-]*\)\.sh[\\"]* run.*|\1|p' | head -n 1); [ -n "$f" ] && { [ "$f" = pty-t1 ] || [ "$f" = "$b" ]; } && { n="$c"; break; }; done; [ -n "$n" ] || { n="$(cat "$HOME/.koloft/tabs/pty-t1.tmux" 2>/dev/null || echo 'm-pty-t1-t')"; [ -n "$b" ] && { s=$(tmux -L koloft list-panes -s -t "=$n:" -F '#{pane_start_command}' 2>/dev/null | sed -n 's|.*/\.koloft/tabs/\([A-Za-z0-9._=-]*\)\.sh[\\"]* run.*|\1|p' | head -n 1); [ -n "$s" ] && [ "$s" != pty-t1 ] && [ "$s" != "$b" ]; } && n=""; }; [ -n "$n" ] || { E="$HOME/.koloft/tabs/$b"; false; exited; }; endsUnderTheTabThatStarted "$n"; running=; grep -l -e "\"tmux\":\"$n\"" -e "\"event\":\"start\",\"sessionId\":\"${n#k-}\"" -e "\"sessionId\":\"${n#k-}\",.*\"tmux\":\"\"" "$HOME/.koloft/hook-sessions"/*.status.jsonl 2>/dev/null | while IFS= read -r g; do [ -n "$running" ] || { running=$(ps -A -o args= 2>/dev/null) || running=$(for p in /proc/[0-9]*/cmdline; do tr '\000' ' ' < "$p"; echo; done 2>/dev/null); [ -n "$running" ] || break; running=$(printf '%s\n' "$running" | LC_ALL=C sed '/^[^ ]*tmux /d'); }; t=${g##*/}; t=${t%.status.jsonl}; case "$running" in *"/.koloft/tabs/$t.sh run"*) continue ;; esac; rm -f "$g" "$HOME/.koloft/hook-sessions/$t.json"; done; if [ -n "$KOLOFT_TAB_PASS" ] && tmux -L koloft show-environment -t "$n" KOLOFT_TAB_PASS >/dev/null 2>&1; then u=$({ [ -n "$(tmux -L koloft list-clients -t "$n" 2>/dev/null)" ] && echo a-client-is-attached; tmux -L koloft show-environment -t "$n" KOLOFT_TAB_ID 2>/dev/null; tmux -L koloft show-environment -t "$n" KOLOFT_TAB_PASS 2>/dev/null; } | tr '\n' ' '); ( umask 077; printf 'set-environment -t %s KOLOFT_TAB_RAN_UNDER "%s"\n' "$n" "$u" > "$HOME/.koloft/tabs/pty-t1.keys" ) && tmux -L koloft source-file "$HOME/.koloft/tabs/pty-t1.keys"; unset u; [ -n "$KOLOFT_TAB_PASS" ] && ( umask 077; printf 'set-environment -t %s KOLOFT_TAB_ID %s\nset-environment -t %s KOLOFT_TAB_PASS %s\n' "$n" pty-t1 "$n" "$KOLOFT_TAB_PASS" > "$HOME/.koloft/tabs/pty-t1.keys" ) && tmux -L koloft source-file "$HOME/.koloft/tabs/pty-t1.keys"; rm -f "$HOME/.koloft/tabs/pty-t1.keys"; fi; unset KOLOFT_TAB_PASS; tmux -L koloft set -gq set-titles on \; set -gq set-titles-string '#{pane_title}' \; set -gq allow-passthrough on 2>/dev/null; tmux -L koloft -u attach -d -t "$n"; exited; }
 printf %s pty-t1 > "$HOME/.koloft/tabs/pty-t1.started-by"
 unset account_env; account_env=$(cat "$HOME/.koloft/tabs/pty-t1.env" 2>/dev/null); rm -f "$HOME/.koloft/tabs/pty-t1.env"
+trap 'rm -f "$HOME/.koloft/tabs/pty-t1.first-"*' EXIT
 sh "$M/ensure.sh" agy || exit $?
 cd '/home/me/proj' || exit 3
 rm -f "$HOME/.koloft/hook-sessions/pty-t1.json" "$HOME/.koloft/hook-sessions/pty-t1.status.jsonl" "$HOME/.koloft/hook-sessions/pty-t1.level" "$HOME/.koloft/tabs/pty-t1.exit" "$HOME/.koloft/tabs/pty-t1.screen" "$HOME/.koloft/tabs/pty-t1.tmux" "$HOME/.koloft/tabs/pty-t1.held-by"
@@ -195,7 +205,7 @@ if [ -n "$KOLOFT_TAB_PASS" ] && tmux -L koloft show-environment -t "m-pty-t1-t" 
 [ -n "$KOLOFT_TAB_PASS" ] && ( umask 077; printf 'KOLOFT_TAB_PASS=%s\n' "$KOLOFT_TAB_PASS" > "$HOME/.koloft/tabs/pty-t1.pass" ); unset KOLOFT_TAB_PASS
 [ -n "$account_env" ] && ( umask 077; printf '%s\n' "$account_env" > "$HOME/.koloft/tabs/pty-t1.env" ); unset account_env
 endsUnderTheTabThatStarted 'm-pty-t1-t'
-tmux -L koloft set -gq set-titles on \; set -gq set-titles-string '#{pane_title}' \; set -gq allow-passthrough on 2>/dev/null; s=$(stty size 2>/dev/null); case "$s" in '0 '*|*' 0') s= ;; esac; i=$(tmux -L koloft -u -f "$M/tmux.conf" new-session -d -P -F '#{session_id}' ${s:+-x ${s#* } -y ${s% *}} -s 'm-pty-t1-t' 'sh "$HOME/.koloft/tabs/pty-t1.sh" run') || { rm -f "$HOME/.koloft/tabs/pty-t1.env" "$HOME/.koloft/tabs/pty-t1.pass"; tmux -L koloft has-session -t '=m-pty-t1-t' 2>/dev/null || exited; i='=m-pty-t1-t'; }
+tmux -L koloft set -gq set-titles on \; set -gq set-titles-string '#{pane_title}' \; set -gq allow-passthrough on 2>/dev/null; s=$(stty size 2>/dev/null); case "$s" in '0 '*|*' 0') s= ;; esac; i=$(tmux -L koloft -u -f "$M/tmux.conf" new-session -d -P -F '#{session_id}' ${s:+-x ${s#* } -y ${s% *}} -s 'm-pty-t1-t' 'sh "$HOME/.koloft/tabs/pty-t1.sh" run') && trap - EXIT || { rm -f "$HOME/.koloft/tabs/pty-t1.env" "$HOME/.koloft/tabs/pty-t1.pass"; tmux -L koloft has-session -t '=m-pty-t1-t' 2>/dev/null || exited; i='=m-pty-t1-t'; }
 tmux -L koloft -u attach -d -t "$i"
 exited
 

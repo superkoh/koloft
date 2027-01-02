@@ -17,7 +17,14 @@ import {
   waitBooted,
   wsRows
 } from '../e2e/helpers/p1'
-import { claudePrompts } from '../e2e/helpers/workbench'
+import {
+  REPORT_WORDS,
+  claudePrompts,
+  openInBrowse,
+  pageCommentBox,
+  pageCommentButton,
+  writeReport
+} from '../e2e/helpers/workbench'
 import {
   BROWSER,
   INSPECT_MODE_SETTLES_MS,
@@ -699,6 +706,48 @@ test.describe('a real Mac screen: keys, mouse, Dock, banners and input methods a
       selectInputSource(ABC_LAYOUT)
       await browser.close().catch(() => {})
       await server.close()
+    }
+  })
+
+  test('with macOS Pinyin, after words of an HTML file’s page are selected with the real mouse and ✎ comment is clicked, the word typed next comes out as the picked word in the comment box, not in the page, and the words stay selected in the page', async ({
+    shown: { app, page },
+    env
+  }, testInfo) => {
+    const report = writeReport(env.workspaces.a)
+    const tabId = await sessionIn(page, 'ws-a')
+    await openInBrowse(page, report)
+    const guest = await guestByUrl(app, '/docs/report.html')
+    await guest.evaluate(() => {
+      const heard = { keys: 0 }
+      Object.assign(window, { heard })
+      addEventListener('keydown', () => heard.keys++, true)
+    })
+    try {
+      await switchToPinyinInTheSessionTerminal(app, page, tabId)
+      const field = guest.locator('#field')
+      realClick(await screenPointInGuest(app, page, field))
+      await expect(field).toBeFocused()
+
+      const words = guest.locator('#limit')
+      const middle = await screenPointInGuest(app, page, words)
+      const half = (await words.boundingBox())!.width / 2 - 1
+      realDrag({ x: middle.x - half, y: middle.y }, { x: middle.x + half, y: middle.y })
+      const selected = (): Promise<string> => guest.evaluate(() => String(window.getSelection()))
+      await expect.poll(selected).toBe(REPORT_WORDS)
+      const button = pageCommentButton(page)
+      await expect(button).toBeEnabled()
+      screenshot(testInfo.outputPath('comment-button.png'))
+
+      realClick(await screenPointOf(app, button))
+      const note = pageCommentBox(page).locator('textarea')
+      await expect(note).toBeFocused()
+      await typeAWordInto(note, '你好')
+      screenshot(testInfo.outputPath('comment-box.png'))
+      expect(await selected()).toBe(REPORT_WORDS)
+      await expect(field).toHaveValue('')
+      expect(await guest.evaluate('window.heard.keys')).toBe(0)
+    } finally {
+      selectInputSource(ABC_LAYOUT)
     }
   })
 
