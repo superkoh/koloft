@@ -3385,6 +3385,7 @@ app.whenReady().then(() => {
   webPages.watchGestures()
   setupPermissionCleanup()
   pageTools.watchAudio()
+  pageTools.watchLoadedAddresses()
   pageTools.watchFullscreen()
 
   sweepStaleGitRequestDirs(pidAlive)

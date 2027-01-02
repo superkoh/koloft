@@ -6304,3 +6304,33 @@ sandboxed command runs in a process namespace of its own"). No Codex ran in this
 
 Koloft dependents: `requestCallerWaits` (`src/main/host/sshHost.ts`), which is told the number a
 `koloft` command knows itself by.
+
+## §108 What a preload can read of the words selected in a page
+
+Measured 2026-12-31 and 2027-01-01, Electron 43.9.1, in hidden windows, the page's scripts
+running.
+
+- `webContents.executeJavaScriptInIsolatedWorld` waits until the page has loaded: with an
+  `<img>` whose server answers after 4 s, a call made 0.8 s after the start came back 3.3 s
+  later. A message to the preload (`mainFrame.send`) and its answer took 1 ms.
+- With `nodeIntegrationInSubFrames` the preload runs in an `<iframe srcdoc>` too; there
+  `window.top` is not its own `globalThis`.
+- A script of a `file://` page can give the page any other `file://` path with
+  `history.replaceState`, and `getURL()` then gives that one; `did-navigate` does not fire, only
+  `did-navigate-in-page`. On a page with the sandbox header of ADR-0045 the call throws.
+- A page that replaces `Selection.prototype.toString` changes nothing the preload reads.
+- The preload hears `selectionchange` and scrolling on a `file://` page and on a page served
+  with the sandbox header of ADR-0045, also when a script of the page made the selection.
+- `Selection.toString()` gives the words as CSS shows them: with `text-transform: uppercase`
+  they are in capitals, which the file's own text is not.
+- Words selected inside a closed shadow root: `toString()` gives them, and `getRangeAt(0)` is
+  a range inside that root, whose nodes a `TreeWalker` of the document never reaches.
+- A selection that ends at offset 0 of the next paragraph's text has a last rectangle there,
+  0 px wide.
+- Words selected in an `<input>`: `toString()` gives them, but `isCollapsed` is `true` and the
+  range has no rectangles.
+- Page zoom changes `innerWidth` and the rectangles alike: at 150 % a 600 px wide page has an
+  `innerWidth` of 400. A point as a share of `innerWidth` and `innerHeight` needs no zoom.
+
+Koloft dependents: `src/preload/selectedWords.ts`, `src/preload/guest.ts` and
+`PageTools.selectedWords` (`src/plugins/workbench/main/pageTools.ts`).

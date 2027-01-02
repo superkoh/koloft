@@ -3,6 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import { CH } from '@shared/ipcChannels'
 import { PLUGINS } from '@plugins/list'
+import { ownFilesOfPreload, runtimeImports } from './helpers/preloadFiles'
 
 const SRC = path.join(__dirname, '..', '..', 'src')
 const read = (...p: string[]): string => fs.readFileSync(path.join(SRC, ...p), 'utf8')
@@ -13,13 +14,23 @@ const CHANNEL_FILES = fs
   .map((name) => ({ name, text: read('main', name) }))
 const MAIN = [INDEX, ...CHANNEL_FILES.map((f) => f.text)].join('\n')
 const PRELOAD = read('preload', 'index.ts')
-const SANDBOXED = [read('preload', 'guest.ts'), read('preload', 'extAlias.ts')]
+const SANDBOXED_FILES = ['guest.ts', 'extAlias.ts'].map(ownFilesOfPreload)
+const SANDBOXED = SANDBOXED_FILES.map((files) =>
+  files.map((file) => fs.readFileSync(file, 'utf8')).join('\n')
+)
 const RENDERER_SIDE = [PRELOAD, ...SANDBOXED].join('\n')
 
 const byPath = new Map<string, string>()
 for (const [group, leaves] of Object.entries(CH))
   for (const [key, value] of Object.entries(leaves)) byPath.set(`CH.${group}.${key}`, value)
 const TABLE = new Set(byPath.values())
+
+const PRELOAD_SIDE = ['preload', 'plugins', 'shared', 'core'].flatMap((dir) =>
+  fs
+    .readdirSync(path.join(SRC, dir), { recursive: true, encoding: 'utf8' })
+    .filter((name) => /\.tsx?$/.test(name))
+    .map((name) => path.join(SRC, dir, name))
+)
 
 const filesUnder = (dir: string): string[] =>
   fs.existsSync(dir)
@@ -47,14 +58,15 @@ const PLUGIN_PARTS = await Promise.all(
     }
   })
 )
-const PLUGIN_CALL = String.raw`\b(?:ipc\.(handle|onEvent|on|push|invoke|sendSync|send|listen)\(\s*([^,)\s]+)|d\.(push)\(\s*(CHANNELS\.\w+))`
+const PLUGIN_CALL = String.raw`\b(?:ipc\.(handle|onEvent|on|push|invoke|sendSync|send|listen)\(\s*([^,)\s]+)|d\.(push)\(\s*(CHANNELS\.\w+)|mainFrame\.(ipc\.once|send)\(\s*(CHANNELS\.\w+))`
 const CALL_KIND: Record<string, string> = { onEvent: 'on', sendSync: 'send' }
+const CALL_KIND_TO_A_PAGE: Record<string, string> = { 'ipc.once': 'on', send: 'push' }
 const pluginCalls = (p: (typeof PLUGIN_PARTS)[number]): { call: string; channel: string }[] =>
   [...`${p.main}\n${p.preload}`.matchAll(new RegExp(PLUGIN_CALL, 'g'))].map((m) => {
     const call = m[1] ?? m[3]
-    const named = m[2] ?? m[4]
+    const named = m[2] ?? m[4] ?? m[6]
     return {
-      call: CALL_KIND[call] ?? call,
+      call: m[5] ? CALL_KIND_TO_A_PAGE[m[5]] : (CALL_KIND[call] ?? call),
       channel: p.table[named.replace(/^CHANNELS\./, '')] ?? named
     }
   })
@@ -194,11 +206,23 @@ describe('IPC channels', () => {
   })
 
   // PLATFORM§6
-  it('the two sandboxed preloads spell their channels as strings, because importing the table would make them require a file their sandbox cannot load', () => {
-    for (const text of SANDBOXED) {
-      const runtimeImports = [...text.matchAll(/^import (?!type )[\s\S]*? from '([^']+)'/gm)]
-      expect(runtimeImports.map((m) => m[1])).toEqual(['electron'])
-      expect(text).not.toMatch(/\brequire\s*\(/)
+  it('the two sandboxed preloads require nothing but electron when they run, so they spell their channels as strings: what else they import is a file beside them that no other preload imports, as a shared one becomes a file their sandbox cannot load', () => {
+    for (const files of SANDBOXED_FILES) {
+      for (const file of files) {
+        const text = fs.readFileSync(file, 'utf8')
+        const notBesideIt = runtimeImports(text).filter((from) => !/^\.\/[^/]+$/.test(from))
+        expect({ [file]: notBesideIt.filter((from) => from !== 'electron') }).toEqual({
+          [file]: []
+        })
+        expect(text).not.toMatch(/\b(?:require|import)\s*\(/)
+      }
+      const [entry, ...beside] = files
+      expect(runtimeImports(fs.readFileSync(entry, 'utf8'))).toContain('electron')
+      const importedElsewhere = PRELOAD_SIDE.filter((file) => !files.includes(file)).flatMap(
+        (file) =>
+          runtimeImports(fs.readFileSync(file, 'utf8')).map((from) => path.basename(from, '.ts'))
+      )
+      for (const file of beside) expect(importedElsewhere).not.toContain(path.basename(file, '.ts'))
     }
   })
 })

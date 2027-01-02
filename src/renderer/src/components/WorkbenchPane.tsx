@@ -94,6 +94,7 @@ import { NewTabMenu, PageMoreMenu } from './WorkbenchMenus'
 import { WorkbenchTabStrip, type TabAudio } from './WorkbenchTabStrip'
 import { FileTabHost, TerminalHost } from './WorkbenchTabHosts'
 import { useCommentTarget } from './CommentBox'
+import { PageComment } from './PageComment'
 import {
   BLANK_RUNTIME,
   WebGuestHost,
@@ -852,6 +853,13 @@ export const WorkbenchPane = memo(function WorkbenchPane({
   const pickBlocked =
     commentTo.blocked ??
     (activeRuntime.fail || activeRuntime.crashed ? PICK_MSG_PAGE_NOT_SHOWN : null)
+  const pageIsShown = !sessionCold && !activeRuntime.fail && !activeRuntime.crashed
+  const commentableGuest =
+    (activeWebId &&
+      pageIsShown &&
+      activeTab?.popup === undefined &&
+      els.current.get(activeWebId)) ||
+    null
   const pick = useElementPick(
     session?.tabId ?? null,
     activeGuestId,
@@ -1786,6 +1794,14 @@ export const WorkbenchPane = memo(function WorkbenchPane({
           />
         )}
       </div>
+
+      <PageComment
+        tabId={activeWebId}
+        guest={commentableGuest}
+        guestId={activeGuestId()}
+        wsRoot={treeRoot}
+        commentTo={commentTo}
+      />
 
       {findOpen && (
         <WorkbenchFind
