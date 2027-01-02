@@ -2772,9 +2772,8 @@ function onKey(key) {
   if (panel) return panel.onKey(key)
   // AGY§23
   if (key === ESC) {
-    if (!turnRunning) return
-    typed = ''
-    return cancelTurn()
+    cancelTurn()
+    return
   }
   if (key === ENTER) {
     const line = typed
