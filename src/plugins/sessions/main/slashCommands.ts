@@ -22,6 +22,10 @@ const ESC_PRESSES_AT_MOST = 3
 // CODEX§21 AGY§23
 export const SCREEN_SHOWS_THE_OUTPUT_MS = 1200
 export const AN_ENTER_LANDS_WITHIN_MS = 2000
+// AGY§23
+export const A_TURN_SHOWS_AFTER_WHAT_STARTS_IT_WITHIN_MS = 6000
+export const A_MESSAGE_THAT_WAITED_FOR_A_TURN_STARTS_ITS_OWN_WITHIN_MS = 1000
+const LOOKS_AGAIN_IF_IT_MAY_TYPE_EVERY_MS = 50
 // CODEX§21
 const A_PAGE_TURNS_WITHIN_MS = 3000
 const A_TURNING_PAGE_IS_READ_EVERY_MS = 100
@@ -45,6 +49,9 @@ export interface SlashDeps {
   ownerPressedAKeySince(tabId: string, at: number): boolean
   ownerPressedEnterSince(tabId: string, at: number): boolean
   timesKoloftReached(tabId: string): number
+  koloftReachedAt(tabId: string): number | undefined
+  aMessageIsOnItsWay(tabId: string): boolean
+  turnSince(tabId: string): number
   ownerTypedWordsSince(tabId: string, at: number): boolean
   ownerHasUnsentWords(tabId: string): boolean
   ready(tabId: string, ready: () => boolean, ms: number): Promise<boolean>
@@ -166,6 +173,7 @@ function resultOf(
 export class SlashCommands {
   private pending = new Map<string, Pending>()
   private typings = 0
+  private line = new Map<string, Promise<void>>()
   private lastTyped = new Map<string, { typing: number; text: string; typedAt: number }>()
 
   constructor(private d: SlashDeps) {}
@@ -176,21 +184,60 @@ export class SlashCommands {
 
   run(target: SlashTarget, text: string, to: SlashReplyTo): string {
     if (this.d.asking(target.tabId)) return waitingForAnswer(target.name, text)
-    const ack = this.d.takesTyping(target.tabId)
-      ? `Typing ${text} into ${target.name}; Koloft will ${to.where}.`
-      : `${target.name} is busy; Koloft will type ${text} once its turn ends, and ${to.where}.`
+    const ack =
+      this.d.takesTyping(target.tabId) &&
+      !this.line.has(target.tabId) &&
+      !this.pending.has(target.tabId)
+        ? `Typing ${text} into ${target.name}; Koloft will ${to.where}.`
+        : `${target.name} is busy; Koloft will type ${text} once its turn ends, and ${to.where}.`
     void this.typeWhenIdle(target, text, to).catch((error: unknown) =>
       to.say(`⚠ ${errorText(error)}`)
     )
     return ack
   }
 
-  async typeWhenIdle(target: SlashTarget, text: string, to: SlashReplyTo): Promise<void> {
+  private aTurnMayBeAboutToStart(tab: string): boolean {
+    const turnSince = this.d.turnSince(tab)
+    const nothingHeardSince = Math.max(
+      turnSince,
+      Date.now() - A_TURN_SHOWS_AFTER_WHAT_STARTS_IT_WITHIN_MS
+    )
+    return (
+      this.pending.has(tab) ||
+      this.d.aMessageIsOnItsWay(tab) ||
+      Date.now() - turnSince < A_MESSAGE_THAT_WAITED_FOR_A_TURN_STARTS_ITS_OWN_WITHIN_MS ||
+      (this.d.koloftReachedAt(tab) ?? 0) > nothingHeardSince ||
+      this.d.ownerPressedEnterSince(tab, nothingHeardSince)
+    )
+  }
+
+  private takesACommand(tab: string): boolean {
+    return this.d.takesTyping(tab) && !this.aTurnMayBeAboutToStart(tab)
+  }
+
+  typeWhenIdle(target: SlashTarget, text: string, to: SlashReplyTo): Promise<void> {
+    const tab = target.tabId
+    const typeIt = (): Promise<void> => this.typeNextInLine(target, text, to)
+    const commandsAhead = this.line.get(tab)
+    const typed = commandsAhead ? commandsAhead.then(typeIt) : typeIt()
+    const done = typed.catch(() => undefined)
+    this.line.set(tab, done)
+    void done.then(() => {
+      if (this.line.get(tab) === done) this.line.delete(tab)
+    })
+    return typed
+  }
+
+  private async typeNextInLine(target: SlashTarget, text: string, to: SlashReplyTo): Promise<void> {
     const tab = target.tabId
     const until = Date.now() + WAITS_FOR_IDLE_MS
     const idle = (): boolean => this.d.takesTyping(tab)
     for (;;) {
       if (this.d.asking(tab)) throw new Error(waitingForAnswer(target.name, text))
+      if (idle() && this.aTurnMayBeAboutToStart(tab)) {
+        await sleep(LOOKS_AGAIN_IF_IT_MAY_TYPE_EVERY_MS)
+        continue
+      }
       if (!(await this.d.ready(tab, () => idle() || this.d.asking(tab), until - Date.now())))
         throw new Error(
           `${target.name} did not finish its turn within ${WAITS_FOR_IDLE_MS / 60_000} minutes, so ${text} was not typed.`
@@ -198,7 +245,7 @@ export class SlashCommands {
       let panel = false
       let ownersWords = false
       const typed = await this.d.exclusive(tab, async () => {
-        if (!idle()) return false
+        if (!this.takesACommand(tab)) return false
         panel = (await this.d.panelOpen(tab)) === true
         if (panel) return false
         const screenNeeded =
@@ -206,6 +253,7 @@ export class SlashCommands {
         const lines = screenNeeded ? await this.screenOf(tab) : undefined
         ownersWords = !!lines && this.holdsTheOwnersUnsentWords(tab, lines)
         if (ownersWords) return false
+        if (!this.takesACommand(tab)) return false
         const before = this.itsTranscriptHoldsWhatItPrints(tab) ? undefined : lines
         const p = this.arm(target, text, to)
         p.screenBeforeTyping = before && withoutBlankEdges(before).join('\n')
@@ -241,7 +289,6 @@ export class SlashCommands {
 
   private arm(target: SlashTarget, text: string, to: SlashReplyTo): Pending {
     const tab = target.tabId
-    this.finish(tab)
     const p: Pending = {
       target,
       text,

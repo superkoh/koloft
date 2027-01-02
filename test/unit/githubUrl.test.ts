@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   loginUrlFor,
   parseGithubRemote,
-  pickRemoteUrl,
+  pickRemote,
   prNumbersByBranch,
   pullsUrlOf,
   repoUrlOf,
@@ -40,29 +40,33 @@ describe('parseGithubRemote', () => {
   })
 })
 
-describe('pickRemoteUrl', () => {
+describe('pickRemote', () => {
   const line = (name: string, url: string): string => `remote.${name}.url ${url}\n`
 
   it('prefers origin', () => {
     const out =
       line('upstream', 'git@github.com:a/b.git') + line('origin', 'git@github.com:c/d.git')
-    expect(pickRemoteUrl(out)).toBe('git@github.com:c/d.git')
+    expect(pickRemote(out)).toEqual({ name: 'origin', url: 'git@github.com:c/d.git' })
   })
 
-  it('takes the only remote when it is not called origin', () => {
-    expect(pickRemoteUrl(line('gh', 'git@github.com:a/b.git'))).toBe('git@github.com:a/b.git')
+  it('takes the only remote, by its own name, when it is not called origin', () => {
+    expect(pickRemote(line('gh', 'git@github.com:a/b.git'))).toEqual({
+      name: 'gh',
+      url: 'git@github.com:a/b.git'
+    })
   })
 
   it('gives up on two remotes with no origin', () => {
     const out = line('upstream', 'git@github.com:a/b.git') + line('fork', 'git@github.com:c/d.git')
-    expect(pickRemoteUrl(out)).toBeNull()
+    expect(pickRemote(out)).toBeNull()
   })
 
   it('survives a remote name with dots in it, and empty output', () => {
-    expect(pickRemoteUrl(line('my.remote', 'git@github.com:a/b.git'))).toBe(
-      'git@github.com:a/b.git'
-    )
-    expect(pickRemoteUrl('')).toBeNull()
+    expect(pickRemote(line('my.remote', 'git@github.com:a/b.git'))).toEqual({
+      name: 'my.remote',
+      url: 'git@github.com:a/b.git'
+    })
+    expect(pickRemote('')).toBeNull()
   })
 })
 
