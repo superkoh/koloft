@@ -171,6 +171,7 @@ export function claudeAsking(
   let timesTheMachineWasAsked = 0
   let machineAnswers = true
   const loggedThere: Ask[] = []
+  let pulledSince: number | undefined
 
   const saidToWait = (): boolean => !reportsItsBox && saysItWaits && waiting.length > 0
 
@@ -179,6 +180,7 @@ export function claudeAsking(
     waitsForApproval: () => void timesSaidToWait++,
     screen: async () => seen(screenHeldUp ?? screenNow()),
     onThisMac: () => !onAnotherMachine,
+    onScreenNoSoonerThan: () => pulledSince ?? Date.now(),
     hearsAllAskedSoFar: async () => {
       timesTheMachineWasAsked++
       await sleep(A_MACHINE_ANSWERS_AFTER_MS)
@@ -323,6 +325,7 @@ export function claudeAsking(
       }, A_HOOK_LOOKS_FOR_ITS_ANSWER_EVERY_MS)
     },
     isLoggedThere: (a: Ask): void => void loggedThere.push(a),
+    whatIsHeardFromNowOnCameInOnePull: (): void => void (pulledSince = Date.now()),
     machineAnswers: (does: boolean): void => void (machineAnswers = does),
     timesTheMachineWasAsked: (): number => timesTheMachineWasAsked,
     waitsFor(...more: Ask[]): void {
