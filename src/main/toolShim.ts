@@ -11,7 +11,12 @@ import {
   ownedByThisRun,
   removeFoldersLeftByEndedRuns
 } from './leftovers'
-import { oncePerName, watchAndSweepJsonDrops, type DropHandlerFor } from './jsonDrops'
+import {
+  dropFolderReachedThroughNoLink,
+  oncePerName,
+  watchAndSweepJsonDrops,
+  type DropHandlerFor
+} from './jsonDrops'
 import { openDropHandler } from '@core/openDrop'
 import { onlyOursAfterKoloftWasGone, removeOpenShim, writeOpenShim } from './openShimScript'
 
@@ -57,18 +62,19 @@ export function startToolShim(
         writeSudoShims,
         koloftPidFile
       )
+    const requestDir = dropFolderReachedThroughNoLink(shim.requestDir)
     const opens = oncePerName(() => openDropHandler(opts.open))
     const isOpenDrop = (name: string): boolean =>
       !name.startsWith('req-') && !name.startsWith('res-')
     const requests = oncePerName((name) =>
-      agent ? (obj): void => agent(shim.requestDir, name, obj) : null
+      agent ? (obj): void => agent(requestDir, name, obj) : null
     )
     const handlerFor: DropHandlerFor = (name) => {
       if (name.startsWith('req-')) return requests(name)
       if (name.startsWith('res-')) return null
       return opens(name)
     }
-    const drops = watchAndSweepJsonDrops(shim.requestDir, handlerFor, undefined, isOpenDrop)
+    const drops = watchAndSweepJsonDrops(requestDir, handlerFor, undefined, isOpenDrop)
     if (agent) openAgentShimDirs.add(shim.shimDir)
     return {
       shim,

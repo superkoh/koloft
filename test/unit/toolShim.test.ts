@@ -7,6 +7,9 @@ import os from 'os'
 import path from 'path'
 import { startToolShimAsKoloftDoes as startToolShim } from './helpers/agentShims'
 import type { ToolShim, ToolShimAsk, ToolShimFolders } from '../../src/main/agentServices'
+import { answered } from '../../src/core/command'
+import { AgentRequests, replyJson } from '../../src/main/agentRequests'
+import { FOLDER_OF_HALF_WRITTEN_FILES } from '../../src/main/backgroundFile'
 import { writeWholeBeforeVisible } from '../../src/main/jsonDrops'
 import {
   BEING_REMOVED,
@@ -15,7 +18,16 @@ import {
   ownedByThisRun
 } from '../../src/main/leftovers'
 import { CANNOT_WRITE_THE_REQUEST } from './helpers/agentShims'
+import {
+  everyTraceIn,
+  replaceWithALinkTo,
+  tempFolderGoneAfterTheTest,
+  theSameFolderAs
+} from './helpers/tempFolder'
+import { testCommands } from './helpers/testCommands'
+import { passOf } from '../../src/main/tabPass'
 import { rewriteSudoShimsOfOpenToolShims } from '../../src/main/toolShim'
+import type { SessionInfo } from '../../src/shared/types'
 import { knowPluginStates } from '../../src/core/switches'
 import { ASKPASS_NAME, writeAgentToolsSudoShims } from '../../src/plugins/passwords/main/sudoShim'
 
@@ -110,7 +122,8 @@ describe('startToolShim', () => {
       const request = { argv: ['session', 'send', 'parent', 'all done'], cwd: base }
       fs.writeFileSync(path.join(requestDir, 'req-1.json'), JSON.stringify(request))
       await vi.waitFor(
-        () => expect(agent).toHaveBeenCalledWith(requestDir, 'req-1.json', request),
+        () =>
+          expect(agent).toHaveBeenCalledWith(theSameFolderAs(requestDir), 'req-1.json', request),
         {
           timeout: SWEEPS_BEFORE_GIVING_UP_MS
         }
@@ -283,7 +296,8 @@ describe('the tool folder of a tab that ran on without Koloft', () => {
     const request = { argv: ['session', 'list'], cwd: base }
     writeWholeBeforeVisible(path.join(shim.requestDir, 'req-1.json'), JSON.stringify(request))
     await vi.waitFor(
-      () => expect(agent).toHaveBeenCalledWith(shim.requestDir, 'req-1.json', request),
+      () =>
+        expect(agent).toHaveBeenCalledWith(theSameFolderAs(shim.requestDir), 'req-1.json', request),
       { timeout: SWEEPS_BEFORE_GIVING_UP_MS }
     )
   })
@@ -320,4 +334,78 @@ describe('the tool folder of a tab that ran on without Koloft', () => {
     )
     expect(path.basename(leftByTheKoloftBefore().shimDir)).toMatch(new RegExp(`^${host}-`))
   })
+
+  // PLATFORM§109
+  it.each(
+    [
+      { tab: 'a tab just started', isTakenBack: false },
+      { tab: 'a tab the next Koloft took back', isTakenBack: true }
+    ].flatMap((kind) => [
+      { ...kind, what: 'its request folder', replaced: '' },
+      {
+        ...kind,
+        what: 'the folder of half-written answers in it',
+        replaced: FOLDER_OF_HALF_WRITTEN_FILES
+      }
+    ])
+  )(
+    'of $tab: once $what is replaced by a link to another folder, nothing asked for there is done and nothing there changes, not by an answer already on its way nor by the tab ending',
+    async ({ isTakenBack, replaced }) => {
+      const TAB = 'pty-linked-1'
+      const ask = (word: string): string =>
+        JSON.stringify({ tabId: TAB, pass: passOf(TAB), argv: ['echo', word], cwd: base })
+      const elsewhere = tempFolderGoneAfterTheTest('koloft-elsewhere-')
+      fs.writeFileSync(path.join(elsewhere, 'req-theirs.json'), ask('theirs'))
+      fs.writeFileSync(path.join(elsewhere, 'page.json'), '{"url":"https://theirs.test/"}')
+      fs.writeFileSync(path.join(elsewhere, 'res-late.json'), 'mine')
+      const before = everyTraceIn(elsewhere)
+
+      const done: string[] = []
+      let commandEnds!: () => void
+      const untilTheCommandEnds = new Promise<void>((r) => (commandEnds = r))
+      const requests = new AgentRequests({
+        commands: testCommands({
+          echo: async ([word]) => {
+            done.push(word)
+            if (word === 'late') await untilTheCommandEnds
+            return answered(word)
+          }
+        }),
+        tab: () => ({ util: false }),
+        session: () => ({ tabId: TAB }) as SessionInfo,
+        enabled: () => true,
+        alive: () => true
+      })
+      const open = vi.fn()
+      started = startToolShim(foldersWith(path.join(base, 'open')), {
+        ...A_CODEX_TAB,
+        open,
+        agent: (dir, name, raw) => void requests.answerFor(TAB, dir, name, raw),
+        ...(isTakenBack && { takesBack: leftByTheKoloftBefore() })
+      })
+      const { requestDir } = started.shim
+
+      writeWholeBeforeVisible(path.join(requestDir, 'req-first.json'), ask('first'))
+      await vi.waitFor(
+        () =>
+          expect(fs.readFileSync(path.join(requestDir, 'res-first.json'), 'utf8')).toBe(
+            replyJson(answered('first'))
+          ),
+        { timeout: SWEEPS_BEFORE_GIVING_UP_MS }
+      )
+      writeWholeBeforeVisible(path.join(requestDir, 'req-late.json'), ask('late'))
+      await vi.waitFor(() => expect(done).toEqual(['first', 'late']), {
+        timeout: SWEEPS_BEFORE_GIVING_UP_MS
+      })
+      replaceWithALinkTo(elsewhere, path.join(requestDir, replaced))
+      commandEnds()
+      await new Promise((r) => setTimeout(r, ANOTHER_SWEEP_HAS_RUN_MS))
+      expect(done).toEqual(['first', 'late'])
+      expect(open).not.toHaveBeenCalled()
+      expect(everyTraceIn(elsewhere)).toEqual(before)
+      started.release()
+      expect(everyTraceIn(elsewhere)).toEqual(before)
+    },
+    2 * SWEEPS_BEFORE_GIVING_UP_MS + ANOTHER_SWEEP_HAS_RUN_MS + SETUP_UNDER_LOAD_MS
+  )
 })

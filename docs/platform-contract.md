@@ -6334,3 +6334,31 @@ running.
 
 Koloft dependents: `src/preload/selectedWords.ts`, `src/preload/guest.ts` and
 `PageTools.selectedWords` (`src/plugins/workbench/main/pageTools.ts`).
+
+## §109 macOS: a path under `/.nofollow` goes through no symbolic link
+
+Measured 2027-01-01 on macOS 27.3.1 (APFS), in Node 24.22.3 and in the Node inside Koloft's
+Electron, with a real folder, a link to another folder and a link inside the real folder:
+
+- **`/.nofollow` put before an absolute path makes the whole call fail with `ELOOP` when any
+  folder on the way is a symbolic link**: `readFile`, `readdir`, `mkdir`, a `wx` `writeFile`,
+  `unlink`, `rm`, and `rename` for either of its two paths. Without links each of them did
+  what it does without the prefix. `/tmp` is itself a link, so the path has to start at
+  `/private/tmp`.
+- As the last part of the path a link is not followed either: reading it fails, `rm` removes
+  the link, and a `rename` onto it replaces it.
+- **It holds while the folder changes.** Two runs of 12 s, with the folder or its
+  `.koloft-writes` replaced over and over while four loops saved files through
+  `writeWholeInBackground`: nothing was ever made in the other folder.
+- **`fs.watch` of such a path reports nothing**: a file created in the folder gave no event in
+  1.2 s. Watch the plain path.
+- An answer takes as long as before: from request to answer, 60 in a row, median 19.8 ms with
+  the prefix and 19.6 ms without.
+- **It starts with macOS 15.2.** Apple's published kernel source (`bsd/vfs/vfs_lookup.c`) has
+  the prefix in `xnu-11215.61.5`, which Apple's release list gives for macOS 15.2, and not in
+  `xnu-11215.41.3` (15.1). Read in the source, not run on those versions. The header
+  `sys/paths.h` marks the flag behind it as private to Apple.
+
+Koloft dependents: `dropFolderReachedThroughNoLink` (`src/main/jsonDrops.ts`), for a tab's
+request folder (`toolShim.ts`) and the git sign-in one (`gitAuthRequests.ts`), both under
+`/tmp`. On a Mac without the prefix it gives the plain path back.

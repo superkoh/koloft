@@ -88,6 +88,7 @@ import { envOutsideATab } from '../../helpers/envOutsideATab'
 import { FAKE_CODEX, machineServer, stops, useCodexMachines } from '../../helpers/codexOnAMachine'
 import { standInMachine, type MachineSaid, type StandInSetup } from '../../helpers/standInMachine'
 import { seedRepo } from '../../helpers/gitShim'
+import { theSameFolderAs } from '../../helpers/tempFolder'
 import {
   commitIncludeRules,
   filesIn,
@@ -3819,7 +3820,9 @@ describe('CodexSessions', () => {
     const request = { argv: ['help'], cwd: repo }
     fs.writeFileSync(path.join(requestDir, 'req-1.json'), JSON.stringify(request))
     await asked.promise
-    expect(answer.mock.calls).toEqual([[launched.id, requestDir, 'req-1.json', request]])
+    expect(answer.mock.calls).toEqual([
+      [launched.id, theSameFolderAs(requestDir), 'req-1.json', request]
+    ])
     await sessions.stop(launched.id)
     expect(fs.existsSync(requestDir)).toBe(false)
   })
