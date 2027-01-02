@@ -116,6 +116,61 @@ function holdPushesUntil(origin: string, go: string): void {
   fs.chmodSync(hook, 0o755)
 }
 
+async function pushThenOpenAPullRequest(
+  env: E2EEnv,
+  remotes: Record<string, string>,
+  used: string
+): Promise<void> {
+  const dir = env.workspaces.a
+  repoOn(dir, env.home, 'feature/login')
+  const servers = Object.entries(remotes).map(([name, repo]) => ({
+    name,
+    folder: addGithubRemoteWhosePushesStayHere(dir, env.home, name, repo)
+  }))
+  const reached = servers.find(({ name }) => name === used)!.folder
+  installFakeGh(env, {})
+  env.extraArgs.push(hostResolverSwitch(['github.com']))
+  const github = await withFakeGithubFor(env)
+  addAccount(env, github, 'sam-work', 'gho_e2e_sam')
+  const app = await launchApp(env)
+  try {
+    const page = await app.firstWindow()
+    await waitBooted(page)
+    await startSessionIn(page, 'ws-a')
+    await waitPanelAttached(page)
+    await expect(gitButton(page)).toHaveText('feature/login', { timeout: 30_000 })
+
+    await gitButton(page).click()
+    await expect(gitMenuItem(page, 'Push')).toHaveAttribute('title', new RegExp(` on ${used} `), {
+      timeout: 30_000
+    })
+    await page.keyboard.press('Escape')
+    await pushThroughTheMenu(page, dir, reached, 'feature/login')
+    expect(gitOut(dir, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe(`${used}/feature/login`)
+
+    await commitThroughTheMenu(page, dir, 'after-the-push.txt')
+    await page.locator('.wb-gh').click({ button: 'right' })
+    await page.locator('.wb-ghmenu .mi', { hasText: 'Open pull request…' }).click()
+    await expect
+      .poll(
+        () =>
+          wbTabs(page).evaluateAll((tabs) =>
+            tabs.map((tab) => decodeURIComponent(tab.getAttribute('title') ?? '')).join('\n')
+          ),
+        { timeout: 60_000 }
+      )
+      .toContain(`/${remotes[used]}/compare/feature/login?expand=1`)
+    expect(gitOut(reached, 'rev-parse', 'refs/heads/feature/login')).toBe(
+      gitOut(dir, 'rev-parse', 'HEAD')
+    )
+    for (const { name, folder } of servers)
+      if (name !== used) expect(gitOut(folder, 'for-each-ref')).toBe('')
+  } finally {
+    await quitAndClose(app)
+    await github.close()
+  }
+}
+
 test.describe('Workbench · Commit… and Push for any git repository: a branch button in the tab strip, there with GitHub or without it', () => {
   test('GE1: a session in a repository that is not on GitHub gets the branch button; Commit… commits every change, Push sends the branch to origin and reads Pushing… meanwhile', async ({
     env
@@ -263,50 +318,14 @@ test.describe('Workbench · Commit… and Push for any git repository: a branch 
     env
   }) => {
     test.setTimeout(240_000)
-    const dir = env.workspaces.a
-    repoOn(dir, env.home, 'feature/login')
-    const mine = addGithubRemoteWhosePushesStayHere(dir, env.home, 'sam', 'sam-work/shop')
-    const theirs = addGithubRemoteWhosePushesStayHere(dir, env.home, 'upstream', 'acme/shop')
-    installFakeGh(env, {})
-    env.extraArgs.push(hostResolverSwitch(['github.com']))
-    const github = await withFakeGithubFor(env)
-    addAccount(env, github, 'sam-work', 'gho_e2e_sam')
-    const app = await launchApp(env)
-    try {
-      const page = await app.firstWindow()
-      await waitBooted(page)
-      await startSessionIn(page, 'ws-a')
-      await waitPanelAttached(page)
-      await expect(gitButton(page)).toHaveText('feature/login', { timeout: 30_000 })
+    await pushThenOpenAPullRequest(env, { sam: 'sam-work/shop', upstream: 'acme/shop' }, 'sam')
+  })
 
-      await gitButton(page).click()
-      await expect(gitMenuItem(page, 'Push')).toHaveAttribute('title', / on sam /, {
-        timeout: 30_000
-      })
-      await page.keyboard.press('Escape')
-      await pushThroughTheMenu(page, dir, mine, 'feature/login')
-      expect(gitOut(dir, 'rev-parse', '--abbrev-ref', '@{upstream}')).toBe('sam/feature/login')
-
-      await commitThroughTheMenu(page, dir, 'GE7-new.txt')
-      await page.locator('.wb-gh').click({ button: 'right' })
-      await page.locator('.wb-ghmenu .mi', { hasText: 'Open pull request…' }).click()
-      await expect
-        .poll(
-          () =>
-            wbTabs(page).evaluateAll((tabs) =>
-              tabs.map((tab) => decodeURIComponent(tab.getAttribute('title') ?? '')).join('\n')
-            ),
-          { timeout: 60_000 }
-        )
-        .toContain('/sam-work/shop/compare/feature/login?expand=1')
-      expect(gitOut(mine, 'rev-parse', 'refs/heads/feature/login')).toBe(
-        gitOut(dir, 'rev-parse', 'HEAD')
-      )
-      expect(gitOut(theirs, 'for-each-ref')).toBe('')
-    } finally {
-      await quitAndClose(app)
-      await github.close()
-    }
+  test('GE8: in a clone whose only remote is called upstream and is the repository of somebody else, signed in as sam-work, Push and Open pull request… send the branch there and open its page', async ({
+    env
+  }) => {
+    test.setTimeout(240_000)
+    await pushThenOpenAPullRequest(env, { upstream: 'acme/shop' }, 'upstream')
   })
 })
 

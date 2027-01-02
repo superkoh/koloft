@@ -23,6 +23,7 @@ import {
 import { slugOf } from '../../../../src/shared/cronNames'
 import { isValidWorktreeName } from '../../../../src/shared/worktreeName'
 import { SESSION_BACKENDS, turnedOffLine } from '../../../../src/shared/sessionBackend'
+import { CONNECTION_FULL_NOTICE } from '../../../../src/shared/types'
 import { Inbox } from '../../../../src/plugins/inbox/main/inbox'
 import type { HighCardNotice } from '../../../../src/plugins/inbox/api'
 import type { LaunchNotice } from '../../../../src/shared/pickAgain'
@@ -1737,13 +1738,14 @@ describe('CronRunner — a due in a workspace on a machine that does not answer'
 
   function onAMachine(
     job: Partial<CronJob> = {},
-    leavesUnanswered: (typeof QUESTIONS)[number] = 'dirExists'
+    leavesUnanswered: (typeof QUESTIONS)[number] = 'dirExists',
+    why = 'ssh: connect to host devbox port 22: timed out'
   ): ReturnType<typeof makeHarness> & { machine: { answers: boolean } } {
     const machine = { answers: false }
     const h = makeHarness([makeJob({ ...REMOTE, ...job })])
     const itsAnswer = h.deps[leavesUnanswered]
     h.deps[leavesUnanswered] = async (dir) => {
-      if (!machine.answers) throw new Error('ssh: connect to host devbox port 22: timed out')
+      if (!machine.answers) throw new Error(why)
       return itsAnswer(dir)
     }
     h.runner.start()
@@ -1789,6 +1791,22 @@ describe('CronRunner — a due in a workspace on a machine that does not answer'
           { state: 'needs-you', blocks: [{ type: 'text', text: UNREACHABLE }] }
         ])
       }
+    }
+  )
+
+  it.each(QUESTIONS)(
+    'when %s gets no answer because the shared connection to the machine is full, it waits as long, and then the line, its Inbox card and a Run now say that too many tabs share one connection, never that the machine cannot be reached',
+    async (question) => {
+      const h = onAMachine({}, question, CONNECTION_FULL_NOTICE)
+      const saysFull = `devbox: ${CONNECTION_FULL_NOTICE}`
+      await h.fireTimers(at(10, 2))
+      expect(h.jobs[0].history).toEqual([])
+      await h.fireTimers(at(10, 10))
+      expect(h.jobs[0].history).toEqual([{ dueAt: T0, state: 'failed', note: saysFull }])
+      expect(h.inbox.all()).toMatchObject([
+        { state: 'needs-you', blocks: [{ type: 'text', text: saysFull }] }
+      ])
+      expect(await h.runner.runNow('j1')).toMatchObject({ ok: false, why: saysFull })
     }
   )
 

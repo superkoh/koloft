@@ -398,6 +398,9 @@ export const hasFullAccess = ({ sandbox }: LimitsOfAThread): boolean =>
 export const runsUnasked = (limits: LimitsOfAThread): boolean =>
   limits.approvalPolicy === 'never' && hasFullAccess(limits)
 
+export const saysItAsks = ({ approvalPolicy }: LimitsOfAThread): boolean =>
+  approvalPolicy != null && approvalPolicy !== 'never'
+
 // CODEX§11
 export function limitsNamedOverItsServers(
   { approval, sandbox }: Partial<Permissions>,
@@ -493,12 +496,30 @@ function merged(under: unknown, over: unknown): unknown {
   return both
 }
 
+const layersOutsideProjects = (configLayers: unknown): Record<string, unknown>[] =>
+  (Array.isArray(configLayers) ? configLayers : [])
+    .map(record)
+    .filter(({ name }) => record(name).type !== 'project')
+    .map(({ config }) => record(config))
+
+// CODEX§11
+export function withTheSandboxOfTheNearestFile(
+  config: Record<string, unknown>,
+  configLayers: unknown
+): Record<string, unknown> {
+  const nearest = layersOutsideProjects(configLayers).find(
+    ({ sandbox_mode, default_permissions }) => sandbox_mode != null || default_permissions != null
+  )
+  if (!nearest) return config
+  const { sandbox_mode, default_permissions } = nearest
+  return { ...config, sandbox_mode, default_permissions }
+}
+
 // CODEX§11
 export function configWithoutTheProject(configLayers: unknown): Record<string, unknown> {
-  const highestFirst = (Array.isArray(configLayers) ? configLayers : []).map(record)
-  return record(
-    highestFirst
-      .filter(({ name }) => record(name).type !== 'project')
-      .reduceRight<unknown>((under, { config }) => merged(under, record(config)), {})
+  const highestFirst = layersOutsideProjects(configLayers)
+  return withTheSandboxOfTheNearestFile(
+    record(highestFirst.reduceRight<unknown>(merged, {})),
+    configLayers
   )
 }

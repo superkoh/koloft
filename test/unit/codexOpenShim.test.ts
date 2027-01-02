@@ -1,9 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { randomUUID } from 'crypto'
 import { spawnSync } from 'child_process'
+
+vi.mock('electron', () => ({
+  app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false }
+}))
+
 import {
   bashEnvFileIn,
   forgetAnOuterKoloftsShell,
@@ -12,6 +17,7 @@ import {
   type OpenShim
 } from '../../src/main/openShimScript'
 import { ownedByThisRun } from '../../src/main/leftovers'
+import { everyAgentsShimScripts, setupShimAsKoloftDoes } from './helpers/agentShims'
 import { LIVE_PID_NOT_OURS_TO_SIGNAL } from './helpers/pidNotOursToSignal'
 
 let base: string
@@ -233,11 +239,20 @@ describe('Codex open shim dotfile folder', () => {
     }
   })
 
-  it("keeps a ZDOTDIR, BASH_ENV and PATH of the owner's own at start, as only an outer Koloft tab's are dropped", () => {
+  it("keeps a ZDOTDIR, BASH_ENV and PATH of the owner's own at start, a folder called shim and one with their own open included, as only an outer Koloft tab's are dropped", () => {
+    const ownShim = path.join(base, 'dotfiles', 'shim')
+    fs.cpSync(recordingRealOpenDir, ownShim, { recursive: true })
     const own = {
       ZDOTDIR: path.join(base, '.config/zsh'),
       BASH_ENV: path.join(base, '.bashrc'),
-      PATH: [path.join(base, '2024-tools'), '/opt/homebrew/bin', '/usr/bin', '/bin'].join(':')
+      PATH: [
+        path.join(base, '2024-tools'),
+        ownShim,
+        recordingRealOpenDir,
+        '/opt/homebrew/bin',
+        '/usr/bin',
+        '/bin'
+      ].join(':')
     }
     const env: NodeJS.ProcessEnv = { ...own }
     forgetAnOuterKoloftsShell(env)
@@ -277,6 +292,28 @@ describe('Codex open shim dotfile folder', () => {
       }
     } finally {
       removeOpenShim(outer)
+    }
+  })
+
+  it('takes the shim folder all tabs of an outer Koloft share off the PATH, first or after a folder a profile put ahead of it, and keeps every other folder in its order', () => {
+    const { shimDir } = setupShimAsKoloftDoes(
+      path.join(base, 'git-requests'),
+      path.join(base, 'koloft-gh'),
+      everyAgentsShimScripts()
+    )
+    const [ahead, ...after] = [
+      path.join(base, 'user-bin'),
+      recordingRealOpenDir,
+      '/usr/bin',
+      '/bin'
+    ]
+    for (const handedOn of [
+      [shimDir, ahead, ...after],
+      [ahead, shimDir, ...after]
+    ]) {
+      const env: NodeJS.ProcessEnv = { PATH: handedOn.join(':') }
+      forgetAnOuterKoloftsShell(env)
+      expect(env.PATH?.split(':')).toEqual([ahead, ...after])
     }
   })
 

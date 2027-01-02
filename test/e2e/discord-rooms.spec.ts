@@ -1,7 +1,14 @@
 import fs from 'fs'
 import path from 'path'
 import type { ElectronApplication, Page } from '@playwright/test'
-import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
+import {
+  test,
+  expect,
+  launchApp,
+  ownerIsAtTheMac,
+  pendingAttention,
+  quitAndClose
+} from './helpers/app'
 import {
   asLiteralRegex,
   installAgy,
@@ -1032,6 +1039,7 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
             nudgeWords({ ask: 'again' }, agentManifest('claude').questionToolName)
           ).length - 1
         expect(timesToldToAskAgain()).toBe(0)
+        ownerIsAtTheMac(env)
         await row.click()
         await expect(row).toHaveClass(/\bactive\b/)
         if (stillOwed)

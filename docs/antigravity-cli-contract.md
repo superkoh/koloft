@@ -2103,13 +2103,24 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   instead?" and an empty prompt, and the answer that came 25 s later drew nothing.
   Both measured 2026-10-31, agy 1.4.12, Linux arm64, Docker `--network none`, tmux 3.3a,
   the API-key route against a fake Gemini server. macOS: not probed.
-- Ctrl+A, Ctrl+E and Ctrl+U edit the input box one line at a time: in `hello world`
-  Ctrl+A went before `h`, Ctrl+E after the last letter, Ctrl+U with the caret after the
-  third letter deleted those three, and at the line's end emptied it. In a two-line box
-  (`one`, LF, `two`) Ctrl+A went to the start of the second line; Ctrl+E then Ctrl+U
-  emptied that line, and a second Ctrl+U deleted the line break. 2026-11-09, agy 1.3.6,
-  Linux arm64, Docker `--network none`, tmux 3.3a, keys sent with `send-keys -H`, the
-  API-key route with the folder trusted. macOS: not probed.
+- **Ctrl+A, Ctrl+E and Ctrl+U edit the line the caret is on, on macOS as on Linux, but do
+  nothing in Vim Normal mode.** In `hello world` Ctrl+A went before `h`, Ctrl+E after the
+  last letter, Ctrl+U deleted what was left of the caret and at the line's end emptied the
+  line. In a two-line box (`one two`, LF, `three four`) each did the same to the line the
+  caret was on, first or second, and left the other alone. Ctrl+U at the start of the
+  second line deleted the line break.
+  - The same in the default editor and in Vim Insert mode, `Insert First` on or off.
+  - In Vim Normal mode none of the three moved the caret or changed the text, and neither
+    did Home (`ESC[H`) nor End (`ESC[F`); `0` and `$` moved the caret, and after an `i` the
+    Ctrl keys worked again.
+  2027-01-01, agy 1.6.4 (the GitHub release's arm64 builds, sha256 checked): a throwaway
+  macOS 27.2 tart VM, 2 runs a case, and Linux in Docker `--network none`, 3 runs a case,
+  each in a node-pty read by `@xterm/headless`, no tmux, the API-key route against a fake
+  Gemini server, `altScreenMode: always`, the default editor also inline; the caret
+  checked by typing an `X` after the key. (Home, End, `0`, `$` and `i`: 1 run on
+  macOS, 2 on Linux.)
+  1.3.6 in tmux 3.3a (Linux, default editor, 2026-11-09) did the same on one line and on
+  the second of two.
 
 ## §16 The local Connect API
 
@@ -3077,6 +3088,24 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   model call. Idle after a finished turn the box row is a bare `>`. A draft longer than
   the screen is wide wraps onto a second row between the same two rules, indented two
   spaces.
+- **Esc while a turn runs and unsent words are in the box: in the default editor the turn
+  stops and the words stay; in Vim the turn goes on.** 2027-01-01, agy 1.6.7 on macOS arm64,
+  a python pty 120×40, `altScreenMode: always`, the API-key route against a stand-in model
+  that answers after 6 s, `/plan one` and `/plan two`, each as text, Esc, Enter 0.3 s apart,
+  2 runs a case. The default editor, Vim, and Vim with `Insert First` on were each run with
+  the second command typed 2 s into the first one's turn, and right behind its Enter.
+  - Default editor, both timings: the Esc gave `idle` 53-68 ms later and "⎿ Interrupted ·
+    What should Antigravity CLI do instead?"; the box still read `> /plan two`, and the Enter
+    sent it. So the first command got no answer, and the second ran.
+  - Both kinds of Vim, both timings: no `idle`; the second command waited for the first one's
+    turn, and both were answered. The Esc only leaves Insert mode (§15).
+  - Without the Esc, in the default editor (2 runs), the second command was queued and both
+    were answered.
+  - `working` on 7501 came 14-36 ms after the Enter that started the turn. Over SSH Koloft
+    reads it later: 0.4-0.7 s with the stand-in agy and ssh of the e2e tests (2026-12-31), and
+    for a Claude Code tab that rests Koloft asks the machine only every 5 s.
+
+  Koloft dependent: `aTurnMayBeAboutToStart` in `src/plugins/sessions/main/slashCommands.ts`.
 - Desktop-app conversations in `<geminiDir>/antigravity/conversations` show only in
   the `/resume` picker's "Other" tab (also through a symlinked folder), titled by
   their first message; Enter asks "Import this conversation? (y/n)". A real desktop

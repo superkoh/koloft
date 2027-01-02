@@ -5,7 +5,7 @@ import path from 'path'
 import { once } from 'events'
 import { tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 import readline from 'readline'
-import { spawn, spawnSync, type ChildProcess } from 'child_process'
+import { spawn, type ChildProcess } from 'child_process'
 
 import {
   ensureSh,
@@ -35,6 +35,11 @@ import {
 } from '../../src/agents/claude/main/savedKeyToGateway'
 import { claudeOfAVersion, UPDATE_CALL } from './helpers/claudeOfAVersion'
 import { everyAgentWithItsOwnToolsAndMachinePackage } from './helpers/agentShims'
+import {
+  resultWithATimeLimit,
+  runWithATimeLimit,
+  type ChildResult
+} from './helpers/childWithATimeLimit'
 import { envOutsideATab } from './helpers/envOutsideATab'
 import { gitIn } from './helpers/halfMadeWorktree'
 import { ENSURE_CODEX_SH } from '../../src/agents/codex/main/codexMachine'
@@ -113,7 +118,7 @@ let nodeName: string
 const ext = 'tar.gz'
 
 function which(tool: string): string | null {
-  const r = spawnSync('/usr/bin/which', [tool], { encoding: 'utf8' })
+  const r = resultWithATimeLimit('/usr/bin/which', [tool])
   return r.status === 0 ? r.stdout.trim() : null
 }
 
@@ -125,8 +130,8 @@ beforeAll(() => {
   }
 
   fixtures = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-nodedist-'))
-  const uos = spawnSync('uname', ['-s'], { encoding: 'utf8' }).stdout.trim().toLowerCase()
-  const uarch = spawnSync('uname', ['-m'], { encoding: 'utf8' }).stdout.trim()
+  const uos = runWithATimeLimit('uname', ['-s']).trim().toLowerCase()
+  const uarch = runWithATimeLimit('uname', ['-m']).trim()
   const arch = uarch === 'x86_64' || uarch === 'amd64' ? 'x64' : 'arm64'
   nodeName = `node-v${NODE_VERSION}-${uos}-${arch}`
   buildNodeDist(fixtures, { [nodeName]: 'runs' })
@@ -140,8 +145,8 @@ function buildNodeDist(dist: string, builds: Record<string, 'runs' | 'will not r
     const body = outcome === 'runs' ? `echo v${NODE_VERSION}` : 'exit 1'
     fs.writeFileSync(path.join(stage, 'node'), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
     const file = path.join(dist, `${name}.${ext}`)
-    spawnSync('tar', ['-czf', file, '-C', path.join(dist, 'stage'), name])
-    const sum = spawnSync('shasum', ['-a', '256', file], { encoding: 'utf8' }).stdout.split(' ')[0]
+    runWithATimeLimit('tar', ['-czf', file, '-C', path.join(dist, 'stage'), name])
+    const sum = runWithATimeLimit('shasum', ['-a', '256', file]).split(' ')[0]
     sums.push(`${sum}  ${name}.${ext}`)
   }
   fs.writeFileSync(path.join(dist, 'SHASUMS256.txt'), sums.join('\n') + '\n')
@@ -157,7 +162,7 @@ interface Machine {
   give(name: string, body: string): void
   giveLogger(name: string, code?: number): void
   calls(name: string): string[]
-  run(arg?: string): { status: number | null; stdout: string; stderr: string }
+  run(arg?: string): ChildResult
 }
 
 function machine(ensure = ENSURE_SH): Machine {
@@ -182,10 +187,9 @@ function machine(ensure = ENSURE_SH): Machine {
       return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean) : []
     },
     run: (arg) =>
-      spawnSync('/bin/sh', [script, ...(arg ? [arg] : [])], {
-        encoding: 'utf8',
+      resultWithATimeLimit('/bin/sh', [script, ...(arg ? [arg] : [])], {
         env: { HOME: home, PATH: onlyRealUnixToolsDir, FIXTURES: fixtures },
-        timeout: 60_000
+        limitMs: 60_000
       })
   }
 }
@@ -261,8 +265,8 @@ while [ $# -gt 0 ]; do case "$1" in env|*=*) shift ;; *) break ;; esac; done
 exec "$@"`
   )
 
-const runAsPastedByRoot = (m: Machine, command: string): number | null =>
-  spawnSync('/bin/sh', ['-c', command], {
+const runAsPastedByRoot = (m: Machine, command: string): number =>
+  resultWithATimeLimit('/bin/sh', ['-c', command], {
     env: { HOME: m.home, PATH: `${path.join(m.home, '.local', 'bin')}:${onlyRealUnixToolsDir}` }
   }).status
 
@@ -351,7 +355,7 @@ describe('U-ENS-1..4: ensure.sh on a remote machine never sits on a hidden passw
       `https://unofficial-builds.nodejs.org/download/release/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64-glibc-217.${ext}`
     )
     const node = path.join(m.home, '.koloft', 'node', 'bin', 'node')
-    expect(spawnSync(node, ['-v'], { encoding: 'utf8' }).stdout.trim()).toBe(`v${NODE_VERSION}`)
+    expect(runWithATimeLimit(node, ['-v']).trim()).toBe(`v${NODE_VERSION}`)
     expect(
       fs.readdirSync(path.join(m.home, '.koloft')).filter((n) => n.startsWith('node.tmp'))
     ).toEqual([])
@@ -806,7 +810,7 @@ ${npm}`
   const NPM_LEAVES_A_BROKEN_CODEX = 'puts_a_codex_that "exit 1"; exit 0'
 
   const versionAt = (m: Machine, at = KOLOFTS_CODEX): string =>
-    spawnSync(path.join(m.home, at), ['--version'], { encoding: 'utf8' }).stdout.trim()
+    resultWithATimeLimit(path.join(m.home, at), ['--version']).stdout.trim()
   const foldersOfCodex = (m: Machine): string[] =>
     fs.readdirSync(path.join(m.home, '.koloft')).filter((name) => name.startsWith('codex-cli'))
 
@@ -943,7 +947,7 @@ describe('the hook bell on the machine', () => {
     const before = new Set(fs.readdirSync(hookDir))
     const koloft = path.join(home, 'koloft')
     fs.writeFileSync(koloft, REMOTE_AGENT_SHIM, { mode: 0o755 })
-    const ran = spawnSync(koloft, ['note', words], {
+    runWithATimeLimit(koloft, ['note', words], {
       cwd: home,
       env: {
         HOME: home,
@@ -953,7 +957,6 @@ describe('the hook bell on the machine', () => {
         KOLOFT_NO_REPLY: '1'
       }
     })
-    expect(ran.status).toBe(0)
     return fs.readdirSync(hookDir).find((name) => !before.has(name))!
   }
 
@@ -1034,8 +1037,7 @@ describe('the heartbeat question', () => {
     repo = path.join(dir, 'api')
     wt = path.join(dir, 'wt-feature')
     const git = (cwd: string, ...args: string[]): void => {
-      const r = spawnSync('git', args, { cwd, encoding: 'utf8' })
-      if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`)
+      runWithATimeLimit('git', args, { cwd })
     }
     fs.mkdirSync(repo)
     git(repo, 'init', '-q')
@@ -1055,12 +1057,10 @@ describe('the heartbeat question', () => {
     env: NodeJS.ProcessEnv = {}
   ): ReturnType<typeof parseHeartbeat> => {
     const cmd = heartbeatCmd(PIECES, paths, watched)
-    const res = spawnSync('sh', ['-c', cmd], {
-      encoding: 'utf8',
+    const stdout = runWithATimeLimit('sh', ['-c', cmd], {
       env: { ...envOutsideATab(), HOME: dir, ...env }
     })
-    expect(res.status).toBe(0)
-    return parseHeartbeat(res.stdout, PIECES)
+    return parseHeartbeat(stdout, PIECES)
   }
 
   it('answers a git checkout with its worktrees, and a plain folder with neither', () => {
@@ -1169,8 +1169,7 @@ describe('the heartbeat question', () => {
     fs.mkdirSync(tmpdir)
     fs.mkdirSync(ccTmp)
     const onLinux = (env: Record<string, string>): string | undefined => {
-      const res = spawnSync('sh', ['-c', heartbeatCmd(PIECES, [])], {
-        encoding: 'utf8',
+      const res = resultWithATimeLimit('sh', ['-c', heartbeatCmd(PIECES, [])], {
         env: { ...envOutsideATab(), PATH: `${fakeBin}:${process.env.PATH}`, ...env }
       })
       return claudesTmp(parseHeartbeat(res.stdout, PIECES))?.tmpRoot
@@ -1204,12 +1203,14 @@ describe('the heartbeat question', () => {
     fs.writeFileSync(path.join(other, 's3.jsonl'), 'a\n')
     fs.writeFileSync(path.join(hookDir, 't1.json'), '{"event":"stop"}')
     const mirrors = (): ReturnType<typeof parseHeartbeat>['mirrors'] => {
-      const res = spawnSync('sh', ['-c', heartbeatCmd(PIECES, [], [], CLAUDE_PROJECTS_OF_API)], {
-        encoding: 'utf8',
-        env: { ...envOutsideATab(), HOME: home }
-      })
-      expect(res.status).toBe(0)
-      return parseHeartbeat(res.stdout, PIECES).mirrors
+      const stdout = runWithATimeLimit(
+        'sh',
+        ['-c', heartbeatCmd(PIECES, [], [], CLAUDE_PROJECTS_OF_API)],
+        {
+          env: { ...envOutsideATab(), HOME: home }
+        }
+      )
+      return parseHeartbeat(stdout, PIECES).mirrors
     }
     const hook = path.join(hookDir, 't1.json')
     fs.utimesSync(hook, 1_700_000_000.25, 1_700_000_000.25)
@@ -1259,12 +1260,10 @@ describe('the heartbeat question', () => {
         [],
         [{ folder: records.from, subfolders: [records.subfolderOf(longWorkspace)] }]
       )
-      const res = spawnSync('sh', ['-c', cmd], {
-        encoding: 'utf8',
+      const stdout = runWithATimeLimit('sh', ['-c', cmd], {
         env: { ...envOutsideATab(), HOME: home }
       })
-      expect(res.status).toBe(0)
-      return parseHeartbeat(res.stdout, PIECES).mirrors.byWorkspace[0]
+      return parseHeartbeat(stdout, PIECES).mirrors.byWorkspace[0]
     }
     const first = stamp()
     expect(first).toMatch(/^\d+ \d+$/)
@@ -1294,9 +1293,10 @@ describe('the heartbeat question', () => {
         [],
         ['.gemini/antigravity/brain', 'other', 'gone']
       )
-      const res = spawnSync('sh', ['-c', cmd], { env: { ...envOutsideATab(), HOME: home } })
-      expect(res.status).toBe(0)
-      return parseHeartbeat(answerOf(cmd, res.stdout).toString('utf8'), PIECES)
+      const stdout = runWithATimeLimit('sh', ['-c', cmd], {
+        env: { ...envOutsideATab(), HOME: home }
+      })
+      return parseHeartbeat(answerOf(cmd, Buffer.from(stdout)).toString('utf8'), PIECES)
     }
     const first = beat()
     expect(first.mirrors.extras).toHaveLength(3)
@@ -1317,12 +1317,14 @@ describe('the heartbeat question', () => {
 
   it('says "no files there" for the transcripts of a machine that never ran a Claude Code session, so they are not copied, while Koloft’s own hook folder is made and always stamped, so its copy still shows a shell that breaks rsync', () => {
     const home = fs.mkdtempSync(path.join(dir, 'bare-home-'))
-    const res = spawnSync('sh', ['-c', heartbeatCmd(PIECES, [], [], CLAUDE_PROJECTS_OF_API)], {
-      encoding: 'utf8',
-      env: { ...envOutsideATab(), HOME: home }
-    })
-    expect(res.status).toBe(0)
-    const mirrors = parseHeartbeat(res.stdout, PIECES).mirrors
+    const stdout = runWithATimeLimit(
+      'sh',
+      ['-c', heartbeatCmd(PIECES, [], [], CLAUDE_PROJECTS_OF_API)],
+      {
+        env: { ...envOutsideATab(), HOME: home }
+      }
+    )
+    const mirrors = parseHeartbeat(stdout, PIECES).mirrors
     expect(mirrors.byWorkspace[0]).toBe(NO_FILES_THERE)
     expect(mirrors.hooks).toMatch(/^\d+ \d+$/)
     expect(fs.existsSync(path.join(home, '.koloft', 'hook-sessions'))).toBe(true)
@@ -1331,13 +1333,12 @@ describe('the heartbeat question', () => {
   it('still stamps transcripts once the folder is there but every transcript was deleted, so the copy with --delete drops them here too', () => {
     const home = fs.mkdtempSync(path.join(dir, 'emptied-home-'))
     fs.mkdirSync(path.join(home, '.claude', 'projects', '-home-koh-api'), { recursive: true })
-    const res = spawnSync(
+    const stdout = runWithATimeLimit(
       'sh',
       ['-c', heartbeatCmd(PIECES, [], [], CLAUDE_PROJECTS_OF_API, ['brain'])],
-      { encoding: 'utf8', env: { ...envOutsideATab(), HOME: home } }
+      { env: { ...envOutsideATab(), HOME: home } }
     )
-    expect(res.status).toBe(0)
-    const mirrors = parseHeartbeat(res.stdout, PIECES).mirrors
+    const mirrors = parseHeartbeat(stdout, PIECES).mirrors
     expect(mirrors.byWorkspace[0]).toMatch(/^\d+ \d+$/)
     expect(mirrors.extras).toEqual([NO_FILES_THERE])
   })
@@ -1396,9 +1397,10 @@ describe('the heartbeat question', () => {
       }
       const said = (): string[] => {
         const cmd = heartbeatCmd(PIECES, [])
-        const res = spawnSync('sh', ['-c', cmd], { env: { ...envOutsideATab(), HOME: home } })
-        expect(res.status).toBe(0)
-        const parsed = parseHeartbeat(answerOf(cmd, res.stdout).toString('utf8'), PIECES)
+        const stdout = runWithATimeLimit('sh', ['-c', cmd], {
+          env: { ...envOutsideATab(), HOME: home }
+        })
+        const parsed = parseHeartbeat(answerOf(cmd, Buffer.from(stdout)).toString('utf8'), PIECES)
         expect(parsed.alive).toEqual([])
         return parsed.saidByAgent.get(agent) ?? []
       }
@@ -1517,7 +1519,7 @@ describe('the heartbeat question', () => {
       return pids
     }
     const runsItsProgram = (group: number): boolean =>
-      spawnSync('pgrep', ['-g', String(group), '[Pp]erl|[Pp]ython']).status === 0
+      resultWithATimeLimit('pgrep', ['-g', String(group), '[Pp]erl|[Pp]ython']).status === 0
     const mine = (): ToolShellOnMachine[] =>
       (claudesToolShells(ask([], [], { LC_ALL: 'en_US.UTF-8' }))?.shells ?? [])
         .filter((s) => s.output.startsWith(tasks))
@@ -1557,12 +1559,12 @@ describe('the heartbeat question', () => {
       expect(loopSeen.pid).toBe(loop)
       expect(shellSeen.pid).toBe(shell)
       expect(shellSeen.outputBytes).toBe(12)
-      const perl = spawnSync('pgrep', ['-P', String(shell)], { encoding: 'utf8' })
+      const perl = resultWithATimeLimit('pgrep', ['-P', String(shell)])
       expect([...shellSeen.cpuMsByPid.keys()].sort()).toEqual(
         [shell, Number(perl.stdout.trim())].sort()
       )
     } finally {
-      for (const group of groups) spawnSync('kill', ['--', `-${group}`])
+      for (const group of groups) resultWithATimeLimit('kill', ['--', `-${group}`])
       for (const parent of parents) parent.kill()
     }
   }, 30_000)

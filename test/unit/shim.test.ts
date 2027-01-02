@@ -12,7 +12,12 @@ vi.mock('electron', async () => {
   return { app: { getPath: () => base, getName: () => 'koloft-dev', isPackaged: false } }
 })
 
-import { everyAgentsShimScripts, setupShimAsKoloftDoes as setupShim } from './helpers/agentShims'
+import {
+  EVERY_AGENTS_MACHINE_PACKAGE,
+  everyAgentsShimScripts,
+  setupShimAsKoloftDoes as setupShim
+} from './helpers/agentShims'
+import { UTIL_BIN_DIR } from '../../src/main/remote/paths'
 import { registeredByTabRoot } from '../../src/agents/claude/main/claudeShim'
 import { writeTabHookSettings } from '../../src/agents/claude/main/claudeHooks'
 import { MIN_CLAUDE_VERSION } from '../../src/agents/claude/main/claudeMinimum'
@@ -26,7 +31,7 @@ import {
   type ClaudeOfAVersion,
   type WhatItsUpdateDoes
 } from './helpers/claudeOfAVersion'
-import { COPY_OR_TASK, NEITHER_COPY_NOR_TASK } from './helpers/backgroundJob'
+import { MAY_HAVE_THE_ID_OF_ANOTHER_TAB, NEITHER_COPY_NOR_TASK } from './helpers/backgroundJob'
 import { fileNamingTheRunningKoloft } from './helpers/holderFile'
 import { toldByTheStartHooks, type StartSource } from './helpers/toldAtStart'
 import {
@@ -182,14 +187,16 @@ const A_CASE_WITH_A_HUNG_SHIM_ENDS_AFTER_MS = 35_000
 function runShim(
   args: string[],
   extraEnv: Record<string, string> = {},
-  bin: 'claude' | 'codex' | 'agy' = 'claude'
+  bin: 'claude' | 'codex' | 'agy' = 'claude',
+  guardDir = shimDir
 ): ShimRun {
   const cwd = os.tmpdir()
   const argsOut = path.join(base, `args-${Math.random().toString(36).slice(2)}`)
   const envOut = path.join(base, `env-${Math.random().toString(36).slice(2)}`)
-  const res = spawnSync(path.join(shimDir, bin), args, {
+  const res = spawnSync(path.join(guardDir, bin), args, {
     cwd,
     env: pinnedShimEnvNeverSpreadingProcessEnv(cwd, argsOut, envOut, {
+      PATH: `${guardDir}:${realBin}:/usr/bin:/bin`,
       ...ACCOUNT_MAIN_ALREADY_PICKED,
       ...extraEnv
     }),
@@ -770,7 +777,7 @@ describe('claude shim (multi-account pick section — U5)', () => {
   }
 
   // CC§5 ADR-0052
-  it.each(COPY_OR_TASK)(
+  it.each(MAY_HAVE_THE_ID_OF_ANOTHER_TAB)(
     'claude -p run by $who asks for no account, which would be noted for the tab of another session, starts nothing and says why',
     async ({ itsEnv }) => {
       const r = await claudePInASession(itsEnv())
@@ -1161,6 +1168,8 @@ describe('codex and agy in a Koloft terminal run on an account from Settings ▸
     ['agy', ['-p', '--help']],
     ['agy', ['mcp', 'add', 'srv', '--', 'npx', 'tool', '-p', '3000']],
     ['agy', ['--model', '-p', 'mcp', 'list']],
+    ['agy', ['--hub-port', '-p', 'mcp', 'list']],
+    ['agy', ['-r', 'acp', 'models']],
     ['agy', ['acp', '--login']]
   ] as const)(
     '%s %j never reaches the model, so it asks for no account and runs as it is',
@@ -1207,6 +1216,8 @@ describe('codex and agy in a Koloft terminal run on an account from Settings ▸
   // AGY§6
   it.each([
     [['--model', 'x', '-p', 'say hi']],
+    [['--resume', 'usage', '-p', 'say hi']],
+    [['--settings', 'login', 'acp']],
     [['-p', 'usage']],
     [['--prompt', 'login']],
     [['acp']]
@@ -1256,37 +1267,59 @@ describe('codex and agy in a Koloft terminal run on an account from Settings ▸
   })
 })
 
-describe('agy guard (Koloft terminal hard block — the same funnel as claude and codex, AGY§1)', () => {
-  const UTIL = { KOLOFT_UTIL: '1' }
+describe.each(['on this Mac', 'over SSH'])(
+  'agy guard %s (Koloft terminal hard block — the same funnel as claude and codex, AGY§1)',
+  (where) => {
+    const UTIL = { KOLOFT_UTIL: '1' }
+    let guardDir: string
 
-  it.each([
-    [[]],
-    [['-i', 'fix the bug']],
-    [['--model', 'models', '-c']],
-    [['--conversation', 'abc']],
-    [['agentview']]
-  ])('an interactive form %j in a Koloft terminal is refused before the real agy runs', (args) => {
-    const r = runShim(args, UTIL, 'agy')
-    expect(r.status).toBe(1)
-    expect(r.stderr).toContain("Start interactive Antigravity from the sidebar's ＋ (⌘N).")
-    expect(r.realArgs).toBeNull()
-  })
+    beforeAll(() => {
+      guardDir = shimDir
+      if (where === 'on this Mac') return
+      guardDir = path.join(base, UTIL_BIN_DIR)
+      fs.mkdirSync(guardDir)
+      const guard =
+        EVERY_AGENTS_MACHINE_PACKAGE.agy.filesForTheMachinePackage()[`${UTIL_BIN_DIR}agy`]
+      fs.writeFileSync(path.join(guardDir, 'agy'), guard, { mode: 0o755 })
+    })
 
-  it.each([
-    [['login']],
-    [['logout']],
-    [['usage']],
-    [['conversations', 'list']],
-    [['server', 'status']],
-    [['mcp', 'list']],
-    [['update']],
-    [['--version']]
-  ])('a form that opens no TUI %j passes through untouched', (args) => {
-    const r = runShim(args, UTIL, 'agy')
-    expect(r.status).toBe(0)
-    expect(r.realArgs).toEqual(args)
-  })
-})
+    it.each([
+      [[]],
+      [['-i', 'fix the bug']],
+      [['--model', 'models', '-c']],
+      [['--conversation', 'abc']],
+      [['--resume', 'login']],
+      [['agentview']]
+    ])(
+      'an interactive form %j in a Koloft terminal is refused before the real agy runs',
+      (args) => {
+        const r = runShim(args, UTIL, 'agy', guardDir)
+        expect(r.status).toBe(1)
+        expect(r.stderr).toContain("Start interactive Antigravity from the sidebar's ＋ (⌘N).")
+        expect(r.realArgs).toBeNull()
+      }
+    )
+
+    it.each([
+      [['login']],
+      [['logout']],
+      [['usage']],
+      [['conversations', 'list']],
+      [['server', 'status']],
+      [['mcp', 'list']],
+      [['update']],
+      [['--settings', 's.json', 'models']],
+      [['--hub-port', '7000', 'mcp', 'list']],
+      [['-r', 'abc', 'usage']],
+      [['--resume', 'abc', 'conversations', 'list']],
+      [['--version']]
+    ])('a form that opens no TUI %j passes through untouched', (args) => {
+      const r = runShim(args, UTIL, 'agy', guardDir)
+      expect(r.status).toBe(0)
+      expect(r.realArgs).toEqual(args)
+    })
+  }
+)
 
 describe('claude shim (scheduled jobs: first prompt + session name ride env vars, never the typed command line — BB-E19 / §4.6)', () => {
   const TASK = 'say "hi" $HOME \'there\'\nsecond line'

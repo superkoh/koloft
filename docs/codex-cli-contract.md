@@ -2852,6 +2852,18 @@ trusts and writes the `[projects."<path>"]` table, then `state=idle:app=codex`.
   `sandbox_mode`. Between two folders the nearer file won, whichever of the two keys it held.
   An explicit `sandbox: "workspace-write"` beat a project's `:read-only`. Each layer of
   `config/read` holds the key in its `config`, an untrusted project's too.
+- **The account's own files settle the sandbox file by file too, and `config/read` does not say
+  which key won.** 2026-12-31, 0.161.0 and 0.180.0, the linux-arm64 npm packages in a
+  container, a stand-in model, a trusted folder with no `.codex`, `thread/start` with no
+  settings and one turn, one run per cell, the same on both. The thread's answer and the
+  sandbox named to the model agreed each time:
+  - Both keys in the home's `config.toml`: `danger-full-access` with `:read-only` gave
+    `readOnly`, with `:workspace` `workspaceWrite`, `read-only` with `:danger-full-access`
+    `dangerFullAccess`. With a profile of its own that extends `:read-only`, `readOnly`.
+  - One key in the home's file and the other in `/etc/codex/config.toml`: the home's won in all
+    four mixes tried, whichever of the two keys it held.
+  - `config/read` gave both keys back in `config` in every one of these; only `layers` says
+    which file each is from.
 - **A trusted project's `approvals_reviewer` beats the home's, and only a `-c` beats it.**
   2026-12-23, 0.161.0, 0.173.0, 0.178.0 and 0.180.0, the native binary of each darwin-arm64
   npm package on this Mac, throwaway homes, a stand-in model that asks to run a `touch`
@@ -4134,6 +4146,27 @@ printed): each access token was issued at `last_refresh` and expires 240 h later
 `id_token` lives 1 h. The enabled login had not refreshed 9 days after `last_refresh`,
 past the 8-day mark, as the `exp` rule predicts. Not probed: a refresh forced by a 401.
 
+- **A ChatGPT login brings the apps connected in ChatGPT along as tools, and a config
+  file keeps them out of a tab, command-line flags out of a one-shot.** 2026-12-31 and 2027-01-01, a copied ChatGPT login
+  (dummy refresh token), a stand-in Responses provider with `requires_openai_auth = true`
+  that logged tool names and called none, one run per row:
+
+  | codex-cli | switch | `codex_apps` tools in `mcpServerStatus/list` |
+  |---|---|---|
+  | 0.177.3, 0.180.0 | none | 582 (Gmail, GitHub, Figma and more) |
+  | 0.177.3, 0.180.0 | `features.apps=false` and `features.plugins=false` in `config.toml` | none, also with Koloft's `-c features.*` on the app-server and in `thread/start` |
+  | 0.180.0 | `features.apps=false` alone in `config.toml` | none |
+  | 0.180.0 | `features.plugins=false` alone in `config.toml` | 582 |
+  | 0.180.0 | both as `-c` on the app-server | none, but 582 again once `thread/start` carries the TUI's features (§20) |
+  | 0.177.3, 0.180.0 | both in `config.toml`, `codex exec --ignore-user-config` (Koloft's one-shots) | the file is skipped: the request named them (17 times `codex_apps`) |
+  | 0.177.3, 0.180.0 | `--disable apps --disable plugins` before or after `exec`, with `--ignore-user-config` | the request named none |
+  | 0.180.0, Linux arm64 | both in `/etc/codex/config.toml` | none, with the TUI's features too; 582 without that file |
+
+  Such a request names them in its text (`mcp__codex_apps__gmail`), not in its tool list, so a
+  check has to search the whole body. In a hand-test sandbox (0.177.3) with the keys in the
+  shared `config.toml`, a tab, a tab over SSH, a scheduled run, the butler and `codex exec` in
+  a shell tab each sent none of them; with `features.apps` set to true there, a new tab and
+  `codex exec` sent them again.
 - **0.180.0's `app-server --forced-login-method <chatgpt|api>` ignores a saved login of the
   other kind** (openai/codex#68696; 2026-12-23, `account/read`, one run per cell): a
   ChatGPT `auth.json` under `api`, and an API-key one under `chatgpt`, read as no account;
