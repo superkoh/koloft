@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { spawn, spawnSync } from 'child_process'
+import { FILE_THAT_TELLS_THE_FIRST_IDLE_ENV } from '../../src/main/remote/paths'
 import { STATUS_RELAY_PY } from '../../src/main/remote/statusRelay'
 
 const python = spawnSync('python3', ['-c', 'import pty, termios'], { encoding: 'utf8' })
@@ -15,6 +16,8 @@ afterAll(() => {
 
 const BLOCKED = '\x1b]7501;state=blocked:app=claude-code:kind=permission:msg=eA==\x07'
 const WORKING = '\x1b]7501;state=working:app=claude-code\x07'
+const IDLE = '\x1b]7501;state=idle:app=claude-code\x07'
+const IDLE_OF_A_SUBAGENT = '\x1b]7501;state=idle:app=claude-code:id=sub1\x07'
 const throughTmux = (frame: string): string =>
   '\x1bPtmux;' + frame.replace(/\x1b/g, '\x1b\x1b') + '\x1b\\'
 
@@ -84,6 +87,28 @@ process.stdin.on('data', (chunk) => {
 process.stdout.write(ESC + '[?2026$p')
 `
 
+const IDLE_FILE = 'first-idle'
+const CLAUDE_THAT_ASKS_THEN_IDLES_TWICE_JS = `
+const fs = require('fs')
+const file = require('path').join(__dirname, '${IDLE_FILE}')
+const settled = () => new Promise((done) => setTimeout(done, 300))
+const says = async (name, frame) => {
+  process.stdout.write(frame)
+  for (let i = 0; name === 'idle' && i < 100 && !fs.existsSync(file); i++) await settled()
+  await settled()
+  process.stdout.write(name + '=' + fs.existsSync(file) + ';')
+}
+const run = async () => {
+  process.stdout.write('told=' + ('${FILE_THAT_TELLS_THE_FIRST_IDLE_ENV}' in process.env) + ';')
+  await says('blocked', ${JSON.stringify(BLOCKED)})
+  await says('subagent', ${JSON.stringify(IDLE_OF_A_SUBAGENT)})
+  await says('idle', ${JSON.stringify(IDLE)})
+  fs.rmSync(file)
+  await says('again', ${JSON.stringify(IDLE)})
+}
+run()
+`
+
 function runRelay(
   fakeClaude: string,
   onOutput: (out: string, stdin: NodeJS.WritableStream) => void = () => {}
@@ -96,7 +121,12 @@ function runRelay(
   fs.writeFileSync(claude, fakeClaude)
   return new Promise((resolve) => {
     const child = spawn('python3', [relay, process.execPath, claude], {
-      env: { PATH: process.env.PATH, HOME: home, TMUX: '/tmp/fake-tmux,1,0' },
+      env: {
+        PATH: process.env.PATH,
+        HOME: home,
+        TMUX: '/tmp/fake-tmux,1,0',
+        [FILE_THAT_TELLS_THE_FIRST_IDLE_ENV]: path.join(home, IDLE_FILE)
+      },
       stdio: ['pipe', 'pipe', 'inherit']
     })
     child.stdin.on('error', () => {})
@@ -126,6 +156,19 @@ describe.skipIf(!PYTHON_WITH_PTY)(
       expect(whileDrawing.replaceAll(throughTmux(BLOCKED), '')).toMatch(/^(tick )+$/)
       expect(count(out.slice(working), throughTmux(BLOCKED))).toBe(0)
       expect(count(out.slice(working), throughTmux(WORKING))).toBe(1)
+    }, 20_000)
+
+    // ADR-0071
+    it("makes the file it is given at claude's own first idle report, not at a question or a subagent's idle, makes it once, and does not tell claude about it", async () => {
+      const { code, out } = await runRelay(CLAUDE_THAT_ASKS_THEN_IDLES_TWICE_JS)
+      expect(code).toBe(0)
+      expect(out.match(/\w+=(true|false)(?=;)/g)).toEqual([
+        'told=false',
+        'blocked=false',
+        'subagent=false',
+        'idle=true',
+        'again=false'
+      ])
     }, 20_000)
 
     it("under a tmux that does not answer claude's synchronized-output question (before 3.7), answers yes itself and carries each frame past tmux as a passthrough window that closes only once tmux says it has read the whole frame, never handing claude tmux's answers", async () => {
