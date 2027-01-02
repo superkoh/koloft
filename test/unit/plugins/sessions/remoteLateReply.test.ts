@@ -43,17 +43,18 @@ afterAll(() => {
 
 const A_TURN_FROM_BEFORE_THE_BIND = new Date(Date.UTC(2026, 9, 3, 4, 29)).toISOString()
 
+const TYPED_BY_THE_OWNER = { origin: { kind: 'human' } }
 const record = (
   type: 'user' | 'assistant',
   content: unknown,
   at?: string,
-  promptId?: string
+  userFields: object = TYPED_BY_THE_OWNER
 ): string =>
   JSON.stringify({
     type,
     isSidechain: false,
     timestamp: at ?? new Date().toISOString(),
-    ...(type === 'user' && { origin: { kind: 'human' }, promptId }),
+    ...(type === 'user' && userFields),
     message: { role: type, content }
   }) + '\n'
 
@@ -195,7 +196,7 @@ async function withTab(
 const says = (words: string, at: number): string =>
   record('assistant', [{ type: 'text', text: words }], new Date(at).toISOString())
 const types = (words: string, at: number, promptId?: string): string =>
-  record('user', words, new Date(at).toISOString(), promptId)
+  record('user', words, new Date(at).toISOString(), { ...TYPED_BY_THE_OWNER, promptId })
 const callsATool = (at: number): string =>
   record(
     'assistant',
@@ -518,44 +519,67 @@ describe('the row of a tab whose waiting line was read before the Stop of the tu
   it.each([
     {
       why: 'two lines went as one turn, and its Stop names the second',
-      waiting: 'now the docs',
+      waiting: (at: number) => [types('now the docs', at, 'next')],
       answeredWithTheFirst: true,
       theStopNames: { promptId: 'next' },
       id: '5'
     },
     {
       why: 'an older hook script does not say which turn the Stop ended',
-      waiting: 'now the docs',
+      waiting: (at: number) => [types('now the docs', at, 'next')],
       answeredWithTheFirst: false,
       theStopNames: {},
       id: '6'
     },
     {
       why: 'what waited was /context, which starts no turn',
-      waiting: '<command-name>/context</command-name>',
+      waiting: (at: number) => [types('<command-name>/context</command-name>', at, 'next')],
       answeredWithTheFirst: false,
       theStopNames: { promptId: 'first' },
       id: '7'
+    },
+    {
+      why: 'what waited was /compact, which an older Claude Code first writes down like a plain line',
+      waiting: (at: number) => [
+        record('user', '/compact', new Date(at).toISOString(), { promptId: 'next' })
+      ],
+      answeredWithTheFirst: false,
+      theStopNames: { promptId: 'first' },
+      id: '8'
+    },
+    {
+      why: 'the owner had already stopped the waiting line’s own turn with Esc, on a machine whose clock is five minutes behind',
+      clock: -FIVE_MINUTES_MS,
+      waiting: (at: number) => [
+        types('now the docs', at, 'next'),
+        says('Reading the docs.', at + 200),
+        record(
+          'user',
+          [{ type: 'text', text: '[Request interrupted by user]' }],
+          new Date(at + 400).toISOString(),
+          { promptId: 'next' }
+        )
+      ],
+      answeredWithTheFirst: false,
+      theStopNames: { promptId: 'first' },
+      id: '9'
     }
   ])(
     'reads done at the only Stop that comes: $why',
-    async ({ waiting, answeredWithTheFirst, theStopNames, id }) => {
+    async ({ clock = 0, waiting, answeredWithTheFirst, theStopNames, id }) => {
       await withTab(
         `39210000-0000-4000-8000-00000000000${id}`,
         'on another machine',
         async (tab) => {
-          const stoppedAt = wholeSecondOnAClock(0)
+          const stoppedAt = wholeSecondOnAClock(clock)
           tab.hookLog('prompt', { promptId: 'first', at: stoppedAt / 1000 })
           await expect.poll(tab.status, A_FILE_IS_READ_WITHIN).toBe('working')
           const reply = says('All is fine.', stoppedAt - 1000)
           tab.transcript(
             types('check the build', stoppedAt - 3000, 'first'),
             ...(answeredWithTheFirst
-              ? [types(waiting, stoppedAt - 2000, 'next'), reply]
-              : [
-                  reply,
-                  types(waiting, stoppedAt + STILL_IN_THE_SECOND_ITS_STOP_IS_WRITTEN_AS_MS, 'next')
-                ])
+              ? [...waiting(stoppedAt - 2000), reply]
+              : [reply, ...waiting(stoppedAt + STILL_IN_THE_SECOND_ITS_STOP_IS_WRITTEN_AS_MS)])
           )
           await tab.hasRead('All is fine.')
 

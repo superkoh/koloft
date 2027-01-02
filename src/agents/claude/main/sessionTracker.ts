@@ -642,7 +642,9 @@ const opensATurn = (obj: TranscriptRecord): boolean =>
 // CC§2
 function opensATurnClaudeAnswers(obj: TranscriptRecord): boolean {
   const text = messageText(obj.message?.content) ?? ''
-  return opensATurn(obj) && !INTERRUPT_TEXTS.has(text) && !OF_A_BUILT_IN_COMMAND.test(text)
+  const printedByClaude =
+    INTERRUPT_TEXTS.has(text) || OF_A_BUILT_IN_COMMAND.test(text) || commandEcho(obj, text)
+  return opensATurn(obj) && !printedByClaude
 }
 
 // CC§3
@@ -1228,7 +1230,7 @@ export class SessionTracker extends EventEmitter<{
       await this.refreshProcs(t, true)
       if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
     }
-    if (this.readLinesOfATurnAfter(t, stoppedPromptId)) {
+    if (this.readLinesOfATurnAfter(t, stoppedPromptId) && !t.escEndedEveryTurnRead) {
       this.judgeReported(t)
       return
     }
