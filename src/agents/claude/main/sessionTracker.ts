@@ -1071,7 +1071,8 @@ export class SessionTracker extends EventEmitter<{
             ? (t?.lastTurnError ?? event.failed)
             : undefined
           : t?.lastTurnError
-      void this.reportTurnEnd(tabId, event.type === 'stop' ? event.reported : undefined, failed)
+      const stop = event.type === 'stop' ? event : undefined
+      void this.reportTurnEnd(tabId, stop?.reported, failed, stop && t?.lastStopPromptId)
     }
   }
 
@@ -1198,7 +1199,13 @@ export class SessionTracker extends EventEmitter<{
     ])
   }
 
-  async reportTurnEnd(tabId: string, list?: ReportedTask[], failed?: string): Promise<void> {
+  // CC§2
+  async reportTurnEnd(
+    tabId: string,
+    list?: ReportedTask[],
+    failed?: string,
+    stoppedPromptId = ''
+  ): Promise<void> {
     const t = this.tracked.get(tabId)
     if (!t) return
     const seq = t.statusSeq
@@ -1220,6 +1227,10 @@ export class SessionTracker extends EventEmitter<{
       this.rememberWhatItWasToldToCheckBeforeThisRun(t)
       await this.refreshProcs(t, true)
       if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
+    }
+    if (this.readLinesOfATurnAfter(t, stoppedPromptId)) {
+      this.judgeReported(t)
+      return
     }
     const open = t.turns.open()
     const parsedError = open?.cutShort === 'failed' ? open.error : undefined

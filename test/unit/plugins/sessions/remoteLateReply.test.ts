@@ -43,12 +43,17 @@ afterAll(() => {
 
 const A_TURN_FROM_BEFORE_THE_BIND = new Date(Date.UTC(2026, 9, 3, 4, 29)).toISOString()
 
-const record = (type: 'user' | 'assistant', content: unknown, at?: string): string =>
+const record = (
+  type: 'user' | 'assistant',
+  content: unknown,
+  at?: string,
+  promptId?: string
+): string =>
   JSON.stringify({
     type,
     isSidechain: false,
     timestamp: at ?? new Date().toISOString(),
-    ...(type === 'user' && { origin: { kind: 'human' } }),
+    ...(type === 'user' && { origin: { kind: 'human' }, promptId }),
     message: { role: type, content }
   }) + '\n'
 
@@ -105,6 +110,7 @@ interface TabFedByItsFiles {
   transcript(...lines: string[]): void
   hasRead(words: string): Promise<void>
   status(): string | undefined
+  everyStatusSoFar(): string[]
   turnIsOver(): boolean
   background(): string[]
   endedTurns(): { said: string[]; reply: string }[]
@@ -137,6 +143,10 @@ async function withTab(
   tracker.on('turn-ended', ({ turn }) =>
     ended.push({ said: turn.said.map((line) => line.text), reply: turn.reply })
   )
+  const statuses: string[] = []
+  runtimeOf(tracker).on('status', (edge) => {
+    if (edge.tabId === tabId) statuses.push(edge.next)
+  })
   const { ClaudeBackend } = await import('../../../../src/agents/claude/main/backend')
   const backend: ClaudeBackend = new ClaudeBackend({
     pty: { get: () => ({ alive: true }), pidOf: () => undefined, clearResumeIntent: () => {} },
@@ -172,6 +182,7 @@ async function withTab(
           .poll(() => JSON.stringify(tracker.turnsOf(sid, 5)), A_FILE_IS_READ_WITHIN)
           .toContain(words),
       status: () => info()?.status,
+      everyStatusSoFar: () => statuses,
       turnIsOver: () => runtimeOf(tracker).turnOver(tabId),
       background: () => (info()?.background ?? []).map((item) => item.id),
       endedTurns: () => ended
@@ -183,8 +194,8 @@ async function withTab(
 
 const says = (words: string, at: number): string =>
   record('assistant', [{ type: 'text', text: words }], new Date(at).toISOString())
-const types = (words: string, at: number): string =>
-  record('user', words, new Date(at).toISOString())
+const types = (words: string, at: number, promptId?: string): string =>
+  record('user', words, new Date(at).toISOString(), promptId)
 const callsATool = (at: number): string =>
   record(
     'assistant',
@@ -440,6 +451,120 @@ describe('a tab whose next message began, and was read, before the Stop of the t
         tab.hookLog('stop', { promptId: next, at })
         await expect.poll(tab.endedTurns, A_FILE_IS_READ_WITHIN).toEqual([FIRST, SECOND])
       })
+    }
+  )
+})
+
+// CC§2
+describe('the row of a tab whose waiting line was read before the Stop of the turn it waited for', () => {
+  const FIRST = { said: ['check the build'], reply: 'The build passed.' }
+
+  it.each([
+    { kind: 'a typed line', where: 'on this Mac', sends: types, left: '', id: '1' },
+    { kind: 'a typed line', where: 'on another machine', sends: types, left: '', id: '2' },
+    {
+      kind: 'a typed line, after a turn that left a background command, which ends while Claude works on the line',
+      where: 'on another machine',
+      sends: types,
+      left: 'bash_1',
+      id: '3'
+    },
+    {
+      kind: 'a message from another session',
+      where: 'on this Mac',
+      sends: (words: string, at: number, promptId: string) =>
+        anotherSessionSends(words, promptId, at),
+      left: '',
+      id: '4'
+    }
+  ] as const)(
+    'stays on working through that Stop, and reads done at the Stop of the waiting line’s own turn: $where, $kind',
+    async ({ where, sends, left, id }) => {
+      await withTab(`39210000-0000-4000-8000-00000000000${id}`, where, async (tab) => {
+        const stoppedAt = wholeSecondOnAClock(0)
+        const at = stoppedAt / 1000
+        const [first, next] = [`first-${id}`, `next-${id}`]
+        tab.hookLog('prompt', { promptId: first, at })
+        tab.hookLog('prompt', { promptId: first, at })
+        await expect.poll(tab.status, A_FILE_IS_READ_WITHIN).toBe('working')
+        const statusesBeforeTheStop = tab.everyStatusSoFar().length
+        tab.transcript(
+          types(FIRST.said[0], stoppedAt - 2000, first),
+          says(FIRST.reply, stoppedAt - 1000),
+          sends('now the docs', stoppedAt + STILL_IN_THE_SECOND_ITS_STOP_IS_WRITTEN_AS_MS, next)
+        )
+        await tab.hasRead('now the docs')
+
+        tab.hookLog('stop', { promptId: first, at, bgl: left && `${left}:shell` })
+        await expect.poll(tab.endedTurns, A_FILE_IS_READ_WITHIN).toEqual([FIRST])
+        if (left) {
+          await expect.poll(tab.background, A_FILE_IS_READ_WITHIN).toEqual([left])
+          tab.transcript(claudeSaysItEnded(left))
+          await expect.poll(tab.background, A_FILE_IS_READ_WITHIN).toEqual([])
+        }
+        await longAfterTheRowTurnedDone()
+        expect(tab.status()).toBe('working')
+
+        const nextStoppedAt = stoppedAt + PAST_THE_SECOND_ITS_STOP_IS_WRITTEN_AS_MS
+        tab.transcript(says('The docs are fine.', nextStoppedAt))
+        await tab.hasRead('The docs are fine.')
+        tab.hookLog('stop', { promptId: next, at: Math.floor(nextStoppedAt / 1000), bgl: '' })
+        await expect.poll(tab.status, A_FILE_IS_READ_WITHIN).toBe('waiting')
+        expect(tab.everyStatusSoFar().slice(statusesBeforeTheStop)).toEqual(['waiting'])
+      })
+    }
+  )
+
+  it.each([
+    {
+      why: 'two lines went as one turn, and its Stop names the second',
+      waiting: 'now the docs',
+      answeredWithTheFirst: true,
+      theStopNames: { promptId: 'next' },
+      id: '5'
+    },
+    {
+      why: 'an older hook script does not say which turn the Stop ended',
+      waiting: 'now the docs',
+      answeredWithTheFirst: false,
+      theStopNames: {},
+      id: '6'
+    },
+    {
+      why: 'what waited was /context, which starts no turn',
+      waiting: '<command-name>/context</command-name>',
+      answeredWithTheFirst: false,
+      theStopNames: { promptId: 'first' },
+      id: '7'
+    }
+  ])(
+    'reads done at the only Stop that comes: $why',
+    async ({ waiting, answeredWithTheFirst, theStopNames, id }) => {
+      await withTab(
+        `39210000-0000-4000-8000-00000000000${id}`,
+        'on another machine',
+        async (tab) => {
+          const stoppedAt = wholeSecondOnAClock(0)
+          tab.hookLog('prompt', { promptId: 'first', at: stoppedAt / 1000 })
+          await expect.poll(tab.status, A_FILE_IS_READ_WITHIN).toBe('working')
+          const reply = says('All is fine.', stoppedAt - 1000)
+          tab.transcript(
+            types('check the build', stoppedAt - 3000, 'first'),
+            ...(answeredWithTheFirst
+              ? [types(waiting, stoppedAt - 2000, 'next'), reply]
+              : [
+                  reply,
+                  types(waiting, stoppedAt + STILL_IN_THE_SECOND_ITS_STOP_IS_WRITTEN_AS_MS, 'next')
+                ])
+          )
+          await tab.hasRead('All is fine.')
+
+          tab.hookLog('stop', { ...theStopNames, at: stoppedAt / 1000, bgl: '' })
+          await expect.poll(tab.status, A_FILE_IS_READ_WITHIN).toBe('waiting')
+          await longAfterTheRowTurnedDone()
+          expect(tab.status()).toBe('waiting')
+        }
+      )
     }
   )
 })
