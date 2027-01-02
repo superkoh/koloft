@@ -102,5 +102,6 @@
 </span>
 <span class="acct-note">⟨5h⟩⟨ resets⟩⟨ ⟩⟨14:00⟩</span>
 <span class="acct-note">⟨40 credits⟩</span>
+<span class="acct-note">⟨Probe failed: network⟩</span>
 </div>
 </div>

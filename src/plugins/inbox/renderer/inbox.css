@@ -23,12 +23,6 @@
   gap: 24px;
 }
 
-@property --ibx-a {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 0deg;
-}
-
 .ibx-orb {
   position: relative;
   flex: none;
@@ -312,7 +306,8 @@
   cursor: default;
 }
 
-.ibx-focus-edge {
+.ibx-focus-edge,
+.ibx-entry-edge {
   position: absolute;
   inset: -1px;
   padding: 1px;
@@ -325,7 +320,8 @@
     linear-gradient(#000 0 0);
 }
 
-.ibx-focus-edge::before {
+.ibx-focus-edge::before,
+.ibx-entry-edge::before {
   content: '';
   position: absolute;
   left: 50%;
@@ -334,11 +330,18 @@
   width: hypot(100cqw, 100cqh);
   height: hypot(100cqw, 100cqh);
   background: conic-gradient(
-    rgba(236, 150, 112, 0.75),
-    rgba(169, 154, 216, 0.75),
-    rgba(111, 182, 166, 0.6),
-    rgba(236, 150, 112, 0.75)
+    rgb(236, 150, 112),
+    rgb(169, 154, 216),
+    rgba(111, 182, 166, 0.8),
+    rgb(236, 150, 112)
   );
+}
+
+.ibx-focus-edge {
+  opacity: 0.75;
+}
+
+.ibx-focus-edge::before {
   animation: lspin 6s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -885,12 +888,6 @@
   padding: 11px 6px 15px;
 }
 
-@property --ibx-edge {
-  syntax: '<number>';
-  inherits: false;
-  initial-value: 0.32;
-}
-
 @property --ibx-fill {
   syntax: '<color>';
   inherits: false;
@@ -899,6 +896,7 @@
 
 .ibx-entry {
   -webkit-app-region: no-drag;
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -906,38 +904,39 @@
   padding: 8px 12px 8px 11px;
   border: 1px solid transparent;
   border-radius: var(--r);
-  --ibx-edge: 0.32;
   --ibx-fill: var(--bg-1);
   --ibx-tint: linear-gradient(transparent, transparent);
   background:
     var(--ibx-tint) padding-box,
-    linear-gradient(var(--ibx-fill), var(--ibx-fill)) padding-box,
-    conic-gradient(
-        from var(--ibx-a),
-        rgba(236, 150, 112, var(--ibx-edge)),
-        rgba(169, 154, 216, var(--ibx-edge)),
-        rgba(111, 182, 166, calc(var(--ibx-edge) * 0.8)),
-        rgba(236, 150, 112, var(--ibx-edge))
-      )
-      border-box;
+    linear-gradient(var(--ibx-fill), var(--ibx-fill)) padding-box;
   color: var(--fg);
   font-size: 13.5px;
   font-weight: 600;
   line-height: 18px;
   cursor: pointer;
-  transition:
-    --ibx-edge 0.15s var(--ease),
-    --ibx-fill 0.15s var(--ease);
+  transition: --ibx-fill 0.15s var(--ease);
+}
+
+.ibx-entry-edge {
+  opacity: 0.32;
+  transition: opacity 0.15s var(--ease);
 }
 
 .ibx-entry:hover {
-  --ibx-edge: 0.5;
   --ibx-fill: var(--bg-3);
+}
+
+.ibx-entry:hover .ibx-entry-edge {
+  opacity: 0.5;
+}
+
+.ibx-entry.lit .ibx-entry-edge,
+.ibx-entry.on .ibx-entry-edge {
+  opacity: 0.75;
 }
 
 .ibx-entry.lit,
 .ibx-entry.on {
-  --ibx-edge: 0.75;
   box-shadow: 0 10px 30px -18px rgba(169, 154, 216, 0.55);
 }
 

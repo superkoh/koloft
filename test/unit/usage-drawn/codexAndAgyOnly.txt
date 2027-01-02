@@ -683,6 +683,7 @@
 <span class="m-pct">⟨61⟩⟨%⟩</span>
 </span>
 <span class="acct-note">⟨5h⟩⟨ resets⟩⟨ ⟩⟨14:00⟩</span>
+<span class="acct-note">⟨Probe failed: network⟩</span>
 </div>
 </div>
 <div class="acct-row">
@@ -744,6 +745,7 @@
 <span class="m-pct">⟨61⟩⟨%⟩</span>
 </span>
 <span class="acct-note">⟨5h⟩⟨ resets⟩⟨ ⟩⟨14:00⟩</span>
+<span class="acct-note">⟨Install Codex CLI 0.161.0 or newer to start Codex sessions.⟩</span>
 </div>
 </div>
 <div class="acct-row">

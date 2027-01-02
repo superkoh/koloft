@@ -154,6 +154,7 @@ function koloft() {
         return
       }
       const typed = {
+        template: 'claude',
         originCwd: root,
         respawnFlags: ['--settings', `/hooks/${tabOf(parent)}.json`]
       }
