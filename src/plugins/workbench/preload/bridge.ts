@@ -17,6 +17,8 @@ import type {
   ExtensionInfo,
   ExtensionPermissionRequest,
   ExtensionPopupAnchor,
+  PageSelection,
+  PageWords,
   BaseChoice,
   ContentHit,
   DirChangeListener,
@@ -138,6 +140,8 @@ export interface WorkbenchBridge {
     toggleDevTools(guestId: number): void
     pickElement(guestId: number, sessionTabId: string): Promise<string | null>
     stopPick(guestId: number): void
+    onSelectionEnd(cb: (s: PageSelection) => void): () => void
+    selectedWords(guestId: number): Promise<(PageWords & { path: string }) | null>
   }
   extensions: {
     list(): Promise<ExtensionInfo[]>
@@ -235,7 +239,9 @@ export const bridge = (ipc: PreloadIpc): WorkbenchBridge => ({
     openExternal: (url) => ipc.send(CHANNELS.openExternal, url),
     toggleDevTools: (guestId) => ipc.send(CHANNELS.devtools, guestId),
     pickElement: (guestId, sessionTabId) => ipc.invoke(CHANNELS.pickElement, guestId, sessionTabId),
-    stopPick: (guestId) => ipc.send(CHANNELS.pickStop, guestId)
+    stopPick: (guestId) => ipc.send(CHANNELS.pickStop, guestId),
+    onSelectionEnd: (cb) => ipc.listen(CHANNELS.selectionEnd, cb),
+    selectedWords: (guestId) => ipc.invoke(CHANNELS.selectedWords, guestId)
   },
   extensions: {
     list: () => ipc.invoke(CHANNELS.extList),

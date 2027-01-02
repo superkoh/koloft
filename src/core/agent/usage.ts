@@ -22,6 +22,7 @@ export interface ScannedFile {
   records: UsageRecord[]
   // ADR-0054
   claudeCalls?: PackedCalls
+  dbGone?: boolean
   bornAt?: string
   cwd?: string
 }
@@ -31,7 +32,9 @@ export interface FileStat {
   size: number
 }
 
-export interface CachedUsageFile extends FileStat, UsageFile, Omit<ScannedFile, 'file'> {}
+export interface CachedUsageFile extends FileStat, UsageFile, Omit<ScannedFile, 'file' | 'dbGone'> {
+  scannedBy?: string
+}
 
 export interface SessionPlace {
   workspace: string

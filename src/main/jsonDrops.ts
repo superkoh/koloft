@@ -49,17 +49,17 @@ export function writeWholeBeforeVisible(dest: string, text: string): void {
   fs.renameSync(tmp, dest)
 }
 
-// PLATFORM§108
+// PLATFORM§109
 const A_PATH_UNDER_THIS_FOLLOWS_NO_LINK = '/.nofollow'
 
-// PLATFORM§108
+// PLATFORM§109
 export function dropFolderReachedThroughNoLink(dir: string): string {
   const parent = A_PATH_UNDER_THIS_FOLLOWS_NO_LINK + fs.realpathSync(path.dirname(dir))
   const thisMacKnowsSuchPaths = fs.existsSync(parent)
   return thisMacKnowsSuchPaths ? path.join(parent, path.basename(dir)) : dir
 }
 
-// PLATFORM§108
+// PLATFORM§109
 function pathWhoseChangesAreTold(dir: string): string {
   return dir.startsWith(`${A_PATH_UNDER_THIS_FOLLOWS_NO_LINK}/`)
     ? dir.slice(A_PATH_UNDER_THIS_FOLLOWS_NO_LINK.length)

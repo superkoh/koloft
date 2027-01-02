@@ -2640,6 +2640,13 @@ export class SessionTracker extends EventEmitter<{
   }
 
   // CC§1 CC§2
+  wasJustStoppedByItsHook(tabId: string, promptId: string): boolean {
+    const t = this.tracked.get(tabId)
+    const stopped = t?.stoppedByItsHook
+    return !!stopped && stopped.promptId === promptId && stopped.statusSeq === t.statusSeq
+  }
+
+  // CC§1 CC§2
   async turnWasStopped(tabId: string, promptId = ''): Promise<void> {
     const t = this.tracked.get(tabId)
     if (!t) return

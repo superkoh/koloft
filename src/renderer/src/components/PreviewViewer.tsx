@@ -12,8 +12,8 @@ import {
   MERMAID_MAX_TEXT_SIZE,
   renderDiagram
 } from '../mermaidRender'
-import { CommentBox, type CommentTarget } from './CommentBox'
-import { CHANGES_MSG, passageAt, passagePrompt, type Passage } from './changesModel'
+import { CommentBox, CommentButton, underTheSelection, type CommentTarget } from './CommentBox'
+import { passageAt, passagePrompt, type Passage } from './changesModel'
 import { findInBlocks, linesOfRange, selectedRangeIn, swapMark, type DrawnBlock } from './mdPassage'
 import '../previewViewer.css'
 
@@ -28,9 +28,6 @@ type PassageComment = CommentTarget & { rel: string }
 const DIAGRAM_RENDER_AHEAD_PX = 150
 const PAINT_SLICE_MS = 8
 const TOKEN = crypto.randomUUID()
-const COMMENT_BUTTON_ROOM_PX = 90
-const COMMENT_BUTTON_H_PX = 26
-const COMMENT_BUTTON_GAP_PX = 4
 
 type DrawnDoc = RenderedDoc & { text: string }
 type Drawn = Awaited<ReturnType<typeof renderDiagram>>
@@ -507,11 +504,7 @@ export function PreviewViewer({
       const view = body.getBoundingClientRect()
       if (end.bottom < view.top || end.top > view.bottom) return hide()
       const box = wrap.getBoundingClientRect()
-      const x = Math.max(0, Math.min(end.right - box.left, box.width - COMMENT_BUTTON_ROOM_PX))
-      const y = Math.min(
-        end.bottom - box.top + COMMENT_BUTTON_GAP_PX,
-        box.height - COMMENT_BUTTON_H_PX
-      )
+      const { x, y } = underTheSelection(end.right - box.left, end.bottom - box.top, box)
       showing = true
       setPick((p) => (p?.x === x && p.y === y ? p : { x, y }))
     }
@@ -577,17 +570,7 @@ export function PreviewViewer({
         <div className={'md-wrap' + (open ? ' commenting' : '')} ref={wrapRef}>
           <div className="md-body" ref={bodyRef} />
           {comment && pick && !open && (
-            <button
-              type="button"
-              className="md-cmt"
-              style={{ left: pick.x, top: pick.y }}
-              disabled={!!comment.blocked}
-              title={comment.blocked ?? CHANGES_MSG.commentPassage}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={openComment}
-            >
-              ✎ comment
-            </button>
+            <CommentButton at={pick} blocked={comment.blocked} onClick={openComment} />
           )}
           {comment && open && (
             <CommentBox

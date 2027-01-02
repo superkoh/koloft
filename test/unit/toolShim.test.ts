@@ -335,7 +335,7 @@ describe('the tool folder of a tab that ran on without Koloft', () => {
     expect(path.basename(leftByTheKoloftBefore().shimDir)).toMatch(new RegExp(`^${host}-`))
   })
 
-  // PLATFORM§108
+  // PLATFORM§109
   it.each(
     [
       { tab: 'a tab just started', isTakenBack: false },

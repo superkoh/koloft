@@ -1134,6 +1134,22 @@ export interface BrowserPageFullscreen {
   on: boolean
 }
 
+export interface PageSpot {
+  right: number
+  bottom: number
+}
+
+export interface PageSelection {
+  guestId: number
+  end: PageSpot | null
+}
+
+export interface PageWords {
+  said: string
+  words: string
+  around: { before: string; after: string } | null
+}
+
 export interface BrowserPermissionRefusal {
   origin: string
   permission: string

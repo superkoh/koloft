@@ -4624,6 +4624,16 @@ server unless a line says so.
 - **`GIT_SSH_COMMAND` in the environment wins over `core.sshCommand`**: with both set,
   `git fetch` ran only the environment's (git 2.54, 2026-12-31). So a run that sets it, to
   add `-o BatchMode=yes`, has to start from the repository's own `core.sshCommand`.
+- **`git fetch` hands `GIT_SSH_COMMAND`, and `-c core.sshCommand=…` too, on to the
+  submodules it fetches by itself**, where both beat the submodule's own setting. With
+  only `core.sshCommand` in the parent's config, the submodule was fetched with plain
+  `ssh`. (2027-01-01, Apple git 2.54, `ssh://` remotes and a stand-in `ssh`.)
+- **Without `BatchMode=yes`, ssh with no terminal does not wait for an answer, but it sends
+  empty passwords.** To an sshd that takes passwords, with a key it refused or one whose
+  passphrase was not given, `git ls-remote` ended by itself after 7 s with `Permission
+  denied, please try again.`; a host key not known yet ended it at once. (2027-01-01,
+  OpenSSH_10.6p1 on macOS 27.3, started in a session of its own with no stdin,
+  `SSH_ASKPASS_REQUIRE=never`; sshd of Debian bookworm in Docker.)
 - Measured 2026-10-13 with Apple git 2.54 and OpenSSH 10.3p1 on macOS 27.0, a temp
   `HOME`, a 403 stub on 127.0.0.1, and a Gitea 1.24.6 and a GitLab CE 19.4.2 in Docker with
   throwaway users and keys.
@@ -6295,7 +6305,37 @@ sandboxed command runs in a process namespace of its own"). No Codex ran in this
 Koloft dependents: `requestCallerWaits` (`src/main/host/sshHost.ts`), which is told the number a
 `koloft` command knows itself by.
 
-## §108 macOS: a path under `/.nofollow` goes through no symbolic link
+## §108 What a preload can read of the words selected in a page
+
+Measured 2026-12-31 and 2027-01-01, Electron 43.9.1, in hidden windows, the page's scripts
+running.
+
+- `webContents.executeJavaScriptInIsolatedWorld` waits until the page has loaded: with an
+  `<img>` whose server answers after 4 s, a call made 0.8 s after the start came back 3.3 s
+  later. A message to the preload (`mainFrame.send`) and its answer took 1 ms.
+- With `nodeIntegrationInSubFrames` the preload runs in an `<iframe srcdoc>` too; there
+  `window.top` is not its own `globalThis`.
+- A script of a `file://` page can give the page any other `file://` path with
+  `history.replaceState`, and `getURL()` then gives that one; `did-navigate` does not fire, only
+  `did-navigate-in-page`. On a page with the sandbox header of ADR-0045 the call throws.
+- A page that replaces `Selection.prototype.toString` changes nothing the preload reads.
+- The preload hears `selectionchange` and scrolling on a `file://` page and on a page served
+  with the sandbox header of ADR-0045, also when a script of the page made the selection.
+- `Selection.toString()` gives the words as CSS shows them: with `text-transform: uppercase`
+  they are in capitals, which the file's own text is not.
+- Words selected inside a closed shadow root: `toString()` gives them, and `getRangeAt(0)` is
+  a range inside that root, whose nodes a `TreeWalker` of the document never reaches.
+- A selection that ends at offset 0 of the next paragraph's text has a last rectangle there,
+  0 px wide.
+- Words selected in an `<input>`: `toString()` gives them, but `isCollapsed` is `true` and the
+  range has no rectangles.
+- Page zoom changes `innerWidth` and the rectangles alike: at 150 % a 600 px wide page has an
+  `innerWidth` of 400. A point as a share of `innerWidth` and `innerHeight` needs no zoom.
+
+Koloft dependents: `src/preload/selectedWords.ts`, `src/preload/guest.ts` and
+`PageTools.selectedWords` (`src/plugins/workbench/main/pageTools.ts`).
+
+## §109 macOS: a path under `/.nofollow` goes through no symbolic link
 
 Measured 2027-01-01 on macOS 27.3.1 (APFS), in Node 24.22.3 and in the Node inside Koloft's
 Electron, with a real folder, a link to another folder and a link inside the real folder:

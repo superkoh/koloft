@@ -96,7 +96,7 @@ describe('GitAuthRequests', () => {
     }
   })
 
-  // PLATFORM§108
+  // PLATFORM§109
   it.each([
     ['the request folder', ''],
     ['the folder of half-written answers in it', FOLDER_OF_HALF_WRITTEN_FILES]
