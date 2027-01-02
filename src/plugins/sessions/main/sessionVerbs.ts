@@ -541,6 +541,7 @@ export interface SessionVerbDeps extends Pick<
   failedTurn?(tabId: string): string | undefined
   closeTheQuestionOfANudge(tabId: string, until: number, from: ModeClass): Promise<boolean>
   nothingCameAfterItsQuestionClosed(tabId: string): void
+  withPastedPicturesWhereItRuns(target: Target, text: string): Promise<string>
   press(tabId: string, keys: string[]): Promise<void>
   modeOf(tabId: string): ModeClass
   opensAsOnlyKoloftSends(text: string): boolean
@@ -1909,7 +1910,7 @@ export function sessionVerb(
       : wholeName(sub === 'resume' ? resume.before : rest)
     if (!split.ok) return refused(`koloft session ${sub}: ${split.error}`, EXIT_USAGE)
     const { ref, tail } = split.value
-    const text = sub === 'resume' ? resume.after : tail.join(' ').trim()
+    let text = sub === 'resume' ? resume.after : tail.join(' ').trim()
     if (!ref || code === '' || (takesWords && !text))
       return refused(SESSION_ACT_USAGE[sub], EXIT_USAGE)
     if (sub === 'command') {
@@ -1923,6 +1924,7 @@ export function sessionVerb(
     const found = d.overseer.target(ref) ?? findAmong(rows, sub, ref)
     if ('ok' in found && !found.ok) return refused(found.error)
     const t = 'ok' in found ? rowTarget(d, found.value) : found
+    if (sub !== 'keys') text = await d.withPastedPicturesWhereItRuns(t, text)
     if (sub === 'screen') {
       if (!t.tabId)
         return refused(`koloft session screen: ${t.name} is not open, so it has no screen.`)
@@ -1944,10 +1946,11 @@ export function sessionVerb(
     if (sub === 'command') return answered(await commandFrom(caller, text, t))
     if (sub === 'keys' && t.tabId) {
       const tab = t.tabId
+      const keys = await Promise.all(tail.map((k) => d.withPastedPicturesWhereItRuns(t, k)))
       const owed = d.asking(tab) ? { owner: caller.session.sessionId } : undefined
-      await repliesOwed.owing(tab, owed, () => d.press(tab, keysFor(tail)))
+      await repliesOwed.owing(tab, owed, () => d.press(tab, keysFor(keys)))
       return answered(
-        `Pressed ${text} in ${t.name}. See what it shows now with koloft session screen ${asArgument(ref)}.`
+        `Pressed ${keys.join(' ').trim()} in ${t.name}. See what it shows now with koloft session screen ${asArgument(ref)}.`
       )
     }
     const toAnotherHelper = !d.overseer.is(caller.tabId) && t.workspace === d.overseer.folder()
@@ -2106,14 +2109,17 @@ export function sessionVerb(
       const { ref, tail } = split.value
       const text = tail.join(' ').trim()
       if (!ref || !text) return refused(SEND_USAGE, EXIT_USAGE)
-      const said = sessionSays(caller.session, text)
+      const sendTo = async (t: Target): Promise<AgentReply> => {
+        const words = await d.withPastedPicturesWhereItRuns(t, text)
+        return deliverAsSession('send', t, sessionSays(caller.session, words), caller)
+      }
       const to = starter(ref)
-      if (to) return deliverAsSession('send', to, said, caller)
+      if (to) return sendTo(to)
       if (forTheOwner || matchOpen(open, ref) === null)
         return sessionAct(sub, rest, caller, forTheOwner)
       const target = findSiblingTarget(open, ref, caller.session)
       if (!target.ok) return refused(`koloft session send: ${target.error}`)
-      return deliverAsSession('send', openTarget(target.value), said, caller)
+      return sendTo(openTarget(target.value))
     }
     if (Object.hasOwn(SESSION_ACT_USAGE, sub)) return sessionAct(sub, rest, caller, forTheOwner)
     if (sub === 'close') {

@@ -103,6 +103,7 @@ import { leaveForOS, openUrlExternally, osOpenFallback } from './osOpen'
 import { enforceGuestAttach, isAppNavigation } from './browserSecurity'
 import type { InstructionsVersion } from '@core/ownerInstructions'
 import { formatRemoteKey, isRemoteKey, keyedOn, parseRemoteKey } from '@shared/remoteKey'
+import { AGENT_SHIM_WAITS_MS } from '@core/command'
 import {
   defaultControlDir,
   ensureControlDir,
@@ -1847,25 +1848,43 @@ async function savePastedPicture(dataUrl: string): Promise<string | null> {
   )
 }
 
-async function withPastedPicturesOnItsMachine(
-  options: CreateTabOptions
-): Promise<CreateTabOptions> {
-  const machine = typeof options.cwd === 'string' ? parseRemoteKey(options.cwd)?.host : undefined
-  if (!machine || !options.firstPrompt) return options
-  let firstPrompt = options.firstPrompt
+async function withPastedPicturesOn(
+  machine: string | undefined,
+  text: string,
+  eachWithinMs?: number
+): Promise<string> {
+  if (!machine) return text
+  let there = text
   await Promise.all(
-    pastedPicturesIn(firstPrompt, pastedPicturesDir()).map(async (file) => {
+    pastedPicturesIn(text, pastedPicturesDir()).map(async (file) => {
       try {
         const picture = await fs.promises.readFile(file)
-        const there = await hosts.machine(machine).savePick(path.basename(file), picture)
-        firstPrompt = firstPrompt.replaceAll(file, there)
+        const copy = await hosts
+          .machine(machine)
+          .savePick(path.basename(file), picture, eachWithinMs)
+        there = there.replaceAll(file, copy)
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error)
         sendToRenderer(CH.toast.show, `A pasted picture could not be copied to ${machine}: ${why}`)
       }
     })
   )
-  return { ...options, firstPrompt }
+  return there
+}
+
+async function withPastedPicturesOnItsMachine(
+  options: CreateTabOptions
+): Promise<CreateTabOptions> {
+  const machine = typeof options.cwd === 'string' ? parseRemoteKey(options.cwd)?.host : undefined
+  if (!options.firstPrompt) return options
+  return { ...options, firstPrompt: await withPastedPicturesOn(machine, options.firstPrompt) }
+}
+
+const A_PICTURE_IS_COPIED_WHILE_THE_KOLOFT_COMMAND_WAITS_MS = AGENT_SHIM_WAITS_MS / 2
+
+function withPastedPicturesWhereItRuns(t: Target, text: string): Promise<string> {
+  const machine = t.tabId ? machineOfTab(t.tabId) : parseRemoteKey(t.workspace ?? '')?.host
+  return withPastedPicturesOn(machine, text, A_PICTURE_IS_COPIED_WHILE_THE_KOLOFT_COMMAND_WAITS_MS)
 }
 
 function syncAnswerable(): void {
@@ -2465,6 +2484,7 @@ const sessionDeps: SessionVerbDeps = {
     sessionBackends.handOverLaunch(backend, handOver, task),
   assist,
   ...messaging.forSessionVerbs,
+  withPastedPicturesWhereItRuns,
   get startedSessions() {
     return startedSessions
   },

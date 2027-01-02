@@ -83,6 +83,8 @@ import type {
 import type { Turn, TurnCutShort, TurnInOrder, TurnLine } from '../../../../src/shared/turns'
 
 const WS = '/work/app'
+const PASTED_ON_THE_MAC = '/mac/palette-pictures/shot.png'
+const ITS_COPY_ON_THE_MACHINE = '/box/.koloft/element-picks/shot.png'
 const USER_DATA = '/data'
 const BUTLER_FOLDER = butlersFolderClaim(USER_DATA).path
 const BUTLER_HELPER_ROLE = 'You help Alfred.'
@@ -180,6 +182,7 @@ interface Conducting {
   resumed?: Promise<void>
   ownersModelSettingRefuses?: string
   workspaces?: Record<string, string>
+  copyThePicture?: () => Promise<boolean>
 }
 
 function harness(
@@ -410,6 +413,10 @@ function harness(
         return true
       },
       nothingCameAfterItsQuestionClosed: (tabId) => void leftWithoutItsQuestion.push(tabId),
+      withPastedPicturesWhereItRuns: async ({ remote }, text) =>
+        remote && text.includes(PASTED_ON_THE_MAC) && (await conducting.copyThePicture?.())
+          ? text.replaceAll(PASTED_ON_THE_MAC, ITS_COPY_ON_THE_MACHINE)
+          : text,
       ...everyAgentsMessages({
         sendLine: async (tabId, line) => {
           if (conducting.unreachable?.includes(tabId)) throw new Error('no message socket')
@@ -5613,6 +5620,87 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(h.turnEnded('fix', 'Picked option 2.', 'typed by the owner')).toBe(true)
     expect(h.turnEnded('fix', 'All green.', ownerSays(TESTS))).toBe(true)
     expect(h.turnEnded('fix', 'Something later.', 'thanks')).toBe(false)
+  })
+
+  const ITS_LOOKS = `make it look like this\n\nPicture: ${PASTED_ON_THE_MAC}`
+  const REVIEW_ITS_LOOKS = `/review Picture: ${PASTED_ON_THE_MAC}`
+  const withNoTabOpenOnTheMachine = live.filter(({ tabId }) => tabId !== 'api')
+  interface NamesAPicture {
+    how: string
+    words: string
+    reaches: (h: ReturnType<typeof harness>) => Promise<AgentReply>
+    openSessions?: SessionInfo[]
+    repliesToTheButler?: true
+    answered?: string
+  }
+  it.each<NamesAPicture>([
+    {
+      how: 'sent by the butler, which is handed what it says to them',
+      words: ITS_LOOKS,
+      reaches: (h) => h.verb(['send', 'api-fix', ITS_LOOKS], from('butler')),
+      repliesToTheButler: true
+    },
+    {
+      how: 'that followed a no of the butler, which is handed what it says to them',
+      words: ITS_LOOKS,
+      reaches: (h) => answersWhatItAsks(h, 'api-fix', [ITS_LOOKS], 'butler'),
+      repliesToTheButler: true
+    },
+    {
+      how: 'sent by another session',
+      words: ITS_LOOKS,
+      reaches: (h) => h.verb(['send', 'api-fix', ITS_LOOKS], from('fix'))
+    },
+    {
+      how: 'sent while its tab is closed',
+      words: ITS_LOOKS,
+      reaches: (h) => h.verb(['send', 'api-fix', ITS_LOOKS], from('butler')),
+      openSessions: withNoTabOpenOnTheMachine
+    },
+    {
+      how: 'of a slash command',
+      words: REVIEW_ITS_LOOKS,
+      reaches: (h) => h.verb(['command', 'api-fix', REVIEW_ITS_LOOKS], from('butler'))
+    },
+    {
+      how: 'typed between two keys with koloft session keys, whose answer names the copy too',
+      words: ITS_LOOKS,
+      reaches: (h) => h.verb(['keys', 'api-fix', '3', ITS_LOOKS, 'Enter'], from('butler')),
+      answered: `Pressed 3 ${ITS_LOOKS.replace(PASTED_ON_THE_MAC, ITS_COPY_ON_THE_MACHINE)} Enter in api-fix.`
+    }
+  ])(
+    'words that name a picture pasted on this Mac reach a session on another machine naming the copy there: words $how',
+    async ({ words, reaches, openSessions = live, repliesToTheButler, answered = '' }) => {
+      const h = harness(
+        openSessions,
+        {},
+        [],
+        conducting({ ...saysNoWithWords(), copyThePicture: async () => true })
+      )
+      const itGot = (): string[] =>
+        [
+          ...['api', 'api-id-tab'].flatMap((tab) => messagesAsRecordedBy(h, tab)),
+          ...h.commands.map(({ text }) => text),
+          ...h.pressed.flatMap(({ keys }) => keys)
+        ].filter((text) => text.includes('Picture: '))
+      expect(await reaches(h)).toMatchObject({ exit: 0, text: expect.stringContaining(answered) })
+      await vi.waitFor(() =>
+        expect(itGot()).toEqual([
+          expect.stringContaining(words.replace(PASTED_ON_THE_MAC, ITS_COPY_ON_THE_MACHINE))
+        ])
+      )
+      if (!repliesToTheButler) return
+      h.turnEnded('api', 'It looks like that now.', itGot()[0])
+      await repliesReach(h, 'butler', ['It looks like that now.'])
+    }
+  )
+
+  it('words given with koloft session answer whose picture could not be copied to the machine go in as they were written, and the copy is tried once, so the owner is told of it once', async () => {
+    const copyThePicture = vi.fn(async () => false)
+    const h = harness(live, {}, [], conducting({ ...saysNoWithWords(), copyThePicture }))
+    expect((await answersWhatItAsks(h, 'api-fix', [ITS_LOOKS], 'butler')).exit).toBe(0)
+    expect(messagesAsRecordedBy(h, 'api')).toEqual([expect.stringContaining(ITS_LOOKS)])
+    expect(copyThePicture).toHaveBeenCalledTimes(1)
   })
 
   it('command hands one slash command to Koloft for any session, in any workspace, or for the caller itself with "me"', async () => {
