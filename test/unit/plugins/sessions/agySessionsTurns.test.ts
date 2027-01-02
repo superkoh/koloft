@@ -42,6 +42,7 @@ vi.mock('../../../../src/agents/agy/main/agyMachine', () => ({
   agyHeldElsewhere: async () => machine.held,
   agyConversationTitle: async (_on: Machine, id: string) => {
     machine.titleReads++
+    if (machine.linkBreaksDuringTitleReads) throw new Error('devbox: Connection reset by peer')
     return (
       machine.titles[id] ??
       (machine.rows as { conversation_id?: string; title?: string }[]).find(
@@ -234,6 +235,8 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
     const LONG_AFTER_MS = 10 * 60_000
     const SLOW_READS_AFTER_THE_QUICK_ONES_AT_MOST = 20
     const SLOW_READS_LAST_ABOUT_MS = 10 * 60_000
+    const A_READ_SETTLES_WITHIN_MS = 500
+    const A_TITLE_LANDS_AFTER_THE_TURN_MS = 5000
     const LONGER_THAN_THE_SLOW_READS_LAST_MS = 30 * 60_000
 
     async function remoteTabWorkingWithFakeTimers(): Promise<string> {
@@ -246,6 +249,26 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       sessions.mirrorPulled('devbox')
       expect(sessions.list()[0]?.nativeSessionId).toBe(A)
       return id
+    }
+
+    function remoteTurnEnds(tabId: string, conversationId = A): void {
+      fs.appendFileSync(
+        path.join(mirror, `${tabId}.agy.jsonl`),
+        [
+          { event: 'PreInvocation', input: { conversationId } },
+          { event: 'Stop', input: { conversationId, fullyIdle: true } }
+        ]
+          .map((line) => JSON.stringify(line) + '\n')
+          .join('')
+      )
+      sessions.mirrorPulled('devbox')
+    }
+
+    async function readsWithin(ms: number, afterThis = (): void => {}): Promise<number> {
+      const before = machine.titleReads
+      afterThis()
+      await vi.advanceTimersByTimeAsync(ms)
+      return machine.titleReads - before
     }
 
     it('a remote tab still showing the default name keeps reading the title from the machine at a slow pace after the quick reads find none, runs nothing on the machine while it is out of reach, however long, and takes the title the machine has once it is back, then reads no more', async () => {
@@ -278,44 +301,82 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       }
     })
 
-    it('a remote tab the reachable machine never names reads its title at most 20 times at the slow pace after the quick reads, then no more until its next turn ends, which starts the quick then the slow reads over for about 10 minutes, also when that turn ends while the slow reads still run', async () => {
+    it('a remote tab the reachable machine never names starts the quick then at most 20 slow reads over when its first turn ends, and after that reads once at the end of each later turn, also of one that ends while the slow reads still run, and takes a title the machine has by then', async () => {
       try {
         const id = await remoteTabWorkingWithFakeTimers()
-        const turnEnds = (): void => {
-          fs.appendFileSync(
-            path.join(mirror, `${id}.agy.jsonl`),
-            [
-              { event: 'PreInvocation', input: { conversationId: A } },
-              { event: 'Stop', input: { conversationId: A, fullyIdle: true } }
-            ]
-              .map((line) => JSON.stringify(line) + '\n')
-              .join('')
-          )
-          sessions.mirrorPulled('devbox')
-        }
-        const readsWithin = async (ms: number): Promise<number> => {
-          const before = machine.titleReads
-          await vi.advanceTimersByTimeAsync(ms)
-          return machine.titleReads - before
-        }
-        await vi.advanceTimersByTimeAsync(SLOW_READS_LAST_ABOUT_MS / 2)
-        turnEnds()
+        const aTurnEnds = (): void => remoteTurnEnds(id)
         await vi.advanceTimersByTimeAsync(SLOW_READS_LAST_ABOUT_MS * 0.8)
-        expect(await readsWithin(SLOW_READS_LAST_ABOUT_MS * 0.2)).toBeGreaterThanOrEqual(1)
-        await vi.advanceTimersByTimeAsync(LONGER_THAN_THE_SLOW_READS_LAST_MS)
-        expect(await readsWithin(LONGER_THAN_THE_SLOW_READS_LAST_MS)).toBe(0)
+        expect(await readsWithin(PAST_THE_QUICK_READS_MS, aTurnEnds)).toBeGreaterThan(1)
 
-        turnEnds()
-        expect(await readsWithin(PAST_THE_QUICK_READS_MS)).toBeGreaterThan(1)
-        const slowReads = await readsWithin(LONGER_THAN_THE_SLOW_READS_LAST_MS)
-        expect(slowReads).toBeGreaterThanOrEqual(1)
+        const slowReadsInTheFirstHalf = await readsWithin(SLOW_READS_LAST_ABOUT_MS / 2)
+        expect(await readsWithin(PAST_THE_QUICK_READS_MS, aTurnEnds)).toBe(1)
+        const slowReads =
+          slowReadsInTheFirstHalf + (await readsWithin(LONGER_THAN_THE_SLOW_READS_LAST_MS))
+        expect(slowReads).toBeGreaterThan(SLOW_READS_AFTER_THE_QUICK_ONES_AT_MOST / 2)
         expect(slowReads).toBeLessThanOrEqual(SLOW_READS_AFTER_THE_QUICK_ONES_AT_MOST)
         expect(await readsWithin(LONGER_THAN_THE_SLOW_READS_LAST_MS)).toBe(0)
+
+        expect(await readsWithin(LONGER_THAN_THE_SLOW_READS_LAST_MS, aTurnEnds)).toBe(1)
         expect(sessions.list()[0].title).toBe(PLACEHOLDER_TITLES.agy)
+        machine.titles[A] = 'Late title'
+        expect(await readsWithin(A_READ_SETTLES_WITHIN_MS, aTurnEnds)).toBe(1)
+        expect(sessions.list()[0].title).toBe('Late title')
       } finally {
         vi.useRealTimers()
       }
     })
+
+    it('a remote tab that moves on from a conversation the machine never named to a new one still takes the title of the new one a few seconds after its first turn ends', async () => {
+      try {
+        const id = await remoteTabWorkingWithFakeTimers()
+        remoteTurnEnds(id)
+        await vi.advanceTimersByTimeAsync(PAST_THE_QUICK_READS_MS)
+        fs.appendFileSync(
+          path.join(mirror, `${id}.agy.jsonl`),
+          JSON.stringify({ conversation_id: B, agent_state: 'working' }) + '\n'
+        )
+        sessions.mirrorPulled('devbox')
+        expect(sessions.list()[0].nativeSessionId).toBe(B)
+        remoteTurnEnds(id, B)
+        await vi.advanceTimersByTimeAsync(A_TITLE_LANDS_AFTER_THE_TURN_MS)
+        machine.titles[B] = 'Late title'
+        await vi.advanceTimersByTimeAsync(PAST_THE_QUICK_READS_MS - A_TITLE_LANDS_AFTER_THE_TURN_MS)
+        expect(sessions.list()[0].title).toBe('Late title')
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it.each([
+      {
+        fact: 'the machine was out of reach',
+        setLinkDown: (down: boolean) => (machine.connected = !down)
+      },
+      {
+        fact: 'the ssh command of each read failed',
+        setLinkDown: (down: boolean) => (machine.linkBreaksDuringTitleReads = down)
+      }
+    ])(
+      'a remote tab whose reads after a turn found no title only because $fact still takes a title that lands a few seconds after its next turn ends',
+      async ({ setLinkDown }) => {
+        try {
+          const id = await remoteTabWorkingWithFakeTimers()
+          remoteTurnEnds(id)
+          setLinkDown(true)
+          await vi.advanceTimersByTimeAsync(PAST_THE_QUICK_READS_MS)
+          setLinkDown(false)
+          remoteTurnEnds(id)
+          await vi.advanceTimersByTimeAsync(A_TITLE_LANDS_AFTER_THE_TURN_MS)
+          machine.titles[A] = 'Late title'
+          await vi.advanceTimersByTimeAsync(
+            PAST_THE_QUICK_READS_MS - A_TITLE_LANDS_AFTER_THE_TURN_MS
+          )
+          expect(sessions.list()[0].title).toBe('Late title')
+        } finally {
+          vi.useRealTimers()
+        }
+      }
+    )
 
     it('a remote tab that ends while it still shows the default name reads its title from the machine no more', async () => {
       try {
@@ -356,27 +417,55 @@ describe('AgySessions turns (AGY§8 AGY§10 AGY§12)', () => {
       }
     })
 
+    async function secondsPass(ms: number): Promise<void> {
+      for (let passed = 0; passed < ms; passed += QUICK_READS_COME_EVERY_MS) {
+        await vi.advanceTimersByTimeAsync(QUICK_READS_COME_EVERY_MS)
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+    }
+
+    function agyListsALateTitleHere(): void {
+      writeSummaries(gemini, [
+        {
+          conversation_id: A,
+          title: 'Late title',
+          workspace_uris: JSON.stringify([pathToFileURL(repo).href])
+        }
+      ])
+    }
+
     it('a local tab stops reading the title once the quick reads find none, as before', async () => {
       const id = await boundTab()
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-      const secondsPass = async (ms: number): Promise<void> => {
-        for (let passed = 0; passed < ms; passed += QUICK_READS_COME_EVERY_MS) {
-          await vi.advanceTimersByTimeAsync(QUICK_READS_COME_EVERY_MS)
-          await new Promise((resolve) => setImmediate(resolve))
-        }
-      }
       try {
         say(id, state('working'))
         await secondsPass(PAST_THE_QUICK_READS_MS)
-        writeSummaries(gemini, [
-          {
-            conversation_id: A,
-            title: 'Late title',
-            workspace_uris: JSON.stringify([pathToFileURL(repo).href])
-          }
-        ])
+        agyListsALateTitleHere()
         await secondsPass(A_SLOW_READ_COMES_WITHIN_MS * 2)
         expect(sessions.list()[0].title).toBe(PLACEHOLDER_TITLES.agy)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('a local tab whose reads after a turn found no title reads once at the end of each later turn: a title listed seconds after one is taken when the next one ends', async () => {
+      const id = await boundTab()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const aTurnRuns = (): void => {
+        say(id, state('working'))
+        say(id, state('done'))
+      }
+      try {
+        aTurnRuns()
+        await secondsPass(PAST_THE_QUICK_READS_MS)
+        aTurnRuns()
+        await secondsPass(A_TITLE_LANDS_AFTER_THE_TURN_MS)
+        agyListsALateTitleHere()
+        await secondsPass(PAST_THE_QUICK_READS_MS)
+        expect(sessions.list()[0].title).toBe(PLACEHOLDER_TITLES.agy)
+        aTurnRuns()
+        await secondsPass(QUICK_READS_COME_EVERY_MS)
+        expect(sessions.list()[0].title).toBe('Late title')
       } finally {
         vi.useRealTimers()
       }

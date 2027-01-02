@@ -584,6 +584,16 @@ only downloaded the public release.
     `title:"…"`) can hold the title while `conversation_summaries.db` still shows
     `step_count` 0. `/rename` updates `title`. A `/new` that is never used stays as a
     row with `step_count` 0.
+  - **agy asks for a title once, with the first prompt, and never again.** A `/fork` copy
+    (§18), a conversation whose title request failed, and one whose whole first turn
+    failed kept an empty `title` through 2 to 3 more turns, each with a turn request and no
+    title request; `/rename` filled it, and the title script said so. A title request
+    answered 14 s late filled the row, the pbtxt and a new title-script input by itself,
+    with no turn running. 1.6.7 and 1.6.4 (`/fork`, failed title request) and 1.6.7 (failed
+    first turn, late title), Linux arm64, Docker `--network none`, tmux, a fake Gemini
+    server, 2027-01-02, 1 run each. Koloft dependent: `listedNoTitleAfterATurn` in
+    `agySessions.ts`: once the reads after a turn find no title, each later turn of that
+    conversation reads the list once.
   - The row can stay at `step_count` 0, an empty `title` and "never" times for good,
     however many turns the conversation has (2026-11-20, agy 1.5.13 on macOS, the
     owner's own `~/.gemini`, read with a script): 3 of the 4 top-level rows at 0 had

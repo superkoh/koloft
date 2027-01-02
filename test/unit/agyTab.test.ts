@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type { Machine } from '../../src/main/host/machine'
 import {
   agyConversations,
+  agyConversationTitle,
   agyPendingAsk,
   agyReply,
   agySend
@@ -737,6 +738,16 @@ it("a message the machine's agy API script does not take fails naming the machin
   } finally {
     spy.mockRestore()
   }
+})
+
+it('a title read the ssh link cut short fails, so it is not taken for a conversation with no title, which reads as none (AGY§8)', async () => {
+  const answering = (code: number | null, stderr: string): Machine =>
+    standInMachine('lab-box', { run: () => ({ code, stdout: '', stderr }) })
+  await expect(
+    agyConversationTitle(answering(255, 'ssh: connect to host: Connection refused'), 'c1')
+  ).rejects.toThrow(/Connection refused/)
+  await expect(agyConversationTitle(answering(null, ''), 'c1')).rejects.toThrow()
+  await expect(agyConversationTitle(answering(0, ''), 'c1')).resolves.toBeUndefined()
 })
 
 it('the pull of a machine’s agy brain brings each conversation’s artifacts, their sidecars and its transcript, and nothing else, so a plan waiting for review can be read on the Mac (AGY§8 AGY§19)', () => {
