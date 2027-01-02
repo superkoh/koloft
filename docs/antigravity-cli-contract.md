@@ -233,7 +233,10 @@ only downloaded the public release.
 
   A switch in a file that every shell reads (`~/.zshenv`, fish's `config.fish`) reaches the tab
   without Koloft. The tmux server there keeps it from its own start, so once it is taken out of
-  such a file, new tabs still have it until that server has ended.
+  such a file, a new tab still has it until that server has ended, unless Koloft unsets it there.
+  The person's own 1.6.4 in such a tab, an older tab open all along and the switch just taken out
+  of `~/.zshenv`, 50 s: not unset, it stayed 1.6.4; unset, it became 1.6.7 (2027-01-01, same
+  machine).
 - Two data folders updating the same binary at once: both downloaded, one reported
   success and the other `{"success":false,"message":"Update failed, please install
   from website"}`; the binary was whole and ran, and both runs exited 0.

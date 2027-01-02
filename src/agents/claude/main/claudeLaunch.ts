@@ -44,13 +44,13 @@ import { worktreeNameAround } from '../../../main/resumePlan'
 import { claudeArgv } from './claudeArgs'
 import { isAJobThatMayEditFiles } from './jobMoves'
 import { modelToResumeOn, type ModelToResumeOn } from './resumeModel'
+import type { UpdateSwitches } from '../../../main/remote/gitAccounts'
 import type { OwnCopyWanted } from '../../../main/remote/ownCopy'
 import { alsoTell } from '@agents/kit/main/ownCopyOnAMachine'
 import { agent } from '../agent'
 import {
   CLAUDE_CHOSEN_IN_THE_TAB,
   HAND_THE_CHOICE_TO_THE_TAB,
-  handTheSwitchesOfTheirShellToTheTab,
   NO_COPY_CHOSEN,
   takeTheChosenClaude
 } from './claudeCopyOnAMachine'
@@ -402,7 +402,7 @@ interface ClaudeTabPlace {
   besideFirstPrompt?: string
   attaches?: boolean
   loginPath?: string
-  updateSwitches: Record<string, string>
+  updateSwitches: UpdateSwitches
 }
 
 const OWNER_TEXT_SUFFIX = '.owner.md'
@@ -435,7 +435,7 @@ export const claudeTabProgram = (tab: ClaudeTabPlace, c: ClaudeTab): TabProgram 
   run: claudeRun(tab.tabId, c),
   firstMessage: tab.firstPrompt ? typedOnceItsBoxIsThere(tab.tabId, tab.firstPrompt) : undefined,
   ownCopy: c.ownCopy,
-  beforeTmux: `${takeTheChosenClaude(tab.tabId, c.ownCopy, !!c.tellThatTheirsIsNewer, tab.loginPath, tab.updateSwitches)}${c.trustFolder ? trustOnTheMachine(tab.cwd) : ''}${c.pictureFolder ? trustOnTheMachine(c.pictureFolder) : ''}${c.onAGateway ? KEEP_A_SAVED_KEY_FROM_THE_GATEWAY : ''}${claudeFirstRun(tab)}${handTheSwitchesOfTheirShellToTheTab(tab.updateSwitches)}${c.ownCopy || c.onAGateway ? HAND_THE_CHOICE_TO_THE_TAB : ''}`,
+  beforeTmux: `${takeTheChosenClaude(tab.tabId, c.ownCopy, !!c.tellThatTheirsIsNewer, tab.loginPath, tab.updateSwitches)}${c.trustFolder ? trustOnTheMachine(tab.cwd) : ''}${c.pictureFolder ? trustOnTheMachine(c.pictureFolder) : ''}${c.onAGateway ? KEEP_A_SAVED_KEY_FROM_THE_GATEWAY : ''}${claudeFirstRun(tab)}${c.ownCopy || c.onAGateway ? HAND_THE_CHOICE_TO_THE_TAB : ''}`,
   whenItEnds: '',
   envThatWouldSignItInAsAnotherAccount: CLAUDE_AUTH_ENV_VARS,
   files: {
@@ -573,6 +573,7 @@ export async function launchClaudeOnMachine(
           resumes: spec.resumeSessionId
         }),
         loginPath,
+        updateSwitches,
         agentStartedUnder: spec.agentStartedUnder,
         program: claudeTabProgram(
           {

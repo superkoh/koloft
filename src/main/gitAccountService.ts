@@ -81,6 +81,7 @@ import {
   type MachineRun,
   type SshKeyMade
 } from './gitMachineAccounts'
+import type { UpdateSwitches } from './remote/gitAccounts'
 import type { GhResult } from '@core/gh'
 import type { GitRunResult } from './gitSteps'
 import { problemOf } from './remote/ssh'
@@ -745,7 +746,7 @@ export class GitAccountService {
   machineUpdateSwitches(
     machine: string,
     shellFiles: string | undefined
-  ): () => Promise<Record<string, string>> {
+  ): () => Promise<UpdateSwitches> {
     return this.onMachine.updateSwitches(machine, shellFiles)
   }
 

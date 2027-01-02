@@ -30,7 +30,7 @@ import {
 import { AGY_VERSION_FILE } from './agyMinimum'
 import type { OwnCopyWanted } from '../../../main/remote/ownCopy'
 import { VERSION_AT_LEAST_AWK } from '../../../main/cliMinimums'
-import { LOOK_AT_THE_SHELL_FILES } from '../../../main/remote/gitAccounts'
+import { LOOK_AT_THE_SHELL_FILES, type UpdateSwitches } from '../../../main/remote/gitAccounts'
 import { remoteAnswerCommand, remoteShCommand } from '../../../main/remote/install'
 import type { FirstMessage, TabProgram } from '../../../main/host/machine'
 import {
@@ -119,7 +119,7 @@ export interface AgyMachineLaunch {
   cwd: string
   resumeId?: string
   env: Record<string, string>
-  updateSwitchesNow(): Promise<Record<string, string>>
+  updateSwitchesNow(): Promise<UpdateSwitches>
   portOffset?: number
   standing?: StandingInstructions
   program: TabProgram

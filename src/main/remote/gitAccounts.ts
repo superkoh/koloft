@@ -361,11 +361,18 @@ export function parseClueEnv(stdout: string): NodeJS.ProcessEnv {
 
 const LOGIN_PATH_LINE_TAG = 'login-path '
 
-const SAY_THE_UPDATE_SWITCHES = `for name in ${ENV_NAMES_THAT_SWITCH_UPDATES.join(' ')}; do value=$(printenv "$name") && printf "%s\\n" "$name=$value"; done`
+const SAY_THE_UPDATE_SWITCHES = ENV_NAMES_THAT_SWITCH_UPDATES.map(
+  (name) => `[ -n "\${${name}+set}" ] && printf "%s\\n" "${name}=$${name}"`
+).join('\n')
+
+const NAME_THE_UPDATE_SWITCHES_THE_CONNECTION_HAS = ENV_NAMES_THAT_SWITCH_UPDATES.map(
+  (name) => `[ -n "\${${name}+set}" ] && echo ${name}=`
+).join('\n')
 
 // PLATFORM§33
 export const ASK_THE_LOGIN_SHELL = `f="$(mktemp)" || exit 1
 cd
+${NAME_THE_UPDATE_SWITCHES_THE_CONNECTION_HAS}
 KOLOFT_LOGIN_PATH_FILE="$f" KOLOFT_SAY_SWITCHES=${shq(SAY_THE_UPDATE_SWITCHES)} "\${SHELL:-/bin/sh}" -lic 'printf "%s\\n" "$PATH" >> "$KOLOFT_LOGIN_PATH_FILE"; /bin/sh -c "$KOLOFT_SAY_SWITCHES" >> "$KOLOFT_LOGIN_PATH_FILE"' </dev/null >/dev/null 2>&1
 printf '\\n${LOGIN_PATH_LINE_TAG}%s\\n' "$(cat "$f")"
 rm -f "$f"
@@ -385,9 +392,14 @@ done
 stat -L -c '%n %i %z' "$@" 2>/dev/null || stat -L -f '%N %i %Fc' "$@" 2>/dev/null
 exit 0`
 
+export type UpdateSwitches = Record<
+  string,
+  { value: string } | 'taken-out-by-their-profile' | 'not-set'
+>
+
 export interface LoginShellSays {
   path: string
-  updateSwitches?: Record<string, string>
+  updateSwitches?: UpdateSwitches
 }
 
 export function parseLoginShell(stdout: string): LoginShellSays {
@@ -402,9 +414,15 @@ export function parseLoginShell(stdout: string): LoginShellSays {
   const endedBeforeItAnswered = !path
   if (endedBeforeItAnswered) return { path }
   const said = parseClueEnv(lines.slice(at + 1).join('\n'))
-  const updateSwitches: Record<string, string> = {}
-  for (const name of ENV_NAMES_THAT_SWITCH_UPDATES)
-    if (said[name] !== undefined) updateSwitches[name] = said[name]
+  const beforeTheirProfile = parseClueEnv(lines.slice(0, at).join('\n'))
+  const updateSwitches: UpdateSwitches = {}
+  for (const name of ENV_NAMES_THAT_SWITCH_UPDATES) {
+    const value = said[name]
+    if (value !== undefined) updateSwitches[name] = { value }
+    else if (beforeTheirProfile[name] !== undefined)
+      updateSwitches[name] = 'taken-out-by-their-profile'
+    else updateSwitches[name] = 'not-set'
+  }
   return { path, updateSwitches }
 }
 

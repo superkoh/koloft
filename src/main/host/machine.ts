@@ -1,4 +1,5 @@
 import type { ChildProcess } from 'child_process'
+import type { UpdateSwitches } from '../remote/gitAccounts'
 import type { OwnCopyWanted } from '../remote/ownCopy'
 import type { BytesResult } from '../remote/ssh'
 import type { StandingInstructions } from '../standingInstructions'
@@ -34,6 +35,7 @@ export interface TabContent {
   ownerWords?: string
   standing?: StandingInstructions
   loginPath?: string
+  updateSwitches?: UpdateSwitches
   agentStartedUnder?: string
   program: TabProgram
 }
@@ -64,10 +66,8 @@ export interface Machine {
   updateSwitches(
     names: readonly string[],
     shellFiles: string | undefined
-  ): () => Promise<Record<string, string>>
-  reachAndAskForUpdateSwitches(
-    names: readonly string[]
-  ): Promise<() => Promise<Record<string, string>>>
+  ): () => Promise<UpdateSwitches>
+  reachAndAskForUpdateSwitches(names: readonly string[]): Promise<() => Promise<UpdateSwitches>>
   sshArgs(background: boolean): string[]
   noteRoomWhenItEnds(backgroundSsh: ChildProcess): void
   loginPath(): Promise<string>

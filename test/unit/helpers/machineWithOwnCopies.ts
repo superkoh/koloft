@@ -28,9 +28,14 @@ function leaveOutTheProgramsOfThisMac(script: string): void {
 export const DISK_WITH_FREE_KB = (kb: number): string =>
   `printf 'Filesystem 1024-blocks Used Available Capacity Mounted\\n/dev/x 9999999 1 ${kb} 1%% /\\n'`
 
+const A_TMUX_SERVER_KEEPS_THE_ENVIRONMENT_OF_ITS_FIRST_TAB = `server="$HOME/tmux-server-environment"
+[ -f "$HOME/older-tabs-stay-open" ] && [ -f "$server" ] || export -p > "$server"`
+
 const TMUX = `last=; for a in "$@"; do last="$a"; done
 case " $* " in
-  *" new-session "*) sh -c "$last" </dev/null > "$HOME/screen" 2>&1; printf '$1\\n' ;;
+  *" new-session "*)
+    ${A_TMUX_SERVER_KEEPS_THE_ENVIRONMENT_OF_ITS_FIRST_TAB}
+    env -i /bin/sh -c '. "$1"; exec sh -c "$2"' tmux-server "$server" "$last" </dev/null > "$HOME/screen" 2>&1; printf '$1\\n' ;;
   *" list-panes "*|*" show-environment "*|*" has-session "*) exit 1 ;;
 esac
 exit 0`
@@ -68,6 +73,11 @@ exec /bin/sleep 0.02`
 const A_SUM_TOOL_THAT_REFUSES_A_LINE_WITH_NO_SUM_AS_ON_LINUX = 'exec shasum -a 256 "$@"'
 
 const MACOS_SCRIPT_GIVES_ITS_COMMAND_A_TERMINAL = '/usr/bin/script'
+
+export interface SshConnection {
+  loginShell: string
+  environmentSetBySshd: Record<string, string>
+}
 
 interface TabRun {
   status: number | null
@@ -109,10 +119,14 @@ export function machineWithOwnCopies(facts: { command: string; home: () => strin
       { timeout: 15_000 }
     )
 
-  const runToItsEnd = (program: string, args: string[]): Promise<TabRun> =>
+  const runToItsEnd = (
+    program: string,
+    args: string[],
+    environmentSetBySshd: Record<string, string> = {}
+  ): Promise<TabRun> =>
     new Promise((ended) => {
       const tab = spawn(program, args, {
-        env: { HOME: facts.home(), PATH: realTools },
+        env: { HOME: facts.home(), PATH: realTools, ...environmentSetBySshd },
         stdio: ['ignore', 'pipe', 'pipe']
       })
       let onTheScreen = ''
@@ -187,7 +201,14 @@ export function machineWithOwnCopies(facts: { command: string; home: () => strin
       return script
     },
 
+    olderTabsStayOpen: (): void => write(inHome('older-tabs-stay-open'), ''),
     run: (script: string): Promise<TabRun> => runToItsEnd('/bin/sh', [script]),
+    runOver: (ssh: SshConnection, script: string): Promise<TabRun> =>
+      runToItsEnd(
+        ssh.loginShell,
+        ['-c', `/usr/bin/env PATH='${realTools}' /bin/sh '${script}'`],
+        ssh.environmentSetBySshd
+      ),
     runAtATerminal: (script: string): Promise<TabRun> =>
       runToItsEnd(MACOS_SCRIPT_GIVES_ITS_COMMAND_A_TERMINAL, [
         '-q',
