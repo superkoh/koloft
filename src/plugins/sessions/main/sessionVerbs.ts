@@ -541,8 +541,7 @@ export interface SessionVerbDeps extends Pick<
   failedTurn?(tabId: string): string | undefined
   closeTheQuestionOfANudge(tabId: string, until: number, from: ModeClass): Promise<boolean>
   nothingCameAfterItsQuestionClosed(tabId: string): void
-  namesPicturesToCopy(tabId: string, text: string): boolean
-  withPastedPicturesWhereTheTabRuns(tabId: string, text: string): Promise<string>
+  withPastedPicturesWhereItRuns(target: Target, text: string): Promise<string>
   press(tabId: string, keys: string[]): Promise<void>
   modeOf(tabId: string): ModeClass
   opensAsOnlyKoloftSends(text: string): boolean
@@ -1335,7 +1334,6 @@ export function sessionVerb(
   ): Promise<StartSessionOutcome>
 } {
   const opening = new Map<string, Promise<string>>()
-  const lastGettingItsPictures = new Map<string, Promise<string>>()
   const lastInLine = new Map<string, Promise<void>>()
   const names = launchNames(d)
   const mightNotTakeItNow = (backend: BackendId, tab: string): Promise<boolean> =>
@@ -1500,19 +1498,6 @@ export function sessionVerb(
     return sent
   }
 
-  const withItsPicturesInTurn = (tab: string, text: string): Promise<string> => {
-    const said = Promise.all([
-      d.withPastedPicturesWhereTheTabRuns(tab, text),
-      lastGettingItsPictures.get(tab)
-    ]).then(([words]) => words)
-    const over = (): void => {
-      if (lastGettingItsPictures.get(tab) === said) lastGettingItsPictures.delete(tab)
-    }
-    void said.then(over, over)
-    lastGettingItsPictures.set(tab, said)
-    return said
-  }
-
   const sendNow = async (
     t: Target,
     tab: string,
@@ -1597,25 +1582,20 @@ export function sessionVerb(
       return refused(`koloft session ${verb}: ${cannotHoldRefusal(cannotHold)}`, EXIT_USAGE)
     const callerMode = d.modeOf(caller.tabId)
     const assist = fromAssist ? caller.session.sessionId : undefined
-    const picturesAlreadyThere = verb === 'answer'
     const sendBy = (until: number, tab: string): Promise<string> =>
-      onItsWayTo(tab, async () =>
-        sendNow(
-          t,
-          tab,
-          picturesAlreadyThere ? text : await withItsPicturesInTurn(tab, text),
-          'session',
-          () => callerMode,
-          until,
-          caller.session.sessionId,
-          true,
-          assist
-        )
+      sendNow(
+        t,
+        tab,
+        text,
+        'session',
+        () => callerMode,
+        until,
+        caller.session.sessionId,
+        true,
+        assist
       )
     const opens = await stillOpens(t)
-    const waitsForPictures =
-      !!t.tabId && (lastGettingItsPictures.has(t.tabId) || d.namesPicturesToCopy(t.tabId, text))
-    if (t.tabId && !opens && !waitsForPictures && !(await mightNotTakeItNow(t.backend, t.tabId))) {
+    if (t.tabId && !opens && !(await mightNotTakeItNow(t.backend, t.tabId))) {
       const tab = t.tabId
       // CC§14
       const askingWhenSent = fromAssist && d.asking(tab)
@@ -1944,6 +1924,7 @@ export function sessionVerb(
     const found = d.overseer.target(ref) ?? findAmong(rows, sub, ref)
     if ('ok' in found && !found.ok) return refused(found.error)
     const t = 'ok' in found ? rowTarget(d, found.value) : found
+    text = await d.withPastedPicturesWhereItRuns(t, text)
     if (sub === 'screen') {
       if (!t.tabId)
         return refused(`koloft session screen: ${t.name} is not open, so it has no screen.`)
@@ -1971,7 +1952,6 @@ export function sessionVerb(
         `Pressed ${text} in ${t.name}. See what it shows now with koloft session screen ${asArgument(ref)}.`
       )
     }
-    if (sub === 'answer' && t.tabId) text = await d.withPastedPicturesWhereTheTabRuns(t.tabId, text)
     const toAnotherHelper = !d.overseer.is(caller.tabId) && t.workspace === d.overseer.folder()
     const asTheOwner = forTheOwner && !t.overseer && !toAnotherHelper
     const asSent = (words: string): string =>
@@ -2128,14 +2108,17 @@ export function sessionVerb(
       const { ref, tail } = split.value
       const text = tail.join(' ').trim()
       if (!ref || !text) return refused(SEND_USAGE, EXIT_USAGE)
-      const said = sessionSays(caller.session, text)
+      const sendTo = async (t: Target): Promise<AgentReply> => {
+        const words = await d.withPastedPicturesWhereItRuns(t, text)
+        return deliverAsSession('send', t, sessionSays(caller.session, words), caller)
+      }
       const to = starter(ref)
-      if (to) return deliverAsSession('send', to, said, caller)
+      if (to) return sendTo(to)
       if (forTheOwner || matchOpen(open, ref) === null)
         return sessionAct(sub, rest, caller, forTheOwner)
       const target = findSiblingTarget(open, ref, caller.session)
       if (!target.ok) return refused(`koloft session send: ${target.error}`)
-      return deliverAsSession('send', openTarget(target.value), said, caller)
+      return sendTo(openTarget(target.value))
     }
     if (Object.hasOwn(SESSION_ACT_USAGE, sub)) return sessionAct(sub, rest, caller, forTheOwner)
     if (sub === 'close') {

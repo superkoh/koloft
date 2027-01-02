@@ -70,7 +70,6 @@ function setup(over: Partial<SlashDeps> = {}, drawnOnceTyped?: string[]) {
     ownerTypedWordsSince: () => false,
     ownerHasUnsentWords: () => false,
     ready: async (_t, ready) => ready(),
-    withPastedPicturesWhereTheTabRuns: async (_t, text) => text,
     exclusive: (_t, typing) => typing(),
     typeNow: recordInto(typed),
     ...over
@@ -1475,43 +1474,11 @@ describe('a slash command typed into a session', () => {
         })
     })
     const done = slash.typeWhenIdle(child, '/compact', CALLER)
-    await vi.advanceTimersByTimeAsync(0)
     expect(typed).toEqual([])
     ok = true
     wake()
     await done
     expect(typed).toEqual(['/compact', '\x1b', '\r'])
-  })
-
-  it('a command that names a picture pasted on this Mac is answered at once and typed, once the picture is copied to the machine of its tab, with the name of the copy there; a command sent meanwhile is typed after it', async () => {
-    const onThisMac = '/review Picture: /mac/palette-pictures/shot.png'
-    const onTheMachine = '/review Picture: /box/.koloft/element-picks/shot.png'
-    let copied!: () => void
-    const copying = new Promise<void>((done) => (copied = done))
-    const { slash, typed, setStatus } = setup({
-      withPastedPicturesWhereTheTabRuns: async (_t, text) => {
-        if (text !== onThisMac) return text
-        await copying
-        return onTheMachine
-      }
-    })
-    expect(slash.run(child, onThisMac, CALLER)).toBe(
-      `Typing ${onThisMac} into fix-login; Koloft will hand you what it prints.`
-    )
-    slash.run(child, '/compact', CALLER)
-    await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
-    expect(typed).toEqual([])
-    copied()
-    await vi.advanceTimersByTimeAsync(MORE_OUTPUT_SETTLES_MS)
-    const first = commandKeys(onTheMachine, 'claude')
-    expect(typed).toEqual(first)
-    setStatus('working')
-    slash.turnEnded(TAB, { said: [], reply: 'Looks right.', at: Date.now() })
-    setStatus('waiting')
-    await vi.advanceTimersByTimeAsync(
-      A_MESSAGE_THAT_WAITED_FOR_A_TURN_STARTS_ITS_OWN_WITHIN_MS + MORE_OUTPUT_SETTLES_MS * 2
-    )
-    expect(typed).toEqual([...first, ...commandKeys('/compact', 'claude')])
   })
 
   it('a command behind one that waited long and then ran long is still typed, though more than 10 minutes have passed since it was sent', async () => {

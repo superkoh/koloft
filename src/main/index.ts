@@ -103,6 +103,7 @@ import { leaveForOS, openUrlExternally, osOpenFallback } from './osOpen'
 import { enforceGuestAttach, isAppNavigation } from './browserSecurity'
 import type { InstructionsVersion } from '@core/ownerInstructions'
 import { formatRemoteKey, isRemoteKey, keyedOn, parseRemoteKey } from '@shared/remoteKey'
+import { AGENT_SHIM_WAITS_MS } from '@core/command'
 import {
   defaultControlDir,
   ensureControlDir,
@@ -837,7 +838,6 @@ const slashDeps: PluginStartDeps['sessions']['slash'] = {
   turnOver: (tabId) => runtime.turnOver(tabId),
   asking: asksTheOwner,
   takesTyping: (tabId) => !!sessionAsks?.takesCommand(tabId),
-  withPastedPicturesWhereTheTabRuns,
   panelOpen: (tabId, screen) => sessionBackends.showsAPanel(tabId, screen),
   screen: screenLines,
   nextMirrorPull: (tabId) => {
@@ -1848,14 +1848,20 @@ async function savePastedPicture(dataUrl: string): Promise<string | null> {
   )
 }
 
-async function withPastedPicturesOn(machine: string | undefined, text: string): Promise<string> {
+async function withPastedPicturesOn(
+  machine: string | undefined,
+  text: string,
+  eachWithinMs?: number
+): Promise<string> {
   if (!machine) return text
   let there = text
   await Promise.all(
     pastedPicturesIn(text, pastedPicturesDir()).map(async (file) => {
       try {
         const picture = await fs.promises.readFile(file)
-        const copy = await hosts.machine(machine).savePick(path.basename(file), picture)
+        const copy = await hosts
+          .machine(machine)
+          .savePick(path.basename(file), picture, eachWithinMs)
         there = there.replaceAll(file, copy)
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error)
@@ -1874,12 +1880,11 @@ async function withPastedPicturesOnItsMachine(
   return { ...options, firstPrompt: await withPastedPicturesOn(machine, options.firstPrompt) }
 }
 
-function namesPicturesToCopy(tabId: string, text: string): boolean {
-  return !!machineOfTab(tabId) && pastedPicturesIn(text, pastedPicturesDir()).length > 0
-}
+const A_PICTURE_IS_COPIED_WHILE_THE_KOLOFT_COMMAND_WAITS_MS = AGENT_SHIM_WAITS_MS / 2
 
-function withPastedPicturesWhereTheTabRuns(tabId: string, text: string): Promise<string> {
-  return withPastedPicturesOn(machineOfTab(tabId), text)
+function withPastedPicturesWhereItRuns(t: Target, text: string): Promise<string> {
+  const machine = t.tabId ? machineOfTab(t.tabId) : parseRemoteKey(t.workspace ?? '')?.host
+  return withPastedPicturesOn(machine, text, A_PICTURE_IS_COPIED_WHILE_THE_KOLOFT_COMMAND_WAITS_MS)
 }
 
 function syncAnswerable(): void {
@@ -2479,8 +2484,7 @@ const sessionDeps: SessionVerbDeps = {
     sessionBackends.handOverLaunch(backend, handOver, task),
   assist,
   ...messaging.forSessionVerbs,
-  namesPicturesToCopy,
-  withPastedPicturesWhereTheTabRuns,
+  withPastedPicturesWhereItRuns,
   get startedSessions() {
     return startedSessions
   },

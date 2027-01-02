@@ -853,6 +853,16 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       expect(fs.readdirSync(path.dirname(saved))).toEqual(['shot.png'])
     })
 
+    it('an upload of a picture that breaks off halfway is reported as failed, and the whole copy already on the machine under that name stays as it was', async () => {
+      const picture = Buffer.from([0x89, 0x50, 0x4e, 0x47])
+      const saved = await machine().savePick('shot.png', picture)
+      const breaksOffHalfway = machine((cmd, opts) =>
+        runOnMachine(cmd, { ...opts, input: opts?.input?.subarray(0, picture.length / 2) })
+      )
+      await expect(breaksOffHalfway.savePick('shot.png', picture)).rejects.toThrow()
+      expect(fs.readFileSync(saved).equals(picture)).toBe(true)
+    })
+
     it('measures how far the checkout is behind origin, fetching in the same command only when asked, and fast-forwards it in one command that answers with the checkout as it now stands', async () => {
       const publisher = withOrigin()
       publishTwo(publisher)

@@ -55,7 +55,6 @@ export interface SlashDeps {
   ownerTypedWordsSince(tabId: string, at: number): boolean
   ownerHasUnsentWords(tabId: string): boolean
   ready(tabId: string, ready: () => boolean, ms: number): Promise<boolean>
-  withPastedPicturesWhereTheTabRuns(tabId: string, text: string): Promise<string>
   exclusive(tabId: string, typing: () => Promise<boolean>): Promise<boolean>
   typeNow(tabId: string, keys: string[], stillWanted: () => boolean): Promise<boolean>
 }
@@ -218,8 +217,7 @@ export class SlashCommands {
 
   typeWhenIdle(target: SlashTarget, text: string, to: SlashReplyTo): Promise<void> {
     const tab = target.tabId
-    const typeIt = async (): Promise<void> =>
-      this.typeNextInLine(target, await this.d.withPastedPicturesWhereTheTabRuns(tab, text), to)
+    const typeIt = (): Promise<void> => this.typeNextInLine(target, text, to)
     const commandsAhead = this.line.get(tab)
     const typed = commandsAhead ? commandsAhead.then(typeIt) : typeIt()
     const done = typed.catch(() => undefined)

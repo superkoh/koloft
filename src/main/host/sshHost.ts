@@ -573,7 +573,8 @@ const DROP_NOTICE_UNDER_EVERY_TAB_ID = `for id in "$@"; do f="${remoteNoticeFile
 const SAVE_PICK = `d="${MACHINE_PICTURES_DIR}"
 mkdir -p "$d" && cd "$d" || exit 1
 find . -type f -mtime +0 -exec rm -f {} + 2>/dev/null
-cat > "$1.$$.part" && mv -f "$1.$$.part" "$1" && printf '%s/%s' "$(pwd -P)" "$1"`
+p="$1.$$.part"
+cat > "$p" && [ "$(wc -c < "$p")" -eq "$2" ] && mv -f "$p" "$1" && printf '%s/%s' "$(pwd -P)" "$1"`
 
 const RESIZE_SETTLE_MS = 200
 
@@ -1097,8 +1098,8 @@ exit ${CALLER_GONE_EXIT}`,
     return r.code === REQUEST_TAKEN_BACK_EXIT ? 'request-gone' : undefined
   }
 
-  async savePick(name: string, png: Buffer): Promise<string> {
-    const r = await this.sh(SAVE_PICK, [name], { input: png })
+  async savePick(name: string, png: Buffer, timeoutMs?: number): Promise<string> {
+    const r = await this.sh(SAVE_PICK, [name, String(png.length)], { input: png, timeoutMs })
     if (r.code !== 0) throw new Error(problemOf(r))
     return r.stdout.toString('utf8')
   }
