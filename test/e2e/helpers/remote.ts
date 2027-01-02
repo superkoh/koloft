@@ -6,6 +6,7 @@ import { expect, launchApp } from './app'
 import {
   agyApiCalls,
   agyCalls,
+  agyTranscriptOf,
   installAgy,
   installCodex,
   killEveryProcessNaming,
@@ -20,6 +21,7 @@ import {
   hookContextsIn,
   killSession,
   processAlive,
+  readAllCalls,
   runIn,
   terminalText,
   termIds,
@@ -439,6 +441,53 @@ export function machineAgyCalls(env: E2EEnv): AgyCall[] {
   return agyCalls(env, machineHome(env)).filter(
     (c) => !c.argv.includes('-p') && !c.argv.includes('--version')
   )
+}
+
+export function machineAgyGotToldByItsUser(env: E2EEnv): string[] {
+  const gemini = path.join(machineHome(env), '.gemini')
+  const brain = path.join(gemini, 'antigravity-cli', 'brain')
+  if (!fs.existsSync(brain)) return []
+  return fs.readdirSync(brain).flatMap((id) =>
+    agyTranscriptOf(env, id, gemini)
+      .split('\n')
+      .filter((line) => line.includes('"type":"USER_INPUT"'))
+      .map((line) => (JSON.parse(line) as { content: string }).content)
+      .map((said) => /<USER_REQUEST>\n([\s\S]*?)\n<\/USER_REQUEST>/.exec(said)?.[1] ?? said)
+  )
+}
+
+// ADR-0071
+export async function itsFirstMessageIsInThere(
+  env: E2EEnv,
+  backend: BackendId,
+  message: string
+): Promise<void> {
+  if (backend === 'codex') return
+  const got = (): (string | null | undefined)[] =>
+    backend === 'claude'
+      ? readAllCalls(env).map((c) => c.firstPrompt)
+      : machineAgyGotToldByItsUser(env)
+  await expect
+    .poll(() => got().some((text) => text?.includes(message)), { timeout: 60_000 })
+    .toBe(true)
+}
+
+// ADR-0071
+export function noCommandLineOnTheMachineHolds(env: E2EEnv, message: string): void {
+  const tmux = fs.readFileSync(path.join(stateDir(env), 'tmux-log'), 'utf8').split('\n')
+  const agents = [
+    ...readAllCalls(env).filter((c) => c.cwd.startsWith(machineHome(env))),
+    ...agyCalls(env, machineHome(env))
+  ]
+  const ran = [
+    ...sshCommands(env),
+    ...tmux.filter(Boolean).map((argv) => (JSON.parse(argv) as string[]).join(' ')),
+    ...agents.map((c) => c.argv.join(' '))
+  ]
+  expect(agents).not.toEqual([])
+  expect(ran.some((line) => line.includes('new-session'))).toBe(true)
+  const words = message.split('\n').filter(Boolean)
+  expect(ran.filter((line) => words.some((w) => line.includes(w)))).toEqual([])
 }
 
 export function machineAgyApiCalls(env: E2EEnv): AgyApiCall[] {

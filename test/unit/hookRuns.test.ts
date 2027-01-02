@@ -19,6 +19,7 @@ import { noteSent } from '../../src/plugins/sessions/main/hooks'
 import { markAnswerable } from '../../src/agents/claude/main/claudeAsks'
 import { localNotice, noticeFile } from '../../src/main/hookFiles'
 import { setupHookScripts } from './helpers/hookScripts'
+import { everyFileIn } from './helpers/tempFolder'
 import { sessionStartOutput, writeAgyScripts } from '../../src/agents/agy/main/agyHooks'
 import { crossSessionLine } from '../../src/agents/claude/main/crossSessionMessage'
 import { ownerSays } from '../../src/shared/agentGuide'
@@ -715,7 +716,7 @@ describe("Koloft's notice for a local tab whose agent was started again under a 
       kept: 'fresh',
       unread: 'main moved once\n\n'
     })
-    expect(fs.readdirSync(reg)).toEqual([`${TAB}.notice`])
+    expect(everyFileIn(reg)).toEqual([`${TAB}.notice`])
     expect(fs.readFileSync(noticeFile(reg, TAB), 'utf8')).toBe(
       'main moved once\\n\\nmain moved again\\n\\n'
     )

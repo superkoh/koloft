@@ -74,19 +74,30 @@ export function handedFromKoloft(env: E2EEnv): string[] {
     .filter((m) => m.includes('(From Koloft:) '))
 }
 
-export function readAllCalls(env: E2EEnv): ClaudeCall[] {
-  if (!fs.existsSync(env.claudeCalls)) return []
+function linesOf<T>(file: string): T[] {
+  if (!fs.existsSync(file)) return []
   return fs
-    .readFileSync(env.claudeCalls, 'utf8')
+    .readFileSync(file, 'utf8')
     .split('\n')
     .filter(Boolean)
     .flatMap((line) => {
       try {
-        return [JSON.parse(line) as ClaudeCall]
+        return [JSON.parse(line) as T]
       } catch {
         return []
       }
     })
+}
+
+// ADR-0071
+export function readAllCalls(env: E2EEnv): ClaudeCall[] {
+  const typed = linesOf<Pick<ClaudeCall, 'pid' | 'firstPrompt'>>(
+    path.join(path.dirname(env.claudeCalls), 'fake-claude-typed-first-prompts.jsonl')
+  )
+  return linesOf<ClaudeCall>(env.claudeCalls).map((call) => ({
+    ...call,
+    firstPrompt: call.firstPrompt ?? typed.find((t) => t.pid === call.pid)?.firstPrompt
+  }))
 }
 
 export async function waitForCalls(
