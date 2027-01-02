@@ -5631,6 +5631,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     reaches: (h: ReturnType<typeof harness>) => Promise<AgentReply>
     openSessions?: SessionInfo[]
     repliesToTheButler?: true
+    answered?: string
   }
   it.each<NamesAPicture>([
     {
@@ -5660,21 +5661,29 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
       how: 'of a slash command',
       words: REVIEW_ITS_LOOKS,
       reaches: (h) => h.verb(['command', 'api-fix', REVIEW_ITS_LOOKS], from('butler'))
+    },
+    {
+      how: 'typed between two keys with koloft session keys, whose answer names the copy too',
+      words: ITS_LOOKS,
+      reaches: (h) => h.verb(['keys', 'api-fix', '3', ITS_LOOKS, 'Enter'], from('butler')),
+      answered: `Pressed 3 ${ITS_LOOKS.replace(PASTED_ON_THE_MAC, ITS_COPY_ON_THE_MACHINE)} Enter in api-fix.`
     }
   ])(
     'words that name a picture pasted on this Mac reach a session on another machine naming the copy there: words $how',
-    async ({ words, reaches, openSessions = live, repliesToTheButler }) => {
+    async ({ words, reaches, openSessions = live, repliesToTheButler, answered = '' }) => {
       const h = harness(
         openSessions,
         {},
         [],
         conducting({ ...saysNoWithWords(), copyThePicture: async () => true })
       )
-      const itGot = (): string[] => [
-        ...['api', 'api-id-tab'].flatMap((tab) => messagesAsRecordedBy(h, tab)),
-        ...h.commands.map(({ text }) => text)
-      ]
-      expect((await reaches(h)).exit).toBe(0)
+      const itGot = (): string[] =>
+        [
+          ...['api', 'api-id-tab'].flatMap((tab) => messagesAsRecordedBy(h, tab)),
+          ...h.commands.map(({ text }) => text),
+          ...h.pressed.flatMap(({ keys }) => keys)
+        ].filter((text) => text.includes('Picture: '))
+      expect(await reaches(h)).toMatchObject({ exit: 0, text: expect.stringContaining(answered) })
       await vi.waitFor(() =>
         expect(itGot()).toEqual([
           expect.stringContaining(words.replace(PASTED_ON_THE_MAC, ITS_COPY_ON_THE_MACHINE))
