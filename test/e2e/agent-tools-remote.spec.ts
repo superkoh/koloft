@@ -672,12 +672,17 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
       }
     })
 
-  async function koloftHelpWaitsThereAfterACrash(
+  async function itsRequestWaitsThereAfterACrash(
     env: E2EEnv,
     backend: BackendId,
+    command: string,
     whileKoloftIsGone: (tmuxName: string) => unknown = () => {},
     aMoveWaits?: '/clear'
-  ): Promise<{ said: () => string; exit: () => string | undefined }> {
+  ): Promise<{
+    said: () => string
+    exit: () => string | undefined
+    requestsWaiting: () => string[]
+  }> {
     installOnTheMachine(env, backend)
     const [itRuns, koloftIsGone, said, exit] = ['it-runs', 'koloft-is-gone', 'said', 'exit'].map(
       (name) => path.join(machineHome(env), name)
@@ -695,7 +700,7 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
       await typeIn(
         first.page,
         tab,
-        `${RUNS_A_SHELL_LINE[backend]} touch ${itRuns}; until [ -f ${koloftIsGone} ]; do sleep 0.1; done; koloft help > ${said} 2>&1; echo $? > ${exit}\r`
+        `${RUNS_A_SHELL_LINE[backend]} touch ${itRuns}; until [ -f ${koloftIsGone} ]; do sleep 0.1; done; ${command} > ${said} 2>&1; echo $? > ${exit}\r`
       )
       await expect.poll(() => fs.existsSync(itRuns), { timeout: 30_000 }).toBe(true)
       if (aMoveWaits) {
@@ -715,7 +720,8 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
     await expect.poll(requestsWaiting, { timeout: 30_000 }).toHaveLength(1)
     return {
       said: () => fs.readFileSync(said, 'utf8'),
-      exit: () => (fs.existsSync(exit) && fs.readFileSync(exit, 'utf8')) || undefined
+      exit: () => (fs.existsSync(exit) && fs.readFileSync(exit, 'utf8')) || undefined,
+      requestsWaiting
     }
   }
 
@@ -753,9 +759,10 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
         env
       }) => {
         test.setTimeout(240_000)
-        const { said, exit } = await koloftHelpWaitsThereAfterACrash(
+        const { said, exit } = await itsRequestWaitsThereAfterACrash(
           env,
           backend,
+          'koloft help',
           (tmuxName) => whileKoloftIsGone?.(env, tmuxName),
           aMoveWaits
         )
@@ -769,6 +776,29 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
         }
       })
 
+  for (const backend of SESSION_BACKENDS)
+    test(`the page a ${backend} session on the machine opens with a plain open while Koloft is gone after a crash shows in the Workbench once Koloft is open again, and the request is gone from the machine`, async ({
+      env
+    }) => {
+      test.setTimeout(240_000)
+      const { requestsWaiting } = await itsRequestWaitsThereAfterACrash(
+        env,
+        backend,
+        `cd ${remoteDir(env)}; open page.md`,
+        () => fs.writeFileSync(path.join(remoteDir(env), 'page.md'), 'the page asked for\n')
+      )
+      const again = await launchWithRemote(env)
+      try {
+        await expect(again.page.locator(WORKBENCH.readingTitle)).toHaveText('page.md', {
+          timeout: 90_000
+        })
+        await expect(again.page.locator(WORKBENCH.readingBody)).toContainText('the page asked for')
+        await expect.poll(requestsWaiting, { timeout: 30_000 }).toEqual([])
+      } finally {
+        await quitAndClose(again.app)
+      }
+    })
+
   for (const wantsAPassword of [false, true])
     test(`koloft help that a session on a machine${wantsAPassword ? ' that wants a password first' : ''} runs while another Koloft is attached to that session gets no answer from this Koloft, though this one is opened again after a crash and takes the session back`, async ({
       env
@@ -776,12 +806,17 @@ test.describe('`koloft` inside a tab on a remote workspace: the agent on the mac
       test.setTimeout(240_000)
       let tmux = ''
       let takenByTheOther = ''
-      const { said, exit } = await koloftHelpWaitsThereAfterACrash(env, 'claude', (tmuxName) => {
-        tmux = tmuxName
-        anotherKoloftTakesTheTmuxSession(env, tmux)
-        takenByTheOther = tabTheTmuxSessionIsIn(env, tmux)
-        if (wantsAPassword) theMachineWantsAPassword(env, 'the right one')
-      })
+      const { said, exit } = await itsRequestWaitsThereAfterACrash(
+        env,
+        'claude',
+        'koloft help',
+        (tmuxName) => {
+          tmux = tmuxName
+          anotherKoloftTakesTheTmuxSession(env, tmux)
+          takenByTheOther = tabTheTmuxSessionIsIn(env, tmux)
+          if (wantsAPassword) theMachineWantsAPassword(env, 'the right one')
+        }
+      )
       const again = await launchWithRemote(env)
       try {
         await expect

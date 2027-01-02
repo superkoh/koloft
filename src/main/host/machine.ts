@@ -75,4 +75,5 @@ export interface Machine {
   }
   answerRequest(requestId: string, reply: string | null): Promise<void>
   requestCallerWaits(requestId: string, pid: number): Promise<RequestCallerState | undefined>
+  requestAgeMs(requestId: string): Promise<number | undefined>
 }

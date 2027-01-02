@@ -7,6 +7,7 @@ export const TAB_ID_ENV = 'KOLOFT_TAB_ID'
 const passes = new Map<string, string>()
 const keylessTabs = new Set<string>()
 const joinedBy = new Map<string, string>()
+const joinedAt = new Map<string, number>()
 
 export function passOf(tabId: string): string {
   let pass = passes.get(tabId)
@@ -23,6 +24,7 @@ export function dropPass(tabId: string): void {
   for (const [earlier, joined] of joinedBy)
     if (joined === tabId) {
       joinedBy.delete(earlier)
+      joinedAt.delete(earlier)
       passes.delete(earlier)
     }
 }
@@ -31,6 +33,7 @@ export function dropPass(tabId: string): void {
 export function letSpeakFor(earlierTabId: string, pass: string, tabId: string): void {
   if (passes.has(earlierTabId) && !joinedBy.has(earlierTabId)) return
   passes.set(earlierTabId, pass)
+  joinedAt.set(earlierTabId, Date.now())
   joinedBy.set(earlierTabId, tabId)
 }
 
@@ -45,6 +48,10 @@ export function letTheTabItRanUnderSpeakFor(env: string[], tabId: string): void 
 
 export function tabSpeakingAs(tabId: string): string {
   return joinedBy.get(tabId) ?? tabId
+}
+
+export function msSpokenFor(earlierTabId: string): number {
+  return Date.now() - (joinedAt.get(earlierTabId) ?? Date.now())
 }
 
 export function earlierTabIdsSpeakingFor(tabId: string): string[] {

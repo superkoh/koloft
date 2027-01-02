@@ -1097,6 +1097,17 @@ exit ${CALLER_GONE_EXIT}`,
     return r.code === REQUEST_TAKEN_BACK_EXIT ? 'request-gone' : undefined
   }
 
+  async requestAgeMs(requestId: string): Promise<number | undefined> {
+    const r = await this.sh(
+      `f="${REMOTE_HOOK_DIR}/req-$1.json"
+at=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null) || exit 1
+echo $(($(date +%s) - $at))`,
+      [requestId],
+      { timeoutMs: A_CALLER_CHECK_ANSWERS_WITHIN_MS }
+    )
+    return r.code === 0 ? Number(r.stdout.toString('utf8')) * 1000 : undefined
+  }
+
   async savePick(name: string, png: Buffer): Promise<string> {
     const r = await this.sh(SAVE_PICK, [name], { input: png })
     if (r.code !== 0) throw new Error(problemOf(r))

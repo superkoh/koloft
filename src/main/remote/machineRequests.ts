@@ -2,10 +2,10 @@ import fs from 'fs'
 import path from 'path'
 import { refused, type AgentReply } from '@core/command'
 import type { PtyManager } from '../ptyManager'
-import type { Machine } from '../host/machine'
+import type { Machine, RequestCallerState } from '../host/machine'
 import { NOT_ITS_PASS, REQUEST_NAME, replyJson, tabSpokenFor } from '../agentRequests'
 import { withAsyncLivenessCheck } from '../callerLiveness'
-import { holdsPass, isStartedBeforeTabPasses, tabSpeakingAs } from '../tabPass'
+import { holdsPass, isStartedBeforeTabPasses, msSpokenFor, tabSpeakingAs } from '../tabPass'
 import { attachedToAnAgentThatKeptRunning } from '../tabIds'
 import {
   oncePerName,
@@ -78,6 +78,9 @@ class CallerOnTheMachine {
 }
 
 const A_PULL_USUALLY_BRINGS_A_REQUEST_WITHIN_MS = 2000
+const A_SLOW_LINE_AND_A_TYPED_PASSWORD_BRING_A_TAB_BACK_WITHIN_MS = 120_000
+const tooLateForItsPage = (age: number): boolean =>
+  age > A_SLOW_LINE_AND_A_TYPED_PASSWORD_BRING_A_TAB_BACK_WITHIN_MS
 
 export class MachineRequests {
   private requestsFrom = new Map<string, DropHandlerFor>()
@@ -111,29 +114,37 @@ export class MachineRequests {
   }
 
   private onceItsCallerIsKnown(machine: string, agentRequest: DropHandlerFor): DropHandlerFor {
-    const waitedToBeKnown = new Set<string>()
+    const waitedToBeKnownSince = new Map<string, number>()
     const callerAskedAbout = new Set<string>()
     return (name) => {
       const answer = agentRequest(name)
       if (!answer) return null
       return (raw, full): void => {
-        if (this.wantsNoAnswer(raw)) return answer(raw, full)
-        if (!this.d.cameToTheMirrorThisRun(machine, this.mirrored(machine, name))) return
-        if (this.waitsToBeKnown(machine, raw)) {
-          waitedToBeKnown.add(name)
-          const tmux = (raw as { tmux?: string } | null)?.tmux ?? ''
-          const tabId = this.d.tabOfTmuxSession(machine, tmux)
-          if (tabId) void this.d.hosts.machine(machine).tmux.speakForWhoRanThere(tabId, tmux)
-          return
-        }
-        if (!waitedToBeKnown.has(name) && !this.sentBeforeItsTabAttached(raw))
-          return answer(raw, full)
-        if (callerAskedAbout.has(name)) return
-        callerAskedAbout.add(name)
+        const noOneWaits = this.wantsNoAnswer(raw)
+        const copy = this.mirrored(machine, name)
+        const copiedByAnEarlierRun = !this.d.cameToTheMirrorThisRun(machine, copy)
+        if (callerAskedAbout.has(name) || (copiedByAnEarlierRun && !noOneWaits)) return
         const [, id] = REQUEST_NAME.exec(name)!
         const host = this.d.hosts.machine(machine)
-        void host
-          .requestCallerWaits(id, (raw as { pid: number }).pid)
+        if (copiedByAnEarlierRun || this.waitsToBeKnown(machine, raw)) {
+          const since = waitedToBeKnownSince.get(name) ?? Date.now()
+          waitedToBeKnownSince.set(name, since)
+          if (noOneWaits && tooLateForItsPage(Date.now() - since)) {
+            callerAskedAbout.add(name)
+            return void host.answerRequest(id, null)
+          }
+          const tmux = (raw as { tmux?: string } | null)?.tmux ?? ''
+          const tabId = this.d.tabOfTmuxSession(machine, tmux)
+          if (tabId) void host.tmux.speakForWhoRanThere(tabId, tmux)
+          return
+        }
+        if (!waitedToBeKnownSince.has(name) && !this.sentBeforeItsTabAttached(raw))
+          return answer(raw, full)
+        callerAskedAbout.add(name)
+        const asked = noOneWaits
+          ? this.pageStillWanted(host, id, (raw as { tabId: string }).tabId)
+          : host.requestCallerWaits(id, (raw as { pid: number }).pid)
+        void asked
           .catch(() => undefined)
           .then((seen) => {
             if (seen === 'runs' || seen === 'runs-in-a-namespace') answer(raw, full)
@@ -142,6 +153,17 @@ export class MachineRequests {
           })
       }
     }
+  }
+
+  private async pageStillWanted(
+    host: Machine,
+    requestId: string,
+    tabId: string
+  ): Promise<RequestCallerState | undefined> {
+    const age = await host.requestAgeMs(requestId)
+    if (age === undefined) return undefined
+    const sentOnceItsTabWasBack = age < msSpokenFor(tabId)
+    return tooLateForItsPage(age) && !sentOnceItsTabWasBack ? 'gone' : 'runs'
   }
 
   bellSaid(machine: string, line: string): void {
@@ -250,7 +272,7 @@ export class MachineRequests {
 
   private waitsToBeKnown(machine: string, raw: unknown): boolean {
     const { tabId, refusal } = this.callerOnMachine(machine, raw)
-    if (refusal || this.wantsNoAnswer(raw)) return false
+    if (refusal) return false
     if (!tabId) return !this.fromOwnWorkbenchShell(raw)
     return attachedToAnAgentThatKeptRunning(tabId) && !this.d.sessionIdOf(tabId)
   }
@@ -258,7 +280,8 @@ export class MachineRequests {
   // ADR-0052
   private sentBeforeItsTabAttached(raw: unknown): boolean {
     const { tabId, tmux } = raw as { tabId?: unknown; tmux?: unknown }
-    return typeof tabId === 'string' && !!tmux && tabSpeakingAs(tabId) !== tabId
+    const mayBeEarly = !!tmux || this.wantsNoAnswer(raw)
+    return typeof tabId === 'string' && mayBeEarly && tabSpeakingAs(tabId) !== tabId
   }
 
   private answerMachineRequest(machine: string, requestId: string, raw: unknown): void {

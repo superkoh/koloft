@@ -577,6 +577,21 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       expect(await machine().requestCallerWaits(stopped.id, stopped.pid)).toBe('request-gone')
     }, 20_000)
 
+    it('says how long ago a request was left on the machine, by the machine’s own clock, and nothing once that request is gone', async () => {
+      const hookDir = path.join(home, '.koloft', 'hook-sessions')
+      const request = path.join(hookDir, 'req-r1.json')
+      fs.mkdirSync(hookDir, { recursive: true })
+      fs.writeFileSync(request, '{}')
+      const aMinuteAndAHalfAgo = Date.now() / 1000 - 90
+      fs.utimesSync(request, aMinuteAndAHalfAgo, aMinuteAndAHalfAgo)
+
+      const age = await machine().requestAgeMs('r1')
+      expect(age).toBeGreaterThanOrEqual(90_000)
+      expect(age).toBeLessThan(120_000)
+      fs.rmSync(request)
+      expect(await machine().requestAgeMs('r1')).toBeUndefined()
+    })
+
     async function aTabWhoseScriptAloneFindsTheSession(
       host: SshHost,
       tabId: string,

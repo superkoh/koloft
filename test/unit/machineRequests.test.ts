@@ -75,6 +75,9 @@ function machineBackend(userData = tempFolderGoneAfterTheTest('koloft-machine-re
   callerSeen: (RequestCallerState | undefined)[]
   callerChecks: string[]
   callerNow: Map<string, RequestCallerState>
+  pagesShown: [string | undefined, string][]
+  ageThere: Map<string, number>
+  ageChecks: string[]
   notBackYet: Set<string>
   askedWhoRanThere: [string, string][]
   theMachineSaysWhoRanThere(says: (tabId: string) => Promise<void>): void
@@ -132,6 +135,9 @@ function machineBackend(userData = tempFolderGoneAfterTheTest('koloft-machine-re
   const callerSeen: (RequestCallerState | undefined)[] = []
   const callerChecks: string[] = []
   const callerNow = new Map<string, RequestCallerState>()
+  const pagesShown: [string | undefined, string][] = []
+  const ageThere = new Map<string, number>()
+  const ageChecks: string[] = []
   const mirrorDir = mirrorHookDir(userData, 'devbox')
   const copiedByAnEarlierKoloft = fs.existsSync(mirrorDir) ? fs.readdirSync(mirrorDir) : []
   const waits: (() => boolean)[] = []
@@ -139,8 +145,10 @@ function machineBackend(userData = tempFolderGoneAfterTheTest('koloft-machine-re
   const held = new Promise<void>((r) => (release = r))
   const requests = new MachineRequests({
     pty,
-    agentReply: async (tabId: string | undefined, _raw: unknown, stillWaiting?: () => boolean) => {
+    agentReply: async (tabId: string | undefined, raw: unknown, stillWaiting?: () => boolean) => {
       answeredFor.push(tabId)
+      const [verb, page] = (raw as { argv: string[] }).argv
+      if (verb === 'open') pagesShown.push([tabId, page])
       ownerWordsHeldAtEachAnswer.push(
         Object.fromEntries(
           fs
@@ -162,6 +170,10 @@ function machineBackend(userData = tempFolderGoneAfterTheTest('koloft-machine-re
         requestCallerWaits: async (id: string) => {
           callerChecks.push(id)
           return callerNow.get(id) ?? callerSeen.shift()
+        },
+        requestAgeMs: async (id: string) => {
+          ageChecks.push(id)
+          return ageThere.get(id)
         },
         tmux: {
           speakForWhoRanThere: async (tabId: string, tmux: string) => {
@@ -191,6 +203,9 @@ function machineBackend(userData = tempFolderGoneAfterTheTest('koloft-machine-re
     callerSeen,
     callerChecks,
     callerNow,
+    pagesShown,
+    ageThere,
+    ageChecks,
     notBackYet,
     askedWhoRanThere,
     theMachineSaysWhoRanThere: (says) => void (saysWhoRanThere = says),
@@ -226,6 +241,11 @@ const waitingCommand = (tabId: string, tmux: string, pass?: string): unknown => 
   ...(request(tabId, tmux, pass) as object),
   pid: 77
 })
+const plainOpen = (page: string, tabId: string, tmux: string, pass?: string): unknown => ({
+  ...(waitingCommand(tabId, tmux, pass) as object),
+  argv: ['open', page],
+  reply: false
+})
 const NO_SESSION_ID_UNTIL_ITS_FIRST_HOOK = ''
 const TABS_OF_EACH_AGENT = ['pty-a', 'pty-cx', 'pty-g']
 const PASS_BEFORE_THE_RESTART = 'a'.repeat(64)
@@ -235,6 +255,21 @@ const commandFromBeforeTheRestart = (
   tmux: string,
   pass = PASS_BEFORE_THE_RESTART
 ): unknown => waitingCommand(beforeTheRestart(tabId), tmux, pass)
+const plainOpenFromBeforeTheRestart = (
+  page: string,
+  tabId: string,
+  tmux: string,
+  pass = PASS_BEFORE_THE_RESTART
+): unknown => plainOpen(page, beforeTheRestart(tabId), tmux, pass)
+const A_MINUTE_MS = 60_000
+const JUST_UNDER_2_MINUTES_MS = 110_000
+const JUST_OVER_2_MINUTES_MS = 130_000
+function theClockIsAheadBy(ms: number): void {
+  vi.restoreAllMocks()
+  const now = Date.now
+  vi.spyOn(Date, 'now').mockImplementation(() => now() + ms)
+  onTestFinished(() => void vi.restoreAllMocks())
+}
 function theTabCountsAsTheOneBeforeTheRestart(tabId: string): void {
   letTheTabItRanUnderSpeakFor(
     [`${TAB_ID_ENV}=${beforeTheRestart(tabId)}`, `${TAB_PASS_ENV}=${PASS_BEFORE_THE_RESTART}`],
@@ -432,7 +467,7 @@ describe('koloft requests from a session on a remote machine', () => {
     expect([...m.answeredFor].sort()).toEqual(TABS_OF_EACH_AGENT)
   }, 15_000)
 
-  it('a request the copy brings from a Claude Code, a Codex and an Antigravity tab that attached to a session that ran on, but whose session Koloft does not know yet, waits until it does, instead of being told that Koloft does not know the session', async () => {
+  it('a request the copy brings from a Claude Code, a Codex and an Antigravity tab that attached to a session that ran on, but whose session Koloft does not know yet, waits until it does, a plain open’s too, instead of being told that Koloft does not know the session', async () => {
     const m = machineBackend()
     m.release()
     const sessions = [...m.sessionsOfOtherAgents]
@@ -446,13 +481,16 @@ describe('koloft requests from a session on a remote machine', () => {
     m.drop('req-s1.json', waitingCommand('pty-a', 'k-sa'))
     m.drop('req-s2.json', waitingCommand('pty-cx', ''))
     m.drop('req-s3.json', waitingCommand('pty-g', 'k-sg'))
+    m.ageThere.set('s4', 0)
+    m.drop('req-s4.json', plainOpen('page.md', 'pty-cx', ''))
     await new Promise((r) => setTimeout(r, A_FEW_MIRROR_PULLS_MS))
     expect(m.answeredFor).toEqual([])
 
     m.boundTo.set('pty-a', 'sid-of-pty-a')
     for (const [tabId, sessionId] of sessions) m.sessionsOfOtherAgents.set(tabId, sessionId)
-    await vi.waitFor(() => expect(m.sent).toHaveLength(3), { timeout: A_FEW_SECONDS_MS })
-    expect([...m.answeredFor].sort()).toEqual(TABS_OF_EACH_AGENT)
+    await vi.waitFor(() => expect(m.sent).toHaveLength(4), { timeout: A_FEW_SECONDS_MS })
+    expect([...m.answeredFor].sort()).toEqual(['pty-a', 'pty-cx', 'pty-cx', 'pty-g'])
+    expect(m.pagesShown).toEqual([['pty-cx', 'page.md']])
   }, 15_000)
 
   it('a request the copy brings from a new tab of each agent, or from a Workbench shell of one, is answered at once though Koloft knows no session of it yet', async () => {
@@ -542,7 +580,7 @@ describe('koloft requests from a session on a remote machine', () => {
   }, 15_000)
 
   // ADR-0052
-  it('a request the copy or the open line brings from the tmux session of a Claude Code or Antigravity tab that Koloft started anew, not knowing that session still ran, is answered one time, once the machine can say which id and pass that session ran under, however often it could not before, also when Koloft has found by then that the tab joined a running session; a wrong pass is then refused, and a killed command is not carried out', async () => {
+  it('a request the copy or the open line brings from the tmux session of a Claude Code or Antigravity tab that Koloft started anew, not knowing that session still ran, is answered one time, once the machine can say which id and pass that session ran under, however often it could not before, also when Koloft has found by then that the tab joined a running session; a plain open from there shows its page too; a wrong pass is then refused, and a killed command is not carried out', async () => {
     const m = machineBackend()
     m.release()
     markAttached('pty-b', true)
@@ -557,6 +595,8 @@ describe('koloft requests from a session on a remote machine', () => {
     m.drop('req-wrong.json', commandFromBeforeTheRestart('pty-a', 'k-sa', 'not-its-pass'))
     m.drop('req-killed.json', commandFromBeforeTheRestart('pty-a', 'k-sa'))
     m.drop('req-joined.json', commandFromBeforeTheRestart('pty-b', 'k-sb'))
+    m.ageThere.set('page', 0)
+    m.drop('req-page.json', plainOpenFromBeforeTheRestart('page.md', 'pty-a', 'k-sa'))
     m.openLineSays('req-line.json', commandFromBeforeTheRestart('pty-g', 'k-sg'))
     await new Promise((r) => setTimeout(r, LONGER_THAN_THE_OPEN_LINE_GIVES_A_COPY_MS))
     expect(m.sent).toEqual([])
@@ -567,16 +607,18 @@ describe('koloft requests from a session on a remote machine', () => {
     ])
 
     theScriptGotThere = true
-    await vi.waitFor(() => expect(m.sent).toHaveLength(5), { timeout: A_FEW_SECONDS_MS })
+    await vi.waitFor(() => expect(m.sent).toHaveLength(6), { timeout: A_FEW_SECONDS_MS })
     await new Promise((r) => setTimeout(r, LONGER_THAN_THE_OPEN_LINE_GIVES_A_COPY_MS))
     expect([...m.sent].sort()).toEqual([
       ['devbox', 'copied', replyJson(answered('for pty-a'))],
       ['devbox', 'joined', replyJson(answered('for pty-b'))],
       ['devbox', 'killed', null],
       ['devbox', 'line', replyJson(answered('for pty-g'))],
+      ['devbox', 'page', null],
       ['devbox', 'wrong', replyJson(refused(NOT_ITS_PASS))]
     ])
-    expect([...m.answeredFor].sort()).toEqual(['pty-a', 'pty-b', 'pty-g'])
+    expect([...m.answeredFor].sort()).toEqual(['pty-a', 'pty-a', 'pty-b', 'pty-g'])
+    expect(m.pagesShown).toEqual([['pty-a', 'page.md']])
   }, 20_000)
 
   it('a request the open line brought before Koloft had its tab back is only taken away there when its command was killed meanwhile, which says nothing on the line, and carried out when its command runs in a process-id namespace of its own', async () => {
@@ -838,21 +880,126 @@ describe('koloft requests from a session on a remote machine', () => {
     })
   })
 
-  it('carries out a request that wants no answer, as a plain open sends, and only takes it away on the machine, even one from no tab of its own, and that one also when it was already copied before Koloft started', async () => {
+  it('a plain open, which waits for no answer, from a Claude Code, a Codex and an Antigravity tab that is open all along shows its page at once, asks the machine nothing, and is only taken away there', async () => {
     const m = machineBackend()
-    m.drop('req-r11.json', { ...(request('pty-a', 'k-sa') as object), reply: false })
-    m.drop('req-r12.json', { ...(request('pty-gone', 'k-gone') as object), reply: false })
-    await vi.waitFor(() => expect(m.sent).toHaveLength(2), { timeout: 5000 })
+    m.drop('req-p1.json', plainOpen('one.md', 'pty-a', 'k-sa'))
+    m.drop('req-p2.json', plainOpen('two.md', 'pty-cx', ''))
+    m.openLineSays('req-p3.json', plainOpen('three.md', 'pty-g', 'k-sg'))
+    await vi.waitFor(() => expect(m.sent).toHaveLength(3), { timeout: A_FEW_SECONDS_MS })
 
-    expect(m.sent.sort()).toEqual([
-      ['devbox', 'r11', null],
-      ['devbox', 'r12', null]
+    expect([...m.sent].sort()).toEqual([
+      ['devbox', 'p1', null],
+      ['devbox', 'p2', null],
+      ['devbox', 'p3', null]
     ])
-    expect(m.answeredFor).toEqual(['pty-a'])
-
-    const next = machineBackend(m.userData)
-    await vi.waitFor(() => expect(next.sent).toContainEqual(['devbox', 'r12', null]), {
-      timeout: A_FEW_SECONDS_MS
-    })
+    expect([...m.pagesShown].sort()).toEqual([
+      ['pty-a', 'one.md'],
+      ['pty-cx', 'two.md'],
+      ['pty-g', 'three.md']
+    ])
+    expect([...m.ageChecks, ...m.callerChecks]).toEqual([])
   })
+
+  it.each(['drop', 'openLineSays'] as const)(
+    'a plain open sent while its Claude Code, Codex or Antigravity tab is not back after a Koloft restart shows its page once that tab is back, one time only, also when the machine could not be asked at first how old it is; one over 2 minutes old by the machine’s clock, or with a wrong pass, shows nothing and is taken away there (brought by %s)',
+    async (brings) => {
+      const m = machineBackend()
+      const asked: [string, unknown][] = [
+        ['req-o1.json', plainOpenFromBeforeTheRestart('claude.md', 'pty-a', 'k-sa')],
+        ['req-o2.json', plainOpenFromBeforeTheRestart('codex.md', 'pty-cx', '')],
+        ['req-o3.json', plainOpenFromBeforeTheRestart('agy.md', 'pty-g', 'k-sg')],
+        ['req-old.json', plainOpenFromBeforeTheRestart('old.md', 'pty-a', 'k-sa')],
+        ['req-wrong.json', plainOpenFromBeforeTheRestart('wrong.md', 'pty-cx', '', 'not-its-pass')]
+      ]
+      for (const id of ['o1', 'o2', 'wrong']) m.ageThere.set(id, JUST_UNDER_2_MINUTES_MS)
+      m.ageThere.set('old', JUST_OVER_2_MINUTES_MS)
+      for (const request of asked) m[brings](...request)
+      await new Promise((r) => setTimeout(r, LONGER_THAN_THE_OPEN_LINE_GIVES_A_COPY_MS))
+      expect(m.sent).toEqual([])
+
+      eachTabIsBackUnderANewId()
+      await vi.waitFor(() => expect(m.sent).toHaveLength(4), { timeout: A_FEW_SECONDS_MS })
+      expect(m.ageChecks).toContain('o3')
+      expect([...m.pagesShown].sort()).toEqual([
+        ['pty-a', 'claude.md'],
+        ['pty-cx', 'codex.md']
+      ])
+
+      m.ageThere.set('o3', JUST_UNDER_2_MINUTES_MS)
+      await vi.waitFor(() => expect(m.sent).toHaveLength(5), { timeout: A_FEW_SECONDS_MS })
+      for (const request of asked) {
+        m.drop(...request)
+        m.openLineSays(...request)
+      }
+      await new Promise((r) => setTimeout(r, LONGER_THAN_THE_OPEN_LINE_GIVES_A_COPY_MS))
+      expect([...m.sent].sort()).toEqual(
+        ['o1', 'o2', 'o3', 'old', 'wrong'].map((id) => ['devbox', id, null])
+      )
+      expect([...m.pagesShown].sort()).toEqual([
+        ['pty-a', 'claude.md'],
+        ['pty-cx', 'codex.md'],
+        ['pty-g', 'agy.md']
+      ])
+    },
+    20_000
+  )
+
+  it('a plain open whose tab never turns up, as one from a tab of another Koloft, whether the copy or the open line brought it, is neither shown nor taken away at first, but taken away once 2 minutes passed since this Koloft first saw it', async () => {
+    const m = machineBackend()
+    m.drop('req-copied.json', plainOpen('page.md', 'pty-gone', 'k-gone'))
+    m.openLineSays('req-line.json', plainOpen('page.md', 'pty-gone', 'k-gone'))
+    await new Promise((r) => setTimeout(r, LONGER_THAN_THE_OPEN_LINE_GIVES_A_COPY_MS))
+    theClockIsAheadBy(JUST_UNDER_2_MINUTES_MS)
+    await new Promise((r) => setTimeout(r, LONGER_THAN_THE_OPEN_LINE_GIVES_A_COPY_MS))
+    expect(m.sent).toEqual([])
+
+    theClockIsAheadBy(JUST_OVER_2_MINUTES_MS)
+    await vi.waitFor(() => expect(m.sent).toHaveLength(2), { timeout: A_FEW_SECONDS_MS })
+    expect([...m.sent].sort()).toEqual([
+      ['devbox', 'copied', null],
+      ['devbox', 'line', null]
+    ])
+    expect(m.pagesShown).toEqual([])
+  }, 20_000)
+
+  it('a plain open whose page the Koloft that ran before showed is not shown again by the next one, which finds that copy and takes the request away once 2 minutes passed, while a new one is shown', async () => {
+    const before = machineBackend()
+    before.drop('req-shown.json', plainOpen('shown.md', 'pty-a', 'k-sa'))
+    await vi.waitFor(() => expect(before.pagesShown).toHaveLength(1), { timeout: A_FEW_SECONDS_MS })
+
+    const next = machineBackend(before.userData)
+    for (const id of ['shown', 'new']) next.ageThere.set(id, 0)
+    next.openLineSays('req-shown.json', plainOpen('shown.md', 'pty-a', 'k-sa'))
+    next.openLineSays('req-new.json', plainOpen('new.md', 'pty-a', 'k-sa'))
+    await new Promise((r) => setTimeout(r, LONGER_THAN_THE_OPEN_LINE_GIVES_A_COPY_MS))
+    expect(next.sent).toEqual([['devbox', 'new', null]])
+
+    theClockIsAheadBy(JUST_OVER_2_MINUTES_MS)
+    await vi.waitFor(() => expect(next.sent).toHaveLength(2), { timeout: A_FEW_SECONDS_MS })
+    expect(next.sent[1]).toEqual(['devbox', 'shown', null])
+    expect(next.pagesShown).toEqual([['pty-a', 'new.md']])
+  }, 15_000)
+
+  it('of the plain opens that name the id a tab had before Koloft restarted, and that Koloft first sees once that tab is back, each shows its page that is under 2 minutes old, or that a running Codex server, which names that id for good, sent after its tab was back, however old by now; one sent before that and over 2 minutes old shows nothing and is taken away there', async () => {
+    const m = machineBackend()
+    eachTabIsBackUnderANewId()
+    m.ageThere.set('early', A_MINUTE_MS)
+    m.drop('req-early.json', plainOpenFromBeforeTheRestart('early.md', 'pty-a', 'k-sa'))
+    await vi.waitFor(() => expect(m.sent).toHaveLength(1), { timeout: A_FEW_SECONDS_MS })
+
+    theClockIsAheadBy(10 * A_MINUTE_MS)
+    m.ageThere.set('after', 9 * A_MINUTE_MS)
+    for (const id of ['before-1', 'before-2']) m.ageThere.set(id, 11 * A_MINUTE_MS)
+    m.drop('req-after.json', plainOpenFromBeforeTheRestart('after.md', 'pty-cx', ''))
+    m.drop('req-before-1.json', plainOpenFromBeforeTheRestart('before.md', 'pty-cx', ''))
+    m.drop('req-before-2.json', plainOpenFromBeforeTheRestart('before.md', 'pty-g', 'k-sg'))
+    await vi.waitFor(() => expect(m.sent).toHaveLength(4), { timeout: A_FEW_SECONDS_MS })
+    expect([...m.sent].sort()).toEqual(
+      ['after', 'before-1', 'before-2', 'early'].map((id) => ['devbox', id, null])
+    )
+    expect(m.pagesShown).toEqual([
+      ['pty-a', 'early.md'],
+      ['pty-cx', 'after.md']
+    ])
+  }, 15_000)
 })

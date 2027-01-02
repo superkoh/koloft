@@ -54,6 +54,7 @@ export function standInMachine(name: string, s: StandInSetup = {}): Machine {
       sessionStartedUnder: notSetUp('tmux.sessionStartedUnder')
     },
     answerRequest: notSetUp('answerRequest'),
-    requestCallerWaits: notSetUp('requestCallerWaits')
+    requestCallerWaits: notSetUp('requestCallerWaits'),
+    requestAgeMs: notSetUp('requestAgeMs')
   }
 }
