@@ -115,7 +115,14 @@ interface TabFedByItsFiles {
   everyStatusSoFar(): string[]
   turnIsOver(): boolean
   background(): string[]
-  endedTurns(): { said: string[]; reply: string }[]
+  endedTurns(): EndedTurn[]
+}
+
+interface EndedTurn {
+  said: string[]
+  reply: string
+  cutShort?: string
+  error?: string
 }
 
 async function withTab(
@@ -141,9 +148,14 @@ async function withTab(
   const tracker = trackerWiredAsTheAppWiresIt()
   const info = (): ReturnType<typeof tracker.list>[number] | undefined =>
     tracker.list().find((x) => x.tabId === tabId)
-  const ended: { said: string[]; reply: string }[] = []
+  const ended: EndedTurn[] = []
   tracker.on('turn-ended', ({ turn }) =>
-    ended.push({ said: turn.said.map((line) => line.text), reply: turn.reply })
+    ended.push({
+      said: turn.said.map((line) => line.text),
+      reply: turn.reply,
+      cutShort: turn.cutShort,
+      error: turn.error
+    })
   )
   const statuses: string[] = []
   runtimeOf(tracker).on('status', (edge) => {
@@ -384,6 +396,11 @@ const anotherSessionSends = (words: string, promptId: string, at: number): strin
       content: `Another Claude session sent a message:\n<cross-session-message from-mode="bypass">\n${words}\n</cross-session-message>\n\nThis came from another Claude session — not typed by your user.`
     }
   }) + '\n'
+const theOwnerTypes = (words: string, promptId: string, at: number): string =>
+  JSON.stringify({ ...JSON.parse(types(words, at)), promptId }) + '\n'
+// CC§34
+const failsWith = (error: string, at: number): string =>
+  JSON.stringify({ ...JSON.parse(says(error, at)), isApiErrorMessage: true }) + '\n'
 const PAST_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS = TURN_TEXT_WAIT_SHORTENED_BUT_LONGER_THAN_THAT_MS * 2
 
 // CC§2
@@ -453,6 +470,44 @@ describe('a tab whose next message began, and was read, before the Stop of the t
 
         tab.hookLog('stop', { promptId: next, at })
         await expect.poll(tab.endedTurns, A_FILE_IS_READ_WITHIN).toEqual([FIRST, SECOND])
+      })
+    }
+  )
+
+  it.each([
+    { where: 'on another machine', id: '5' },
+    { where: 'on this Mac', id: '6' }
+  ] as const)(
+    'tells a turn that an API error ended as failed under its own message, and the owner’s next one, read before that end, as the turn that went well: $where',
+    async ({ where, id }) => {
+      await withTab(`45300000-0000-4000-8000-00000000000${id}`, where, async (tab) => {
+        const error = 'API Error: 500 Internal server error'
+        const failed = { said: ['read the notes'], reply: error, cutShort: 'failed', error }
+        const wentWell = { said: ['fix the login'], reply: 'The login works.' }
+        const allWrittenAt = wholeSecondOnAClock(0)
+        const at = allWrittenAt / 1000
+        const [first, next] = [`first-${id}`, `next-${id}`]
+        tab.hookLog('prompt', { promptId: first, at })
+        await expect.poll(tab.status, A_FILE_IS_READ_WITHIN).toBe('working')
+        tab.transcript(
+          theOwnerTypes(failed.said[0], first, allWrittenAt + 100),
+          failsWith(error, allWrittenAt + 200),
+          theOwnerTypes(wentWell.said[0], next, allWrittenAt + 300)
+        )
+        await tab.hasRead(wentWell.said[0])
+        expect(tab.endedTurns()).toEqual([])
+
+        tab.hookLog('stop-failed', { promptId: first, at, message: error })
+        tab.hookLog('prompt', { promptId: next, at })
+        await expect.poll(tab.endedTurns, A_FILE_IS_READ_WITHIN).toEqual([failed])
+        await new Promise((r) => setTimeout(r, PAST_THE_WAIT_FOR_A_TURNS_LAST_WORDS_MS))
+        expect(tab.endedTurns()).toEqual([failed])
+        expect(tab.status()).toBe('working')
+
+        tab.transcript(says(wentWell.reply, allWrittenAt + 400))
+        await tab.hasRead(wentWell.reply)
+        tab.hookLog('stop', { promptId: next, at })
+        await expect.poll(tab.endedTurns, A_FILE_IS_READ_WITHIN).toEqual([failed, wentWell])
       })
     }
   )
