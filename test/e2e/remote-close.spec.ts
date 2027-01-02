@@ -15,6 +15,7 @@ import {
   breakConnection,
   breakLinkOnCallsNaming,
   healConnection,
+  itsFirstMessageIsInThere,
   killFakeRemote,
   launchWithRemote,
   mirrorProjectDir,
@@ -69,6 +70,7 @@ for (const backend of SESSION_BACKENDS) {
         page.locator(`.ws-tab:not([data-tab-id="${askerThere}"])`)
       )
       await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+      await itsFirstMessageIsInThere(env, backend, 'hello')
       const kidTab = await kidRow.getAttribute('data-tab-id')
       const kid = (await page.evaluate(() => window.api.sessions.list())).find(
         (s) => s.tabId === kidTab

@@ -3,7 +3,15 @@ import path from 'path'
 import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './app'
 import type { E2EEnv, FakeGhCheck } from './env'
-import { centerTerm, encodeCwd, layoutOnDisk, withMember } from './p1'
+import {
+  boundSessionId,
+  centerTerm,
+  encodeCwd,
+  layoutOnDisk,
+  transcriptFile,
+  withMember,
+  wsRows
+} from './p1'
 import { assertFixtureDir } from './fixtureGuard'
 import { PNG_1X1 } from './filesFixture'
 import type { LayoutV2, PersistedTab, SessionWorkbenchState } from '../../../src/shared/types'
@@ -419,8 +427,41 @@ export function writePlan(dir: string, linesAbove = ''): string {
   return full
 }
 
+export function passagePaste(
+  place: string,
+  lang: 'markdown' | 'html',
+  source: string,
+  words: string
+): string {
+  return `${place}\n\`\`\`${lang}\n${source}\n\`\`\`\nSelected: “${words}”\n\n`
+}
+
 export function planPassagePaste(line = 6): string {
-  return `${PLAN_REL}:${line}\n\`\`\`markdown\n${PLAN_LINE}\n\`\`\`\nSelected: “${PLAN_WORDS}”\n\n`
+  return passagePaste(`${PLAN_REL}:${line}`, 'markdown', PLAN_LINE, PLAN_WORDS)
+}
+
+interface Spot {
+  x: number
+  y: number
+}
+
+async function dragAcross(page: Page, from: Spot, to: Spot): Promise<void> {
+  await page.mouse.move(from.x + 1, from.y)
+  await page.mouse.down()
+  await page.mouse.move(to.x - 1, to.y, { steps: 6 })
+  await page.mouse.up()
+}
+
+export async function selectFromTo(first: Locator, last = first): Promise<void> {
+  await first.scrollIntoViewIfNeeded()
+  const a = await first.boundingBox()
+  const z = await last.boundingBox()
+  if (!a || !z) throw new Error('the words to select are not on the page')
+  await dragAcross(
+    first.page(),
+    { x: a.x, y: a.y + a.height / 2 },
+    { x: z.x + z.width, y: z.y + z.height / 2 }
+  )
 }
 
 export async function selectWords(page: Page, words: string, upTo = words): Promise<void> {
@@ -447,16 +488,16 @@ export async function selectWords(page: Page, words: string, upTo = words): Prom
       const a = find(first)
       const z = find(last)
       return a && z
-        ? { x0: a.left, y0: a.top + a.height / 2, x1: z.right, y1: z.top + z.height / 2 }
+        ? {
+            from: { x: a.left, y: a.top + a.height / 2 },
+            to: { x: z.right, y: z.top + z.height / 2 }
+          }
         : null
     },
     [words, upTo]
   )
   if (!at) throw new Error(`"${words}" … "${upTo}" is not in the rendered text`)
-  await page.mouse.move(at.x0 + 1, at.y0)
-  await page.mouse.down()
-  await page.mouse.move(at.x1 - 1, at.y1, { steps: 6 })
-  await page.mouse.up()
+  await dragAcross(page, at.from, at.to)
 }
 
 export function passageCommentButton(page: Page): Locator {
@@ -474,20 +515,31 @@ export async function putPassageCommentInSession(
   await button.click()
   const form = artifactBody(page).locator('.cv-comment')
   const head = (await form.locator('.cv-hunk-hd').textContent()) ?? ''
-  const box = form.locator('textarea')
-  await box.fill(note)
-  await box.press('Enter')
+  await form.locator('textarea').fill(note)
+  await putInSession(page, form, () => form.locator('textarea').press('Enter'))
+  return head
+}
+
+export async function putInSession(
+  page: Page,
+  form: Locator,
+  put: () => Promise<void>
+): Promise<void> {
+  await put()
   await expect(form).toHaveCount(0)
   await expect
     .poll(() => page.evaluate(() => !!document.activeElement?.closest('.term-island')))
     .toBe(true)
-  return head
+}
+
+export async function typeAfterThePasteAndSend(page: Page): Promise<void> {
+  await page.keyboard.type(TYPED_AFTER_THE_PASTE)
+  await page.keyboard.press('Enter')
 }
 
 export async function commentOnPlan(page: Page, note: string): Promise<void> {
   await putPassageCommentInSession(page, PLAN_WORDS, note)
-  await page.keyboard.type(TYPED_AFTER_THE_PASTE)
-  await page.keyboard.press('Enter')
+  await typeAfterThePasteAndSend(page)
 }
 
 export async function expectOnePromptFromThePassage(
@@ -794,4 +846,77 @@ export async function expectOnePromptFromTheChecks(
 
 export function claudePrompts(transcript: string): string[] {
   return fs.existsSync(transcript) ? claudePromptsIn(fs.readFileSync(transcript, 'utf8')) : []
+}
+
+export async function claudeTranscriptOf(page: Page, env: E2EEnv): Promise<string> {
+  const tabId = await wsRows(page, 'ws-a').first().getAttribute('data-tab-id')
+  await expect.poll(() => boundSessionId(page, tabId), { timeout: 30_000 }).toBeTruthy()
+  return transcriptFile(env.home, env.workspaces.a, (await boundSessionId(page, tabId)) ?? '')
+}
+
+export const REPORT_REL = 'docs/report.html'
+export const REPORT_WORDS = 'Give up after 3 tries'
+const REPORT_LINE = `  <li><b id="limit">${REPORT_WORDS}</b> and post a note in the log.</li>`
+const REPORT_NEXT_LINE = '  <li><span id="log">Clear the log</span> after a week.</li>'
+const report = (moreOnThePage: string): string =>
+  [
+    '<!doctype html>',
+    '<html lang="en">',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<title>Retry report</title>',
+    '<style>',
+    '  body { font: 16px/1.6 sans-serif; margin: 24px; }',
+    '</style>',
+    '</head>',
+    '<body>',
+    '<h1>Retry report</h1>',
+    '<p>The sync job fails about once a day. In short:</p>',
+    '<ul>',
+    '  <li>Wait 30 s before the second try.</li>',
+    `  <li>${REPORT_WORDS}.</li>`,
+    '</ul>',
+    '<h2>Steps</h2>',
+    '<ol>',
+    '  <li>Save the answer of the server.</li>',
+    '  <li>Wait 30 s.</li>',
+    '  <li>Try again with the same token.</li>',
+    '  <li>Wait 60 s, then try once more.</li>',
+    '  <li>Keep the old token while waiting.</li>',
+    REPORT_LINE,
+    REPORT_NEXT_LINE,
+    '</ol>',
+    '<p>Typed here: <input id="field"></p>',
+    '<p><span id="made"></span></p>',
+    '<script>document.getElementById("made").textContent = ["Built", "on", "Friday"].join(" ")</script>',
+    moreOnThePage,
+    '<div style="height: 3000px"></div>',
+    '</body>',
+    '</html>',
+    ''
+  ].join('\n')
+
+export function writeReport(dir: string, rel = REPORT_REL, moreOnThePage = ''): string {
+  const full = path.join(dir, rel)
+  fs.mkdirSync(path.dirname(full), { recursive: true })
+  fs.writeFileSync(full, report(moreOnThePage))
+  return full
+}
+
+export function reportPassagePaste(rel = REPORT_REL): string {
+  return passagePaste(`${rel}:24`, 'html', REPORT_LINE, REPORT_WORDS)
+}
+
+export const REPORT_TWO_LINES = {
+  place: `${REPORT_REL}:24-25`,
+  words: `${REPORT_WORDS} and post a note in the log. Clear the log`,
+  source: `${REPORT_LINE}\n${REPORT_NEXT_LINE}`
+}
+
+export function pageCommentButton(page: Page): Locator {
+  return page.locator(`${WORKBENCH.panel} .wb-body > .md-cmt`)
+}
+
+export function pageCommentBox(page: Page): Locator {
+  return page.locator(`${WORKBENCH.panel} .cv-comment:visible`)
 }

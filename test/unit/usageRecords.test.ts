@@ -3,8 +3,11 @@ process.env.TZ = 'America/Los_Angeles'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { isBuiltin } from 'node:module'
 import { DatabaseSync } from 'node:sqlite'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { Plugin } from 'vite'
+import electronViteConfig from '../../electron.vite.config'
 import { UsageCache, usageFilesOf, statOf, type AgentWithUsage } from '../../src/main/usageCache'
 import type { ScannedFile, UsageFile } from '../../src/core/agent/usage'
 import { claudeUsage } from '../../src/agents/claude/main/claudeUsage'
@@ -508,13 +511,17 @@ function everyAgentsUsage(homes: Homes): AgentWithUsage[] {
   ]
 }
 
-async function readUsage(homes: Homes): Promise<{ listed: UsageFile[]; read: UsageRead }> {
+async function readUsage(
+  homes: Homes,
+  scanner = 'scanner-1'
+): Promise<{ listed: UsageFile[]; read: UsageRead }> {
   let listed: UsageFile[] = []
   let finished!: () => void
   const changed = new Promise<void>((resolve) => (finished = resolve))
   const agents = everyAgentsUsage(homes)
   const usage = new UsageCache({
     cacheFile: () => path.join(root, 'usage-cache.json'),
+    scanner: () => scanner,
     listFiles: async () => (listed = await usageFilesOf(agents, [MACHINE])),
     stat: statOf,
     scan: (files, scanned, ended) =>
@@ -569,11 +576,13 @@ function rowsText(read: UsageRead): string {
 }
 
 describe("usage records read from every agent's own files, on this Mac and from a machine", () => {
+  let homes: Homes
   let got: { listed: UsageFile[]; read: UsageRead }
 
   beforeAll(async () => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-usage-records-')))
-    got = await readUsage(seed())
+    homes = seed()
+    got = await readUsage(homes)
   })
   afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
 
@@ -596,6 +605,35 @@ describe("usage records read from every agent's own files, on this Mac and from 
       'ssh://box/home/me/app': { 'c-remote': 300 + 100 },
       '': { 'c-outside': 200 + 80 }
     })
+  })
+
+  it('reads them again with a newer scanner into the same records, models and prices, though the db of an Antigravity conversation is gone since', async () => {
+    fs.rmSync(path.join(homes.geminiDir, 'antigravity-cli', 'conversations', 'g-one.db'))
+    const again = await readUsage(homes, 'scanner-2')
+    expect(rowsText(again.read)).toBe(rowsText(got.read))
+  })
+})
+
+async function programKoloftShips(fileName: string): Promise<string> {
+  const shipped = new Map<string, string>()
+  const { plugins } = (electronViteConfig as { main: { plugins: Plugin[] } }).main
+  for (const { generateBundle } of plugins.flat())
+    if (typeof generateBundle === 'function')
+      await (generateBundle as (this: unknown) => unknown).call({
+        emitFile: (f: { fileName: string; source: string }) => shipped.set(f.fileName, f.source)
+      })
+  return shipped.get(fileName) ?? ''
+}
+
+describe('the one file whose hash says which scanner made the cached records', () => {
+  it('holds every price list and loads none of its scanners from another file, so changing any of them reads old sessions again', async () => {
+    const program = await programKoloftShips('usageScanWorker.js')
+
+    const loaded = [...program.matchAll(/\b(?:require|import)\(\s*(.*?)\s*\)/g)].map((m) => m[1])
+    expect(loaded.length).toBeGreaterThan(0)
+    expect(loaded.filter((name) => !isBuiltin(name.slice(1, -1)))).toEqual([])
+    const priced = [MODEL_PRICING, OPENAI_PRICING, GEMINI_PRICING].flatMap(Object.keys)
+    expect(priced.filter((model) => !program.includes(`"${model}"`))).toEqual([])
   })
 })
 

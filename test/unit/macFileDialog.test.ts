@@ -9,7 +9,7 @@ const mac = vi.hoisted(() => ({
   personPicks: (_paths: string[]): void => {}
 }))
 
-// PLATFORM§108
+// PLATFORM§109
 vi.mock('electron', () => ({
   dialog: {
     showOpenDialog: (win: EventEmitter, { properties }: { properties: string[] }) => {

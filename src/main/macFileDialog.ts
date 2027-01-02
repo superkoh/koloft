@@ -7,7 +7,7 @@ export function followSheets(win: BrowserWindow): void {
   win.on('sheet-end', () => windowsWithASheet.delete(win))
 }
 
-// PLATFORM§108
+// PLATFORM§109
 export async function pickInMacFileDialog(
   win: BrowserWindow,
   pick: 'openDirectory' | 'openFile',

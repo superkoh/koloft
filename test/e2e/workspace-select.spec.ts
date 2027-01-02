@@ -166,7 +166,7 @@ test.describe('Picking a workspace: its head picks it and shows its welcome pane
     fs.mkdirSync(added)
     const app = await launchApp(env)
     try {
-      // PLATFORM§108
+      // PLATFORM§109
       await app.evaluate(({ dialog }) => {
         dialog.showOpenDialog = () => new Promise(() => {})
       })
