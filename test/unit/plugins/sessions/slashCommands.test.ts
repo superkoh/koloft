@@ -563,6 +563,23 @@ describe('a slash command typed into a session', () => {
     )
   })
 
+  it.each([
+    ['a Codex tab', 'codex'],
+    ['an Antigravity tab', 'agy'],
+    ['a tab whose agent Koloft cannot tell', undefined]
+  ] as const)(
+    'when nothing comes back in %s, the word of Esc gives no example of a command with its choice after it, as the one Koloft knows is Claude’s',
+    async (_tab, backend) => {
+      const { slash, posts } = setup({ backendOf: () => backend })
+      await slash.typeWhenIdle(child, '/model', CALLER)
+      await vi.advanceTimersByTimeAsync(NOTHING_CAME_BACK_MS + MORE_OUTPUT_SETTLES_MS)
+      expect(posts).toHaveLength(1)
+      expect(posts[0].split('\n').at(-1)).toBe(
+        'Nothing came back within 8 seconds, so Koloft pressed Esc to close any menu it had opened. A command that asks you to pick something needs its choice written after it.'
+      )
+    }
+  )
+
   it('in a tab whose agent Koloft cannot tell, Esc goes before Enter, one Esc when nothing comes back, and no second Enter whatever the screen shows', async () => {
     expect(commandKeys('/context', undefined)).toEqual(['/context', '\x1b', '\r'])
     const { slash, typed } = setup({

@@ -4,7 +4,7 @@ import { waitingForAnswer } from '@shared/slashCommands'
 import type { CommandOutput } from '@core/agent/commandOutput'
 import type { AgentManifest, ReportInPages, ReportPage } from '@core/agent/manifest'
 import { sleep } from '@core/sleep'
-import { A_COMMAND_WITH_ITS_CHOICE_AFTER_IT, agentManifest } from '@core/agent/registry'
+import { agentManifest } from '@core/agent/registry'
 import { ESC } from '@shared/lineEditKeys'
 import { errorText } from '@core/errorText'
 import { codeBlock, withoutBlankEdges } from './messageText'
@@ -94,6 +94,7 @@ interface Pending {
   pressedEsc: boolean
   screen?: string[]
   screenBeforeTyping?: string
+  commandWithItsChoiceAfterIt?: string
   timers: ReturnType<typeof setTimeout>[]
   settle?: ReturnType<typeof setTimeout>
   mirrorPull?: Promise<void>
@@ -161,7 +162,7 @@ function resultOf(
   if (!body.length) body.push(screenShot(screen) ?? noScreen)
   if (p.pressedEsc)
     body.push(
-      `Nothing came back within ${NOTHING_CAME_BACK_MS / 1000} seconds, so Koloft pressed Esc to close any menu it had opened. A command that asks you to pick something needs its choice written after it${A_COMMAND_WITH_ITS_CHOICE_AFTER_IT ? `, like ${A_COMMAND_WITH_ITS_CHOICE_AFTER_IT}` : ''}.`
+      `Nothing came back within ${NOTHING_CAME_BACK_MS / 1000} seconds, so Koloft pressed Esc to close any menu it had opened. A command that asks you to pick something needs its choice written after it${p.commandWithItsChoiceAfterIt ? `, like ${p.commandWithItsChoiceAfterIt}` : ''}.`
     )
   return {
     target: p.target,
@@ -301,6 +302,7 @@ export class SlashCommands {
       worked: false,
       turnEnded: false,
       pressedEsc: false,
+      commandWithItsChoiceAfterIt: this.manifestOf(tab)?.commandWithItsChoiceAfterIt,
       timers: []
     }
     p.timers.push(setTimeout(() => void this.readTheScreen(tab, p, true), NOTHING_CAME_BACK_MS))

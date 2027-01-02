@@ -87,9 +87,9 @@ describe('Discord slash commands', () => {
     ])
   })
 
-  it('the /run command’s box shows Discord, word for word, an example of a command and of one with its choice after it', () => {
+  it('the /run command’s box shows Discord, word for word, an example that runs in every room, whatever agent is there', () => {
     expect(SLASH_COMMANDS.flatMap((c) => c.options ?? []).map((o) => o.description)).toEqual([
-      'The command, like /compact or /model haiku',
+      'The command, like /compact',
       'What the summary should keep'
     ])
   })
