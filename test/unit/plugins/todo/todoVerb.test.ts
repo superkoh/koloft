@@ -802,6 +802,33 @@ describe('koloft todo note', () => {
     expect(asked.notes).toEqual({ 'octo/shop': 'Issues assigned to alice.' })
   })
 
+  it('when two folders of one repository each kept a different older note, the first becomes the note of the repository and the line of the other workspace shows its own older note as well; an older note that says the same is not shown twice, and a workspace with no older note gets nothing extra', async () => {
+    const linesWith = async (notes: Record<string, string>) => {
+      const { run } = folderNoteBeforeTheRepo({ [NOTES_WS]: 'The plan.md file.', ...notes })
+      const lines = section((await run([])).text, 'WORKSPACES').split('\n')
+      return [SHOP, SHOP_COPY, NOTES_WS].map((ws) => lines.find((l) => l.includes(` ${ws} · `)))
+    }
+    const shared = 'to-do note (for every workspace of octo/shop): "Issues assigned to alice."'
+    const noOlderNoteLeft = await linesWith({ [SHOP]: 'Issues assigned to alice.' })
+    const [shop, copy, other] = await linesWith({
+      [SHOP]: 'Issues assigned to alice.',
+      [SHOP_COPY]: 'The TODO.md file.'
+    })
+    expect(copy).toContain(shared)
+    expect(copy).toContain('The TODO.md file.')
+    expect([shop, other]).toEqual([noOlderNoteLeft[0], noOlderNoteLeft[2]])
+    expect(shop).toContain(shared)
+    expect(other?.split('The plan.md file.')).toHaveLength(2)
+
+    expect(
+      await linesWith({
+        [SHOP]: 'Issues assigned to alice.',
+        [SHOP_COPY]: 'Issues assigned to alice.'
+      })
+    ).toEqual(noOlderNoteLeft)
+    expect(noOlderNoteLeft[1]?.split('Issues assigned to alice.')).toHaveLength(2)
+  })
+
   it('removing the note of a repository also removes the older notes its folders kept from before it had the repository, so none of them comes back', async () => {
     const { run, notes } = folderNoteBeforeTheRepo({
       [SHOP]: 'Issues assigned to alice.',
