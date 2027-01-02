@@ -876,6 +876,90 @@ test.describe('Discord rooms: a session the owner carries on the phone has a roo
       })
     })
 
+  for (const { backend, install, remote } of [
+    ...LOCAL.map((kind) => ({ ...kind, remote: false })),
+    { backend: 'claude' as const, install: () => {}, remote: true }
+  ])
+    test(`when another session answers the approval of a ${backend} session ${remote ? 'on another machine' : 'at the Mac'} with a plain yes while a message from the butler waits there, the butler is handed the reply to its message, once`, async ({
+      env
+    }) => {
+      test.setTimeout(300_000)
+      install(env)
+      env.launchEnv.KOLOFT_FAKE_PROGRAM_STATUS = '1'
+      if (backend === 'agy') {
+        trustInAgy(env, env.workspaces.a)
+        seedSettings(env, { skipPermissions: false })
+      }
+      await (remote ? withTheButlerAndARemoteWorkspace : withTheButler)(env, async (page) => {
+        const within = { timeout: STARTS_AND_ANSWERS_MS }
+        const ws = remote ? REMOTE_WS_NAME : 'ws-a'
+        const statusIs = (status: SessionInfo['status']): Promise<void> =>
+          expect.poll(async () => (await sessionOf(page, backend)).status, within).toBe(status)
+        if (backend === 'claude') {
+          await startSessionIn(page, ws, { remote })
+          const claudeHome = remote ? machineHome(env) : env.home
+          fs.writeFileSync(path.join(claudeHome, 'fake-claude-repeats-no-tags'), '')
+        } else await newSessionInWith(page, ws, AGENT_NAME[backend])
+        if (backend === 'agy') await agyReady(page)
+        else await statusIs('waiting')
+        await runIn(page, centerTerm(page), backend === 'codex' ? 'approve it' : '/bash echo hi')
+        await statusIs('approval')
+        const asks = await sessionOf(page, backend)
+        const answerer = await anotherSessionIsStarted(page, asks)
+        const butler = (await page.evaluate(() => window.api.sessions.list())).find(
+          (s) => s.overseer
+        )!
+        const repliesTheButlerGot = (): string[] => repliesHandedTo(env, butler, THE_WORDS)
+
+        const answer = await howToAnswer(page, answerer.tabId, asks.sessionId)
+        await koloftTakes(page, butler, `session send ${asks.sessionId} ${THE_WORDS}`)
+        await koloftTakes(page, answerer, `${answer} yes`)
+        const theReply = expect.stringContaining(THE_WORDS)
+        await expect.poll(repliesTheButlerGot, within).toEqual([theReply])
+
+        await koloftTakes(page, butler, `session send ${asks.sessionId} ${THE_WORDS} again`)
+        const theNextReply = expect.stringContaining(`${THE_WORDS} again`)
+        await expect.poll(repliesTheButlerGot, within).toEqual([theReply, theNextReply])
+      })
+    })
+
+  test('when the butler and then its helper write to a session that is busy, each is handed the reply to its own message, once', async ({
+    env
+  }) => {
+    installCodex(env)
+    await withTheButler(env, async (page) => {
+      const within = { timeout: STARTS_AND_ANSWERS_MS }
+      const statusIs = (backend: BackendId, status: SessionInfo['status']): Promise<void> =>
+        expect.poll(async () => (await sessionOf(page, backend)).status, within).toBe(status)
+      await newSessionInWith(page, 'ws-a', 'Codex')
+      await statusIs('codex', 'waiting')
+      const busy = await sessionOf(page, 'codex')
+      const butler = (await page.evaluate(() => window.api.sessions.list())).find(
+        (s) => s.overseer
+      )!
+      await koloftTakes(page, butler, 'session new -- sort it')
+      await statusIs('claude', 'waiting')
+      const helper = await sessionOf(page, 'claude')
+
+      const busyWhile = path.join(env.home, HELD_WHILE_THIS_FILE_IS_THERE.codex)
+      fs.writeFileSync(busyWhile, '')
+      await page.evaluate((id) => window.api.terminal.write(id, 'look around\r'), busy.tabId)
+      await statusIs('codex', 'working')
+      await koloftTakes(page, butler, `session send ${busy.sessionId} ${THE_WORDS}`)
+      await koloftTakes(page, helper, `session send ${busy.sessionId} run the unit tests`)
+      fs.rmSync(busyWhile)
+
+      const repliesTo = (session: SessionInfo): string[] =>
+        repliesHandedTo(env, session, 'Codex fixture answered: ')
+      await expect
+        .poll(() => ({ butler: repliesTo(butler), helper: repliesTo(helper) }), within)
+        .toEqual({
+          butler: [expect.stringContaining(THE_WORDS)],
+          helper: [expect.stringContaining('run the unit tests')]
+        })
+    })
+  })
+
   // CC§13 CC§14
   test('“no, use pnpm” from the butler to the approval of a Claude session at the Mac, while a message from another session waits there and then runs longer than Koloft waits for a turn to end, is read once, behind that message; the command never runs, and koloft session answer reports no error', async ({
     env
