@@ -17,6 +17,7 @@ import { NODE_ENDS_WITH_THIS_TEST, THIS_TEST_RUNS } from './helpers/endsWithThis
 
 const KEEPER_LOOKS_EVERY_MS = 10_000
 const ONE_LOOK_AND_ITS_ANSWERS_MS = KEEPER_LOOKS_EVERY_MS + 4000 + 1200
+const A_LOOK_ANSWERED_TOO_LATE_AND_THE_NEXT_ONE_MS = 2 * ONE_LOOK_AND_ITS_ANSWERS_MS
 const A_CROWDED_MAC_GETS_THERE_WITHIN_MS = 8000
 const SOONER_THAN_ITS_FIRST_LOOK_MS = KEEPER_LOOKS_EVERY_MS - 1500
 const SEVERAL_ROUNDS = 3
@@ -29,7 +30,7 @@ const WHILE_THE_STOP_WAITS_ON_A_SERVER_THAT_IGNORES_TERM_MS = 400
 const BOTH_PROGRAMS_START_WITHIN_MS = 2 * A_CROWDED_MAC_GETS_THERE_WITHIN_MS
 const TWO_LOOKS_AND_MORE_MS =
   BOTH_PROGRAMS_START_WITHIN_MS +
-  3 * ONE_LOOK_AND_ITS_ANSWERS_MS +
+  2 * A_LOOK_ANSWERED_TOO_LATE_AND_THE_NEXT_ONE_MS +
   A_CROWDED_MAC_GETS_THERE_WITHIN_MS
 const FAR_MORE_THAN_NODE_READS_FROM_A_PROGRAM_BY_DEFAULT_BYTES = 2 * 1024 * 1024
 const INSTANCE = 'test-instance'
@@ -173,7 +174,7 @@ async function isStopped(machine: Machine): Promise<void> {
   const { expect } = machine.lab
   await expect
     .poll(() => [machine.server, machine.itsCommand].map(processAlive), {
-      timeout: ONE_LOOK_AND_ITS_ANSWERS_MS + A_CROWDED_MAC_GETS_THERE_WITHIN_MS
+      timeout: A_LOOK_ANSWERED_TOO_LATE_AND_THE_NEXT_ONE_MS + A_CROWDED_MAC_GETS_THERE_WITHIN_MS
     })
     .toEqual([false, false])
   await expect
@@ -218,7 +219,7 @@ describe('the keeper beside a Codex server on another machine, while no Koloft i
       )
       await expect
         .poll(() => fs.existsSync(machine.S + '.thread'), {
-          timeout: ONE_LOOK_AND_ITS_ANSWERS_MS
+          timeout: A_LOOK_ANSWERED_TOO_LATE_AND_THE_NEXT_ONE_MS
         })
         .toBe(true)
       await pause(5000)
@@ -241,7 +242,7 @@ describe('the keeper beside a Codex server on another machine, while no Koloft i
       machine.says({ resting: IDLE, builds: IDLE, asks: IDLE })
       await isStopped(machine)
     },
-    TWO_LOOKS_AND_MORE_MS + ONE_LOOK_AND_ITS_ANSWERS_MS
+    TWO_LOOKS_AND_MORE_MS + A_LOOK_ANSWERED_TOO_LATE_AND_THE_NEXT_ONE_MS
   )
 
   it.concurrent(
