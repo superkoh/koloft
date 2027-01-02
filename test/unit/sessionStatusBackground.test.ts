@@ -1055,6 +1055,85 @@ async function tabInTurnARecordReadFirst(
   return { tracker, file, cwd, inTheHookLog }
 }
 
+type HookLine = [event: string, more: object]
+const prompted = (promptId: string, at: number, from?: string): HookLine => [
+  'prompt',
+  { promptId, at, ...(from && { [FROM_SESSION_FIELD]: from }) }
+]
+const asksToRun = (command: string, promptId: string, more: object = {}): HookLine => [
+  'ask',
+  {
+    ask: {
+      session_id: SID,
+      prompt_id: promptId,
+      hook_event_name: 'PermissionRequest',
+      tool_name: 'Bash',
+      tool_input: { command },
+      ...more
+    }
+  }
+]
+const itsNotification = (promptId: string): HookLine => [
+  'notify',
+  { promptId, message: 'Claude needs your permission to use Bash' }
+]
+
+async function tabWhoseTurnARuns(
+  tabId: string,
+  onAMachine: boolean,
+  readBeforeItsRecord: HookLine[] = []
+) {
+  const cwd = makeWorkspace()
+  const tracker = newTracker()
+  const file = await bindCaughtUp(tracker, tabId, cwd, initialLines(cwd), onAMachine)
+  const log = await hookLogOf(tracker, tabId, onAMachine)
+  const read = async (...lines: HookLine[]): Promise<void> => {
+    for (const line of lines) log.inTheHookLog(...line)
+    await log.everyLineIsRead()
+  }
+  const claudeWrites = async (...records: unknown[]): Promise<void> => {
+    appendJsonl(file, records)
+    await sleep(SCAN_MS * 4)
+  }
+  await read(...readBeforeItsRecord)
+  await claudeWrites(promptRec(cwd, 'do A', 'A'))
+  expect(status(tracker, tabId)).toBe('working')
+  return { ...log, tracker, cwd, read, claudeWrites, row: () => status(tracker, tabId) }
+}
+
+const statesFromNowOn = (tracker: SessionTracker): SessionStatus[] => {
+  const seen: SessionStatus[] = []
+  runtimeOf(tracker).on('status', ({ next }) => seen.push(next))
+  return seen
+}
+
+async function tabWhoseTurnAWasStopped(
+  tabId: string,
+  onAMachine: boolean,
+  {
+    readBeforeTheEsc = [],
+    escRecords = (cwd) => [interruptRec(cwd, Date.now(), false, 'A')]
+  }: { readBeforeTheEsc?: HookLine[]; escRecords?: (cwd: string) => unknown[] } = {}
+) {
+  const t = await tabWhoseTurnARuns(tabId, onAMachine, readBeforeTheEsc)
+  const theSecondOfTheEsc = Math.floor(Date.now() / 1000)
+  await t.claudeWrites(...escRecords(t.cwd))
+  return { ...t, theSecondOfTheEsc, seen: statesFromNowOn(t.tracker) }
+}
+
+async function tabWhoseStopIsReadBeforeItsEsc(
+  tabId: string,
+  onAMachine: boolean,
+  { beforeTheStop, betweenTheTwo }: { beforeTheStop: HookLine[]; betweenTheTwo: HookLine[] }
+) {
+  const t = await tabWhoseTurnARuns(tabId, onAMachine, beforeTheStop)
+  const seen = statesFromNowOn(t.tracker)
+  const theEscIsPressedAt = Date.now()
+  await t.read(['stopped', { promptId: 'A' }], ...betweenTheTwo)
+  await t.claudeWrites(interruptRec(t.cwd, theEscIsPressedAt, false, 'A'))
+  return { ...t, seen }
+}
+
 // CC§1 CC§2
 describe('the Interrupt hook as turn-end: Claude Code 2.1.335 and later name the stopped turn, also when the transcript never says it was stopped', () => {
   it("a turn stopped before any text lands waiting on the hook alone within about a second, and the turn's own lines read after that do not bring it back to working", async () => {
@@ -1350,71 +1429,89 @@ describe('the Interrupt hook as turn-end: Claude Code 2.1.335 and later name the
     },
     20_000
   )
+
+  // CC§14
+  it.each([
+    { where: 'on this Mac', id: 'tabH28', onAMachine: false },
+    { where: 'on a remote machine', id: 'tabH29', onAMachine: true }
+  ])(
+    'a permission notification of the stopped turn, read after the stop and before the Esc record, never shows its question again, and the row goes to waiting and stays there: $where',
+    async ({ id, onAMachine }) => {
+      const t = await tabWhoseStopIsReadBeforeItsEsc(id, onAMachine, {
+        beforeTheStop: [prompted('A', Math.floor(Date.now() / 1000)), asksToRun('make a', 'A')],
+        betweenTheTwo: [itsNotification('A')]
+      })
+      await sleep(KOLOFT_HAS_TAKEN_THE_HOOK_AS_THE_END_OR_NOT_MS)
+      expect(t.row()).toMatch(/^(waiting|idle)$/)
+      expect(t.seen).not.toContain('approval')
+    },
+    20_000
+  )
+
+  // CC§14
+  it.each([
+    {
+      where: 'on this Mac, asked before the Esc',
+      id: 'tabH30',
+      onAMachine: false,
+      beforeTheStop: [asksToRun('npm audit', 'A', { agent_id: 'a1b2c3' })],
+      betweenTheTwo: [itsNotification('A')]
+    },
+    {
+      where: 'on a remote machine, asked after the Esc',
+      id: 'tabH31',
+      onAMachine: true,
+      beforeTheStop: [],
+      betweenTheTwo: [asksToRun('npm audit', 'A', { agent_id: 'a1b2c3' }), itsNotification('A')]
+    }
+  ])(
+    'a permission question of a background agent, which goes on after the stop, stays shown though its notification carries the id of the stopped turn: $where',
+    async ({ id, onAMachine, beforeTheStop, betweenTheTwo }) => {
+      const t = await tabWhoseStopIsReadBeforeItsEsc(id, onAMachine, {
+        beforeTheStop: [prompted('A', Math.floor(Date.now() / 1000)), ...beforeTheStop],
+        betweenTheTwo
+      })
+      await sleep(KOLOFT_HAS_TAKEN_THE_HOOK_AS_THE_END_OR_NOT_MS)
+      expect(t.row()).toBe('approval')
+      expect(t.questionOpen()).toMatchObject({ command: 'npm audit' })
+    },
+    20_000
+  )
+
+  // CC§14
+  it.each([
+    {
+      next: 'a prompt sent after the Esc, on this Mac',
+      id: 'tabH32',
+      onAMachine: false,
+      itsPrompt: [prompted('B', Math.floor(Date.now() / 1000))]
+    },
+    {
+      next: 'a line that waited during the stopped turn and starts with no hook of its own, on a remote machine',
+      id: 'tabH33',
+      onAMachine: true,
+      itsPrompt: []
+    }
+  ])(
+    'a permission question of a turn that began after the stop is shown, also right after a late notification of the stopped turn: $next',
+    async ({ id, onAMachine, itsPrompt }) => {
+      const t = await tabWhoseStopIsReadBeforeItsEsc(id, onAMachine, {
+        beforeTheStop: [prompted('A', Math.floor(Date.now() / 1000)), asksToRun('make a', 'A')],
+        betweenTheTwo: [itsNotification('A'), ...itsPrompt]
+      })
+      await t.claudeWrites(promptRec(t.cwd, 'do B', 'B'))
+      await t.read(asksToRun('make b', 'B'), itsNotification('B'))
+      await sleep(KOLOFT_HAS_TAKEN_THE_HOOK_AS_THE_END_OR_NOT_MS)
+      expect(t.row()).toBe('approval')
+      expect(t.questionOpen()).toMatchObject({ command: 'make b' })
+    },
+    20_000
+  )
 })
 
 // CC§2
 describe('Esc read in the transcript before the hook lines the turn left, by a Claude Code before 2.1.335, which logs no stop', () => {
   const SENDER = '55555555-5555-4555-8555-555555555555'
-  type HookLine = [event: string, more: object]
-  const prompted = (promptId: string, at: number, from?: string): HookLine => [
-    'prompt',
-    { promptId, at, ...(from && { [FROM_SESSION_FIELD]: from }) }
-  ]
-  const asksToRun = (command: string, promptId: string, more: object = {}): HookLine => [
-    'ask',
-    {
-      ask: {
-        session_id: SID,
-        prompt_id: promptId,
-        hook_event_name: 'PermissionRequest',
-        tool_name: 'Bash',
-        tool_input: { command },
-        ...more
-      }
-    }
-  ]
-  const itsNotification = (promptId: string): HookLine => [
-    'notify',
-    { promptId, message: 'Claude needs your permission to use Bash' }
-  ]
-
-  async function tabWhoseTurnAWasStopped(
-    tabId: string,
-    onAMachine: boolean,
-    {
-      readBeforeTheEsc = [],
-      escRecords = (cwd) => [interruptRec(cwd, Date.now(), false, 'A')]
-    }: { readBeforeTheEsc?: HookLine[]; escRecords?: (cwd: string) => unknown[] } = {}
-  ) {
-    const cwd = makeWorkspace()
-    const tracker = newTracker()
-    const file = await bindCaughtUp(tracker, tabId, cwd, initialLines(cwd), onAMachine)
-    const log = await hookLogOf(tracker, tabId, onAMachine)
-    const read = async (...lines: HookLine[]): Promise<void> => {
-      for (const line of lines) log.inTheHookLog(...line)
-      await log.everyLineIsRead()
-    }
-    const claudeWrites = async (...records: unknown[]): Promise<void> => {
-      appendJsonl(file, records)
-      await sleep(SCAN_MS * 4)
-    }
-    await read(...readBeforeTheEsc)
-    await claudeWrites(promptRec(cwd, 'do A', 'A'))
-    expect(status(tracker, tabId)).toBe('working')
-    const theSecondOfTheEsc = Math.floor(Date.now() / 1000)
-    await claudeWrites(...escRecords(cwd))
-    const seen: SessionStatus[] = []
-    runtimeOf(tracker).on('status', ({ next }) => seen.push(next))
-    return {
-      ...log,
-      cwd,
-      theSecondOfTheEsc,
-      read,
-      claudeWrites,
-      seen,
-      row: () => status(tracker, tabId)
-    }
-  }
 
   it.each<{
     late: string

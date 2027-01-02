@@ -2,7 +2,7 @@ import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import type { StartAsk, StartPick } from '@core/agent/agentsMain'
-import { writeWholeBeforeVisible } from './jsonDrops'
+import { writeWholeInBackground } from './backgroundFile'
 import { holdsPass, TAB_PASS_ENV } from './tabPass'
 
 export const PICKED_SECRET_FILE_PREFIX = 'tok-'
@@ -79,6 +79,6 @@ export async function answerPickRequest(
   const shimStillWaits = fs.existsSync(path.join(pickDir, reqName))
   if (secret && shimStillWaits) handPickedSecret(pickDir, id, secret)
   try {
-    writeWholeBeforeVisible(resPath, JSON.stringify(answer))
+    await writeWholeInBackground(resPath, JSON.stringify(answer))
   } catch {}
 }

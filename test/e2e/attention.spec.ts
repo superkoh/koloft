@@ -10,6 +10,7 @@ import {
   expect,
   launchApp,
   osOutlets,
+  ownerIsAtTheMac,
   ownerWatchesTheWindow,
   pendingAttention,
   quitAndClose
@@ -913,6 +914,7 @@ test.describe('attention markers come from real session-status transitions (shim
       await stillSaysItAsked()
       expect(timesHandedItsQuestion()).toBe(0)
 
+      ownerIsAtTheMac(env)
       await bellOf(page).click()
       await expect(row).toHaveClass(/\bactive\b/)
       await expect.poll(() => itsResumes().length, { timeout: 60_000 }).toBe(2)

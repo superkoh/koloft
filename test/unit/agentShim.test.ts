@@ -16,7 +16,7 @@ import {
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '../../src/core/plugin'
 import { CANNOT_WRITE_THE_REQUEST } from './helpers/agentShims'
 import {
-  COPY_OR_TASK,
+  MAY_HAVE_THE_ID_OF_ANOTHER_TAB,
   NEITHER_COPY_NOR_TASK,
   REFUSED_IN_THE_BACKGROUND
 } from './helpers/backgroundJob'
@@ -32,6 +32,7 @@ import { AgentRequests, replyJson, REQUEST_NAME } from '../../src/main/agentRequ
 import { passOf } from '../../src/main/tabPass'
 import { fileNamingTheRunningKoloft } from './helpers/holderFile'
 import { LIVE_PID_NOT_OURS_TO_SIGNAL } from './helpers/pidNotOursToSignal'
+import { everyFileIn } from './helpers/tempFolder'
 import { testCommands } from './helpers/testCommands'
 import { A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN } from './helpers/busyMachine'
 import { oncePerName, watchAndSweepJsonDrops, watchJsonDrops } from '../../src/main/jsonDrops'
@@ -268,7 +269,7 @@ describe('koloft command in a Claude session', () => {
     expect(received).toEqual([{ argv: [AWKWARD, ''], tabId: TAB }])
     expect(r.stdout).toBe(`${AWKWARD}\n`)
     expect(r.status).toBe(0)
-    expect(fs.readdirSync(agentDir)).toEqual([])
+    expect(everyFileIn(agentDir)).toEqual([])
   })
 
   it('koloft session answer waits past the usual wait, while Koloft watches the session take the answer', async () => {
@@ -312,7 +313,7 @@ describe('koloft command in a Claude session', () => {
       cwd: base,
       pid: 4243
     })
-    expect(fs.readdirSync(agentDir)).toEqual(['res-here.json'])
+    expect(everyFileIn(agentDir)).toEqual(['res-here.json'])
   })
 
   it('outside a live Koloft session it says so and exits 1 without writing a request', async () => {
@@ -355,7 +356,7 @@ describe.each([
     it.each(['koloft session close', 'koloft open https://a.example/', 'koloft help', 'koloft'])(
       '%s asks Koloft nothing, and says that it runs in the background and nothing was done',
       async (typed) => {
-        for (const { who, itsEnv } of COPY_OR_TASK)
+        for (const { who, itsEnv } of MAY_HAVE_THE_ID_OF_ANOTHER_TAB)
           expect(await koloft(typed.split(' ').slice(1), itsEnv()), who).toEqual({
             status: 1,
             stdout: '',

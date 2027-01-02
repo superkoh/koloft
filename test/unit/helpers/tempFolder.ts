@@ -16,6 +16,13 @@ export function tempFolderGoneAfterTheTest(
   return dir
 }
 
+export function everyFileIn(dir: string): string[] {
+  return fs
+    .readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name)))
+}
+
 export function folderGoneAfterTheFile(dir: string): string {
   afterAll(async () => {
     await BackgroundFile.whenAllWritten()
