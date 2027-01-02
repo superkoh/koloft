@@ -8,6 +8,7 @@ import { once } from 'events'
 import WebSocket, { WebSocketServer } from 'ws'
 import { app } from 'electron'
 import { shq } from '@shared/shellQuote'
+import { CONNECTION_FULL_NOTICE } from '@shared/types'
 
 vi.mock('electron', async () => {
   const nfs = await import('node:fs')
@@ -44,18 +45,31 @@ vi.mock('../../src/agents/codex/main/codexTransport', async (importOriginal) => 
 })
 
 import type { CodexSessions } from '../../src/agents/codex/main/codexSessions'
-import { machineAppServerCmd, proxyCmd } from '../../src/agents/codex/main/codexMachine'
+import {
+  ENDS_WITH_NO_CODEX_HOME_THERE,
+  HAS_CODEX_HOME_CMD,
+  machineAppServerCmd,
+  proxyCmd,
+  sweepCodexServersCmd
+} from '../../src/agents/codex/main/codexMachine'
+import { READ_ONCE_SIGNED_IN } from '../../src/agents/codex/main/codexProjectSettings'
+import { CodexSideServers } from '../../src/agents/codex/main/codexSideServers'
+import { codexSessionKey } from '../../src/agents/codex/main/codexSessionKey'
 import type { SshHost } from '../../src/main/host/sshHost'
+import { runSshBytes } from '../../src/main/remote/ssh'
+import { whyNoAnswer } from '../../src/main/resumePlan'
 import {
   codexSessionsIn,
   filesUnder,
   machineIn,
+  type MachineSetup,
   makeWorld,
   recordingPty,
   recordingSsh,
   type TabStarted,
   type World
 } from './helpers/agentTabs'
+import { SHARED_CONNECTION_IS_FULL, WANTS_A_SIGN_IN } from './helpers/anotherMachine'
 import { THIS_TEST_RUNS } from './helpers/endsWithThisTest'
 import { A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN } from './helpers/busyMachine'
 
@@ -63,6 +77,7 @@ const WORKSPACE_ON_THE_MACHINE = '/home/me/api'
 const TAB = 'codex-on-a-full-machine'
 const INSTANCE = 'table-instance'
 const KOLOFTS_QUESTIONS = machineAppServerCmd(INSTANCE)
+const THE_LATER_LOOK = machineAppServerCmd(INSTANCE, ENDS_WITH_NO_CODEX_HOME_THERE)
 const THE_TABS_LINE = proxyCmd(INSTANCE, TAB)
 const SSH_MASTER_FULL =
   'mux_client_request_session: session request failed: Session open refused by peer'
@@ -100,9 +115,11 @@ let sshLines: SshLine[]
 let sshCalls: string
 let roomForTheConfigQuestion: string
 let cleanups: (() => void)[]
+let told: string[]
+let runOnTheMachine: (machine: string) => MachineSetup['run']
 const savedPath = process.env.PATH
 
-const sshWhoseSharedConnectionIsFull = (secondConnection: string): void => {
+const sshThat = (...answers: string[]): void => {
   const bin = path.join(world.home, 'bin')
   fs.mkdirSync(bin, { recursive: true })
   fs.writeFileSync(
@@ -111,17 +128,22 @@ const sshWhoseSharedConnectionIsFull = (secondConnection: string): void => {
       '#!/bin/sh',
       "trap 'exit 255' TERM",
       `printf '%s\\n' "$*" >> ${JSON.stringify(sshCalls)}`,
-      `case "$*" in *${shq(KOLOFTS_QUESTIONS)}) [ ! -f ${JSON.stringify(roomForTheConfigQuestion)} ] || . ${JSON.stringify(roomForTheConfigQuestion)};; esac`,
-      'case "$*" in',
-      `  *%C-spill*) ${secondConnection};;`,
-      `  *) echo "${SSH_MASTER_FULL}" >&2; exit 255;;`,
-      'esac',
+      ...answers,
       ''
     ].join('\n'),
     { mode: 0o755 }
   )
   process.env.PATH = `${bin}:/usr/bin:/bin`
 }
+
+const sshWhoseSharedConnectionIsFull = (secondConnection: string): void =>
+  sshThat(
+    `case "$*" in *${shq(KOLOFTS_QUESTIONS)}) [ ! -f ${JSON.stringify(roomForTheConfigQuestion)} ] || . ${JSON.stringify(roomForTheConfigQuestion)};; esac`,
+    'case "$*" in',
+    `  *%C-spill*) ${secondConnection};;`,
+    `  *) echo "${SSH_MASTER_FULL}" >&2; exit 255;;`,
+    'esac'
+  )
 
 const connectionsUsed = (by = ''): string[] =>
   fs.existsSync(sshCalls)
@@ -194,14 +216,14 @@ const linkTo = (sock: string): string => {
   return `echo koloft-answer-starts-here; exec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)}`
 }
 
-const appServerWhoseConfigIs = (config: Record<string, unknown>): string => {
+const appServerThatAnswers = (results: Record<string, unknown>): string => {
   const script = path.join(world.home, 'app-server.cjs')
   fs.writeFileSync(
     script,
     [
       "require('readline').createInterface({ input: process.stdin }).on('line', (line) => {",
       '  const { id, method } = JSON.parse(line)',
-      `  const result = method === 'config/read' ? ${JSON.stringify({ config })} : {}`,
+      `  const result = ${JSON.stringify(results)}[method] ?? {}`,
       "  if (id !== undefined) process.stdout.write(JSON.stringify({ id, result }) + '\\n')",
       '})',
       ''
@@ -209,6 +231,9 @@ const appServerWhoseConfigIs = (config: Record<string, unknown>): string => {
   )
   return `echo koloft-answer-starts-here; exec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)}`
 }
+
+const appServerWhoseConfigIs = (config: Record<string, unknown>): string =>
+  appServerThatAnswers({ 'config/read': { config } })
 
 const openTab = (machine: string): Promise<unknown> =>
   sessions.launch({
@@ -235,14 +260,17 @@ beforeEach(() => {
   machines = new Map()
   sshLines = []
   cleanups = []
+  told = []
+  runOnTheMachine = () => recordingSsh().run
   const pty = recordingPty(TAB)
   tabsStarted = pty.started
   sessions = codexSessionsIn(world, pty.pty, {
     ranOnTheMachine: [],
     run: () => ({ code: 0 }),
+    error: (message) => told.push(message),
     realMachine: (name) => {
       if (!machines.has(name)) {
-        const machine = machineIn(world, name, { run: recordingSsh().run })
+        const machine = machineIn(world, name, { run: runOnTheMachine(name) })
         const noteRoom = machine.noteRoomWhenItEnds.bind(machine)
         machine.noteRoomWhenItEnds = (ssh: ChildProcess) => {
           noteRoom(ssh)
@@ -403,5 +431,172 @@ describe("when the shared connection to a machine has no room for Codex's own ss
       ).closed
       expect(nextBackgroundCommandUses(machine)).toBe('%C-spill')
     })
+  })
+})
+
+// CODEX§16
+describe("a look at a machine's Codex sessions", () => {
+  const OUT_OF_REACH = 'ssh: connect to host box port 22: Operation timed out'
+
+  const noAnswer = (stderr: string): string => `printf '%s\\n' ${shq(stderr)} >&2; exit 255`
+
+  const on = (command: string, does: string): string =>
+    `case "$*" in *${shq(command)}) ${does};; esac`
+
+  const onEveryLine = (does: string): string =>
+    [on(THE_LATER_LOOK, does), on(KOLOFTS_QUESTIONS, does)].join('\n')
+
+  const saysNothingUntil = (file: string): string =>
+    `while [ ! -f ${JSON.stringify(file)} ] && ${THIS_TEST_RUNS}; do /bin/sleep 0.05; done`
+
+  const look = (machine: string): Promise<unknown> =>
+    sessions.refreshMachineHistory(machine, true).catch((error: unknown) => error)
+
+  const sweeps = (): string[] => connectionsUsed(sweepCodexServersCmd(INSTANCE))
+
+  const reachedBeforeWithNoLineLeftOpen = async (machine: string): Promise<void> => {
+    sshThat(onEveryLine('exit 1'))
+    await look(machine)
+    expect(sweeps()).toHaveLength(1)
+    fs.rmSync(sshCalls)
+  }
+
+  const theLineIsStarting = (): Promise<void> =>
+    vi.waitFor(
+      () => expect(connectionsUsed(THE_LATER_LOOK)).toHaveLength(1),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
+
+  const rememberASessionOn = (machine: string): (() => string[]) => {
+    const workspace = `ssh://${machine}${WORKSPACE_ON_THE_MACHINE}`
+    const id = '11111111-1111-4111-8111-111111111111'
+    sessions.store.upsertMember({
+      id,
+      key: codexSessionKey(id, machine),
+      workspacePath: workspace,
+      cwd: workspace,
+      title: 'Saved',
+      createdAt: 1,
+      updatedAt: 1
+    })
+    return () => sessions.rows(workspace).map((row) => row.title)
+  }
+
+  beforeEach(() => {
+    runOnTheMachine = (machine) => (cmd, opts) =>
+      runSshBytes(machine, cmd, { ...opts, controlDir: world.controlDir })
+  })
+
+  it('that is the first since Koloft started says a machine is out of reach after one ssh command, and the next, once the machine is back, still ends what an earlier Koloft left running there', async () => {
+    const machine = 'codex-dead-at-first-box'
+    sshThat(noAnswer(OUT_OF_REACH))
+    expect(whyNoAnswer(await look(machine))).toBe('unreachable')
+    expect(connectionsUsed()).toHaveLength(1)
+    sshThat(onEveryLine('exit 1'))
+    await look(machine)
+    expect(sweeps()).toHaveLength(1)
+  })
+
+  it('takes one ssh command on a machine reached before that lists a session, and a remembered session it does not list leaves the list', async () => {
+    const machine = 'codex-later-look-box'
+    const shown = rememberASessionOn(machine)
+    await reachedBeforeWithNoLineLeftOpen(machine)
+    expect(shown()).toEqual(['Saved'])
+    const another = { id: '22222222-2222-4222-8222-222222222222', cwd: WORKSPACE_ON_THE_MACHINE }
+    sshThat(onEveryLine(appServerThatAnswers({ 'thread/list': { data: [another] } })))
+    await sessions.refreshMachineHistory(machine, true)
+    expect(connectionsUsed()).toHaveLength(1)
+    expect(shown()).toEqual([])
+  })
+
+  it("on a machine reached before whose Codex home is gone keeps a remembered session in the list, and a new tab that reads the owner's Codex config on the same line still follows the owner's instructions", async () => {
+    const machine = 'codex-home-gone-box'
+    const shown = rememberASessionOn(machine)
+    await reachedBeforeWithNoLineLeftOpen(machine)
+    const bothAsked = path.join(world.home, 'both-asked')
+    sshThat(
+      on(THE_LATER_LOOK, `${saysNothingUntil(bothAsked)}; exit 1`),
+      on(HAS_CODEX_HOME_CMD, 'exit 1'),
+      on(KOLOFTS_QUESTIONS, appServerWhoseConfigIs({ developer_instructions: 'OWNER-OTTER' }))
+    )
+    const asked = vi.spyOn(CodexSideServers.prototype, 'ask')
+    const looked = sessions.refreshMachineHistory(machine, true)
+    await theLineIsStarting()
+    const opened = openTab(machine)
+    await vi.waitFor(
+      () => expect(asked.mock.calls.filter(([key]) => key === machine)).toHaveLength(2),
+      A_STARTED_PROCESS_ACTS_ON_A_BUSY_MACHINE_WITHIN
+    )
+    asked.mockRestore()
+    fs.writeFileSync(bothAsked, '')
+    await Promise.all([looked, opened])
+    expect(shown()).toEqual(['Saved'])
+    expect(filesUnder(world.userData)).toContain('OWNER-OTTER')
+  })
+
+  it.each([
+    {
+      when: 'Codex is not installed there now',
+      machine: 'codex-not-installed-box',
+      ssh: onEveryLine('exit 127'),
+      why: undefined,
+      says: 'Codex app-server exited (127)'
+    },
+    {
+      when: 'it is out of reach',
+      machine: 'codex-unreachable-box',
+      ssh: noAnswer(OUT_OF_REACH),
+      why: 'unreachable',
+      says: OUT_OF_REACH
+    },
+    {
+      when: 'its shared connection is full',
+      machine: 'codex-full-box',
+      ssh: noAnswer(SHARED_CONNECTION_IS_FULL.stderr),
+      why: 'connection-full',
+      says: CONNECTION_FULL_NOTICE
+    },
+    {
+      when: 'it wants a sign-in',
+      machine: 'codex-sign-in-box',
+      ssh: noAnswer(WANTS_A_SIGN_IN.stderr),
+      why: 'sign-in-first',
+      says: WANTS_A_SIGN_IN.stderr
+    }
+  ])(
+    'on a machine reached before says so when $when, and a remembered session stays in the list',
+    async ({ machine, ssh, why, says }) => {
+      const shown = rememberASessionOn(machine)
+      await reachedBeforeWithNoLineLeftOpen(machine)
+      sshThat(ssh)
+      const error = await look(machine)
+      expect(String(error)).toContain(says)
+      expect(whyNoAnswer(error)).toBe(why)
+      expect(shown()).toEqual(['Saved'])
+    }
+  )
+
+  it('asks the machine nothing more once Koloft quits while it is under way', async () => {
+    const machine = 'codex-quit-while-looking-box'
+    await reachedBeforeWithNoLineLeftOpen(machine)
+    sshThat(onEveryLine(saysNothingUntil(path.join(world.home, 'never'))))
+    const looked = look(machine)
+    await theLineIsStarting()
+    await sessions.stopAll()
+    await looked
+    expect(connectionsUsed()).toHaveLength(1)
+  })
+
+  it('whose line is still starting leaves a new tab on a machine that wants a sign-in to say so, never that Codex exited', async () => {
+    const machine = 'codex-sign-in-while-looking-box'
+    await reachedBeforeWithNoLineLeftOpen(machine)
+    const tabOpened = path.join(world.home, 'tab-opened')
+    sshThat(on(THE_LATER_LOOK, saysNothingUntil(tabOpened)), noAnswer(WANTS_A_SIGN_IN.stderr))
+    const looked = look(machine)
+    await theLineIsStarting()
+    await openTab(machine)
+    fs.writeFileSync(tabOpened, '')
+    await looked
+    expect(told).toContainEqual(expect.stringContaining(READ_ONCE_SIGNED_IN))
   })
 })

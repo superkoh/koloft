@@ -65,6 +65,7 @@ import {
   HELD_FOLDER,
   CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
   NO_CODEX_CONFIG_THERE,
+  ENDS_WITH_NO_CODEX_HOME_THERE,
   HAS_CODEX_HOME_CMD,
   READS_WITHOUT_HOLDING_CMD,
   machineAppServerCmd,
@@ -279,6 +280,7 @@ export function codexListedModels(reply: unknown): ListedModel[] {
   )
 }
 
+const A_MACHINES_LIST_IS_LATE_AFTER_MS = 2000
 const MACHINE_HISTORY_FRESH_MS = 15_000
 const A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS = 600_000
 
@@ -1692,10 +1694,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   // ADR-0039
-  private async withMachineRpc<T>(machine: string, use: (rpc: CodexRpc) => Promise<T>): Promise<T> {
+  private async withMachineRpc<T>(
+    machine: string,
+    use: (rpc: CodexRpc) => Promise<T>,
+    first?: string
+  ): Promise<T> {
     await this.machine(machine).ready()
     await this.sweptOnce(machine)
-    return this.machineSideServers.ask(machine, use)
+    const command = machineAppServerCmd(this.machineDeps().instance, first)
+    return this.machineSideServers.ask(machine, use, () => this.machineRpc(machine, command))
   }
 
   private withRpcFor<T>(
@@ -2327,20 +2334,30 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   private async readMachineHistory(machine: string): Promise<void> {
     const startedAt = Date.now()
-    const list = (): Promise<ListedThread[]> =>
-      this.withMachineRpc(machine, (rpc) => listThreads(rpc))
+    const list = (first?: string): Promise<ListedThread[]> =>
+      this.withMachineRpc(machine, listThreads, first)
     // CODEX§16
-    const onOpenLine = this.machineSideServers.isOpen(machine)
-      ? await list().catch(() => undefined)
-      : undefined
-    let threads = onOpenLine ?? []
+    const reached = this.machinesSwept.has(machine) && this.machineDeps().connected(machine)
+    const listing =
+      reached || this.machineSideServers.isOpen(machine)
+        ? list(ENDS_WITH_NO_CODEX_HOME_THERE)
+        : undefined
+    const onItsLine =
+      listing &&
+      (await within(listing, A_MACHINES_LIST_IS_LATE_AFTER_MS, 'the list').catch(() => undefined))
+    if (this.shuttingDown) return
+    const again = (error: unknown): Promise<ListedThread[]> => {
+      if (this.shuttingDown) throw error
+      return list()
+    }
+    let threads = onItsLine ?? []
     let homeThere = threads.length > 0
     if (!homeThere) {
       const home = await this.machine(machine).run(HAS_CODEX_HOME_CMD)
       if (needsSignIn(home)) throw new WantsSignIn(problemOf(home))
       if (sshLinkBroke(home)) throw noAnswerFrom(home, problemOf(home))
       homeThere = home.code === 0
-      threads = homeThere ? (onOpenLine ?? (await list())) : []
+      threads = homeThere ? (onItsLine ?? (await (listing?.catch(again) ?? list()))) : []
     }
     if (this.shuttingDown) return
     const others = (key: string): boolean => hostOfKey(key) !== machine

@@ -27,6 +27,7 @@ import {
   stopCodexServerCmd,
   stopCodexServerNobodyKeepsCmd,
   sweepCodexServersCmd,
+  ENDS_WITH_NO_CODEX_HOME_THERE,
   HAS_CODEX_HOME_CMD,
   machineAppServerCmd,
   ownerWordsLines,
@@ -54,6 +55,7 @@ import { relistWhenSessionNamesChange } from '../../src/agents/kit/main/sessionN
 import { MIN_CODEX_VERSION } from '../../src/agents/codex/shared/codexMinimum'
 import { KEEPER_FILE, KEEPER_JS } from '../../src/agents/codex/main/codexKeeper'
 import { REMOTE_HOOK_DIR } from '../../src/main/remote/paths'
+import { ANSWER_STARTS } from '../../src/main/remote/ssh'
 import { remoteSentWordsFile, seedHandedOverOwnerWords } from '../../src/main/hookFiles'
 import {
   THE_STANDING_INSTRUCTIONS_CHANGED,
@@ -369,6 +371,25 @@ exec cat
     expect(read(m.owner, rollout)).toBe('said\n')
     expect(read(m.owner, 'config.toml')).toBe(OWNERS_CONFIG)
     expect(processAlive(side.pid!)).toBe(true)
+  })
+
+  // CODEX§16
+  it('that a later look at the sessions starts ends where there is no Codex home, and makes none there, and where there is one hands what it is sent on to Codex untouched', () => {
+    const m = aMachine()
+    const codex = path.join(m.home, '.koloft', 'codex-cli', 'bin', 'codex')
+    fs.writeFileSync(codex, '#!/bin/sh\nexec cat\n', { mode: 0o755 })
+    const sent = '{"id":1,"method":"initialize"}\n'
+    const look = () =>
+      resultWithATimeLimit(
+        '/bin/sh',
+        ['-c', machineAppServerCmd('inst', ENDS_WITH_NO_CODEX_HOME_THERE)],
+        { env: { PATH: '/usr/bin:/bin', HOME: m.home }, input: sent }
+      )
+    expect(look().status).toBe(1)
+    expect(fs.existsSync(m.koloft)).toBe(false)
+    fs.mkdirSync(m.koloft)
+    const { status, stdout } = look()
+    expect({ status, stdout }).toEqual({ status: 0, stdout: `${ANSWER_STARTS}\n${sent}` })
   })
 
   // ADR-0039 CODEX§16
