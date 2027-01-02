@@ -1648,7 +1648,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     })
     const mirror = remote.mirrorDir(where.host)
     const attachTo = plan.attach ? resumeId : undefined
-    const logName = (attachTo && attachedLog(mirror, attachTo)) || agyLogName(tabId)
+    const tabItsAgentWritesAs = (attachTo && opts.agentStartedUnder) || tabId
+    const logName = (attachTo && attachedLog(mirror, attachTo)) || agyLogName(tabItsAgentWritesAs)
     const logFile = path.join(mirror, logName)
     const run: AgyRun = {
       tabId: handle.id,

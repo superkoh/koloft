@@ -3712,6 +3712,9 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     expect(machine.ended).toEqual([...closed, `m-${untouched.id}-t`])
   })
 
+  const filesTheCostIsKeptIn = (): string[] =>
+    machine.sh.filter((c) => c.script === AGY_KEEP_COST_SH).map((c) => c.args[0])
+
   const takenBackAfterARestart = async (attach: boolean) => {
     remoteMember(A)
     machine.attach = attach
@@ -3793,37 +3796,85 @@ describe('Antigravity in a remote workspace (AGY§4 AGY§11 AGY§12)', () => {
     }
   })
 
-  it('resuming a conversation tmux still runs there attaches to it: the tab binds at once, reads waiting from the turn that already ended without reporting that turn again (nor when its background work ends), and follows the log its agy writes, found through the pointer the title script left', async () => {
-    machine.attach = true
-    machine.alive.add(A)
-    machine.held = true
+  // AGY§11
+  it.each([
+    {
+      how: 'found through the pointer the title script left, whichever tab started that agy',
+      pointer: 'pty-old.agy.jsonl',
+      agentStartedUnder: 'pty-gone'
+    },
+    {
+      how: 'named by the tab that started that agy when this Mac has no such pointer',
+      pointer: undefined,
+      agentStartedUnder: 'pty-old'
+    }
+  ])(
+    'resuming a conversation tmux still runs there attaches to it: the tab binds at once, reads waiting from the turn that already ended without reporting that turn or what it asked again (nor when its background work ends), follows the log its agy writes, and keeps the cost in the file the status line there reads, both $how',
+    async ({ pointer, agentStartedUnder }) => {
+      machine.attach = true
+      machine.alive.add(A)
+      machine.held = true
+      remoteMember(A)
+      if (pointer) fs.writeFileSync(path.join(mirror, `k-${A}.agy-log`), pointer)
+      const old = path.join(mirror, 'pty-old.agy.jsonl')
+      const prompt = JSON.stringify({ event: 'PreInvocation', input: { conversationId: A } }) + '\n'
+      const stop = (fullyIdle: boolean): string =>
+        JSON.stringify({ event: 'Stop', input: { conversationId: A, fullyIdle } }) + '\n'
+      const askedThenAnswered = JSON.stringify(titleSays('tool_use')) + '\n'
+      fs.writeFileSync(old, prompt + askedThenAnswered + stop(false))
+      const conversation = path.join(home, 'mirror-gemini')
+      appendConversation(conversation, A, [
+        { type: 'USER_INPUT', content: ownerTyped('before the restart') },
+        { type: 'PLANNER_RESPONSE', content: 'Already told.' }
+      ])
+      koloftQuitWithTheMirrorAsItIsNow()
+      const { id } = await sessions.resume({
+        sessionId: agySessionKey(A, 'devbox'),
+        cwd: REMOTE_WS,
+        agentStartedUnder
+      })
+      await vi.waitFor(() => expect(sessions.list()[0]?.nativeSessionId).toBe(A))
+      expect(shown()).toEqual([{ type: 'stop' }])
+      fs.appendFileSync(old, stop(true) + prompt)
+      sessions.mirrorPulled('devbox')
+      expect(runtime.statusOf(id)).toBe('working')
+      expect(shown()).toEqual([{ type: 'stop' }, { type: 'prompt' }])
+      expect(events('turn-ended')).toEqual([])
+
+      appendConversation(conversation, A, [
+        { type: 'USER_INPUT', content: ownerTyped('after the restart') },
+        { type: 'PLANNER_RESPONSE', content: 'Done.', input_tokens: 1000, output_tokens: 200 }
+      ])
+      const model = {
+        conversation_id: A,
+        agent_state: 'working',
+        model: FLASH_HIGH_AS_AGY_REPORTS_IT
+      }
+      fs.appendFileSync(old, JSON.stringify(model) + '\n' + stop(true))
+      sessions.mirrorPulled('devbox')
+      await vi.waitFor(() => expect(filesTheCostIsKeptIn()).toEqual(['pty-old.agy-cost']))
+      expect(events('turn-ended')).toHaveLength(1)
+    }
+  )
+
+  // AGY§11
+  it('a tab taken back after a Koloft restart whose agy is gone there, so that it starts its own, follows the log and keeps the cost under its own name', async () => {
     remoteMember(A)
-    fs.writeFileSync(path.join(mirror, `k-${A}.agy-log`), 'pty-old.agy.jsonl')
-    const old = path.join(mirror, 'pty-old.agy.jsonl')
-    const stop = (fullyIdle: boolean): string =>
-      JSON.stringify({ event: 'Stop', input: { conversationId: A, fullyIdle } }) + '\n'
-    fs.writeFileSync(old, stop(false))
-    appendConversation(path.join(home, 'mirror-gemini'), A, [
-      { type: 'USER_INPUT', content: ownerTyped('before the restart') },
-      { type: 'PLANNER_RESPONSE', content: 'Already told.' }
-    ])
-    koloftQuitWithTheMirrorAsItIsNow()
     const { id } = await sessions.resume({
       sessionId: agySessionKey(A, 'devbox'),
-      cwd: REMOTE_WS
+      cwd: REMOTE_WS,
+      agentStartedUnder: 'pty-old'
     })
-    await vi.waitFor(() => expect(sessions.list()[0]?.nativeSessionId).toBe(A))
-    expect(shown()).toEqual([{ type: 'stop' }])
-    fs.appendFileSync(
-      old,
-      stop(true) + JSON.stringify({ event: 'PreInvocation', input: { conversationId: A } }) + '\n'
-    )
-    sessions.mirrorPulled('devbox')
-    expect(runtime.statusOf(id)).toBe('working')
-    expect(shown()).toEqual([{ type: 'stop' }, { type: 'prompt' }])
-    expect(
-      vi.mocked(sessions['deps'].events).mock.calls.filter(([, e]) => e.type === 'turn-ended')
-    ).toEqual([])
+    appendConversation(path.join(home, 'mirror-gemini'), A, [
+      { type: 'USER_INPUT', content: ownerTyped('after the restart') },
+      { type: 'PLANNER_RESPONSE', content: 'Done.', input_tokens: 1000, output_tokens: 200 }
+    ])
+    mirrored(id, [
+      { conversation_id: A, agent_state: 'working', model: FLASH_HIGH_AS_AGY_REPORTS_IT },
+      { event: 'PreInvocation', input: { conversationId: A } },
+      { event: 'Stop', input: { conversationId: A, fullyIdle: true } }
+    ])
+    await vi.waitFor(() => expect(filesTheCostIsKeptIn()).toEqual([`${id}.agy-cost`]))
   })
 
   describe('a conversation that ran on there while Koloft was closed, taken back once Koloft reopens', () => {
