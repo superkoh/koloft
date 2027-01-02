@@ -65,6 +65,7 @@ import {
   HELD_FOLDER,
   CODEX_THERE_BEFORE_THE_OWNERS_CONFIG_IS_READ,
   NO_CODEX_CONFIG_THERE,
+  ENDS_WITH_NO_CODEX_HOME_THERE,
   HAS_CODEX_HOME_CMD,
   READS_WITHOUT_HOLDING_CMD,
   machineAppServerCmd,
@@ -1693,10 +1694,15 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
   }
 
   // ADR-0039
-  private async withMachineRpc<T>(machine: string, use: (rpc: CodexRpc) => Promise<T>): Promise<T> {
+  private async withMachineRpc<T>(
+    machine: string,
+    use: (rpc: CodexRpc) => Promise<T>,
+    first?: string
+  ): Promise<T> {
     await this.machine(machine).ready()
     await this.sweptOnce(machine)
-    return this.machineSideServers.ask(machine, use)
+    const command = machineAppServerCmd(this.machineDeps().instance, first)
+    return this.machineSideServers.ask(machine, use, () => this.machineRpc(machine, command))
   }
 
   private withRpcFor<T>(
@@ -2328,15 +2334,17 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
 
   private async readMachineHistory(machine: string): Promise<void> {
     const startedAt = Date.now()
-    const list = (): Promise<ListedThread[]> =>
-      this.withMachineRpc(machine, (rpc) => listThreads(rpc))
+    const list = (first?: string): Promise<ListedThread[]> =>
+      this.withMachineRpc(machine, listThreads, first)
     // CODEX§16
     const reached = this.machinesSwept.has(machine) && this.machineDeps().connected(machine)
     const onItsLine =
       reached || this.machineSideServers.isOpen(machine)
-        ? await within(list(), AN_SSH_CALL_IS_STOPPED_AFTER_MS, 'the session list').catch(
-            () => undefined
-          )
+        ? await within(
+            list(ENDS_WITH_NO_CODEX_HOME_THERE),
+            AN_SSH_CALL_IS_STOPPED_AFTER_MS,
+            'the session list'
+          ).catch(() => undefined)
         : undefined
     if (this.shuttingDown) return
     let threads = onItsLine ?? []

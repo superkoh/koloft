@@ -759,11 +759,13 @@ const SIDE_SERVER = 'side'
 
 const SIDE_APP_SERVER = 'codex app-server --stdio -c check_for_update_on_startup=false'
 
+export const ENDS_WITH_NO_CODEX_HOME_THERE = `[ -d "${REMOTE_CODEX_HOME}" ] || exit 1\n`
+
 // ADR-0039 CODEX§16
-export function machineAppServerCmd(instance: string): string {
+export function machineAppServerCmd(instance: string, first = ''): string {
   assertSafeNames(instance)
   return remoteAnswerCommand(
-    `D="${serversDir(instance)}"\n${STOP_SERVER_FN}\n` +
+    `${first}D="${serversDir(instance)}"\n${STOP_SERVER_FN}\n` +
       `mkdir -p "$D" && chmod 700 "$D" || exit 3\n${REMOVE_THE_LOGIN_AN_OLDER_KOLOFT_LEFT}\n${READ_THE_OWNERS_OWN_CODEX_FILES}\n${SHARE_THE_SESSIONS_WITH_THE_OWNERS_OWN_CODEX}\n` +
       `stop_one ${SIDE_SERVER}\necho $$ > "$D/${SIDE_SERVER}.pid"\n` +
       `${FIND_CODEX_ON_THE_USERS_OWN_PATH_TOO}\nCODEX_HOME="${REMOTE_CODEX_HOME}"; export CODEX_HOME\nexec ${SIDE_APP_SERVER}`
