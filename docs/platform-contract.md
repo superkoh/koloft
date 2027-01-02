@@ -6335,7 +6335,6 @@ running.
 Koloft dependents: `src/preload/selectedWords.ts`, `src/preload/guest.ts` and
 `PageTools.selectedWords` (`src/plugins/workbench/main/pageTools.ts`).
 
-
 ## §109 Electron's `showOpenDialog` never answers when macOS cannot make the file dialog
 
 Measured 2027-01-01 on Electron 43.9.1, macOS 27, in a throwaway app. The dialog lives in a

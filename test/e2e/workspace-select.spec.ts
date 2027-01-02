@@ -181,6 +181,7 @@ test.describe('Picking a workspace: its head picks it and shows its welcome pane
       await expect(page.locator('.toast-msg')).toHaveText(
         'macOS could not open the file dialog. Restart the Mac and try again.'
       )
+      await snap(page, 'N15')
       expect((await workspaceNames(page)).sort()).toEqual(['ws-a', 'ws-b'])
 
       await app.evaluate(({ BrowserWindow, dialog }, folder) => {
