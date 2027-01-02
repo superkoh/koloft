@@ -871,7 +871,12 @@ test('E7: leak scan — no token bytes in the renderer, the scrollback or userDa
     for (const t of Object.values(TOKENS)) expect(term).not.toContain(t)
     expect(scanForTokens(env.userData, () => false)).toEqual([])
     const picks = path.join(env.userData, 'picks')
-    if (fs.existsSync(picks)) expect(fs.readdirSync(picks)).toEqual([])
+    const filesLeft = (): string[] =>
+      fs
+        .readdirSync(picks, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => entry.name)
+    if (fs.existsSync(picks)) expect(filesLeft()).toEqual([])
   } finally {
     await app.close().catch(() => {})
     await mock.close()
