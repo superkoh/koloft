@@ -198,10 +198,10 @@ describe('a session tab’s listening ports', () => {
     expect(parseSessionPorts('P 200 python3 -m http.server 8000\np200\n')).toBeNull()
   })
 
-  it('leaves out the agent program’s own ports and lists a port held on two addresses once', () => {
+  it('leaves out the agent program’s own ports and lists a port held on two addresses once, also when a command line holds a pasted line separator', () => {
     const scan = [
-      'P 100 /Users/me/.local/bin/agy --gemini_dir=/x --csrf_token=t',
-      'P 200 /usr/bin/python3 -m http.server 8000',
+      'P 100 /Users/me/.local/bin/agy --gemini_dir=/x --prompt one\u2029two',
+      'P 200 /usr/bin/python3 -m http.server 8000 --directory one\u2028two',
       'P 300 /Users/me/Library/Application Support/Koloft/codex-cli/9.5.3/packages/standalone/current/bin/codex app-server --listen x',
       'p100',
       'n127.0.0.1:58781',

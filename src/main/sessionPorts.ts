@@ -66,7 +66,7 @@ export function parseSessionPorts(stdout: string): ListeningPort[] | null {
   const found = new Map<number, ListeningPort>()
   let pid = 0
   for (const line of lines) {
-    const member = /^P (\d+) (.*)$/.exec(line)
+    const member = /^P (\d+) (.*)$/s.exec(line)
     if (member) commandOf.set(Number(member[1]), member[2])
     else if (line.startsWith('p')) pid = Number(line.slice(1))
     else if (line.startsWith('n')) {
