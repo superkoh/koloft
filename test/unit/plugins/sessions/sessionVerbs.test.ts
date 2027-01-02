@@ -5437,6 +5437,51 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     }
   )
 
+  it.each([
+    { butlers: 'the butler kept its conversation', idWhenItWrites: 'cond-id' },
+    { butlers: 'the butler ran /clear before it wrote', idWhenItWrites: 'cond-after-clear' }
+  ])(
+    'a session the butler started that reports to it with its agent’s own message tool, in a turn that took a message of the butler too, does not have its reply handed to the butler as well, while a helper whose message that turn took and a session that answered its approval are each handed its reply, once; the butler’s next message is answered as usual: $butlers',
+    async ({ idWhenItWrites }) => {
+      const butler = { ...live[0] }
+      const started = session('new-tab', 'claude', {
+        sessionId: 'new-id',
+        title: 'new-work',
+        status: 'working'
+      })
+      const h = harness(
+        [butler, ...live.slice(1), lead, helper, started],
+        {},
+        [],
+        receiverAmong(started, {
+          waitingAsk: () => asksToRun('npm install'),
+          conductors: { 'cond-id': conductorTarget({}), 'cond-after-clear': conductorTarget({}) }
+        })
+      )
+      const send = async (words: string, who: string): Promise<void> =>
+        expect((await h.verb(['send', 'new-work', words], from(who))).exit).toBe(0)
+      const task = ['new', ...PICKED, '--workspace', WS, '--', LINKS]
+      expect((await h.verb(task, from('butler'))).exit).toBe(0)
+      h.startedSessions.bound('new-tab', 'new-id')
+      butler.sessionId = idWhenItWrites
+      await send(TESTS, 'butler')
+      await send('fix the title', 'helper')
+      expect((await answersWhatItAsks(h, 'new-work', ['yes'], 'lead')).exit).toBe(0)
+      const taken = messagesAsRecordedBy(h, 'new-tab')
+      h.sentItself('butler', 'new-id')
+
+      expect(h.turnEnded('new-tab', 'All done.', [LINKS, ...taken])).toBe(true)
+      expect(h.owesItsReply('new-tab')).toBe(false)
+      expect(h.turnEnded('new-tab', 'Something later.', 'thanks')).toBe(false)
+
+      await send('ship it', 'butler')
+      expect(h.turnEnded('new-tab', 'Shipped.', ownerSays('ship it'))).toBe(true)
+      await repliesReach(h, 'butler', ['Shipped.'])
+      await repliesReach(h, 'helper', ['All done.'])
+      await repliesReach(h, 'lead', ['All done.'])
+    }
+  )
+
   const neverTakesAMessage = {
     'never gets open': slowToOpen,
     'stays busy': (): Pick<ReturnType<typeof slowToOpen>, 'ready' | 'neverOpens'> => {
