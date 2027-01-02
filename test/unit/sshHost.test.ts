@@ -834,6 +834,25 @@ describe.each(['/bin/sh', '/bin/tcsh'])(
       expect(fs.readdirSync(picks)).toEqual(['tab-1-5.png'])
     })
 
+    it('saves one picture uploaded twice at the same time: both uploads answer with its path, and its folder holds that one whole file and nothing else', async () => {
+      const bin = path.join(home, '.local', 'bin')
+      const written = path.join(home, 'written')
+      fs.mkdirSync(bin, { recursive: true })
+      fs.mkdirSync(written)
+      fs.writeFileSync(
+        path.join(bin, 'mv'),
+        `#!/bin/sh\ntouch "${written}/$$"\nwhile [ "$(ls "${written}" | wc -l)" -lt 2 ]; do sleep 0.01; done\nexec /bin/mv "$@"\n`,
+        { mode: 0o755 }
+      )
+      const picture = Buffer.from([0x89, 0x50, 0x4e, 0x47])
+      const upload = (): Promise<string> => machine().savePick('shot.png', picture)
+
+      const saved = path.join(home, '.koloft', 'element-picks', 'shot.png')
+      expect(await Promise.all([upload(), upload()])).toEqual([saved, saved])
+      expect(fs.readFileSync(saved).equals(picture)).toBe(true)
+      expect(fs.readdirSync(path.dirname(saved))).toEqual(['shot.png'])
+    })
+
     it('measures how far the checkout is behind origin, fetching in the same command only when asked, and fast-forwards it in one command that answers with the checkout as it now stands', async () => {
       const publisher = withOrigin()
       publishTwo(publisher)

@@ -667,6 +667,7 @@ async function stage(kind: Kind): Promise<Stage> {
       opening: () => false,
       closeTheQuestionOfANudge: async () => false,
       nothingCameAfterItsQuestionClosed: () => {},
+      namesPicturesToCopy: () => false,
       withPastedPicturesWhereTheTabRuns: async (_tab, text) => text,
       send: tracked(messaging.forSessionVerbs.send),
       mightNotTakeAMessageNow: messaging.forSessionVerbs.mightNotTakeAMessageNow,

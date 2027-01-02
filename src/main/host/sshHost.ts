@@ -573,7 +573,7 @@ const DROP_NOTICE_UNDER_EVERY_TAB_ID = `for id in "$@"; do f="${remoteNoticeFile
 const SAVE_PICK = `d="${MACHINE_PICTURES_DIR}"
 mkdir -p "$d" && cd "$d" || exit 1
 find . -type f -mtime +0 -exec rm -f {} + 2>/dev/null
-cat > "$1.part" && mv -f "$1.part" "$1" && printf '%s/%s' "$(pwd -P)" "$1"`
+cat > "$1.$$.part" && mv -f "$1.$$.part" "$1" && printf '%s/%s' "$(pwd -P)" "$1"`
 
 const RESIZE_SETTLE_MS = 200
 

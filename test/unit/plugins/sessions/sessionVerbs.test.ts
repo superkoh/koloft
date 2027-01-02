@@ -83,6 +83,8 @@ import type {
 import type { Turn, TurnCutShort, TurnInOrder, TurnLine } from '../../../../src/shared/turns'
 
 const WS = '/work/app'
+const PASTED_ON_THE_MAC = '/mac/palette-pictures/shot.png'
+const ITS_COPY_ON_THE_MACHINE = '/box/.koloft/element-picks/shot.png'
 const USER_DATA = '/data'
 const BUTLER_FOLDER = butlersFolderClaim(USER_DATA).path
 const BUTLER_HELPER_ROLE = 'You help Alfred.'
@@ -180,7 +182,7 @@ interface Conducting {
   resumed?: Promise<void>
   ownersModelSettingRefuses?: string
   workspaces?: Record<string, string>
-  withPicturesThere?: (tabId: string, text: string) => string | Promise<string>
+  picturesGoTo?: { tab: string; copy: () => Promise<boolean> }
 }
 
 function harness(
@@ -244,6 +246,8 @@ function harness(
   moveTab: (oldTabId: string, newTabId: string) => void
 } {
   const openTabs = new Set<string>()
+  const namesPicturesToCopy = (tabId: string, text: string): boolean =>
+    tabId === conducting.picturesGoTo?.tab && text.includes(PASTED_ON_THE_MAC)
   const answers: { tabId: string; reply: string; askId?: string; byASession?: boolean }[] = []
   const commands: { callerTab: string; key: string; text: string }[] = []
   const tells: ((said: string) => void)[] = []
@@ -411,8 +415,11 @@ function harness(
         return true
       },
       nothingCameAfterItsQuestionClosed: (tabId) => void leftWithoutItsQuestion.push(tabId),
+      namesPicturesToCopy,
       withPastedPicturesWhereTheTabRuns: async (tabId, text) =>
-        (await conducting.withPicturesThere?.(tabId, text)) ?? text,
+        namesPicturesToCopy(tabId, text) && (await conducting.picturesGoTo!.copy())
+          ? text.replaceAll(PASTED_ON_THE_MAC, ITS_COPY_ON_THE_MACHINE)
+          : text,
       ...everyAgentsMessages({
         sendLine: async (tabId, line) => {
           if (conducting.unreachable?.includes(tabId)) throw new Error('no message socket')
@@ -5618,9 +5625,8 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect(h.turnEnded('fix', 'Something later.', 'thanks')).toBe(false)
   })
 
-  const ON_THE_MAC = '/mac/palette-pictures/shot.png'
-  const ON_THE_MACHINE = '/box/.koloft/element-picks/shot.png'
-  const ITS_LOOKS = `make it look like this\n\nPicture: ${ON_THE_MAC}`
+  const ITS_LOOKS = `make it look like this\n\nPicture: ${PASTED_ON_THE_MAC}`
+  const ITS_LOOKS_THERE = ITS_LOOKS.replace(PASTED_ON_THE_MAC, ITS_COPY_ON_THE_MACHINE)
   it.each([
     {
       how: 'sent with koloft session send',
@@ -5635,49 +5641,50 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
   ])(
     'words of the butler that name a picture pasted on this Mac reach a session on another machine naming the copy there, and what it says to them is still handed back to the butler: words $how',
     async ({ reaches }) => {
-      const h = harness(
-        live,
-        {},
-        [],
-        conducting({
-          ...saysNoWithWords(),
-          withPicturesThere: (tab, text) =>
-            tab === 'api' ? text.replaceAll(ON_THE_MAC, ON_THE_MACHINE) : text
-        })
-      )
+      const picturesGoTo = { tab: 'api', copy: async () => true }
+      const h = harness(live, {}, [], conducting({ ...saysNoWithWords(), picturesGoTo }))
       expect((await reaches(h)).exit).toBe(0)
-      const itGot = messagesAsRecordedBy(h, 'api')
-      expect(itGot).toEqual([
-        expect.stringContaining(ITS_LOOKS.replace(ON_THE_MAC, ON_THE_MACHINE))
-      ])
-      h.turnEnded('api', 'It looks like that now.', itGot[0])
+      await vi.waitFor(() =>
+        expect(messagesAsRecordedBy(h, 'api')).toEqual([expect.stringContaining(ITS_LOOKS_THERE)])
+      )
+      h.turnEnded('api', 'It looks like that now.', messagesAsRecordedBy(h, 'api')[0])
       await repliesReach(h, 'butler', ['It looks like that now.'])
     }
   )
 
-  it('two messages sent to a busy Antigravity session reach it in the order they were sent, though the first names a picture pasted on this Mac that is still being copied when the second is sent', async () => {
-    const THE_COPY_TAKES_MS = 30
+  it('words given with koloft session answer whose picture could not be copied to the machine go in as they were written, and the copy is tried once, so the owner is told of it once', async () => {
+    const copy = vi.fn(async () => false)
     const h = harness(
-      [...live, agySession],
+      live,
       {},
       [],
-      conducting({
-        sidebar: withAgy,
-        ready: (_tab, _turnEnded, waitsUpToMs) => waitsUpToMs > 0,
-        withPicturesThere: async (_tab, text) => {
-          if (text.includes(ON_THE_MAC))
-            await new Promise((copied) => setTimeout(copied, THE_COPY_TAKES_MS))
-          return text.replaceAll(ON_THE_MAC, ON_THE_MACHINE)
-        }
-      })
+      conducting({ ...saysNoWithWords(), picturesGoTo: { tab: 'api', copy } })
+    )
+    expect((await answersWhatItAsks(h, 'api-fix', [ITS_LOOKS], 'butler')).exit).toBe(0)
+    await vi.waitFor(() =>
+      expect(messagesAsRecordedBy(h, 'api')).toEqual([expect.stringContaining(ITS_LOOKS)])
+    )
+    expect(copy).toHaveBeenCalledTimes(1)
+  })
+
+  it('koloft session send of a message that names a picture pasted on this Mac to an idle session on another machine answers while the picture is still being copied there, and a message sent after it reaches the session after it', async () => {
+    let copied!: (there: boolean) => void
+    const copying = new Promise<boolean>((done) => (copied = done))
+    const h = harness(
+      live,
+      {},
+      [],
+      conducting({ picturesGoTo: { tab: 'api', copy: () => copying } })
     )
     for (const words of [ITS_LOOKS, TESTS])
-      expect((await h.verb(['send', AG.name, words], from('butler'))).text).toBe(
-        'Will deliver when site-map is ready.'
+      expect((await h.verb(['send', 'api-fix', words], from('butler'))).text).toBe(
+        'Will deliver when api-fix is ready.'
       )
+    expect(messagesAsRecordedBy(h, 'api')).toEqual([])
+    copied(true)
     await vi.waitFor(() =>
-      expect(messagesAsRecordedBy(h, AG.tab)).toEqual([
-        expect.stringContaining(ON_THE_MACHINE),
+      expect(messagesAsRecordedBy(h, 'api')).toEqual([
+        expect.stringContaining(ITS_LOOKS_THERE),
         expect.stringContaining(TESTS)
       ])
     )

@@ -30,6 +30,7 @@ import {
   readAllCalls,
   runIn,
   sendShortcut,
+  sessionInRow,
   setNextSessionTitle,
   settingsOnDisk,
   startSessionIn,
@@ -47,7 +48,6 @@ import { agentManifest } from '../../src/core/agent/registry'
 import { BACKEND_LABEL } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
 import {
-  boundRemoteSession,
   installFakeRemote,
   itsFirstTurnHasEndedOnItsRow,
   killFakeRemote,
@@ -1176,8 +1176,9 @@ async function aMessageToItWhileItIsOpenNamesItsPictureThere(
 ): Promise<{ id: string; senderTab: string }> {
   const isWaiting = (row: Locator): Promise<void> =>
     expect(row).toHaveClass(/\bst-waiting\b/, { timeout: 60_000 })
-  await isWaiting(wsRows(page, REMOTE_WS_NAME).first())
-  const { id } = await boundRemoteSession(page, backend)
+  const onTheMachine = wsRows(page, REMOTE_WS_NAME).first()
+  await isWaiting(onTheMachine)
+  const id = (await sessionInRow(page, onTheMachine))!
   await startSessionIn(page, 'ws-a', backend === 'claude' ? {} : { method: 'Claude' })
   const sender = wsRows(page, 'ws-a').first()
   await isWaiting(sender)

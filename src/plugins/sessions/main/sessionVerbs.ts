@@ -541,6 +541,7 @@ export interface SessionVerbDeps extends Pick<
   failedTurn?(tabId: string): string | undefined
   closeTheQuestionOfANudge(tabId: string, until: number, from: ModeClass): Promise<boolean>
   nothingCameAfterItsQuestionClosed(tabId: string): void
+  namesPicturesToCopy(tabId: string, text: string): boolean
   withPastedPicturesWhereTheTabRuns(tabId: string, text: string): Promise<string>
   press(tabId: string, keys: string[]): Promise<void>
   modeOf(tabId: string): ModeClass
@@ -1524,20 +1525,19 @@ export function sessionVerb(
     assist?: string
   ): Promise<string> => {
     return onItsWayTo(tab, async () => {
-      const said = await withItsPicturesInTurn(tab, text)
       const senderPermission = modeFor(tab)
       const closed = await d.closeTheQuestionOfANudge(tab, until, senderPermission)
-      const owed = assist ? { owner: assist, asked: said.trim() } : undefined
+      const owed = assist ? { owner: assist, asked: text.trim() } : undefined
       const sent = await repliesOwed
         .owing(tab, owed, () =>
-          sendInto(t, tab, said, sentBy, senderPermission, until, wroteTheOpening)
+          sendInto(t, tab, text, sentBy, senderPermission, until, wroteTheOpening)
         )
         .catch((error: unknown) => {
           if (closed) d.nothingCameAfterItsQuestionClosed(tab)
           throw error
         })
       const closedMeanwhile = !onItsWay.has(tab)
-      if (!closedMeanwhile) noteMessagedBy(tab, from, said)
+      if (!closedMeanwhile) noteMessagedBy(tab, from, text)
       return sent
     })
   }
@@ -1597,20 +1597,25 @@ export function sessionVerb(
       return refused(`koloft session ${verb}: ${cannotHoldRefusal(cannotHold)}`, EXIT_USAGE)
     const callerMode = d.modeOf(caller.tabId)
     const assist = fromAssist ? caller.session.sessionId : undefined
+    const picturesAlreadyThere = verb === 'answer'
     const sendBy = (until: number, tab: string): Promise<string> =>
-      sendNow(
-        t,
-        tab,
-        text,
-        'session',
-        () => callerMode,
-        until,
-        caller.session.sessionId,
-        true,
-        assist
+      onItsWayTo(tab, async () =>
+        sendNow(
+          t,
+          tab,
+          picturesAlreadyThere ? text : await withItsPicturesInTurn(tab, text),
+          'session',
+          () => callerMode,
+          until,
+          caller.session.sessionId,
+          true,
+          assist
+        )
       )
     const opens = await stillOpens(t)
-    if (t.tabId && !opens && !(await mightNotTakeItNow(t.backend, t.tabId))) {
+    const waitsForPictures =
+      !!t.tabId && (lastGettingItsPictures.has(t.tabId) || d.namesPicturesToCopy(t.tabId, text))
+    if (t.tabId && !opens && !waitsForPictures && !(await mightNotTakeItNow(t.backend, t.tabId))) {
       const tab = t.tabId
       // CC§14
       const askingWhenSent = fromAssist && d.asking(tab)

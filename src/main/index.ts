@@ -837,6 +837,7 @@ const slashDeps: PluginStartDeps['sessions']['slash'] = {
   turnOver: (tabId) => runtime.turnOver(tabId),
   asking: asksTheOwner,
   takesTyping: (tabId) => !!sessionAsks?.takesCommand(tabId),
+  withPastedPicturesWhereTheTabRuns,
   panelOpen: (tabId, screen) => sessionBackends.showsAPanel(tabId, screen),
   screen: screenLines,
   nextMirrorPull: (tabId) => {
@@ -1873,8 +1874,13 @@ async function withPastedPicturesOnItsMachine(
   return { ...options, firstPrompt: await withPastedPicturesOn(machine, options.firstPrompt) }
 }
 
-const withPastedPicturesWhereTheTabRuns = (tabId: string, text: string): Promise<string> =>
-  withPastedPicturesOn(machineOfTab(tabId), text)
+function namesPicturesToCopy(tabId: string, text: string): boolean {
+  return !!machineOfTab(tabId) && pastedPicturesIn(text, pastedPicturesDir()).length > 0
+}
+
+function withPastedPicturesWhereTheTabRuns(tabId: string, text: string): Promise<string> {
+  return withPastedPicturesOn(machineOfTab(tabId), text)
+}
 
 function syncAnswerable(): void {
   const binding = discordBinding()
@@ -2473,6 +2479,7 @@ const sessionDeps: SessionVerbDeps = {
     sessionBackends.handOverLaunch(backend, handOver, task),
   assist,
   ...messaging.forSessionVerbs,
+  namesPicturesToCopy,
   withPastedPicturesWhereTheTabRuns,
   get startedSessions() {
     return startedSessions
@@ -6006,13 +6013,12 @@ function butlerRecipient(): Recipient {
   }
 }
 
-async function typeCommandInto(t: Target, text: string, to: SlashReplyTo): Promise<string> {
+function typeCommandInto(t: Target, text: string, to: SlashReplyTo): string {
   const target = (tabId: string): SlashTarget => ({ name: t.name, tabId, overseer: !!t.overseer })
-  const typed = (tabId: string): Promise<string> => withPastedPicturesWhereTheTabRuns(tabId, text)
-  if (t.tabId) return slash.run(target(t.tabId), await typed(t.tabId), to)
+  if (t.tabId) return slash.run(target(t.tabId), text, to)
   void t
     .open()
-    .then(async (tabId) => slash.typeWhenIdle(target(tabId), await typed(tabId), to))
+    .then((tabId) => slash.typeWhenIdle(target(tabId), text, to))
     .catch((error: unknown) => to.say(`⚠ ${errorText(error)}`))
   return `${t.name} is closed; Koloft resumes it, types ${text} once it is ready, and will ${to.where}.`
 }
