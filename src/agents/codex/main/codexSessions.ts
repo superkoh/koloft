@@ -2346,6 +2346,10 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       listing &&
       (await within(listing, A_MACHINES_LIST_IS_LATE_AFTER_MS, 'the list').catch(() => undefined))
     if (this.shuttingDown) return
+    const again = (error: unknown): Promise<ListedThread[]> => {
+      if (this.shuttingDown) throw error
+      return list()
+    }
     let threads = onItsLine ?? []
     let homeThere = threads.length > 0
     if (!homeThere) {
@@ -2353,7 +2357,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       if (needsSignIn(home)) throw new WantsSignIn(problemOf(home))
       if (sshLinkBroke(home)) throw noAnswerFrom(home, problemOf(home))
       homeThere = home.code === 0
-      threads = homeThere ? (onItsLine ?? (await (listing?.catch(() => list()) ?? list()))) : []
+      threads = homeThere ? (onItsLine ?? (await (listing?.catch(again) ?? list()))) : []
     }
     if (this.shuttingDown) return
     const others = (key: string): boolean => hostOfKey(key) !== machine

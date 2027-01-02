@@ -24,7 +24,6 @@ import {
   useCodexSessions
 } from '../../helpers/codexSessions'
 import { BackgroundFile } from '../../../../src/main/backgroundFile'
-import { AN_SSH_CALL_IS_STOPPED_AFTER_MS } from '../../../../src/main/remote/ssh'
 import {
   CodexSessions,
   machineImagesDir,
@@ -104,6 +103,7 @@ import {
 
 const A_RESUME_THAT_DID_NOT_WAIT_HAS_STARTED_MS = 200
 const A_RESUME_WAITS_FOR_CODEX_AT_MOST_MS = 5000
+const A_MACHINES_LIST_IS_LATE_AFTER_MS = 2000
 
 const B = '22222222-2222-4222-8222-222222222222'
 
@@ -867,7 +867,7 @@ describe('CodexSessions', () => {
   })
 
   // CODEX§16
-  it("a listing that fails on a remote machine's open Codex line is asked again once the machine's Codex home is seen there, and a machine that stops answering on that line is waited for no longer than for any ssh command, then said to be out of reach in ssh's own words", async () => {
+  it("a listing that fails on a remote machine's open Codex line is asked again once the machine's Codex home is seen there, one that is only late is waited for and not asked for twice, and a machine that answers neither is said to be out of reach in ssh's own words as soon as that check says so", async () => {
     let linkUp = true
     let homeChecks = 0
     deps.machine = fakeMachine({
@@ -884,14 +884,46 @@ describe('CodexSessions', () => {
     await sessions.refreshMachineHistory('box', true)
     expect(homeChecks).toBe(2)
     expect(mocks.request).toHaveBeenCalledTimes(3)
-    linkUp = false
     vi.useFakeTimers()
+    const late = deferred<typeof threads>()
+    mocks.request.mockReset()
+    mocks.request.mockReturnValueOnce(late.promise).mockResolvedValue(threads)
+    const listed = sessions.refreshMachineHistory('box', true)
+    await vi.advanceTimersByTimeAsync(A_MACHINES_LIST_IS_LATE_AFTER_MS)
+    expect(homeChecks).toBe(3)
+    late.resolve(threads)
+    await listed
+    expect(mocks.request.mock.calls.map(([, params]) => params.archived)).toEqual([false, true])
+    linkUp = false
     mocks.request.mockReturnValue(new Promise(() => {}))
     const saysSo = expect(sessions.refreshMachineHistory('box', true)).rejects.toThrow(
       'ssh: connect to host box: timed out'
     )
-    await vi.advanceTimersByTimeAsync(AN_SSH_CALL_IS_STOPPED_AFTER_MS)
+    await vi.advanceTimersByTimeAsync(A_MACHINES_LIST_IS_LATE_AFTER_MS)
     await saysSo
+  })
+
+  // CODEX§16
+  it('Koloft quitting while it waits for a late list from a remote machine opens no new line to that machine', async () => {
+    let homeChecks = 0
+    deps.machine = fakeMachine({
+      run: (command) => {
+        if (command === HAS_CODEX_HOME_CMD) homeChecks++
+        return { code: 0 }
+      }
+    })
+    await sessions.refreshMachineHistory('box', true)
+    vi.useFakeTimers()
+    const late = deferred<never>()
+    mocks.request.mockReturnValue(late.promise)
+    const looked = sessions.refreshMachineHistory('box', true).catch(() => {})
+    await vi.advanceTimersByTimeAsync(A_MACHINES_LIST_IS_LATE_AFTER_MS)
+    expect(homeChecks).toBe(2)
+    const lines = mocks.rpcOptions.length
+    await sessions.stopAll()
+    late.reject(new Error('Codex RPC connection is closed'))
+    await looked
+    expect(mocks.rpcOptions).toHaveLength(lines)
   })
 
   it('opening a session of this Mac by its id before Koloft has read the session list reads it and finds the session; only one the list does not have can no longer be found (the shared stored-sessions plan, so Antigravity too)', async () => {
