@@ -1872,6 +1872,14 @@ export class ClaudeBackend implements SessionBackend {
       this.itsFirstPromptIsIn(obj.tabId)
       if (obj.fromBeforeThisRun) event.beganBeforeThisRun = true
     }
+    // CC§2 CC§14
+    const asksForAStoppedTurn =
+      event?.type === 'notify' &&
+      event.need === 'approval' &&
+      !this.asks.aHelperAsks(obj.tabId) &&
+      !!obj.promptId &&
+      this.d.tracker.wasJustStoppedByItsHook(obj.tabId, obj.promptId)
+    if (asksForAStoppedTurn) return
     if (event) this.emit(obj.tabId, event)
     this.noteSessionMessaged(obj.tabId, obj)
     // CC§2 CC§14
