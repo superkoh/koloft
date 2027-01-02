@@ -90,7 +90,6 @@ import { codexUsageFolders } from './codexMirror'
 import type { MirrorFolder } from '@core/agent/mirrorFolders'
 import { assertSafeNames, writeTabPassFile } from '../../../main/remote/launch'
 import {
-  AN_SSH_CALL_IS_STOPPED_AFTER_MS,
   needsSignIn,
   problemOf,
   sshLinkBroke,
@@ -281,6 +280,7 @@ export function codexListedModels(reply: unknown): ListedModel[] {
   )
 }
 
+const A_MACHINES_LIST_IS_LATE_AFTER_MS = 2000
 const MACHINE_HISTORY_FRESH_MS = 15_000
 const A_FIRST_CODEX_INSTALL_ON_A_MACHINE_ENDS_WITHIN_MS = 600_000
 
@@ -2338,14 +2338,13 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       this.withMachineRpc(machine, listThreads, first)
     // CODEX§16
     const reached = this.machinesSwept.has(machine) && this.machineDeps().connected(machine)
-    const onItsLine =
+    const listing =
       reached || this.machineSideServers.isOpen(machine)
-        ? await within(
-            list(ENDS_WITH_NO_CODEX_HOME_THERE),
-            AN_SSH_CALL_IS_STOPPED_AFTER_MS,
-            'the session list'
-          ).catch(() => undefined)
+        ? list(ENDS_WITH_NO_CODEX_HOME_THERE)
         : undefined
+    const onItsLine =
+      listing &&
+      (await within(listing, A_MACHINES_LIST_IS_LATE_AFTER_MS, 'the list').catch(() => undefined))
     if (this.shuttingDown) return
     let threads = onItsLine ?? []
     let homeThere = threads.length > 0
@@ -2354,7 +2353,7 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
       if (needsSignIn(home)) throw new WantsSignIn(problemOf(home))
       if (sshLinkBroke(home)) throw noAnswerFrom(home, problemOf(home))
       homeThere = home.code === 0
-      threads = homeThere ? (onItsLine ?? (await list())) : []
+      threads = homeThere ? (onItsLine ?? (await (listing?.catch(() => list()) ?? list()))) : []
     }
     if (this.shuttingDown) return
     const others = (key: string): boolean => hostOfKey(key) !== machine
