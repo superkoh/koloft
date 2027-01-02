@@ -289,6 +289,8 @@ const COMMANDS_THAT_BEGIN_NO_TURN: ReadonlySet<string> = new Set(
 // PLATFORM§28
 const MIRROR_STATUS_LOG_POLL_MS = 2000
 export const A_TURN_A_COMMAND_BEGAN_SHOWS_HERE_WITHIN_MS = 10_000
+const A_FIRST_PROMPT_BEGINS_A_TURN_WITHIN_MS = 30_000
+const A_CHARACTER_OF_IT_IS_TYPED_WITHIN_MS = 2
 // PLATFORM§28
 const LOCAL_STATUS_LOG_POLL_MS = 1000
 // CC§1
@@ -531,6 +533,7 @@ export class ClaudeBackend implements SessionBackend {
   private closedClaudes = new Map<string, { pids: Set<number>; until: number }>()
   private heldBeforeStartup = new Map<string, string>()
   private commandsNotTakenYet = new Map<string, string>()
+  private readonly firstPromptsBeingTypedThere = new Map<string, number>()
   private readonly launchedInWorkspace = new Map<string, string>()
   private messages?: SessionMessages
   private readonly waited: MessagesThatWaited
@@ -711,10 +714,26 @@ export class ClaudeBackend implements SessionBackend {
       sendPeerLine: async (tabId, line, ms) => {
         await this.waited.goFirst(tabId)
         const write = await this.messageSocketOf(tabId, ms)
+        if (this.firstPromptsBeingTypedThere.has(tabId))
+          await this.itsFirstPromptGoesFirst(tabId, ms)
         await write(line)
       },
       noteKoloftSent: (tabId, note) => this.d.messages.noteKoloftSent(tabId, note)
     }))
+  }
+
+  private itsFirstPromptIsIn(tabId: string): void {
+    if (this.firstPromptsBeingTypedThere.delete(tabId)) this.d.pty.wakeReady(tabId)
+  }
+
+  private expectsItsFirstPromptSoon(tabId: string): void {
+    const atMostMs = this.firstPromptsBeingTypedThere.get(tabId)
+    if (atMostMs) setTimeout(() => this.itsFirstPromptIsIn(tabId), atMostMs)
+  }
+
+  // ADR-0071
+  private async itsFirstPromptGoesFirst(tabId: string, ms: number): Promise<void> {
+    await this.d.pty.whenReady(tabId, () => !this.firstPromptsBeingTypedThere.has(tabId), ms)
   }
 
   private messageSocketOf(tabId: string, ms: number): Promise<WriteLine> {
@@ -727,6 +746,7 @@ export class ClaudeBackend implements SessionBackend {
 
   // CC§17
   sendItsTaskAgainUnlessATurnBegan(tabId: string): void {
+    this.itsFirstPromptIsIn(tabId)
     if (!this.commandsNotTakenYet.has(tabId)) return
     setTimeout(() => {
       const task = this.commandsNotTakenYet.get(tabId)
@@ -745,7 +765,7 @@ export class ClaudeBackend implements SessionBackend {
     tabId: string,
     turnHasEnded: (tabId: string) => Promise<boolean>
   ): Promise<boolean> {
-    return this.waited.isHandingOver(tabId)
+    return this.waited.isHandingOver(tabId) || this.firstPromptsBeingTypedThere.has(tabId)
       ? Promise.resolve(true)
       : this.messagesNow().mightNotTakeAMessageNow(tabId, turnHasEnded)
   }
@@ -875,8 +895,9 @@ export class ClaudeBackend implements SessionBackend {
     return false
   }
 
-  queueDrained(): boolean {
-    return true
+  // ADR-0071
+  queueDrained(tabId: string): boolean {
+    return !this.firstPromptsBeingTypedThere.has(tabId)
   }
 
   sessionGone(): boolean {
@@ -1352,6 +1373,7 @@ export class ClaudeBackend implements SessionBackend {
     this.tabsWhoseHookMayAnswerAMove.delete(tabId)
     this.takesMessagesOfAnyClass.delete(tabId)
     this.commandsNotTakenYet.delete(tabId)
+    this.firstPromptsBeingTypedThere.delete(tabId)
     this.launchedIn.delete(tabId)
     this.shimRegistrationOf.delete(tabId)
     this.heldBeforeStartup.delete(tabId)
@@ -1707,17 +1729,7 @@ export class ClaudeBackend implements SessionBackend {
         this.handleStatusLine(line, 'itsEvent')
       this.d.tracker.theNextStopEndsATurnReadAsHistory(tabId, undefined)
     }
-    const readTheOpenTurnAgain = (): void => {
-      this.d.tracker.theTurnOpenAtTheCatchUpGoesOn(tabId)
-      this.readsAgainWhatAskedBefore = true
-      for (const line of itsSession.slice(openTurnFrom))
-        this.handleStatusLine(
-          { ...line, fromBeforeThisRun: fromBeforeThisRun.has(line) },
-          'itsEvent'
-        )
-      this.readsAgainWhatAskedBefore = false
-    }
-    const rememberTheTasksLeft = (): void => {
+    const rememberTheTasksLeft = (aTurnAfterItGoesOn = false): void => {
       const projects = this.d.tracker.remoteOf(tabId)?.projectsRoot ?? PROJECTS_ROOT
       const { list, leftSince } = theLastListOfItsClaude(lines, sessionId, (id) =>
         idsOfAConversation(projects, id)
@@ -1729,8 +1741,20 @@ export class ClaudeBackend implements SessionBackend {
         tabId,
         tasksLeft,
         leftSince,
-        Number(list.at) * 1000 || undefined
+        Number(list.at) * 1000 || undefined,
+        aTurnAfterItGoesOn
       )
+    }
+    const readTheOpenTurnAgain = (): void => {
+      this.d.tracker.theTurnOpenAtTheCatchUpGoesOn(tabId)
+      this.readsAgainWhatAskedBefore = true
+      for (const line of itsSession.slice(openTurnFrom))
+        this.handleStatusLine(
+          { ...line, fromBeforeThisRun: fromBeforeThisRun.has(line) },
+          'itsEvent'
+        )
+      this.readsAgainWhatAskedBefore = false
+      rememberTheTasksLeft(true)
     }
     if (openTurnFrom < 0) rememberTheTasksLeft()
     else if (!stoppedSince) readTheOpenTurnAgain()
@@ -1845,6 +1869,7 @@ export class ClaudeBackend implements SessionBackend {
     const event = sessionEventFromHook(obj.event, obj.message, obj.bgl, obj.ask, obj.trigger)
     if (event?.type === 'prompt') {
       this.commandsNotTakenYet.delete(obj.tabId)
+      this.itsFirstPromptIsIn(obj.tabId)
       if (obj.fromBeforeThisRun) event.beganBeforeThisRun = true
     }
     // CC§2 CC§14
@@ -2070,6 +2095,7 @@ export class ClaudeBackend implements SessionBackend {
       }
       return
     }
+    this.expectsItsFirstPromptSoon(obj.tabId)
     if (obj.cwd) store?.onSessionStart(obj.tabId, obj.cwd)
     const prevId = this.sessionIdOf(obj.tabId)
     tracker.bindSession(
@@ -2152,6 +2178,12 @@ export class ClaudeBackend implements SessionBackend {
     })
     if (made.ok && opts.firstPrompt && opts.besideFirstPrompt)
       this.commandsNotTakenYet.set(made.id, opts.firstPrompt)
+    if (made.ok && opts.firstPrompt && !opts.resumeSessionId && this.d.tracker.remoteOf(made.id))
+      this.firstPromptsBeingTypedThere.set(
+        made.id,
+        A_FIRST_PROMPT_BEGINS_A_TURN_WITHIN_MS +
+          opts.firstPrompt.length * A_CHARACTER_OF_IT_IS_TYPED_WITHIN_MS
+      )
     return made
   }
 

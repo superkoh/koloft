@@ -128,7 +128,7 @@ export const start: PluginStart<
     buildDiscordRelay: BuildLater<
       Omit<
         RelayDeps,
-        'destinationOf' | 'channels' | 'lobbyLink' | 'putDownRoomOf' | 'foldIfPutDown'
+        'destinationOf' | 'channels' | 'lobbyLink' | 'putDownRoomOf' | 'isPutDown' | 'foldIfPutDown'
       >,
       DiscordRelay
     >
@@ -599,6 +599,7 @@ export const start: PluginStart<
           return lobby && roomLink(lobby.channelId)
         },
         putDownRoomOf: (tabId) => (discordOn() ? rooms?.putDownOf(tabId) : undefined),
+        isPutDown: (channelId) => !!rooms?.isPutDown(channelId),
         foldIfPutDown: (channelId) => rooms?.foldIfPutDown(channelId)
       })),
     discordBinding: () => binding,
