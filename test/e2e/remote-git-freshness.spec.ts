@@ -26,8 +26,7 @@ import {
   readAllCalls,
   sendShortcut,
   snap,
-  waitBooted,
-  waitForAllCalls
+  waitBooted
 } from './helpers/p1'
 import type { E2EEnv } from './helpers/env'
 
@@ -203,8 +202,9 @@ test.describe('a remote workspace knows how far it is behind origin, asked on th
 
       healConnection(env)
       await dialogPrimary(gate).click()
-      const [call] = await waitForAllCalls(env, 1, 90_000)
-      expect(call.argv[call.argv.indexOf('--') + 1]).toBe('read the logs')
+      await expect
+        .poll(() => readAllCalls(env).map((c) => c.firstPrompt), { timeout: 90_000 })
+        .toEqual(['read the logs'])
     } finally {
       await quitAndClose(app)
     }

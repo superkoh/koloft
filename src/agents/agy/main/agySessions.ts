@@ -545,6 +545,14 @@ function firstLineToType(opts: CreateTabOptions, resumeId: string | undefined): 
   return !resumeId && opts.firstPrompt?.startsWith('/') ? opts.firstPrompt : undefined
 }
 
+// ADR-0071
+function firstMessageForTheMachineToType(
+  opts: CreateTabOptions,
+  resumeId: string | undefined
+): string | undefined {
+  return resumeId ? undefined : opts.firstPrompt || undefined
+}
+
 // AGY§21
 function agyModelIdOfLabel(label: string): string {
   const id = label
@@ -1526,7 +1534,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     const { remote } = this.deps
     const machine = remote.machine(where.host)
     const resumeId = opts.resumeSessionId ? this.nativeId(opts.resumeSessionId) : undefined
-    const firstLine = firstLineToType(opts, resumeId)
+    const firstMessage = firstMessageForTheMachineToType(opts, resumeId)
     if (
       resumeId &&
       (this.goneThere(where.host, resumeId) || (await machine.tmux.endedByKoloft(resumeId))) &&
@@ -1595,7 +1603,8 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         tabId,
         account: pick.account,
         banner: pick.banner,
-        args: agyArgs(picked, resumeId, permission, firstLine),
+        args: agyArgs(picked, resumeId, permission, firstMessage),
+        firstMessage,
         apiToken: randomBytes(24).toString('hex'),
         settings: agyJsonText(settings),
         hooks: agyJsonText(hooks),
@@ -1646,7 +1655,6 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       givenTitle: opts.name,
       permission: opts.permission ?? 'default',
       bypassing: permission === 'bypass',
-      firstLine,
       account: pick.account,
       ownPick: plan.attach ? kept : ownPickOf(picked.model, picked.effort),
       remote: {
