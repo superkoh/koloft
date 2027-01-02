@@ -7,6 +7,7 @@ import { exec, git, isAncestor } from './exec.mjs'
 import { UNIT_RAN_IN_FULL, checksRanInFull } from './verify.mjs'
 
 export const E2E_RECORD_MARK = 'local-verify-e2e'
+export const NO_ROOM_IN_THE_VM_EXIT = 3
 const TRUSTED_COMMENT_AUTHOR = 'OWNER'
 const NO_PULL_REQUEST = /no pull requests found/ // PLATFORM§32
 const MERGE_TREE_FOUND_CONFLICTS = 1
@@ -151,6 +152,23 @@ function testsIn(suite, titles = [], lines = []) {
   return tests
 }
 
+const DISK_IS_FULL =
+  /^(?:[\w.]+: )*(?:ENOSPC: no space left on device|Command failed:[^]*No space left on device)/
+
+function saysTheDiskIsFull(report) {
+  const errorsIn = (suite) => [
+    ...(suite.specs ?? []).flatMap((spec) =>
+      (spec.tests ?? [])
+        .filter((t) => t.status === 'unexpected')
+        .flatMap((t) => (t.results ?? []).flatMap((r) => r.errors ?? []))
+    ),
+    ...(suite.suites ?? []).flatMap(errorsIn)
+  ]
+  return [...(report?.errors ?? []), ...(report?.suites ?? []).flatMap(errorsIn)].some((e) =>
+    DISK_IS_FULL.test(e.message ?? '')
+  )
+}
+
 const covers = (entry, test) =>
   isCaseEntry(entry) ? test.entry === entry : specOfEntry(test.entry) === entry
 
@@ -264,7 +282,16 @@ export async function runE2eSpecs(dir, specs, { run = exec, own = specs, mustRun
       inherit: true,
       env: { PLAYWRIGHT_JSON_OUTPUT_NAME: reportFile }
     })
-    const outcome = e2eRunOutcome(readJsonFile(reportFile), list.kept, mustRun)
+    if (r.status === NO_ROOM_IN_THE_VM_EXIT)
+      return {
+        why: "the test VM's disk is too full for the e2e run to start",
+        diskFull: true,
+        ranNoTest: true
+      }
+    const report = readJsonFile(reportFile)
+    const outcome = e2eRunOutcome(report, list.kept, mustRun)
+    if (r.status !== 0 && saysTheDiskIsFull(report))
+      return { why: `the disk the e2e tests run on is full (${outcome.why})`, diskFull: true }
     if (r.status !== 0 && !outcome.why) return { why: `npm run test:e2e exited ${r.status}` }
     return outcome.why ? outcome : { ...outcome, skipped: [...outcome.skipped, ...gone] }
   } finally {
