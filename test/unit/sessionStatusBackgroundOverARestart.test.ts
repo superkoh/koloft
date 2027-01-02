@@ -39,6 +39,7 @@ import {
   heartbeats,
   home,
   initialLines,
+  interruptRec,
   looksAtShells,
   machineSaid,
   machineShell,
@@ -46,6 +47,7 @@ import {
   newTracker,
   parked,
   projectsRoot,
+  promptRec,
   runtimeOf,
   queueNotifRec,
   recordAutoCloses,
@@ -69,6 +71,7 @@ useRunStateTrackers()
 type Where = 'this Mac' | 'another machine'
 type Shells = ReturnType<typeof machineShell>[]
 type Move = readonly ['startup' | 'clear' | 'resume' | 'fork', string]
+type EscToldBy = 'the transcript' | 'the Interrupt hook'
 type SeenMove = Move | readonly ['left-arrow', string]
 
 const ID_OF: Record<Where, string> = { 'this Mac': 'here', 'another machine': 'there' }
@@ -82,6 +85,7 @@ const THE_COMMAND = {
 }
 const BOTH_COMMANDS = 'btoolu_r:shell,btoolu_first:shell'
 const A_WAKEUP = { id: 'c1', schedule: '*/5 * * * *', prompt: 'check the build', recurring: true }
+const THE_NEXT_TURN = 'B'
 const ITS_MARK = { id: 'cron-c1', state: 'waiting' }
 
 async function aTurnThatLeftACommand(
@@ -357,9 +361,32 @@ async function aTurnThatLeftACommand(
       await waitFor(first, (s) => s.tabId === id && s.sessionId === sid)
     },
     theOwnerAsksForMore: async (): Promise<void> => {
-      reports('prompt')
+      reports('prompt', { promptId: THE_NEXT_TURN, at: Math.floor(Date.now() / 1000) })
+      appendJsonl(transcriptOf(conversation), [promptRec(cwd, 'and now this', THE_NEXT_TURN)])
       await waitFor(first, (s) => s.status === 'working')
     },
+    theOwnerPressesEsc: (toldBy: EscToldBy): void =>
+      toldBy === 'the Interrupt hook'
+        ? reports('stopped', { promptId: THE_NEXT_TURN })
+        : appendJsonl(transcriptOf(conversation), [
+            interruptRec(cwd, Date.now(), false, THE_NEXT_TURN)
+          ]),
+    theCommandEnds: (): void => {
+      shells.length = 0
+      appendJsonl(transcriptOf(conversation), [shellEndedRec('toolu_r')])
+    },
+    startsAnotherCommand: (): void => {
+      shells.push(machineShell('btoolu_next'))
+      appendJsonl(transcriptOf(conversation), [
+        commandUseRec('toolu_next', cwd, BUILD_THEN_EXEC_TO_A_FILE),
+        shellAckRec('toolu_next', cwd)
+      ])
+    },
+    asksForAYesInThatTurn: (): void =>
+      reports('notify', {
+        promptId: THE_NEXT_TURN,
+        message: 'Claude needs your permission to use Bash'
+      }),
     turnEnds,
     asksTheOwner: (): void => {
       reports('prompt')
@@ -601,6 +628,134 @@ describe('what Claude left in the background when Koloft itself is restarted: th
           await sleep(SCAN_MS * 2)
           expect(itsWork(tracker)).toMatchObject([ITS_MARK])
           expect(claude.statesShown()).not.toContain('working')
+        } finally {
+          claude.ends()
+        }
+      },
+      20_000
+    )
+
+    it.each([
+      { esc: 'before the restart', told: 'the transcript', after: 'with no /clear' },
+      { esc: 'before the restart', told: 'the transcript', after: 'after a /clear' },
+      { esc: 'after the restart', told: 'the transcript', after: 'with no /clear' },
+      { esc: 'after the restart', told: 'the Interrupt hook', after: 'after a /clear' }
+    ] as const)(
+      `on ${where}, a command that still runs is listed after a restart of Koloft, and the tab shows working until it ends, when the owner asked for more $after and pressed Esc $esc, which only $told tells`,
+      async ({ esc, told, after }) => {
+        const tab = `pty-esc-${ID_OF[where]}-${esc}-${told}-${after}`.replace(/\W+/g, '-')
+        const claude = await aTurnThatLeftACommand(where, tab, [machineShell('btoolu_r')])
+        try {
+          claude.turnEnds('btoolu_r:shell')
+          await waitFor(claude.first, isWorking)
+          if (after === 'after a /clear') await claude.goesOnIn('clear', SECOND_SID)
+          await claude.theOwnerAsksForMore()
+          if (esc === 'before the restart') claude.theOwnerPressesEsc(told)
+
+          const tracker = await claude.restarts()
+          if (esc === 'after the restart') {
+            await sleep(THE_HOOK_LOG_IS_READ_WITHIN_MS)
+            expect(status(tracker, shownIn(tracker))).toBe('working')
+            expect(itsWork(tracker)).toBeUndefined()
+            claude.theOwnerPressesEsc(told)
+          }
+          await waitFor(tracker, isWorking, 6000)
+          await sleep(SILENCE_MS + SCAN_MS * 2)
+          expect(status(tracker, shownIn(tracker))).toBe('working')
+          expect(itsWork(tracker)).toMatchObject([THE_COMMAND])
+
+          claude.theCommandEnds()
+          await waitFor(tracker, (s) => s.status === 'waiting' && !s.background, 6000)
+        } finally {
+          claude.ends()
+        }
+      },
+      20_000
+    )
+
+    it.each([
+      { ended: 'while Koloft was closed', esc: 'before the restart', told: 'the transcript' },
+      { ended: 'while Koloft was closed', esc: 'after the restart', told: 'the transcript' },
+      { ended: 'after the restart', esc: 'after the restart', told: 'the Interrupt hook' }
+    ] as const)(
+      `on ${where}, a command that ended $ended never comes back when the owner asked for more and pressed Esc $esc, which only $told tells: the tab shows working as long as that turn goes on, then rests`,
+      async ({ ended, esc, told }) => {
+        const tab = `pty-esc-ended-${ID_OF[where]}-${ended}-${esc}`.replace(/\W+/g, '-')
+        const claude = await aTurnThatLeftACommand(where, tab, [machineShell('btoolu_r')])
+        try {
+          claude.turnEnds('btoolu_r:shell')
+          await waitFor(claude.first, isWorking)
+          await claude.theOwnerAsksForMore()
+          if (esc === 'before the restart') claude.theOwnerPressesEsc(told)
+
+          const tracker = await claude.restarts(() => {
+            if (ended === 'while Koloft was closed') claude.theCommandEnds()
+          })
+          const listed: unknown[] = []
+          tracker.on('update', () => listed.push(...(tracker.list()[0]?.background ?? [])))
+          await sleep(THE_HOOK_LOG_IS_READ_WITHIN_MS)
+          if (ended === 'after the restart') {
+            claude.theCommandEnds()
+            await sleep(SILENCE_MS + SCAN_MS * 2)
+          }
+          if (esc === 'after the restart') {
+            expect(status(tracker, shownIn(tracker))).toBe('working')
+            claude.theOwnerPressesEsc(told)
+          }
+          const rests = /^(waiting|idle)$/
+          await waitFor(tracker, (s) => rests.test(s.status ?? ''), 6000)
+          await sleep(SILENCE_MS + SCAN_MS * 2)
+          expect(status(tracker, shownIn(tracker))).toMatch(rests)
+          expect(listed).toEqual([])
+        } finally {
+          claude.ends()
+        }
+      },
+      20_000
+    )
+
+    it.each([
+      {
+        does: 'started another command',
+        itDoes: (claude) => claude.startsAnotherCommand(),
+        shows: 'working',
+        listed: ['btoolu_next', 'btoolu_r']
+      },
+      {
+        does: 'asked for a permission',
+        itDoes: (claude) => claude.asksForAYesInThatTurn(),
+        shows: 'approval',
+        listed: ['btoolu_r']
+      }
+    ] as {
+      does: string
+      itDoes: (claude: ATabWithACommand) => void
+      shows: string
+      listed: string[]
+    }[])(
+      `on ${where}, every command that still runs is listed, and the tab shows working, once the owner pressed Esc in a turn that went on over a restart of Koloft and $does as Koloft came back`,
+      async ({ does, itDoes, shows, listed }) => {
+        const tab = `pty-goes-on-and-${ID_OF[where]}-${does}`.replace(/\W+/g, '-')
+        const claude = await aTurnThatLeftACommand(where, tab, [machineShell('btoolu_r')])
+        try {
+          claude.turnEnds('btoolu_r:shell')
+          await waitFor(claude.first, isWorking)
+          await claude.theOwnerAsksForMore()
+
+          const tracker = await claude.restarts()
+          itDoes(claude)
+          await sleep(THE_HOOK_LOG_IS_READ_WITHIN_MS)
+          expect(status(tracker, shownIn(tracker))).toBe(shows)
+          claude.theOwnerPressesEsc('the transcript')
+          await waitFor(tracker, isWorking, 6000)
+          await sleep(SILENCE_MS + SCAN_MS * 2)
+          expect(status(tracker, shownIn(tracker))).toBe('working')
+          expect(
+            tracker
+              .list()[0]
+              .background?.map(({ id }) => id)
+              .sort()
+          ).toEqual(listed)
         } finally {
           claude.ends()
         }

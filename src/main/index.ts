@@ -48,7 +48,7 @@ import {
 import { SessionAccounts } from './sessionAccounts'
 import { SessionOwnPicks } from './sessionOwnPicks'
 import { folderOnOneOf, OpenSessionsOnThings, type TabOfASession } from './sessionsOnThings'
-import { BackgroundFile } from './backgroundFile'
+import { BackgroundFile, landWhatIsOnItsWayNow } from './backgroundFile'
 import {
   checkedOutBranchOf,
   repositoriesInFolder,
@@ -186,7 +186,7 @@ import {
 } from './connectors'
 import { passwordsOn } from '@plugins/passwords/api'
 import { agentsInLoginShell, sshEnvFromLogin } from './loginShell'
-import { oncePerName, readJson, watchAndSweepJsonDrops, writeWholeBeforeVisible } from './jsonDrops'
+import { oncePerName, readJson, watchAndSweepJsonDrops } from './jsonDrops'
 import { answerPickRequest } from './pickRequests'
 import { setupStatusline } from './statusline'
 import { setupPlaywrightCli } from './playwrightCli'
@@ -330,7 +330,8 @@ import {
   type SignInFolderKind,
   type GitPlatform,
   type GitTokenAdd,
-  START_CALLED_OFF
+  START_CALLED_OFF,
+  CONNECTION_FULL_NOTICE
 } from '@shared/types'
 import {
   ACCOUNT_KINDS_OF,
@@ -845,6 +846,9 @@ const slashDeps: PluginStartDeps['sessions']['slash'] = {
   ownerPressedAKeySince: (tabId, at) => ownerInput.pressedAKeySince(tabId, at),
   ownerPressedEnterSince: (tabId, at) => ownerInput.pressedEnterSince(tabId, at),
   timesKoloftReached: (tabId) => ptyMgr.timesKoloftReached(tabId),
+  koloftReachedAt: (tabId) => ptyMgr.koloftReachedAt(tabId),
+  aMessageIsOnItsWay: (tabId) => sessionCommand.aMessageIsOnItsWay(tabId),
+  turnSince: (tabId) => runtime.turnSince(tabId),
   ownerTypedWordsSince: (tabId, at) => ownerInput.typedWordsSince(tabId, at),
   ownerHasUnsentWords: (tabId) => ownerInput.hasUnsentWords(tabId),
   ready: (tabId, ready, ms) => ptyMgr.whenReady(tabId, ready, ms),
@@ -1264,17 +1268,25 @@ function isTheTabTheOwnerPicked(tabId: string): boolean {
   const picked = uiActiveTabId
   return !!picked && (picked === tabId || sleepers.liveTabOf(picked) === tabId)
 }
+function ownerIsHereAndPicked(tabId: string): boolean {
+  return !ownerAway() && isTheTabTheOwnerPicked(tabId)
+}
+const A_KEY_IS_IN_ITS_SESSION_WITHIN_MS = 500
 const askingAgain = new Set<string>()
 // CC§3 CODEX§34 AGY§14
 async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
   if (askingAgain.has(tabId) || !attention.asksAgainOnceOpened(tabId)) return
-  if (!isTheTabTheOwnerPicked(tabId)) return
+  if (!ownerIsHereAndPicked(tabId)) return
   askingAgain.add(tabId)
   try {
     if (!(await tabReady(tabId, RESUMED_TAB_READY_MS, false))) return
     const host = remoteHostOfTab(tabId)
     const pulled = host && remoteSync?.nextPullDone(host)
     if (pulled) await Promise.race([pulled, sleep(RESUMED_TAB_READY_MS)])
+    do {
+      await compositionDone()
+      await sleep(A_KEY_IS_IN_ITS_SESSION_WITHIN_MS)
+    } while (userIsComposing())
     const status = runtime.statusOf(tabId)
     const notNow =
       status === 'working' ||
@@ -1282,7 +1294,7 @@ async function askAgainIfKoloftClosedItsQuestion(tabId: string): Promise<void> {
       !attention.asksAgainOnceOpened(tabId) ||
       sessionCommand.aMessageIsOnItsWay(tabId) ||
       slashDeps.ownerHasUnsentWords(tabId) ||
-      !isTheTabTheOwnerPicked(tabId)
+      !ownerIsHereAndPicked(tabId)
     if (notNow) return
     const reask = attention.questionToAskAgain(tabId)
     if (await nudge.askAgain(tabId, reask)) attention.askedAgain(tabId)
@@ -1506,6 +1518,7 @@ function ownerSeesTheTabTheyWatch(): void {
   if (!tabId) return
   attention.seen(tabId, sessionOfTab(tabId)?.sessionId || sleepers.get(tabId)?.sessionId)
   withdrawOsNotification(tabId)
+  void askAgainIfKoloftClosedItsQuestion(sleepers.liveTabOf(tabId))
 }
 
 function osNotificationText(event: AttentionEvent): { title: string; body: string } {
@@ -4720,11 +4733,11 @@ app.on('before-quit', (e) => {
 })
 
 // ADR-0062
-app.on('quit', () =>
-  terminalsRunOn
-    ? terminalHost.leaveRunning()
-    : terminalHost.endAllAndWait({ andThoseNotBackYet: whatIsNotBackYetStopsToo })
-)
+app.on('quit', () => {
+  landWhatIsOnItsWayNow()
+  if (terminalsRunOn) terminalHost.leaveRunning()
+  else terminalHost.endAllAndWait({ andThoseNotBackYet: whatIsNotBackYetStopsToo })
+})
 
 function setupLine(playwrightBin?: string): string | undefined {
   if (!ptyMgr.shimDir) return undefined
@@ -5767,13 +5780,15 @@ async function resumeRow(
     const why =
       plan.reason === 'unreachable'
         ? `${machineOfRow(row)} cannot be reached.`
-        : plan.reason === 'sign-in-first'
-          ? signInFirstNotice(machineOfRow(row))
-          : 'its folder is gone.'
+        : plan.reason === 'connection-full'
+          ? CONNECTION_FULL_NOTICE
+          : plan.reason === 'sign-in-first'
+            ? signInFirstNotice(machineOfRow(row))
+            : 'its folder is gone.'
     return {
       ok: false,
       error: couldNotStart(row.title, why),
-      outOfReach: plan.reason === 'unreachable'
+      outOfReach: plan.reason === 'unreachable' || plan.reason === 'connection-full'
     }
   }
   const opening = sessionBackends.resume({

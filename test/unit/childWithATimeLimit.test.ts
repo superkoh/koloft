@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { spawnSync } from 'child_process'
-import { runWithATimeLimit } from './helpers/childWithATimeLimit'
+import { resultWithATimeLimit, runWithATimeLimit } from './helpers/childWithATimeLimit'
 
 const SHORT_LIMIT_MS = 300
 const PROMPT_RETURN_MS = 3_000
@@ -8,6 +8,7 @@ const STUCK_CHILD = '/bin/sleep 3173'
 const STUCK_GRANDCHILD = '/bin/sleep 3171'
 const STUCK_CHILD_BESIDE_GRANDCHILD = '/bin/sleep 3172'
 const LEFT_BEHIND_HOLDING_OUTPUT = '/bin/sleep 3174'
+const ENV_NAMING_A_LOCALE_NOT_INSTALLED = { LC_ALL: 'xx_XX.UTF-8', LANG: 'xx_XX.UTF-8' }
 const SLEEPS_STARTED_HERE = [
   STUCK_CHILD,
   STUCK_GRANDCHILD,
@@ -76,5 +77,24 @@ describe('runWithATimeLimit', () => {
     expect(Date.now() - started).toBeLessThan(PROMPT_RETURN_MS)
     expect(out).toBe('done\n')
     expect(processesRunning(LEFT_BEHIND_HOLDING_OUTPUT)).toBe('')
+  })
+})
+
+describe('resultWithATimeLimit', () => {
+  it("returns only the child's own exit status, stdout and stderr when the env names a locale that is not installed", () => {
+    const script = 'echo own output; echo own complaint >&2; exit 3'
+    expect(
+      resultWithATimeLimit('/bin/sh', ['-c', script], { env: ENV_NAMING_A_LOCALE_NOT_INSTALLED })
+    ).toEqual({ status: 3, stdout: 'own output\n', stderr: 'own complaint\n' })
+  })
+
+  it('shows the child exactly the env the caller gave', () => {
+    const env = { ...ENV_NAMING_A_LOCALE_NOT_INSTALLED, GIVEN_BY_CALLER: 'kept as is' }
+    const { stdout } = resultWithATimeLimit('/usr/bin/env', [], { env })
+    expect(stdout.trim().split('\n').sort()).toEqual(
+      Object.entries(env)
+        .map(([name, value]) => `${name}=${value}`)
+        .sort()
+    )
   })
 })
