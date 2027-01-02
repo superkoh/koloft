@@ -2955,7 +2955,9 @@ Read 2026-09-24 in the node-pty 1.1.0 source unless marked otherwise.
   `NAME=1` inside another variable's value counts too, and macOS's own grep obeys an exported
   `GREP_OPTIONS=--color=always`, which puts colour codes before the name (GNU grep does not).
   (2026-12-30, OpenSSH on macOS 27.2 to Debian bookworm, the e2e Docker ssh lab image plus
-  zsh, a scratch script.)
+  zsh, a scratch script.) `printenv` is a program of its own, so with `export PATH=$HOME/.local/bin`
+  in `~/.zshrc` it was not found and every name read as not set; the shell's own `[ -n
+  "${NAME+set}" ]` and `printf` gave the right answer there. (2027-01-01, same kind of machine.)
 - **A login shell that hangs outlives the ssh that started it**: with `sleep 1000` in
   `~/.bashrc`, each such ask that Koloft ended after 30 s left its shell and the `sleep` running
   there. (2026-12-30, the e2e Docker ssh lab image, 3 of 3 asks.)

@@ -1011,6 +1011,13 @@ it.each([
     reaches: {},
     takenOut: ['DISABLE_UPDATES'],
     setBySshd: { DISABLE_UPDATES: '1', AGY_CLI_DISABLE_AUTO_UPDATE: 'true', EDITOR: 'vi' }
+  },
+  {
+    person: 'kept what sshd sets for every shell, and has a PATH there without the system folders',
+    lines: ['export PATH="$HOME/bin"'],
+    reaches: {},
+    takenOut: [],
+    setBySshd: { DISABLE_UPDATES: '1' }
   }
 ])(
   'the person’s own claude, in a new tab and a resumed one, follows Claude Code’s update switches of their login shell and nothing else of it, and keeps the variables of its account, when the person $person',

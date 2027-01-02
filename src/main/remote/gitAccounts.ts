@@ -361,7 +361,9 @@ export function parseClueEnv(stdout: string): NodeJS.ProcessEnv {
 
 const LOGIN_PATH_LINE_TAG = 'login-path '
 
-const SAY_THE_UPDATE_SWITCHES = `for name in ${ENV_NAMES_THAT_SWITCH_UPDATES.join(' ')}; do value=$(printenv "$name") && printf "%s\\n" "$name=$value"; done`
+const SAY_THE_UPDATE_SWITCHES = ENV_NAMES_THAT_SWITCH_UPDATES.map(
+  (name) => `[ -n "\${${name}+set}" ] && printf "%s\\n" "${name}=$${name}"`
+).join('\n')
 
 const NAME_THE_UPDATE_SWITCHES_THE_CONNECTION_HAS = ENV_NAMES_THAT_SWITCH_UPDATES.map(
   (name) => `[ -n "\${${name}+set}" ] && echo ${name}=`
