@@ -29,11 +29,8 @@ import {
   type Question
 } from '@core/agent/ask'
 import { toolFilePath, withoutMcpServer, WRITE_TOOLS } from './claudeTouchedFiles'
-import {
-  watchAndSweepJsonDrops,
-  writeWholeBeforeVisible,
-  type DropHandlerFor
-} from '../../../main/jsonDrops'
+import { writeWholeInBackground } from '../../../main/backgroundFile'
+import { watchAndSweepJsonDrops, type DropHandlerFor } from '../../../main/jsonDrops'
 import { pidAlive } from '../../../main/leftovers'
 import {
   A_BOX_THAT_SHOWS_NO_ASK,
@@ -655,10 +652,13 @@ export class ClaudeAsks implements AgentAsks {
   }
 
   private release(tab: string, hook: string, output: unknown = {}): void {
-    if (!fs.existsSync(this.hookFile(tab, hook, ASK_SUFFIX))) return
-    try {
-      writeWholeBeforeVisible(this.hookFile(tab, hook, ANSWER_SUFFIX), JSON.stringify(output))
-    } catch {}
+    const hookStillWaits = (): boolean => fs.existsSync(this.hookFile(tab, hook, ASK_SUFFIX))
+    if (!hookStillWaits()) return
+    void writeWholeInBackground(
+      this.hookFile(tab, hook, ANSWER_SUFFIX),
+      JSON.stringify(output),
+      hookStillWaits
+    ).catch(() => {})
   }
 
   // CC§14

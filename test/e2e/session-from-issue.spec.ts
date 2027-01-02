@@ -506,7 +506,9 @@ test.describe('starting a worktree session from a GitHub issue or pull request (
       expect(call.cwd).toBe(remoteDir(env))
       expect(call.argv.join(' ')).toContain('-w issue-218')
       expect(nameOf(call)).toBe(`#218 ${ISSUE.title}`)
-      expectIssueMessage(textAfterDashes(call))
+      const firstPrompt = (): string => readCalls(env)[0].firstPrompt ?? ''
+      await expect.poll(firstPrompt, { timeout: 60_000 }).not.toBe('')
+      expectIssueMessage(firstPrompt())
     } finally {
       await quitAndClose(app)
     }

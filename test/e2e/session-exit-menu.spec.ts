@@ -1,7 +1,14 @@
 import fs from 'fs'
 import path from 'path'
 import type { Page } from '@playwright/test'
-import { test, expect, launchApp, pendingAttention, quitAndClose } from './helpers/app'
+import {
+  test,
+  expect,
+  launchApp,
+  ownerMovesTheMouseInTheWindowStillInFront,
+  pendingAttention,
+  quitAndClose
+} from './helpers/app'
 import {
   agyApiCalls,
   agySessionCalls,
@@ -11,6 +18,7 @@ import {
   type E2EEnv
 } from './helpers/env'
 import { expectBranchGone, runGit } from './helpers/gitFixture'
+import { AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS } from './helpers/handOver'
 import {
   centerTerm,
   gitInit,
@@ -252,10 +260,12 @@ test.describe('unexpected-exit sidebar context menu', () => {
   })
 })
 
+const RED_DOT = '.ws-tab-unread:not(.just-done)'
 const PLAN_REASK_AGENTS = [
   {
     name: 'Claude Code',
-    waitsAgain: 're-asked once the tab opens after restart',
+    waitsAgain:
+      'asked for again after a restart only once the owner, away with its tab in front, moves the mouse there again, and then once',
     koloftAsksAgain: true,
     install: (): void => {},
     ask: async (page: Page) => {
@@ -271,7 +281,7 @@ const PLAN_REASK_AGENTS = [
   {
     name: 'Antigravity',
     waitsAgain:
-      'waits again once the tab opens after restart, as agy shows it by itself, so Koloft does not ask for it',
+      'waits again once the tab opens after restart, as agy shows it by itself, so Koloft does not ask for it once the owner moves the mouse there again',
     koloftAsksAgain: false,
     install: (env: E2EEnv): void => {
       installAgy(env)
@@ -320,16 +330,29 @@ test.describe('re-asking a closed plan approval after Koloft restarts', () => {
       try {
         const page = await app.firstWindow()
         await waitBooted(page)
+        const row = wsRows(page, 'ws-a').first()
+        if (agent.koloftAsksAgain) {
+          await expect(row).toHaveClass(/\bst-(waiting|idle)\b/, { timeout: 30_000 })
+          await expect(row).toHaveClass(/\bactive\b/)
+          await page.waitForTimeout(AN_ASK_AGAIN_WOULD_HAVE_BEEN_SENT_WITHIN_MS)
+          await expect(row).toHaveClass(/\bst-(waiting|idle)\b/)
+          await expect(row.locator(RED_DOT)).toHaveCount(1)
+          expect((await pendingAttention(page)).find((e) => e.planInFull)).toMatchObject({
+            wasAsking: true,
+            planInFull: expect.stringContaining(agent.plan)
+          })
+          expect(agent.told(env)).not.toContain(SHOW_PLAN_AGAIN)
+        } else await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+        await ownerMovesTheMouseInTheWindowStillInFront(app, page, env)
         if (agent.koloftAsksAgain) {
           await expect
             .poll(() => agent.told(env), { timeout: MESSAGE_DELIVERED_MS })
             .toContain(SHOW_PLAN_AGAIN)
           expect(agent.told(env)).toContain(agent.plan)
         }
-        await expect(wsRows(page, 'ws-a').first()).toHaveClass(/\bst-approval\b/, {
-          timeout: 30_000
-        })
-        if (!agent.koloftAsksAgain) {
+        await expect(row).toHaveClass(/\bst-approval\b/, { timeout: 30_000 })
+        if (agent.koloftAsksAgain) expect(agent.told(env).split(SHOW_PLAN_AGAIN).length - 1).toBe(1)
+        else {
           await expect
             .poll(
               async () =>

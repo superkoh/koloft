@@ -126,8 +126,8 @@ const launchCwd = fs.realpathSync(process.cwd())
 const launchedInTheButlersFolder = path.basename(path.dirname(launchCwd)) === 'conductors'
 const home = process.env.HOME || require('os').homedir()
 
+const callLog = process.env.KOLOFT_FAKE_CLAUDE_LOG || path.join(home, 'fake-claude-calls.jsonl')
 function writeCallLog(effCwd) {
-  const callLog = process.env.KOLOFT_FAKE_CLAUDE_LOG || path.join(home, 'fake-claude-calls.jsonl')
   try {
     fs.appendFileSync(
       callLog,
@@ -727,6 +727,22 @@ function noteTheWorkCutOffBeforeThisResume() {
 // CC§1
 const startCwd = resumeId ? launchCwd : cwd
 
+// ADR-0071
+function koloftWillTypeItsFirstPrompt() {
+  const tabs = path.join(home, '.koloft', 'tabs')
+  const pieces = `${process.env.KOLOFT_TAB_ID}.first-`
+  return fs.existsSync(tabs) && fs.readdirSync(tabs).some((name) => name.startsWith(pieces))
+}
+let firstPromptStillToBeTyped = koloftWillTypeItsFirstPrompt()
+function takeTheTypedFirstPrompt(line) {
+  firstPromptStillToBeTyped = false
+  fs.appendFileSync(
+    path.join(path.dirname(callLog), 'fake-claude-typed-first-prompts.jsonl'),
+    JSON.stringify({ pid: process.pid, firstPrompt: line.trim() }) + '\n'
+  )
+  return inPlaceOf(line)
+}
+
 function inPlaceOf(task) {
   const taskLine = path.join(home, 'fake-claude-task-line')
   if (!fs.existsSync(taskLine)) return task
@@ -795,9 +811,11 @@ function startupTurn() {
   if (wtName) appendWorktreeState()
 
   // ADR-0020
-  if (firstPrompt) {
-    const line = inPlaceOf(firstPrompt)
-    setImmediate(() => handleLine(line))
+  if (firstPrompt || firstPromptStillToBeTyped) {
+    if (firstPrompt) {
+      const line = inPlaceOf(firstPrompt)
+      setImmediate(() => handleLine(line))
+    }
     renderStatuslineWithoutBlockingSessionStart()
     process.stdout.write(`\r\n[fake-claude] session ${sessionId} ready in ${cwd}\r\n> `)
     return
@@ -1606,8 +1624,11 @@ const clearTheLine = () => {
   typed = ''
   echo += '\r\x1b[K'
 }
-const send = (line) =>
-  linesSentBeforeTheStart ? linesSentBeforeTheStart.push(line) : handleLine(line)
+const send = (sent) => {
+  const line = firstPromptStillToBeTyped ? takeTheTypedFirstPrompt(sent) : sent
+  if (linesSentBeforeTheStart) linesSentBeforeTheStart.push(line)
+  else handleLine(line)
+}
 // CC§12 CC§18
 function takeKeys(chunk) {
   if (messageBox) return messageBox.press(chunk)

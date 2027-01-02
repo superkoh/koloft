@@ -148,8 +148,8 @@ describe('what the Workbench git menu asks git when it opens', () => {
     expect(await readReadiness(run, 'origin')).toMatchObject({ commitable: false })
   })
 
-  it('reads a repo whose only remote is not named origin as nowhere to push', async () => {
-    git(repo, 'remote', 'rename', 'origin', 'upstream')
+  it('reads a repo that has no remote as nowhere to push', async () => {
+    git(repo, 'remote', 'remove', 'origin')
     expect(await readReadiness(run, 'origin')).toMatchObject({ pushRemote: null })
   })
 
