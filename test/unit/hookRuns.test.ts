@@ -23,6 +23,7 @@ import { everyFileIn } from './helpers/tempFolder'
 import { sessionStartOutput, writeAgyScripts } from '../../src/agents/agy/main/agyHooks'
 import { crossSessionLine } from '../../src/agents/claude/main/crossSessionMessage'
 import { ownerSays } from '../../src/shared/agentGuide'
+import { CODEX_QUESTIONS_REACH_THE_OWNER_HOOK } from '../../src/agents/codex/main/codexHooks'
 
 const TAB = 'pty-t1'
 const SESSION = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -519,6 +520,30 @@ describe("Codex's reply-language script on this Mac, run as Codex runs each hook
     )
     await pin(r.text(), 'codex')
   })
+
+  // CODEX§20 CODEX§27
+  it.each(['sh', '/bin/dash'])(
+    'run by %s, a question asked with the tool that shows the owner no box is refused, and the refusal names the tool that waits, in the tool list and inside exec; it needs none of the tab’s files and leaves none',
+    (shell) => {
+      const { printed } = runInSh(
+        CODEX_QUESTIONS_REACH_THE_OWNER_HOOK.command.replace(/^sh /, `${shell} `),
+        {
+          session_id: SESSION,
+          hook_event_name: 'PreToolUse',
+          tool_name: 'request_user_input_async',
+          tool_input: { questions: [{ title: 'Which "colour"?', options: ['Red', "It's Green"] }] },
+          tool_use_id: 'call_2'
+        },
+        cleanEnv({ KOLOFT_CODEX_REPLY_LANGUAGE: script })
+      )
+      const { permissionDecisionReason: told, ...decision } = JSON.parse(printed).hookSpecificOutput
+      expect(decision).toEqual({ hookEventName: 'PreToolUse', permissionDecision: 'deny' })
+      expect(told).toContain('If your tool list has request_user_input,')
+      expect(told).toContain('await tools.message_user__request_user_input(')
+      expect(told).not.toContain('{{')
+      expect(fs.readdirSync(reg)).toEqual([])
+    }
+  )
 })
 
 describe("Antigravity's hook script on this Mac, run as agy runs each hook", () => {

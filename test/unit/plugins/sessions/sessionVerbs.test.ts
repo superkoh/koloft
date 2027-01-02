@@ -678,23 +678,57 @@ describe('a message handed over again, or lost, once its receiver was open again
     title: 'Alfred',
     cwd: BUTLER_FOLDER
   })
-  const withTheButler = (): ReturnType<typeof harness> =>
-    harness([docs, lead, butler], {}, [], {
+  const theButler: Target = {
+    key: 'butler',
+    name: 'Alfred',
+    backend: 'claude',
+    remote: false,
+    overseer: true,
+    tabId: 'butler',
+    open: async () => 'butler'
+  }
+  const withTheButler = (receiver = docs, sender = butler): ReturnType<typeof harness> =>
+    harness([receiver, lead, sender], {}, [], {
       scopes: { butler: 'global' },
-      conductors: {
-        'cond-id': {
-          key: 'butler',
-          name: 'Alfred',
-          backend: 'claude',
-          remote: false,
-          overseer: true,
-          tabId: 'butler',
-          open: async () => 'butler'
-        }
-      }
+      conductors: { 'cond-id': theButler, 'cond-after-clear': theButler },
+      sidebar: sidebar([[WS, [row('docs-session', { title: 'Docs', running: true })]]])
     })
   const WHY = 'it did not start taking messages in time.'
   const MESSAGE = sessionSays(lead, 'check the links')
+
+  it('a butler that began a new conversation with /clear is still one receiver: each of its messages, one handed over again after a restart too, has its reply handed over once, one turn that took two is handed over once, and the session then owes nothing', async () => {
+    const working = { ...docs }
+    const cleared = { ...butler }
+    const h = withTheButler(working, cleared)
+    const send = async (words: string): Promise<void> =>
+      expect((await h.verb(['send', 'docs-session', words], from('butler'))).exit).toBe(0)
+    const sendsBeforeAndAfterAClear = async (first: string, second: string): Promise<void> => {
+      cleared.sessionId = 'cond-id'
+      await send(first)
+      const old = working.tabId
+      working.tabId = `${old}-restarted`
+      h.moveTab(old, working.tabId)
+      h.handedOverAgain(working.tabId, ownerSays(first))
+      cleared.sessionId = 'cond-after-clear'
+      await send(second)
+    }
+    const toTheButler = (): string[] => messagesAsRecordedBy(h, 'butler')
+
+    await sendsBeforeAndAfterAClear('check the links', 'fix the title')
+    h.turnEnded(working.tabId, 'All links work.', ownerSays('check the links'))
+    h.turnEnded(working.tabId, 'Title fixed.', ownerSays('fix the title'))
+    expect(h.owesItsReply(working.tabId)).toBe(false)
+
+    await sendsBeforeAndAfterAClear('run the tests', 'ship it')
+    h.turnEnded(working.tabId, 'Shipped.', [ownerSays('run the tests'), ownerSays('ship it')])
+    expect(h.owesItsReply(working.tabId)).toBe(false)
+    h.turnEnded(working.tabId, 'Something later.', 'thanks')
+
+    await vi.waitFor(() => expect(toTheButler()).toHaveLength(3))
+    expect(toTheButler()).toEqual(
+      ['All links work.', 'Title fixed.', 'Shipped.'].map((reply) => expect.stringContaining(reply))
+    )
+  })
 
   it('gives the butler the answer of the turn that read its message, once, and not that of a turn before, for each of two messages handed over again', async () => {
     const h = withTheButler()
@@ -710,6 +744,38 @@ describe('a message handed over again, or lost, once its receiver was open again
       { tabId: 'butler', line: expect.stringContaining('Title fixed.') as string }
     ])
   })
+
+  it.each([
+    { restarted: 'Koloft restarted and no longer knows who waits', notesKept: false },
+    { restarted: 'only the session restarted', notesKept: true }
+  ])(
+    'gives the butler both replies, one each, to two messages of the same words, each handed over again and answered in a turn of its own, and the session then owes nothing: $restarted',
+    async ({ notesKept }) => {
+      const words = 'check the links'
+      const working = { ...docs }
+      const h = withTheButler(working)
+      if (notesKept) {
+        for (let sent = 0; sent < 2; sent++)
+          expect((await h.verb(['send', 'docs-session', words], from('butler'))).exit).toBe(0)
+        working.tabId = 'docs-restarted'
+        h.moveTab('docs', working.tabId)
+      }
+      h.handedOverAgain(working.tabId, ownerSays(words))
+      h.handedOverAgain(working.tabId, ownerSays(words))
+
+      h.turnEnded(working.tabId, 'All links work.', ownerSays(words))
+      expect(h.owesItsReply(working.tabId)).toBe(true)
+      h.turnEnded(working.tabId, 'They still work.', ownerSays(words))
+      expect(h.owesItsReply(working.tabId)).toBe(false)
+      h.turnEnded(working.tabId, 'Something later.', 'thanks')
+
+      await vi.waitFor(() => expect(messagesAsRecordedBy(h, 'butler')).toHaveLength(2))
+      expect(messagesAsRecordedBy(h, 'butler')).toEqual([
+        expect.stringContaining('All links work.'),
+        expect.stringContaining('They still work.')
+      ])
+    }
+  )
 
   it('counts the session that sent it as waiting on the one that was handed it again', () => {
     const h = harness([docs, lead])
@@ -1927,6 +1993,28 @@ describe('koloft session send', () => {
     ).rejects.toThrow('send failed')
     expect(owed.waitsOnSession('t1', 'a')).toBe(false)
     expect(owed.owesSession('t1', (owner) => owner === 'a')).toBe(true)
+  })
+
+  it('when the reply cannot be handed to one of several sessions that wait for it, or trying to throws, the others are still handed it, once', () => {
+    const owed = new RepliesOwed()
+    const owners = ['throws', 'is gone', 'a', 'also throws', 'b']
+    for (const owner of owners) owed.oweSession('t1', { owner, asked: `from ${owner}` })
+    const handed: string[] = []
+    const endTurn = (): boolean =>
+      owed.turnEnded(
+        't1',
+        { reply: 'Done.', said: owners.map((owner) => ({ text: `from ${owner}` })) },
+        (owner) => {
+          if (owner.endsWith('throws')) throw new Error('cannot reach it')
+          if (owner === 'is gone') return false
+          handed.push(owner)
+          return true
+        }
+      )
+    expect(endTurn).toThrow('cannot reach it')
+    expect(handed).toEqual(['a', 'b'])
+    expect(endTurn()).toBe(false)
+    expect(handed).toEqual(['a', 'b'])
   })
 
   it('a send that failed leaves nothing owed, also when a second message was sent before the failure came back, while the other message still has its answer handed over', async () => {
@@ -4994,7 +5082,7 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     }
   )
 
-  it('a wordless turn that ended after the next one began leaves the reply a session owes the butler for an answered question to that next turn, handed over once; a wordless turn that took the butler’s message settles it with nothing', async () => {
+  it('a wordless turn that ended after the next one began leaves the reply a session owes the butler for an answered question to that next turn, handed over once; a wordless turn that took the butler’s message settles it with nothing, and when its end is heard late, another session that answered a question in the next turn is still handed the reply of that one, once', async () => {
     const h = harness(live, {}, [], conducting({ waitingAsk: () => asksToRun('npm test') }))
     const toButler = (): string[] => h.lines.filter((l) => l.tabId === 'butler').map((l) => l.line)
 
@@ -5007,6 +5095,15 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
     expect((await h.verb(['send', 'fix-login', 'run', 'them again'], from('butler'))).exit).toBe(0)
     expect(h.turnEnded('fix', '', ownerSays('run them again'))).toBe(false)
     expect(h.turnEnded('fix', 'Something else.', ownerSays('run them again'))).toBe(false)
+
+    expect((await h.verb(['send', 'fix-login', THE_WORDS], from('butler'))).exit).toBe(0)
+    expect((await answersWhatItAsks(h, 'fix-login', ['2'], 'cx')).exit).toBe(0)
+    const late = { endedAfterTheNextBegan: true }
+    expect(h.turnEnded('fix', '', ownerSays(THE_WORDS), late)).toBe(false)
+    h.turnEnded('fix', 'Picked option 2.', 'typed by the owner')
+    expect(h.owesItsReply('fix')).toBe(false)
+    h.turnEnded('fix', 'Something later.', 'thanks')
+    await repliesReach(h, 'cx', ['Picked option 2.'])
     expect(toButler()).toHaveLength(1)
   })
 
@@ -5187,6 +5284,297 @@ describe('the butler, and any session, acting on sessions: send, resume, stop, c
       h.handedOverAgain('fix', message)
       const recorded = asClaudeRecordsIt(crossSessionLine('bypass', message, 'koloft-session-1'))
       expect(h.turnEnded('fix', 'Links are fine.', recorded)).toBe(true)
+    }
+  )
+
+  const helper = session('helper', 'claude', { title: 'link-helper', cwd: BUTLER_FOLDER })
+  const lead = session('lead', 'claude', { title: 'Lead' })
+  const withHelperAndLead = [
+    ...withAgy,
+    ...sidebar([
+      [BUTLER_FOLDER, [row('helper-session', { title: 'link-helper', running: true })]],
+      [WS, [row('lead-session', { title: 'Lead', running: true })]]
+    ])
+  ]
+  const everyKindOfReceiver = SESSION_BACKENDS.flatMap((backend) =>
+    (['local', 'ssh'] as const).map((host) => ({
+      kind: `${backend} ${host}`,
+      receiver: session('b', backend, {
+        title: 'receiver',
+        status: 'working',
+        host,
+        ...(host === 'ssh' && { remote: { host: 'box' } })
+      })
+    }))
+  )
+  const aCodexReceiver = everyKindOfReceiver.find(({ kind }) => kind === 'codex local')!
+  const receiverAmong = (receiver: SessionInfo, over: Partial<Conducting> = {}): Conducting =>
+    conducting({
+      sidebar: [
+        ...withHelperAndLead,
+        ...sidebar([
+          [
+            WS,
+            [
+              row(receiver.sessionId, {
+                title: receiver.title,
+                backendId: receiver.backendId,
+                host: receiver.host,
+                running: true
+              })
+            ]
+          ]
+        ])
+      ],
+      ...over
+    })
+
+  it.each(
+    everyKindOfReceiver.flatMap((to) =>
+      [
+        { by: 'a yes or a no alone', says: ['no'], words: false },
+        { by: 'a no and some words', says: ['use', 'pnpm'], words: true },
+        { by: 'keys', says: ['Enter'], words: false }
+      ].map((answer) => ({ ...to, ...answer }))
+    )
+  )(
+    'when another session answers the approval that the butler’s message waits behind, the butler is handed the reply to its message and the other session the one it is owed, each once: $kind, $by',
+    async ({ receiver, by, says, words }) => {
+      const { tabId } = receiver
+      const h = harness(
+        [...live, lead, receiver],
+        {},
+        [],
+        receiverAmong(receiver, {
+          asking: [tabId],
+          waitingAsk: () => asksToRun('npm install'),
+          answer: (_tab, reply, sayAsItsOwnMessage) =>
+            words ? sayAsItsOwnMessage(reply, true) : undefined
+        })
+      )
+      expect((await h.verb(['send', 'receiver', LINKS], from('butler'))).exit).toBe(0)
+      const answered =
+        by === 'keys'
+          ? await h.verb(['keys', 'receiver', ...says], from('lead'))
+          : await answersWhatItAsks(h, 'receiver', says, 'lead')
+      expect(answered.exit).toBe(0)
+      const [waiting, itsWords] = messagesAsRecordedBy(h, tabId)
+      if (words) {
+        h.turnEnded(tabId, 'The links are fine.', waiting)
+        h.turnEnded(tabId, 'Went on.', itsWords)
+      } else {
+        h.turnEnded(tabId, 'Went on.', 'typed by the owner')
+        h.turnEnded(tabId, 'The links are fine.', waiting)
+      }
+      expect(h.owesItsReply(tabId)).toBe(false)
+      h.turnEnded(tabId, 'Something later.', 'thanks')
+      await repliesReach(h, 'butler', ['The links are fine.'])
+      await repliesReach(h, 'lead', ['Went on.'])
+    }
+  )
+
+  interface TwoSenders {
+    what: string
+    turns: { took: string[]; reportsTo?: string; reply: string }[]
+    butler: string[]
+    helper: string[]
+  }
+  const EACH_ITS_OWN_TURN: TwoSenders = {
+    what: 'each in a turn of its own',
+    turns: [
+      { took: [LINKS], reply: 'Links are fine.' },
+      { took: [TESTS], reply: 'All green.' }
+    ],
+    butler: ['Links are fine.'],
+    helper: ['All green.']
+  }
+  it.each([
+    ...everyKindOfReceiver.map((to) => ({ ...to, ...EACH_ITS_OWN_TURN })),
+    ...[
+      {
+        what: 'one turn took both',
+        turns: [{ took: [LINKS, TESTS], reply: 'Both done.' }],
+        butler: ['Both done.'],
+        helper: ['Both done.']
+      },
+      {
+        what: 'one turn took both and the session reported to the helper itself',
+        turns: [{ took: [LINKS, TESTS], reportsTo: 'helper-session', reply: 'Both done.' }],
+        butler: ['Both done.'],
+        helper: ['My own report.']
+      }
+    ].map((taken: TwoSenders) => ({ ...aCodexReceiver, ...taken }))
+  ])(
+    'when the butler and then a helper of its write to one session, each is handed the reply of the turn that took its own message, once, unless the session itself reported to that one: $kind, $what',
+    async ({ receiver, turns, butler, helper: toTheHelper }) => {
+      const { tabId } = receiver
+      const h = harness([...live, helper, receiver], {}, [], receiverAmong(receiver))
+      expect((await h.verb(['send', 'receiver', LINKS], from('butler'))).exit).toBe(0)
+      expect((await h.verb(['send', 'receiver', TESTS], from('helper'))).exit).toBe(0)
+      const recorded = messagesAsRecordedBy(h, tabId)
+      for (const { took, reportsTo, reply } of turns) {
+        if (reportsTo)
+          expect((await h.verb(['send', reportsTo, 'My own report.'], from(tabId))).exit).toBe(0)
+        h.turnEnded(
+          tabId,
+          reply,
+          took.map((words) => recorded[[LINKS, TESTS].indexOf(words)])
+        )
+      }
+      expect(h.owesItsReply(tabId)).toBe(false)
+      h.turnEnded(tabId, 'Something later.', 'thanks')
+      await repliesReach(h, 'butler', butler)
+      await repliesReach(h, 'helper', toTheHelper)
+    }
+  )
+
+  it.each([
+    { other: 'helper', does: 'writes too', words: ownerSays(TESTS) },
+    { other: 'lead', does: 'answers its approval with words', words: sessionSays(lead, TESTS) }
+  ])(
+    'when the messages of two senders wait in a session that restarts, and the second is handed over again only after the turn that took the butler’s, each sender is handed the reply to its own, once, and the session then owes nothing: after the butler, $other $does',
+    async ({ other, words }) => {
+      const receiver = session('b', 'claude', { title: 'receiver', status: 'working' })
+      const h = harness(
+        [...live, helper, lead, receiver],
+        {},
+        [],
+        receiverAmong(receiver, saysNoWithWords())
+      )
+      expect((await h.verb(['send', 'receiver', LINKS], from('butler'))).exit).toBe(0)
+      const spoke =
+        other === 'helper'
+          ? await h.verb(['send', 'receiver', TESTS], from(other))
+          : await answersWhatItAsks(h, 'receiver', [TESTS], other)
+      expect(spoke.exit).toBe(0)
+      receiver.tabId = 'b-restarted'
+      h.moveTab('b', receiver.tabId)
+      h.handedOverAgain(receiver.tabId, ownerSays(LINKS))
+      h.turnEnded(receiver.tabId, 'Links are fine.', ownerSays(LINKS))
+      h.handedOverAgain(receiver.tabId, words)
+      h.turnEnded(receiver.tabId, 'All green.', words)
+      expect(h.owesItsReply(receiver.tabId)).toBe(false)
+      h.turnEnded(receiver.tabId, 'Something later.', 'thanks')
+      await repliesReach(h, 'butler', ['Links are fine.'])
+      await repliesReach(h, other, ['All green.'])
+    }
+  )
+
+  it.each([
+    { starter: 'lead', other: 'butler', does: 'writes, which that turn takes too' },
+    { starter: 'butler', other: 'helper', does: 'writes, which that turn takes too' },
+    { starter: 'butler', other: 'helper', does: 'writes, which waits for the next turn' },
+    { starter: 'lead', other: 'butler', does: 'answers its approval' },
+    { starter: 'butler', other: 'lead', does: 'answers its approval' }
+  ])(
+    'the session that started another with koloft session new is handed its first reply, once, also when somebody else speaks to it in that first turn, who is handed the reply it is owed: $starter started it and $other $does',
+    async ({ starter, other, does }) => {
+      const started = session('new-tab', 'claude', {
+        sessionId: 'new-id',
+        title: 'new-work',
+        status: 'working'
+      })
+      const h = harness(
+        [...live, lead, helper, started],
+        {},
+        [],
+        receiverAmong(started, { waitingAsk: () => asksToRun('npm install') })
+      )
+      const task = ['new', ...PICKED, '--workspace', WS, '--', LINKS]
+      expect((await h.verb(task, from(starter))).exit).toBe(0)
+      h.startedSessions.bound('new-tab', 'new-id')
+      const spoke = does.startsWith('writes')
+        ? await h.verb(['send', 'new-work', TESTS], from(other))
+        : await answersWhatItAsks(h, 'new-work', ['yes'], other)
+      expect(spoke.exit).toBe(0)
+      const written = messagesAsRecordedBy(h, 'new-tab')
+      const waits = does.endsWith('next turn')
+      h.turnEnded('new-tab', 'Links are fine.', waits ? LINKS : [LINKS, ...written])
+      if (waits) h.turnEnded('new-tab', 'All green.', written)
+      expect(h.owesItsReply('new-tab')).toBe(false)
+      await repliesReach(h, starter, ['Links are fine.'])
+      await repliesReach(h, other, [waits ? 'All green.' : 'Links are fine.'])
+    }
+  )
+
+  it.each([
+    { butlers: 'the butler kept its conversation', idWhenItWrites: 'cond-id' },
+    { butlers: 'the butler ran /clear before it wrote', idWhenItWrites: 'cond-after-clear' }
+  ])(
+    'a session the butler started that reports to it with its agent’s own message tool, in a turn that took a message of the butler too, does not have its reply handed to the butler as well, while a helper whose message that turn took and a session that answered its approval are each handed its reply, once; the butler’s next message is answered as usual: $butlers',
+    async ({ idWhenItWrites }) => {
+      const butler = { ...live[0] }
+      const started = session('new-tab', 'claude', {
+        sessionId: 'new-id',
+        title: 'new-work',
+        status: 'working'
+      })
+      const h = harness(
+        [butler, ...live.slice(1), lead, helper, started],
+        {},
+        [],
+        receiverAmong(started, {
+          waitingAsk: () => asksToRun('npm install'),
+          conductors: { 'cond-id': conductorTarget({}), 'cond-after-clear': conductorTarget({}) }
+        })
+      )
+      const send = async (words: string, who: string): Promise<void> =>
+        expect((await h.verb(['send', 'new-work', words], from(who))).exit).toBe(0)
+      const task = ['new', ...PICKED, '--workspace', WS, '--', LINKS]
+      expect((await h.verb(task, from('butler'))).exit).toBe(0)
+      h.startedSessions.bound('new-tab', 'new-id')
+      butler.sessionId = idWhenItWrites
+      await send(TESTS, 'butler')
+      await send('fix the title', 'helper')
+      expect((await answersWhatItAsks(h, 'new-work', ['yes'], 'lead')).exit).toBe(0)
+      const taken = messagesAsRecordedBy(h, 'new-tab')
+      h.sentItself('butler', 'new-id')
+
+      expect(h.turnEnded('new-tab', 'All done.', [LINKS, ...taken])).toBe(true)
+      expect(h.owesItsReply('new-tab')).toBe(false)
+      expect(h.turnEnded('new-tab', 'Something later.', 'thanks')).toBe(false)
+
+      await send('ship it', 'butler')
+      expect(h.turnEnded('new-tab', 'Shipped.', ownerSays('ship it'))).toBe(true)
+      await repliesReach(h, 'butler', ['Shipped.'])
+      await repliesReach(h, 'helper', ['All done.'])
+      await repliesReach(h, 'lead', ['All done.'])
+    }
+  )
+
+  const neverTakesAMessage = {
+    'never gets open': slowToOpen,
+    'stays busy': (): Pick<ReturnType<typeof slowToOpen>, 'ready' | 'neverOpens'> => {
+      let giveUp!: () => void
+      const stillBusy = new Promise<boolean>((done) => (giveUp = () => done(false)))
+      return {
+        ready: (_tab, turnEnded, ms) => !turnEnded || (ms > 0 && stillBusy),
+        neverOpens: giveUp
+      }
+    }
+  }
+  it.each(
+    ['butler', 'lead'].flatMap((who) => [
+      { who, to: FIX, how: 'never gets open' as const },
+      { who, to: CX, how: 'never gets open' as const },
+      { who, to: AG, how: 'never gets open' as const },
+      { who, to: AG, how: 'stays busy' as const }
+    ])
+  )(
+    'words given with a no that a session was to get once it is ready, and never can, leave it owing no reply to them: given by $who to $to.tab, which $how',
+    async ({ who, to, how }) => {
+      const { neverOpens, ...taking } = neverTakesAMessage[how]()
+      const h = harness(
+        [...live, agySession, lead],
+        {},
+        [],
+        conducting({ ...saysNoWithWords(), ...taking, sidebar: withHelperAndLead })
+      )
+      expect((await answersWhatItAsks(h, to.name, ['use', 'pnpm'], who)).exit).toBe(0)
+      expect(h.owesItsReply(to.tab)).toBe(true)
+      neverOpens()
+      await vi.waitFor(() => expect(h.undelivered).toMatchObject([{ callerTab: who }]))
+      expect(h.owesItsReply(to.tab)).toBe(false)
     }
   )
 

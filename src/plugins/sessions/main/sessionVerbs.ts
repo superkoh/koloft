@@ -1337,7 +1337,8 @@ export function sessionVerb(
   const names = launchNames(d)
   const mightNotTakeItNow = (backend: BackendId, tab: string): Promise<boolean> =>
     d.mightNotTakeAMessageNow(backend, tab, (turnOf) => d.ready(turnOf, 0, true))
-  const repliesOwed = new RepliesOwed()
+  const receiverOf = (owner: string): string => d.overseer.target(owner)?.key ?? owner
+  const repliesOwed = new RepliesOwed(receiverOf)
   const askCodes = new AskCodes()
   const whatWaits = async (
     ref: string,
@@ -1366,8 +1367,7 @@ export function sessionVerb(
     const starters = startersOfTab(tab)
     return d.allSessions().find((s) => s.alive && starters.includes(s.sessionId))
   }
-  const isSameSession = (a: string, b: string): boolean =>
-    a === b || (d.overseer.target(a) !== undefined && d.overseer.target(b) !== undefined)
+  const isSameSession = (a: string, b: string): boolean => receiverOf(a) === receiverOf(b)
   const butlerThatStarted = (tab: string): string | undefined =>
     startersOfTab(tab).find((id) => d.overseer.target(id) !== undefined)
   const noteMessagedBy = (tab: string, from: string, text?: string): void => {
@@ -1722,7 +1722,8 @@ export function sessionVerb(
       return true
     }
     const turnForOwed = failedReply ? { ...turn, reply: failedReply } : turn
-    const payOwner = reportReached ? (): boolean => butler !== undefined : handTo
+    const payOwner = (owner: string): boolean =>
+      reportReached && isSameSession(owner, owedStarter) ? butler !== undefined : handTo(owner)
     if (repliesOwed.turnEnded(tabId, turnForOwed, payOwner, endedAfterTheNextBegan)) return true
     if (!starter || !forItsStarter || reported) return false
     const saidSomething = !!starterReply.trim()
@@ -1809,7 +1810,7 @@ export function sessionVerb(
 
   const handedOverAgain = (tabId: string, message: string): void => {
     if (message.startsWith(BUTLER_SAYS_OPENING))
-      return repliesOwed.oweSession(tabId, { owner: d.overseer.peerName(), asked: message })
+      return repliesOwed.oweSessionAgain(tabId, { owner: d.overseer.peerName(), asked: message })
     const sender = senderOf(message)
     if (!sender) return
     const notAnswered = messagedBy.get(tabId) ?? []
@@ -1967,7 +1968,8 @@ export function sessionVerb(
               owner: caller.session.sessionId,
               asked: behindOthers ? withItsLineEnd(asSent(words)) : undefined
             },
-            () => deliver(sub, t, asSent(words), caller, asTheOwner && !behindOthers),
+            (failedLater) =>
+              deliver(sub, t, asSent(words), caller, asTheOwner && !behindOthers, failedLater),
             (reply) => reply.exit !== 0
           )
           .catch((error: unknown) => refused(errorText(error)))
