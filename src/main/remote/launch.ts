@@ -18,6 +18,7 @@ import {
 } from './install'
 import {
   FILE_THAT_TELLS_THE_FIRST_IDLE_ENV,
+  KOLOFT_FOLDER_IN_HOME,
   REMOTE_HOOK_DIR,
   remoteHeldByFile,
   remotePtsFile,
@@ -115,7 +116,8 @@ export interface TabSpec extends TabContent {
   machineName: string
 }
 
-export const MACHINE_PICTURES_DIR_TAIL = '/.koloft/element-picks'
+export const MACHINE_PICTURES_IN_HOME = `${KOLOFT_FOLDER_IN_HOME}/element-picks`
+export const MACHINE_PICTURES_DIR_TAIL = `/${MACHINE_PICTURES_IN_HOME}`
 export const MACHINE_PICTURES_DIR = `$HOME${MACHINE_PICTURES_DIR_TAIL}`
 
 // PLATFORM§35

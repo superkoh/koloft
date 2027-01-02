@@ -168,7 +168,7 @@ import {
   say,
   sent,
   hook,
-  snapshotsHere,
+  foldersReadHereWithNoAsk,
   title,
   hooksTaken,
   launch,
@@ -662,13 +662,13 @@ describe('AgySessions launch', () => {
       ).permissions
     fake.agentTools = true
     await launch()
-    expect(allowHere()).toEqual({ allow: ['command(koloft)', snapshotsHere()] })
+    expect(allowHere()).toEqual({ allow: ['command(koloft)', ...foldersReadHereWithNoAsk()] })
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
     const there = JSON.parse(machine.launches[0].program.files['pty-r.settings.json'])
     expect(there.permissions.allow).toContain('command(koloft)')
     fake.agentTools = false
     await launch()
-    expect(allowHere()).toEqual({ allow: [snapshotsHere()] })
+    expect(allowHere()).toEqual({ allow: foldersReadHereWithNoAsk() })
     machine.config = { ...machine.config, ownSettings: there }
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r2' })
     const after = JSON.parse(machine.launches[1].program.files['pty-r2.settings.json'])
@@ -676,12 +676,15 @@ describe('AgySessions launch', () => {
   })
 
   // AGY§26
-  it("lets agy read the page snapshots playwright-cli writes outside the project with no ask, here naming the temp folder by its real path since agy matches the real path of what it reads, and on a remote machine by that machine's home since agy takes no ~ there", async () => {
+  it("lets agy read, outside the project with no ask, the page snapshots playwright-cli writes and the pictures of picked elements and from the ⌘P window, and nothing else: here naming the temp folder and Koloft's data folder by their real paths since agy matches the real path of what it reads, and on a remote machine, where all pictures land in one folder, by that machine's home since agy takes no ~ there", async () => {
     fake.agentTools = false
     const realTemp = path.join(home, 'real-temp')
     const linkedTemp = path.join(home, 'linked-temp')
     fs.mkdirSync(realTemp)
     fs.symlinkSync(realTemp, linkedTemp)
+    const linkedUserData = path.join(home, 'linked-user-data')
+    fs.symlinkSync(path.join(home, 'userData'), linkedUserData)
+    sessions['deps'].userData = linkedUserData
     const tmpdirBefore = process.env.TMPDIR
     process.env.TMPDIR = linkedTemp
     try {
@@ -694,12 +697,21 @@ describe('AgySessions launch', () => {
       JSON.parse(
         fs.readFileSync(path.join(fake.picked!.home, 'antigravity-cli', 'settings.json'), 'utf8')
       ).permissions
-    ).toEqual({ allow: [`read_file(${realTemp}/koloft-playwright)`] })
+    ).toEqual({
+      allow: [
+        `read_file(${realTemp}/koloft-playwright)`,
+        `read_file(${home}/userData/element-picks)`,
+        `read_file(${home}/userData/palette-pictures)`
+      ]
+    })
     machine.config = { ...machine.config, home: '/home/someone' }
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
     const there = JSON.parse(machine.launches[0].program.files['pty-r.settings.json'])
     expect(there.permissions).toEqual({
-      allow: ['read_file(/home/someone/.koloft/playwright-output)']
+      allow: [
+        'read_file(/home/someone/.koloft/playwright-output)',
+        'read_file(/home/someone/.koloft/element-picks)'
+      ]
     })
   })
 
@@ -716,11 +728,11 @@ describe('AgySessions launch', () => {
     )
     fake.browserEndpoint = 'ws://127.0.0.1:9/cdp/x'
     await launch()
-    expect(allowHere()).toEqual({ allow: ['mcp(pw/*)', snapshotsHere()] })
+    expect(allowHere()).toEqual({ allow: ['mcp(pw/*)', ...foldersReadHereWithNoAsk()] })
     expect(created.at(-1)!.setForTab.PLAYWRIGHT_MCP_CDP_ENDPOINT).toBe(fake.browserEndpoint)
     fake.browserEndpoint = ''
     await launch()
-    expect(allowHere()).toEqual({ allow: [snapshotsHere()] })
+    expect(allowHere()).toEqual({ allow: foldersReadHereWithNoAsk() })
   })
 
   // AGY§31
@@ -756,7 +768,7 @@ describe('AgySessions launch', () => {
       ).permissions.allow
     await launch()
     expect(fs.existsSync(skillsList())).toBe(false)
-    expect(allowHere()).toEqual([snapshotsHere()])
+    expect(allowHere()).toEqual(foldersReadHereWithNoAsk())
 
     const real = fs.realpathSync(home)
     const dotfiles = path.join(real, 'dotfiles', 'skills')
@@ -780,7 +792,7 @@ describe('AgySessions launch', () => {
     })
     expect(allowHere().sort()).toEqual(
       [
-        snapshotsHere(),
+        ...foldersReadHereWithNoAsk(),
         `read_file(${dotfiles})`,
         `read_file(${elsewhere})`,
         `read_file(${stowed}/SKILL.md)`
@@ -789,7 +801,7 @@ describe('AgySessions launch', () => {
     fs.unlinkSync(path.join(gemini, 'config', 'skills'))
     await launch()
     expect(fs.existsSync(skillsList())).toBe(false)
-    expect(allowHere()).toEqual([snapshotsHere()])
+    expect(allowHere()).toEqual(foldersReadHereWithNoAsk())
 
     await sessions.launch({ kind: 'agy', cwd: REMOTE_WS, tabId: 'pty-r' })
     expect(machine.launches[0].program.files['pty-r.skills.json']).toBeUndefined()
@@ -810,6 +822,7 @@ describe('AgySessions launch', () => {
     expect(run).toContain('mv -f "$T.skills.json" "$A/config/skills.json"')
     expect(JSON.parse(files['pty-r2.settings.json']).permissions.allow).toEqual([
       'read_file(/home/someone/.koloft/playwright-output)',
+      'read_file(/home/someone/.koloft/element-picks)',
       'read_file(/home/someone/.gemini/config/skills)',
       'read_file(/home/someone/shared/s)'
     ])

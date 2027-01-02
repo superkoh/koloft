@@ -103,7 +103,12 @@ import { AgyBusyModel } from './agyBusyModel'
 import { LineTail } from '../../../main/lineTail'
 import { bracketedPaste } from '@core/typeKeys'
 import { sleep } from '@core/sleep'
-import { sessionIdOfTmux, TAB_TMUX_NAME_SH, tmuxSessionName } from '../../../main/remote/launch'
+import {
+  MACHINE_PICTURES_IN_HOME,
+  sessionIdOfTmux,
+  TAB_TMUX_NAME_SH,
+  tmuxSessionName
+} from '../../../main/remote/launch'
 import { PLAYWRIGHT_OUTPUT_IN_HOME } from '../../../main/remote/playwrightCli'
 import { isNewer } from '../../../main/releaseNotes'
 import type { ListOfTestedVersions } from '../../../main/testedVersions'
@@ -112,6 +117,7 @@ import { thatTheirsIsNewer } from '@agents/kit/main/ownCopy'
 import { wantedOnAMachine } from '@agents/kit/main/ownCopyOnAMachine'
 import { toldOnTheMachine } from './agyCopyOnAMachine'
 import { everyTabsPlaywrightOutputRealPath } from '../../../main/browserControlEnv'
+import { pictureFoldersIn } from '../../../main/pictureFolders'
 import {
   AgyApi,
   type AgyTerminal,
@@ -1331,6 +1337,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       // AGY§26
       foldersToReadWithoutAsking: [
         everyTabsPlaywrightOutputRealPath(),
+        ...pictureFoldersIn(fs.realpathSync(this.deps.userData)),
         ...readableOwnersSkills(ownersSkills)
       ]
     })
@@ -1577,6 +1584,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       // AGY§26
       foldersToReadWithoutAsking: [
         `${config.home}/${PLAYWRIGHT_OUTPUT_IN_HOME}`,
+        `${config.home}/${MACHINE_PICTURES_IN_HOME}`,
         ...readableOwnersSkills(config.ownersSkills)
       ]
     })

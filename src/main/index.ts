@@ -299,6 +299,7 @@ import {
   type RouteSource
 } from '@shared/browserRoute'
 import { PASTED_PICTURE_EXTENSIONS, pastedPicturesIn, withPictures } from '@shared/pastedPictures'
+import { elementPicksDirIn, pastedPicturesDirIn } from './pictureFolders'
 import { sanitizeSettingsPatch } from '@shared/settingsOps'
 import { followTerminalHosts, pidAlive } from './leftovers'
 import { rewriteSudoShimsOfOpenToolShims, startToolShim } from './toolShim'
@@ -1815,9 +1816,7 @@ const ATTACHMENTS_PRUNED_EVERY_MS = 24 * 60 * 60 * 1000
 const ELEMENT_PICKS_KEPT_MS = 24 * 60 * 60 * 1000
 const ELEMENT_PICKS_PRUNED_EVERY_MS = 60 * 60 * 1000
 
-function elementPicksDir(): string {
-  return path.join(app.getPath('userData'), 'element-picks')
-}
+const elementPicksDir = (): string => elementPicksDirIn(app.getPath('userData'))
 
 async function savePictureIn(dir: string, extension: string, picture: Buffer): Promise<string> {
   await fs.promises.mkdir(dir, { recursive: true })
@@ -1833,9 +1832,7 @@ function savePickOnThisMac(png: Buffer): Promise<string> {
 const PASTED_PICTURES_KEPT_MS = 7 * 24 * 60 * 60 * 1000
 const PASTED_PICTURES_PRUNED_EVERY_MS = 24 * 60 * 60 * 1000
 
-function pastedPicturesDir(): string {
-  return path.join(app.getPath('userData'), 'palette-pictures')
-}
+const pastedPicturesDir = (): string => pastedPicturesDirIn(app.getPath('userData'))
 
 async function savePastedPicture(dataUrl: string): Promise<string | null> {
   const [, mime, picture] = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl) ?? []

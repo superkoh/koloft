@@ -3449,6 +3449,20 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   and in `-p` in each mode, the model getting the file's line, though it named the file
   by its `/var/…` path. The same held with the whole `settings.json` Koloft's
   `mergedAgySettings` writes for a local tab (`command(koloft)` beside it).
+- **A `read_file(<folder>)` rule for Koloft's picture folders reads a pasted or picked
+  picture with no ask, a space or brackets in the path included** (1.6.7 from its GitHub
+  release, 2027-01-02, a fresh home per case, the TUI in a python pty, a fake Gemini server
+  calling `read_file` on a PNG; Linux arm64 in Docker `--network none`, 2 runs per case, the
+  same both times, and darwin arm64 in a throwaway macOS 27.2 VM, 1 run per case). With no
+  rule, the default mode and `--mode=accept-edits` asked ("File access / Read: <path> /
+  Reason: outside workspace"). With `read_file(<HOME>/Library/Application
+  Support/Koloft/element-picks)`, the same with `koloft (dev)/palette-pictures`, and on Linux
+  `read_file(<HOME>/.koloft/element-picks)`, the model got the picture as `inlineData` in both
+  modes, also when the folder was first made after agy started. With the rule, a PNG one
+  level up and a `write_file` into the folder still asked. With the home reached through a
+  link and the file named by its real path, a rule by the link and one by the real path both
+  worked, on macOS too (on 1.5.24 only the real path did, above). Koloft dependents:
+  `foldersToReadWithoutAsking` in `agySessions.ts`.
 - **`playwright-cli open …` asks like any command** (same setup, the fake server's
   `run_command`, only `command(koloft)` allowed, default mode): "Requesting permission
   for: playwright-cli open https://example.com / Run this command? 1. Yes, run command /

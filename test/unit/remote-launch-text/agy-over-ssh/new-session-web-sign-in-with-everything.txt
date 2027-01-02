@@ -66,13 +66,15 @@ KOLOFT_TAB_PASS=<pass>
   "koloftPermissionsNotTheUsers": {
     "allow": [
       "command(koloft)",
-      "read_file(/home/me/.koloft/playwright-output)"
+      "read_file(/home/me/.koloft/playwright-output)",
+      "read_file(/home/me/.koloft/element-picks)"
     ]
   },
   "permissions": {
     "allow": [
       "command(koloft)",
-      "read_file(/home/me/.koloft/playwright-output)"
+      "read_file(/home/me/.koloft/playwright-output)",
+      "read_file(/home/me/.koloft/element-picks)"
     ]
   },
   "title": {
