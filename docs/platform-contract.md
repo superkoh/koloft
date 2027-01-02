@@ -4624,6 +4624,16 @@ server unless a line says so.
 - **`GIT_SSH_COMMAND` in the environment wins over `core.sshCommand`**: with both set,
   `git fetch` ran only the environment's (git 2.54, 2026-12-31). So a run that sets it, to
   add `-o BatchMode=yes`, has to start from the repository's own `core.sshCommand`.
+- **`git fetch` hands `GIT_SSH_COMMAND`, and `-c core.sshCommand=…` too, on to the
+  submodules it fetches by itself**, where both beat the submodule's own setting. With
+  only `core.sshCommand` in the parent's config, the submodule was fetched with plain
+  `ssh`. (2027-01-01, Apple git 2.54, `ssh://` remotes and a stand-in `ssh`.)
+- **Without `BatchMode=yes`, ssh with no terminal does not wait for an answer, but it sends
+  empty passwords.** To an sshd that takes passwords, with a key it refused or one whose
+  passphrase was not given, `git ls-remote` ended by itself after 7 s with `Permission
+  denied, please try again.`; a host key not known yet ended it at once. (2027-01-01,
+  OpenSSH_10.6p1 on macOS 27.3, started in a session of its own with no stdin,
+  `SSH_ASKPASS_REQUIRE=never`; sshd of Debian bookworm in Docker.)
 - Measured 2026-10-13 with Apple git 2.54 and OpenSSH 10.3p1 on macOS 27.0, a temp
   `HOME`, a 403 stub on 127.0.0.1, and a Gitea 1.24.6 and a GitLab CE 19.4.2 in Docker with
   throwaway users and keys.
@@ -5147,6 +5157,20 @@ below a folder D, once every 5 ms:
     level 1–2.
   - A settings save (`fs.writeFileSync` of a new `settings.json.tmp` in `userData`, 31
     of them in the busy 30 s): 19 over 50 ms, longest 315 ms.
+- **The small files Koloft leaves for a waiting program stalled it too** (measured
+  2027-01-01, macOS 27.3.1, Node 24.22.3, Koloft's own `AgentRequests` and `localNotice`
+  bundled into a script, a 5 ms timer as the stall gauge, 8 s idle then twice 8 s of the
+  busy disk above; load average 12–32 from other work). Six clients asking at once, each
+  answer a new 2 KB file created and renamed synchronously: idle, 319 creates, the longest
+  0.6 ms; busy, 430 creates, 70 over 16 ms, 22 of 50 ms or more, the longest 81 ms, and the
+  timer came 50 ms or more late 22 times. A notice left every 100 ms: busy, 117 creates,
+  100 over 16 ms, 17 of 50 ms or more, the longest 75 ms. With the same files created in
+  `.koloft-writes` and moved into place through `fs.promises`, two runs of the answers and
+  one of the notices: 806 answers and about 130 notices, the timer never over 10 ms late,
+  and a client's wait unchanged (median 118–127 ms, before 102–136 ms).
+- **`fs.rmSync` of a folder throws `ENOTEMPTY`, `force` or not, when the same process is
+  creating a file in it through `fs.promises`**: 769 of 3000 tries (2027-01-01, Node
+  24.22.3), none of 3000 with `maxRetries: 3`, none of 3000 with the folder renamed first.
 - **What the busy disk did not slow in any of those runs**: `fs.statSync` and
   `fs.existsSync` (at most 0.2 ms but for the one above), `fs.writeFileSync` over a
   file already holding text (at most 18 ms), starting a child with `execFile` (at most
@@ -5157,7 +5181,11 @@ in a `.koloft-writes` folder inside the target's folder and moves it into place 
 main thread; `fileWatch.ts` keeps a folder's watcher open after its last viewer leaves;
 `fileEdit.ts` finds, reads, creates and flushes through `fs.promises`, and keeps only a
 save's last check and its rename together on the main thread; `signalLog`
-(`machineRoom.ts`) appends to and trims its log through `fs.promises`; `saveSettings`
+(`machineRoom.ts`) appends to and trims its log through `fs.promises`;
+`writeWholeInBackground` (`backgroundFile.ts`) does the same as `BackgroundFile` for a
+session's notices and for the answers to `koloft …` commands on this Mac, git sign-ins,
+account picks and held Claude dialogs, and `landWhatIsOnItsWayNow` writes what is still on
+its way when Koloft quits; `GitAccountService.stop` retries its `fs.rmSync`; `saveSettings`
 writes `settings.json` through `BackgroundFile`; `watchDir` and the GitHub-counts and
 git-freshness sweeps' "is the workspace folder still there" stat them through `fs.promises`.
 
@@ -6276,3 +6304,33 @@ sandboxed command runs in a process namespace of its own"). No Codex ran in this
 
 Koloft dependents: `requestCallerWaits` (`src/main/host/sshHost.ts`), which is told the number a
 `koloft` command knows itself by.
+
+## §108 What a preload can read of the words selected in a page
+
+Measured 2026-12-31 and 2027-01-01, Electron 43.9.1, in hidden windows, the page's scripts
+running.
+
+- `webContents.executeJavaScriptInIsolatedWorld` waits until the page has loaded: with an
+  `<img>` whose server answers after 4 s, a call made 0.8 s after the start came back 3.3 s
+  later. A message to the preload (`mainFrame.send`) and its answer took 1 ms.
+- With `nodeIntegrationInSubFrames` the preload runs in an `<iframe srcdoc>` too; there
+  `window.top` is not its own `globalThis`.
+- A script of a `file://` page can give the page any other `file://` path with
+  `history.replaceState`, and `getURL()` then gives that one; `did-navigate` does not fire, only
+  `did-navigate-in-page`. On a page with the sandbox header of ADR-0045 the call throws.
+- A page that replaces `Selection.prototype.toString` changes nothing the preload reads.
+- The preload hears `selectionchange` and scrolling on a `file://` page and on a page served
+  with the sandbox header of ADR-0045, also when a script of the page made the selection.
+- `Selection.toString()` gives the words as CSS shows them: with `text-transform: uppercase`
+  they are in capitals, which the file's own text is not.
+- Words selected inside a closed shadow root: `toString()` gives them, and `getRangeAt(0)` is
+  a range inside that root, whose nodes a `TreeWalker` of the document never reaches.
+- A selection that ends at offset 0 of the next paragraph's text has a last rectangle there,
+  0 px wide.
+- Words selected in an `<input>`: `toString()` gives them, but `isCollapsed` is `true` and the
+  range has no rectangles.
+- Page zoom changes `innerWidth` and the rectangles alike: at 150 % a 600 px wide page has an
+  `innerWidth` of 400. A point as a share of `innerWidth` and `innerHeight` needs no zoom.
+
+Koloft dependents: `src/preload/selectedWords.ts`, `src/preload/guest.ts` and
+`PageTools.selectedWords` (`src/plugins/workbench/main/pageTools.ts`).

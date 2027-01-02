@@ -179,6 +179,7 @@ interface Conducting {
   goesIn?: (tabId: string) => Promise<void>
   resumed?: Promise<void>
   ownersModelSettingRefuses?: string
+  workspaces?: Record<string, string>
 }
 
 function harness(
@@ -276,7 +277,8 @@ function harness(
   })
   const inner = sessionVerb(
     {
-      workspaceOf: (tabId) => sessions.find((s) => s.tabId === tabId)?.cwd,
+      workspaceOf: (tabId) =>
+        conducting.workspaces?.[tabId] ?? sessions.find((s) => s.tabId === tabId)?.cwd,
       allSessions: () => sessions.filter((s) => !conducting.scopes?.[s.tabId]),
       tabOpen: (tabId) => openTabs.has(tabId) || sessions.some((s) => s.tabId === tabId),
       pinnedWorkspaces: async () => conducting.pinnedWorkspaces ?? PINNED,
@@ -918,42 +920,100 @@ describe('koloft session list', () => {
     ])
   })
 
-  it('gives each caller the transcript it can read where it runs: a session on its own machine by its path there, a remote one to a caller on this Mac by the copy kept here or else as machine:path, and nothing of a Mac session to a caller on another machine', async () => {
-    const REMOTE_WS = 'ssh://box/srv/api'
-    const onBox = { cwd: REMOTE_WS, treeRoot: REMOTE_WS, remote: { host: 'box' } }
-    const transcripts = {
-      'mirrored-session': {
-        onThisMac: '/mirror/box/projects/-srv-api/mirrored.jsonl',
-        onMachine: '~/.claude/projects/-srv-api/mirrored.jsonl'
-      },
-      'unmirrored-session': { onMachine: '/home/u/.codex/sessions/rollout-x.jsonl' },
-      'here-session': { onThisMac: '/Users/me/.claude/projects/-work-app/here.jsonl' }
+  it('gives each caller, of any kind, the transcript it can read where it runs: a session on its own machine by its path there, a remote one to a caller on this Mac by the copy kept here or else as machine:path, and nothing of a Mac session to a caller on a machine', async () => {
+    const FOLDER_THERE = '/srv/api'
+    const REMOTE_WS = `ssh://box${FOLDER_THERE}`
+    const byItsMachineField = {
+      host: 'ssh',
+      cwd: FOLDER_THERE,
+      treeRoot: FOLDER_THERE,
+      remote: { host: 'box' }
+    } as const
+    const byItsFolderOnly = { host: 'ssh', cwd: REMOTE_WS, treeRoot: REMOTE_WS } as const
+    const there = {
+      claude: '~/.claude/projects/-srv-api/c.jsonl',
+      codex: '/home/u/.koloft/codex-home/sessions/rollout-x.jsonl',
+      agy: '~/.gemini/antigravity-cli/brain/a/transcript.jsonl'
     }
-    const sessions = [
-      session('mirrored', 'claude', { ...onBox, status: 'idle' }),
-      session('unmirrored', 'codex', { ...onBox, status: 'idle', nativeSessionId: CODEX_THREAD }),
-      session('here', 'claude', { status: 'idle' })
-    ]
-    const { verb: onTheBox } = harness([session('me', 'claude', onBox), ...sessions], {}, [], {
-      transcripts
-    })
-    const fromBox = { tabId: 'me', cwd: REMOTE_WS }
-    expect((await onTheBox(['list'], fromBox)).text.split('\n').slice(1)).toEqual([
-      'mirrored title · Claude · idle · transcript: ~/.claude/projects/-srv-api/mirrored.jsonl',
-      `unmirrored title · Codex · idle · id: ${CODEX_THREAD} · transcript: /home/u/.codex/sessions/rollout-x.jsonl`
-    ])
-    expect((await onTheBox(['list', '--workspace', WS], fromBox)).text).toBe(
-      'here title · Claude · idle · id: here-session'
-    )
-    const { verb: onTheMac } = harness([session('mac', 'claude'), ...sessions], {}, [], {
-      transcripts
-    })
-    expect((await onTheMac(['list', '--workspace', REMOTE_WS], from('mac'))).text).toBe(
+    const copiedHere = {
+      claude: '/mirror/box/projects/-srv-api/c.jsonl',
+      agy: '/mirror/box/gemini/antigravity-cli/brain/a/transcript.jsonl'
+    }
+    const { verb } = harness(
       [
-        'mirrored title · Claude · idle · id: mirrored-session · transcript: /mirror/box/projects/-srv-api/mirrored.jsonl',
-        `unmirrored title · Codex · idle · id: ${CODEX_THREAD} · transcript: box:/home/u/.codex/sessions/rollout-x.jsonl`
-      ].join('\n')
+        session('box-claude', 'claude', byItsMachineField),
+        session('box-codex', 'codex', byItsFolderOnly),
+        session('box-agy', 'agy', byItsFolderOnly),
+        ...SESSION_BACKENDS.map((backend) => session(`mac-${backend}`, backend))
+      ],
+      {},
+      [],
+      {
+        workspaces: { 'box-claude': REMOTE_WS },
+        transcripts: {
+          'box-claude-session': { onThisMac: copiedHere.claude, onMachine: there.claude },
+          'box-codex-session': { onMachine: there.codex },
+          'box-agy-session': { onThisMac: copiedHere.agy, onMachine: there.agy },
+          ...Object.fromEntries(
+            SESSION_BACKENDS.map((backend) => [
+              `mac-${backend}-session`,
+              { onThisMac: `/Users/me/${backend}.jsonl` }
+            ])
+          )
+        }
+      }
     )
+    const transcriptsGivenTo = async (
+      tabId: string,
+      workspace: string
+    ): Promise<Record<string, string | undefined>> => {
+      const { text } = await verb(['list', '--workspace', workspace], from(tabId))
+      return Object.fromEntries(
+        text
+          .split('\n')
+          .map((line) => [line.split(' title')[0], / · transcript: (.*)$/.exec(line)?.[1]])
+      )
+    }
+    const givenToEachKind = async (
+      callersOn: 'box' | 'mac',
+      workspace: string
+    ): Promise<Record<string, Record<string, string | undefined>>> =>
+      Object.fromEntries(
+        await Promise.all(
+          SESSION_BACKENDS.map(async (backend) => [
+            backend,
+            await transcriptsGivenTo(`${callersOn}-${backend}`, workspace)
+          ])
+        )
+      )
+    const everyKindIsGiven = (
+      transcripts: Record<string, string | undefined>
+    ): Record<string, Record<string, string | undefined>> =>
+      Object.fromEntries(SESSION_BACKENDS.map((backend) => [backend, transcripts]))
+
+    expect
+      .soft(await givenToEachKind('box', REMOTE_WS), 'sessions on box, to a caller on box')
+      .toStrictEqual(
+        everyKindIsGiven({
+          'box-claude': there.claude,
+          'box-codex': there.codex,
+          'box-agy': there.agy
+        })
+      )
+    expect
+      .soft(await givenToEachKind('box', WS), 'sessions of this Mac, to a caller on box')
+      .toStrictEqual(
+        everyKindIsGiven({ 'mac-claude': undefined, 'mac-codex': undefined, 'mac-agy': undefined })
+      )
+    expect
+      .soft(await givenToEachKind('mac', REMOTE_WS), 'sessions on box, to a caller on this Mac')
+      .toStrictEqual(
+        everyKindIsGiven({
+          'box-claude': copiedHere.claude,
+          'box-codex': `box:${there.codex}`,
+          'box-agy': copiedHere.agy
+        })
+      )
   })
 
   it('--workspace lists another workspace’s sessions, and refuses a name not in the sidebar or any other option', async () => {

@@ -3464,6 +3464,12 @@ linux-arm64, Docker with no network, a scratch `HOME` and `CODEX_HOME`, signed o
 `codex "<text>"` in a pty: `/proc/<pid>/cmdline` and `ps -eww` read `codex <text>` for
 as long as the process ran (signed out, so no turn ran). Whether
 it stays once a turn has run, and macOS: not probed.
+With the window program and the app-server under two different users, as on a Mac and a
+remote machine, only the window program's command line held it: `codex --remote
+ws://127.0.0.1:4500 -C <folder> "<text>"` as one user against `codex app-server --listen` as
+another, a stand-in model that ran one command and answered; no process of the app-server's
+user held the text during the whole turn (2027-01-01, codex-cli 0.180.0 linux-arm64, Docker,
+`--network none`, 1 run).
 
 **Which models a task can name.** 2026-10-26, standalone Codex CLI 0.162.0, `codex
 app-server` on stdio in a throwaway `CODEX_HOME` and `HOME` with no login, `initialize`
@@ -4146,6 +4152,27 @@ printed): each access token was issued at `last_refresh` and expires 240 h later
 `id_token` lives 1 h. The enabled login had not refreshed 9 days after `last_refresh`,
 past the 8-day mark, as the `exp` rule predicts. Not probed: a refresh forced by a 401.
 
+- **A ChatGPT login brings the apps connected in ChatGPT along as tools, and a config
+  file keeps them out of a tab, command-line flags out of a one-shot.** 2026-12-31 and 2027-01-01, a copied ChatGPT login
+  (dummy refresh token), a stand-in Responses provider with `requires_openai_auth = true`
+  that logged tool names and called none, one run per row:
+
+  | codex-cli | switch | `codex_apps` tools in `mcpServerStatus/list` |
+  |---|---|---|
+  | 0.177.3, 0.180.0 | none | 582 (Gmail, GitHub, Figma and more) |
+  | 0.177.3, 0.180.0 | `features.apps=false` and `features.plugins=false` in `config.toml` | none, also with Koloft's `-c features.*` on the app-server and in `thread/start` |
+  | 0.180.0 | `features.apps=false` alone in `config.toml` | none |
+  | 0.180.0 | `features.plugins=false` alone in `config.toml` | 582 |
+  | 0.180.0 | both as `-c` on the app-server | none, but 582 again once `thread/start` carries the TUI's features (§20) |
+  | 0.177.3, 0.180.0 | both in `config.toml`, `codex exec --ignore-user-config` (Koloft's one-shots) | the file is skipped: the request named them (17 times `codex_apps`) |
+  | 0.177.3, 0.180.0 | `--disable apps --disable plugins` before or after `exec`, with `--ignore-user-config` | the request named none |
+  | 0.180.0, Linux arm64 | both in `/etc/codex/config.toml` | none, with the TUI's features too; 582 without that file |
+
+  Such a request names them in its text (`mcp__codex_apps__gmail`), not in its tool list, so a
+  check has to search the whole body. In a hand-test sandbox (0.177.3) with the keys in the
+  shared `config.toml`, a tab, a tab over SSH, a scheduled run, the butler and `codex exec` in
+  a shell tab each sent none of them; with `features.apps` set to true there, a new tab and
+  `codex exec` sent them again.
 - **0.180.0's `app-server --forced-login-method <chatgpt|api>` ignores a saved login of the
   other kind** (openai/codex#68696; 2026-12-23, `account/read`, one run per cell): a
   ChatGPT `auth.json` under `api`, and an API-key one under `chatgpt`, read as no account;
@@ -6008,6 +6035,38 @@ Koloft's (one TUI connection, one stdio app-server upstream, every frame logged)
     `gpt-6.3-astra` the same list, `request_user_input_async` and no `request_user_input`,
     with the line "message_user: Ask the user questions."; `gpt-5` gets
     `message_user.request_user_input` in plain view. No real question turn was run on Linux.
+- **Words alone do not keep the model off `request_user_input_async`; a `PreToolUse` deny
+  does, and the model then asks in a real box.** 2026-12-31 and 2027-01-01, codex-cli
+  0.180.0, `gpt-6.3-astra` with no effort set, real Koloft tabs in the hand-test sandbox
+  (apps and plugins off in `config.toml`), each started from a made-up Inbox card about an
+  overdue bill whose payment site does not resolve, Koloft telling a stopped session to ask
+  5 s after its turn ends, as it ships. Both arms had `ASK_WITH_THE_TOOL_THAT_WAITS` in
+  their instructions. 12 runs each:
+
+  | | No hook | Koloft's hook on `request_user_input_async` |
+  | --- | --- | --- |
+  | The first question came in a box | 4 | 9 |
+  | The first question went to the `_async` tool and was accepted | 6 | 0 |
+  | The first turn ended in plain text | 2 | 3 |
+  | A box was up in the end | 5 | 12 |
+
+  - With no hook, 7 sessions were told to ask after their turn ended, and all 7 called the
+    `_async` tool again. 12 earlier runs with that telling turned off: 6 in a box, 3
+    `_async`, 3 plain text.
+  - After an accepted `_async` call the 0.180.0 TUI prints the question as "? <title>" with
+    the options as bullets. Nothing can be picked, the client gets no request, and the turn
+    ends, so Koloft shows the row as one that finished.
+  - The deny came back to the model in 6 of the 12 runs with the hook, and each asked in a
+    box 4 to 6 s later. The TUI shows it as "Blocked by hook" with the whole reason under it.
+  - `tools.request_user_input_async` does not exist inside `exec` there
+    ("tools.request_user_input_async is not a function", 2 models); only the call as a tool
+    of its own works, and that one runs the hook.
+  - A helper (`spawn_agent`) is not offered the `_async` tool: 2 of 2 found neither question
+    tool among the ones it calls directly.
+  - The Linux build (arm64, a container, an app-server client, the same card, the same
+    hook): a box in 6 of 6, 5 of them at the first question. No run over SSH.
+  - The hook took 14–16 ms on macOS and 1–4 ms on Linux for the refused call. With
+    `matcher="request_user_input_async"` it did not run for a `Bash` call in the same turn.
 - **From 0.179.0 a question taller than the screen is paged, and Koloft's answer keys
   still pick the same answers** (openai/codex#67985). 2026-12-18, 0.178.0 and 0.179.0,
   the §7 pty (120×40) and relay, a stand-in whose `request_user_input` call held a
@@ -7919,8 +7978,8 @@ turn asked for a shell `echo hi > out.txt`.
   `timeoutSec: 600`. The same command string with and without them gave different
   `currentHash` values (`sha256:101e5f…` against `sha256:26f729…`), so the hash is of the
   whole hook entry, not the command string alone (section 27 measured only entries that
-  differed in their command). Not probed: that a model turn skips the hook for a tool the
-  `matcher` does not name.
+  differed in their command). A model turn skips the hook for a tool the `matcher` does
+  not name (2026-12-31, 0.180.0, section 20).
 - Not probed yet: whether a wait under 31 s costs anything at all (the cutoff), and the
   same in a full-screen TUI tab instead of a bare app-server.
 
@@ -8900,8 +8959,34 @@ and can answer with a tool call; one run per cell.
 
 Not observed: the real service, and macOS (the same code, inferred).
 
-Koloft dependents: `CODEX_WITH_NO_TOOLS` in `src/agents/codex/main/codexCatalog.ts`, which
-`koloftAssist` adds for a job that asks for no tools.
+### The apps connected in a ChatGPT account
+
+2027-01-01, codex-cli 0.161.0 (Koloft's oldest), 0.177.3 and 0.180.0 on macOS arm64,
+`CODEX_ONE_SHOT`'s argv, a throwaway `CODEX_HOME` with a copied ChatGPT login that has apps
+connected (a dummy refresh token), `-c model_provider` pointed at a stand-in that logs tool
+names and calls no account tool. Two runs per cell, all alike.
+
+- **A one-shot brings the apps along, mail among them.** `--ignore-user-config` skips
+  `config.toml`, so apps turned off there are on again.
+- **`--disable apps --disable plugins` leaves none.** Both names are stable features, on by
+  default, in `codex features list` of all three versions; every run answered with exit 0
+  and no warning about them, with a made-up API key too (one run per version).
+
+| what the model is offered | without the two | with them |
+| --- | --- | --- |
+| a model that calls tools directly, all three versions | `mcp__codex_apps__…` namespaces | no such namespace |
+| `gpt-6.1-sol` (code mode), 0.177.3 and 0.180.0: `codex_apps` in the request | 17 times | 0 |
+| the same, 0.161.0 | once, a fixed text on what an app is | the same text |
+| what code mode can reach (`ALL_TOOLS`, names only, one run each), 0.177.3 and 0.180.0 | 491 tools | 13, none of an app |
+| the same, 0.161.0 | 490 tools | 9, none of an app |
+
+- The other tools of the plain argv stay (`exec_command`, `image_gen`, goals, child agents).
+
+Not observed: a real model calling such a tool in a one-shot.
+
+Koloft dependents: `CODEX_ONE_SHOT` in `src/agents/codex/main/codexCatalog.ts` turns `apps`
+and `plugins` off for every job of `koloftAssist`, which runs on this Mac for sessions over
+SSH too; `CODEX_WITH_NO_TOOLS` there is what a job that asks for no tools adds to it.
 
 ## 49. Several asks at once: one box at a time, newest first, and an answer sent by the ask's id
 

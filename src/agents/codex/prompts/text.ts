@@ -1,6 +1,11 @@
 // CODEX§20
-const ASK_WITH_THE_TOOL_THAT_WAITS =
-  'When the owner has to choose or answer something, ask with {{question-tool}}: it shows the owner a box with choices and waits for the answer. Never call {{question-tool}}_async: it shows the owner no box and does not wait. If your tool list has {{question-tool}}, call it as a tool of its own, not inside exec. If your tool list has only {{question-tool}}_async, the one that waits is inside exec: await tools.message_user__{{question-tool}}(...). When exec returns with that cell still running, the owner has not answered yet: call wait on the cell until the answer comes. Never sleep, and never ask again, while you wait.'
+const WHERE_THE_TOOL_THAT_WAITS_IS =
+  'If your tool list has {{question-tool}}, call it as a tool of its own, not inside exec. If your tool list has only {{question-tool}}_async, the one that waits is inside exec: await tools.message_user__{{question-tool}}(...).'
+
+const ASK_WITH_THE_TOOL_THAT_WAITS = `When the owner has to choose or answer something, ask with {{question-tool}}: it shows the owner a box with choices and waits for the answer. Never call {{question-tool}}_async: it shows the owner no box and does not wait. ${WHERE_THE_TOOL_THAT_WAITS_IS} When exec returns with that cell still running, the owner has not answered yet: call wait on the cell until the answer comes. Never sleep, and never ask again, while you wait.`
+
+// CODEX§20
+export const ASK_AGAIN_WITH_THE_TOOL_THAT_WAITS = `The owner was not asked: {{question-tool}}_async shows them no box. Ask the same thing again now with the tool that waits for the answer. ${WHERE_THE_TOOL_THAT_WAITS_IS}`
 
 export const SLOT_FILLS = {
   'session-send-left-to-its-own-tool': '',

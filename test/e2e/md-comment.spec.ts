@@ -6,12 +6,10 @@ import { launchSettled } from './helpers/blackbox'
 import {
   type AgentName,
   agyConversationOnceFirstTurnEnded,
-  boundSessionId,
   centerTerm,
   newSessionInWith,
   runIn,
   startSessionIn,
-  transcriptFile,
   waitBooted,
   waitStartupTurnOver,
   wsRows
@@ -32,6 +30,7 @@ import {
   artifactBody,
   browseRow,
   claudePrompts,
+  claudeTranscriptOf,
   commentOnPlan,
   expectOnePromptFromThePassage,
   openFileTab,
@@ -117,12 +116,6 @@ const TABS_WAITING_FOR_AN_APPROVAL: {
 
 function typeInto(page: Page, tabId: string, keys: string): Promise<void> {
   return page.evaluate(([id, k]) => window.api.terminal.write(id, k), [tabId, keys])
-}
-
-async function claudeTranscriptOf(page: Page, env: E2EEnv): Promise<string> {
-  const tabId = await wsRows(page, 'ws-a').first().getAttribute('data-tab-id')
-  await expect.poll(() => boundSessionId(page, tabId), { timeout: 30_000 }).toBeTruthy()
-  return transcriptFile(env.home, env.workspaces.a, (await boundSessionId(page, tabId)) ?? '')
 }
 
 test.describe('✎ comment on a rendered Markdown file puts the passage in the session’s input box', () => {

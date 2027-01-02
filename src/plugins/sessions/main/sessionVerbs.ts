@@ -70,6 +70,7 @@ import {
   formatRemoteKey,
   hostOf,
   isRemoteKey,
+  machineOfSession,
   parseRemoteKey,
   remoteCopyText
 } from '@shared/remoteKey'
@@ -274,9 +275,10 @@ function transcriptPart(
   me: SessionInfo,
   places: TranscriptPlaces | undefined
 ): string[] {
-  const machine = info.remote?.host
+  const machine = machineOfSession(info)
+  const myMachine = machineOfSession(me)
   const shown = (file: string | undefined): string[] => (file ? [`transcript: ${file}`] : [])
-  if (me.remote) return machine === me.remote.host ? shown(places?.onMachine) : []
+  if (myMachine) return machine === myMachine ? shown(places?.onMachine) : []
   if (places?.onThisMac) return shown(places.onThisMac)
   return machine && places?.onMachine ? shown(remoteCopyText(machine, places.onMachine)) : []
 }

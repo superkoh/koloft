@@ -171,6 +171,7 @@ import { realpathSafe } from '../../../main/projectInfo'
 import { permissionFlags, PERMISSIONS, type Permissions } from '../shared/permissions'
 import {
   CODEX_REPLY_LANGUAGE_ENV,
+  CODEX_QUESTIONS_REACH_THE_OWNER_HOOK,
   CODEX_REPLY_LANGUAGE_HOOKS,
   CODEX_SAID_ENV,
   CODEX_SENT_WORDS_ENV,
@@ -2849,7 +2850,11 @@ export class CodexSessions extends StoredSessions<CodexRun, CodexThread, CodexLa
         CODEX_ASKS_AND_WAITS
       ]
     }
-    const hooks: KoloftHook[] = [...CODEX_REPLY_LANGUAGE_HOOKS, ...CODEX_SHELL_WRITES_HOOKS]
+    const hooks: KoloftHook[] = [
+      ...CODEX_REPLY_LANGUAGE_HOOKS,
+      ...CODEX_SHELL_WRITES_HOOKS,
+      CODEX_QUESTIONS_REACH_THE_OWNER_HOOK
+    ]
     let transport: CodexTransport | undefined
     try {
       const noPermissionPickedThere = !!machine && !permissions && !held

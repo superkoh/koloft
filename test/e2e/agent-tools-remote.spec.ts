@@ -67,6 +67,7 @@ import {
   anotherKoloftTakesTheTmuxSession,
   copiesOfTheSessionFilesStarted,
   everyHeartbeatTakes,
+  itsFirstMessageIsInThere,
   killFakeRemote,
   launchWithRemote,
   letCopiesThrough,
@@ -178,6 +179,7 @@ async function aChildThereWhoseParentTabWasClosed(
     `.ws-tab[data-tab-id="${parentTab}"] + .ws-subtabs > .ws-tab`
   )
   await expect(kidRow).toHaveClass(/\bst-waiting\b/, { timeout: 90_000 })
+  await itsFirstMessageIsInThere(env, backend, task)
   const kidTab = (await kidRow.getAttribute('data-tab-id'))!
   const kid = await sessionOf(page, kidTab)
   expect(kid?.backendId).toBe(backend)
