@@ -12,23 +12,27 @@ const alias = {
   '@renderer': resolve(__dirname, 'src/renderer/src')
 }
 
-// ADR-0061
-const terminalHostInOneFile: Plugin = {
-  name: 'terminal-host-in-one-file',
+const inOneFile = (fileName: string, entry: string): Plugin => ({
+  name: `${fileName}-in-one-file`,
   async generateBundle() {
     this.emitFile({
       type: 'asset',
-      fileName: 'terminalHost.js',
-      source: await oneNodeFile(resolve(__dirname, 'src/main/terminals/hostProgram.ts'), alias)
+      fileName,
+      source: await oneNodeFile(resolve(__dirname, entry), alias)
     })
   }
-}
+})
 
 const license = { fileName: '.vite/license.json' }
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin(), terminalHostInOneFile],
+    plugins: [
+      externalizeDepsPlugin(),
+      // ADR-0061
+      inOneFile('terminalHost.js', 'src/main/terminals/hostProgram.ts'),
+      inOneFile('usageScanWorker.js', 'src/main/usageScanWorker.ts')
+    ],
     build: {
       license,
       rollupOptions: {

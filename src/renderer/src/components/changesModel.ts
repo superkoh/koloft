@@ -207,7 +207,7 @@ export interface Passage {
   selected: string
 }
 
-const MARKDOWN_IT_NEWLINE = /\r\n?|\n/
+export const MARKDOWN_IT_NEWLINE = /\r\n?|\n/
 const SELECTED_CHARS_KEPT = 300
 
 export function passageAt(
@@ -230,8 +230,12 @@ export function passageAt(
   return { place, source: all.slice(from, to).join('\n'), selected: words }
 }
 
-export function passagePrompt(p: Passage, note: string): HunkPrompt {
-  const quote = p.source === null ? [] : fenced('markdown', p.source)
+export function passagePrompt(
+  p: Passage,
+  note: string,
+  lang: 'markdown' | 'html' = 'markdown'
+): HunkPrompt {
+  const quote = p.source === null ? [] : fenced(lang, p.source)
   return commentPrompt([p.place, ...quote, `Selected: “${p.selected}”`], note)
 }
 
@@ -418,6 +422,7 @@ export const CHANGES_MSG = {
   noDiff: 'No diff available.',
   comment: 'Comment on this hunk and put it in the session’s input box',
   commentPassage: 'Comment on this passage and put it in the session’s input box',
+  wordsNotRead: 'Koloft could not read the selected words.',
   commentNotPasted: 'The comment could not be put in the session.',
   commentNoSession: 'No running session to put it in',
   commentApproval: 'The session is waiting for an approval — answer it in the session first',

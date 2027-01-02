@@ -2,7 +2,7 @@ import os from 'os'
 import path from 'path'
 import type { DocVerdict, SessionInfo } from '@shared/types'
 import type { Turn } from '@shared/turns'
-import { barePath, formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
+import { barePath, formatRemoteKey, machineOfSession } from '@shared/remoteKey'
 import { isReaderDocPath, writtenForTheAgent } from '@shared/preview'
 import type { Assist } from '@core/assistModels'
 import type { WorkbenchAssistJobId } from '@plugins/workbench/shared/assistJobs'
@@ -88,7 +88,7 @@ export class ReaderDocs {
     const since = turn.said[0]?.at ?? this.lastTurnEnd.get(tabId) ?? 0
     this.lastTurnEnd.set(tabId, turn.at)
     // ADR-0025
-    const host = s.remote?.host ?? parseRemoteKey(s.cwd)?.host
+    const host = machineOfSession(s)
     const cwd = barePath(s.cwd)
     const files = s.files ?? []
     const wrote = files.filter((f) => f.access === 'wrote')

@@ -3,7 +3,7 @@ import { INSTRUCTION_FILES } from '@core/agent/registry'
 import type { AgentCaller } from '@core/command'
 import type { SessionFiles } from '@core/connector'
 import { errorText } from '@core/errorText'
-import { barePath, formatRemoteKey, parseRemoteKey } from '@shared/remoteKey'
+import { barePath, formatRemoteKey, machineOfSession } from '@shared/remoteKey'
 import type { Host } from '../host/host'
 
 export const SESSION_FILE_MAX_BYTES = 32 * 1024 * 1024
@@ -68,7 +68,7 @@ export function filesOfSession(
   { cwd, session }: AgentCaller,
   hosts: { of(p: string): Host }
 ): SessionFiles {
-  const machine = session.remote?.host ?? parseRemoteKey(session.cwd)?.host
+  const machine = machineOfSession(session)
   const onItsMachine = (p: string): string => (machine ? formatRemoteKey(machine, barePath(p)) : p)
   return {
     read: async (file) => {

@@ -295,6 +295,8 @@ export function makeBatch({
       result = {
         ...result,
         ok: !e2e.why,
+        diskFull: e2e.diskFull,
+        e2eRanNoTest: e2e.ranNoTest,
         steps: [...result.steps, { name: 'e2e', ran: true, ok: !e2e.why, failure: e2e.why }]
       }
     }
@@ -378,10 +380,15 @@ export function makeBatch({
     const { result, specs } = await verifyBatch(steps, inherited)
     if (result.ok) return land(steps, baseHead, result, specs)
     if (steps.length === 1) {
-      await reject(
-        steps[0],
-        `local-verify failed on it, merged onto ${base} ${baseHead}:\n${failureText(result)}`
-      )
+      const [p] = steps
+      if (result.diskFull) {
+        log(`#${p.number} stays queued: ${failureText(result)}`)
+        settle(p, OUTCOME.stopped, failureText(result))
+      } else
+        await reject(
+          p,
+          `local-verify failed on it, merged onto ${base} ${baseHead}:\n${failureText(result)}`
+        )
       return baseHead
     }
     const half = Math.ceil(steps.length / 2)
@@ -391,8 +398,9 @@ export function makeBatch({
         .map((s) => `#${s.number}`)
         .join(' ')} first.`
     )
-    const after = await attempt(steps.slice(0, half), baseHead, specs)
-    return attempt(steps.slice(half), after, specs)
+    const toRunInBothHalves = result.e2eRanNoTest ? inherited : specs
+    const after = await attempt(steps.slice(0, half), baseHead, toRunInBothHalves)
+    return attempt(steps.slice(half), after, toRunInBothHalves)
   }
 
   async function haltReport(error, prs) {

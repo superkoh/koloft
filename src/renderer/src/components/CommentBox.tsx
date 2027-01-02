@@ -7,7 +7,47 @@ import '../changesView.css'
 
 export interface CommentTarget {
   blocked: string | null
+  blockedNow: () => string | null
   put: (prompt: HunkPrompt) => void
+}
+
+const COMMENT_BUTTON_ROOM_PX = 90
+const COMMENT_BUTTON_H_PX = 26
+const COMMENT_BUTTON_GAP_PX = 4
+
+export function underTheSelection(
+  right: number,
+  bottom: number,
+  box: { width: number; height: number }
+): { x: number; y: number } {
+  return {
+    x: Math.max(0, Math.min(right, box.width - COMMENT_BUTTON_ROOM_PX)),
+    y: Math.min(bottom + COMMENT_BUTTON_GAP_PX, box.height - COMMENT_BUTTON_H_PX)
+  }
+}
+
+export function CommentButton({
+  at,
+  blocked,
+  onClick
+}: {
+  at: { x: number; y: number }
+  blocked: string | null
+  onClick: () => void
+}): JSX.Element {
+  return (
+    <button
+      type="button"
+      className="md-cmt"
+      style={{ left: at.x, top: at.y }}
+      disabled={!!blocked}
+      title={blocked ?? CHANGES_MSG.commentPassage}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onClick}
+    >
+      ✎ comment
+    </button>
+  )
 }
 
 export function useCommentTarget(
@@ -19,6 +59,8 @@ export function useCommentTarget(
   return useMemo(
     () => ({
       blocked,
+      blockedNow: () =>
+        commentBlocked(useStore.getState().sessions.find((s) => s.tabId === tab) ?? null),
       put: ({ pasted, typed }) => {
         if (!tab) return
         window.api.terminal
