@@ -154,9 +154,9 @@
         <p>
           Each hunk (one block of changed lines) has <code>✎ comment</code> in its header. Click it,
           write a note, press <kbd>⏎</kbd>: the file path, the hunk and your note land in the
-          session's input box, not sent. You read it over and press <kbd>⏎</kbd> there. The same in
-          a Codex session and on a remote folder. While the session waits for your OK on something,
-          or has ended, the button is greyed and says why.
+          session's input box, not sent. You read it over and press <kbd>⏎</kbd> there. Every agent
+          gets the same, on your Mac and on a <a href="../remote/">remote folder</a>. While the
+          session waits for your OK on something, or has ended, the button is greyed and says why.
         </p>
 
         <figure class="shot" style="--ar: 1322 / 792; --ar-phone: 756 / 1292">
@@ -244,7 +244,7 @@
           same, on your Mac and on a <a href="../remote/">remote folder</a>. The button is greyed,
           and says why, while the session waits for your OK, while it is not running (asleep or
           ended), and in a <a href="#folder-workbench">folder's own Workbench</a> (which has no
-          session).
+          session). An HTML file in a web tab <a href="#comment-html">has the button too</a>.
         </p>
         <p>
           A file path the agent prints in its own terminal, like <code>src/app.ts:42</code>, is a
@@ -371,6 +371,22 @@
           old pictures the next time it saves a new one there.
         </p>
 
+        <h3 id="comment-html">Comment on words in an HTML file</h3>
+        <p>
+          In a web tab that shows an HTML file, select a few words in the page: the same
+          <code>✎ comment</code> button shows as in a Markdown file. Click it, write a note, press
+          <kbd>⏎</kbd>: the file's path and line, the file's own text there, the words and your note
+          land in the session's input box, not yet sent. Sometimes Koloft cannot tell which line the
+          words come from, for example when a script (a small program in the page) put them
+          together. Then the path goes in without a line.
+        </p>
+        <p>
+          A page from <code>localhost</code> or a web site has no such button, nor does a popup or a
+          page shown inside another page. Every agent gets the same, on your Mac and on a
+          <a href="../remote/">remote folder</a>. The button is greyed, and says why, while the
+          session waits for your OK and in a <a href="#folder-workbench">folder's own Workbench</a>.
+        </p>
+
         <h2>Terminal tabs</h2>
         <p>
           While the session is running, <kbd>⌃`</kbd> opens a shell in its folder (up to eight). Run
@@ -455,13 +471,12 @@
           <li>
             Push
             <span class="why"
-              >— sends the branch to the same branch on <code>origin</code> and tracks it. When the
-              folder is tied to several servers (git calls them remotes) and none is called
-              <code>origin</code>, it goes to yours, usually the one under your GitHub account; rest
-              the mouse on Push to see which. Greyed off a branch, when the folder has no server or
-              only one that is not called <code>origin</code>, or when there are several, none is
-              <code>origin</code> and Koloft is not sure which one is yours; the button reads
-              Pushing… meanwhile</span
+              >— sends the branch to the same branch on its server and tracks it. With just one
+              server (git calls it a remote), it goes there, whatever its name. With several, it
+              goes to the one called <code>origin</code>. If none is called that, it goes to yours,
+              usually the one under your GitHub account; rest the mouse on Push to see which. Greyed
+              off a branch, when the folder has no server, or when Koloft is not sure which of
+              several is yours; the button reads Pushing… meanwhile</span
             >
           </li>
         </ul>
