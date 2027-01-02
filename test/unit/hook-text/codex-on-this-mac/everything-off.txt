@@ -6,4 +6,4 @@ hooks.UserPromptSubmit=[{hooks=[{type="command",command="sh \"$KOLOFT_CODEX_REPL
 hooks.PostToolUse=[{hooks=[{type="command",command="sh \"$KOLOFT_CODEX_REPLY_LANGUAGE\" tool"}]},{matcher="Bash",hooks=[{type="command",command="sh \"$KOLOFT_CODEX_REPLY_LANGUAGE\" shell-after"}]}]
 hooks.Stop=[{hooks=[{type="command",command="sh \"$KOLOFT_CODEX_REPLY_LANGUAGE\" stop"}]}]
 hooks.SessionStart=[{matcher="compact",hooks=[{type="command",command="sh \"$KOLOFT_CODEX_REPLY_LANGUAGE\" compacted"}]}]
-hooks.PreToolUse=[{matcher="Bash",hooks=[{type="command",command="sh \"$KOLOFT_CODEX_REPLY_LANGUAGE\" shell-before"}]}]
+hooks.PreToolUse=[{matcher="Bash",hooks=[{type="command",command="sh \"$KOLOFT_CODEX_REPLY_LANGUAGE\" shell-before"}]},{matcher="request_user_input_async",hooks=[{type="command",command="sh \"$KOLOFT_CODEX_REPLY_LANGUAGE\" question-with-no-box"}]}]

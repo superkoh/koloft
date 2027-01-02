@@ -1,4 +1,6 @@
 import { execFileSync } from 'child_process'
+import fs from 'fs'
+import path from 'path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import type { SessionInfo } from '../../src/shared/types'
 import { SESSIONS_ENDED_WITHIN_ARE_TOLD_TOGETHER_MS } from '../../src/main/endedTogether'
@@ -20,11 +22,15 @@ import {
   ENDED_FROM_OUTSIDE,
   ENDED_ROW_NOTE,
   NO_KEY_PRESSED_LATELY_MS,
+  closeKeptTab,
   endedBar,
   killSession,
+  openSessionTerminal,
+  panelTerm,
   processAlive,
   readCalls,
   resumedId,
+  runIn,
   startSessionIn,
   switchToRow,
   termIds,
@@ -38,6 +44,7 @@ import {
   installFakeRemote,
   itsFirstMessageIsInThere,
   killFakeRemote,
+  machineHome,
   tmuxClientsOnTheMachine
 } from './helpers/remote'
 import { koloftRunIn, rowOfTab } from './helpers/remoteTab'
@@ -202,6 +209,83 @@ for (const kind of EVERY_KIND_OF_TAB)
       expect(closed.lines, closed.said).toBe(0)
       expect(closed.said).not.toContain(kidId)
       expect(toldOfAnEnd()).toHaveLength(2)
+    } finally {
+      await quitAndClose(app)
+    }
+  })
+
+for (const kind of EVERY_KIND_OF_TAB.filter((k) => k.backend === 'claude'))
+  test(`${kind.name}: when a session that koloft session new started is ended by another program before its first message was saved, the session it had started stays under its ended row; Start again keeps it under the new one, in the same place, and once the ended tab is closed it moves under the session above`, async ({
+    env
+  }) => {
+    test.setTimeout(WALK_MS)
+    seedSettings(env, { hintsOff: true })
+    if (kind.remote) installFakeRemote(env)
+    const app = await launchApp(env)
+    try {
+      const page = await app.firstWindow()
+      await waitBooted(page)
+      if (kind.remote) await addRemoteWorkspace(page, env)
+      await kind.start(page, env)
+      const top = (await wsRows(page, kind.ws).first().getAttribute('data-tab-id'))!
+      const under = (...tabs: string[]): Locator =>
+        wsGroup(page, kind.ws).locator(
+          tabs.map((tab) => `.ws-tab[data-tab-id="${tab}"]`).join(' + .ws-subtabs > ')
+        )
+      const begunIn = async (launches: number, known: string[]): Promise<string> => {
+        await expect
+          .poll(() => kind.launches(env).length, A_START_ENDS_ITS_FIRST_TURN)
+          .toBe(launches)
+        const isNew = (s: SessionInfo): boolean =>
+          s.alive && !!s.sessionId && !known.includes(s.tabId)
+        const sessions = (): Promise<SessionInfo[]> =>
+          page.evaluate(() => window.api.sessions.list())
+        await expect
+          .poll(async () => (await sessions()).filter(isNew).length, A_START_ENDS_ITS_FIRST_TURN)
+          .toBe(1)
+        return (await sessions()).find(isNew)!.tabId
+      }
+      const diesAndLeavesKoloftsList = async (tab: string, nthLaunch: number): Promise<void> => {
+        const { sessionId } = await sessionIn(page, tab)
+        killSession(kind.launches(env)[nthLaunch - 1].pid, env)
+        await expect(rowOfTab(page, tab).locator('.ws-tab-sub')).toHaveText(
+          ENDED_ROW_NOTE,
+          AN_END_IS_SEEN_AND_TOLD
+        )
+        await expect
+          .poll(
+            async () =>
+              (await page.evaluate(() => window.api.workspace.rows())).flatMap((w) =>
+                w.rows.map((r) => r.id)
+              ),
+            AN_END_IS_SEEN_AND_TOLD
+          )
+          .not.toContain(sessionId)
+      }
+
+      fs.writeFileSync(path.join(kind.remote ? machineHome(env) : env.home, 'fake-claude-lazy'), '')
+      const started = await koloftRunIn(page, top, 'session new --name between -- hello')
+      expect(started.exit, started.said).toBe('0')
+      const between = await begunIn(2, [top])
+      await switchToRow(page, rowOfTab(page, between))
+      await openSessionTerminal(app, page)
+      await runIn(page, panelTerm(page), 'koloft session new --name below -- hello')
+      const below = await begunIn(3, [top, between])
+      await expect(under(top, between, below)).toHaveCount(1)
+
+      await diesAndLeavesKoloftsList(between, 2)
+      await expect(under(top, between, below)).toHaveCount(1)
+
+      await endedBar(page).getByRole('button', { name: 'Start again' }).click()
+      const again = await begunIn(4, [top, between, below])
+      await expect(under(top, again, below)).toHaveCount(1)
+      await expect(wsRows(page, kind.ws)).toHaveCount(3)
+
+      await diesAndLeavesKoloftsList(again, 4)
+      await expect(under(top, again, below)).toHaveCount(1)
+      await closeKeptTab(page, rowOfTab(page, again))
+      await expect(under(top, below)).toHaveCount(1)
+      await expect(wsRows(page, kind.ws)).toHaveCount(2)
     } finally {
       await quitAndClose(app)
     }

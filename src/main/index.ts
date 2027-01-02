@@ -3878,6 +3878,8 @@ app.whenReady().then(() => {
     hiddenRow: (id) => sessionBackends.isKoloftsOwnSession(id),
     parentOf: (rowId) => startedSessions.aboveInTheList(rowId),
     aboveWhenRemoved: (sessionId) => startedSessions.aboveWhenRemoved(sessionId),
+    tabStartingOver: (sessionId) => startedSessions.tabStartingOver(sessionId),
+    rowsOfEndedTabs: () => [...endedSessions.sessionIds(), ...startedSessions.tabsStartingOver()],
     conductorsRoot: path.join(userData, 'conductors'),
     scratchRoots: scratchRootsAround(os.homedir(), os.tmpdir()),
     claimedFolder: butlersFolderClaim(userData)
@@ -6277,6 +6279,7 @@ function registerIpc(): void {
     ptyMgr.moveOwner(oldTabId, newTabId)
     startedSessions.moved(oldTabId, newTabId)
     endedSessions.moved(oldTabId, newTabId)
+    workspaceMgr?.restampLive()
     sessionCommand.tabMoved(oldTabId, newTabId)
     rekeySessionLink(oldTabId, newTabId)
     cronRunner?.tabMoved(oldTabId, newTabId)
