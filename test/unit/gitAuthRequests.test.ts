@@ -2,7 +2,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
+import { FOLDER_OF_HALF_WRITTEN_FILES } from '../../src/main/backgroundFile'
 import { GitAuthRequests, type GitAuthRequest } from '../../src/main/gitAuthRequests'
+import { everyTraceIn, replaceWithALinkTo, tempFolderGoneAfterTheTest } from './helpers/tempFolder'
 
 let dir: string
 let rejected: string[]
@@ -93,4 +95,49 @@ describe('GitAuthRequests', () => {
       watcher?.close()
     }
   })
+
+  // PLATFORM§108
+  it.each([
+    ['the request folder', ''],
+    ['the folder of half-written answers in it', FOLDER_OF_HALF_WRITTEN_FILES]
+  ])(
+    'once %s is replaced by a link to another folder, no sign-in asked for there is answered and nothing there changes, not even by an answer already on its way',
+    async (_what, replaced) => {
+      const elsewhere = tempFolderGoneAfterTheTest('koloft-elsewhere-')
+      const ask = (account: string): object => ({ kind: 'gh-token', account })
+      fs.writeFileSync(path.join(elsewhere, 'git-theirs.json'), JSON.stringify(ask('theirs')))
+      fs.writeFileSync(path.join(elsewhere, 'gitres-late.json'), 'mine')
+      const before = everyTraceIn(elsewhere)
+      const askedFor: string[] = []
+      let tokenFound!: () => void
+      const untilTheTokenIsFound = new Promise<void>((r) => (tokenFound = r))
+      const watcher = new GitAuthRequests({
+        credential: async () => null,
+        ghToken: async (account) => {
+          askedFor.push(account)
+          if (account === 'late') await untilTheTokenIsFound
+          return `gho_${account}`
+        },
+        rejected: () => {}
+      }).watch(dir)
+      try {
+        drop('first', ask('first'))
+        await vi.waitFor(() => expect(reply('first')).toEqual({ token: 'gho_first' }), {
+          timeout: A_LOST_WATCH_EVENT_IS_SWEPT_UP_MS
+        })
+        drop('late', ask('late'))
+        await vi.waitFor(() => expect(askedFor).toEqual(['first', 'late']), {
+          timeout: A_LOST_WATCH_EVENT_IS_SWEPT_UP_MS
+        })
+        replaceWithALinkTo(elsewhere, path.join(dir, replaced))
+        tokenFound()
+        await new Promise((r) => setTimeout(r, ONE_SWEEP_FOR_A_LOST_DROP_HAS_RUN_MS))
+        expect(askedFor).toEqual(['first', 'late'])
+        expect(everyTraceIn(elsewhere)).toEqual(before)
+      } finally {
+        watcher?.close()
+      }
+    },
+    2 * A_LOST_WATCH_EVENT_IS_SWEPT_UP_MS + 2 * ONE_SWEEP_FOR_A_LOST_DROP_HAS_RUN_MS
+  )
 })

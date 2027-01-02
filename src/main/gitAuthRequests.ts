@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { writeWholeInBackground } from './backgroundFile'
-import { watchAndSweepJsonDrops } from './jsonDrops'
+import { dropFolderReachedThroughNoLink, watchAndSweepJsonDrops } from './jsonDrops'
 
 export const GIT_AUTH_REQUEST_NAME = /^git-([A-Za-z0-9-]+)\.json$/
 const CLAIM_OUTLIVES_DROP_REREADS_MS = 500
@@ -42,7 +42,8 @@ export class GitAuthRequests {
 
   constructor(private deps: GitAuthRequestDeps) {}
 
-  watch(dir: string): fs.FSWatcher | null {
+  watch(requestDir: string): fs.FSWatcher | null {
+    const dir = dropFolderReachedThroughNoLink(requestDir)
     return watchAndSweepJsonDrops(dir, (name) =>
       GIT_AUTH_REQUEST_NAME.test(name) ? (obj): void => void this.answer(dir, name, obj) : null
     )

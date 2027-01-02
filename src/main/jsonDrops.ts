@@ -49,6 +49,23 @@ export function writeWholeBeforeVisible(dest: string, text: string): void {
   fs.renameSync(tmp, dest)
 }
 
+// PLATFORM§108
+const A_PATH_UNDER_THIS_FOLLOWS_NO_LINK = '/.nofollow'
+
+// PLATFORM§108
+export function dropFolderReachedThroughNoLink(dir: string): string {
+  const parent = A_PATH_UNDER_THIS_FOLLOWS_NO_LINK + fs.realpathSync(path.dirname(dir))
+  const thisMacKnowsSuchPaths = fs.existsSync(parent)
+  return thisMacKnowsSuchPaths ? path.join(parent, path.basename(dir)) : dir
+}
+
+// PLATFORM§108
+function pathWhoseChangesAreTold(dir: string): string {
+  return dir.startsWith(`${A_PATH_UNDER_THIS_FOLLOWS_NO_LINK}/`)
+    ? dir.slice(A_PATH_UNDER_THIS_FOLLOWS_NO_LINK.length)
+    : dir
+}
+
 export type DropHandlerFor = (name: string) => ((obj: unknown, full: string) => void) | null
 
 export type InWriteOrder = (name: string) => boolean
@@ -128,7 +145,7 @@ function watchWith(
   passInWriteOrder: () => void
 ): fs.FSWatcher | null {
   try {
-    return fs.watch(dir, (_event, filename) => {
+    return fs.watch(pathWhoseChangesAreTold(dir), (_event, filename) => {
       if (!filename) return
       const name = filename.toString()
       if (!name.endsWith('.json')) return
