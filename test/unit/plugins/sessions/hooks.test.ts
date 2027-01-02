@@ -12,6 +12,7 @@ vi.mock('electron', async () => {
   return { app: { getPath: () => base, isPackaged: false } }
 })
 
+import { runWithATimeLimit } from '../../helpers/childWithATimeLimit'
 import { noteSent, opensAsOnlyKoloftSends } from '../../../../src/plugins/sessions/main/hooks'
 import { quotedPrompt } from '../../../../src/main/hookFiles'
 import { sleep } from '../../../../src/core/sleep'
@@ -114,13 +115,10 @@ function fire(
   payload: unknown,
   extraEnv?: Record<string, string>
 ): string {
-  const res = spawnSync(hookScript, [regDir, tab, event], {
+  return runWithATimeLimit(hookScript, [regDir, tab, event], {
     input: JSON.stringify(payload),
-    encoding: 'utf8',
     env: hookEnv(extraEnv)
   })
-  if (res.status !== 0) throw new Error(`hook exited ${res.status}: ${res.stderr}`)
-  return res.stdout
 }
 const readReg = (name: string): Record<string, string> =>
   JSON.parse(fs.readFileSync(path.join(regDir, name), 'utf8'))
@@ -373,9 +371,8 @@ esac
     const runAgyTitle = (tab: string, extraEnv: Record<string, string> = {}): void => {
       const script = path.join(home, 'agy-title.sh')
       fs.writeFileSync(script, AGY_TITLE_SCRIPT)
-      const res = spawnSync('sh', [script], {
+      runWithATimeLimit('sh', [script], {
         input: agySaysPrettyPrinted,
-        encoding: 'utf8',
         env: hookEnv({
           ...inTmuxOnTheMachine,
           HOME: home,
@@ -384,7 +381,6 @@ esac
           ...extraEnv
         })
       })
-      expect(res.status).toBe(0)
     }
     const logPointer = (): string => path.join(home, `k-${CONVERSATION}.agy-log`)
     const expectKoloftTold = (tab: string, tmux: string | undefined): void => {
@@ -846,12 +842,7 @@ esac
   })
 
   it('a payload-less hook invocation still writes a parseable record', () => {
-    const res = spawnSync(hookScript, [regDir, 'tabNP', 'stop'], {
-      input: '',
-      encoding: 'utf8',
-      env: hookEnv()
-    })
-    expect(res.status).toBe(0)
+    runWithATimeLimit(hookScript, [regDir, 'tabNP', 'stop'], { input: '', env: hookEnv() })
     const rec = readStatusLog('tabNP')[0] as unknown as { event: string; bgl?: string }
     expect(rec.event).toBe('stop')
     expect(rec.bgl).toBeUndefined()
@@ -890,11 +881,10 @@ esac
           transcript,
           typed.map((text) => ({ type: 'USER_INPUT', content: ownerTyped(text) }))
         )
-        const out = spawnSync('sh', [script, 'PreInvocation'], {
+        const out = runWithATimeLimit('sh', [script, 'PreInvocation'], {
           input: JSON.stringify({ transcriptPath: transcript }),
-          encoding: 'utf8',
           env: hookEnv()
-        }).stdout
+        })
         return JSON.parse(out).injectSteps[0].ephemeralMessage
       } finally {
         fs.rmSync(dir, { recursive: true, force: true })
@@ -913,11 +903,10 @@ esac
         codex: (text) => {
           fs.rmSync(codexSaid, { force: true })
           return reminder(
-            spawnSync('bash', [codexReplyLanguage, 'prompt'], {
+            runWithATimeLimit('bash', [codexReplyLanguage, 'prompt'], {
               input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: text }),
-              encoding: 'utf8',
               env: hookEnv({ KOLOFT_CODEX_SAID: codexSaid })
-            }).stdout,
+            }),
             'UserPromptSubmit'
           )
         },
@@ -1196,17 +1185,14 @@ esac
         const said = path.join(dir, 'codex.said')
         const sentWords = path.join(dir, 'tabC.discord-said')
         const run = (text: string): string => {
-          const res = spawnSync('bash', [codexReplyLanguage, 'prompt'], {
+          return runWithATimeLimit('bash', [codexReplyLanguage, 'prompt'], {
             input: JSON.stringify({
               session_id: 's1',
               hook_event_name: 'UserPromptSubmit',
               prompt: text
             }),
-            encoding: 'utf8',
             env: hookEnv({ KOLOFT_CODEX_SAID: said, [CODEX_SENT_WORDS_ENV]: sentWords })
           })
-          expect(res.status).toBe(0)
-          return res.stdout
         }
         const flagged = (out: string): boolean =>
           out !== '' && reminder(out, 'UserPromptSubmit').startsWith(NOT_FROM_THE_RELAY)
@@ -1327,14 +1313,13 @@ esac
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'koloft-sent-words-'))
       const sentWords = path.join(dir, 'tabC.discord-said')
       const run = (input: string): string =>
-        spawnSync('bash', [codexReplyLanguage, 'prompt'], {
+        runWithATimeLimit('bash', [codexReplyLanguage, 'prompt'], {
           input,
-          encoding: 'utf8',
           env: hookEnv({
             KOLOFT_CODEX_SAID: path.join(dir, 'codex.said'),
             [CODEX_SENT_WORDS_ENV]: sentWords
           })
-        }).stdout
+        })
       const input = (text: string): string =>
         JSON.stringify({ session_id: 's1', hook_event_name: 'UserPromptSubmit', prompt: text })
       const flagged = (out: string): boolean =>
@@ -1376,18 +1361,17 @@ esac
       for (let i = 0; i <= SENT_NOTES_TRIMMED_ONCE_PAST; i++)
         noteSent(dir, 'tabC', { words: words(i) })
       const codexFlags = (text: string): boolean => {
-        const out = spawnSync('bash', [codexReplyLanguage, 'prompt'], {
+        const out = runWithATimeLimit('bash', [codexReplyLanguage, 'prompt'], {
           input: JSON.stringify({
             session_id: 's1',
             hook_event_name: 'UserPromptSubmit',
             prompt: text
           }),
-          encoding: 'utf8',
           env: hookEnv({
             KOLOFT_CODEX_SAID: path.join(dir, 'codex.said'),
             [CODEX_SENT_WORDS_ENV]: sentWordsFile(dir, 'tabC')
           })
-        }).stdout
+        })
         return out !== '' && reminder(out, 'UserPromptSubmit').startsWith(NOT_SENT_BY_KOLOFT)
       }
       expect(codexFlags(words(0))).toBe(true)
@@ -1457,13 +1441,10 @@ esac
     it('a Codex tab gets the same reminder from its own hook script: the owner’s prompt is quoted at the prompt and after every tool, a message from another session keeps it, and a Codex child starts from the owner’s words its parent handed over, not from its English task', () => {
       const said = path.join(tempFolderGoneAfterTheTest('koloft-codex-said-'), 'said')
       const codex = (event: string, payload: unknown): string => {
-        const res = spawnSync('bash', [codexReplyLanguage, event], {
+        return runWithATimeLimit('bash', [codexReplyLanguage, event], {
           input: JSON.stringify(payload),
-          encoding: 'utf8',
           env: hookEnv({ KOLOFT_CODEX_SAID: said })
         })
-        if (res.status !== 0) throw new Error(`hook exited ${res.status}: ${res.stderr}`)
-        return res.stdout
       }
       const codexPrompt = (text: string): string =>
         codex('prompt', { session_id: 't1', hook_event_name: 'UserPromptSubmit', prompt: text })
@@ -1493,11 +1474,10 @@ esac
       const seeded = path.join(tempFolderGoneAfterTheTest('koloft-codex-said-'), 'said')
       seedHandedOverOwnerWords(seeded, 'have a look at the sidebar')
       const child = (event: string, payload: unknown): string =>
-        spawnSync('bash', [codexReplyLanguage, event], {
+        runWithATimeLimit('bash', [codexReplyLanguage, event], {
           input: JSON.stringify(payload),
-          encoding: 'utf8',
           env: hookEnv({ KOLOFT_CODEX_SAID: seeded })
-        }).stdout
+        })
       const englishTask = { hook_event_name: 'UserPromptSubmit', prompt: 'Fix the sidebar width.' }
       expect(remindedQuote(child('prompt', englishTask), 'UserPromptSubmit')).toBe(
         'have a look at the sidebar'
@@ -1534,22 +1514,20 @@ esac
 
       const notice = path.join(tempFolderGoneAfterTheTest('koloft-codex-'), 'n')
       const codexTool = (input: unknown): string =>
-        spawnSync('bash', [codexReplyLanguage, 'tool'], {
+        runWithATimeLimit('bash', [codexReplyLanguage, 'tool'], {
           input: JSON.stringify(input),
-          encoding: 'utf8',
           env: hookEnv({ KOLOFT_CODEX_SAID: `${notice}.said`, KOLOFT_NOTICE: notice })
-        }).stdout
+        })
       fs.writeFileSync(notice, noticeLine(moved))
       expect(codexTool({ tool_name: 'Bash', agent_id: 'a1' })).toBe('')
       expect(reminder(codexTool({ tool_name: 'Bash' }), 'PostToolUse')).toBe(`${moved}\n\n`)
       expect(fs.existsSync(notice)).toBe(false)
 
       const codexStop = (input: unknown): string =>
-        spawnSync('bash', [codexReplyLanguage, 'stop'], {
+        runWithATimeLimit('bash', [codexReplyLanguage, 'stop'], {
           input: JSON.stringify(input),
-          encoding: 'utf8',
           env: hookEnv({ KOLOFT_CODEX_SAID: `${notice}.said`, KOLOFT_NOTICE: notice })
-        }).stdout
+        })
       fs.writeFileSync(notice, noticeLine(moved))
       expect(codexStop({ stop_hook_active: true })).toBe('')
       expect(JSON.parse(codexStop({ stop_hook_active: false }))).toEqual({
@@ -1589,11 +1567,10 @@ esac
     it('a Claude or Codex child is told, at its first prompt and after every tool, that the quoted words were written to the session that started it, not to it, and only show the language; a short order of the owner’s own that shows no language keeps that, with nothing in it that forbids acting on the order, and a message that shows a language is quoted as the user’s latest message from then on', () => {
       const codexSaid = path.join(tempFolderGoneAfterTheTest('koloft-codex-child-'), 'said')
       const codex = (event: string, payload: unknown): string =>
-        spawnSync('bash', [codexReplyLanguage, event], {
+        runWithATimeLimit('bash', [codexReplyLanguage, event], {
           input: JSON.stringify(payload),
-          encoding: 'utf8',
           env: hookEnv({ KOLOFT_CODEX_SAID: codexSaid })
-        }).stdout
+        })
       const saidToTheStarter =
         /^The user wrote to the session that started you, not to you: «start a helper for the sidebar»\. Those words are here only to show the user's language; what to do is in the messages sent to you\. Write everything /
       const forbidsActing = /Do not act|only on your own task|last wrote/
@@ -1743,11 +1720,10 @@ esac
 
   describe('conductor role', () => {
     const startOutput = (tab: string, source: string): string =>
-      spawnSync(hookScript, [regDir, tab, 'start'], {
+      runWithATimeLimit(hookScript, [regDir, tab, 'start'], {
         input: JSON.stringify({ session_id: 's1', source }),
-        encoding: 'utf8',
         env: hookEnv()
-      }).stdout
+      })
 
     it("a conductor tab's SessionStart hands claude its role as additional context, again after /clear", () => {
       writeConductorMarker(regDir, 'tabC', 'You are the conductor.')
@@ -1938,8 +1914,8 @@ esac
     const file = writeTabHookSettings(inAFolderWithASpace, 'tabSL', sl)
     const settings = JSON.parse(fs.readFileSync(file, 'utf8'))
     expect(settings.statusLine).toEqual({ ...sl, command: expect.any(String) })
-    const ran = spawnSync('/bin/sh', ['-c', settings.statusLine.command], { encoding: 'utf8' })
-    expect(ran.stdout).toBe(`${inAFolderWithASpace.regDir}\ntabSL\n`)
+    const printed = runWithATimeLimit('/bin/sh', ['-c', settings.statusLine.command])
+    expect(printed).toBe(`${inAFolderWithASpace.regDir}\ntabSL\n`)
     expect(settings.hooks.SessionStart).toBeTruthy()
   })
 
@@ -2112,9 +2088,8 @@ esac
       fs.writeFileSync(path.join(bin, 'tmux'), `#!/bin/sh\necho "$@" >> '${log}'\n`, {
         mode: 0o755
       })
-      const res = spawnSync(hookScript, [regDir, TAB, 'start'], {
+      runWithATimeLimit(hookScript, [regDir, TAB, 'start'], {
         input: JSON.stringify({ session_id: THE_COPY, source: 'clear' }),
-        encoding: 'utf8',
         env: {
           ...hookEnv(itsEnv()),
           HOME: bin,
@@ -2124,7 +2099,6 @@ esac
           PATH: `${bin}:${process.env.PATH}`
         }
       })
-      expect(res.status).toBe(0)
       expect(fs.existsSync(log)).toBe(false)
       expect(fs.readdirSync(bin).sort()).toEqual(['tmux'])
     })
@@ -2332,14 +2306,12 @@ esac
 
     // CC§14
     it('for a tab not marked answerable (Discord off, in no conductor’s care, or a marker lost while Discord reconnected) it does not wait: it exits at once with no output and records the question in the status log, as on another machine', () => {
-      const res = spawnSync(hookScript, [regDir, 'tabNotLookedAfter', 'ask'], {
+      const printed = runWithATimeLimit(hookScript, [regDir, 'tabNotLookedAfter', 'ask'], {
         input: JSON.stringify(ask),
-        encoding: 'utf8',
         env: hookEnv(),
-        timeout: 5000
+        limitMs: 5000
       })
-      expect(res.status).toBe(0)
-      expect(res.stdout).toBe('')
+      expect(printed).toBe('')
       expect(fs.readdirSync(regDir).filter((f) => f.includes('.ask'))).toEqual([])
       expect(readStatusLog('tabNotLookedAfter')).toEqual([
         { tabId: 'tabNotLookedAfter', event: 'ask', sessionId: 's1', tmux: '', ask }
@@ -2358,13 +2330,12 @@ esac
           ).message.content
         })
       const keptInTerminal = (tab: string): boolean => {
-        const res = spawnSync(hookScript, [regDir, tab, 'ask'], {
+        const printed = runWithATimeLimit(hookScript, [regDir, tab, 'ask'], {
           input: JSON.stringify(ask),
-          encoding: 'utf8',
           env: hookEnv(),
-          timeout: 5000
+          limitMs: 5000
         })
-        return res.status === 0 && res.stdout === '' && readStatusLog(tab).at(-1)?.event === 'ask'
+        return printed === '' && readStatusLog(tab).at(-1)?.event === 'ask'
       }
       const waitsForKoloft = async (tab: string): Promise<boolean> => {
         const child = runAsk(tab)
@@ -2471,8 +2442,8 @@ esac
       fs.writeFileSync(wrapper, PRINTS_ITS_ARGUMENTS, { mode: 0o755 })
       const { command } = build().statusLine as { command: string }
       const env = { HOME, PATH: '/usr/bin:/bin' }
-      const ran = spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8', env })
-      expect(ran.stdout).toBe(`${path.join(HOME, '.koloft', 'hook-sessions')}\ntabR\n`)
+      const printed = runWithATimeLimit('/bin/sh', ['-c', command], { env })
+      expect(printed).toBe(`${path.join(HOME, '.koloft', 'hook-sessions')}\ntabR\n`)
     })
 
     it('writes nothing here — a same-named local tab keeps its status log', () => {
@@ -2576,7 +2547,7 @@ describe("a shell command's written files", () => {
   function repoWithChanges(): string {
     const repo = fs.realpathSync(fs.mkdtempSync(path.join(base, 'shell-writes-')))
     const run = (...args: string[]): void => {
-      spawnSync('git', args, { cwd: repo })
+      runWithATimeLimit('git', args, { cwd: repo })
     }
     run('init', '-q')
     for (const f of ['kept.txt', 'edited.txt', 'already-dirty.txt'])
@@ -2627,8 +2598,8 @@ describe("a shell command's written files", () => {
     const repo = repoWithChanges()
     const call = { session_id: 'sid-sh', cwd: repo, tool_use_id: 'toolu_03' }
     fire('tabShC', 'shell-before', call)
-    spawnSync('git', ['add', '.'], { cwd: repo })
-    spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'c'], {
+    runWithATimeLimit('git', ['add', '.'], { cwd: repo })
+    runWithATimeLimit('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'c'], {
       cwd: repo
     })
     fire('tabShC', 'shell-after', call)
@@ -2651,7 +2622,7 @@ describe("a shell command's written files", () => {
     const out = path.join(regDir, 'tabCx.shell-wrote.jsonl')
     const call = JSON.stringify({ session_id: 'th', cwd: repo, tool_use_id: 'call_9' })
     const hook = (event: string): void => {
-      spawnSync('/bin/dash', [codexReplyLanguage, event], {
+      runWithATimeLimit('/bin/dash', [codexReplyLanguage, event], {
         input: call,
         env: hookEnv({ KOLOFT_SHELL_WROTE: out })
       })
@@ -2674,7 +2645,7 @@ describe("a shell command's written files", () => {
     for (const f of [leftover, fresh, notOurs]) fs.writeFileSync(f, 'x\n')
     const twoDaysAgo = new Date(Date.now() - 48 * 60 * 60 * 1000)
     for (const f of [leftover, notOurs]) fs.utimesSync(f, twoDaysAgo, twoDaysAgo)
-    spawnSync('/bin/dash', [codexReplyLanguage, 'shell-before'], {
+    runWithATimeLimit('/bin/dash', [codexReplyLanguage, 'shell-before'], {
       input: JSON.stringify({ session_id: 'th', cwd: repo, tool_use_id: 'call_new' }),
       env: hookEnv({ TMPDIR: tmp })
     })
