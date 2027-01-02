@@ -325,7 +325,7 @@ function workspaceLine(
     ...(olderNote === undefined
       ? []
       : [
-          `an older note of this folder alone, which does not count and is removed when the to-do note is next saved, so first ask the owner what to keep of it: ${JSON.stringify(olderNote)}`
+          `an older note of this folder alone, which does not count (ask the owner what to keep of it, then save the to-do note again, changed or not, which removes this older one): ${JSON.stringify(olderNote)}`
         ]),
     ...(files ? [`files: ${files}`] : [])
   ].join(' · ')
