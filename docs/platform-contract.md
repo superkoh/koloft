@@ -222,6 +222,18 @@ method. A recheck adds its date, version and command to the bullet.
   `lstart` and `command` together has to drop `LC_ALL`, carry its value into `LC_CTYPE`
   and set `LC_TIME=C`. `TZ` moves `lstart` too (`TZ=UTC` printed 08:38 for a local
   01:38).
+- **macOS `awk` stops at a line that is not valid UTF-8 when its locale is UTF-8**:
+  `match($0, …)` ends the program with `awk: towc: multibyte conversion failure`, so the
+  lines after it are never read. `sed` (`RE error: illegal byte sequence`), `cut`, `tr`
+  and `sort` stop too; `grep` goes on. Under `LC_ALL=C` all of them read every line. Any
+  process can put such bytes into `ps`, which prints most of them as they are under a
+  UTF-8 `LC_CTYPE` and as `M-…` escapes, which stop nothing, under C. Measured 2027-01-01,
+  macOS 27.3.1, with names holding `\xff\xfe`, a cut-off `中` and `[\xc0-\xdf]`.
+- **An app opened from Finder has no `LANG`, `LC_ALL` or `LC_CTYPE`**, so its `ps` runs in
+  the C locale; one opened with `open` from a shell that has `LANG=en_US.UTF-8` gets that
+  `LANG`. Measured 2027-01-01, macOS 27.3.1: a bare Electron 43.9.1 started by `open`
+  with an empty environment, then with that `LANG`. `LC_CTYPE=UTF-8` alone makes `ps`
+  print `é` and `中` as themselves.
 - **`ps -o time` counts a process's own CPU only, never that of its exited children,
   and `-S` does not change that.** Measured 2026-10-25, macOS 27.0: a `sh` that ran a
   3-second busy `perl` and reaped it showed `0:00.00` under `ps -o time`, `ps -S -o time`
