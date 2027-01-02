@@ -80,8 +80,8 @@ export class RepliesOwed {
     return this.notYetReported(tab).length > 0
   }
 
-  owesSession(tab: string, sessionId: string): boolean {
-    return this.notYetReported(tab).some((owed) => owed.owner === sessionId)
+  owesSession(tab: string, matches: (owner: string) => boolean): boolean {
+    return this.notYetReported(tab).some((owed) => matches(owed.owner))
   }
 
   waitsOnSession(tab: string, sessionId: string): boolean {

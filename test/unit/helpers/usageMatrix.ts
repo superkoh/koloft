@@ -5,6 +5,8 @@ import type {
   QuotaBucket,
   UsageSnapshot
 } from '../../../src/shared/types'
+import { AGY_NOT_INSTALLED } from '../../../src/agents/agy/shared/agyInstaller'
+import { CODEX_NOT_INSTALLED } from '../../../src/agents/codex/shared/codexMinimum'
 
 export const NOW = new Date(2026, 2, 5, 9, 30).getTime()
 const S = Math.floor(NOW / 1000)
@@ -141,8 +143,12 @@ export const CODEX_SETS: Record<string, AccountView[]> = {
     view('stale', 'codex-home', { limits: limits({ at: NOW - 30 * MIN * 1000 }) }),
     view('flaky', 'codex-home', { limits: limits({}), probeError: 'network' }),
     view('offline', 'codex-home', { probeError: 'network' }),
-    view('no-codex', 'codex-home', { probeError: 'program-missing' }),
-    view('gone-codex', 'codex-home', { limits: limits({}), probeError: 'program-missing' }),
+    view('no-codex', 'codex-home', { probeError: 'unknown', whyNoProgram: CODEX_NOT_INSTALLED }),
+    view('gone-codex', 'codex-home', {
+      limits: limits({}),
+      probeError: 'unknown',
+      whyNoProgram: CODEX_NOT_INSTALLED
+    }),
     view('new', 'codex-home'),
     view('signed-out', 'codex-home', { status: 'expired' }),
     view('pending', 'codex-home', { status: 'unverified', limits: limits({}) }),
@@ -192,7 +198,7 @@ export const AGY_SETS: Record<string, AccountView[]> = {
     view('empty', 'agy-home', { quota: [], quotaAt: NOW }),
     view('flaky', 'agy-home', { quota: buckets, quotaAt: NOW, probeError: 'network' }),
     view('offline', 'agy-home', { probeError: 'network' }),
-    view('no-agy', 'agy-home', { probeError: 'program-missing' }),
+    view('no-agy', 'agy-home', { probeError: 'unknown', whyNoProgram: AGY_NOT_INSTALLED }),
     view('new', 'agy-home'),
     view('logged-off', 'agy-home', { status: 'expired' }),
     view('stale-off', 'agy-home', { status: 'expired', quota: buckets, quotaAt: NOW }),

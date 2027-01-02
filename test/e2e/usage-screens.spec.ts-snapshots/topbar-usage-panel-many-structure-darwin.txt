@@ -74,7 +74,7 @@ div.tbu-pop [data-menu="account-usage" style="left: 8px; bottom: 42px;"]
         div.tbu-cell.span
           {display: flex; min-width: 0px; flex-direction: column; gap: 2px}
           span.tbu-cell-sub.alarm
-            {display: block; color: rgb(217, 119, 106); min-height: 15px; font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 10px; white-space: nowrap}
+            {display: block; color: rgb(217, 119, 106); min-height: 15px; font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 10px}
             "1 walled"
     div.tbu-sep
       {display: block; background-color: rgba(255, 255, 255, 0.1); height: 1px; margin: 5px 6px 5px 6px}
@@ -295,7 +295,7 @@ div.tbu-pop [data-menu="account-usage" style="left: 8px; bottom: 42px;"]
         div.tbu-cell.span
           {display: flex; min-width: 0px; flex-direction: column; gap: 2px}
           span.tbu-cell-sub.alarm
-            {display: block; color: rgb(217, 119, 106); min-height: 15px; font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 10px; white-space: nowrap}
+            {display: block; color: rgb(217, 119, 106); min-height: 15px; font-family: "JetBrainsMono Nerd Font", "SF Mono", "JetBrains Mono", Menlo, monospace; font-size: 10px}
             "1 walled"
     div.tbu-sep
       {display: block; background-color: rgba(255, 255, 255, 0.1); height: 1px; margin: 5px 6px 5px 6px}

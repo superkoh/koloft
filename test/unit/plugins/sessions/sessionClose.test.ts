@@ -15,6 +15,9 @@ import {
   type ClosingTree
 } from '../../../../src/plugins/sessions/main/sessionClose'
 import type { GitOut } from '../../../../src/core/worktree'
+import { CONNECTION_FULL_NOTICE } from '../../../../src/shared/types'
+import { SHARED_CONNECTION_IS_FULL } from '../../helpers/anotherMachine'
+import { standInMachine } from '../../helpers/standInMachine'
 
 let directory: string
 let repo: string
@@ -511,13 +514,19 @@ describe('tidying a scheduled run’s folder (#22)', () => {
     expect(branches()).toEqual(['main'])
   })
 
-  it('keeps everything and names the problem when the machine cannot be asked', async () => {
+  it('keeps everything and names the problem when the machine cannot be asked: one out of reach is said to be so, and one whose shared connection is full is said to have too many tabs on it, never to be out of reach', async () => {
     const unreachable = async (): Promise<boolean> => {
       throw new Error('ssh: connect to host devbox port 22: Connection refused')
     }
     expect(await tidyTree(localGitOut, run(), unreachable)).toEqual({
       removed: false,
       kept: ['machine unreachable: ssh: connect to host devbox port 22: Connection refused'],
+      unreachable: true
+    })
+    const full = standInMachine('devbox', { run: () => SHARED_CONNECTION_IS_FULL })
+    expect(await tidyTree(localGitOut, run(), (dir) => isGone(dir, full))).toEqual({
+      removed: false,
+      kept: [CONNECTION_FULL_NOTICE],
       unreachable: true
     })
     expect(fs.existsSync(tree)).toBe(true)

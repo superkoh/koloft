@@ -1335,7 +1335,8 @@ export function sessionVerb(
   const names = launchNames(d)
   const mightNotTakeItNow = (backend: BackendId, tab: string): Promise<boolean> =>
     d.mightNotTakeAMessageNow(backend, tab, (turnOf) => d.ready(turnOf, 0, true))
-  const repliesOwed = new RepliesOwed((owner) => d.overseer.target(owner)?.key ?? owner)
+  const receiverOf = (owner: string): string => d.overseer.target(owner)?.key ?? owner
+  const repliesOwed = new RepliesOwed(receiverOf)
   const askCodes = new AskCodes()
   const whatWaits = async (
     ref: string,
@@ -1364,6 +1365,9 @@ export function sessionVerb(
     const starters = startersOfTab(tab)
     return d.allSessions().find((s) => s.alive && starters.includes(s.sessionId))
   }
+  const isSameSession = (a: string, b: string): boolean => receiverOf(a) === receiverOf(b)
+  const butlerThatStarted = (tab: string): string | undefined =>
+    startersOfTab(tab).find((id) => d.overseer.target(id) !== undefined)
   const noteMessagedBy = (tab: string, from: string, text?: string): void => {
     const notAnswered = messagedBy.get(tab) ?? []
     messagedBy.set(tab, [...notAnswered, { from, text: text?.trim() }])
@@ -1373,11 +1377,14 @@ export function sessionVerb(
     noteMessagedBy(tab, from)
     const all = d.allSessions()
     const sender = all.find((s) => s.alive && s.sessionId === from)
-    const receiver = all.find((s) => s.tabId === tab)
-    if (sender && receiver && d.startedSessions.startersOf(sender).includes(receiver.sessionId))
+    if (!sender) return
+    const receiver = d.overseer.is(tab)
+      ? butlerThatStarted(sender.tabId)
+      : all.find((s) => s.tabId === tab)?.sessionId
+    if (receiver && startersOfTab(sender.tabId).includes(receiver))
       reportsToStarters.taken(
         sender.tabId,
-        receiver.sessionId,
+        receiver,
         sender.status === 'working' || sender.status === 'approval'
       )
   }
@@ -1406,19 +1413,26 @@ export function sessionVerb(
   const sentItself = (toTab: string, fromSessionId: string): void => {
     noteMessagedBy(toTab, fromSessionId)
     const sender = d.allSessions().find((s) => s.alive && s.sessionId === fromSessionId)
-    const starter = sender && openStarterOf(sender.tabId)
-    if (sender && starter?.tabId === toTab) {
-      reportsToStarters.sent(sender.tabId, starter.sessionId)
+    const openStarter = sender && openStarterOf(sender.tabId)
+    const starter =
+      sender && d.overseer.is(toTab)
+        ? butlerThatStarted(sender.tabId)
+        : openStarter?.tabId === toTab
+          ? openStarter.sessionId
+          : undefined
+    if (sender && starter) {
+      reportsToStarters.sent(sender.tabId, starter, toTab)
       starterTurns.reportedToItsStarter(sender.tabId)
       reportedToStarter(sender.tabId)
     }
+    const senderTab = sender?.tabId ?? d.overseer.target(fromSessionId)?.tabId
     // CC§14
-    if (sender)
+    if (senderTab)
       void d
         .closeTheQuestionOfANudge(
           toTab,
           Date.now() + REPLY_INSIDE_THE_KOLOFT_SHIM_WAIT_MS,
-          d.modeOf(sender.tabId)
+          d.modeOf(senderTab)
         )
         .catch(() => false)
   }
@@ -1676,11 +1690,14 @@ export function sessionVerb(
     const starter = openStarterOf(tabId)
     replyHandedToItsStarter.delete(tabId)
     const owedStarter = reported
-      ? starters.find((id) => repliesOwed.owesSession(tabId, id))
+      ? starters.find((id) => repliesOwed.owesSession(tabId, (owner) => isSameSession(owner, id)))
       : undefined
+    const butler = owedStarter === undefined ? undefined : d.overseer.target(owedStarter)
     const reportReached =
+      turn.cutShort !== 'failed' &&
       owedStarter !== undefined &&
       (owedStarter === starter?.sessionId ||
+        (butler?.tabId !== undefined && butler.tabId === reportsToStarters.sentTo(tabId)) ||
         reportsToStarters.starterTookThemAll(tabId, owedStarter))
     if (!endedAfterTheNextBegan) reportsToStarters.forget(tabId)
     const failedReply = turn.cutShort === 'failed' ? formatFailedTurnReply(turn) : undefined
@@ -1691,14 +1708,8 @@ export function sessionVerb(
         : undefined
     const starterReply = starterFailedReply ?? starterBody
     const session = d.allSessions().find((s) => s.tabId === tabId)
-    const isStarterOwner = (owner: string): boolean => {
-      if (owner === starter?.sessionId) return true
-      return (
-        starters.includes(owner) ||
-        (d.overseer.target(owner) !== undefined &&
-          starters.some((id) => d.overseer.target(id) !== undefined))
-      )
-    }
+    const isStarterOwner = (owner: string): boolean =>
+      starters.some((id) => isSameSession(owner, id))
     const handTo = (owner: string, reply?: string): boolean => {
       const body = reply ?? (isStarterOwner(owner) ? starterReply : (failedReply ?? turn.reply))
       const to = sessionTarget(d, owner)
@@ -1710,7 +1721,7 @@ export function sessionVerb(
     }
     const turnForOwed = failedReply ? { ...turn, reply: failedReply } : turn
     const payOwner = (owner: string): boolean =>
-      !(reportReached && owner === owedStarter) && handTo(owner)
+      reportReached && isSameSession(owner, owedStarter) ? butler !== undefined : handTo(owner)
     if (repliesOwed.turnEnded(tabId, turnForOwed, payOwner, endedAfterTheNextBegan)) return true
     if (!starter || !forItsStarter || reported) return false
     const saidSomething = !!starterReply.trim()

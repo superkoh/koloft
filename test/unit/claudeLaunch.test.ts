@@ -815,7 +815,11 @@ describe.each([
       },
       {
         opened: 'typed as a task in the list ← opens in the tab Koloft brings back',
-        state: { ...settingsOf(TAB_OF_THE_LAST_RUN), originCwd: MACHINE_FOLDER },
+        state: {
+          ...settingsOf(TAB_OF_THE_LAST_RUN),
+          template: 'claude',
+          originCwd: MACHINE_FOLDER
+        },
         broughtBack: TAB_OF_THE_LAST_RUN,
         joins: 'the job',
         joinsTheJob: true

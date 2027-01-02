@@ -16,7 +16,7 @@ import { gaveNoAnswer, machineOutOfReach, problemOf, sshLinkBroke } from './remo
 import {
   dirExistsSync,
   LinkLostWhileMakingAWorktree,
-  MachineOutOfReach,
+  noAnswerFrom,
   worktreeFolderAround,
   worktreeHomeRoot
 } from './resumePlan'
@@ -122,7 +122,7 @@ export async function isAHalfMadeWorktree(
   const tree = barePath(worktreePath)
   if (!machine) return dirExistsSync(tree) && isNoWorktree(tree)
   const r = await machine.sh(IS_A_HALF_MADE_WORKTREE_SH, [tree], { timeoutMs: GIT_TIMEOUT_MS })
-  if (gaveNoAnswer(r)) throw new MachineOutOfReach()
+  if (gaveNoAnswer(r)) throw noAnswerFrom(r)
   return r.code === 0
 }
 
@@ -283,8 +283,8 @@ async function branchLeftFor(git: GitOut, root: string, name: string): Promise<s
     root,
     ['for-each-ref', '--ignore-case', '--format=%(refname:lstrip=2)', `refs/heads/${asked}`],
     undefined,
-    (_said, noAnswer) => {
-      if (noAnswer) throw new MachineOutOfReach()
+    (said, noAnswer) => {
+      if (noAnswer) throw noAnswerFrom({ stderr: said })
     }
   )
   const left = (listed ?? '').split('\n')

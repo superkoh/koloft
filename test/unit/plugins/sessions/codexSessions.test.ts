@@ -243,6 +243,20 @@ function projectsSay(
   })
 }
 
+// CODEX§11
+function theFileForEveryoneOnThisMacSays(system: object): void {
+  const answer = mocks.request.getMockImplementation()!
+  mocks.request.mockImplementation(async (method: string, params: unknown, home?: string) => {
+    const read = await answer(method, params, home)
+    if (method !== 'config/read' || home !== '/homes/work') return read
+    const name = { type: 'system', file: '/etc/codex/config.toml' }
+    return {
+      config: { ...system, ...read.config },
+      layers: [...read.layers, { name, version: 'sha256:3', config: system }]
+    }
+  })
+}
+
 const everyMockHasAnswered = (): Promise<void> => new Promise((done) => setImmediate(done))
 
 const toThePerson = (threadId: string): object => ({ threadId, approvalsReviewer: 'user' })
@@ -848,7 +862,7 @@ describe('CodexSessions', () => {
   })
 
   // CODEX§16
-  it("a listing that fails on a remote machine's open Codex line is asked again once the machine's Codex home is seen there, and a machine out of reach is said to be so", async () => {
+  it("a listing that fails on a remote machine's open Codex line is asked again once the machine's Codex home is seen there, and a machine out of reach is said to be so in ssh's own words", async () => {
     let linkUp = true
     let homeChecks = 0
     deps.machine = fakeMachine({
@@ -867,7 +881,9 @@ describe('CodexSessions', () => {
     expect(mocks.request).toHaveBeenCalledTimes(3)
     linkUp = false
     mocks.request.mockRejectedValue(new Error('line stalled'))
-    await expect(sessions.refreshMachineHistory('box', true)).rejects.toThrow('timed out')
+    await expect(sessions.refreshMachineHistory('box', true)).rejects.toThrow(
+      'ssh: connect to host box: timed out'
+    )
   })
 
   it('opening a session of this Mac by its id before Koloft has read the session list reads it and finds the session; only one the list does not have can no longer be found (the shared stored-sessions plan, so Antigravity too)', async () => {
@@ -887,7 +903,7 @@ describe('CodexSessions', () => {
     })
   })
 
-  it('opening a remote session by its id before Koloft has read that machine’s list reads it and finds the session; a machine out of reach is said to be so, one that wants a sign-in is said to want it first, and only a machine that answered without the session makes it one that can no longer be found (the shared stored-sessions plan, so Antigravity too)', async () => {
+  it('opening a remote session by its id before Koloft has read that machine’s list reads it and finds the session; a machine out of reach is said to be so, one whose shared connection is full is said to be that, one that wants a sign-in is said to want it first, and only a machine that answered without the session makes it one that can no longer be found (the shared stored-sessions plan, so Antigravity too)', async () => {
     let linkUp = false
     let answersSsh: MachineSaid = {
       code: 255,
@@ -907,6 +923,8 @@ describe('CodexSessions', () => {
     )
     const planFor = (id: string) => backend.resumePlan(codexSessionKey(id, 'box'))
     expect(await planFor(A)).toEqual({ action: 'unavailable', reason: 'unreachable' })
+    answersSsh = SHARED_CONNECTION_IS_FULL
+    expect(await planFor(A)).toEqual({ action: 'unavailable', reason: 'connection-full' })
     answersSsh = WANTS_A_SIGN_IN
     expect(await planFor(A)).toEqual({ action: 'unavailable', reason: 'sign-in-first' })
     linkUp = true
@@ -4970,11 +4988,27 @@ describe('CodexSessions', () => {
       config: 'cannot be read' as const,
       project: WIDER_THAN_THE_ACCOUNT,
       flags: ['-a on-request', '-s workspace-write']
+    },
+    {
+      account: 'names the read-only profile, on a Mac whose /etc/codex gives everyone full access',
+      folder: 'trusts',
+      config: { default_permissions: ':read-only' },
+      forEveryone: { sandbox_mode: 'danger-full-access' },
+      flags: ['-a on-request', '-s read-only']
+    },
+    {
+      account:
+        'sets the read-only sandbox, on a Mac whose /etc/codex names the full-access profile for everyone',
+      folder: 'trusts',
+      config: { sandbox_mode: 'read-only' },
+      forEveryone: { default_permissions: ':danger-full-access' },
+      flags: ['-a on-request', '-s read-only']
     }
   ])(
     "with no permission picked, a new Codex tab in a folder the machine $folder goes by the Mac account's own config and the project's there for the permission flags on its screen, not by the machine's nor by the person's ~/.codex, which Codex mixes in when asked from their home folder: an account that $account",
-    async ({ folder, config, project, flags }) => {
+    async ({ folder, config, project, forEveryone, flags }) => {
       const cwd = anAccountAndAProjectOnAMachineSay(config, project, folder === 'trusts')
+      if (forEveryone) theFileForEveryoneOnThisMacSays(forEveryone)
       await sessions.launch({ kind: 'codex', cwd })
       expect(permissionFlagsOfTheLastScreen()).toEqual(flags)
     }
@@ -6860,11 +6894,30 @@ describe('a Codex tab in a project whose own .codex folder lets Codex do more', 
       permission: 'default',
       approval: 'on-request',
       sandbox: 'read-only'
+    },
+    {
+      who: 'whose own config names the read-only profile, on a Mac whose /etc/codex gives everyone full access,',
+      mine: { default_permissions: ':read-only' },
+      forEveryone: { sandbox_mode: 'danger-full-access' },
+      project: { sandbox_mode: 'workspace-write' },
+      permission: 'default',
+      approval: 'on-request',
+      sandbox: 'read-only'
+    },
+    {
+      who: 'whose own config says read-only, on a Mac whose /etc/codex names the full-access profile for everyone,',
+      mine: { sandbox_mode: 'read-only' },
+      forEveryone: { default_permissions: ':danger-full-access' },
+      project: { sandbox_mode: 'workspace-write' },
+      permission: 'default',
+      approval: 'on-request',
+      sandbox: 'read-only'
     }
   ] as const)(
     'held back, a person $who has $sandbox on the screen and in a new conversation, also where the screen names what the project asked for',
-    async ({ mine, project, permission, approval, sandbox }) => {
+    async ({ mine, project, permission, approval, sandbox, forEveryone }) => {
       projectsSay({ [repo]: project }, { mine })
+      if (forEveryone) theFileForEveryoneOnThisMacSays(forEveryone)
       await sessions.launch({ kind: 'codex', cwd: repo, permission })
       expect(asked).toHaveBeenCalledOnce()
       expect(flagsOfTheScreen()).toEqual([`-a ${approval}`, `-s ${sandbox}`])
@@ -7192,6 +7245,34 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
 
   const codexSessionKeyOn = (place: Place, id: string): string =>
     codexSessionKey(id, place === 'a machine' ? 'box' : undefined)
+
+  const TABS_THAT_NEVER_ASK = PLACES.flatMap((place) =>
+    ['a new tab', 'a tab that opened it again'].map((where) => ({ place, where }))
+  )
+
+  async function aConversationThatNeverAsksIn(
+    where: string,
+    place: Place,
+    cwd: string
+  ): Promise<Tab> {
+    skipPermissions = true
+    if (where !== 'a new tab')
+      return anOldConversationOpenedAgain(place, cwd, { madeUnasked: true })
+    const tab = inTheTab((await sessions.launch({ kind: 'codex', cwd })).id, place)
+    await tab.starts(A, whatTheScreenNames('0.180.0', UNASKED))
+    return tab
+  }
+
+  async function koloftIsClosedAndOpened(place: Place): Promise<void> {
+    await sessions.stopAll()
+    await BackgroundFile.whenAllWritten()
+    theSessionsAreNow(new CodexSessions(path.join(directory, 'sessions.json'), deps))
+    if (place === 'this Mac')
+      vi.spyOn(sessions['program'], 'availability').mockResolvedValue({
+        id: 'codex',
+        available: true
+      })
+  }
 
   const BOTH = [true, false]
   const EVERY_CELL = PLACES.flatMap((place) =>
@@ -7648,6 +7729,118 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
     }
   )
 
+  it.each(
+    TABS_THAT_NEVER_ASK.flatMap((tab) =>
+      [
+        { does: ['asking', '/fork', 'Full Access'], kept: 'default', other: 'default' },
+        { does: ['asking', '/new'], kept: 'default', other: 'default' },
+        { does: ['asking', '/resume of another'], kept: 'default', other: 'default' },
+        { does: ['asking', 'Full Access', '/new'], kept: 'bypass', other: 'bypass' },
+        { does: ['/fork', 'asking'], kept: 'bypass', other: 'default' },
+        { does: ['/resume of another', 'Full Access'], kept: 'bypass', other: 'default' }
+      ].map((row) => ({ ...tab, ...row, did: row.does.join(', ') }))
+    )
+  )(
+    'on $place, in $where, a conversation that never asks, then “$did” and /resume back to it: a later Koloft finds it kept as $kept, and the other one as $other',
+    async ({ place, where, does, kept, other }) => {
+      const cwd = everythingIsOn(place, { account: THE_ACCOUNT_SAYS })
+      const tab = await aConversationThatNeverAsksIn(where, place, cwd)
+      conversations.set(ANOTHER, ASKS)
+      let onScreen = A
+      let picked = UNASKED
+      for (const step of does) {
+        if (step.startsWith('/')) onScreen = ANOTHER
+        if (step === '/fork') await tab.forks(A, ANOTHER)
+        else if (step === '/new') await tab.starts(ANOTHER, whatTheScreenNames('0.180.0', picked))
+        else if (step === '/resume of another') await tab.resumes(ANOTHER)
+        else tab.thePersonPicks((picked = step === 'asking' ? ASKS : UNASKED), onScreen)
+      }
+      await tab.resumes(A)
+
+      await koloftIsClosedAndOpened(place)
+      const keeps = (id: string): unknown =>
+        sessions.permissionAResumeKeeps(codexSessionKeyOn(place, id))
+      expect({ kept: keeps(A), other: keeps(ANOTHER) }).toEqual({ kept, other })
+    }
+  )
+
+  it.each(PLACES)(
+    'on %s, in a new tab that asks, asking and Full Access picked in one that never asks, which /resume opened, leave that one kept as it was, and a /new after them is kept as one that asks',
+    async (place) => {
+      const cwd = everythingIsOn(place, { account: THE_ACCOUNT_SAYS })
+      const first = await aConversationThatNeverAsksIn('a new tab', place, cwd)
+      await sessions.stop(first.id)
+      skipPermissions = false
+      const tab = inTheTab((await sessions.launch({ kind: 'codex', cwd })).id, place)
+      await tab.starts(ANOTHER)
+      await tab.resumes(A)
+      for (const pick of [ASKS, UNASKED]) tab.thePersonPicks(pick)
+      expect(tab.aResumeKeeps(A)).toBe('bypass')
+      await tab.starts(NEW_ONE, whatTheScreenNames('0.180.0', UNASKED))
+      expect(tab.aResumeKeeps(NEW_ONE)).toBe('default')
+    }
+  )
+
+  // CODEX§11
+  const NEVER_IN_A_SANDBOX_AS_0_161_0_ANSWERS: RunsWith = {
+    approval: 'never',
+    sandbox: 'workspace-write'
+  }
+
+  it.each(
+    PLACES.flatMap((place) => [
+      { place, answers: ASKS, counts: 'prompting', kept: 'default' },
+      { place, answers: UNASKED, counts: 'bypass', kept: 'bypass' },
+      { place, answers: NEVER_IN_A_SANDBOX_AS_0_161_0_ANSWERS, counts: 'bypass', kept: 'bypass' }
+    ])
+  )(
+    'on $place, a conversation saved as one that never asks, opened again from its row, where Codex answers $answers.approval / $answers.sandbox: it and a /fork of it count as $counts, and a later Koloft finds both kept as $kept',
+    async ({ place, answers, counts, kept }) => {
+      const cwd = everythingIsOn(place, { account: THE_ACCOUNT_SAYS })
+      await aConversationThatNeverAsksIn('a new tab', place, cwd)
+      conversations.set(A, answers)
+      await koloftIsClosedAndOpened(place)
+      const sessionId = codexSessionKeyOn(place, A)
+      expect(sessions.permissionAResumeKeeps(sessionId)).toBe('bypass')
+
+      const tab = inTheTab((await sessions.resume({ sessionId, cwd })).id, place)
+      await tab.resumes(A)
+      const itCounts = tab.permissionClass()
+      await tab.forks(A, ANOTHER)
+      expect([itCounts, tab.permissionClass()]).toEqual([counts, counts])
+
+      await koloftIsClosedAndOpened(place)
+      const keeps = (id: string): unknown =>
+        sessions.permissionAResumeKeeps(codexSessionKeyOn(place, id))
+      expect([keeps(A), keeps(ANOTHER)]).toEqual([kept, kept])
+    }
+  )
+
+  it.each([
+    'the person picks asking in the tab it was launched in',
+    'Codex answers its resume that it asks',
+    'the person picks asking in the tab it was resumed in'
+  ])(
+    'the butler’s own conversation, launched to never ask, is still kept as such once %s, since Koloft would drop it otherwise',
+    async (what) => {
+      const cwd = everythingIsOn('this Mac', { account: THE_ACCOUNT_SAYS })
+      const butler = { cwd, conductor: true, permission: 'bypass' } as const
+      const first = await sessions.launch({ kind: 'codex', ...butler })
+      const launched = inTheTab(first.id, 'this Mac')
+      await launched.starts(A, whatTheScreenNames('0.180.0', UNASKED))
+      if (what.endsWith('launched in')) launched.thePersonPicks(ASKS)
+      expect(launched.aResumeKeeps(A)).toBe('bypass')
+      if (what.startsWith('Codex answers')) conversations.set(A, ASKS)
+      await sessions.stop(first.id)
+
+      const { id } = await sessions.resume({ sessionId: codexSessionKey(A), ...butler })
+      const resumed = inTheTab(id, 'this Mac')
+      await resumed.resumes(A)
+      if (what.endsWith('resumed in')) resumed.thePersonPicks(ASKS)
+      expect(resumed.aResumeKeeps(A)).toBe('bypass')
+    }
+  )
+
   const NAMES_NO_LIMITS = { approvalPolicy: null, sandbox: null, permissions: null }
   const FORK_OF_THE_NEW_ONE = '66666666-6666-4666-8666-666666666666'
 
@@ -7753,6 +7946,42 @@ describe('a new conversation /new starts in a Codex tab that opened an old one a
         expect(configOverrides.filter((l) => /^(approval_policy|sandbox_mode)=/.test(l))).toEqual(
           []
         )
+      }
+    )
+
+    it.each(
+      TABS_THAT_NEVER_ASK.flatMap((tab) =>
+        ['it', 'a /fork of it'].flatMap((opened) => [
+          { ...tab, opened, picked: 'asking', picks: [ASKS], held: true, counts: 'prompting' },
+          { ...tab, opened, picked: 'nothing', picks: [], held: false, counts: 'bypass' },
+          {
+            ...tab,
+            opened,
+            picked: 'asking, then Full Access,',
+            picks: [ASKS, UNASKED],
+            held: false,
+            counts: 'bypass'
+          }
+        ])
+      )
+    )(
+      'on $place, a conversation that never asks, with $picked picked with /permissions in $where: once Koloft was closed and $opened is opened from its row, the project’s settings are held back: $held, and it counts as $counts',
+      async ({ place, where, opened, picks, held, counts }) => {
+        const cwd = everythingIsOn(place, { account: THE_ACCOUNT_SAYS, project: FULL_ACCESS })
+        const tab = await aConversationThatNeverAsksIn(where, place, cwd)
+        for (const pick of picks) tab.thePersonPicks(pick)
+        const row = opened === 'it' ? A : ANOTHER
+        if (row === ANOTHER) await tab.forks(A, ANOTHER)
+
+        await koloftIsClosedAndOpened(place)
+        const { id } = await sessions.resume({ sessionId: codexSessionKeyOn(place, row), cwd })
+        const again = inTheTab(id, place)
+        await again.resumes(row)
+        const { configOverrides = [] } = transports.at(-1)!.options
+        expect({
+          held: configOverrides.some((l) => /^projects=.*untrusted/.test(l)),
+          counts: again.permissionClass()
+        }).toEqual({ held, counts })
       }
     )
 

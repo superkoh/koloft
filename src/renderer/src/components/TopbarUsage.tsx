@@ -57,11 +57,11 @@ export function TopbarUsage(): JSX.Element | null {
     return () => clearInterval(t)
   }, [])
 
-  const probe = useCallback(async (): Promise<void> => {
+  const probe = useCallback(async (recheck?: boolean): Promise<void> => {
     lastAutoProbe.current = Date.now()
     setProbing(true)
     try {
-      setAccounts(await window.api.accounts.probe())
+      setAccounts(await window.api.accounts.probe(recheck))
     } catch {
     } finally {
       setProbing(false)
@@ -159,7 +159,7 @@ export function TopbarUsage(): JSX.Element | null {
               />
             </div>
             <div className="tbu-sep" />
-            <button className="tbu-act" disabled={probing} onClick={() => void probe()}>
+            <button className="tbu-act" disabled={probing} onClick={() => void probe(true)}>
               <IconReload size={14} />
               {probing ? 'Probing…' : 'Probe now'}
               <span className="k">1–2 requests per account</span>
