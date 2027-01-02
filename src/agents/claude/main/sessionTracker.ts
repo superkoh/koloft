@@ -642,7 +642,9 @@ const opensATurn = (obj: TranscriptRecord): boolean =>
 // CC§2
 function opensATurnClaudeAnswers(obj: TranscriptRecord): boolean {
   const text = messageText(obj.message?.content) ?? ''
-  return opensATurn(obj) && !INTERRUPT_TEXTS.has(text) && !OF_A_BUILT_IN_COMMAND.test(text)
+  const printedByClaude =
+    INTERRUPT_TEXTS.has(text) || OF_A_BUILT_IN_COMMAND.test(text) || commandEcho(obj, text)
+  return opensATurn(obj) && !printedByClaude
 }
 
 // CC§3
@@ -782,6 +784,7 @@ interface Tracked {
   machineAnsweredAt: number
   lastInterruptTs: number
   promptIdsRead: string[]
+  latestTurnReadBeganAt: number
   escEndedEveryTurnRead: boolean
   aLineCameDuringTheTurn: boolean
   itsMachineSaysItWasAskedAt?: number
@@ -953,6 +956,7 @@ export class SessionTracker extends EventEmitter<{
       machineAnsweredAt: 0,
       lastInterruptTs: 0,
       promptIdsRead: [],
+      latestTurnReadBeganAt: 0,
       escEndedEveryTurnRead: false,
       aLineCameDuringTheTurn: false,
       lastPromptReadAt: 0,
@@ -1040,6 +1044,7 @@ export class SessionTracker extends EventEmitter<{
       t.lastTurnError = undefined
       if (t.caughtUp) t.historyTurnAwaitsItsStop = false
     }
+    const endsATurnReadAsHistory = t?.turnsAfterTheTurnReadAsHistoryTheNextStopEnds !== undefined
     if (event.type === 'stop') {
       const hasAPromptOfItsOwn = !!t?.promptSinceLastStop
       const openWhenItsPromptCame = t?.openWhenTheNextPromptCame
@@ -1071,7 +1076,9 @@ export class SessionTracker extends EventEmitter<{
             ? (t?.lastTurnError ?? event.failed)
             : undefined
           : t?.lastTurnError
-      void this.reportTurnEnd(tabId, event.type === 'stop' ? event.reported : undefined, failed)
+      const stop = event.type === 'stop' ? event : undefined
+      const stoppedPromptId = stop && !endsATurnReadAsHistory ? t?.lastStopPromptId : undefined
+      void this.reportTurnEnd(tabId, stop?.reported, failed, stoppedPromptId)
     }
   }
 
@@ -1198,7 +1205,13 @@ export class SessionTracker extends EventEmitter<{
     ])
   }
 
-  async reportTurnEnd(tabId: string, list?: ReportedTask[], failed?: string): Promise<void> {
+  // CC§2
+  async reportTurnEnd(
+    tabId: string,
+    list?: ReportedTask[],
+    failed?: string,
+    stoppedPromptId = ''
+  ): Promise<void> {
     const t = this.tracked.get(tabId)
     if (!t) return
     const seq = t.statusSeq
@@ -1220,6 +1233,11 @@ export class SessionTracker extends EventEmitter<{
       this.rememberWhatItWasToldToCheckBeforeThisRun(t)
       await this.refreshProcs(t, true)
       if (this.tracked.get(tabId) !== t || t.statusSeq !== seq) return
+    }
+    if (this.aTurnBeganAfterTheStopOf(t, stoppedPromptId)) {
+      this.judgeReported(t)
+      this.applyStatus(t, 'working')
+      return
     }
     const open = t.turns.open()
     const parsedError = open?.cutShort === 'failed' ? open.error : undefined
@@ -2231,6 +2249,7 @@ export class SessionTracker extends EventEmitter<{
     t.lastMainActivityTs = 0
     t.lastInterruptTs = 0
     t.promptIdsRead = []
+    t.latestTurnReadBeganAt = 0
     t.escEndedEveryTurnRead = false
     t.stoppedByItsHook = undefined
     t.turns = new TurnLog()
@@ -2685,6 +2704,15 @@ export class SessionTracker extends EventEmitter<{
     return !!promptId && stopped?.promptId === promptId && stopped.statusSeq !== t.statusSeq
   }
 
+  // CC§2
+  private aTurnBeganAfterTheStopOf(t: Tracked, promptId: string): boolean {
+    return (
+      this.readLinesOfATurnAfter(t, promptId) &&
+      !t.escEndedEveryTurnRead &&
+      t.latestTurnReadBeganAt > (t.lastStopAt ?? Infinity)
+    )
+  }
+
   private readLinesOfATurnAfter(t: Tracked, promptId: string): boolean {
     return t.promptIdsRead.includes(promptId) && t.promptIdsRead.at(-1) !== promptId
   }
@@ -2899,6 +2927,7 @@ export class SessionTracker extends EventEmitter<{
     const { promptId } = obj
     if (promptId && promptId !== t.promptIdsRead.at(-1) && opensATurnClaudeAnswers(obj)) {
       t.promptIdsRead.push(promptId)
+      t.latestTurnReadBeganAt = recordTime(obj)
       t.escEndedEveryTurnRead = false
     }
     if (isFinite(recTs)) {

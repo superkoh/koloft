@@ -369,6 +369,28 @@ describe('SessionTracker — what each turn said: the owner, another session, an
       expect(runtimeOf(tracker).failedTurn(TAB)).toContain('529')
     })
 
+    it('leaves the tab not working when the turn open when Koloft quit ended with an API error while it was closed, and the person then stopped the next one with Esc before any text', async () => {
+      const sid = 'c1c1c1c1-0000-4000-8000-000000000915'
+      const error = 'API Error: 529 Overloaded'
+      const { tracker } = await takenBack(
+        sid,
+        [...OLDER, TURN_A, said(text(error), 4, { isApiErrorMessage: true }), TURN_B],
+        [statusLine(sid, 'start'), statusLine(sid, 'prompt', { promptId: 'A' })],
+        [
+          statusLine(sid, 'stop-failed', {
+            promptId: 'A',
+            message: error,
+            at: Date.parse(at(4)) / 1000
+          }),
+          statusLine(sid, 'prompt', { promptId: 'B' }),
+          stopped(sid, 'B')
+        ]
+      )
+      await expect.poll(() => ended, untilEnded).toMatchObject([{ said: [QUESTION] }])
+      await settled()
+      expect(tracker.list().find((x) => x.tabId === TAB)?.status).toBe('waiting')
+    })
+
     it('reports the end of the turn open when Koloft quit with its own words, leaves a turn started after it while Koloft was closed running and unreported, and reports that turn once, with its reply, when its own Stop comes', async () => {
       const sid = 'c1c1c1c1-0000-4000-8000-000000000003'
       const { tracker, itsClaudeGoesOn } = await takenBack(
