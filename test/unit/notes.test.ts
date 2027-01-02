@@ -2,7 +2,12 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import { ensureNotesFile, keepTheOldNoteToo, notesFileFor } from '../../src/main/notes'
+import {
+  ensureNotesFile,
+  keepTheOldNoteToo,
+  notesFileFor,
+  shareNoNoteFromNowOn
+} from '../../src/main/notes'
 import { encodeCwd } from '@shared/cwdKey'
 
 const APP = 'Projects/app'
@@ -56,12 +61,101 @@ describe('ensureNotesFile', () => {
     expect(fs.readFileSync(file, 'utf8')).toBe('')
   })
 
-  it('leaves an existing note exactly as it was, even when the old home has one too', () => {
+  it('leaves an existing note exactly as it was and where it was, even when the old home has one too', () => {
     const ws = path.join(bob, APP)
     writeNote(path.join(homes, 'alice', APP), 'old note')
-    const file = writeNote(ws, 'buy milk\n')
-    expect(openedNote(ws)).toBe('buy milk\n')
-    expect(fs.readFileSync(file, 'utf8')).toBe('buy milk\n')
+    const file = path.join(base, encodeCwd(ws), 'notes.md')
+    fs.mkdirSync(path.dirname(file))
+    fs.writeFileSync(file, 'buy milk\n')
+    for (const _time of ['first', 'second']) {
+      expect(ensureNotesFile(base, ws, { home: bob, workspacePaths: [ws] })).toBe(file)
+      expect(fs.readFileSync(file, 'utf8')).toBe('buy milk\n')
+    }
+  })
+})
+
+describe('workspaces whose folder names encode alike', () => {
+  it.each([
+    [['项目', '文档', '笔记']],
+    [['my-app', 'my.app', 'my_app']],
+    [['Üç', 'İş', 'Öğ']],
+    [['My-App', 'my.app', 'my_app']]
+  ])(
+    'of %j the first two, which shared a note, both show it and then have one each, and the third, added later, starts blank',
+    (names) => {
+      const [first, second, addedLater] = names.map((name) => path.join(bob, name))
+      const listed = [first, second]
+      writeNote(first, 'from before')
+
+      expect(openedNote(first, listed)).toBe('from before')
+      writeNote(first, 'only here')
+      expect(openedNote(second, listed)).toBe('from before')
+      writeNote(second, '')
+
+      expect(openedNote(addedLater, [...listed, addedLater])).toBe('')
+      expect(openedNote(first, listed)).toBe('only here')
+      expect(openedNote(second, listed)).toBe('')
+    }
+  )
+
+  it('leave a note not opened since the app started to its owner alone, and one added later starts blank', () => {
+    const [owner, neverHadANote, addedLater] = ['my-app', 'other', 'my.app'].map((name) =>
+      path.join(bob, name)
+    )
+    writeNote(owner, 'from before')
+    shareNoNoteFromNowOn(base, [neverHadANote, owner])
+    expect(fs.readdirSync(base)).toEqual([encodeCwd(owner)])
+
+    const listed = [neverHadANote, owner, addedLater]
+    expect(openedNote(addedLater, listed)).toBe('')
+    expect(openedNote(owner, listed)).toBe('from before')
+  })
+
+  it('still show the note they share while its folder cannot be written to', () => {
+    const listed = ['my-app', 'my.app'].map((name) => path.join(bob, name))
+    const folder = path.dirname(writeNote(listed[0], 'from before'))
+    fs.chmodSync(folder, 0o555)
+    try {
+      expect(listed.map((ws) => openedNote(ws, listed))).toEqual(['from before', 'from before'])
+    } finally {
+      fs.chmodSync(folder, 0o755)
+    }
+  })
+
+  it('do not both write to the file that the note they shared was a link to', () => {
+    const [first, second] = ['my-app', 'my.app'].map((name) => path.join(bob, name))
+    const linkedTo = path.join(homes, 'elsewhere.md')
+    fs.renameSync(writeNote(first, 'from before'), linkedTo)
+    fs.symlinkSync(linkedTo, notesFileFor(base, first))
+
+    for (const ws of [first, second]) expect(openedNote(ws, [first, second])).toBe('from before')
+    writeNote(first, 'by the first')
+    writeNote(second, 'by the second')
+    expect(fs.readFileSync(linkedTo, 'utf8')).toBe('by the first')
+  })
+
+  it('both stay empty when the person had emptied the note they shared, though the old home still has one', () => {
+    const listed = [path.join(bob, 'my-app'), path.join(bob, 'my.app')]
+    writeNote(path.join(homes, 'alice', 'my-app'), 'old note')
+    const emptied = writeNote(listed[0], '')
+    fs.writeFileSync(path.join(path.dirname(emptied), 'old-home-settled'), '')
+
+    expect(listed.map((ws) => openedNote(ws, listed))).toEqual(['', ''])
+  })
+
+  it.each([
+    ['only the letter case of their names changes', 'bob', ['my-app', 'my.app']],
+    ['the home folder is renamed', 'carol', ['My-App', 'My.App']]
+  ])('each keep their own note when %s', (_what, homeAfter, namesAfter) => {
+    const before = ['My-App', 'My.App'].map((name) => path.join(bob, name))
+    for (const ws of before) openedNote(ws, before)
+    writeNote(before[0], 'dash')
+    writeNote(before[1], 'dot')
+
+    const home = path.join(homes, homeAfter)
+    fs.renameSync(bob, home)
+    const after = namesAfter.map((name) => path.join(home, name))
+    expect(after.map((ws) => openedNote(ws, after, home))).toEqual(['dash', 'dot'])
   })
 })
 

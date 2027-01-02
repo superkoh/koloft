@@ -148,7 +148,6 @@ import { agent as agyManifest } from '../agent'
 import type { AgentId } from '@core/agent/registry'
 import type { SummaryRow } from './agyStore'
 import {
-  AgyMachineOutOfReach,
   agyBackgroundTasks,
   agyConversations,
   agyConversationTitle,
@@ -196,12 +195,11 @@ import {
   type HistoryEntry,
   ownerTextFor,
   type HistoryListing,
-  type MachineNotListed,
   type StartContext,
   type StoredRun,
   type StoredSessionDeps
 } from '@agents/kit/main/storedSessions'
-import { WantsSignIn } from '../../../main/remote/ssh'
+import { whyNoAnswer, type MachineDidNotAnswer } from '../../../main/resumePlan'
 import { promptParts, type LaunchIdentity } from '../../../main/launchPrompt'
 import { standingFor, writeStandingFiles } from '../../../main/standingInstructions'
 
@@ -1058,9 +1056,9 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     }
   }
 
-  private relisting = new Map<string, Promise<true | MachineNotListed>>()
+  private relisting = new Map<string, Promise<true | MachineDidNotAnswer>>()
 
-  relistMachine(host: string): Promise<true | MachineNotListed> {
+  relistMachine(host: string): Promise<true | MachineDidNotAnswer> {
     const listed = (this.relisting.get(host) ?? Promise.resolve()).then(() =>
       this.listMachine(host)
     )
@@ -1069,7 +1067,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
   }
 
   // AGY§8
-  private async listMachine(host: string): Promise<true | MachineNotListed> {
+  private async listMachine(host: string): Promise<true | MachineDidNotAnswer> {
     await this.refreshing
     const { remote } = this.deps
     if (this.shuttingDown) return 'unreachable'
@@ -1078,8 +1076,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
     try {
       rows = await agyConversations(remote.machine(host), this.deps.accountNames())
     } catch (error) {
-      if (error instanceof WantsSignIn) return 'sign-in-first'
-      return error instanceof AgyMachineOutOfReach ? 'unreachable' : true
+      return whyNoAnswer(error) ?? true
     }
     if (this.shuttingDown || (this.listedAt.get(host) ?? 0) > startedAt) return true
     const entries = historyEntries(rows).map((e) => ({ ...e, cwd: remote.keyed(host, e.cwd) }))
@@ -1537,6 +1534,10 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
       readAgyConfig(machine, pick.account, remote.saidWhenTheMachineWantsAPasswordFirst(this.id)),
       this.pickToResumeOn(opts, launch)
     ])
+    const updateSwitchesNow = machine.updateSwitches(
+      agyManifest.envNamesThatSwitchItsUpdates,
+      config.shellFiles
+    )
     const picked = { ...opts, ...resumesOn }
     this.assertStarting()
     const tabId = opts.tabId ?? this.deps.pty.nextId()
@@ -1585,6 +1586,7 @@ export class AgySessions extends StoredSessions<AgyRun, HistoryEntry, AgyLaunch>
         ...(signIn ? { [AGY_SIGN_IN_FROM_KOLOFT]: signIn } : {}),
         ...(ownerTitle ? { [AGY_OWNER_TITLE_ENV]: ownerTitle } : {})
       },
+      updateSwitchesNow,
       program: agyTab({
         tabId,
         account: pick.account,

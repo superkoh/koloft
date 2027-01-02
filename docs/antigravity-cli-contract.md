@@ -214,7 +214,26 @@ only downloaded the public release.
   `~/.local/bin/agy` and exited 0 (same container, same day).
 - Only `AGY_CLI_DISABLE_AUTO_UPDATE=true` turns it off (log: `Auto-update disabled via
   environment variable`). `1`, `TRUE`, `True`, `yes` and `on` do not. No
-  `settings.json` key does.
+  `settings.json` key does. Which values count changes between versions: 1.5.32 takes only
+  `true`; 1.6.4 also takes `1`, `TRUE`, `True` and `on`. `t`, `y`, `yes`, `0`, `false`, an empty
+  one and none leave updates on in both. (2026-12-31, linux-arm64 in Docker, `models` with a
+  fresh `--gemini_dir` and no network, one run each.)
+- **The switch in a machine's shell profile, in a Koloft tab over SSH.** 2026-12-31, real ssh to
+  a throwaway Debian 12 container, the person's own 1.6.4 at `~/.local/bin/agy`, 1.6.7 the
+  newest, the API-key route with a made-up key, 14 to 40 s a tab. `ssh host command` reads neither
+  `~/.zshrc`, `~/.profile` nor what follows the "not interactive" line of Debian's `~/.bashrc`, so:
+
+  | In the profile there | agy in the person's own terminal | tab without the switch handed over | tab with it |
+  | --- | --- | --- | --- |
+  | `true`, zsh | stayed 1.6.4 | became 1.6.7 | stayed 1.6.4 |
+  | `true`, bash, fish and sh | not run | became 1.6.7 | stayed 1.6.4 |
+  | `1`, `TRUE`, bash | not run | not run | stayed 1.6.4 |
+  | `false`, empty, bash | not run | not run | became 1.6.7 |
+  | none, zsh | became 1.6.7 | became 1.6.7 | became 1.6.7 |
+
+  A switch in a file that every shell reads (`~/.zshenv`, fish's `config.fish`) reaches the tab
+  without Koloft. The tmux server there keeps it from its own start, so once it is taken out of
+  such a file, new tabs still have it until that server has ended.
 - Two data folders updating the same binary at once: both downloaded, one reported
   success and the other `{"success":false,"message":"Update failed, please install
   from website"}`; the binary was whole and ran, and both runs exited 0.
@@ -2084,13 +2103,24 @@ Koloft dependents: the repo's own `.agents/hooks.json` (ADR-0053).
   instead?" and an empty prompt, and the answer that came 25 s later drew nothing.
   Both measured 2026-10-31, agy 1.4.12, Linux arm64, Docker `--network none`, tmux 3.3a,
   the API-key route against a fake Gemini server. macOS: not probed.
-- Ctrl+A, Ctrl+E and Ctrl+U edit the input box one line at a time: in `hello world`
-  Ctrl+A went before `h`, Ctrl+E after the last letter, Ctrl+U with the caret after the
-  third letter deleted those three, and at the line's end emptied it. In a two-line box
-  (`one`, LF, `two`) Ctrl+A went to the start of the second line; Ctrl+E then Ctrl+U
-  emptied that line, and a second Ctrl+U deleted the line break. 2026-11-09, agy 1.3.6,
-  Linux arm64, Docker `--network none`, tmux 3.3a, keys sent with `send-keys -H`, the
-  API-key route with the folder trusted. macOS: not probed.
+- **Ctrl+A, Ctrl+E and Ctrl+U edit the line the caret is on, on macOS as on Linux, but do
+  nothing in Vim Normal mode.** In `hello world` Ctrl+A went before `h`, Ctrl+E after the
+  last letter, Ctrl+U deleted what was left of the caret and at the line's end emptied the
+  line. In a two-line box (`one two`, LF, `three four`) each did the same to the line the
+  caret was on, first or second, and left the other alone. Ctrl+U at the start of the
+  second line deleted the line break.
+  - The same in the default editor and in Vim Insert mode, `Insert First` on or off.
+  - In Vim Normal mode none of the three moved the caret or changed the text, and neither
+    did Home (`ESC[H`) nor End (`ESC[F`); `0` and `$` moved the caret, and after an `i` the
+    Ctrl keys worked again.
+  2027-01-01, agy 1.6.4 (the GitHub release's arm64 builds, sha256 checked): a throwaway
+  macOS 27.2 tart VM, 2 runs a case, and Linux in Docker `--network none`, 3 runs a case,
+  each in a node-pty read by `@xterm/headless`, no tmux, the API-key route against a fake
+  Gemini server, `altScreenMode: always`, the default editor also inline; the caret
+  checked by typing an `X` after the key. (Home, End, `0`, `$` and `i`: 1 run on
+  macOS, 2 on Linux.)
+  1.3.6 in tmux 3.3a (Linux, default editor, 2026-11-09) did the same on one line and on
+  the second of two.
 
 ## §16 The local Connect API
 
@@ -4349,7 +4379,8 @@ or none at `~/.local/bin/agy`:
 - With no network the tab opened on the 1.4.0 that was there, with its token in the flag.
 - A `colorScheme` whose file lay only in the account's own `themes` folder, before the start moved
   it to `~/.gemini`, still opened 1.6.4 beside a newer 1.6.5.
-- Where the person's own agy ran the tab, it went on updating itself as before (1.5.32).
+- Where the person's own agy ran the tab, it went on updating itself as before (1.5.32), as
+  nothing there had turned that off (§3).
 
 Not observed: a real sign-in, a Mac as the machine for a whole tab, x64 beyond `--version`.
 

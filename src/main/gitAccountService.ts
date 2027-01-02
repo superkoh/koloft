@@ -56,6 +56,7 @@ import {
   gitAccountsDir,
   gitConfigEnv,
   rewriteConfigText,
+  sshKeyComment,
   sshKeyConfigText,
   sshKeyPath,
   withoutConfigEntries,
@@ -77,10 +78,12 @@ import {
   GitMachineAccounts,
   keyOnMachine,
   throughTempStore,
-  type MachineRun
+  type MachineRun,
+  type SshKeyMade
 } from './gitMachineAccounts'
 import type { GhResult } from '@core/gh'
 import type { GitRunResult } from './gitSteps'
+import { problemOf } from './remote/ssh'
 import type { PushAccess } from './githubApi'
 import { identify, missingScopeOn, pushAccessOn, type Identity } from './gitPlatformApi'
 import { GithubLogin } from './githubLogin'
@@ -392,75 +395,152 @@ export class GitAccountService {
 
   fetchFailed(wsPath: string, stderr: string): void {
     const repo = this.keys.known(wsPath)
-    if (repo) void this.httpsFailed(repo, stderr)
+    if (repo) void this.fetchRefused(repo, stderr)
   }
 
   // ADR-0035
-  private async httpsFailed(repo: string, stderr: string): Promise<void> {
-    const pick = this.pickOf(repo)
-    const a = this.account(pick?.account)
-    if (!a || pick?.sshKey || !this.remotes.get(repo)?.ssh) return
+  private async fetchRefused(repo: string, stderr: string): Promise<void> {
+    const a = this.pickFor(repo)
+    const sshKey = this.pickOf(repo)?.sshKey
+    if (sshKey === 'works' && SSH_KEY_REFUSED.test(stderr)) await this.checkKey(repo)
+    if (!a || sshKey) return
     const turned = httpsTurnedAway(stderr, a.platform)
-    if (!turned) return
-    if (fs.existsSync(this.keyPath(a.id))) return this.useKey(repo)
+    if (!turned || !(await this.sshRemoteOf(repo, a))) return
+    const { publicKey } = await this.sshKey(a, this.machineOf(repo), false)
+    const pick = this.pickOf(repo)
+    if (pick?.account !== a.id || pick.sshKey) return
+    if (publicKey !== undefined) {
+      await this.useKey(repo, publicKey)
+      return
+    }
     if (this.httpsRefused.get(repo) === turned) return
     this.httpsRefused.set(repo, turned)
     this.d.picksChanged()
   }
 
-  async makeSshKey(wsPath: string): Promise<void> {
-    const repo = await this.keys.resolve(wsPath)
-    const a = this.pickFor(repo)
-    if (!repo || !a) return
+  private async sshRemoteOf(repo: string, a: GitAccount): Promise<RepoRemotes['ssh']> {
+    const machine = this.machineOf(repo)
+    if (!machine) return this.remotes.get(repo)?.ssh
+    const listed = await this.onMachine.remoteUrlsOfEach(machine, [barePath(repo)])
+    return listed ? (await this.remotesOn(machine, a, listed[0])).ssh : undefined
+  }
+
+  private async sshKey(
+    a: GitAccount,
+    machine: string | undefined,
+    make: boolean
+  ): Promise<SshKeyMade> {
+    if (machine)
+      return this.inTurn(machine, async () =>
+        this.account(a.id, machine) ? this.onMachine.sshKey(machine, a, make) : {}
+      )
     const key = this.keyPath(a.id)
     if (!fs.existsSync(key)) {
+      if (!make) return {}
       fs.mkdirSync(path.dirname(key), { recursive: true, mode: 0o700 })
       const made = await runForClue(
         'ssh-keygen',
-        ['-q', '-t', 'ed25519', '-N', '', '-C', `${a.login}@koloft`, '-f', key],
+        ['-q', '-t', 'ed25519', '-N', '', '-C', sshKeyComment(a), '-f', key],
         {}
       )
-      if (made.code !== 0) return
+      if (made.code !== 0) return { problem: problemOf(made) }
     }
-    await this.useKey(repo)
+    return { publicKey: this.publicKeyOf(a.id) }
+  }
+
+  async makeSshKey(wsPath: string): Promise<string | undefined> {
+    const repo = await this.keys.resolve(wsPath)
+    const a = this.pickFor(repo)
+    if (!repo || !a) return undefined
+    const machine = this.machineOf(repo)
+    const { publicKey, problem } = await this.sshKey(a, machine, true)
+    if (problem) return `Koloft could not make an SSH key on ${machine ?? 'this Mac'} (${problem}).`
+    if (publicKey !== undefined && this.pickFor(repo)?.id === a.id)
+      return this.useKey(repo, publicKey)
+    return undefined
   }
 
   // ADR-0035
-  private async useKey(repo: string): Promise<void> {
-    setGitPickSshKey(repo, 'unchecked')
+  private async useKey(repo: string, publicKey: string): Promise<string | undefined> {
+    const machine = this.machineOf(repo)
+    setGitPickSshKey(
+      barePath(repo),
+      { sshKey: 'unchecked', ...(machine && { publicKeyOnMachine: publicKey }) },
+      machine
+    )
     this.httpsRefused.delete(repo)
     this.changed()
-    await this.checkKey(repo)
+    return this.checkKey(repo)
   }
 
-  async checkSshKey(wsPath: string): Promise<void> {
+  async checkSshKey(wsPath: string): Promise<string | undefined> {
     const repo = await this.keys.resolve(wsPath)
-    if (repo) await this.checkKey(repo)
+    return repo ? this.checkKey(repo) : undefined
   }
 
   // PLATFORM§48 PLATFORM§53
-  private async checkKey(repo: string): Promise<void> {
+  private async checkKey(repo: string): Promise<string | undefined> {
     const a = this.pickFor(repo)
-    const ssh = this.remotes.get(repo)?.ssh
-    if (!a || !ssh) return
-    const hello = await runForClue(
-      'ssh',
-      [
-        ...SSH_SAFE_OPTIONS,
-        '-i',
-        this.keyPath(a.id),
-        '-o',
-        'IdentitiesOnly=yes',
-        ...(ssh.port ? ['-p', ssh.port] : []),
-        ssh.dest
-      ],
-      { env: await this.d.baseEnv() }
-    )
-    if (this.pickFor(repo)?.id !== a.id) return
+    if (!a) return undefined
+    const machine = this.machineOf(repo)
+    const notChecked = (why: string): string => {
+      this.d.picksChanged()
+      return `Koloft could not check the SSH key on ${machine ?? 'this Mac'} (${why}).`
+    }
+    const { publicKey, problem } = await this.sshKey(a, machine, false)
+    if (problem) return notChecked(problem)
+    if (machine && publicKey === undefined) return this.keyIsGone(repo, a, machine)
+    if (machine && !(await this.syncMachine(machine))) return notChecked('no answer from it')
+    const ssh = await this.sshRemoteOf(repo, a)
+    const key = machine ? await this.onMachine.sshKeyPath(machine, a) : this.keyPath(a.id)
+    if (!ssh || !key) return notChecked('found no SSH remote of the repository to check it with')
+    const hello = await this.greetWithKey(key, ssh, machine)
+    const theLinkFailed = machine && hello.code !== 0
+    if (theLinkFailed) return notChecked(problemOf(hello))
     const login = loginFromSshGreeting(hello)
-    if (!login && !SSH_KEY_REFUSED.test(hello.stderr)) return this.d.picksChanged()
-    setGitPickSshKey(repo, login?.toLowerCase() === a.login.toLowerCase() ? 'works' : 'not-taken')
+    if (!login && !SSH_KEY_REFUSED.test(hello.stderr))
+      return notChecked(hello.stderr.trim().split('\n').at(-1) || 'no answer from the git server')
+    if (!this.usesKeyOf(repo, a)) return undefined
+    setGitPickSshKey(
+      barePath(repo),
+      {
+        sshKey: login?.toLowerCase() === a.login.toLowerCase() ? 'works' : 'not-taken',
+        ...(machine && { publicKeyOnMachine: publicKey })
+      },
+      machine
+    )
     this.changed()
+    return undefined
+  }
+
+  private usesKeyOf(repo: string, a: GitAccount): boolean {
+    const pick = this.pickOf(repo)
+    return pick?.account === a.id && !!pick.sshKey
+  }
+
+  private async keyIsGone(repo: string, a: GitAccount, machine: string): Promise<undefined> {
+    if (!this.usesKeyOf(repo, a)) return
+    setGitPick(barePath(repo), a.id, machine)
+    this.httpsRefused.set(repo, 'forbidden')
+    await this.changedOn(machine)
+  }
+
+  private async greetWithKey(
+    key: string,
+    ssh: NonNullable<RepoRemotes['ssh']>,
+    machine: string | undefined
+  ): Promise<GitRunResult> {
+    const args = [
+      ...SSH_SAFE_OPTIONS,
+      '-i',
+      key,
+      '-o',
+      'IdentitiesOnly=yes',
+      ...(ssh.port ? ['-p', ssh.port] : []),
+      ssh.dest
+    ]
+    if (machine) return this.onMachine.sshGreeting(machine, args)
+    return runForClue('ssh', args, { env: await this.d.baseEnv() })
   }
 
   private publicKeyOf(id: string): string {
@@ -470,11 +550,11 @@ export class GitAccountService {
   }
 
   private sshView(repo: string, a: GitAccount): WorkspaceGitSsh | undefined {
-    const state = this.pickOf(repo)?.sshKey
+    const { sshKey: state, publicKeyOnMachine } = this.pickOf(repo) ?? {}
     if (state && state !== 'works') {
       return {
         kind: 'key',
-        publicKey: this.publicKeyOf(a.id),
+        publicKey: this.machineOf(repo) ? (publicKeyOnMachine ?? '') : this.publicKeyOf(a.id),
         keysPage: gitSshKeysPage(a),
         notTakenYet: state === 'not-taken'
       }
@@ -935,7 +1015,7 @@ export class GitAccountService {
   private async removeOnMachine(id: string, machine: string): Promise<GitAccountRemoveResult> {
     const a = this.account(id, machine)
     if (!a) return { ok: true }
-    const forgot = await this.onMachine.forget(machine, [keyOnMachine(a)])
+    const forgot = await this.onMachine.forgetAccount(machine, a)
     if (!forgot.ok) return forgot
     removeGitAccount(id, machine)
     this.reload()
@@ -984,14 +1064,18 @@ export class GitAccountService {
     return this.inTurn(machine, () => this.syncAndForgetLeftovers(machine)).catch(() => false)
   }
 
+  private remotesOn(machine: string, a: GitAccount, listed: string): Promise<RepoRemotes> {
+    return rewriteRulesFor(a, remoteUrlsOf(listed), (dest, port) =>
+      this.sshHostname(dest, port, (args) => this.onMachine.clueSsh(machine, args), machine)
+    )
+  }
+
   // PLATFORM§53 ADR-0035 ADR-0036
   private async syncMachineNow(
     machine: string,
     accounts = this.accountsIn(machine)
   ): Promise<boolean> {
     const picks = this.picksIn(machine).map((p) => ({ ...p, repo: barePath(p.repo) }))
-    const hostname = (dest: string, port?: string): Promise<string | null> =>
-      this.sshHostname(dest, port, (args) => this.onMachine.clueSsh(machine, args), machine)
     const listed = await this.onMachine.remoteUrlsOfEach(
       machine,
       picks.map((p) => p.repo)
@@ -1001,7 +1085,9 @@ export class GitAccountService {
       await Promise.all(
         picks.map(async (p, i): Promise<[string, string]> => {
           const a = accounts.find((x) => x.id === p.account)
-          const found = a && (await rewriteRulesFor(a, remoteUrlsOf(listed[i]), hostname))
+          const key = a && p.sshKey && (await this.onMachine.sshKeyPath(machine, a))
+          if (key) return [p.repo, sshKeyConfigText(key)]
+          const found = a && (await this.remotesOn(machine, a, listed[i]))
           return [p.repo, found ? rewriteConfigText(found.rules) : '']
         })
       )
@@ -1028,6 +1114,7 @@ export class GitAccountService {
     setGitPick(barePath(repo), id, machine)
     this.keys.set(wsPath, repo)
     this.orgChecks.delete(repo)
+    this.httpsRefused.delete(repo)
     const account = this.account(id ?? undefined, machine)
     const checkOrg = (): void => {
       if (account && isGhPlatform(account.platform))
@@ -1037,7 +1124,6 @@ export class GitAccountService {
       await this.changedOn(machine)
       return checkOrg()
     }
-    this.httpsRefused.delete(repo)
     this.remotes.set(repo, { rules: [] })
     this.scanned.delete(repo)
     this.changed()

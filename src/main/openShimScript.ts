@@ -4,7 +4,7 @@ import path from 'path'
 import { VIEWABLE_EXTENSIONS } from '@shared/preview'
 import { shq } from '@shared/shellQuote'
 import { A_BACKGROUND_COPY_RUNS_THIS } from '@core/agent/registry'
-import { SHORT_TMP_DIR, OPEN_SHIM_FOLDER } from './leftovers'
+import { BEING_REMOVED, SHORT_TMP_DIR, OPEN_SHIM_FOLDER } from './leftovers'
 
 const EXT_GLOBS = VIEWABLE_EXTENSIONS.map((e) => `*${e}`).join('|')
 
@@ -32,8 +32,10 @@ export const REFUSE_A_BACKGROUND_COPY = `if ${A_BACKGROUND_COPY_RUNS_THIS}; then
   exit 1
 fi`
 
+const OPEN_SHIM_MARK = ': koloft open shim'
+
 export const OPEN_SHIM_HEAD = `#!/usr/bin/env bash
-: koloft open shim
+${OPEN_SHIM_MARK}
 self_dir="$(cd "$(dirname "$0")" >/dev/null 2>&1 && pwd)"
 
 passthrough() {
@@ -139,6 +141,14 @@ function usersValueBehind(name: string, found: string): string | undefined {
 const isAKoloftRunsShim = (dir: string): boolean => OPEN_SHIM_FOLDER.test(path.basename(dir))
 const inAKoloftRunsShim = (file: string): boolean => isAKoloftRunsShim(path.dirname(file))
 
+function holdsAKoloftsOpenShim(dir: string): boolean {
+  try {
+    return fs.readFileSync(path.join(dir, 'open'), 'utf8').includes(OPEN_SHIM_MARK)
+  } catch {
+    return false
+  }
+}
+
 export function forgetAnOuterKoloftsShell(env: NodeJS.ProcessEnv): void {
   for (const name of SHELL_FILE_VARS) {
     const file = env[name]
@@ -149,7 +159,7 @@ export function forgetAnOuterKoloftsShell(env: NodeJS.ProcessEnv): void {
   }
   if (env.PATH)
     env.PATH = env.PATH.split(':')
-      .filter((dir) => !isAKoloftRunsShim(dir))
+      .filter((dir) => !isAKoloftRunsShim(dir) && !holdsAKoloftsOpenShim(dir))
       .join(':')
 }
 
@@ -253,7 +263,17 @@ export function onlyOursAfterKoloftWasGone(requestDir: string): void {
     throw new Error(`${requestDir} belongs to someone else now`)
 }
 
+function removeOutOfItsWritersReach(dir: string): void {
+  const movedAside = dir + BEING_REMOVED
+  const removeWhatWasMovedAside = (): void =>
+    fs.rmSync(movedAside, { recursive: true, force: true })
+  removeWhatWasMovedAside()
+  if (!fs.existsSync(dir)) return
+  fs.renameSync(dir, movedAside)
+  removeWhatWasMovedAside()
+}
+
 export function removeOpenShim(shim: OpenShim): void {
-  fs.rmSync(shim.shimDir, { recursive: true, force: true })
-  fs.rmSync(shim.requestDir, { recursive: true, force: true })
+  removeOutOfItsWritersReach(shim.shimDir)
+  removeOutOfItsWritersReach(shim.requestDir)
 }

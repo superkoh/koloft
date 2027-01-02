@@ -20,6 +20,7 @@ import {
 import { openPluginPage, switchPlugin } from './helpers/extensions'
 import { startFakeDiscord } from './helpers/fakeDiscord'
 import { GUIDE_MOVED_NEWS, HOW_TO_ASK_NEWS } from '../../src/plugins/butler/api'
+import { GITHUB_NEWS } from '../../src/plugins/github/api'
 import { SESSION_BACKENDS } from '../../src/shared/sessionBackend'
 import type { BackendId } from '../../src/shared/types'
 
@@ -37,11 +38,16 @@ const TOLD_GITHUB_SENTENCE =
 const TOLD_DISCORD_SENTENCE = "Koloftaddedtoyourinstructions:Theowner'sDiscordmessages"
 const OWNER = { id: '555', username: 'owner' }
 const BUTLER_WOULD_HAVE_HEARD_WITHIN_MS = 4000
-const KNOWN_BY_NEWER_KOLOFT: string[] = [GUIDE_MOVED_NEWS.knownBy, HOW_TO_ASK_NEWS.knownBy]
+const KNOWN_BY_NEWER_KOLOFT: string[] = [
+  GUIDE_MOVED_NEWS.knownBy,
+  HOW_TO_ASK_NEWS.knownBy,
+  GITHUB_NEWS.knownBy
+]
 const HEARD_ENOUGH_OF_IT_CHARS = 120
 const startOf = (notice: string): string =>
   notice.replace(/\s+/g, '').slice(0, HEARD_ENOUGH_OF_IT_CHARS)
 const TOLD_ITS_OWN_LINES = startOf(GUIDE_MOVED_NEWS.text())
+const TOLD_ONLY_KOLOFT_GH = startOf(GITHUB_NEWS.text())
 const TOLD_HOW_TO_ASK = startOf(HOW_TO_ASK_NEWS.text('codex'))
 
 function butlerCalls(env: E2EEnv): ReturnType<typeof readAllCalls> {
@@ -107,7 +113,7 @@ test.describe('The butler while a plugin switch changes', () => {
 
   for (const backend of SESSION_BACKENDS)
     // CC§23 CODEX§17 AGY§8
-    test(`a ${backend} butler resumed on a conversation from before koloft help stopped carrying the lines only for it is told them in its own tab, and on Codex how to ask the owner too`, async ({
+    test(`a ${backend} butler resumed on a conversation from before koloft help stopped carrying the lines only for it is told them in its own tab, to use only koloft gh on GitHub, and on Codex how to ask the owner too`, async ({
       env
     }) => {
       test.setTimeout(240_000)
@@ -146,7 +152,11 @@ test.describe('The butler while a plugin switch changes', () => {
         await butlerRow(page).click()
         await landsOnTheButler(page)
         const tab = (await butlerRow(page).getAttribute('data-tab-id'))!
-        for (const told of [TOLD_ITS_OWN_LINES, ...(backend === 'codex' ? [TOLD_HOW_TO_ASK] : [])])
+        for (const told of [
+          TOLD_ITS_OWN_LINES,
+          TOLD_ONLY_KOLOFT_GH,
+          ...(backend === 'codex' ? [TOLD_HOW_TO_ASK] : [])
+        ])
           await expect.poll(() => heardBy(page, env, tab), { timeout: 60_000 }).toContain(told)
       } finally {
         await quitAndClose(app)
@@ -180,12 +190,13 @@ test.describe('The butler while a plugin switch changes', () => {
           .poll(() => butlerSessionOnDisk(env)?.sessionIds.length ?? 0, { timeout: 60_000 })
           .toBe(1)
         await expect(butlerRow(page)).toHaveClass(/st-waiting/, { timeout: 60_000 })
-        expect(await heardBy(page, env, tab)).not.toContain(TOLD_GITHUB_SENTENCE)
+        const heardWithGithubOff = await heardBy(page, env, tab)
+        for (const told of [TOLD_ONLY_KOLOFT_GH, TOLD_GITHUB_SENTENCE])
+          expect(heardWithGithubOff).not.toContain(told)
 
         await switchPlugin(page, 'GitHub', true)
-        await expect
-          .poll(() => heardBy(page, env, tab), { timeout: 60_000 })
-          .toContain(TOLD_GITHUB_SENTENCE)
+        for (const told of [TOLD_ONLY_KOLOFT_GH, TOLD_GITHUB_SENTENCE])
+          await expect.poll(() => heardBy(page, env, tab), { timeout: 60_000 }).toContain(told)
         expect(await heardBy(page, env, tab)).not.toContain(TOLD_DISCORD_SENTENCE)
 
         const pane = await openPluginPage(page, 'Discord')

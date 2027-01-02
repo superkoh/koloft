@@ -16,7 +16,7 @@ import {
 import { PLUGIN_FORMAT_VERSION, type PluginManifest } from '../../src/core/plugin'
 import { CANNOT_WRITE_THE_REQUEST } from './helpers/agentShims'
 import {
-  COPY_OR_TASK,
+  MAY_HAVE_THE_ID_OF_ANOTHER_TAB,
   NEITHER_COPY_NOR_TASK,
   REFUSED_IN_THE_BACKGROUND
 } from './helpers/backgroundJob'
@@ -355,7 +355,7 @@ describe.each([
     it.each(['koloft session close', 'koloft open https://a.example/', 'koloft help', 'koloft'])(
       '%s asks Koloft nothing, and says that it runs in the background and nothing was done',
       async (typed) => {
-        for (const { who, itsEnv } of COPY_OR_TASK)
+        for (const { who, itsEnv } of MAY_HAVE_THE_ID_OF_ANOTHER_TAB)
           expect(await koloft(typed.split(' ').slice(1), itsEnv()), who).toEqual({
             status: 1,
             stdout: '',

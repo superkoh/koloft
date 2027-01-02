@@ -41,6 +41,7 @@ import { isAJobThatMayEditFiles } from './jobMoves'
 import { modelToResumeOn, type ModelToResumeOn } from './resumeModel'
 import type { OwnCopyWanted } from '../../../main/remote/ownCopy'
 import { alsoTell } from '@agents/kit/main/ownCopyOnAMachine'
+import { agent } from '../agent'
 import {
   CLAUDE_CHOSEN_IN_THE_TAB,
   HAND_THE_CHOICE_TO_THE_TAB,
@@ -487,7 +488,9 @@ export async function launchClaudeOnMachine(
   modelPickedSinceItsLastReply?: string
 ): Promise<ClaudeLaunchPlan> {
   await machine.ready()
-  const updateSwitchesNow = await machine.reachAndAskForUpdateSwitches()
+  const updateSwitchesNow = await machine.reachAndAskForUpdateSwitches(
+    agent.envNamesThatSwitchItsUpdates
+  )
   const { attachesTo } = asked
   const spec: ClaudeLaunchOnItsModel = attachesTo
     ? asked

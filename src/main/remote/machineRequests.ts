@@ -119,7 +119,13 @@ export class MachineRequests {
       return (raw, full): void => {
         if (this.wantsNoAnswer(raw)) return answer(raw, full)
         if (!this.d.cameToTheMirrorThisRun(machine, this.mirrored(machine, name))) return
-        if (this.waitsToBeKnown(machine, raw)) return void waitedToBeKnown.add(name)
+        if (this.waitsToBeKnown(machine, raw)) {
+          waitedToBeKnown.add(name)
+          const tmux = (raw as { tmux?: string } | null)?.tmux ?? ''
+          const tabId = this.d.tabOfTmuxSession(machine, tmux)
+          if (tabId) void this.d.hosts.machine(machine).tmux.speakForWhoRanThere(tabId, tmux)
+          return
+        }
         if (!waitedToBeKnown.has(name) && !this.sentBeforeItsTabAttached(raw))
           return answer(raw, full)
         if (callerAskedAbout.has(name)) return

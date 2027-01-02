@@ -390,6 +390,9 @@ body {
   opacity: 0.8;
   white-space: nowrap;
 }
+.tbu-cell.span .tbu-cell-sub {
+  white-space: normal;
+}
 .tbu-cell-sub.alarm {
   color: var(--red);
   opacity: 1;
