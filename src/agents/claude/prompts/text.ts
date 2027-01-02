@@ -22,7 +22,8 @@ export const SLOT_ADDITIONS = {
     Claude to Claude on the same machine: use your SendMessage tool with its name. ListAgents shows the sessions on this machine; SendMessage cannot reach one on another machine, so use "koloft session send" for that.`,
   'koloft-help-send-but-own-message-tool':
     ', except from one open Claude session to another on the same machine, which uses SendMessage',
-  'koloft-help-command-arguments-example': ' (like /model haiku)',
+  'koloft-help-command-arguments-example':
+    ' (in Claude Code, like /model haiku or /compact keep the test plan)',
   // CC§3
   'koloft-help-git-at-the-main-checkout-refused-by':
     ' (Claude Code refuses it, and a ! command too)'
