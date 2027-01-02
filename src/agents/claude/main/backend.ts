@@ -1288,7 +1288,7 @@ export class ClaudeBackend implements SessionBackend {
     const title = id ? this.d.store()?.findRow(id)?.title : undefined
     return this.d.hosts
       .machine(machine)
-      .tmux.end(tmuxName, tabId)
+      .tmux.end(tmuxName, tabId, tabId && this.agentRunsSinceTab.get(tabId))
       .then((problem) => {
         if (problem) this.d.error(couldNotStopThere(machine, problem, title))
         this.d.machines.pokeNow(machine)
@@ -2569,9 +2569,9 @@ export class ClaudeBackend implements SessionBackend {
       this.forgetHookReports(machine.hookMirror, handle.id)
       tracker.track(handle.id, machine.cwd, machine.tracking)
       if (machine.pickKey) tracker.movePick(machine.pickKey, handle.id)
+      if (agentStartedUnder) this.agentRunsSinceTab.set(handle.id, agentStartedUnder)
       if (machine.attachTo) {
         const held = movedFrom ?? machine.attachTo
-        if (agentStartedUnder) this.agentRunsSinceTab.set(handle.id, agentStartedUnder)
         await this.takesUp(handle.id, machine, held, agentStartedUnder)
       } else if (spec.resumeSessionId && agentStartedUnder) {
         this.openedWithoutAsking.set(handle.id, {

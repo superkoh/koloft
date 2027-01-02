@@ -580,7 +580,8 @@ export const LEFT_TO_ANOTHER_TAB = 'left-to-another-tab '
 export function killSessionCmd(
   tmuxName: string,
   nameIfARenameLandedFirst?: string,
-  tabWhoseNameFileToTryLast?: string
+  tabWhoseNameFileToTryLast?: string,
+  agentStartedUnder = ''
 ): string {
   const names = nameIfARenameLandedFirst ? [tmuxName, nameIfARenameLandedFirst] : [tmuxName]
   assertSafeNames(...names)
@@ -589,6 +590,7 @@ export function killSessionCmd(
   const tries = tabWhoseNameFileToTryLast
     ? [
         `b="$(cat "${remoteTabPath('$1')}.started-by" 2>/dev/null)"`,
+        'b="${b:-$2}"',
         ...names.map(
           (name) =>
             `if ${anotherTabsSession(name, '"$1"')}; then printf '${LEFT_TO_ANOTHER_TAB}%s\\n' ${name}; else ${kill(name)}; fi`
@@ -603,7 +605,7 @@ export function killSessionCmd(
     : names.map(kill)
   return remoteAnswerCommand(
     [...tries, 'exit 1'].join('\n'),
-    tabWhoseNameFileToTryLast ? [tabWhoseNameFileToTryLast] : []
+    tabWhoseNameFileToTryLast ? [tabWhoseNameFileToTryLast, agentStartedUnder] : []
   )
 }
 

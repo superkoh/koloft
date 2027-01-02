@@ -2249,6 +2249,30 @@ describe('ClaudeBackend: opening again a tab on a machine whose claude went on t
     }
   })
 
+  // ADR-0044
+  it.each([
+    { how: 'when it came back on the claude that still runs', says: '' },
+    {
+      how: 'when the machine wanted a password first, so Koloft could not ask it anything',
+      says: WANTS_A_PASSWORD
+    }
+  ])(
+    'closing the tab tells the machine which tab started its claude, so that one is ended, $how',
+    async ({ says }) => {
+      const world = makeWorld()
+      try {
+        const { backend, link, asked, opensTheRowItHeld } = koloftOpenedAgain(world)
+        link.says = says
+        expect(await opensTheRowItHeld()).toMatchObject({ ok: true, id: 'pty-a' })
+        backend.stop('pty-a')
+        const ends = asked.filter((cmd) => cmd.includes('kill-session'))
+        expect(ends).toEqual([expect.stringContaining("set -- 'pty-a' 'pty-gone'\n")])
+      } finally {
+        await world.gone()
+      }
+    }
+  )
+
   const goesThroughThemAllIn = (world: World) => (): void =>
     fs.writeFileSync(
       logOfTheClaudeStillRunningThere(world),

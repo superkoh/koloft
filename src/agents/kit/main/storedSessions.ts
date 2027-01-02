@@ -1203,6 +1203,7 @@ export abstract class StoredSessions<R extends StoredRun, H extends HistoryEntry
           role: req.role,
           conductor: req.conductor,
           quietTurnEnds: req.quietTurnEnds,
+          agentStartedUnder: req.agentStartedUnder,
           permission: req.permission ?? m?.permission,
           trustFolder: req.trustFolder,
           model: req.model,

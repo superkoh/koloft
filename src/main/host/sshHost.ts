@@ -592,7 +592,7 @@ export class SshHost implements Host, Machine {
   readonly github: GithubRepos
   readonly tmux: Machine['tmux'] = {
     open: (named) => this.openTmux(named),
-    end: (tmuxName, tabId) => this.endTmux(tmuxName, tabId),
+    end: (tmuxName, tabId, agentStartedUnder) => this.endTmux(tmuxName, tabId, agentStartedUnder),
     endedByKoloft: (sessionId) => this.tmuxEndedByKoloft(sessionId),
     rename: (tabId, from, to) => this.renameTmux(tabId, from, to),
     sessionStartedUnder: (tabId) => this.tmuxSessionStartedUnder(tabId),
@@ -1017,11 +1017,16 @@ export class SshHost implements Host, Machine {
   osOpen(): void {}
 
   // ADR-0044
-  private endTmux(tmuxName: string, tabId?: string): Promise<string | undefined> {
+  private endTmux(
+    tmuxName: string,
+    tabId?: string,
+    agentStartedUnder?: string
+  ): Promise<string | undefined> {
     const renamingTo = this.renamesOnTheWire.get(tmuxName)
     const namesItMayHave = renamingTo ? [tmuxName, renamingTo] : [tmuxName]
     const killedIds = namesItMayHave.flatMap((name) => sessionIdOfTmux(name) ?? [])
-    const kill = this.deps.run(killSessionCmd(tmuxName, renamingTo, tabId)).then((r) => {
+    const killCmd = killSessionCmd(tmuxName, renamingTo, tabId, agentStartedUnder)
+    const kill = this.deps.run(killCmd).then((r) => {
       for (const name of namesItMayHave) if (this.kills.get(name) === kill) this.kills.delete(name)
       if (!sshLinkBroke(r)) {
         const answer = r.stdout.toString().trim().split('\n')
