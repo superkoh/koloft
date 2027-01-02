@@ -53,7 +53,7 @@ when it works. That is what "judged against" means.
 
 ### Parked until their trigger
 
-- **OpenCode as a third backend** (#227) — after the items above.
+- **OpenCode as another backend** (#227) — after the items above.
 - **Many sessions, one change** — warn when two sessions write the same file (#221): when
   that shows up as a real problem.
 - **Branching sessions** — fork a session from the sidebar (#219): when someone asks for a
